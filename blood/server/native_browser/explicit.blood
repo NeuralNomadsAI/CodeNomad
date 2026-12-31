@@ -1,0 +1,177 @@
+/// `codenomad.preview`: the tabs that can show a conversation's preview, and opening it on a chosen one. A target
+/// names an application window and one of its project tabs; its pages are those of the browser tools.
+namespace cn.server.native_browser
+
+const ATTACH_WAIT_NS: u64 = 10_000_000_000
+const GONE_TARGET: str = "The chosen preview target is gone; nothing was opened elsewhere. Call preview again with action targets."
+const REFUSED_TARGET: str = "That tab cannot take this conversation (its page floats elsewhere, or 16 conversations are held). Nothing opened."
+
+/// The tool as the `codenomad` server lists it.
+pub fn definition() -> std.json.Value {
+    cn.server.settings.json(r#"{"name":"preview","description":"Show the web preview on another tab or computer (browser.tabs.open uses the last message's tab). targets lists tabs; open attaches there (no url keeps its page) and returns tabID for tools.browser.*.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["targets","open"]},"target":{"type":"string","description":"open: target from targets"},"url":{"type":"string","description":"open: HTTP(S) URL"}},"required":["action"],"additionalProperties":false}}"#)
+}
+
+/// The tool's answer as JSON text. `cancel` gives the call up; nothing opens afterwards.
+pub fn call_preview(holds: Holds, session: str, input: std.json.Value, cancel: () -> bool) -> Result<str, str> needs { Host, std.sys.Clock, std.sys.Random } {
+    let action = string(input, "action") ?? ""
+    if action != "targets" && action != "open" { return .Err("action is targets or open") }
+    let target = string(input, "target") ?? ""
+    if action == "open" && string(input, "target").is_none() { return .Err("open requires a target from action targets") }
+    let connection = Host.connection()
+    if connection == 0 { return .Err("OpenCode is not connected yet; retry") }
+    let .Some(directory) = Host.directory(connection, session) else { return .Err("The conversation's folder could not be read; retry") }
+    let owners = Host.owners(Host.workspaces(), directory)
+    let ids: Vec<std.json.Value> = []
+    for owner in owners { ids.push(.Str { value: owner.clone() }) }
+    let params = record([("sessionID", std.json.Value.Str { value: session.clone() }), ("workspaces", list(ids))])
+    let windows: Vec<std.json.Value> = []
+    for answer in Host.ask_windows("preview.targets", params.encode()) { windows.push(cn.server.settings.json(answer)) }
+    if action == "open" {
+        return open_target(holds, session, owners, windows, target, string(input, "url") ?? "", { => cancel() })
+    }
+    let held = holds.windows(session, owners, std.sys.Clock.now())
+    // Only a held tab can have a page.
+    let pages: std.json.Value = if held.is_empty() { .Null } else {
+        match on_pages(holds, session, .None, { => cancel() }) { .Ok(found) => found.clone(), .Err(_) => .Null }
+    }
+    .Ok(record([("targets", list(rows(windows, held, pages)))]).encode())
+}
+
+/// Only compared, never split. An older application names no tab.
+priv fn identifier(window: str, tab: Option<str>, workspace: str) -> str {
+    if tab is .Some(key) { "$window/$key/$workspace" } else { "$window/$workspace" }
+}
+
+/// The target a view serves. An application that names no window is told apart by its view.
+pub fn served(view: Candidate) -> str {
+    identifier(view.desktop.window_instance ?? view.id, view.desktop.tab, view.workspace)
+}
+
+/// A tab a window lists.
+pub struct Listed {
+    pub run: std.json.Value
+    pub window: str
+    pub tab: str
+    pub workspace: str
+}
+
+/// The listed tab named `target`.
+pub fn listed(windows: Vec<std.json.Value>, target: str) -> Option<Listed> {
+    for answer in windows {
+        let window = string(answer, "windowInstance") ?? continue
+        for row in cn.server.settings.items_of(member(answer, "tabs")) {
+            let tab = string(row, "tab") ?? continue
+            let workspace = string(row, "workspace") ?? continue
+            if identifier(window, .Some(tab.clone()), workspace) == target {
+                return .Some(Listed { run: member(answer, "runId"), window, tab, workspace })
+            }
+        }
+    }
+    .None
+}
+
+/// One row for each tab the windows list or a view holds, the latest view's page first.
+pub fn rows(windows: Vec<std.json.Value>, held: Vec<Candidate>, pages: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for answer in windows {
+        let window = string(answer, "windowInstance") ?? continue
+        // The server names the computer of a window that is not on its own PC.
+        let remote = string(answer, "computer")
+        for tab in cn.server.settings.items_of(member(answer, "tabs")) {
+            let workspace = string(tab, "workspace") ?? continue
+            let computer: std.json.Value = if remote is .Some(name) { .Str { value: name.clone() } } else { member(answer, "host") }
+            out.push(record([
+                ("target", std.json.Value.Str { value: identifier(window, string(tab, "tab"), workspace) }),
+                ("computer", computer), ("local", std.json.Value.Bool { value: remote.is_none() }),
+                ("hasPreview", std.json.Value.Bool { value: flag(tab, "hasPreview") }),
+                ("active", std.json.Value.Bool { value: flag(tab, "active") }),
+                ("focused", std.json.Value.Bool { value: flag(answer, "focused") }),
+            ]))
+        }
+    }
+    let shown = cn.server.settings.items_of(pages)
+    for view in held {
+        let target = served(view)
+        let at: Option<u64> = .None
+        for i in 0..out.len() { if string(out[i], "target") == .Some(target.clone()) { at = .Some(i); break } }
+        let i = if at is .Some(found) { found } else {
+            let computer: std.json.Value = if view.desktop.computer is .Some(name) { .Str { value: name.clone() } } else { .Null }
+            out.push(record([
+                ("target", std.json.Value.Str { value: target.clone() }), ("computer", computer),
+                ("local", std.json.Value.Bool { value: view.local }), ("hasPreview", std.json.Value.Bool { value: false }),
+            ]))
+            out.len() - 1
+        }
+        let row = out[i].clone()
+        if view.has_preview { cn.server.settings.put(mut row, "hasPreview", .Bool { value: true }) }
+        for page in shown {
+            let entry = cn.server.settings.items_of(page)
+            if entry.len() != 3 || entry[0].as_str() != .Some(view.id.clone()) || cn.server.settings.has(row, "page") { continue }
+            cn.server.settings.put(mut row, "page", entry[1].clone())
+            cn.server.settings.put(mut row, "capabilities", entry[2].clone())
+            cn.server.settings.put(mut row, "hasPreview", .Bool { value: true })
+            break
+        }
+        out[i] = row
+    }
+    out
+}
+
+priv fn view_on(holds: Holds, session: str, owners: Vec<str>, target: str) -> Option<str> needs { std.sys.Clock } {
+    for view in holds.windows(session, owners, std.sys.Clock.now()) { if served(view) == target { return .Some(view.id.clone()) } }
+    .None
+}
+
+priv fn open_target(holds: Holds, session: str, owners: Vec<str>, windows: Vec<std.json.Value>, target: str, url: str, cancel: () -> bool) -> Result<str, str> needs { Host, std.sys.Clock } {
+    // The window takes a view of the conversation for that tab, whatever the tab shows.
+    if listed(windows, target) is .Some(found) {
+        let params = record([
+            ("runId", found.run.clone()), ("windowInstance", std.json.Value.Str { value: found.window.clone() }),
+            ("sessionID", std.json.Value.Str { value: session.clone() }), ("tab", std.json.Value.Str { value: found.tab.clone() }),
+            ("workspace", std.json.Value.Str { value: found.workspace.clone() }),
+        ])
+        let answers = Host.ask_windows("preview.hold", params.encode())
+        let refused = answers.any({ a => member(cn.server.settings.json(a), "held").as_bool() == .Some(false) })
+        if refused && view_on(holds, session, owners, target).is_none() { return .Err(REFUSED_TARGET) }
+    }
+    let until = std.sys.Clock.now() + 5_000_000_000
+    let view = view_on(holds, session, owners, target)
+    while view.is_none() && std.sys.Clock.now() < until && !cancel() {
+        std.sys.Clock.sleep(std.time.millis(10))
+        view = view_on(holds, session, owners, target)
+    }
+    let .Some(window) = view else { return .Err(GONE_TARGET) }
+    let action: Vec<(str, std.json.Value)> = [("type", std.json.Value.Str { value: "tabs.open" }), ("focus", std.json.Value.Bool { value: false })]
+    if !url.is_empty() { action.push(("url", .Str { value: url.clone() })) }
+    let page = match on_pages(holds, session, .Some((window, record(action))), { => cancel() }) {
+        .Ok(found) => found.clone(),
+        .Err(why) => return .Err(if view_on(holds, session, owners, target).is_none() { GONE_TARGET } else { why.clone() }),
+    }
+    let opened: Vec<(str, std.json.Value)> = [
+        ("target", std.json.Value.Str { value: target.clone() }), ("tabID", member(page, "id")), ("url", member(page, "url")),
+        ("title", member(page, "title")),
+    ]
+    if string(page, "loadError") is .Some(error) { opened.push(("loadError", .Str { value: error.clone() })) }
+    .Ok(record(opened).encode())
+}
+
+/// Asks the task that owns the conversation's pages, once it is attached to OpenCode.
+priv fn on_pages(holds: Holds, session: str, open: Option<(str, std.json.Value)>, cancel: () -> bool) -> Result<std.json.Value, str> needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ATTACH_WAIT_NS
+    let ticket: u64 = 0
+    while ticket == 0 {
+        if holds.ask(session, open) is .Some(sent) {
+            match sent { .Ok(number) => ticket = number, .Err(why) => return .Err(why.clone()) }
+        } else {
+            if cancel() { return .Err("Cancelled") }
+            if std.sys.Clock.now() >= until { return .Err("The browser is not attached to this conversation yet; retry") }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    defer holds.drop_ask(ticket)
+    while !cancel() {
+        if holds.answered(ticket) is .Some(answer) { return answer.clone() }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    .Err("Cancelled")
+}

@@ -1,0 +1,513 @@
+/// Running one browser command of an agent against the conversation's pages.
+namespace cn.server.native_browser
+
+const MAX_WAIT_MS: u64 = 30_000
+const PAGE_WAIT_MS: u64 = 15_000
+const MAX_EVALUATION_BYTES: u64 = 100 * 1024
+const PRESS_GUIDANCE: str = "Use press for keys; use fill or fill_form to enter text."
+const MANUAL_ATTACHMENT: str = "Attach the file manually in the preview."
+
+priv fn action_only(action: str) -> std.json.Value { record([("action", jstr(action))]) }
+
+priv fn ref_command(action: str, reference: str) -> std.json.Value {
+    record([("action", jstr(action)), ("ref", jstr(reference))])
+}
+
+priv fn since_ms(started: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - started) / 1_000_000 }
+
+priv fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+/// Reads the page again from its own window.
+fn Tab.reread(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64) needs { std.sys.Clock, std.sys.Random } {
+    let reply: Option<std.json.Value> = .None
+    for c in holds.windows(t.session, owners, std.sys.Clock.now()) {
+        if t.pages[at].window != .Some(c.id.clone()) { continue }
+        if holds.call(c.window, "browser.probe", probe_params(t.session, owners), PROBE_NS, { => holds.cancelled(t.command) }) is .Ok(value) {
+            reply = .Some(value.clone())
+        }
+    }
+    let found: Option<std.json.Value> = .None
+    if reply is .Some(page) && available(page) {
+        if t.pages[at].opener is .Some(opener) {
+            let children = member(page, "popups")
+            if string(page, "registration") == .Some(opener.clone()) && member(page, "proxied").as_bool() == .Some(false)
+                && flag(page, "popupCapable")
+            {
+                for child in cn.server.settings.items_of(children) {
+                    if string(child, "registration") == t.pages[at].registration {
+                        if valid_popup(child) { found = .Some(child.clone()) }
+                        break
+                    }
+                }
+            }
+        } else {
+            found = .Some(page.clone())
+        }
+    }
+    if found is .Some(next) {
+        let window = t.pages[at].window.clone()
+        t.pages[at].observe(window, next)
+    } else {
+        t.pages[at].target = .None
+    }
+}
+
+fn Tab.dispatch(t: Tab, holds: Holds, owners: Vec<str>, at: u64, command: std.json.Value) -> Result<std.json.Value, str> needs { std.sys.Clock, std.sys.Random } {
+    let chosen: Option<u64> = .None
+    for c in holds.windows(t.session, owners, std.sys.Clock.now()) {
+        if t.pages[at].window == .Some(c.id.clone()) { chosen = .Some(c.window) }
+    }
+    let .Some(window) = chosen else { return .Err("The owning browser window changed") }
+    let ids: Vec<std.json.Value> = []
+    for owner in owners { ids.push(jstr(owner)) }
+    let params: Vec<(str, std.json.Value)> = [("sessionID", jstr(t.session)), ("workspaceIDs", list(ids)), ("command", command.clone())]
+    if string(command, "action") != .Some("open") {
+        let target: std.json.Value = if t.pages[at].target is .Some(witness) { .Str { value: witness.clone() } } else { .Null }
+        params.push(("target", target))
+    }
+    holds.call(window, "browser.execute", record(params), COMMAND_NS, { => holds.cancelled(t.command) })
+}
+
+fn Tab.note_url(mut t: Tab, at: u64, answer: std.json.Value) {
+    let url = string(answer, "url") ?? ""
+    if !url.is_empty() { t.pages[at].url = .Some(url) }
+}
+
+fn Page.supports_file_upload(p: Page) -> bool { p.target.is_some() && p.window.is_some() && p.file_upload }
+
+fn Page.attachment_hint(p: Page) -> str {
+    if p.supports_file_upload() && p.proxied.as_bool() == .Some(false) {
+        "If the page offers an <input type=file>, use files.upload with that input's ref. Otherwise attach the file manually."
+    } else {
+        MANUAL_ATTACHMENT
+    }
+}
+
+fn Tab.pull_diagnostics(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64) -> Result<(), str> needs { std.sys.Clock, std.sys.Random } {
+    for _ in 0..16 {
+        let command = record([("action", jstr("diagnostics")), ("after", std.json.Value.from_u64(t.pages[at].diagnostics.cursor))])
+        let read = match t.dispatch(holds, owners, at, command) { .Ok(v) => v.clone(), .Err(why) => return .Err(why.clone()) }
+        if !t.pages[at].diagnostics.ingest(read) { continue }
+        if !flag(read, "more") { break }
+    }
+    .Ok(())
+}
+
+fn Tab.check(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64, reference: str, wanted: bool) -> std.json.Value needs { std.sys.Clock, std.sys.Random } {
+    let snap = match t.dispatch(holds, owners, at, ref_command("snapshot", reference)) { .Ok(v) => v.clone(), .Err(why) => return map_error("check", why) }
+    t.note_url(at, snap)
+    let line = first_line(string(snap, "snapshot") ?? "")
+    let .Some(state) = check_state(line, reference) else { return failure("operation_failed", "$reference is not a checkbox or radio control") }
+    let native = match t.dispatch(holds, owners, at, ref_command("checked", reference)) { .Ok(v) => member(v, "checked").as_bool(), .Err(why) => return map_error("check", why) }
+    if (native ?? (state == "checked")) == wanted { return success(t.pages[at].describe()) }
+    let trimmed = line.trim()
+    if (trimmed.starts_with("- radio ") || trimmed == "- radio") && !wanted {
+        return failure("operation_failed", "A selected radio button cannot be unchecked; check another option in its group.")
+    }
+    let click = record([("action", jstr("click")), ("ref", jstr(reference)), ("noFilePicker", jbool(true))])
+    if t.dispatch(holds, owners, at, click) is .Err(why) { return map_error("check", why) }
+    let after = match t.dispatch(holds, owners, at, ref_command("snapshot", reference)) { .Ok(v) => v.clone(), .Err(why) => return map_error("check", why) }
+    t.note_url(at, after)
+    let kept = false
+    if check_state(first_line(string(after, "snapshot") ?? ""), reference) is .Some(now) {
+        let checked = match t.dispatch(holds, owners, at, ref_command("checked", reference)) { .Ok(v) => member(v, "checked").as_bool(), .Err(why) => return map_error("check", why) }
+        kept = if checked is .Some(b) { b == wanted } else { now == (if wanted { "checked" } else { "unchecked" }) }
+    }
+    if !kept {
+        let word = if wanted { "checked" } else { "unchecked" }
+        return failure("operation_failed", "$reference did not stay $word; the page kept its previous state.")
+    }
+    success(t.pages[at].describe())
+}
+
+priv fn first_line(text: str) -> str {
+    let end = text.find("\n") ?? text.len()
+    text[0..end].clone()
+}
+
+fn Tab.wait_for(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64, action: std.json.Value) -> std.json.Value needs { std.sys.Clock, std.sys.Random } {
+    let limit = std.num.min(member(action, "timeoutMs").as_u64() ?? 10_000, MAX_WAIT_MS)
+    let condition = string(action, "condition") ?? ""
+    let id = t.pages[at].id.clone()
+    let started = std.sys.Clock.now()
+    let gone = failure("operation_failed", "This tab is no longer available. Call browser.tabs.list({}).")
+    let pattern = string(action, "url") ?? ""
+    let text = string(action, "text") ?? ""
+    match condition {
+        "delay" => {
+            while since_ms(started) < limit && !holds.cancelled(t.command) { pause(std.num.min(100, limit.saturating_sub(since_ms(started)))) }
+            success(t.pages[at].describe())
+        }
+        "load" | "url" => {
+            while true {
+                t.reread(holds, owners, at)
+                if t.pages[at].target.is_none() || t.pages[at].id != id { return gone.clone() }
+                if condition == "load" {
+                    if !t.pages[at].loading { return success(t.pages[at].describe()) }
+                } else {
+                    let current = t.pages[at].url ?? ""
+                    if !current.is_empty() && matches_url(current, pattern) { return success(t.pages[at].describe()) }
+                }
+                if since_ms(started) >= limit || holds.cancelled(t.command) { break }
+                pause(100)
+            }
+            failure("condition_unmet", if condition == "load" { "The page is still loading." } else { "The address did not match $pattern in time." })
+        }
+        "text" | "textGone" => {
+            if text.is_empty() { return failure("operation_failed", "wait requires text.") }
+            while true {
+                if t.pages[at].target.is_none() { return gone.clone() }
+                let step = record([
+                    ("action", jstr("wait")), ("text", jstr(text)), ("gone", jbool(condition == "textGone")),
+                    ("timeout", std.json.Value.from_u64(std.num.min(limit.saturating_sub(since_ms(started)), PAGE_WAIT_MS))),
+                    ("literal", jbool(true)),
+                ])
+                match t.dispatch(holds, owners, at, step) {
+                    .Ok(done) => {
+                        t.note_url(at, done)
+                        return success(t.pages[at].describe())
+                    }
+                    .Err(why) => {
+                        let moved = is_page_moved(why)
+                        if !moved && !why.contains("did not appear within") && !why.contains("is still shown after") {
+                            return map_error("wait", why)
+                        }
+                        if since_ms(started) >= limit || holds.cancelled(t.command) {
+                            return failure("condition_unmet", if moved { "The page changed and the text did not appear in time." } else { why })
+                        }
+                        if moved {
+                            pause(100)
+                            t.reread(holds, owners, at)
+                            if t.pages[at].target.is_none() || t.pages[at].id != id { return gone.clone() }
+                        }
+                    }
+                }
+            }
+            gone.clone()
+        }
+        _ => unavailable("This wait condition", "Use load, url, text, textGone or delay."),
+    }
+}
+
+pub fn Tab.run(mut t: Tab, holds: Holds, input: std.json.Value, owners: Vec<str>) -> std.json.Value needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    let action = member(input, "action")
+    let .Some(kind) = string(action, "type") else { return failure("operation_failed", "Invalid browser command.") }
+    if flag(input, "inspect") { return unsupported("target inspection") }
+    if kind == "preview" || kind == "navigate.path" {
+        // OpenCode replaces `unsupported` for navigate.path with advice to retry by path.
+        return failure("preview_unavailable", "Opening workspace files is not available in the CodeNomad browser. $URL_GUIDANCE")
+    }
+    if kind == "files.drop" {
+        t.refresh(holds, owners)
+        let hint = if t.at(string(action, "tabID")) is .Some(i) { t.pages[i].attachment_hint() } else { MANUAL_ATTACHMENT }
+        return unavailable("browser.files.drop", hint)
+    }
+    let .Some(known) = fields(kind) else { return unsupported(kind) }
+    for key in cn.server.settings.keys_of(action) {
+        let value = member(action, key)
+        if key == "type" || key == "tabID" || known.contains(key) || value.is_null() || default_option(key, value) { continue }
+        let hint = match kind {
+            "tabs.open" | "navigate" => URL_GUIDANCE,
+            "click" => "Use click({tabID, ref}) for one left click.",
+            "press" => PRESS_GUIDANCE,
+            "snapshot" => "Use snapshot({tabID}) for the full outline or find to narrow by text.",
+            "screenshot" => "Use screenshot({tabID}) for PNG. Use snapshot or find to inspect the page.",
+            _ => "Omit this option; see the browser skill for the action's inputs.",
+        }
+        return unavailable("browser.$kind with $key", hint)
+    }
+    t.refresh(holds, owners)
+    if kind == "tabs.list" { return success(t.state()) }
+    if kind == "tabs.open" {
+        let .Some(window) = t.open_window else {
+            return map_error("tabs.open", "Could not verify the session's preview owner. Reconnect its project and retry.")
+        }
+        let chosen = window.clone()
+        return t.open_on(holds, chosen, input, owners)
+    }
+    let wanted = member(action, "tabID")
+    if kind == "tabs.close" && wanted.is_null() { return unsupported(kind) }
+    let found: Option<u64> = if wanted.is_null() { t.at(Option.None) } else if wanted.as_str() is .Some(id) { t.at(.Some(id.clone())) } else { .None }
+    let .Some(at) = found else { return failure("operation_failed", NO_TAB) }
+    let child = t.pages[at].opener.is_some()
+    if kind == "tabs.close" {
+        if !child { return unsupported(kind) }
+        if t.dispatch(holds, owners, at, action_only("close-popup")) is .Err(why) { return map_error(kind, why) }
+        let id = t.pages[at].id.clone()
+        t.pages.retain({ p => p.id != id })
+        return success(t.state())
+    }
+    let outcome = if child && kind == "tabs.focus" {
+        match t.dispatch(holds, owners, at, action_only("focus-popup")) {
+            .Ok(_) => success(t.pages[at].describe()),
+            .Err(why) => return map_error(kind, why),
+        }
+    } else {
+        t.run_target(holds, owners, at, kind, input)
+    }
+    if kind == "tabs.focus" && string(outcome, "type") == .Some("success") {
+        t.focused = if child { .Some(t.pages[at].id.clone()) } else { .None }
+    }
+    outcome
+}
+
+/// Opens on `window` and no other: a child window of the page there, else that tab's own page.
+pub fn Tab.open_on(mut t: Tab, holds: Holds, window: str, input: std.json.Value, owners: Vec<str>) -> std.json.Value needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    let action = member(input, "action")
+    let given = member(action, "focus")
+    let focus = if given.is_null() { true } else {
+        let .Some(value) = given.as_bool() else { return failure("operation_failed", "focus must be a boolean.") }
+        value
+    }
+    let found: Option<u64> = .None
+    for i in 0..t.pages.len() {
+        if t.pages[i].opener.is_none() && t.pages[i].window == .Some(window.clone()) { found = .Some(i); break }
+    }
+    let at = if found is .Some(i) { i } else {
+        let page = Page.new()
+        page.window = .Some(window.clone())
+        let pages: Vec<Page> = [page]
+        for p in t.pages { pages.push(p.clone()) }
+        t.pages = pages
+        0u64
+    }
+    let child = t.pages[at].target.is_some() && t.pages[at].popup_capable == .Some(true) && !reveals("tabs.open", action)
+    // A child window loads on the computer showing the page, where the project's own addresses lead elsewhere:
+    // those open on the main page, through its relay.
+    if child && t.pages[at].remote { child = public_address(string(action, "url") ?? "") }
+    if !child {
+        let outcome = t.run_target(holds, owners, at, "tabs.open", input)
+        if string(outcome, "type") == .Some("success") { t.focused = .None }
+        return outcome
+    }
+    let open = try { command("tabs.open", action, .Null)? } catch { Refused { outcome } => return outcome }
+    cn.server.settings.put(mut open, "action", jstr("popup"))
+    cn.server.settings.put(mut open, "focus", jbool(focus))
+    let answer = match t.dispatch(holds, owners, at, open) { .Ok(v) => v.clone(), .Err(why) => return map_error("tabs.open", why) }
+    t.refresh(holds, owners)
+    for p in t.pages {
+        if p.opener.is_some() && p.target.is_some() && string(answer, "registration") == p.registration
+            && string(answer, "target") == p.target
+        {
+            if focus { t.focused = .Some(p.id.clone()) }
+            return success(p.describe())
+        }
+    }
+    failure("document_changed", "The child browser window is no longer available. Call browser.tabs.list({}).")
+}
+
+fn Tab.run_target(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64, kind: str, input: std.json.Value) -> std.json.Value needs { std.sys.Clock, std.sys.Random } {
+    let action = member(input, "action")
+    if kind != "tabs.open" {
+        if t.pages[at].target.is_none() || (kind == "evaluate" && string(action, "tabID").is_none()) {
+            return failure("operation_failed", NO_TAB)
+        }
+        if kind != "navigate" && kind != "wait" && member(input, "generation").as_u64() is .Some(n) && n != t.pages[at].generation {
+            return failure("document_changed", "The page changed before this action ran; take a new snapshot.")
+        }
+    }
+    if kind == "tabs.focus" { return success(t.pages[at].describe()) }
+    if kind == "wait" { return t.wait_for(holds, owners, at, action) }
+    if kind == "press" {
+        let chord = string(action, "key") ?? ""
+        if chord.is_empty() { return failure("operation_failed", "press requires key. $PRESS_GUIDANCE") }
+        if key_refusal(chord) is .Some(refusal) { return failure("operation_failed", refusal) }
+    }
+    if kind == "check" {
+        let reference = clean_ref(string(action, "ref") ?? "")
+        if reference.is_empty() { return failure("operation_failed", "check requires ref.") }
+        return t.check(holds, owners, at, reference, flag(action, "checked"))
+    }
+    if kind == "fill_form" { return t.fill_form(holds, owners, at, action) }
+    if kind == "scroll" {
+        let x = member(action, "deltaX").as_f64() ?? 0.0
+        let y = member(action, "deltaY").as_f64() ?? 0.0
+        if !x.is_finite() || !y.is_finite() { return failure("operation_failed", "scroll delta must be finite.") }
+        if x == 0.0 && y == 0.0 { return success(t.pages[at].describe()) }
+    }
+    if kind == "console" || kind == "network.list" || kind == "network.get" { return t.readout(holds, owners, at, kind, action) }
+    // Only the hold channel can carry a full upload; older previews cannot receive it.
+    if kind == "files.upload" && !t.pages[at].supports_file_upload() { return unsupported(kind) }
+    let sent = try { command(kind, action, member(input, "files"))? } catch { Refused { outcome } => return outcome }
+    let previous = t.pages[at].id.clone()
+    // A revealed page keeps its ID and document; a new one has neither yet.
+    let revealing = reveals(kind, action)
+    let done = match t.dispatch(holds, owners, at, sent) {
+        .Ok(value) => value.clone(),
+        .Err(why) => {
+            if kind == "click" && why.contains("native file picker") {
+                return failure("operation_failed", "The native file picker is not available in the CodeNomad browser. ${t.pages[at].attachment_hint()}")
+            }
+            return map_error(kind, why)
+        }
+    }
+    let navigates = kind == "tabs.open" || kind == "navigate" || kind == "back" || kind == "forward" || kind == "reload"
+    if navigates {
+        // A navigation counts as a new document, even under the same witness.
+        if !revealing { t.pages[at].document = .None }
+        t.reread(holds, owners, at)
+        let elsewhere = if string(done, "target") is .Some(witness) { t.pages[at].target != .Some(witness.clone()) } else { false }
+        if t.pages[at].target.is_none() || string(done, "registration") != t.pages[at].registration || elsewhere {
+            return failure("document_changed", "The preview that loaded is no longer available.")
+        }
+        if kind == "tabs.open" && !revealing {
+            t.pages[at].id = tab_id()
+            t.pages[at].diagnostics.forget()
+        }
+    } else if (kind == "click" || kind == "press" || kind == "files.upload") && flag(done, "pageChanged") {
+        // Input that moved the page on (followed link, submitted form) succeeded.
+        t.reread(holds, owners, at)
+        if t.pages[at].target.is_none() || t.pages[at].id != previous {
+            return failure("operation_failed", "This tab is no longer available. Call browser.tabs.list({}).")
+        }
+        return success(t.pages[at].describe())
+    }
+    if string(done, "url") is .Some(url) && (!navigates || t.pages[at].url.is_none()) { t.pages[at].url = .Some(url.clone()) }
+    match kind {
+        "evaluate" => {
+            if !cn.server.settings.has(done, "value") { return failure("operation_failed", "The preview returned no JavaScript value.") }
+            let value = member(done, "value")
+            if value.encode().len() > MAX_EVALUATION_BYTES {
+                return failure("operation_failed", "The JavaScript result exceeds 100 KiB. Return a smaller value.")
+            }
+            success(record([("tab", t.pages[at].describe()), ("value", value)]))
+        }
+        "snapshot" | "find" => {
+            let content = string(done, "snapshot") ?? ""
+            let short = shortened(content, member(action, "maxLines").as_u64() ?? 0, member(action, "maxChars").as_u64() ?? 0)
+            let full = content.len()
+            while full > 0 && content.byte(full - 1) == 10 { full -= 1 }
+            let truncated = flag(done, "collapsed") || short.len() < full
+            success(record([("tab", t.pages[at].describe()), ("truncated", jbool(truncated)), ("content", jstr(short))]))
+        }
+        "screenshot" => screenshot(t.pages[at].describe(), member(done, "image")),
+        _ => {
+            let tab = t.pages[at].describe()
+            if string(done, "loadError") is .Some(error) { cn.server.settings.put(mut tab, "loadError", jstr(error)) }
+            success(tab)
+        }
+    }
+}
+
+/// The first `max_lines` lines (all when 0), then as many characters as `max_chars` UTF-16 units hold (20,000 when 0).
+pub fn shortened(content: str, max_lines: u64, max_chars: u64) -> str {
+    let body = if content.ends_with("\n") { content[0..content.len() - 1].clone() } else { content.clone() }
+    let lines: Vec<str> = []
+    for line in body.split("\n") {
+        if max_lines > 0 && lines.len() >= max_lines { break }
+        lines.push(if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() })
+    }
+    let joined = std.text.join(lines, "\n")
+    let most = std.num.min(if max_chars > 0 { max_chars } else { 20_000 }, 100_000)
+    let units: u64 = 0
+    for i in 0..joined.len() {
+        let b = joined.byte(i)
+        if b & 0xc0 == 0x80 { continue }
+        units += if b >= 0xf0 { 2 } else { 1 }
+        if units > most { return joined[0..i].clone() }
+    }
+    joined
+}
+
+priv fn screenshot(tab: std.json.Value, image: std.json.Value) -> std.json.Value needs { std.sys.Random } {
+    let .Some(data) = string(image, "data") else { return failure("operation_failed", "The screenshot is unavailable.") }
+    let padding: u64 = 0
+    while padding < data.len() && data.byte(data.len() - 1 - padding) == 61 { padding += 1 }
+    let size = data.len() * 3 / 4
+    if size.saturating_sub(padding) > MAX_FILE_BYTES || string(image, "mime") != .Some("image/png") {
+        return failure("operation_failed", "The screenshot is unavailable or exceeds the 5 MiB file limit.")
+    }
+    let file = record([
+        ("id", jstr("file_${new_id()}")), ("name", jstr("screenshot.png")), ("mime", jstr("image/png")), ("data", jstr(data)),
+    ])
+    record([("type", jstr("success")), ("result", record([("value", record([("tab", tab.clone())])), ("files", list([file]))]))])
+}
+
+fn Tab.fill_form(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64, action: std.json.Value) -> std.json.Value needs { std.sys.Clock, std.sys.Random } {
+    let entries = member(action, "fields")
+    if !entries.is_array() { return failure("operation_failed", "fill_form requires fields.") }
+    for field in cn.server.settings.items_of(entries) {
+        let reference = clean_ref(string(field, "ref") ?? "")
+        if reference.is_empty() { return failure("operation_failed", "fill_form field requires ref.") }
+        match string(field, "type") ?? "" {
+            "text" => {
+                let typed = record([("action", jstr("type")), ("ref", jstr(reference)), ("text", jstr(string(field, "value") ?? "")), ("clear", jbool(true))])
+                match t.dispatch(holds, owners, at, typed) { .Ok(done) => t.note_url(at, done), .Err(why) => return map_error("fill_form", why) }
+            }
+            "select" => {
+                let chosen = record([("action", jstr("select")), ("ref", jstr(reference)), ("values", as_texts(member(field, "values"))), ("byValue", jbool(true))])
+                match t.dispatch(holds, owners, at, chosen) { .Ok(done) => t.note_url(at, done), .Err(why) => return map_error("fill_form", why) }
+            }
+            "check" => {
+                let outcome = t.check(holds, owners, at, reference, flag(field, "checked"))
+                if string(outcome, "type") == .Some("failure") { return outcome }
+            }
+            _ => return unavailable("This fill_form field type", "Use text, select or check."),
+        }
+    }
+    success(t.pages[at].describe())
+}
+
+fn Tab.readout(mut t: Tab, holds: Holds, owners: Vec<str>, at: u64, kind: str, action: std.json.Value) -> std.json.Value needs { std.sys.Clock, std.sys.Random } {
+    if t.pull_diagnostics(holds, owners, at) is .Err(why) { return map_error(kind, why) }
+    let limit = member(action, "limit").as_u64()
+    if kind == "console" {
+        let value = t.pages[at].diagnostics.console(string(action, "level"), limit)
+        cn.server.settings.put(mut value, "tab", t.pages[at].describe())
+        return success(value)
+    }
+    if kind == "network.list" {
+        let value = t.pages[at].diagnostics.list(string(action, "urlContains"), string(action, "resourceType"), limit)
+        cn.server.settings.put(mut value, "tab", t.pages[at].describe())
+        return success(value)
+    }
+    let id = string(action, "id") ?? ""
+    if id.is_empty() { return failure("operation_failed", "network.get requires id.") }
+    let request_body = flag(action, "includeBody")
+    let response_body = member(action, "includeResponseBody").as_bool() ?? request_body
+    let .Some(detail) = t.pages[at].diagnostics.detail(id, request_body, response_body, member(action, "maxBodyChars").as_u64()) else {
+        return failure("operation_failed", "Request ID is no longer retained in this tab or belongs to another tab. Call browser.network.list({tabID}) and copy a current id into browser.network.get with the same tabID. Do not reload or resend a request just to inspect it.")
+    }
+    let body: std.json.Value = match detail.body {
+        .Ready { value } => value.clone(),
+        .Fetch { request, session } => {
+            let params: Vec<(str, std.json.Value)> = [("action", jstr("response-body")), ("request", jstr(request))]
+            if session is .Some(frame) { params.push(("session", jstr(frame))) }
+            match t.dispatch(holds, owners, at, record(params)) {
+                .Ok(raw) => fetched_body(.Some(raw.clone()), detail.max_chars),
+                .Err(why) => {
+                    if is_page_moved(why) { return map_error("network.get", why) }
+                    fetched_body(.None, detail.max_chars)
+                }
+            }
+        }
+    }
+    let value = detail.value.clone()
+    cn.server.settings.put(mut value, "responseBody", body)
+    cn.server.settings.put(mut value, "tab", t.pages[at].describe())
+    success(value)
+}
+
+/// Every address of the host is public, so any computer reaches the same site. An unresolved name is taken as the
+/// project's. An address literal answers without DNS.
+priv fn public_address(url: str) -> bool needs { std.sys.Dns, std.tasks.Tasks } {
+    let host = try { std.url.parse(url)?.host.clone() } catch { std.Malformed { .. } => return false }
+    if host.is_empty() { return false }
+    let name = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+    try {
+        let _ = std.sys.IpAddr.parse(name)?
+        return public_literal(name)
+    } catch {
+        std.Malformed { .. } => ()
+    }
+    let addresses: Vec<str> = try {
+        with_timeout(std.time.seconds(3)) { std.sys.Dns.resolve(name)? }
+    } catch {
+        _ => return false
+    }
+    !addresses.is_empty() && addresses.all({ a => public_literal(a) })
+}
+
+priv fn public_literal(address: str) -> bool {
+    try { cn.server.push.is_public(std.sys.IpAddr.parse(address)?) } catch { std.Malformed { .. } => false }
+}

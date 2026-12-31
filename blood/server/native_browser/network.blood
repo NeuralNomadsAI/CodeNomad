@@ -1,0 +1,475 @@
+/// The network events of a diagnostics read: one hop per request and per redirect.
+namespace cn.server.native_browser
+
+const MAX_REQUESTS: u64 = 500
+const MAX_STASHED: u64 = 128
+const MAX_WIRE: u64 = 16
+
+priv enum Phase {
+    Connecting
+    Pending { started: f64 }
+    Redirected { ms: f64 }
+    Completed { ms: f64 }
+    Failed { ms: f64, why: str }
+}
+
+priv struct Response { headers: Vec<(str, str)>, mime: str }
+
+pub struct Hop {
+    pub extension: bool
+    pub id: str
+    priv native_id: str
+    priv session: Option<str>
+    pub url: str
+    priv method: str
+    pub resource_type: str
+    priv timestamp_ms: f64
+    priv status: Option<i64>
+    pub request_headers: Vec<(str, str)>
+    priv post: Option<str>
+    priv has_post: bool
+    priv post_cut: bool
+    pub response: Option<Response>
+    pub headers_truncated: bool
+    /// Which `ExtraInfo` events, carrying the headers as sent, may still come.
+    priv wants_request: bool
+    priv wants_response: bool
+    priv phase: Phase
+}
+
+/// The hops of one request ID, and the `ExtraInfo` headers that arrived before theirs.
+pub struct Chain {
+    priv key: str
+    priv hops: Vec<str>
+    priv request_wire: Vec<Vec<(str, str)>>
+    priv response_wire: Vec<(Vec<(str, str)>, i64)>
+}
+
+priv fn Phase.open(p: Phase) -> bool { p is .Connecting | .Pending }
+
+priv fn Phase.elapsed(p: Phase, timestamp: Option<f64>) -> f64 {
+    let .Pending { started } = p else { return 0.0 }
+    let .Some(at) = timestamp else { return 0.0 }
+    let ms = (at - started) * 1000.0
+    if ms > 0.0 { ms } else { 0.0 }
+}
+
+pub fn Hop.summary(h: Hop) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = [
+        ("id", .Str { value: h.id.clone() }), ("url", .Str { value: h.url.clone() }), ("method", .Str { value: h.method.clone() }),
+        ("resourceType", .Str { value: h.resource_type.clone() }), ("timestampMs", std.json.Value.from_f64(h.timestamp_ms)),
+    ]
+    if h.status is .Some(code) { fields.push(("statusCode", std.json.Value.from_i64(code))) }
+    match h.phase {
+        .Connecting | .Pending { .. } => fields.push(("state", .Str { value: "pending" })),
+        .Redirected { ms } | .Completed { ms } => {
+            fields.push(("state", .Str { value: "completed" }))
+            fields.push(("durationMs", std.json.Value.from_f64(ms)))
+        }
+        .Failed { ms, why } => {
+            fields.push(("state", .Str { value: "failed" }))
+            fields.push(("durationMs", std.json.Value.from_f64(ms)))
+            fields.push(("failure", .Str { value: why.clone() }))
+        }
+    }
+    record(fields)
+}
+
+priv fn state_only(state: str) -> std.json.Value { record([("state", .Str { value: state.clone() })]) }
+
+priv fn unavailable_body(reason: str) -> std.json.Value {
+    record([("state", .Str { value: "unavailable" }), ("reason", .Str { value: reason.clone() })])
+}
+
+pub fn Hop.request_body(h: Hop, wanted: bool, max_chars: u64) -> std.json.Value {
+    if !wanted { return state_only("notRequested") }
+    if h.post is .Some(data) {
+        if data.is_empty() { return state_only("empty") }
+        return text_body(data, max_chars, h.post_cut)
+    }
+    if h.has_post { unavailable_body("notCaptured") } else { state_only("empty") }
+}
+
+pub fn Hop.response_body(h: Hop, wanted: bool) -> Body {
+    if !wanted { return .Ready { value: state_only("notRequested") } }
+    if h.phase.open() { return .Ready { value: state_only("pending") } }
+    if h.phase is .Redirected || h.response.is_none() || h.resource_type == "websocket" {
+        return .Ready { value: unavailable_body("notCaptured") }
+    }
+    let mime = if h.response is .Some(r) { r.mime.clone() } else { "" }
+    if !is_text_mime(mime) { return .Ready { value: unavailable_body("binary") } }
+    .Fetch { request: h.native_id.clone(), session: h.session.clone() }
+}
+
+pub fn is_text_mime(mime: str) -> bool {
+    let lower = mime.lower()
+    let end = lower.find(";") ?? lower.len()
+    let media = lower[0..end].trim()
+    media.starts_with("text/") || media == "application/json" || media == "application/javascript" || media == "application/xml"
+        || media == "application/x-www-form-urlencoded"
+        || (media.starts_with("application/") && (media.ends_with("+json") || media.ends_with("+xml")))
+}
+
+priv fn resource_type(raw: str) -> str {
+    let lower = raw.lower()
+    match lower {
+        "document" | "stylesheet" | "image" | "media" | "font" | "script" | "xhr" | "fetch" | "eventsource" | "websocket" | "manifest" => lower.clone(),
+        _ => "other",
+    }
+}
+
+/// Lower-case names; values that are not text as their JSON.
+pub fn parse_headers(value: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for name in cn.server.settings.keys_of(value) {
+        let found = member(value, name)
+        set_in(mut out, name.lower(), found.as_str() ?? found.encode())
+    }
+    out
+}
+
+priv fn set_in(mut headers: Vec<(str, str)>, name: str, value: str) {
+    headers.retain({ h => h.0 != name })
+    headers.push((name.clone(), value.clone()))
+}
+
+/// Sorted by name, sensitive values redacted, bounded; and whether anything was cut.
+pub fn trim_headers(raw: Vec<(str, str)>) -> (Vec<(str, str)>, bool) {
+    let sorted = raw.clone()
+    sorted.sort_by_key({ h => h.0.clone() })
+    let kept: Vec<(str, str)> = []
+    let size: u64 = 0
+    let truncated = sorted.len() > 100
+    for i in 0..std.num.min(sorted.len(), 100) {
+        let name = clip(sorted[i].0.lower(), 2048)
+        let secret = name.0 == "cookie" || name.0 == "set-cookie" || name.0 == "authorization" || name.0 == "proxy-authorization"
+        let text = if secret { "<redacted>" } else { sorted[i].1.clone() }
+        let room = 16_000u64.saturating_sub(size + name.0.len())
+        if room == 0 {
+            truncated = true
+            break
+        }
+        let value = clip(text, std.num.min(2000, room))
+        truncated = truncated || name.1 || value.1
+        size += name.0.len() + value.0.len()
+        set_in(mut kept, name.0.clone(), value.0.clone())
+    }
+    (kept, truncated)
+}
+
+priv fn merge_headers(base: Vec<(str, str)>, over: Vec<(str, str)>) -> (Vec<(str, str)>, bool) {
+    let merged = base.clone()
+    for h in over { set_in(mut merged, h.0, h.1) }
+    trim_headers(merged)
+}
+
+fn Diagnostics.chain(d: Diagnostics, key: str) -> Option<u64> {
+    for i in 0..d.chains.len() { if d.chains[i].key == key { return .Some(i) } }
+    .None
+}
+
+fn Diagnostics.ensure_chain(mut d: Diagnostics, key: str) -> u64 {
+    if d.chain(key) is .Some(i) { return i }
+    d.chains.push(Chain { key: key.clone(), hops: [], request_wire: [], response_wire: [] })
+    d.chains.len() - 1
+}
+
+fn Diagnostics.drop_chain(mut d: Diagnostics, key: str) {
+    d.chains.retain({ c => c.key != key })
+    d.stashed.retain({ k => k != key })
+}
+
+fn Diagnostics.hop(d: Diagnostics, id: str) -> Option<u64> {
+    for i in 0..d.requests.len() { if d.requests[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Where the hops of a chain sit in `requests`.
+fn Diagnostics.hops_of(d: Diagnostics, chain: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in d.chains[chain].hops { if d.hop(id) is .Some(i) { out.push(i) } }
+    out
+}
+
+fn Diagnostics.latest(d: Diagnostics, key: str) -> Option<u64> {
+    let .Some(chain) = d.chain(key) else { return .None }
+    let ids = d.chains[chain].hops.len()
+    if ids == 0 { return .None }
+    d.hop(d.chains[chain].hops[ids - 1])
+}
+
+pub fn Diagnostics.keys_under(d: Diagnostics, prefix: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in d.chains { if c.key.starts_with(prefix) { out.push(c.key.clone()) } }
+    out
+}
+
+pub fn Diagnostics.apply_network(mut d: Diagnostics, method: str, event: std.json.Value, session: Option<str>, now_ms: f64) {
+    let .Some(request) = string(event, "requestId") else { return }
+    let key = "${session ?? ""}:$request"
+    let at = member(event, "timestamp").as_f64()
+    match method {
+        "Network.requestWillBeSent" => d.on_request(key, request, session, event),
+        "Network.requestWillBeSentExtraInfo" => d.on_request_extra(key, parse_headers(member(event, "headers"))),
+        "Network.responseReceived" => d.on_response(key, event),
+        "Network.responseReceivedExtraInfo" => d.on_response_extra(key, parse_headers(member(event, "headers")), member(event, "statusCode").as_i64() ?? 0),
+        "Network.webSocketCreated" => d.on_socket(key, request, session, event, now_ms),
+        "Network.webSocketWillSendHandshakeRequest" => {
+            let headers = parse_headers(member(member(event, "request"), "headers"))
+            let .Some(i) = d.latest(key) else { return }
+            if d.requests[i].resource_type != "websocket" || !d.requests[i].phase.open() { return }
+            let merged = merge_headers(headers, d.requests[i].request_headers)
+            d.requests[i].request_headers = merged.0.clone()
+            d.requests[i].headers_truncated = d.requests[i].headers_truncated || merged.1
+            if member(event, "wallTime").as_f64() is .Some(wall) { d.requests[i].timestamp_ms = wall * 1000.0 }
+            if at is .Some(started) { d.requests[i].phase = .Pending { started: started } }
+        }
+        "Network.webSocketHandshakeResponseReceived" => {
+            let response = member(event, "response")
+            let headers = parse_headers(member(response, "headers"))
+            let .Some(i) = d.latest(key) else { return }
+            if d.requests[i].resource_type != "websocket" || !d.requests[i].phase.open() { return }
+            let existing: Vec<(str, str)> = if d.requests[i].response is .Some(r) { r.headers.clone() } else { [] }
+            let mime = if d.requests[i].response is .Some(r) { r.mime.clone() } else { "" }
+            let merged = merge_headers(headers, existing)
+            d.requests[i].response = .Some(Response { headers: merged.0.clone(), mime })
+            d.requests[i].headers_truncated = d.requests[i].headers_truncated || merged.1
+            if d.requests[i].status.is_none() { d.requests[i].status = member(response, "status").as_i64() }
+            let ms = d.requests[i].phase.elapsed(at)
+            d.requests[i].phase = .Completed { ms: ms }
+        }
+        "Network.webSocketFrameError" => d.fail_socket(key, at, string(event, "errorMessage") ?? ""),
+        "Network.webSocketClosed" => d.fail_socket(key, at, "Closed before the handshake completed"),
+        "Network.loadingFinished" => {
+            let .Some(chain) = d.chain(key) else { return }
+            if d.chains[chain].hops.is_empty() {
+                d.drop_chain(key)
+                return
+            }
+            let .Some(i) = d.latest(key) else { return }
+            if d.requests[i].phase.open() {
+                let ms = d.requests[i].phase.elapsed(at)
+                d.requests[i].phase = .Completed { ms: ms }
+            }
+        }
+        "Network.loadingFailed" => {
+            let .Some(chain) = d.chain(key) else { return }
+            if d.chains[chain].hops.is_empty() {
+                d.drop_chain(key)
+                return
+            }
+            let .Some(i) = d.latest(key) else { return }
+            if d.requests[i].phase.open() {
+                let ms = d.requests[i].phase.elapsed(at)
+                d.requests[i].phase = .Failed { ms: ms, why: clip(string(event, "errorText") ?? "", 2048).0.clone() }
+            }
+        }
+        _ => (),
+    }
+}
+
+/// The request ID is reused: whatever still waited on it waits no more.
+fn Diagnostics.supersede(mut d: Diagnostics, i: u64, ms: f64) {
+    if d.requests[i].phase.open() { d.requests[i].phase = .Failed { ms: ms, why: "Superseded by a new request" } }
+    d.requests[i].wants_request = false
+    d.requests[i].wants_response = false
+}
+
+fn Diagnostics.on_request(mut d: Diagnostics, key: str, request_id: str, session: Option<str>, event: std.json.Value) {
+    let id = d.next_id()
+    let request = member(event, "request")
+    let headers = trim_headers(parse_headers(member(request, "headers")))
+    let post: Option<str> = .None
+    let post_cut = false
+    if string(request, "postData") is .Some(data) {
+        let kept = clip(data, MAX_BODY_CHARS)
+        post = .Some(kept.0.clone())
+        post_cut = kept.1
+    }
+    let at = member(event, "timestamp").as_f64()
+    let redirect = member(event, "redirectResponse")
+    let inherited = false
+    let chain = d.ensure_chain(key)
+    if d.latest(key) is .Some(i) {
+        if redirect.is_object() {
+            inherited = d.requests[i].extension
+            let existing: Vec<(str, str)> = if d.requests[i].response is .Some(r) { r.headers.clone() } else { [] }
+            let merged = merge_headers(parse_headers(member(redirect, "headers")), existing)
+            d.requests[i].response = .Some(Response { headers: merged.0.clone(), mime: string(redirect, "mimeType") ?? "" })
+            d.requests[i].headers_truncated = d.requests[i].headers_truncated || merged.1
+            if d.requests[i].status.is_none() { d.requests[i].status = member(redirect, "status").as_i64() }
+            if !flag(event, "redirectHasExtraInfo") {
+                d.requests[i].wants_request = false
+                d.requests[i].wants_response = false
+            }
+            let ms = d.requests[i].phase.elapsed(at)
+            d.requests[i].phase = .Redirected { ms: ms }
+        } else {
+            let ms = d.requests[i].phase.elapsed(at)
+            d.supersede(i, ms)
+        }
+    }
+    let extension = inherited || extension_origin(string(event, "documentURL"))
+        || extension_source(string(member(event, "initiator"), "url"), member(member(event, "initiator"), "stack"))
+        || extension_origin(string(request, "url"))
+    let phase: Phase = if at is .Some(started) { .Pending { started: started } } else { .Connecting }
+    d.add_hop(chain, Hop {
+        extension, id, native_id: request_id.clone(), session: if session is .Some(s) { .Some(s.clone()) } else { .None },
+        url: clip(string(request, "url") ?? "", 16_384).0.clone(), method: string(request, "method") ?? "GET",
+        resource_type: resource_type(string(event, "type") ?? "other"), timestamp_ms: (member(event, "wallTime").as_f64() ?? 0.0) * 1000.0,
+        status: .None, request_headers: headers.0.clone(), post, has_post: flag(request, "hasPostData"), post_cut, response: .None,
+        headers_truncated: headers.1, wants_request: true, wants_response: true, phase,
+    })
+}
+
+fn Diagnostics.on_socket(mut d: Diagnostics, key: str, request_id: str, session: Option<str>, event: std.json.Value, now_ms: f64) {
+    let id = d.next_id()
+    let initiator = member(event, "initiator")
+    let extension = extension_source(string(initiator, "url"), member(initiator, "stack")) || extension_origin(string(event, "url"))
+    let chain = d.ensure_chain(key)
+    if d.latest(key) is .Some(i) { d.supersede(i, 0.0) }
+    d.add_hop(chain, Hop {
+        extension, id, native_id: request_id.clone(), session: if session is .Some(s) { .Some(s.clone()) } else { .None },
+        url: clip(string(event, "url") ?? "", 16_384).0.clone(), method: "GET", resource_type: "websocket", timestamp_ms: now_ms,
+        status: .None, request_headers: [], post: .None, has_post: false, post_cut: false, response: .None,
+        headers_truncated: false, wants_request: true, wants_response: true, phase: .Connecting,
+    })
+}
+
+/// Lists a new hop, giving it the headers that came before it.
+fn Diagnostics.add_hop(mut d: Diagnostics, chain: u64, move hop: Hop) {
+    let key = d.chains[chain].key.clone()
+    let id = hop.id.clone()
+    d.requests.push(hop)
+    let i = d.requests.len() - 1
+    if !d.chains[chain].request_wire.is_empty() {
+        let headers = d.chains[chain].request_wire[0].clone()
+        d.chains[chain].request_wire.drop_front(1)
+        d.request_wire(i, headers)
+    }
+    if !d.chains[chain].response_wire.is_empty() {
+        let first = d.chains[chain].response_wire[0].clone()
+        d.chains[chain].response_wire.drop_front(1)
+        d.response_wire(i, first.0, first.1)
+    }
+    d.chains[chain].hops.push(id)
+    d.stashed.retain({ k => k != key })
+    while d.requests.len() > MAX_REQUESTS {
+        let old = d.requests[0].id.clone()
+        let owner = "${d.requests[0].session ?? ""}:${d.requests[0].native_id}"
+        d.requests.drop_front(1)
+        d.dropped_requests += 1
+        if d.chain(owner) is .Some(c) {
+            d.chains[c].hops.retain({ h => h != old })
+            if d.chains[c].hops.is_empty() { d.drop_chain(owner) }
+        }
+    }
+}
+
+fn Diagnostics.request_wire(mut d: Diagnostics, i: u64, headers: Vec<(str, str)>) {
+    let merged = merge_headers(d.requests[i].request_headers, headers)
+    d.requests[i].request_headers = merged.0.clone()
+    d.requests[i].headers_truncated = d.requests[i].headers_truncated || merged.1
+    d.requests[i].wants_request = false
+}
+
+fn Diagnostics.response_wire(mut d: Diagnostics, i: u64, headers: Vec<(str, str)>, status: i64) {
+    let base: Vec<(str, str)> = if d.requests[i].response is .Some(r) { r.headers.clone() } else { [] }
+    let mime = if d.requests[i].response is .Some(r) { r.mime.clone() } else { "" }
+    let merged = merge_headers(base, headers)
+    d.requests[i].response = .Some(Response { headers: merged.0.clone(), mime })
+    d.requests[i].headers_truncated = d.requests[i].headers_truncated || merged.1
+    d.requests[i].status = .Some(status)
+    d.requests[i].wants_response = false
+}
+
+fn Diagnostics.on_request_extra(mut d: Diagnostics, key: str, headers: Vec<(str, str)>) {
+    let chain = d.ensure_chain(key)
+    for i in d.hops_of(chain) {
+        if d.requests[i].wants_request {
+            d.request_wire(i, headers)
+            return
+        }
+    }
+    if d.chains[chain].request_wire.len() < MAX_WIRE { d.chains[chain].request_wire.push(headers.clone()) }
+    if d.chains[chain].hops.is_empty() { d.stash(key) }
+}
+
+fn Diagnostics.on_response(mut d: Diagnostics, key: str, event: std.json.Value) {
+    let .Some(i) = d.latest(key) else { return }
+    if !(d.requests[i].phase is .Pending) { return }
+    let response = member(event, "response")
+    let existing: Vec<(str, str)> = if d.requests[i].response is .Some(r) { r.headers.clone() } else { [] }
+    let merged = merge_headers(parse_headers(member(response, "headers")), existing)
+    d.requests[i].response = .Some(Response { headers: merged.0.clone(), mime: string(response, "mimeType") ?? "" })
+    d.requests[i].headers_truncated = d.requests[i].headers_truncated || merged.1
+    if d.requests[i].status.is_none() { d.requests[i].status = member(response, "status").as_i64() }
+    if !flag(event, "hasExtraInfo") {
+        d.requests[i].wants_request = false
+        d.requests[i].wants_response = false
+    }
+}
+
+/// Response headers as sent belong to the first hop still waiting for them, except that the answer of a redirect
+/// that had none goes to the hop after it.
+fn Diagnostics.on_response_extra(mut d: Diagnostics, key: str, headers: Vec<(str, str)>, status: i64) {
+    let chain = d.ensure_chain(key)
+    let hops = d.hops_of(chain)
+    let waiting: Option<u64> = .None
+    for n in 0..hops.len() {
+        if d.requests[hops[n]].wants_response {
+            waiting = .Some(n)
+            break
+        }
+    }
+    let .Some(first) = waiting else {
+        if d.chains[chain].response_wire.len() < MAX_WIRE { d.chains[chain].response_wire.push((headers.clone(), status)) }
+        if d.chains[chain].hops.is_empty() { d.stash(key) }
+        return
+    }
+    let target = first
+    if d.requests[hops[first]].phase is .Redirected && !(status >= 300 && status < 400) {
+        for n in first + 1..hops.len() {
+            if !(d.requests[hops[n]].phase is .Redirected) && d.requests[hops[n]].wants_response {
+                target = n
+                break
+            }
+        }
+    }
+    for n in first..target {
+        d.requests[hops[n]].wants_request = false
+        d.requests[hops[n]].wants_response = false
+    }
+    d.response_wire(hops[target], headers, status)
+}
+
+fn Diagnostics.fail_socket(mut d: Diagnostics, key: str, at: Option<f64>, reason: str) {
+    let .Some(i) = d.latest(key) else { return }
+    if d.requests[i].resource_type != "websocket" || !d.requests[i].phase.open() { return }
+    let ms = d.requests[i].phase.elapsed(at)
+    d.requests[i].phase = .Failed { ms: ms, why: clip(reason, 2048).0.clone() }
+}
+
+pub fn Diagnostics.fail_chain(mut d: Diagnostics, key: str, reason: str) {
+    let .Some(chain) = d.chain(key) else { return }
+    if d.chains[chain].hops.is_empty() {
+        d.drop_chain(key)
+        return
+    }
+    for i in d.hops_of(chain) {
+        if d.requests[i].phase.open() { d.requests[i].phase = .Failed { ms: 0.0, why: clip(reason, 2048).0.clone() } }
+        d.requests[i].wants_request = false
+        d.requests[i].wants_response = false
+    }
+    d.chains[chain].request_wire.clear()
+    d.chains[chain].response_wire.clear()
+}
+
+fn Diagnostics.stash(mut d: Diagnostics, key: str) {
+    if !d.stashed.contains(key) { d.stashed.push(key.clone()) }
+    while d.stashed.len() > MAX_STASHED {
+        let oldest = d.stashed[0].clone()
+        d.stashed.drop_front(1)
+        d.chains.retain({ c => c.key != oldest })
+    }
+}

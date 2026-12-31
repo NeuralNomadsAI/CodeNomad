@@ -1,0 +1,127 @@
+namespace cn.server.native_browser
+
+priv fn read(events: Vec<str>) -> std.json.Value {
+    let head = r#"{"epoch":"1:1","next":1,"lost":{"messages":0,"requests":0},"lostRequests":[],"more":false,"contexts":[{"id":1,"page":true},{"id":2,"page":false}],"events":["#
+    cn.server.settings.json("$head${std.text.join(events, ",")}]}")
+}
+
+priv fn event(method: str, params: str) -> str { "{\"method\":\"$method\",\"params\":$params}" }
+
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> { cn.server.settings.items_of(member(v, key)) }
+
+priv fn request(id: str, url: str) -> str {
+    let params = r#"{"requestId":"%id","timestamp":1.0,"wallTime":100.0,"type":"Fetch","request":{"url":"%url","method":"GET","headers":{}}}"#
+    event("Network.requestWillBeSent", params.replace("%id", id).replace("%url", url))
+}
+
+priv fn pairs(v: std.json.Value, key: str) -> Vec<str> {
+    items(v, key).map({ h => "${string(h, "name") ?? ""}=${string(h, "value") ?? ""}" })
+}
+
+priv fn details(d: Diagnostics, id: str) -> std.json.Value {
+    match d.detail(id, true, true, .Some(50)) { .Some(found) => found.value.clone(), .None => .Null }
+}
+
+test "console readouts skip other worlds, filter by level and keep the last 500" {
+    provide { std.sys.Clock.Live } {
+        let d = Diagnostics.new("t")
+        let events = [
+            event("Runtime.consoleAPICalled", r#"{"executionContextId":2,"type":"error","args":[{"value":"isolated"}]}"#),
+            event("Runtime.consoleAPICalled", r#"{"executionContextId":1,"type":"debug","args":[{"value":"dbg"}]}"#),
+            event("Runtime.consoleAPICalled", r#"{"executionContextId":1,"type":"error","args":[{"value":"boom"}]}"#),
+        ]
+        let all: Vec<str> = []
+        for e in events { all.push(e.clone()) }
+        for i in 0..505 { all.push(event("Log.entryAdded", "{\"entry\":{\"level\":\"info\",\"text\":\"msg-$i\"}}")) }
+        assert d.ingest(read(all))
+        let errors = d.console(.Some("error"), .Some(10))
+        assert items(errors, "messages").is_empty()
+        assert member(errors, "dropped").as_u64() is .Some(7)
+        let latest = d.console(.Some("info"), .Some(2))
+        assert items(latest, "messages").map({ m => string(m, "text") ?? "" }) == ["msg-503", "msg-504"]
+        assert flag(latest, "truncated")
+    }
+}
+
+test "network readouts redact secrets and merge the headers sent on the wire" {
+    provide { std.sys.Clock.Live } {
+        let d = Diagnostics.new("t")
+        assert d.ingest(read([
+            event("Network.requestWillBeSentExtraInfo", r#"{"requestId":"r1","headers":{"Cookie":"secret=1","Authorization":"Bearer x","X-Test":"ok"}}"#),
+            event("Network.requestWillBeSent", r#"{"requestId":"r1","timestamp":1.0,"wallTime":100.0,"type":"Fetch","request":{"url":"https://api.example.test/v1/items","method":"POST","headers":{},"postData":"{\"a\":1}","hasPostData":true}}"#),
+            event("Network.responseReceived", r#"{"requestId":"r1","response":{"status":200,"mimeType":"application/json","headers":{"Set-Cookie":"sid=abc","Content-Type":"application/json"}}}"#),
+            event("Network.loadingFinished", r#"{"requestId":"r1","timestamp":1.25}"#),
+        ]))
+        let found = items(d.list(.Some("/v1/items"), .Some("fetch"), .Some(10)), "requests")
+        assert found.len() == 1
+        assert member(found[0], "statusCode").as_u64() is .Some(200)
+        assert string(found[0], "state") == .Some("completed")
+        let id = string(found[0], "id") ?? ""
+        let value = details(d, id)
+        assert pairs(value, "requestHeaders") == ["authorization=<redacted>", "cookie=<redacted>", "x-test=ok"]
+        assert pairs(value, "responseHeaders").contains("set-cookie=<redacted>")
+        assert string(member(value, "requestBody"), "text") == .Some(r#"{"a":1}"#)
+        assert d.detail(id, false, true, .None) is .Some(plain) && plain.body is .Fetch { .. }
+        let body = fetched_body(.Some(cn.server.settings.json(r#"{"body":"aGVsbG8=","base64Encoded":true}"#)), 50)
+        assert body.encode() == r#"{"state":"text","text":"hello","truncated":false}"#
+    }
+}
+
+test "web sockets end as they did, and wire headers win over the page's" {
+    provide { std.sys.Clock.Live } {
+        let d = Diagnostics.new("t")
+        assert d.ingest(read([
+            event("Network.webSocketCreated", r#"{"requestId":"ws-fail","url":"wss://example.test/fail"}"#),
+            event("Network.webSocketWillSendHandshakeRequest", r#"{"requestId":"ws-fail","timestamp":1.0,"wallTime":100.0,"request":{"headers":{}}}"#),
+            event("Network.webSocketClosed", r#"{"requestId":"ws-fail","timestamp":1.2}"#),
+            event("Network.requestWillBeSentExtraInfo", r#"{"requestId":"ws-ok","headers":{"X-Client":"wire-req"}}"#),
+            event("Network.responseReceivedExtraInfo", r#"{"requestId":"ws-ok","statusCode":101,"headers":{"X-Server":"wire-res"}}"#),
+            event("Network.webSocketCreated", r#"{"requestId":"ws-ok","url":"wss://example.test/ok"}"#),
+            event("Network.webSocketWillSendHandshakeRequest", r#"{"requestId":"ws-ok","timestamp":2.0,"wallTime":250.0,"request":{"headers":{"X-Client":"renderer-req","Upgrade":"websocket"}}}"#),
+            event("Network.webSocketHandshakeResponseReceived", r#"{"requestId":"ws-ok","timestamp":2.1,"response":{"status":200,"headers":{"X-Server":"renderer-res","Connection":"Upgrade"}}}"#),
+            event("Network.webSocketClosed", r#"{"requestId":"ws-ok","timestamp":2.5}"#),
+        ]))
+        let found = items(d.list(.None, .Some("websocket"), .Some(10)), "requests")
+        assert found.len() == 2
+        assert string(found[0], "failure") == .Some("Closed before the handshake completed")
+        assert string(found[1], "state") == .Some("completed")
+        assert member(found[1], "statusCode").as_u64() is .Some(101)
+        assert (member(found[1], "timestampMs").as_f64() ?? 0.0) == 250_000.0
+        let value = details(d, string(found[1], "id") ?? "")
+        assert pairs(value, "requestHeaders") == ["upgrade=websocket", "x-client=wire-req"]
+        assert pairs(value, "responseHeaders") == ["connection=Upgrade", "x-server=wire-res"]
+    }
+}
+
+test "a closed hop takes no later headers, and only 500 requests are kept" {
+    provide { std.sys.Clock.Live } {
+        let d = Diagnostics.new("t")
+        assert d.ingest(read([
+            request("cached", "https://example.test/cached"),
+            event("Network.responseReceived", r#"{"requestId":"cached","response":{"status":200,"mimeType":"text/plain","headers":{}}}"#),
+            event("Network.responseReceivedExtraInfo", r#"{"requestId":"cached","statusCode":304,"headers":{"X-Late":"wrong"}}"#),
+            event("Network.requestWillBeSentExtraInfo", r#"{"requestId":"gone","headers":{"X-A":"1"}}"#),
+            event("Network.loadingFailed", r#"{"requestId":"gone","timestamp":1.2,"errorText":"aborted"}"#),
+        ]))
+        let found = items(d.list(.None, .None, .None), "requests")
+        assert found.len() == 1
+        assert member(found[0], "statusCode").as_u64() is .Some(200)
+        assert pairs(details(d, string(found[0], "id") ?? ""), "responseHeaders").is_empty()
+        let flood: Vec<str> = []
+        for i in 0..500 { flood.push(request("fill-$i", "https://example.test/$i")) }
+        assert d.ingest(read(flood))
+        let kept = d.list(.Some("cached"), .None, .None)
+        assert items(kept, "requests").is_empty()
+        assert member(kept, "dropped").as_u64() is .Some(1)
+    }
+}
+
+test "a new epoch with a moved cursor asks to read again" {
+    provide { std.sys.Clock.Live } {
+        let d = Diagnostics.new("t")
+        assert d.ingest(read([request("r", "https://example.test/")]))
+        assert !d.ingest(cn.server.settings.json(r#"{"epoch":"2:1","events":[],"next":9}"#))
+        assert d.cursor == 0
+        assert items(d.list(.None, .None, .None), "requests").is_empty()
+    }
+}

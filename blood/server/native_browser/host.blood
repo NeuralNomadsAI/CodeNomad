@@ -1,0 +1,22 @@
+/// What the browser attachment needs from the rest of the server. The integration provides it; tests fake it.
+namespace cn.server.native_browser
+
+pub shareable service Host {
+    /// The OpenCode connection in use, another number after each reconnection; 0 while there is none.
+    fn connection() -> u64;
+    /// `GET /api/info`'s version, within 4 seconds and 64 KiB.
+    fn version(connection: u64) -> Option<str>;
+    /// The session's directory within 5 seconds; none when unreadable or on a remote workspace.
+    fn directory(connection: u64, session: str) -> Option<str>;
+    /// `POST /api/rpc/experimental.browser/{method}?location[directory]=`, redirects refused: status and body.
+    /// No time limit when `timeout_ms` is 0; the call ends when its task is cancelled.
+    fn rpc(connection: u64, directory: str, method: str, body: str, timeout_ms: u64, max_bytes: u64) -> Option<(u16, str)>;
+    /// The holders whose open workspace owns `directory`.
+    fn owners(holders: Vec<str>, directory: str) -> Vec<str>;
+    /// Every open workspace.
+    fn workspaces() -> Vec<str>;
+    /// The workspace of the tab the conversation was last written to from.
+    fn last_tab(session: str) -> Option<str>;
+    /// Asks every application window and returns the JSON of those that answered within 2 seconds.
+    fn ask_windows(method: str, params: str) -> Vec<str>;
+}

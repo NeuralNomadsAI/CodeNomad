@@ -1,0 +1,143 @@
+/// JSON shapes of browser outcomes, and the rules OpenCode applies to their text.
+namespace cn.server.native_browser
+
+priv fn jstr(text: str) -> std.json.Value { .Str { value: text.clone() } }
+priv fn jbool(value: bool) -> std.json.Value { .Bool { value: value } }
+priv fn jnum(value: u64) -> std.json.Value { std.json.Value.from_u64(value) }
+
+pub fn record(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for f in fields { o.push(f.0, f.1.clone()) }
+    o.finish()
+}
+
+pub fn list(items: Vec<std.json.Value>) -> std.json.Value { cn.server.settings.jlist(items.clone()) }
+
+/// The member `key`, or `null`.
+pub fn member(v: std.json.Value, key: str) -> std.json.Value { cn.server.settings.at(v, key) }
+pub fn string(v: std.json.Value, key: str) -> Option<str> { cn.server.settings.text_of(v, key) }
+pub fn flag(v: std.json.Value, key: str) -> bool { member(v, key).as_bool() ?? false }
+
+pub fn success(value: std.json.Value) -> std.json.Value {
+    record([("type", jstr("success")), ("result", record([("value", value.clone()), ("files", list([]))]))])
+}
+
+pub fn failure(code: str, message: str) -> std.json.Value {
+    record([("type", jstr("failure")), ("code", jstr(code)), ("message", jstr(clip(message, 2000).0))])
+}
+
+pub fn unavailable(action: str, hint: str) -> std.json.Value {
+    failure("unsupported", "$action is not available in the CodeNomad browser. $hint")
+}
+
+pub fn unsupported(action: str) -> std.json.Value {
+    if action == "target inspection" { return unavailable(action, "Use snapshot or find to inspect the session's preview.") }
+    let hint = match action {
+        "evaluate" => "Use snapshot or find to inspect the page. Evaluation requires a direct Windows Rune (WebView2) preview.",
+        "files.upload" => "File upload requires Windows Rune (WebView2); use the file input ref.",
+        "press" => "Native keyboard input requires Windows Rune (WebView2). Use snapshot or find to inspect the page.",
+        "screenshot" => "Use snapshot or find to inspect the page.",
+        "fill" | "fill_form" => "Ask the user to enter the text in this preview.",
+        "tabs.close" => "Use the preview's own close control.",
+        _ => "Use tabs.list/open/focus, navigate, back, forward, reload, snapshot, find, screenshot, click, hover, drag, fill, fill_form, select, check, press, scroll, wait, console or network (where supported).",
+    }
+    unavailable("browser.$action", hint)
+}
+
+pub fn is_page_moved(message: str) -> bool {
+    let lower = message.lower()
+    lower.contains("changed") || lower.contains("navigation") || lower.contains("replaced") || lower.contains("stale") || lower.contains("no longer current")
+}
+
+pub fn map_error(kind: str, message: str) -> std.json.Value {
+    if kind == "evaluate" && message.starts_with("Page JavaScript") { return failure("operation_failed", message) }
+    if message.contains("Unknown or stale ref") { return failure("stale_ref", "$message. Take a new snapshot.") }
+    if message.contains("not implemented") || message.contains("not supported") || message.contains("unavailable in WebKit")
+        || message.contains("diagnostics are unavailable") || message.contains("does not support diagnostics")
+    {
+        return unsupported(kind)
+    }
+    failure(if is_page_moved(message) { "document_changed" } else { "operation_failed" }, message)
+}
+
+/// A checkbox or radio control's checked attribute after `[target_ref]`, ignoring quoted text.
+pub fn check_state(line: str, target_ref: str) -> Option<str> {
+    let bare = ""
+    let quoted = false
+    let escaped = false
+    for c in line.chars() {
+        let u: u32 = c
+        if escaped { escaped = false; continue }
+        if quoted {
+            if u == 92 { escaped = true } else if u == 34 { quoted = false; bare.push("\"") }
+        } else {
+            if u == 34 { quoted = true }
+            if u == 9 || u == 10 || u == 13 { bare.push(" ") } else { std.text.push_char(mut bare, c) }
+        }
+    }
+    let marker = "[$target_ref]"
+    let at = bare.find(marker) ?? return .None
+    let attributes = bare[at + marker.len()..bare.len()].clone()
+    for token in attributes.split(" ") {
+        if token == "checked=mixed" { return .Some("checked=mixed") }
+        if token == "checked" { return .Some("checked") }
+        if token == "unchecked" { return .Some("unchecked") }
+    }
+    .None
+}
+
+/// Refuses clipboard and context-menu keyboard shortcuts from agents (OpenCode's `agentKeyRefusal`).
+pub fn key_refusal(chord: str) -> Option<str> {
+    let parts: Vec<str> = []
+    if chord == "+" { parts.push("+") } else { for part in chord.split("+") { parts.push(part.trim().lower()) } }
+    if parts.any({ p => p.is_empty() }) { return .None }
+    let key = parts[parts.len() - 1].clone()
+    let ctrl = false
+    let meta = false
+    let shift = false
+    for i in 0..parts.len() - 1 {
+        match parts[i] {
+            "control" | "ctrl" | "mod" => ctrl = true,
+            "meta" | "cmd" | "command" => meta = true,
+            "shift" => shift = true,
+            _ => (),
+        }
+    }
+    let refused = ((ctrl || meta) && (key == "c" || key == "v" || key == "x"))
+        || (key == "insert" && (shift || ctrl))
+        || (shift && (key == "delete" || key == "del" || key == "f10"))
+        || key == "contextmenu"
+    if !refused { return .None }
+    .Some("Using clipboard or context-menu shortcuts is not available in the CodeNomad browser. Use fill or fill_form to enter text and snapshot to read page text.")
+}
+
+/// OpenCode's URL wait pattern: globs (`*`) match the whole URL; plain text matches anywhere.
+pub fn matches_url(url: str, pattern: str) -> bool {
+    if !pattern.contains("*") { return url.contains(pattern) }
+    let parts = pattern.split("*")
+    let first = parts[0].clone()
+    let last = parts[parts.len() - 1].clone()
+    if !url.starts_with(first) || !url.ends_with(last) { return false }
+    let offset = first.len()
+    for i in 1..parts.len() - 1 {
+        let part = parts[i].clone()
+        if part.is_empty() { continue }
+        let found = url[offset..url.len()].find(part) ?? return false
+        offset += found + part.len()
+    }
+    offset + last.len() <= url.len()
+}
+
+/// At most `max` characters, and whether some were cut.
+pub fn clip(text: str, max: u64) -> (str, bool) {
+    let count: u64 = 0
+    let end: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) & 0xc0 != 0x80 {
+            if count == max { return (text[0..i].clone(), true) }
+            count += 1
+        }
+        end = i + 1
+    }
+    (text[0..end].clone(), false)
+}

@@ -1,0 +1,515 @@
+/// Local-view leases for the native browser attachment, and the channel each leased window reads its commands from.
+namespace cn.server.native_browser
+
+pub const HOLD_NS: u64 = 45_000_000_000
+/// How long a preview opened from another device waits for this computer's page.
+const PAGE_WAIT_NS: u64 = 2_000_000_000
+/// How long a browser call waits for a view: a conversation that just began to run can call before its lease arrives.
+const LEASE_WAIT_NS: u64 = 5_000_000_000
+const MAX_SESSIONS: u64 = 16
+const UNAVAILABLE: str = "Browser automation is unavailable in this host"
+/// Waits poll the registry: std has no condition variable a lock can be released into.
+const STEP_MS: i64 = 10
+
+/// The application window behind a view, as `developer.targets` names it, its computer and its project tab.
+pub struct Desktop {
+    pub window_instance: Option<str> = .None
+    pub computer: Option<str> = .None
+    /// The window's own key for the tab: two tabs can show one workspace.
+    pub tab: Option<str> = .None
+}
+
+/// What a window asks to hold.
+pub struct Target {
+    pub workspace: str
+    pub session: str
+    pub idle: bool = false
+    pub has_preview: Option<bool> = .None
+    pub desktop: Desktop
+    /// The window runs on this computer.
+    pub local: bool = false
+}
+
+pub enum Reply {
+    Ok { value: std.json.Value }
+    Error { message: str }
+}
+
+/// The one request a window has at a time.
+struct Call {
+    id: str
+    probe: bool
+    report_ownership: bool
+    open: bool
+    /// Until the window reads it.
+    request: Option<std.json.Value>
+    reply: Option<Reply>
+}
+
+struct Hold {
+    id: str
+    workspace: str
+    session: str
+    expires: u64
+    sequence: u64
+    idle: bool
+    replaced: bool
+    local: bool
+    desktop: Desktop
+    /// Names this lease's channel: another conversation or workspace under the same ID gets another.
+    window: u64
+    has_preview: bool
+    last_used: u64
+    call: Option<Call>
+}
+
+/// A conversation with an attachment, and the workspaces of its views, the latest first.
+struct Session { id: str, holders: Vec<str>, worker: u64 }
+
+pub struct Registry {
+    views: Vec<Hold>
+    sessions: Vec<Session>
+    /// Sessions that ran or had a preview: their attachment stays once no view holds it, so that OpenCode does not
+    /// take the browser from a conversation between two turns. The number orders those without a view by when the
+    /// last one left.
+    lasting: Vec<(str, Option<u64>)>
+    /// Since when no view holds anything: after a whole lease of it, no window is there to serve.
+    unheld: Option<u64>
+    closed: bool
+    sequence: u64
+    activity: u64
+    connections: Vec<Controls>
+    asks: Vec<Ask>
+}
+
+pub struct Holds { registry: std.sync.Mutex<Registry> }
+
+pub fn Registry.new() -> Registry {
+    Registry { views: [], sessions: [], lasting: [], unheld: .None, closed: false, sequence: 0, activity: 0, connections: [], asks: [] }
+}
+
+pub fn Holds.new() -> Holds { Holds { registry: std.sync.Mutex.new(Registry.new()) } }
+
+pub fn Holds.close(move h: Holds) {
+    let Holds { registry } = move h
+    let _ = registry.into_inner()
+}
+
+fn Registry.view_of(r: Registry, id: str) -> Option<u64> {
+    for i in 0..r.views.len() { if r.views[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Registry.window_of(r: Registry, window: u64) -> Option<u64> {
+    for i in 0..r.views.len() { if r.views[i].window == window { return .Some(i) } }
+    .None
+}
+
+fn Registry.session_of(r: Registry, session: str) -> Option<u64> {
+    for i in 0..r.sessions.len() { if r.sessions[i].id == session { return .Some(i) } }
+    .None
+}
+
+fn Registry.lasting_of(r: Registry, session: str) -> Option<u64> {
+    for i in 0..r.lasting.len() { if r.lasting[i].0 == session { return .Some(i) } }
+    .None
+}
+
+fn Registry.last(mut r: Registry, session: str) {
+    if r.lasting_of(session).is_none() { r.lasting.push((session.clone(), .None)) }
+}
+
+pub fn Registry.sync(mut r: Registry, now: u64) {
+    r.views.retain({ h => h.expires > now })
+    let since = r.unheld ?? now
+    r.unheld = if r.views.is_empty() { .Some(since) } else { .None }
+    let gone = r.unheld.is_some() && now >= since + HOLD_NS
+    let kept: Vec<Session> = []
+    for n in 0..r.sessions.len() {
+        let id = r.sessions[n].id.clone()
+        let holders: Vec<(str, u64)> = []
+        for h in r.views {
+            if h.session != id { continue }
+            let found = false
+            for e in mut holders {
+                if e.0 == h.workspace {
+                    found = true
+                    e.1 = std.num.min(e.1, h.sequence)
+                }
+            }
+            if !found { holders.push((h.workspace.clone(), h.sequence)) }
+        }
+        if holders.is_empty() {
+            // The attachment keeps the projects it last had; its worker sees nothing change.
+            let .Some(at) = r.lasting_of(id) else { continue }
+            if gone { continue }
+            if r.lasting[at].1.is_none() {
+                r.sequence += 1
+                r.lasting[at].1 = .Some(r.sequence)
+            }
+            kept.push(r.sessions[n].clone())
+            continue
+        }
+        if r.lasting_of(id) is .Some(at) { r.lasting[at].1 = .None }
+        holders.sort_by_key({ e => e.1 })
+        holders.reverse()
+        let session = r.sessions[n].clone()
+        session.holders = []
+        for e in holders { session.holders.push(e.0.clone()) }
+        kept.push(session)
+    }
+    r.sessions = kept
+    r.lasting.retain({ l => r.sessions.any({ s => s.id == l.0 }) })
+    while r.sessions.len() > MAX_SESSIONS && r.evict() {}
+}
+
+/// Gives up the attachment that has been without a view the longest.
+fn Registry.evict(mut r: Registry) -> bool {
+    let oldest: Option<(u64, str)> = .None
+    for l in r.lasting {
+        let .Some(left) = l.1 else { continue }
+        let older = if oldest is .Some(o) { left < o.0 } else { true }
+        if older { oldest = .Some((left, l.0.clone())) }
+    }
+    if oldest is .Some(o) { r.end(o.1) } else { false }
+}
+
+/// Closes an attachment no view holds.
+pub fn Registry.end(mut r: Registry, session: str) -> bool {
+    let .Some(at) = r.lasting_of(session) else { return false }
+    if r.lasting[at].1.is_none() { return false }
+    r.lasting.retain({ l => l.0 != session })
+    r.sessions.retain({ s => s.id != session })
+    true
+}
+
+/// Closes the unviewed attachments none of whose projects is open.
+pub fn Registry.close_without_project(mut r: Registry, open: str -> bool) {
+    let left: Vec<str> = []
+    for s in r.sessions { if !s.holders.any({ w => open(w) }) { left.push(s.id.clone()) } }
+    for session in left { let _ = r.end(session) }
+}
+
+/// Takes or renews a lease. False when another host or window replaced this view.
+pub fn Registry.put(mut r: Registry, id: str, body: Target, now: u64) -> Result<bool, str> {
+    if r.closed { return .Err(UNAVAILABLE) }
+    r.sync(now)
+    if r.view_of(id) is .Some(i) && r.views[i].session == body.session && r.views[i].workspace == body.workspace {
+        r.views[i].expires = now + HOLD_NS
+        r.views[i].idle = body.idle
+        r.views[i].local = body.local
+        r.views[i].desktop = body.desktop.clone()
+        if body.has_preview is .Some(has) { r.renew_preview(i, has) }
+        if !body.idle { r.last(body.session) }
+        return .Ok(!r.views[i].replaced)
+    }
+    let replaces_session = if r.view_of(id) is .Some(i) {
+        let previous = r.views[i].session.clone()
+        previous != body.session && r.session_of(previous).is_some() && !r.views.any({ h => h.id != id && h.session == previous })
+    } else {
+        false
+    }
+    // An attachment no view holds gives its place first; only then does work displace an idle view.
+    if r.sessions.len() >= MAX_SESSIONS && r.session_of(body.session).is_none() && !replaces_session && !r.evict() {
+        let victim: Option<(u64, str)> = .None
+        for h in r.views {
+            let session = h.session.clone()
+            let free = !body.idle && h.idle && r.session_of(session).is_some()
+                && !r.views.any({ o => o.session == session && !(o.idle && o.call.is_none() && !o.has_preview) })
+            let older = if victim is .Some(v) { h.sequence < v.0 } else { true }
+            if free && older { victim = .Some((h.sequence, session.clone())) }
+        }
+        let .Some(found) = victim else { return .Err("Too many attached browser sessions") }
+        r.views.retain({ h => h.session != found.1 })
+        r.lasting.retain({ l => l.0 != found.1 })
+        r.sync(now)
+    }
+    r.sequence += 1
+    if !body.idle { r.last(body.session) }
+    let hold = Hold {
+        id: id.clone(), workspace: body.workspace.clone(), session: body.session.clone(), expires: now + HOLD_NS,
+        sequence: r.sequence, idle: body.idle, replaced: false, local: body.local, desktop: body.desktop.clone(),
+        window: r.sequence, has_preview: body.has_preview ?? false, last_used: 0, call: .None,
+    }
+    if r.view_of(id) is .Some(i) { r.views[i] = hold } else { r.views.push(hold) }
+    .Ok(true)
+}
+
+fn Registry.renew_preview(mut r: Registry, i: u64, has_preview: bool) {
+    if r.views[i].call is .Some(call) && call.probe {
+        let kept = call.clone()
+        kept.report_ownership = false
+        r.views[i].call = .Some(kept)
+    }
+    r.views[i].has_preview = has_preview
+}
+
+/// Takes or renews a lease, starting the attachment of a session that has none.
+pub fn Holds.acquire(h: Holds, id: str, body: Target, now: u64) -> Result<(), str> {
+    h.registry.with({ mut r =>
+        let attach = match r.put(id, body, now) { .Ok(a) => a, .Err(why) => return .Err(why) }
+        if attach && r.session_of(body.session).is_none() {
+            for hold in mut r.views { if hold.session == body.session { hold.replaced = false } }
+            r.sequence += 1
+            r.sessions.push(Session { id: body.session.clone(), holders: [], worker: r.sequence })
+        }
+        r.sync(now)
+        .Ok(())
+    })
+}
+
+pub fn Holds.release(h: Holds, id: str, now: u64) {
+    h.registry.with({ mut r =>
+        r.views.retain({ v => v.id != id })
+        r.sync(now)
+    })
+}
+
+/// Expires leases and closes the attachments no view holds and no open project owns.
+pub fn Holds.sweep(h: Holds, open: str -> bool, now: u64) {
+    h.registry.with({ mut r =>
+        r.sync(now)
+        r.close_without_project(open)
+    })
+}
+
+/// The server stops: every channel and attachment ends, and no lease is taken any more.
+pub fn Holds.stop(h: Holds) {
+    h.registry.with({ mut r =>
+        r.closed = true
+        r.views.clear()
+        r.sessions.clear()
+        r.lasting.clear()
+    })
+}
+
+/// The sessions whose attachment a task must serve: each with its worker number.
+pub fn Holds.attachments(h: Holds) -> Vec<(str, u64)> {
+    h.registry.with({ r =>
+        let out: Vec<(str, u64)> = []
+        for s in r.sessions { out.push((s.id.clone(), s.worker)) }
+        out
+    })
+}
+
+pub fn Holds.session_of_worker(h: Holds, worker: u64) -> Option<str> {
+    for s in h.attachments() { if s.1 == worker { return .Some(s.0.clone()) } }
+    .None
+}
+
+/// The workspaces of this attachment's views; none once it is closed.
+pub fn Holds.holders(h: Holds, session: str, worker: u64) -> Option<Vec<str>> {
+    h.registry.with({ r =>
+        let .Some(i) = r.session_of(session) else { return .None }
+        if r.sessions[i].worker != worker { return .None }
+        .Some(r.sessions[i].holders.clone())
+    })
+}
+
+pub fn Holds.close_unviewed(h: Holds, session: str) -> bool { h.registry.with({ mut r => r.end(session) }) }
+
+/// Another window or host took the browser: its views wait until they hold something else.
+pub fn Holds.retire_replaced(h: Holds, session: str, worker: u64) {
+    h.registry.with({ mut r =>
+        let .Some(i) = r.session_of(session) else { return }
+        if r.sessions[i].worker != worker { return }
+        r.sessions.retain({ s => s.id != session })
+        for hold in mut r.views { if hold.session == session { hold.replaced = true } }
+    })
+}
+
+/// The channel of a live lease.
+pub fn Holds.channel(h: Holds, id: str, now: u64) -> Option<u64> {
+    h.registry.with({ r =>
+        let .Some(i) = r.view_of(id) else { return .None }
+        if r.views[i].expires <= now { return .None }
+        .Some(r.views[i].window)
+    })
+}
+
+/// A window that can serve a session.
+pub struct Candidate {
+    pub id: str
+    pub local: bool
+    pub desktop: Desktop
+    pub workspace: str
+    pub window: u64
+    pub has_preview: bool
+    pub last_used: u64
+}
+
+fn Holds.candidates(h: Holds, session: str, now: u64, take: Hold -> bool) -> Vec<Candidate> {
+    h.registry.with({ r =>
+        let found: Vec<(u64, Candidate)> = []
+        for v in r.views {
+            if v.expires <= now || v.session != session || !take(v) { continue }
+            found.push((v.sequence, Candidate {
+                id: v.id.clone(), local: v.local, desktop: v.desktop.clone(), workspace: v.workspace.clone(), window: v.window,
+                has_preview: v.has_preview, last_used: v.last_used,
+            }))
+        }
+        found.sort_by_key({ e => e.0 })
+        found.reverse()
+        let out: Vec<Candidate> = []
+        for e in found { out.push(e.1.clone()) }
+        out
+    })
+}
+
+/// The session's windows, the latest first.
+pub fn Holds.windows(h: Holds, session: str, owners: Vec<str>, now: u64) -> Vec<Candidate> {
+    h.candidates(session, now, { v => owners.contains(v.workspace) })
+}
+
+/// Whether a view holds `session`, waiting at most for one.
+pub fn Holds.view(h: Holds, session: str) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + LEASE_WAIT_NS
+    while true {
+        if !h.candidates(session, std.sys.Clock.now(), { _ => true }).is_empty() { return true }
+        if std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.millis(STEP_MS))
+    }
+    false
+}
+
+// ---- The channel
+
+/// Sends one request to a window and waits for its answer; `stop` gives the wait up.
+pub fn Holds.call(h: Holds, window: u64, method: str, params: std.json.Value, timeout_ns: u64, stop: () -> bool) -> Result<std.json.Value, str> needs { std.sys.Clock, std.sys.Random } {
+    let answers = h.call_all([window], method, params, timeout_ns, { => stop() })
+    answers[0].clone()
+}
+
+/// Asks several windows at once; each answer is where its window was.
+pub fn Holds.call_all(h: Holds, windows: Vec<u64>, method: str, params: std.json.Value, timeout_ns: u64, stop: () -> bool) -> Vec<Result<std.json.Value, str>> needs { std.sys.Clock, std.sys.Random } {
+    let deadline = std.sys.Clock.now() + timeout_ns
+    let wall = std.sys.Clock.wall().ns.to_u64() / 1_000_000
+    let probe = method == "browser.probe"
+    let open = method == "browser.execute" && string(member(params, "command"), "action") == .Some("open")
+    let ids: Vec<str> = []
+    let answers: Vec<Option<Result<std.json.Value, str>>> = []
+    for window in windows {
+        let id = new_id()
+        let request = record([
+            ("id", std.json.Value.Str { value: id.clone() }), ("method", std.json.Value.Str { value: method.clone() }),
+            ("params", params.clone()), ("deadline", std.json.Value.from_u64(wall + timeout_ns / 1_000_000)),
+        ])
+        let sent = h.registry.with({ mut r =>
+            let .Some(i) = r.window_of(window) else { return false }
+            if r.views[i].call.is_some() { return false }
+            r.views[i].call = .Some(Call {
+                id: id.clone(), probe, report_ownership: probe, open, request: .Some(request.clone()), reply: .None,
+            })
+            true
+        })
+        ids.push(id)
+        answers.push(if sent { .None } else { .Some(.Err("The browser window is unavailable or busy")) })
+    }
+    defer h.forget(windows, ids)
+    while true {
+        let waiting = false
+        for i in 0..windows.len() {
+            if answers[i].is_some() { continue }
+            answers[i] = h.reply(windows[i], ids[i])
+            waiting = waiting || answers[i].is_none()
+        }
+        if !waiting || std.sys.Clock.now() >= deadline || stop() { break }
+        std.sys.Clock.sleep(std.time.millis(STEP_MS))
+    }
+    let out: Vec<Result<std.json.Value, str>> = []
+    for answer in answers { out.push(if answer is .Some(a) { a.clone() } else { .Err("The browser window did not answer in time") }) }
+    out
+}
+
+/// None while the window has not answered.
+fn Holds.reply(h: Holds, window: u64, id: str) -> Option<Result<std.json.Value, str>> {
+    h.registry.with({ r =>
+        let released: Option<Result<std.json.Value, str>> = .Some(.Err("The browser window released this conversation"))
+        let .Some(i) = r.window_of(window) else { return released }
+        let .Some(call) = r.views[i].call else { return released }
+        if call.id != id { return released }
+        match call.reply {
+            .Some(.Ok(value)) => .Some(.Ok(value.clone())),
+            .Some(.Error { message }) => .Some(.Err(message.clone())),
+            .None => .None,
+        }
+    })
+}
+
+fn Holds.forget(h: Holds, windows: Vec<u64>, ids: Vec<str>) {
+    h.registry.with({ mut r =>
+        for n in 0..ids.len() {
+            let .Some(i) = r.window_of(windows[n]) else { continue }
+            if r.views[i].call is .Some(call) && call.id == ids[n] { r.views[i].call = .None }
+        }
+    })
+}
+
+/// What a window reads next: its request, nothing yet, or the end of its lease.
+pub enum Delivery {
+    Request { value: std.json.Value }
+    Waiting
+    Gone
+}
+
+pub fn Holds.take_request(h: Holds, window: u64) -> Delivery {
+    h.registry.with({ mut r =>
+        let .Some(i) = r.window_of(window) else { return .Gone }
+        let .Some(call) = r.views[i].call else { return .Waiting }
+        let .Some(request) = call.request else { return .Waiting }
+        let value = request.clone()
+        let taken = call.clone()
+        taken.request = .None
+        r.views[i].call = .Some(taken)
+        .Request { value }
+    })
+}
+
+/// Takes the window's answer. False when nothing waits for it.
+pub fn Holds.answer(h: Holds, window: u64, id: str, reply: Reply) -> bool {
+    h.registry.with({ mut r =>
+        let .Some(i) = r.window_of(window) else { return false }
+        let .Some(call) = r.views[i].call else { return false }
+        if call.id != id || call.request.is_some() || call.reply.is_some() { return false }
+        let answered = call.clone()
+        answered.reply = .Some(reply.clone())
+        if reply is .Ok(value) {
+            if !answered.probe {
+                r.activity += 1
+                r.views[i].last_used = r.activity
+            }
+            if answered.open || (answered.report_ownership && flag(value, "available")) {
+                r.views[i].has_preview = true
+            } else if answered.report_ownership && member(value, "hasPreview").as_bool() is .Some(has) {
+                r.views[i].has_preview = has
+            }
+        }
+        r.views[i].call = .Some(answered)
+        true
+    })
+}
+
+/// The page this computer's application shows for `session`, if it has one.
+pub fn Holds.open_page(h: Holds, session: str) -> Option<str> needs { std.sys.Clock, std.sys.Random } {
+    let windows = h.candidates(session, std.sys.Clock.now(), { v => v.local })
+    let deadline = std.sys.Clock.now() + PAGE_WAIT_NS
+    for candidate in windows {
+        let params = record([
+            ("sessionID", std.json.Value.Str { value: session.clone() }),
+            ("workspaceIDs", list([std.json.Value.Str { value: candidate.workspace.clone() }])),
+        ])
+        // An agent's command may hold the window for a moment.
+        while std.sys.Clock.now() < deadline {
+            let shown = h.call(candidate.window, "browser.probe", params, deadline.saturating_sub(std.sys.Clock.now()), { => false })
+            if shown is .Ok(page) {
+                let url = string(page, "url") ?? ""
+                if flag(page, "available") && member(page, "proxied").as_bool() == .Some(false) && url.starts_with("http") {
+                    return .Some(url)
+                }
+                break
+            }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    .None
+}

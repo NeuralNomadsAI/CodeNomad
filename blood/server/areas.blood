@@ -6,6 +6,7 @@ pub struct App {
     pub launch: Launch
     pub stopping: std.sync.WaitFlag
     pub previews: previews.Previews
+    pub native_browser: native_browser.Holds
     priv peers: std.sync.Mutex<Vec<Peer>>
     pub open: cn.server.workspaces.Open
     pub temporary: cn.server.temporary_workspaces.Temporary
@@ -19,6 +20,7 @@ pub fn App.new(launch: Launch) -> App {
         launch: launch.clone(),
         stopping: std.sync.WaitFlag.new(),
         previews: previews.Previews.new(),
+        native_browser: native_browser.Holds.new(),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
         open: cn.server.workspaces.Open.new(),
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.root),
@@ -33,6 +35,7 @@ pub fn App.close(move app: App) {
         launch: _,
         stopping,
         previews,
+        native_browser,
         peers,
         open,
         temporary,
@@ -47,6 +50,7 @@ pub fn App.close(move app: App) {
     releases.close()
     stopping.close()
     previews.close()
+    native_browser.close()
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
 }
 
@@ -54,6 +58,7 @@ pub fn App.close(move app: App) {
 fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
     if previews.route(app, mut ex)? { return true }
     if meta.route(app, mut ex)? { return true }
+    if native_browser.route(app, mut ex)? { return true }
     if sidecars.route(app, mut ex)? { return true }
     if service.route(app, mut ex)? { return true }
     if temporary_workspaces.route(app, mut ex)? { return true }

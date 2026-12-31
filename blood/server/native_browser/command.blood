@@ -1,0 +1,204 @@
+/// From an agent's browser action to the command of the window that shows the page.
+namespace cn.server.native_browser
+
+pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024
+const MAX_SCRIPT_UNITS: u64 = 100_000
+const URL_GUIDANCE: str = "Pass a credential-free HTTP(S) URL as url."
+
+/// The outcome to report instead of a command.
+pub struct Refused { outcome: std.json.Value }
+
+priv fn refused(message: str) -> Refused { Refused { outcome: failure("operation_failed", message) } }
+
+pub fn clean_ref(raw: str) -> str {
+    let at: u64 = 0
+    while at < raw.len() && raw.byte(at) == 64 { at += 1 }
+    raw[at..raw.len()].clone()
+}
+
+/// The inputs an action takes, besides `type` and `tabID`; none for an action this browser lacks.
+pub fn fields(kind: str) -> Option<Vec<str>> {
+    let names = match kind {
+        "tabs.list" | "tabs.focus" | "tabs.close" | "back" | "forward" | "reload" | "screenshot" => "",
+        "tabs.open" => "url focus",
+        "navigate" => "url",
+        "snapshot" => "ref maxChars maxLines",
+        "find" => "text maxChars maxLines",
+        "evaluate" => "script expression code ref frameID",
+        "click" | "hover" => "ref",
+        "files.upload" => "ref paths",
+        "drag" => "from to",
+        "fill" => "ref text",
+        "fill_form" => "fields",
+        "select" => "ref values",
+        "check" => "ref checked",
+        "press" => "key",
+        "scroll" => "deltaX deltaY",
+        "wait" => "condition text url timeoutMs",
+        "console" => "level limit",
+        "network.list" => "urlContains resourceType limit",
+        "network.get" => "id includeBody includeResponseBody maxBodyChars",
+        _ => return .None,
+    }
+    .Some(names.split(" "))
+}
+
+pub fn default_option(key: str, value: std.json.Value) -> bool {
+    match key {
+        "focus" => value.as_bool() == .Some(true),
+        "ignoreCache" | "interactive" | "boxes" | "fullPage" => value.as_bool() == .Some(false),
+        "format" => value.as_str() == .Some("png"),
+        "button" => value.as_str() == .Some("left"),
+        "count" => value.as_u64() == .Some(1),
+        "modifiers" => value.is_array() && value.len() == 0,
+        _ => false,
+    }
+}
+
+/// `tabs.open` without an address shows the tab's preview as the application's button does.
+pub fn reveals(kind: str, action: std.json.Value) -> bool {
+    let url = member(action, "url")
+    kind == "tabs.open" && (url.is_null() || url.as_str() == .Some("about:blank"))
+}
+
+pub fn command(kind: str, action: std.json.Value, files: std.json.Value) -> std.json.Value fails { Refused } {
+    if reveals(kind, action) { return record([("action", jstr("open"))]) }
+    match kind {
+        "tabs.open" | "navigate" => {
+            let bad = Refused { outcome: unavailable("browser.$kind without an allowed URL", URL_GUIDANCE) }
+            let .Some(url) = string(action, "url") else { fail bad }
+            if !allowed_url(url) { fail bad }
+            record([("action", jstr(if kind == "tabs.open" { "open" } else { kind })), ("url", jstr(url))])
+        }
+        "snapshot" | "find" => {
+            let out: Vec<(str, std.json.Value)> = [("action", jstr("snapshot"))]
+            if string(action, "ref") is .Some(r) { out.push(("ref", jstr(clean_ref(r)))) }
+            if kind == "find" {
+                let query = string(action, "text") ?? ""
+                if query.is_empty() { fail refused("find requires text.") }
+                out.push(("query", jstr(query)))
+            }
+            let budget = member(action, "maxChars").as_u64() ?? 0
+            out.push(("budget", std.json.Value.from_u64(std.num.min(if budget > 0 { budget } else { 20_000 }, 100_000))))
+            record(out)
+        }
+        "back" | "forward" | "reload" | "screenshot" => record([("action", jstr(kind))]),
+        "evaluate" => evaluate_command(action)?,
+        "click" => record([("action", jstr("click")), ("ref", jstr(required_ref(action, "ref", "click requires ref.")?)), ("noFilePicker", jbool(true))]),
+        // OpenCode authorizes the paths and reads the files into `files`: never open `paths` here.
+        "files.upload" => {
+            let reference = required_ref(action, "ref", "files.upload requires a file input ref.")?
+            let sent = upload_files(member(action, "paths"), files)?
+            record([("action", jstr("upload")), ("ref", jstr(reference)), ("files", sent)])
+        }
+        "hover" => record([("action", jstr("hover")), ("ref", jstr(required_ref(action, "ref", "hover requires ref.")?))]),
+        "drag" => {
+            let from = required_ref(action, "from", "drag requires from and to.")?
+            let to = required_ref(action, "to", "drag requires from and to.")?
+            record([("action", jstr("drag")), ("ref", jstr(from)), ("to", jstr(to))])
+        }
+        "fill" => {
+            let reference = required_ref(action, "ref", "fill requires ref and text.")?
+            let .Some(text) = string(action, "text") else { fail refused("fill requires ref and text.") }
+            record([("action", jstr("type")), ("ref", jstr(reference)), ("text", jstr(text)), ("clear", jbool(true))])
+        }
+        "select" => {
+            let reference = required_ref(action, "ref", "select requires ref and values.")?
+            let values = member(action, "values")
+            if !values.is_array() { fail refused("select requires ref and values.") }
+            record([("action", jstr("select")), ("ref", jstr(reference)), ("values", as_texts(values)), ("byValue", jbool(true))])
+        }
+        "press" => {
+            let key = string(action, "key") ?? ""
+            if key.is_empty() { fail refused("press requires key.") }
+            record([("action", jstr("press")), ("key", jstr(key))])
+        }
+        "scroll" => record([
+            ("action", jstr("scroll")),
+            ("delta", record([("x", number(action, "deltaX")), ("y", number(action, "deltaY"))])),
+        ]),
+        _ => fail Refused { outcome: unsupported(kind) },
+    }
+}
+
+priv fn number(v: std.json.Value, key: str) -> std.json.Value { std.json.Value.from_f64(member(v, key).as_f64() ?? 0.0) }
+
+/// Each value as text: strings as they are, anything else as its JSON.
+pub fn as_texts(values: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for value in cn.server.settings.items_of(values) { out.push(jstr(value.as_str() ?? value.encode())) }
+    list(out)
+}
+
+priv fn allowed_url(url: str) -> bool {
+    try {
+        let parsed = std.url.parse(url)?
+        (parsed.scheme == "http" || parsed.scheme == "https") && parsed.userinfo.is_empty()
+    } catch {
+        std.Malformed { .. } => false
+    }
+}
+
+priv fn required_ref(action: std.json.Value, key: str, message: str) -> str fails { Refused } {
+    let reference = clean_ref(string(action, key) ?? "")
+    if reference.is_empty() { fail refused(message) }
+    reference
+}
+
+priv fn upload_files(paths: std.json.Value, files: std.json.Value) -> std.json.Value fails { Refused } {
+    let invalid = refused("OpenCode did not provide the requested upload files.")
+    let wanted = cn.server.settings.items_of(paths)
+    if wanted.is_empty() || wanted.len() > 8 || wanted.any({ p => !p.is_str() }) { fail invalid }
+    let given = cn.server.settings.items_of(files)
+    if given.len() != wanted.len() { fail invalid }
+    let remaining = MAX_FILE_BYTES
+    let out: Vec<std.json.Value> = []
+    let too_large = refused("The selected upload files exceed 5 MiB in total.")
+    for file in given {
+        let name = string(file, "name") ?? ""
+        if name.is_empty() || name.len() > 2048 { fail invalid }
+        let .Some(data) = string(file, "data") else { fail invalid }
+        if data.len() > (remaining + 2) / 3 * 4 { fail too_large }
+        let size = try { std.enc.base64_decode_vec(data, .Standard)?.len() } catch { std.Malformed { .. } => fail invalid }
+        if size > remaining { fail too_large }
+        remaining -= size
+        out.push(record([("name", jstr(name)), ("data", jstr(data))]))
+    }
+    list(out)
+}
+
+priv fn evaluate_command(action: std.json.Value) -> std.json.Value fails { Refused } {
+    let script: Option<str> = .None
+    for field in ["script", "expression", "code"] {
+        let value = member(action, field)
+        if value.is_null() { continue }
+        let .Some(source) = value.as_str() else { fail refused("evaluate requires a JavaScript string.") }
+        if script is .Some(previous) && previous != source {
+            fail refused("Conflicting script, expression or code. Pass one script to evaluate.")
+        }
+        script = .Some(source)
+    }
+    let .Some(source) = script else { fail refused("evaluate requires script.") }
+    if cn.server.direct.utf16_len(source) > MAX_SCRIPT_UNITS {
+        fail refused("The JavaScript script exceeds 100,000 UTF-16 code units.")
+    }
+    if !member(action, "frameID").is_null() {
+        fail Refused { outcome: unavailable("browser.evaluate with frameID", "In a direct Windows Rune (WebView2) preview, omit frameID to evaluate in the main page or on a ref. Use snapshot or find to inspect the page.") }
+    }
+    let out: Vec<(str, std.json.Value)> = [("action", jstr("evaluate")), ("script", jstr(source))]
+    let wanted = member(action, "ref")
+    if !wanted.is_null() {
+        let .Some(raw) = wanted.as_str() else { fail refused("evaluate requires a valid ref.") }
+        let reference = if raw.starts_with("@") { raw[1..raw.len()].clone() } else { raw.clone() }
+        if !element_ref(reference) { fail refused("evaluate requires a valid ref. Use an element ref from a snapshot.") }
+        out.push(("ref", jstr(reference)))
+    }
+    record(out)
+}
+
+/// `e` and a positive number that fits 64 bits.
+priv fn element_ref(reference: str) -> bool {
+    if reference.len() < 2 || !reference.starts_with("e") || reference.byte(1) == 48 { return false }
+    for i in 1..reference.len() { if !std.text.is_ascii_digit(reference.byte(i)) { return false } }
+    try { let _ = std.num.parse_u64(reference[1..reference.len()])?; true } catch { _ => false }
+}

@@ -1,0 +1,234 @@
+/// The browser against a fake window and a fake OpenCode.
+namespace cn.server.native_browser
+
+const PERIOD_NS: u64 = 45_000_000_000
+
+/// What the fake window shows and the fake daemon saw.
+priv struct World {
+    url: str = "https://example.test/start"
+    witness: str = "witness:1"
+    checked: bool = false
+    /// An application without the newer actions.
+    older: bool = false
+    executed: Vec<str> = []
+    rpc: Vec<(str, str)> = []
+    attach_answer: str = ""
+    command: str = ""
+}
+
+priv layer FakeHost(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host needs { std.sys.Clock, std.tasks.Tasks } {
+    fn connection() -> u64 { 1 }
+    fn version(connection: u64) -> Option<str> { .Some("2.6.7") }
+    fn directory(connection: u64, session: str) -> Option<str> { .Some("/project") }
+    fn rpc(connection: u64, directory: str, method: str, body: str, timeout_ms: u64, max_bytes: u64) -> Option<(u16, str)> {
+        std.sync.Shared.with_mutex(cell, { mut w => w.rpc.push((method.clone(), body.clone())) })
+        if method == "attach" {
+            // Holds the call as OpenCode does, until the test ends the attachment or the server gives it up.
+            for _ in 0..2000 {
+                let answer = std.sync.Shared.with_mutex(cell, { mut w => w.attach_answer.clone() })
+                if !answer.is_empty() { return .Some((200, r#"{"output":"%answer"}"#.replace("%answer", answer))) }
+                try { std.tasks.sleep(std.time.millis(5))? } catch { std.tasks.Cancelled { .. } => break }
+            }
+            return .None
+        }
+        if method == "command" { return .Some((200, r#"{"output":%command}"#.replace("%command", std.sync.Shared.with_mutex(cell, { mut w => w.command.clone() })))) }
+        .Some((200, "{}"))
+    }
+    fn owners(holders: Vec<str>, directory: str) -> Vec<str> { holders.clone() }
+    fn workspaces() -> Vec<str> { ["w"] }
+    fn last_tab(session: str) -> Option<str> { .None }
+    fn ask_windows(method: str, params: str) -> Vec<str> { [] }
+}
+
+priv fn world() -> std.sync.Shared<std.sync.Mutex<World>> { std.sync.Shared.new_mutex(World {}) }
+
+priv fn probe_answer(w: World) -> std.json.Value {
+    record([
+        ("available", std.json.Value.Bool { value: true }), ("owns", std.json.Value.Bool { value: true }),
+        ("target", std.json.Value.Str { value: w.witness.clone() }), ("registration", std.json.Value.Str { value: "guest" }),
+        ("url", std.json.Value.Str { value: w.url.clone() }), ("title", std.json.Value.Str { value: "Example" }),
+        ("canGoBack", std.json.Value.Bool { value: true }),
+    ])
+}
+
+priv fn execute(mut w: World, command: std.json.Value) -> Reply {
+    w.executed.push(command.encode())
+    let action = string(command, "action") ?? ""
+    let reference = string(command, "ref") ?? ""
+    let state = if w.checked { "checked" } else { "unchecked" }
+    if w.older && (action == "press" || action == "screenshot") { return .Error { message: "This browser action is not supported on this platform" } }
+    if action == "click" && reference == "e_stale" { return .Error { message: "Unknown or stale ref in this preview" } }
+    if action == "click" && reference == "e_file" { return .Error { message: "e_file opens a native file picker, which agent actions cannot use" } }
+    if action == "click" && reference == "e_link" {
+        w.url = "https://example.test/next"
+        w.witness = "witness:2"
+        return .Ok { value: doc(r#"{"url":"https://example.test/start","pageChanged":true}"#) }
+    }
+    if action == "click" { w.checked = true }
+    if action == "wait" && string(command, "text") == .Some("missing") { return .Error { message: "\"missing\" did not appear within 50 ms" } }
+    let text = match action {
+        "snapshot" => r#"{"snapshot":"- checkbox \"Agree\" [e_box] %state"}"#.replace("%state", state),
+        "checked" => "{\"checked\":${w.checked}}",
+        "evaluate" => if string(command, "script") == .Some("large") { r#"{"value":"%big"}"#.replace("%big", "a".repeat(100 * 1024)) } else { r#"{"value":{"seen":"%ref"}}"#.replace("%ref", reference) },
+        "back" | "forward" | "reload" | "open" | "navigate" => r#"{"registration":"guest","target":"%witness"}"#.replace("%witness", w.witness),
+        "screenshot" => r#"{"image":{"mime":"image/png","data":"iVBORw0KGgo="}}"#,
+        "diagnostics" => r#"{"epoch":"1:1","next":2,"more":false,"contexts":[{"id":1,"page":true}],"events":[{"method":"Runtime.consoleAPICalled","params":{"executionContextId":1,"type":"warning","args":[{"value":"heads up"}]}},{"method":"Network.requestWillBeSent","params":{"requestId":"q","timestamp":1.0,"wallTime":100.0,"type":"Fetch","request":{"url":"https://example.test/api","method":"GET","headers":{}}}},{"method":"Network.responseReceived","params":{"requestId":"q","response":{"status":200,"mimeType":"application/json","headers":{}}}},{"method":"Network.loadingFinished","params":{"requestId":"q","timestamp":1.05}}]}"#,
+        "response-body" => r#"{"body":"{\"ok\":true}","base64Encoded":false}"#,
+        _ => "{}",
+    }
+    .Ok { value: doc(text) }
+}
+
+/// Serves a lease's channel as the application does, until it is released.
+priv fn serve_window(h: Holds, window: u64, move cell: std.sync.Shared<std.sync.Mutex<World>>) needs { std.sys.Clock } {
+    while true {
+        match h.take_request(window) {
+            .Gone => break,
+            .Waiting => std.sys.Clock.sleep(std.time.millis(1)),
+            .Request { value } => {
+                let reply = std.sync.Shared.with_mutex(cell, { mut w =>
+                    if string(value, "method") == .Some("browser.probe") {
+                        Reply.Ok { value: probe_answer(w) }
+                    } else {
+                        execute(mut w, member(member(value, "params"), "command"))
+                    }
+                })
+                let _ = h.answer(window, string(value, "id") ?? "", reply)
+            }
+        }
+    }
+    cell.release_mutex()
+}
+
+priv fn hold(h: Holds) -> u64 needs { std.sys.Clock } {
+    let target = Target { workspace: "w", session: "s", desktop: Desktop {}, local: true }
+    let _ = h.acquire("a", target, std.sys.Clock.now())
+    h.channel("a", std.sys.Clock.now()) ?? 0
+}
+
+priv fn act(mut t: Tab, h: Holds, action: str) -> std.json.Value needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    t.run(h, doc(r#"{"action":%action}"#.replace("%action", action)), ["w"])
+}
+
+priv fn code(outcome: std.json.Value) -> str { string(outcome, "code") ?? (string(outcome, "type") ?? "") }
+
+priv fn value_of(outcome: std.json.Value) -> std.json.Value { member(member(outcome, "result"), "value") }
+
+test "commands reach the verified workspace and never retarget a stale one" {
+    let cell = world()
+    defer cell.release_mutex()
+    provide { cn.server.Machine, FakeHost(cell.share()) } {
+        let h = Holds.new()
+        defer h.close()
+        let window = hold(h)
+        scope {
+            let server = fork { serve_window(h, window, cell.share()) }
+            let t = Tab.new("s")
+            assert code(act(mut t, h, r#"{"type":"tabs.open","url":"https://example.test/"}"#)) == "success"
+            assert code(t.run(h, doc(r#"{"action":{"type":"snapshot"},"generation":0}"#), ["w"])) == "document_changed"
+            assert code(act(mut t, h, r#"{"type":"navigate","tabID":"retired","url":"https://example.test/"}"#)) == "operation_failed"
+            assert code(act(mut t, h, r#"{"type":"tabs.open","url":"https://u:p@example.test/"}"#)) == "unsupported"
+            assert code(t.run(h, doc(r#"{"action":{"type":"snapshot"}}"#), ["other"])) == "operation_failed"
+            h.release("a", std.sys.Clock.now())
+            server.join_ok()
+        }
+        let executed = std.sync.Shared.with_mutex(cell, { mut w => w.executed.clone() })
+        assert executed == [r#"{"action":"open","url":"https://example.test/"}"#]
+    }
+}
+
+test "interactive commands, waits, readouts and refusals behave as OpenCode's" {
+    let cell = world()
+    defer cell.release_mutex()
+    provide { cn.server.Machine, FakeHost(cell.share()) } {
+        let h = Holds.new()
+        defer h.close()
+        let window = hold(h)
+        scope {
+            let server = fork { serve_window(h, window, cell.share()) }
+            let t = Tab.new("s")
+            assert code(act(mut t, h, r#"{"type":"check","ref":"@e_box","checked":true}"#)) == "success"
+            assert code(act(mut t, h, r#"{"type":"fill_form","fields":[{"type":"text","ref":"e1","value":"Elodie"},{"type":"select","ref":"e2","values":["o"]},{"type":"check","ref":"e_box","checked":true}]}"#)) == "success"
+            let tab = value_of(act(mut t, h, r#"{"type":"tabs.list"}"#))
+            let id = string(tab, "focusedTabID") ?? ""
+            let script = r#"{"type":"evaluate","tabID":"%id","script":"el => el.id","ref":"@e4"}"#.replace("%id", id)
+            assert member(value_of(act(mut t, h, script)), "value").encode() == r#"{"seen":"e4"}"#
+            assert code(act(mut t, h, r#"{"type":"evaluate","tabID":"%id","script":"large"}"#.replace("%id", id))) == "operation_failed"
+            for action in [
+                r#"{"type":"hover","ref":"@e1"}"#, r#"{"type":"drag","from":"e1","to":"e2"}"#, r#"{"type":"fill","ref":"e1","text":"hi"}"#,
+                r#"{"type":"select","ref":"e2","values":["a"]}"#, r#"{"type":"scroll","deltaY":120}"#, r#"{"type":"press","key":"Enter"}"#,
+                r#"{"type":"back"}"#, r#"{"type":"reload"}"#, r#"{"type":"wait","condition":"load"}"#,
+                r#"{"type":"wait","condition":"url","url":"**/start"}"#, r#"{"type":"wait","condition":"text","text":"Agree"}"#,
+            ] {
+                assert code(act(mut t, h, action)) == "success"
+            }
+            assert code(act(mut t, h, r#"{"type":"wait","condition":"text","text":"missing","timeoutMs":50}"#)) == "condition_unmet"
+            assert code(act(mut t, h, r#"{"type":"click","ref":"e_stale"}"#)) == "stale_ref"
+            let picker = act(mut t, h, r#"{"type":"click","ref":"e_file"}"#)
+            assert (string(picker, "message") ?? "").contains("native file picker")
+            let shot = act(mut t, h, r#"{"type":"screenshot"}"#)
+            assert string(cn.server.settings.items_of(member(member(shot, "result"), "files"))[0], "mime") == .Some("image/png")
+            let messages = cn.server.settings.items_of(member(value_of(act(mut t, h, r#"{"type":"console"}"#)), "messages"))
+            assert string(messages[0], "text") == .Some("heads up")
+            let requests = cn.server.settings.items_of(member(value_of(act(mut t, h, r#"{"type":"network.list"}"#)), "requests"))
+            let request = string(requests[0], "id") ?? ""
+            let got = value_of(act(mut t, h, r#"{"type":"network.get","id":"%id","includeBody":true}"#.replace("%id", request)))
+            assert string(member(got, "responseBody"), "text") == .Some(r#"{"ok":true}"#)
+            // A click that moves the page on is a success, and the claim on the old document no longer holds.
+            let before = doc(r#"{"action":{"type":"snapshot"}}"#)
+            let read = t.run(h, before, ["w"])
+            let claim = t.claim(before, read)
+            assert code(act(mut t, h, r#"{"type":"click","ref":"e_link"}"#)) == "success"
+            assert claim is .Some(c) && !t.retains(c)
+            std.sync.Shared.with_mutex(cell, { mut w => w.older = true })
+            for action in [r#"{"type":"press","key":"Enter"}"#, r#"{"type":"screenshot"}"#] {
+                assert code(act(mut t, h, action)) == "unsupported"
+            }
+            h.release("a", std.sys.Clock.now())
+            server.join_ok()
+        }
+    }
+}
+
+test "the attachment publishes its pages, runs a command and leaves when another host takes over" {
+    let cell = world()
+    defer cell.release_mutex()
+    std.sync.Shared.with_mutex(cell, { mut w => w.command = r#"{"action":{"type":"tabs.list"}}"# })
+    provide { cn.server.Machine, FakeHost(cell.share()) } {
+        let h = Holds.new()
+        defer h.close()
+        let window = hold(h)
+        let worker = h.attachments()[0].1
+        scope {
+            let server = fork { serve_window(h, window, cell.share()) }
+            let task = fork { serve_attachment(h, worker) }
+            let connection = sent_to(cell, "attach", 1)
+            h.control(1, doc(r#"{"type":"command","connectionID":"%id","requestID":"r1"}"#.replace("%id", connection)))
+            let _ = sent_to(cell, "result", 1)
+            let listed = call_preview(h, "s", doc(r#"{"action":"targets"}"#), { => false })
+            h.control(1, doc(r#"{"type":"attached","connectionID":"%id"}"#.replace("%id", connection)))
+            let asked = call_preview(h, "s", doc(r#"{"action":"targets"}"#), { => false })
+            std.sync.Shared.with_mutex(cell, { mut w => w.attach_answer = "replaced" })
+            task.join_ok()
+            assert listed is .Ok(_)
+            assert asked is .Ok(text) && text.contains(r#""page":{"tabID":"tab_"#)
+            h.release("a", std.sys.Clock.now())
+            server.join_ok()
+        }
+        assert h.attachments().is_empty()
+        let calls = std.sync.Shared.with_mutex(cell, { mut w => w.rpc.map({ c => c.0.clone() }) })
+        assert calls.contains("state")
+        let result = std.sync.Shared.with_mutex(cell, { mut w => w.rpc.filter({ c => c.0 == "result" }) })
+        assert result[0].1.contains(r#""outcome":{"type":"success""#)
+    }
+}
+
+/// The connection ID of the `count`th call of `method`, once made.
+priv fn sent_to(cell: std.sync.Shared<std.sync.Mutex<World>>, method: str, count: u64) -> str needs { std.sys.Clock } {
+    for _ in 0..1000 {
+        let found = std.sync.Shared.with_mutex(cell, { mut w => w.rpc.filter({ c => c.0 == method }) })
+        if found.len() >= count { return string(member(doc(found[count - 1].1), "input"), "connectionID") ?? "" }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    ""
+}

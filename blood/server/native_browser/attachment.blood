@@ -1,0 +1,470 @@
+/// One task per attached conversation: it holds OpenCode's browser for it and runs what OpenCode sends.
+namespace cn.server.native_browser
+
+const RETRY_MS: u64 = 2_000
+const UNAVAILABLE_RETRY_MS: u64 = 15_000
+const IDLE_MS: i64 = 20
+/// OpenCode versions before this one attach, but their blanket grant overrides a configured browser deny.
+const MINIMUM: [u64; 3] = [2, 6, 7]
+const QUEUE: u64 = 64
+const SEEN: u64 = 256
+
+pub enum Control {
+    Attached
+    Command { id: str }
+    /// What `codenomad.preview` asks.
+    Explicit { ticket: u64 }
+}
+
+/// The events of one attached connection.
+pub struct Controls {
+    id: str
+    session: str
+    connection: u64
+    queue: Vec<Control>
+    attached: bool
+    seen: Vec<str>
+    active: Vec<str>
+    cancelled: Vec<str>
+    overflow: bool
+}
+
+/// What `codenomad.preview` asks of a conversation's pages: to open one on a window, else to list them.
+pub struct Ask {
+    ticket: u64
+    connection: str
+    open: Option<(str, std.json.Value)>
+    answer: Option<Result<std.json.Value, str>>
+}
+
+fn Registry.controls_of(r: Registry, id: str) -> Option<u64> {
+    for i in 0..r.connections.len() { if r.connections[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Registry.enqueue(mut r: Registry, i: u64, control: Control) {
+    if r.connections[i].queue.len() >= QUEUE { r.connections[i].overflow = true } else { r.connections[i].queue.push(control.clone()) }
+}
+
+pub fn Holds.register(h: Holds, id: str, session: str, connection: u64) {
+    h.registry.with({ mut r =>
+        r.connections.push(Controls {
+            id: id.clone(), session: session.clone(), connection, queue: [], attached: false, seen: [], active: [], cancelled: [],
+            overflow: false,
+        })
+    })
+}
+
+pub fn Holds.unregister(h: Holds, id: str) {
+    h.registry.with({ mut r =>
+        r.connections.retain({ c => c.id != id })
+        // Whoever asked learns that the attachment changed.
+        r.asks.retain({ a => a.connection != id || a.answer.is_some() })
+    })
+}
+
+/// An `rpc.experimental.browser.control` event of `connection`.
+pub fn Holds.control(h: Holds, connection: u64, data: std.json.Value) {
+    let id = try { std.Uuid.parse(string(data, "connectionID") ?? "")?.text() } catch { std.Malformed { .. } => return }
+    let kind = string(data, "type") ?? ""
+    let request = string(data, "requestID") ?? ""
+    h.registry.with({ mut r =>
+        let .Some(i) = r.controls_of(id) else { return }
+        if r.connections[i].connection != connection { return }
+        if kind == "attached" {
+            if !r.connections[i].attached {
+                r.connections[i].attached = true
+                r.enqueue(i, .Attached)
+            }
+            return
+        }
+        if request.is_empty() || request.len() > 256 { return }
+        if kind == "command" && !r.connections[i].seen.contains(request) {
+            r.connections[i].seen.push(request.clone())
+            if r.connections[i].seen.len() > SEEN { r.connections[i].seen.drop_front(1) }
+            r.connections[i].active.push(request.clone())
+            r.enqueue(i, .Command { id: request.clone() })
+        } else if kind == "cancel" && r.connections[i].active.contains(request) {
+            r.connections[i].cancelled.push(request.clone())
+        }
+    })
+}
+
+/// The next control of a connection, and whether its queue overflowed.
+pub fn Holds.next_control(h: Holds, id: str) -> (Option<Control>, bool) {
+    h.registry.with({ mut r =>
+        let .Some(i) = r.controls_of(id) else { return (.None, false) }
+        if r.connections[i].queue.is_empty() { return (.None, r.connections[i].overflow) }
+        let first = r.connections[i].queue[0].clone()
+        r.connections[i].queue.drop_front(1)
+        (.Some(first), r.connections[i].overflow)
+    })
+}
+
+/// Whether OpenCode cancelled the command being run.
+pub fn Holds.cancelled(h: Holds, command: str) -> bool {
+    if command.is_empty() { return false }
+    h.registry.with({ r => r.connections.any({ c => c.cancelled.contains(command) }) })
+}
+
+fn Holds.done(h: Holds, id: str, command: str) {
+    h.registry.with({ mut r =>
+        let .Some(i) = r.controls_of(id) else { return }
+        r.connections[i].active.retain({ a => a != command })
+        r.connections[i].cancelled.retain({ a => a != command })
+    })
+}
+
+/// Queues a question for the task that owns `session`'s pages; none while no connection is attached.
+pub fn Holds.ask(h: Holds, session: str, open: Option<(str, std.json.Value)>) -> Option<Result<u64, str>> {
+    h.registry.with({ mut r =>
+        let found: Option<u64> = .None
+        for i in 0..r.connections.len() {
+            if r.connections[i].session == session && !r.connections[i].overflow && r.connections[i].attached { found = .Some(i) }
+        }
+        let .Some(i) = found else { return .None }
+        if r.connections[i].queue.len() >= QUEUE { return .Some(.Err("The browser is busy; retry")) }
+        r.sequence += 1
+        let ticket = r.sequence
+        r.asks.push(Ask { ticket, connection: r.connections[i].id.clone(), open: open.clone(), answer: .None })
+        r.connections[i].queue.push(.Explicit { ticket: ticket })
+        .Some(.Ok(ticket))
+    })
+}
+
+/// The answer to a question, `.None` while it is not there. An error once the attachment dropped it.
+pub fn Holds.answered(h: Holds, ticket: u64) -> Option<Result<std.json.Value, str>> {
+    h.registry.with({ mut r =>
+        for a in r.asks {
+            if a.ticket != ticket { continue }
+            let answer = a.answer.clone()
+            if answer.is_some() { r.asks.retain({ a => a.ticket != ticket }) }
+            return answer
+        }
+        .Some(.Err("The browser attachment changed; retry"))
+    })
+}
+
+/// Gives a question up: nothing is opened for it afterwards.
+pub fn Holds.drop_ask(h: Holds, ticket: u64) { h.registry.with({ mut r => r.asks.retain({ a => a.ticket != ticket }) }) }
+
+/// What the question opens; `.None` once its asker gave up.
+fn Holds.question(h: Holds, ticket: u64) -> Option<Option<(str, std.json.Value)>> {
+    h.registry.with({ r =>
+        for a in r.asks { if a.ticket == ticket { return .Some(a.open.clone()) } }
+        .None
+    })
+}
+
+fn Holds.reply_to(h: Holds, ticket: u64, answer: Result<std.json.Value, str>) {
+    h.registry.with({ mut r =>
+        for a in mut r.asks { if a.ticket == ticket { a.answer = .Some(answer.clone()) } }
+    })
+}
+
+// ---- The task
+
+priv enum Attempt {
+    Replaced
+    Retarget
+    Incompatible
+    Retry { missing: bool }
+}
+
+/// The attachment's own connection to OpenCode's browser.
+priv struct Link {
+    session: str
+    connection: u64
+    directory: str
+    id: str
+}
+
+/// Serves one attached conversation until it has no project left or another host takes its browser.
+pub fn serve_attachment(holds: Holds, worker: u64) needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    let .Some(session) = holds.session_of_worker(worker) else { return }
+    let unavailable: u64 = 0
+    let first = true
+    // Outlives each attempt: a tab ID survives a change of owner.
+    let tab = Tab.new(session)
+    while true {
+        // An attachment no view holds is never opened again: the conversation may have been deleted or moved, or
+        // another window or host may have taken it.
+        if !first && holds.close_unviewed(session) { return }
+        first = false
+        let .Some(projects) = holds.holders(session, worker) else { return }
+        if projects.is_empty() { return }
+        let connection = Host.connection()
+        let delay: Option<u64> = .None
+        if connection != 0 {
+            match attempt(holds, session, worker, connection, mut tab, projects) {
+                .Replaced => {
+                    holds.retire_replaced(session, worker)
+                    return
+                }
+                .Retarget => continue,
+                .Incompatible => delay = .Some(UNAVAILABLE_RETRY_MS),
+                .Retry { missing } => {
+                    unavailable = if missing { unavailable + 1 } else { 0 }
+                    delay = .Some(if unavailable > 5 { UNAVAILABLE_RETRY_MS } else { RETRY_MS })
+                }
+            }
+        }
+        // Until the projects or the connection change, or the delay passes.
+        let started = std.sys.Clock.now()
+        while holds.holders(session, worker) == .Some(projects.clone()) && Host.connection() == connection {
+            if delay is .Some(ms) && std.sys.Clock.now() - started >= ms * 1_000_000 { break }
+            std.sys.Clock.sleep(std.time.millis(IDLE_MS))
+        }
+    }
+}
+
+priv fn older_than_minimum(version: str) -> bool {
+    let trimmed = cn.server.sidecars.js_trim(version)
+    let tag = if trimmed.starts_with("rune-v") || trimmed.starts_with("rune-V") {
+        trimmed[6..trimmed.len()].clone()
+    } else if trimmed.starts_with("v") || trimmed.starts_with("V") {
+        trimmed[1..trimmed.len()].clone()
+    } else {
+        trimmed.clone()
+    }
+    let dash = tag.find("-") ?? tag.len()
+    let core = tag[0..dash].clone()
+    let parts = core.split(".")
+    for i in 0..3 {
+        let number: u64 = 0
+        if i < parts.len() {
+            let part = parts[i].trim()
+            let at: u64 = if part.starts_with("+") { 1 } else { 0 }
+            while at < part.len() && std.text.is_ascii_digit(part.byte(at)) {
+                number = number.saturating_mul(10).saturating_add((part.byte(at) - 48).to_u64())
+                at += 1
+            }
+        }
+        if number != MINIMUM[i] { return number < MINIMUM[i] }
+    }
+    // A pre-release of the minimum comes before it.
+    dash + 1 < tag.len()
+}
+
+priv fn attempt(holds: Holds, session: str, worker: u64, connection: u64, mut tab: Tab, projects: Vec<str>) -> Attempt needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    let retry: Attempt = .Retry { missing: false }
+    let .Some(directory) = Host.directory(connection, session) else { return retry }
+    if holds.holders(session, worker) != .Some(projects.clone()) { return .Retarget }
+    let owners = Host.owners(projects, directory)
+    if owners.is_empty() { return retry }
+    let owner = owners[0].clone()
+    let .Some(version) = Host.version(connection) else { return retry }
+    if older_than_minimum(version) { return .Incompatible }
+    let link = Link { session: session.clone(), connection, directory, id: new_id() }
+    holds.register(link.id, session, connection)
+    defer holds.unregister(link.id)
+    let held = link.clone()
+    scope {
+        // Stays open for as long as OpenCode keeps this host.
+        let attach = fork { held.rpc("attach", record([("version", std.json.Value.from_u64(4))])) }
+        let outcome: Option<Attempt> = .None
+        while outcome.is_none() {
+            if attach.is_finished() { break }
+            if Host.connection() != connection {
+                outcome = .Some(.Retarget)
+                break
+            }
+            // No tab owns the connection: when the one it leans on leaves, another verified one takes over, and the pages
+            // are published again after the command in progress.
+            let .Some(holders) = holds.holders(session, worker) else {
+                outcome = .Some(.Retarget)
+                break
+            }
+            let (control, overflow) = holds.next_control(link.id)
+            if overflow {
+                outcome = .Some(.Retry { missing: false })
+                break
+            }
+            if !holders.contains(owner) {
+                let next = Host.owners(holders, link.directory)
+                if next.is_empty() {
+                    outcome = .Some(.Retarget)
+                    break
+                }
+                owner = next[0].clone()
+                holds.requeue_attached(link.id)
+            }
+            let .Some(wanted) = control else {
+                std.sys.Clock.sleep(std.time.millis(IDLE_MS))
+                continue
+            }
+            match wanted {
+                .Attached => {
+                    let .Ok(owners) = link.owners(holds, worker) else { outcome = .Some(.Retarget); break }
+                    let _ = link.publish(holds, mut tab, owners)
+                }
+                .Command { id } => {
+                    let keep = link.command(holds, worker, mut tab, id)
+                    holds.done(link.id, id)
+                    if !keep { outcome = .Some(.Retarget) }
+                }
+                .Explicit { ticket } => {
+                    let .Ok(owners) = link.owners(holds, worker) else { outcome = .Some(.Retarget); break }
+                    link.explicit(holds, mut tab, owners, ticket)
+                }
+            }
+        }
+        match move outcome {
+            .Some(given) => {
+                attach.cancel()
+                given
+            }
+            .None => match attach.join_ok() {
+                .Ok(value) => if value.as_str() == .Some("replaced") { .Replaced } else { .Retry { missing: false } },
+                .Err(why) => .Retry { missing: why == "rpc.unavailable" },
+            },
+        }
+    }
+}
+
+fn Holds.requeue_attached(h: Holds, id: str) {
+    h.registry.with({ mut r =>
+        let .Some(i) = r.controls_of(id) else { return }
+        r.enqueue(i, .Attached)
+    })
+}
+
+fn Link.rpc(l: Link, method: str, input: std.json.Value) -> Result<std.json.Value, str> needs { Host } {
+    let sent = input.clone()
+    cn.server.settings.put(mut sent, "sessionID", .Str { value: l.session.clone() })
+    cn.server.settings.put(mut sent, "connectionID", .Str { value: l.id.clone() })
+    if Host.connection() != l.connection { return .Err("OpenCode connection ended") }
+    let timeout: u64 = if method == "attach" { 0 } else { 5_000 }
+    // A command can carry up to 5 MiB of upload bytes as base64.
+    let limit: u64 = if method == "command" { 8 * 1024 * 1024 } else { 1024 * 1024 }
+    let .Some(answer) = Host.rpc(l.connection, l.directory, method, record([("input", sent)]).encode(), timeout, limit) else {
+        return .Err("Browser RPC unavailable")
+    }
+    let body = try { std.json.Value.parse(answer.1)? } catch { std.json.Bad { .. } => return .Err("Invalid browser RPC response") }
+    if answer.0 < 200 || answer.0 >= 300 { return .Err(clip(string(body, "type") ?? "Browser RPC refused", 200).0.clone()) }
+    // The generated RPC handler omits `output` for Void.
+    if (method == "state" || method == "result") && body.is_object() { return .Ok(.Null) }
+    if !cn.server.settings.has(body, "output") { return .Err("Browser RPC returned no output") }
+    .Ok(member(body, "output"))
+}
+
+/// The verified owners as they are now, or why there are none.
+fn Link.owners(l: Link, holds: Holds, worker: u64) -> Result<Vec<str>, str> needs { Host } {
+    let .Some(directory) = Host.directory(l.connection, l.session) else { return .Err("the conversation's directory was unreadable or remote") }
+    if directory != l.directory { return .Err("the conversation moved") }
+    let holders = holds.holders(l.session, worker) ?? []
+    let owners = Host.owners(holders, l.directory)
+    if owners.is_empty() { return .Err("no open project owns the directory") }
+    .Ok(owners)
+}
+
+fn Link.publish(l: Link, holds: Holds, mut tab: Tab, owners: Vec<str>) -> bool needs { Host, std.sys.Clock, std.sys.Random } {
+    tab.refresh(holds, owners)
+    let sent = l.rpc("state", record([("state", tab.state())]))
+    sent is .Ok(_)
+}
+
+/// `codenomad.preview`, serialized with the browser commands on the same pages.
+fn Link.explicit(l: Link, holds: Holds, mut tab: Tab, owners: Vec<str>, ticket: u64) needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    // A cancelled call opens nothing.
+    let .Some(open) = holds.question(ticket) else { return }
+    let answer: Result<std.json.Value, str> = if open is .Some(asked) {
+        tab.refresh(holds, owners)
+        if holds.question(ticket).is_none() { return }
+        let outcome = tab.open_on(holds, asked.0, record([("action", asked.1.clone())]), owners)
+        let published = l.publish(holds, mut tab, owners)
+        if string(outcome, "type") != .Some("success") {
+            .Err(string(outcome, "message") ?? "The preview did not open")
+        } else if !published {
+            .Err("The preview opened, but the browser tabs could not be published. Call browser.tabs.list({}).")
+        } else {
+            .Ok(member(member(outcome, "result"), "value"))
+        }
+    } else {
+        if l.publish(holds, mut tab, owners) { .Ok(tab.pages_by_window()) } else { .Err("Browser RPC unavailable") }
+    }
+    holds.reply_to(ticket, answer)
+}
+
+/// Runs one command of OpenCode. False when the attachment must be made again.
+fn Link.command(l: Link, holds: Holds, worker: u64, mut tab: Tab, id: str) -> bool needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    if holds.cancelled(id) { return true }
+    tab.command = id.clone()
+    defer { tab.command = "" }
+    let keep = true
+    let outcome: std.json.Value = match l.rpc("command", record([("requestID", std.json.Value.Str { value: id.clone() })])) {
+        .Err(_) => failure("operation_failed", "The browser command could not be read."),
+        .Ok(command) => {
+            let owners: Result<Vec<str>, str> = if holds.view(l.session) { l.owners(holds, worker) } else { .Err("no window shows the conversation") }
+            match owners {
+                .Err(_) => {
+                    keep = false
+                    unowned()
+                }
+                .Ok(found) => {
+                    let ran = tab.run(holds, command, found)
+                    if holds.cancelled(id) { return true }
+                    let .Ok(after) = l.owners(holds, worker) else {
+                        l.result(id, unowned())
+                        return false
+                    }
+                    let claim = tab.claim(command, ran)
+                    if !l.publish(holds, mut tab, after) && string(ran, "type") == .Some("success") {
+                        failure("operation_failed", "The action ran, but the browser tabs could not be published. Call browser.tabs.list({}).")
+                    } else if claim is .Some(c) && !tab.retains(c) {
+                        failure("document_changed", "The tab or its page changed while it was read. Call browser.tabs.list({}).")
+                    } else {
+                        ran.clone()
+                    }
+                }
+            }
+        }
+    }
+    if holds.cancelled(id) { return true }
+    if !l.result(id, outcome) { let _ = l.result(id, failure("operation_failed", "The browser result could not be delivered.")) }
+    keep
+}
+
+fn Link.result(l: Link, id: str, outcome: std.json.Value) -> bool needs { Host } {
+    let sent = l.rpc("result", record([("requestID", std.json.Value.Str { value: id.clone() }), ("outcome", outcome.clone())]))
+    sent is .Ok(_)
+}
+
+/// One answer for every cause.
+priv fn unowned() -> std.json.Value {
+    failure("operation_failed", "No connected project on this computer owns this conversation's browser.")
+}
+
+/// Keeps one task per attached conversation and expires leases, until the server stops.
+pub fn serve(app: cn.server.App) needs { Host, std.sys.Clock, std.sys.Random, std.sys.Dns, std.tasks.Tasks } {
+    let holds_sweep: u64 = 0
+    scope {
+        let running: Vec<(u64, std.tasks.Task<(), std.tasks.NoError>)> = Vec.new_linear<(u64, std.tasks.Task<(), std.tasks.NoError>)>()
+        while app.pause(100_000_000) {
+            let left = Vec.new_linear<(u64, std.tasks.Task<(), std.tasks.NoError>)>()
+            for entry in move running {
+                let (worker, task) = move entry
+                if task.is_finished() { task.join_ok() } else { left.push_linear((worker, move task)) }
+            }
+            running = move left
+            for wanted in app.native_browser.attachments() {
+                let served = false
+                for r in running { served = served || r.0 == wanted.1 }
+                if !served {
+                    let worker = wanted.1
+                    running.push_linear((worker, fork { serve_attachment(app.native_browser, worker) }))
+                }
+            }
+            if std.sys.Clock.now() >= holds_sweep {
+                holds_sweep = std.sys.Clock.now() + 5_000_000_000
+                let open = Host.workspaces()
+                app.native_browser.sweep({ w => open.contains(w) }, std.sys.Clock.now())
+            }
+        }
+        app.native_browser.stop()
+        for entry in move running {
+            let (_, task) = move entry
+            task.cancel()
+        }
+    }
+}

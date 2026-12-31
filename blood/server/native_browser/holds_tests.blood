@@ -1,0 +1,178 @@
+namespace cn.server.native_browser
+
+const SECOND: u64 = 1_000_000_000
+const ID_A: str = "3f8a1c2e-5b6d-4e7f-8a9b-0c1d2e3f4a5b"
+
+priv fn view(workspace: str, session: str) -> Target {
+    Target { workspace: workspace.clone(), session: session.clone(), desktop: Desktop {}, local: true }
+}
+
+priv fn lease(mut r: Registry, id: str, target: Target, now: u64) -> bool {
+    let taken = r.put(id, target, now)
+    taken is .Ok(_)
+}
+
+/// Leases a view and, as `acquire` does, attaches its session.
+priv fn attach(h: Holds, id: str, target: Target, now: u64) -> bool {
+    let taken = h.acquire(id, target, now)
+    taken is .Ok(_)
+}
+
+priv fn sessions(h: Holds) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in h.attachments() { out.push(s.0.clone()) }
+    out
+}
+
+priv fn holders(h: Holds, session: str) -> Vec<str> {
+    for s in h.attachments() { if s.0 == session { return h.holders(session, s.1) ?? [] } }
+    []
+}
+
+test "each view keeps its own lease, and a conversation that ran keeps its attachment between turns" {
+    let h = Holds.new()
+    defer h.close()
+    assert attach(h, "a", view("w-a", "s"), 0)
+    assert attach(h, "b", view("w-b", "s"), 0)
+    assert attach(h, "a", view("w-a", "s"), 15 * SECOND)
+    h.sweep({ _ => true }, 44 * SECOND)
+    assert holders(h, "s") == ["w-b", "w-a"]
+    h.sweep({ _ => true }, 45 * SECOND)
+    assert holders(h, "s") == ["w-a"]
+    h.release("a", 45 * SECOND)
+    assert holders(h, "s") == ["w-a"]
+    h.sweep({ _ => true }, 90 * SECOND)
+    assert h.attachments().is_empty()
+}
+
+test "a kept attachment gives its place oldest first, and goes with its project" {
+    let h = Holds.new()
+    defer h.close()
+    for n in 0..16 { assert attach(h, "v$n", view("w", "$n"), 0) }
+    h.release("v0", 0)
+    h.release("v1", 0)
+    assert h.attachments().len() == 16
+    assert attach(h, "extra", view("w", "extra"), 0)
+    assert !sessions(h).contains("0") && sessions(h).contains("1")
+    // Two conversations taking turns do not take the place from each other while an older one is kept.
+    h.release("extra", 0)
+    assert attach(h, "back", view("w", "0"), 0)
+    assert !sessions(h).contains("1") && sessions(h).contains("extra")
+    h.release("back", 0)
+    // One that was only looked at is not kept.
+    assert attach(h, "seen", Target { idle: true, ..view("w", "seen") }, 0)
+    h.release("seen", 0)
+    assert !sessions(h).contains("seen")
+    h.sweep({ _ => false }, 0)
+    assert h.attachments().len() == 14
+}
+
+test "sixteen conversations at most; working ones displace an idle one without a preview" {
+    let h = Holds.new()
+    defer h.close()
+    let quiet = Target { idle: true, has_preview: .Some(true), ..view("first", "idle") }
+    assert attach(h, "idle", quiet, 0)
+    for n in 1..16 { assert attach(h, "v$n", view("first", "$n"), 0) }
+    assert attach(h, "duplicate", view("first", "1"), 0)
+    assert !attach(h, "v1", view("first", "new"), 0)
+    assert !attach(h, "other", Target { idle: true, ..view("second", "new") }, 0)
+    assert !attach(h, "other", view("second", "new"), 0)
+    // Its preview closed: the idle view gives way.
+    assert attach(h, "idle", Target { idle: true, has_preview: .Some(false), ..view("first", "idle") }, 0)
+    assert attach(h, "other", view("second", "new"), 0)
+    assert h.channel("idle", 0).is_none() && holders(h, "idle").is_empty()
+}
+
+test "a replaced view waits until it holds something else" {
+    let r = Registry.new()
+    let h = Holds.new()
+    defer h.close()
+    assert lease(mut r, "a", view("w", "s"), 0)
+    assert attach(h, "a", view("w", "s"), 0)
+    let worker = h.attachments()[0].1
+    h.retire_replaced("s", worker)
+    assert h.attachments().is_empty()
+    assert attach(h, "a", view("w", "s"), 0)
+    assert h.attachments().is_empty()
+    assert attach(h, "a", view("w", "t"), 0)
+    assert h.attachments().len() == 1
+}
+
+test "only an admitted view takes a lease" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{})
+        defer app.close()
+        for method in ["PUT", "DELETE"] {
+            let refused = cn.server.call(app, method, "/api/native-browser/holds/$ID_A", [("x-codenomad-preview-channel", "1")], "{}")
+            assert refused.status == 403
+            assert refused.body == r#"{"error":"Local views only"}"#
+        }
+        assert cn.server.call(app, "GET", "/api/native-browser/holds/$ID_A/channel", [], "").status == 403
+    }
+}
+
+priv fn admitted_as(caller: cn.server.Caller, relayed: bool) -> str {
+    try { if admitted(caller, relayed)? { "local" } else { "remote" } } catch { cn.server.fs_util.Refusal { .. } => "refused" }
+}
+
+test "a local view comes straight from this computer, a paired device's is remote" {
+    assert admitted_as(.Local { session: "s" }, false) == "local"
+    assert admitted_as(.Local { session: "s" }, true) == "refused"
+    assert admitted_as(.Device { id: "d", epoch: 1 }, false) == "remote"
+    assert admitted_as(.Nobody, false) == "refused"
+}
+
+priv fn accepted_id(raw: str) -> bool {
+    try { let _ = hold_id(raw)?; true } catch { cn.server.fs_util.Refusal { .. } => false }
+}
+
+priv fn accepted_body(body: str) -> bool {
+    try { let _ = parse_target(cn.server.settings.json(body), true)?; true } catch { cn.server.fs_util.Refusal { .. } => false }
+}
+
+test "lease IDs and bodies are checked" {
+    assert accepted_id(ID_A) && accepted_id("00000000-0000-0000-0000-000000000000")
+    for raw in ["bad", "3f8a1c2e5b6d4e7f8a9b0c1d2e3f4a5b", "3f8a1c2e-5b6d-9e7f-8a9b-0c1d2e3f4a5b", "3f8a1c2e-5b6d-4e7f-7a9b-0c1d2e3f4a5b"] {
+        assert !accepted_id(raw)
+    }
+    assert accepted_body(r#"{"workspaceId":"w","sessionId":"s","windowInstance":null,"extra":1}"#)
+    for body in [
+        r#"{"workspaceId":"w","sessionId":""}"#, r#"{"workspaceId":1,"sessionId":"s"}"#, "null",
+        r#"{"workspaceId":"w","sessionId":"s","idle":"yes"}"#, r#"{"workspaceId":"w","sessionId":"s","tab":2}"#,
+    ] {
+        assert !accepted_body(body)
+    }
+}
+
+test "a window reads each request once and answers it once; releasing it ends the wait" {
+    provide { cn.server.Machine } {
+        let h = Holds.new()
+        defer h.close()
+        assert attach(h, "a", view("w", "s"), std.sys.Clock.now())
+        let window = h.channel("a", std.sys.Clock.now()) ?? 0
+        scope {
+            let asked = fork { h.call(window, "browser.probe", cn.server.settings.json("{}"), 5 * SECOND, { => false }) }
+            let request = next_request(h, window)
+            assert string(request, "method") == .Some("browser.probe")
+            assert h.take_request(window) is .Waiting
+            let id = string(request, "id") ?? ""
+            assert h.answer(window, id, .Ok { value: cn.server.settings.json(r#"{"hasPreview":true}"#) })
+            assert !h.answer(window, id, .Error { message: "again" })
+            assert asked.join_ok() is .Ok(_)
+            assert h.windows("s", ["w"], std.sys.Clock.now())[0].has_preview
+            let pending = fork { h.call(window, "browser.execute", cn.server.settings.json("{}"), 5 * SECOND, { => false }) }
+            let _ = next_request(h, window)
+            h.release("a", std.sys.Clock.now())
+            let ended = pending.join_ok()
+            assert ended is .Err(_)
+        }
+    }
+}
+
+priv fn next_request(h: Holds, window: u64) -> std.json.Value needs { std.sys.Clock } {
+    for _ in 0..500 {
+        if h.take_request(window) is .Request { value } { return value.clone() }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    .Null
+}

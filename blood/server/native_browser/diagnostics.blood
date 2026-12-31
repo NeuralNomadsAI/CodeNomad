@@ -1,0 +1,354 @@
+/// Console and network readouts of one preview tab, ported from OpenCode's browser diagnostics machine, so that
+/// previews report console entries and network hops as OpenCode's own browser does. Network events: network.blood.
+namespace cn.server.native_browser
+
+const MAX_MESSAGES: u64 = 500
+const MAX_BODY_CHARS: u64 = 20_000
+const MAX_CONSOLE_TEXT: u64 = 2_000
+/// Of a whole readout, and of a source address.
+const MAX_TEXT: u64 = 100_000
+
+pub struct Diagnostics {
+    priv epoch: Option<str>
+    pub cursor: u64
+    /// Each entry as listed, with its level's rank.
+    priv messages: Vec<(u64, std.json.Value)>
+    /// In the order first seen.
+    priv requests: Vec<Hop>
+    priv chains: Vec<Chain>
+    priv stashed: Vec<str>
+    /// `<session>:<context>` and whether it is a page's own context.
+    priv contexts: Vec<(str, bool)>
+    priv scope: str
+    priv sequence: u64
+    priv dropped_messages: u64
+    priv dropped_requests: u64
+    priv lost_messages: u64
+    priv lost_requests: u64
+}
+
+/// The response body to report, or what to ask the window for.
+pub enum Body {
+    Ready { value: std.json.Value }
+    Fetch { request: str, session: Option<str> }
+}
+
+/// `scope` sets this tab's request IDs apart from every other tab's.
+pub fn Diagnostics.new(scope: str) -> Diagnostics {
+    Diagnostics {
+        epoch: .None, cursor: 0, messages: [], requests: [], chains: [], stashed: [], contexts: [], scope: scope.clone(),
+        sequence: 0, dropped_messages: 0, dropped_requests: 0, lost_messages: 0, lost_requests: 0,
+    }
+}
+
+/// A new tab starts with empty readouts; the window's buffer cursor and contexts carry on.
+pub fn Diagnostics.forget(mut d: Diagnostics) {
+    d.messages.clear()
+    d.requests.clear()
+    d.chains.clear()
+    d.stashed.clear()
+    d.dropped_messages = 0
+    d.dropped_requests = 0
+}
+
+fn Diagnostics.clear(mut d: Diagnostics) {
+    d.forget()
+    d.contexts.clear()
+    d.lost_messages = 0
+    d.lost_requests = 0
+    d.cursor = 0
+}
+
+/// Takes one read of the window's buffer. False when it started a new epoch: read again from the cursor.
+pub fn Diagnostics.ingest(mut d: Diagnostics, read: std.json.Value) -> bool needs { std.sys.Clock } {
+    let epoch = string(read, "epoch") ?? ""
+    let same = if d.epoch is .Some(known) { known == epoch } else { false }
+    if !same {
+        let restart = d.epoch.is_some() && d.cursor > 0
+        d.clear()
+        d.epoch = .Some(epoch.clone())
+        if restart { return false }
+    }
+    let lost = member(read, "lost")
+    let messages = member(lost, "messages").as_u64() ?? 0
+    let requests = member(lost, "requests").as_u64() ?? 0
+    d.dropped_messages += messages.saturating_sub(d.lost_messages)
+    d.dropped_requests += requests.saturating_sub(d.lost_requests)
+    d.lost_messages = messages
+    d.lost_requests = requests
+
+    let contexts = cn.server.settings.items_of(member(read, "contexts"))
+    for context in contexts {
+        if member(context, "id").as_i64() is .Some(id) {
+            d.context("${string(context, "session") ?? ""}:$id", flag(context, "page"))
+        }
+    }
+    for event in cn.server.settings.items_of(member(read, "events")) {
+        let now = member(event, "timestampMs").as_f64() ?? (std.sys.Clock.wall().ns.to_f64() / 1_000_000.0)
+        d.apply(string(event, "method") ?? "", member(event, "params"), string(event, "session"), now)
+    }
+    for entry in cn.server.settings.items_of(member(read, "lostRequests")) {
+        let key = entry.as_str() ?? continue
+        if key.ends_with(":*") {
+            let prefix = key[0..key.len() - 1].clone()
+            for chain in d.keys_under(prefix) { d.fail_chain(chain, "Frame detached.") }
+        } else {
+            d.fail_chain(key, "The preview did not keep this request's later events.")
+        }
+    }
+    if !flag(read, "more") && member(read, "contexts").is_array() {
+        let live: Vec<str> = []
+        for context in contexts {
+            if member(context, "id").as_i64() is .Some(id) { live.push("${string(context, "session") ?? ""}:$id") }
+        }
+        d.contexts.retain({ c => live.contains(c.0) })
+    }
+    d.cursor = member(read, "next").as_u64() ?? d.cursor
+    true
+}
+
+pub fn Diagnostics.console(d: Diagnostics, level: Option<str>, limit: Option<u64>) -> std.json.Value {
+    let least = level_rank(level ?? "info")
+    let matching: Vec<std.json.Value> = []
+    for m in d.messages { if m.0 >= least { matching.push(m.1.clone()) } }
+    let shown = bounded(matching, limit ?? 100)
+    let truncated = matching.len() > shown.len()
+    record([("messages", list(shown)), ("truncated", .Bool { value: truncated }), ("dropped", std.json.Value.from_u64(d.dropped_messages))])
+}
+
+pub fn Diagnostics.list(d: Diagnostics, url_contains: Option<str>, resource: Option<str>, limit: Option<u64>) -> std.json.Value {
+    let matching: Vec<std.json.Value> = []
+    for hop in d.requests {
+        let named = if url_contains is .Some(needle) { hop.url.contains(needle) } else { true }
+        let typed = if resource is .Some(kind) { hop.resource_type == kind } else { true }
+        if !hop.extension && named && typed { matching.push(hop.summary()) }
+    }
+    let shown = bounded(matching, limit ?? 100)
+    let truncated = matching.len() > shown.len()
+    record([("requests", list(shown)), ("truncated", .Bool { value: truncated }), ("dropped", std.json.Value.from_u64(d.dropped_requests))])
+}
+
+/// One request's details, the response body still to add, and the characters it may hold.
+pub struct Detail {
+    pub value: std.json.Value
+    pub body: Body
+    pub max_chars: u64
+}
+
+pub fn Diagnostics.detail(d: Diagnostics, id: str, request_body: bool, response_body: bool, max_body_chars: Option<u64>) -> Option<Detail> {
+    for hop in d.requests {
+        if hop.id != id || hop.extension { continue }
+        let max_chars = std.num.min(max_body_chars ?? MAX_BODY_CHARS, MAX_BODY_CHARS)
+        let answered: Vec<(str, str)> = if hop.response is .Some(r) { r.headers.clone() } else { [] }
+        let value = record([
+            ("request", hop.summary()),
+            ("requestHeaders", named_values(hop.request_headers)),
+            ("responseHeaders", named_values(answered)),
+            ("headersTruncated", .Bool { value: hop.headers_truncated }),
+            ("requestBody", hop.request_body(request_body, max_chars)),
+        ])
+        return .Some(Detail { value, body: hop.response_body(response_body), max_chars })
+    }
+    .None
+}
+
+/// What the window returned for a `response-body` command, or that it could not.
+pub fn fetched_body(raw: Option<std.json.Value>, max_chars: u64) -> std.json.Value {
+    let unavailable_body = record([("state", .Str { value: "unavailable" }), ("reason", .Str { value: "backendUnavailable" })])
+    let .Some(answer) = raw else { return unavailable_body }
+    let .Some(body) = string(answer, "body") else { return unavailable_body }
+    let decoded = if flag(answer, "base64Encoded") {
+        try { std.text.from_utf8_lossy(std.enc.base64_decode_vec(body, .Standard)?) } catch { std.Malformed { .. } => "" }
+    } else {
+        body
+    }
+    if decoded.is_empty() { return record([("state", .Str { value: "empty" })]) }
+    text_body(decoded, max_chars, false)
+}
+
+priv fn text_body(text: str, max_chars: u64, already_cut: bool) -> std.json.Value {
+    let kept = clip(text, max_chars)
+    record([("state", .Str { value: "text" }), ("text", .Str { value: kept.0.clone() }), ("truncated", .Bool { value: kept.1 || already_cut })])
+}
+
+priv fn named_values(headers: Vec<(str, str)>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for h in headers { out.push(record([("name", .Str { value: h.0.clone() }), ("value", .Str { value: h.1.clone() })])) }
+    list(out)
+}
+
+/// The latest `limit` items that fit a readout, oldest first.
+priv fn bounded(items: Vec<std.json.Value>, limit: u64) -> Vec<std.json.Value> {
+    let start = items.len().saturating_sub(limit)
+    let at = items.len()
+    let size: u64 = 0
+    while at > start {
+        size += items[at - 1].encode().len()
+        if size > MAX_TEXT { break }
+        at -= 1
+    }
+    let out: Vec<std.json.Value> = []
+    for i in at..items.len() { out.push(items[i].clone()) }
+    out
+}
+
+priv fn level_rank(level: str) -> u64 {
+    match level { "debug" => 0, "warning" => 2, "error" => 3, _ => 1 }
+}
+
+fn Diagnostics.next_id(mut d: Diagnostics) -> str {
+    d.sequence += 1
+    "${d.scope}:${d.sequence}"
+}
+
+fn Diagnostics.apply(mut d: Diagnostics, method: str, event: std.json.Value, session: Option<str>, now_ms: f64) {
+    if d.apply_console(method, event, session, now_ms) { return }
+    d.apply_network(method, event, session, now_ms)
+}
+
+fn Diagnostics.context(mut d: Diagnostics, key: str, page: bool) {
+    d.contexts.retain({ c => c.0 != key })
+    d.contexts.push((key.clone(), page))
+}
+
+fn Diagnostics.page_context(d: Diagnostics, context: Option<i64>, session: str) -> bool {
+    let .Some(id) = context else { return true }
+    let key = "$session:$id"
+    for c in d.contexts { if c.0 == key { return c.1 } }
+    false
+}
+
+fn Diagnostics.add_message(mut d: Diagnostics, level: str, text: str, timestamp_ms: f64, source: Option<std.json.Value>) {
+    let id = d.next_id()
+    let kept = clip(text, MAX_CONSOLE_TEXT)
+    let fields: Vec<(str, std.json.Value)> = [
+        ("id", .Str { value: id }), ("timestampMs", std.json.Value.from_f64(timestamp_ms)), ("level", .Str { value: level.clone() }),
+        ("text", .Str { value: kept.0.clone() }), ("textTruncated", .Bool { value: kept.1 }),
+    ]
+    if source is .Some(s) { fields.push(("source", s.clone())) }
+    d.messages.push((level_rank(level), record(fields)))
+    if d.messages.len() > MAX_MESSAGES {
+        d.messages.drop_front(1)
+        d.dropped_messages += 1
+    }
+}
+
+/// Where a message came from; lines and columns count from one.
+priv fn source_at(url: Option<str>, line: std.json.Value, column: Option<std.json.Value>) -> Option<std.json.Value> {
+    let address = url ?? ""
+    if address.is_empty() { return .None }
+    let col = if column is .Some(c) { (c.as_i64() ?? 0) + 1 } else { 1 }
+    .Some(record([
+        ("url", .Str { value: clip(address, MAX_TEXT).0.clone() }),
+        ("line", std.json.Value.from_i64((line.as_i64() ?? 0) + 1)),
+        ("column", std.json.Value.from_i64(col)),
+    ]))
+}
+
+fn Diagnostics.apply_console(mut d: Diagnostics, method: str, event: std.json.Value, session: Option<str>, now_ms: f64) -> bool {
+    let owner = session ?? ""
+    match method {
+        "Runtime.executionContextCreated" => {
+            let context = member(event, "context")
+            if member(context, "id").as_i64() is .Some(id) {
+                let aux = member(context, "auxData")
+                d.context("$owner:$id", member(aux, "frameId").is_str() && flag(aux, "isDefault"))
+            }
+        }
+        "Runtime.executionContextDestroyed" => {
+            if member(event, "executionContextId").as_i64() is .Some(id) {
+                let key = "$owner:$id"
+                d.contexts.retain({ c => c.0 != key })
+            }
+        }
+        "Runtime.executionContextsCleared" => {
+            let prefix = "$owner:"
+            d.contexts.retain({ c => !c.0.starts_with(prefix) })
+        }
+        "Target.detachedFromTarget" => {
+            if string(event, "sessionId") is .Some(frame) {
+                let prefix = "$frame:"
+                d.contexts.retain({ c => !c.0.starts_with(prefix) })
+                for chain in d.keys_under(prefix) { d.fail_chain(chain, "Frame detached.") }
+            }
+        }
+        "Runtime.consoleAPICalled" => {
+            let context = member(event, "executionContextId").as_i64()
+            let stack = member(event, "stackTrace")
+            if !d.page_context(context, owner) || extension_source(.None, stack) { return true }
+            let level = match string(event, "type") ?? "log" {
+                "debug" => "debug",
+                "warning" | "warn" => "warning",
+                "error" | "assert" => "error",
+                _ => "info",
+            }
+            let parts: Vec<str> = []
+            for arg in cn.server.settings.items_of(member(event, "args")) { parts.push(remote_argument(arg)) }
+            let frames = cn.server.settings.items_of(member(stack, "callFrames"))
+            let source: Option<std.json.Value> = if frames.is_empty() { .None } else {
+                source_at(string(frames[0], "url"), member(frames[0], "lineNumber"), .Some(member(frames[0], "columnNumber")))
+            }
+            d.add_message(level, std.text.join(parts, " "), member(event, "timestamp").as_f64() ?? now_ms, source)
+        }
+        "Log.entryAdded" => {
+            let entry = member(event, "entry")
+            if extension_source(string(entry, "url"), member(entry, "stackTrace")) { return true }
+            let level = match string(entry, "level") ?? "info" {
+                "verbose" | "debug" => "debug",
+                "warning" => "warning",
+                "error" => "error",
+                _ => "info",
+            }
+            let source = source_at(string(entry, "url"), member(entry, "lineNumber"), .None)
+            d.add_message(level, string(entry, "text") ?? "", member(entry, "timestamp").as_f64() ?? now_ms, source)
+        }
+        "Runtime.exceptionThrown" => {
+            let thrown = member(event, "exceptionDetails")
+            let context = member(thrown, "executionContextId").as_i64()
+            if (context.is_some() && !d.page_context(context, owner)) || extension_source(string(thrown, "url"), member(thrown, "stackTrace")) {
+                return true
+            }
+            let text = string(member(thrown, "exception"), "description") ?? (string(thrown, "text") ?? "")
+            let source = source_at(string(thrown, "url"), member(thrown, "lineNumber"), .Some(member(thrown, "columnNumber")))
+            d.add_message("error", text, member(event, "timestamp").as_f64() ?? now_ms, source)
+        }
+        _ => return false,
+    }
+    true
+}
+
+priv fn remote_argument(arg: std.json.Value) -> str {
+    if arg.get_view("value") is .Some(found) {
+        let value = found.to_owned()
+        return value.as_str() ?? value.encode()
+    }
+    string(arg, "description") ?? (string(arg, "unserializableValue") ?? (string(arg, "type") ?? "undefined"))
+}
+
+pub fn extension_origin(input: Option<str>) -> bool {
+    let .Some(address) = input else { return false }
+    let scheme = try {
+        let url = std.url.parse(address)?
+        if url.scheme == "blob" {
+            try { std.url.parse(url.path)?.scheme.clone() } catch { std.Malformed { .. } => url.scheme.clone() }
+        } else {
+            url.scheme.clone()
+        }
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    scheme == "chrome-extension" || scheme == "moz-extension" || scheme == "safari-web-extension" || scheme == "ms-browser-extension" || scheme == "extension"
+}
+
+/// Whether the address, or any frame of the stack and its parents, is an extension's.
+pub fn extension_source(url: Option<str>, stack: std.json.Value) -> bool {
+    if extension_origin(url) { return true }
+    let trace = stack.clone()
+    let depth: u64 = 0
+    while !trace.is_null() && depth < 32 {
+        if cn.server.settings.items_of(member(trace, "callFrames")).any({ f => extension_origin(string(f, "url")) }) { return true }
+        trace = member(trace, "parent")
+        depth += 1
+    }
+    false
+}

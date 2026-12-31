@@ -1,0 +1,70 @@
+namespace cn.server.native_browser
+
+priv fn doc(text: str) -> std.json.Value { cn.server.settings.json(text) }
+
+/// The command's JSON, or the refusal's code and message.
+priv fn sent(kind: str, action: str, files: str) -> str {
+    try { command(kind, doc(action), doc(files))?.encode() } catch {
+        Refused { outcome } => "${string(outcome, "code") ?? ""}: ${string(outcome, "message") ?? ""}"
+    }
+}
+
+priv fn script_of(script: str) -> str { "{\"script\":\"$script\"}" }
+
+test "upload forwards only authorized bytes and bounds the batch" {
+    let action = r#"{"ref":"@e4","paths":["../CV.pdf"]}"#
+    let files = r#"[{"id":"file_1","name":"CV.pdf","mime":"application/pdf","data":"YWJj"}]"#
+    assert sent("files.upload", action, files) == r#"{"action":"upload","ref":"e4","files":[{"name":"CV.pdf","data":"YWJj"}]}"#
+    assert sent("files.upload", action, "[]").starts_with("operation_failed")
+    assert sent("files.upload", action, r#"[{"name":"CV.pdf","data":"bad!"}]"#).starts_with("operation_failed")
+    let two = r#"{"ref":"e4","paths":["one","two"]}"#
+    // 5 MiB less one byte, then one byte, then two.
+    // 5 MiB - 1 bytes of zeros: 5,242,879 = 3 * 1,747,626 + 1.
+    let almost = "AAAA".repeat(1_747_626)
+    almost.push("AA==")
+    let batch = "[{\"name\":\"one\",\"data\":\"$almost\"},{\"name\":\"two\",\"data\":\"%two\"}]"
+    assert sent("files.upload", two, batch.replace("%two", "YQ==")).starts_with("{")
+    assert sent("files.upload", two, batch.replace("%two", "YWI=")).contains("5 MiB")
+}
+
+test "evaluate maps the native action and its aliases" {
+    for field in ["script", "expression", "code"] {
+        assert (fields("evaluate") ?? []).contains(field)
+        assert sent("evaluate", r#"{"ref":"@e4","%field":"el => el.id"}"#.replace("%field", field), "null")
+            == r#"{"action":"evaluate","script":"el => el.id","ref":"e4"}"#
+    }
+    for action in ["{}", r#"{"script":1}"#, r#"{"script":"x","code":"y"}"#, r#"{"script":"x","ref":"@@e4"}"#, r#"{"script":"x","ref":false}"#] {
+        assert sent("evaluate", action, "null").starts_with("operation_failed")
+    }
+    assert sent("evaluate", script_of("\u{1f642}".repeat(50_001)), "null").starts_with("operation_failed")
+    assert sent("evaluate", script_of("\u{1f642}".repeat(50_000)), "null").starts_with("{")
+    let frame = sent("evaluate", r#"{"script":"x","frameID":"f"}"#, "null")
+    assert frame.starts_with("unsupported") && frame.contains("omit frameID")
+}
+
+test "only credential-free web addresses open" {
+    assert sent("tabs.open", r#"{"url":"https://example.test/"}"#, "null") == r#"{"action":"open","url":"https://example.test/"}"#
+    assert sent("tabs.open", "{}", "null") == r#"{"action":"open"}"#
+    for url in ["https://user:password@example.test/", "file:///etc/passwd", "example"] {
+        assert sent("navigate", "{\"url\":\"$url\"}", "null").starts_with("unsupported")
+    }
+}
+
+test "checkbox state, URL patterns, key refusals and native errors read as OpenCode's" {
+    assert check_state(r#"- checkbox "Accept [e1] checked" [e1] unchecked"#, "e1") == .Some("unchecked")
+    assert check_state(r#"- checkbox "Terms" [e2] checked"#, "e2") == .Some("checked")
+    assert check_state(r#"- checkbox "Partial" [e3] checked=mixed"#, "e3") == .Some("checked=mixed")
+    assert check_state(r#"- button "Submit" [e4]"#, "e4").is_none()
+    assert matches_url("https://app.example.test/dashboard/1", "dashboard")
+    assert matches_url("https://app.example.test/dashboard/1", "**/dashboard/*")
+    assert !matches_url("https://app.example.test/settings", "**/dashboard/*")
+    for chord in ["Control+C", "Meta+v", "Mod+x", "Shift+Insert", "Ctrl+Insert", "Shift+Delete", "Shift+F10", "ContextMenu"] {
+        assert key_refusal(chord).is_some()
+    }
+    for chord in ["Enter", "Shift+Tab", "Control+K", "ArrowDown", "Escape", "Meta+Insert"] { assert key_refusal(chord).is_none() }
+    let exception = "Page JavaScript threw an exception. Error: not supported after a navigation"
+    assert map_error("evaluate", exception).encode() == failure("operation_failed", exception).encode()
+    assert string(map_error("files.upload", "File uploads are not supported on this platform"), "code") == .Some("unsupported")
+    assert shortened("a\r\nb\nc\n", 2, 0) == "a\nb"
+    assert shortened("\u{1f642}\u{1f642}", 0, 3) == "\u{1f642}"
+}

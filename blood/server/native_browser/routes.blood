@@ -1,0 +1,126 @@
+/// `/api/native-browser/holds`: a window takes a lease on a conversation's browser and serves it over its channel.
+namespace cn.server.native_browser
+
+const HEADER: str = "x-codenomad-preview-channel"
+const POLL_NS: u64 = 10_000_000_000
+/// Holds 5 MiB base64 PNG screenshots (~6.7 MiB) and 8 MiB page snapshots plus JSON framing.
+const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024
+
+priv fn bad(status: u16, message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(status, message) }
+
+/// Whether the window runs on this computer. Only an admitted view gets here: a local one that no proxy relayed,
+/// or a paired device's own window (a phone's, or one a paired server relays).
+pub fn admitted(caller: cn.server.Caller, relayed: bool) -> bool fails { cn.server.fs_util.Refusal } {
+    match caller {
+        .Local { .. } => { if relayed { fail bad(403, "Local views only") }; true }
+        .Device { .. } => false,
+        .Nobody => fail bad(403, "Local views only"),
+    }
+}
+
+/// The canonical text of a lease ID: an RFC 4122 UUID in its hyphenated form, or the nil or max one.
+pub fn hold_id(raw: str) -> str fails { cn.server.fs_util.Refusal } {
+    let invalid = bad(400, "Invalid browser hold")
+    let id = try { std.Uuid.parse(raw)?.text() } catch { std.Malformed { .. } => fail invalid }
+    let standard = id.byte(14) >= 49 && id.byte(14) <= 56 && "89ab".contains(id[19..20])
+    if !(standard || id == "00000000-0000-0000-0000-000000000000" || id == "ffffffff-ffff-ffff-ffff-ffffffffffff") { fail invalid }
+    id
+}
+
+priv fn optional_text(body: std.json.Value, key: str) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    let value = member(body, key)
+    if value.is_null() { return .None }
+    let .Some(text) = value.as_str() else { fail bad(400, "Invalid browser hold") }
+    .Some(text)
+}
+
+/// The body of a lease request.
+pub fn parse_target(body: std.json.Value, local: bool) -> Target fails { cn.server.fs_util.Refusal } {
+    let invalid = bad(400, "Invalid browser hold")
+    let ids: Vec<str> = []
+    for key in ["workspaceId", "sessionId"] {
+        let id = string(body, key) ?? ""
+        let units = cn.server.direct.utf16_len(id)
+        if units == 0 || units > 256 { fail invalid }
+        ids.push(id)
+    }
+    let idle = member(body, "idle")
+    let has_preview = member(body, "hasPreview")
+    if !(idle.is_null() && !cn.server.settings.has(body, "idle")) && !idle.is_bool() { fail invalid }
+    if !has_preview.is_null() && !has_preview.is_bool() { fail invalid }
+    let desktop = Desktop {
+        window_instance: optional_text(body, "windowInstance")?, computer: optional_text(body, "computer")?,
+        tab: optional_text(body, "tab")?,
+    }
+    Target {
+        workspace: ids[0].clone(), session: ids[1].clone(), idle: idle.as_bool() ?? false, has_preview: has_preview.as_bool(),
+        desktop, local,
+    }
+}
+
+priv fn window(app: cn.server.App, mut ex: cn.server.Ex) -> u64 needs { std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let _ = admitted(ex.caller, relayed(ex))?
+    let id = hold_id(ex.params[0])?
+    let .Some(found) = app.native_browser.channel(id, std.sys.Clock.now()) else { fail bad(404, "Browser hold is no longer active") }
+    found
+}
+
+priv fn relayed(ex: cn.server.Ex) -> bool { ex.header("x-codenomad-server-request").is_some() || ex.header("via").is_some() }
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let hold = "/api/native-browser/holds/:hold_id"
+    if ex.on(.Put, hold) {
+        let local = admitted(ex.caller, relayed(ex))?
+        let id = hold_id(ex.params[0])?
+        let body = try { ex.json_body(cn.server.BODY)? } catch {
+            cn.server.fs_util.Refusal { .. } => fail bad(400, "Invalid browser hold")
+        }
+        let target = parse_target(body, local)?
+        // A hold is served by the window that takes it, over its own channel.
+        if ex.header(HEADER) != .Some("1") { fail bad(409, UNAVAILABLE) }
+        if app.native_browser.acquire(id, target, std.sys.Clock.now()) is .Err(why) { fail bad(409, why) }
+        ex.send(204, "", "")
+        return true
+    }
+    if ex.on(.Delete, hold) {
+        let _ = admitted(ex.caller, relayed(ex))?
+        app.native_browser.release(hold_id(ex.params[0])?, std.sys.Clock.now())
+        ex.send(204, "", "")
+        return true
+    }
+    let channel = "/api/native-browser/holds/:hold_id/channel"
+    if ex.on(.Get, channel) {
+        let found = window(app, mut ex)?
+        let until = std.sys.Clock.now() + POLL_NS
+        while true {
+            match app.native_browser.take_request(found) {
+                .Request { value } => {
+                    ex.json(200, value.encode())
+                    return true
+                }
+                .Gone => break,
+                .Waiting => (),
+            }
+            if std.sys.Clock.now() >= until || ex.wait(.Some(10_000_000)) is .Closed { break }
+        }
+        ex.send(204, "", "")
+        return true
+    }
+    if ex.on(.Post, channel) {
+        let found = window(app, mut ex)?
+        let body = ex.json_body(MAX_REPLY_BYTES)?
+        let delivery = member(body, "reply")
+        let reply: Option<Reply> = match string(delivery, "type") ?? "" {
+            "ok" => if cn.server.settings.has(delivery, "value") { .Some(.Ok { value: member(delivery, "value") }) } else { .None },
+            "error" => if string(delivery, "message") is .Some(message) { .Some(.Error { message: message }) } else { .None },
+            _ => .None,
+        }
+        let .Some(answer) = reply else { fail bad(422, "Invalid browser reply") }
+        let id = try { std.Uuid.parse(string(body, "id") ?? "")?.text() } catch {
+            std.Malformed { .. } => fail bad(422, "Invalid browser reply")
+        }
+        ex.send(if app.native_browser.answer(found, id, answer) { 204 } else { 404 }, "", "")
+        return true
+    }
+    false
+}

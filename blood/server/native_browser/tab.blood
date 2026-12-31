@@ -1,0 +1,309 @@
+/// A conversation's browser: the page of every tab that holds it.
+namespace cn.server.native_browser
+
+const PROBE_NS: u64 = 5_000_000_000
+const COMMAND_NS: u64 = 55_000_000_000
+const NO_TAB: str = "No matching tab is available: it may be closed or its window disconnected. Call browser.tabs.list({}) or browser.tabs.open({ url })."
+
+/// One page of one tab. Its ID lasts as long as its registration, through a reconnection of the tab.
+pub struct Page {
+    pub id: str
+    pub generation: u64
+    pub registration: Option<str>
+    /// The page's witness while its window reports it; a page without one is not listed.
+    pub target: Option<str>
+    /// The witness of the document `generation` and the fields below describe.
+    document: Option<str>
+    /// The hold that shows the page.
+    pub window: Option<str>
+    pub url: Option<str>
+    title: str
+    pub loading: bool
+    can_back: bool
+    can_forward: bool
+    pub file_upload: bool
+    remote: bool
+    pub popup_capable: Option<bool>
+    pub proxied: std.json.Value
+    pub diagnostics: Diagnostics
+    /// The registration of the page a child window came from.
+    pub opener: Option<str>
+}
+
+pub struct Tab {
+    pub session: str
+    /// The agent's tab first, each page followed by its child windows; then, unlisted, the pages whose window did not
+    /// answer.
+    pub pages: Vec<Page>
+    /// Where a page may open; none refuses it.
+    pub open_window: Option<str>
+    pub focused: Option<str>
+    /// The command being run, so that cancelling it ends its waits.
+    pub command: str
+}
+
+pub struct Claim { page: str, generation: Option<u64> }
+
+pub fn Tab.new(session: str) -> Tab {
+    Tab { session: session.clone(), pages: [], open_window: .None, focused: .None, command: "" }
+}
+
+/// A random UUID; a process counter in its place when the system gives no randomness.
+fn new_id() -> str needs { std.sys.Random } {
+    try { std.Uuid.v4()?.text() } catch { std.os.Errno { .. } => std.Uuid.v7_from(std.sync.next_unique_id(), 0, 0).text() }
+}
+
+priv fn tab_id() -> str needs { std.sys.Random } { "tab_${new_id()}" }
+
+fn Page.new() -> Page needs { std.sys.Random } {
+    Page {
+        id: tab_id(), generation: 0, registration: .None, target: .None, document: .None, window: .None, url: .None, title: "",
+        loading: false, can_back: false, can_forward: false, file_upload: false, remote: false, popup_capable: .None,
+        proxied: .Null, diagnostics: Diagnostics.new(new_id()), opener: .None,
+    }
+}
+
+priv fn bit(set: bool) -> u64 { if set { 1 } else { 0 } }
+
+priv fn available(page: std.json.Value) -> bool {
+    let target = string(page, "target") ?? ""
+    flag(page, "available") && !target.is_empty() && target.len() <= 512
+}
+
+priv fn valid_popup(page: std.json.Value) -> bool {
+    let registration = string(page, "registration") ?? ""
+    let target = string(page, "target") ?? ""
+    let at = target.find(":") ?? return false
+    member(page, "proxied").as_bool() == .Some(false) && flag(page, "available") && is_uuid(registration)
+        && target[0..at] == registration && is_number(target[at + 1..target.len()])
+}
+
+priv fn is_uuid(text: str) -> bool {
+    try { let _ = std.Uuid.parse(text)?; true } catch { std.Malformed { .. } => false }
+}
+
+priv fn is_number(text: str) -> bool {
+    try { let _ = std.num.parse_u64(text)?; true } catch { _ => false }
+}
+
+priv fn probe_params(session: str, owners: Vec<str>) -> std.json.Value {
+    let ids: Vec<std.json.Value> = []
+    for owner in owners { ids.push(.Str { value: owner.clone() }) }
+    record([("sessionID", std.json.Value.Str { value: session.clone() }), ("workspaceIDs", list(ids))])
+}
+
+/// One window's answer to the probe, ranked.
+priv struct Seen { order: u64, wrote: bool, held: bool, window: str, admits: bool, value: std.json.Value }
+
+pub fn Tab.refresh(mut t: Tab, holds: Holds, owners: Vec<str>) needs { Host, std.sys.Clock, std.sys.Random } {
+    let windows = holds.windows(t.session, owners, std.sys.Clock.now())
+    let noted = Host.last_tab(t.session)
+    let channels: Vec<u64> = []
+    for c in windows { channels.push(c.window) }
+    let params = probe_params(t.session, owners)
+    let replies = holds.call_all(channels, "browser.probe", params, PROBE_NS, { => holds.cancelled(t.command) })
+    let seen: Vec<Seen> = []
+    let missing_probe = false
+    let writer_silent = false
+    for rank in 0..windows.len() {
+        let wrote = noted == .Some(windows[rank].workspace.clone())
+        let .Ok(value) = replies[rank] else {
+            missing_probe = true
+            writer_silent = writer_silent || wrote
+            continue
+        }
+        // A window admits the conversation by saying so.
+        let admits = flag(value, "owns")
+        let shown = available(value)
+        let held = shown || flag(value, "hasPreview")
+        // The tab the user wrote from first, then the preview in front of the user, on whichever computer; then
+        // where the agent last worked. This computer only breaks a tie; then the latest lease.
+        wrote = wrote && (admits || held)
+        let order = (bit(wrote) << 61) | (bit(shown) << 60) | (bit(held) << 59) | (bit(flag(value, "activePreview")) << 58)
+            | (windows[rank].last_used << 17) | (bit(windows[rank].local) << 16) | (0xffff - std.num.min(rank, 0xffff))
+        seen.push(Seen { order, wrote, held, window: windows[rank].id.clone(), admits, value: value.clone() })
+    }
+    seen.sort_by_key({ s => s.order })
+    seen.reverse()
+    // A page first opens in the tab the user wrote from, whatever the others already show; nowhere else while its
+    // window is there and does not answer.
+    t.open_window = .None
+    for s in seen {
+        if s.wrote || s.held || (s.admits && !missing_probe) {
+            if s.wrote || !writer_silent { t.open_window = .Some(s.window.clone()) }
+            break
+        }
+    }
+    let previous = std.mem.replace(mut t.pages, [])
+    for s in seen {
+        if !available(s.value) { continue }
+        let proxied = member(s.value, "proxied")
+        let capable = flag(s.value, "popupCapable") && proxied.as_bool() == .Some(false)
+        let .Some(at) = t.adopt(mut previous, s.window, .None, s.value) else { continue }
+        t.pages[at].popup_capable = .Some(capable)
+        let opener = (t.pages[at].registration ?? "").clone()
+        if capable && !opener.is_empty() {
+            let children = cn.server.settings.items_of(member(s.value, "popups"))
+            for i in 0..std.num.min(children.len(), 8) {
+                if valid_popup(children[i]) { let _ = t.adopt(mut previous, s.window, .Some(opener.clone()), children[i]) }
+            }
+        }
+    }
+    // A page whose window did not answer keeps its ID, unlisted, until that window or the reconnected tab answers.
+    // Sixteen bounds what closed tabs leave behind; a page never reported leaves at once.
+    let kept: u64 = 0
+    for page in previous {
+        if page.generation == 0 || kept == 16 { continue }
+        let answered: Option<std.json.Value> = .None
+        for s in seen { if page.window == .Some(s.window.clone()) { answered = .Some(s.value.clone()) } }
+        let silent = if answered is .Some(value) { !available(value) && flag(value, "hasPreview") } else { true }
+        if !silent { continue }
+        let unlisted = page.clone()
+        unlisted.target = .None
+        t.pages.push(unlisted)
+        kept += 1
+    }
+}
+
+/// Lists a reported page, with the ID it already had. Two holds can report the same one.
+fn Tab.adopt(mut t: Tab, mut previous: Vec<Page>, window: str, opener: Option<str>, value: std.json.Value) -> Option<u64> needs { std.sys.Random } {
+    let registration = string(value, "registration")
+    if registration.is_some() && t.pages.any({ p => p.registration == registration }) { return .None }
+    let known: Option<u64> = .None
+    for i in 0..previous.len() {
+        if previous[i].opener == opener && previous[i].registration == registration
+            && (registration.is_some() || previous[i].window == .Some(window.clone()))
+        {
+            known = .Some(i)
+            break
+        }
+    }
+    let page = if known is .Some(i) {
+        previous.remove(i) ?? Page.new()
+    } else {
+        Page.new()
+    }
+    page.opener = opener.clone()
+    page.observe(.Some(window.clone()), value)
+    t.pages.push(page)
+    .Some(t.pages.len() - 1)
+}
+
+fn Page.observe(mut p: Page, window: Option<str>, next: std.json.Value) needs { std.sys.Random } {
+    let registration = string(next, "registration")
+    if p.registration != registration && p.registration.is_some() {
+        p.id = tab_id()
+        // Diagnostic epochs and cursors are local to the preview process.
+        p.diagnostics = Diagnostics.new(new_id())
+        p.document = .None
+        p.forget_details()
+    }
+    p.registration = registration
+    p.window = window.clone()
+    p.target = string(next, "target")
+    if p.document != p.target {
+        p.generation += 1
+        p.document = p.target.clone()
+        p.forget_details()
+    }
+    p.loading = flag(next, "loading")
+    p.file_upload = flag(next, "fileUpload")
+    p.proxied = member(next, "proxied")
+    p.remote = flag(next, "remote")
+    if cn.server.settings.has(next, "url") { p.url = string(next, "url") }
+    if cn.server.settings.has(next, "title") { p.title = string(next, "title") ?? "" }
+    if cn.server.settings.has(next, "canGoBack") { p.can_back = flag(next, "canGoBack") }
+    if cn.server.settings.has(next, "canGoForward") { p.can_forward = flag(next, "canGoForward") }
+}
+
+fn Page.forget_details(mut p: Page) {
+    p.url = .None
+    p.title = ""
+    p.can_back = false
+    p.can_forward = false
+    p.popup_capable = .None
+}
+
+/// The listed page named by `id`, else the agent's.
+fn Tab.at(t: Tab, id: Option<str>) -> Option<u64> {
+    let .Some(wanted) = id else { return if t.pages.is_empty() { .None } else { .Some(0u64) } }
+    for i in 0..t.pages.len() { if t.pages[i].id == wanted && t.pages[i].target.is_some() { return .Some(i) } }
+    .None
+}
+
+pub fn Page.describe(p: Page) -> std.json.Value {
+    let address = p.url ?? "about:blank"
+    record([
+        ("id", std.json.Value.Str { value: p.id.clone() }), ("generation", std.json.Value.from_u64(p.generation)),
+        ("url", std.json.Value.Str { value: clip(address, 16_384).0.clone() }),
+        ("title", std.json.Value.Str { value: clip(p.title, 2048).0.clone() }),
+        ("loading", std.json.Value.Bool { value: p.loading }), ("canGoBack", std.json.Value.Bool { value: p.can_back }),
+        ("canGoForward", std.json.Value.Bool { value: p.can_forward }),
+    ])
+}
+
+/// What OpenCode is told of the listed tabs.
+pub fn Tab.state(t: Tab) -> std.json.Value {
+    let listed: Vec<std.json.Value> = []
+    // Focus shows a child window of the agent's tab only.
+    let focused: Option<str> = .None
+    let first: Option<str> = .None
+    for p in t.pages {
+        if p.target.is_none() { continue }
+        listed.push(p.describe())
+        if focused.is_none() {
+            focused = .Some(p.id.clone())
+            first = p.window.clone()
+        } else if p.window == first && t.focused == .Some(p.id.clone()) {
+            focused = .Some(p.id.clone())
+        }
+    }
+    let shown: std.json.Value = if focused is .Some(id) { .Str { value: id.clone() } } else { .Null }
+    record([("tabs", list(listed)), ("focusedTabID", shown)])
+}
+
+/// The listed primary page of each window: the hold, the page and what it can do.
+pub fn Tab.pages_by_window(t: Tab) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for p in t.pages {
+        if p.opener.is_some() || p.target.is_none() { continue }
+        let .Some(window) = p.window else { continue }
+        let tab = p.describe()
+        let page = record([("tabID", std.json.Value.Str { value: p.id.clone() }), ("url", member(tab, "url")), ("title", member(tab, "title"))])
+        let popups: std.json.Value = if p.popup_capable is .Some(capable) { .Bool { value: capable } } else { .Null }
+        let capabilities = record([("fileUpload", std.json.Value.Bool { value: p.file_upload }), ("popupCapable", popups), ("proxied", p.proxied.clone())])
+        out.push(list([std.json.Value.Str { value: window.clone() }, page, capabilities]))
+    }
+    list(out)
+}
+
+/// The page a successful outcome speaks of, to check after publishing that it still stands.
+pub fn Tab.claim(t: Tab, command: std.json.Value, outcome: std.json.Value) -> Option<Claim> {
+    if string(outcome, "type") != .Some("success") { return .None }
+    let action = member(command, "action")
+    let kind = string(action, "type") ?? return .None
+    if kind == "tabs.list" || kind == "tabs.close" { return .None }
+    let id = if kind == "tabs.open" { string(member(member(outcome, "result"), "value"), "id") } else { string(action, "tabID") }
+    let at: Option<u64> = if id is .Some(wanted) {
+        let found: Option<u64> = .None
+        for i in 0..t.pages.len() { if t.pages[i].id == wanted { found = .Some(i) } }
+        found
+    } else if t.pages.is_empty() {
+        .None
+    } else {
+        .Some(0)
+    }
+    let .Some(i) = at else { return .None }
+    let reads = match kind {
+        "snapshot" | "find" | "evaluate" | "screenshot" | "console" | "network.list" | "network.get" | "tabs.open" | "navigate" | "back" | "forward" | "reload" => true,
+        _ => false,
+    }
+    .Some(Claim { page: t.pages[i].id.clone(), generation: if reads { .Some(t.pages[i].generation) } else { .None } })
+}
+
+pub fn Tab.retains(t: Tab, claim: Claim) -> bool {
+    t.pages.any({ p =>
+        let same = if claim.generation is .Some(g) { g == p.generation } else { true }
+        p.target.is_some() && p.id == claim.page && same
+    })
+}
