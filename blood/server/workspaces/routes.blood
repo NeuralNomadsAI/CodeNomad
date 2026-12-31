@@ -1,0 +1,67 @@
+// `/api/workspaces`: list, detail, close, and the creation claims. Opening one is not served yet.
+namespace cn.server.workspaces
+
+const BODY_LIMIT: u64 = cn.server.BODY
+const INVALID_CLAIM: str = "Invalid workspace creation request"
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces") {
+        let rows: Vec<str> = app.open.state.with({ mut tabs => [wire(w).encode() for w in tabs.store.workspaces] })
+        ex.json(200, "[${std.text.join(rows, ",")}]")
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/creation/cancel") {
+        if claimed_key(mut ex) is .Some(key) {
+            let now = std.sys.Clock.now() / 1_000_000
+            app.open.state.with({ mut tabs => tabs.store.cancel(key, now) })
+            app.open.drop_events()
+            ex.send(204, "", "")
+        }
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/creation/release") {
+        let id = ex.params[0].clone()
+        if claimed_key(mut ex) is .Some(key) {
+            if app.open.state.with({ mut tabs => tabs.store.release(id, key) }) {
+                ex.send(204, "", "")
+            } else {
+                text(mut ex, 404, "Workspace creation request not found")
+            }
+        }
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id") {
+        let id = ex.params[0].clone()
+        let found: Option<str> = app.open.state.with({ mut tabs =>
+            if tabs.store.index(id) is .Some(at) { .Some(wire(tabs.store.workspaces[at]).encode()) } else { .None }
+        })
+        let .Some(found) = found else { fail cn.server.fs_util.refusal(404, "Workspace not found") }
+        ex.json(200, found)
+        return true
+    }
+    if ex.on(.Delete, "/api/workspaces/:id") {
+        let id = ex.params[0].clone()
+        app.open.state.with({ mut tabs => tabs.store.close(id) })
+        app.open.drop_events()
+        ex.send(204, "", "")
+        return true
+    }
+    false
+}
+
+/// The trimmed `requestId` of the body; answers the refusal and gives `.None` otherwise.
+priv fn claimed_key(mut ex: cn.server.Ex) -> Option<str> needs { cn.server.Machine } {
+    let body: Option<std.json.Value> = try ex.json_body(BODY_LIMIT)
+    let key = "".clone()
+    if body is .Some(body) {
+        key = js_trim(cn.server.settings.text_of(body, "requestId") ?? "".clone())
+    }
+    if request_id_valid(key) { return .Some(key) }
+    text(mut ex, 400, INVALID_CLAIM)
+    .None
+}
+
+priv fn text(mut ex: cn.server.Ex, status: u16, message: str) needs { cn.server.Machine } {
+    ex.send(status, "text/plain; charset=utf-8", std.bytes.of_str(message))
+}

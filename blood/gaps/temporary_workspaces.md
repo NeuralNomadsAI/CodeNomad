@@ -1,2 +1,4 @@
-- Routes are not served: the HTTP core must parse the bodies, implement `Sessions`, run `discard` detached from its caller, keep one `State` and broadcast `State.changed`.
+- `POST /api/workspaces/{id}/discard` is not served (nor the `temporary-workspaces` capability): it needs a live `Sessions` over the OpenCode client and `std.os.Libc` in `cn.server.Machine`; run it detached from the caller.
+- `workspace.temporaryChanged` is not broadcast: no event hub in `App` yet.
+- `--unrestricted-root` is not in `Launch`: the scope is always the root folder.
 - Linux bind mounts below a folder are only detected through `/proc/self/mountinfo` and device numbers; macOS through device numbers only.

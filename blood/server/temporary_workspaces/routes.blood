@@ -1,0 +1,83 @@
+// `/api/workspaces/temporary*` and `/api/workspaces/:id/keep`. `discard` is not served yet.
+namespace cn.server.temporary_workspaces
+
+const BODY_LIMIT: u64 = 16_384
+const INVALID_ABANDON: str = "Invalid temporary workspace abandon request"
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/temporary") {
+        let w = std.json.Writer.new()
+        w.object { mut w => w.field("folders", app.temporary.list()) }
+        ex.json(200, w.finish())
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/temporary") {
+        let made = try create(app.temporary)
+        let _ = app.temporary.take_changed()
+        match made {
+            .Ok(folder) => {
+                let w = std.json.Writer.new()
+                w.object { mut w =>
+                    w.field_str("path", folder)
+                    w.field_bool("supportsCancelAndAbandon", true)
+                }
+                ex.json(201, w.finish())
+            }
+            .Err(denied) => refuse(mut ex, denied),
+        }
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/temporary/abandon") {
+        let (path, request_id) = abandon_body(mut ex)?
+        let done = try abandon(app.open, app.temporary, path, request_id, std.sys.Clock.now() / 1_000_000)
+        settle(app, mut ex, done)
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/keep") {
+        let done = try keep(app.open, app.temporary, ex.params[0])
+        settle(app, mut ex, done)
+        return true
+    }
+    false
+}
+
+priv fn abandon_body(mut ex: cn.server.Ex) -> (str, Option<str>) needs { std.sys.Net, std.sys.Poll }
+    fails { cn.server.fs_util.Refusal } {
+    let invalid = cn.server.fs_util.refusal(400, INVALID_ABANDON)
+    if (ex.header("content-type") ?? "".clone()).starts_with("text/plain") { fail invalid }
+    let body = ex.json_body(BODY_LIMIT)?
+    let path = cn.server.settings.text_of(body, "path") ?? "".clone()
+    if path.is_empty() { fail invalid }
+    let request_id: Option<str> = .None
+    if cn.server.settings.field(body, "requestId") is .Some(raw) {
+        let .Some(text) = raw.as_str() else { fail invalid }
+        let key = cn.server.workspaces.js_trim(text)
+        if !cn.server.workspaces.request_id_valid(key) { fail invalid }
+        request_id = .Some(key)
+    }
+    (path, request_id)
+}
+
+priv fn settle(app: cn.server.App, mut ex: cn.server.Ex, done: Result<(), Denied>) needs { cn.server.Machine } {
+    // No event hub yet: the changes of this request are dropped.
+    let _ = app.temporary.take_changed()
+    app.open.drop_events()
+    match done {
+        .Ok(_) => ex.send(204, "", ""),
+        .Err(denied) => refuse(mut ex, denied),
+    }
+}
+
+priv fn refuse(mut ex: cn.server.Ex, denied: Denied) needs { cn.server.Machine } {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        if denied.code.is_empty() {
+            w.field_str("error", denied.message)
+        } else {
+            w.field_str("error", denied.code)
+            w.field_str("message", denied.message)
+        }
+    }
+    ex.json(denied.status.to_u16(), w.finish())
+}

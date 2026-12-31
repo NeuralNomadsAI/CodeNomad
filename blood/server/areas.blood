@@ -7,6 +7,8 @@ pub struct App {
     pub stopping: std.sync.WaitFlag
     pub previews: previews.Previews
     priv peers: std.sync.Mutex<Vec<Peer>>
+    pub open: cn.server.workspaces.Open
+    pub temporary: cn.server.temporary_workspaces.Temporary
 }
 
 pub fn App.new(launch: Launch) -> App {
@@ -15,6 +17,8 @@ pub fn App.new(launch: Launch) -> App {
         stopping: std.sync.WaitFlag.new(),
         previews: previews.Previews.new(),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
+        open: cn.server.workspaces.Open.new(),
+        temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.root),
     }
 }
 
@@ -24,7 +28,11 @@ pub fn App.close(move app: App) {
         stopping,
         previews,
         peers,
+        open,
+        temporary,
     } = move app
+    cn.server.workspaces.Open.close(move open)
+    cn.server.temporary_workspaces.Temporary.close(move temporary)
     stopping.close()
     previews.close()
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
@@ -36,6 +44,8 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if meta.route(app, mut ex)? { return true }
     if sidecars.route(app, mut ex)? { return true }
     if service.route(app, mut ex)? { return true }
+    if temporary_workspaces.route(app, mut ex)? { return true }
+    if workspaces.route(app, mut ex)? { return true }
     false
 }
 

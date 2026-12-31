@@ -113,37 +113,53 @@ priv fn open_child(parent: std.os.DirFd, name: str) -> (std.os.DirFd, DirIdentit
     (child, identity(std.sys.stat_dev(st), std.sys.stat_ino(st)))
 }
 
-/// Deletes `root/name`. Contents go through the open handle of the verified folder, so a folder
-/// swapped in under the same name is never emptied; the name itself is only removed when empty.
-/// `contents` false: only an already empty folder goes (`std.sys.IoKind.NotEmpty` otherwise).
-pub fn remove_dir(root: str, name: str, expected: Option<DirIdentity>, scope: str, contents: bool)
-    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, Changed } {
+/// The verified `root/name`, on the root's mount; `.None` when it is already gone.
+priv fn removable(root: str, name: str, expected: Option<DirIdentity>, scope: str) -> Option<(str, DirIdentity)>
+    needs { std.sys.Fs } fails { std.sys.IoError, Changed } {
     let path = join(root, name)
-    let .Some(before) = verified(path, expected, scope)? else { return }
+    let .Some(before) = verified(path, expected, scope)? else { return .None }
     if std.sys.Fs.resolve(root)? != root { fail Changed {} }
-    let held = entry(root)?
-    let Entry.Directory(root_id) = held else { fail Changed {} }
+    let .Directory(root_id) = entry(root)? else { fail Changed {} }
     if !same_mount(root_id, before, path)? { fail Changed {} }
-    if contents && !same_mount_tree(path, before)? { fail Changed {} }
-    remove_anchored(root, name, before, contents) catch {
-        std.os.Errno { code } => {
-            if !contents && (try is_empty(path)).ok() is .Some(false) {
-                fail std.sys.IoError { kind: .NotEmpty, path: path.clone() }
+    .Some((path, before))
+}
+
+/// Removes `root/name` only if it is empty (`std.sys.IoKind.NotEmpty` otherwise). Nothing is
+/// emptied, so a folder swapped in under the name loses no content.
+pub fn remove_empty_dir(root: str, name: str, expected: Option<DirIdentity>, scope: str) needs { std.sys.Fs }
+    fails { std.sys.IoError, Changed } {
+    let .Some(found) = removable(root, name, expected, scope)? else { return }
+    std.sys.Fs.remove(found.0) catch {
+        e => {
+            if (try is_empty(found.0)).ok() == .Some(false) {
+                fail std.sys.IoError { kind: .NotEmpty, path: found.0.clone() }
             }
-            fail std.sys.io_of(code, path)
+            fail e
         }
+    }
+}
+
+/// Deletes `root/name` and what it holds. Contents go through the open handle of the verified
+/// folder, so a folder swapped in under the same name is never emptied.
+pub fn remove_dir(root: str, name: str, expected: Option<DirIdentity>, scope: str)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, Changed } {
+    let .Some(found) = removable(root, name, expected, scope)? else { return }
+    let (path, before) = found
+    if !same_mount_tree(path, before)? { fail Changed {} }
+    remove_anchored(root, name, before) catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, path),
         Changed {} => fail Changed {},
     }
 }
 
-priv fn remove_anchored(root: str, name: str, expected: DirIdentity, contents: bool) needs { std.os.Libc }
+priv fn remove_anchored(root: str, name: str, expected: DirIdentity) needs { std.os.Libc }
     fails { std.os.Errno, Changed } {
     let dir: std.os.DirFd = std.os.DirFd.open_dir_nofollow(root)?
     defer std.os.DirFd.close_quiet(move dir)
     let (child, id) = open_child(dir, name)?
     defer std.os.DirFd.close_quiet(move child)
     if id != expected { fail Changed {} }
-    if contents { child.clear_tree()? }
+    child.clear_tree()?
     dir.unlink_at(name, std.os.AT_REMOVEDIR)?
 }
 

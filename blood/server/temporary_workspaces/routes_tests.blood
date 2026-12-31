@@ -1,0 +1,33 @@
+/// The temporary and workspace routes, through the whole request path.
+namespace cn.server.temporary_workspaces
+
+test "a folder is made, listed and abandoned over HTTP" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-routes")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = std.sys.Fs.resolve(t.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base })
+        defer app.close()
+        let json = [("content-type", "application/json")]
+        let made = cn.server.call(app, "POST", "/api/workspaces/temporary", [], "")
+        assert made.status == 201
+        let folder = std.json.Value.parse(made.body)?.get("path")?.as_str() ?? "".clone()
+        let listed = cn.server.call(app, "GET", "/api/workspaces/temporary", [], "")
+        assert listed.status == 200 && listed.body.contains("folders")
+        let body = "{\"path\":${std.json.Value.Str { value: folder.clone() }.encode()}}"
+        assert cn.server.call(app, "POST", "/api/workspaces/temporary/abandon", [("content-type", "text/plain")], body).status == 400
+        std.test.assert_eq("abandon", cn.server.call(app, "POST", "/api/workspaces/temporary/abandon", json, body).status, 204)
+        let again = cn.server.call(app, "POST", "/api/workspaces/temporary/abandon", json, body)
+        assert again.status == 400 && again.body.contains("temporary_not_temporary")
+        let kept = cn.server.call(app, "POST", "/api/workspaces/nope/keep", [], "")
+        assert kept.status == 404 && kept.body.contains("temporary_not_found")
+        assert cn.server.call(app, "GET", "/api/workspaces", [], "").body == "[]"
+        assert cn.server.call(app, "GET", "/api/workspaces/nope", [], "").status == 404
+        assert cn.server.call(app, "DELETE", "/api/workspaces/nope", [], "").status == 204
+        let cancel = cn.server.call(app, "POST", "/api/workspaces/creation/cancel", json, "{\"requestId\":\" r \"}")
+        assert cancel.status == 204
+        let release = cn.server.call(app, "POST", "/api/workspaces/nope/creation/release", json, "{\"requestId\":\"r\"}")
+        assert release.status == 404
+        assert cn.server.call(app, "POST", "/api/workspaces/creation/cancel", json, "{}").status == 400
+    }
+}

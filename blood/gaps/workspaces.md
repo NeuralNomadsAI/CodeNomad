@@ -1,1 +1,2 @@
-- Routes are not served, and OpenCode's `/api/location` check before registering a workspace (retry, version refusal, cancellation while it runs) is not ported: both need the HTTP core and the OpenCode client.
+- `POST /api/workspaces` is not served: OpenCode's `/api/location` check (retry, version refusal, cancellation while it runs) needs the OpenCode client.
+- Workspace events are not broadcast: no event hub in `App` yet. Closing a tab does not yet forget its worktree proofs and file watches.

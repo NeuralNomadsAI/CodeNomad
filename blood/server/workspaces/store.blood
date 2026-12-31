@@ -52,6 +52,31 @@ pub struct Store {
     pub events: Vec<std.json.Value>
 }
 
+/// The open tabs and the deletion fence, which change together.
+pub struct Tabs {
+    pub store: Store
+    pub fence: cn.server.worktrees.FenceState
+}
+
+/// The workspaces area's shared state. No I/O or wait inside `state.with`.
+pub struct Open {
+    pub state: std.sync.Mutex<Tabs>
+}
+
+pub fn Open.new() -> Open {
+    Open { state: std.sync.Mutex.new(Tabs { store: Store.new(), fence: cn.server.worktrees.FenceState {} }) }
+}
+
+pub fn Open.close(move open: Open) {
+    let Open { state } = move open
+    let _ = state.into_inner()
+}
+
+/// No event hub yet: what the last change emitted is discarded.
+pub fn Open.drop_events(open: Open) {
+    open.state.with({ mut tabs => tabs.store.events.clear() })
+}
+
 pub fn Store.new() -> Store { Store { workspaces: [], pending: Map.new(), released: Map.new(), early: [], events: [] } }
 
 pub fn request_id_valid(key: str) -> bool {

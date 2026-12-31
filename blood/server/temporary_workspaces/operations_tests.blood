@@ -65,22 +65,7 @@ priv fn row(id: str, parent: str, directory: str) -> str {
     "{\"id\":\"$id\"$link,\"location\":{\"directory\":${out.into_str_lossy()}}}"
 }
 
-priv struct Scene {
-    base: str
-    state: std.sync.Shared<std.sync.Mutex<State>>
-}
-
-priv fn scene(base: str) -> std.sync.Shared<std.sync.Mutex<State>> needs { std.sys.Fs } fails { Failed } {
-    let registry = Registry.open(join(base, "temporary-workspaces"), join(base, "temporary-workspaces.json"), base)?
-    std.sync.Shared.new_mutex(State {
-        registry,
-        tabs: cn.server.workspaces.Store.new(),
-        fence: cn.server.worktrees.FenceState {},
-    })
-}
-
-priv fn opened_tab(mut s: State, id: str, folder: str, request_id: Option<str>) -> bool {
-    let temporary = s.registry.lookup(folder).is_some()
+priv fn opened_tab(mut tabs: cn.server.workspaces.Tabs, id: str, folder: str, temporary: bool, request_id: Option<str>) -> bool {
     let claim: Option<str> = .None
     if request_id is .Some(key) { claim = .Some(key.clone()) }
     let opening = cn.server.workspaces.Opening {
@@ -91,11 +76,11 @@ priv fn opened_tab(mut s: State, id: str, folder: str, request_id: Option<str>) 
         location: .Null,
         temporary,
     }
-    (try s.tabs.register(move opening, "2026-01-01T00:00:00.000Z")).is_ok()
+    (try tabs.store.register(move opening, "2026-01-01T00:00:00.000Z")).is_ok()
 }
 
-priv fn open_tab(state: std.sync.Shared<std.sync.Mutex<State>>, id: str, folder: str) {
-    let opened = std.sync.Shared.with_mutex(state, { mut s => opened_tab(mut s, id, folder, .None) })
+priv fn open_tab(open: cn.server.workspaces.Open, id: str, folder: str, temporary: bool) {
+    let opened = open.state.with({ mut tabs => opened_tab(mut tabs, id, folder, temporary, .None) })
     assert opened
 }
 
@@ -107,9 +92,8 @@ priv fn said(outcome: Result<(), Denied>) -> str {
     }
 }
 
-priv fn made(state: std.sync.Shared<std.sync.Mutex<State>>) -> str
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    match try create(state) {
+priv fn made(t: Temporary) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    match try create(t) {
         .Ok(folder) => folder,
         .Err(_) => "".clone(),
     }
@@ -119,12 +103,12 @@ priv fn exists(path: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.lstat(path)).is_ok()
 }
 
-priv fn has_tab(state: std.sync.Shared<std.sync.Mutex<State>>, id: str) -> bool {
-    std.sync.Shared.with_mutex(state, { mut s => s.tabs.index(id).is_some() })
+priv fn has_tab(open: cn.server.workspaces.Open, id: str) -> bool {
+    open.state.with({ mut tabs => tabs.store.index(id).is_some() })
 }
 
-priv fn registered(state: std.sync.Shared<std.sync.Mutex<State>>, folder: str) -> bool needs { std.sys.Fs } {
-    std.sync.Shared.with_mutex(state, { mut s => s.registry.has(folder) })
+priv fn registered(t: Temporary, folder: str) -> bool needs { std.sys.Fs } {
+    t.folders.with({ mut s => s.registry[0].has(folder) })
 }
 
 test "a folder is created registered, and keeping it only drops its temporary mark" {
@@ -132,18 +116,20 @@ test "a folder is created registered, and keeping it only drops its temporary ma
         let t = temp()?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = std.sys.Fs.resolve(t.path())?
-        let state = scene(base)?
-        defer std.sync.Shared.release_mutex(move state)
-        let folder = made(state)
-        assert registered(state, folder) && exists(folder)
-        open_tab(state, "a", folder)
-        std.test.assert_eq("unknown", said(try keep(state, "zzz")), "404 temporary_not_found")
-        std.test.assert_eq("keep", said(try keep(state, "a")), "ok")
-        std.test.assert_eq("again", said(try keep(state, "a")), "400 temporary_not_temporary")
-        assert !registered(state, folder) && exists(folder)
-        let marked = std.sync.Shared.with_mutex(state, { mut s => s.tabs.workspaces[0].temporary })
+        let open = cn.server.workspaces.Open.new()
+        let area = Temporary.new(base, base)
+        defer cn.server.workspaces.Open.close(move open)
+        defer Temporary.close(move area)
+        let folder = made(area)
+        assert registered(area, folder) && exists(folder)
+        open_tab(open, "a", folder, true)
+        std.test.assert_eq("unknown", said(try keep(open, area, "zzz")), "404 temporary_not_found")
+        std.test.assert_eq("keep", said(try keep(open, area, "a")), "ok")
+        std.test.assert_eq("again", said(try keep(open, area, "a")), "400 temporary_not_temporary")
+        assert !registered(area, folder) && exists(folder)
+        let marked = open.state.with({ mut tabs => tabs.store.workspaces[0].temporary })
         assert !marked
-        let lists = std.sync.Shared.with_mutex(state, { mut s => (s.changed.len(), s.changed[1].len()) })
+        let lists = area.folders.with({ mut s => (s.changed.len(), s.changed[1].len()) })
         assert lists == (2, 0)
     }
 }
@@ -153,32 +139,32 @@ test "abandon removes only an empty folder nobody has open, and cancels its crea
         let t = temp()?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = std.sys.Fs.resolve(t.path())?
-        let state = scene(base)?
-        defer std.sync.Shared.release_mutex(move state)
-        let unused = made(state)
-        let full = made(state)
-        let open = made(state)
-        let pending = made(state)
+        let open = cn.server.workspaces.Open.new()
+        let area = Temporary.new(base, base)
+        defer cn.server.workspaces.Open.close(move open)
+        defer Temporary.close(move area)
+        let unused = made(area)
+        let full = made(area)
+        let tabbed_folder = made(area)
+        let pending = made(area)
         std.sys.write_text(join(full, "notes.md"), "keep me")?
-        open_tab(state, "open", open)
-        let tabbed = std.sync.Shared.with_mutex(state, { mut s =>
-            opened_tab(mut s, "pending", pending, .Some("pending-request"))
+        open_tab(open, "open", tabbed_folder, true)
+        let tabbed = open.state.with({ mut tabs =>
+            opened_tab(mut tabs, "pending", pending, true, .Some("pending-request"))
         })
         assert tabbed
-        std.test.assert_eq("not temporary", said(try abandon(state, base, .None, 0)), "400 temporary_not_temporary")
-        std.test.assert_eq("not empty", said(try abandon(state, full, .None, 0)), "409 temporary_not_empty")
-        let probe = if std.os.windows() { std.text.ascii_upper_str(open) } else { open.clone() }
-        std.test.assert_eq("open", said(try abandon(state, probe, .None, 0)), "409 temporary_open_elsewhere")
-        std.test.assert_eq("unused", said(try abandon(state, unused, .None, 0)), "ok")
-        std.test.assert_eq("pending", said(try abandon(state, pending, .Some("pending-request"), 0)), "ok")
-        assert !exists(unused) && !exists(pending) && exists(open)
-        assert !has_tab(state, "pending")
+        std.test.assert_eq("not temporary", said(try abandon(open, area, base, .None, 0)), "400 temporary_not_temporary")
+        std.test.assert_eq("not empty", said(try abandon(open, area, full, .None, 0)), "409 temporary_not_empty")
+        let probe = if std.os.windows() { std.text.ascii_upper_str(tabbed_folder) } else { tabbed_folder.clone() }
+        std.test.assert_eq("open", said(try abandon(open, area, probe, .None, 0)), "409 temporary_open_elsewhere")
+        std.test.assert_eq("unused", said(try abandon(open, area, unused, .None, 0)), "ok")
+        std.test.assert_eq("pending", said(try abandon(open, area, pending, .Some("pending-request"), 0)), "ok")
+        assert !exists(unused) && !exists(pending) && exists(tabbed_folder)
+        assert !has_tab(open, "pending")
         std.test.assert_eq("kept", std.sys.Fs.read_text(join(full, "notes.md"))?, "keep me")
-        let listed = std.sync.Shared.with_mutex(state, { mut s => s.registry.list() })
-        assert listed == [full.clone(), open.clone()]
+        assert area.list() == [full.clone(), tabbed_folder.clone()]
     }
 }
-
 test "discard refuses before touching anything, then removes conversations deepest first and the folder" {
     let world = std.sync.Shared.new_mutex(World {})
     defer std.sync.Shared.release_mutex(move world)
@@ -187,65 +173,67 @@ test "discard refuses before touching anything, then removes conversations deepe
             let t = temp()?
             defer std.r#test.TempDir.close_quiet(move t)
             let base = std.sys.Fs.resolve(t.path())?
-            let state = scene(base)?
-            defer std.sync.Shared.release_mutex(move state)
-            let folder = made(state)
+            let open = cn.server.workspaces.Open.new()
+            let area = Temporary.new(base, base)
+            defer cn.server.workspaces.Open.close(move open)
+            defer Temporary.close(move area)
+            let folder = made(area)
             let nested = join(folder, "nested")
-            open_tab(state, "a", folder)
+            open_tab(open, "a", folder, true)
 
             std.sync.Shared.with_mutex(world, { mut w => w.rows = [row("ses_root", "", folder)] })
-            std.test.assert_eq("conversations", said(try discard(state, "a", true)), "409 temporary_has_conversations")
+            std.test.assert_eq("conversations", said(try discard(open, area, "a", true)), "409 temporary_has_conversations")
 
             std.sync.Shared.with_mutex(world, { mut w =>
                 w.rows = []
                 w.late_file = join(folder, "arrived-late.txt")
             })
-            std.test.assert_eq("late file", said(try discard(state, "a", true)), "409 temporary_not_empty")
+            std.test.assert_eq("late file", said(try discard(open, area, "a", true)), "409 temporary_not_empty")
             std.test.assert_eq("kept", std.sys.Fs.read_text(join(folder, "arrived-late.txt"))?, "must survive")
-            assert has_tab(state, "a")
+            assert has_tab(open, "a")
 
             std.sync.Shared.with_mutex(world, { mut w =>
                 w.late_file = ""
                 w.pages = 0
             })
-            std.test.assert_eq("files", said(try discard(state, "a", true)), "409 temporary_not_empty")
+            std.test.assert_eq("files", said(try discard(open, area, "a", true)), "409 temporary_not_empty")
             assert std.sync.Shared.with_mutex(world, { mut w => w.pages }) == 0
 
             std.sync.Shared.with_mutex(world, { mut w =>
                 w.rows = [row("ses_root", "", folder)]
                 w.active = "{\"data\":{\"ses_root\":{}}}"
             })
-            std.test.assert_eq("running", said(try discard(state, "a", false)), "409 temporary_running")
+            std.test.assert_eq("running", said(try discard(open, area, "a", false)), "409 temporary_running")
             std.sync.Shared.with_mutex(world, { mut w => w.active = "{\"data\":null}" })
-            std.test.assert_eq("bad active", said(try discard(state, "a", false)), "502 ")
+            std.test.assert_eq("bad active", said(try discard(open, area, "a", false)), "502 ")
             std.sync.Shared.with_mutex(world, { mut w =>
                 w.active = "{\"data\":{}}"
                 w.rows = [row("ses_ordinary", "", folder), row("ses_carrier", "", folder)]
             })
-            std.test.assert_eq("carrier", said(try discard(state, "a", false)), "403 ")
+            std.test.assert_eq("carrier", said(try discard(open, area, "a", false)), "403 ")
             std.sync.Shared.with_mutex(world, { mut w => w.repeat_cursor = true })
-            std.test.assert_eq("cursor", said(try discard(state, "a", false)), "502 ")
+            std.test.assert_eq("cursor", said(try discard(open, area, "a", false)), "502 ")
             std.sync.Shared.with_mutex(world, { mut w =>
                 w.repeat_cursor = false
                 w.rows = [row("ses_root", "", folder)]
                 w.moved = [row("ses_moved", "ses_root", base)]
             })
-            std.test.assert_eq("moved child", said(try discard(state, "a", false)), "409 temporary_open_elsewhere")
+            std.test.assert_eq("moved child", said(try discard(open, area, "a", false)), "409 temporary_open_elsewhere")
 
             std.sys.Fs.create_dir(nested)?
             std.sys.write_text(join(nested, "script.py"), "print(1)")?
-            open_tab(state, "b", nested)
-            std.test.assert_eq("other tab", said(try discard(state, "a", false)), "409 temporary_open_elsewhere")
-            std.sync.Shared.with_mutex(state, { mut s => s.tabs.close("b") })
+            open_tab(open, "b", nested, false)
+            std.test.assert_eq("other tab", said(try discard(open, area, "a", false)), "409 temporary_open_elsewhere")
+            open.state.with({ mut tabs => tabs.store.close("b") })
 
             // A folder swapped under the tab keeps its conversations, its tab and its files.
             std.sys.Fs.rename(folder, join(base, "parked"))?
             std.sys.Fs.create_dir(folder)?
             std.sys.write_text(join(folder, "precious.txt"), "do not delete")?
             std.sync.Shared.with_mutex(world, { mut w => w.moved = [] })
-            std.test.assert_eq("swapped", said(try discard(state, "a", false)), "409 ")
+            std.test.assert_eq("swapped", said(try discard(open, area, "a", false)), "409 ")
             std.test.assert_eq("precious", std.sys.Fs.read_text(join(folder, "precious.txt"))?, "do not delete")
-            assert has_tab(state, "a")
+            assert has_tab(open, "a")
             assert std.sync.Shared.with_mutex(world, { mut w => w.removed.is_empty() })
             std.sys.Fs.remove_tree(folder)?
             std.sys.Fs.rename(join(base, "parked"), folder)?
@@ -259,17 +247,17 @@ test "discard refuses before touching anything, then removes conversations deepe
                 ]
                 w.remove_fails = true
             })
-            std.test.assert_eq("unconfirmed", said(try discard(state, "a", false)), "502 ")
-            assert exists(folder) && has_tab(state, "a") && registered(state, folder)
+            std.test.assert_eq("unconfirmed", said(try discard(open, area, "a", false)), "502 ")
+            assert exists(folder) && has_tab(open, "a") && registered(area, folder)
 
             std.sync.Shared.with_mutex(world, { mut w =>
                 w.remove_fails = false
                 w.removed = []
             })
-            std.test.assert_eq("discard", said(try discard(state, "a", false)), "ok")
+            std.test.assert_eq("discard", said(try discard(open, area, "a", false)), "ok")
             let removed = std.sync.Shared.with_mutex(world, { mut w => w.removed.clone() })
             assert removed == ["ses_deep", "ses_child", "ses_root"]
-            assert !exists(folder) && !has_tab(state, "a") && !registered(state, folder)
+            assert !exists(folder) && !has_tab(open, "a") && !registered(area, folder)
         }
     }
 }

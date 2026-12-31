@@ -34,7 +34,9 @@ priv fn build(base: str) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.
 
 priv fn refused(root: str, name: str, expected: Option<DirIdentity>, scope: str, contents: bool) -> str
     needs { std.sys.Fs, std.os.Libc } {
-    try { remove_dir(root, name, expected, scope, contents)? } catch {
+    try {
+        if contents { remove_dir(root, name, expected, scope)? } else { remove_empty_dir(root, name, expected, scope)? }
+    } catch {
         Changed {} => return "changed",
         std.sys.IoError { kind: .NotEmpty, .. } => return "not empty",
         std.sys.IoError { .. } => return "io",
