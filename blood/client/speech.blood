@@ -1,0 +1,139 @@
+/// Transcription (`/api/speech/transcribe`), synthesis (`/api/speech/synthesize/stream`), the
+/// live voice consent and the digest of downloaded speech models.
+namespace cn.client.speech
+
+/// The server's body limit for a transcription, JSON envelope included.
+pub const MAX_TRANSCRIPTION_BODY_BYTES: u64 = 1048576
+pub const MAX_SYNTHESIZED_BYTES: u64 = 33554432
+/// Above the server's 120 s Realtime synthesis.
+pub const SYNTHESIZE_TIMEOUT_MS: u64 = 125000
+pub const LIVE_VOICE_NOTICE_VERSION: u64 = 2
+/// Mono PCM16 without a header.
+pub const LIVE_PCM_MIME: str = "audio/pcm;rate=24000"
+
+@derive(Copy, Eq, Show)
+pub enum SpeechError { NotConfigured, PayloadTooLarge, InvalidRequest, Unsupported, Failed }
+
+pub fn mime_type_for_format(format: str) -> str {
+    match format {
+        "wav" => "audio/wav",
+        "opus" => "audio/ogg",
+        "aac" => "audio/aac",
+        _ => "audio/mpeg",
+    }
+}
+
+fn sent(b: cn.client.Backend, request: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { SpeechError } {
+    let answer = try cn.client.Api.send(b, request)
+    if answer is .Err(.TooLarge { .. }) { fail .PayloadTooLarge }
+    let .Ok(reply) = move answer else { fail .Failed }
+    if reply.is_ok() { return reply }
+    match reply.status {
+        400 => fail .InvalidRequest,
+        404 | 501 => fail .Unsupported,
+        413 => fail .PayloadTooLarge,
+        503 => fail .NotConfigured,
+        _ => fail .Failed,
+    }
+}
+
+pub struct Recording {
+    pub audio: Vec<u8>,
+    pub mime_type: str,
+    pub filename: Option<str> = .None,
+    pub language: Option<str> = .None,
+    pub prompt: Option<str> = .None,
+}
+
+pub struct Transcription { pub text: str, pub language: Option<str>, pub duration_ms: Option<i64> }
+
+pub fn transcribe(b: cn.client.Backend, recording: Recording) -> Transcription needs { cn.client.Api } fails { SpeechError } {
+    if recording.audio.is_empty() || recording.mime_type.trim().is_empty() { fail .InvalidRequest }
+    if recording.audio.len() >= MAX_TRANSCRIPTION_BODY_BYTES { fail .PayloadTooLarge }
+    let body = std.json.object()
+    body.push("audioBase64", .Str { value: std.enc.base64_str(recording.audio.view_of(), .Standard) })
+    body.push("mimeType", .Str { value: recording.mime_type.clone() })
+    if recording.filename is .Some(text) && !text.trim().is_empty() { body.push("filename", .Str { value: text.clone() }) }
+    if recording.language is .Some(text) && !text.trim().is_empty() { body.push("language", .Str { value: text.clone() }) }
+    if recording.prompt is .Some(text) && !text.trim().is_empty() { body.push("prompt", .Str { value: text.clone() }) }
+    let encoded = body.finish().encode()
+    if encoded.len() > MAX_TRANSCRIPTION_BODY_BYTES { fail .PayloadTooLarge }
+    let reply = sent(b, cn.client.post("api/speech/transcribe").json(encoded))?
+    let parsed = try reply.json()
+    let .Ok(value) = parsed else { fail .Failed }
+    let .Some(text) = cn.client.apis.text_of(value, "text") else { fail .Failed }
+    let duration_ms: Option<i64> = if value.get_view("durationMs") is .Some(n) { n.as_i64() } else { .None }
+    Transcription { text, language: cn.client.apis.text_of(value, "language"), duration_ms }
+}
+
+pub struct Synthesized { pub bytes: Vec<u8>, pub mime_type: str }
+
+/// `live` asks for `LIVE_PCM_MIME` as it is made; the answer is in `format` when the server or its
+/// provider cannot.
+pub fn synthesize(
+    b: cn.client.Backend,
+    text: str,
+    format: Option<str>,
+    live: bool,
+) -> Synthesized needs { cn.client.Api } fails { SpeechError } {
+    let said = text.trim().clone()
+    if said.is_empty() { fail .InvalidRequest }
+    let body = std.json.object()
+    body.push("text", .Str { value: said })
+    if format is .Some(name) { body.push("format", .Str { value: name.clone() }) }
+    if live { body.push("live", .Bool { value: true }) }
+    let request = cn.client.post("api/speech/synthesize/stream")
+        .json(body.finish().encode())
+        .timeout(SYNTHESIZE_TIMEOUT_MS)
+        .max(MAX_SYNTHESIZED_BYTES)
+    let reply = sent(b, request)?
+    if reply.body.is_empty() { fail .Failed }
+    let named: str = if reply.headers.get("Content-Type") is .Some(mime) { mime.trim().clone() } else { "" }
+    let mime_type: str = if named.is_empty() { mime_type_for_format(format ?? "mp3") } else { named }
+    Synthesized { bytes: reply.body.clone(), mime_type }
+}
+
+/// Records that the user accepted the notice for `engine`, the settings' consent key.
+pub fn save_live_voice_consent(b: cn.client.Backend, engine: str) needs { cn.client.Api } fails { SpeechError } {
+    let body = std.json.object()
+    body.push("engine", .Str { value: engine.clone() })
+    body.push("version", std.json.Value.from_u64(LIVE_VOICE_NOTICE_VERSION))
+    let _ = sent(b, cn.client.put("api/speech/conversation/consent").json(body.finish().encode()))?
+}
+
+@derive(Copy, Eq, Show)
+pub enum DigestError { Cancelled, NotTheFile, Unreadable }
+
+/// The lowercase hex SHA-256 of a regular file (not a link) of exactly `expected` bytes, read in
+/// blocks so that `cancelled` can stop it.
+pub fn file_digest(
+    path: str,
+    expected: u64,
+    cancelled: () -> bool,
+) -> str needs { std.sys.Fs } fails { DigestError } {
+    if cancelled() { fail .Cancelled }
+    let found = try std.sys.Fs.lstat(path)
+    let .Ok(link) = found else { fail .Unreadable }
+    if link.kind != .File || link.len != expected { fail .NotTheFile }
+    let opened = try std.sys.Fs.open(path, .Read)
+    let .Ok(fd) = move opened else { fail .Unreadable }
+    defer std.sys.Fs.close_quiet(move fd)
+    let now = try std.sys.Fs.stat_fd(fd)
+    let .Ok(opened_stat) = now else { fail .Unreadable }
+    if opened_stat.kind != .File || opened_stat.len != expected { fail .NotTheFile }
+    let hasher = std.crypto.Sha256.new()
+    let block: std.bytes.Bytes = std.bytes.Bytes.with_capacity(262144)
+    let total = 0u64
+    loop {
+        if cancelled() { fail .Cancelled }
+        block.clear()
+        let read = try std.sys.Fs.read_some(fd, mut block)
+        let .Ok(n) = read else { fail .Unreadable }
+        if n == 0 { break () }
+        total = total + n
+        if total > expected { fail .NotTheFile }
+        hasher.update(block.view_of())
+    }
+    if total != expected { fail .NotTheFile }
+    std.enc.hex_32(hasher.finish())
+}

@@ -1,0 +1,53 @@
+namespace cn.client.speech
+
+test "audio goes out as base64 and speech comes back with its type" {
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Type", "audio/wav")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/speech/transcribe"), 200, r#"{"text":"bonjour rune","language":"fr","durationMs":420}"#))
+        .with_route(http.StubRoute.ok(.Post, .Exact("/api/speech/synthesize/stream"), 200, move headers, b"RIFFfakewavdata".to_vec()))
+        .with_default_reply(.Ok { status: 200, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let heard = transcribe(b, Recording { audio: [1u8, 2, 3, 4], mime_type: "audio/wav", filename: .Some("dictation.wav"), language: .Some("fr") })?
+        assert heard.text == "bonjour rune" && heard.language == .Some("fr") && heard.duration_ms == .Some(420)
+        let spoken = synthesize(b, " Hello world ", .Some("wav"), false)?
+        assert spoken.mime_type == "audio/wav" && spoken.bytes == b"RIFFfakewavdata".to_vec()
+        save_live_voice_consent(b, "gemini-live")?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == .Json(r#"{"audioBase64":"AQIDBA==","mimeType":"audio/wav","filename":"dictation.wav","language":"fr"}"#)
+        assert sent[1].body == .Json(r#"{"text":"Hello world","format":"wav"}"#)
+        assert sent[2].body == .Json(r#"{"engine":"gemini-live","version":2}"#)
+        assert try { synthesize(b, "  ", .None, false)? } is .Err(.InvalidRequest)
+        // Over the server's body limit: refused here.
+        let big: Vec<u8> = [0u8 for _ in 0u64..800000]
+        assert try { transcribe(b, Recording { audio: big, mime_type: "audio/wav" })? } is .Err(.PayloadTooLarge)
+        assert http.ClientStubCtrl.requests().len() == 3
+    }
+}
+
+test "a refusal says what the server can't do" {
+    for (status, expected) in [(400u16, SpeechError.InvalidRequest), (404u16, .Unsupported), (413u16, .PayloadTooLarge), (503u16, .NotConfigured), (500u16, .Failed)] {
+        let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status, body: [] })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let got = try synthesize(b, "x", .None, false)
+            assert got is .Err(_)
+            if got is .Err(e) { assert e == expected }
+        }
+    }
+}
+
+fn never() -> bool { false }
+
+test "a model file is digested only when it is the expected regular file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/model", [97u8, 98, 99])?
+        assert file_digest("/model", 3) { never() }? == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assert try { file_digest("/model", 4) { never() }? } is .Err(.NotTheFile)
+        assert try { file_digest("/model", 3) { true }? } is .Err(.Cancelled)
+        assert try { file_digest("/gone", 3) { never() }? } is .Err(.Unreadable)
+        std.sys.Fs.symlink("/model", "/link")?
+        assert try { file_digest("/link", 3) { never() }? } is .Err(.NotTheFile)
+    }
+}
