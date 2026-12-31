@@ -181,7 +181,7 @@ test "upgrade ids come from the first segment" {
 }
 
 priv fn relayed(path: str) -> str {
-    match route(path) {
+    match split_route(path) {
         .Unrouted => "unrouted",
         .Invalid => "invalid",
         .Relay { id, request_path } => "$id $request_path",
@@ -190,7 +190,7 @@ priv fn relayed(path: str) -> str {
 
 priv fn upstream(mode: str, path: str, query: Option<str>) -> str {
     let record = SideCar { id: "docs", name: "Docs", port: 3000, insecure: true, prefix_mode: mode.clone(), status: "running", created_at: "", updated_at: "" }
-    let .Relay { request_path, .. } = route(path) else { return "none" }
+    let .Relay { request_path, .. } = split_route(path) else { return "none" }
     try { target_url(record, request_path, query)?.href() } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
 }
 

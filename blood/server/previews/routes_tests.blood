@@ -1,0 +1,115 @@
+namespace cn.server.previews
+
+/// Answers one request on `door` with `answer` and returns what was asked; gives up after 5 seconds.
+priv fn site(door: std.os.Fd, answer: str) -> str needs { std.sys.Net, std.sys.Clock } {
+    let got = std.bytes.Bytes.new()
+    for _ in 0..500 {
+        let found = try std.sys.Net.accept_nonblocking(door)
+        match move found {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, false) ?? ()
+                while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") {
+                    if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
+                }
+                std.sys.Net.send(fd, answer) ?? ()
+                std.sys.Net.close_quiet(move fd)
+                break
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+        }
+    }
+    got.into_str_lossy()
+}
+
+priv fn reply(kind: str, extra: str, body: str) -> str {
+    "HTTP/1.1 200 OK\r\ncontent-type: $kind\r\ncontent-length: ${body.len()}\r\nset-cookie: a=b\r\n$extra\r\n$body"
+}
+
+/// One request on its own connection to the running server.
+priv fn ask(port: u16, line: str, headers: str, body: str) -> str needs { std.sys.Net } {
+    let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) ?? return "refused"
+    let out = std.bytes.Bytes.new()
+    std.sys.Net.send(fd, "$line HTTP/1.1\r\nhost: 127.0.0.1:$port\r\nconnection: close\r\ncontent-length: ${body.len()}\r\n$headers\r\n$body") ?? ()
+    while (std.sys.Net.recv(fd, mut out) ?? 0u64) > 0 {}
+    std.sys.Net.close_quiet(move fd)
+    out.into_str_lossy()
+}
+
+priv fn created(port: u16, url: str) -> str needs { std.sys.Net } {
+    let answer = ask(port, "POST /api/previews", "content-type: application/json\r\n", "{\"sessionId\":\"s\",\"url\":\"$url\"}")
+    assert answer.starts_with("HTTP/1.1 200")
+    let from = (answer.find("\"token\":\"") ?? 0) + 9
+    let token = answer[from..from + 36].clone()
+    assert is_token(token)
+    token
+}
+
+test "a preview relays its site without credentials and rewrites documents" {
+    provide { cn.server.Machine } {
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let upstream = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move upstream)
+        let there = std.sys.Net.local_port(upstream)?
+        let app = cn.server.App.new(.{ port })
+        defer app.close()
+        scope {
+            let served = fork { cn.server.run(app, door) }
+            let token = created(port, "http://127.0.0.1:$there/start?x=1")
+            let asked_task = fork { site(upstream, reply("text/html", "x-frame-options: DENY\r\n", "<head></head><img src=\"/a.png\">")) }
+            let page = ask(port, "GET /previews/$token/start?x=1", "cookie: codenomad_session=secret\r\nauthorization: x\r\n", "")
+            let asked = asked_task.join_ok()
+            assert asked.starts_with("GET /start?x=1 HTTP/1.1\r\n")
+            assert !asked.contains("secret") && !asked.contains("authorization")
+            assert asked.contains("origin: http://127.0.0.1:$there")
+            assert page.starts_with("HTTP/1.1 200")
+            assert page.contains("<img src=\"/previews/$token/a.png\">")
+            assert page.contains(SANDBOX)
+            assert !page.contains("set-cookie") && !page.contains("x-frame-options")
+            assert ask(port, "DELETE /api/previews/$token", "", "").starts_with("HTTP/1.1 204")
+            assert ask(port, "DELETE /api/previews/$token", "", "").starts_with("HTTP/1.1 404")
+            assert ask(port, "GET /previews/$token/start", "", "").starts_with("HTTP/1.1 404")
+            for url in ["http://127.0.0.1:$port", "http://localhost:$port/api/meta", "http://[::1]:$port"] {
+                let own = created(port, url)
+                let refused = ask(port, "GET /previews/$own/", "", "")
+                assert refused.starts_with("HTTP/1.1 404") && refused.contains("Not found")
+            }
+            app.stop()
+            served.join_ok()
+        }
+    }
+}
+
+test "a SideCar is listed from the settings and relayed with its own cookies" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { cn.server.Machine } {
+            let dir = std.r#test.TempDir.with_prefix("cn-sidecar")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let upstream = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move upstream)
+            let there = std.sys.Net.local_port(upstream)?
+            std.sys.Fs.write_atomic("${dir.path()}/config.yaml", "server:\n  sidecars:\n    - id: docs\n      kind: port\n      name: Docs\n      port: $there\n      insecure: true\n")?
+            let door = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move door)
+            let port = std.sys.Net.local_port(door)?
+            let app = cn.server.App.new(.{ port, data: dir.path().clone() })
+            defer app.close()
+            scope {
+                let served = fork { cn.server.run(app, door) }
+                let asked_task = fork { site(upstream, reply("text/plain", "location: /login\r\n", "hello")) }
+                let got = ask(port, "GET /sidecars/docs/a?b=1", "cookie: codenomad_session=secret; theme=dark\r\n", "")
+                let asked = asked_task.join_ok()
+                assert asked.starts_with("GET /a?b=1 HTTP/1.1\r\n")
+                assert asked.contains("cookie: theme=dark") && !asked.contains("secret")
+                assert got.starts_with("HTTP/1.1 200") && got.contains("hello")
+                assert got.contains("location: /sidecars/docs/login")
+                assert got.contains("set-cookie: a=b")
+                assert got.contains("content-security-policy: frame-ancestors 'self'")
+                assert ask(port, "GET /sidecars/nope/", "", "").starts_with("HTTP/1.1 404")
+                app.stop()
+                served.join_ok()
+            }
+        }
+    }
+}

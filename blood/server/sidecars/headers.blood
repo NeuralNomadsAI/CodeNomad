@@ -283,7 +283,7 @@ pub enum Route {
     Relay { id: str, request_path: str }
 }
 
-pub fn route(path: str) -> Route {
+pub fn split_route(path: str) -> Route {
     // The reference's router ends a path at the first `;`.
     let path = path[0..(path.find(";") ?? path.len())]
     let rest = if path.starts_with("/sidecars/") { path[10..] } else { "" }

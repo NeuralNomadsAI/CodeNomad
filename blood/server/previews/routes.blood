@@ -1,0 +1,306 @@
+/// The preview registry, `/api/previews` and the capability relay (`previews/manager.ts`).
+namespace cn.server.previews
+
+const CREATE_MAX: u64 = 1024 * 1024
+const REWRITE_WAIT_NS: u64 = 15_000_000_000
+
+priv struct Live {
+    token: str
+    target: str
+}
+
+pub struct Previews {
+    priv live: std.sync.Mutex<Vec<Live>>
+    priv patterns: Patterns
+    priv active: std.sync.Semaphore
+    priv total: std.sync.Semaphore
+}
+
+pub fn Previews.close(move p: Previews) {
+    let Previews { live, patterns: _, active: _, total: _ } = move p
+    let _ = live.into_inner()
+}
+
+pub fn Previews.new() -> Previews {
+    Previews {
+        live: std.sync.Mutex.new([]),
+        patterns: Patterns.new(),
+        active: std.sync.Semaphore.new(4),
+        total: std.sync.Semaphore.new(36),
+    }
+}
+
+priv fn Previews.lookup(p: Previews, token: str) -> Option<str> {
+    p.live.with({ mut live =>
+        let found: Option<str> = .None
+        for entry in live {
+            if entry.token == token { found = .Some(entry.target.clone()) }
+        }
+        found
+    })
+}
+
+/// Comes first in `dispatch`: a preview origin takes every path of its host.
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let headers = cn.server.sidecars.client_headers(ex)
+    let admission = admit_local(ex.path, headers, app.launch.port, { _ => false }, { t => app.previews.lookup(t).is_some() })
+    match admission {
+        .Pass => (),
+        .NotFound => fail cn.server.fs_util.refusal(404, "Preview not found"),
+        .Control => {
+            ex.set("cache-control", "no-store")
+            fail cn.server.fs_util.refusal(404, "Preview not found")
+        },
+        .Host { token } => {
+            let path = ex.path.clone()
+            relay(app, mut ex, headers, token, path, "")?
+            return true
+        },
+        .Path { token } => {
+            let path = content_path(ex.path)
+            relay(app, mut ex, headers, token, path, base(token))?
+            return true
+        },
+    }
+    if ex.on(.Post, "/api/previews") {
+        create(app, mut ex)?
+        return true
+    }
+    if ex.on(.Delete, "/api/previews/:token") {
+        let token = ex.params[0].clone()
+        let removed = app.previews.live.with({ mut live =>
+            let before = live.len()
+            live.retain({ entry => entry.token != token })
+            before != live.len()
+        })
+        if !removed { fail cn.server.fs_util.refusal(404, "Preview not found") }
+        ex.send(204, "", "")
+        return true
+    }
+    // A capability path that names no live preview.
+    if ex.path.starts_with("/previews/") { fail cn.server.fs_util.refusal(404, "Preview not found") }
+    false
+}
+
+priv fn new_token() -> str needs { std.sys.Random } fails { cn.server.fs_util.Refusal } {
+    let bytes = try { std.sys.Random.bytes(16)? } catch { std.os.Errno { .. } => fail cn.server.fs_util.refusal(500, "Internal server error") }
+    let out = std.text.Builder.new()
+    let hex = "0123456789abcdef"
+    for i in 0..16 {
+        let b = bytes[i]
+        let byte = if i == 6 { (b & 0x0f) | 0x40 } else if i == 8 { (b & 0x3f) | 0x80 } else { b }
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push_str("-") }
+        let high = (byte >> 4).to_u64()
+        let low = (byte & 0x0f).to_u64()
+        out.push_str(hex[high..high + 1])
+        out.push_str(hex[low..low + 1])
+    }
+    out.finish()
+}
+
+priv fn create_body(mut ex: cn.server.Ex) -> std.json.Value needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(CREATE_MAX)?
+    let empty = std.json.Value.parse("{}") ?? std.json.Value.Null
+    if raw.is_empty() { return empty }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    let kind = (ex.header("content-type") ?? "").lower()
+    if kind.starts_with("text/plain") { return std.json.Value.Str { value: text } }
+    if !kind.starts_with("application/json") { fail cn.server.fs_util.refusal(415, "Unsupported Media Type") }
+    let value = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail cn.server.fs_util.refusal(400, "Invalid JSON") }
+    if value.is_null() { empty } else { value }
+}
+
+priv fn create(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    // Remote devices may open previews only under their switch, which the devices area holds.
+    if ex.channel.is_some() { fail cn.server.fs_util.refusal(404, "Not found") }
+    let request = parse_create(create_body(mut ex)?)?
+    let url = target(request.url)?
+    let token = new_token()?
+    let fragment = if url.fragment is .Some(f) && !f.is_empty() { "#$f" } else { "" }
+    let query = if url.query is .Some(q) && !q.is_empty() { "?$q" } else { "" }
+    let o = std.json.object()
+    o.push("token", std.json.Value.Str { value: token.clone() })
+    o.push("sessionId", std.json.Value.Str { value: request.session.clone() })
+    o.push("targetUrl", std.json.Value.Str { value: url.href() })
+    o.push("proxyUrl", std.json.Value.Str { value: "${base(token)}${url.path}$query$fragment" })
+    o.push("createdAt", std.json.Value.Str { value: cn.server.workspaces.iso_millis(std.sys.Clock.wall()) })
+    let answer = cn.server.sidecars.stringify(o.finish())
+    let entry = Live { token, target: url.href() }
+    app.previews.live.with({ mut live => live.push(entry.clone()) })
+    ex.json(200, answer)
+}
+
+priv fn loopback(ip: str) -> bool {
+    ip.starts_with("127.") || ip == "::1" || ip == "0.0.0.0" || ip == "::" || ip.starts_with("::ffff:127.")
+}
+
+/// Whether the name itself reaches this computer.
+priv fn loopback_name(host: str) -> bool {
+    host == "localhost" || host.ends_with(".localhost") || loopback(host)
+}
+
+/// The checked address a preview dials. Every answer is checked, and this server's listener is
+/// never one of them.
+priv fn address(port_here: u16, host: str, port: u16) -> std.sys.SocketAddr needs { std.sys.Dns } fails { cn.server.fs_util.Refusal } {
+    let refused = cn.server.fs_util.refusal(404, "Not found")
+    let name = host.lower()
+    while name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    if name.starts_with("[") && name.ends_with("]") { name = name[1..name.len() - 1].clone() }
+    let ours = port == port_here
+    if name.ends_with(".preview.localhost") || (ours && loopback_name(name)) { fail refused }
+    let answers: Vec<str> = try {
+        match std.sys.IpAddr.parse(name)? {
+            _ => [name.clone()],
+        }
+    } catch {
+        std.Malformed { .. } => try { std.sys.Dns.resolve(name)? } catch {
+            _ => fail cn.server.fs_util.refusal(502, "Preview proxy failed"),
+        },
+    }
+    if ours && answers.any({ ip => loopback(ip) }) { fail refused }
+    for answer in answers {
+        try { return std.sys.SocketAddr.from_ip(std.sys.IpAddr.parse(answer)?, port) } catch { std.Malformed { .. } => () }
+    }
+    fail cn.server.fs_util.refusal(502, "Preview proxy failed")
+}
+
+priv fn failed(mut ex: cn.server.Ex) needs { cn.server.Machine } { ex.refuse(cn.server.fs_util.refusal(502, "Preview proxy failed")) }
+
+priv fn closed(mut ex: cn.server.Ex, status: u16) needs { cn.server.Machine } {
+    ex.set("connection", "close")
+    ex.send(status, "", "")
+}
+
+priv fn relay(app: cn.server.App, mut ex: cn.server.Ex, headers: http.ClientHeaders, token: str, path: str, base: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let method = ex.method.name().clone()
+    if !cn.server.sidecars.routed(method) { fail cn.server.fs_util.refusal(404, "Not found") }
+    let upgrade = websocket_requested(headers)
+    if headers.contains("upgrade") && !upgrade {
+        closed(mut ex, 400)
+        return
+    }
+    if upgrade {
+        // Tunnelling waits for a raw socket from the HTTP core.
+        closed(mut ex, 502)
+        return
+    }
+    if cn.server.sidecars.decode_component(path).is_none() { fail cn.server.fs_util.refusal(400, "Invalid request") }
+    let .Some(preview) = app.previews.lookup(token) else { fail cn.server.fs_util.refusal(404, "Preview not found") }
+    let site = try { std.url.parse(preview)? } catch { std.Malformed { .. } => fail cn.server.fs_util.refusal(502, "Preview proxy failed") }
+    let query: Option<str> = if ex.query.is_empty() { .None } else { .Some(ex.query.clone()) }
+    let target = upstream_url(site, path, query)?
+    let opaque = (ex.header("origin") ?? "") == "null"
+    match preflight(method, headers, opaque) {
+        .Relay => (),
+        .Refuse { status } => {
+            closed(mut ex, status)
+            return
+        },
+        .Allow { headers: allowed } => {
+            let kind = cn.server.sidecars.add_headers(mut ex, allowed)
+            ex.send(204, kind, "")
+            return
+        },
+    }
+    let addr = address(app.launch.port, target.host, cn.server.sidecars.url_port(target))?
+    // HTTPS sites need a TLS client this relay does not have yet.
+    if target.scheme != "http" {
+        failed(mut ex)
+        return
+    }
+    let outgoing = upstream_headers(headers, target, false)
+    cn.server.sidecars.set_header(mut outgoing, "host", if target.port is .Some(port) { "${target.host}:$port" } else { target.host.clone() })
+    let uploads = method != "GET" && method != "HEAD"
+    let length: Option<str> = if uploads { ex.header("content-length") } else { .None }
+    let chunked = uploads && length.is_none() && ex.header("transfer-encoding").is_some()
+    if length is .Some(n) { cn.server.sidecars.set_header(mut outgoing, "content-length", n) }
+    if chunked { cn.server.sidecars.set_header(mut outgoing, "transfer-encoding", "chunked") }
+    let up = try { cn.server.sidecars.Upstream.connect(addr)? } catch {
+        std.sys.IoError { .. } => {
+            failed(mut ex)
+            return
+        },
+    }
+    defer up.close()
+    let sent = up.request(method, cn.server.sidecars.origin_form(target), outgoing)
+        && (!uploads || upload(mut ex, mut up, chunked)?)
+    let answer: Option<cn.server.sidecars.Head> = if sent { up.head(mut ex, method) } else { .None }
+    if answer is .Some(head) {
+        deliver(app, mut ex, mut up, head, target, base, opaque)
+    } else {
+        failed(mut ex)
+    }
+}
+
+priv fn upload(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, chunked: bool) -> bool needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+    let piece = std.bytes.Bytes.new()
+    while ex.read(mut piece)? > 0 {
+        let out = std.bytes.Bytes.new()
+        if chunked { out.push_hex(piece.len(), 0, .Lower); out.push_str("\r\n") }
+        out.push_bytes(piece.view_of())
+        if chunked { out.push_str("\r\n") }
+        if !up.write(out.view_of()) { return false }
+        piece.consume(piece.len())
+    }
+    if !chunked { return true }
+    let last: [u8] = "0\r\n\r\n"
+    up.write(last)
+}
+
+/// Headers that describe the bytes as the site sent them, which a rewrite replaces.
+priv const DERIVED: [str; 10] = [
+    "content-length", "content-encoding", "etag", "last-modified", "content-range", "accept-ranges", "content-digest",
+    "repr-digest", "digest", "content-md5",
+]
+
+priv fn deliver(app: cn.server.App, mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, head: cn.server.sidecars.Head, target: std.url.Url, base: str, opaque: bool) needs { cn.server.Machine } {
+    let headers = answer_headers(head.headers, target, base, false, opaque)
+    let mime = cn.server.sidecars.header(headers, "content-type") ?? ""
+    let .Some(found) = kind(mime) else {
+        up.pipe(mut ex, head.status, headers)
+        return
+    }
+    if head.status == 206 || headers.contains("content-range") {
+        for name in ["content-security-policy", "referrer-policy"] {
+            if cn.server.sidecars.header(headers, name) is .Some(value) { ex.set(name, value) }
+        }
+        failed(mut ex)
+        return
+    }
+    let encoding = cn.server.sidecars.header(headers, "content-encoding") ?? ""
+    for name in DERIVED { headers.remove(name) }
+    if ex.method is .Head || head.status == 204 || head.status == 205 || head.status == 304 {
+        let content = cn.server.sidecars.add_headers(mut ex, headers)
+        ex.send(head.status, content, "")
+        return
+    }
+    if !app.previews.total.try_acquire_one() {
+        failed(mut ex)
+        return
+    }
+    defer app.previews.total.release(1)
+    if !app.previews.active.acquire_timeout(1, std.time.seconds(15)) {
+        failed(mut ex)
+        return
+    }
+    defer app.previews.active.release(1)
+    let raw = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + REWRITE_WAIT_NS
+    let state = cn.server.sidecars.Piece.More
+    while state == .More && raw.len() <= REWRITE_LIMIT && std.sys.Clock.now() < deadline { state = up.next(mut ex, mut raw) }
+    let bytes: Option<Vec<u8>> = if state == .End {
+        if decoded_document(raw.view_of(), encoding) is .Some(input) {
+            rewrite(app.previews.patterns, found, mime, input.view_of(), base, target.origin())
+        } else {
+            .None
+        }
+    } else {
+        .None
+    }
+    let .Some(document) = bytes else {
+        failed(mut ex)
+        return
+    }
+    let content = cn.server.sidecars.add_headers(mut ex, headers)
+    ex.send(head.status, content, document.view_of())
+}

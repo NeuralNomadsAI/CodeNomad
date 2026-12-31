@@ -5,6 +5,7 @@ namespace cn.server
 pub struct App {
     pub launch: Launch
     pub stopping: std.sync.WaitFlag
+    pub previews: previews.Previews
     priv peers: std.sync.Mutex<Vec<Peer>>
 }
 
@@ -12,6 +13,7 @@ pub fn App.new(launch: Launch) -> App {
     App {
         launch: launch.clone(),
         stopping: std.sync.WaitFlag.new(),
+        previews: previews.Previews.new(),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
     }
 }
@@ -20,15 +22,19 @@ pub fn App.close(move app: App) {
     let App {
         launch: _,
         stopping,
+        previews,
         peers,
     } = move app
     stopping.close()
+    previews.close()
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
 }
 
 /// Offers the request to each area in turn; the first that takes it returns true.
 fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
+    if previews.route(app, mut ex)? { return true }
     if meta.route(app, mut ex)? { return true }
+    if sidecars.route(app, mut ex)? { return true }
     if service.route(app, mut ex)? { return true }
     false
 }
