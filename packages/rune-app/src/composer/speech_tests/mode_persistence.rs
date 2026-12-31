@@ -306,10 +306,7 @@ fn state_yaml_round_trip_writes_and_restores_composer_voice_mode() {
     let mut after_off = init();
     let backend = Backend::unauthenticated(&base).unwrap();
     after_off.settings.shared.borrow_mut().bind(Some(backend));
-    poll_until(
-        &mut after_off,
-        Box::new(|s| crate::settings::state_loaded(s)),
-    );
+    poll_until(&mut after_off, Box::new(crate::settings::state_loaded));
     assert_eq!(after_off.composer.voice.mode, Mode::Off);
 
     stop.store(true, Ordering::SeqCst);
