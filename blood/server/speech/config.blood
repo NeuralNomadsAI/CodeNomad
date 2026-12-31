@@ -1,0 +1,344 @@
+// Speech configuration, the voice capabilities a client sees, and the per-profile desktop voice engine and
+// consent files.
+namespace cn.server.speech
+
+pub const DEFAULT_PROVIDER: str = "openai-compatible"
+pub const DEFAULT_BASE_URL: str = "https://api.openai.com/v1"
+pub const DEFAULT_STT_MODEL: str = "gpt-transcribe"
+pub const DEFAULT_TTS_MODEL: str = "gpt-realtime-2.1-mini"
+pub const DEFAULT_TTS_VOICE: str = "alloy"
+const DEFAULT_TTS_FORMAT: str = "mp3"
+pub const NOTICE_VERSION: u64 = 2
+/// Sound provider IDs of the two live services.
+pub const OPENAI: str = "openai"
+pub const GEMINI: str = "gemini"
+
+pub enum KeyState { Saved, Environment, Missing }
+
+pub struct SoundProvider {
+    pub id: str
+    pub name: str
+    pub key: Option<str> = .None
+    pub state: KeyState = .Missing
+    pub base_url: str = ""
+    pub stt_model: Option<str> = .None
+    pub tts_model: Option<str> = .None
+    pub live_model: Option<str> = .None
+    pub tts_voice: Option<str> = .None
+    pub live_voice: Option<str> = .None
+}
+
+/// The sound providers of the settings, and the ones chosen for each direction.
+pub struct Registry {
+    pub providers: Vec<SoundProvider> = []
+    pub stt: str = ""
+    pub tts: str = ""
+}
+
+pub enum VoiceDir {
+    /// Not a desktop profile.
+    None,
+    Unavailable,
+    At(str),
+}
+
+/// What speech needs from the rest of the server.
+pub shareable service SpeechHost {
+    /// The `server` section of the settings.
+    fn server_settings() -> std.json.Value;
+    fn registry() -> Registry;
+    /// The folder of this profile's voice choices.
+    fn voice_dir() -> VoiceDir;
+}
+
+pub struct SpeechSettings {
+    pub provider: str
+    pub api_key: Option<str>
+    pub base_url: Option<str>
+    pub stt_model: str
+    pub tts_model: str
+    pub tts_voice: str
+    pub tts_format: str
+}
+
+pub struct InvalidConfig {}
+
+struct ParsedSpeech {
+    provider: Option<str>
+    tts_format: Option<str>
+    separate: bool
+}
+
+pub fn tts_format(raw: str) -> Option<str> {
+    if raw == "mp3" || raw == "wav" || raw == "opus" || raw == "aac" { .Some(raw.clone()) } else { .None }
+}
+
+pub fn voice_engine(raw: str) -> Option<str> {
+    if raw == "classic" || raw == "gemini-live" || raw == "openai-realtime" { .Some(raw.clone()) } else { .None }
+}
+
+/// The member under `key`, which may be absent (or `null` when `nullable`) but never another type.
+priv fn optional_string(map: std.json.Value, key: str, nullable: bool) -> Option<str> fails { InvalidConfig } {
+    if map.get_view(key).is_none() { return .None }
+    let value = cn.server.direct.json_at(map, key)
+    if value.is_null() && nullable { return .None }
+    let .Some(text) = value.as_str() else { fail InvalidConfig {} }
+    .Some(text)
+}
+
+priv fn parse_speech(server: std.json.Value) -> ParsedSpeech fails { InvalidConfig } {
+    let found = server.get_view("speech").is_some()
+    let speech = if found { cn.server.direct.json_at(server, "speech") } else { std.json.object().finish() }
+    if !speech.is_object() { fail InvalidConfig {} }
+    let format: Option<str> = .None
+    if optional_string(speech, "ttsFormat", false)? is .Some(raw) {
+        if tts_format(raw).is_none() { fail InvalidConfig {} }
+        format = .Some(raw.clone())
+    }
+    let separate = false
+    if speech.get_view("separateProviders").is_some() {
+        let .Some(flag) = cn.server.direct.json_at(speech, "separateProviders").as_bool() else { fail InvalidConfig {} }
+        separate = flag
+    }
+    // The registry reads the keys, URLs, models and voices; a malformed one still fails here.
+    for key in ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice"] {
+        let _ = optional_string(speech, key, false)?
+    }
+    for key in ["sttProvider", "ttsProvider"] { let _ = optional_string(speech, key, true)? }
+    for direction in ["stt", "tts"] {
+        if speech.get_view(direction).is_none() { continue }
+        let fields = cn.server.direct.json_at(speech, direction)
+        if !fields.is_object() { fail InvalidConfig {} }
+        for key in ["apiKey", "baseUrl", "model"] { let _ = optional_string(fields, key, true)? }
+    }
+    ParsedSpeech { provider: optional_string(speech, "provider", false)?, tts_format: format, separate }
+}
+
+priv fn find_provider(registry: Registry, id: str) -> Option<u64> {
+    for i in 0..registry.providers.len() {
+        if registry.providers[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// The chosen provider's key, URL, model and voice. An unknown ID gets no key.
+priv fn resolve(registry: Registry, speech: ParsedSpeech, stt: bool) -> SpeechSettings {
+    let provider = speech.provider.clone() ?? ""
+    let trimmed = provider.trim()
+    let out = SpeechSettings {
+        provider: if trimmed.is_empty() { DEFAULT_PROVIDER } else { trimmed },
+        api_key: .None, base_url: .None, stt_model: DEFAULT_STT_MODEL, tts_model: DEFAULT_TTS_MODEL,
+        tts_voice: DEFAULT_TTS_VOICE, tts_format: speech.tts_format.clone() ?? DEFAULT_TTS_FORMAT,
+    }
+    if find_provider(registry, if stt { registry.stt } else { registry.tts }) is .Some(at) {
+        let model = if stt { registry.providers[at].stt_model.clone() } else { registry.providers[at].tts_model.clone() }
+        if model is .Some(name) {
+            out.api_key = registry.providers[at].key.clone()
+            out.stt_model = name.clone()
+            out.tts_model = name.clone()
+        }
+        if !registry.providers[at].base_url.is_empty() { out.base_url = .Some(registry.providers[at].base_url.clone()) }
+        if registry.providers[at].tts_voice is .Some(voice) { out.tts_voice = voice.clone() }
+    }
+    out
+}
+
+pub fn speech_settings(stt: bool) -> SpeechSettings needs { SpeechHost } fails { InvalidConfig } {
+    let speech = parse_speech(SpeechHost.server_settings())?
+    resolve(SpeechHost.registry(), speech, stt)
+}
+
+pub enum LiveProvider { GeminiLive, OpenAiRealtime }
+
+pub struct LiveSettings {
+    pub provider: LiveProvider
+    pub api_key: str
+    pub model: str
+    pub voice: Option<str>
+}
+
+priv fn valid_name(value: str, max: u64, extra: str) -> bool {
+    if value.is_empty() || value.len() > max || !std.text.is_ascii_alnum(value.byte(0)) { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        let allowed = std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-'
+        if !allowed && !(extra.len() == 2 && (b == extra.byte(0) || b == extra.byte(1))) { return false }
+    }
+    true
+}
+
+/// Both live services have fixed URLs: only the OpenAI and Gemini entries serve them.
+pub fn live_settings(registry: Registry, provider: LiveProvider) -> Option<LiveSettings> {
+    let id = if provider is .GeminiLive { GEMINI } else { OPENAI }
+    let .Some(at) = find_provider(registry, id) else { return .None }
+    let .Some(api_key) = registry.providers[at].key.clone() else { return .None }
+    let model = (registry.providers[at].live_model.clone() ?? "").trim()
+    if !valid_name(model, 256, ":/") { return .None }
+    let voice: Option<str> = .None
+    if registry.providers[at].live_voice is .Some(raw) {
+        let name = raw.trim()
+        if !valid_name(name, 128, "") { return .None }
+        voice = .Some(name)
+    }
+    .Some(LiveSettings { provider: provider.clone(), api_key, model, voice })
+}
+
+/// The notices a user agrees to: per engine for a conversation, and separately for Direct, which shares every
+/// thread, then every thread and conversation.
+pub const CONSENTS: [str; 6] = [
+    "gemini-live", "openai-realtime", "direct-gemini-live", "direct-openai-realtime",
+    "direct-conversations-gemini-live", "direct-conversations-openai-realtime",
+]
+
+pub struct StoreFailed {}
+
+/// An absent file is an empty document.
+priv fn read_document(path: str) -> std.json.Value needs { std.sys.Fs } fails { StoreFailed } {
+    let found = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => fail StoreFailed {} }
+    if !found { return std.json.object().finish() }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => fail StoreFailed {} }
+    try { cn.server.settings.parse_yaml(text, false)? } catch { cn.server.settings.BadYaml { .. } => fail StoreFailed {} }
+}
+
+priv fn write_document(path: str, value: std.json.Value) needs { std.sys.Fs } fails { StoreFailed } {
+    let text = cn.server.settings.emit_yaml(value, std.json.object().finish())
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+    } catch { std.sys.IoError { .. } => fail StoreFailed {} }
+}
+
+/// `{ <outer>: { <inner>: value } }`.
+priv fn nested(outer: str, inner: str, value: std.json.Value) -> std.json.Value {
+    let section = std.json.object()
+    section.push(inner, value.clone())
+    let doc = std.json.object()
+    doc.push(outer, section.finish())
+    doc.finish()
+}
+
+priv fn voice_folder() -> Option<str> needs { SpeechHost } fails { StoreFailed } {
+    match SpeechHost.voice_dir() {
+        .None => .None,
+        .Unavailable => fail StoreFailed {},
+        .At(dir) => .Some(dir.clone()),
+    }
+}
+
+/// `.None` outside the desktop.
+pub fn read_engine() -> Option<str> needs { SpeechHost, std.sys.Fs } fails { StoreFailed } {
+    let .Some(dir) = voice_folder()? else { return .None }
+    let doc = read_document(std.path.join(dir, "engine.yaml"))?
+    if doc.get_view("selection").is_none() { return .Some("classic") }
+    let selection = cn.server.direct.json_at(doc, "selection")
+    if !selection.is_object() { fail StoreFailed {} }
+    if selection.get_view("engine").is_none() { return .Some("classic") }
+    let .Some(engine) = voice_engine(cn.server.direct.json_text(selection, "engine")) else { fail StoreFailed {} }
+    .Some(engine)
+}
+
+/// `false` outside the desktop.
+pub fn write_engine(engine: str) -> bool needs { SpeechHost, std.sys.Fs } fails { StoreFailed } {
+    let .Some(dir) = voice_folder()? else { return false }
+    write_document(std.path.join(dir, "engine.yaml"), nested("selection", "engine", cn.server.direct.js(engine)))?
+    true
+}
+
+/// Whether the current notice of `engine` was accepted.
+priv fn consented(dir: str, engine: str) -> bool needs { std.sys.Fs } {
+    let doc = try { read_document(std.path.join(dir, "consent-$engine.yaml"))? } catch { StoreFailed { .. } => return false }
+    let version = cn.server.direct.json_at(cn.server.direct.json_at(doc, "notice"), "version")
+    version.as_u64() == .Some(NOTICE_VERSION) || version.as_f64() == .Some(2.0)
+}
+
+/// `false` outside the desktop.
+pub fn write_consent(engine: str) -> bool needs { SpeechHost, std.sys.Fs } fails { StoreFailed } {
+    let .Some(dir) = voice_folder()? else { return false }
+    let doc = nested("notice", "version", std.json.Value.from_u64(NOTICE_VERSION))
+    write_document(std.path.join(dir, "consent-$engine.yaml"), doc)?
+    true
+}
+
+priv fn push_optional(mut out: std.json.ObjectBuilder, key: str, value: Option<str>) {
+    if value is .Some(text) { out.push(key, cn.server.direct.js(text)) }
+}
+
+/// What a client may know of each provider: never its key.
+priv fn public_providers(registry: Registry) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for provider in registry.providers {
+        let out = std.json.object()
+        out.push("id", cn.server.direct.js(provider.id))
+        out.push("name", cn.server.direct.js(provider.name))
+        let state = match provider.state { .Saved => "saved", .Environment => "environment", .Missing => "missing" }
+        out.push("key", cn.server.direct.js(state))
+        if provider.id != OPENAI && !provider.base_url.is_empty() { out.push("baseUrl", cn.server.direct.js(provider.base_url)) }
+        push_optional(mut out, "sttModel", provider.stt_model)
+        push_optional(mut out, "ttsModel", provider.tts_model)
+        push_optional(mut out, "liveModel", provider.live_model)
+        push_optional(mut out, "ttsVoice", provider.tts_voice)
+        push_optional(mut out, "liveVoice", provider.live_voice)
+        rows.push(out.finish())
+    }
+    cn.server.direct.json_list(rows)
+}
+
+priv fn flag(value: bool) -> std.json.Value { .Bool { value } }
+
+priv fn formats() -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for name in ["mp3", "wav", "opus", "aac"] { rows.push(cn.server.direct.js(name)) }
+    cn.server.direct.json_list(rows)
+}
+
+priv fn configured_live(registry: Registry, provider: LiveProvider) -> std.json.Value {
+    let out = std.json.object()
+    out.push("configured", flag(live_settings(registry, provider).is_some()))
+    out.finish()
+}
+
+/// `GET /api/speech/capabilities`
+pub fn capabilities() -> std.json.Value needs { SpeechHost, std.sys.Fs } fails { InvalidConfig, StoreFailed } {
+    let speech = parse_speech(SpeechHost.server_settings())?
+    let registry = SpeechHost.registry()
+    let stt = resolve(registry, speech, true)
+    let tts = resolve(registry, speech, false)
+    let stt_ready = stt.api_key.is_some()
+    let tts_ready = tts.api_key.is_some()
+    let desktop = !(SpeechHost.voice_dir() is .None)
+    let out = std.json.object()
+    out.push("available", flag(true))
+    out.push("configured", flag(if speech.separate { stt_ready && tts_ready } else { stt_ready || tts_ready }))
+    out.push("provider", cn.server.direct.js(stt.provider))
+    for key in ["supportsStt", "supportsTts", "supportsStreamingTts"] { out.push(key, flag(true)) }
+    out.push("supportsLiveStt", flag(uses_live_transcription(stt.stt_model)))
+    out.push("sttModel", cn.server.direct.js(stt.stt_model))
+    out.push("ttsModel", cn.server.direct.js(tts.tts_model))
+    out.push("ttsVoice", cn.server.direct.js(tts.tts_voice))
+    out.push("ttsFormats", formats())
+    out.push("streamingTtsFormats", formats())
+    out.push("separateProviders", flag(speech.separate))
+    out.push("sttConfigured", flag(stt_ready))
+    out.push("ttsConfigured", flag(tts_ready))
+    out.push("soundProviders", public_providers(registry))
+    if find_provider(registry, registry.stt).is_some() { out.push("sttProvider", cn.server.direct.js(registry.stt)) }
+    if find_provider(registry, registry.tts).is_some() { out.push("ttsProvider", cn.server.direct.js(registry.tts)) }
+    out.push("desktopVoiceConversationEngine", flag(desktop))
+    // A Direct call of this server also acts on ordinary conversations.
+    out.push("directCallConversations", flag(true))
+    // Session ID, cross-call memory, working-agent wait status and conversation news.
+    out.push("liveVoiceUpdates", flag(true))
+    let live = std.json.object()
+    live.push("geminiLive", configured_live(registry, .GeminiLive))
+    live.push("openaiRealtime", configured_live(registry, .OpenAiRealtime))
+    out.push("voiceConversation", live.finish())
+    if desktop {
+        let .Some(dir) = voice_folder()? else { return out.finish() }
+        let consent = std.json.object()
+        for engine in CONSENTS {
+            if consented(dir, engine) { consent.push(engine, std.json.Value.from_u64(NOTICE_VERSION)) }
+        }
+        out.push("desktopLiveVoiceConsent", consent.finish())
+    }
+    out.finish()
+}

@@ -1,0 +1,182 @@
+// OpenAI Realtime (`v1/realtime`) translation.
+namespace cn.server.speech
+
+fn Protocol.configure_openai(mut p: Protocol, mut actions: Vec<Action>) {
+    p.phase = .Configuring
+    let format = "{\"type\":\"audio/pcm\",\"rate\":$OUTPUT_RATE}"
+    let voice = p.voice.clone() ?? "marin"
+    let tools: Vec<str> = []
+    for name in p.tools {
+        tools.push("{\"type\":\"function\",\"name\":\"$name\",\"description\":${std.json.encode(tool_description(name))},\"parameters\":${tool_parameters(name)}}")
+    }
+    let input = "{\"format\":$format,\"transcription\":{\"model\":\"gpt-transcribe\"},\"turn_detection\":{\"type\":\"server_vad\",\"prefix_padding_ms\":500,\"create_response\":true,\"interrupt_response\":true}}"
+    actions.push(.SendUpstream("{\"type\":\"session.update\",\"session\":{\"type\":\"realtime\",\"output_modalities\":[\"audio\"],\"audio\":{\"input\":$input,\"output\":{\"format\":$format,\"voice\":${std.json.encode(voice)}}},\"tools\":[${std.text.join(tools, ",")}],\"tool_choice\":\"auto\",\"instructions\":${std.json.encode(p.instructions)}}}"))
+}
+
+fn Protocol.send_tool_output(mut p: Protocol, id: str, output: str, mut actions: Vec<Action>) {
+    actions.push(.SendUpstream("{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"function_call_output\",\"call_id\":${std.json.encode(id)},\"output\":${std.json.encode(output)}}}"))
+}
+
+fn Protocol.cancel_openai_tool(mut p: Protocol, id: str, mut actions: Vec<Action>) {
+    p.cancel_tool(cn.server.direct.js(id), mut actions)
+    if !p.stopped { p.send_tool_output(id, "Interrupted by the user.", mut actions) }
+}
+
+/// Cancels the tools of an interrupted response; `false` when it already was.
+fn Protocol.interrupt_openai(mut p: Protocol, response_id: str, mut actions: Vec<Action>) -> bool {
+    if p.interrupted.contains(response_id) { return false }
+    if p.interrupted.len() >= MAX_CALLS {
+        p.stop(.Limit, mut actions)
+        return false
+    }
+    let _ = p.interrupted.insert(response_id.clone())
+    let wanted = Option.Some(response_id.clone())
+    let cancelled: Vec<str> = []
+    for call in p.pending {
+        if call.response_id == wanted { cancelled.push(call.id.clone()) }
+    }
+    for id in cancelled { p.cancel_openai_tool(id, mut actions) }
+    true
+}
+
+/// Tells the application where an item sits: an absent previous item, `null` (first) or its ID.
+priv fn order_item(item_id: Option<str>, event: std.json.Value, mut actions: Vec<Action>) {
+    let .Some(id) = item_id else { return }
+    let shown = std.json.encode(id)
+    if event.get_view("previous_item_id").is_none() {
+        actions.push(.EmitClient("{\"type\":\"item-order\",\"itemId\":$shown}"))
+        return
+    }
+    let previous = cn.server.direct.json_at(event, "previous_item_id")
+    if previous.as_str() == .Some(id.clone()) { return }
+    if previous.is_null() {
+        actions.push(.EmitClient("{\"type\":\"item-order\",\"itemId\":$shown,\"previousItemId\":null}"))
+    } else if identifier(previous) is .Some(before) {
+        actions.push(.EmitClient("{\"type\":\"item-order\",\"itemId\":$shown,\"previousItemId\":${std.json.encode(before)}}"))
+    }
+}
+
+fn Protocol.from_openai(mut p: Protocol, event: std.json.Value, now_ms: u64, mut actions: Vec<Action>) {
+    let .Some(kind) = cn.server.direct.json_str(event, "type") else { return }
+    let has_session = cn.server.direct.json_at(event, "session").is_object()
+    if kind == "session.created" && p.phase is .Connecting && has_session {
+        p.configure_openai(mut actions)
+        return
+    }
+    if kind == "session.updated" && has_session {
+        p.ready(mut actions)
+        return
+    }
+    if !(p.phase is .Ready) { return }
+    let item_id = id_at(event, "item_id")
+    if kind == "input_audio_buffer.speech_started" {
+        p.user_speaking = true
+        actions.push(.SpeechActivity { human: true })
+        let target = p.active_response.clone()
+        if target.is_none() { target = p.playing_response.clone() }
+        if target is .Some(rid) { let _ = p.interrupt_openai(rid, mut actions) }
+        actions.push(.EmitClient("{\"type\":\"interrupted\"}"))
+    } else if kind == "input_audio_buffer.speech_stopped" {
+        p.user_speaking = false
+        p.floor = .Awaited
+        actions.push(.SpeechActivity { human: true })
+    } else if kind == "input_audio_buffer.committed" {
+        order_item(item_id, event, mut actions)
+    } else if kind == "conversation.item.added" || kind == "conversation.item.created" {
+        order_item(id_at(cn.server.direct.json_at(event, "item"), "id"), event, mut actions)
+    } else if kind == "conversation.item.input_audio_transcription.delta" {
+        emit_transcript("user", cn.server.direct.json_at(event, "delta"), false, item_id, false, mut actions)
+    } else if kind == "conversation.item.input_audio_transcription.completed" {
+        emit_transcript("user", cn.server.direct.json_at(event, "transcript"), true, item_id, true, mut actions)
+    } else if kind == "response.output_audio_transcript.delta" || kind == "response.output_audio_transcript.done" {
+        if id_at(event, "response_id") is .Some(rid) && !p.interrupted.contains(rid) {
+            let finalized = kind.ends_with(".done")
+            let body = cn.server.direct.json_at(event, if finalized { "transcript" } else { "delta" })
+            emit_transcript("assistant", body, finalized, item_id, finalized, mut actions)
+        }
+    } else if kind == "response.created" {
+        if id_at(cn.server.direct.json_at(event, "response"), "id") is .Some(id) {
+            p.floor = .Assistant
+            p.active_response = .Some(id.clone())
+            p.playing_response = .Some(id.clone())
+            actions.push(.EmitClient("{\"type\":\"thinking\",\"responseId\":${std.json.encode(id)}}"))
+        }
+    } else if kind == "response.output_audio.delta" {
+        p.audio_delta(event, mut actions)
+    } else if kind == "response.done" {
+        p.response_done(cn.server.direct.json_at(event, "response"), now_ms, mut actions)
+    }
+}
+
+fn Protocol.audio_delta(mut p: Protocol, event: std.json.Value, mut actions: Vec<Action>) {
+    let .Some(item) = id_at(event, "item_id") else { return }
+    let .Some(rid) = id_at(event, "response_id") else { return }
+    let position = cn.server.direct.json_at(event, "content_index").as_f64() ?? -1.0
+    if !(position >= 0.0 && position <= 32.0) || position.to_u64().to_f64() != position { return }
+    let index = position.to_u64()
+    let .Some(pcm) = p.audio_of(cn.server.direct.json_at(event, "delta"), mut actions) else { return }
+    if p.interrupted.contains(rid) { return }
+    p.playing_response = .Some(rid)
+    let found = false
+    for i in 0..p.output_parts.len() {
+        if p.output_parts[i].id != item { continue }
+        if p.output_parts[i].index != index || p.output_parts[i].truncated { return }
+        p.output_parts[i].bytes += pcm_bytes(pcm)
+        found = true
+    }
+    if !found {
+        p.output_parts.push(OutputPart { id: item.clone(), index, bytes: pcm_bytes(pcm), truncated: false })
+        if p.output_parts.len() > TRACKED_IDS { let _ = try p.output_parts.remove(0) }
+    }
+    actions.push(.EmitClient("{\"type\":\"audio\",\"pcm\":${std.json.encode(pcm)},\"itemId\":${std.json.encode(item)},\"contentIndex\":$index}"))
+}
+
+fn Protocol.response_done(mut p: Protocol, response: std.json.Value, now_ms: u64, mut actions: Vec<Action>) {
+    let .Some(rid) = id_at(response, "id") else {
+        p.stop(.ProviderError, mut actions)
+        return
+    }
+    if p.active_response == .Some(rid.clone()) {
+        p.active_response = .None
+        p.floor = .Free
+    }
+    remember(mut p.completed, rid)
+    if cn.server.direct.json_is(response, "status", "failed") {
+        let error = cn.server.direct.json_at(cn.server.direct.json_at(response, "status_details"), "error")
+        match classify_openai(error) {
+            .BenignRace => if p.breaker.trip(now_ms) {
+                p.stop(.ProviderError, mut actions)
+                return
+            },
+            .Reconnectable => {
+                p.stop(.ProviderDisconnected, mut actions)
+                return
+            },
+            .Fatal => {
+                p.stop(.ProviderError, mut actions)
+                return
+            },
+        }
+    }
+    if cn.server.direct.json_is(response, "status", "completed") || p.interrupted.contains(rid) {
+        for item in cn.server.direct.json_items(response, "output") {
+            if !cn.server.direct.json_is(item, "type", "function_call") || !cn.server.direct.json_is(item, "status", "completed") {
+                continue
+            }
+            let raw = cn.server.direct.json_str(item, "arguments")
+            let .Some(text) = raw else {
+                p.stop(.ProviderError, mut actions)
+                return
+            }
+            let parsed = if cn.server.direct.utf16_len(text) > 8192 { Option<std.json.Value>.None } else { cn.server.direct.parse_json(text) }
+            let .Some(args) = parsed else {
+                p.stop(.ProviderError, mut actions)
+                return
+            }
+            let call = cn.server.direct.json_at(item, "call_id")
+            p.call_tool(call, cn.server.direct.json_text(item, "name"), args, .Some(rid.clone()), mut actions)
+            if p.stopped { return }
+        }
+    }
+    actions.push(.EmitClient("{\"type\":\"turn-complete\"}"))
+}

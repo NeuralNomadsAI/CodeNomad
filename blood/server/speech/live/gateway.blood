@@ -1,0 +1,349 @@
+// The sockets of `/api/speech/conversation/live`: who may open one, one running call per user or device, and the
+// loop that carries `Session` or `Dictation` between the application and the provider.
+namespace cn.server.speech
+
+/// How often the loop looks at the provider, the clock and the news.
+const TICK_NS: u64 = 10_000_000
+const PROVIDER_WAIT_NS: u64 = 5_000_000
+const MAX_RUNNING_CALLS: u64 = 4
+/// Messages of the provider held for the call before its socket is left unread.
+const HELD: u64 = 256
+
+pub struct Slots {
+    priv rows: Vec<(str, u64)> = []
+    priv next: u64 = 0
+}
+
+/// Takes over from this user's previous call, which a network change may have left behind.
+pub fn Slots.acquire(mut s: Slots, identity: str) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..s.rows.len() {
+        if s.rows[i].0 == identity { at = .Some(i) }
+    }
+    if at.is_none() && s.rows.len() >= MAX_RUNNING_CALLS { return .None }
+    s.next += 1
+    if at is .Some(i) { s.rows[i].1 = s.next } else { s.rows.push((identity.clone(), s.next)) }
+    .Some(s.next)
+}
+
+/// Whether no newer call of the same user replaced this one.
+pub fn Slots.holds(s: Slots, ticket: u64) -> bool {
+    for row in s.rows {
+        if row.1 == ticket { return true }
+    }
+    false
+}
+
+pub fn Slots.release(mut s: Slots, ticket: u64) { s.rows.retain { row => row.1 != ticket } }
+
+/// The server's live voice state. `observe` takes OpenCode's live events.
+pub struct Gateway {
+    pub watcher: Watcher
+    /// Tests send calls to a local provider.
+    pub call_url: Option<str>
+    priv calls: std.sync.Mutex<Slots>
+    priv dictations: std.sync.Mutex<Slots>
+}
+
+pub fn Gateway.new() -> Gateway {
+    Gateway { watcher: Watcher.new(), call_url: .None, calls: std.sync.Mutex.new(Slots {}), dictations: std.sync.Mutex.new(Slots {}) }
+}
+
+pub fn Gateway.close(move g: Gateway) {
+    let Gateway { watcher, call_url: _, calls, dictations } = move g
+    Watcher.close(move watcher)
+    let _ = std.sync.Mutex.into_inner(move calls)
+    let _ = std.sync.Mutex.into_inner(move dictations)
+}
+
+pub fn Gateway.observe(g: Gateway, event: std.json.Value) { g.watcher.observe(event) }
+
+priv fn loopback(host: str) -> bool {
+    let bare = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+    while bare.ends_with(".") { bare = bare[0..bare.len() - 1].clone() }
+    if bare.eq_ignore_ascii_case("localhost") || bare == "::1" { return true }
+    let parts = bare.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return false }
+        for i in 0..part.len() {
+            if part.byte(i) < '0' || part.byte(i) > '9' { return false }
+        }
+    }
+    true
+}
+
+/// An exact `https:` or loopback `http:` origin, never a preview's: `.Some(true)` when its host is loopback.
+pub fn voice_source(origin: str) -> Option<bool> {
+    let secure = origin.starts_with("https://")
+    if !secure && !origin.starts_with("http://") { return .None }
+    let authority = origin[if secure { 8u64 } else { 7u64 }..origin.len()].clone()
+    if authority.is_empty() || std.text.ascii_lower_str(authority) != authority { return .None }
+    for c in ["/", "?", "#", "@", " "] {
+        if authority.contains(c) { return .None }
+    }
+    let host = authority.clone()
+    let port = ""
+    let end = if authority.starts_with("[") { authority.find("]") ?? 0 } else { 0 }
+    let tail = authority[end..authority.len()].clone()
+    let parts = tail.split(":")
+    if parts.len() > 2 { return .None }
+    if parts.len() == 2 {
+        port = parts[1].clone()
+        host = authority[0..authority.len() - port.len() - 1].clone()
+        // The serialization leaves out the scheme's own port.
+        if port.is_empty() || port == (if secure { "443" } else { "80" }) { return .None }
+    }
+    if host.is_empty() { return .None }
+    let name = host.clone()
+    while name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    if name.ends_with(".preview.localhost") { return .None }
+    let local = loopback(host)
+    if secure || local { .Some(local) } else { .None }
+}
+
+/// Whether the request's `Host` is a preview's.
+pub fn preview_host(host: str) -> bool {
+    let parts = host.split(":")
+    let name = parts[0].clone()
+    while name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    std.text.ascii_lower_str(name).ends_with(".preview.localhost")
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+priv fn deliver(inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker, move message: Inbound) {
+    let _ = std.sync.Channel.send(inbox, move message)
+    bell.wake()
+}
+
+/// Owns the provider's socket: connects, then relays until `outbox` closes or the provider does.
+fn upstream(link: ProviderConnection, establish_ms: u64, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let config = http.WsDialConfig {
+        allow_insecure: true, allow_private_ips: true, connect_timeout_ms: establish_ms,
+        client: http.WsClientConfig { max_frame_bytes: PROVIDER_BYTES, max_message_bytes: PROVIDER_BYTES },
+    }
+    let headers: Vec<(str, str)> = link.headers.clone()
+    let ws = try { http.WsConn.connect(link.url, headers.view_of(), .None, config)? } catch {
+        // The provider answered and refused, so trying again would not help.
+        http.WsConnError.Protocol(_) => {
+            deliver(inbox, bell, .Failed(.ProviderError))
+            return
+        }
+        http.WsConnError.Transport(cause) => {
+            deliver(inbox, bell, .Failed(if cause is .Timeout { .SetupTimeout } else { .ProviderDisconnected }))
+            return
+        }
+    }
+    deliver(inbox, bell, .Connected)
+    relay(mut ws, outbox, inbox, bell)
+    http.WsConn.abort(move ws)
+}
+
+priv fn relay(mut ws: http.WsConn, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    while !outbox.is_closed() {
+        while outbox.try_recv() is .Ok(message) {
+            let deadline = http.read_deadline(std.sys.Clock.now(), 10000)
+            try { http.WsConn.send_text(mut ws, message, deadline)? } catch {
+                _ => {
+                    deliver(inbox, bell, .Failed(.Connection))
+                    return
+                }
+            }
+        }
+        if inbox.len() >= HELD {
+            std.sys.Clock.sleep(std.time.nanos(PROVIDER_WAIT_NS))
+            continue
+        }
+        let found = try { http.WsConn.next_event(mut ws, std.sys.Clock.now() + PROVIDER_WAIT_NS)? } catch {
+            http.WsConnError.Transport(cause) => if cause is .Timeout { continue } else {
+                deliver(inbox, bell, .Failed(.ProviderDisconnected))
+                return
+            }
+            http.WsConnError.Protocol(_) => {
+                deliver(inbox, bell, .Failed(.ProviderDisconnected))
+                return
+            }
+        }
+        let .Some(event) = found else {
+            deliver(inbox, bell, .Closed(0))
+            return
+        }
+        match event {
+            .Message(.Text(text)) => deliver(inbox, bell, .Text(text.clone())),
+            .Message(.Binary(bytes)) => deliver(inbox, bell, .Binary(bytes.clone())),
+            .Closed(closed) => {
+                let code: u16 = if closed is .Clean(.Status { code, .. }) { code } else { 0 }
+                deliver(inbox, bell, .Closed(code))
+                return
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Waits for the provider this socket turns out to need, then owns it.
+fn provider_task(links: std.sync.Channel<ProviderConnection>, establish_ms: u64, outbox: std.sync.Channel<str>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Ok(link) = try links.recv() else { return }
+    upstream(link, establish_ms, outbox, inbox, bell)
+}
+
+/// What a call asks of Direct: run beside the call, so that its audio keeps flowing.
+enum Job {
+    Tool { id: str, tool: cn.server.direct.DirectTool, open: Option<str>, device: Option<str> },
+    Screen { generation: u64, open: Option<str> },
+    Lookup(Lookup),
+}
+
+fn work(d: cn.server.direct.Direct, caller: cn.server.direct.Caller, jobs: std.sync.Channel<Job>, inbox: std.sync.Channel<Inbound>, bell: std.sys.Waker) needs { cn.server.Machine, cn.server.direct.Host } {
+    while true {
+        let .Ok(job) = try jobs.recv() else { break }
+        match job {
+            .Tool { id, tool, open, device } => {
+                let output = cn.server.direct.run_voice_tool(d, caller, device, open, tool)
+                deliver(inbox, bell, .ToolDone { id: id.clone(), output })
+            },
+            .Screen { generation, open } => {
+                let text = cn.server.direct.screen_context(open)
+                deliver(inbox, bell, .Screen { generation, text })
+            },
+            .Lookup(lookup) => {
+                let root = cn.server.direct.owned_root(lookup.session, lookup.walk_parent)
+                deliver(inbox, bell, .Owned { generation: lookup.generation, root })
+            },
+        }
+    }
+}
+
+/// A WebSocket's close frame.
+priv fn hang(mut ex: cn.server.Ex, reason: EndReason) needs { std.sys.Net, std.sys.Poll } {
+    ex.hang(reason.close_code(), reason.text())
+}
+
+/// Why the application's side of the socket ended.
+priv fn gone(app: cn.server.App, ex: cn.server.Ex) -> EndReason {
+    if app.stops() || ex.live() { .Stopped } else { .Revoked }
+}
+
+/// One live call on an upgraded socket. `identity` is the user or device it belongs to.
+pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut ex: cn.server.Ex, engine: Engine, caller: cn.server.direct.Caller, identity: str, device: Option<str>, timing: Timing) needs { cn.server.Machine, cn.server.direct.Host, SpeechHost } {
+    let .Some(settings) = live_settings(SpeechHost.registry(), engine.provider()) else {
+        hang(mut ex, .Unconfigured)
+        return
+    }
+    let .Some(ticket) = g.calls.with({ mut s => s.acquire(identity) }) else {
+        hang(mut ex, .Busy)
+        return
+    }
+    let session = Session.new(settings, engine, timing, now_ms())
+    let inbox = std.sync.Channel.unbounded<Inbound>()
+    let outbox = std.sync.Channel.new<str>(HELD)
+    let bell = ex.bell()
+    let links = std.sync.Channel.unbounded<ProviderConnection>()
+    let jobs = std.sync.Channel.unbounded<Job>()
+    scope {
+        let provider = fork { provider_task(links, timing.establish_ms, outbox, inbox, bell) }
+        let worker = fork { work(d, caller, jobs, inbox, bell) }
+        while true {
+            match ex.recv(CLIENT_BYTES, .Some(TICK_NS)) {
+                .Text { text } => session.client(d, g.watcher, text, now_ms()),
+                .Binary { .. } => session.end(.InvalidMessage, false),
+                .Closed => session.end(gone(app, ex), false),
+                .Bell | .Timeout => {},
+            }
+            if !g.calls.with({ mut s => s.holds(ticket) }) { session.end(.Busy, false) }
+            while inbox.try_recv() is .Ok(message) { session.inbound(d, g.watcher, message, now_ms()) }
+            session.tick(d, g.watcher, now_ms())
+            let ending: Option<(EndReason, bool)> = .None
+            for out in session.drain() {
+                match out {
+                    .Client(text) => if ending.is_none() && !ex.say(text) { session.end(.Connection, true) },
+                    .Upstream(text) => if outbox.try_send(text.clone()) is .Err(_) { session.end(.Limit, false) },
+                    .Connect(link) => {
+                        let url = g.call_url.clone() ?? link.url.clone()
+                        let _ = links.send(ProviderConnection { url, headers: link.headers.clone() })
+                    },
+                    .Tool { id, tool, open } => {
+                        let _ = jobs.send(.Tool { id: id.clone(), tool: tool.clone(), open: open.clone(), device: device.clone() })
+                    },
+                    .Screen { generation, open } => { let _ = jobs.send(.Screen { generation, open: open.clone() }) },
+                    .Lookup(lookup) => { let _ = jobs.send(.Lookup(lookup.clone())) },
+                    .End { reason, hard } => ending = .Some((reason.clone(), hard)),
+                }
+            }
+            if ending is .Some((reason, hard)) {
+                if !hard { hang(mut ex, reason) }
+                break
+            }
+        }
+        links.close()
+        jobs.close()
+        outbox.close()
+        provider.join_ok()
+        worker.join_ok()
+    }
+    g.calls.with({ mut s => s.release(ticket) })
+    std.sys.Waker.release(move bell)
+    std.sync.Channel.release(move links)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move outbox)
+}
+
+/// One live dictation on an upgraded socket.
+pub fn run_dictation(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex, identity: str, timing: Timing) needs { cn.server.Machine, SpeechHost } {
+    let settings = try { speech_settings(true)? } catch {
+        InvalidConfig { .. } => {
+            hang(mut ex, .Unconfigured)
+            return
+        }
+    }
+    let .Some(dictation) = Dictation.new(settings, timing, now_ms()) else {
+        hang(mut ex, .Unconfigured)
+        return
+    }
+    let .Some(ticket) = g.dictations.with({ mut s => s.acquire(identity) }) else {
+        hang(mut ex, .Busy)
+        return
+    }
+    let inbox = std.sync.Channel.unbounded<Inbound>()
+    let outbox = std.sync.Channel.new<str>(HELD)
+    let bell = ex.bell()
+    let links = std.sync.Channel.unbounded<ProviderConnection>()
+    scope {
+        let provider = fork { provider_task(links, timing.establish_ms, outbox, inbox, bell) }
+        while true {
+            match ex.recv(CLIENT_BYTES, .Some(TICK_NS)) {
+                .Text { text } => dictation.client(text, now_ms()),
+                .Binary { .. } => dictation.end(.InvalidMessage, false),
+                .Closed => dictation.end(gone(app, ex), false),
+                .Bell | .Timeout => {},
+            }
+            if !g.dictations.with({ mut s => s.holds(ticket) }) { dictation.end(.Busy, false) }
+            while inbox.try_recv() is .Ok(message) { dictation.inbound(message, now_ms()) }
+            dictation.tick(now_ms())
+            let ending: Option<(EndReason, bool)> = .None
+            for out in dictation.drain() {
+                match out {
+                    .Client(text) => if ending.is_none() && !ex.say(text) { dictation.end(.Connection, true) },
+                    .Upstream(text) => if outbox.try_send(text.clone()) is .Err(_) { dictation.end(.Limit, false) },
+                    .Connect(link) => { let _ = links.send(link.clone()) },
+                    .End { reason, hard } => ending = .Some((reason.clone(), hard)),
+                    _ => {},
+                }
+            }
+            if ending is .Some((reason, hard)) {
+                if !hard { hang(mut ex, reason) }
+                break
+            }
+        }
+        links.close()
+        outbox.close()
+        provider.join_ok()
+    }
+    g.dictations.with({ mut s => s.release(ticket) })
+    std.sys.Waker.release(move bell)
+    std.sync.Channel.release(move links)
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move outbox)
+}

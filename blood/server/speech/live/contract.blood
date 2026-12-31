@@ -1,0 +1,318 @@
+// Wire contract and strict message validation of `/api/speech/conversation/live`.
+namespace cn.server.speech
+
+pub const LIVE_PATH: str = "/api/speech/conversation/live"
+pub const CLIENT_BYTES: u64 = 32 * 1024
+pub const PROVIDER_BYTES: u64 = 256 * 1024
+pub const OUTPUT_RATE: u64 = 24000
+pub const TRACKED_IDS: u64 = 32
+pub const IDLE_MS: u64 = 2 * 60000
+/// Ceiling without human speech while a tracked agent works.
+pub const WORK_IDLE_MS: u64 = 15 * 60000
+/// Summary of a recent previous call.
+pub const MEMORY_BYTES: u64 = 4 * 1024
+/// What a resumed call may repeat of its transcript.
+const HISTORY_BYTES: u64 = 16 * 1024
+pub const ESTABLISH_MS: u64 = 10000
+pub const MAX_CALLS: u64 = 256
+
+pub enum Engine { Gemini, OpenAi }
+
+pub fn Engine.from_query(query: str) -> Option<Engine> {
+    if query == "engine=gemini-live" { .Some(.Gemini) } else if query == "engine=openai-realtime" { .Some(.OpenAi) }
+    else { .None }
+}
+
+pub fn Engine.input_rate(e: Engine) -> u64 { match e { .Gemini => 16000, .OpenAi => 24000 } }
+
+pub fn Engine.provider(e: Engine) -> LiveProvider { match e { .Gemini => .GeminiLive, .OpenAi => .OpenAiRealtime } }
+
+pub enum EndReason {
+    Stopped, Connection, Unconfigured, Busy, SetupTimeout, Idle, Limit, InvalidMessage, ProviderError,
+    ProviderDisconnected, Revoked,
+}
+
+pub fn EndReason.text(r: EndReason) -> str {
+    match r {
+        .Stopped => "stopped", .Connection => "connection", .Unconfigured => "unconfigured", .Busy => "busy",
+        .SetupTimeout => "setup-timeout", .Idle => "idle", .Limit => "limit", .InvalidMessage => "invalid-message",
+        .ProviderError => "provider-error", .ProviderDisconnected => "provider-disconnected", .Revoked => "revoked",
+    }
+}
+
+pub fn EndReason.close_code(r: EndReason) -> u16 { if r is .Stopped { 1000 } else { 4000 } }
+
+pub struct SessionContext {
+    pub project: str
+    pub branch: str
+    pub worktree: str
+    pub title: str
+    pub status: str
+    pub session_id: Option<str> = .None
+}
+
+/// What a call talks to. The client runs a session's tools; the server, which owns the threads, runs Direct's.
+pub enum CallScope {
+    Session(SessionContext),
+    /// `follows` when the application tells the conversation on screen; only then does the call reach ordinary
+    /// conversations.
+    Direct { follows: bool, open: Option<str> },
+}
+
+pub fn CallScope.tool_names(s: CallScope) -> Vec<str> {
+    if s is .Session(_) { return ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"] }
+    let names: Vec<str> = ["list_direct_threads", "read_direct_thread", "reply_direct_thread", "answer_question_form"]
+    if s is .Direct { follows, .. } && follows {
+        for name in ["list_conversations", "read_conversation", "send_to_conversation"] { names.push(name.clone()) }
+    }
+    names
+}
+
+pub enum LiveTool {
+    SendToAgent { text: str },
+    GetSessionStatus,
+    GetLastReply,
+    GetRecentErrors,
+    Direct(cn.server.direct.DirectTool),
+}
+
+pub fn LiveTool.name(t: LiveTool) -> str {
+    match t {
+        .SendToAgent { .. } => "send_to_agent",
+        .GetSessionStatus => "get_session_status",
+        .GetLastReply => "get_last_reply",
+        .GetRecentErrors => "get_recent_errors",
+        .Direct(direct) => match direct {
+            .List => "list_direct_threads",
+            .Read { .. } => "read_direct_thread",
+            .Reply { .. } => "reply_direct_thread",
+            .AnswerForm { .. } => "answer_question_form",
+            .Conversation(tool) => match tool {
+                .List { .. } => "list_conversations",
+                .Read { .. } => "read_conversation",
+                .Send { .. } => "send_to_conversation",
+            },
+        },
+    }
+}
+
+pub enum ClientMessage {
+    /// `history` is what was said before the connection was cut, when the call resumes. `memory` summarizes a
+    /// recent previous call in the same scope.
+    Start { scope: CallScope, history: Option<str>, memory: Option<str> },
+    Audio { pcm: str },
+    AudioEnd,
+    Interrupt { response_id: str },
+    Truncate { item_id: str, content_index: u64, audio_end_ms: u64 },
+    ToolResult { id: str, output: str },
+    /// The conversation now open on the user's screen, during a Direct call.
+    Conversation { session: Option<str> },
+    Stop,
+}
+
+pub fn identifier(value: std.json.Value) -> Option<str> {
+    let .Some(s) = value.as_str() else { return .None }
+    if s.is_empty() || s.len() > 128 { return .None }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '.' && b != ':' && b != '-' { return .None }
+    }
+    .Some(s)
+}
+
+/// `identifier` of the member under `key`.
+pub fn id_at(value: std.json.Value, key: str) -> Option<str> { identifier(cn.server.direct.json_at(value, key)) }
+
+/// Exactly these members.
+pub fn has_keys(value: std.json.Value, expected: [str]) -> bool {
+    let count = if value is .Object { keys, .. } { keys.len() } else { return false }
+    if count != expected.len() { return false }
+    for key in expected {
+        if value.get_view(key).is_none() { return false }
+    }
+    true
+}
+
+/// Decoded size of canonical base64 holding 16-bit PCM, else 0.
+pub fn pcm_bytes(s: str) -> u64 {
+    if s.is_empty() || s.len() % 4 != 0 { return 0 }
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '=' { end -= 1 }
+    let padding = s.len() - end
+    if padding > 2 || end == 0 { return 0 }
+    for i in 0..end {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '+' && b != '/' { return 0 }
+    }
+    let bytes = s.len() / 4 * 3 - padding
+    if bytes % 2 == 0 { bytes } else { 0 }
+}
+
+priv fn argument(args: std.json.Value, key: str) -> str { cn.server.direct.json_text(args, key).trim() }
+
+/// Empty, the open conversation, only when the model named none. Anything but a string or null becomes an ID no
+/// session has, so the call is refused as a tool error.
+priv fn session_argument(args: std.json.Value) -> str {
+    let value = cn.server.direct.json_at(args, "sessionId")
+    if args.get_view("sessionId").is_some() && value.as_str().is_none() && !value.is_null() { return "?" }
+    argument(args, "sessionId")
+}
+
+priv fn conversation(move tool: cn.server.direct.ConversationTool) -> Option<LiveTool> {
+    .Some(.Direct(cn.server.direct.DirectTool.Conversation(tool)))
+}
+
+pub fn read_tool(name: str, args: std.json.Value) -> Option<LiveTool> {
+    let count = if args is .Object { keys, .. } { keys.len() } else { return .None }
+    if name == "send_to_agent" {
+        if !has_keys(args, ["text"]) { return .None }
+        let .Some(text) = cn.server.direct.json_str(args, "text") else { return .None }
+        if text.trim().is_empty() || text.len() > 4096 { return .None }
+        return .Some(.SendToAgent { text })
+    }
+    if name == "get_session_status" && count == 0 { return .Some(.GetSessionStatus) }
+    if name == "get_last_reply" && count == 0 { return .Some(.GetLastReply) }
+    if name == "get_recent_errors" && count == 0 { return .Some(.GetRecentErrors) }
+    // A wrong thread or an empty text is answered as a tool error, so the model can correct it.
+    if name == "list_direct_threads" { return .Some(.Direct(.List)) }
+    if name == "read_direct_thread" { return .Some(.Direct(.Read { thread_id: argument(args, "threadId") })) }
+    if name == "reply_direct_thread" {
+        return .Some(.Direct(.Reply { thread_id: argument(args, "threadId"), text: argument(args, "text") }))
+    }
+    if name == "answer_question_form" {
+        return .Some(.Direct(.AnswerForm {
+            thread_id: argument(args, "threadId"), form_id: argument(args, "formId"),
+            answers: cn.server.direct.json_at(args, "answers"),
+        }))
+    }
+    if name == "list_conversations" { return conversation(.List { title: argument(args, "title") }) }
+    if name == "read_conversation" { return conversation(.Read { session_id: session_argument(args) }) }
+    if name == "send_to_conversation" {
+        return conversation(.Send { session_id: session_argument(args), text: argument(args, "text") })
+    }
+    .None
+}
+
+priv fn integer(value: std.json.Value) -> Option<u64> {
+    if value.as_u64() is .Some(n) { return .Some(n) }
+    let .Some(f) = value.as_f64() else { return .None }
+    if !(f >= 0.0 && f < 1.0e15) { return .None }
+    let n = f.to_u64()
+    if n.to_f64() == f { .Some(n) } else { .None }
+}
+
+/// A session ID, or `null` when no conversation is open.
+priv fn open_conversation(value: std.json.Value) -> Result<Option<str>, bool> {
+    if value.is_null() { return .Ok(.None) }
+    if identifier(value) is .Some(id) { .Ok(.Some(id.clone())) } else { .Err(false) }
+}
+
+/// An optional string member of at most `max` bytes; `.Err` for anything else.
+priv fn bounded(value: std.json.Value, key: str, max: u64) -> Result<Option<str>, bool> {
+    if value.get_view(key).is_none() { return .Ok(.None) }
+    match cn.server.direct.json_at(value, key).as_str() {
+        .Some(text) => if text.len() <= max { .Ok(.Some(text.clone())) } else { .Err(false) },
+        .None => .Err(false),
+    }
+}
+
+/// The object without these members.
+priv fn without(value: std.json.Value, dropped: [str]) -> std.json.Value {
+    let out = std.json.object()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let skip = false
+            for name in dropped {
+                if keys[i] == name { skip = true }
+            }
+            if !skip { out.push(keys[i], values[i].clone()) }
+        }
+    }
+    out.finish()
+}
+
+priv fn read_start(message: std.json.Value) -> Option<ClientMessage> {
+    let .Ok(history) = bounded(message, "history", HISTORY_BYTES) else { return .None }
+    let .Ok(memory) = bounded(message, "memory", MEMORY_BYTES) else { return .None }
+    if memory is .Some(text) && text.trim().is_empty() { memory = .None }
+    let rest = without(message, ["history", "memory"])
+    if rest.get_view("scope").is_some() {
+        let follows = rest.get_view("conversation").is_some()
+        let open: Option<str> = .None
+        if follows {
+            let .Ok(found) = open_conversation(cn.server.direct.json_at(rest, "conversation")) else { return .None }
+            open = found
+        }
+        if !has_keys(without(rest, ["conversation"]), ["type", "scope"]) || !cn.server.direct.json_is(rest, "scope", "direct") {
+            return .None
+        }
+        return .Some(.Start { scope: .Direct { follows, open }, history, memory })
+    }
+    if !has_keys(rest, ["type", "context"]) { return .None }
+    let context = cn.server.direct.json_at(rest, "context")
+    let session_id: Option<str> = .None
+    if context.get_view("sessionId").is_some() {
+        let .Some(id) = id_at(context, "sessionId") else { return .None }
+        session_id = .Some(id)
+    }
+    let fields = without(context, ["sessionId"])
+    if !has_keys(fields, ["project", "branch", "worktree", "title", "status"]) { return .None }
+    for key in ["project", "branch", "worktree", "title"] {
+        let .Some(text) = cn.server.direct.json_str(fields, key) else { return .None }
+        if cn.server.direct.utf16_len(text) > 256 { return .None }
+    }
+    let status = cn.server.direct.json_text(fields, "status")
+    if !(status == "running" || status == "idle" || status == "waiting_permission" || status == "waiting_question") {
+        return .None
+    }
+    let scope = CallScope.Session(SessionContext {
+        project: cn.server.direct.json_text(fields, "project"), branch: cn.server.direct.json_text(fields, "branch"),
+        worktree: cn.server.direct.json_text(fields, "worktree"), title: cn.server.direct.json_text(fields, "title"),
+        status, session_id,
+    })
+    .Some(.Start { scope, history, memory })
+}
+
+pub fn read_client(message: std.json.Value) -> Option<ClientMessage> {
+    let .Some(kind) = cn.server.direct.json_str(message, "type") else { return .None }
+    if kind == "start" { return read_start(message) }
+    if kind == "conversation" {
+        if !has_keys(message, ["type", "sessionId"]) { return .None }
+        let .Ok(session) = open_conversation(cn.server.direct.json_at(message, "sessionId")) else { return .None }
+        return .Some(.Conversation { session })
+    }
+    if kind == "stop" { return if has_keys(message, ["type"]) { .Some(.Stop) } else { .None } }
+    if kind == "audio-end" { return if has_keys(message, ["type"]) { .Some(.AudioEnd) } else { .None } }
+    if kind == "audio" {
+        let pcm = cn.server.direct.json_text(message, "pcm")
+        if !has_keys(message, ["type", "pcm"]) || pcm_bytes(pcm) == 0 { return .None }
+        return .Some(.Audio { pcm })
+    }
+    if kind == "interrupt" {
+        if !has_keys(message, ["type", "responseId"]) { return .None }
+        let .Some(response_id) = id_at(message, "responseId") else { return .None }
+        return .Some(.Interrupt { response_id })
+    }
+    if kind == "truncate" {
+        if !has_keys(message, ["type", "itemId", "contentIndex", "audioEndMs"]) { return .None }
+        let .Some(item_id) = id_at(message, "itemId") else { return .None }
+        let .Some(content_index) = integer(cn.server.direct.json_at(message, "contentIndex")) else { return .None }
+        let .Some(audio_end_ms) = integer(cn.server.direct.json_at(message, "audioEndMs")) else { return .None }
+        if content_index > 32 { return .None }
+        return .Some(.Truncate { item_id, content_index, audio_end_ms })
+    }
+    if kind == "tool-result" {
+        if !has_keys(message, ["type", "id", "output"]) { return .None }
+        let .Some(id) = id_at(message, "id") else { return .None }
+        let output = cn.server.direct.json_text(message, "output")
+        if output.trim().is_empty() || output.len() > 16 * 1024 { return .None }
+        return .Some(.ToolResult { id, output })
+    }
+    .None
+}
+
+/// A JSON object from text; anything else is refused.
+pub fn read_object(text: str) -> Option<std.json.Value> {
+    let .Some(value) = cn.server.direct.parse_json(text) else { return .None }
+    if value.is_object() { .Some(value) } else { .None }
+}

@@ -1,0 +1,246 @@
+// OpenAI-compatible speech over HTTP: transcription (`POST /audio/transcriptions`, manual multipart) and
+// streamed synthesis (`POST /audio/speech`). Credentials are never logged.
+namespace cn.server.speech
+
+const MAX_TRANSCRIPTION_BYTES: u64 = 4 * 1024 * 1024
+const MAX_ERROR_BYTES: u64 = 64 * 1024
+const READ_BYTES: u64 = 64 * 1024
+
+pub enum ProviderError { NotConfigured, Cancelled, Upstream }
+
+pub struct TranscribeInput {
+    pub audio: Vec<u8>
+    pub mime_type: str
+    pub filename: Option<str> = .None
+    pub language: Option<str> = .None
+    pub prompt: Option<str> = .None
+}
+
+priv fn has_ci(haystack: str, needle: str) -> bool { std.text.ascii_lower_str(haystack).contains(needle) }
+
+pub fn mentions_response_format(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    lower.contains("verbose_json") || lower.contains("response format") || lower.contains("response_format")
+        || lower.contains("response-format")
+}
+
+/// Accepts the standard and URL-safe alphabets, padded or not, like Node's `Buffer.from`.
+pub fn decode_audio(raw: str) -> Option<Vec<u8>> {
+    let clean = ""
+    for c in raw.chars() {
+        let u: u32 = c
+        if u == 32 || (u >= 9 && u <= 13) { continue }
+        if u == 45 { clean.push("+") } else if u == 95 { clean.push("/") } else { clean.push_char(c) }
+    }
+    let end = clean.len()
+    let padding: u64 = 0
+    while end > padding && padding < 2 && clean.byte(end - 1 - padding) == '=' { padding += 1 }
+    let body = clean[0..end - padding]
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(body), .StandardNoPad)? } catch {
+        std.Malformed { .. } => return .None
+    }
+    if bytes.is_empty() { .None } else { .Some(bytes) }
+}
+
+pub fn endpoint_url(base_url: Option<str>, path: str) -> Option<str> {
+    let base = base_url.clone() ?? DEFAULT_BASE_URL
+    if !base.starts_with("http://") && !base.starts_with("https://") { return .None }
+    let slash = if base.ends_with("/") { "" } else { "/" }
+    .Some("$base$slash$path")
+}
+
+pub fn extension_for_mime(mime: str) -> str {
+    if has_ci(mime, "webm") { "webm" } else if has_ci(mime, "ogg") { "ogg" } else if has_ci(mime, "wav") { "wav" }
+    else if has_ci(mime, "mpeg") || has_ci(mime, "mp3") { "mp3" }
+    else if has_ci(mime, "mp4") || has_ci(mime, "aac") { "m4a" } else { "webm" }
+}
+
+priv fn mime_for_format(format: str) -> str {
+    if format == "wav" { "audio/wav" } else if format == "opus" { "audio/ogg; codecs=\"opus\"" }
+    else if format == "aac" { "audio/aac" } else { "audio/mpeg" }
+}
+
+pub fn uses_gpt_transcribe(model: str) -> bool {
+    let name = std.text.ascii_lower_str(model.trim())
+    name == "gpt-transcribe" || name.starts_with("gpt-transcribe-")
+}
+
+priv fn header_filename(raw: str) -> str {
+    let out = ""
+    for c in raw.chars() {
+        let u: u32 = c
+        if u == 13 || u == 10 || u == 0 { continue }
+        if u == 34 || u == 92 { out.push("_") } else { out.push_char(c) }
+    }
+    out
+}
+
+priv fn add(mut body: Vec<u8>, text: str) {
+    for b in std.bytes.of_str(text) { body.push(b) }
+}
+
+pub fn multipart(boundary: str, model: str, input: TranscribeInput, filename: str, verbose: bool) -> Vec<u8> {
+    let body: Vec<u8> = []
+    let fields: Vec<(str, str)> = [("model", model.clone())]
+    if input.language is .Some(language) && !language.is_empty() {
+        fields.push((if uses_gpt_transcribe(model) { "languages[]" } else { "language" }, language.clone()))
+    }
+    if input.prompt is .Some(prompt) && !prompt.is_empty() { fields.push(("prompt", prompt.clone())) }
+    if verbose { fields.push(("response_format", "verbose_json")) }
+    for field in fields {
+        add(mut body, "--$boundary\r\nContent-Disposition: form-data; name=\"${field.0}\"\r\n\r\n${field.1}\r\n")
+    }
+    add(mut body, "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${header_filename(filename)}\"\r\nContent-Type: ${input.mime_type}\r\n\r\n")
+    for b in input.audio { body.push(b) }
+    add(mut body, "\r\n--$boundary--\r\n")
+    body
+}
+
+priv fn timeouts() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 30000, headers_ms: 300000, total_ms: 0, idle_ms: 300000 }
+}
+
+priv fn release(move body: http.BodyHandle) needs { http.Client } {
+    try { http.Client.close_body(move body)? } catch { _ => {} }
+}
+
+/// Posts with the provider's credential and returns the response head.
+priv fn post(url: str, api_key: str, content_type: str, move body: Vec<u8>) -> (u16, http.ClientHeaders, http.BodyHandle) needs { http.Client } fails { ProviderError } {
+    let request = http.ClientRequest.post(url)
+    request.timeout = timeouts()
+    let with_headers = try {
+        let signed = (move request).with_bearer(api_key)?
+        (move signed).with_header("Content-Type", content_type)?
+    } catch { _ => fail ProviderError.Upstream }
+    let opened = try { http.Client.open((move with_headers).with_bytes_body(move body))? } catch { _ => fail ProviderError.Upstream }
+    http.OpenedResponse.into_parts(move opened)
+}
+
+/// The whole body, refused past `limit`.
+priv fn read_bounded(mut body: http.BodyHandle, limit: u64) -> Vec<u8> needs { http.Client } fails { ProviderError } {
+    let out: Vec<u8> = []
+    loop {
+        let chunk = try { http.Client.read_body(mut body, READ_BYTES)? } catch { _ => fail ProviderError.Upstream }
+        let http.ClientBodyChunk { data, done } = move chunk
+        if out.len() + data.len() > limit { fail ProviderError.Upstream }
+        for b in data { out.push(b) }
+        if done { break }
+    }
+    out
+}
+
+priv fn send_transcription(url: str, api_key: str, model: str, input: TranscribeInput, filename: str, verbose: bool) -> (u16, Vec<u8>) needs { http.Client, std.sys.Random } fails { ProviderError } {
+    let boundary = cn.server.direct.new_id("----CodeNomadSpeech")
+    let payload = multipart(boundary, model, input, filename, verbose)
+    let (status, _, body) = post(url, api_key, "multipart/form-data; boundary=$boundary", move payload)?
+    let handle = body
+    defer release(move handle)
+    let limit = if status >= 200 && status < 300 { MAX_TRANSCRIPTION_BYTES } else { MAX_ERROR_BYTES }
+    (status, read_bounded(mut handle, limit)?)
+}
+
+priv fn rejects_format(status: u16, body: str) -> bool {
+    if status != 400 && status != 422 { return false }
+    if cn.server.direct.parse_json(body) is .Some(parsed) {
+        let error = cn.server.direct.json_at(parsed, "error")
+        let param = cn.server.direct.json_str(error, "param") ?? cn.server.direct.json_text(parsed, "param")
+        if param == "response_format" { return true }
+        let message = cn.server.direct.json_str(error, "message")
+        if message.is_none() { message = cn.server.direct.json_str(parsed, "message") }
+        if message is .Some(text) { return mentions_response_format(text) }
+    }
+    mentions_response_format(body)
+}
+
+priv fn milliseconds(value: std.json.Value) -> u64 {
+    let seconds = value.as_f64() ?? 0.0
+    let ms = seconds * 1000.0 + 0.5
+    if ms > 0.0 && ms < 1.0e15 { ms.to_u64() } else { 0 }
+}
+
+/// Reads a provider's transcription into the response of `POST /api/speech/transcribe`.
+pub fn transcription(body: str, language: Option<str>, elapsed_ms: u64) -> std.json.Value fails { ProviderError } {
+    let .Some(parsed) = cn.server.direct.parse_json(body) else { fail ProviderError.Upstream }
+    let .Some(text) = cn.server.direct.json_str(parsed, "text") else { fail ProviderError.Upstream }
+    let found = cn.server.direct.json_text(parsed, "language")
+    if found.is_empty() {
+        for item in cn.server.direct.json_items(parsed, "languages") {
+            let code = cn.server.direct.json_str(item, "code") ?? (item.as_str() ?? "")
+            if !code.is_empty() {
+                found = code
+                break
+            }
+        }
+    }
+    if found.is_empty() { found = language.clone() ?? "" }
+    let out = std.json.object()
+    out.push("text", cn.server.direct.js(text))
+    if !found.is_empty() { out.push("language", cn.server.direct.js(found)) }
+    let duration = cn.server.direct.json_at(parsed, "duration")
+    let measured = if duration.as_f64().is_some() { milliseconds(duration) } else { elapsed_ms }
+    out.push("durationMs", std.json.Value.from_u64(measured))
+    if parsed.get_view("segments").is_some() {
+        let rows: Vec<std.json.Value> = []
+        for segment in cn.server.direct.json_items(parsed, "segments") {
+            let .Some(part) = cn.server.direct.json_str(segment, "text") else { continue }
+            let row = std.json.object()
+            row.push("startMs", std.json.Value.from_u64(milliseconds(cn.server.direct.json_at(segment, "start"))))
+            row.push("endMs", std.json.Value.from_u64(milliseconds(cn.server.direct.json_at(segment, "end"))))
+            row.push("text", cn.server.direct.js(part))
+            rows.push(row.finish())
+        }
+        out.push("segments", cn.server.direct.json_list(rows))
+    }
+    out.finish()
+}
+
+pub fn transcribe(settings: SpeechSettings, input: TranscribeInput) -> std.json.Value needs { http.Client, std.sys.Random, std.sys.Clock } fails { ProviderError } {
+    let .Some(api_key) = settings.api_key.clone() else { fail ProviderError.NotConfigured }
+    // The live model is for live dictation only. The file endpoint refuses it, and its live session drops
+    // words fed faster than real time, so a finished recording goes here with the default model.
+    let model = if uses_live_transcription(settings.stt_model) { DEFAULT_STT_MODEL.clone() } else { settings.stt_model.clone() }
+    let .Some(url) = endpoint_url(settings.base_url, "audio/transcriptions") else { fail ProviderError.Upstream }
+    let started = cn.server.direct.now_ms()
+    let name = (input.filename.clone() ?? "").trim()
+    let filename = if name.is_empty() { "prompt-input.${extension_for_mime(input.mime_type)}" } else { name }
+    let verbose = !uses_gpt_transcribe(model)
+    let (status, bytes) = send_transcription(url, api_key, model, input, filename, verbose)?
+    let body = std.text.from_utf8_lossy(bytes)
+    if verbose && !(status >= 200 && status < 300) && rejects_format(status, body) {
+        let (again, retried) = send_transcription(url, api_key, model, input, filename, false)?
+        status = again
+        body = std.text.from_utf8_lossy(retried)
+    }
+    if !(status >= 200 && status < 300) { fail ProviderError.Upstream }
+    let ended = cn.server.direct.now_ms()
+    transcription(body, input.language, if ended > started { ended - started } else { 0 })?
+}
+
+/// Synthesized audio on its way to the client; `Audio.next` pulls it.
+pub linear enum Audio {
+    Upstream { mime: str, body: http.BodyHandle },
+    Buffered { mime: str, bytes: Vec<u8> },
+    Realtime { speech: RealtimeSpeech },
+}
+
+/// `POST /audio/speech`, streamed.
+pub fn synthesize_http(settings: SpeechSettings, text: str, format: Option<str>) -> Audio needs { http.Client } fails { ProviderError } {
+    let .Some(api_key) = settings.api_key.clone() else { fail ProviderError.NotConfigured }
+    let chosen = format.clone() ?? settings.tts_format.clone()
+    let .Some(url) = endpoint_url(settings.base_url, "audio/speech") else { fail ProviderError.Upstream }
+    let payload = std.json.object()
+    payload.push("model", cn.server.direct.js(settings.tts_model))
+    payload.push("voice", cn.server.direct.js(settings.tts_voice))
+    payload.push("input", cn.server.direct.js(text))
+    payload.push("response_format", cn.server.direct.js(chosen))
+    let bytes: Vec<u8> = []
+    add(mut bytes, std.json.encode(payload.finish()))
+    let (status, headers, body) = post(url, api_key, "application/json", move bytes)?
+    if status < 200 || status > 299 || status == 204 || status == 205 {
+        release(move body)
+        fail ProviderError.Upstream
+    }
+    let declared = (headers.get("Content-Type") ?? "").trim()
+    let mime = if declared.is_empty() { mime_for_format(chosen) } else { declared }
+    .Upstream { mime, body }
+}

@@ -7,7 +7,7 @@ struct Arrivals {
     rows: Vec<(u64, str)>
 }
 
-pub linear struct Direct {
+pub struct Direct {
     pub store: std.sync.Mutex<Store>
     pub drafts: std.sync.Mutex<Drafts>
     /// Replies being delivered, by thread and client message ID.

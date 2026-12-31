@@ -1,0 +1,476 @@
+// Agent messages and conversation events a live voice call announces by itself, in a silence.
+namespace cn.server.speech
+
+const DEDUP_MS: u64 = 30000
+const MAX_RUNNING: u64 = 1024
+const MAX_DEDUP: u64 = 64
+const MAX_PENDING: u64 = 32
+const KEPT_NOTICES: u64 = 128
+
+pub enum Notice {
+    Reset,
+    Started { session_id: str },
+    Stopped { session_id: str },
+    Finished { session_id: str },
+    Failed { session_id: str, summary: str },
+    PermissionAsked { session_id: str, request_id: str, summary: str },
+    PermissionReplied { request_id: str },
+    QuestionAsked { session_id: str, form_id: str, summary: str },
+    QuestionSettled { form_id: str },
+}
+
+priv struct Feed {
+    seq: u64 = 0
+    rows: Vec<(u64, Notice)> = []
+    running: Set<str> = Set.new<str>()
+}
+
+/// The server-wide tracker fed from OpenCode's live events.
+pub struct Watcher { priv feed: std.sync.Mutex<Feed> }
+
+pub fn Watcher.new() -> Watcher { Watcher { feed: std.sync.Mutex.new(Feed {}) } }
+
+pub fn Watcher.close(move w: Watcher) {
+    let Watcher { feed } = move w
+    let _ = std.sync.Mutex.into_inner(move feed)
+}
+
+priv fn short_summary(candidates: [std.json.Value]) -> str {
+    for value in candidates {
+        if value.as_str() is .Some(raw) {
+            let text = raw.trim()
+            if !text.is_empty() { return cn.server.direct.clip(text, 160) }
+        }
+    }
+    ""
+}
+
+/// The identifier under `key`, else under `other`.
+priv fn either(data: std.json.Value, key: str, other: str) -> Option<str> {
+    if data.get_view(key).is_some() { id_at(data, key) } else { id_at(data, other) }
+}
+
+priv fn Feed.apply(mut f: Feed, event: std.json.Value) -> Option<Notice> {
+    let .Some(kind) = cn.server.direct.json_str(event, "type") else { return .None }
+    let data = cn.server.direct.json_at(event, "data")
+    if kind == "server.connected" {
+        f.running.clear()
+        return .Some(.Reset)
+    }
+    if kind == "session.execution.started" || kind == "session.step.started" || kind == "session.retry.scheduled"
+        || kind == "session.compaction.started" {
+        let .Some(id) = id_at(data, "sessionID") else { return .None }
+        if f.running.len() < MAX_RUNNING { let _ = f.running.insert(id.clone()) }
+        return .Some(.Started { session_id: id })
+    }
+    if kind.starts_with("session.execution.") || kind == "session.compaction.ended" || kind == "session.compaction.failed" {
+        let .Some(id) = id_at(data, "sessionID") else { return .None }
+        let _ = f.running.remove(id)
+        if kind == "session.execution.failed" {
+            let error = cn.server.direct.json_at(data, "error")
+            let summary = short_summary([
+                cn.server.direct.json_at(cn.server.direct.json_at(error, "data"), "message"),
+                cn.server.direct.json_at(error, "message"), cn.server.direct.json_at(error, "type"),
+                cn.server.direct.json_at(data, "message"),
+            ])
+            return .Some(.Failed { session_id: id, summary })
+        }
+        if kind == "session.execution.succeeded"
+            || (kind == "session.execution.interrupted" && cn.server.direct.json_is(data, "reason", "inactivity")) {
+            return .Some(.Finished { session_id: id })
+        }
+        return .Some(.Stopped { session_id: id })
+    }
+    if kind == "session.deleted" {
+        let found = if data.get_view("sessionID").is_some() { id_at(data, "sessionID") } else {
+            id_at(cn.server.direct.json_at(data, "info"), "id")
+        }
+        let .Some(id) = found else { return .None }
+        let _ = f.running.remove(id)
+        return .Some(.Stopped { session_id: id })
+    }
+    if kind == "permission.asked" {
+        let .Some(session_id) = id_at(data, "sessionID") else { return .None }
+        let .Some(request_id) = either(data, "id", "permissionID") else { return .None }
+        let summary = short_summary([
+            cn.server.direct.json_at(data, "permission"), cn.server.direct.json_at(data, "title"),
+            cn.server.direct.json_at(data, "type"),
+        ])
+        return .Some(.PermissionAsked { session_id, request_id, summary })
+    }
+    if kind == "permission.replied" {
+        let .Some(request_id) = either(data, "requestID", "id") else { return .None }
+        return .Some(.PermissionReplied { request_id })
+    }
+    if kind == "form.created" {
+        let form = cn.server.direct.json_at(data, "form")
+        if !cn.server.direct.json_is(cn.server.direct.json_at(form, "metadata"), "kind", "question") { return .None }
+        let .Some(form_id) = id_at(form, "id") else { return .None }
+        let .Some(session_id) = id_at(form, "sessionID") else { return .None }
+        if session_id == "global" { return .None }
+        let summary = short_summary([cn.server.direct.json_at(form, "title")])
+        return .Some(.QuestionAsked { session_id, form_id, summary })
+    }
+    if kind == "form.replied" || kind == "form.cancelled" {
+        let .Some(form_id) = id_at(data, "id") else { return .None }
+        return .Some(.QuestionSettled { form_id })
+    }
+    .None
+}
+
+pub fn Watcher.observe(w: Watcher, event: std.json.Value) {
+    w.feed.with { mut f =>
+        if f.apply(event) is .Some(notice) {
+            f.seq += 1
+            f.rows.push((f.seq, notice.clone()))
+            if f.rows.len() > KEPT_NOTICES { let _ = try f.rows.remove(0) }
+        }
+    }
+}
+
+/// The notices after `since`, and the sequence to ask from next.
+pub fn Watcher.since(w: Watcher, since: u64) -> (u64, Vec<Notice>) {
+    w.feed.with { mut f =>
+        let out: Vec<Notice> = []
+        for row in f.rows {
+            if row.0 > since { out.push(row.1.clone()) }
+        }
+        (f.seq, out)
+    }
+}
+
+pub fn Watcher.is_running(w: Watcher, session_id: str) -> bool {
+    w.feed.with { mut f => f.running.contains(session_id) }
+}
+
+@derive(std.Eq)
+priv enum NoticeKind { Finished, Failed, Permission, Question }
+
+priv struct Pending {
+    session_id: str
+    kind: NoticeKind
+    event_id: Option<str> = .None
+    summary: str = ""
+    walk_parent: bool = false
+}
+
+priv struct Resolved { notice: Pending, root: str, title: str }
+
+priv enum NewsScope {
+    Off,
+    Session { id: str },
+    Direct { follow: bool, open: Option<str>, touched: Set<str> },
+}
+
+/// An ownership lookup to run: `cn.server.direct.owned_root(session, walk_parent)`, answered to `News.resolved`.
+pub struct Lookup { pub generation: u64, pub session: str, pub walk_parent: bool }
+
+pub struct News {
+    priv scope: NewsScope
+    /// Cursors into the Direct arrivals and the watcher's notices, when followed.
+    priv arrivals: Option<u64>
+    priv events: Option<u64>
+    /// Threads to announce, oldest first.
+    priv waiting: Vec<str>
+    /// Conversation notices waiting to be checked for ownership, oldest first.
+    priv pending: Vec<Pending>
+    priv looking: Option<Pending>
+    priv generation: u64
+    /// Verified notices waiting for a silence, oldest first.
+    priv resolved: Vec<Resolved>
+    /// Tracked sessions currently working.
+    priv working: Set<str>
+    /// Recent announcements keyed by root session, kind and summary.
+    priv recent: Vec<(str, u64)>
+    /// When the last voice ends, in the future while the assistant's audio still plays.
+    priv last_voice: u64
+}
+
+priv fn news_of(move scope: NewsScope, now: u64) -> News {
+    News {
+        scope, arrivals: .None, events: .None, waiting: [], pending: [], looking: .None, generation: 0, resolved: [],
+        working: Set.new<str>(), recent: [], last_voice: now,
+    }
+}
+
+pub fn News.none(now: u64) -> News { news_of(.Off, now) }
+
+/// Follows Direct threads and, when the application tells the conversation on screen, ordinary ones.
+pub fn News.follow_direct(d: cn.server.direct.Direct, w: Watcher, follow: bool, open: Option<str>, resumed: bool, now: u64) -> News needs { std.sys.Fs, std.sys.Stdio } {
+    let news = news_of(.Direct { follow, open: open.clone(), touched: Set.new<str>() }, now)
+    let (seq, _) = d.arrivals_since(0)
+    news.arrivals = .Some(seq)
+    if !resumed { news.waiting = cn.server.direct.waiting_threads(d) }
+    if follow {
+        let (last, _) = w.since(0)
+        news.events = .Some(last)
+        if open is .Some(id) && w.is_running(id) { let _ = news.working.insert(id.clone()) }
+        let threads = try { d.store.with { mut store => store.list_summaries()? } } catch {
+            cn.server.direct.Failure { .. } => Vec<cn.server.direct.DirectThreadSummary>.new()
+        }
+        for thread in threads {
+            if w.is_running(thread.target.session_id) { let _ = news.working.insert(thread.target.session_id.clone()) }
+        }
+    }
+    news
+}
+
+/// Follows one conversation's completion, error, permission and question events.
+pub fn News.follow_session(w: Watcher, session_id: Option<str>, running: bool, now: u64) -> News {
+    let .Some(id) = session_id else { return News.none(now) }
+    let news = news_of(.Session { id: id.clone() }, now)
+    let (last, _) = w.since(0)
+    news.events = .Some(last)
+    if running || w.is_running(id) { let _ = news.working.insert(id.clone()) }
+    news
+}
+
+pub fn News.has_working_agent(n: News) -> bool { n.working.len() > 0 }
+
+pub fn News.session_id(n: News) -> Option<str> {
+    if n.scope is .Session { id } { .Some(id.clone()) } else { .None }
+}
+
+priv fn has_thread(d: cn.server.direct.Direct, session_id: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let rows = try { d.store.with { mut store => store.list_for_session(session_id, .None)? } } catch {
+        cn.server.direct.Failure { .. } => return false
+    }
+    !rows.is_empty()
+}
+
+priv fn News.tracks(n: News, d: cn.server.direct.Direct, session_id: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    match n.scope {
+        .Off => false,
+        .Session { id } => id == session_id,
+        .Direct { follow, open, touched } =>
+            follow && (open == .Some(session_id.clone()) || touched.contains(session_id) || has_thread(d, session_id)),
+    }
+}
+
+priv fn News.follows_conversations(n: News) -> bool {
+    match n.scope {
+        .Off => false,
+        .Session { .. } => true,
+        .Direct { follow, .. } => follow,
+    }
+}
+
+pub fn News.track(mut n: News, w: Watcher, session_id: str) {
+    match move n.scope {
+        .Direct { follow, open, touched } => {
+            if follow {
+                let _ = touched.insert(session_id.clone())
+                if w.is_running(session_id) { let _ = n.working.insert(session_id.clone()) }
+            }
+            n.scope = .Direct { follow, open, touched }
+        },
+        other => n.scope = other,
+    }
+}
+
+pub fn News.set_open(mut n: News, d: cn.server.direct.Direct, w: Watcher, next: Option<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    match move n.scope {
+        .Direct { follow, open, touched } => {
+            if !follow {
+                n.scope = .Direct { follow, open, touched }
+                return
+            }
+            if open is .Some(previous) && next != .Some(previous.clone()) && !touched.contains(previous) && !has_thread(d, previous) {
+                let _ = n.working.remove(previous)
+            }
+            if next is .Some(id) && w.is_running(id) { let _ = n.working.insert(id.clone()) }
+            n.scope = .Direct { follow, open: next.clone(), touched }
+        },
+        other => n.scope = other,
+    }
+}
+
+/// The user was just heard.
+pub fn News.heard(mut n: News, now: u64) { n.last_voice = std.num.max(n.last_voice, now) }
+
+/// The application just received audio. Providers send it faster than it plays.
+pub fn News.played(mut n: News, pcm_bytes: u64, now: u64) {
+    n.heard(now)
+    n.last_voice += pcm_bytes / 2 * 1000 / OUTPUT_RATE
+}
+
+/// The application dropped what was still playing.
+pub fn News.cut(mut n: News, now: u64) { n.last_voice = now }
+
+priv fn same_notice(a: Pending, b: Pending) -> bool {
+    a.kind == b.kind && if b.event_id is .Some(id) { a.event_id == .Some(id.clone()) } else { a.session_id == b.session_id }
+}
+
+priv fn News.queue(mut n: News, move notice: Pending) {
+    n.pending.retain { x => !same_notice(x, notice) }
+    n.pending.push(notice)
+    if n.pending.len() > MAX_PENDING { let _ = try n.pending.remove(0) }
+}
+
+priv enum Cancel { Ended(str), Permission(str), Question(str) }
+
+priv fn cancels(cancel: Cancel, notice: Pending) -> bool {
+    match cancel {
+        .Ended(session) => notice.session_id == session && (notice.kind is .Finished || notice.kind is .Failed),
+        .Permission(id) => notice.kind is .Permission && notice.event_id == .Some(id.clone()),
+        .Question(id) => notice.kind is .Question && notice.event_id == .Some(id.clone()),
+    }
+}
+
+priv fn News.cancel(mut n: News, cancel: Cancel) {
+    n.pending.retain { x => !cancels(cancel, x) }
+    n.resolved.retain { x => !cancels(cancel, x.notice) }
+    if n.looking is .Some(notice) && cancels(cancel, notice) { n.looking = .None }
+}
+
+priv fn News.apply(mut n: News, d: cn.server.direct.Direct, notice: Notice) needs { std.sys.Fs, std.sys.Stdio } {
+    match notice {
+        .Reset => n.working.clear(),
+        .Started { session_id } => {
+            n.cancel(.Ended(session_id.clone()))
+            if n.tracks(d, session_id) { let _ = n.working.insert(session_id.clone()) }
+        },
+        .Stopped { session_id } => { let _ = n.working.remove(session_id) },
+        .Finished { session_id } => {
+            let _ = n.working.remove(session_id)
+            if n.tracks(d, session_id) { n.queue(Pending { session_id: session_id.clone(), kind: .Finished }) }
+        },
+        .Failed { session_id, summary } => {
+            let _ = n.working.remove(session_id)
+            if n.tracks(d, session_id) {
+                n.queue(Pending { session_id: session_id.clone(), kind: .Failed, summary: summary.clone() })
+            }
+        },
+        .PermissionAsked { session_id, request_id, summary } => {
+            if n.follows_conversations() {
+                n.queue(Pending {
+                    session_id: session_id.clone(), kind: .Permission, event_id: .Some(request_id.clone()),
+                    summary: summary.clone(), walk_parent: true,
+                })
+            }
+        },
+        .PermissionReplied { request_id } => n.cancel(.Permission(request_id.clone())),
+        .QuestionAsked { session_id, form_id, summary } => {
+            // Direct calls already receive question forms as Direct thread cards.
+            if n.session_id() == .Some(session_id.clone()) {
+                n.queue(Pending {
+                    session_id: session_id.clone(), kind: .Question, event_id: .Some(form_id.clone()),
+                    summary: summary.clone(),
+                })
+            }
+        },
+        .QuestionSettled { form_id } => n.cancel(.Question(form_id.clone())),
+    }
+}
+
+priv fn News.arrived(mut n: News, d: cn.server.direct.Direct) {
+    let .Some(since) = n.arrivals else { return }
+    let (seq, threads) = d.arrivals_since(since)
+    n.arrivals = .Some(seq)
+    for thread in threads {
+        n.waiting.retain { x => x != thread }
+        n.waiting.push(thread.clone())
+    }
+}
+
+/// Takes in what arrived since the last call, and hands out the next ownership lookup when none runs.
+pub fn News.poll(mut n: News, d: cn.server.direct.Direct, w: Watcher) -> Option<Lookup> needs { std.sys.Fs, std.sys.Stdio } {
+    n.arrived(d)
+    if n.events is .Some(since) {
+        let (seq, notices) = w.since(since)
+        n.events = .Some(seq)
+        for notice in notices { n.apply(d, notice) }
+    }
+    if n.looking.is_some() || n.pending.is_empty() { return .None }
+    let next = n.pending[0].clone()
+    let _ = try n.pending.remove(0)
+    n.generation += 1
+    let lookup = Lookup { generation: n.generation, session: next.session_id.clone(), walk_parent: next.walk_parent }
+    n.looking = .Some(next)
+    .Some(lookup)
+}
+
+/// `found` is `(root session, title)` when this server owns the session of that lookup.
+pub fn News.resolved(mut n: News, generation: u64, found: Option<(str, str)>) {
+    if generation != n.generation { return }
+    let .Some(notice) = n.looking.clone() else { return }
+    n.looking = .None
+    let .Some(root) = found else { return }
+    n.resolved.push(Resolved { notice, root: root.0.clone(), title: root.1.clone() })
+    if n.resolved.len() > MAX_PENDING { let _ = try n.resolved.remove(0) }
+}
+
+/// Whether there is news and the silence lasted `pause`.
+pub fn News.due(n: News, pause: Option<u64>, now: u64) -> bool {
+    let .Some(ms) = pause else { return false }
+    (!n.waiting.is_empty() || !n.resolved.is_empty()) && now >= n.last_voice + ms
+}
+
+/// The model read this with a tool, so announcing it again would only make it repeat itself.
+pub fn News.told(mut n: News, d: cn.server.direct.Direct, w: Watcher, tool: cn.server.direct.DirectTool, open: Option<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    n.arrived(d)
+    match tool {
+        .List => n.waiting.clear(),
+        .Read { thread_id } => n.waiting.retain { x => x != thread_id },
+        .Reply { thread_id, .. } => n.track_thread(d, w, thread_id),
+        .AnswerForm { thread_id, .. } => n.track_thread(d, w, thread_id),
+        .Conversation(conversation) => match conversation {
+            .Read { session_id } => {
+                let target = if session_id.is_empty() { open.clone() } else { Option<str>.Some(session_id.clone()) }
+                if target is .Some(id) {
+                    n.told_session_read(id)
+                    n.track(w, id)
+                }
+            },
+            .Send { session_id, .. } => {
+                let target = if session_id.is_empty() { open.clone() } else { Option<str>.Some(session_id.clone()) }
+                if target is .Some(id) { n.track(w, id) }
+            },
+            .List { .. } => {},
+        },
+    }
+}
+
+priv fn News.track_thread(mut n: News, d: cn.server.direct.Direct, w: Watcher, thread_id: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let thread = try { d.store.with { mut store => store.get_thread(thread_id)? } } catch {
+        cn.server.direct.Failure { .. } => return
+    }
+    n.track(w, thread.target.session_id)
+}
+
+pub fn News.told_session_read(mut n: News, session_id: str) { n.cancel(.Ended(session_id.clone())) }
+
+priv fn News.record(mut n: News, key: str, now: u64) -> bool {
+    n.recent.retain { x => now < x.1 + DEDUP_MS }
+    for row in n.recent {
+        if row.0 == key { return false }
+    }
+    if n.recent.len() >= MAX_DEDUP { let _ = try n.recent.remove(0) }
+    n.recent.push((key.clone(), now))
+    true
+}
+
+/// What to say now, without items the user has dealt with or duplicates inside 30 s.
+pub fn News.take(mut n: News, d: cn.server.direct.Direct, now: u64) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    if !n.waiting.is_empty() {
+        let threads = std.mem.replace(mut n.waiting, [])
+        if cn.server.direct.news(d, threads) is .Some(text) { return .Some(text.clone()) }
+    }
+    while !n.resolved.is_empty() {
+        let item = n.resolved[0].clone()
+        let _ = try n.resolved.remove(0)
+        if !n.tracks(d, item.root) { continue }
+        let (head, label) = match item.notice.kind {
+            .Finished => ("Conversation finished", ""),
+            .Failed => ("Conversation failed", "error"),
+            .Permission => ("Permission requested in conversation", "permission"),
+            .Question => ("Question waiting in conversation", "question"),
+        }
+        if !n.record("${item.root}\n$head\n${item.notice.summary}", now) { continue }
+        let shown = std.json.object()
+        shown.push("title", cn.server.direct.js(item.title))
+        if !label.is_empty() { shown.push(label, cn.server.direct.js(item.notice.summary)) }
+        return .Some("[CodeNomad] $head: ${std.json.encode(shown.finish())}.")
+    }
+    .None
+}

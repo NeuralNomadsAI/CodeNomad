@@ -1,0 +1,157 @@
+namespace cn.server.speech
+
+priv fn protocol(provider: LiveProvider, scope: CallScope) -> Protocol {
+    Protocol.new(LiveSettings { provider: provider.clone(), api_key: "k", model: "m", voice: .None }, scope)
+}
+
+priv fn tell(mut p: Protocol, text: str) -> Vec<str> {
+    let actions: Vec<Action> = []
+    p.context(text, mut actions)
+    asked(actions)
+}
+
+priv fn appended(text: str) -> str {
+    "{\"clientContent\":{\"turns\":[{\"role\":\"user\",\"parts\":[{\"text\":\"$text\"}]}],\"turnComplete\":false}}"
+}
+
+priv fn feed(mut p: Protocol, events: Vec<str>) -> Vec<Action> {
+    let actions: Vec<Action> = []
+    for event in events { p.receive(value(event), 0, mut actions) }
+    actions
+}
+
+priv fn asked(actions: Vec<Action>) -> Vec<str> {
+    let out: Vec<str> = []
+    for action in actions {
+        if action is .SendUpstream(text) { out.push(text.clone()) }
+    }
+    out
+}
+
+/// The `itemId` of every transcript line a Gemini call emits for these events.
+priv fn transcript_items(events: Vec<str>) -> Vec<str> {
+    let p = protocol(.GeminiLive, .Direct { follows: false, open: .None })
+    let actions: Vec<Action> = []
+    p.opened(mut actions)
+    let _ = feed(mut p, ["{\"setupComplete\":{}}"])
+    let out: Vec<str> = []
+    for action in feed(mut p, events) {
+        if action is .EmitClient(text) && text.contains("\"type\":\"transcript\"") {
+            out.push(cn.server.direct.json_text(value(text), "itemId"))
+        }
+    }
+    out
+}
+
+priv fn input(part: str) -> str { "{\"serverContent\":{\"inputTranscription\":$part}}" }
+
+test "Gemini turns without activity markers stay apart, and late fragments stay on their turn" {
+    let plain = transcript_items([input("{\"text\":\"first\",\"finished\":true}"), TURN, input("{\"text\":\"second\",\"finished\":true}"), TURN])
+    assert plain.len() == 2 && plain[0] != plain[1]
+    let ids = transcript_items([
+        "{\"voiceActivity\":{\"type\":\"ACTIVITY_START\",\"audioOffset\":\"1s\"}}",
+        input("{\"text\":\"first\",\"startOffset\":\"1.1s\",\"finished\":true}"), TURN,
+        input("{\"text\":\"second\"}"),
+        input("{\"text\":\" late\",\"startOffset\":\"1.2s\",\"finished\":true}"),
+        input("{\"text\":\" question\",\"finished\":true}"), TURN,
+        input("{\"text\":\"third\",\"finished\":true}"),
+    ])
+    assert ids.len() == 5
+    assert ids[0] == ids[2] && ids[1] == ids[3]
+    assert ids[0] != ids[1] && ids[1] != ids[4] && ids[0] != ids[4]
+}
+
+test "screen context never makes the model speak, nor cuts Gemini off" {
+    let gemini = protocol(.GeminiLive, .Direct { follows: true, open: .None })
+    let actions: Vec<Action> = []
+    gemini.opened(mut actions)
+    let _ = feed(mut gemini, ["{\"setupComplete\":{}}"])
+    // Before the first audio, during a turn, before the answer and once told, nothing is sent.
+    assert tell(mut gemini, "one").is_empty()
+    let sent: Vec<Action> = []
+    gemini.client(.Audio { pcm: "AAA=" }, mut sent)
+    assert asked(sent).len() == 2 && asked(sent)[1] == appended("one")
+    assert asked(feed(mut gemini, ["{\"voiceActivity\":{\"type\":\"ACTIVITY_START\"}}"])).is_empty()
+    assert tell(mut gemini, "two").is_empty()
+    assert asked(feed(mut gemini, ["{\"voiceActivity\":{\"type\":\"ACTIVITY_END\"}}"])).is_empty()
+    assert asked(feed(mut gemini, [TURN])) == [appended("two")]
+    assert tell(mut gemini, "two").is_empty()
+
+    let openai = protocol(.OpenAiRealtime, .Direct { follows: true, open: .None })
+    let _ = feed(mut openai, ["{\"type\":\"session.created\",\"session\":{}}", "{\"type\":\"session.updated\",\"session\":{}}"])
+    let out: Vec<Action> = []
+    openai.context("one", mut out)
+    let told = asked(out)
+    assert told.len() == 1 && told[0].contains("\"role\":\"system\"") && !told[0].contains("response.create")
+}
+
+test "instructions share the spoken rules, and tell a resumed call from a remembered one" {
+    let context = SessionContext { project: "demo", branch: "main", worktree: "", title: "Alpha", status: "idle", session_id: .None }
+    let fresh = protocol(.OpenAiRealtime, .Session(context))
+    fresh.recall("User: check tests")
+    let resumed = protocol(.GeminiLive, .Direct { follows: true, open: .None })
+    resumed.resume("Assistant: earlier")
+    for instructions in [fresh.instructions.clone(), resumed.instructions.clone()] {
+        assert instructions.contains("Never read file paths, URLs, IDs, hashes or code aloud")
+        assert instructions.contains("Ask only one question at a time.")
+    }
+    assert fresh.instructions.contains("greet normally") && !fresh.instructions.contains("do not greet the user again")
+    assert resumed.instructions.contains("do not greet the user again")
+}
+
+test "provider errors are classified, and repeating races end the call" {
+    let openai: Vec<(str, ErrorClass)> = [
+        ("response_cancel_not_active", .BenignRace), ("conversation_already_has_active_response", .BenignRace),
+        ("input_audio_buffer_commit_empty", .BenignRace), ("item_truncate_invalid_item_id", .BenignRace),
+        ("session_expired", .Reconnectable), ("server_error", .Reconnectable), ("service_unavailable", .Reconnectable),
+        ("overloaded", .Reconnectable), ("rate_limit_exceeded", .Reconnectable), ("timeout", .Reconnectable),
+        ("invalid_api_key", .Fatal), ("insufficient_quota", .Fatal), ("model_not_found", .Fatal),
+    ]
+    for row in openai {
+        let got = classify_openai(value("{\"code\":\"${row.0}\"}"))
+        assert match (got, row.1) { (.BenignRace, .BenignRace) | (.Reconnectable, .Reconnectable) | (.Fatal, .Fatal) => true, _ => false }
+    }
+    assert classify_gemini(value("{\"code\":503,\"status\":\"UNAVAILABLE\"}")).text() == "provider-disconnected"
+    assert classify_gemini(value("{\"code\":400,\"status\":\"INVALID_ARGUMENT\"}")).text() == "provider-error"
+    let closes: Vec<(u16, str)> = [(1007, "provider-error"), (1011, "provider-disconnected"), (1008, "provider-disconnected")]
+    for row in closes { assert classify_gemini_close(row.0).text() == row.1 }
+    let breaker = ErrorBreaker {}
+    assert !breaker.trip(0) && !breaker.trip(10000) && breaker.trip(20000) && !breaker.trip(60000)
+
+    let rows: Vec<(Vec<str>, str)> = [
+        (["{\"type\":\"error\",\"error\":{\"code\":\"response_cancel_not_active\"}}", "{\"type\":\"error\",\"error\":{\"code\":\"response_cancel_not_active\"}}"], ""),
+        (["{\"type\":\"error\",\"error\":{\"code\":\"response_cancel_not_active\"}}", "{\"type\":\"error\",\"error\":{\"code\":\"response_cancel_not_active\"}}", "{\"type\":\"error\",\"error\":{\"code\":\"conversation_already_has_active_response\"}}"], "provider-error"),
+        (["{\"type\":\"response.done\",\"response\":{\"id\":\"r1\",\"status\":\"failed\",\"status_details\":{\"error\":{\"code\":\"server_error\"}}}}"], "provider-disconnected"),
+        (["{\"type\":\"response.done\",\"response\":{\"id\":\"r2\",\"status\":\"failed\"}}"], "provider-error"),
+    ]
+    for row in rows {
+        let p = protocol(.OpenAiRealtime, .Direct { follows: false, open: .None })
+        let _ = feed(mut p, ["{\"type\":\"session.created\",\"session\":{}}", "{\"type\":\"session.updated\",\"session\":{}}"])
+        let reason = ""
+        for action in feed(mut p, row.0) {
+            if action is .Stop(found) { reason = found.text() }
+        }
+        assert reason == row.1
+    }
+}
+
+test "start messages" {
+    let context = "\"context\":{\"project\":\"p\",\"branch\":\"b\",\"worktree\":\"w\",\"title\":\"t\",\"status\":\"idle\""
+    let memory = ""
+    for _ in 0..MEMORY_BYTES + 1 { memory.push("x") }
+    let rows: Vec<(str, bool)> = [
+        ("{\"type\":\"start\",$context}}", true),
+        ("{\"type\":\"start\",$context,\"sessionId\":\"ses_a\"},\"memory\":\"User: hi\"}", true),
+        ("{\"type\":\"start\",$context,\"sessionId\":\"../bad\"}}", false),
+        ("{\"type\":\"start\",$context},\"memory\":\"$memory\"}", false),
+        ("{\"type\":\"start\",\"scope\":\"direct\",\"conversation\":\"ses_a\",\"memory\":\"   \"}", true),
+        ("{\"type\":\"start\",\"scope\":\"direct\",\"extra\":1}", false),
+        ("{\"type\":\"audio\",\"pcm\":\"AA==\"}", false),
+        ("{\"type\":\"audio\",\"pcm\":\"AAA=\"}", true),
+        ("{\"type\":\"truncate\",\"itemId\":\"i\",\"contentIndex\":33,\"audioEndMs\":1}", false),
+        ("{\"type\":\"tool-result\",\"id\":\"i\",\"output\":\"  \"}", false),
+    ]
+    for row in rows {
+        assert read_client(value(row.0)).is_some() == row.1
+    }
+}

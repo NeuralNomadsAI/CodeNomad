@@ -1,0 +1,256 @@
+// Live dictation (`?engine=dictation` on the live voice path): the application streams its microphone and reads
+// the text as it is recognised. Like `Session`, without its sockets; its slots are its own, so a dictation and a
+// call never end each other.
+namespace cn.server.speech
+
+pub const DICTATION_QUERY: str = "engine=dictation"
+/// The app's recording limit: bounds what one dictation can bill and buffer.
+const MAX_RECORDING_SECONDS: u64 = 120
+
+pub struct DictationStart {
+    pub rate: u64
+    pub language: Option<str>
+    pub prompt: Option<str>
+}
+
+pub fn read_dictation_start(message: std.json.Value) -> Option<DictationStart> {
+    if message is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            if !(key == "type" || key == "sampleRate" || key == "language" || key == "prompt") { return .None }
+        }
+    }
+    let language: Option<str> = .None
+    let prompt: Option<str> = .None
+    if message.get_view("language").is_some() {
+        let .Some(text) = cn.server.direct.json_str(message, "language") else { return .None }
+        language = .Some(text)
+    }
+    if message.get_view("prompt").is_some() {
+        let .Some(text) = cn.server.direct.json_str(message, "prompt") else { return .None }
+        prompt = .Some(text)
+    }
+    let .Some(rate) = cn.server.direct.json_at(message, "sampleRate").as_u64() else { return .None }
+    .Some(DictationStart { rate, language, prompt })
+}
+
+pub struct Dictation {
+    priv secret: Secret
+    priv settings: SpeechSettings
+    priv start: Option<DictationStart>
+    priv resampler: Option<Resampler>
+    /// Bytes of audio the application may still send.
+    priv room: u64
+    /// Resampled audio still to send. The provider drops words fed faster than real time, so what piled up while
+    /// it connected goes out at the pace it was spoken, and the commit follows it.
+    priv waiting: Vec<u8>
+    priv next_append: u64
+    priv sent: u64
+    priv finished: bool
+    priv committed: bool
+    priv text: str
+    /// The provider accepted the session.
+    priv connected: bool
+    priv setup_at: u64
+    priv idle_at: u64
+    priv idle_ms: u64
+    priv client_messages: Budget
+    priv client_data: Budget
+    priv provider_messages: Budget
+    priv provider_data: Budget
+    pub out: Vec<Out>
+    pub ended: bool
+}
+
+/// `.None` when the settings do not name a live transcription model with a key.
+pub fn Dictation.new(settings: SpeechSettings, timing: Timing, now: u64) -> Option<Dictation> {
+    if !uses_live_transcription(settings.stt_model) { return .None }
+    let .Some(api_key) = settings.api_key.clone() else { return .None }
+    .Some(Dictation {
+        secret: Secret.new(api_key), settings: settings.clone(), start: .None, resampler: .None, room: 0, waiting: [],
+        next_append: now, sent: 0, finished: false, committed: false, text: "", connected: false,
+        setup_at: now + timing.establish_ms, idle_at: now + timing.idle_ms, idle_ms: timing.idle_ms,
+        client_messages: Budget.new(120, 120.0, now), client_data: Budget.new(128 * 1024, 131072.0, now),
+        provider_messages: Budget.new(512, 256.0, now), provider_data: Budget.new(1024 * 1024, 1048576.0, now),
+        out: [], ended: false,
+    })
+}
+
+pub fn Dictation.drain(mut s: Dictation) -> Vec<Out> { std.mem.replace(mut s.out, []) }
+
+pub fn Dictation.end(mut s: Dictation, reason: EndReason, hard: bool) {
+    if !s.ended {
+        s.ended = true
+        s.out.push(.End { reason: reason.clone(), hard })
+    }
+}
+
+priv fn Dictation.emit(mut s: Dictation, kind: str, text: str) {
+    let message = "{\"type\":\"$kind\",\"text\":${std.json.encode(text)}}"
+    if message.len() > PROVIDER_BYTES {
+        s.end(.Limit, false)
+    } else if s.secret.leaks(message) {
+        s.end(.ProviderError, false)
+    } else {
+        s.out.push(.Client(message))
+    }
+}
+
+pub fn Dictation.client(mut s: Dictation, text: str, now: u64) {
+    if s.ended { return }
+    s.idle_at = now + s.idle_ms
+    if !s.client_messages.consume(1, now) || !s.client_data.consume(text.len(), now) {
+        s.end(.Limit, false)
+        return
+    }
+    let .Some(message) = read_object(text) else {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    if cn.server.direct.json_is(message, "type", "start") {
+        s.begin(message)
+    } else {
+        match read_client(message) {
+            .None => s.end(.InvalidMessage, false),
+            .Some(found) => match found {
+                .Stop => s.end(.Stopped, false),
+                .Audio { pcm } => s.audio(pcm),
+                .AudioEnd => if s.resampler.is_some() && !s.finished { s.finished = true } else { s.end(.InvalidMessage, false) },
+                _ => s.end(.InvalidMessage, false),
+            },
+        }
+    }
+    s.pump(now)
+}
+
+priv fn Dictation.begin(mut s: Dictation, message: std.json.Value) {
+    let .Some(start) = read_dictation_start(message) else {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    let .Some(resampler) = Resampler.new(start.rate) else {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    if s.resampler.is_some() {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    s.resampler = .Some(resampler)
+    s.room = start.rate * 2 * MAX_RECORDING_SECONDS
+    s.start = .Some(start)
+    let .Some(base) = realtime_url(s.settings.base_url) else {
+        s.end(.ProviderError, false)
+        return
+    }
+    let api_key = s.settings.api_key.clone() ?? ""
+    s.out.push(.Connect(ProviderConnection { url: "$base?intent=transcription", headers: [("Authorization", "Bearer $api_key")] }))
+}
+
+priv fn Dictation.audio(mut s: Dictation, pcm: str) {
+    let .Some(resampler) = s.resampler.clone() else {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    let .Some(bytes) = decode_audio(pcm) else {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    if s.finished {
+        s.end(.InvalidMessage, false)
+    } else if bytes.len() > s.room {
+        s.end(.Limit, false)
+    } else {
+        s.room -= bytes.len()
+        let next = resampler.clone()
+        next.push(bytes, mut s.waiting)
+        s.resampler = .Some(next)
+    }
+}
+
+pub fn Dictation.inbound(mut s: Dictation, message: Inbound, now: u64) {
+    if s.ended { return }
+    match message {
+        .Connected => if s.start is .Some(start) {
+            let update = transcription_session(s.settings.stt_model, start.language, start.prompt)
+            s.out.push(.Upstream(update))
+        },
+        .Text(text) => s.provider(text, now),
+        .Binary(_) => s.end(.ProviderError, false),
+        .Closed(_) => s.end(if s.connected { .ProviderDisconnected } else { .ProviderError }, false),
+        .Failed(reason) => s.end(if s.connected { reason.clone() } else { .ProviderError }, false),
+        _ => {},
+    }
+    s.pump(now)
+}
+
+priv fn Dictation.provider(mut s: Dictation, text: str, now: u64) {
+    s.idle_at = now + s.idle_ms
+    if !s.provider_messages.consume(1, now) || !s.provider_data.consume(text.len(), now) {
+        s.end(.Limit, false)
+        return
+    }
+    let .Some(event) = cn.server.direct.parse_json(text) else {
+        s.end(.ProviderError, false)
+        return
+    }
+    if !s.connected {
+        if cn.server.direct.json_is(event, "type", "session.updated") {
+            s.connected = true
+            s.out.push(.Client("{\"type\":\"ready\"}"))
+        } else if cn.server.direct.json_is(event, "type", "error") {
+            s.end(.ProviderError, false)
+        }
+        return
+    }
+    match heard(event) {
+        .Delta(delta) => {
+            s.text.push(delta)
+            let whole = s.text.clone()
+            s.emit("partial", whole)
+        },
+        .Completed(whole) => if s.committed {
+            s.emit("final", whole)
+            s.end(.Stopped, false)
+        },
+        .Failed => s.end(.ProviderError, false),
+        .Other => {},
+    }
+}
+
+/// Sends the next 100 ms once due, then commits.
+priv fn Dictation.pump(mut s: Dictation, now: u64) {
+    if s.ended || !s.connected { return }
+    if !s.waiting.is_empty() && now >= s.next_append {
+        let bytes = std.num.min(s.waiting.len(), CHUNK_BYTES)
+        s.out.push(.Upstream(append_audio(s.waiting[0..bytes])))
+        let rest: Vec<u8> = []
+        for i in bytes..s.waiting.len() { rest.push(s.waiting[i]) }
+        s.waiting = rest
+        s.sent += bytes
+        // A late tick is caught up; a silence earns no burst.
+        let floor = if now > CHUNK_MS { now - CHUNK_MS } else { 0 }
+        s.next_append = std.num.max(s.next_append, floor) + CHUNK_MS * bytes / CHUNK_BYTES
+    }
+    if s.finished && !s.committed && s.waiting.is_empty() {
+        s.committed = true
+        // The provider refuses to commit this little: there is nothing to transcribe.
+        if s.sent < CHUNK_BYTES {
+            s.emit("final", "")
+            s.end(.Stopped, false)
+        } else {
+            s.out.push(.Upstream(COMMIT_AUDIO.clone()))
+        }
+    }
+}
+
+pub fn Dictation.tick(mut s: Dictation, now: u64) {
+    if s.ended { return }
+    if !s.connected && now >= s.setup_at {
+        s.end(.SetupTimeout, false)
+    } else if now >= s.idle_at {
+        s.end(.Idle, false)
+    } else {
+        s.pump(now)
+    }
+}

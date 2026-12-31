@@ -1,0 +1,119 @@
+// Configuration, the OpenAI-compatible requests and audio helpers. The provider is `http.Client.Stub`.
+namespace cn.server.speech
+
+priv struct Profile {
+    server: str
+    registry: Registry
+    voice: VoiceDir
+}
+
+layer SpeechHost.Fixed(profile: Profile): SpeechHost {
+    fn server_settings() -> std.json.Value { std.json.Value.parse(profile.server) ?? .Null }
+    fn registry() -> Registry { profile.registry.clone() }
+    fn voice_dir() -> VoiceDir { profile.voice.clone() }
+}
+
+priv fn openai(stt: str) -> Registry {
+    Registry {
+        providers: [SoundProvider {
+            id: "openai", name: "OpenAI", key: .Some("sk-secret"), state: .Saved, base_url: "https://api.openai.com/v1",
+            stt_model: .Some(stt.clone()), tts_model: .Some("tts-1"), live_model: .Some("gpt-realtime"),
+        }],
+        stt: "openai", tts: "openai",
+    }
+}
+
+priv fn settings(model: str) -> SpeechSettings {
+    SpeechSettings {
+        provider: "openai", api_key: .Some("sk-secret"), base_url: .Some("http://127.0.0.1:9/v1"),
+        stt_model: model.clone(), tts_model: model.clone(), tts_voice: "alloy", tts_format: "mp3",
+    }
+}
+
+test "capabilities name each direction's model and never a key" {
+    provide { std.sys.Host, std.os.Libc } {
+        let profile = Profile { server: "{\"speech\":{\"ttsFormat\":\"wav\"}}", registry: openai("gpt-live-transcribe"), voice: .None }
+        provide { SpeechHost.Fixed(profile) } {
+            let shown = std.json.encode(capabilities()?)
+            assert shown.contains("\"configured\":true") && shown.contains("\"supportsLiveStt\":true")
+            assert shown.contains("\"ttsModel\":\"tts-1\"") && shown.contains("\"openaiRealtime\":{\"configured\":true}")
+            assert shown.contains("\"geminiLive\":{\"configured\":false}") && shown.contains("\"desktopVoiceConversationEngine\":false")
+            assert !shown.contains("sk-secret")
+            assert speech_settings(false)?.tts_format == "wav"
+        }
+    }
+    for bad in ["{\"speech\":1}", "{\"speech\":{\"ttsFormat\":\"flac\"}}", "{\"speech\":{\"apiKey\":7}}"] {
+        let profile = Profile { server: bad.clone(), registry: openai("m"), voice: .None }
+        provide { SpeechHost.Fixed(profile) } {
+            assert (try speech_settings(true)) is .Err(_)
+        }
+    }
+}
+
+test "the desktop keeps its engine and consents per profile" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("cn-voice")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        for name in ["one", "two"] {
+            let profile = Profile { server: "{}", registry: openai("m"), voice: .At(std.path.join(temp.path(), name)) }
+            provide { SpeechHost.Fixed(profile) } {
+                assert read_engine()? == .Some("classic")
+                if name == "one" {
+                    assert write_engine("gemini-live")? && write_consent("direct-gemini-live")?
+                    assert read_engine()? == .Some("gemini-live")
+                    assert std.json.encode(capabilities()?).contains("\"desktopLiveVoiceConsent\":{\"direct-gemini-live\":2}")
+                } else {
+                    assert std.json.encode(capabilities()?).contains("\"desktopLiveVoiceConsent\":{}")
+                }
+            }
+        }
+    }
+}
+
+test "a refused verbose format is retried once, and provider errors stay private" {
+    let rows: Vec<(u16, str, u64)> = [
+        (400, "{\"error\":{\"param\":\"response_format\"}}", 2),
+        (400, "{\"error\":{\"message\":\"bad audio sk-secret\"}}", 1),
+        (500, "boom", 1),
+    ]
+    for row in rows {
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Post, .Exact("/v1/audio/transcriptions"), row.0, row.1))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live } {
+            let input = TranscribeInput { audio: [1, 2], mime_type: "audio/webm" }
+            assert (try transcribe(settings("whisper-1"), input)) is .Err(.Upstream)
+            assert http.ClientStubCtrl.requests().len() == row.2
+        }
+    }
+}
+
+test "a transcription reads text, language, duration and segments" {
+    let body = "{\"text\":\"Salut\",\"languages\":[{\"code\":\"fr\"}],\"duration\":1.5,\"segments\":[{\"start\":0,\"end\":1.5,\"text\":\"Salut\"}]}"
+    assert std.json.encode(transcription(body, .None, 7)?)
+        == "{\"text\":\"Salut\",\"language\":\"fr\",\"durationMs\":1500,\"segments\":[{\"startMs\":0,\"endMs\":1500,\"text\":\"Salut\"}]}"
+    // A missing transcript is not silence.
+    assert (try transcription("{\"ok\":true}", .None, 7)) is .Err(_)
+    assert multipart("b", "gpt-transcribe", TranscribeInput { audio: [65], mime_type: "audio/webm", language: .Some("fr") }, "a\"\r\n.webm", false)
+        == std.slice.to_vec(std.bytes.of_str("--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-transcribe\r\n--b\r\nContent-Disposition: form-data; name=\"languages[]\"\r\n\r\nfr\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a_.webm\"\r\nContent-Type: audio/webm\r\n\r\nA\r\n--b--\r\n"))
+}
+
+test "names, audio and resampling" {
+    assert uses_realtime_tts(" GPT-Realtime-2 ") && !uses_realtime_tts("tts-1")
+    assert uses_live_transcription("gpt-live-transcribe") && !uses_live_transcription("gpt-transcribe")
+    assert mentions_response_format("Unknown Response-Format")
+    assert realtime_url(.Some("http://127.0.0.1:1/v1/")) == .Some("ws://127.0.0.1:1/v1/realtime")
+    assert realtime_url(.None) == .Some("wss://api.openai.com/v1/realtime")
+    assert realtime_url(.Some("file:///x")) is .None
+    assert decode_audio("-_8") == .Some([251u8, 255u8]) && decode_audio("!!") is .None
+    let .Some(sound) = wav(24000, [1u8, 0u8, 2u8]) else { assert false; return }
+    assert sound.len() == 46 && sound[0] == 'R' && sound[40] == 2 && wav(24000, [1u8]) is .None
+    let r = Resampler.new(8000)
+    assert Resampler.new(44100) is .None
+    let out: Vec<u8> = []
+    if r is .Some(found) {
+        let resampler = found.clone()
+        resampler.push([0u8, 0u8, 3u8, 0u8], mut out)
+    }
+    // Three output samples per input one.
+    assert out.len() == 12
+}

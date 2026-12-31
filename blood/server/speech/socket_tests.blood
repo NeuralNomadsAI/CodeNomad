@@ -1,0 +1,250 @@
+// The speech routes over real loopback sockets, against a local fake provider. `once` and `local` are the
+// server core's test helpers.
+namespace cn.server
+
+layer cn.server.speech.SpeechHost.Local(base: str): cn.server.speech.SpeechHost {
+    fn server_settings() -> std.json.Value { std.json.object().finish() }
+    fn registry() -> cn.server.speech.Registry {
+        cn.server.speech.Registry {
+            providers: [cn.server.speech.SoundProvider {
+                id: "openai", name: "OpenAI", key: .Some("sk-local"), state: .Saved, base_url: base.clone(),
+                stt_model: .Some("gpt-live-transcribe"), live_model: .Some("gpt-realtime"),
+            }],
+            stt: "openai", tts: "openai",
+        }
+    }
+    fn voice_dir() -> cn.server.speech.VoiceDir { .None }
+}
+
+/// The provider's side of one dictation: it answers each message the way the service would.
+priv fn transcriber(mut ex: Ex) needs { Machine } {
+    ex.upgrade() catch { fs_util.Refusal { .. } => return }
+    while ex.recv(1_000_000, .Some(5_000_000_000)) is .Text { text } {
+        let reply = if text.contains("session.update") {
+            "{\"type\":\"session.updated\"}"
+        } else if text.contains("input_audio_buffer.append") {
+            "{\"type\":\"conversation.item.input_audio_transcription.delta\",\"delta\":\"Bon\"}"
+        } else {
+            "{\"type\":\"conversation.item.input_audio_transcription.completed\",\"transcript\":\"Bonjour.\"}"
+        }
+        if !ex.say(reply) { return }
+    }
+}
+
+priv fn serve_speech(app: App, g: cn.server.speech.Gateway, mut ex: Ex) needs { Machine, cn.server.speech.SpeechHost } {
+    let taken = cn.server.speech.route(app, g, mut ex) catch { fs_util.Refusal { status, message, code } => {
+        ex.refuse(fs_util.Refusal { status, message, code })
+        true
+    } }
+    assert taken
+}
+
+/// The provider's side of one voice call: it asks for a tool, then says when the answer came back.
+priv fn realtime(mut ex: Ex) needs { Machine } {
+    ex.upgrade() catch { fs_util.Refusal { .. } => return }
+    if !ex.say("{\"type\":\"session.created\",\"session\":{}}") { return }
+    while ex.recv(1_000_000, .Some(5_000_000_000)) is .Text { text } {
+        if text.contains("session.update") {
+            let _ = ex.say("{\"type\":\"session.updated\",\"session\":{}}")
+            let _ = ex.say("{\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}")
+            let _ = ex.say("{\"type\":\"response.done\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"fc_1\",\"name\":\"list_direct_threads\",\"arguments\":\"{}\"}]}}")
+        } else if text.contains("function_call_output") && text.contains("fc_1") {
+            let _ = ex.say("{\"type\":\"conversation.item.input_audio_transcription.completed\",\"item_id\":\"it_1\",\"transcript\":\"answered\"}")
+        }
+    }
+}
+
+priv fn serve_call(app: App, g: cn.server.speech.Gateway, d: cn.server.direct.Direct, mut ex: Ex) needs { Machine, cn.server.speech.SpeechHost, cn.server.direct.Host } {
+    let taken = cn.server.speech.live_route(app, g, d, mut ex, cn.server.direct.Caller { id: 1 }) catch { fs_util.Refusal { status, message, code } => {
+        ex.refuse(fs_util.Refusal { status, message, code })
+        true
+    } }
+    assert taken
+}
+
+/// The application's side of one voice call: it hears `ready`, then the transcript, then hangs up.
+priv fn voice_call(port: u16) needs { Machine } {
+    let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+    let headers: [(str, str); 1] = [("Origin", "http://127.0.0.1:$port")]
+    let url = "ws://127.0.0.1:$port/api/speech/conversation/live?engine=openai-realtime"
+    let ws = try { http.WsConn.connect(url, headers, .None, config)? } catch {
+        _ => {
+            assert false
+            return
+        }
+    }
+    say_to(mut ws, "{\"type\":\"start\",\"scope\":\"direct\",\"conversation\":null}")
+    assert heard_from(mut ws).starts_with("{\"type\":\"ready\"")
+    let answered = false
+    for _ in 0..8 {
+        if heard_from(mut ws).contains("answered") {
+            answered = true
+            break
+        }
+    }
+    assert answered
+    say_to(mut ws, "{\"type\":\"stop\"}")
+    let closed = ""
+    for _ in 0..8 {
+        closed = heard_from(mut ws)
+        if closed.starts_with("closed") { break }
+    }
+    assert closed == "closed 1000 stopped"
+    http.WsConn.abort(move ws)
+}
+
+test "a voice call runs a Direct tool and returns its answer to the provider" {
+    provide { Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-call")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let d = cn.server.direct.Direct.new(temp.path())
+        defer cn.server.direct.Direct.close(move d)
+        let app = App.new(.{})
+        defer app.close()
+        let far = listen_local(0)?
+        defer std.sys.Net.close_quiet(move far)
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let g = cn.server.speech.Gateway.new()
+        defer cn.server.speech.Gateway.close(move g)
+        g.call_url = .Some("ws://127.0.0.1:${std.sys.Net.local_port(far)?}/v1/realtime")
+        let port = std.sys.Net.local_port(door)?
+        let log = std.path.join(temp.path(), "log")
+        provide { cn.server.speech.SpeechHost.Local(""), cn.server.direct.Host.Logged(log) } {
+            scope {
+                let answering = fork { once(app, far, { app, mut ex => realtime(mut ex) }) }
+                let serving = fork { once(app, door, { app, mut ex => serve_call(app, g, d, mut ex) }) }
+                voice_call(port)
+                serving.join_ok()
+                answering.join_ok()
+            }
+        }
+    }
+}
+
+/// The provider's side of one synthesis: four bytes of audio when `audio`, then `last`.
+priv fn speaker(mut ex: Ex, audio: bool, last: str) needs { Machine } {
+    ex.upgrade() catch { fs_util.Refusal { .. } => return }
+    if !ex.say("{\"type\":\"session.created\"}") { return }
+    while ex.recv(1_000_000, .Some(5_000_000_000)) is .Text { text } {
+        if text.contains("session.update") {
+            let _ = ex.say("{\"type\":\"session.updated\"}")
+        } else if text.contains("response.create") {
+            if audio { let _ = ex.say("{\"type\":\"response.output_audio.delta\",\"delta\":\"AQIDBA==\"}") }
+            let _ = ex.say(last)
+        }
+    }
+}
+
+/// The type and size of the audio a text becomes, or `refused`.
+priv fn spoken(port: u16) -> str needs { Machine } {
+    let settings = cn.server.speech.SpeechSettings {
+        provider: "openai", api_key: .Some("sk-local"), base_url: .Some("http://127.0.0.1:$port/v1"),
+        stt_model: "gpt-transcribe", tts_model: "gpt-realtime-2.1-mini", tts_voice: "coral", tts_format: "mp3",
+    }
+    match move (try cn.server.speech.synthesize(settings, "Hello", .None, false)) {
+        .Err(_) => "refused",
+        .Ok(audio) => {
+            let mime = audio.mime()
+            let size: u64 = 0
+            while true {
+                let .Ok(.Some(bytes)) = try audio.next() else { break }
+                size += bytes.len()
+            }
+            audio.close()
+            "$mime $size"
+        },
+    }
+}
+
+test "realtime synthesis wraps the provider's audio as WAV, and fails without it" {
+    provide { Machine } {
+        let app = App.new(.{})
+        defer app.close()
+        let far = listen_local(0)?
+        defer std.sys.Net.close_quiet(move far)
+        let port = std.sys.Net.local_port(far)?
+        let done = "{\"type\":\"response.done\",\"response\":{\"status\":\"completed\"}}"
+        let failed = "{\"type\":\"response.done\",\"response\":{\"status\":\"failed\"}}"
+        let rows: Vec<(bool, str, str)> = [
+            (true, done.clone(), "audio/wav 48"),
+            (true, failed.clone(), "refused"),
+            (false, done.clone(), "refused"),
+            (false, "{\"type\":\"error\"}", "refused"),
+        ]
+        scope {
+            let answering = fork {
+                for row in rows { once(app, far, { app, mut ex => speaker(mut ex, row.0, row.1) }) }
+            }
+            for i in 0..rows.len() { assert spoken(port) == rows[i].2 }
+            answering.join_ok()
+        }
+    }
+}
+
+/// The next text of the server, or how it closed.
+priv fn heard_from(mut ws: http.WsConn) -> str needs { Machine } {
+    let deadline = std.sys.Clock.now() + 10_000_000_000
+    while true {
+        let found = try { http.WsConn.next_event(mut ws, deadline)? } catch { _ => return "failed" }
+        let .Some(event) = found else { return "ended" }
+        match event {
+            .Message(.Text(text)) => return text.clone(),
+            .Closed(closed) => return if closed is .Clean(.Status { code, reason }) { "closed $code $reason" } else { "closed" },
+            _ => {},
+        }
+    }
+    "ended"
+}
+
+priv fn say_to(mut ws: http.WsConn, text: str) needs { Machine } {
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    try { http.WsConn.send_text(mut ws, text, deadline)? } catch { _ => assert false }
+}
+
+/// The application's side of one dictation.
+priv fn dictate(port: u16) needs { Machine } {
+    let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+    let headers: [(str, str); 1] = [("Origin", "http://127.0.0.1:$port")]
+    let url = "ws://127.0.0.1:$port/api/speech/conversation/live?engine=dictation"
+    let ws = try { http.WsConn.connect(url, headers, .None, config)? } catch {
+        _ => {
+            assert false
+            return
+        }
+    }
+    say_to(mut ws, "{\"type\":\"start\",\"sampleRate\":24000}")
+    assert heard_from(mut ws) == "{\"type\":\"ready\"}"
+    let zeros: Vec<u8> = []
+    for _ in 0..4800 { zeros.push(0) }
+    say_to(mut ws, "{\"type\":\"audio\",\"pcm\":\"${std.enc.base64_str(zeros, .Standard)}\"}")
+    assert heard_from(mut ws) == "{\"type\":\"partial\",\"text\":\"Bon\"}"
+    say_to(mut ws, "{\"type\":\"audio-end\"}")
+    assert heard_from(mut ws) == "{\"type\":\"final\",\"text\":\"Bonjour.\"}"
+    assert heard_from(mut ws) == "closed 1000 stopped"
+    http.WsConn.abort(move ws)
+}
+
+test "a dictation crosses the sockets to the provider and back" {
+    provide { Machine } {
+        let app = App.new(.{})
+        defer app.close()
+        let g = cn.server.speech.Gateway.new()
+        defer cn.server.speech.Gateway.close(move g)
+        let far = listen_local(0)?
+        defer std.sys.Net.close_quiet(move far)
+        let door = listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let provider = "http://127.0.0.1:${std.sys.Net.local_port(far)?}/v1"
+        let port = std.sys.Net.local_port(door)?
+        provide { cn.server.speech.SpeechHost.Local(provider) } {
+            scope {
+                let transcribing = fork { once(app, far, { app, mut ex => transcriber(mut ex) }) }
+                let serving = fork { once(app, door, { app, mut ex => serve_speech(app, g, mut ex) }) }
+                dictate(port)
+                serving.join_ok()
+                transcribing.join_ok()
+            }
+        }
+    }
+}

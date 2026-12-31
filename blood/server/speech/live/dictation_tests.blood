@@ -1,0 +1,135 @@
+namespace cn.server.speech
+
+priv fn dictating() -> Option<Dictation> {
+    let settings = SpeechSettings {
+        provider: "openai", api_key: .Some("sk-dictation"), base_url: .Some("http://127.0.0.1:9/v1"),
+        stt_model: "gpt-live-transcribe", tts_model: "t", tts_voice: "v", tts_format: "mp3",
+    }
+    Dictation.new(settings, Timing {}, 0)
+}
+
+priv fn lines(mut d: Dictation) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in d.drain() {
+        out.push(match item {
+            .Client(text) => "> $text",
+            .Upstream(text) => "^ $text",
+            .Connect(link) => "connect ${link.url}",
+            .End { reason, .. } => "end ${reason.text()}",
+            _ => "?",
+        })
+    }
+    out
+}
+
+/// Zeros as base64: `bytes` of captured audio.
+priv fn captured(bytes: u64) -> str {
+    let zeros: Vec<u8> = []
+    for _ in 0..bytes { zeros.push(0) }
+    "{\"type\":\"audio\",\"pcm\":\"${std.enc.base64_str(zeros, .Standard)}\"}"
+}
+
+/// The provider accepted a dictation fed from an 8 kHz capture.
+priv fn accept(mut d: Dictation) {
+    d.client("{\"type\":\"start\",\"sampleRate\":8000}", 0)
+    d.inbound(.Connected, 0)
+    d.inbound(.Text("{\"type\":\"session.updated\"}"), 0)
+    let _ = d.drain()
+}
+
+test "a dictation shows partial then final text" {
+    let .Some(d) = dictating() else { assert false; return }
+    d.client("{\"type\":\"start\",\"sampleRate\":8000}", 0)
+    assert lines(mut d) == ["connect ws://127.0.0.1:9/v1/realtime?intent=transcription"]
+    d.inbound(.Connected, 0)
+    let update = lines(mut d)
+    assert update.len() == 1 && update[0].contains("\"model\":\"gpt-live-transcribe\"") && update[0].contains("\"turn_detection\":null")
+    d.inbound(.Text("{\"type\":\"session.updated\"}"), 0)
+    assert lines(mut d) == ["> {\"type\":\"ready\"}"]
+    // 100 ms at 8 kHz becomes 4800 bytes at 24 kHz.
+    d.client(captured(1600), 1000)
+    let sent = lines(mut d)
+    assert sent.len() == 1 && sent[0].len() > 6400 && sent[0].starts_with("^ {\"type\":\"input_audio_buffer.append\"")
+    for (delta, whole) in [("Bon", "Bon"), ("jour", "Bonjour")] {
+        d.inbound(.Text("{\"type\":\"conversation.item.input_audio_transcription.delta\",\"delta\":\"$delta\"}"), 1000)
+        assert lines(mut d) == ["> {\"type\":\"partial\",\"text\":\"$whole\"}"]
+    }
+    d.client("{\"type\":\"audio-end\"}", 1200)
+    assert lines(mut d) == ["^ {\"type\":\"input_audio_buffer.commit\"}"]
+    d.inbound(.Text("{\"type\":\"conversation.item.input_audio_transcription.completed\",\"transcript\":\"Bonjour.\"}"), 1300)
+    assert lines(mut d) == ["> {\"type\":\"final\",\"text\":\"Bonjour.\"}", "end stopped"]
+}
+
+test "audio held while the provider connects goes out at the pace it was spoken" {
+    let .Some(d) = dictating() else { assert false; return }
+    d.client("{\"type\":\"start\",\"sampleRate\":8000}", 0)
+    d.client(captured(16000), 100)
+    d.client("{\"type\":\"audio-end\"}", 100)
+    d.inbound(.Connected, 500)
+    let _ = d.drain()
+    d.inbound(.Text("{\"type\":\"session.updated\"}"), 500)
+    let chunks: u64 = 0
+    let now: u64 = 500
+    let last: str = ""
+    while !d.ended && !last.contains("commit") && now < 3000 {
+        d.tick(now)
+        for line in lines(mut d) {
+            if line.contains("append") { chunks += 1 }
+            last = line.clone()
+        }
+        now += 10
+    }
+    // Ten chunks of 100 ms: at least 600 ms apart from the first, never as one burst.
+    assert chunks == 10 && now >= 1200 && last.contains("commit")
+}
+
+test "a dictation ends without a commit when cancelled, too short or refused" {
+    let .Some(cancelled) = dictating() else { assert false; return }
+    accept(mut cancelled)
+    cancelled.client(captured(1600), 10)
+    let _ = cancelled.drain()
+    cancelled.client("{\"type\":\"stop\"}", 20)
+    assert lines(mut cancelled) == ["end stopped"]
+
+    let .Some(empty) = dictating() else { assert false; return }
+    accept(mut empty)
+    empty.client("{\"type\":\"audio-end\"}", 10)
+    assert lines(mut empty) == ["> {\"type\":\"final\",\"text\":\"\"}", "end stopped"]
+
+    let .Some(refused) = dictating() else { assert false; return }
+    accept(mut refused)
+    refused.inbound(.Text("{\"type\":\"error\",\"error\":{\"message\":\"quota\"}}"), 10)
+    assert lines(mut refused) == ["end provider-error"]
+
+    let rows: Vec<(str, str)> = [
+        ("{\"type\":\"start\",\"sampleRate\":44100}", "invalid-message"),
+        ("{\"type\":\"start\",\"sampleRate\":8000,\"engine\":1}", "invalid-message"),
+        (captured(2), "invalid-message"),
+    ]
+    for row in rows {
+        let .Some(d) = dictating() else { assert false; return }
+        d.client(row.0, 0)
+        assert lines(mut d) == ["end ${row.1}"]
+    }
+    let .Some(slow) = dictating() else { assert false; return }
+    slow.tick(ESTABLISH_MS)
+    assert lines(mut slow) == ["end setup-timeout"]
+}
+
+test "one call per user, four users, and only loopback or HTTPS origins" {
+    let slots = Slots {}
+    let first = slots.acquire("a") ?? 0
+    let second = slots.acquire("a") ?? 0
+    assert !slots.holds(first) && slots.holds(second)
+    for name in ["b", "c", "d"] { assert slots.acquire(name).is_some() }
+    assert slots.acquire("e") is .None && slots.acquire("a").is_some()
+    slots.release(first)
+
+    let rows: Vec<(str, Option<bool>)> = [
+        ("https://10.0.0.5:9898", .Some(false)), ("http://127.0.0.1:3000", .Some(true)), ("http://[::1]:3000", .Some(true)),
+        ("http://localhost", .Some(true)), ("http://10.0.0.5", .None), ("https://a.preview.localhost", .None),
+        ("https://Example.com", .None), ("https://example.com/", .None), ("https://example.com:443", .None), ("null", .None),
+    ]
+    for row in rows { assert voice_source(row.0) == row.1 }
+    assert preview_host("x.preview.localhost:80") && !preview_host("localhost:80")
+}

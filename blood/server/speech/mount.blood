@@ -1,0 +1,150 @@
+// What `dispatch` calls: `route` for the REST routes and dictation, `live_route` for voice calls, which also
+// need Direct and its host.
+namespace cn.server.speech
+
+priv fn refusal(failure: cn.server.direct.Failure) -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.refusal(failure.status.to_u16(), failure.message)
+}
+
+priv fn parsed(mut ex: cn.server.Ex, status: u16, code: str, message: str) needs { cn.server.Machine } {
+    let out = std.json.object()
+    out.push("statusCode", std.json.Value.from_u64(status.to_u64()))
+    out.push("code", cn.server.direct.js(code))
+    out.push("error", cn.server.direct.js(http.reason(status)))
+    out.push("message", cn.server.direct.js(message))
+    let text = std.json.encode(out.finish())
+    ex.send(status, "application/json", text)
+}
+
+/// The body as the routes read it, with Fastify's content-type rules; `.None` when already refused.
+priv fn body(mut ex: cn.server.Ex) -> Option<std.json.Value> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(MAX_BODY_BYTES)?
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    let header = ex.header("content-type")
+    let media = (header.clone() ?? "").lower()
+    let kind = media[0..media.find(";") ?? media.len()].trim()
+    if header.is_none() && raw.is_empty() { return .Some(std.json.object().finish()) }
+    if kind == "text/plain" { return .Some(.Null) }
+    if kind != "application/json" {
+        parsed(mut ex, 415, "FST_ERR_CTP_INVALID_MEDIA_TYPE", "Unsupported Media Type")
+        return .None
+    }
+    if raw.is_empty() {
+        parsed(mut ex, 400, "FST_ERR_CTP_EMPTY_JSON_BODY", "Body cannot be empty when content-type is set to 'application/json'")
+        return .None
+    }
+    let view = raw.view_of()
+    let from: u64 = if view.len() >= 3 && view[0] == 0xEF && view[1] == 0xBB && view[2] == 0xBF { 3 } else { 0 }
+    try {
+        .Some(std.json.Value.parse_bytes(view[from..view.len()])?)
+    } catch {
+        std.json.Bad { .. } => {
+            parsed(mut ex, 400, "FST_ERR_CTP_INVALID_JSON_BODY", "Body is not valid JSON but content-type is set to 'application/json'")
+            Option<std.json.Value>.None
+        }
+    }
+}
+
+priv fn found(mut ex: cn.server.Ex, engine: Option<str>) needs { cn.server.Machine } {
+    if engine is .Some(json) { ex.json(200, json) } else { ex.send(404, "", "") }
+}
+
+priv fn stream(mut ex: cn.server.Ex, move audio: Audio) needs { cn.server.Machine } {
+    ex.set("cache-control", "no-store")
+    let mime = audio.mime()
+    if ex.stream(200, mime) {
+        while ex.live() {
+            // A failure midway only ends the stream.
+            let .Ok(chunk) = next_chunk(mut audio) else { break }
+            let .Some(bytes) = chunk else { break }
+            if !ex.write(bytes) { break }
+        }
+    }
+    audio.close()
+}
+
+priv fn next_chunk(mut audio: Audio) -> Result<Option<Vec<u8>>, bool> needs { cn.server.Machine } {
+    match move (try audio.next()) {
+        .Ok(chunk) => .Ok(chunk),
+        .Err(_) => .Err(false),
+    }
+}
+
+/// Who a live voice socket belongs to, and the device when it is a paired one.
+struct Socket { identity: str, device: Option<str> }
+
+/// The live voice upgrade's admission: `.None` when already refused.
+priv fn admit(mut ex: cn.server.Ex) -> Option<Socket> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.header("sec-websocket-protocol").is_some() {
+        ex.send(404, "", "")
+        return .None
+    }
+    let source = voice_source(ex.header("origin") ?? "")
+    let local = source == .Some(true)
+    if preview_host(ex.header("host") ?? "") || source.is_none() || (ex.channel.is_none() && !local) {
+        ex.send(403, "", "")
+        return .None
+    }
+    let socket = match ex.caller {
+        .Device { id, .. } => Socket { identity: "remote-device:$id", device: .Some(id.clone()) },
+        _ => Socket { identity: "direct:local", device: .None },
+    }
+    ex.upgrade()?
+    .Some(socket)
+}
+
+pub fn route(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine, SpeechHost } fails { cn.server.fs_util.Refusal } {
+    try {
+        if ex.on(.Get, "/api/speech/capabilities") {
+            let json = get_capabilities()?
+            ex.json(200, json)
+            return true
+        }
+        if ex.on(.Get, "/api/speech/conversation/engine") {
+            found(mut ex, get_engine()?)
+            return true
+        }
+        if ex.on(.Patch, "/api/speech/conversation/engine") {
+            if body(mut ex)? is .Some(value) { found(mut ex, patch_engine(value)?) }
+            return true
+        }
+        if ex.on(.Put, "/api/speech/conversation/consent") {
+            if body(mut ex)? is .Some(value) {
+                let saved = put_consent(value)?
+                ex.send(if saved { 204 } else { 404 }, "", "")
+            }
+            return true
+        }
+        if ex.on(.Post, "/api/speech/transcribe") {
+            if body(mut ex)? is .Some(value) {
+                let json = post_transcribe(value)?
+                if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+                ex.json(200, json)
+            }
+            return true
+        }
+        if ex.on(.Post, "/api/speech/synthesize/stream") {
+            if body(mut ex)? is .Some(value) { stream(mut ex, post_synthesize(value)?) }
+            return true
+        }
+    } catch {
+        cn.server.direct.Failure { status, message } => fail refusal(cn.server.direct.Failure { status, message })
+        _ => ?
+    }
+    if ex.query != DICTATION_QUERY || !ex.on(.Get, LIVE_PATH) { return false }
+    if admit(mut ex)? is .Some(socket) { run_dictation(app, g, mut ex, socket.identity, Timing {}) }
+    true
+}
+
+/// `caller` is the Direct identity of the request, checked before each tool the call runs.
+pub fn live_route(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut ex: cn.server.Ex, caller: cn.server.direct.Caller) -> bool needs { cn.server.Machine, SpeechHost, cn.server.direct.Host } fails { cn.server.fs_util.Refusal } {
+    if ex.query == DICTATION_QUERY || !ex.on(.Get, LIVE_PATH) { return false }
+    let .Some(engine) = Engine.from_query(ex.query) else {
+        ex.send(404, "", "")
+        return true
+    }
+    if admit(mut ex)? is .Some(socket) {
+        run_call(app, g, d, mut ex, engine, caller, socket.identity, socket.device, Timing {})
+    }
+    true
+}

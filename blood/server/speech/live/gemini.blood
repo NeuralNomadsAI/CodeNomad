@@ -1,0 +1,195 @@
+// Gemini Live (`BidiGenerateContent`) translation.
+namespace cn.server.speech
+
+fn Protocol.setup_gemini(mut p: Protocol, mut actions: Vec<Action>) {
+    p.phase = .Configuring
+    let model = if p.model.starts_with("models/") { p.model.clone() } else { "models/${p.model}" }
+    let voice = p.voice.clone() ?? "Kore"
+    let declarations: Vec<str> = []
+    for name in p.tools {
+        declarations.push("{\"name\":\"$name\",\"description\":${std.json.encode(tool_description(name))},\"parametersJsonSchema\":${tool_parameters(name)}}")
+    }
+    // Gemini's default VAD is kept: its prefixPaddingMs delays barge-in and can drop short words.
+    actions.push(.SendUpstream("{\"setup\":{\"model\":${std.json.encode(model)},\"generationConfig\":{\"responseModalities\":[\"AUDIO\"],\"speechConfig\":{\"voiceConfig\":{\"prebuiltVoiceConfig\":{\"voiceName\":${std.json.encode(voice)}}}}},\"realtimeInputConfig\":{\"activityHandling\":\"START_OF_ACTIVITY_INTERRUPTS\"},\"inputAudioTranscription\":{},\"outputAudioTranscription\":{},\"systemInstruction\":{\"parts\":[{\"text\":${std.json.encode(p.instructions)}}]},\"tools\":[{\"functionDeclarations\":[${std.text.join(declarations, ",")}]}]}}"))
+}
+
+priv fn digits_value(text: str, max: u64) -> Option<u64> {
+    if text.is_empty() || text.len() > max { return .None }
+    let out: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        out = out * 10 + (b - '0').to_u64()
+    }
+    .Some(out)
+}
+
+/// `"1.5s"` as nanoseconds.
+pub fn offset_ns(value: std.json.Value) -> Option<u64> {
+    let .Some(text) = value.as_str() else { return .None }
+    if !text.ends_with("s") { return .None }
+    let number = text[0..text.len() - 1].clone()
+    let parts = number.split(".")
+    if parts.len() > 2 { return .None }
+    let .Some(seconds) = digits_value(parts[0], 9) else { return .None }
+    let nanos: u64 = 0
+    if parts.len() == 2 {
+        let .Some(fraction) = digits_value(parts[1], 9) else { return .None }
+        nanos = fraction
+        for _ in 0..9 - parts[1].len() { nanos *= 10 }
+    }
+    .Some(seconds * 1000000000 + nanos)
+}
+
+fn Protocol.utterance(p: Protocol, seq: u64) -> Option<u64> {
+    for i in 0..p.utterances.len() {
+        if p.utterances[i].seq == seq { return .Some(i) }
+    }
+    .None
+}
+
+fn Protocol.prune_utterance(mut p: Protocol, seq: u64) {
+    if seq == 0 || seq == p.input_seq { return }
+    for start in p.starts {
+        if start.1 == seq { return }
+    }
+    if p.utterance(seq) is .Some(at) { let _ = try p.utterances.remove(at) }
+}
+
+fn Protocol.start_input(mut p: Protocol, offset: Option<u64>, mut actions: Vec<Action>) {
+    if p.utterance(p.input_seq) is .Some(at) {
+        if p.utterances[at].text && !p.utterances[at].finalized {
+            emit_transcript("user", cn.server.direct.js(""), true, .Some(p.utterances[at].id.clone()), false, mut actions)
+        }
+        p.utterances[at].finalized = true
+    }
+    let previous = p.input_seq
+    p.sequence += 1
+    let next = p.sequence
+    p.utterances.push(Utterance { seq: next, id: "user-$next" })
+    p.input_seq = next
+    if offset is .Some(at) {
+        let replaced: Option<u64> = .None
+        for i in 0..p.starts.len() {
+            if p.starts[i].0 == at {
+                replaced = .Some(p.starts[i].1)
+                p.starts[i].1 = next
+            }
+        }
+        if replaced is .Some(old) {
+            p.prune_utterance(old)
+        } else {
+            p.starts.push((at, next))
+            if p.starts.len() > TRACKED_IDS {
+                let oldest = p.starts[0].1
+                let _ = try p.starts.remove(0)
+                p.prune_utterance(oldest)
+            }
+        }
+    }
+    p.prune_utterance(previous)
+}
+
+priv fn has_words(input: std.json.Value) -> bool {
+    if transcript_fits(cn.server.direct.json_at(input, "text")) is .Some(text) { !text.trim().is_empty() } else { false }
+}
+
+fn Protocol.transcription(mut p: Protocol, user: std.json.Value, mut actions: Vec<Action>) {
+    let target = p.input_seq
+    if offset_ns(cn.server.direct.json_at(user, "startOffset")) is .Some(offset) && !p.starts.is_empty() {
+        let best: Option<u64> = .None
+        let best_start: u64 = 0
+        for start in p.starts {
+            if start.0 <= offset && (best.is_none() || start.0 >= best_start) {
+                best_start = start.0
+                best = .Some(start.1)
+            }
+        }
+        if best is .Some(seq) {
+            target = seq
+        } else {
+            if p.starts.len() >= TRACKED_IDS { return }
+            target = 0
+        }
+    }
+    let .Some(at) = p.utterance(target) else { return }
+    if has_words(user) { p.utterances[at].text = true }
+    if cn.server.direct.json_flag(user, "finished") { p.utterances[at].finalized = true }
+    if p.utterances[at].text {
+        let id = p.utterances[at].id.clone()
+        let finalized = p.utterances[at].finalized
+        emit_transcript("user", cn.server.direct.json_at(user, "text"), finalized, .Some(id), false, mut actions)
+    }
+}
+
+priv fn is_pcm_24k(mime: str) -> bool {
+    let parts = mime.split(";")
+    if parts.len() != 2 { return false }
+    std.text.ascii_lower_str(parts[0]) == "audio/pcm" && std.text.ascii_lower_str(parts[1].trim()) == "rate=24000"
+}
+
+fn Protocol.from_gemini(mut p: Protocol, event: std.json.Value, mut actions: Vec<Action>) {
+    if event.get_view("goAway").is_some() {
+        p.leaving = true
+        return
+    }
+    if cn.server.direct.json_at(event, "setupComplete").is_object() {
+        p.ready(mut actions)
+        return
+    }
+    if !(p.phase is .Ready) { return }
+    for id in cn.server.direct.json_items(cn.server.direct.json_at(event, "toolCallCancellation"), "ids") {
+        p.cancel_tool(id, mut actions)
+    }
+    for call in cn.server.direct.json_items(cn.server.direct.json_at(event, "toolCall"), "functionCalls") {
+        let args = if call.get_view("args").is_some() { cn.server.direct.json_at(call, "args") } else { std.json.object().finish() }
+        p.call_tool(cn.server.direct.json_at(call, "id"), cn.server.direct.json_text(call, "name"), args, .None, mut actions)
+        if p.stopped { return }
+    }
+    let content = cn.server.direct.json_at(event, "serverContent")
+    let voice = cn.server.direct.json_at(event, "voiceActivity")
+    let activity = cn.server.direct.json_text(voice, "type")
+    let user = cn.server.direct.json_at(content, "inputTranscription")
+    if activity == "ACTIVITY_START" || activity == "ACTIVITY_END" || has_words(user)
+        || has_words(cn.server.direct.json_at(content, "interimInputTranscription")) {
+        p.floor = .Awaited
+        actions.push(.SpeechActivity { human: true })
+    }
+    if activity == "ACTIVITY_START" {
+        p.user_speaking = true
+        p.start_input(offset_ns(cn.server.direct.json_at(voice, "audioOffset")), mut actions)
+        actions.push(.EmitClient("{\"type\":\"speech-start\"}"))
+    }
+    if activity == "ACTIVITY_END" {
+        p.user_speaking = false
+        actions.push(.EmitClient("{\"type\":\"thinking\"}"))
+    }
+    if !content.is_object() { return }
+    if cn.server.direct.json_flag(content, "interrupted") {
+        actions.push(.EmitClient("{\"type\":\"interrupted\"}"))
+    } else {
+        for part in cn.server.direct.json_items(cn.server.direct.json_at(content, "modelTurn"), "parts") {
+            let inline = cn.server.direct.json_at(part, "inlineData")
+            if !is_pcm_24k(cn.server.direct.json_text(inline, "mimeType")) { continue }
+            let .Some(pcm) = p.audio_of(cn.server.direct.json_at(inline, "data"), mut actions) else { return }
+            p.floor = .Assistant
+            actions.push(.EmitClient("{\"type\":\"audio\",\"pcm\":${std.json.encode(pcm)}}"))
+        }
+    }
+    if user.is_object() { p.transcription(user, mut actions) }
+    let assistant = cn.server.direct.json_at(content, "outputTranscription")
+    if assistant.is_object() {
+        let finished = cn.server.direct.json_flag(assistant, "finished")
+        emit_transcript("assistant", cn.server.direct.json_at(assistant, "text"), finished, .None, false, mut actions)
+    }
+    if cn.server.direct.json_flag(content, "turnComplete") {
+        let thinking = cn.server.direct.json_is(content, "interactionStatus", "IN_PROGRESS")
+        p.floor = if thinking { Floor.Awaited } else { Floor.Free }
+        if !thinking && p.utterance(p.input_seq) is .Some(at) && p.utterances[at].text {
+            // Advance the untimed fallback while keeping offsets for late fragments.
+            p.start_input(.None, mut actions)
+        }
+        let tail = if thinking { ",\"thinking\":true" } else { "" }
+        actions.push(.EmitClient("{\"type\":\"turn-complete\"$tail}"))
+    }
+}

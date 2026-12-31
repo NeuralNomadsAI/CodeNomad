@@ -1,0 +1,245 @@
+// OpenAI's Realtime WebSocket: single-shot synthesis as 24 kHz mono PCM16, and the live transcription session
+// of dictation (one manual commit, fed while the user speaks).
+namespace cn.server.speech
+
+const SAMPLE_RATE: u64 = 24000
+const WAV_HEADER_BYTES: u64 = 44
+const MAX_PCM_BYTES: u64 = 32 * 1024 * 1024 - 44
+const MAX_WS_BYTES: u64 = 4 * 1024 * 1024
+const CONNECT_MS: u64 = 30000
+const READ_MS: u64 = 60000
+const TOTAL_MS: u64 = 120000
+/// 100 ms of audio: what one `append` carries, and the least the provider accepts to commit.
+pub const CHUNK_MS: u64 = 100
+pub const CHUNK_BYTES: u64 = 4800
+
+const TTS_INSTRUCTIONS: str = "You are a text-to-speech engine. Read the user's text aloud verbatim in its original language. Do not answer, summarize, translate, or add any commentary."
+
+pub fn uses_realtime_tts(model: str) -> bool {
+    let name = std.text.ascii_lower_str(model.trim())
+    name == "gpt-realtime" || name.starts_with("gpt-realtime-")
+}
+
+pub fn uses_live_transcription(model: str) -> bool {
+    let name = std.text.ascii_lower_str(model.trim())
+    name == "gpt-live-transcribe" || name.starts_with("gpt-live-transcribe-")
+}
+
+/// The Realtime WebSocket of the configured base URL, without its query.
+pub fn realtime_url(base_url: Option<str>) -> Option<str> {
+    let .Some(url) = endpoint_url(base_url, "realtime") else { return .None }
+    // `http` → `ws`, `https` → `wss`.
+    .Some("ws${url[4..url.len()]}")
+}
+
+priv fn tag(mut v: Vec<u8>, text: str) {
+    for b in std.bytes.of_str(text) { v.push(b) }
+}
+
+/// Little-endian, on `width` bytes.
+priv fn le(mut v: Vec<u8>, x: u64, width: u64) {
+    let rest = x
+    for _ in 0..width {
+        v.push((rest % 256).to_u8())
+        rest = rest / 256
+    }
+}
+
+pub fn wav(sample_rate: u64, pcm: [u8]) -> Option<Vec<u8>> {
+    let length = pcm.len() - pcm.len() % 2
+    if sample_rate == 0 || length == 0 || length > MAX_PCM_BYTES { return .None }
+    let out: Vec<u8> = []
+    tag(mut out, "RIFF")
+    le(mut out, length + 36, 4)
+    tag(mut out, "WAVEfmt ")
+    le(mut out, 16, 4)
+    le(mut out, 1, 2)
+    le(mut out, 1, 2)
+    le(mut out, sample_rate, 4)
+    le(mut out, sample_rate * 2, 4)
+    le(mut out, 2, 2)
+    le(mut out, 16, 2)
+    tag(mut out, "data")
+    le(mut out, length, 4)
+    for i in 0..length { out.push(pcm[i]) }
+    .Some(out)
+}
+
+pub enum SpeechStep { Skip, Chunk(Vec<u8>), Done, Failed }
+
+/// Reads one provider event of a synthesis; `received` counts the audio so far.
+pub fn speech_step(event: std.json.Value, mut received: u64) -> SpeechStep {
+    let kind = cn.server.direct.json_text(event, "type")
+    if kind == "error" { return .Failed }
+    if kind == "response.output_audio.delta" {
+        let .Some(delta) = cn.server.direct.json_str(event, "delta") else { return .Failed }
+        if delta.trim().is_empty() { return .Skip }
+        let .Some(chunk) = decode_audio(delta) else { return .Failed }
+        received += chunk.len()
+        return if received > MAX_PCM_BYTES { .Failed } else { .Chunk(chunk) }
+    }
+    if kind == "response.done" {
+        let response = cn.server.direct.json_at(event, "response")
+        return if cn.server.direct.json_is(response, "status", "completed") && received > 0 { .Done } else { .Failed }
+    }
+    .Skip
+}
+
+/// The messages that configure a synthesis session, then ask for `text`.
+pub fn speech_setup(voice: str) -> str {
+    "{\"type\":\"session.update\",\"session\":{\"type\":\"realtime\",\"output_modalities\":[\"audio\"],\"audio\":{\"output\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000},\"voice\":${std.json.encode(voice)}}},\"instructions\":${std.json.encode(TTS_INSTRUCTIONS)}}}"
+}
+
+pub fn speech_request(text: str) -> str {
+    "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":${std.json.encode(text)}}]}}"
+}
+
+pub const SPEECH_RESPOND: str = "{\"type\":\"response.create\",\"response\":{\"output_modalities\":[\"audio\"]}}"
+
+/// Opens a provider WebSocket with its bearer credential.
+pub fn open_socket(url: str, api_key: str) -> http.WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { ProviderError } {
+    let config = http.WsDialConfig {
+        allow_insecure: true, allow_private_ips: true, connect_timeout_ms: CONNECT_MS,
+        client: http.WsClientConfig { max_frame_bytes: MAX_WS_BYTES, max_message_bytes: MAX_WS_BYTES },
+    }
+    let headers: [(str, str); 1] = [("Authorization", "Bearer $api_key")]
+    try { http.WsConn.connect(url, headers, .None, config)? } catch { _ => fail ProviderError.Upstream }
+}
+
+priv fn send(mut ws: http.WsConn, text: str, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { ProviderError } {
+    try { http.WsConn.send_text(mut ws, text, deadline)? } catch { _ => fail ProviderError.Upstream }
+}
+
+/// The next JSON event, within the read and total deadlines.
+priv fn next_event(mut ws: http.WsConn, deadline: u64) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { ProviderError } {
+    loop {
+        let step = std.num.min(deadline, http.read_deadline(std.sys.Clock.now(), READ_MS))
+        let found = try { http.WsConn.next_event(mut ws, step)? } catch { _ => fail ProviderError.Upstream }
+        let .Some(event) = found else { fail ProviderError.Upstream }
+        match event {
+            .Message(.Text(text)) => {
+                let .Some(value) = cn.server.direct.parse_json(text) else { fail ProviderError.Upstream }
+                return value
+            },
+            .Message(.Binary(_)) | .Closed(_) => fail ProviderError.Upstream,
+            _ => {},
+        }
+    }
+}
+
+priv fn wait_for(mut ws: http.WsConn, expected: str, deadline: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { ProviderError } {
+    loop {
+        let kind = cn.server.direct.json_text(next_event(mut ws, deadline)?, "type")
+        if kind == "error" { fail ProviderError.Upstream }
+        if kind == expected { return }
+    }
+}
+
+/// The audio of a text, as the provider makes it.
+pub linear struct RealtimeSpeech {
+    ws: http.WsConn
+    deadline: u64
+    received: u64
+}
+
+pub fn RealtimeSpeech.next(mut s: RealtimeSpeech) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { ProviderError } {
+    loop {
+        let event = next_event(mut s.ws, s.deadline)?
+        match move speech_step(event, mut s.received) {
+            .Chunk(chunk) => return .Some(chunk),
+            .Done => return .None,
+            .Failed => fail ProviderError.Upstream,
+            .Skip => {},
+        }
+    }
+}
+
+pub fn RealtimeSpeech.close(move s: RealtimeSpeech) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    let RealtimeSpeech { ws, .. } = move s
+    http.WsConn.close(move ws, http.WsClose.normal(), 1000)
+}
+
+pub fn start_speech(settings: SpeechSettings, text: str) -> RealtimeSpeech needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { ProviderError } {
+    let .Some(api_key) = settings.api_key.clone() else { fail ProviderError.NotConfigured }
+    let .Some(base) = realtime_url(settings.base_url) else { fail ProviderError.Upstream }
+    let url = "$base?model="
+    std.url.encode_component(mut url, settings.tts_model)
+    let ws = open_socket(url, api_key)?
+    errdefer http.WsConn.abort(move ws)
+    let deadline = http.read_deadline(std.sys.Clock.now(), TOTAL_MS)
+    wait_for(mut ws, "session.created", deadline)?
+    send(mut ws, speech_setup(settings.tts_voice), deadline)?
+    wait_for(mut ws, "session.updated", deadline)?
+    send(mut ws, speech_request(text), deadline)?
+    send(mut ws, SPEECH_RESPOND, deadline)?
+    RealtimeSpeech { ws, deadline, received: 0 }
+}
+
+/// Linear interpolation of 16-bit mono PCM from a capture rate to the provider's, across chunks.
+pub struct Resampler {
+    rate: i64
+    /// Where the next output sample falls after `previous`, in 1/24000 of an input sample.
+    at: i64
+    previous: Option<i64>
+}
+
+/// `.None` for a rate no capture of the app produces.
+pub fn Resampler.new(rate: u64) -> Option<Resampler> {
+    if rate != 8000 && rate != 16000 && rate != 24000 { return .None }
+    .Some(Resampler { rate: rate.to_i64(), at: 0, previous: .None })
+}
+
+pub fn Resampler.push(mut r: Resampler, pcm: [u8], mut out: Vec<u8>) {
+    for i in 0..pcm.len() / 2 {
+        let raw = pcm[2 * i].to_i64() + 256 * pcm[2 * i + 1].to_i64()
+        let sample = if raw >= 32768 { raw - 65536 } else { raw }
+        // One input sample late, so that the audio keeps its whole length.
+        let previous = r.previous ?? sample
+        r.previous = .Some(sample)
+        while r.at < 24000 {
+            let value = previous + (sample - previous) * r.at / 24000
+            let unsigned = if value < 0 { value + 65536 } else { value }
+            out.push((unsigned % 256).to_u8())
+            out.push((unsigned / 256).to_u8())
+            r.at += r.rate
+        }
+        r.at -= 24000
+    }
+}
+
+pub fn transcription_session(model: str, language: Option<str>, prompt: Option<str>) -> str {
+    let transcription = std.json.object()
+    transcription.push("model", cn.server.direct.js(model))
+    transcription.push("delay", cn.server.direct.js("low"))
+    if language is .Some(code) && !code.is_empty() {
+        transcription.push("languages", cn.server.direct.json_list([cn.server.direct.js(code)]))
+    }
+    if prompt is .Some(text) && !text.is_empty() { transcription.push("prompt", cn.server.direct.js(text)) }
+    "{\"type\":\"session.update\",\"session\":{\"type\":\"transcription\",\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000},\"transcription\":${std.json.encode(transcription.finish())},\"turn_detection\":null}}}}"
+}
+
+pub fn append_audio(pcm: [u8]) -> str {
+    "{\"type\":\"input_audio_buffer.append\",\"audio\":\"${std.enc.base64_str(pcm, .Standard)}\"}"
+}
+
+pub const COMMIT_AUDIO: str = "{\"type\":\"input_audio_buffer.commit\"}"
+
+pub enum Heard {
+    /// Words added to the text so far.
+    Delta(str),
+    /// The whole text of the committed audio.
+    Completed(str),
+    Failed,
+    Other,
+}
+
+pub fn heard(event: std.json.Value) -> Heard {
+    let kind = cn.server.direct.json_text(event, "type")
+    if kind == "conversation.item.input_audio_transcription.delta" {
+        return if cn.server.direct.json_str(event, "delta") is .Some(text) { .Delta(text.clone()) } else { .Other }
+    }
+    if kind == "conversation.item.input_audio_transcription.completed" {
+        return if cn.server.direct.json_str(event, "transcript") is .Some(text) { .Completed(text.clone()) } else { .Failed }
+    }
+    if kind == "conversation.item.input_audio_transcription.failed" || kind == "error" { .Failed } else { .Other }
+}

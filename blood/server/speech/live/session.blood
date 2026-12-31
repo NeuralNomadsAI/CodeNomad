@@ -1,0 +1,336 @@
+// One live call without its sockets: what the application, the provider and the clock say goes in, and what to
+// send or run comes out. `gateway.blood` drives it.
+namespace cn.server.speech
+
+/// How long a call waits for its provider, and how long it stays open in silence.
+pub struct Timing {
+    pub establish_ms: u64 = ESTABLISH_MS
+    pub idle_ms: u64 = IDLE_MS
+    pub work_idle_ms: u64 = WORK_IDLE_MS
+}
+
+pub enum Inbound {
+    Connected,
+    Text(str),
+    Binary(Vec<u8>),
+    /// The provider closed with this code, 0 for none.
+    Closed(u16),
+    /// The connection could not be made, or broke.
+    Failed(EndReason),
+    ToolDone { id: str, output: str },
+    Screen { generation: u64, text: str },
+    Owned { generation: u64, root: Option<(str, str)> },
+}
+
+pub enum Out {
+    Client(str),
+    Upstream(str),
+    Connect(ProviderConnection),
+    Tool { id: str, tool: cn.server.direct.DirectTool, open: Option<str> },
+    Screen { generation: u64, open: Option<str> },
+    Lookup(Lookup),
+    /// `hard` when nothing more can be said to the application.
+    End { reason: EndReason, hard: bool },
+}
+
+pub struct Budget {
+    priv capacity: f64
+    priv per_second: f64
+    priv tokens: f64
+    priv last: u64
+}
+
+pub fn Budget.new(capacity: u64, per_second: f64, now: u64) -> Budget {
+    Budget { capacity: capacity.to_f64(), per_second, tokens: capacity.to_f64(), last: now }
+}
+
+pub fn Budget.consume(mut b: Budget, cost: u64, now: u64) -> bool {
+    let elapsed = if now > b.last { (now - b.last).to_f64() / 1000.0 } else { 0.0 }
+    let filled = b.tokens + elapsed * b.per_second
+    b.tokens = if filled < b.capacity { filled } else { b.capacity }
+    b.last = now
+    b.tokens -= cost.to_f64()
+    b.tokens >= 0.0
+}
+
+/// The key as JSON and query strings write it: nothing sent to the application may contain either.
+pub struct Secret { priv json: str, priv query: str }
+
+pub fn Secret.new(api_key: str) -> Secret {
+    let encoded = std.json.encode(api_key)
+    let query = ""
+    std.url.encode_form(mut query, api_key)
+    Secret { json: encoded[1..encoded.len() - 1].clone(), query }
+}
+
+pub fn Secret.leaks(s: Secret, message: str) -> bool {
+    (!s.json.is_empty() && message.contains(s.json)) || (!s.query.is_empty() && message.contains(s.query))
+}
+
+pub struct Session {
+    priv settings: LiveSettings
+    priv secret: Secret
+    priv timing: Timing
+    priv protocol: Option<Protocol>
+    priv news: News
+    /// The conversation on the user's screen, when a Direct call's application tells it.
+    priv open: Option<Option<str>>
+    priv screen_generation: u64
+    priv setup_at: Option<u64>
+    priv idle_at: u64
+    priv work_idle_at: u64
+    priv ready: bool
+    priv waiting: bool
+    priv waiting_sent: bool
+    priv client_messages: Budget
+    priv audio_rate: Budget
+    priv client_data: Budget
+    priv provider_messages: Budget
+    priv provider_data: Budget
+    pub out: Vec<Out>
+    pub ended: bool
+}
+
+pub fn Session.new(settings: LiveSettings, engine: Engine, timing: Timing, now: u64) -> Session {
+    let audio_bytes = engine.input_rate() * 2
+    Session {
+        secret: Secret.new(settings.api_key), settings: settings.clone(), timing: timing.clone(), protocol: .None,
+        news: News.none(now), open: .None, screen_generation: 0, setup_at: .Some(now + timing.establish_ms),
+        idle_at: 0, work_idle_at: 0, ready: false, waiting: false, waiting_sent: false,
+        client_messages: Budget.new(120, 120.0, now), audio_rate: Budget.new(audio_bytes, audio_bytes.to_f64() * 1.1, now),
+        client_data: Budget.new(128 * 1024, 131072.0, now), provider_messages: Budget.new(512, 256.0, now),
+        provider_data: Budget.new(1024 * 1024, 1048576.0, now), out: [], ended: false,
+    }
+}
+
+pub fn Session.drain(mut s: Session) -> Vec<Out> { std.mem.replace(mut s.out, []) }
+
+pub fn Session.end(mut s: Session, reason: EndReason, hard: bool) {
+    if !s.ended {
+        s.ended = true
+        s.out.push(.End { reason: reason.clone(), hard })
+    }
+}
+
+priv fn Session.emit(mut s: Session, message: str) {
+    if message.len() > PROVIDER_BYTES {
+        s.end(.Limit, false)
+    } else if s.secret.leaks(message) {
+        s.end(.ProviderError, false)
+    } else {
+        s.out.push(.Client(message.clone()))
+    }
+}
+
+priv fn Session.screen(mut s: Session, open: Option<str>) {
+    s.screen_generation += 1
+    s.out.push(.Screen { generation: s.screen_generation, open: open.clone() })
+}
+
+/// Carries out what the protocol decided, in order, until the call ends.
+priv fn Session.run(mut s: Session, d: cn.server.direct.Direct, w: Watcher, move actions: Vec<Action>, now: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    for action in actions {
+        if s.ended { return }
+        match action {
+            .SendUpstream(message) => if message.len() > CLIENT_BYTES + 1024 {
+                s.end(.Limit, false)
+            } else {
+                s.out.push(.Upstream(message.clone()))
+            },
+            .EmitClient(message) => {
+                s.sent(message, now)
+                s.emit(message)
+            },
+            .RunTool { id, tool } => {
+                let open: Option<str> = .None
+                if s.open is .Some(shown) { open = shown.clone() }
+                s.news.told(d, w, tool, open)
+                s.out.push(.Tool { id: id.clone(), tool: tool.clone(), open })
+            },
+            .SpeechActivity { human } => {
+                s.news.heard(now)
+                s.idle_at = now + s.timing.idle_ms
+                if human {
+                    s.work_idle_at = now + s.timing.work_idle_ms
+                    s.emit("{\"type\":\"activity\"}")
+                }
+            },
+            .Stop(reason) => s.end(reason.clone(), false),
+        }
+    }
+}
+
+priv fn Session.sent(mut s: Session, message: str, now: u64) {
+    if message.starts_with("{\"type\":\"audio\"") {
+        let bytes = if cn.server.direct.parse_json(message) is .Some(event) { pcm_bytes(cn.server.direct.json_text(event, "pcm")) } else { 0 }
+        s.news.played(bytes, now)
+    } else if message.starts_with("{\"type\":\"interrupted\"") {
+        s.news.cut(now)
+    } else {
+        s.news.heard(now)
+    }
+    if message.starts_with("{\"type\":\"ready\"") {
+        s.setup_at = .None
+        s.ready = true
+        s.idle_at = now + s.timing.idle_ms
+        s.work_idle_at = now + s.timing.work_idle_ms
+    }
+}
+
+/// Tells the application when a tracked agent starts or stops working.
+priv fn Session.settle(mut s: Session, now: u64) {
+    if s.ended { return }
+    let working = s.news.has_working_agent()
+    if s.waiting && !working && s.ready { s.idle_at = now + s.timing.idle_ms }
+    s.waiting = working
+    if s.ready && s.waiting_sent != working {
+        s.waiting_sent = working
+        s.emit("{\"type\":\"waiting\",\"active\":$working}")
+    }
+}
+
+/// A protocol step on a copy that is put back, as `match` cannot change what it looks at.
+priv fn Session.step(mut s: Session, message: ClientMessage, mut actions: Vec<Action>) -> bool {
+    let .Some(protocol) = s.protocol.clone() else { return false }
+    protocol.client(message, mut actions)
+    s.protocol = .Some(protocol)
+    true
+}
+
+priv fn Session.start(mut s: Session, d: cn.server.direct.Direct, w: Watcher, scope: CallScope, history: Option<str>, memory: Option<str>, now: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    match scope {
+        .Direct { follows, open } => {
+            if follows {
+                s.open = .Some(open.clone())
+                s.screen(open)
+            }
+            s.news = News.follow_direct(d, w, follows, open, history.is_some(), now)
+        },
+        .Session(context) => s.news = News.follow_session(w, context.session_id, context.status == "running", now),
+    }
+    let protocol = Protocol.new(s.settings, scope)
+    if history is .Some(text) {
+        protocol.resume(text)
+    } else if memory is .Some(text) {
+        protocol.recall(text)
+    }
+    s.protocol = .Some(protocol)
+    s.out.push(.Connect(provider_connection(s.settings)))
+}
+
+/// One text message of the application.
+pub fn Session.client(mut s: Session, d: cn.server.direct.Direct, w: Watcher, text: str, now: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    if s.ended { return }
+    if !s.client_messages.consume(1, now) || !s.client_data.consume(text.len(), now) {
+        s.end(.Limit, false)
+        return
+    }
+    let parsed = if read_object(text) is .Some(value) { read_client(value) } else { Option<ClientMessage>.None }
+    let .Some(message) = parsed else {
+        s.end(.InvalidMessage, false)
+        return
+    }
+    let actions: Vec<Action> = []
+    match message {
+        .Stop => s.end(.Stopped, false),
+        .Start { scope, history, memory } => if s.protocol.is_some() {
+            s.end(.InvalidMessage, false)
+        } else {
+            s.start(d, w, scope, history, memory, now)
+        },
+        .Conversation { session } => if s.open.is_some() {
+            s.open = .Some(session.clone())
+            s.news.set_open(d, w, session)
+            s.screen(session)
+        } else {
+            s.end(.InvalidMessage, false)
+        },
+        .Audio { pcm } => if s.protocol.is_some() && !s.audio_rate.consume(pcm_bytes(pcm), now) {
+            s.end(.Limit, false)
+        } else if !s.step(message, mut actions) {
+            s.end(.InvalidMessage, false)
+        },
+        .ToolResult { id, .. } => {
+            let name = if s.protocol is .Some(protocol) { protocol.pending_tool(id) ?? "" } else { "" }
+            if name == "get_session_status" || name == "get_last_reply" || name == "get_recent_errors" {
+                if s.news.session_id() is .Some(session) { s.news.told_session_read(session) }
+            }
+            if !s.step(message, mut actions) { s.end(.InvalidMessage, false) }
+        },
+        .AudioEnd | .Interrupt { .. } | .Truncate { .. } => if !s.step(message, mut actions) {
+            s.end(.InvalidMessage, false)
+        },
+    }
+    s.run(d, w, move actions, now)
+    s.settle(now)
+}
+
+priv fn Session.provider_event(mut s: Session, bytes: u64, event: Option<std.json.Value>, now: u64, mut actions: Vec<Action>) {
+    if !s.provider_messages.consume(1, now) || !s.provider_data.consume(bytes, now) {
+        s.end(.Limit, false)
+    } else if event is .Some(value) {
+        if s.protocol.clone() is .Some(found) {
+            let protocol = found.clone()
+            protocol.receive(value, now, mut actions)
+            s.protocol = .Some(protocol)
+        }
+    } else {
+        s.end(.ProviderError, false)
+    }
+}
+
+pub fn Session.inbound(mut s: Session, d: cn.server.direct.Direct, w: Watcher, message: Inbound, now: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    if s.ended { return }
+    let actions: Vec<Action> = []
+    let gemini = s.settings.provider is .GeminiLive
+    match message {
+        .Connected => if s.protocol.clone() is .Some(found) {
+            let protocol = found.clone()
+            protocol.opened(mut actions)
+            s.protocol = .Some(protocol)
+        },
+        .Text(text) => s.provider_event(text.len(), read_object(text), now, mut actions),
+        .Binary(bytes) => if gemini {
+            let size = bytes.len()
+            // Not UTF-8 reads as no object.
+            let text = try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => "" }
+            s.provider_event(size, read_object(text), now, mut actions)
+        } else {
+            s.end(.ProviderError, false)
+        },
+        .Closed(code) => s.end(if gemini { classify_gemini_close(code) } else { .ProviderDisconnected }, false),
+        .Failed(reason) => s.end(reason.clone(), false),
+        .ToolDone { id, output } => { let _ = s.step(.ToolResult { id: id.clone(), output: output.clone() }, mut actions) },
+        .Screen { generation, text } => if generation == s.screen_generation && s.protocol.clone() is .Some(found) {
+            let protocol = found.clone()
+            protocol.context(text, mut actions)
+            s.protocol = .Some(protocol)
+        },
+        .Owned { generation, root } => s.news.resolved(generation, root),
+    }
+    s.run(d, w, move actions, now)
+    s.settle(now)
+}
+
+/// The clock: deadlines, events of the server, and what to announce once the silence lasted.
+pub fn Session.tick(mut s: Session, d: cn.server.direct.Direct, w: Watcher, now: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    if s.ended { return }
+    if s.setup_at is .Some(at) && now >= at {
+        s.end(.SetupTimeout, false)
+        return
+    }
+    if s.ready && ((now >= s.idle_at && !s.waiting) || now >= s.work_idle_at) {
+        s.end(.Idle, false)
+        return
+    }
+    if s.news.poll(d, w) is .Some(lookup) { s.out.push(.Lookup(lookup.clone())) }
+    let pause = if s.protocol is .Some(protocol) { protocol.pause_ms() } else { Option<u64>.None }
+    if s.news.due(pause, now) && s.news.take(d, now) is .Some(text) && s.protocol.clone() is .Some(found) {
+        let protocol = found.clone()
+        let actions: Vec<Action> = []
+        protocol.announce(text, mut actions)
+        s.protocol = .Some(protocol)
+        s.run(d, w, move actions, now)
+    }
+    s.settle(now)
+}

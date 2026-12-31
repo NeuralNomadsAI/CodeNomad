@@ -1,0 +1,185 @@
+// The `/api/speech/*` handlers, on an already parsed body; `mount.blood` reads it and answers.
+namespace cn.server.speech
+
+pub const MAX_BODY_BYTES: u64 = 1024 * 1024
+const NOT_CONFIGURED: str = "Speech provider is not configured. Add an API key in Speech settings."
+
+priv fn fail_with(status: u64, message: str) -> cn.server.direct.Failure {
+    cn.server.direct.Failure { status, message: message.clone() }
+}
+
+priv fn provider_failure(error: ProviderError, fallback: str) -> cn.server.direct.Failure {
+    match error {
+        .NotConfigured => fail_with(503, NOT_CONFIGURED),
+        .Cancelled => fail_with(401, "Unauthorized"),
+        .Upstream => fail_with(502, fallback),
+    }
+}
+
+/// `GET /api/speech/capabilities`
+pub fn get_capabilities() -> str needs { SpeechHost, std.sys.Fs } fails { cn.server.direct.Failure } {
+    let unavailable = fail_with(503, "Speech capabilities unavailable")
+    let payload = try { capabilities()? } catch {
+        InvalidConfig { .. } => fail unavailable
+        StoreFailed { .. } => fail unavailable
+    }
+    std.json.encode(payload)
+}
+
+/// `GET /api/speech/conversation/engine`; `.None` is a 404.
+pub fn get_engine() -> Option<str> needs { SpeechHost, std.sys.Fs } fails { cn.server.direct.Failure } {
+    let engine = try { read_engine()? } catch { StoreFailed { .. } => fail fail_with(503, "Conversation engine unavailable") }
+    if engine is .Some(name) { .Some("{\"engine\":\"$name\"}") } else { .None }
+}
+
+priv fn has_members(value: std.json.Value, count: u64) -> bool {
+    if value is .Object { keys, .. } { keys.len() == count } else { false }
+}
+
+/// `PATCH /api/speech/conversation/engine`; `.None` is a 404.
+pub fn patch_engine(value: std.json.Value) -> Option<str> needs { SpeechHost, std.sys.Fs } fails { cn.server.direct.Failure } {
+    let invalid = fail_with(400, "Invalid conversation engine")
+    if !has_members(value, 1) { fail invalid }
+    let .Some(engine) = voice_engine(cn.server.direct.json_text(value, "engine")) else { fail invalid }
+    let saved = try { write_engine(engine)? } catch { StoreFailed { .. } => fail fail_with(503, "Conversation engine could not be saved") }
+    if saved { .Some("{\"engine\":\"$engine\"}") } else { .None }
+}
+
+/// `PUT /api/speech/conversation/consent`; `false` is a 404, `true` a 204.
+pub fn put_consent(value: std.json.Value) -> bool needs { SpeechHost, std.sys.Fs } fails { cn.server.direct.Failure } {
+    let invalid = fail_with(400, "Invalid voice notice")
+    if !has_members(value, 2) { fail invalid }
+    let engine = cn.server.direct.json_text(value, "engine")
+    let known = false
+    for name in CONSENTS {
+        if name == engine { known = true }
+    }
+    let version = cn.server.direct.json_at(value, "version")
+    if !known || !(version.as_u64() == .Some(NOTICE_VERSION) || version.as_f64() == .Some(2.0)) { fail invalid }
+    try { write_consent(engine)? } catch { StoreFailed { .. } => fail fail_with(503, "Voice consent could not be saved") }
+}
+
+priv fn no_control(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) == 127 { return false }
+    }
+    true
+}
+
+/// A string member that may be absent; `.Err` when it is another type.
+priv fn text_member(value: std.json.Value, key: str) -> Result<Option<str>, bool> {
+    if value.get_view(key).is_none() { return .Ok(.None) }
+    match cn.server.direct.json_at(value, key).as_str() {
+        .Some(text) => .Ok(.Some(text.clone())),
+        .None => .Err(false),
+    }
+}
+
+/// `POST /api/speech/transcribe`
+pub fn post_transcribe(value: std.json.Value) -> str needs { SpeechHost, http.Client, std.sys.Random, std.sys.Clock } fails { cn.server.direct.Failure } {
+    let invalid = fail_with(400, "Failed to transcribe audio")
+    let encoded = cn.server.direct.json_text(value, "audioBase64")
+    let mime_type = cn.server.direct.json_text(value, "mimeType")
+    if encoded.is_empty() || mime_type.is_empty() || !no_control(mime_type) { fail invalid }
+    let .Ok(filename) = text_member(value, "filename") else { fail invalid }
+    let .Ok(language) = text_member(value, "language") else { fail invalid }
+    let .Ok(prompt) = text_member(value, "prompt") else { fail invalid }
+    let settings = try { speech_settings(true)? } catch { InvalidConfig { .. } => fail invalid }
+    if settings.api_key.is_none() { fail fail_with(503, NOT_CONFIGURED) }
+    let .Some(audio) = decode_audio(encoded) else { fail invalid }
+    let input = TranscribeInput { audio, mime_type, filename, language, prompt }
+    let result = try { transcribe(settings, input)? } catch {
+        err => fail provider_failure(err, "Failed to transcribe audio")
+    }
+    std.json.encode(result)
+}
+
+/// `POST /api/speech/synthesize/stream`
+pub fn post_synthesize(value: std.json.Value) -> Audio needs { SpeechHost, http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { cn.server.direct.Failure } {
+    let failed = "Failed to stream synthesized audio"
+    let invalid = fail_with(400, failed)
+    let text = cn.server.direct.json_text(value, "text").trim()
+    if text.is_empty() { fail invalid }
+    let .Ok(format) = text_member(value, "format") else { fail invalid }
+    if format is .Some(raw) && tts_format(raw).is_none() { fail invalid }
+    let live = false
+    if value.get_view("live").is_some() {
+        let .Some(flag) = cn.server.direct.json_at(value, "live").as_bool() else { fail invalid }
+        live = flag
+    }
+    let settings = try { speech_settings(false)? } catch { InvalidConfig { .. } => fail invalid }
+    try { synthesize(settings, text, format, live)? } catch { err => fail provider_failure(err, failed) }
+}
+
+pub fn synthesize(settings: SpeechSettings, text: str, format: Option<str>, live: bool) -> Audio needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } fails { ProviderError } {
+    if !uses_realtime_tts(settings.tts_model) { return synthesize_http(settings, text, format)? }
+    let speech = start_speech(settings, text)?
+    if live { return .Realtime { speech } }
+    let pcm: Vec<u8> = []
+    loop {
+        let .Ok(chunk) = speech_chunk(mut speech) else {
+            speech.close()
+            fail ProviderError.Upstream
+        }
+        let .Some(bytes) = chunk else { break }
+        for b in bytes { pcm.push(b) }
+    }
+    speech.close()
+    let .Some(bytes) = wav(24000, pcm) else { fail ProviderError.Upstream }
+    .Buffered { mime: "audio/wav", bytes }
+}
+
+pub fn Audio.mime(a: Audio) -> str {
+    match a {
+        .Upstream { mime, .. } => mime.clone(),
+        .Buffered { mime, .. } => mime.clone(),
+        .Realtime { .. } => "audio/pcm;rate=24000",
+    }
+}
+
+priv fn body_chunk(mut body: http.BodyHandle) -> Result<Option<Vec<u8>>, bool> needs { http.Client } {
+    loop {
+        let chunk = try { http.Client.read_body(mut body, 65536)? } catch { _ => return .Err(false) }
+        let http.ClientBodyChunk { data, done } = move chunk
+        if !data.is_empty() { return .Ok(.Some(data)) }
+        if done { return .Ok(.None) }
+    }
+}
+
+priv fn speech_chunk(mut speech: RealtimeSpeech) -> Result<Option<Vec<u8>>, bool> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    match move (try speech.next()) {
+        .Ok(chunk) => .Ok(chunk),
+        .Err(_) => .Err(false),
+    }
+}
+
+/// The next bytes of the body, `.None` at its end.
+pub fn Audio.next(mut a: Audio) -> Option<Vec<u8>> needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { ProviderError } {
+    let read: Result<Option<Vec<u8>>, bool> = .Ok(.None)
+    match move a {
+        .Buffered { mime, bytes } => {
+            if !bytes.is_empty() { read = .Ok(.Some(bytes)) }
+            a = .Buffered { mime, bytes: [] }
+        },
+        .Upstream { mime, body } => {
+            read = body_chunk(mut body)
+            a = .Upstream { mime, body }
+        },
+        .Realtime { speech } => {
+            read = speech_chunk(mut speech)
+            a = .Realtime { speech }
+        },
+    }
+    match move read {
+        .Ok(chunk) => chunk,
+        .Err(_) => fail ProviderError.Upstream,
+    }
+}
+
+pub fn Audio.close(move a: Audio) needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    match move a {
+        .Upstream { body, .. } => try { http.Client.close_body(move body)? } catch { _ => {} },
+        .Buffered { .. } => {},
+        .Realtime { speech } => speech.close(),
+    }
+}

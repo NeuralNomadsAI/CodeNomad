@@ -1,0 +1,44 @@
+// Structured provider error classification, and the breaker against repeating races.
+namespace cn.server.speech
+
+const BREAKER_LIMIT: u64 = 3
+const BREAKER_MS: u64 = 30000
+
+pub enum ErrorClass { BenignRace, Reconnectable, Fatal }
+
+/// An OpenAI Realtime error, from its structured `code` and `type` only.
+pub fn classify_openai(error: std.json.Value) -> ErrorClass {
+    let code = cn.server.direct.json_text(error, "code")
+    for benign in [
+        "response_cancel_not_active", "conversation_already_has_active_response", "input_audio_buffer_commit_empty",
+        "item_truncate_invalid_item_id",
+    ] {
+        if code == benign { return .BenignRace }
+    }
+    for transient in ["session_expired", "server_error", "service_unavailable", "overloaded", "rate_limit_exceeded", "timeout"] {
+        if code == transient { return .Reconnectable }
+    }
+    if cn.server.direct.json_is(error, "type", "server_error") { .Reconnectable } else { .Fatal }
+}
+
+/// A Gemini Live error payload, from its `status` and HTTP or gRPC `code`.
+pub fn classify_gemini(error: std.json.Value) -> EndReason {
+    let status = cn.server.direct.json_text(error, "status")
+    let code = cn.server.direct.json_at(error, "code").as_u64() ?? 0
+    let transient = status == "UNAVAILABLE" || status == "INTERNAL" || status == "DEADLINE_EXCEEDED"
+        || status == "ABORTED" || status == "RESOURCE_EXHAUSTED"
+        || code == 409 || code == 429 || code == 500 || code == 503 || code == 504
+    if transient { .ProviderDisconnected } else { .ProviderError }
+}
+
+/// A Gemini Live close code (0 for none). Only 1007, an invalid payload, is fatal.
+pub fn classify_gemini_close(code: u16) -> EndReason { if code == 1007 { .ProviderError } else { .ProviderDisconnected } }
+
+pub struct ErrorBreaker { hits: Vec<u64> = [] }
+
+/// Records one hit and says whether `BREAKER_LIMIT` hits fall within the window.
+pub fn ErrorBreaker.trip(mut b: ErrorBreaker, now_ms: u64) -> bool {
+    b.hits.retain { at => now_ms <= at + BREAKER_MS }
+    b.hits.push(now_ms)
+    b.hits.len() >= BREAKER_LIMIT
+}
