@@ -1,0 +1,232 @@
+namespace cn.client.history
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn window(rows: str) -> std.json.Value { json("{\"status\":\"window\",\"latest\":true,\"older\":null,\"newer\":null,\"messages\":[$rows]}") }
+
+priv fn latest() -> std.json.Value { json("{\"kind\":\"latest\"}") }
+
+priv fn around(id: str) -> std.json.Value { json("{\"kind\":\"around\",\"messageID\":\"$id\"}") }
+
+priv fn assistant(id: str, content: str) -> str { "{\"id\":\"$id\",\"type\":\"assistant\",\"time\":{\"completed\":1},\"content\":[$content]}" }
+
+priv fn text_part(text: str) -> str { "{\"type\":\"text\",\"text\":\"$text\"}" }
+
+priv fn read_tool(text: str) -> str {
+    "{\"type\":\"tool\",\"id\":\"call\",\"name\":\"read\",\"state\":{\"status\":\"completed\",\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}}"
+}
+
+priv fn decoded(rows: [str]) -> Vec<cn.client.Message> {
+    let out: Vec<cn.client.Message> = []
+    for row in rows {
+        let m: Option<cn.client.Message> = try decode_message(json(row.clone()))
+        if m is .Some(m) { out.push(m.clone()) }
+    }
+    out
+}
+
+priv fn plain(ids: [str]) -> Vec<cn.client.Message> {
+    [cn.client.Message { id: id.clone(), role: "assistant", completed: true, body: "body $id", usage: .None, parts: [] } for id in ids]
+}
+
+priv fn ids_of(rows: [cn.client.Message]) -> Vec<str> { [r.id.clone() for r in rows] }
+
+priv fn find(rows: [cn.client.Message], id: str) -> cn.client.Message {
+    for r in rows {
+        if r.id == id { return r.clone() }
+    }
+    plain([""])[0].clone()
+}
+
+priv fn fits(rows: [cn.client.Message]) -> bool {
+    let checked: Option<()> = try check(rows)
+    checked.is_some()
+}
+
+priv fn cursor_of(kind: str, id: str) -> str { "{\"kind\":\"$kind\",\"messageID\":\"$id\"}" }
+
+priv fn said(c: Option<std.json.Value>) -> str {
+    let .Some(v) = c else { return "" }
+    v.encode()
+}
+
+test "a running assistant page agrees with completion and idle" {
+    for (time, running) in [("{}", true), ("{\"completed\":null}", true), ("{\"completed\":2}", false)] {
+        let row = "{\"id\":\"a\",\"type\":\"assistant\",\"time\":$time,\"content\":[]}"
+        let page = decode(window(row))?
+        assert page.rows[0].completed != running && page.running == running
+        assert !decode(window("$row,{\"id\":\"done\",\"type\":\"idle\"}"))?.running
+    }
+}
+
+test "an assistant cost stands without tokens only when valid" {
+    for (cost, expected) in [("0.25", Option<f64>.Some(0.25)), ("-1", .None), ("\"0.25\"", .None), ("null", .None)] {
+        let row = decode_message(json("{\"id\":\"a\",\"type\":\"assistant\",\"time\":{\"completed\":1},\"cost\":$cost,\"content\":[]}"))?
+        let got: Option<f64> = if row.usage is .Some(u) { .Some(u.cost) } else { .None }
+        assert got == expected
+    }
+}
+
+test "shell rows decode into shell parts and bound within budget" {
+    let page = decode_target(window("{\"id\":\"run\",\"type\":\"shell\",\"command\":\"sleep 30\",\"status\":\"running\",\"time\":{\"created\":1000}},{\"id\":\"ok\",\"type\":\"shell\",\"command\":\"echo OK\",\"status\":\"exited\",\"exit\":0,\"output\":{\"output\":\"OK\\n\"},\"time\":{\"created\":2000,\"completed\":2200}},{\"id\":\"bad\",\"type\":\"shell\",\"command\":\"grep x\",\"status\":\"exited\",\"exit\":2,\"output\":{\"output\":\"none\\n\"},\"time\":{\"created\":3000,\"completed\":3400}},{\"id\":\"killed\",\"type\":\"shell\",\"command\":\"long\",\"status\":\"killed\",\"time\":{\"completed\":4100}},{\"id\":\"syn\",\"type\":\"synthetic\",\"text\":\"notice\"},{\"id\":\"idle\",\"type\":\"idle\"}"), latest())?
+    assert page.rows.len() == 6
+    let run = page.rows[0].clone()
+    assert run.role == "shell" && !run.completed && run.parts[0] is .Shell(s) && s.command == "sleep 30" && s.exit == .None && s.output == .None
+        && s.created == .Some(1000)
+    assert run.parts[0] is .Shell(s) && s.as_tool("run", .None).status == "running" && s.as_tool("run", .None).input.encode() == "{\"command\":\"sleep 30\"}"
+    let ok = page.rows[1].clone()
+    assert ok.completed && ok.parts[0] is .Shell(s) && s.exit == .Some(0) && s.as_tool("ok", .None).status == "completed"
+        && s.as_tool("ok", .None).output == "OK\n" && s.as_tool("ok", .None).ended == .Some(2200)
+    assert page.rows[2].parts[0] is .Shell(s) && s.as_tool("bad", .Some("Command exited with code 2")).status == "error"
+        && s.as_tool("bad", .Some("Command exited with code 2")).output == ""
+    assert page.rows[3].completed && page.rows[3].parts[0] is .Shell(s) && s.status == "killed"
+    for i in 4..6 { assert !page.rows[i].parts.view_of().any({ p => p is .Shell(_) }) }
+    let bounded = bound_message(ok, 512)
+    assert bounded.role == "shell" && !bounded.body.is_empty() && retained_bytes([bounded.clone()]) <= 512
+}
+
+test "a stored size leaves out the identity" {
+    for (row, without) in [
+        ("{\"id\":\"m\",\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"id\":\"inner\",\"text\":\"hi\"}],\"time\":{\"created\":1}}",
+            "{\"content\":[{\"type\":\"text\",\"id\":\"inner\",\"text\":\"hi\"}],\"time\":{\"created\":1}}"),
+        ("{\"id\":\"m\",\"content\":[]}", "{\"content\":[]}"),
+        ("{\"type\":\"user\",\"text\":\"t\"}", "{\"text\":\"t\"}"),
+    ] { assert stored_size(json(row))? == json(without).encode().len() }
+    let refused: Option<u64> = try stored_size(json("[\"not-an-object\"]"))
+    assert refused.is_none()
+}
+
+test "older pages keep complete tool text above the metadata budget" {
+    let output = std.text.repeat("x", 450 * 1024)
+    let rows = decoded([assistant("part_$i", read_tool(output)) for i in 0..6])
+    let resident: Vec<cn.client.Message> = [rows[5].clone()]
+    for i in 0..5 {
+        let at = 4 - i
+        resident = join([rows[at].clone(), rows[at + 1].clone()], resident)?
+    }
+    assert ids_of(resident) == ids_of(rows)
+    assert cn.client.content.tool_text_bytes(resident[0].parts) == 450 * 1024
+}
+
+test "a join keeps native order and takes the newer overlap" {
+    let b = plain(["y", "x", "w"])
+    b[0].body = "changed"
+    let merged = join(plain(["z", "y", "x"]), b)?
+    assert ids_of(merged) == ["z", "y", "x", "w"] && merged[1].body == "changed"
+}
+
+test "a broken overlap, duplicates and overflow fail closed" {
+    for (left, right) in [(["a", "b"], ["d", "e"]), (["a", "b"], ["b", "a"])] {
+        let joined: Option<Vec<cn.client.Message>> = try join(plain(left), plain(right))
+        assert joined.is_none()
+    }
+    let many = [cn.client.Message { id: "m$i", role: "user", completed: true, body: "x", usage: .None, parts: [] } for i in 0..MAX_ROWS + 1]
+    assert !fits(many)
+    let huge = plain(["a"])
+    huge[0].body = std.text.repeat("x", MAX_BYTES + 1)
+    assert !fits(huge)
+}
+
+test "a blocked or malformed window is a failure, not an empty page" {
+    for bad in [
+        "{\"status\":\"blocked\",\"reason\":\"anchor_missing\"}",
+        "{\"status\":\"window\",\"messages\":[],\"older\":null,\"newer\":null,\"latest\":false}",
+        "{\"status\":\"window\",\"messages\":[],\"older\":{\"kind\":\"before\",\"messageID\":\"../wrong\"},\"newer\":null,\"latest\":true}",
+    ] {
+        let page: Option<Page> = try decode(json(bad))
+        assert page.is_none()
+    }
+    let empty = decode(window(""))?
+    assert empty.rows.is_empty() && !empty.running
+}
+
+test "a heavy window trims around its anchor" {
+    let text = std.text.repeat("A", 100 * 1024)
+    let payload = window(std.text.join([assistant("msg_$i", text_part(text)) for i in 0..60], ","))
+    let tail = decode(payload)?
+    let first = tail.rows[0].id.clone()
+    assert tail.rows[tail.rows.len() - 1].id == "msg_59" && tail.rows.len() < 60 && tail.rows.len() >= 30
+    assert said(tail.older) == cursor_of("before", first) && tail.newer.is_none() && fits(tail.rows)
+
+    let oldest = decode_target(payload, json("{\"kind\":\"oldest\"}"))?
+    let last = oldest.rows[oldest.rows.len() - 1].id.clone()
+    assert oldest.rows[0].id == "msg_0" && oldest.older.is_none() && said(oldest.newer) == cursor_of("after", last) && fits(oldest.rows)
+
+    for (anchor, older, newer) in [("msg_59", true, false), ("msg_0", false, true), ("msg_30", true, true)] {
+        let page = decode_target(payload, around(anchor))?
+        assert find(page.rows, anchor).body == text && fits(page.rows)
+        assert page.older.is_some() == older && page.newer.is_some() == newer
+    }
+}
+
+test "tool JSON counts at its resident size" {
+    let items = std.text.join([("\"\"").clone() for _ in 0..10000], ",")
+    let rows = [assistant("tool_$i", "{\"type\":\"tool\",\"id\":\"call_$i\",\"name\":\"search\",\"state\":{\"status\":\"completed\",\"input\":{\"rows\":[$items]},\"content\":[]}}") for i in 0..50]
+    let page = decode_target(window(std.text.join(rows, ",")), around("tool_25"))?
+    assert find(page.rows, "tool_25").id == "tool_25" && page.rows.len() < 50 && page.older.is_some() && page.newer.is_some() && fits(page.rows)
+}
+
+test "reasoning-heavy windows keep the tail and restore the anchor" {
+    let thought = std.text.repeat("R", 90 * 1024)
+    let rows = [assistant("step-$i", "{\"type\":\"reasoning\",\"text\":\"$thought\"},${text_part("Reply")}") for i in 0..100]
+    let payload = window(std.text.join(rows, ","))
+    let tail = decode_target(payload, latest())?
+    assert tail.rows[tail.rows.len() - 1].id == "step-99" && tail.older.is_some() && tail.newer.is_none() && tail.rows.len() < 100 && fits(tail.rows)
+    let anchored = decode_target(payload, around("step-50"))?
+    assert find(anchored.rows, "step-50").parts[0] is .Reasoning(r) && r.text == thought
+    assert anchored.older.is_some() && anchored.newer.is_some() && fits(anchored.rows)
+}
+
+test "oversized messages stay valid text within budget" {
+    let crabs = std.text.repeat("\u{1F980}", 2_300_000)
+    let user = "{\"id\":\"u_big\",\"type\":\"user\",\"text\":\"$crabs\"}"
+    let page = decode(window(user))?
+    assert page.rows.len() == 1 && page.rows[0].body.len() <= MAX_BYTES && page.rows[0].body.len() % 4 == 0 && fits(page.rows)
+
+    let wide = std.text.repeat("\u{754C}", 3_000_000)
+    let page = decode(window(assistant("a_big", text_part(wide))))?
+    assert page.rows.len() == 1 && !page.rows[0].body.is_empty() && page.rows[0].body.len() % 3 == 0 && fits(page.rows)
+
+    // Free `idle` neighbours don't shrink the anchor's share.
+    let page = decode_target(window("{\"id\":\"i0\",\"type\":\"idle\"},$user,{\"id\":\"i1\",\"type\":\"idle\"}"), around("u_big"))?
+    assert find(page.rows, "u_big").body.len() > MAX_BYTES - 1024 && fits(page.rows)
+
+    // A continuation keeps the anchor beside its neighbour, so paging moves on.
+    let half = std.text.repeat("\u{E9}", 2_600_000)
+    let payload = json("{\"status\":\"window\",\"latest\":false,\"older\":null,\"newer\":{\"kind\":\"after\",\"messageID\":\"m_anchor\"},\"messages\":[{\"id\":\"m_older\",\"type\":\"user\",\"text\":\"$half\"},{\"id\":\"m_anchor\",\"type\":\"user\",\"text\":\"$half\"}]}")
+    let page = decode_target(payload, json(cursor_of("before", "m_anchor")))?
+    assert ids_of(page.rows) == ["m_older", "m_anchor"] && fits(page.rows)
+    let edged: Option<()> = try edge_page(page, [page.rows[1].clone()], .Before)
+    assert edged.is_some()
+}
+
+test "a tail page is turned chronological and survives one oversized message" {
+    let user = "{\"id\":\"msg_01\",\"type\":\"user\",\"text\":\"First\"}"
+    let third = "{\"id\":\"msg_03\",\"type\":\"user\",\"text\":\"Third\"}"
+    let tail = decode_tail_messages(json("{\"data\":[$third,{\"id\":\"msg_02\",\"type\":\"user\",\"text\":\"Second\"},$user],\"cursor\":{\"next\":\"c\"}}"), 12)?
+    assert ids_of(tail.rows) == ["msg_01", "msg_02", "msg_03"] && tail.has_older
+    let big = std.text.repeat("x", MESSAGE_BYTES)
+    let tail = decode_tail_messages(json("{\"data\":[$third,{\"id\":\"msg_02\",\"type\":\"user\",\"text\":\"$big\"},$user]}"), 12)?
+    assert ids_of(tail.rows) == ["msg_01", "msg_03"]
+    for (body, limit) in [("{\"data\":[$user,$user]}", 12u64), ("{\"data\":[$third,$user]}", 1u64)] {
+        let read: Option<Tail> = try decode_tail_messages(json(body), limit)
+        assert read.is_none()
+    }
+}
+
+test "a filtered window keeps the native part positions" {
+    let digest = std.text.repeat("a", 64)
+    let path = "/api/workspaces/ws1/session-media/ses1/m_filtered/12/0/$digest"
+    let row = decode_message(json("{\"id\":\"m_filtered\",\"type\":\"assistant\",\"time\":{\"completed\":20},\"priorTurnUsage\":{\"tokens\":{\"input\":100}},\"content\":[{\"type\":\"text\",\"text\":\"Answer\",\"partIndex\":7,\"textRunOrdinal\":2},{\"type\":\"tool\",\"id\":\"c\",\"name\":\"bash\",\"partIndex\":12,\"toolOrdinal\":4,\"state\":{\"status\":\"completed\",\"input\":{},\"content\":[{\"type\":\"file\",\"mime\":\"image/png\",\"uri\":\"$path\"}]}}]}"))?
+    assert row.parts.len() == 3 && row.parts[0] is .Text(t) && t.part_index == .Some(7) && t.text_run_ordinal == .Some(2)
+    assert row.parts[1] is .Tool(t) && t.part_index == .Some(12) && t.tool_ordinal == .Some(4) && t.pictures.len() == 1 && t.pictures[0].source is .Deferred(_)
+    assert row.parts[2] is .PriorUsage(p) && p.prior.input == 100
+}
+
+test "a staged undo cuts at its loaded message whatever the ids" {
+    let ids = ["msg_23a1", "msg_f001", "msg_23b1", "msg_b003", "msg_23c1"]
+    assert before_revert(ids, "msg_b003") == 3
+    // Outside the loaded page, OpenCode's id order decides.
+    let native = ["msg_23a1", "msg_23b1", "msg_23c1"]
+    assert before_revert(native, "msg_23b5") == 2 && before_revert(native, "msg_0") == 0 && before_revert(native, "msg_z") == 3
+}
