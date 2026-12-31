@@ -42,10 +42,11 @@ impl Backend {
         model_reference(&primary["model"])
     }
 
-    pub async fn default_model(&self, project: &Project, directory: Option<&str>) -> Option<Value> {
-        if let Some(model) = self.primary_agent_model(project, directory).await {
-            return Some(model);
-        }
+    pub async fn default_model_only(
+        &self,
+        project: &Project,
+        directory: Option<&str>,
+    ) -> Option<Value> {
         let mut request = self
             .client
             .get(format!(
@@ -66,11 +67,30 @@ impl Backend {
         model_reference(body.get("data").unwrap_or(&body))
     }
 
+    pub async fn default_model(&self, project: &Project, directory: Option<&str>) -> Option<Value> {
+        if let Some(model) = self.primary_agent_model(project, directory).await {
+            return Some(model);
+        }
+        self.default_model_only(project, directory).await
+    }
+
     pub async fn create_session_with_model(
         &self,
         project: &Project,
         title: &str,
         model: Option<&Value>,
+    ) -> Result<Session> {
+        self.create_session_with_selection(project, title, None, model, false)
+            .await
+    }
+
+    pub async fn create_session_with_selection(
+        &self,
+        project: &Project,
+        title: &str,
+        agent: Option<&str>,
+        model: Option<&Value>,
+        strict_selection: bool,
     ) -> Result<Session> {
         if title.trim().is_empty() || title.len() > 512 {
             return Err("session title required".into());
@@ -80,11 +100,17 @@ impl Backend {
             self.base, project.id
         );
         let mut body = json!({"title":title.trim(),"location":{"directory":project.path}});
+        if let Some(agent) = agent.map(str::trim).filter(|s| !s.is_empty()) {
+            body["agent"] = json!(agent);
+        }
         if let Some(model) = model {
             body["model"] = model.clone();
         }
         let mut response = self.client.post(&url).json(&body).send().await?;
-        if model.is_some() && response.status() == reqwest::StatusCode::BAD_REQUEST {
+        if !strict_selection
+            && model.is_some()
+            && response.status() == reqwest::StatusCode::BAD_REQUEST
+        {
             body.as_object_mut().map(|map| map.remove("model"));
             response = self.client.post(&url).json(&body).send().await?;
         }
@@ -122,6 +148,18 @@ impl Backend {
         directory: &str,
         model: Option<&Value>,
     ) -> Result<Session> {
+        self.create_untitled_session_with_selection(project, directory, None, model, false)
+            .await
+    }
+
+    pub async fn create_untitled_session_with_selection(
+        &self,
+        project: &Project,
+        directory: &str,
+        agent: Option<&str>,
+        model: Option<&Value>,
+        strict_selection: bool,
+    ) -> Result<Session> {
         let same_root = crate::server_path::same(&project.path, directory);
         let location = if same_root {
             project.path.as_str()
@@ -133,6 +171,9 @@ impl Backend {
             self.base, project.id
         );
         let mut body = json!({"location":{"directory":location}});
+        if let Some(agent) = agent.map(str::trim).filter(|s| !s.is_empty()) {
+            body["agent"] = json!(agent);
+        }
         if let Some(model) = model {
             body["model"] = model.clone();
         }
@@ -144,7 +185,10 @@ impl Backend {
             request.json(body)
         };
         let mut response = build(&body).send().await?;
-        if model.is_some() && response.status() == reqwest::StatusCode::BAD_REQUEST {
+        if !strict_selection
+            && model.is_some()
+            && response.status() == reqwest::StatusCode::BAD_REQUEST
+        {
             body.as_object_mut().map(|map| map.remove("model"));
             response = build(&body).send().await?;
         }
@@ -175,7 +219,14 @@ fn model_reference(data: &Value) -> Option<Value> {
     let provider = data["providerID"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 256)?;
-    Some(json!({"providerID": provider, "id": id}))
+    let mut value = json!({"providerID": provider, "id": id});
+    if let Some(variant) = data["variant"]
+        .as_str()
+        .filter(|s| !s.is_empty() && *s != "default" && s.len() <= 128)
+    {
+        value["variant"] = json!(variant);
+    }
+    Some(value)
 }
 
 pub(super) fn session(data: &Value, project: &Project) -> Result<Session> {

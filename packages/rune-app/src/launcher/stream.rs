@@ -183,6 +183,18 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
                     s.panel_scripts.attach(Some(&project));
                     s.panel_scripts.notes_changed(id);
                     relayed = true;
+                } else if matches!(
+                    event,
+                    codenomad_client::transport::WorkspaceEvent::AgentsChanged
+                ) && s.no_session_composer_active()
+                {
+                    s.composer.agents_refresh.changed();
+                } else if matches!(
+                    event,
+                    codenomad_client::transport::WorkspaceEvent::ProvidersChanged { .. }
+                ) && s.no_session_composer_active()
+                {
+                    s.composer.agents_refresh.models_changed();
                 }
             }
         }
@@ -271,6 +283,10 @@ pub(super) fn poll_catalogue_stream(s: &mut State, tx: &mut Tx) -> bool {
             .launcher()
             .is_some_and(|l| l.saved_server.is_some());
         let reconnected_or_overflow = generation % 2 == 1 && (generation != previous || overflow);
+        if reconnected_or_overflow && s.agent.is_none() && s.no_session_composer_active() {
+            let wake = s.wake.clone();
+            s.composer.pre_session.on_reconnect(wake);
+        }
         if (reconnected_or_overflow
             || other.contains(&codenomad_client::transport::WorkspaceEvent::DeviceRequestsChanged))
             && let Some(backend) = s.screen.launcher().and_then(|l| l.connection.as_ref())

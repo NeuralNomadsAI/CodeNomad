@@ -61,6 +61,7 @@ pub struct Owner {
     pub(super) agent_picker_id: Option<String>,
     pub(crate) agent_search: TextEdit,
     pub(crate) agents_refresh: super::agents_refresh::AgentsRefresh,
+    pub(crate) pre_session: super::pre_session::PreSession,
     pub(crate) thinking_picker: Option<usize>,
     pub(crate) model_picker_active: Option<usize>,
     pub(super) model_picker_id: Option<(String, String)>,
@@ -172,6 +173,7 @@ impl Default for Owner {
             agent_picker_id: None,
             agent_search: TextEdit::new(""),
             agents_refresh: Default::default(),
+            pre_session: Default::default(),
             thinking_picker: None,
             model_picker_active: None,
             model_picker_id: None,
@@ -482,6 +484,7 @@ impl Owner {
         self.agent_search = TextEdit::new("");
         self.thinking_picker = None;
         self.model_picker_active = None;
+        self.pre_session.close_picker();
         if self.shell_mode {
             self.shell_mode = false;
             self.mark_edited();
@@ -494,6 +497,7 @@ impl Owner {
         self.agent_search = TextEdit::new("");
         self.thinking_picker = None;
         self.model_picker_active = None;
+        self.pre_session.close_picker();
         self.resize_drag.cancel();
         self.resize_restore_ratio = None;
         self.aside.close_and_reset();

@@ -21,8 +21,9 @@ pub(crate) fn more_open(s: &State) -> bool {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     // A reconnection or a read in flight says nothing yet about who may be chosen.
-    let read = matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
-        && !s.agent.as_ref().is_some_and(crate::agent::Ui::refreshing);
+    let read = (s.agent.is_none() && s.no_session_composer_active())
+        || (matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+            && !s.agent.as_ref().is_some_and(crate::agent::Ui::refreshing));
     if read && s.composer.agent_picker.is_some() && !super::view::agent_menu_eligible(s) {
         s.composer.agent_picker = None;
         changed = true;

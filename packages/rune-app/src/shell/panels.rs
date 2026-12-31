@@ -442,12 +442,7 @@ impl Panels {
             changed = true;
         }
         s.composer.model_picker_active = None;
-        if let Some(agent) = s.agent.as_mut()
-            && agent.picker
-        {
-            agent.close_picker();
-            changed = true;
-        }
+        changed |= crate::composer::view::close_model_selector(s);
         changed |= crate::git::dismiss_placement_picker(s);
         if changed {
             tx.instant();

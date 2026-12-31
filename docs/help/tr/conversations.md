@@ -32,7 +32,7 @@ Göndermeden önce metnin üstündeki ekleri kontrol edin. Bir dosya reddedilirs
 
 ## Ajanı, modeli veya düşünme düzeyini değiştirin {#agent-model-thinking}
 
-Mesaj alanının altındaki seçicileri kullanın. İstediğiniz zaman değiştirebilirsiniz: seçim bir sonraki mesajınızdan itibaren geçerli olur ve konuşma geçmişiyle birlikte devam eder.
+Henüz hiç konuşma olmayan bir klasörde bile mesaj alanının altındaki seçicileri kullanın. İstediğiniz zaman değiştirebilirsiniz: ilk mesajınızdan önce seçim yeni konuşmaya uygulanır, mevcut bir konuşmada ise geçmişini koruyarak bir sonraki mesajınızdan itibaren geçerli olur.
 
 - **Ajan**: nasıl çalışacağı. Örneğin Plan ve Build birer ajandır.
 - **Model**: yalnızca [Sağlayıcılar](providers.md#models) bölümünde görünür bıraktığınız modeller listelenir.

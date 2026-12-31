@@ -32,7 +32,7 @@ Prüfen Sie vor dem Senden die Anhänge über Ihrem Text. Wird eine Datei abgele
 
 ## Agent, Modell oder Denken ändern {#agent-model-thinking}
 
-Verwenden Sie die Auswahlfelder unter dem Eingabefeld. Sie können sie jederzeit ändern: Die Wahl gilt ab Ihrer nächsten Nachricht, und die Unterhaltung läuft mit ihrem Verlauf weiter.
+Verwenden Sie die Auswahlfelder unter dem Eingabefeld, auch in einem Ordner noch ohne Unterhaltung. Sie können sie jederzeit ändern: Vor der ersten Nachricht gilt die Wahl für die neue Unterhaltung, in einer bestehenden Unterhaltung ab Ihrer nächsten Nachricht bei unverändertem Verlauf.
 
 - **Agent**: wie er arbeitet. Plan und Build sind zum Beispiel Agenten.
 - **Modell**: Es erscheinen nur die Modelle, die Sie unter [Anbieter](providers.md#models) sichtbar gelassen haben.

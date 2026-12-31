@@ -506,3 +506,72 @@ fn default_model_resolves_from_api_and_seeds_new_session_creation() {
         );
     });
 }
+
+#[test]
+fn create_untitled_session_with_selection_sends_agent_and_variant_and_is_strict() {
+    run(async {
+        let chosen = json!({
+            "providerID": "openai",
+            "id": "gpt-6.2-sol",
+            "variant": "high"
+        });
+        let server = Server::start(vec![
+            reply(
+                "POST /workspaces/workspace/instance/api/session",
+                Some(json!({
+                    "location": { "directory": "/trial" },
+                    "agent": "plan",
+                    "model": chosen
+                })),
+                200,
+                json!({
+                    "data": {
+                        "id": "ses-selected",
+                        "title": "",
+                        "location": { "directory": "/trial" }
+                    }
+                }),
+            ),
+            // Strict selection must reject HTTP 400 rather than retrying without the user's model.
+            reply(
+                "POST /workspaces/workspace/instance/api/session",
+                Some(json!({
+                    "location": { "directory": "/trial" },
+                    "agent": "plan",
+                    "model": chosen
+                })),
+                400,
+                json!({ "error": "model unavailable" }),
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let created = backend
+            .create_untitled_session_with_selection(
+                &project,
+                "/trial",
+                Some("plan"),
+                Some(&chosen),
+                true,
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.id, "ses-selected");
+        let rejected = backend
+            .create_untitled_session_with_selection(
+                &project,
+                "/trial",
+                Some("plan"),
+                Some(&chosen),
+                true,
+            )
+            .await
+            .err()
+            .unwrap();
+        assert!(rejected.is::<crate::catalog::CreateRejected>());
+    });
+}

@@ -104,6 +104,7 @@ impl State {
         self.composer.agent_search = TextEdit::new("");
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
+        self.composer.pre_session.close_picker();
         self.composer.device.cancel_pending_input();
         if let Some(a) = self.agent.as_mut() {
             a.close_picker();
@@ -237,7 +238,15 @@ impl State {
                     }
                 }),
             Editor::Agent => Some(&mut self.composer.agent_search),
-            Editor::Model => self.agent.as_mut().map(|a| &mut *a.search),
+            Editor::Model => {
+                if self.agent.is_some() {
+                    self.agent.as_mut().map(|a| &mut *a.search)
+                } else if self.no_session_composer_active() {
+                    Some(&mut self.composer.pre_session.search)
+                } else {
+                    None
+                }
+            }
             Editor::Composer => {
                 if self.composer_active() && !self.composer_editing_locked() {
                     self.composer.sync_draft_epoch(&self.draft);

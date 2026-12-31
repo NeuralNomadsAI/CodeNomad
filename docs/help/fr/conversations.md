@@ -32,7 +32,7 @@ Vérifiez les pièces jointes au-dessus de votre texte avant d’envoyer. Si un 
 
 ## Changer d’agent, de modèle ou de réflexion {#agent-model-thinking}
 
-Utilisez les sélecteurs sous le champ de message. Vous pouvez en changer à tout moment : le choix vaut dès votre prochain message, et la conversation continue avec son historique.
+Utilisez les sélecteurs sous le champ de message, y compris dans un dossier sans conversation. Vous pouvez en changer à tout moment : avant votre premier message le choix s’applique à la nouvelle conversation, et dans une conversation existante il vaut dès votre prochain message tout en gardant son historique.
 
 - **Agent** : sa façon de travailler. Plan et Build, par exemple, sont des agents.
 - **Modèle** : seuls apparaissent ceux que vous avez gardés visibles dans [Fournisseurs](providers.md#models).
