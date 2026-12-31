@@ -1,0 +1,268 @@
+/// Steps of a plan: their versions, the links between them and what the user edits in them.
+namespace cn.missions
+
+/// A step to add or change. One done by a sub-Mission can come with what to change in it and a partial profiles patch;
+/// without the ID of its sub-Mission, it creates it.
+pub struct Change {
+    pub step: Step
+    pub part: Option<Edit> = .None
+    pub profiles: Option<std.json.Value> = .None
+}
+
+/// A version of a step, and the plan revisions that added the step and this version.
+@derive(Eq)
+pub struct Version { pub added: i64, pub plan: i64, pub step: Step }
+
+/// Retires steps, then adds or changes others, together or not at all. Each one opens a plan revision. A retired key
+/// never comes back; attempts and earlier revisions keep the step.
+pub fn Store.change_plan(s: Store, mission: str, set: Vec<Step>, retire: Vec<str>, now: i64) -> i64
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    s.change_parts(mission, [Change { step: step.clone() } for step in set], retire, .None, ProfileDefaults {}, now)?
+}
+
+pub fn Store.change_parts(
+    s: Store, mission: str, set: Vec<Change>, retire: Vec<str>, reason: Option<str>, defaults: ProfileDefaults, now: i64,
+) -> i64 needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let owner = read_mission(s.db, mission)?
+        let plan = owner.plan
+        for key in retire {
+            plan += 1
+            revise(s.db, mission, key, .None, plan, now)?
+        }
+        for change in set {
+            plan += 1
+            let step = change.step.clone()
+            if change.part is .Some(part) {
+                if change.step.kind is .Mission(id) {
+                    if id.is_empty() {
+                        step.kind = .Mission(add_child(s.db, owner, part, change.profiles, defaults, now)?)
+                    } else {
+                        change_child(s.db, id, part, change.profiles, now)?
+                    }
+                }
+            }
+            revise(s.db, mission, step.key, .Some(step.encode()), plan, now)?
+        }
+        check_links(read_plan(s.db, mission, plan)?)?
+        let why = if reason is .Some(r) { r.trim() } else { "" }
+        if plan > owner.plan && !why.is_empty() {
+            let _ = run(s.db, "INSERT OR REPLACE INTO plan_note (mission, plan, reason, at) VALUES (?1, ?2, ?3, ?4)",
+                [t(mission), n(plan), t(why), n(now)])?
+        }
+        set_plan(s.db, mission, plan, now)?
+        plan
+    }?
+}
+
+/// The plan as it stood at `revision`, in the order its steps were added.
+pub fn Store.plan(s: Store, mission: str, revision: i64) -> Vec<Step> needs { cn.sqlite.Sqlite } fails { Error } {
+    read_plan(s.db, mission, revision)?
+}
+
+priv fn read_plan(db: cn.sqlite.Db, mission: str, revision: i64) -> Vec<Step> needs { cn.sqlite.Sqlite } fails { Error } {
+    [v.step.clone() for v in versions_at(db, mission, revision, false)?]
+}
+
+/// The steps of the plan at `revision`, or with `retired` the last version of every step it ever held.
+priv fn versions_at(db: cn.sqlite.Db, mission: str, revision: i64, retired: bool) -> Vec<Version>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let inside = if retired { " AND spec IS NOT NULL" } else { "" }
+    let out: Vec<Version> = []
+    for r in rows(db, """
+        SELECT added, plan, spec FROM (
+          SELECT plan, spec, min(plan) OVER (PARTITION BY key) AS added,
+            row_number() OVER (PARTITION BY key ORDER BY plan DESC) AS age
+          FROM step WHERE mission = ?1 AND plan <= ?2$inside
+        ) WHERE age = 1 AND spec IS NOT NULL ORDER BY added
+        """, [t(mission), n(revision)])? {
+        out.push(Version { added: r.int(0)?, plan: r.int(1)?, step: Step.decode(r.text(2)?)? })
+    }
+    out
+}
+
+/// Every version of each step, oldest first.
+priv fn step_versions(db: cn.sqlite.Db, mission: str) -> Map<str, Vec<Version>> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Map<str, Vec<Version>> = Map.new()
+    for r in rows(db, "SELECT plan, spec FROM step WHERE mission = ?1 AND spec IS NOT NULL ORDER BY key, plan",
+        [t(mission)])? {
+        let step = Step.decode(r.text(1)?)?
+        out.push_entry(step.key.clone(), Version { added: 0, plan: r.int(0)?, step })
+    }
+    out
+}
+
+/// Saves one version of a step. No spec retires it.
+priv fn revise(db: cn.sqlite.Db, mission: str, key: str, spec: Option<str>, plan: i64, now: i64)
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    // What a fresh launch cleared can come back: the results under that key belong to an earlier launch.
+    let current = first(db, """
+        SELECT spec, at <= (SELECT coalesce(max(started), -1) FROM pass WHERE mission = ?1 AND fresh)
+        FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1
+        """, [t(mission), t(key)])?
+    if current is .Some(r) {
+        if r.opt_text(0)?.is_none() && (!r.bool(1)? || spec.is_none()) {
+            fail .Conflict("Step $key was retired; add a new one")
+        }
+    } else if spec.is_none() { fail .NotFound("Step $key") }
+    if spec.is_none() && holds(db, """
+        SELECT EXISTS (SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass
+          WHERE pass.mission = ?1 AND attempt.step = ?2 AND attempt.ended IS NULL)
+        """, [t(mission), t(key)])? {
+        fail .Conflict("Step $key is still open: report it before retiring it")
+    }
+    let _ = run(db, "INSERT INTO step (mission, key, plan, spec, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        [t(mission), t(key), n(plan), ot(spec), n(now)])?
+}
+
+/// Every link leads to a step of the plan, and following them never comes back to the start.
+priv fn check_links(steps: Vec<Step>) fails { Error } {
+    let left: Set<str> = Set.new()
+    for step in steps { let _ = left.insert(step.key.clone()) }
+    for step in steps {
+        if step.key.trim().is_empty() || step.round == 0 { fail .Conflict("A step needs a key, and rounds start at 1") }
+        for key in step.blocked_by {
+            if !left.contains(key) { fail .Conflict("Step ${step.key} waits for $key, which is not in the plan") }
+        }
+    }
+    while !left.is_empty() {
+        let blocked: Vec<str> = []
+        for step in steps {
+            if left.contains(step.key) && step.blocked_by.any({ key => left.contains(key) }) {
+                blocked.push(step.key.clone())
+            }
+        }
+        if blocked.len() == left.len() {
+            fail .Conflict("These steps wait for each other: ${std.text.join(blocked, ", ")}. Add new steps for the next round instead")
+        }
+        left = Set.new()
+        for key in blocked { let _ = left.insert(key.clone()) }
+    }
+}
+
+/// Clears the plan of what earlier launches finished, so a fresh one only finds what they left to do. Their attempts
+/// keep the whole story.
+priv fn clear_finished(db: cn.sqlite.Db, mission: str, last: Pass, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let plan = read_mission(db, mission)?.plan
+    let attempts = live(db, mission, last)?
+    let newest = latest(attempts)
+    let steps = read_plan(db, mission, plan)?
+    let done: Set<str> = Set.new()
+    for step in steps {
+        // The parts of a Mission stay, whatever they did last time.
+        if !step.kind.is_task() { continue }
+        if newest.lookup(step.key) is .Some(i) {
+            if attempts[i].state == .Succeeded { let _ = done.insert(step.key.clone()) }
+        }
+    }
+    for step in steps {
+        let left = step.blocked_by.filter { key => !done.contains(key) }
+        let gone = done.contains(step.key)
+        if !gone && left.len() == step.blocked_by.len() { continue }
+        let spec: Option<str> = if gone { .None } else { .Some(Step { blocked_by: left, ..step.clone() }.encode()) }
+        plan += 1
+        revise(db, mission, step.key, spec, plan, now)?
+    }
+    set_plan(db, mission, plan, now)?
+}
+
+/// How many steps `plan` holds at `revision`.
+pub fn Store.plan_size(s: Store, mission: str, revision: i64) -> i64 needs { cn.sqlite.Sqlite } fails { Error } {
+    // With max(), SQLite takes the other columns from the row that holds it.
+    one(s.db, """
+        SELECT count(*) FROM (SELECT spec IS NOT NULL AS kept, max(plan) FROM step
+          WHERE mission = ?1 AND plan <= ?2 GROUP BY key) WHERE kept
+        """, [t(mission), n(revision)])?.int(0)?
+}
+
+/// When each step was added and last changed.
+pub fn Store.step_times(s: Store, mission: str) -> Map<str, (i64, i64)> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Map<str, (i64, i64)> = Map.new()
+    for r in rows(s.db, "SELECT key, min(at), max(at) FROM step WHERE mission = ?1 GROUP BY key", [t(mission)])? {
+        out.insert(r.text(0)?, (r.int(1)?, r.int(2)?))
+    }
+    out
+}
+
+/// Updates an upcoming task step (`pending` or `ready`) in a new plan revision.
+pub fn Store.edit_step(s: Store, mission: str, seen: Option<i64>, key: str, edit: StepEdit, now: i64) -> i64
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let current = read_mission(s.db, mission)?
+        if (seen ?? current.revision) != current.revision { fail .Stale }
+        if edit.title.is_none() && edit.brief.is_none() && edit.role.is_none() { fail .Invalid("Empty step edit") }
+        let .Some(old) = read_plan(s.db, mission, current.plan)?.find({ step => step.key == key }) else {
+            fail .NotFound("Step $key")
+        }
+        let .Task { role, brief } = old.kind else {
+            fail .Conflict("Step $key is a sub-Mission; edit the sub-Mission instead")
+        }
+        let last = column(s.db, "SELECT id FROM pass WHERE mission = ?1 ORDER BY number DESC LIMIT 1", [t(mission)])?
+        if !last.is_empty() {
+            if live(s.db, mission, read_pass(s.db, last[0])?)?.any({ a => a.step == key }) {
+                fail .Conflict("Step $key already started and cannot be edited")
+            }
+        }
+        let title = if edit.title is .Some(title) { title.trim() } else { old.title.clone() }
+        if edit.title.is_some() && title.is_empty() { fail .Invalid("Step title cannot be empty") }
+        if edit.role is .Some(next) {
+            if !has_role(current.playbook, next) {
+                fail .Invalid("The ${current.playbook} playbook has no role $next")
+            }
+        }
+        let kind: StepKind = .Task { role: edit.role.clone() ?? role.clone(), brief: edit.brief.clone() ?? brief.clone() }
+        let next = Step { title, kind, ..old.clone() }
+        if next == old { current.plan } else {
+            let plan = current.plan + 1
+            revise(s.db, mission, key, .Some(next.encode()), plan, now)?
+            set_plan(s.db, mission, plan, now)?
+            if open_pass_id(s.db, mission)?.is_some() {
+                let _ = run(s.db, "INSERT OR REPLACE INTO pending_step_edit (mission, key, at) VALUES (?1, ?2, ?3)",
+                    [t(mission), t(key), n(now)])?
+            }
+            plan
+        }
+    }?
+}
+
+/// The steps the user changed since the coordinator last heard of them.
+priv fn pending_edits(db: cn.sqlite.Db, mission: str) -> Vec<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    column(db, "SELECT key FROM pending_step_edit WHERE mission = ?1 ORDER BY at, key", [t(mission)])?
+}
+
+priv fn clear_edits(db: cn.sqlite.Db, mission: str) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(db, "DELETE FROM pending_step_edit WHERE mission = ?1", [t(mission)])?
+}
+
+pub fn Store.plan_note(s: Store, mission: str, plan: i64) -> Option<PlanNote> needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(r) = first(s.db, "SELECT plan, reason, at FROM plan_note WHERE mission = ?1 AND plan = ?2",
+        [t(mission), n(plan)])? else { return .None }
+    .Some(PlanNote { plan: r.int(0)?, reason: r.text(1)?, at: r.int(2)? })
+}
+
+/// The prompt an attempt was started with, kept as it was.
+pub fn Store.attempt_assignment(s: Store, attempt: i64) -> Option<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    head(column(s.db, "SELECT assignment FROM attempt_assignment WHERE attempt = ?1", [n(attempt)])?)
+}
+
+/// The agent and model an attempt was started with. None for one older than this table.
+pub fn Store.attempt_profile(s: Store, attempt: i64) -> Option<Execution> needs { cn.sqlite.Sqlite } fails { Error } {
+    let found = column(s.db, "SELECT profile FROM attempt_profile WHERE attempt = ?1", [n(attempt)])?
+    if found.is_empty() { .None } else { .Some(read_json<Execution>(found[0])?) }
+}
+
+/// What every attempt of a Mission was started with.
+priv struct Frozen { priv words: Map<i64, str>, priv profiles: Map<i64, Execution> }
+
+priv fn frozen(db: cn.sqlite.Db, mission: str) -> Frozen needs { cn.sqlite.Sqlite } fails { Error } {
+    let out = Frozen { words: Map.new(), profiles: Map.new() }
+    for r in rows(db, """
+        SELECT a.id, w.assignment, e.profile FROM attempt a JOIN pass p ON p.id = a.pass
+        LEFT JOIN attempt_assignment w ON w.attempt = a.id LEFT JOIN attempt_profile e ON e.attempt = a.id
+        WHERE p.mission = ?1
+        """, [t(mission)])? {
+        if r.opt_text(1)? is .Some(words) { out.words.insert(r.int(0)?, words.clone()) }
+        if r.opt_text(2)? is .Some(raw) { out.profiles.insert(r.int(0)?, read_json<Execution>(raw)?) }
+    }
+    out
+}

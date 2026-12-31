@@ -1,0 +1,200 @@
+namespace cn.missions
+
+fn defaults_of(raw: str) -> ProfileDefaults { parse_profile_defaults(.Some(json(raw))) }
+fn role_of(p: Profiles, role: str) -> Execution { p.roles.lookup(role) ?? Execution {} }
+fn model_choice(id: str) -> Choice<ModelId> { .Value(ModelId { provider: "p", id: id.clone() }) }
+
+fn choice_for(role: str, own: ExecutionChoice) -> ProfileChoices {
+    let out = ProfileChoices {}
+    out.roles.insert(role.clone(), own.clone())
+    out
+}
+
+/// Runs one tool call with these defaults.
+fn call_with(s: Store, tool: str, arguments: str, defaults: ProfileDefaults, now: i64) -> std.json.Value
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    act(s, "ses_1", Action.decode(tool, json(arguments))?, defaults, now)?
+}
+
+/// The sub-Mission that does this step.
+fn child_of(s: Store, parent: str, key: str) -> Mission needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(step) = planned(s, parent)?.find({ step => step.key == key }) else { fail .NotFound("Step $key") }
+    let .Mission(id) = step.kind else { fail .Invalid("Not a sub-Mission") }
+    s.mission(id)?
+}
+
+/// Launches a Mission by hand and gives it the conversation created for it.
+fn own_session(s: Store, mission: str) -> str needs { cn.sqlite.Sqlite } fails { Error } {
+    let pass = launched_now(s, mission, 4)?
+    s.give_session(pass.id, session_id(pass.id))?
+    session_id(pass.id)
+}
+
+test "each field resolves alone, from the Mission to the scenario to the global defaults" {
+    // `custom` stands for `all` when there is no `all`.
+    let defaults = defaults_of("[{\"template\":\"custom\",\"profiles\":{\"coordinator\":{\"agent\":\"build\",\"model\":{\"providerID\":\"p\",\"id\":\"m1\",\"variant\":\"low\"}},\"roles\":{\"specialist\":{\"agent\":\"general\",\"model\":{\"providerID\":\"p\",\"id\":\"m2\"},\"variant\":\"medium\"}}}},{\"template\":\"debug\",\"profiles\":{\"coordinator\":{\"agent\":\"plan\"},\"roles\":{\"implementer\":{\"variant\":null},\"validator\":{\"model\":{\"providerID\":\"p\",\"id\":\"m2\"}}}}}]")
+    let own = choice_for("validator", ExecutionChoice { model: model_choice("m2") })
+    let first = resolve_profiles("debug", defaults, own)
+    assert first.coordinator == profile("plan", "m1", .Some("low"))
+    // An explicit null variant drops the global one without clearing the inherited model.
+    assert role_of(first, "implementer") == profile("general", "m2", .None)
+    assert role_of(first, "validator") == profile("general", "m2", .Some("medium"))
+
+    // New global defaults reach what inherits, and leave explicit choices.
+    let moved = defaults_of("[{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"agent\":\"build\",\"model\":{\"providerID\":\"p\",\"id\":\"m3\"},\"variant\":\"high\"},\"roles\":{\"specialist\":{\"agent\":\"general\",\"model\":{\"providerID\":\"p\",\"id\":\"m3\"},\"variant\":\"xhigh\"}}}},{\"template\":\"debug\",\"profiles\":{\"coordinator\":{\"agent\":\"plan\"}}}]")
+    let second = resolve_profiles("debug", moved, own)
+    assert second.coordinator.model == Option<Model>.Some(model_ref("m3", .Some("high")))
+    assert role_of(second, "validator").model == Option<Model>.Some(model_ref("m2", .Some("xhigh")))
+}
+
+test "the arms of a comparison never inherit the global model" {
+    let defaults = defaults_of("[{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"agent\":\"build\",\"model\":{\"providerID\":\"p\",\"id\":\"judge\"},\"variant\":\"high\"},\"roles\":{\"specialist\":{\"agent\":\"general\",\"model\":{\"providerID\":\"p\",\"id\":\"shared\"},\"variant\":\"low\"}}}}]")
+    let empty = resolve_profiles("compare", defaults, ProfileChoices {})
+    assert role_of(empty, "model-a").model == .None && role_of(empty, "model-b").model == .None
+    assert role_of(empty, "comparator") == profile("general", "judge", .Some("high"))
+    assert (try check("compare", empty)) is .Err(_)
+    let own = choice_for("model-a", ExecutionChoice { model: model_choice("a") })
+    own.roles.insert("model-b", ExecutionChoice { model: model_choice("b") })
+    let resolved = resolve_profiles("compare", defaults, own)
+    assert role_of(resolved, "model-a") == profile("general", "a", .Some("low"))
+    check("compare", resolved)?
+}
+
+test "the global defaults are `all`, or `custom` when `all` cannot be read" {
+    let both = defaults_of("[{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"agent\":\"build\"}}},{\"template\":\"custom\",\"profiles\":{\"coordinator\":{\"agent\":\"plan\"}}}]")
+    assert both.all.coordinator.agent == .Value("build")
+    assert (both.scenarios.lookup("custom") ?? ProfileChoices {}).coordinator.agent == .Value("plan")
+    let bad = defaults_of("[{\"template\":\"all\",\"profiles\":\"bad\"},{\"template\":\"custom\",\"profiles\":{\"coordinator\":{\"agent\":\"plan\"}}}]")
+    assert bad.all.coordinator.agent == .Value("plan") && !bad.scenarios.contains("custom")
+}
+
+test "a partial patch clears the variant with the model and ignores a null role" {
+    let current = with_role("specialist", profile("general", "m2", .Some("medium")))
+    current.coordinator = profile("build", "m1", .Some("high"))
+    let choices = choice_for("specialist", ExecutionChoice { agent: .Value("general"), model: model_choice("m2"), variant: .Value("medium") })
+    choices.coordinator = ExecutionChoice { agent: .Value("build"), model: model_choice("m1"), variant: .Value("high") }
+    let patch = json("{\"coordinator\":{\"model\":null,\"variant\":\"high\"},\"roles\":{\"specialist\":{\"model\":{\"providerID\":\"p\",\"id\":\"m2\"}}}}")
+    let (next, own) = merge_partial_profiles("custom", current, patch, .Some(choices))?
+    let own = own ?? ProfileChoices {}
+    assert next.coordinator.model == .None && own.coordinator.model == .Default && own.coordinator.variant == .Default
+    assert role_of(next, "specialist").model == Option<Model>.Some(model_ref("m2", .Some("medium")))
+    let (kept, _) = merge_partial_profiles("custom", next, json("{\"roles\":{\"specialist\":null}}"), .Some(own))?
+    assert role_of(kept, "specialist") == role_of(next, "specialist")
+    assert choices_from_partial_json("custom", json("{\"roles\":{\"specialist\":null}}"))? == ProfileChoices {}
+}
+
+test "a conversation is the Mission's own when made for it and used by no other" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let owned = s.create(NewMission {}, 1)?.id
+            assert !s.dedicated_session(owned)?
+            let made = own_session(s, owned)?
+            assert s.dedicated_session(owned)?
+            assert !s.dedicated_session(s.create(NewMission { session: .Some("ses_user") }, 3)?.id)?
+            // Even a draft, or a Mission that ended, counts as another.
+            let other = s.create(NewMission { session: .Some(made.clone()) }, 4)?.id
+            assert !s.dedicated_session(owned)? && !s.dedicated_session(other)?
+            let _ = s.close_pass(launched_now(s, other, 4)?.id, .Completed, "", .Completed, 5)?
+            assert !s.dedicated_session(owned)?
+            let _ = s.remove(other, 5)?
+            assert s.dedicated_session(owned)?
+        }?
+    }
+}
+
+test "a plan sets the profiles of sub-Missions field by field" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let defaults = defaults_of("[{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"agent\":\"build\",\"model\":{\"providerID\":\"p\",\"id\":\"coord\"},\"variant\":\"low\"},\"roles\":{\"specialist\":{\"agent\":\"general\",\"model\":{\"providerID\":\"p\",\"id\":\"task\"},\"variant\":\"medium\"}}}},{\"template\":\"debug\",\"profiles\":{\"roles\":{\"diagnostician\":{\"model\":{\"providerID\":\"p\",\"id\":\"diag\"},\"variant\":\"high\"}}}}]")
+            let id = launched_as(s, "debug", resolve_profiles("debug", defaults, ProfileChoices {}))?.mission
+            // The same playbook inherits the roles of the parent; another one uses the defaults of its scenario.
+            let set = "{\"key\":\"same\",\"title\":\"Same\",\"brief\":\"B\",\"playbook\":\"debug\",\"profiles\":{\"roles\":{\"diagnostician\":{\"agent\":\"plan\"}}}},{\"key\":\"other\",\"title\":\"Other\",\"brief\":\"B\",\"playbook\":\"wayfinder\",\"profiles\":{\"coordinator\":{\"agent\":\"build\"}}},${task_of("work", "B", "diagnostician", "")}"
+            let _ = call_with(s, "plan", "{\"set\":[$set]}", defaults, 3)?
+            assert role_of(child_of(s, id, "same")?.profiles, "diagnostician") == profile("plan", "diag", .Some("high"))
+            let other = child_of(s, id, "other")?.profiles
+            assert other.coordinator.model == Option<Model>.Some(model_ref("coord", .Some("low")))
+            assert !other.roles.contains("diagnostician")
+            // What the patch omits stays.
+            let patch = "{\"set\":[{\"key\":\"same\",\"profiles\":{\"roles\":{\"diagnostician\":{\"model\":{\"providerID\":\"p\",\"id\":\"diag2\"}}}}}]}"
+            let _ = call_with(s, "plan", patch, defaults, 4)?
+            assert role_of(child_of(s, id, "same")?.profiles, "diagnostician") == profile("plan", "diag2", .None)
+
+            // An attempt keeps the profile it started with.
+            let started = call_with(s, "start", start_of("work"), defaults, 5)?
+            assert at(started, "profile.agent") == "\"general\"" && at(started, "profile.model.id") == "\"diag\""
+            let changed_to = with_role("diagnostician", profile("other", "changed", .Some("low")))
+            let _ = s.edit(id, .None, Edit { profiles: .Some(changed_to) }, 6)?
+            let linked = call_with(s, "start", "{\"step\":\"work\",\"session\":\"ses_worker\"}", defaults, 7)?
+            assert at(linked, "already_started") == "true" && at(linked, "profile") == at(started, "profile")
+        }?
+    }
+}
+
+test "an attempt started without a profile keeps none" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = launched_as(s, "custom", Profiles {})?.mission
+            let _ = call(s, "ses_1", "plan", "{\"set\":[${task_of("work", "B", "specialist", "")}]}", 3)?
+            assert at(call(s, "ses_1", "start", start_of("work"), 4)?, "profile") == ""
+            let later = with_role("specialist", profile("general", "later", .Some("high")))
+            let _ = s.edit(id, .None, Edit { profiles: .Some(later) }, 5)?
+            let linked = call(s, "ses_1", "start", "{\"step\":\"work\",\"session\":\"ses_worker\"}", 6)?
+            assert at(linked, "already_started") == "true" && at(linked, "profile") == ""
+        }?
+    }
+}
+
+test "a Mission saved without choices keeps its profiles" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let profiles = Profiles { coordinator: profile("build", "old", .Some("high")) }
+            let mission = s.create(NewMission { playbook: "custom", profiles: profiles.clone() }, 1)?
+            assert s.profile_choices(mission.id)? == .None
+            let doc = read_doc(s, mission.id)?
+            assert at(doc, "profiles") == std.json.encode(profiles) && at(doc, "profileChoices") == ""
+            assert at(doc, "coordinatorDedicated") == "false" && at(doc, "coordinatorSyncPending") == "false"
+        }?
+    }
+}
+
+test "a new coordinator profile is applied to the Mission's own conversation" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = s.create(NewMission { playbook: "custom" }, 1)?.id
+            let _ = own_session(s, id)?
+            let before = s.mission(id)?.revision
+            let edit = Edit {
+                profiles: .Some(Profiles { coordinator: profile("build", "m1", .None) }),
+                profile_choices: .Some(.Some(ProfileChoices {})), sync_coordinator: .Some(true),
+            }
+            assert s.edit(id, .None, edit, 3)?.revision == before + 1
+            let .Some(sync) = s.coordinator_sync(id)? else { fail Error.Stale }
+            assert sync.agent == Option<str>.Some("build") && sync.model == Option<Model>.Some(model_ref("m1", .None))
+            // One applied late must not forget a newer one.
+            let _ = s.edit(id, .None, Edit { sync_coordinator: .Some(true) }, 3)?
+            s.clear_coordinator_sync(id, sync.generation)?
+            assert s.coordinator_sync(id)?.is_some()
+            let _ = s.edit(id, .None, Edit { sync_coordinator: .Some(false) }, 4)?
+            assert s.coordinator_sync(id)?.is_none()
+        }?
+    }
+}
+
+test "a plan that changes the coordinator of a sub-Mission queues it once" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = running(s, true)?.mission
+            let set = "{\"set\":[{\"key\":\"child\",\"title\":\"Child\",\"brief\":\"B\",\"playbook\":\"custom\"}]}"
+            let _ = call(s, "ses_1", "plan", set, 3)?
+            let child = child_of(s, id, "child")?.id
+            assert s.profile_choices(child)? == Option<ProfileChoices>.Some(ProfileChoices {})
+            let _ = own_session(s, child)?
+            let before = s.mission(child)?.revision
+            let _ = call(s, "ses_1", "plan", "{\"set\":[{\"key\":\"child\",\"profiles\":{\"coordinator\":{\"agent\":\"plan\"}}}]}", 5)?
+            assert s.mission(child)?.revision == before + 1 && s.coordinator_sync(child)?.is_some()
+            // A change of roles alone leaves it queued.
+            let _ = call(s, "ses_1", "plan", "{\"set\":[{\"key\":\"child\",\"profiles\":{\"roles\":{\"specialist\":{\"agent\":\"general\"}}}}]}", 6)?
+            assert s.coordinator_sync(child)?.is_some()
+        }?
+    }
+}

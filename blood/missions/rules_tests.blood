@@ -1,0 +1,179 @@
+namespace cn.missions
+
+priv const HOUR: i64 = 3_600_000
+
+fn every_hour(id: str) -> Rule {
+    Rule {
+        id: id.clone(), name: "Hourly", kind: .Mission, trigger: .Every { every: "1 hour", tz: .None },
+        conditions: [json("{\"kind\":\"files-changed\",\"paths\":[\"a\"]}")],
+    }
+}
+
+fn json(raw: str) -> std.json.Value {
+    let .Ok(v) = try read_json<std.json.Value>(raw) else { return .Null }
+    v
+}
+
+fn changed(seen: i64) -> Look { .Changed { seen: [int(seen)], event: .Some("EVENT") } }
+fn same(seen: i64) -> Look { .Unchanged([int(seen)]) }
+
+/// The first rule due at `now`.
+fn due_at(s: Store, now: i64) -> Scheduled needs { cn.sqlite.Sqlite } fails { Error } { s.due(now)?[0].1.clone() }
+
+/// Each due date is used once, whatever it leads to, and the Mission waits for the next one between two launches.
+test "a calendar launches each date once" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let mission = s.create(NewMission { session: .Some("ses_1"), calendar: [every_hour("hourly")] }, 0)?
+            assert mission.status == .Idle && s.due(HOUR - 1)?.is_empty()
+            let first = due_at(s, HOUR)?
+            assert s.tick(first, .Unread, HOUR)? == Option<TickOutcome>.Some(.Unread)
+            // A second server, or a late task, holds the same date.
+            assert s.tick(first, changed(1), HOUR)? == .None
+            let _ = s.tick(due_at(s, 2 * HOUR)?, same(1), 2 * HOUR)?
+            let third = due_at(s, 3 * HOUR)?
+            assert third.seen == [int(1)]
+            assert s.tick(third, changed(2), 3 * HOUR)? == Option<TickOutcome>.Some(.Fired)
+            let .Some(pass) = s.current_pass(mission.id)? else { fail Error.Stale }
+            assert s.prepare_opening(pass.id, "ses_1", "s0", 3 * HOUR)?.text.contains("EVENT")
+
+            // Still running at the next dates: they wait for its end, then count once.
+            assert s.due(5 * HOUR)?.is_empty()
+            assert s.tick(third, changed(3), 5 * HOUR)? == .None
+            let _ = s.close_pass(pass.id, .Failed, "", .Failed, 5 * HOUR)?
+            assert s.mission(mission.id)?.status == .Idle
+            let late = due_at(s, 5 * HOUR)?
+            assert late.due == Option<i64>.Some(4 * HOUR)
+            let _ = s.tick(late, same(3), 5 * HOUR)?
+            assert s.due(5 * HOUR)?.is_empty()
+
+            // Suspended for days: nothing is due, then only the next date.
+            s.suspend(mission.id, true, 5 * HOUR)?
+            assert s.due(90 * HOUR)?.is_empty()
+            s.suspend(mission.id, false, 90 * HOUR)?
+            assert s.due(90 * HOUR)?.is_empty()
+            assert due_at(s, 91 * HOUR)?.due == Option<i64>.Some(91 * HOUR)
+        }?
+    }
+}
+
+/// The server dies between the launch of a date and the next look at the calendar.
+test "a restart neither loses nor repeats a scheduled launch" {
+    provide { std.sys.Host, cn.sqlite.Sqlite } {
+        std.test.with_temp_dir("cn-missions") { dir =>
+            let s = Store.open(std.path.join(dir, "missions.db"))?
+            defer s.close()
+            let mission = s.create(NewMission { calendar: [every_hour("hourly")] }, 0)?
+            let date = due_at(s, HOUR)?
+
+            after_crash(dir) { s =>
+                assert due_at(s, HOUR)? == date
+                assert s.tick(date, changed(1), HOUR)? == Option<TickOutcome>.Some(.Fired)
+                assert s.passes(mission.id)?.len() == 1
+            }?
+
+            let _ = s.tick(date, changed(1), HOUR)?
+            let passes = s.passes(mission.id)?
+            after_crash(dir) { s =>
+                assert s.tick(date, changed(1), HOUR)? == .None && s.due(2 * HOUR)?.is_empty()
+                assert s.passes(mission.id)? == passes && s.running()?.len() == 1
+            }?
+        }?
+    }
+}
+
+fn calendar_edit(rules: Vec<Rule>) -> Edit { Edit { calendar: .Some(rules.clone()) } }
+
+test "an edited calendar keeps what did not change" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let once = Rule {
+                id: "once", name: "Once", kind: .Prompt, prompt: .Some("PROMPT"),
+                trigger: .At { at: "in 2 hours", tz: .None },
+            }
+            let hourly = every_hour("hourly")
+            let mission = s.create(NewMission { calendar: [hourly.clone(), once.clone()] }, 0)?
+            let _ = s.tick(due_at(s, HOUR)?, same(1), HOUR)?
+            let renamed = Rule { name: "Renamed", ..hourly.clone() }
+            let _ = s.edit(mission.id, .None, calendar_edit([renamed, once.clone()]), HOUR + 5)?
+            let rules = s.calendar(mission.id)?
+            assert rules[0].rule.name == "Renamed" && rules[0].due == Option<i64>.Some(2 * HOUR)
+            assert rules[0].seen.len() == 1 && rules[0].ticks == 1
+            assert rules[1].due == Option<i64>.Some(2 * HOUR)
+
+            // The single launch is the last one left: the Mission then ends as this pass ends.
+            let _ = s.edit(mission.id, .None, calendar_edit([once.clone()]), HOUR + 6)?
+            let _ = s.tick(due_at(s, 2 * HOUR)?, .Changed { seen: [], event: .None }, 2 * HOUR)?
+            let .Some(pass) = s.current_pass(mission.id)? else { fail Error.Stale }
+            assert pass.note == Option<str>.Some("PROMPT")
+            let _ = s.close_pass(pass.id, .Completed, "", .Completed, 3 * HOUR)?
+            assert s.mission(mission.id)?.status == .Completed
+            // Saving the form again does not launch it again.
+            let _ = s.edit(mission.id, .None, calendar_edit([once.clone()]), 4 * HOUR)?
+            assert s.calendar(mission.id)?[0].due == .None
+
+            // A rule added to a Mission that ended launches it; without one, it is over again.
+            let _ = s.edit(mission.id, .None, calendar_edit([once.clone(), hourly.clone()]), 5 * HOUR)?
+            assert s.due(6 * HOUR)?.len() == 1
+            let off = Rule { enabled: false, ..hourly.clone() }
+            assert s.edit(mission.id, .None, calendar_edit([once, off]), 5 * HOUR)?.status == .Completed
+        }?
+    }
+}
+
+test "a project moves with whole trees and no revision" {
+    provide { cn.sqlite.Sqlite } {
+        let s = Store.open(":memory:")?
+        defer s.close()
+        let root = s.create(NewMission {
+            project: "old_proj", title: "Root", directory: "/repo/main",
+            calendar: [Rule { conditions: [], ..every_hour("rule_hourly") }],
+        }, 10)?
+        let pass = launched_now(s, root.id, 20)?
+        let child = s.create(NewMission {
+            project: "old_proj", parent: .Some(root.id.clone()), title: "Child",
+            directory: "/repo/main/.codenomad/worktrees/gone",
+        }, 25)?
+        let other = s.create(NewMission { project: "other_proj", title: "Other", directory: "/repo/other" }, 30)?
+        let before = [s.mission(root.id)?, s.mission(child.id)?]
+        let calendar = s.calendar(root.id)?
+        assert !s.changes()?.is_empty() && s.changes()?.is_empty()
+
+        // Only the root directory is matched; the child follows its root so the tree never splits.
+        let checked: Vec<str> = []
+        assert s.reattach_project("new_proj", { dir =>
+            checked.push(dir.clone())
+            dir == "/repo/main"
+        })? == 2
+        assert checked.len() == 2
+        let (mine, others) = s.root_directories("new_proj")?
+        assert mine == ["/repo/main"] && others == ["/repo/other"]
+        for m in before {
+            let now = s.mission(m.id)?
+            assert now.project == "new_proj" && now.revision == m.revision && now.updated == m.updated
+        }
+        assert s.mission(other.id)? == other
+        assert s.current_pass(root.id)? == Option<Pass>.Some(pass) && s.calendar(root.id)? == calendar
+        assert s.changes()?.is_empty()
+        assert s.reattach_project("new_proj", { dir => dir == "/repo/main" })? == 0
+        assert s.reattach_project("old_proj", { dir => dir == "/repo/main" })? == 2
+        assert s.reattach_project("", { _ => true })? == 0
+        assert s.mission(child.id)?.project == "old_proj" && s.mission(other.id)?.project == "other_proj"
+    }
+}
+
+test "a cycle of parents in a damaged record is still read and moved" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let a = s.create(NewMission { project: "old_proj", directory: "/repo/cycle" }, 10)?.id
+            let b = s.create(NewMission { project: "old_proj", directory: "/repo/cycle" }, 11)?.id
+            for (id, parent) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+                let _ = s.db.run("UPDATE mission SET parent = ?2 WHERE id = ?1", [.Text(id.clone()), .Text(parent.clone())])?
+            }
+            assert (try s.root(a)) is .Err(_)
+            assert s.root_directories("new_proj")?.1 == ["/repo/cycle"]
+            assert s.reattach_project("new_proj", { dir => dir == "/repo/cycle" })? == 2
+            assert s.mission(a)?.project == "new_proj" && s.mission(b)?.project == "new_proj"
+        }?
+    }
+}

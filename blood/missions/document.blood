@@ -1,0 +1,232 @@
+/// The Mission as the application reads it.
+namespace cn.missions
+
+/// Older passes and results stay in the record.
+priv const PASSES: u64 = 30
+priv const PAST_RESULTS: u64 = 50
+
+/// What a list shows of a Mission: `document` also reads every step and result, which takes far longer. `canonical` is
+/// the folder of the project, which the record does not hold.
+pub fn listed(s: Store, mission: Mission, canonical: str) -> std.json.Value needs { cn.sqlite.Sqlite } fails { Error } {
+    let out = header(mission, s.passes(mission.id)?, canonical)
+    out.set("taskCount", int(s.plan_size(mission.id, mission.plan)?))
+    out.set("scheduled", yes(!s.calendar(mission.id)?.is_empty()))
+    out.done()
+}
+
+/// The conversation of its coordinator, even one not created yet.
+priv fn conversation(mission: Mission, passes: Vec<Pass>) -> Option<str> {
+    if mission.session.is_some() { return mission.session.clone() }
+    if passes.is_empty() { return .None }
+    let last = passes[passes.len() - 1].clone()
+    if last.ended.is_none() { .Some(session_id(last.id)) } else { .None }
+}
+
+priv fn header(mission: Mission, passes: Vec<Pass>, canonical: str) -> Obj {
+    let count = passes.len()
+    let shown = if count > PASSES { count - PASSES } else { 0 }
+    let out = Obj.of(object([
+        ("id", text(mission.id)), ("projectID", text(mission.project)), ("projectCanonical", text(canonical)),
+        ("parentID", opt(mission.parent)), ("title", text(mission.title)), ("objective", text(mission.objective)),
+        ("status", text(tag(mission.status))), ("launches", int(if count == 0 { 0 } else { passes[count - 1].number })),
+        ("runs", list([launch_of(passes[i]) for i in shown..count])), ("revision", int(mission.revision)),
+        ("updatedAt", int(mission.updated)),
+    ]))
+    out.set_some("sessionID", conversation(mission, passes))
+    out
+}
+
+pub fn document(s: Store, mission: Mission, canonical: str) -> std.json.Value needs { cn.sqlite.Sqlite } fails { Error } {
+    let passes = s.passes(mission.id)?
+    let out = header(mission, passes, canonical)
+    let last: Option<Pass> = if passes.is_empty() { .None } else { .Some(passes[passes.len() - 1].clone()) }
+    let attempts: Vec<Attempt> = if last is .Some(pass) { s.live_attempts(mission.id, pass)? } else { [] }
+    let kept = frozen(s.db, mission.id)?
+
+    out.set("version", int(3))
+    out.set("rootID", text(s.root(mission.id)?))
+    out.set("notes", text(mission.notes))
+    out.set("template", text(mission.playbook))
+    out.set("profiles", shape(mission.profiles))
+    if s.profile_choices(mission.id)? is .Some(choices) { out.set("profileChoices", choices.to_json()) }
+    if s.plan_note(mission.id, mission.plan)? is .Some(note) { out.set("planNote", shape(note)) }
+    out.set("coordinatorDedicated", yes(s.dedicated_session(mission.id)?))
+    out.set("coordinatorSyncPending", yes(s.coordinator_sync(mission.id)?.is_some()))
+    out.set("autoReport", yes(mission.parent.is_some()))
+    out.set("nodes", list(s.nodes(mission, attempts, kept)?))
+    out.set("schedules", list([schedule_of(rule) for rule in s.calendar(mission.id)?]))
+    out.set("reports", list(s.reports(mission, attempts, conversation(mission, passes) ?? "", kept)?))
+    out.set("createdAt", int(mission.created))
+    if last is .Some(pass) {
+        out.set_some("summary", pass.summary)
+        if pass.ended.is_none() {
+            let phase = match pass.paused {
+                .Some(.Interrupted) => "interrupted"
+                .Some(.Stalled) => "stalled"
+                .Some(.Failed) => "error"
+                _ => "working"
+            }
+            out.set("autonomy", object([("phase", text(phase)), ("turns", int(s.sent_turns(pass.id)?))]))
+            if pass.paused == Option<PauseReason>.Some(.Graceful) { out.set("gracefulPause", yes(true)) }
+        }
+    }
+    out.done()
+}
+
+/// The steps of the plan, and the retired ones that have a result in this launch.
+priv fn Store.nodes(s: Store, mission: Mission, attempts: Vec<Attempt>, kept: Frozen) -> Vec<std.json.Value>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let newest = latest(attempts)
+    let times = s.step_times(mission.id)?
+    let active: Set<str> = Set.new()
+    for v in versions_at(s.db, mission.id, mission.plan, false)? { let _ = active.insert(v.step.key.clone()) }
+    let out: Vec<std.json.Value> = []
+    for v in versions_at(s.db, mission.id, mission.plan, true)? {
+        let retired = !active.contains(v.step.key)
+        if retired && !newest.contains(v.step.key) { continue }
+        let (created, updated) = times.lookup(v.step.key) ?? (mission.created, mission.created)
+        let node = node_of(mission, v, retired, attempts, newest, created, updated, kept)
+        if v.step.kind is .Mission(id) {
+            for session in column(s.db, "SELECT session FROM mission WHERE id = ?1 AND session IS NOT NULL", [t(id)])? {
+                node.set("sessionID", text(session))
+            }
+        }
+        out.push(node.done())
+    }
+    out
+}
+
+priv fn node_of(
+    mission: Mission, v: Version, retired: bool, attempts: Vec<Attempt>, newest: Map<str, u64>, created: i64, updated: i64,
+    kept: Frozen,
+) -> Obj {
+    let step = v.step.clone()
+    let attempt: Option<Attempt> = if newest.lookup(step.key) is .Some(i) { .Some(attempts[i].clone()) } else { .None }
+    let status = if attempt is .Some(a) {
+        match a.state {
+            .Running => "running"
+            // The coordinator has to check what happened.
+            .Unconfirmed => "blocked"
+            .Succeeded => "completed"
+            .Failed => if a.verdict == Option<str>.Some("blocked") { "blocked" } else { "failed" }
+            .Cancelled => "cancelled"
+        }
+    } else if waiting(step, attempts, newest).is_empty() { "ready" } else { "pending" }
+    let node = Obj.of(object([
+        ("id", text(step.key)), ("key", text(step.key)), ("title", text(step.title)), ("brief", text("")),
+        ("status", text(status)), ("blockedBy", texts(step.blocked_by)), ("stage", opt(step.stage)),
+        ("round", int(step.round.to_i64())), ("plan", int(v.plan)), ("createdAt", int(created)),
+        ("updatedAt", int(updated)),
+    ]))
+    if retired { node.set("retired", yes(true)) }
+    match step.kind {
+        .Task { role, brief } => {
+            node.set("kind", text("task"))
+            node.set("role", text(role))
+            node.set("brief", text(brief))
+            if attempt is .Some(a) {
+                frozen_fields(mut node, a, kept.words.lookup(a.id), kept.profiles.lookup(a.id), "assignmentState",
+                    "profileFrozen")
+            } else {
+                let own = role_execution(mission, role)
+                node.set("profileFrozen", yes(false))
+                if !own.is_empty() { node.set("profile", shape(own)) }
+                node.set_some("assignment", assignment(mission, step))
+                node.set("assignmentState", text("upcoming"))
+            }
+        }
+        .Mission(id) => {
+            node.set("kind", text("mission"))
+            node.set("childMissionID", text(id))
+        }
+    }
+    if attempt is .Some(a) {
+        let moved = a.ended ?? a.started
+        node.set("updatedAt", int(if moved > updated { moved } else { updated }))
+        node.set("attemptID", text("att_${a.id}"))
+        node.set("attemptNumber", int(a.number))
+        node.set("attemptState", text(tag(a.state)))
+        node.set("attemptPlan", int(a.plan))
+        node.set_some("effect", a.effect)
+        node.set_some("sessionID", a.session)
+        node.set_some("summary", a.summary)
+        node.set_some("verdict", a.verdict)
+    }
+    node
+}
+
+/// What earlier launches did, then what this one settled.
+priv fn Store.reports(s: Store, mission: Mission, attempts: Vec<Attempt>, coordinator: str, kept: Frozen)
+    -> Vec<std.json.Value> needs { cn.sqlite.Sqlite } fails { Error } {
+    let past = s.past_attempts(mission.id, attempts, PAST_RESULTS)?
+    let settled = attempts.filter { a => a.state != .Running }
+    let out: Vec<std.json.Value> = []
+    if past.is_empty() && settled.is_empty() { return out }
+    let versions = step_versions(s.db, mission.id)?
+    for a in past {
+        let report = report_of(a, coordinator, kept, versions)
+        // Views join results to steps by key: one of an earlier launch must not land on the step of this one.
+        report.set("nodeKey", text("att_${a.id}:${a.step}"))
+        out.push(report.done())
+    }
+    for a in settled { out.push(report_of(a, coordinator, kept, versions).done()) }
+    out
+}
+
+priv fn report_of(a: Attempt, coordinator: str, kept: Frozen, versions: Map<str, Vec<Version>>) -> Obj {
+    let outcome = match a.state {
+        .Succeeded => "completed"
+        .Unconfirmed | .Running => "blocked"
+        .Failed | .Cancelled => "failed"
+    }
+    let evidence: std.json.Value = if a.evidence is .List { .. } { a.evidence.clone() } else { list([]) }
+    let out = Obj.of(object([
+        ("id", text("att_${a.id}")), ("nodeKey", text(a.step)), ("sessionID", text(a.session.clone() ?? coordinator)),
+        ("attemptNumber", int(a.number)), ("attemptState", text(tag(a.state))), ("plan", int(a.plan)),
+        ("outcome", text(outcome)), ("summary", text(a.summary.clone() ?? "")), ("evidence", evidence),
+        ("next", list([])), ("createdAt", int(a.ended ?? a.started)),
+    ]))
+    out.set_some("verdict", a.verdict)
+    out.set_some("effect", a.effect)
+    // The step as this attempt followed it.
+    let followed: Option<StepKind> = .None
+    if versions.lookup(a.step) is .Some(history) {
+        for v in history { if v.plan <= a.plan { followed = .Some(v.step.kind.clone()) } }
+    }
+    if followed is .Some(.Task { brief, .. }) {
+        if !brief.is_empty() { out.set("brief", text(brief)) }
+        frozen_fields(mut out, a, kept.words.lookup(a.id), kept.profiles.lookup(a.id), "assignmentState", "profileFrozen")
+    }
+    if a.artifact is .Some(v) { out.set("artifact", v.clone()) }
+    out
+}
+
+/// Only a rule with a launch left has an `automationID`: views read its next launch from it.
+priv fn schedule_of(rule: Scheduled) -> std.json.Value {
+    let out = Obj.of(shape(rule.rule))
+    if rule.due.is_some() { out.set("automationID", text(rule.automation())) }
+    if rule.last is .Some(last) {
+        out.set("lastTickAt", int(last))
+        out.set("lastOutcome", if rule.outcome is .Some(o) { text(tag(o)) } else { .Null })
+    }
+    out.set_some("lastRunID", rule.pass)
+    out.done()
+}
+
+priv fn launch_of(pass: Pass) -> std.json.Value {
+    let kind = pass.trigger.kind.clone()
+    let status = match pass.outcome {
+        .None => "running"
+        .Some(outcome) => tag(outcome)
+    }
+    let out = Obj.of(object([
+        ("id", text(pass.id)), ("trigger", text(if kind == "manual" || kind == "parent" { kind } else { "schedule" })),
+        ("status", text(status)), ("startedAt", int(pass.started)),
+    ]))
+    if pass.trigger.cause is .Some(cause) {
+        if (try std.text.rfind(cause, "@")) is .Ok(at) { out.set("scheduleID", text(cause[0..at].clone())) }
+    }
+    if pass.ended is .Some(ended) { out.set("endedAt", int(ended)) }
+    out.set_some("summary", pass.summary)
+    out.done()
+}

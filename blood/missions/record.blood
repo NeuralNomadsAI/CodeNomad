@@ -1,0 +1,270 @@
+/// Reads and writes the SQLite record.
+namespace cn.missions
+
+priv const FORMAT: i64 = 1
+
+/// What later versions added beside the first schema, created when absent.
+priv const SIDE_TABLES: str = """
+    CREATE TABLE IF NOT EXISTS mission_profile_choices (
+      mission TEXT PRIMARY KEY REFERENCES mission(id) ON DELETE CASCADE,
+      choices TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS coordinator_sync (
+      mission TEXT PRIMARY KEY REFERENCES mission(id) ON DELETE CASCADE,
+      session TEXT NOT NULL,
+      agent TEXT,
+      model TEXT,
+      generation INTEGER NOT NULL DEFAULT 1
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS attempt_profile (
+      attempt INTEGER PRIMARY KEY REFERENCES attempt(id) ON DELETE CASCADE,
+      profile TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS attempt_assignment (
+      attempt INTEGER PRIMARY KEY REFERENCES attempt(id) ON DELETE CASCADE,
+      assignment TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS plan_note (
+      mission TEXT NOT NULL REFERENCES mission(id) ON DELETE CASCADE,
+      plan INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (mission, plan)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS pending_step_edit (
+      mission TEXT NOT NULL REFERENCES mission(id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (mission, key)
+    ) STRICT, WITHOUT ROWID;
+    """
+
+/// SQLite record of Missions. Every method that writes is one transaction: after a crash, a change is either whole or
+/// absent.
+pub linear struct Store {
+    priv db: cn.sqlite.Db
+    /// Every Mission at the last `changes`.
+    priv told: Map<str, Changed>
+}
+
+pub fn Store.open(path: str) -> Store needs { cn.sqlite.Sqlite } fails { Error } {
+    let db = cn.sqlite.Db.open(path, .Create) catch { e => fail failure(e) }
+    errdefer db.close()
+    // Checked first: opening a newer record must not touch its file.
+    let _ = format(db)?
+    // FULL: a turn must not be sent before its record can survive a power cut.
+    script(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?
+    write(db) {
+        // Read again under the lock: another server may have just created or upgraded the record.
+        if format(db)? == 0 { script(db, SCHEMA)? }
+        script(db, SIDE_TABLES)?
+    }?
+    let told = revisions(db)?
+    Store { db, told }
+}
+
+pub fn Store.close(move s: Store) needs { cn.sqlite.Sqlite } {
+    let Store { db, told: _ } = move s
+    db.close()
+}
+
+priv fn format(db: cn.sqlite.Db) -> i64 needs { cn.sqlite.Sqlite } fails { Error } {
+    let found = one(db, "PRAGMA user_version", [])?.int(0)?
+    if found > FORMAT { fail .Newer(found) }
+    found
+}
+
+priv fn failure(e: cn.sqlite.Error) -> Error {
+    match e {
+        .Sqlite { code, message } => .Record { code, why: message.clone() }
+        _ => .Record { code: 0, why: "$e" }
+    }
+}
+
+priv fn script(db: cn.sqlite.Db, sql: str) needs { cn.sqlite.Sqlite } fails { Error } {
+    db.exec(sql) catch { e => fail failure(e) }
+}
+
+/// Commits what `body` did, or leaves the record as it was.
+priv fn write<T>(db: cn.sqlite.Db, body: || -> T fails E) -> T needs { cn.sqlite.Sqlite } fails { Error, E } {
+    script(db, "BEGIN IMMEDIATE")?
+    errdefer db.roll_back()
+    let out = body()?
+    script(db, "COMMIT")?
+    out
+}
+
+/// One row, copied out of SQLite.
+pub struct Row { priv cells: Vec<cn.sqlite.Value> }
+
+pub fn Row.int(r: Row, i: u64) -> i64 fails { Error } {
+    if r.cells[i] is .Int(v) { return v }
+    fail .Record { code: 0, why: "Column $i holds no number" }
+}
+
+pub fn Row.bool(r: Row, i: u64) -> bool fails { Error } { r.int(i)? != 0 }
+
+pub fn Row.text(r: Row, i: u64) -> str fails { Error } {
+    if r.cells[i] is .Text(v) { return v.clone() }
+    fail .Record { code: 0, why: "Column $i holds no text" }
+}
+
+pub fn Row.opt_int(r: Row, i: u64) -> Option<i64> fails { Error } {
+    if r.cells[i] is .Null { .None } else { .Some(r.int(i)?) }
+}
+
+pub fn Row.opt_text(r: Row, i: u64) -> Option<str> fails { Error } {
+    if r.cells[i] is .Null { .None } else { .Some(r.text(i)?) }
+}
+
+priv fn t(s: str) -> cn.sqlite.Value { .Text(s.clone()) }
+priv fn n(v: i64) -> cn.sqlite.Value { .Int(v) }
+priv fn b(v: bool) -> cn.sqlite.Value { cn.sqlite.flag(v) }
+priv fn ot(s: Option<str>) -> cn.sqlite.Value { cn.sqlite.opt_text(s) }
+priv fn on(v: Option<i64>) -> cn.sqlite.Value { cn.sqlite.opt_int(v) }
+
+priv fn rows(db: cn.sqlite.Db, sql: str, args: Vec<cn.sqlite.Value>) -> Vec<Row> needs { cn.sqlite.Sqlite } fails { Error } {
+    try {
+        let s = db.prepare(sql)?
+        defer s.finalize()
+        s.bind(args)?
+        let out: Vec<Row> = []
+        while s.step()? { out.push(Row { cells: [s.value(i)? for i in 0..s.columns()] }) }
+        out
+    } catch { e => fail failure(e) }
+}
+
+priv fn first(db: cn.sqlite.Db, sql: str, args: Vec<cn.sqlite.Value>) -> Option<Row> needs { cn.sqlite.Sqlite } fails { Error } {
+    head(rows(db, sql, args)?)
+}
+
+priv fn one(db: cn.sqlite.Db, sql: str, args: Vec<cn.sqlite.Value>) -> Row needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(row) = first(db, sql, args)? else { fail .Record { code: 0, why: "No row" } }
+    row
+}
+
+/// Whether the only column of the only row is true.
+priv fn holds(db: cn.sqlite.Db, sql: str, args: Vec<cn.sqlite.Value>) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    one(db, sql, args)?.bool(0)?
+}
+
+priv fn column(db: cn.sqlite.Db, sql: str, args: Vec<cn.sqlite.Value>) -> Vec<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<str> = []
+    for r in rows(db, sql, args)? { out.push(r.text(0)?) }
+    out
+}
+
+/// The first item, if any.
+priv fn head<T>(move items: Vec<T>) -> Option<T> {
+    let v = move items
+    v.try_remove(0)
+}
+
+/// Returns how many rows changed.
+priv fn run(db: cn.sqlite.Db, sql: str, args: Vec<cn.sqlite.Value>) -> i64 needs { cn.sqlite.Sqlite } fails { Error } {
+    db.run(sql, args) catch { e => fail failure(e) }
+}
+
+priv fn untag_option<T: std.Json>(name: Option<str>) -> Option<T> fails { Error } {
+    if name is .Some(s) { .Some(untag<T>(s)?) } else { .None }
+}
+
+priv fn read_mission(db: cn.sqlite.Db, id: str) -> Mission needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(r) = first(db,
+        "SELECT id, project, parent, title, objective, notes, playbook, session, status, plan, created, updated, profiles, directory, revision FROM mission WHERE id = ?1",
+        [t(id)])? else { fail .NotFound("Mission $id") }
+    Mission {
+        id: r.text(0)?, project: r.text(1)?, parent: r.opt_text(2)?, title: r.text(3)?, objective: r.text(4)?,
+        notes: r.text(5)?, playbook: r.text(6)?, session: r.opt_text(7)?, status: untag<Status>(r.text(8)?)?,
+        plan: r.int(9)?, created: r.int(10)?, updated: r.int(11)?, profiles: read_json<Profiles>(r.text(12)?)?,
+        directory: r.text(13)?, revision: r.int(14)?,
+    }
+}
+
+priv fn read_pass(db: cn.sqlite.Db, id: str) -> Pass needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(r) = first(db,
+        "SELECT id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note, fresh FROM pass WHERE id = ?1",
+        [t(id)])? else { fail .NotFound("Pass $id") }
+    Pass {
+        id: r.text(0)?, mission: r.text(1)?, number: r.int(2)?,
+        trigger: Trigger { kind: r.text(3)?, cause: r.opt_text(4)? }, started: r.int(5)?, ended: r.opt_int(6)?,
+        outcome: untag_option<PassOutcome>(r.opt_text(7)?)?, summary: r.opt_text(8)?,
+        paused: untag_option<PauseReason>(r.opt_text(9)?)?, note: r.opt_text(10)?, fresh: r.bool(11)?,
+    }
+}
+
+priv fn read_open_pass(db: cn.sqlite.Db, id: str) -> Pass needs { cn.sqlite.Sqlite } fails { Error } {
+    let pass = read_pass(db, id)?
+    if pass.ended.is_some() { fail .Conflict("Pass $id already ended") }
+    pass
+}
+
+/// New work needs an open pass of a Mission that is not paused.
+priv fn running_pass(db: cn.sqlite.Db, id: str) -> Pass needs { cn.sqlite.Sqlite } fails { Error } {
+    let pass = read_open_pass(db, id)?
+    if read_mission(db, pass.mission)?.status != .Running { fail .Conflict("Pass $id is not running") }
+    pass
+}
+
+priv fn open_pass_id(db: cn.sqlite.Db, mission: str) -> Option<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    head(column(db, "SELECT id FROM pass WHERE mission = ?1 AND ended IS NULL", [t(mission)])?)
+}
+
+priv const ATTEMPT: str = "SELECT id, pass, step, number, plan, session, effect, state, verdict, summary, evidence, started, ended, artifact FROM attempt"
+
+priv fn read_attempts(db: cn.sqlite.Db, rest: str, args: Vec<cn.sqlite.Value>) -> Vec<Attempt> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<Attempt> = []
+    for r in rows(db, "$ATTEMPT $rest", args)? {
+        out.push(Attempt {
+            id: r.int(0)?, pass: r.text(1)?, step: r.text(2)?, number: r.int(3)?, plan: r.int(4)?,
+            session: r.opt_text(5)?, effect: r.opt_text(6)?, state: untag<AttemptState>(r.text(7)?)?,
+            verdict: r.opt_text(8)?, summary: r.opt_text(9)?, evidence: read_json<std.json.Value>(r.text(10)?)?,
+            started: r.int(11)?, ended: r.opt_int(12)?,
+            artifact: if r.opt_text(13)? is .Some(raw) { .Some(read_json<std.json.Value>(raw)?) } else { .None },
+        })
+    }
+    out
+}
+
+priv fn read_attempt(db: cn.sqlite.Db, id: i64) -> Attempt needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(found) = head(read_attempts(db, "WHERE id = ?1", [n(id)])?) else { fail .NotFound("Attempt $id") }
+    found
+}
+
+/// The attempts that tell where the plan stands, in order: those since the last fresh pass, and work left open before
+/// it.
+priv fn live(db: cn.sqlite.Db, mission: str, pass: Pass) -> Vec<Attempt> needs { cn.sqlite.Sqlite } fails { Error } {
+    let since = one(db,
+        "SELECT coalesce(max(number), 0), coalesce(max(started), 0) FROM pass WHERE mission = ?1 AND fresh AND number <= ?2",
+        [t(mission), n(pass.number)])?
+    read_attempts(db, """
+        WHERE pass IN (SELECT id FROM pass WHERE mission = ?1 AND number >= ?2)
+          OR (pass IN (SELECT id FROM pass WHERE mission = ?1) AND (ended IS NULL OR ended > ?3)) ORDER BY id
+        """, [t(mission), n(since.int(0)?), n(since.int(1)?)])?
+}
+
+/// Where the attempt that tells the state of each step stands in `attempts`, which are in order.
+priv fn latest(attempts: Vec<Attempt>) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for i in 0..attempts.len() { out.insert(attempts[i].step.clone(), i) }
+    out
+}
+
+/// The steps this one still waits for.
+priv fn waiting(step: Step, attempts: Vec<Attempt>, latest: Map<str, u64>) -> Vec<str> {
+    step.blocked_by.filter { key =>
+        if latest.lookup(key) is .Some(i) { attempts[i].state != .Succeeded } else { true }
+    }
+}
+
+priv fn set_plan(db: cn.sqlite.Db, mission: str, plan: i64, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(db, "UPDATE mission SET plan = ?2, updated = ?3 WHERE id = ?1", [t(mission), n(plan), n(now)])?
+}
+
+priv fn set_status(db: cn.sqlite.Db, mission: str, status: Status, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(db, "UPDATE mission SET status = ?2, updated = ?3 WHERE id = ?1", [t(mission), t(tag(status)), n(now)])?
+}
+
+priv fn new_id(db: cn.sqlite.Db, prefix: str) -> str needs { cn.sqlite.Sqlite } fails { Error } {
+    one(db, "SELECT ?1 || '_' || lower(hex(randomblob(12)))", [t(prefix)])?.text(0)?
+}

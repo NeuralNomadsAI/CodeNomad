@@ -1,0 +1,214 @@
+/// The rules that launch a Mission by themselves, and what each due rule did.
+namespace cn.missions
+
+/// A rule and where it stands.
+@derive(Eq)
+pub struct Scheduled {
+    pub id: i64
+    pub mission: str
+    pub rule: Rule
+    /// The next launch. None once no launch remains.
+    pub due: Option<i64>
+    /// What its conditions showed at the last look, in their order.
+    pub seen: Vec<std.json.Value>
+    pub ticks: i64
+    pub last: Option<i64>
+    pub outcome: Option<TickOutcome>
+    pub pass: Option<str>
+}
+
+/// Its name for the application, among all Missions.
+pub fn Scheduled.automation(s: Scheduled) -> str { "aut_${s.id}" }
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum TickOutcome {
+    /// It launched the Mission.
+    Fired
+    /// No condition changed.
+    Waiting
+    /// This date had already launched it.
+    Skipped
+    /// Its conditions could not be read.
+    Unread
+}
+
+/// What the conditions of a due rule show now.
+pub enum Look {
+    /// `event` tells the coordinator what changed. None without conditions.
+    Changed { seen: Vec<std.json.Value>, event: Option<str> }
+    Unchanged { seen: Vec<std.json.Value> }
+    Unread
+}
+
+priv const RULE: str = "SELECT id, mission, spec, due, seen, ticks, last, outcome, pass FROM rule"
+
+pub fn Store.calendar(s: Store, mission: str) -> Vec<Scheduled> needs { cn.sqlite.Sqlite } fails { Error } {
+    read_rules(s.db, "WHERE mission = ?1 ORDER BY position", [t(mission)])?
+}
+
+/// Rules to look at now, the oldest first. One that comes due while its Mission works waits for the end of the pass.
+pub fn Store.due(s: Store, now: i64) -> Vec<(Mission, Scheduled)> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<(Mission, Scheduled)> = []
+    for rule in read_rules(s.db,
+        "WHERE due <= ?1 AND mission IN (SELECT id FROM mission WHERE status = 'idle') ORDER BY due, id", [n(now)])? {
+        out.push((read_mission(s.db, rule.mission)?, rule.clone()))
+    }
+    out
+}
+
+/// Consumes a due rule and launches the Mission if it has to. None when the calendar changed since it was read.
+pub fn Store.tick(s: Store, due: Scheduled, look: Look, now: i64) -> Option<TickOutcome>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(at) = due.due else { return .None }
+    write(s.db) { consume(s.db, due, at, look, now)? }?
+}
+
+priv fn consume(db: cn.sqlite.Db, due: Scheduled, at: i64, look: Look, now: i64) -> Option<TickOutcome>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(rule) = head(read_rules(db, "WHERE id = ?1", [n(due.id)])?) else { return .None }
+    if rule.due != due.due || rule.rule != due.rule { return .None }
+    if read_mission(db, rule.mission)?.status != .Idle { return .None }
+    let pass: Option<str> = .None
+    let shown: Option<str> = .None
+    let outcome: TickOutcome = match look {
+        .Unread => .Unread
+        .Unchanged(seen) => {
+            shown = .Some(encode_seen(seen))
+            .Waiting
+        }
+        .Changed { seen, event } => {
+            let trigger = Trigger { kind: "schedule", cause: .Some("${rule.rule.id}@$at") }
+            if launch(db, rule.mission, trigger, .Some(note(rule.rule, event)), true, now)? is .Some(opened) {
+                pass = .Some(opened.id.clone())
+                shown = .Some(encode_seen(seen))
+                .Fired
+            } else { .Skipped }
+        }
+    }
+    let _ = run(db, """
+        UPDATE rule SET due = ?2, seen = coalesce(?3, seen), ticks = ticks + 1, last = ?4, outcome = ?5,
+          pass = coalesce(?6, pass)
+        WHERE id = ?1
+        """, [n(rule.id), on(rule.rule.trigger.following(at, now)?), ot(shown), n(now), t(tag(outcome)), ot(pass)])?
+    if outcome != .Fired && !alive(db, rule.mission)? {
+        set_status(db, rule.mission, last_result(db, rule.mission)?, now)?
+    }
+    .Some(outcome)
+}
+
+priv fn encode_seen(seen: Vec<std.json.Value>) -> str { std.json.encode(sorted(list(seen.clone()))) }
+
+/// Suspends or resumes the calendar of a Mission that is not running.
+pub fn Store.suspend(s: Store, mission: str, suspended: bool, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) { hold(s.db, mission, suspended, now)? }?
+}
+
+/// Text for the coordinator: what this launch is about.
+priv fn note(rule: Rule, event: Option<str>) -> str {
+    let out = "Schedule \"${rule.name}\""
+    if rule.kind == .Prompt { if rule.prompt is .Some(prompt) { out = prompt.clone() } }
+    if event is .Some(event) { out.push("\nEvent: $event") }
+    out
+}
+
+/// Some launch remains.
+priv fn alive(db: cn.sqlite.Db, mission: str) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    holds(db, "SELECT EXISTS (SELECT 1 FROM rule WHERE mission = ?1 AND due IS NOT NULL)", [t(mission)])?
+}
+
+/// Where a Mission stands once its calendar has nothing left to launch.
+priv fn last_result(db: cn.sqlite.Db, mission: str) -> Status needs { cn.sqlite.Sqlite } fails { Error } {
+    let last = first(db,
+        "SELECT outcome FROM pass WHERE mission = ?1 AND ended IS NOT NULL ORDER BY number DESC LIMIT 1", [t(mission)])?
+    let .Some(r) = last else { return .Draft }
+    let .Some(outcome) = untag_option<PassOutcome>(r.opt_text(0)?)? else { return .Draft }
+    match outcome { .Completed => .Completed, .Stopped => .Stopped, .Failed => .Failed }
+}
+
+priv fn hold(db: cn.sqlite.Db, mission: str, suspended: bool, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let status = read_mission(db, mission)?.status
+    if open_pass_id(db, mission)?.is_some() || !alive(db, mission)? {
+        fail .Conflict("Mission $mission has no calendar to suspend or resume")
+    }
+    if !suspended && status != .Idle { rearm(db, mission, now)? }
+    set_status(db, mission, if suspended { Status.Paused } else { Status.Idle }, now)?
+}
+
+/// Skips the launches missed while the calendar was inactive. A single launch still happens, late.
+priv fn rearm(db: cn.sqlite.Db, mission: str, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    for rule in read_rules(db, "WHERE mission = ?1 ORDER BY position", [t(mission)])? {
+        let .Some(due) = rule.due else { continue }
+        if due > now { continue }
+        if rule.rule.trigger.following(due, now)? is .Some(next) {
+            let _ = run(db, "UPDATE rule SET due = ?2 WHERE id = ?1", [n(rule.id), n(next)])?
+        }
+    }
+}
+
+/// Replaces the calendar. A rule whose dates did not change keeps its next launch, and one whose conditions did not
+/// change keeps what they showed.
+priv fn save_rules(db: cn.sqlite.Db, mission: str, rules: Vec<Rule>, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let before = read_rules(db, "WHERE mission = ?1 ORDER BY position", [t(mission)])?
+    let keys: Set<str> = Set.new()
+    for rule in rules {
+        if !rule.id.is_empty() && !keys.insert(rule.id.clone()) { fail .Invalid("Two rules have the same ID") }
+    }
+    for at in 0..rules.len() {
+        let rule = rules[at].clone()
+        rule.conditions = [sorted(c) for c in rule.conditions]
+        if rule.kind == .Prompt && (rule.prompt.clone() ?? "").trim().is_empty() {
+            fail .Invalid("A prompt rule needs its prompt")
+        }
+        if rule.id.is_empty() {
+            let index = at
+            while !keys.insert("sch_$index") { index += 1 }
+            rule.id = "sch_$index"
+        }
+        let due: Option<i64> = .None
+        let seen: Vec<std.json.Value> = []
+        let same_dates = false
+        // A new single launch has no past.
+        let history = false
+        if before.find({ old => old.rule.id == rule.id }) is .Some(old) {
+            let same = old.rule.trigger == rule.trigger
+            history = same || !(rule.trigger is .At { .. })
+            same_dates = same && old.rule.enabled == rule.enabled
+            if same_dates { due = old.due }
+            if old.rule.conditions == rule.conditions { seen = old.seen.clone() }
+        }
+        if !same_dates && rule.enabled { due = .Some(rule.trigger.first(now)?) }
+        let _ = run(db, """
+            INSERT INTO rule (mission, key, position, spec, due, seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT (mission, key) DO UPDATE SET position = ?3, spec = ?4, due = ?5, seen = ?6,
+              ticks = iif(?7, ticks, 0), last = iif(?7, last, NULL), outcome = iif(?7, outcome, NULL),
+              pass = iif(?7, pass, NULL)
+            """, [
+            t(mission), t(rule.id), n(at.to_i64()), t(std.json.encode(rule)), on(due), t(encode_seen(seen)), b(history),
+        ])?
+    }
+    for old in before {
+        if !keys.contains(old.rule.id) { let _ = run(db, "DELETE FROM rule WHERE id = ?1", [n(old.id)])? }
+    }
+    if open_pass_id(db, mission)?.is_some() { return }
+    let waiting = read_mission(db, mission)?.status is .Idle | .Paused
+    let had = before.any { old => old.due.is_some() }
+    let has = alive(db, mission)?
+    // Its first launch to come puts the Mission back to waiting.
+    if !had && has && !waiting { set_status(db, mission, .Idle, now)? }
+    // Without one, it is where its last pass left it.
+    if had && !has && waiting { set_status(db, mission, last_result(db, mission)?, now)? }
+}
+
+priv fn read_rules(db: cn.sqlite.Db, rest: str, args: Vec<cn.sqlite.Value>) -> Vec<Scheduled>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<Scheduled> = []
+    for r in rows(db, "$RULE $rest", args)? {
+        let seen = read_json<Vec<std.json.Value>>(r.text(4)?)?
+        out.push(Scheduled {
+            id: r.int(0)?, mission: r.text(1)?, rule: Rule.decode(r.text(2)?)?, due: r.opt_int(3)?,
+            seen: [sorted(v) for v in seen], ticks: r.int(5)?, last: r.opt_int(6)?,
+            outcome: untag_option<TickOutcome>(r.opt_text(7)?)?, pass: r.opt_text(8)?,
+        })
+    }
+    out
+}

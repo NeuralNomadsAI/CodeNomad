@@ -1,0 +1,378 @@
+/// Launches, turns and attempts of a Mission.
+namespace cn.missions
+
+/// Whether the last turn of its conversation is one of this `pass`.
+priv const AT_WORK: str = """
+    coalesce((SELECT turn.pass FROM turn
+      WHERE turn.session = (SELECT session FROM mission WHERE mission.id = pass.mission)
+      ORDER BY prepared DESC, turn.rowid DESC LIMIT 1) = pass.id, 1)
+    """
+
+priv const TURN: str = "SELECT message, pass, session, text, sent FROM turn"
+
+pub fn Store.create(s: Store, new: NewMission, now: i64) -> Mission needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let id = insert(s.db, new, now)?
+        link(s.db, read_mission(s.db, id)?, now)?
+        save_rules(s.db, id, new.calendar, now)?
+        if alive(s.db, id)? { set_status(s.db, id, .Idle, now)? }
+        read_mission(s.db, id)?
+    }?
+}
+
+priv fn insert(db: cn.sqlite.Db, new: NewMission, now: i64) -> str needs { cn.sqlite.Sqlite } fails { Error } {
+    let id = new_id(db, "msn")?
+    let _ = run(db, """
+        INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, created, updated)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+        """, [
+        t(id), t(new.project), ot(new.parent), t(new.title), t(new.objective), t(new.notes), t(new.playbook),
+        t(std.json.encode(new.profiles)), t(new.directory), ot(new.session), t(tag(Status.Draft)), n(now),
+    ])?
+    if new.profile_choices.is_some() { save_choices(db, id, new.profile_choices)? }
+    id
+}
+
+pub fn Store.mission(s: Store, id: str) -> Mission needs { cn.sqlite.Sqlite } fails { Error } { read_mission(s.db, id)? }
+
+/// The Mission the conversation `session` works for: the one that gave it its last turn, even when another waits for
+/// the agent to stop.
+pub fn Store.coordinated(s: Store, session: str) -> (Mission, Pass) needs { cn.sqlite.Sqlite } fails { Error } {
+    let found = column(s.db, """
+        SELECT mission FROM pass WHERE id =
+          (SELECT pass FROM turn WHERE session = ?1 ORDER BY prepared DESC, rowid DESC LIMIT 1)
+        """, [t(session)])?
+    if found.is_empty() {
+        found = column(s.db, """
+            SELECT mission.id FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+            WHERE session = ?1 ORDER BY status = 'running' DESC, started LIMIT 1
+            """, [t(session)])?
+    }
+    let pass = if found.is_empty() { Option<Pass>.None } else { s.current_pass(found[0])? }
+    let .Some(pass) = pass else { fail .NotFound("An open Mission coordinated by this conversation") }
+    (read_mission(s.db, pass.mission)?, pass)
+}
+
+/// Missions the server has to keep moving, oldest first. Those that share a conversation take turns: the one that gave
+/// it its last turn keeps it until it ends, pauses, or only waits for its sub-Missions.
+pub fn Store.running(s: Store) -> Vec<Running> needs { cn.sqlite.Sqlite } fails { Error } {
+    let recent = """
+        FROM turn WHERE turn.pass = pass.id AND prepared > max(
+          coalesce(resumed, pass.started),
+          (SELECT coalesce(max(max(started, coalesce(ended, 0))), 0) FROM attempt
+           WHERE attempt.pass IN (SELECT id FROM pass AS own WHERE own.mission = mission.id)))
+        """
+    let all: Vec<Running> = []
+    for r in rows(s.db, """
+        SELECT mission.id, pass.id, mission.session,
+          (SELECT count(*) $recent AND sent IS NOT NULL AND failures = 0),
+          coalesce((SELECT failures $recent ORDER BY prepared DESC, rowid DESC LIMIT 1), 0),
+          (SELECT min(prepared) FROM turn WHERE turn.pass = pass.id AND sent IS NOT NULL),
+          $AT_WORK
+        FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+        WHERE mission.status = 'running' ORDER BY coalesce(resumed, pass.started), pass.started, pass.id
+        """, [])? {
+        let (mission, pass, stalled) = (r.text(0)?, r.text(1)?, r.int(3)?)
+        let waits = s.waits(mission, pass, stalled)?
+        all.push(Running {
+            mission, pass, session: r.opt_text(2)?, stalled, failures: r.int(4)?, opened: r.opt_int(5)?,
+            own: r.bool(6)?, waits,
+        })
+    }
+    let taken: Map<str, u64> = Map.new()
+    for i in 0..all.len() {
+        let .Some(session) = all[i].session else { continue }
+        let better = if taken.lookup(session) is .Some(j) { rank(all[i]) < rank(all[j]) } else { true }
+        if better { taken.insert(session.clone(), i) }
+    }
+    let out: Vec<Running> = []
+    for i in 0..all.len() {
+        let kept = if all[i].session is .Some(session) { taken.lookup(session) == Option<u64>.Some(i) } else { true }
+        if kept { out.push(all[i].clone()) }
+    }
+    out
+}
+
+/// Who comes first in a shared conversation: work before a wait, then the one that has it.
+priv fn rank(run: Running) -> u64 { (if run.waits { 2 } else { 0 }) + (if run.own { 0 } else { 1 }) }
+
+/// Whether interrupting the conversation of this pass stops its own work, not that of another Mission there.
+pub fn Store.at_work(s: Store, pass: str) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(r) = first(s.db, "SELECT $AT_WORK FROM pass WHERE id = ?1", [t(pass)])? else { return false }
+    r.bool(0)?
+}
+
+/// Conversations that coordinate an open pass, paused or not.
+pub fn Store.coordinators(s: Store) -> Set<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Set<str> = Set.new()
+    for session in column(s.db, """
+        SELECT mission.session FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+        WHERE mission.session IS NOT NULL
+        """, [])? { let _ = out.insert(session.clone()) }
+    out
+}
+
+/// The open pass of a Mission.
+pub fn Store.current_pass(s: Store, mission: str) -> Option<Pass> needs { cn.sqlite.Sqlite } fails { Error } {
+    if open_pass_id(s.db, mission)? is .Some(id) { .Some(read_pass(s.db, id)?) } else { .None }
+}
+
+/// Starts a pass. `.None` when this exact cause already launched one.
+pub fn Store.open_pass(s: Store, mission: str, trigger: Trigger, now: i64) -> Option<Pass>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) { launch(s.db, mission, trigger, .None, trigger.kind == "schedule", now)? }?
+}
+
+priv fn launch(db: cn.sqlite.Db, mission: str, trigger: Trigger, note: Option<str>, fresh: bool, now: i64) -> Option<Pass>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    if holds(db, "SELECT EXISTS (SELECT 1 FROM pass WHERE mission = ?1 AND trigger_kind = ?2 AND cause = ?3)",
+        [t(mission), t(trigger.kind), ot(trigger.cause)])? { return .None }
+    if open_pass_id(db, mission)?.is_some() { fail .Conflict("Mission $mission is already running") }
+    let id = new_id(db, "run")?
+    let _ = run(db, """
+        INSERT INTO pass (id, mission, number, trigger_kind, cause, started, note, fresh)
+        SELECT ?1, ?2, coalesce(max(number), 0) + 1, ?3, ?4, ?5, ?6, ?7 FROM pass WHERE mission = ?2
+        """, [t(id), t(mission), t(trigger.kind), ot(trigger.cause), n(now), ot(note), b(fresh)])?
+    let _ = run(db, "UPDATE pass SET halt = 0 WHERE mission = ?1", [t(mission)])?
+    // Its calendar was inactive: what it missed since is not due.
+    if read_mission(db, mission)?.status != .Idle { rearm(db, mission, now)? }
+    set_status(db, mission, .Running, now)?
+    let pass = read_pass(db, id)?
+    if fresh {
+        let last = column(db, "SELECT id FROM pass WHERE mission = ?1 AND number < ?2 ORDER BY number DESC LIMIT 1",
+            [t(mission), n(pass.number)])?
+        if !last.is_empty() { clear_finished(db, mission, read_pass(db, last[0])?, now)? }
+    }
+    .Some(pass)
+}
+
+/// Ends the open pass and leaves the Mission in `status`, or idle until the next launch of its calendar. Open work is
+/// cancelled, its sub-Missions stop, unsent turns are dropped.
+pub fn Store.close_pass(s: Store, pass: str, outcome: PassOutcome, summary: str, status: Status, now: i64) -> Pass
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    if status is .Draft | .Running | .Paused {
+        fail .Conflict("A Mission without an open pass cannot be ${tag(status)}")
+    }
+    write(s.db) { close(s.db, pass, outcome, summary, status, now)? }?
+}
+
+priv fn close(db: cn.sqlite.Db, pass: str, outcome: PassOutcome, summary: str, status: Status, now: i64) -> Pass
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let open = read_open_pass(db, pass)?
+    let _ = run(db, "UPDATE pass SET ended = ?2, outcome = ?3, summary = ?4, halt = 0 WHERE id = ?1",
+        [t(pass), n(now), t(tag(outcome)), t(summary)])?
+    // Ending the pass does not tell whether an external effect happened: it stays open, to be checked.
+    let _ = run(db, """
+        UPDATE attempt SET state = iif(effect IS NULL, 'cancelled', 'unconfirmed'), ended = iif(effect IS NULL, ?2, NULL)
+        WHERE pass = ?1 AND state = 'running'
+        """, [t(pass), n(now)])?
+    let _ = run(db, "DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [t(pass)])?
+    clear_edits(db, open.mission)?
+    let goes_on = status is .Completed | .Failed && alive(db, open.mission)?
+    set_status(db, open.mission, if goes_on { Status.Idle } else { status }, now)?
+    let closed = read_pass(db, pass)?
+    child_ended(db, closed, now)?
+    closed
+}
+
+/// Pauses an open pass. `stop` is the stop that calls for it: once the user resumed from it, a server that saw it
+/// earlier must not pause again.
+pub fn Store.pause(s: Store, pass: str, reason: PauseReason, stop: Option<str>, now: i64) -> Mission
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    s.pause_inner(pass, reason, stop, false, now)?
+}
+
+/// Pauses an open pass and, when `halt` is set for an immediate pause at work, marks its conversation to be
+/// interrupted.
+pub fn Store.pause_and_halt(s: Store, pass: str, reason: PauseReason, halt: bool, now: i64) -> Mission
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    s.pause_inner(pass, reason, .None, halt, now)?
+}
+
+priv fn Store.pause_inner(s: Store, pass: str, reason: PauseReason, stop: Option<str>, halt: bool, now: i64) -> Mission
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let open = read_open_pass(s.db, pass)?
+        let resumed = if stop is .Some(stop) { find_turn(s.db, pass, stop)?.is_some() } else { false }
+        // The user no longer waits for the turn under way.
+        let now_only = reason == .User && open.paused == Option<PauseReason>.Some(.Graceful)
+        if (read_mission(s.db, open.mission)?.status == .Running && !resumed) || now_only {
+            set_status(s.db, open.mission, .Paused, now)?
+            let _ = run(s.db, "UPDATE pass SET paused = ?2, paused_at = ?3, halt = ?4 AND $AT_WORK WHERE id = ?1",
+                [t(pass), t(tag(reason)), n(now), b(halt && reason == .User)])?
+            if reason is .User | .Graceful { pause_children(s.db, pass, reason == .Graceful, now)? }
+        }
+        read_mission(s.db, open.mission)?
+    }?
+}
+
+/// Resumes an open pass. `owed` answers the stop that paused it, in the same change: without it, that stop would pause
+/// the Mission again.
+pub fn Store.resume(s: Store, pass: str, owed: Option<Owed>, now: i64) -> Mission needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let open = read_open_pass(s.db, pass)?
+        set_status(s.db, open.mission, .Running, now)?
+        let _ = run(s.db, "UPDATE pass SET paused = NULL, resumed = ?2, halt = 0 WHERE id = ?1", [t(pass), n(now)])?
+        // A coordinator that never received its opening still gets that first. When another Mission used the
+        // conversation since, that stop is not its own.
+        if owed is .Some(owed) {
+            if holds(s.db,
+                "SELECT EXISTS (SELECT 1 FROM turn WHERE pass = ?1 AND sent IS NOT NULL) AND $AT_WORK FROM pass WHERE id = ?1",
+                [t(pass)])? { let _ = save_turn(s.db, pass, owed, true, now)? }
+        }
+        read_mission(s.db, open.mission)?
+    }?
+}
+
+/// Gives the Mission the conversation created for this pass, unless it already has one.
+pub fn Store.give_session(s: Store, pass: str, session: str) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(s.db,
+        "UPDATE mission SET session = ?2 WHERE session IS NULL AND id = (SELECT mission FROM pass WHERE id = ?1)",
+        [t(pass), t(session)])?
+}
+
+/// Saves the first turn of a pass, or returns the one already saved: its answer may have been lost, and the
+/// conversation may have moved on since.
+pub fn Store.prepare_opening(s: Store, pass: str, session: str, stop: str, now: i64) -> Turn
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let open = running_pass(s.db, pass)?
+        if read_turn(s.db, "WHERE pass = ?1", pass)? is .Some(saved) { saved.clone() } else {
+            let words = opening(read_mission(s.db, open.mission)?, open)
+            save_turn(s.db, pass, Owed { session: session.clone(), stop: stop.clone(), text: words }, false, now)?
+        }
+    }?
+}
+
+/// Saves a turn before it is sent. Preparing the same stop again returns the saved turn.
+pub fn Store.prepare_turn(s: Store, pass: str, owed: Owed, now: i64) -> Turn needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let _ = running_pass(s.db, pass)?
+        save_turn(s.db, pass, owed, true, now)?
+    }?
+}
+
+/// The turn already prepared for `stop`, sent or not.
+pub fn Store.turn(s: Store, pass: str, stop: str) -> Option<Turn> needs { cn.sqlite.Sqlite } fails { Error } {
+    find_turn(s.db, pass, stop)?
+}
+
+pub fn Store.confirm_turn(s: Store, message: str, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(s.db, "UPDATE turn SET sent = ?2 WHERE message = ?1 AND sent IS NULL", [t(message), n(now)])?
+}
+
+priv fn read_turn(db: cn.sqlite.Db, rest: str, arg: str) -> Option<Turn> needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(r) = first(db, "$TURN $rest", [t(arg)])? else { return .None }
+    .Some(Turn { message: r.text(0)?, pass: r.text(1)?, session: r.text(2)?, text: r.text(3)?, sent: r.opt_int(4)? })
+}
+
+priv fn find_turn(db: cn.sqlite.Db, pass: str, stop: str) -> Option<Turn> needs { cn.sqlite.Sqlite } fails { Error } {
+    read_turn(db, "WHERE message = ?1", message_id(pass, stop))?
+}
+
+priv fn save_turn(db: cn.sqlite.Db, pass: str, owed: Owed, include_edits: bool, now: i64) -> Turn
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = one(db, "SELECT mission FROM pass WHERE id = ?1", [t(pass)])?.text(0)?
+    let edited: Vec<str> = if include_edits { pending_edits(db, mission)? } else { [] }
+    let words = owed.text.clone()
+    if !edited.is_empty() {
+        words.push("\nThe user updated upcoming steps: ${std.text.join(edited, ", ")}. Read the Mission before starting them.")
+    }
+    let inserted = run(db,
+        "INSERT INTO turn (message, pass, session, text, failures, prepared) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+        [t(message_id(pass, owed.stop)), t(pass), t(owed.session), t(words), n(owed.failures), n(now)])?
+    if inserted > 0 && (!include_edits || !edited.is_empty()) { clear_edits(db, mission)? }
+    // Interrupting the conversation, even for another Mission that used it, would now stop this turn.
+    let _ = run(db, "UPDATE pass SET halt = 0 WHERE halt AND mission IN (SELECT id FROM mission WHERE session = ?1)",
+        [t(owed.session)])?
+    let .Some(saved) = find_turn(db, pass, owed.stop)? else { fail .NotFound("Turn for ${owed.stop}") }
+    saved
+}
+
+/// Starts an attempt at a step of the current plan, unless the Mission still has one open for this step or its effect
+/// may already have happened, in any pass.
+pub fn Store.start_attempt(s: Store, pass: str, step: str, session: Option<str>, effect: Option<str>, now: i64) -> Attempt
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) { begin(s.db, pass, step, session, effect, now)? }?
+}
+
+priv fn begin(db: cn.sqlite.Db, pass: str, step: str, session: Option<str>, effect: Option<str>, now: i64) -> Attempt
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let open = running_pass(db, pass)?
+    let planned = first(db, "SELECT spec FROM step WHERE mission = ?1 AND key = ?2 ORDER BY plan DESC LIMIT 1",
+        [t(open.mission), t(step)])?
+    let spec = if planned is .Some(r) { r.opt_text(0)? } else { Option<str>.None }
+    let .Some(spec) = spec else { fail .NotFound("Step $step") }
+    // Its effect happened since this pass started, or may have happened before.
+    if holds(db, """
+        SELECT EXISTS (
+          SELECT 1 FROM attempt JOIN pass ON pass.id = attempt.pass WHERE pass.mission = ?1 AND (
+            (attempt.ended IS NULL AND (attempt.step = ?2 OR attempt.effect = ?3))
+            OR (attempt.effect = ?3 AND attempt.state = 'succeeded' AND (attempt.pass = ?4 OR attempt.ended > ?5))))
+        """, [t(open.mission), t(step), ot(effect), t(pass), n(open.started)])? {
+        fail .Conflict("Step $step is still open, or its effect may already have happened")
+    }
+    let _ = run(db, """
+        INSERT INTO attempt (pass, step, number, plan, session, effect, state, started)
+        SELECT ?1, ?2, coalesce(max(number), 0) + 1, (SELECT plan FROM mission WHERE id = ?3), ?4, ?5, 'running', ?6
+        FROM attempt WHERE pass = ?1 AND step = ?2
+        """, [t(pass), t(step), t(open.mission), ot(session), ot(effect), n(now)])?
+    let attempt = read_attempt(db, db.last_rowid())?
+    // What this attempt receives stays readable, whatever the Mission becomes.
+    let planned = Step.decode(spec)?
+    if planned.kind is .Task { role, .. } {
+        let mission = read_mission(db, open.mission)?
+        let _ = run(db, "INSERT OR IGNORE INTO attempt_profile (attempt, profile) VALUES (?1, ?2)",
+            [n(attempt.id), t(std.json.encode(role_execution(mission, role)))])?
+        let _ = run(db, "INSERT OR IGNORE INTO attempt_assignment (attempt, assignment) VALUES (?1, ?2)",
+            [n(attempt.id), t(assignment(mission, planned) ?? "")])?
+    }
+    attempt
+}
+
+/// Names the conversation of an attempt, known only once it runs.
+pub fn Store.link_session(s: Store, attempt: i64, session: str) -> Attempt needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(s.db, "UPDATE attempt SET session = ?2 WHERE id = ?1 AND ended IS NULL", [n(attempt), t(session)])?
+    read_attempt(s.db, attempt)?
+}
+
+/// Records how an open attempt ended, or that its effect must be checked. A final attempt never changes.
+pub fn Store.settle(s: Store, attempt: i64, end: Settlement, now: i64) -> Attempt needs { cn.sqlite.Sqlite } fails { Error } {
+    if end.state == .Running { fail .Conflict("An attempt cannot return to running") }
+    write(s.db) {
+        if read_attempt(s.db, attempt)?.state.is_final() { fail .Conflict("Attempt $attempt is already settled") }
+        let child = doing(s.db, attempt)?
+        if child.is_some() && !(end.state is .Failed | .Cancelled) {
+            fail .Conflict("A sub-Mission records its own result. To give it up, report the step cancelled")
+        }
+        let artifact: Option<str> = if end.artifact is .Some(v) { .Some(std.json.encode(sorted(v))) } else { .None }
+        let ended: Option<i64> = if end.state.is_final() { .Some(now) } else { .None }
+        let _ = run(s.db,
+            "UPDATE attempt SET state = ?2, verdict = ?3, summary = ?4, evidence = ?5, ended = ?6, artifact = ?7 WHERE id = ?1",
+            [n(attempt), t(tag(end.state)), ot(end.verdict), t(end.summary), t(std.json.encode(sorted(end.evidence))),
+                on(ended), ot(artifact)])?
+        if child is .Some(pass) { stop_pass(s.db, pass, now)? }
+        read_attempt(s.db, attempt)?
+    }?
+}
+
+/// What earlier launches did, the last ones, in order.
+pub fn Store.past_attempts(s: Store, mission: str, live: Vec<Attempt>, count: u64) -> Vec<Attempt>
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let past = read_attempts(s.db,
+        "WHERE pass IN (SELECT id FROM pass WHERE mission = ?1) AND ended IS NOT NULL ORDER BY id DESC LIMIT ?2",
+        [t(mission), n((count + live.len()).to_i64())])?
+    past.retain { a => !live.any({ l => l.id == a.id }) }
+    past.truncate(count)
+    past.reverse()
+    past
+}
+
+/// Everything a pass attempted, in order, whatever the plan became since.
+pub fn Store.attempts(s: Store, pass: str) -> Vec<Attempt> needs { cn.sqlite.Sqlite } fails { Error } {
+    read_attempts(s.db, "WHERE pass = ?1 ORDER BY id", [t(pass)])?
+}
+
+pub fn Store.live_attempts(s: Store, mission: str, pass: Pass) -> Vec<Attempt> needs { cn.sqlite.Sqlite } fails { Error } {
+    live(s.db, mission, pass)?
+}

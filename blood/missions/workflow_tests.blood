@@ -1,0 +1,187 @@
+namespace cn.missions
+
+fn model_ref(id: str, variant: Option<str>) -> Model { Model { provider: "p", id: id.clone(), variant: variant.clone() } }
+
+fn profile(agent: str, id: str, variant: Option<str>) -> Execution {
+    Execution { agent: .Some(agent.clone()), model: .Some(model_ref(id, variant)) }
+}
+
+fn with_role(role: str, own: Execution) -> Profiles {
+    let out = Profiles {}
+    out.roles.insert(role.clone(), own.clone())
+    out
+}
+
+/// The member `field` of the item of `list` whose `key` is `value`, as JSON text; empty without it.
+fn item(doc: std.json.Value, list: str, key: str, value: str, field: str) -> str {
+    if (Obj.of(doc).get(list) ?? .Null) is .List { items } {
+        for i in 0..items.len() {
+            if at(items.get(i), key) == "\"$value\"" { return at(items.get(i), field) }
+        }
+    }
+    ""
+}
+fn node(doc: std.json.Value, key: str, field: str) -> str { item(doc, "nodes", "key", key, field) }
+
+fn read_doc(s: Store, id: str) -> std.json.Value needs { cn.sqlite.Sqlite } fails { Error } {
+    document(s, s.mission(id)?, "/repo")?
+}
+
+/// A launched Mission of this playbook, coordinated by `ses_1`.
+fn launched_as(s: Store, playbook: str, profiles: Profiles) -> Pass needs { cn.sqlite.Sqlite } fails { Error } {
+    let new = NewMission {
+        objective: "Initial objective", playbook: playbook.clone(), profiles: profiles.clone(), session: .Some("ses_1"),
+    }
+    launched_now(s, s.create(new, 1)?.id, 2)?
+}
+
+fn task_of(key: str, brief: str, role: str, more: str) -> str {
+    "{\"key\":\"$key\",\"title\":\"$key\",\"brief\":\"$brief\",\"role\":\"$role\"$more}"
+}
+fn edit_brief(s: Store, mission: str, key: str, brief: str, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = s.edit_step(mission, .None, key, StepEdit { brief: .Some(brief.clone()) }, now)?
+}
+
+/// A is done, B is assigned, C is ready. After the user edits the objective and the profiles, and the coordinator
+/// retires A for a second round, A and B keep the prompt and profile they started with; only what comes next changes.
+test "what an attempt received survives every later edit" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = launched_as(s, "debug", with_role("implementer", profile("general", "initial", .Some("low"))))?.mission
+            let set = "${task_of("a", "Brief A", "implementer", ",\"stage\":\"fix\",\"round\":1")},${task_of("b", "Brief B", "implementer", "")},${task_of("c", "Brief C", "implementer", "")}"
+            let _ = call(s, "ses_1", "plan", "{\"reason\":\"Initial plan\",\"set\":[$set]}", 3)?
+            let a = call(s, "ses_1", "start", "{\"step\":\"a\",\"session\":\"ses_a\",\"effect\":\"fx-a\"}", 4)?
+            assert at(a, "assignment").contains("Initial objective")
+            let done = "{\"step\":\"a\",\"state\":\"succeeded\",\"verdict\":\"changes-required\",\"summary\":\"Found 1005\",\"evidence\":[\"proof-a\"]}"
+            let _ = call(s, "ses_1", "report", done, 5)?
+            // B has no conversation yet.
+            let b = call(s, "ses_1", "start", start_of("b"), 6)?
+            assert node(read_doc(s, id)?, "b", "assignmentState") == "\"prepared\""
+
+            let later = with_role("implementer", profile("general", "later", .Some("high")))
+            let _ = s.edit(id, .None, Edit { objective: .Some("Revised objective"), profiles: .Some(later) }, 7)?
+            let linked = call(s, "ses_1", "start", "{\"step\":\"b\",\"session\":\"ses_b\"}", 8)?
+            assert at(linked, "already_started") == "true" && at(linked, "assignment") == at(b, "assignment")
+            assert at(linked, "profile.model.id") == "\"initial\""
+            let edit = StepEdit { title: .Some("C edited"), brief: .Some("Brief C edited"), role: .Some("validator") }
+            let _ = s.edit_step(id, .Some(s.mission(id)?.revision), "c", edit, 9)?
+            let second = task_of("a2", "Brief A2", "implementer", ",\"stage\":\"fix\",\"round\":2")
+            let _ = call(s, "ses_1", "plan", "{\"reason\":\"Round 2 after 1005\",\"retire\":[\"a\"],\"set\":[$second]}", 10)?
+
+            let doc = read_doc(s, id)?
+            assert at(doc, "planNote.reason") == "\"Round 2 after 1005\""
+            for (field, value) in [
+                ("retired", "true"), ("status", "\"completed\""), ("verdict", "\"changes-required\""), ("effect", "\"fx-a\""),
+                ("assignmentState", "\"delivered\""), ("profileFrozen", "true"), ("profile.model.id", "\"initial\""),
+            ] { assert node(doc, "a", field) == value }
+            assert node(doc, "a", "assignment") == at(a, "assignment")
+            for (field, value) in [
+                ("brief", "\"Brief A\""), ("verdict", "\"changes-required\""), ("effect", "\"fx-a\""), ("evidence", "[\"proof-a\"]"),
+            ] { assert item(doc, "reports", "nodeKey", "a", field) == value }
+            assert item(doc, "reports", "nodeKey", "a", "assignment") == at(a, "assignment")
+
+            assert node(doc, "b", "assignmentState") == "\"delivered\"" && node(doc, "b", "profileFrozen") == "true"
+            assert node(doc, "b", "assignment") == at(b, "assignment") && node(doc, "b", "profile.model.id") == "\"initial\""
+            assert node(doc, "c", "title") == "\"C edited\"" && node(doc, "c", "role") == "\"validator\""
+            assert node(doc, "c", "assignmentState") == "\"upcoming\""
+            assert node(doc, "c", "assignment").contains("Revised objective")
+            assert node(doc, "c", "assignment").contains("Brief C edited")
+            assert node(doc, "a2", "assignment").contains("Revised objective")
+            assert node(doc, "a2", "profile.model.id") == "\"later\""
+
+            // A change without a reason has no note.
+            let _ = call(s, "ses_1", "plan", "{\"set\":[${task_of("d", "Brief D", "validator", "")}]}", 11)?
+            assert at(read_doc(s, id)?, "planNote") == ""
+        }?
+    }
+}
+
+test "only an upcoming task step can be edited, with a known role" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = launched_as(s, "debug", Profiles {})?.mission
+            let set = "${task_of("a", "B", "implementer", "")},${task_of("b", "B", "implementer", "")},${task_of("c", "B", "implementer", "")},${part("sub", "Child")}"
+            let _ = call(s, "ses_1", "plan", "{\"set\":[$set]}", 3)?
+            let _ = call(s, "ses_1", "start", start_of("a"), 4)?
+            let _ = call(s, "ses_1", "report", result("a", "succeeded", ""), 5)?
+            let _ = call(s, "ses_1", "start", start_of("b"), 6)?
+            let _ = call(s, "ses_1", "plan", "{\"retire\":[\"c\"],\"set\":[${task_of("d", "B", "implementer", "")}]}", 7)?
+            let edit = StepEdit { brief: .Some("Updated") }
+            for key in ["a", "b", "sub"] { assert (try s.edit_step(id, .None, key, edit, 8)) is .Err(.Conflict(_)) }
+            assert (try s.edit_step(id, .None, "c", edit, 8)) is .Err(.NotFound(_))
+            assert (try s.edit_step(id, .Some(s.mission(id)?.revision - 1), "d", edit, 10)) is .Err(.Stale)
+            assert (try s.edit_step(id, .None, "d", StepEdit {}, 10)) is .Err(.Invalid(_))
+            assert (try s.edit_step(id, .None, "d", StepEdit { title: .Some("   ") }, 10)) is .Err(.Invalid(_))
+            assert (try s.edit_step(id, .None, "d", StepEdit { role: .Some("missing-role") }, 10)) is .Err(.Invalid(_))
+        }?
+    }
+}
+
+/// Attempts older than these tables: what they received is unknown, and must not be made up from the Mission of today.
+test "an attempt without its prompt says so" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = launched_as(s, "debug", Profiles {})?.mission
+            let _ = call(s, "ses_1", "plan", "{\"set\":[${task_of("a", "B", "implementer", "")},${task_of("b", "B", "implementer", "")}]}", 3)?
+            let _ = call(s, "ses_1", "start", start_of("a"), 4)?
+            let _ = call(s, "ses_1", "report", result("a", "succeeded", ""), 5)?
+            let _ = call(s, "ses_1", "start", start_of("b"), 6)?
+            s.db.exec("DELETE FROM attempt_assignment; DELETE FROM attempt_profile") catch { e => fail failure(e) }
+            let later = with_role("implementer", profile("general", "later", .Some("high")))
+            let _ = s.edit(id, .None, Edit { objective: .Some("Later"), profiles: .Some(later) }, 11)?
+            let doc = read_doc(s, id)?
+            assert node(doc, "a", "assignmentState") == "\"unrecorded\"" && node(doc, "a", "assignment") == ""
+            assert item(doc, "reports", "nodeKey", "a", "assignmentState") == "\"unrecorded\""
+            assert item(doc, "reports", "nodeKey", "a", "assignment") == ""
+            let again = call(s, "ses_1", "start", "{\"step\":\"b\",\"session\":\"ses_b\"}", 13)?
+            assert at(again, "already_started") == "true" && at(again, "assignment_state") == "\"unrecorded\""
+            assert at(again, "profile_frozen") == "false" && at(again, "profile") == "" && at(again, "assignment") == ""
+        }?
+    }
+}
+
+test "a key used again leaves the brief of the earlier launch" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let id = launched_as(s, "custom", Profiles {})?.mission
+            for (brief, summary, now) in [("Old brief", "first", 3i64), ("New brief", "second", 8)] {
+                if summary == "second" {
+                    let _ = call(s, "ses_1", "finish", finish("completed", "pass 1"), 6)?
+                    // A scheduled launch clears what is done, before the same key comes back.
+                    let _ = s.open_pass(id, Trigger { kind: "schedule", cause: .Some("rule@7") }, 7)?
+                }
+                let _ = call(s, "ses_1", "plan", "{\"set\":[${task_of("x", brief, "specialist", "")}]}", now)?
+                let _ = call(s, "ses_1", "start", start_of("x"), now + 1)?
+                let _ = call(s, "ses_1", "report", "{\"step\":\"x\",\"state\":\"succeeded\",\"summary\":\"$summary\"}", now + 2)?
+            }
+            let _ = call(s, "ses_1", "plan", "{\"retire\":[\"x\"]}", 11)?
+            let doc = read_doc(s, id)?
+            assert node(doc, "x", "retired") == "true" && node(doc, "x", "brief") == "\"New brief\""
+            assert item(doc, "reports", "summary", "first", "nodeKey").ends_with(":x\"")
+            assert item(doc, "reports", "summary", "first", "brief") == "\"Old brief\""
+            assert item(doc, "reports", "summary", "second", "nodeKey") == "\"x\""
+            assert item(doc, "reports", "summary", "second", "brief") == "\"New brief\""
+            assert at(doc, "runs.1.scheduleID") == "\"rule\"" && at(doc, "runs.0.status") == "\"completed\""
+        }?
+    }
+}
+
+test "the coordinator hears once of the steps the user edited" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = launched_as(s, "custom", Profiles {})?
+            let _ = call(s, "ses_1", "plan", "{\"set\":[${task_of("x", "B1", "specialist", "")}]}", 3)?
+            edit_brief(s, pass.mission, "x", "B2", 4)?
+            assert !s.prepare_opening(pass.id, "ses_1", "open_1", 5)?.text.contains("updated upcoming steps")
+            edit_brief(s, pass.mission, "x", "B3", 6)?
+            let told_once = s.prepare_turn(pass.id, owed("stop_1", "Continue."), 7)?
+            assert told_once.text.contains("updated upcoming steps: x")
+            assert s.prepare_turn(pass.id, owed("stop_1", "Continue."), 8)? == told_once
+            assert s.prepare_turn(pass.id, owed("stop_2", "Continue."), 9)?.text == "Continue."
+            // Reading the Mission tells it too.
+            edit_brief(s, pass.mission, "x", "B4", 10)?
+            let _ = call(s, "ses_1", "read", "{}", 11)?
+            assert s.prepare_turn(pass.id, owed("stop_3", "Continue."), 12)?.text == "Continue."
+        }?
+    }
+}

@@ -1,0 +1,495 @@
+namespace cn.missions
+
+/// Runs one tool call, with its arguments as JSON text.
+fn call(s: Store, session: str, tool: str, arguments: str, now: i64) -> std.json.Value
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    act(s, session, Action.decode(tool, json(arguments))?, ProfileDefaults {}, now)?
+}
+
+/// Why a call was refused; empty if it was not.
+fn refusal(s: Store, session: str, tool: str, arguments: str, now: i64) -> str needs { cn.sqlite.Sqlite } {
+    match try call(s, session, tool, arguments, now) { .Ok(_) => "", .Err(e) => e.message() }
+}
+
+/// The value at a path such as `steps.0.state`, as JSON text; empty if there is none.
+fn at(v: std.json.Value, path: str) -> str {
+    let here = v.clone()
+    for key in std.text.split(path, ".") {
+        if here is .List { items } {
+            let i = std.text.parse_u64(key) ?? items.len()
+            if i >= items.len() { return "" }
+            here = items.get(i).clone()
+        } else {
+            here = match Obj.of(here).get(key) { .Some(next) => next, .None => return "" }
+        }
+    }
+    std.json.encode(here)
+}
+
+fn length(v: std.json.Value) -> u64 { if v is .List { items } { items.len() } else { 0 } }
+
+/// Two fields of each item of a list, as `key state`.
+fn pairs_of(v: std.json.Value, key: str, state: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List { items } {
+        for i in 0..items.len() {
+            out.push(std.text.replace("${at(items.get(i), key)} ${at(items.get(i), state)}", "\"", ""))
+        }
+    }
+    out
+}
+fn states(view: std.json.Value) -> Vec<str> { pairs_of(Obj.of(view).get("steps") ?? .Null, "key", "state") }
+
+fn step(key: str, stage: str, round: i64, blocked_by: str) -> str {
+    "{\"key\":\"$key\",\"title\":\"$key\",\"role\":\"r\",\"brief\":\"b\",\"stage\":\"$stage\",\"round\":$round,\"blocked_by\":[$blocked_by]}"
+}
+fn work(key: str, blocked_by: str) -> str {
+    "{\"key\":\"$key\",\"title\":\"T\",\"role\":\"r\",\"brief\":\"b\",\"blocked_by\":[$blocked_by]}"
+}
+fn part(key: str, brief: str) -> str {
+    "{\"key\":\"$key\",\"title\":\"$key\",\"brief\":\"$brief\",\"playbook\":\"debug\"}"
+}
+fn start_of(key: str) -> str { "{\"step\":\"$key\"}" }
+fn result(key: str, state: str, verdict: str) -> str {
+    "{\"step\":\"$key\",\"state\":\"$state\",\"verdict\":\"$verdict\",\"summary\":\"s\"}"
+}
+fn finish(outcome: str, summary: str) -> str { "{\"outcome\":\"$outcome\",\"summary\":\"$summary\"}" }
+
+/// A whole Mission through the tools: a review finds a fault, a second round fixes it.
+test "a coordinator drives its Mission with the tools" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let mission = running(s, true)?.mission
+            // The links are checked once the whole change is in: a step can come before the one it waits for.
+            let first = "{\"set\":[${step("review-1", "review", 1, "\"fix-1\"")},${step("fix-1", "fix", 1, "")}]}"
+            assert states(call(s, "ses_1", "plan", first, 3)?) == ["review-1 waiting", "fix-1 ready"]
+            assert refusal(s, "ses_1", "start", start_of("review-1"), 3).contains("waits for fix-1")
+            for (key, verdict) in [("fix-1", "done"), ("review-1", "changes-required")] {
+                let started = call(s, "ses_1", "start", start_of(key), 3)?
+                assert at(started, "assignment").contains("<step-brief>b</step-brief>")
+                assert at(started, "assignment_state") == "\"prepared\"" && at(started, "profile_frozen") == "true"
+                let linked = call(s, "ses_1", "start", "{\"step\":\"$key\",\"session\":\"ses_2\"}", 3)?
+                assert at(linked, "number") == "1" && at(linked, "session") == "\"ses_2\""
+                assert at(linked, "already_started") == "true" && at(linked, "assignment_state") == "\"delivered\""
+                assert refusal(s, "ses_1", "plan", "{\"retire\":[\"$key\"]}", 3) != ""
+                assert refusal(s, "ses_1", "finish", finish("completed", ""), 3) != ""
+                let _ = call(s, "ses_1", "report", result(key, "succeeded", verdict), 3)?
+                // The answer was lost and the agent reports again: nothing is recorded twice.
+                assert refusal(s, "ses_1", "report", result(key, "succeeded", verdict), 3).contains("already \"succeeded\"")
+            }
+            let loops = "{\"set\":[{\"key\":\"fix-1\",\"blocked_by\":[\"review-1\"]}]}"
+            assert refusal(s, "ses_1", "plan", loops, 3).contains("wait for each other")
+            let unknown = "{\"set\":[${step("a", "fix", 2, "")},${step("b", "fix", 2, "\"nope\"")}]}"
+            assert refusal(s, "ses_1", "plan", unknown, 3).contains("not in the plan")
+
+            // Neither refused change left a trace.
+            let second = "{\"set\":[${step("fix-2", "fix", 2, "\"review-1\"")},${step("review-2", "review", 2, "\"fix-2\"")}]}"
+            assert states(call(s, "ses_1", "plan", second, 3)?)
+                == ["review-1 succeeded", "fix-1 succeeded", "fix-2 ready", "review-2 waiting"]
+            assert refusal(s, "ses_1", "finish", finish("completed", ""), 3).contains("fix-2, review-2")
+            for key in ["fix-2", "review-2"] {
+                let _ = call(s, "ses_1", "start", start_of(key), 3)?
+                let _ = call(s, "ses_1", "report", result(key, "succeeded", "pass"), 3)?
+            }
+            // Only the given field changes.
+            let view = call(s, "ses_1", "plan", "{\"set\":[{\"key\":\"fix-2\",\"title\":\"New\"}]}", 3)?
+            assert at(view, "steps.2.title") == "\"New\"" && at(view, "steps.2.round") == "2"
+            assert refusal(s, "ses_1", "plan", "{\"set\":[{\"key\":\"fix-2\",\"titel\":\"New\"}]}", 3).contains("titel")
+            assert at(call(s, "ses_1", "finish", finish("completed", "ok"), 3)?, "status") == "\"completed\""
+            assert s.mission(mission)?.status == .Completed
+            assert refusal(s, "ses_1", "read", "{}", 3) != ""
+        }?
+    }
+}
+
+test "only the coordinator of a running Mission changes it" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, true)?
+            assert refusal(s, "ses_subagent", "read", "{}", 4) != ""
+            let _ = s.change_plan(pass.mission, [task("a", [])], [], 4)?
+            let start = "{\"step\":\"a\",\"effect\":\" \"}"
+            assert at(call(s, "ses_1", "start", start, 4)?, "effect") == "null"
+            let _ = s.pause(pass.id, .User, .None, 5)?
+            assert refusal(s, "ses_1", "read", "{}", 6) == "" && refusal(s, "ses_1", "start", start, 6).contains("paused")
+            let _ = call(s, "ses_1", "plan", "{\"set\":[{\"key\":\"a\",\"brief\":\"Another way\"}]}", 7)?
+            let _ = call(s, "ses_1", "finish", finish("failed", ""), 8)?
+        }?
+    }
+}
+
+/// A delivery whose answer was lost in one pass is checked in the next: its steps go on from there.
+test "a later pass settles what an earlier one left open" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let first = running(s, true)?
+            let _ = s.change_plan(first.mission, [task("publish", []), task("notify", ["publish"])], [], 3)?
+            let _ = s.start_attempt(first.id, "publish", .None, .Some("delivery-1"), 4)?
+            let _ = s.close_pass(first.id, .Failed, "", .Failed, 5)?
+            let _ = s.open_pass(first.mission, Trigger { kind: "schedule" }, 6)?
+            let _ = call(s, "ses_1", "report", result("publish", "succeeded", ""), 7)?
+            let _ = call(s, "ses_1", "start", start_of("notify"), 7)?
+            let _ = call(s, "ses_1", "report", result("notify", "succeeded", ""), 7)?
+            let _ = call(s, "ses_1", "finish", finish("completed", ""), 7)?
+        }?
+    }
+}
+
+/// The states of the steps in the document, whose list form must tell the same.
+fn drawn(s: Store, id: str) -> Vec<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = s.mission(id)?
+    let read = document(s, mission, "/project")?
+    let row = Obj.of(listed(s, mission, "/project")?)
+    let nodes = Obj.of(read).get("nodes") ?? .Null
+    for key in row.keys {
+        let value = std.json.encode(row.get(key) ?? .Null)
+        assert value == (if key == "taskCount" { "${length(nodes)}" } else if key == "scheduled" { "false" } else { at(read, key) })
+    }
+    pairs_of(nodes, "key", "status")
+}
+
+/// A relaunched Mission carries on from its results; a calendar only keeps what was left to do.
+test "only a scheduled pass starts the plan again" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let _ = s.change_plan(pass.mission, [task("a", []), task("b", ["a"])], [], 3)?
+            let a = s.start_attempt(pass.id, "a", .None, .None, 4)?
+            let _ = s.settle(a.id, ended(.Succeeded, .Some("pass")), 5)?
+            let _ = s.close_pass(pass.id, .Failed, "", .Failed, 6)?
+            let second = launched_now(s, pass.mission, 7)?
+            assert drawn(s, pass.mission)? == ["a completed", "b ready"]
+            let _ = s.close_pass(second.id, .Completed, "", .Idle, 8)?
+            let _ = s.open_pass(pass.mission, Trigger { kind: "schedule", cause: .Some("tick-1") }, 9)?
+            // What was done leaves the plan, and what was left no longer waits for it.
+            assert drawn(s, pass.mission)? == ["b ready"]
+        }?
+    }
+}
+
+/// A parent whose plan holds two sub-Missions, both launched, and the ID of each.
+struct Family { mission: str, pass: str, a: str, b: str }
+
+fn with_parts(s: Store, trigger: str) -> Family needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = s.create(NewMission { session: .Some("ses_1"), playbook: "custom" }, 1)?.id
+    let .Some(pass) = s.open_pass(mission, Trigger { kind: trigger.clone() }, 2)? else { fail .Stale }
+    let _ = call(s, "ses_1", "plan", "{\"set\":[${part("a", "PART")},${part("b", "PART")}]}", 3)?
+    let ids: Vec<str> = []
+    for step in s.plan(mission, s.mission(mission)?.plan)? {
+        let _ = call(s, "ses_1", "start", start_of(step.key), 4)?
+        if step.kind is .Mission(id) {
+            s.give_session(open_id(s, id)?, "ses_${step.key}")?
+            ids.push(id.clone())
+        }
+    }
+    Family { mission, pass: pass.id, a: ids[0].clone(), b: ids[1].clone() }
+}
+
+/// The open pass of a Mission.
+fn open_id(s: Store, mission: str) -> str needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(pass) = s.current_pass(mission)? else { fail .NotFound("Open pass of $mission") }
+    pass.id
+}
+fn paused_by(s: Store, mission: str) -> Option<PauseReason> needs { cn.sqlite.Sqlite } fails { Error } {
+    read_pass(s.db, open_id(s, mission)?)?.paused
+}
+
+fn is_waiting(s: Store, mission: str) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(run) = s.running()?.find({ run => run.mission == mission }) else { fail .NotFound("Running $mission") }
+    run.waits
+}
+
+fn send(s: Store, pass: str, stop: str, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    s.confirm_turn(s.prepare_turn(pass, owed(stop, "Continue"), now)?.message, now)?
+}
+
+/// The parent is called back for each result, and not before.
+test "a sub-Mission gives its result to its parent" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let f = with_parts(s, "manual")?
+            let child = s.mission(f.a)?
+            assert child.objective == "PART" && child.playbook == "debug"
+            send(s, f.pass, "s1", 5)?
+            assert is_waiting(s, f.mission)?
+            assert next_move(.None, Running { waits: true, ..at_turn(9) }, idle("s2")) == .Wait
+            assert refusal(s, "ses_1", "report", result("a", "succeeded", ""), 6) != ""
+            let _ = call(s, "ses_a", "finish", finish("completed", "RESULT"), 7)?
+            assert !is_waiting(s, f.mission)?
+            let view = call(s, "ses_1", "read", "{}", 8)?
+            assert at(view, "steps.0.attempt.state") == "\"succeeded\""
+            assert at(view, "steps.0.attempt.summary") == "\"RESULT\"" && at(view, "steps.0.attempt.session") == "\"ses_a\""
+            send(s, f.pass, "s2", 9)?
+            assert is_waiting(s, f.mission)?
+
+            // One that stops by itself is news too: the parent may try something else.
+            let part = open_id(s, f.b)?
+            let _ = s.pause(part, .Failed, .None, 10)?
+            assert !is_waiting(s, f.mission)?
+            send(s, f.pass, "s3", 11)?
+            assert is_waiting(s, f.mission)?
+            let _ = call(s, "ses_1", "report", result("b", "cancelled", ""), 12)?
+            assert s.mission(f.b)?.status == .Stopped
+            assert s.halts()? == [(part.clone(), "ses_b")]
+            s.halted(part)?
+            assert s.halts()?.is_empty()
+            let _ = call(s, "ses_1", "finish", finish("completed", "RESULT"), 13)?
+        }?
+    }
+}
+
+test "a Mission takes its sub-Missions along" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let f = with_parts(s, "manual")?
+            let a = open_id(s, f.a)?
+            let _ = s.pause(open_id(s, f.b)?, .Failed, .None, 5)?
+            let _ = s.pause_and_halt(f.pass, .User, false, 6)?
+            // One that had its own reason to pause keeps it, and does not resume with the parent.
+            assert paused_by(s, f.a)? == Option<PauseReason>.Some(.Parent)
+            assert paused_by(s, f.b)? == Option<PauseReason>.Some(.Failed)
+            assert s.halts()? == [(a.clone(), "ses_a")]
+            let held = s.held(f.pass)?
+            assert held.len() == 1 && held[0].0 == a && held[0].1 == Option<str>.Some("ses_a")
+            let _ = s.resume(a, .None, 7)?
+            let _ = s.resume(f.pass, .None, 7)?
+            assert s.halts()?.is_empty()
+            let _ = s.stop(f.mission, false, 8)?
+            assert s.mission(f.a)?.status == .Stopped && s.mission(f.b)?.status == .Stopped
+            assert s.halts()?.len() == 2
+
+            // Launched again on its own, it must not be interrupted for the earlier stop. Neither must another Mission
+            // once it works in its conversation.
+            let _ = launched_now(s, f.a, 9)?
+            assert s.halts()?.len() == 1
+            let other = launched_now(s, s.create(NewMission { session: .Some("ses_b") }, 10)?.id, 10)?
+            assert s.halts()?.len() == 1
+            let _ = s.prepare_opening(other.id, "ses_b", "s", 11)?
+            assert s.halts()?.is_empty()
+        }?
+    }
+}
+
+/// What the user paused stays paused, whatever happens to the Missions around it.
+test "a resumed Mission leaves what the user paused" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let f = with_parts(s, "manual")?
+            let _ = call(s, "ses_a", "plan", "{\"set\":[${part("deep", "b")}]}", 5)?
+            let _ = call(s, "ses_a", "start", start_of("deep"), 5)?
+            let a = open_id(s, f.a)?
+            let _ = s.pause(a, .User, .None, 6)?
+            let _ = s.pause(f.pass, .Graceful, .None, 7)?
+            // Only the other part comes back with the parent.
+            assert s.held(f.pass)?.len() == 1 && s.held(a)?.len() == 1
+            // A pause that cannot wait reaches the parts that were finishing their work.
+            let halts = s.halts()?.len()
+            let _ = s.pause(f.pass, .User, .None, 8)?
+            assert s.halts()?.len() == halts + 1
+        }?
+    }
+}
+
+/// Without this, the review of yesterday would be done again today, and the plan would grow at each launch.
+test "a scheduled launch starts its sub-Missions over" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let f = with_parts(s, "schedule")?
+            let set = "${work("x", "")},${work("later", "\"x\"")},${work("broken", "")},${work("after", "\"broken\"")}"
+            let _ = call(s, "ses_a", "plan", "{\"set\":[$set]}", 5)?
+            let _ = call(s, "ses_a", "start", start_of("x"), 6)?
+            let _ = call(s, "ses_a", "report", result("x", "succeeded", ""), 7)?
+            let _ = call(s, "ses_a", "start", start_of("broken"), 7)?
+            let _ = call(s, "ses_a", "report", result("broken", "failed", ""), 7)?
+            let _ = call(s, "ses_a", "finish", finish("failed", ""), 8)?
+            let _ = call(s, "ses_b", "finish", finish("completed", ""), 8)?
+            let _ = call(s, "ses_1", "finish", finish("completed", ""), 8)?
+            let _ = s.open_pass(f.mission, Trigger { kind: "schedule" }, 9)?
+            let _ = call(s, "ses_1", "start", start_of("a"), 10)?
+            // What was done is gone, what was left no longer waits for it. What failed is still to do.
+            assert states(call(s, "ses_a", "read", "{}", 11)?) == ["later ready", "broken ready", "after waiting"]
+            assert s.passes(f.b)?.len() == 1
+
+            // The same key serves again, for the work of this launch. A second attempt in it keeps what the first did.
+            let again = "{\"set\":[${work("x", "")}],\"retire\":[\"later\",\"broken\",\"after\"]}"
+            assert states(call(s, "ses_a", "plan", again, 12)?) == ["x ready"]
+            let _ = call(s, "ses_a", "start", start_of("x"), 12)?
+            let _ = call(s, "ses_a", "report", result("x", "succeeded", ""), 13)?
+            let _ = call(s, "ses_a", "finish", finish("failed", ""), 14)?
+            let _ = call(s, "ses_1", "start", start_of("a"), 15)?
+            assert states(call(s, "ses_a", "read", "{}", 15)?) == ["x succeeded"]
+            let child = document(s, s.mission(f.a)?, "")?
+            assert length(Obj.of(child).get("reports") ?? .Null) == 3
+            assert at(child, "reports.0.nodeKey").ends_with(":x\"") && at(child, "reports.2.nodeKey") == "\"x\""
+        }?
+    }
+}
+
+/// A Mission that only keeps scheduled sub-Missions together never ends. It must stay active without paying for turns.
+test "a Mission with only scheduled sub-Missions is left alone" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let child = s.create(NewMission { parent: .Some(pass.mission.clone()) }, 3)?
+            let _ = s.edit(child.id, .None, calendar_edit([every_hour("hourly")]), 4)?
+            assert !is_waiting(s, pass.mission)?
+            send(s, pass.id, "s10", 10)?
+            assert is_waiting(s, pass.mission)?
+
+            // New work wakes it, and its result earns one more turn.
+            let _ = s.change_plan(pass.mission, [task("a", [])], [], 11)?
+            assert !is_waiting(s, pass.mission)?
+            let a = s.start_attempt(pass.id, "a", .None, .None, 12)?
+            let _ = s.settle(a.id, ended(.Succeeded, .None), 13)?
+            assert !is_waiting(s, pass.mission)?
+            send(s, pass.id, "s14", 14)?
+            assert is_waiting(s, pass.mission)?
+
+            // A step that a failure blocks is still the coordinator's to sort out.
+            let _ = s.change_plan(pass.mission, [task("b", []), task("c", ["b"])], [], 15)?
+            let b = s.start_attempt(pass.id, "b", .None, .None, 16)?
+            let _ = s.settle(b.id, ended(.Failed, .None), 17)?
+            send(s, pass.id, "s18", 18)?
+            assert !is_waiting(s, pass.mission)?
+        }?
+    }
+}
+
+fn under(parent: Option<str>) -> Edit { Edit { parent: .Some(parent.clone()) } }
+fn planned(s: Store, mission: str) -> Vec<Step> needs { cn.sqlite.Sqlite } fails { Error } {
+    s.plan(mission, s.mission(mission)?.plan)?
+}
+
+test "a Mission joins and leaves a plan" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let f = with_parts(s, "manual")?
+            let other = s.create(NewMission {}, 5)?.id
+            let _ = s.edit(other, .None, under(.Some(f.mission.clone())), 6)?
+            assert keys(planned(s, f.mission)?) == ["a", "b", other.clone()] && s.root(other)? == f.mission
+            // A circle would have no root, and no view could show it.
+            assert (try s.edit(f.mission, .None, under(.Some(f.a.clone())), 7)) is .Err(.Conflict(_))
+            assert s.mission(f.mission)?.parent == .None
+
+            let _ = call(s, "ses_1", "plan", "{\"set\":[${work("c", "\"$other\"")}]}", 8)?
+            // One with its own calendar keeps nobody waiting.
+            let _ = s.edit(other, .None, calendar_edit([every_hour("hourly")]), 8)?
+            assert at(call(s, "ses_1", "read", "{}", 8)?, "steps.2.state") == "\"scheduled\""
+            assert is_waiting(s, f.mission)?
+            assert refusal(s, "ses_1", "start", start_of(other), 8) != ""
+            let _ = s.edit(other, .None, calendar_edit([]), 8)?
+
+            let _ = s.edit(other, .None, under(.None), 9)?
+            let plan = planned(s, f.mission)?
+            assert keys(plan) == ["a", "b", "c"] && plan[2].blocked_by.is_empty()
+            let _ = s.edit(other, .None, under(.Some(f.mission.clone())), 9)?
+            assert planned(s, f.mission)?.len() == 4
+            let _ = s.edit(other, .None, under(.None), 9)?
+
+            // Deleting one that runs gives its parent an answer.
+            let removed = s.remove(f.a, 10)?
+            assert removed[0].mission.id == f.a && !removed[0].made
+            assert keys(planned(s, f.mission)?) == ["b", "c"]
+            assert s.remove(f.mission, 11)?.len() == 2
+        }?
+    }
+}
+
+/// The Mission whose turn it is in `ses_1`.
+fn next_there(s: Store) -> Running needs { cn.sqlite.Sqlite } fails { Error } {
+    let there = s.running()?.filter { run => run.session == Option<str>.Some("ses_1") }
+    assert there.len() == 1
+    there[0].clone()
+}
+fn agent_of(s: Store) -> str needs { cn.sqlite.Sqlite } fails { Error } { s.coordinated("ses_1")?.0.id }
+
+/// The user can give several Missions to one conversation: they take turns there, and none stops the work of another.
+test "Missions take turns in one conversation" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let new = NewMission { session: .Some("ses_1") }
+            let one = launched_now(s, s.create(new, 1)?.id, 1)?
+            let two = launched_now(s, s.create(new, 2)?.id, 2)?
+            assert next_there(s)?.mission == one.mission
+            s.confirm_turn(s.prepare_opening(one.id, "ses_1", "s1", 3)?.message, 3)?
+            // Pausing the one that waits leaves the other at work.
+            assert s.at_work(one.id)? && !s.at_work(two.id)?
+
+            // The agent still finishes what it does for the first one when the second gets its turn.
+            let _ = s.pause(one.id, .User, .None, 4)?
+            assert next_there(s)?.mission == two.mission && agent_of(s)? == one.mission
+            s.confirm_turn(s.prepare_opening(two.id, "ses_1", "s2", 5)?.message, 5)?
+            assert agent_of(s)? == two.mission
+            // Resumed in the middle of the work of another, it waits in its turn, and that work stays the one to
+            // interrupt.
+            let _ = s.resume(one.id, .Some(owed("s2", "Go")), 6)?
+            assert next_there(s)?.mission == two.mission && s.at_work(two.id)? && !s.at_work(one.id)?
+            let _ = call(s, "ses_1", "finish", finish("completed", "TWO"), 7)?
+            assert s.mission(two.mission)?.status == .Completed
+            // Repeating the call, for a lost answer, does not end the next one.
+            assert refusal(s, "ses_1", "finish", finish("completed", "TWO"), 7) != ""
+            let next = next_there(s)?
+            assert next.mission == one.mission && !next.own
+            assert next_move(.None, next, cut("s3")) == .Continue
+            assert next_move(.None, Running { own: true, ..next.clone() }, cut("s3")) == .Pause(.Interrupted)
+            let _ = s.prepare_turn(one.id, owed("s3", "Go"), 8)?
+            assert agent_of(s)? == one.mission
+
+            // While a Mission only waits for its part, another works there, and keeps the conversation when the part ends.
+            let _ = call(s, "ses_1", "plan", "{\"set\":[${part("p", "P")}]}", 9)?
+            let _ = call(s, "ses_1", "start", start_of("p"), 9)?
+            let _ = s.prepare_turn(one.id, owed("s4", "Go"), 10)?
+            let three = launched_now(s, s.create(new, 11)?.id, 11)?
+            assert next_there(s)?.mission == three.mission
+            let _ = s.prepare_opening(three.id, "ses_1", "s5", 12)?
+            let parts = s.running()?.filter { run => run.pass != three.id }
+            let _ = s.close_pass(parts[0].pass, .Completed, "", .Completed, 13)?
+            assert next_there(s)?.mission == three.mission
+            let _ = s.stop(three.mission, false, 14)?
+            assert next_there(s)?.mission == one.mission
+            assert !s.remove(two.mission, 9)?[0].at_work
+        }?
+    }
+}
+
+test "an interruption asked for is kept until it is done" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, true)?
+            let asked = [(pass.id.clone(), "ses_1")]
+            // A graceful pause or an immediate pause without halt never asks to interrupt.
+            let _ = s.pause_and_halt(pass.id, .Graceful, true, 3)?
+            assert s.halts()?.is_empty()
+            let _ = s.resume(pass.id, .None, 4)?
+            let _ = s.pause_and_halt(pass.id, .User, false, 5)?
+            assert s.halts()?.is_empty()
+            // Going from a graceful pause to an immediate one asks for it; a repeat keeps it; resuming clears it.
+            let _ = s.resume(pass.id, .None, 6)?
+            let _ = s.pause_and_halt(pass.id, .Graceful, true, 7)?
+            let _ = s.pause_and_halt(pass.id, .User, true, 8)?
+            let _ = s.pause_and_halt(pass.id, .User, false, 8)?
+            assert s.halts()? == asked
+            let _ = s.resume(pass.id, .None, 9)?
+            assert s.halts()?.is_empty()
+            // Clearing it does not change the revision.
+            let _ = s.stop(pass.mission, true, 10)?
+            assert s.halts()? == asked
+            let revision = s.mission(pass.mission)?.revision
+            s.halted(pass.id)?
+            assert s.mission(pass.mission)?.revision == revision && s.halts()?.is_empty()
+            let _ = s.stop(pass.mission, true, 10)?
+            assert s.halts()?.is_empty()
+
+            // Stopping the one that waits in a shared conversation leaves the other at work.
+            let one = running(s, true)?
+            let two = running(s, true)?
+            s.confirm_turn(s.prepare_opening(one.id, "ses_1", "s1", 13)?.message, 13)?
+            let _ = s.pause_and_halt(two.id, .User, true, 13)?
+            assert s.halts()?.is_empty()
+            let _ = s.resume(two.id, .None, 13)?
+            let _ = s.prepare_opening(two.id, "ses_1", "s2", 14)?
+            let _ = s.stop(two.mission, true, 15)?
+            assert !s.at_work(two.id)? && s.halts()?.is_empty()
+        }?
+    }
+}

@@ -170,7 +170,10 @@ pub fn parse_profile_defaults(v: Option<std.json.Value>) -> ProfileDefaults {
     let out = ProfileDefaults {}
     let .Some(.List { items }) = v else { return out }
     let has_all = false
-    for i in 0..items.len() { if field_text(items.get(i), "template") == "all" { has_all = true } }
+    for i in 0..items.len() {
+        let readable = (Obj.of(items.get(i)).get("profiles") ?? .Null).is_object()
+        if readable && field_text(items.get(i), "template") == "all" { has_all = true }
+    }
     for i in 0..items.len() {
         let map = Obj.of(items.get(i))
         let template = field_text(items.get(i), "template")

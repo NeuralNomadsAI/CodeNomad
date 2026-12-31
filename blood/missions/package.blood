@@ -4,6 +4,7 @@ Package {
     caps: [.Fs]
     test_caps: [.Clock, .Env, .Fs, .Random, .Stdio]
     deps: [
+        Dep { name: "cn.sqlite", source: .Path { path: "../sqlite" }, caps: [], allow_ffi: true }
         Dep { name: "time", source: .Blood, caps: [.Fs] }
     ]
 }

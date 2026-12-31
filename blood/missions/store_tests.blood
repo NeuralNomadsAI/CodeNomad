@@ -1,0 +1,424 @@
+namespace cn.missions
+
+fn task(key: str, blocked_by: Vec<str>) -> Step {
+    Step {
+        key: key.clone(), title: key.clone(), blocked_by: blocked_by.clone(),
+        kind: .Task { role: "implementer", brief: "Do $key" },
+    }
+}
+
+fn manual() -> Trigger { Trigger { kind: "manual" } }
+
+fn ended(state: AttemptState, verdict: Option<str>) -> Settlement {
+    Settlement { state, verdict: verdict.clone(), summary: "done", evidence: texts(["log"]) }
+}
+
+fn owed(stop: str, text: str) -> Owed { Owed { session: "ses_1", stop: stop.clone(), text: text.clone() } }
+
+fn stopped(id: str, ending: Ending) -> Observed {
+    let stop = Stop { id: id.clone(), ending, at: 0 }
+    Observed { stop: .Some(stop.clone()), stop_again: .Some(stop) }
+}
+fn idle(id: str) -> Observed { stopped(id, .Succeeded) }
+fn cut(id: str) -> Observed { stopped(id, .Interrupted) }
+
+fn at_turn(stalled: i64) -> Running {
+    Running {
+        mission: "", pass: "", session: .None, opened: .Some(0), stalled, failures: 0, waits: false, own: true,
+    }
+}
+
+fn keys(steps: Vec<Step>) -> Vec<str> { [s.key.clone() for s in steps] }
+
+/// An empty record in memory.
+fn fresh<T>(body: |Store| -> T fails E) -> T needs { cn.sqlite.Sqlite } fails { Error, E } {
+    let s = Store.open(":memory:")?
+    defer s.close()
+    body(s)?
+}
+
+/// Launches a Mission by hand.
+fn launched_now(s: Store, mission: str, now: i64) -> Pass needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(pass) = s.open_pass(mission, manual(), now)? else { fail .Conflict("Launched already") }
+    pass
+}
+
+/// The open pass of a new Mission, coordinated by `ses_1` if `coordinated`.
+fn running(s: Store, coordinated: bool) -> Pass needs { cn.sqlite.Sqlite } fails { Error } {
+    let session: Option<str> = if coordinated { .Some("ses_1") } else { .None }
+    launched_now(s, s.create(NewMission { title: "M", session }, 1)?.id, 2)?
+}
+
+/// Opens a copy of the files of an open record, as the next server finds them after a crash.
+fn after_crash<T>(dir: str, body: |Store| -> T fails E) -> T
+    needs { std.sys.Fs, std.sys.Env, cn.sqlite.Sqlite } fails { Error, std.sys.IoError, E } {
+    let into = std.test.TempDir.new()?
+    defer into.close_quiet()
+    for file in ["missions.db", "missions.db-wal"] {
+        std.sys.Fs.write(std.path.join(into.path(), file), std.sys.Fs.read(std.path.join(dir, file))?)?
+    }
+    let s = Store.open(std.path.join(into.path(), "missions.db"))?
+    defer s.close()
+    body(s)?
+}
+
+/// The files are taken at each point where the server can die around a delivery.
+test "a restart finds the same turn until it is confirmed" {
+    provide { std.sys.Host, cn.sqlite.Sqlite } {
+        std.test.with_temp_dir("cn-missions") { dir =>
+            let s = Store.open(std.path.join(dir, "missions.db"))?
+            defer s.close()
+            let pass = running(s, false)?
+            after_crash(dir) { s => assert s.turn(pass.id, "s1")? == .None }?
+
+            let turn = s.prepare_turn(pass.id, owed("s1", "Continue"), 3)?
+            after_crash(dir) { s =>
+                let found = s.turn(pass.id, "s1")?
+                assert found == Option<Turn>.Some(turn.clone())
+                assert next_move(found, at_turn(0), idle("s1")) == .Continue
+                assert s.prepare_turn(pass.id, owed("s1", "Other text"), 4)? == turn
+                // The user interrupted the agent while the server was down: the old turn must not wake it.
+                assert next_move(s.turn(pass.id, "s2")?, at_turn(0), cut("s2")) == .Pause(.Interrupted)
+            }?
+
+            s.confirm_turn(turn.message, 5)?
+            after_crash(dir) { s => assert next_move(s.turn(pass.id, "s1")?, at_turn(0), idle("s1")) == .Wait }?
+        }?
+    }
+}
+
+test "a crash in the middle of a change leaves none of it" {
+    provide { std.sys.Host, cn.sqlite.Sqlite } {
+        std.test.with_temp_dir("cn-missions") { dir =>
+            let s = Store.open(std.path.join(dir, "missions.db"))?
+            defer s.close()
+            let mission = s.create(NewMission {}, 1)?
+            let tick = Trigger { kind: "schedule", cause: .Some("daily") }
+            let half: Option<i64> = try write(s.db) {
+                let _ = launch(s.db, mission.id, tick, .None, true, 2)?
+                after_crash(dir) { s =>
+                    // This cause can still launch it, once.
+                    assert s.mission(mission.id)?.status == .Draft && s.passes(mission.id)?.is_empty()
+                    assert s.open_pass(mission.id, tick, 3)?.is_some() && s.open_pass(mission.id, tick, 4)?.is_none()
+                }?
+                fail_now()?
+            }
+            assert half.is_none()
+            assert s.passes(mission.id)?.is_empty()
+            assert s.open_pass(mission.id, tick, 5)?.is_some()
+        }?
+    }
+}
+fn fail_now() -> i64 fails { Error } { fail .Stale }
+
+test "a cause launches once and passes never overlap" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let mission = s.create(NewMission {}, 1)?
+            let tick = Trigger { kind: "schedule", cause: .Some("daily@2026-12-24T04:15") }
+            let .Some(pass) = s.open_pass(mission.id, tick, 2)? else { fail Error.Stale }
+            assert s.open_pass(mission.id, tick, 3)?.is_none()
+            assert (try s.open_pass(mission.id, manual(), 3)) is .Err(.Conflict(_))
+            let _ = s.close_pass(pass.id, .Completed, "ok", .Idle, 4)?
+            assert s.open_pass(mission.id, tick, 5)?.is_none()
+            // Manual launches have no cause and can repeat.
+            for number in [2i64, 3] {
+                let next = launched_now(s, mission.id, 6)?
+                assert next.number == number
+                let _ = s.close_pass(next.id, .Failed, "", .Idle, 7)?
+            }
+        }?
+    }
+}
+
+/// The opening is what tells the agent what to do: it must arrive once, whatever happens around the launch.
+test "a pass opens once before anything else" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let mission = s.create(NewMission { objective: "OBJECTIVE" }, 1)?
+            let pass = launched_now(s, mission.id, 2)?
+            let run = s.running()?[0].clone()
+            assert run.session == .None && run.opened == .None
+            let session = session_id(pass.id)
+            s.give_session(pass.id, session)?
+            s.give_session(pass.id, "ses_late")?
+            let first = s.prepare_opening(pass.id, session, "start", 3)?
+            assert first.text.contains("you coordinate it")
+            // The user paused, resumed and wrote in the conversation before the opening left.
+            let _ = s.pause(pass.id, .User, .None, 4)?
+            assert (try s.prepare_opening(pass.id, session, "s1", 5)) is .Err(_)
+            let _ = s.resume(pass.id, .Some(owed("s1", "Continue")), 6)?
+            assert s.prepare_opening(pass.id, session, "s1", 7)? == first
+            assert s.running()?[0].opened == .None
+            s.confirm_turn(first.message, 8)?
+            let run = s.running()?[0].clone()
+            assert run.session == Option<str>.Some(session) && run.opened == Option<i64>.Some(3)
+        }?
+    }
+}
+
+test "a new pass owes its own turn for the same stop" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let first = running(s, false)?
+            let old = s.prepare_turn(first.id, owed("s1", "First"), 3)?
+            s.confirm_turn(old.message, 4)?
+            let _ = s.close_pass(first.id, .Completed, "", .Idle, 5)?
+            let second = launched_now(s, first.mission, 6)?
+            let new = s.prepare_turn(second.id, owed("s1", "Second"), 7)?
+            assert new.text == "Second" && new.sent == .None && new.message != old.message
+        }?
+    }
+}
+
+/// Another server saw the same interruption and reacts only after the user resumed.
+test "a resumed agent is not paused again by the same interruption" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let opening = s.prepare_opening(pass.id, "ses_1", "s0", 2)?
+            s.confirm_turn(opening.message, 2)?
+            assert next_move(.None, at_turn(0), cut("s1")) == .Pause(.Interrupted)
+            assert s.pause(pass.id, .Interrupted, .Some("s1"), 3)?.status == .Paused
+            let _ = s.resume(pass.id, .Some(owed("s1", "Continue")), 4)?
+            assert s.pause(pass.id, .Interrupted, .Some("s1"), 5)?.status == .Running
+            assert next_move(s.turn(pass.id, "s1")?, at_turn(0), cut("s1")) == .Continue
+            assert s.pause(pass.id, .Interrupted, .Some("s2"), 6)?.status == .Paused
+            // Later still, the pass has ended: its interruption says nothing about the next one.
+            let _ = s.close_pass(pass.id, .Stopped, "", .Idle, 7)?
+            let _ = launched_now(s, pass.mission, 8)?
+            assert (try s.pause(pass.id, .Interrupted, .Some("s2"), 9)) is .Err(_)
+            assert s.mission(pass.mission)?.status == .Running
+        }?
+    }
+}
+
+test "a paused Mission starts nothing" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let _ = s.change_plan(pass.mission, [task("a", [])], [], 3)?
+            let _ = s.pause(pass.id, .Graceful, .None, 4)?
+            let before = s.mission(pass.mission)?.revision
+            assert s.pause(pass.id, .User, .None, 4)?.revision > before
+            // A late engine pause does not overwrite an existing pause reason.
+            let _ = s.pause(pass.id, .Failed, .None, 4)?
+            let .Some(open) = s.current_pass(pass.mission)? else { fail Error.Stale }
+            assert open.paused == Option<PauseReason>.Some(.User)
+            assert (try s.prepare_turn(pass.id, owed("s1", "Continue"), 5)) is .Err(.Conflict(_))
+            assert (try s.start_attempt(pass.id, "a", .None, .None, 5)) is .Err(.Conflict(_))
+            let _ = s.resume(pass.id, .None, 6)?
+            let _ = s.prepare_turn(pass.id, owed("s1", "Continue"), 7)?
+        }?
+    }
+}
+
+test "an agent continues only once it is really done" {
+    let run = at_turn(0)
+    let done = idle("s1")
+    assert next_move(.None, run, Observed {}) == .Wait
+    assert next_move(.None, run, done) == .Continue
+    assert next_move(.None, run, Observed { jobs: 1, ..done.clone() }) == .Wait
+    assert next_move(.None, run, Observed { inbox: 1, ..done.clone() }) == .Wait
+    assert next_move(.None, run, Observed { active: true, ..done.clone() }) == .Wait
+    // The user already wrote again after interrupting.
+    assert next_move(.None, run, Observed { active: true, ..cut("s1") }) == .Wait
+    // Another turn ended while the server was reading.
+    assert next_move(.None, run, Observed { stop_again: cut("s2").stop, ..done.clone() }) == .Wait
+    assert next_move(.None, run, Observed { jobs: 1, ..cut("s1") }) == .Pause(.Interrupted)
+}
+
+/// Sends one turn at each time, and returns how many went by without progress.
+fn take_turns(s: Store, pass: str, times: Vec<i64>) -> i64 needs { cn.sqlite.Sqlite } fails { Error } {
+    for now in times { s.confirm_turn(s.prepare_turn(pass, owed("s$now", "Continue"), now)?.message, now)? }
+    s.running()?[0].stalled
+}
+
+/// Without these two pauses, a failing or idle agent would be continued forever.
+test "a stalled agent pauses until the user resumes" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, true)?
+            let _ = s.change_plan(pass.mission, [task("a", [])], [], 3)?
+            let next = idle("next")
+            assert take_turns(s, pass.id, [10, 11, 12, 13])? == 4
+            assert next_move(.None, at_turn(4), next) == .Continue
+            // Starting a step is progress.
+            let _ = s.start_attempt(pass.id, "a", .None, .None, 20)?
+            assert take_turns(s, pass.id, [30, 31, 32, 33, 34])? == 5
+            assert next_move(.None, at_turn(5), next) == .Pause(.Stalled)
+            let _ = s.pause(pass.id, .Stalled, .Some("next"), 40)?
+            assert s.running()?.is_empty()
+            let _ = s.resume(pass.id, .Some(owed("next", "Continue")), 41)?
+            assert next_move(s.turn(pass.id, "next")?, at_turn(0), next) == .Continue
+            assert take_turns(s, pass.id, [41])? == 0
+        }?
+    }
+}
+
+/// A provider that is down for a while must not stop a Mission for the night.
+test "a failed turn is tried again later and later before the pause" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let now: i64 = 10
+            for wait in [1i64, 4, 16, 64] {
+                let run = s.running()?[0].clone()
+                let seen = Observed { now: wait * 60_000 - 1, ..stopped("broken", .Failed) }
+                assert next_move(.None, run, seen) == .Wait
+                seen.now += 1
+                assert next_move(.None, run, seen) == .Continue
+                let answer = owed("s$now", "Continue")
+                answer.failures = run.failures + 1
+                let turn = s.prepare_turn(pass.id, answer, now)?
+                // One answer is lost: the agent got the turn all the same.
+                if wait != 16 { s.confirm_turn(turn.message, now)? }
+                now += 1
+            }
+            let run = s.running()?[0].clone()
+            assert run.stalled == 0 && next_move(.None, run, stopped("broken", .Failed)) == .Pause(.Failed)
+            // It worked before it failed: that is another failure.
+            let _ = s.change_plan(pass.mission, [task("a", [])], [], now)?
+            let _ = s.start_attempt(pass.id, "a", .None, .None, now)?
+            assert s.running()?[0].failures == 0
+        }?
+    }
+}
+
+/// B fails, C repairs, B succeeds, then C leaves the plan: the pass must still tell the whole story.
+test "history survives later plan changes" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let _ = s.change_plan(pass.mission, [task("a", [])], [], 3)?
+            let first = s.change_plan(pass.mission, [task("b", ["a"])], [], 4)?
+            // The check worked; what it concluded is another matter.
+            let b1 = s.start_attempt(pass.id, "b", .Some("ses_1"), .None, 5)?
+            let _ = s.settle(b1.id, ended(.Succeeded, .Some("changes-required")), 6)?
+            let _ = s.change_plan(pass.mission, [task("c", ["b"])], [], 7)?
+            let c = s.start_attempt(pass.id, "c", .None, .None, 8)?
+            let _ = s.settle(c.id, ended(.Succeeded, .None), 9)?
+            let b2 = s.start_attempt(pass.id, "b", .Some("ses_2"), .None, 10)?
+            let _ = s.settle(b2.id, ended(.Succeeded, .Some("pass")), 11)?
+            let last = s.change_plan(pass.mission, [], ["c"], 12)?
+            assert keys(s.plan(pass.mission, first)?) == ["a", "b"]
+            assert keys(s.plan(pass.mission, last - 1)?) == ["a", "b", "c"]
+            assert s.plan(pass.mission, last)? == [task("a", []), task("b", ["a"])]
+            assert ["${a.step} ${a.number} ${a.plan} ${a.verdict ?? "-"}" for a in s.attempts(pass.id)?]
+                == ["b 1 2 changes-required", "c 1 3 -", "b 2 3 pass"]
+            assert (try s.change_plan(pass.mission, [task("c", [])], [], 13)) is .Err(.Conflict(_))
+        }?
+    }
+}
+
+test "each round of a loop keeps its own steps" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let mission = s.create(NewMission {}, 1)?
+            let one = Step { stage: .Some("review"), ..task("review-1", []) }
+            let two = Step { stage: .Some("review"), round: 2, ..task("review-2", ["review-1"]) }
+            let _ = s.change_plan(mission.id, [one.clone()], [], 2)?
+            let _ = s.change_plan(mission.id, [two.clone()], [], 2)?
+            assert s.plan(mission.id, 2)? == [one, two]
+        }?
+    }
+    let bare = Step.decode("{\"key\":\"a\",\"title\":\"A\",\"kind\":\"task\",\"role\":\"implementer\",\"brief\":\"Do a\"}")?
+    assert bare.stage == .None && bare.round == 1
+}
+
+/// The pass ends while a delivery is under way: whatever comes next must check it first.
+test "an uncertain effect is never retried blindly" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let _ = s.change_plan(pass.mission, [task("publish", []), task("publish-again", [])], [], 3)?
+            let effect: Option<str> = .Some("delivery-1")
+            let sent = s.start_attempt(pass.id, "publish", .None, effect, 4)?
+            let _ = s.close_pass(pass.id, .Stopped, "", .Stopped, 5)?
+            assert s.attempts(pass.id)?[0].state == .Unconfirmed
+            let next = launched_now(s, pass.mission, 6)?
+            assert (try s.start_attempt(next.id, "publish", .None, .None, 7)) is .Err(.Conflict(_))
+            assert (try s.start_attempt(next.id, "publish-again", .None, effect, 7)) is .Err(.Conflict(_))
+            assert (try s.settle(sent.id, ended(.Running, .None), 8)) is .Err(.Conflict(_))
+            let checked = s.settle(sent.id, ended(.Succeeded, .None), 9)?
+            assert checked.effect == effect && checked.ended == Option<i64>.Some(9)
+            assert (try s.start_attempt(next.id, "publish-again", .None, effect, 7)) is .Err(.Conflict(_))
+            assert (try s.settle(sent.id, ended(.Failed, .None), 10)) is .Err(.Conflict(_))
+        }?
+    }
+}
+
+test "an effect that did not happen can be tried again" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let _ = s.change_plan(pass.mission, [task("publish", [])], [], 3)?
+            for number in [1i64, 2] {
+                let attempt = s.start_attempt(pass.id, "publish", .None, .Some("delivery-1"), 4)?
+                assert attempt.number == number
+                let _ = s.settle(attempt.id, ended(.Failed, .None), 5)?
+            }
+        }?
+    }
+}
+
+/// "Send the daily report" has the same name every day.
+test "an effect happens once per launch" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let pass = running(s, false)?
+            let _ = s.change_plan(pass.mission, [task("send", []), task("send-again", [])], [], 3)?
+            let effect: Option<str> = .Some("daily-report")
+            let sent = s.start_attempt(pass.id, "send", .None, effect, 4)?
+            let _ = s.settle(sent.id, ended(.Succeeded, .None), 7)?
+            assert (try s.start_attempt(pass.id, "send-again", .None, effect, 6)) is .Err(.Conflict(_))
+            let _ = s.close_pass(pass.id, .Completed, "", .Completed, 7)?
+            let next = launched_now(s, pass.mission, 7)?
+            let _ = s.start_attempt(next.id, "send-again", .None, effect, 9)?
+        }?
+    }
+}
+
+test "a newer format is refused and left as it is" {
+    provide { std.sys.Host, cn.sqlite.Sqlite } {
+        std.test.with_temp_dir("cn-missions") { dir =>
+            let path = std.path.join(dir, "missions.db")
+            newer_record(path)?
+            let before = std.sys.Fs.read(path)?
+            assert (try refused(path)) == .Err(.Newer(99))
+            assert std.sys.Fs.read(path)? == before
+        }?
+    }
+}
+fn newer_record(path: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(path, .Create)?
+    defer db.close()
+    db.exec("PRAGMA user_version = 99")?
+}
+fn refused(path: str) needs { cn.sqlite.Sqlite } fails { Error } { Store.open(path)?.close() }
+
+/// The application refuses a decision taken from an older state, so every visible change must move the revision.
+test "every visible change moves the revision" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let mission = s.create(NewMission {}, 1)?
+            let seen: Vec<i64> = [mission.revision]
+            let pass = launched_now(s, mission.id, 2)?
+            seen.push(s.mission(mission.id)?.revision)
+            let _ = s.change_plan(mission.id, [task("a", [])], [], 3)?
+            seen.push(s.mission(mission.id)?.revision)
+            let a = s.start_attempt(pass.id, "a", .None, .None, 4)?
+            seen.push(s.mission(mission.id)?.revision)
+            let _ = s.link_session(a.id, "ses_2")?
+            seen.push(s.mission(mission.id)?.revision)
+            let _ = s.settle(a.id, ended(.Succeeded, .None), 5)?
+            seen.push(s.mission(mission.id)?.revision)
+            seen.push(s.edit(mission.id, .None, Edit { title: .Some("T") }, 6)?.revision)
+            assert (try s.edit(mission.id, .Some(mission.revision), Edit { title: .Some("T") }, 7)) is .Err(.Stale)
+            seen.push(s.pause(pass.id, .User, .None, 8)?.revision)
+            seen.push(s.resume(pass.id, .None, 9)?.revision)
+            seen.push(s.stop(mission.id, false, 10)?.revision)
+            for i in 1..seen.len() { assert seen[i] > seen[i - 1] }
+        }?
+    }
+}

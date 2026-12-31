@@ -1,0 +1,297 @@
+/// What the user does to a Mission from the application, and what the application reads of it.
+namespace cn.missions
+
+priv fn apply(db: cn.sqlite.Db, mission: str, edit: Edit, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let profiles: Option<str> = if edit.profiles is .Some(p) { .Some(std.json.encode(p)) } else { .None }
+    let _ = run(db, """
+        UPDATE mission SET title = coalesce(?2, title), objective = coalesce(?3, objective),
+          notes = coalesce(?4, notes), playbook = coalesce(?5, playbook), profiles = coalesce(?6, profiles),
+          updated = ?7
+        WHERE id = ?1
+        """, [t(mission), ot(edit.title), ot(edit.objective), ot(edit.notes), ot(edit.playbook), ot(profiles), n(now)])?
+}
+
+/// A Mission that is no longer in the record.
+pub struct Removed {
+    pub mission: Mission
+    /// Its conversation was created for it.
+    pub made: bool
+    /// Its conversation was working for it.
+    pub at_work: bool
+}
+
+/// The Missions with the directory of their root. One whose ancestors are gone has its own.
+priv const ROOTED: str = """
+    WITH RECURSIVE tree(id, root_dir) AS (
+      SELECT id, directory FROM mission WHERE parent IS NULL
+      UNION SELECT m.id, tree.root_dir FROM mission m JOIN tree ON m.parent = tree.id),
+    rooted(id, project, dir) AS (
+      SELECT m.id, m.project, coalesce(tree.root_dir, m.directory) FROM mission m LEFT JOIN tree ON tree.id = m.id)
+    """
+
+/// The distinct root directories of the Missions, split into those of `project` and those of others.
+pub fn Store.root_directories(s: Store, project: str) -> (Vec<str>, Vec<str>) needs { cn.sqlite.Sqlite } fails { Error } {
+    let same: Vec<str> = []
+    let other: Vec<str> = []
+    if project.is_empty() { return (same, other) }
+    for r in rows(s.db, "$ROOTED SELECT DISTINCT project = ?1, dir FROM rooted", [t(project)])? {
+        if r.bool(0)? { same.push(r.text(1)?) } else { other.push(r.text(1)?) }
+    }
+    (same, other)
+}
+
+/// Moves to `project` the Missions whose root directory `belongs` to it, in one transaction. `revision` and `updated`
+/// stay, so open forms and running passes are undisturbed.
+pub fn Store.reattach_project(s: Store, project: str, belongs: |str| -> bool) -> u64
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    if project.is_empty() || !holds(s.db, "SELECT EXISTS(SELECT 1 FROM mission WHERE project != ?1)", [t(project)])? {
+        return 0
+    }
+    write(s.db) {
+        let decided: Map<str, bool> = Map.new()
+        let moved: u64 = 0
+        for r in rows(s.db, "$ROOTED SELECT id, dir FROM rooted WHERE project != ?1", [t(project)])? {
+            let dir = r.text(1)?
+            if !decided.contains(dir) { decided.insert(dir.clone(), belongs(dir)) }
+            if decided.lookup(dir) ?? false {
+                let _ = run(s.db, "UPDATE mission SET project = ?2 WHERE id = ?1", [t(r.text(0)?), t(project)])?
+                moved += 1
+            }
+        }
+        moved
+    }?
+}
+
+/// The Missions of a project, oldest first.
+pub fn Store.missions(s: Store, project: str) -> Vec<Mission> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<Mission> = []
+    for id in column(s.db, "SELECT id FROM mission WHERE project = ?1 ORDER BY created, id", [t(project)])? {
+        out.push(read_mission(s.db, id)?)
+    }
+    out
+}
+
+/// A Mission that changed, with the root of its tree and its revision.
+@derive(Eq, Show)
+pub struct Changed { pub mission: str, pub root: str, pub revision: i64 }
+
+/// The Missions that changed since the last call, or since the record was opened. One removed has moved on by one.
+pub fn Store.changes(mut s: Store) -> Vec<Changed> needs { cn.sqlite.Sqlite } fails { Error } {
+    let now = revisions(s.db)?
+    let out: Vec<Changed> = []
+    now.for_each { id, state => if s.told.lookup(id) != Option<Changed>.Some(state.clone()) { out.push(state.clone()) } }
+    s.told.for_each { id, state =>
+        if !now.contains(id) { out.push(Changed { revision: state.revision + 1, ..state.clone() }) }
+    }
+    s.told = now
+    out
+}
+
+priv fn revisions(db: cn.sqlite.Db) -> Map<str, Changed> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Map<str, Changed> = Map.new()
+    for r in rows(db, """
+        WITH RECURSIVE tree(id, root, revision) AS (
+          SELECT id, id, revision FROM mission WHERE parent IS NULL
+          UNION ALL SELECT mission.id, tree.root, mission.revision FROM mission JOIN tree ON mission.parent = tree.id)
+        SELECT id, root, revision FROM tree
+        """, [])? {
+        out.insert(r.text(0)?, Changed { mission: r.text(0)?, root: r.text(1)?, revision: r.int(2)? })
+    }
+    out
+}
+
+pub fn Store.root(s: Store, mission: str) -> str needs { cn.sqlite.Sqlite } fails { Error } {
+    one(s.db, """
+        WITH RECURSIVE up(id, parent) AS (
+          SELECT id, parent FROM mission WHERE id = ?1
+          UNION SELECT mission.id, mission.parent FROM mission JOIN up ON mission.id = up.parent)
+        SELECT id FROM up WHERE parent IS NULL
+        """, [t(mission)])?.text(0)?
+}
+
+/// Every pass of a Mission, in order.
+pub fn Store.passes(s: Store, mission: str) -> Vec<Pass> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<Pass> = []
+    for id in column(s.db, "SELECT id FROM pass WHERE mission = ?1 ORDER BY number", [t(mission)])? {
+        out.push(read_pass(s.db, id)?)
+    }
+    out
+}
+
+pub fn Store.sent_turns(s: Store, pass: str) -> i64 needs { cn.sqlite.Sqlite } fails { Error } {
+    one(s.db, "SELECT count(*) FROM turn WHERE pass = ?1 AND sent IS NOT NULL", [t(pass)])?.int(0)?
+}
+
+/// The Mission, if it is still the one the caller saw.
+pub fn Store.at_revision(s: Store, id: str, seen: Option<i64>) -> Mission needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = read_mission(s.db, id)?
+    if (seen ?? mission.revision) != mission.revision { fail .Stale }
+    mission
+}
+
+pub fn Store.edit(s: Store, id: str, seen: Option<i64>, edit: Edit, now: i64) -> Mission
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let mission = s.at_revision(id, seen)?
+        apply(s.db, id, edit, now)?
+        if edit.profile_choices is .Some(choices) { save_choices(s.db, id, choices)? }
+        if edit.sync_coordinator is .Some(queue) {
+            if queue { queue_sync(s.db, id)? } else { clear_sync(s.db, id, .None)? }
+        }
+        if edit.parent is .Some(parent) {
+            if parent != mission.parent {
+                unlink(s.db, mission, now)?
+                let _ = run(s.db, "UPDATE mission SET parent = ?2 WHERE id = ?1", [t(id), ot(parent)])?
+                link(s.db, read_mission(s.db, id)?, now)?
+            }
+        }
+        let emptied = false
+        if edit.calendar is .Some(rules) {
+            save_rules(s.db, id, rules, now)?
+            emptied = rules.is_empty()
+        }
+        if edit.suspended is .Some(suspended) {
+            // Emptying a suspended calendar leaves it suspended, until the user stops or launches the Mission.
+            if suspended && emptied && mission.status == .Paused {
+                set_status(s.db, id, .Paused, now)?
+            } else {
+                hold(s.db, id, suspended, now)?
+            }
+        }
+        read_mission(s.db, id)?
+    }?
+}
+
+/// Stops a Mission for good, whether a pass is open or not. `halt` marks the conversation of an open pass at work to be
+/// interrupted.
+pub fn Store.stop(s: Store, mission: str, halt: bool, now: i64) -> Mission needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        if open_pass_id(s.db, mission)? is .Some(pass) {
+            if halt { stop_pass(s.db, pass, now)? } else { let _ = close(s.db, pass, .Stopped, "", .Stopped, now)? }
+        } else {
+            set_status(s.db, mission, .Stopped, now)?
+        }
+        read_mission(s.db, mission)?
+    }?
+}
+
+/// The coordinator conversation was deleted. The pass fails, and the next one gets a new conversation.
+pub fn Store.lose_session(s: Store, pass: str, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let closed = close(s.db, pass, .Failed, "The conversation of this Mission was deleted.", .Failed, now)?
+        let _ = run(s.db, "UPDATE mission SET session = NULL WHERE id = ?1", [t(closed.mission)])?
+        clear_sync(s.db, closed.mission, .None)?
+    }?
+}
+
+/// Removes a Mission and its sub-Missions. Returns them, the deepest first.
+pub fn Store.remove(s: Store, mission: str, now: i64) -> Vec<Removed> needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        let root = read_mission(s.db, mission)?
+        let tree = column(s.db, """
+            WITH RECURSIVE down(id, depth) AS (
+              SELECT ?1, 0 UNION ALL SELECT mission.id, depth + 1 FROM mission JOIN down ON mission.parent = down.id)
+            SELECT id FROM down ORDER BY depth DESC
+            """, [t(mission)])?
+        let made: Set<str> = Set.new()
+        let found: Vec<(Mission, bool)> = []
+        for id in tree {
+            for pass in column(s.db, "SELECT id FROM pass WHERE mission = ?1", [t(id)])? {
+                let _ = made.insert(session_id(pass))
+            }
+            let at_work = if open_pass_id(s.db, id)? is .Some(pass) { s.at_work(pass)? } else { false }
+            found.push((read_mission(s.db, id)?, at_work))
+        }
+        if open_pass_id(s.db, mission)? is .Some(pass) { let _ = close(s.db, pass, .Stopped, "", .Stopped, now)? }
+        unlink(s.db, root, now)?
+        for id in tree { let _ = run(s.db, "DELETE FROM mission WHERE id = ?1", [t(id)])? }
+        let out: Vec<Removed> = []
+        for f in found {
+            let own = if f.0.session is .Some(session) { made.contains(session) } else { false }
+            out.push(Removed { mission: f.0.clone(), made: own, at_work: f.1 })
+        }
+        out
+    }?
+}
+
+/// A Mission that still uses this conversation.
+pub fn Store.drives(s: Store, session: str) -> Option<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    head(column(s.db,
+        "SELECT id FROM mission WHERE session = ?1 AND status NOT IN ('completed', 'failed', 'stopped') LIMIT 1",
+        [t(session)])?)
+}
+
+/// The choices saved with a Mission. None for one whose profiles were written whole.
+pub fn Store.profile_choices(s: Store, mission: str) -> Option<ProfileChoices> needs { cn.sqlite.Sqlite } fails { Error } {
+    read_choices(s.db, mission)?
+}
+
+priv fn read_choices(db: cn.sqlite.Db, mission: str) -> Option<ProfileChoices> needs { cn.sqlite.Sqlite } fails { Error } {
+    let found = column(db, "SELECT choices FROM mission_profile_choices WHERE mission = ?1", [t(mission)])?
+    if found.is_empty() { .None } else { .Some(ProfileChoices.decode(found[0])?) }
+}
+
+priv fn save_choices(db: cn.sqlite.Db, mission: str, choices: Option<ProfileChoices>)
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    if choices is .Some(c) {
+        let _ = run(db, "INSERT OR REPLACE INTO mission_profile_choices (mission, choices) VALUES (?1, ?2)",
+            [t(mission), t(std.json.encode(c.to_json()))])?
+    } else {
+        let _ = run(db, "DELETE FROM mission_profile_choices WHERE mission = ?1", [t(mission)])?
+    }
+}
+
+/// Whether the conversation was created for this Mission and no other Mission uses it.
+pub fn Store.dedicated_session(s: Store, mission: str) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    dedicated(s.db, mission)?
+}
+
+priv fn dedicated(db: cn.sqlite.Db, mission: str) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(session) = read_mission(db, mission)?.session else { return false }
+    if holds(db, "SELECT count(*) > 0 FROM mission WHERE session = ?1 AND id != ?2", [t(session), t(mission)])? {
+        return false
+    }
+    column(db, "SELECT id FROM pass WHERE mission = ?1", [t(mission)])?.any { pass => session_id(pass) == session }
+}
+
+/// Asks for the agent and model of the coordinator to be applied to its conversation, once at rest.
+priv fn queue_sync(db: cn.sqlite.Db, id: str) needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = read_mission(db, id)?
+    let own = mission.profiles.coordinator.clone()
+    if own.is_empty() || !dedicated(db, id)? {
+        clear_sync(db, id, .None)?
+        return
+    }
+    let model: Option<str> = if own.model is .Some(m) { .Some(std.json.encode(m)) } else { .None }
+    let _ = run(db, """
+        INSERT INTO coordinator_sync (mission, session, agent, model, generation) VALUES (?1, ?2, ?3, ?4, 1)
+        ON CONFLICT(mission) DO UPDATE SET session = excluded.session, agent = excluded.agent,
+          model = excluded.model, generation = coordinator_sync.generation + 1
+        """, [t(id), t(mission.session.clone() ?? ""), ot(own.agent), ot(model)])?
+}
+
+/// Leaves `mission.revision` as it is, like every background mark.
+priv fn clear_sync(db: cn.sqlite.Db, mission: str, generation: Option<i64>) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(db, "DELETE FROM coordinator_sync WHERE mission = ?1 AND generation = coalesce(?2, generation)",
+        [t(mission), on(generation)])?
+}
+
+pub fn Store.coordinator_syncs(s: Store) -> Vec<CoordinatorSync> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<CoordinatorSync> = []
+    for r in rows(s.db, "SELECT mission, session, agent, model, generation FROM coordinator_sync ORDER BY mission", [])? {
+        let model: Option<Model> = if r.opt_text(3)? is .Some(raw) { .Some(read_json<Model>(raw)?) } else { .None }
+        out.push(CoordinatorSync {
+            mission: r.text(0)?, session: r.text(1)?, agent: r.opt_text(2)?, model, generation: r.int(4)?,
+        })
+    }
+    out
+}
+
+pub fn Store.coordinator_sync(s: Store, mission: str) -> Option<CoordinatorSync> needs { cn.sqlite.Sqlite } fails { Error } {
+    s.coordinator_syncs()?.find { sync => sync.mission == mission }
+}
+
+/// Forgets a sync that was applied, unless a newer one replaced it.
+pub fn Store.clear_coordinator_sync(s: Store, mission: str, generation: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    clear_sync(s.db, mission, .Some(generation))?
+}

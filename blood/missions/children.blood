@@ -1,0 +1,256 @@
+/// Sub-Missions. A step of the parent launches one, and how it ends is the result of that step.
+namespace cn.missions
+
+/// The kind of these passes is `parent`, and their cause the ID of the attempt of the parent.
+priv const LAUNCHED: str = """
+    SELECT child.id FROM pass child
+    JOIN attempt ON child.trigger_kind = 'parent' AND child.cause = CAST(attempt.id AS TEXT)
+    WHERE child.ended IS NULL
+    """
+
+/// Starts a step done by a sub-Mission, and launches it in the same change.
+pub fn Store.start_child(s: Store, pass: str, step: str, child: str, now: i64) -> Attempt
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    write(s.db) {
+        if alive(s.db, child)? { fail .Conflict("Step $step launches by its own calendar") }
+        let attempt = begin(s.db, pass, step, .None, .None, now)?
+        // What a calendar launched starts over, all the way down. Another attempt carries on.
+        let fresh = read_pass(s.db, pass)?.fresh && attempt.number == 1
+        let _ = launch(s.db, child, Trigger { kind: "parent", cause: .Some("${attempt.id}") }, .None, fresh, now)?
+        attempt
+    }?
+}
+
+/// Whether only its sub-Missions can move this pass on: one runs or has its own calendar, the coordinator has nothing
+/// else to do, and nothing happened to them since its last turn.
+pub fn Store.waits(s: Store, mission: str, pass: str, stalled: i64) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    let runs = !launched(s.db, pass)?.is_empty()
+    // Calendars can go on forever: the coordinator gets one turn to end the Mission, then is left alone.
+    if !runs && stalled == 0 { return false }
+    if holds(s.db, """
+        SELECT EXISTS (
+          SELECT 1 FROM attempt
+          JOIN pass child ON child.trigger_kind = 'parent' AND child.cause = CAST(attempt.id AS TEXT)
+          WHERE attempt.pass = ?1
+            AND iif(child.ended IS NULL AND child.paused IN ('interrupted', 'failed', 'stalled'), child.paused_at, child.ended)
+              >= (SELECT coalesce(max(prepared), 0) FROM turn WHERE turn.pass = ?1))
+        """, [t(pass)])? { return false }
+    let attempts = live(s.db, mission, read_pass(s.db, pass)?)?
+    let newest = latest(attempts)
+    let waits = runs
+    for step in read_plan(s.db, mission, read_mission(s.db, mission)?.plan)? {
+        let scheduled = s.on_its_own(step)?
+        waits = waits || scheduled
+        let own_work = if newest.lookup(step.key) is .Some(i) {
+            !attempts[i].state.is_final() && step.kind.is_task()
+        } else {
+            // With nothing running, a blocked step stays so until the coordinator changes the plan.
+            !scheduled && (!runs || waiting(step, attempts, newest).is_empty())
+        }
+        if own_work { return false }
+    }
+    waits
+}
+
+/// A sub-Mission with its own calendar launches by itself: its parent neither starts nor waits for it.
+pub fn Store.on_its_own(s: Store, step: Step) -> bool needs { cn.sqlite.Sqlite } fails { Error } {
+    if step.kind is .Mission(id) { alive(s.db, id)? } else { false }
+}
+
+/// The sub-Missions paused with this pass, and their conversation. The deepest come first.
+pub fn Store.held(s: Store, pass: str) -> Vec<(str, Option<str>)> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<(str, Option<str>)> = []
+    for child in launched(s.db, pass)? {
+        let read = read_pass(s.db, child)?
+        let by_user = if read.paused is .Some(why) { why is .User | .Graceful } else { false }
+        // One the user paused keeps its own sub-Missions paused.
+        if !by_user { out.append_move(s.held(child)?) }
+        if read.paused == Option<PauseReason>.Some(.Parent) {
+            out.push((child.clone(), read_mission(s.db, read.mission)?.session))
+        }
+    }
+    out
+}
+
+/// Passes whose conversation still has to be interrupted.
+pub fn Store.halts(s: Store) -> Vec<(str, str)> needs { cn.sqlite.Sqlite } fails { Error } {
+    pairs(s.db, """
+        SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
+        WHERE pass.halt AND mission.session IS NOT NULL
+        """)?
+}
+
+pub fn Store.halted(s: Store, pass: str) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(s.db, "UPDATE pass SET halt = 0 WHERE id = ?1", [t(pass)])?
+}
+
+/// Records whether the conversation of this pass holds its instructions: true just before it receives them.
+pub fn Store.guided(s: Store, pass: str, guided: bool) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = run(s.db, "UPDATE pass SET guided = ?2 WHERE id = ?1", [t(pass), b(guided)])?
+}
+
+/// Ended passes, and the conversation that still holds the instructions of the Mission.
+pub fn Store.stale_guides(s: Store) -> Vec<(str, str)> needs { cn.sqlite.Sqlite } fails { Error } {
+    pairs(s.db, """
+        SELECT pass.id, mission.session FROM pass JOIN mission ON mission.id = pass.mission
+        WHERE pass.guided AND pass.ended IS NOT NULL AND mission.session IS NOT NULL AND mission.session NOT IN (
+          SELECT mission.session FROM mission JOIN pass ON pass.mission = mission.id AND pass.ended IS NULL
+          WHERE mission.session IS NOT NULL)
+        """)?
+}
+
+priv fn pairs(db: cn.sqlite.Db, sql: str) -> Vec<(str, str)> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<(str, str)> = []
+    for r in rows(db, sql, [])? { out.push((r.text(0)?, r.text(1)?)) }
+    out
+}
+
+/// Open passes that this one launched.
+priv fn launched(db: cn.sqlite.Db, pass: str) -> Vec<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    column(db, "$LAUNCHED AND attempt.pass = ?1", [t(pass)])?
+}
+
+/// The open pass that does this attempt.
+priv fn doing(db: cn.sqlite.Db, attempt: i64) -> Option<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    head(column(db, "$LAUNCHED AND attempt.id = ?1", [n(attempt)])?)
+}
+
+/// A pass ended: the parent that launched it gets its result, and what it launched itself stops.
+priv fn child_ended(db: cn.sqlite.Db, pass: Pass, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    if pass.trigger.kind == "parent" {
+        let state: AttemptState = match pass.outcome {
+            .Some(.Completed) => .Succeeded
+            .Some(.Failed) => .Failed
+            _ => .Cancelled
+        }
+        let _ = run(db, """
+            UPDATE attempt SET state = ?2, summary = ?3, session = (SELECT session FROM mission WHERE id = ?4), ended = ?5
+            WHERE id = CAST(?1 AS INTEGER) AND ended IS NULL
+            """, [ot(pass.trigger.cause), t(tag(state)), ot(pass.summary), t(pass.mission), n(now)])?
+    }
+    for child in launched(db, pass.id)? { stop_pass(db, child, now)? }
+}
+
+/// Stops an open pass, and marks its conversation to be interrupted if it works for it.
+priv fn stop_pass(db: cn.sqlite.Db, pass: str, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let _ = close(db, pass, .Stopped, "", .Stopped, now)?
+    let _ = run(db, "UPDATE pass SET halt = $AT_WORK WHERE id = ?1", [t(pass)])?
+}
+
+/// Pauses what this pass launched, all the way down. A graceful pause lets the work under way finish.
+priv fn pause_children(db: cn.sqlite.Db, pass: str, graceful: bool, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    for child in launched(db, pass)? {
+        pause_children(db, child, graceful, now)?
+        let open = read_pass(db, child)?
+        // One that already paused has its own reason, and only the user resumes it.
+        let finishing = open.paused == Option<PauseReason>.Some(.Parent) && !graceful
+        if read_mission(db, open.mission)?.status == .Running || finishing {
+            set_status(db, open.mission, .Paused, now)?
+            let _ = run(db, "UPDATE pass SET paused = 'parent', halt = ?2 AND $AT_WORK WHERE id = ?1",
+                [t(child), b(!graceful)])?
+        }
+    }
+}
+
+/// Creates the sub-Mission a new step describes, from the defaults of its scenario, its parent and the step.
+priv fn add_child(
+    db: cn.sqlite.Db, parent: Mission, step: Edit, raw: Option<std.json.Value>, defaults: ProfileDefaults, now: i64,
+) -> str needs { cn.sqlite.Sqlite } fails { Error } {
+    let playbook = step.playbook.clone() ?? "custom"
+    let (profiles, choices) = merge_child_profiles(parent, playbook, raw, defaults)?
+    check(playbook, profiles)?
+    insert(db, NewMission {
+        project: parent.project.clone(), parent: .Some(parent.id.clone()), title: step.title.clone() ?? "",
+        objective: step.objective.clone() ?? "", playbook, profiles, profile_choices: .Some(choices),
+        directory: parent.directory.clone(),
+    }, now)?
+}
+
+priv fn change_child(db: cn.sqlite.Db, id: str, edit: Edit, raw: Option<std.json.Value>, now: i64)
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = read_mission(db, id)?
+    let unknown = edit.playbook.is_none() && !known_playbook(mission.playbook)
+    let named_unknown = unknown && !mission.playbook.trim().is_empty()
+    let playbook = edit.playbook.clone() ?? if unknown { "custom" } else { mission.playbook.clone() }
+    let choices = read_choices(db, id)?
+    let profiles = edit.profiles.clone() ?? mission.profiles.clone()
+    let keep_unknown = false
+    if raw is .Some(raw) {
+        keep_unknown = named_unknown && !partial_touches_roles(raw)
+        let (merged, own) = if keep_unknown {
+            merge_partial_coordinator(mission.profiles, raw, choices)?
+        } else {
+            merge_partial_profiles(playbook, mission.profiles, raw, choices)?
+        }
+        profiles = merged
+        choices = own
+    } else {
+        if edit.profiles is .Some(p) { keep_unknown = named_unknown && p.roles == mission.profiles.roles }
+        let moves = edit.playbook.is_some() || (unknown && !keep_unknown && edit.profiles.is_some())
+        if role_ids(playbook) is .Some(allowed) {
+            if moves && choices.is_some() {
+                let kept = choices ?? ProfileChoices {}
+                kept.roles.retain { role, _ => allowed.contains(role) }
+                choices = .Some(kept)
+            }
+        }
+    }
+    let touched = raw.is_some() || edit.profiles.is_some()
+    if edit.playbook.is_some() || touched {
+        if keep_unknown { check_execution(profiles.coordinator)? } else { check(playbook, profiles)? }
+    }
+    let next = edit.playbook.clone()
+    if next.is_none() && touched && unknown && !keep_unknown { next = .Some("custom") }
+    if raw.is_some() || next.is_some() { save_choices(db, id, choices)? }
+    apply(db, id, Edit {
+        title: edit.title.clone(), objective: edit.objective.clone(), notes: edit.notes.clone(), playbook: next,
+        profiles: .Some(profiles.clone()),
+    }, now)?
+    if profiles.coordinator != mission.profiles.coordinator {
+        queue_sync(db, id)?
+    } else if raw.is_none() && edit.profiles.is_some() {
+        clear_sync(db, id, .None)?
+    }
+}
+
+/// Adds the step that stands for a Mission in the plan of its parent.
+priv fn link(db: cn.sqlite.Db, child: Mission, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(above) = child.parent else { return }
+    let parent = read_mission(db, above)?
+    if parent.project != child.project { fail .Conflict("A sub-Mission belongs to the project of its parent") }
+    if holds(db, """
+        WITH RECURSIVE up(id) AS (
+          SELECT ?1 UNION SELECT mission.parent FROM mission JOIN up ON mission.id = up.id WHERE mission.parent IS NOT NULL)
+        SELECT count(*) > 0 FROM up JOIN mission ON mission.id = up.id AND mission.parent = ?1
+        """, [t(child.id)])? { fail .Conflict("A Mission cannot be part of itself") }
+    // One that comes back gets another key: a retired one stays with its past.
+    let times = one(db,
+        "SELECT count(*) FROM step WHERE mission = ?1 AND spec IS NULL AND (key = ?2 OR key LIKE ?2 || '-%')",
+        [t(parent.id), t(child.id)])?.int(0)?
+    let step = Step {
+        key: if times == 0 { child.id.clone() } else { "${child.id}-${times + 1}" }, title: child.title.clone(),
+        kind: .Mission(child.id.clone()),
+    }
+    revise(db, parent.id, step.key, .Some(step.encode()), parent.plan + 1, now)?
+    set_plan(db, parent.id, parent.plan + 1, now)?
+}
+
+/// Takes a Mission out of the plan of its parent. Nothing waits for it anymore.
+priv fn unlink(db: cn.sqlite.Db, child: Mission, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(above) = child.parent else { return }
+    let parent = read_mission(db, above)?
+    let steps = read_plan(db, parent.id, parent.plan)?
+    let stands: StepKind = .Mission(child.id.clone())
+    let .Some(at) = steps.find_index({ step => step.kind == stands }) else { return }
+    let gone = steps[at].key.clone()
+    let plan = parent.plan + 1
+    revise(db, parent.id, gone, .None, plan, now)?
+    for step in steps {
+        if !step.blocked_by.contains(gone) { continue }
+        plan += 1
+        let next = Step { blocked_by: step.blocked_by.filter({ key => key != gone }), ..step.clone() }
+        revise(db, parent.id, step.key, .Some(next.encode()), plan, now)?
+    }
+    check_links(read_plan(db, parent.id, plan)?)?
+    set_plan(db, parent.id, plan, now)?
+}

@@ -1,0 +1,299 @@
+/// What a coordinator can do to the Mission its conversation drives, and the tools that describe it.
+namespace cn.missions
+
+/// One tool call.
+pub enum Action {
+    Read { step: Option<str> }
+    Plan { set: Vec<StepChange>, retire: Vec<str>, reason: Option<str> }
+    Start { step: str, session: Option<str>, effect: Option<str> }
+    Report { step: str, end: Settlement }
+    /// As completed, or as failed.
+    Finish { completed: bool, summary: str }
+}
+
+/// A new step, or the fields to change in an existing one.
+@derive(std.Json)
+pub struct StepChange {
+    pub key: str
+    pub title: Option<str> = .None
+    pub blocked_by: Option<Vec<str>> = .None
+    pub stage: Option<str> = .None
+    pub round: Option<u32> = .None
+    pub role: Option<str> = .None
+    pub brief: Option<str> = .None
+    pub playbook: Option<str> = .None
+    pub profiles: Option<std.json.Value> = .None
+}
+
+@derive(std.Json) priv struct ReadCall { priv step: Option<str> = .None }
+@derive(std.Json) priv struct PlanCall {
+    priv set: Vec<std.json.Value> = []
+    priv retire: Vec<str> = []
+    priv reason: Option<str> = .None
+}
+@derive(std.Json) priv struct StartCall {
+    priv step: str
+    priv session: Option<str> = .None
+    priv effect: Option<str> = .None
+}
+@derive(std.Json) priv struct ReportCall {
+    priv step: str
+    priv state: AttemptState
+    priv verdict: Option<str> = .None
+    priv summary: str
+    priv evidence: Vec<str> = []
+    priv artifact: Option<std.json.Value> = .None
+}
+@derive(std.Json) priv struct FinishCall { priv outcome: PassOutcome, priv summary: str }
+
+/// Reads the arguments of `tool`.
+pub fn Action.decode(tool: str, arguments: std.json.Value) -> Action fails { Error } {
+    match tool {
+        "read" => .Read(arguments_of<ReadCall>(arguments)?.step)
+        "plan" => {
+            let call = arguments_of<PlanCall>(arguments)?
+            let set: Vec<StepChange> = []
+            for raw in call.set {
+                // A misspelt field would be lost without a word.
+                for key in Obj.of(raw).keys {
+                    if !(key is "key" | "title" | "blocked_by" | "stage" | "round" | "role" | "brief" | "playbook" | "profiles") {
+                        fail .Invalid("unknown field `$key` in a step")
+                    }
+                }
+                set.push(arguments_of<StepChange>(raw)?)
+            }
+            .Plan { set, retire: call.retire, reason: call.reason }
+        }
+        "start" => {
+            let call = arguments_of<StartCall>(arguments)?
+            .Start { step: call.step, session: filled(call.session), effect: filled(call.effect) }
+        }
+        "report" => {
+            let call = arguments_of<ReportCall>(arguments)?
+            let end = Settlement {
+                state: call.state, verdict: call.verdict, summary: call.summary, evidence: texts(call.evidence),
+                artifact: call.artifact,
+            }
+            .Report { step: call.step, end }
+        }
+        "finish" => {
+            let call = arguments_of<FinishCall>(arguments)?
+            if call.outcome == .Stopped { fail .Invalid("A Mission ends as completed or failed") }
+            .Finish { completed: call.outcome == .Completed, summary: call.summary }
+        }
+        _ => fail .Invalid("Unknown tool $tool")
+    }
+}
+
+priv fn arguments_of<T: std.Json>(v: std.json.Value) -> T fails { Error } {
+    std.json.decode<T>(std.json.encode(v)) catch { e => fail .Invalid(e.format()) }
+}
+
+priv fn filled(s: Option<str>) -> Option<str> { if (s ?? "").trim().is_empty() { .None } else { s.clone() } }
+
+/// The step, and what changes in the sub-Mission that does it.
+priv fn StepChange.apply(c: StepChange, plan: Vec<Step>) -> Change fails { Error } {
+    let current = plan.find { step => step.key == c.key }
+    let part = if current is .Some(step) { !step.kind.is_task() } else { c.playbook.is_some() }
+    if if part { c.role.is_some() } else { c.playbook.is_some() || c.profiles.is_some() } {
+        fail .Conflict("Step ${c.key} has either a role, or a playbook when a sub-Mission does it. To switch, retire it and add another one")
+    }
+    let step = if current is .Some(step) { step.clone() } else {
+        for (field, value) in [("title", c.title.clone()), ("brief", c.brief.clone()), ("role", c.role.clone())] {
+            if value.is_none() && !(part && field == "role") {
+                fail .Conflict("New step ${c.key} needs a title, a brief, and a role or a playbook: $field is missing")
+            }
+        }
+        // Creating the sub-Mission gives the ID.
+        let kind: StepKind = if part { .Mission("") } else { .Task { role: "", brief: "" } }
+        Step { key: c.key.clone(), title: "", kind }
+    }
+    if step.kind is .Task { role, brief } {
+        step.kind = .Task { role: c.role.clone() ?? role.clone(), brief: c.brief.clone() ?? brief.clone() }
+    }
+    if c.title is .Some(title) { step.title = title.clone() }
+    if c.blocked_by is .Some(keys) { step.blocked_by = keys.clone() }
+    if c.stage.is_some() { step.stage = c.stage.clone() }
+    if c.round is .Some(round) { step.round = round }
+    if !part { return Change { step } }
+    let edit = Edit { title: c.title.clone(), objective: c.brief.clone(), playbook: c.playbook.clone() }
+    Change { step, part: .Some(edit), profiles: c.profiles.clone() }
+}
+
+/// Runs one tool call of the conversation `session`, for the Mission it coordinates. `defaults` serve the sub-Missions
+/// that `plan` creates.
+pub fn act(s: Store, session: str, action: Action, defaults: ProfileDefaults, now: i64) -> std.json.Value
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let (mission, pass) = s.coordinated(session)?
+    match action {
+        .Read(step) => {
+            if step is .Some(key) {
+                let attempts = [told(a).done() for a in s.attempts(pass.id)? if a.step == key]
+                object([("step", text(key)), ("attempts", list(attempts))])
+            } else {
+                let body = s.view_of(mission.id, pass)?
+                clear_edits(s.db, mission.id)?
+                body
+            }
+        }
+        .Plan { set, retire, reason } => {
+            let seen: Set<str> = Set.new()
+            let plan = s.plan(mission.id, mission.plan)?
+            let changes: Vec<Change> = []
+            for change in set {
+                if !seen.insert(change.key.clone()) { fail .Conflict("Step ${change.key} is set twice") }
+            }
+            for change in set { changes.push(change.apply(plan)?) }
+            let _ = s.change_parts(mission.id, changes, retire, reason, defaults, now)?
+            s.view_of(mission.id, pass)?
+        }
+        .Start { step, session, effect } => {
+            // The user can still talk to a paused agent, to correct the plan or end the Mission.
+            if mission.status != .Running {
+                fail .Conflict("The Mission is paused: start no work until the user resumes it")
+            }
+            s.start(mission, pass, step, session, effect, now)?
+        }
+        .Report { step, end } => {
+            let attempts = s.live_attempts(mission.id, pass)?
+            let .Some(i) = latest(attempts).lookup(step) else { fail .Conflict("Step $step was not started") }
+            let last = attempts[i].clone()
+            if last.state.is_final() {
+                fail .Conflict("Attempt ${last.number} of step $step is already \"${tag(last.state)}\": start a new one to do it again")
+            }
+            told(s.settle(last.id, end, now)?).done()
+        }
+        .Finish { completed, summary } => {
+            if completed {
+                let open = s.unresolved(mission, pass)?
+                if !open.is_empty() {
+                    fail .Conflict("Still open: ${std.text.join(open, ", ")}. Report or retire them, or finish as failed")
+                }
+                let _ = s.close_pass(pass.id, .Completed, summary, .Completed, now)?
+            } else {
+                let _ = s.close_pass(pass.id, .Failed, summary, .Failed, now)?
+            }
+            object([("mission", text(mission.id)), ("status", text(tag(s.mission(mission.id)?.status)))])
+        }
+    }
+}
+
+priv fn Store.start(
+    s: Store, mission: Mission, pass: Pass, key: str, session: Option<str>, effect: Option<str>, now: i64,
+) -> std.json.Value needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(planned) = s.plan(mission.id, mission.plan)?.find({ step => step.key == key }) else {
+        fail .NotFound("Step $key")
+    }
+    let attempts = s.live_attempts(mission.id, pass)?
+    let newest = latest(attempts)
+    // The agent lost the answer, or now knows the conversation: it is the same attempt.
+    let running: Option<Attempt> = .None
+    if newest.lookup(key) is .Some(i) {
+        if attempts[i].state == .Running && (effect.is_none() || attempts[i].effect == effect) {
+            running = .Some(attempts[i].clone())
+        }
+    }
+    let attempt = if running is .Some(same) {
+        if session is .Some(id) {
+            if planned.kind.is_task() { s.link_session(same.id, id)? } else { same.clone() }
+        } else { same.clone() }
+    } else {
+        let waiting = waiting(planned, attempts, newest)
+        if !waiting.is_empty() {
+            fail .Conflict("Step $key waits for ${std.text.join(waiting, ", ")}. Finish them, or change its blocked_by")
+        }
+        match planned.kind {
+            .Mission(id) => s.start_child(pass.id, key, id, now)?
+            .Task { .. } => s.start_attempt(pass.id, key, session, effect, now)?
+        }
+    }
+    let answer = told(attempt)
+    answer.set("already_started", yes(running.is_some()))
+    if planned.kind.is_task() {
+        frozen_fields(mut answer, attempt, s.attempt_assignment(attempt.id)?, s.attempt_profile(attempt.id)?,
+            "assignment_state", "profile_frozen")
+    } else {
+        answer.set("assignment", .Null)
+    }
+    answer.done()
+}
+
+/// What the record kept of the start of an attempt.
+priv fn frozen_fields(
+    mut out: Obj, attempt: Attempt, words: Option<str>, profile: Option<Execution>, state_key: str, frozen_key: str,
+) {
+    let state = if words.is_none() { "unrecorded" } else if attempt.session.is_some() { "delivered" } else { "prepared" }
+    out.set_some("assignment", words)
+    out.set(state_key, text(state))
+    out.set(frozen_key, yes(profile.is_some()))
+    if profile is .Some(e) { if !e.is_empty() { out.set("profile", shape(e)) } }
+}
+
+/// Steps without a final result in this pass, and open attempts, including at retired steps.
+priv fn Store.unresolved(s: Store, mission: Mission, pass: Pass) -> Vec<str> needs { cn.sqlite.Sqlite } fails { Error } {
+    let attempts = s.live_attempts(mission.id, pass)?
+    let newest = latest(attempts)
+    let open: Vec<str> = []
+    for step in s.plan(mission.id, mission.plan)? {
+        if !newest.contains(step.key) && !s.on_its_own(step)? { open.push(step.key.clone()) }
+    }
+    for a in attempts { if !a.state.is_final() { open.push(a.step.clone()) } }
+    open
+}
+
+priv fn Store.view_of(s: Store, id: str, pass: Pass) -> std.json.Value needs { cn.sqlite.Sqlite } fails { Error } {
+    let mission = s.mission(id)?
+    let attempts = s.live_attempts(id, pass)?
+    let newest = latest(attempts)
+    let steps: Vec<std.json.Value> = []
+    for step in s.plan(id, mission.plan)? {
+        let out = Obj.of(read_json<std.json.Value>(step.encode())?)
+        let attempt: Option<Attempt> = if newest.lookup(step.key) is .Some(i) { .Some(attempts[i].clone()) } else { .None }
+        let state = if attempt is .Some(a) { tag(a.state) }
+            else if s.on_its_own(step)? { "scheduled" }
+            else if waiting(step, attempts, newest).is_empty() { "ready" }
+            else { "waiting" }
+        out.set("state", text(state))
+        if step.kind is .Mission(id) {
+            if first(s.db, "SELECT 1 FROM mission WHERE id = ?1", [t(id)])?.is_some() {
+                let child = s.mission(id)?
+                let paused: Option<str> = .None
+                if s.current_pass(id)? is .Some(open) {
+                    if open.paused is .Some(why) { paused = .Some(tag(why)) }
+                }
+                out.set("sub_mission", object([
+                    ("status", text(tag(child.status))), ("paused", opt(paused)), ("objective", text(child.objective)),
+                    ("playbook", text(child.playbook)),
+                ]))
+            }
+        }
+        if attempt is .Some(a) { out.set("attempt", told(a).done()) }
+        steps.push(out.done())
+    }
+    object([
+        ("id", text(mission.id)), ("title", text(mission.title)), ("objective", text(mission.objective)),
+        ("notes", text(mission.notes)), ("status", text(tag(mission.status))), ("pass", int(pass.number)),
+        ("steps", list(steps)),
+    ])
+}
+
+priv fn told(a: Attempt) -> Obj {
+    let artifact: std.json.Value = if a.artifact is .Some(v) { v.clone() } else { .Null }
+    Obj.of(object([
+        ("step", text(a.step)), ("number", int(a.number)), ("state", text(tag(a.state))), ("session", opt(a.session)),
+        ("effect", opt(a.effect)), ("verdict", opt(a.verdict)), ("summary", opt(a.summary)),
+        ("evidence", a.evidence.clone()), ("artifact", artifact),
+    ]))
+}
+
+/// The tools in MCP form: name, description and JSON Schema of the arguments.
+pub fn tools() -> std.json.Value {
+    let all = shape_of(TOOL_SPECS)
+    let ids = std.json.encode(texts(playbook_ids()))
+    shape_of(std.text.replace(std.json.encode(all), "\"PLAYBOOKS\"", ids))
+}
+
+priv fn shape_of(raw: str) -> std.json.Value {
+    let .Ok(v) = try read_json<std.json.Value>(raw) else { return .Null }
+    v
+}
