@@ -1,0 +1,145 @@
+namespace cn.client.settings.missions
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn defaults_of(text: str) -> Vec<ProfileDefault> { normalize_mission_defaults(.Some(json(text))) }
+
+/// The model and variant `role` runs, as `model/variant`; `-` for what stays OpenCode's default.
+priv fn runs(profiles: Option<Profiles>, role: str) -> str {
+    let found = (profiles ?? Profiles {}).role(role) ?? Execution {}
+    let .Some(m) = found.model else { return "-" }
+    "${m.id}/${m.variant ?? "-"}"
+}
+
+priv fn agent_of(profiles: Option<Profiles>, role: str) -> str {
+    ((profiles ?? Profiles {}).role(role) ?? Execution {}).agent ?? "-"
+}
+
+priv const SAMPLE: str = r#"[
+    {"template":"all","profiles":{
+        "coordinator":{"agent":"plan","model":{"providerID":"p","id":"coord-global"},"variant":"low"},
+        "roles":{"specialist":{"agent":"build","model":{"providerID":"p","id":"task-global"},"variant":"medium"}}}},
+    {"template":"debug","profiles":{
+        "coordinator":{"agent":"architect"},
+        "roles":{"diagnostician":{"variant":"high"},"implementer":{"model":{"providerID":"p","id":"task-scen"}}}}},
+    {"template":"compare","profiles":{"roles":{"model-a":{"model":{"providerID":"p","id":"arm-a"}}}}}
+]"#
+
+test "a Mission's choices win over the playbook's and the global ones, and null breaks the inheritance" {
+    let choices = parse_profile_choices(json(r#"{"coordinator":{"variant":null},"roles":{
+        "diagnostician":{"agent":"custom-diag"},"implementer":{"model":{"providerID":"p","id":"task-own"}},
+        "validator":{"model":null}}}"#)) ?? ProfileChoices {}
+    let got = resolve_mission_choices(defaults_of(SAMPLE).view_of(), .Debug, choices)
+    assert agent_of(got, "coordinator") == "architect" && runs(got, "coordinator") == "coord-global/-"
+    assert agent_of(got, "diagnostician") == "custom-diag" && runs(got, "diagnostician") == "task-global/high"
+    assert runs(got, "implementer") == "task-own/medium"
+    assert agent_of(got, "validator") == "build" && runs(got, "validator") == "-"
+}
+
+test "Compare's arms ignore the global model and the judge follows the coordinator" {
+    let defaults = defaults_of(SAMPLE)
+    let choices = ProfileChoices {
+        coordinator: ExecutionChoice {
+            model: .Value(ModelId { provider_id: "p", id: "judge-own" }), variant: .Value("xhigh"),
+        },
+    }
+    let got = resolve_mission_choices(defaults.view_of(), .Compare, choices)
+    assert runs(got, "model-a") == "arm-a/medium" && runs(got, "model-b") == "-"
+    assert runs(got, "comparator") == "judge-own/xhigh"
+    assert inherited_variant_for_mission(defaults.view_of(), .Compare, choices, "comparator") == .Some("xhigh")
+    assert inherited_variant_for_mission(defaults.view_of(), .Debug, choices, "diagnostician") == .Some("high")
+    let unmodelled = choices.clone()
+    unmodelled.coordinator.model = .Default
+    assert inherited_variant_for_mission(defaults.view_of(), .Compare, unmodelled, "comparator") == .None
+    let cases: [(str, Option<str>); 2] = [(r#""high""#, .Some("high")), ("null", .None)]
+    for case in cases {
+        let own = defaults_of("[{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"model\":{\"providerID\":\"p\",\"id\":\"c\"},\"variant\":\"low\"}}},{\"template\":\"compare\",\"profiles\":{\"roles\":{\"comparator\":{\"variant\":${case.0}}}}}]")
+        assert inherited_variant_for_mission(own.view_of(), .Compare, ProfileChoices {}, "comparator") == case.1
+    }
+}
+
+test "a playbook's page inherits a judge's variant only with a model, and a null model stays the default" {
+    let compare: Option<Template> = .Some(.Compare)
+    let no_model = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"variant":"high"}}}]"#)
+    assert inherited_variant_for(no_model.view_of(), compare, "comparator") == .None
+    let with_model = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"model":{"providerID":"p","id":"s"},"variant":"high"}}}]"#)
+    assert inherited_variant_for(with_model.view_of(), compare, "comparator") == .Some("high")
+    let cleared = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"model":{"providerID":"p","id":"s"},"variant":"high"}}},{"template":"compare","profiles":{"coordinator":{"model":null}}}]"#)
+    assert inherited_variant_for(cleared.view_of(), compare, "comparator") == .None
+    let lone = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"model":null,"variant":"high"}}}]"#)
+    assert lone[0].profiles.coordinator.model == .Default && lone[0].profiles.coordinator.variant == .Value("high")
+    assert mission_defaults_for(lone.view_of(), .Debug, true) == .None
+}
+
+priv fn global(id: str, variant: str) -> str {
+    "{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"agent\":\"build\",\"model\":{\"providerID\":\"p\",\"id\":\"$id\",\"variant\":\"low\"}},\"roles\":{\"specialist\":{\"model\":{\"providerID\":\"p\",\"id\":\"$id\"},\"variant\":\"$variant\"}}}}"
+}
+
+test "a changed global default moves what inherits it, not what was pinned or frozen" {
+    let pinned = r#"{"template":"debug","profiles":{"roles":{"implementer":{"variant":null},"validator":{"model":{"providerID":"p","id":"sonnet"}}}}}"#
+    let before = defaults_of("[${global("sonnet", "medium")},$pinned]")
+    let got = mission_defaults_for(before.view_of(), .Debug, true)
+    // The older nested variant is read as the coordinator's.
+    assert runs(got, "coordinator") == "sonnet/low"
+    assert runs(got, "implementer") == "sonnet/-" && runs(got, "validator") == "sonnet/medium"
+    let after = defaults_of("[${global("gemini", "xhigh")},$pinned]")
+    let moved = mission_defaults_for(after.view_of(), .Debug, true)
+    assert runs(moved, "implementer") == "gemini/-" && runs(moved, "validator") == "sonnet/xhigh"
+
+    let defaults = defaults_of(SAMPLE)
+    let models: Vec<ProfileModel> = [
+        ProfileModel { provider_id: "p", provider_name: "p", id: "coord-global", name: "c", variants: ["low"] },
+        ProfileModel { provider_id: "p", provider_name: "p", id: "task-global", name: "t", variants: ["low"] },
+        ProfileModel { provider_id: "p", provider_name: "p", id: "task-scen", name: "s", variants: [] },
+    ]
+    assert ProfileChoices {}.has_inheriting_field(.Debug)
+    let frozen = freeze_mission_choices(defaults.view_of(), .Debug, ProfileChoices {}, models.view_of())
+    assert !frozen.has_inheriting_field(.Debug)
+    assert frozen.coordinator.agent == .Value("architect") && frozen.coordinator.variant == .Value("low")
+    // Neither model has the variant the playbook asks for.
+    assert frozen.role_or_default("diagnostician").variant == .Default
+    assert frozen.role_or_default("implementer").variant == .Default
+    let later = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"agent":"other"}}}]"#)
+    assert agent_of(resolve_mission_choices(later.view_of(), .Debug, frozen), "coordinator") == "architect"
+}
+
+test "only sound defaults are kept, and the older custom entry stands for every playbook" {
+    let legacy = r#"[{"template":"custom","profiles":{"coordinator":{"agent":"planner"}},"taskMode":"independent"}]"#
+    let read = defaults_of(legacy)
+    assert read.len() == 1 && read[0].scope == .None && global_task_mode(read.view_of()) == .Independent
+    let custom: Vec<ProfileDefault> = [ProfileDefault { scope: .Some(.Custom) }]
+    let written = encode_mission_defaults(custom.view_of())
+    assert written.encode() == r#"[{"template":"all","profiles":{}},{"template":"custom","profiles":{}}]"#
+    assert !valid_execution_id("\u{feff}") && !valid_execution_id("a".repeat(241))
+    let refused: [str; 3] = [
+        r#"[{"template":"unknown","profiles":{}}]"#,
+        r#"[{"template":"custom","profiles":{"roles":{"validator":{"agent":"a"}}}}]"#,
+        r#"[{"template":"all","profiles":{}},{"template":"all","profiles":{}}]"#,
+    ]
+    for text in refused {
+        assert !valid_mission_defaults(.Some(json(text)))
+    }
+}
+
+test "applied profiles of the older format become explicit choices that read back" {
+    let profiles = Profiles {
+        coordinator: .Some(Execution { agent: .Some("plan"), model: .Some(ModelRef { provider_id: "p", id: "m" }) }),
+    }
+    let legacy = profile_choices_from_legacy(.Custom, .Some(profiles))
+    assert !legacy.has_inheriting_field(.Custom)
+    assert legacy.coordinator.agent == .Value("plan") && legacy.coordinator.variant == .Default
+    let specialist = legacy.role_or_default("specialist")
+    assert specialist.agent == .Default && specialist.model == .Default
+    assert parse_profile_choices(legacy.to_json()) == .Some(legacy.clone())
+    assert parse_profile_choices(json(r#"{"extra":{}}"#)) == .None
+    assert parse_profile_choices(json(r#"{"roles":{" ":{}}}"#)) == .None
+}
+
+test "roles that run alike are summed up together, and a label names what was chosen" {
+    let defaults = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"model":{"providerID":"p","id":"s"},"variant":"high"}}},{"template":"compare","profiles":{"roles":{"comparator":{"model":null}}}}]"#)
+    let got = mission_defaults_for(defaults.view_of(), .Compare, true)
+    let groups = summary_groups(got, .Compare)
+    assert groups.len() == 2 && groups[0].roles.len() == 1 && groups[1].execution == .None
+    let label = execution_label(groups[0].execution, { m: ModelRef => .None })
+    assert label == .Some("p/s / high")
+}

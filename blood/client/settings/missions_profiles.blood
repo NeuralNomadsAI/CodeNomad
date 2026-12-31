@@ -1,0 +1,214 @@
+/// What a Mission's executions resolve to, `Global -> Scenario -> Mission` field by field, and how
+/// a form shows them.
+namespace cn.client.settings.missions
+
+/// `below` is what an inheriting field takes.
+fn over<T: std.Clone>(own: Choice<T>, below: Option<T>) -> Option<T> {
+    match own {
+        .Inherit => below.clone(),
+        .Default => .None,
+        .Value(v) => .Some(v.clone()),
+    }
+}
+
+fn built(agent: Option<str>, model: Option<ModelId>, variant: Option<str>) -> Option<Execution> {
+    let execution = Execution {
+        agent: agent.clone(),
+        model: if model is .Some(m) {
+            .Some(ModelRef { provider_id: m.provider_id.clone(), id: m.id.clone(), variant: variant.clone() })
+        } else {
+            .None
+        },
+    }
+    if execution.is_empty() { .None } else { .Some(execution) }
+}
+
+/// The saved choices of a scope.
+fn saved(defaults: [ProfileDefault], scope: Option<Template>) -> ProfileChoices {
+    for d in defaults {
+        if d.scope == scope { return d.profiles.clone() }
+    }
+    ProfileChoices {}
+}
+
+/// The saved defaults of a playbook, without the choices of a Mission. `exceptions` takes the
+/// playbook's own into account.
+pub fn mission_defaults_for(defaults: [ProfileDefault], template: Template, exceptions: bool) -> Option<Profiles> {
+    let scenario = if exceptions { saved(defaults, .Some(template)) } else { ProfileChoices {} }
+    resolve(saved(defaults, .None), scenario, template, ProfileChoices {})
+}
+
+pub fn resolve_mission_choices(defaults: [ProfileDefault], template: Template, choices: ProfileChoices)
+    -> Option<Profiles> {
+    resolve(saved(defaults, .None), saved(defaults, .Some(template)), template, choices)
+}
+
+fn resolve(base: ProfileChoices, specific: ProfileChoices, template: Template, choices: ProfileChoices)
+    -> Option<Profiles> {
+    let global = base.coordinator.clone()
+    let task = base.role_or_default("specialist")
+    let (own, scenario) = (choices.coordinator.clone(), specific.coordinator.clone())
+    let coordinator = built(
+        over(own.agent, over(scenario.agent, global.agent.value())),
+        over(own.model, over(scenario.model, global.model.value())),
+        over(own.variant, over(scenario.variant, global.variant.value())),
+    )
+    let judge_model: Option<ModelId> = .None
+    let judge_variant: Option<str> = .None
+    if coordinator is .Some(c) && c.model is .Some(m) {
+        judge_model = .Some(ModelId { provider_id: m.provider_id.clone(), id: m.id.clone() })
+        judge_variant = m.variant.clone()
+    }
+    let out = Profiles { coordinator }
+    for role in template.roles() {
+        let own = choices.role_or_default(role)
+        let scenario = specific.role_or_default(role)
+        let (model, variant) = (task.model.value(), task.variant.value())
+        if template == .Compare {
+            // Each arm takes its playbook's model, never the global one.
+            if role == "model-a" || role == "model-b" { model = .None }
+            // The blind judge falls back to the coordinator's model, to favor neither arm.
+            if role == "comparator" {
+                model = judge_model.clone()
+                variant = judge_variant.clone()
+            }
+        }
+        let execution = built(
+            over(own.agent, over(scenario.agent, task.agent.value())),
+            over(own.model, over(scenario.model, model)),
+            over(own.variant, over(scenario.variant, variant)),
+        )
+        if execution is .Some(e) { out.roles.insert(role.clone(), e.clone()) }
+    }
+    if out.has_any() { .Some(out) } else { .None }
+}
+
+/// The variant `role` inherits in a Mission form when its own `variant` is `Inherit`.
+pub fn inherited_variant_for_mission(defaults: [ProfileDefault], template: Template, choices: ProfileChoices,
+    role: str) -> Option<str> {
+    let base = saved(defaults, .None)
+    let specific = saved(defaults, .Some(template))
+    let global = base.coordinator.clone()
+    let scenario = specific.coordinator.clone()
+    if role == "coordinator" { return over(scenario.variant, global.variant.value()) }
+    let own = specific.role_or_default(role)
+    if template == .Compare && role == "comparator" {
+        let coordinator = choices.coordinator.clone()
+        // Without a model, the coordinator has no variant to hand down.
+        let handed: Option<str> = if over(coordinator.model, over(scenario.model, global.model.value())).is_some() {
+            over(coordinator.variant, over(scenario.variant, global.variant.value()))
+        } else {
+            .None
+        }
+        return over(own.variant, handed)
+    }
+    over(own.variant, base.role_or_default("specialist").variant.value())
+}
+
+/// The variant `role` inherits on a playbook's page of the defaults.
+pub fn inherited_variant_for(defaults: [ProfileDefault], scope: Option<Template>, role: str) -> Option<str> {
+    let .Some(template) = scope else { return .None }
+    let base = saved(defaults, .None)
+    let global = base.coordinator.clone()
+    if role == "coordinator" { return global.variant.value() }
+    if template == .Compare && role == "comparator" {
+        let scenario = saved(defaults, scope).coordinator.clone()
+        if over(scenario.model, global.model.value()).is_none() { return .None }
+        return over(scenario.variant, global.variant.value())
+    }
+    base.role_or_default("specialist").variant.value()
+}
+
+/// Every `Inherit` field becomes what it resolves to today, or `Default` when that is nothing.
+pub fn freeze_mission_choices(defaults: [ProfileDefault], template: Template, choices: ProfileChoices,
+    models: [ProfileModel]) -> ProfileChoices {
+    let resolved = if resolve_mission_choices(defaults, template, choices) is .Some(found) {
+        sanitize_profiles_with_catalog(found.clone(), models)
+    } else {
+        Profiles {}
+    }
+    let out = ProfileChoices { coordinator: frozen(choices.coordinator, resolved.coordinator) }
+    for role in template.roles() {
+        out.roles.insert(role.clone(), frozen(choices.roles.lookup(role) ?? ExecutionChoice {}, resolved.roles.lookup(role)))
+    }
+    out
+}
+
+fn frozen(own: ExecutionChoice, execution: Option<Execution>) -> ExecutionChoice {
+    let applied = explicit(execution)
+    ExecutionChoice {
+        agent: if own.agent is .Inherit { applied.agent.clone() } else { own.agent.clone() },
+        model: if own.model is .Inherit { applied.model.clone() } else { own.model.clone() },
+        variant: if own.variant is .Inherit { applied.variant.clone() } else { own.variant.clone() },
+    }
+}
+
+/// Drops any variant the cataloged model does not support, as the server does.
+pub fn sanitize_profiles_with_catalog(move profiles: Profiles, models: [ProfileModel]) -> Profiles {
+    if profiles.coordinator is .Some(c) { profiles.coordinator = .Some(supported(c.clone(), models)) }
+    for role in profiles.roles.keys() {
+        if profiles.roles.lookup(role) is .Some(e) { profiles.roles.insert(role.clone(), supported(e.clone(), models)) }
+    }
+    profiles
+}
+
+fn supported(move execution: Execution, models: [ProfileModel]) -> Execution {
+    let .Some(model) = execution.model else { return execution }
+    let .Some(variant) = model.variant else { return execution }
+    for m in models {
+        if m.provider_id == model.provider_id && m.id == model.id {
+            if !m.variants.contains(variant) {
+                execution.model = .Some(ModelRef { provider_id: model.provider_id.clone(), id: model.id.clone() })
+            }
+            break
+        }
+    }
+    execution
+}
+
+/// What `role` runs with: Compare's blind judge takes the coordinator's model when it has none.
+pub fn role_profile(template: Template, profiles: Option<Profiles>, role: str) -> Option<Execution> {
+    let .Some(applied) = profiles else { return .None }
+    let own = applied.role(role)
+    if template != .Compare || role != "comparator" { return own }
+    let .Some(coordinator) = applied.coordinator else { return own }
+    let .Some(model) = coordinator.model else { return own }
+    let out = own ?? Execution {}
+    if out.model.is_none() { out.model = .Some(model.clone()) }
+    .Some(out)
+}
+
+/// The roles of a playbook that run alike, the coordinator first.
+pub struct SummaryGroup { pub roles: Vec<str>, pub execution: Option<Execution> }
+
+pub fn summary_groups(profiles: Option<Profiles>, template: Template) -> Vec<SummaryGroup> {
+    let applied = profiles ?? Profiles {}
+    let names: Vec<str> = ["coordinator"]
+    for role in template.roles() { names.push(role.clone()) }
+    let groups: Vec<SummaryGroup> = []
+    for role in names {
+        let execution: Option<Execution> = if applied.role(role) is .Some(e) && !e.is_empty() {
+            .Some(e.clone())
+        } else {
+            .None
+        }
+        if groups.find_index({ g => g.execution == execution }) is .Some(i) {
+            groups[i].roles.push(role.clone())
+        } else {
+            groups.push(SummaryGroup { roles: [role.clone()], execution })
+        }
+    }
+    groups
+}
+
+/// `agent / model / variant`, the model by its catalog name when `name` knows it.
+pub fn execution_label(execution: Option<Execution>, name: (ModelRef) -> Option<str>) -> Option<str> {
+    let e = execution?
+    let parts: Vec<str> = []
+    if e.agent is .Some(a) { parts.push(a.clone()) }
+    if e.model is .Some(m) {
+        parts.push(name(m) ?? "${m.provider_id}/${m.id}")
+        if m.variant is .Some(v) { parts.push(v.clone()) }
+    }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, " / ")) }
+}

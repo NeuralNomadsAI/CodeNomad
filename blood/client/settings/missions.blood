@@ -1,0 +1,210 @@
+/// The Mission preferences saved conditionally, and the agents and models of a location.
+namespace cn.client.settings.missions
+
+/// What a preference was when the user started editing it: the server refuses the patch otherwise.
+pub struct Expectation { pub key: str, pub present: bool, pub value: std.json.Value = .Null }
+
+pub fn expectation_from_ui_config(snapshot: Option<std.json.Value>, key: str) -> Expectation {
+    if snapshot is .Some(doc) && doc.get_view("settings") is .Some(settings) && settings.get_view(key) is .Some(found) {
+        return Expectation { key: key.clone(), present: true, value: found.to_owned() }
+    }
+    Expectation { key: key.clone(), present: false }
+}
+
+fn Expectation.to_json(e: Expectation) -> std.json.Value {
+    let out = std.json.object()
+    out.push("key", cn.client.value.string(e.key))
+    out.push("present", .Bool { value: e.present })
+    if e.present { out.push("value", e.value.clone()) }
+    out.finish()
+}
+
+pub enum PreferencePatch {
+    Applied(std.json.Value),
+    Conflict,
+    Unsupported,
+    Failed,
+}
+
+/// Equal as JSON: the order of members means nothing.
+fn same_json(a: std.json.Value, b: std.json.Value) -> bool {
+    if a is .Object { keys, values } {
+        if !b.is_object() || b.len() != keys.len() { return false }
+        for i in 0..keys.len() {
+            let .Some(other) = b.get_view(keys[i]) else { return false }
+            if !same_json(values[i], other) { return false }
+        }
+        return true
+    }
+    if a.is_array() {
+        if !b.is_array() || a.len() != b.len() { return false }
+        for i in 0..a.len() {
+            let .Some(x) = a.at_view(i) else { return false }
+            let .Some(y) = b.at_view(i) else { return false }
+            if !same_json(x, y) { return false }
+        }
+        return true
+    }
+    a.encode() == b.encode()
+}
+
+/// Whether the saved document holds every setting of a non-empty patch.
+fn confirms_patch(saved: std.json.Value, patch_settings: std.json.Value) -> bool {
+    let .Some(settings) = saved.get_view("settings") else { return false }
+    let .Object { keys, values } = patch_settings else { return false }
+    if keys.len() == 0 { return false }
+    for i in 0..keys.len() {
+        let .Some(found) = settings.get_view(keys[i]) else { return false }
+        if !same_json(found, values[i]) { return false }
+    }
+    true
+}
+
+pub fn patch_mission_preferences(b: cn.client.Backend, patch_settings: std.json.Value, expected: [Expectation])
+    -> PreferencePatch needs { cn.client.Api } {
+    let conditions: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for e in expected { conditions.push(e.to_json()) }
+    let patch = std.json.object()
+    patch.push("settings", patch_settings.clone())
+    let body = std.json.object()
+    body.push("patch", patch.finish())
+    body.push("expected", .List { items: conditions })
+    let owner: cn.client.settings.Owner = .Config
+    let request = cn.client.patch("api/storage/config/ui").query("conditional", "missions-v1")
+        .json(body.finish().encode()).max(owner.document_limit())
+    let sent = try cn.client.Api.send(b, request)
+    let .Ok(reply) = sent else { return .Failed }
+    if reply.status == 409 { return .Conflict }
+    if reply.status == 404 || reply.status == 501 { return .Unsupported }
+    if !reply.is_ok() { return .Failed }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let .Ok(saved) = parsed else { return .Failed }
+    if (try { owner.validate(saved)? }).is_err() || !confirms_patch(saved, patch_settings) { return .Failed }
+    .Applied(saved.clone())
+}
+
+@derive(Eq, Show)
+pub struct ProfileAgent { pub id: str, pub name: str, pub description: str, pub mode: str, pub hidden: bool }
+
+@derive(Eq, Show)
+pub struct ProfileModel {
+    pub provider_id: str
+    pub provider_name: str
+    pub id: str
+    pub name: str
+    pub variants: Vec<str>
+}
+
+pub struct Catalog {
+    pub directory: str
+    pub agents: Vec<ProfileAgent>
+    /// Those that can run a Mission: enabled, current and able to call tools.
+    pub models: Vec<ProfileModel>
+    /// The name of every enabled model, by provider and id.
+    pub all_model_names: Map<(str, str), str>
+}
+
+/// The agents a role may take: a native subagent task takes a subagent, the rest a primary agent.
+pub fn legal_profile_agents(agents: [ProfileAgent], coordinator: bool, task_mode: TaskMode) -> Vec<ProfileAgent> {
+    let wanted = if !coordinator && task_mode == .Native { "subagent" } else { "primary" }
+    let out: Vec<ProfileAgent> = []
+    for a in agents {
+        if !a.hidden && (a.mode == wanted || a.mode == "all") { out.push(a.clone()) }
+    }
+    out
+}
+
+/// The agents and models of `pinned_directory`, else of the session's directory, else of the
+/// workspace.
+pub fn read_mission_catalog(b: cn.client.Backend, workspace: str, session: Option<str>, pinned_directory: Option<str>)
+    -> Catalog needs { cn.client.Api } fails { cn.client.Error, cn.client.settings.SettingsError } {
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.settings.SettingsError.InvalidLocation }
+    if session is .Some(id) && !cn.client.apis.valid_id(id) { fail cn.client.settings.SettingsError.InvalidLocation }
+    let directory: Option<str> = .None
+    if pinned_directory is .Some(pinned) {
+        if !cn.client.apis.absolute(pinned) { fail cn.client.settings.SettingsError.InvalidLocation }
+        directory = .Some(pinned.clone())
+    } else if session is .Some(id) {
+        directory = .Some(cn.client.settings.session_directory_of(b.in_workspace(workspace), id)?)
+    }
+    // ponytail: one after another; fork the three reads if opening the form is slow over a relay.
+    let agents = location_catalog(b, workspace, "agent", directory)?
+    let models = location_catalog(b, workspace, "model", directory)?
+    let providers = location_catalog(b, workspace, "provider", directory)?
+    let .Some(received) = cn.client.str_at(agents, "location.directory") else {
+        fail cn.client.invalid("Invalid mission catalog Location")
+    }
+    let received = received.to_owned()
+    if !cn.client.apis.absolute(received) { fail cn.client.invalid("Invalid mission catalog Location") }
+    if cn.client.at(agents, "location.workspaceID").is_some() || cn.client.at(models, "location.workspaceID").is_some()
+        || cn.client.at(providers, "location.workspaceID").is_some()
+        || !cn.client.is_at(models, "location.directory", received)
+        || !cn.client.is_at(providers, "location.directory", received) {
+        fail cn.client.invalid("Mission catalog Location changed")
+    }
+    if directory is .Some(requested) && !cn.client.apis.same_path(requested, received) {
+        fail cn.client.invalid("Mission catalog Location changed")
+    }
+    parse_catalog(received, cn.client.value.copy_of(agents, "data"), cn.client.value.copy_of(models, "data"),
+        cn.client.value.copy_of(providers, "data"))?
+}
+
+fn location_catalog(b: cn.client.Backend, workspace: str, kind: str, directory: Option<str>) -> std.json.Value
+    needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("workspaces/$workspace/instance/api/$kind")
+    if directory is .Some(d) { request = request.query("location[directory]", d) }
+    cn.client.ask_json(b, request)?
+}
+
+fn parse_catalog(directory: str, raw_agents: std.json.Value, raw_models: std.json.Value,
+    raw_providers: std.json.Value) -> Catalog fails { cn.client.Error } {
+    if !raw_agents.is_array() || raw_agents.len() > 512 { fail cn.client.invalid("Invalid mission agent catalog") }
+    if !raw_models.is_array() { fail cn.client.invalid("Invalid mission model catalog") }
+    if !raw_providers.is_array() || raw_providers.len() > 2048 {
+        fail cn.client.invalid("Invalid mission provider catalog")
+    }
+    let provider_names: Map<str, str> = Map.new()
+    for i in 0..raw_providers.len() {
+        let .Some(provider) = raw_providers.at_view(i) else { continue }
+        let .Some(id) = cn.client.apis.text_of(provider, "id") else { continue }
+        if id.is_empty() { continue }
+        let name = cn.client.apis.text_of(provider, "name") ?? ""
+        provider_names.insert(id.clone(), if name.is_empty() { id.clone() } else { name })
+    }
+    let out = Catalog { directory: directory.clone(), agents: [], models: [], all_model_names: Map.new() }
+    for i in 0..raw_agents.len() {
+        let .Some(agent) = raw_agents.at_view(i) else { continue }
+        let .Some(id) = id_of(agent, "id") else { continue }
+        let .Some(mode) = cn.client.apis.text_of(agent, "mode") else { continue }
+        out.agents.push(ProfileAgent {
+            name: cn.client.apis.words_of(agent, "name") ?? id.clone(),
+            description: cn.client.apis.text_of(agent, "description") ?? "",
+            hidden: cn.client.apis.flag_of(agent, "hidden") == .Some(true),
+            id,
+            mode,
+        })
+    }
+    for i in 0..raw_models.len() {
+        let .Some(model) = raw_models.at_view(i) else { continue }
+        if cn.client.apis.flag_of(model, "enabled") != .Some(true) || cn.client.is_at(model, "status", "deprecated") {
+            continue
+        }
+        let .Some(provider_id) = id_of(model, "providerID") else { continue }
+        let .Some(id) = id_of(model, "id") else { continue }
+        let name = cn.client.apis.text_of(model, "name") ?? ""
+        if name.is_empty() { name = id.clone() }
+        out.all_model_names.insert((provider_id.clone(), id.clone()), name.clone())
+        if cn.client.bool_at(model, "capabilities.tools") != .Some(true) { continue }
+        let variants: Vec<str> = []
+        if model.get_view("variants") is .Some(rows) && rows.is_array() {
+            for j in 0..rows.len() {
+                if rows.at_view(j) is .Some(row) && id_of(row, "id") is .Some(variant) { variants.push(variant.clone()) }
+            }
+        }
+        let provider_name = provider_names.lookup(provider_id) ?? provider_id.clone()
+        out.models.push(ProfileModel { provider_id, provider_name, id, name, variants })
+        if out.models.len() > 4096 { fail cn.client.invalid("Oversized mission catalog") }
+    }
+    out.models.sort_by_key({ m => (std.text.lower(m.provider_id), std.text.lower(m.name), std.text.lower(m.id)) })
+    out
+}

@@ -1,0 +1,145 @@
+/// How deep subagents may nest at a location (`api/workspaces/{id}/subagent-depth`).
+namespace cn.client.settings.missions
+
+pub struct DepthCapability { pub minimum: u64, pub maximum: Option<u64>, pub fallback: Option<u64> }
+
+pub struct DepthProject {
+    pub path: str
+    pub depth: Option<u64>
+    /// Names the file's content a write expects.
+    pub expectation: str
+    pub nesting_skipped: bool
+    pub empty_experimental: bool
+}
+
+pub struct DepthNesting { pub effect: str, pub hidden: bool }
+
+pub struct DepthSnapshot {
+    pub directory: str
+    pub capability: Option<DepthCapability>
+    pub effective_depth: Option<u64>
+    pub nesting: Option<DepthNesting>
+    pub origin: Option<str>
+    pub project: Option<DepthProject>
+}
+
+@derive(Copy, Eq, Show)
+pub enum DepthError { Unsupported, Conflict, Failed }
+
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991
+
+fn valid_expectation(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+/// The session's directory, else the folder of the workspace.
+pub fn resolve_workspace_directory(b: cn.client.Backend, workspace: str, session: Option<str>) -> str
+    needs { cn.client.Api } fails { DepthError } {
+    if !cn.client.apis.valid_id(workspace) { fail .Failed }
+    if session is .Some(id) {
+        if !cn.client.apis.valid_id(id) { fail .Failed }
+        return cn.client.settings.session_directory_of(b.in_workspace(workspace), id) catch { _ => fail DepthError.Failed }
+    }
+    let projects = cn.client.catalog.projects(b) catch { _ => fail DepthError.Failed }
+    for project in projects {
+        if project.id == workspace { return project.path.clone() }
+    }
+    fail .Failed
+}
+
+fn status_error(status: u16) -> DepthError {
+    if status == 404 || status == 501 { .Unsupported } else if status == 409 { .Conflict } else { .Failed }
+}
+
+pub fn read_subagent_depth(b: cn.client.Backend, workspace: str, directory: str) -> DepthSnapshot
+    needs { cn.client.Api } fails { DepthError } {
+    if !cn.client.apis.valid_id(workspace) || !cn.client.apis.absolute(directory) { fail .Failed }
+    let request = cn.client.get("api/workspaces/$workspace/subagent-depth").query("directory", directory)
+    let reply = cn.client.Api.send(b, request) catch { _ => fail DepthError.Failed }
+    if reply.status == 404 || reply.status == 501 { fail .Unsupported }
+    if !reply.is_ok() { fail .Failed }
+    let value = reply.json() catch { _ => fail DepthError.Failed }
+    let .Some(snapshot) = parse_subagent_depth(value) else { fail .Failed }
+    if !cn.client.apis.same_path(snapshot.directory, directory) { fail .Failed }
+    snapshot
+}
+
+/// Writes the project's depth, `.None` to remove it, if its file is still what `expectation` names.
+pub fn set_subagent_depth(b: cn.client.Backend, workspace: str, directory: str, depth: Option<u64>, expectation: str)
+    needs { cn.client.Api } fails { DepthError } {
+    if !cn.client.apis.valid_id(workspace) || !cn.client.apis.absolute(directory) || !valid_expectation(expectation) {
+        fail .Failed
+    }
+    let location = std.json.object()
+    location.push("directory", cn.client.value.string(directory))
+    let body = std.json.object()
+    body.push("location", location.finish())
+    body.push("depth", if depth is .Some(n) { cn.client.value.number(n) } else { .Null })
+    body.push("expectation", cn.client.value.string(expectation))
+    let request = cn.client.put("api/workspaces/$workspace/subagent-depth").json(body.finish().encode())
+    let reply = cn.client.Api.send(b, request) catch { _ => fail DepthError.Failed }
+    if reply.status != 204 { fail status_error(reply.status) }
+}
+
+/// A whole number JavaScript holds exactly, at least `min`.
+fn whole(v: std.json.Value, min: u64) -> Option<u64> {
+    let n = v.as_u64()?
+    if n >= min && n <= MAX_SAFE_INTEGER { .Some(n) } else { .None }
+}
+
+/// A member that may be absent or `null`; the outer `.None` is a member that is not sound.
+fn optional(v: std.json.Value, key: str, min: u64) -> Option<Option<u64>> {
+    if cn.client.apis.absent(v, key) { return .Some(.None) }
+    let n = whole(v.get_view(key)?, min)?
+    .Some(.Some(n))
+}
+
+fn parse_subagent_depth(v: std.json.Value) -> Option<DepthSnapshot> {
+    let location = v.get_view("location")?
+    if location.get_view("workspaceID").is_some() { return .None }
+    let directory = cn.client.apis.text_of(location, "directory")?
+    if !cn.client.apis.absolute(directory) { return .None }
+    let out = DepthSnapshot {
+        directory,
+        capability: .None,
+        effective_depth: optional(v, "effectiveDepth", 0)?,
+        nesting: .None,
+        origin: .None,
+        project: .None,
+    }
+    let cap = v.get_view("capability")?
+    if !cap.is_null() {
+        let minimum = whole(cap.get_view("minimum")?, 0)?
+        out.capability = .Some(DepthCapability {
+            minimum,
+            maximum: optional(cap, "maximum", minimum)?,
+            fallback: optional(cap, "default", 0)?,
+        })
+    }
+    if !cn.client.apis.absent(v, "nesting") {
+        let nesting = v.get_view("nesting")?
+        out.nesting = .Some(DepthNesting {
+            effect: cn.client.apis.text_of(nesting, "effect")?,
+            hidden: cn.client.apis.flag_of(nesting, "hidden") ?? false,
+        })
+    }
+    if !cn.client.apis.absent(v, "origin") { out.origin = .Some(cn.client.apis.text_of(v, "origin")?) }
+    let project = v.get_view("project")?
+    if !project.is_null() {
+        let expectation = cn.client.apis.text_of(project, "expectation")?
+        if !valid_expectation(expectation) { return .None }
+        out.project = .Some(DepthProject {
+            path: cn.client.apis.text_of(project, "path")?,
+            depth: optional(project, "depth", 0)?,
+            expectation,
+            nesting_skipped: cn.client.apis.flag_of(project, "nestingSkipped") ?? false,
+            empty_experimental: cn.client.apis.flag_of(project, "emptyExperimental") ?? false,
+        })
+    }
+    .Some(out)
+}

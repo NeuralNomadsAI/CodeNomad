@@ -1,0 +1,137 @@
+/// Saved Mission configurations (`missionModels`), as the server's `model-library.ts` reads them.
+namespace cn.client.settings.missions
+
+pub const MAX_MISSION_MODELS: u64 = 20
+pub const MISSION_TITLE_MAX: u64 = 60
+
+/// Instructions and optional selectors, independent of any execution or source.
+@derive(Eq, Show)
+pub struct Brief {
+    pub objective: str
+    pub notes: str
+    pub template: Template
+    pub profiles: Option<Profiles> = .None
+    pub task_mode: Option<TaskMode> = .None
+    pub start_on_creation: Option<bool> = .None
+}
+
+pub struct UserModel {
+    pub id: str
+    pub name: str
+    pub brief: Brief
+    /// The record as saved, written back untouched.
+    pub raw: std.json.Value
+}
+
+/// The name on one line, cut to what a Mission title holds.
+pub fn UserModel.configuration_title(m: UserModel) -> str {
+    let title = ""
+    let units = 0u64
+    for c in std.text.join(js_words(m.name), " ").chars() {
+        let code: u32 = c
+        units += if code >= 65536 { 2 } else { 1 }
+        if units > MISSION_TITLE_MAX { break }
+        std.text.push_char(mut title, c)
+    }
+    std.text.trim_end(title)
+}
+
+fn is_uuid(value: str) -> bool {
+    if value.len() != 36 { return false }
+    for i in 0..value.len() {
+        let c = std.text.ascii_lower(value.byte(i))
+        let fits = if i == 8 || i == 13 || i == 18 || i == 23 {
+            c == '-'
+        } else {
+            (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+        }
+        if !fits { return false }
+    }
+    true
+}
+
+fn parse_mission_model(v: std.json.Value) -> Option<UserModel> {
+    if !only(v, ["version", "id", "name", "objective", "notes", "template", "profiles", "taskMode", "startOnCreation"]) {
+        return .None
+    }
+    let version = v.get_view("version")?
+    if version.as_u64() != .Some(1) && version.as_f64() != .Some(1.0) { return .None }
+    let id = cn.client.apis.text_of(v, "id")?
+    let name = cn.client.apis.text_of(v, "name")?
+    let objective = cn.client.apis.text_of(v, "objective")?
+    let notes = cn.client.apis.text_of(v, "notes")?
+    if !is_uuid(id) || js_trim(name).is_empty() || !cn.client.within_utf16_units(name, 80) { return .None }
+    if js_trim(objective).is_empty() || !cn.client.within_utf16_units(objective, 20000) { return .None }
+    if !cn.client.within_utf16_units(notes, 20000) { return .None }
+    let template = parse_template(cn.client.apis.text_of(v, "template")?)?
+    let brief = Brief { objective: js_trim(objective), notes, template }
+    if v.get_view("taskMode").is_some() {
+        brief.task_mode = .Some(parse_task_mode(cn.client.apis.text_of(v, "taskMode")?)?)
+    }
+    if v.get_view("profiles") is .Some(p) {
+        let allowed = template.roles()
+        brief.profiles = .Some(parse_profiles(p, allowed.view_of())?)
+    }
+    if v.get_view("startOnCreation").is_some() {
+        brief.start_on_creation = .Some(cn.client.apis.flag_of(v, "startOnCreation")?)
+    }
+    .Some(UserModel { id, name: js_trim(name), brief, raw: v.clone() })
+}
+
+/// The list with `brief` saved under `id`, its siblings as they were; `.None` when it is not sound
+/// or the library is full.
+pub fn upsert_mission_model_value(models: [UserModel], id: str, name: str, brief: Brief) -> Option<std.json.Value> {
+    let start = brief.start_on_creation
+    if start.is_none() {
+        for m in models {
+            if m.id == id { start = m.brief.start_on_creation }
+        }
+    }
+    let record = std.json.object()
+    record.push("version", cn.client.value.number(1))
+    record.push("id", cn.client.value.string(id))
+    record.push("name", .Str(js_trim(name)))
+    record.push("objective", .Str(js_trim(brief.objective)))
+    record.push("notes", cn.client.value.string(brief.notes))
+    record.push("template", .Str(brief.template.key()))
+    if brief.profiles is .Some(p) { record.push("profiles", p.to_json()) }
+    if brief.task_mode is .Some(m) { record.push("taskMode", .Str(m.key())) }
+    if start is .Some(s) { record.push("startOnCreation", .Bool { value: s }) }
+    let model = parse_mission_model(record.finish())?
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for m in models {
+        if m.id != id { items.push(m.raw.clone()) }
+    }
+    items.push(model.raw.clone())
+    let next: std.json.Value = .List { items }
+    if parse_mission_models_strict(next).is_some() { .Some(next) } else { .None }
+}
+
+fn parse_mission_models_strict(v: std.json.Value) -> Option<Vec<UserModel>> {
+    if !v.is_array() || v.len() > MAX_MISSION_MODELS { return .None }
+    let out: Vec<UserModel> = []
+    for i in 0..v.len() {
+        let model = parse_mission_model(v.at_view(i)?)?
+        if out.any({ m => m.id == model.id }) { return .None }
+        out.push(model)
+    }
+    .Some(out)
+}
+
+pub fn valid_mission_models(v: Option<std.json.Value>) -> bool {
+    if v is .Some(found) { parse_mission_models_strict(found).is_some() } else { true }
+}
+
+pub fn normalize_mission_models(v: Option<std.json.Value>) -> Vec<UserModel> {
+    if v is .Some(found) && parse_mission_models_strict(found) is .Some(out) { return move out }
+    []
+}
+
+/// The list without `id`, the other records as they were.
+pub fn remove_mission_model_value(models: [UserModel], id: str) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for m in models {
+        if m.id != id { items.push(m.raw.clone()) }
+    }
+    .List { items }
+}

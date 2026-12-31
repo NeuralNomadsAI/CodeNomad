@@ -1,0 +1,182 @@
+/// The agent, model and variant chosen field by field, where an absent field inherits.
+namespace cn.client.settings.missions
+
+/// Three distinct states, so an explicit value stays separate from inheriting defaults.
+@derive(Eq, Show)
+pub enum Choice<T> {
+    Inherit
+    /// Explicitly requests OpenCode's default (`null` in JSON).
+    Default
+    Value { v: T }
+}
+
+pub fn Choice.value<T: std.Clone>(c: Choice<T>) -> Option<T> {
+    if c is .Value(v) { .Some(v.clone()) } else { .None }
+}
+
+/// The global default has nothing to inherit from: "OpenCode's default" is "nothing chosen".
+pub fn Choice.normalize_global<T: std.Clone>(c: Choice<T>) -> Choice<T> {
+    if c is .Default { .Inherit } else { c.clone() }
+}
+
+@derive(Eq, Show)
+pub struct ModelId { pub provider_id: str, pub id: str }
+
+pub fn ModelId.to_json(m: ModelId) -> std.json.Value { ModelRef { provider_id: m.provider_id.clone(), id: m.id.clone() }.to_json() }
+
+@derive(Eq, Show)
+pub struct ExecutionChoice {
+    pub agent: Choice<str> = .Inherit
+    pub model: Choice<ModelId> = .Inherit
+    pub variant: Choice<str> = .Inherit
+}
+
+pub fn ExecutionChoice.is_empty(c: ExecutionChoice) -> bool {
+    c.agent is .Inherit && c.model is .Inherit && c.variant is .Inherit
+}
+
+fn ExecutionChoice.inherits(c: ExecutionChoice) -> bool {
+    c.agent is .Inherit || c.model is .Inherit || c.variant is .Inherit
+}
+
+pub fn ExecutionChoice.normalize_global(c: ExecutionChoice) -> ExecutionChoice {
+    ExecutionChoice {
+        agent: c.agent.normalize_global(),
+        model: c.model.normalize_global(),
+        variant: c.variant.normalize_global(),
+    }
+}
+
+pub fn ExecutionChoice.to_json(c: ExecutionChoice) -> std.json.Value {
+    let out = std.json.object()
+    match c.agent { .Inherit => (), .Default => out.push("agent", .Null), .Value(v) => out.push("agent", cn.client.value.string(v)) }
+    match c.model { .Inherit => (), .Default => out.push("model", .Null), .Value(v) => out.push("model", v.to_json()) }
+    match c.variant { .Inherit => (), .Default => out.push("variant", .Null), .Value(v) => out.push("variant", cn.client.value.string(v)) }
+    out.finish()
+}
+
+@derive(Eq, Show)
+pub struct ProfileChoices {
+    pub coordinator: ExecutionChoice = ExecutionChoice {}
+    pub roles: Map<str, ExecutionChoice> = Map.new()
+}
+
+pub fn ProfileChoices.is_empty(p: ProfileChoices) -> bool {
+    p.coordinator.is_empty() && p.roles.values_view().all({ c => c.is_empty() })
+}
+
+/// The choice made for `role`, when anything was chosen.
+pub fn ProfileChoices.role(p: ProfileChoices, role: str) -> Option<ExecutionChoice> {
+    let found = if role == "coordinator" { Option.Some(p.coordinator.clone()) } else { p.roles.lookup(role) }
+    let choice = found?
+    if choice.is_empty() { .None } else { .Some(choice) }
+}
+
+pub fn ProfileChoices.role_or_default(p: ProfileChoices, role: str) -> ExecutionChoice {
+    p.role(role) ?? ExecutionChoice {}
+}
+
+/// `.None` when nothing is chosen any more.
+pub fn ProfileChoices.with_role(p: ProfileChoices, role: str, choice: ExecutionChoice) -> Option<ProfileChoices> {
+    let next = p.clone()
+    if role == "coordinator" {
+        next.coordinator = choice.clone()
+    } else if choice.is_empty() {
+        let _ = next.roles.remove(role.clone())
+    } else {
+        next.roles.insert(role.clone(), choice.clone())
+    }
+    if next.is_empty() { .None } else { .Some(next) }
+}
+
+pub fn ProfileChoices.has_inheriting_field(p: ProfileChoices, template: Template) -> bool {
+    p.coordinator.inherits() || template.roles().any({ role => (p.roles.lookup(role) ?? ExecutionChoice {}).inherits() })
+}
+
+pub fn ProfileChoices.to_json(p: ProfileChoices) -> std.json.Value {
+    let out = std.json.object()
+    if !p.coordinator.is_empty() { out.push("coordinator", p.coordinator.to_json()) }
+    if p.roles.values_view().any({ c => !c.is_empty() }) {
+        let roles = std.json.object()
+        p.roles.for_each { role, c => if !c.is_empty() { roles.push(role.clone(), c.to_json()) } }
+        out.push("roles", roles.finish())
+    }
+    out.finish()
+}
+
+pub fn set_profile_choice_role(profiles: Option<ProfileChoices>, role: str, choice: ExecutionChoice)
+    -> Option<ProfileChoices> {
+    (profiles ?? ProfileChoices {}).with_role(role, choice)
+}
+
+/// Applied profiles of an older format as explicit choices: what they don't name is the default,
+/// not inherited.
+pub fn profile_choices_from_legacy(template: Template, profiles: Option<Profiles>) -> ProfileChoices {
+    let applied = profiles ?? Profiles {}
+    let out = ProfileChoices { coordinator: explicit(applied.coordinator) }
+    for role in template.roles() {
+        out.roles.insert(role.clone(), explicit(applied.roles.lookup(role)))
+    }
+    out
+}
+
+fn explicit(execution: Option<Execution>) -> ExecutionChoice {
+    let out = ExecutionChoice { agent: .Default, model: .Default, variant: .Default }
+    let .Some(e) = execution else { return out }
+    if e.agent is .Some(a) { out.agent = .Value(a.clone()) }
+    if e.model is .Some(m) {
+        out.model = .Value(ModelId { provider_id: m.provider_id.clone(), id: m.id.clone() })
+        if m.variant is .Some(v) { out.variant = .Value(v.clone()) }
+    }
+    out
+}
+
+/// One field of a choice object: absent inherits, `null` is the default.
+fn parse_field(v: std.json.Value, key: str) -> Option<Choice<str>> {
+    let .Some(found) = v.get_view(key) else { return .Some(.Inherit) }
+    if found.is_null() { return .Some(.Default) }
+    .Some(.Value(id_of(v, key)?))
+}
+
+pub fn parse_execution_choice(v: std.json.Value) -> Option<ExecutionChoice> {
+    if !only(v, ["agent", "model", "variant"]) { return .None }
+    let out = ExecutionChoice { agent: parse_field(v, "agent")? }
+    // An older format kept the variant inside the model.
+    let nested: Choice<str> = .Inherit
+    if v.get_view("model") is .Some(m) {
+        if m.is_null() {
+            out.model = .Default
+        } else {
+            if !only(m, ["providerID", "id", "variant"]) { return .None }
+            out.model = .Value(ModelId { provider_id: id_of(m, "providerID")?, id: id_of(m, "id")? })
+            nested = parse_field(m, "variant")?
+        }
+    }
+    out.variant = if v.get_view("variant").is_some() { parse_field(v, "variant")? } else { nested }
+    .Some(out)
+}
+
+/// Choices with whatever role names they use; absent and `null` roles inherit.
+pub fn parse_profile_choices(v: std.json.Value) -> Option<ProfileChoices> {
+    if !only(v, ["coordinator", "roles"]) { return .None }
+    let out = ProfileChoices {}
+    if v.get_view("coordinator") is .Some(c) && !c.is_null() { out.coordinator = parse_execution_choice(c)? }
+    if v.get_view("roles") is .Some(r) && !r.is_null() {
+        let .Object { keys, values } = r else { return .None }
+        for i in 0..keys.len() {
+            if !valid_execution_id(keys[i]) { return .None }
+            if values[i].is_null() { continue }
+            let choice = parse_execution_choice(values[i])?
+            if !choice.is_empty() { out.roles.insert(keys[i].clone(), move choice) }
+        }
+    }
+    .Some(out)
+}
+
+fn parse_allowed_choices(v: std.json.Value, allowed: [str]) -> Option<ProfileChoices> {
+    let out = parse_profile_choices(v)?
+    for role in out.roles.keys_view() {
+        if !allowed.any({ n => n == role }) { return .None }
+    }
+    .Some(out)
+}

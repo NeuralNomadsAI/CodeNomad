@@ -1,0 +1,129 @@
+namespace cn.client.settings.missions
+
+priv fn located(data: str) -> str { "{\"location\":{\"directory\":\"/repo\"},\"data\":$data}" }
+
+priv fn model(provider: str, id: str, name: str, more: str) -> str {
+    "{\"providerID\":\"$provider\",\"id\":\"$id\",\"name\":\"$name\",\"enabled\":true,\"status\":\"active\",\"capabilities\":{\"tools\":true}$more}"
+}
+
+priv fn route(kind: str, body: str) -> http.StubRoute {
+    http.StubRoute.text(.Get, .Exact("/workspaces/w/instance/api/$kind"), 200, body.clone())
+}
+
+priv fn ids(agents: [ProfileAgent], coordinator: bool, mode: TaskMode) -> str {
+    std.text.join(legal_profile_agents(agents, coordinator, mode).map({ a => a.id.clone() }), ",")
+}
+
+test "the catalog keeps runnable models, every model's name and the agents a role may take" {
+    let huge = "x".repeat(241)
+    let agents = located("[{\"id\":\"plan\",\"mode\":\"primary\"},{\"id\":\"$huge\",\"mode\":\"primary\"},{\"id\":\"worker\",\"mode\":\"subagent\"},{\"id\":\"general\",\"mode\":\"all\"},{\"id\":\"secret\",\"mode\":\"all\",\"hidden\":true}]")
+
+    let models = located("[${model("b", "m2", "Beta", ",\"variants\":[{\"id\":\"high\"},{\"id\":\"$huge\"}]")},${model("a", "m1", "Alpha", "")},{\"providerID\":\"a\",\"id\":\"plain\",\"name\":\"Plain\",\"enabled\":true,\"capabilities\":{\"tools\":false}},{\"providerID\":\"a\",\"id\":\"off\",\"enabled\":false},${model("a", "old", "Old", ",\"x\":1").replace("active", "deprecated")}]")
+    let providers = located("[{\"id\":\"a\",\"name\":\"Provider A\"},{\"id\":\"b\"}]")
+
+    let fake = http.ClientStubConfig.empty()
+        .with_route(route("agent", agents))
+        .with_route(route("model", models))
+        .with_route(route("provider", providers))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let catalog = read_mission_catalog(b, "w", .None, .Some("/repo"))?
+        assert http.ClientStubCtrl.requests().all({ r => r.url.ends_with("?location%5Bdirectory%5D=%2Frepo") })
+        assert catalog.models.len() == 2 && catalog.models[0].provider_name == "Provider A"
+        assert catalog.models[1].variants.len() == 1 && catalog.models[1].provider_name == "b"
+        assert catalog.all_model_names.lookup(("a", "plain")) == .Some("Plain")
+        assert ids(catalog.agents.view_of(), true, .Native) == "plan,general"
+        assert ids(catalog.agents.view_of(), false, .Native) == "worker,general"
+        assert ids(catalog.agents.view_of(), false, .Independent) == "plan,general"
+        let refused: Option<Catalog> = try read_mission_catalog(b, "w", .None, .Some("relative"))
+        assert refused.is_none()
+    }
+}
+
+test "a preference patch applies only when the saved document holds it" {
+    let expected: Vec<Expectation> = [expectation_from_ui_config(.Some(json(r#"{"settings":{}}"#)), "missionDeleteSessions")]
+    assert !expected[0].present
+    let patch = json(r#"{"missionDeleteSessions":true,"m":{"a":1,"b":2}}"#)
+    let cases: [(u16, str, str); 5] = [
+        (200, r#"{"settings":{"m":{"b":2,"a":1},"missionDeleteSessions":true,"other":0}}"#, "applied"),
+        (200, r#"{"settings":{"missionDeleteSessions":false,"m":{"a":1,"b":2}}}"#, "failed"),
+        (409, "{}", "conflict"),
+        (404, "{}", "unsupported"),
+        (500, "{}", "failed"),
+    ]
+    for case in cases {
+        let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Patch,
+            .Exact("/api/storage/config/ui"), case.0, case.1.clone()))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let got = match patch_mission_preferences(b, patch, expected.view_of()) {
+                .Applied(_) => "applied",
+                .Conflict => "conflict",
+                .Unsupported => "unsupported",
+                .Failed => "failed",
+            }
+            assert got == case.2
+            assert http.ClientStubCtrl.requests()[0].url.ends_with("/api/storage/config/ui?conditional=missions-v1")
+        }
+    }
+}
+
+test "saving a configuration keeps its siblings and the choices it doesn't name" {
+    let record = r#"{"version":1,"id":"004633fb-53c4-477c-8b01-4cc5c177724b","name":" Old ","template":"debug","objective":"old","notes":" ","profiles":{"roles":{}}}"#
+    let library = normalize_mission_models(.Some(json("[$record]")))
+    assert library.len() == 1 && library[0].name == "Old" && library[0].brief.start_on_creation == .None
+    let id = "114633fb-53c4-477c-8b01-4cc5c177724b"
+    let brief = Brief {
+        objective: "  Objective ", notes: "\n ", template: .Custom, profiles: .Some(Profiles {}),
+        start_on_creation: .Some(true),
+    }
+    let next = upsert_mission_model_value(library.view_of(), id, " New\n   name ", brief) ?? .Null
+    let saved = normalize_mission_models(.Some(next.clone()))
+    assert saved.len() == 2 && saved[0].raw.encode() == record
+    assert saved[1].configuration_title() == "New name" && saved[1].brief.objective == "Objective"
+    assert saved[1].brief.notes == "\n " && saved[1].brief.task_mode == .None && saved[1].brief.profiles == .Some(Profiles {})
+    let again = Brief { start_on_creation: .None, ..brief.clone() }
+    let replaced = upsert_mission_model_value(saved.view_of(), id, "Updated", again) ?? .Null
+    let read = normalize_mission_models(.Some(replaced))
+    assert read.len() == 2 && read[1].name == "Updated" && read[1].brief.start_on_creation == .Some(true)
+    assert remove_mission_model_value(read.view_of(), id).encode() == "[$record]"
+    let refused: [(str, str); 2] = [("not-a-uuid", "Brief"), ("004633fb-53c4-477c-8b01-4cc5c177724b", "\u{feff}")]
+    for case in refused {
+        let text = "[{\"version\":1,\"id\":\"${case.0}\",\"name\":\"${case.1}\",\"objective\":\"Ship\",\"notes\":\"\",\"template\":\"custom\"}]"
+        assert !valid_mission_models(.Some(json(text)))
+    }
+}
+
+priv fn depth_reply(directory: str, capability: str, expectation: str) -> str {
+    "{\"location\":{\"directory\":\"$directory\"},\"capability\":$capability,\"effectiveDepth\":3,\"nesting\":{\"effect\":\"allow\"},\"origin\":\"/repo/opencode.jsonc\",\"project\":{\"path\":\"/repo/opencode.jsonc\",\"depth\":3,\"expectation\":\"$expectation\",\"nestingSkipped\":true}}"
+}
+
+test "subagent depth is read strictly and written against the file it expects" {
+    let tag = "a".repeat(64)
+
+    let parsed = parse_subagent_depth(json(depth_reply("/repo", r#"{"minimum":0,"maximum":10,"default":2}"#, tag)))
+    assert if parsed is .Some(s) && s.capability is .Some(c) { c.maximum == .Some(10) && c.fallback == .Some(2) } else { false }
+    let unsound: [str; 3] = [
+        depth_reply("relative", "null", tag),
+        depth_reply("/repo", r#"{"minimum":2,"maximum":1}"#, tag),
+        depth_reply("/repo", "null", "not-hex"),
+    ]
+    for text in unsound {
+        assert parse_subagent_depth(json(text)).is_none()
+    }
+    let cases: [(u16, Option<DepthError>); 4] = [
+        (204, .None), (409, .Some(.Conflict)), (501, .Some(.Unsupported)), (200, .Some(.Failed)),
+    ]
+    for case in cases {
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Put, .Exact("/api/workspaces/w/subagent-depth"), case.0, ""))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let got: Option<DepthError> = match try { set_subagent_depth(b, "w", "/repo", .Some(2), tag)? } {
+                .Ok(_) => .None,
+                .Err(e) => .Some(e),
+            }
+            assert got == case.1
+        }
+    }
+}
