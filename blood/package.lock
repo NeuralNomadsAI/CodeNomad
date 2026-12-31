@@ -79,6 +79,16 @@ Lock {
       path: "pkg/tar"
     }
     LockedDep {
+      name: "time"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:1513d20cdd8aa5f533a7253ef17ad9c9810694dc1c2ec0dacb6025f66c1d70a8"
+      path: "pkg/time"
+      caps: [.Fs]
+    }
+    LockedDep {
       name: "tls"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

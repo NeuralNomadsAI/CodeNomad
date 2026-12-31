@@ -1,0 +1,381 @@
+/// When a Mission launches by itself. Dates only: what a due rule does is in `rules.blood`.
+namespace cn.missions
+
+priv const MINUTE: i64 = 60_000
+/// February 29 can be eight years away.
+priv const DAYS: i64 = 8 * 366 + 1
+
+/// One rule of a calendar, in the shape of the application.
+@derive(Eq, std.Json)
+pub struct Rule {
+    pub id: str = ""
+    pub name: str = ""
+    pub kind: RuleKind
+    pub enabled: bool = true
+    pub trigger: When
+    /// What this launch has to do, for `RuleKind.Prompt`.
+    @std.Json(omit_empty) pub prompt: Option<str> = .None
+    /// Launch only when one of these changed since the last look.
+    @std.Json(omit_empty) pub conditions: Vec<std.json.Value> = []
+}
+
+pub fn Rule.decode(raw: str) -> Rule fails { Error } {
+    let rule = read_json<Rule>(raw)?
+    rule.conditions = [sorted(c) for c in rule.conditions]
+    rule
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum RuleKind { Mission, Prompt }
+
+@derive(Eq, Show, std.Json) @std.Json(tag: "type", rename_all: "lowercase")
+pub enum When {
+    Cron { cron: str, @std.Json(omit_empty) tz: Option<str> }
+    Every { every: str, @std.Json(omit_empty) tz: Option<str> }
+    At { at: str, @std.Json(omit_empty) tz: Option<str> }
+}
+
+/// Only a disabled rule can be saved without its dates.
+pub fn When.blank(w: When) -> bool {
+    match w {
+        .Cron { cron: s, .. } | .Every { every: s, .. } | .At { at: s, .. } => std.text.trim_view(s).is_empty()
+    }
+}
+
+/// The first launch of a rule saved at `now`.
+pub fn When.first(w: When, now: i64) -> i64 fails { Error } {
+    match w {
+        .Cron { cron, tz } => {
+            let .Some(due) = Cron.parse(cron)?.next(Zone.named(tz)?, now) else {
+                fail .Invalid("\"$cron\" never happens")
+            }
+            due
+        }
+        .Every { every, .. } => now + interval(every)?
+        .At { at, .. } => {
+            let due = w.date(now)? ?? now
+            if due <= now { fail .Invalid("$at is already past") }
+            due
+        }
+    }
+}
+
+/// The date of a single launch saved at `now`, past or not.
+pub fn When.date(w: When, now: i64) -> Option<i64> fails { Error } {
+    let .At { at, tz } = w else { return .None }
+    let at = at.trim()
+    .Some(if at.starts_with("in ") { now + duration(at[3..at.len()])? } else { instant(at, Zone.named(tz)?)? })
+}
+
+/// The launch after the one due at `due`. Those missed since are skipped: a stopped server launches once.
+pub fn When.following(w: When, due: i64, now: i64) -> Option<i64> fails { Error } {
+    match w {
+        .Cron { cron, tz } => Cron.parse(cron)?.next(Zone.named(tz)?, std.num.max(now, due))
+        .Every { every, .. } => {
+            let every = interval(every)?
+            .Some(due + (std.num.max(now - due, 0) / every + 1) * every)
+        }
+        .At { .. } => .None
+    }
+}
+
+priv fn interval(s: str) -> i64 fails { Error } {
+    let every = duration(s)?
+    if every == 0 { fail .Invalid("Invalid duration \"$s\"") }
+    every
+}
+
+/// Milliseconds in "90 seconds", "5 minutes" or "2 hours".
+priv fn duration(s: str) -> i64 fails { Error } {
+    let bad = "Invalid duration \"$s\""
+    let parts = std.text.splitn(s.trim(), " ", 2)
+    if parts.len() != 2 { fail .Invalid(bad) }
+    let count = std.num.parse_f64(parts[0]) catch { std.Malformed { .. } => fail .Invalid(bad) }
+    let unit: i64 = match parts[1].trim() {
+        "milli" | "millis" => 1
+        "second" | "seconds" => 1_000
+        "minute" | "minutes" => MINUTE
+        "hour" | "hours" => 60 * MINUTE
+        "day" | "days" => 24 * 60 * MINUTE
+        "week" | "weeks" => 7 * 24 * 60 * MINUTE
+        _ => fail .Invalid(bad)
+    }
+    let length = count * unit.to_f64()
+    // Ten years: beyond, dates leave the range they can be computed in.
+    if !(length >= 0.0 && length <= 315_576_000_000.0) { fail .Invalid(bad) }
+    length.to_i64()
+}
+
+/// An instant with its offset, or a wall-clock time in `zone`. A time that clocks skip moves forward; a time that
+/// happens twice is its second occurrence.
+priv fn instant(at: str, zone: Zone) -> i64 fails { Error } {
+    let bad = "Invalid date $at"
+    let c = Scan { s: at.clone(), i: 0 }
+    let .Some(day) = c.date() else { fail .Invalid(bad) }
+    let ms: i64 = 0
+    let timed = c.eat('T') || c.eat('t') || c.eat(' ')
+    if timed {
+        let .Some(time) = c.time() else { fail .Invalid(bad) }
+        ms = time
+    }
+    let offset = if timed { c.offset() } else { Option<i64>.None }
+    // An annotation such as `[Europe/Paris]` names a zone the offset already tells.
+    if c.eat('[') { while !c.end() && !c.eat(']') { c.i += 1 } }
+    if !c.end() { fail .Invalid(bad) }
+    let local = day * 86_400_000 + ms
+    if offset is .Some(secs) { return local - secs * 1000 }
+    zone.instants(local).1
+}
+
+/// Reads fixed-width numbers from a date.
+priv struct Scan { priv s: str, priv i: u64 }
+
+priv fn Scan.end(c: Scan) -> bool { c.i >= c.s.len() }
+
+priv fn Scan.eat(mut c: Scan, b: u8) -> bool {
+    if c.end() || c.s.byte(c.i) != b { return false }
+    c.i += 1
+    true
+}
+
+priv fn Scan.digits(mut c: Scan, n: u64, max: i64) -> Option<i64> {
+    let v: i64 = 0
+    for _ in 0..n {
+        if c.end() || !std.text.is_ascii_digit(c.s.byte(c.i)) { return .None }
+        v = v * 10 + (c.s.byte(c.i) - '0').to_i64()
+        c.i += 1
+    }
+    if v > max { .None } else { .Some(v) }
+}
+
+/// Days since 1970.
+priv fn Scan.date(mut c: Scan) -> Option<i64> {
+    let y = c.digits(4, 9999)?
+    let dashed = c.eat('-')
+    let m = c.digits(2, 12)?
+    if dashed && !c.eat('-') { return .None }
+    let d = c.digits(2, 31)?
+    if y < 1 || m < 1 || d < 1 { return .None }
+    let month = std.time.Month(m.to_u8())
+    if d > std.time.days_in_month(y.to_i32(), month).to_i64() { return .None }
+    .Some(std.time.days_from_civil(std.time.Date { year: y.to_i32(), month, day: std.time.Day(d.to_u8()) }))
+}
+
+/// Milliseconds since midnight, from `HH[:MM[:SS[.f]]]` or without colons.
+priv fn Scan.time(mut c: Scan) -> Option<i64> {
+    let ms = c.digits(2, 23)? * 60 * MINUTE
+    let colon = c.eat(':')
+    if !colon && (c.end() || !std.text.is_ascii_digit(c.s.byte(c.i))) { return .Some(ms) }
+    ms += c.digits(2, 59)? * MINUTE
+    let more = if colon { c.eat(':') } else { !c.end() && std.text.is_ascii_digit(c.s.byte(c.i)) }
+    if !more { return .Some(ms) }
+    // A leap second is read as the second before it.
+    ms += std.num.min(c.digits(2, 60)?, 59) * 1000
+    if c.eat('.') || c.eat(',') {
+        let from = c.i
+        let scale: i64 = 100
+        while !c.end() && std.text.is_ascii_digit(c.s.byte(c.i)) {
+            ms += (c.s.byte(c.i) - '0').to_i64() * scale
+            scale /= 10
+            c.i += 1
+        }
+        if c.i == from || c.i - from > 9 { return .None }
+    }
+    .Some(ms)
+}
+
+/// Seconds east of UTC, from `Z` or `+HH[[:]MM[[:]SS]]`.
+priv fn Scan.offset(mut c: Scan) -> Option<i64> {
+    if c.eat('Z') || c.eat('z') { return .Some(0) }
+    let west = c.eat('-')
+    if !west && !c.eat('+') { return .None }
+    let secs = c.digits(2, 25)? * 3600
+    for unit in [60i64, 1] {
+        let _ = c.eat(':')
+        if c.end() || !std.text.is_ascii_digit(c.s.byte(c.i)) { break }
+        secs += c.digits(2, 59)? * unit
+    }
+    .Some(if west { -secs } else { secs })
+}
+
+/// A time zone: the changes known one by one, then the rule that holds after them.
+pub struct Zone { priv base: i64, priv steps: Vec<(i64, i64)>, priv rule: time.TimeZone }
+
+fn Zone.named(tz: Option<str>) -> Zone fails { Error } {
+    let name = if tz is .Some(t) { t.trim() } else { "UTC" }
+    let c = Scan { s: name.clone(), i: 0 }
+    if c.offset() is .Some(secs) {
+        if c.end() { return Zone { base: 0, steps: [], rule: time.TimeZone.fixed(secs.to_i32(), "UTC") } }
+    }
+    for line in std.text.split_views(ZONES, "\n") {
+        let words = std.text.split_views(line, " ")
+        for i in 1..words.len() {
+            if std.text.eq_ignore_ascii_case(words[i], name) { return Zone.read(words[0]) catch { _ => ? } }
+        }
+    }
+    // A rule as POSIX writes it is a zone too.
+    if name.is_empty() || !name.contains(",") && !std.text.is_ascii_digit(name.byte(name.len() - 1)) {
+        fail .Invalid("Unknown time zone $name")
+    }
+    Zone.read(name) catch { _ => fail .Invalid("Unknown time zone $name") }
+}
+
+/// Reads the first word of a line of `ZONES`.
+priv fn Zone.read(spec: str) -> Zone fails { Error } {
+    let bad = "Unknown time zone $spec"
+    let parts = std.text.splitn(spec, "|", 2)
+    let zone = Zone { base: 0, steps: [], rule: posix(parts[0]) catch { time.TzError { .. } => fail .Invalid(bad) } }
+    if parts.len() == 2 {
+        let known = parts[1].split(",")
+        zone.base = std.num.parse_i64(known[0]) catch { _ => fail .Invalid(bad) }
+        for i in 1..known.len() {
+            let pair = known[i].split(":")
+            zone.steps.push(try { (std.num.parse_i64(pair[0])?, std.num.parse_i64(pair[1])?) }
+                catch { _ => fail .Invalid(bad) })
+        }
+    }
+    zone
+}
+
+/// The zone of one POSIX rule: a TZif file without transitions, which ends with that rule.
+priv fn posix(rule: str) -> time.TimeZone fails { time.TzError } {
+    let out: Vec<u8> = []
+    for _ in 0..2 {
+        out.push_str("TZif2")
+        out.push_bytes([0u8; 15])
+        for n in [0u32, 0, 0, 0, 1, 4] { out.push_u32_be(n) }
+        out.push_bytes([0u8; 6])
+        out.push_str("UTC\0")
+    }
+    out.push_str("\n$rule\n")
+    time.TimeZone.parse(out)?
+}
+
+/// Seconds east of UTC at an instant in seconds.
+priv fn Zone.offset(z: Zone, at: i64) -> i64 {
+    let n = z.steps.len()
+    if n == 0 || at >= z.steps[n - 1].0 { return z.rule.offset_at(at).offset_secs.to_i64() }
+    let found = z.base
+    for step in z.steps { if at >= step.0 { found = step.1 } }
+    found
+}
+
+/// The first and last instants that show the wall-clock time `local`, in milliseconds. One that clocks skip moves
+/// forward.
+priv fn Zone.instants(z: Zone, local: i64) -> (i64, i64) {
+    let secs = std.i64.div_floor(local, 1000)
+    let (before, after) = (z.offset(secs - 86_400), z.offset(secs + 86_400))
+    let (a, b) = (local - before * 1000, local - after * 1000)
+    if before == after || z.offset(secs - after) != after { return (a, a) }
+    if z.offset(secs - before) != before { return (b, b) }
+    (std.num.min(a, b), std.num.max(a, b))
+}
+
+/// Five fields, or six with a fixed second. An empty list means any value.
+priv struct Cron {
+    priv second: i64
+    priv minutes: Vec<i64>
+    priv hours: Vec<i64>
+    priv days: Vec<i64>
+    priv months: Vec<i64>
+    priv weekdays: Vec<i64>
+    /// Both the day of the month and the weekday must match, instead of either.
+    priv both: bool
+}
+
+priv const MONTHS: str = "jan feb mar apr may jun jul aug sep oct nov dec"
+priv const WEEKDAYS: str = "sun mon tue wed thu fri sat"
+
+priv fn Cron.parse(s: str) -> Cron fails { Error } {
+    let bad = "Invalid schedule \"$s\""
+    let fields = std.text.split_whitespace(s)
+    let second: i64 = 0
+    if fields.len() == 6 {
+        second = number(fields[0]) ?? -1
+        fields.drop_front(1)
+    }
+    if fields.len() != 5 || second < 0 || second > 59 { fail .Invalid(bad) }
+    match (
+        values(fields[0], 0, 59, ""), values(fields[1], 0, 23, ""), values(fields[2], 1, 31, ""),
+        values(fields[3], 1, 12, MONTHS), values(fields[4], 0, 7, WEEKDAYS),
+    ) {
+        (.Some(minutes), .Some(hours), .Some(days), .Some(months), .Some(weekdays)) => Cron {
+            second, minutes: minutes.clone(), hours: hours.clone(), days: days.clone(), months: months.clone(),
+            weekdays: [d % 7 for d in weekdays], both: fields[2].starts_with("*") || fields[4].starts_with("*"),
+        }
+        _ => fail .Invalid(bad)
+    }
+}
+
+/// The first time after `now`. When clocks go back, a time that happens twice counts once.
+priv fn Cron.next(c: Cron, zone: Zone, now: i64) -> Option<i64> {
+    let secs = std.i64.div_floor(now, 1000)
+    let today = std.i64.div_floor(secs + zone.offset(secs), 86_400)
+    let hours: Vec<i64> = if c.hours.is_empty() { [i for i in 0i64..24] } else { c.hours.clone() }
+    let minutes: Vec<i64> = if c.minutes.is_empty() { [i for i in 0i64..60] } else { c.minutes.clone() }
+    for day in today..today + DAYS {
+        if !c.matches(day) { continue }
+        let best: Option<i64> = .None
+        for h in hours {
+            for m in minutes {
+                let at = zone.instants(((day * 24 + h) * 60 + m) * MINUTE + c.second * 1000).0
+                if at > now && at < (best ?? std.i64.MAX) { best = .Some(at) }
+            }
+        }
+        if best.is_some() { return best }
+    }
+    .None
+}
+
+/// No value means any.
+priv fn has(xs: Vec<i64>, x: i64) -> bool { xs.is_empty() || xs.contains(x) }
+
+priv fn Cron.matches(c: Cron, day: i64) -> bool {
+    let date = std.time.civil_from_days(day)
+    let of_month = has(c.days, date.day.to_i64())
+    // January 1, 1970 was a Thursday.
+    let of_week = has(c.weekdays, std.i64.rem_floor(day + 4, 7))
+    has(c.months, date.month.to_i64()) && if c.both || c.days.is_empty() || c.weekdays.is_empty() {
+        of_month && of_week
+    } else {
+        of_month || of_week
+    }
+}
+
+priv fn number(s: str) -> Option<i64> {
+    let n = std.num.parse_u64(s) catch { _ => return .None }
+    if n > 99 { .None } else { .Some(n.to_i64()) }
+}
+
+/// The values of one field; none for "any".
+priv fn values(field: str, min: i64, max: i64, names: str) -> Option<Vec<i64>> {
+    let found: Vec<i64> = []
+    for part in field.split(",") {
+        let halves = std.text.splitn(part, "/", 2)
+        let step: i64 = if halves.len() == 2 { number(halves[1])? } else { 1 }
+        if step < 1 || step > max { return .None }
+        let range = halves[0]
+        if range == "*" && step == 1 { return .Some([]) }
+        let ends = std.text.splitn(range, "-", 2)
+        let (first, last) = if range == "*" { (min, max) } else {
+            let first = named(ends[0], min, max, names)?
+            (first, if ends.len() == 2 { named(ends[1], min, max, names)? } else if halves.len() == 2 { max } else { first })
+        }
+        if first > last { return .None }
+        let v = first
+        while v <= last {
+            found.push(v)
+            v += step
+        }
+    }
+    .Some(found)
+}
+
+priv fn named(s: str, min: i64, max: i64, names: str) -> Option<i64> {
+    if !names.is_empty() {
+        let list = names.split(" ")
+        for i in 0..list.len() { if std.text.eq_ignore_ascii_case(list[i], s) { return .Some(i.to_i64() + min) } }
+    }
+    let n = number(s)?
+    if n < min || n > max { .None } else { .Some(n) }
+}

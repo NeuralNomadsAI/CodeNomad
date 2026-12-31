@@ -1,0 +1,71 @@
+/// JSON values, in the shapes the record and the application share.
+namespace cn.missions
+
+priv fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+priv fn int(n: i64) -> std.json.Value { std.json.Value.from_i64(n) }
+priv fn yes(b: bool) -> std.json.Value { .Bool { value: b } }
+priv fn opt(s: Option<str>) -> std.json.Value { match s { .Some(s) => text(s), .None => .Null } }
+priv fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+priv fn texts(items: Vec<str>) -> std.json.Value { list([text(s) for s in items]) }
+
+priv fn object(move members: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = Obj.new()
+    for m in move members { o.set(m.0, m.1.clone()) }
+    o.done()
+}
+
+/// A typed value as JSON.
+priv fn shape<T: std.Json>(x: T) -> std.json.Value {
+    std.json.decode<std.json.Value>(std.json.encode(x)) catch { std.json.Bad { .. } => .Null }
+}
+
+/// An object under construction. `set` replaces a member of the same name.
+pub struct Obj { priv keys: Vec<str>, priv values: Vec<std.json.Value> }
+
+pub fn Obj.new() -> Obj { Obj { keys: [], values: [] } }
+
+pub fn Obj.of(v: std.json.Value) -> Obj {
+    let o = Obj.new()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { o.set(keys.get(i), values.get(i).clone()) }
+    }
+    o
+}
+
+pub fn Obj.set(mut o: Obj, key: str, move value: std.json.Value) {
+    if o.keys.find_index({ k => k == key }) is .Some(i) { o.values[i] = move value; return }
+    o.keys.push(key.clone())
+    o.values.push(move value)
+}
+
+pub fn Obj.get(o: Obj, key: str) -> Option<std.json.Value> {
+    if o.keys.find_index({ k => k == key }) is .Some(i) { .Some(o.values[i].clone()) } else { .None }
+}
+
+pub fn Obj.set_some(mut o: Obj, key: str, value: Option<str>) {
+    if value is .Some(s) { o.set(key, text(s)) }
+}
+
+pub fn Obj.done(move o: Obj) -> std.json.Value { .Object { keys: o.keys.items, values: o.values.items } }
+
+/// The value with the members of its objects sorted by name, the last of two equal names kept: how the record holds
+/// what comes from outside, so two equal values are written alike.
+pub fn sorted(v: std.json.Value) -> std.json.Value {
+    match v {
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(sorted(items.get(i))) }
+            list(move out)
+        }
+        .Object { keys, values } => {
+            let o = Obj.new()
+            for i in 0..keys.len() { o.set(keys.get(i), sorted(values.get(i))) }
+            let order: Vec<u64> = [i for i in 0..o.keys.len()]
+            order.sort_by { a, b => o.keys[a].cmp(o.keys[b]) }
+            let out = Obj.new()
+            for i in order { out.set(o.keys[i], o.values[i].clone()) }
+            out.done()
+        }
+        _ => v.clone()
+    }
+}

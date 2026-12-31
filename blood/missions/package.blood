@@ -1,0 +1,9 @@
+/// The Missions engine: what must survive a crash, and when a stopped agent gets its next turn.
+Package {
+    name: "cn.missions"
+    caps: [.Fs]
+    test_caps: [.Clock, .Env, .Fs, .Random, .Stdio]
+    deps: [
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
+}

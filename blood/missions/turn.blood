@@ -1,0 +1,76 @@
+/// When a stopped coordinator gets its next turn.
+namespace cn.missions
+
+/// Turns in a row without a started or settled attempt before the Mission pauses.
+priv const STALLED: i64 = 5
+
+/// Waits before each new turn after a failed one, in milliseconds: a provider can be down for a while.
+priv const RETRIES: [i64; 4] = [60_000, 240_000, 960_000, 3_840_000]
+
+@derive(Copy, Eq, Show) pub enum Ending { Succeeded, Failed, Interrupted }
+
+/// The latest `idle` message of a coordinator conversation.
+@derive(Eq, Show)
+pub struct Stop { pub id: str, pub ending: Ending, pub at: i64 }
+
+/// What the server read from OpenCode, in field order: work moves from jobs to the inbox to activity, then to a new
+/// stop, so work that escapes one read shows in a later one.
+@derive(Eq, Show)
+pub struct Observed {
+    pub stop: Option<Stop> = .None
+    /// Background jobs of the session and its descendants, without the commands left running from before the opening.
+    pub jobs: u64 = 0
+    pub inbox: u64 = 0
+    pub active: bool = false
+    pub stop_again: Option<Stop> = .None
+    pub now: i64 = 0
+}
+
+/// The agent stopped, and nothing is left to start it again.
+pub fn Observed.at_rest(o: Observed) -> bool {
+    !o.active && o.jobs == 0 && o.inbox == 0 && o.stop == o.stop_again
+}
+
+@derive(Copy, Eq, Show)
+pub enum Move {
+    Wait
+    Pause { reason: PauseReason }
+    /// Prepare the turn owed for this stop, or take the one already prepared, and send it.
+    Continue
+}
+
+/// Decides the next move of a running Mission. `turn` is what the store holds for the observed stop. One prepared for
+/// this stop overrides the rest: the user resumed from it.
+pub fn next_move(turn: Option<Turn>, run: Running, seen: Observed) -> Move {
+    let .Some(stop) = seen.stop else { return .Wait }
+    let answered = if turn is .Some(t) { t.sent.is_some() } else { false }
+    // How the work of another Mission ended tells nothing about this one.
+    let ending: Ending = if run.own { stop.ending } else { .Succeeded }
+    if answered || seen.active || seen.stop != seen.stop_again { return .Wait }
+    if ending == .Interrupted && turn.is_none() { return .Pause(.Interrupted) }
+    if seen.jobs > 0 || seen.inbox > 0 { return .Wait }
+    if turn.is_some() { return .Continue }
+    if ending == .Failed {
+        if run.failures < 0 || run.failures >= 4 { return .Pause(.Failed) }
+        return if seen.now - stop.at >= RETRIES[run.failures.to_u64()] { .Continue } else { .Wait }
+    }
+    if run.waits { return .Wait }
+    if run.stalled >= STALLED { .Pause(.Stalled) } else { .Continue }
+}
+
+/// What the coordinator reads when it is continued.
+pub fn continue_text(stalled: i64) -> str {
+    if stalled >= 2 {
+        "No step advanced. Change strategy, record concrete results, or end the Mission as failed, naming what is missing."
+    } else {
+        "Read the Mission, then continue from its current plan. Record the result of each step, and end the Mission when it is done."
+    }
+}
+
+/// Derived from the observed stop: whoever sees the same stop, before or after a crash, sends the same message.
+priv fn message_id(pass: str, stop: str) -> str { "msg_${digest("$pass:$stop")}" }
+
+/// The conversation created for a pass. OpenCode returns the existing one when asked for the same ID again.
+pub fn session_id(pass: str) -> str { "ses_${digest(pass)}" }
+
+priv fn digest(s: str) -> str { std.enc.hex_str(std.crypto.sha256(s)[0..13]) }

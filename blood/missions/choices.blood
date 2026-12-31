@@ -1,0 +1,408 @@
+/// The agent, model and variant chosen for each part of a Mission, field by field, and what they resolve to:
+/// `Global -> Scenario -> Mission`.
+namespace cn.missions
+
+/// Three distinct states, so an explicit value stays separate from inheriting defaults.
+@derive(Eq, Show)
+pub enum Choice<T> {
+    Inherit
+    /// Explicitly requests OpenCode's default (`null` in JSON).
+    Default
+    Value { v: T }
+}
+
+pub fn Choice.value<T: std.Clone>(c: Choice<T>) -> Option<T> {
+    if c is .Value(v) { .Some(v.clone()) } else { .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ModelId { @std.Json(rename: "providerID") pub provider: str, pub id: str }
+
+@derive(Eq, Show)
+pub struct ExecutionChoice {
+    pub agent: Choice<str> = .Inherit
+    pub model: Choice<ModelId> = .Inherit
+    pub variant: Choice<str> = .Inherit
+}
+
+pub fn ExecutionChoice.is_empty(c: ExecutionChoice) -> bool {
+    c.agent is .Inherit && c.model is .Inherit && c.variant is .Inherit
+}
+
+pub fn ExecutionChoice.to_json(c: ExecutionChoice) -> std.json.Value {
+    let o = Obj.new()
+    match c.agent { .Inherit => (), .Default => o.set("agent", .Null), .Value(v) => o.set("agent", text(v)) }
+    match c.model { .Inherit => (), .Default => o.set("model", .Null), .Value(v) => o.set("model", shape(v)) }
+    match c.variant { .Inherit => (), .Default => o.set("variant", .Null), .Value(v) => o.set("variant", text(v)) }
+    o.done()
+}
+
+@derive(Eq, Show)
+pub struct ProfileChoices {
+    pub coordinator: ExecutionChoice = ExecutionChoice {}
+    pub roles: Map<str, ExecutionChoice> = Map.new()
+}
+
+pub fn ProfileChoices.to_json(p: ProfileChoices) -> std.json.Value {
+    let (o, roles) = (Obj.new(), Obj.new())
+    if !p.coordinator.is_empty() { o.set("coordinator", p.coordinator.to_json()) }
+    p.roles.for_each { role, c => if !c.is_empty() { roles.set(role, c.to_json()) } }
+    if roles.keys.len() > 0 { o.set("roles", roles.done()) }
+    sorted(o.done())
+}
+
+pub fn ProfileChoices.decode(raw: str) -> ProfileChoices fails { Error } {
+    ProfileChoices.from_json(read_json<std.json.Value>(raw)?)?
+}
+
+/// Absent fields stay `Inherit`. An unknown or invalid one is refused.
+pub fn ProfileChoices.from_json(v: std.json.Value) -> ProfileChoices fails { Error } {
+    let map = members(v, "Profile choices must be an object")?
+    known(map, ["coordinator", "roles"], "Unknown field in profile choices")?
+    let out = ProfileChoices {}
+    if given(map, "coordinator") is .Some(c) { out.coordinator = parse_choice(c, true)? }
+    if given(map, "roles") is .Some(r) {
+        let roles = members(r, "Profile roles must be an object")?
+        for i in 0..roles.keys.len() {
+            if roles.values[i].is_null() { continue }
+            let choice = parse_choice(roles.values[i], true)?
+            if !choice.is_empty() { out.roles.insert(roles.keys[i].clone(), move choice) }
+        }
+    }
+    out
+}
+
+/// `ui.settings.missionProfileDefaults`, as the server reads it.
+@derive(Eq, Show)
+pub struct ProfileDefaults {
+    pub all: ProfileChoices = ProfileChoices {}
+    pub scenarios: Map<str, ProfileChoices> = Map.new()
+}
+
+/// Pending coordinator agent or model, queued for a dedicated session at rest.
+@derive(Eq, Show)
+pub struct CoordinatorSync {
+    pub mission: str
+    pub session: str
+    pub agent: Option<str>
+    pub model: Option<Model>
+    pub generation: i64
+}
+
+priv fn valid_id(id: str) -> bool {
+    if std.text.trim_view(id).is_empty() { return false }
+    let n: u64 = 0
+    for c in id.chars() { n += 1 }
+    n <= 240
+}
+
+priv fn members(v: std.json.Value, why: str) -> Obj fails { Error } {
+    if !v.is_object() { fail .Invalid(why.clone()) }
+    Obj.of(v)
+}
+
+priv fn known(map: Obj, names: Vec<str>, why: str) fails { Error } {
+    if !map.keys.all({ k => names.contains(k) }) { fail .Invalid(why.clone()) }
+}
+
+/// A member that is there and not `null`.
+priv fn given(map: Obj, key: str) -> Option<std.json.Value> {
+    map.get(key).filter { v => !v.is_null() }
+}
+
+priv fn parse_text(v: Option<std.json.Value>, strict: bool, why: str) -> Option<Choice<str>> fails { Error } {
+    let .Some(v) = v else { return .None }
+    if v.is_null() { return .Some(.Default) }
+    if v.as_str() is .Some(s) { if valid_id(s) { return .Some(.Value(s.clone())) } }
+    if strict { fail .Invalid(why.clone()) }
+    .None
+}
+
+priv fn parse_model(v: std.json.Value, strict: bool) -> (ModelId, Option<Choice<str>>) fails { Error } {
+    let map = members(v, "Invalid model selection")?
+    if strict { known(map, ["providerID", "id", "variant"], "Unknown field in model selection")? }
+    let .Some(.Value(provider)) = parse_text(given(map, "providerID"), true, "Invalid model providerID")? else {
+        fail .Invalid("Invalid model providerID")
+    }
+    let .Some(.Value(id)) = parse_text(given(map, "id"), true, "Invalid model id")? else {
+        fail .Invalid("Invalid model id")
+    }
+    (ModelId { provider: provider.clone(), id: id.clone() },
+        parse_text(map.get("variant"), strict, "Invalid model variant")?)
+}
+
+priv fn parse_choice(v: std.json.Value, strict: bool) -> ExecutionChoice fails { Error } {
+    let map = members(v, "Execution choice must be an object")?
+    if strict { known(map, ["agent", "model", "variant"], "Unknown field in execution choice")? }
+    let out = ExecutionChoice { agent: parse_text(map.get("agent"), strict, "Invalid agent selection")? ?? .Inherit }
+    let saved: Option<Choice<str>> = .None
+    if map.get("model") is .Some(m) {
+        if m.is_null() { out.model = .Default } else {
+            match try parse_model(m, strict) {
+                .Ok(found) => {
+                    out.model = .Value(found.0.clone())
+                    saved = found.1.clone()
+                }
+                .Err(e) => if strict { fail e.clone() }
+            }
+        }
+    }
+    let own = parse_text(map.get("variant"), strict, "Invalid variant selection")?
+    // A variant that does not read back is not replaced by the one an older format kept in the model.
+    out.variant = own ?? if map.get("variant").is_some() { .Inherit } else { saved ?? .Inherit }
+    out
+}
+
+priv fn parse_lenient(v: std.json.Value, allowed: Vec<str>) -> ProfileChoices {
+    let map = Obj.of(v)
+    let out = ProfileChoices {}
+    if map.get("coordinator") is .Some(c) { out.coordinator = parse_choice(c, false) ?? ExecutionChoice {} }
+    let roles = Obj.of(map.get("roles") ?? .Null)
+    for i in 0..roles.keys.len() {
+        let choice = parse_choice(roles.values[i], false) ?? ExecutionChoice {}
+        if allowed.contains(roles.keys[i]) && !choice.is_empty() { out.roles.insert(roles.keys[i].clone(), move choice) }
+    }
+    out
+}
+
+/// Reads `ui.settings.missionProfileDefaults` leniently. The older `custom` stands for `all` when `all` is absent.
+pub fn parse_profile_defaults(v: Option<std.json.Value>) -> ProfileDefaults {
+    let out = ProfileDefaults {}
+    let .Some(.List { items }) = v else { return out }
+    let has_all = false
+    for i in 0..items.len() { if field_text(items.get(i), "template") == "all" { has_all = true } }
+    for i in 0..items.len() {
+        let map = Obj.of(items.get(i))
+        let template = field_text(items.get(i), "template")
+        let .Some(profiles) = map.get("profiles") else { continue }
+        if !profiles.is_object() { continue }
+        let allowed: Vec<str> = if template == "all" { ["specialist"] } else { role_ids(template) ?? [] }
+        if allowed.is_empty() { continue }
+        let choices = parse_lenient(profiles, allowed)
+        if template == "all" || (template == "custom" && !has_all) { out.all = move choices }
+        else { out.scenarios.insert(template, move choices) }
+    }
+    out
+}
+
+priv fn field_text(v: std.json.Value, key: str) -> str {
+    let .Some(found) = Obj.of(v).get(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+/// Refuses a playbook that does not exist, a role it does not have and an identifier that is blank or too long.
+pub fn validate_choices(playbook: str, choices: ProfileChoices) fails { Error } {
+    let .Some(allowed) = role_ids(playbook) else { fail .Invalid("Playbook $playbook does not exist") }
+    check_choice(choices.coordinator)?
+    for entry in choices.roles.entries() {
+        if !allowed.contains(entry.0) { fail .Invalid("Playbook $playbook has no role ${entry.0}") }
+        check_choice(entry.1)?
+    }
+}
+
+priv fn check_choice(c: ExecutionChoice) fails { Error } {
+    let ids: Vec<str> = []
+    if c.agent is .Value(s) { ids.push(s.clone()) }
+    if c.variant is .Value(s) { ids.push(s.clone()) }
+    if c.model is .Value(m) {
+        ids.push(m.provider.clone())
+        ids.push(m.id.clone())
+    }
+    if !ids.all({ id => valid_id(id) }) { fail .Invalid("Invalid agent or model") }
+}
+
+/// `global` is what stands for the global default of this field.
+pub fn resolve_field<T: std.Clone>(mission: Choice<T>, scenario: Choice<T>, global: Option<T>) -> Option<T> {
+    match mission {
+        .Value(v) => .Some(v.clone())
+        .Default => .None
+        .Inherit => match scenario {
+            .Value(v) => .Some(v.clone())
+            .Default => .None
+            .Inherit => global.clone()
+        }
+    }
+}
+
+priv fn build(agent: Option<str>, model: Option<ModelId>, variant: Option<str>) -> Execution {
+    Execution {
+        agent: agent.clone(),
+        model: match model {
+            .Some(m) => .Some(Model { provider: m.provider.clone(), id: m.id.clone(), variant: variant.clone() })
+            .None => .None
+        },
+    }
+}
+
+/// Resolves `Mission -> Scenario -> Global` field by field, without copying inherited values into `choices`.
+pub fn resolve_profiles(playbook: str, defaults: ProfileDefaults, choices: ProfileChoices) -> Profiles {
+    let scenario = defaults.scenarios.lookup(playbook) ?? ProfileChoices {}
+    let (own, scen, all) = (choices.coordinator.clone(), scenario.coordinator.clone(), defaults.all.coordinator.clone())
+    let coordinator = build(
+        resolve_field(own.agent, scen.agent, all.agent.value()),
+        resolve_field(own.model, scen.model, all.model.value()),
+        resolve_field(own.variant, scen.variant, all.variant.value()),
+    )
+    let out = Profiles { coordinator }
+    let task = defaults.all.roles.lookup("specialist") ?? ExecutionChoice {}
+    for role in role_ids(playbook) ?? [] {
+        let own = choices.roles.lookup(role) ?? ExecutionChoice {}
+        let scen = scenario.roles.lookup(role) ?? ExecutionChoice {}
+        let (model, variant) = (task.model.value(), task.variant.value())
+        if playbook == "compare" {
+            // Compare requires two explicit distinct models: neither arm takes the global one.
+            if role == "model-a" || role == "model-b" { model = .None }
+            // The blind judge falls back to the coordinator, to favor neither.
+            if role == "comparator" {
+                model = .None
+                variant = .None
+                if out.coordinator.model is .Some(m) {
+                    model = .Some(ModelId { provider: m.provider.clone(), id: m.id.clone() })
+                    variant = m.variant.clone()
+                }
+            }
+        }
+        let execution = build(
+            resolve_field(own.agent, scen.agent, task.agent.value()),
+            resolve_field(own.model, scen.model, model),
+            resolve_field(own.variant, scen.variant, variant),
+        )
+        if !execution.is_empty() { out.roles.insert(role.clone(), move execution) }
+    }
+    out
+}
+
+/// Reads a partial `profiles` object into choices.
+pub fn choices_from_partial_json(playbook: str, raw: std.json.Value) -> ProfileChoices fails { Error } {
+    let choices = ProfileChoices.from_json(raw)?
+    validate_choices(playbook, choices)?
+    choices
+}
+
+priv fn patch_execution(mut target: Execution, mut choice: ExecutionChoice, raw: std.json.Value) fails { Error } {
+    let map = members(raw, "Execution profile must be an object")?
+    known(map, ["agent", "model", "variant"], "Unknown field in execution profile")?
+    if parse_text(map.get("agent"), true, "Invalid agent selection")? is .Some(agent) {
+        target.agent = agent.value()
+        choice.agent = agent.clone()
+    }
+    let outer = parse_text(map.get("variant"), true, "Invalid variant selection")?
+    let .Some(model) = map.get("model") else {
+        if outer is .Some(variant) {
+            if target.model is .Some(m) { target.model = .Some(Model { variant: variant.value(), ..m.clone() }) }
+            choice.variant = variant.clone()
+        }
+        return
+    }
+    if model.is_null() {
+        target.model = .None
+        choice.model = .Default
+        choice.variant = .Default
+        return
+    }
+    let (id, saved) = parse_model(model, true)?
+    let same: Option<Option<str>> = match target.model {
+        .Some(m) if m.provider == id.provider && m.id == id.id => .Some(m.variant.clone())
+        _ => .None
+    }
+    let variant: Option<str> = .None
+    let named = if outer.is_some() { outer } else { saved }
+    if named is .Some(named) {
+        variant = named.value()
+        choice.variant = named.clone()
+    } else if same is .Some(kept) {
+        variant = kept.clone()
+    } else {
+        // Switching models without naming a variant resets to default, matching the prompt.
+        choice.variant = .Default
+    }
+    target.model = .Some(Model { provider: id.provider.clone(), id: id.id.clone(), variant })
+    choice.model = .Value(id)
+}
+
+/// Whether a partial `profiles` patch touches a role, or carries roles to refuse.
+pub fn partial_touches_roles(raw: std.json.Value) -> bool {
+    let .Some(roles) = given(Obj.of(raw), "roles") else { return false }
+    !roles.is_object() || roles.len() > 0
+}
+
+/// Applies a partial patch to a Mission whose playbook is unknown: its roles stay as they are.
+pub fn merge_partial_coordinator(current: Profiles, raw: std.json.Value, choices: Option<ProfileChoices>)
+    -> (Profiles, Option<ProfileChoices>) fails { Error } {
+    let map = members(raw, "Profiles must be an object")?
+    known(map, ["coordinator", "roles"], "Unknown field in profiles")?
+    if partial_touches_roles(raw) { fail .Invalid("Role updates require a known playbook") }
+    let (next, own) = (current.clone(), choices.clone() ?? ProfileChoices {})
+    if given(map, "coordinator") is .Some(c) { patch_execution(mut next.coordinator, mut own.coordinator, c)? }
+    (next, if choices.is_some() { .Some(own) } else { .None })
+}
+
+/// Merges only the roles and fields present in `raw`, keeps the others and drops the roles `playbook` does not have.
+pub fn merge_partial_profiles(playbook: str, current: Profiles, raw: std.json.Value, choices: Option<ProfileChoices>)
+    -> (Profiles, Option<ProfileChoices>) fails { Error } {
+    let .Some(allowed) = role_ids(playbook) else { fail .Invalid("Playbook $playbook does not exist") }
+    let map = members(raw, "Profiles must be an object")?
+    known(map, ["coordinator", "roles"], "Unknown field in profiles")?
+    let (next, own) = (current.clone(), choices.clone() ?? ProfileChoices {})
+    if given(map, "coordinator") is .Some(c) { patch_execution(mut next.coordinator, mut own.coordinator, c)? }
+    if given(map, "roles") is .Some(r) {
+        let roles = members(r, "Profile roles must be an object")?
+        for i in 0..roles.keys.len() {
+            let role = roles.keys[i].clone()
+            if !allowed.contains(role) { fail .Invalid("Playbook $playbook has no role $role") }
+            if roles.values[i].is_null() { continue }
+            let target = next.roles.lookup(role) ?? Execution {}
+            let choice = own.roles.lookup(role) ?? ExecutionChoice {}
+            patch_execution(mut target, mut choice, roles.values[i])?
+            next.roles.insert(role.clone(), move target)
+            own.roles.insert(role, move choice)
+        }
+    }
+    next.roles.retain { role, e => allowed.contains(role) && !e.is_empty() }
+    own.roles.retain { role, c => allowed.contains(role) && !c.is_empty() }
+    (next, if choices.is_some() { .Some(own) } else { .None })
+}
+
+priv fn overlay(mut target: Execution, mut choice: ExecutionChoice, parent: Execution) {
+    if parent.agent is .Some(agent) {
+        target.agent = .Some(agent.clone())
+        choice.agent = .Value(agent.clone())
+    }
+    if parent.model is .Some(m) {
+        target.model = .Some(m.clone())
+        choice.model = .Value(ModelId { provider: m.provider.clone(), id: m.id.clone() })
+        choice.variant = if m.variant is .Some(v) { .Value(v.clone()) } else { .Default }
+    }
+}
+
+/// The profiles of a new sub-Mission: the defaults of its scenario, then its parent (the coordinator, and the roles of
+/// the same playbook), then the patch of the step.
+pub fn merge_child_profiles(parent: Mission, playbook: str, raw: Option<std.json.Value>, defaults: ProfileDefaults)
+    -> (Profiles, ProfileChoices) fails { Error } {
+    let choices = ProfileChoices {}
+    let profiles = resolve_profiles(playbook, defaults, choices)
+    overlay(mut profiles.coordinator, mut choices.coordinator, parent.profiles.coordinator)
+    if playbook == parent.playbook {
+        for entry in parent.profiles.roles.entries() {
+            if !has_role(playbook, entry.0) || entry.1.is_empty() { continue }
+            let target = profiles.roles.lookup(entry.0) ?? Execution {}
+            let choice = ExecutionChoice {}
+            overlay(mut target, mut choice, entry.1)
+            profiles.roles.insert(entry.0.clone(), move target)
+            choices.roles.insert(entry.0.clone(), move choice)
+        }
+    }
+    let .Some(raw) = raw else { return (profiles, choices) }
+    let (merged, own) = merge_partial_profiles(playbook, profiles, raw, .Some(choices))?
+    (merged, own ?? ProfileChoices {})
+}
+
+/// What runs a task of this role, with the fallback of Compare's blind judge to the model of the coordinator.
+pub fn role_execution(mission: Mission, role: str) -> Execution {
+    let chosen = mission.profiles.roles.lookup(role) ?? Execution {}
+    // Compared with one of the two models it judges, the comparator would favour it.
+    if mission.playbook == "compare" && role == "comparator" && chosen.model.is_none() {
+        chosen.model = mission.profiles.coordinator.model.clone()
+    }
+    chosen
+}

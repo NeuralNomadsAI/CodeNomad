@@ -1,0 +1,94 @@
+namespace cn.missions
+
+priv fn ms(at: str) -> i64 {
+    let .Ok(t) = try std.time.parse_rfc3339(at) else { return -1 }
+    t.ns / 1_000_000
+}
+priv fn cron(s: str, tz: str) -> When { .Cron { cron: s.clone(), tz: .Some(tz.clone()) } }
+priv fn once(s: str, tz: str) -> When { .At { at: s.clone(), tz: .Some(tz.clone()) } }
+priv fn each(s: str) -> When { .Every { every: s.clone(), tz: .None } }
+
+test "a cron follows the clock of its zone" {
+    for (rule, tz, from, next) in [
+        ("0 9 * * 1-5", "Europe/Paris", "2026-12-25T07:30:00Z", "2026-12-25T08:00:00Z"),
+        ("0 9 * * 1-5", "Europe/Paris", "2026-12-25T08:00:00Z", "2026-12-28T08:00:00Z"),
+        ("*/15 * * * *", "UTC", "2026-12-25T07:30:00Z", "2026-12-25T07:45:00Z"),
+        ("0 9 1 * mon", "UTC", "2026-12-25T07:30:00Z", "2026-12-28T09:00:00Z"),
+        ("0 9 */2 * mon", "UTC", "2026-12-25T07:30:00Z", "2027-01-11T09:00:00Z"),
+        ("0 0 29 feb *", "UTC", "2026-12-25T07:30:00Z", "2028-02-29T00:00:00Z"),
+        ("30 0 9 * * 7", "+01:00", "2026-12-25T07:30:00Z", "2026-12-27T08:00:30Z"),
+        // Clocks skip 02:30 on March 29, and show it twice on October 25.
+        ("30 2 * * *", "Europe/Paris", "2026-03-28T12:00:00Z", "2026-03-29T01:30:00Z"),
+        ("30 2 * * *", "europe/paris", "2026-10-24T12:00:00Z", "2026-10-25T00:30:00Z"),
+        ("30 2 * * *", "Europe/Paris", "2026-10-25T00:30:00Z", "2026-10-26T01:30:00Z"),
+        // Zones the database changes one date at a time, and a rule written as POSIX does.
+        ("0 9 * * *", "Africa/Casablanca", "2026-05-01T12:00:00Z", "2026-05-02T08:00:00Z"),
+        ("0 9 * * *", "Africa/Casablanca", "2026-10-01T12:00:00Z", "2026-10-02T09:00:00Z"),
+        ("0 9 * * *", "America/Vancouver", "2027-01-01T18:00:00Z", "2027-01-02T16:00:00Z"),
+        ("0 9 * * *", "Asia/Gaza", "2030-07-01T12:00:00Z", "2030-07-02T06:00:00Z"),
+        ("0 9 * * *", "CET-1CEST,M3.5.0,M10.5.0/3", "2026-07-01T12:00:00Z", "2026-07-02T07:00:00Z"),
+    ] {
+        let found = std.time.format_rfc3339(std.time.Timestamp { ns: cron(rule, tz).first(ms(from))? * 1_000_000 })
+        assert "$rule $tz $found" == "$rule $tz $next"
+    }
+}
+
+test "every zone of the table reads" {
+    let n: u64 = 0
+    for line in ZONES.lines() {
+        if line.is_empty() { continue }
+        for name in line.split(" ")[1..line.split(" ").len()] {
+            let _ = Zone.named(.Some(name.clone()))?
+            n += 1
+        }
+    }
+    assert n == 598
+}
+
+test "a rule that cannot run is refused" {
+    let now = ms("2026-12-25T07:30:00Z")
+    for rule in [
+        cron("0 9 * *", "UTC"), cron("60 * * * *", "UTC"), cron("*/0 * * * *", "UTC"), cron("0 9 5-1 * *", "UTC"),
+        cron("0 0 30 2 *", "UTC"), cron("0 9 * * *", "Mars/Base"), cron("0 9 * * *", ""), each("0 seconds"),
+        each("often"), each("NaN days"), once("2026-12-25T07:30", "UTC"), once("tomorrow", "UTC"),
+        once("2027-02-30", "UTC"), once("2027-02-03T10:00:00Zz", "UTC"),
+    ] {
+        assert (try rule.first(now)) is .Err(.Invalid { .. })
+    }
+}
+
+test "missed launches count once" {
+    let every = each("1 hour")
+    let due = every.first(0)?
+    assert due == 60 * MINUTE
+    assert every.following(due, due + 5)? == Option<i64>.Some(120 * MINUTE)
+    assert every.following(due, 330 * MINUTE)? == Option<i64>.Some(360 * MINUTE)
+    assert once("in 10 minutes", "UTC").first(5)? == 10 * MINUTE + 5
+    assert once("in 10 minutes", "UTC").following(5, 6)?.is_none()
+}
+
+test "a date is read with its offset or in its zone" {
+    for (at, tz, want) in [
+        ("2026-12-25T09:00", "America/New_York", "2026-12-25T14:00:00Z"),
+        ("2026-12-25T09:00:30+02:00", "America/New_York", "2026-12-25T07:00:30Z"),
+        ("2026-12-25 09:00:30.5Z", "Europe/Paris", "2026-12-25T09:00:30.5Z"),
+        ("2026-12-25", "Europe/Paris", "2026-12-24T23:00:00Z"),
+        ("2026-03-29T02:30", "Europe/Paris", "2026-03-29T01:30:00Z"),
+        ("2026-10-25T02:30", "Europe/Paris", "2026-10-25T01:30:00Z"),
+        ("2026-12-25T09:00+01:00[Europe/Paris]", "UTC", "2026-12-25T08:00:00Z"),
+    ] {
+        assert "$at ${once(at, tz).first(0)?}" == "$at ${ms(want)}"
+    }
+}
+
+test "a rule reads and writes as the application saves it" {
+    let raw = r#"{"id":"daily","name":"Daily","kind":"mission","enabled":true,"trigger":{"type":"cron","cron":"0 9 * * *"}}"#
+    assert std.json.encode(Rule.decode(raw)?) == raw
+    let rule = Rule.decode(r#"{"kind":"prompt","trigger":{"type":"every","every":"1 hour","tz":null},"conditions":[{"b":1,"a":2}],"prompt":"Do"}"#)?
+    assert std.json.encode(rule) == r#"{"id":"","name":"","kind":"prompt","enabled":true,"trigger":{"type":"every","every":"1 hour"},"prompt":"Do","conditions":[{"a":2,"b":1}]}"#
+    let step = r#"{"key":"a","title":"A","blocked_by":[],"stage":null,"round":2,"kind":"task","role":"r","brief":"b"}"#
+    assert Step.decode(step)?.encode() == step
+    assert Step.decode(r#"{"key":"a","title":"A","kind":"mission","id":"m"}"#)?.encode()
+        == r#"{"key":"a","title":"A","blocked_by":[],"stage":null,"round":1,"kind":"mission","id":"m"}"#
+    assert (try Step.decode(r#"{"key":"a","title":"A","kind":"task"}"#)) is .Err(_)
+}
