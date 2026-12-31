@@ -160,7 +160,7 @@ pub fn refuses(e: cn.client.Error) -> bool { e.is_unauthorized() || e is .PinMis
 
 priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
     needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let r = cn.client.get("api/events").query("clientId", job.b.client_id).query("connectionId", "${job.stream}").query("userFiles", "reference")
+    let r = cn.client.get("api/events").query("clientId", job.b.client_id).query("connectionId", "${job.stream}").query("userFiles", "reference-v1")
     let q = cn.client.Outgoing.prepare(job.b, r) catch { _ => return () }
     q = q.with_timeout(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 0, idle_ms: 0 })
     let s = http.HttpStream.open(q, http.StreamConfig { allow_http: true, allow_private_ips: true }) catch { _ => return () }

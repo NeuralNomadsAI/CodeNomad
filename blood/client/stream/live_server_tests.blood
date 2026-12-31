@@ -1,0 +1,51 @@
+/// Against a real server, only when `blood/tools/try-server.ps1` started one for it.
+namespace cn.client.stream
+
+priv layer Outside = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemEnv, std.tasks.PoolTasks, http.LiteralLookup, http.TlsNone, tls.Disabled, std.sys.TlsRoots.Empty }
+
+test "a real server is followed, answered and heard" {
+    provide { Outside } {
+        let .Some(url) = std.sys.Env.var("CN_TRIAL_URL") else { return () }
+        let password = std.sys.Env.var("CN_TRIAL_PASSWORD") ?? ""
+        provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }), cn.client.Api.Live } {
+            let b = cn.client.Api.open(url)?
+            let live = Live.new()
+            defer live.close()
+            scope {
+                let serving = fork { live.serve() }
+                defer std.tasks.Task.cancel(move serving)
+                let id = live.listen(.All, .None)
+                // Nobody listens before signing in.
+                let _ = live.connect(id, b)
+                assert hear(live, id, 1) == "refused"
+                live.forget(id)
+                assert (try cn.client.ask(b, cn.client.get("api/meta"))) is .Err(.Status { status: 401, .. })
+                let _ = cn.client.ask(b, cn.client.post("api/auth/login").json("{\"username\":\"trial\",\"password\":\"$password\"}"))?
+                assert cn.client.str_at(cn.client.ask_json(b, cn.client.get("api/meta"))?, "serverVersion").is_some()
+
+                let tab = live.listen(.All, .None)
+                while live.connect(tab, b) is .None { live.wait(tab, 1000) }
+                assert take_until(live, tab, "opened", 10)
+                let patch = cn.client.patch("api/storage/config/ui").json("{\"settings\":{\"trial\":true}}")
+                let _ = cn.client.ask(b, patch)?
+                assert take_until(live, tab, "storage.configChanged", 10)
+                // The server drops a client which leaves its pings unanswered for 45 s.
+                assert !take_until(live, tab, "closed", 55) && !seen_closed_of(live, tab)
+                live.forget(tab)
+            }
+        }
+    }
+}
+
+priv fn seen_closed_of(l: Live, id: u64) -> bool { l.with { mut h => seen_closed(h, id) } }
+
+/// Reads until `word` came, or `seconds` passed.
+priv fn take_until(l: Live, id: u64, word: str, seconds: u64) -> bool needs { std.sys.Clock } {
+    let from = std.sys.Clock.now()
+    while std.sys.Clock.now() - from < seconds * 1_000_000_000 {
+        let got = l.with { mut h => take(mut h, id) }
+        if got == word { return true }
+        if got == "-" { l.wait(id, 200) }
+    }
+    false
+}

@@ -1,0 +1,228 @@
+/// Rows followed live against a page just read, and events against what was already seen.
+namespace cn.client.recovery
+
+const SEEN_LIMIT: u64 = 256
+/// Tools whose end is awaited at once.
+pub const MAX_CALLS: u64 = 64
+
+/// The last events, to drop one delivered twice.
+pub struct Seen {
+    index: Set<cn.client.stream.Digest> = Set.new<cn.client.stream.Digest>()
+    order: Vec<cn.client.stream.Digest> = []
+    oldest: u64 = 0
+}
+
+/// Whether it is new.
+pub fn Seen.insert(mut s: Seen, event: cn.client.stream.Digest) -> bool {
+    if s.index.contains(event) { return false }
+    if s.order.len() < SEEN_LIMIT {
+        s.order.push(event)
+    } else {
+        let _ = s.index.remove(std.mem.replace(mut s.order[s.oldest], event))
+        s.oldest = (s.oldest + 1) % SEEN_LIMIT
+    }
+    s.index.insert(event)
+    true
+}
+
+/// A piece of text or reasoning of a message.
+@derive(Eq, Hash)
+pub struct Spot { pub message: str, pub reasoning: bool = false, pub ordinal: u64 }
+
+priv struct Held { text: str, seen: str = "" }
+
+/// Unfinished text of the last page. The events for its last words can arrive after the read, so
+/// each live delta is matched against its end.
+pub struct Overlap { parts: Map<Spot, Held> = Map.new<Spot, Held>() }
+
+priv fn open_texts(row: cn.client.Message) -> Vec<(Spot, str)> {
+    let out: Vec<(Spot, str)> = []
+    let texts: u64 = 0
+    for part in row.parts {
+        match part {
+            .Text(t) => {
+                if !t.bounded { out.push((Spot { message: row.id.clone(), ordinal: texts }, t.text.clone())) }
+                texts += 1
+            }
+            .Reasoning(r) => if !r.bounded {
+                out.push((Spot { message: row.id.clone(), reasoning: true, ordinal: r.ordinal }, r.text.clone()))
+            },
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Follows the open text of `rows`, except what `live` already holds: the events still queued only
+/// extend it. Words held back for unchanged text stay held.
+pub fn Overlap.renew(mut o: Overlap, rows: [cn.client.Message], live: [cn.client.Message]) {
+    let old = std.mem.replace(mut o.parts, Map.new<Spot, Held>())
+    for row in rows {
+        if row.role != "assistant" || row.completed { continue }
+        let known = if find(live, row.id) is .Some(i) { open_texts(live[i]) } else { Vec.new<(Spot, str)>() }
+        for (spot, text) in open_texts(row) {
+            let held = if old.remove(spot) is .Some(h) && h.text == text { h } else { Held { text: "" } }
+            if held.seen.is_empty() && (text.is_empty() || known.view_of().any({ k => k.0 == spot && k.1 == text })) { continue }
+            o.parts.insert(spot.clone(), Held { text: text.clone(), seen: held.seen.clone() })
+        }
+    }
+}
+
+/// What `delta` adds to the page, or `.None` for text which isn't followed. While all that came
+/// is still found in the page, the words are held back. Text which repeats itself exactly there can
+/// be misjudged until its `ended` event, which carries it whole.
+pub fn Overlap.unseen(mut o: Overlap, spot: Spot, delta: str) -> Option<str> {
+    let .Some(held) = o.parts.remove(spot) else { return .None }
+    let seen = "${held.seen}$delta"
+    if held.text.contains(seen) {
+        o.parts.insert(spot.clone(), Held { text: held.text.clone(), seen })
+        return .Some("")
+    }
+    let known = seen.len()
+    while known > 0 {
+        known -= 1
+        if seen.is_char_boundary(known) && held.text.ends_with(seen[0..known]) { break }
+    }
+    .Some(seen[known..seen.len()].clone())
+}
+
+pub fn find(rows: [cn.client.Message], id: str) -> Option<u64> {
+    for i in 0..rows.len() { if rows[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn tool_settled(rows: [cn.client.Message], call: Call) -> bool {
+    let .Some(i) = find(rows, call.message) else { return false }
+    for part in rows[i].parts { if part is .Tool(t) && t.id == call.call { return !t.is_active() } }
+    false
+}
+
+/// Whether a step may start on this row: nothing was written in it yet.
+pub fn can_restart(row: cn.client.Message) -> bool {
+    !row.completed && row.body.is_empty()
+        && row.parts.view_of().all({ p => p is .Text(t) && t.text.is_empty() && t.provenance == .Live })
+}
+
+priv fn report_of(row: cn.client.Message) -> Option<cn.client.content.SubagentReport> {
+    if row.role != "synthetic" { return .None }
+    for part in row.parts { if part is .SubagentReport(r) { return .Some(r.clone()) } }
+    .None
+}
+
+pub fn same_report(a: cn.client.Message, b: cn.client.Message) -> bool {
+    let (.Some(x), .Some(y)) = (report_of(a), report_of(b)) else { return false }
+    x.child == y.child && x.state == y.state && x.body == y.body
+}
+
+/// How many leading rows the server let go of, for a page which begins further down. Rows missing
+/// after its beginning may only wait to be stored.
+pub fn evicted(resident: [cn.client.Message], page: cn.client.history.Page) -> u64 {
+    if page.newer.is_some() || page.rows.is_empty() { return 0 }
+    let .Some(older) = page.older else { return 0 }
+    if !cn.client.is_at(older, "messageID", page.rows[0].id) { return 0 }
+    let start = find(resident, page.rows[0].id) ?? 0
+    if start > 0 && cn.client.history.order_consistent(resident, page.rows) { start } else { 0 }
+}
+
+/// Notes the tools the last turn left unfinished, and when they stopped at the latest.
+pub fn collect_unsettled(rows: [cn.client.Message], ended: Option<u64>, mut owed: Map<Call, u64>, mut frozen: Map<Call, u64>) {
+    for i in turn_start(rows)..rows.len() {
+        for part in rows[i].parts {
+            let .Tool(t) = part else { continue }
+            if !t.is_active() { continue }
+            let call = Call { message: rows[i].id.clone(), call: t.id.clone() }
+            owe_call(mut owed, call)
+            let at = if ended is .Some(e) && (t.started ?? 0) <= e { ended } else { t.started }
+            if at is .Some(ms) && !frozen.contains(call) && frozen.len() < MAX_CALLS { frozen.insert(call, ms) }
+        }
+    }
+}
+
+/// The row after the last prompt.
+pub fn turn_start(rows: [cn.client.Message]) -> u64 {
+    let at = rows.len()
+    while at > 0 && rows[at - 1].role != "user" { at -= 1 }
+    at
+}
+
+pub fn owe_call(mut owed: Map<Call, u64>, call: Call) {
+    if owed.len() < MAX_CALLS && !owed.contains(call) { owed.insert(call.clone(), 0) }
+}
+
+/// Shows unfinished tools as stopped.
+pub fn freeze(mut rows: Vec<cn.client.Message>, frozen: Map<Call, u64>) {
+    if frozen.is_empty() { return }
+    for i in 0..rows.len() {
+        for j in 0..rows[i].parts.len() {
+            let .Tool(t) = rows[i].parts[j] else { continue }
+            if !t.is_active() || t.status == "pending" || t.ended.is_some() { continue }
+            let .Some(ms) = frozen.lookup(Call { message: rows[i].id.clone(), call: t.id.clone() }) else { continue }
+            if (t.started ?? 0) > ms { continue }
+            let stopped = t.clone()
+            stopped.ended = .Some(ms)
+            rows[i].parts[j] = .Tool(stopped)
+        }
+    }
+}
+
+/// Forgets the reports the page has, and adds those it lacks to it.
+pub fn keep_reports(resident: [cn.client.Message], mut page: cn.client.history.Page, mut owed: Map<str, Report>) {
+    if owed.is_empty() || page.newer.is_some() { return }
+    let rows = page.rows.view_of()
+    owed.retain { id, r =>
+        if find(rows, id).is_some() { return false }
+        // One the server stored under another identity.
+        let .Some(i) = find(resident, id) else { return true }
+        if id.starts_with("msg_") || resident[i].role != "synthetic" { return true }
+        let twins: u64 = 0
+        for row in rows { if same_report(row, resident[i]) { twins += 1 } }
+        twins <= r.twins
+    }
+    for row in resident {
+        if row.role == "synthetic" && owed.contains(row.id) && !add_row(mut page.rows, page.rows.len(), row) { return }
+    }
+}
+
+/// Keeps the rows which began after the page was read, in their order.
+pub fn keep_new(resident: [cn.client.Message], mut page: cn.client.history.Page, began: [str]) {
+    if page.newer.is_some() { return }
+    for id in began {
+        let .Some(i) = find(resident, id) else { continue }
+        if find(page.rows, id).is_some() { continue }
+        let at = page.rows.len()
+        for next in i + 1..resident.len() { if find(page.rows, resident[next].id) is .Some(j) { at = j; break } }
+        let _ = add_row(mut page.rows, at, resident[i])
+    }
+}
+
+/// `false` when it doesn't fit.
+priv fn add_row(mut rows: Vec<cn.client.Message>, at: u64, row: cn.client.Message) -> bool {
+    if rows.len() >= cn.client.history.MAX_ROWS { return false }
+    let fits = true
+    std.Vec.insert(mut rows, at, row.clone()) catch { _ => return false }
+    cn.client.history.check(rows) catch { _ => fits = false }
+    if !fits { let _ = try rows.remove(at) }
+    fits
+}
+
+/// Forgets the text the page has whole.
+pub fn keep_open(mut owed: Set<Spot>, rows: [cn.client.Message]) {
+    owed.retain { s =>
+        let .Some(i) = find(rows, s.message) else { return true }
+        let n: u64 = 0
+        for part in rows[i].parts {
+            let .Text(t) = part else { continue }
+            if n == s.ordinal { return t.provenance != .Closed }
+            n += 1
+        }
+        true
+    }
+}
+
+/// Takes the prompts which became rows out of the queue.
+pub fn delivered(mut queue: Vec<cn.client.inbox.QueuedPrompt>, known: Set<str>) -> Vec<str> {
+    let gone: Vec<str> = []
+    for q in queue { if known.contains(q.id) { gone.push(q.id.clone()) } }
+    if !gone.is_empty() { queue.retain({ q => !known.contains(q.id) }) }
+    gone
+}

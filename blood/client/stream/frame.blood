@@ -10,6 +10,16 @@ pub struct Frame {
     pub broken: bool
     pub route: Option<Route>
     pub change: Change
+    pub digest: Digest
+}
+
+/// Tells two events apart, without keeping them.
+@derive(Copy, Eq, Hash)
+pub struct Digest { a: u64, b: u64 }
+
+pub fn Digest.of(text: str) -> Digest {
+    let bytes = std.bytes.of_str(text)
+    Digest { a: std.hash.xxh64(bytes.view_of(), 1), b: std.hash.xxh64(bytes.view_of(), 2) }
 }
 
 /// Whose native event it is, for `instance.event` frames.
@@ -44,7 +54,7 @@ pub fn Frame.read(kind: str, data: str) -> Frame {
     let ours = kind.is_empty() || kind == "message"
     let route = if ours { route_of(value) } else { Option<Route>.None }
     let change = if ours { change_of(value) } else { Change.None }
-    Frame { kind: kind.clone(), size: kind.len() + data.len(), value, broken, route, change }
+    Frame { kind: kind.clone(), size: kind.len() + data.len(), value, broken, route, change, digest: Digest.of(text) }
 }
 
 priv fn route_of(v: std.json.Value) -> Option<Route> {

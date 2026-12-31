@@ -1,0 +1,136 @@
+namespace cn.client.recovery
+
+priv fn row(text: str) -> cn.client.Message fails { cn.client.Error, cn.client.history.ResidentLimit } {
+    cn.client.history.decode_message(std.json.Value.parse(text) catch { _ => fail cn.client.invalid(text) })?
+}
+
+priv fn page(move rows: Vec<cn.client.Message>, move older: Option<std.json.Value>) -> cn.client.history.Page {
+    cn.client.history.Page { rows, older, newer: .None, running: false, user_file_references: false }
+}
+
+priv fn report(id: str) -> cn.client.Message fails { cn.client.Error, cn.client.history.ResidentLimit } {
+    let r = row("{\"id\":\"$id\",\"type\":\"synthetic\",\"content\":[]}")?
+    r.parts.push(.SubagentReport(cn.client.content.SubagentReport { child: "c1", state: "completed", body: "ok", created: 100 }))
+    r
+}
+
+test "an event delivered twice is dropped, among the last 256" {
+    let seen = Seen {}
+    let first = cn.client.stream.Digest.of("{\"type\":\"delta\",\"id\":0}")
+    assert seen.insert(first) && !seen.insert(first)
+    assert seen.insert(cn.client.stream.Digest.of("{\"type\":\"delta\",\"id\":\"0\"}"))
+    for i in 0..254 { assert seen.insert(cn.client.stream.Digest.of("$i")) }
+    assert !seen.insert(first)
+    assert seen.insert(cn.client.stream.Digest.of("one more")) && seen.insert(first)
+    // Taking its place again pushed the second one out.
+    assert seen.insert(cn.client.stream.Digest.of("{\"type\":\"delta\",\"id\":\"0\"}"))
+}
+
+test "a step starts again only on a row where nothing was written" {
+    for (text, want) in [
+        ("{\"id\":\"a\",\"type\":\"assistant\",\"content\":[]}", true),
+        ("{\"id\":\"a\",\"type\":\"assistant\",\"time\":{\"completed\":1},\"content\":[]}", false),
+        ("{\"id\":\"a\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"id\":\"read\",\"name\":\"read\",\"state\":{\"status\":\"running\"}}]}", false),
+    ] { assert can_restart(row(text)?) == want }
+    for (text, want) in [("", true), ("already painted", false)] {
+        let r = row("{\"id\":\"a\",\"type\":\"assistant\",\"content\":[]}")?
+        r.parts.push(.Text(cn.client.content.Text.new(.None, text, .Live)))
+        assert can_restart(r) == want
+    }
+}
+
+test "only unfinished text which isn't followed yet is compared" {
+    let rows = [
+        row("{\"id\":\"user\",\"type\":\"user\",\"text\":\"hello\"}")?,
+        row("{\"id\":\"empty\",\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"\"},{\"type\":\"reasoning\",\"text\":\"\"}]}")?,
+        row("{\"id\":\"thinks\",\"type\":\"assistant\",\"content\":[{\"type\":\"reasoning\",\"text\":\"thinking\"},{\"type\":\"text\",\"text\":\"\"}]}")?,
+        row("{\"id\":\"two\",\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"first\"},{\"type\":\"tool\",\"id\":\"c\",\"name\":\"read\",\"state\":{\"status\":\"running\"}},{\"type\":\"text\",\"text\":\"\"}]}")?,
+        row("{\"id\":\"done\",\"type\":\"assistant\",\"time\":{\"completed\":20},\"content\":[{\"type\":\"reasoning\",\"text\":\"thought\"},{\"type\":\"text\",\"text\":\"done\"}]}")?,
+    ]
+    let o = Overlap {}
+    o.renew(rows, [])
+    for (id, reasoning, ordinal, want) in [
+        ("user", false, 0u64, Option<str>.None), ("empty", false, 0, .None), ("empty", true, 0, .None), ("done", false, 0, .None), ("done", true, 0, .None),
+        ("thinks", false, 0, .None), ("thinks", true, 0, .Some("x")), ("two", false, 1, .None), ("two", false, 0, .Some("x")),
+    ] { assert o.unseen(Spot { message: id.clone(), reasoning, ordinal }, "x") == want }
+    o.renew(rows, rows)
+    assert o.unseen(Spot { message: "two", ordinal: 0 }, "x") == .None
+}
+
+test "words already in a page are dropped and none is lost" {
+    let rows = [row("{\"id\":\"open\",\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"the cat saw é\"}]}")?]
+    for (deltas, want) in [
+        ("saw |é| the| dog", " the dog"), ("saw é and| ran", " and ran"),
+        // New words also found earlier wait for the next ones instead of vanishing.
+        ("the| dog", "the dog"),
+    ] {
+        let o = Overlap {}
+        o.renew(rows, [])
+        let shown = ""
+        for delta in deltas.split("|") {
+            // Reading the same page again keeps the words held back.
+            if !shown.is_empty() || delta == " dog" { o.renew(rows, []) }
+            shown = "$shown${o.unseen(Spot { message: "open", ordinal: 0 }, delta) ?? delta}"
+        }
+        assert shown == want
+    }
+}
+
+test "a page is completed with what it lacks" {
+    let first = row("{\"id\":\"m1\",\"type\":\"user\",\"text\":\"first\"}")?
+    let work = row("{\"id\":\"m2\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"id\":\"c\",\"name\":\"read\",\"time\":{\"ran\":10},\"state\":{\"status\":\"running\"}}]}")?
+    let last = row("{\"id\":\"m3\",\"type\":\"user\",\"text\":\"second\"}")?
+    let before = std.json.Value.parse("{\"kind\":\"before\",\"messageID\":\"m2\"}")?
+    let all = [first.clone(), work.clone(), last.clone()]
+    assert evicted(all, page([work.clone(), last.clone()], .Some(before.clone()))) == 1
+    assert evicted(all, page([work.clone(), last.clone()], .None)) == 0
+    assert evicted(all, page([last.clone(), work.clone()], .Some(before))) == 0
+
+    let owed: Map<Call, u64> = Map.new<Call, u64>()
+    let frozen: Map<Call, u64> = Map.new<Call, u64>()
+    let turn: Vec<cn.client.Message> = [first.clone(), work.clone()]
+    collect_unsettled(turn, .Some(42), mut owed, mut frozen)
+    let call = Call { message: "m2", call: "c" }
+    assert owed.lookup(call) == .Some(0) && frozen.lookup(call) == .Some(42) && !tool_settled(turn, call)
+    freeze(mut turn, frozen)
+    assert turn[1].parts[0] is .Tool(t) && t.ended == .Some(42)
+    // Nothing after the last prompt is unfinished.
+    let calm: Map<Call, u64> = Map.new<Call, u64>()
+    collect_unsettled(all, .Some(42), mut calm, mut frozen)
+    assert calm.is_empty()
+
+    let said = row("{\"id\":\"m4\",\"type\":\"assistant\",\"content\":[]}")?
+    said.parts.push(.Text(cn.client.content.Text.new(.None, "done", .Closed)))
+    let texts: Set<Spot> = Set.new<Spot>()
+    texts.insert(Spot { message: "m4", ordinal: 0 })
+    texts.insert(Spot { message: "m5", ordinal: 0 })
+    keep_open(mut texts, [said])
+    assert texts.len() == 1 && texts.contains(Spot { message: "m5", ordinal: 0 })
+
+    // A row which began during the read goes before the one which followed it.
+    let missing = page([first.clone(), last.clone()], .None)
+    keep_new(all, mut missing, ["m2", "gone"])
+    assert missing.rows.len() == 3 && missing.rows[1].id == "m2"
+
+    let queue: Vec<cn.client.inbox.QueuedPrompt> = []
+    for id in ["m2", "q", "m3"] { queue.push(cn.client.inbox.QueuedPrompt { id: id.clone(), delivery: .Queue, text: "", parts: [] }) }
+    let known: Set<str> = Set.new<str>()
+    known.insert("m2")
+    known.insert("m3")
+    assert delivered(mut queue, known) == ["m2", "m3"] && queue.len() == 1 && queue[0].id == "q"
+}
+
+test "a report shown live stays until the server has it" {
+    let local = report("local")?
+    let stored = report("msg_server")?
+    assert same_report(local, stored)
+    let first = row("{\"id\":\"m1\",\"type\":\"user\",\"text\":\"first\"}")?
+    let owed: Map<str, Report> = Map.new<str, Report>()
+    owed.insert("local", Report {})
+    let without = page([first.clone()], .None)
+    keep_reports([first.clone(), local.clone()], mut without, mut owed)
+    assert without.rows.len() == 2 && without.rows[1].id == "local" && owed.contains("local")
+    let with = page([first.clone(), stored], .None)
+    keep_reports([local], mut with, mut owed)
+    assert owed.is_empty() && with.rows.len() == 2
+}

@@ -1,0 +1,179 @@
+/// When a conversation reads again, and what it does with the answer. Times are milliseconds of
+/// the monotonic clock.
+namespace cn.client.recovery
+
+/// Waits between reads of a tool or a report which the server doesn't show as finished yet.
+pub const SETTLEMENT_MS: [u64; 6] = [100, 200, 400, 800, 1600, 2500]
+pub const SETTLEMENT_ATTEMPTS: u64 = 7
+pub const REPAIR_COOLDOWN_MS: u64 = 750
+const READ_RETRY_MS: [u64; 4] = [150, 300, 600, 1200]
+
+/// The wait before settlement attempt `attempt`, from 1.
+pub fn settlement_delay(attempt: u64) -> Option<u64> {
+    if attempt == 0 || attempt > SETTLEMENT_MS.len() { .None } else { .Some(SETTLEMENT_MS[attempt - 1]) }
+}
+
+/// When to read again to repair what live events couldn't. `.None`: a read is already due.
+pub fn repair_at(now: u64, last: Option<u64>, dirty: bool, was_reconcile: bool) -> Option<u64> {
+    if dirty && !was_reconcile { return .None }
+    let soon = now + 100
+    if last is .Some(at) { .Some(std.num.max<u64>(at + REPAIR_COOLDOWN_MS, soon)) } else { .Some(soon) }
+}
+
+/// A tool call of a message.
+@derive(Eq, Hash)
+pub struct Call { pub message: str, pub call: str }
+
+/// A report of a subagent shown live: its attempts, and how many rows with the same report were
+/// already there.
+@derive(Copy, Eq)
+pub struct Report { pub attempts: u64 = 0, pub twins: u64 = 0 }
+
+/// Counts one more read which left these unfinished. Returns the wait before the next one.
+pub fn settle_again(mut execution: u64, running: bool, mut tools: Map<Call, u64>, mut reports: Map<str, Report>) -> Option<u64> {
+    let best: Option<u64> = .None
+    if execution > 0 && running {
+        execution -= 1
+        if execution > 0 { best = sooner(best, settlement_delay(SETTLEMENT_ATTEMPTS - execution)) }
+    }
+    // Read as many times as the one which waits longest.
+    let most: u64 = 0
+    for call in tools.keys() { tools.modify(call, { mut n => n += 1 }) }
+    tools.retain { _, n => settlement_delay(n).is_some() }
+    for n in tools.values() { most = std.num.max<u64>(most, n) }
+    best = sooner(best, settlement_delay(most))
+    most = 0
+    for id in reports.keys() { reports.modify(id, { mut r => r.attempts += 1 }) }
+    reports.retain { _, r => settlement_delay(r.attempts).is_some() }
+    for r in reports.values() { most = std.num.max<u64>(most, r.attempts) }
+    sooner(best, settlement_delay(most))
+}
+
+pub fn sooner(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let (.Some(x), .Some(y)) = (a, b) else { return if a.is_some() { a } else { b } }
+    .Some(std.num.min<u64>(x, y))
+}
+
+/// Whether the history has to be read because of the queue: one of its prompts disappeared, or is
+/// also a row, which is worth two reads.
+pub fn queue_needs_history(disappeared: bool, overlaps: bool, mut repairs: u64) -> bool {
+    if !overlaps { repairs = 0; return disappeared }
+    if repairs >= 2 { return disappeared }
+    repairs += 1
+    true
+}
+
+/// The wait before the queue is read again after a failure, three times at most.
+pub fn queue_retry(mut retries: u64) -> Option<u64> {
+    retries += 1
+    if retries <= 3 { .Some(200 * retries) } else { .None }
+}
+
+@derive(Copy, Eq)
+pub enum Admission {
+    /// The page is the latest: nothing was said since.
+    Quiescent
+    /// The reply is being written: the page is shown, and read again once it pauses.
+    Streaming
+    /// Not now.
+    Defer
+}
+
+/// What is known of a page when it arrives.
+@derive(Copy)
+pub struct Arrival {
+    /// Read before the stream opened, or by it, and guarded by a window watch.
+    pub guarded: bool = false
+    /// Read around a message, or at the start.
+    pub historical: bool = false
+    pub has_newer: bool = false
+    pub history_current: bool = true
+    /// No event of the conversation came since the read began.
+    pub untouched: bool = true
+    pub execution_same: bool = true
+    pub window_current: bool = false
+    pub boundary_current: bool = true
+}
+
+pub fn admit(a: Arrival) -> Admission {
+    let quiescent = if a.guarded { a.history_current && a.execution_same && a.window_current }
+        else if a.historical && a.has_newer { a.history_current }
+        else { a.untouched }
+    if quiescent { return .Quiescent }
+    // A page which reaches the end is live, whatever it was read around: waiting for a quiet one
+    // would freeze the reply being written.
+    if a.history_current && a.boundary_current && !a.has_newer { .Streaming } else { .Defer }
+}
+
+@derive(Copy, Eq)
+pub enum Kept { Keep, Invalidate, StreamClosed }
+
+/// Whether an answer still counts, whatever interrupted it.
+pub fn classify(moved: bool, stream_closed: bool, failed: bool, alive: bool, fence_valid: bool) -> Kept {
+    if moved { return .Invalidate }
+    if stream_closed || (failed && !alive) { return .StreamClosed }
+    if failed && !fence_valid { .Invalidate } else { .Keep }
+}
+
+@derive(Copy, Eq)
+pub enum AfterFailure { Latest, Retry { ms: u64 }, Park }
+
+/// After a failed read. `transient`: the network, or a history which wasn't there yet.
+pub fn after_failure(around: bool, anchor_missing: bool, transient: bool, retries: u64) -> AfterFailure {
+    if around && anchor_missing { return .Latest }
+    if transient && retries < READ_RETRY_MS.len() { .Retry(READ_RETRY_MS[retries]) } else { .Park }
+}
+
+/// The wait before a lost stream is opened again: 0.5 s, then up to 4 s.
+pub fn reconnect_delay(attempts: u64) -> u64 { 250 << std.num.min<u64>(attempts, 4) }
+
+test "a page is admitted by what happened while it was read" {
+    for (a, want) in [
+        (Arrival {}, Admission.Quiescent),
+        (Arrival { untouched: false }, .Streaming),
+        (Arrival { guarded: true, window_current: true }, .Quiescent),
+        (Arrival { guarded: true, window_current: true, execution_same: false }, .Streaming),
+        (Arrival { guarded: true, boundary_current: false }, .Defer),
+        (Arrival { historical: true, has_newer: true, untouched: false }, .Quiescent),
+        (Arrival { historical: true, has_newer: true, untouched: false, history_current: false }, .Defer),
+        (Arrival { untouched: false, has_newer: true }, .Defer),
+    ] { assert admit(a) == want }
+}
+
+test "what interrupted a read decides before its answer" {
+    for (moved, closed, failed, alive, valid, want) in [
+        (true, true, true, false, false, Kept.Invalidate), (false, true, false, true, true, .StreamClosed),
+        (false, false, true, false, true, .StreamClosed), (false, false, true, true, false, .Invalidate),
+        (false, false, false, true, false, .Keep), (false, false, true, true, true, .Keep),
+    ] { assert classify(moved, closed, failed, alive, valid) == want }
+    for (around, missing, transient, retries, want) in [
+        (true, true, false, 0u64, AfterFailure.Latest), (false, true, false, 0, .Park), (false, false, true, 0, .Retry(150)),
+        (false, false, true, 3, .Retry(1200)), (false, false, true, 4, .Park), (false, false, false, 0, .Park),
+    ] { assert after_failure(around, missing, transient, retries) == want }
+}
+
+test "repairs, settlements and the queue are read again within bounds" {
+    assert repair_at(1000, .None, false, false) == .Some(1100) && repair_at(1000, .None, true, false) == .None
+    assert repair_at(1000, .Some(1000), true, true) == .Some(1750)
+    let execution = SETTLEMENT_ATTEMPTS
+    let tools: Map<Call, u64> = Map.new<Call, u64>()
+    tools.insert(Call { message: "m1", call: "c1" }, 2)
+    let reports: Map<str, Report> = Map.new<str, Report>()
+    reports.insert("s1", Report {})
+    // The soonest of the three waits.
+    assert settle_again(mut execution, true, mut tools, mut reports) == .Some(100)
+    assert execution == SETTLEMENT_ATTEMPTS - 1 && tools.values() == [3] && reports.values() == [Report { attempts: 1 }]
+    for _ in 0..3 { let _ = settle_again(mut execution, false, mut tools, mut reports) }
+    assert tools.len() == 1 && execution == SETTLEMENT_ATTEMPTS - 1
+    let _ = settle_again(mut execution, false, mut tools, mut reports)
+    assert tools.is_empty() && reports.len() == 1
+    assert settlement_delay(0) == .None && settlement_delay(6) == .Some(2500) && settlement_delay(7) == .None
+
+    let repairs: u64 = 0
+    for (gone, overlaps, want, left) in [(false, true, true, 1u64), (false, true, true, 2), (false, true, false, 2), (true, true, true, 2), (false, false, false, 0)] {
+        assert queue_needs_history(gone, overlaps, mut repairs) == want && repairs == left
+    }
+    let retries: u64 = 0
+    for want in [Option.Some(200u64), .Some(400), .Some(600), .None] { assert queue_retry(mut retries) == want }
+    for (attempts, ms) in [(1u64, 500u64), (2, 1000), (4, 4000), (9, 4000)] { assert reconnect_delay(attempts) == ms }
+}
