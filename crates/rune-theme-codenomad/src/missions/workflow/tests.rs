@@ -732,7 +732,7 @@ fn workflow_shell_and_header_handle_wide_narrow_drawer_breadcrumbs_and_plan_note
 
 #[test]
 fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_wide() {
-    let build = |s: &mut App, width: f32| {
+    let build = |s: &App, width: f32| {
         let cam_labels = WorkflowCameraLabels {
             toolbar: "Caméra".into(),
             zoom_out: "Dézoomer".into(),
