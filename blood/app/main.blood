@@ -17,7 +17,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock } {
+priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Process } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
@@ -56,9 +56,31 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
             if move taken is .Some(slot) {
                 if a.anchor(slot.id, slot.session.scene) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) { let _ = slot.sh.clipboard_write(text) }
+                if std.mem.replace(mut a.url, .None) is .Some(url) { browse(url) }
                 r.restore_slot(i, move slot)
             }
         }
     }
     0
+}
+
+/// Opens a web address with the system's handler, without a shell to interpret it.
+priv fn browse(url: str) needs { std.sys.Process } {
+    if !(url.starts_with("https://") || url.starts_with("http://")) { return }
+    let cmd = std.sys.command(match std.os.target() {
+        .Windows => "rundll32.exe"
+        .MacOs => "/usr/bin/open"
+        _ => "xdg-open"
+    })
+    if std.os.target() is .Windows { cmd.args.push("url.dll,FileProtocolHandler") }
+    cmd.args.push(url.clone())
+    let spawned = try std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })
+    let .Ok(child) = move spawned else { return }
+    match move child.detach() {
+        .Ok(_) => ()
+        .Err(e) => {
+            let std.sys.IoDetachError { child, error: _ } = move e
+            let _ = try child.close_exit()
+        }
+    }
 }

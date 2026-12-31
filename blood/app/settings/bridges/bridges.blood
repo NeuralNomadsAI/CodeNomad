@@ -1,0 +1,483 @@
+/// The Telegram, Discord and Slack cards of Settings -> Chat. A bridge is managed here once it has
+/// its token: there is no input for one (see `gaps/settings-bridges.md`).
+namespace cn.app.settings.bridges
+
+const RECHECK_MS: i64 = 3000
+const COPIED_MS: i64 = 2000
+
+/// Where the last test message went; dropped once the status no longer leads there.
+@derive(Eq)
+pub struct Tested { pub bot: str, pub team: str, pub thread: str, pub place: str, pub sub: str }
+
+@derive(Eq)
+pub enum Confirm { Delete, Unpair { place: str } }
+
+@derive(Copy, Eq, Show)
+pub enum Writing {
+    Config
+    Delete
+    Pair
+    CancelPair
+    Test
+    Other
+    /// Left behind by a closed page: whatever it answers, only read again.
+    Detached
+}
+
+pub struct Write { pub n: u64, pub kind: Writing, pub thread: str = "" }
+
+pub struct Card {
+    pub status: Option<Status> = .None
+    pub threads: Vec<Thread> = []
+    pub verified: bool = false
+    /// The server refused the status: nothing is shown.
+    pub hidden: bool = false
+    /// The read and the write in flight, by number.
+    pub reading: Option<u64> = .None
+    pub writing: Option<Write> = .None
+    /// Read again once nothing is in flight.
+    pub pending: bool = false
+    /// Message keys, empty when there is nothing to say.
+    pub error: str = ""
+    pub read_error: str = ""
+    pub open: Option<bool> = .None
+    pub advanced: bool = false
+    pub create_thread: bool = true
+    /// The Direct thread chosen to link.
+    pub selected: str = ""
+    /// The line the keyboard is on in an open picker.
+    pub highlight: Option<u64> = .None
+    pub tested: Option<Tested> = .None
+    /// The pairing code this window created, and when it expires.
+    pub code: Option<(str, u64)> = .None
+    pub copied: str = ""
+    pub confirm: Option<Confirm> = .None
+}
+
+pub struct State {
+    pub cards: Vec<Card> = [Card {}, Card {}, Card {}]
+    pub seq: u64 = 0
+    pub shown: bool = false
+    pub conn: u64 = 0
+    pub recheck: bool = false
+}
+
+pub enum CardMsg {
+    Toggle
+    Advanced
+    Info { at: ui.Id }
+    Refresh
+    Enabled { on: bool }
+    AutoMirror { on: bool }
+    CreateThread
+    /// From the default chat or channel picker when `default`, else from the thread picker.
+    List { default: bool, e: cn.theme.ListEvent }
+    Link
+    Unlink { thread: str }
+    /// Empty tests the default chat or channel.
+    Test { thread: str }
+    CreatePairing
+    CancelPairing
+    Ask { confirm: Confirm }
+    Confirm
+    Cancel
+    Copy { text: str }
+    /// A page of the service, in the system browser.
+    Open { url: str }
+}
+
+pub enum Msg {
+    Recheck
+    CopyReset
+    Card { k: Kind, msg: CardMsg }
+    Read { k: Kind, n: u64, status: Result<Status, Failure>, threads: Option<Vec<Thread>> }
+    Wrote { k: Kind, n: u64, answer: Result<Answer, Failure> }
+}
+
+@derive(Eq)
+pub enum Job { Read { k: Kind, n: u64 }, Write { k: Kind, n: u64, call: Call } }
+
+pub fn Card.busy(c: Card) -> bool { c.reading is .Some(_) || c.writing is .Some(_) }
+/// Whether the card's controls accept input.
+pub fn Card.ready(c: Card) -> bool { !c.busy() && c.verified }
+pub fn Card.is_open(c: Card) -> bool { c.open ?? (if c.status is .Some(s) { s.configured || s.enabled } else { false }) }
+priv fn Card.awaits_pairing(c: Card) -> bool { c.verified && c.status is .Some(s) && s.pairing is .Some(_) }
+
+pub fn key(k: Kind, rest: str) -> str { "remoteControl.${k.name()}.$rest" }
+
+priv fn action_error(k: Kind, f: Failure) -> str {
+    key(k, match f {
+        .Invalid => "error.invalidRequest"
+        .BadGateway => "error.verifyFailed"
+        _ => "error.actionFailed"
+    })
+}
+
+priv fn config_error(k: Kind, f: Failure) -> str {
+    key(k, match f {
+        .Invalid => "error.invalidRequest"
+        .BadGateway => "error.verifyFailed"
+        _ => "error.saveFailed"
+    })
+}
+
+pub fn bridge_ready(s: Status) -> bool {
+    s.configured && s.enabled && s.running && s.error.is_empty() && !s.chats.is_empty()
+        && (!s.bindings.is_empty() || (s.auto_mirror && !s.default_place.is_empty()))
+}
+
+/// The dot of the status card (`stopped`, `error`, `connected`, `connecting`), its message and
+/// whether the collapsed badge warns.
+pub fn bridge_state(k: Kind, s: Status) -> (str, str, bool) {
+    let (tone, state, warning) = if !s.configured { ("stopped", "state.notConfigured", false) }
+    else if !s.enabled { ("stopped", "state.paused", true) }
+    else if !s.error.is_empty() { ("error", "state.error", true) }
+    else if bridge_ready(s) { ("connected", "state.ready", false) }
+    else if s.running { ("connected", "state.connected", false) }
+    else { ("connecting", "state.connecting", false) }
+    (tone, key(k, state), warning)
+}
+
+pub fn bound(s: Status, thread: str) -> bool {
+    for b in s.bindings { if b.thread == thread { return true } }
+    false
+}
+
+/// The default chat or channel, else the first paired one.
+pub fn preferred(s: Status) -> Option<view Chat> {
+    for i in 0..s.chats.len() { if s.chats[i].id == s.default_place { return .Some(s.chats[i]) } }
+    if s.chats.is_empty() { return .None }
+    .Some(s.chats[0])
+}
+
+/// The Direct thread the picker shows: the chosen one while it is free, else the first free one.
+pub fn choice(c: Card, s: Status) -> Option<view Thread> {
+    let first: Option<u64> = .None
+    for i in 0..c.threads.len() {
+        if bound(s, c.threads[i].id) { continue }
+        if c.threads[i].id == c.selected { return .Some(c.threads[i]) }
+        if first is .None { first = .Some(i) }
+    }
+    if first is .Some(i) { return .Some(c.threads[i]) }
+    .None
+}
+
+pub fn test_reached(t: Tested, b: Binding) -> bool { t.thread == b.thread && t.place == b.place && t.sub == b.sub }
+
+/// A test of the default chat or channel.
+pub fn test_reached_default(t: Tested, s: Status) -> bool {
+    t.thread.is_empty() && t.sub.is_empty() && s.bindings.is_empty() && s.auto_mirror && s.default_place == t.place
+}
+
+pub fn still_tested(t: Tested, s: Status) -> bool {
+    if !(s.configured && s.enabled && t.bot == s.bot_id && t.team == s.team_id) { return false }
+    if t.thread.is_empty() { return test_reached_default(t, s) }
+    for b in s.bindings { if test_reached(t, b) { return true } }
+    false
+}
+
+priv fn online(cx: cn.app.Cx) -> bool { cx.backend is .Some(_) && cx.link == .Online }
+
+/// A saved server sends this window no events.
+priv fn relayed(cx: cn.app.Cx) -> bool { cx.backend is .Some(b) && b.relay is .Some(_) }
+
+/// Another server: nothing of the previous one stays.
+priv fn adopt(mut s: State, cx: cn.app.Cx) {
+    let .Some(b) = cx.backend else { return }
+    if b.conn == s.conn { return }
+    s.conn = b.conn
+    s.cards = [Card {}, Card {}, Card {}]
+}
+
+priv fn refresh(mut s: State, cx: cn.app.Cx, k: Kind, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = k.index()
+    if !online(cx) { return }
+    if s.cards[i].busy() {
+        s.cards[i].pending = true
+        return
+    }
+    s.seq += 1
+    s.cards[i].pending = false
+    s.cards[i].reading = .Some(s.seq)
+    fx.run(.Read { k, n: s.seq })
+}
+
+priv fn write(mut s: State, cx: cn.app.Cx, k: Kind, kind: Writing, move call: Call, thread: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = k.index()
+    if !online(cx) || !s.cards[i].ready() { return }
+    s.seq += 1
+    s.cards[i].confirm = .None
+    s.cards[i].tested = .None
+    s.cards[i].error = ""
+    s.cards[i].writing = .Some(Write { n: s.seq, kind, thread: thread.clone() })
+    fx.run(.Write { k, n: s.seq, call })
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    adopt(mut s, cx)
+    match move msg {
+        .Recheck => {
+            s.recheck = false
+            if s.shown {
+                for k in KINDS { if s.cards[k.index()].awaits_pairing() { refresh(mut s, cx, k, mut fx) } }
+            }
+        }
+        .CopyReset => for c in mut s.cards { c.copied = "" }
+        .Card { k, msg } => card(mut s, cx, k, move msg, mut fx)
+        .Read { k, n, status, threads } => {
+            let i = k.index()
+            if s.cards[i].reading != .Some(n) { return }
+            s.cards[i].reading = .None
+            read(mut s.cards[i], k, move status, move threads)
+            settle(mut s, cx, k, mut fx)
+        }
+        .Wrote { k, n, answer } => {
+            let i = k.index()
+            if !(s.cards[i].writing is .Some(w) && w.n == n) { return }
+            wrote(mut s.cards[i], k, move answer)
+            settle(mut s, cx, k, mut fx)
+        }
+    }
+}
+
+/// After an answer: the read it asked for, and the next look at a code another server is waiting for.
+priv fn settle(mut s: State, cx: cn.app.Cx, k: Kind, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = k.index()
+    if s.cards[i].pending && !s.cards[i].busy() && !s.cards[i].hidden { refresh(mut s, cx, k, mut fx) }
+    if s.shown && relayed(cx) && !s.recheck && s.cards[i].awaits_pairing() {
+        s.recheck = true
+        fx.after(RECHECK_MS, .Recheck)
+    }
+}
+
+/// The page left the screen: codes and confirmations are forgotten.
+pub fn hide(mut s: State) {
+    s.shown = false
+    for c in mut s.cards { close(mut c) }
+}
+
+/// Forgets what a card showed. A write still in flight keeps the card busy.
+priv fn close(mut c: Card) {
+    let writing = std.mem.replace(mut c.writing, .None)
+    c = Card {}
+    if writing is .Some(w) { c.writing = .Some(Write { n: w.n, kind: .Detached }) }
+}
+
+priv fn card(mut s: State, cx: cn.app.Cx, k: Kind, move msg: CardMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = k.index()
+    match move msg {
+        .Toggle => {
+            let open = !s.cards[i].is_open()
+            s.cards[i].open = .Some(open)
+            if !open {
+                s.cards[i].advanced = false
+                s.cards[i].confirm = .None
+            }
+        }
+        .Advanced => {
+            s.cards[i].advanced = !s.cards[i].advanced
+            if !s.cards[i].advanced { s.cards[i].confirm = .None }
+        }
+        .Info { at } => fx.popup("info:${k.name()}", .At { id: at })
+        .Refresh => {
+            s.cards[i].error = ""
+            s.cards[i].read_error = ""
+            s.cards[i].tested = .None
+            refresh(mut s, cx, k, mut fx)
+        }
+        .Enabled { on } => write(mut s, cx, k, .Config, configure(k, Patch { enabled: .Some(on) }), "", mut fx)
+        .AutoMirror { on } => write(mut s, cx, k, .Config, configure(k, Patch { auto_mirror: .Some(on) }), "", mut fx)
+        .CreateThread => s.cards[i].create_thread = !s.cards[i].create_thread
+        .List { default, e } => match e {
+            .Toggle { from } => if s.cards[i].ready() {
+                s.cards[i].highlight = .None
+                let picker = if default { "default" } else { "thread" }
+                fx.popup("$picker:${k.name()}", .At { id: from.id })
+            }
+            .Move { at } => s.cards[i].highlight = .Some(at)
+            .Close => fx.act(.ClosePopup)
+            .Pick { at } => {
+                fx.act(.ClosePopup)
+                let .Some(st) = s.cards[i].status else { return }
+                if default {
+                    // The first line is "none".
+                    if at > st.chats.len() { return }
+                    let place = if at == 0 { "" } else { st.chats[at - 1].id.clone() }
+                    write(mut s, cx, k, .Config, configure(k, Patch { default_place: .Some(move place) }), "", mut fx)
+                } else {
+                    let names = unbound(s.cards[i], st)
+                    if at < names.len() { s.cards[i].selected = names[at].0.clone() }
+                }
+            }
+        }
+        .Link => {
+            let .Some(st) = s.cards[i].status else { return }
+            let .Some(chat) = preferred(st) else { return }
+            let .Some(thread) = choice(s.cards[i], st) else { return }
+            let own = s.cards[i].create_thread && (k != .Telegram || chat.form == "private")
+            let call = bind(k, thread.id, chat.id, own)
+            write(mut s, cx, k, .Other, move call, "", mut fx)
+        }
+        .Unlink { thread } => write(mut s, cx, k, .Other, unbind(k, thread), "", mut fx)
+        .Test { thread } => write(mut s, cx, k, .Test, test_message(k, thread), thread, mut fx)
+        .CreatePairing => write(mut s, cx, k, .Pair, create_pairing(k), "", mut fx)
+        .CancelPairing => write(mut s, cx, k, .CancelPair, cancel_pairing(k), "", mut fx)
+        .Ask { confirm } => s.cards[i].confirm = .Some(confirm)
+        .Confirm => {
+            match s.cards[i].confirm {
+                .Some(.Delete) => write(mut s, cx, k, .Delete, delete_config(k), "", mut fx)
+                .Some(.Unpair { place }) => {
+                    let call = unpair(k, place)
+                    write(mut s, cx, k, .Other, move call, "", mut fx)
+                }
+                .None => ()
+            }
+        }
+        .Cancel => s.cards[i].confirm = .None
+        .Copy { text } => {
+            fx.act(.CopyText { text: text.clone() })
+            s.cards[i].copied = text
+            fx.after(COPIED_MS, .CopyReset)
+        }
+        .Open { url } => fx.act(.OpenUrl { url })
+    }
+}
+
+priv fn read(mut c: Card, k: Kind, move status: Result<Status, Failure>, move threads: Option<Vec<Thread>>) {
+    match move status {
+        .Ok(st) => {
+            if move threads is .Some(list) { c.threads = list }
+            apply(mut c, k, st.clone(), false)
+        }
+        .Err(.Refused) => {
+            c.hidden = true
+            c.status = .None
+            c.threads = []
+            c.selected = ""
+            c.verified = false
+            c.code = .None
+            c.tested = .None
+            c.error = ""
+            c.read_error = ""
+        }
+        .Err(f) => {
+            c.verified = false
+            c.read_error = action_error(k, f)
+        }
+    }
+}
+
+priv fn wrote(mut c: Card, k: Kind, move answer: Result<Answer, Failure>) {
+    let taken = std.mem.replace(mut c.writing, .None)
+    let .Some(w) = taken else { return }
+    if w.kind == .Detached {
+        c.pending = true
+        return
+    }
+    match move answer {
+        .Err(f) => {
+            if w.kind == .Config { c.error = config_error(k, f) }
+            else { c.error = action_error(k, f) }
+            c.pending = true
+        }
+        .Ok(.Status(st)) => apply(mut c, k, move st, true)
+        .Ok(.Done) => {
+            if w.kind == .Delete {
+                c.advanced = false
+                c.threads = []
+                c.selected = ""
+                c.tested = .None
+                c.confirm = .None
+            } else if c.status is .Some(_) {
+                let st = std.mem.replace(mut c.status, .None)
+                if move st is .Some(s) {
+                    let next = s
+                    next.pairing = .None
+                    c.status = .Some(move next)
+                }
+            }
+            c.code = .None
+            c.error = ""
+            c.read_error = ""
+            c.pending = true
+        }
+        .Ok(.Challenge { code, expires, status }) => {
+            c.code = .Some((code, expires))
+            c.open = .Some(true)
+            apply(mut c, k, move status, true)
+        }
+        .Ok(.Receipt { place, sub }) => {
+            c.error = ""
+            let .Some(st) = c.status else { return }
+            let tested = Tested { bot: st.bot_id.clone(), team: st.team_id.clone(), thread: w.thread.clone(), place, sub }
+            c.tested = if still_tested(tested, st) { .Some(move tested) } else { .None }
+        }
+    }
+}
+
+/// Takes in a status the server sent.
+priv fn apply(mut c: Card, k: Kind, move st: Status, clear_error: bool) {
+    let keep = st.configured && c.code is .Some((_, at)) && st.pairing is .Some(p) && p.expires == at
+    if !keep { c.code = .None }
+    if c.confirm is .Some(.Unpair { place }) {
+        let paired = false
+        for chat in st.chats { if chat.id == place { paired = true } }
+        if !paired { c.confirm = .None }
+    }
+    // Discord and Slack fold their advanced part when another client removes the bridge.
+    if k != .Telegram && c.status is .Some(was) && was.configured && !st.configured {
+        c.advanced = false
+        c.confirm = .None
+    }
+    if c.tested is .Some(t) && !still_tested(t, st) { c.tested = .None }
+    c.hidden = false
+    c.status = .Some(move st)
+    c.verified = true
+    c.read_error = ""
+    if clear_error { c.error = "" }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            adopt(mut s, cx)
+            s.shown = true
+            for k in KINDS { refresh(mut s, cx, k, mut fx) }
+        }
+        .Offline => for c in mut s.cards {
+            c.verified = false
+            c.reading = .None
+            c.confirm = .None
+        }
+        .Server { topic, .. } => if s.shown && !relayed(cx) {
+            for k in KINDS {
+                if topic == "${k.name()}.statusUpdated" && !s.cards[k.index()].hidden { refresh(mut s, cx, k, mut fx) }
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { k, n } => {
+            let got: Result<Status, Failure> = match move (try status(b, k)) {
+                .Ok(s) => .Ok(s)
+                .Err(e) => .Err(failure(e))
+            }
+            let list: Option<Vec<Thread>> = match got {
+                .Ok(s) if s.configured => (try threads(b)).ok()
+                .Ok(_) => .Some([])
+                .Err(_) => .None
+            }
+            tell(.Read { k, n, status: move got, threads: move list })
+        }
+        .Write { k, n, call } => {
+            let answer: Result<Answer, Failure> = match move (try send(b, k, call)) {
+                .Ok(a) => .Ok(a)
+                .Err(e) => .Err(failure(e))
+            }
+            tell(.Wrote { k, n, answer: move answer })
+        }
+    }
+}

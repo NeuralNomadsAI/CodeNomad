@@ -14,7 +14,7 @@
 ///
 /// Then add it to `pages.blood`: one entry or arm in each block there, and its `Section`. A section with no page
 /// is not listed. A page is told `Online` each time it comes on screen (read there), and hears events only while
-/// it is on screen. Its popups are its own: `fx.popup("name", place)` comes back to its `popup` as `name`.
+/// it is on screen; `leave_page` lets it forget what must not outlast that. Its popups are its own: `fx.popup("name", place)` comes back to its `popup` as `name`.
 /// `cx.prefs` is `ui.settings`; change it with `fx.act(.PatchPrefs { patch })`. Rows and controls: `rows.blood`.
 namespace cn.app.settings
 
@@ -82,12 +82,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             appear(mut s, cx, mut fx)
         }
         .Close => {
+            leave(mut s)
             s.shown = false
             fx.act(.ClosePreferences)
         }
         .Select { section } => {
             fx.act(.ClosePopup)
             if section != s.section {
+                leave(mut s)
                 s.section = section
                 appear(mut s, cx, mut fx)
             }
@@ -96,6 +98,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Page { msg } => update_page(mut s, cx, move msg, mut fx)
         .Store { msg } => store(mut s, cx, move msg, mut fx)
     }
+}
+
+priv fn leave(mut s: State) {
+    for page in s.section.pages() { leave_page(mut s, page) }
 }
 
 /// Tells the pages that just came on screen to read.

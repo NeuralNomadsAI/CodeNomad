@@ -1,0 +1,214 @@
+namespace cn.app.settings.bridges
+
+priv struct Page { s: State, cx: cn.app.Cx }
+
+priv fn page(move relay: Option<cn.client.Relay> = .None) -> Page {
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:4000/", client_id: "test", relay }
+    Page { s: State {}, cx: cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), backend: .Some(b), link: .Online } }
+}
+
+priv fn tell(mut p: Page, move msg: Msg) -> cn.app.Fx<Msg, Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut p.s, p.cx, move msg, mut fx)
+    fx
+}
+
+priv fn press(mut p: Page, k: Kind, move msg: CardMsg) -> cn.app.Fx<Msg, Job> { tell(mut p, .Card { k, msg }) }
+
+/// The page comes on screen.
+priv fn appear(mut p: Page) -> cn.app.Fx<Msg, Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut p.s, p.cx, .Online, mut fx)
+    fx
+}
+
+/// The number of the read or write `fx` asks for.
+priv fn number(fx: cn.app.Fx<Msg, Job>) -> u64 {
+    let n: u64 = 0
+    for job in fx.jobs {
+        match job {
+            .Read { n: read, .. } => n = read
+            .Write { n: write, .. } => n = write
+        }
+    }
+    n
+}
+
+priv fn writes(fx: cn.app.Fx<Msg, Job>, method: http.Method, path: str, body: str) -> bool {
+    fx.jobs.len() == 1 && fx.jobs[0] is .Write { call, .. } && call.method == method && call.path == path && call.body == body
+}
+
+priv fn configured(move chats: Vec<Chat> = []) -> Status {
+    Status { configured: true, enabled: true, running: true, auto_mirror: false, bot_id: "1", bot: "synth_bot", mask: "123:***", chats }
+}
+
+priv fn direct_chat() -> Chat { Chat { id: "99001", title: "Synthetic User", form: "private", by: "99001" } }
+
+/// A page that has read `status` for `k`.
+priv fn loaded(k: Kind, move status: Status, move threads: Vec<Thread> = []) -> Page {
+    let p = page()
+    let fx = press(mut p, k, .Refresh)
+    let _ = tell(mut p, .Read { k, n: number(fx), status: .Ok(move status), threads: .Some(move threads) })
+    p
+}
+
+priv fn answer(mut p: Page, k: Kind, fx: cn.app.Fx<Msg, Job>, move a: Result<Answer, Failure>) -> cn.app.Fx<Msg, Job> {
+    tell(mut p, .Wrote { k, n: number(fx), answer: move a })
+}
+
+test "an action's error survives the read that follows it, and an explicit refresh clears it" {
+    let p = loaded(.Telegram, configured())
+    let fx = press(mut p, .Telegram, .CreatePairing)
+    let again = answer(mut p, .Telegram, fx, .Err(.BadGateway))
+    assert again.jobs.len() == 1
+    let _ = tell(mut p, .Read { k: .Telegram, n: number(again), status: .Ok(configured()), threads: .None })
+    assert p.s.cards[0].error == "remoteControl.telegram.error.verifyFailed"
+    let _ = press(mut p, .Telegram, .Refresh)
+    assert p.s.cards[0].error.is_empty()
+}
+
+test "a refused write says why" {
+    let failures: [(Failure, str); 3] = [(.Invalid, "invalidRequest"), (.BadGateway, "verifyFailed"), (.Unavailable, "saveFailed")]
+    for (f, key) in failures {
+        let p = loaded(.Discord, configured())
+        let fx = press(mut p, .Discord, .AutoMirror { on: true })
+        let _ = answer(mut p, .Discord, fx, .Err(f))
+        assert p.s.cards[1].error == "remoteControl.discord.error.$key"
+    }
+}
+
+test "a server that refuses the bridge hides its card" {
+    let p = page()
+    let fx = press(mut p, .Telegram, .Refresh)
+    let _ = tell(mut p, .Read { k: .Telegram, n: number(fx), status: .Err(.Refused), threads: .None })
+    assert p.s.cards[0].hidden && p.s.cards[0].status is .None
+    let fx = press(mut p, .Discord, .Refresh)
+    let _ = tell(mut p, .Read { k: .Discord, n: number(fx), status: .Err(.Unavailable), threads: .None })
+    assert !p.s.cards[1].hidden && p.s.cards[1].read_error == "remoteControl.discord.error.actionFailed"
+}
+
+test "a pairing code is kept while the server still waits for that very one" {
+    let p = loaded(.Telegram, configured())
+    let fx = press(mut p, .Telegram, .CreatePairing)
+    let waiting = configured()
+    waiting.pairing = .Some(Pairing { expires: 9000, attempts: 10 })
+    let _ = answer(mut p, .Telegram, fx, .Ok(.Challenge { code: "CN-1", expires: 9000, status: move waiting }))
+    assert p.s.cards[0].code == .Some(("CN-1", 9000))
+    let fx = press(mut p, .Telegram, .Refresh)
+    let other = configured()
+    other.pairing = .Some(Pairing { expires: 9999, attempts: 10 })
+    let _ = tell(mut p, .Read { k: .Telegram, n: number(fx), status: .Ok(move other), threads: .None })
+    assert p.s.cards[0].code is .None
+}
+
+test "a closed page forgets everything and waits for its write before reading again" {
+    let p = loaded(.Telegram, configured())
+    let fx = press(mut p, .Telegram, .AutoMirror { on: true })
+    hide(mut p.s)
+    assert p.s.cards[0].status is .None && p.s.cards[0].busy()
+    let shown = appear(mut p)
+    assert shown.jobs.len() == 2
+    let done = answer(mut p, .Telegram, fx, .Ok(.Status(configured())))
+    assert p.s.cards[0].status is .None && done.jobs.len() == 1 && done.jobs[0] is .Read { k: .Telegram, .. }
+}
+
+test "a saved server is asked again while a code is awaited; its events come from elsewhere" {
+    let p = page(.Some(cn.client.Relay { base: "", proof: "" }))
+    let shown = appear(mut p)
+    let waiting = configured()
+    waiting.pairing = .Some(Pairing { expires: 9000, attempts: 10 })
+    let _ = tell(mut p, .Read { k: .Telegram, n: 1, status: .Ok(move waiting), threads: .None })
+    assert shown.jobs.len() == 3 && p.s.cards[0].verified
+    let again = tell(mut p, .Recheck)
+    assert again.jobs.len() == 1 && again.jobs[0] is .Read { k: .Telegram, .. }
+
+    let p = page(.Some(cn.client.Relay { base: "", proof: "" }))
+    let _ = appear(mut p)
+    let fx = cn.app.Fx.new<Msg, Job>()
+    for c in mut p.s.cards { c.reading = .None }
+    event(mut p.s, p.cx, .Server { topic: "telegram.statusUpdated", workspace: "", data: .Null }, mut fx)
+    assert fx.jobs.is_empty()
+}
+
+test "linking, testing and unlinking a thread" {
+    let threads: Vec<Thread> = [Thread { id: "dth_a", title: "Orion session", label: "Orion" }]
+    let p = loaded(.Telegram, configured([direct_chat()]), threads)
+    let fx = press(mut p, .Telegram, .Link)
+    assert writes(fx, .Put, "api/telegram/bindings/dth_a", "{\"chatId\":99001,\"createTopic\":true}")
+    let linked = configured([direct_chat()])
+    linked.bindings = [Binding { thread: "dth_a", place: "99001", sub: "101", label: "Orion" }]
+    let _ = answer(mut p, .Telegram, fx, .Ok(.Status(linked)))
+    let fx = press(mut p, .Telegram, .Test { thread: "dth_a" })
+    assert writes(fx, .Post, "api/telegram/test", "{\"threadId\":\"dth_a\"}")
+    let _ = answer(mut p, .Telegram, fx, .Ok(.Receipt { place: "99001", sub: "101" }))
+    assert p.s.cards[0].tested is .Some(t) && t.thread == "dth_a"
+    let fx = press(mut p, .Telegram, .Unlink { thread: "dth_a" })
+    assert writes(fx, .Delete, "api/telegram/bindings/dth_a", "")
+    let _ = answer(mut p, .Telegram, fx, .Ok(.Status(configured([direct_chat()]))))
+    assert p.s.cards[0].tested is .None
+}
+
+test "threads of the same name show their id" {
+    let c = Card { threads: [Thread { id: "dth_a", title: "Same" }, Thread { id: "dth_b", title: "Same" }, Thread { id: "dth_c", title: "Other" }] }
+    let names = unbound(c, configured())
+    assert names[0].1 == "Same (dth_a)" && names[1].1 == "Same (dth_b)" && names[2].1 == "Other"
+}
+
+test "unpairing and removing are confirmed first; the pickers write what was picked" {
+    let p = loaded(.Discord, configured([Chat { id: "42", title: "Ops" }]))
+    let fx = press(mut p, .Discord, .Ask { confirm: .Unpair { place: "42" } })
+    assert fx.jobs.is_empty()
+    let fx = press(mut p, .Discord, .Confirm)
+    assert writes(fx, .Delete, "api/discord/channels/42", "")
+    let _ = answer(mut p, .Discord, fx, .Ok(.Status(configured())))
+
+    let p = loaded(.Discord, configured([Chat { id: "42", title: "Ops" }]))
+    let fx = press(mut p, .Discord, .List { default: true, e: .Pick { at: 1 } })
+    assert writes(fx, .Put, "api/discord/config", "{\"defaultChannelId\":\"42\"}")
+    let _ = answer(mut p, .Discord, fx, .Ok(.Status(configured())))
+    let _ = press(mut p, .Discord, .Ask { confirm: .Delete })
+    let fx = press(mut p, .Discord, .Confirm)
+    assert writes(fx, .Delete, "api/discord/config", "")
+
+    let p = loaded(.Telegram, configured([direct_chat()]))
+    let fx = press(mut p, .Telegram, .List { default: true, e: .Pick { at: 0 } })
+    assert writes(fx, .Put, "api/telegram/config", "{\"defaultChatId\":null}")
+}
+
+priv fn page_draw(p: Page, mut v: ui.View<Msg>) {
+    v.col("window", ui.Box.fill()) { mut v => draw(p.s, p.cx, mut v) }
+}
+
+test "the whole card draws, a confirmation included" {
+    let status = configured([direct_chat()])
+    status.bindings = [Binding { thread: "dth_a", place: "99001", sub: "101" }]
+    let p = loaded(.Telegram, move status, [Thread { id: "dth_b", title: "Free" }])
+    let _ = press(mut p, .Telegram, .Advanced)
+    let _ = press(mut p, .Telegram, .Ask { confirm: .Unpair { place: "99001" } })
+    let w = ui.Scene.open<Msg>(2048, 600.0, 2000.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(p, mut shell, ui.OutlineText {}, page_draw)
+    assert w.a11y_count() > 20
+}
+
+test "requests carry what the routes expect, and answers are read as the server writes them" {
+    let status = "{\"configured\":true,\"enabled\":true,\"running\":false,\"autoMirrorNewThreads\":true,\"botId\":123,\"botUsername\":\"synth_bot\",\"maskedToken\":\"1:***\",\"defaultChatId\":99001,\"activePairing\":{\"expiresAt\":4102444800000,\"remainingAttempts\":10},\"pairedChats\":[{\"chatId\":99001,\"chatType\":\"private\",\"title\":\"Synthetic\",\"pairedByUserId\":99001}],\"bindings\":[{\"threadId\":\"dth_a\",\"chatId\":99001,\"messageThreadId\":101,\"topicName\":\"Orion\"}]}"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/telegram/status"), 200, status))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/direct"), 200, "{\"threads\":[{\"id\":\"dth_a\",\"title\":\"Orion session\",\"label\":\"Orion\"}]}"))
+        .with_route(http.StubRoute.text(.Put, .Exact("/api/telegram/bindings/dth_a"), 403, "{}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/slack/status"), 404, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let got: Vec<Msg> = []
+        work(.Read { k: .Telegram, n: 1 }, b, { move m => got.push(move m) })
+        work(.Read { k: .Slack, n: 2 }, b, { move m => got.push(move m) })
+        work(.Write { k: .Telegram, n: 3, call: bind(.Telegram, "dth_a", "99001", false) }, b, { move m => got.push(move m) })
+        assert got[0] is .Read { status: .Ok(s), threads: .Some(threads), .. } && s.default_place == "99001" && s.chats[0].id == "99001"
+            && s.bindings[0].sub == "101" && s.pairing == .Some(Pairing { expires: 4102444800000, attempts: 10 }) && threads[0].label == "Orion"
+        assert got[1] is .Read { status: .Err(.Refused), threads: .None, .. }
+        assert got[2] is .Wrote { answer: .Err(.Refused), .. }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[sent.len() - 1].url == "http://127.0.0.1:4000/api/telegram/bindings/dth_a"
+    }
+}

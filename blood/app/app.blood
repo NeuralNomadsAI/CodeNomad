@@ -29,6 +29,8 @@ pub struct App {
     pub work: Vec<Work> = []
     /// Text the loop puts on the clipboard.
     pub clip: Option<str> = .None
+    /// A page the loop opens in the system browser.
+    pub url: Option<str> = .None
 }
 
 pub enum Msg {
@@ -223,6 +225,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             body.push("settings", patch)
             cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .Config, patch: body.finish() } } } })
         }
+        .OpenUrl { url } => a.url = .Some(url)
         .SetLink { link, backend } => {
             let was = a.cx.link == .Online
             a.cx.link = link

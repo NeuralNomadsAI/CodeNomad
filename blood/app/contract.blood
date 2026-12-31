@@ -102,6 +102,8 @@ pub enum Act {
     ClosePreferences
     /// A merge patch of `ui.settings`: `Cx.prefs` shows it at once and it is saved on the server.
     PatchPrefs { patch: std.json.Value }
+    /// Shows a web page in the system browser.
+    OpenUrl { url: str }
     // From the areas of the shell only.
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }

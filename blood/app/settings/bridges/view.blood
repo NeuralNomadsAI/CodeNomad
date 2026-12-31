@@ -1,0 +1,399 @@
+namespace cn.app.settings.bridges
+
+/// The bridge's bot or app, as its messages group it.
+priv fn who(k: Kind, rest: str) -> str { key(k, "${if k == .Slack { "app" } else { "bot" }}.$rest") }
+priv fn places_key(k: Kind, rest: str) -> str { key(k, "${if k == .Telegram { "chats" } else { "channels" }}.$rest") }
+priv fn default_key(k: Kind, rest: str) -> str { key(k, "${if k == .Telegram { "defaultChat" } else { "defaultChannel" }}.$rest") }
+priv fn id_arg(k: Kind) -> str { if k == .Telegram { "chatId" } else { "channelId" } }
+
+/// An owned message: a view of the theme could not travel with it.
+priv fn tr(t: cn.theme.Theme, id: str) -> str { t.tr(id).to_owned() }
+
+priv fn blank(s: str) -> bool { s.trim().is_empty() }
+
+pub fn chat_name(t: cn.theme.Theme, k: Kind, c: Chat) -> str {
+    if !blank(c.title) { return c.title.clone() }
+    if k == .Telegram && !blank(c.username) { return "@${c.username}" }
+    t.fill(places_key(k, "unnamed"), [(id_arg(k), c.id.clone())])
+}
+
+priv fn chat_label(t: cn.theme.Theme, k: Kind, c: Chat) -> str {
+    let named = !blank(c.title) || (k == .Telegram && !blank(c.username))
+    let name = chat_name(t, k, c)
+    if named { "$name (${c.id})" } else { name }
+}
+
+priv fn chat_meta(t: cn.theme.Theme, k: Kind, c: Chat, is_default: bool) -> str {
+    let base = "${if k == .Slack { c.team.clone() } else { c.form.clone() }} · ${c.id}"
+    if is_default { "$base · ${tr(t, places_key(k, "default"))}" } else { base }
+}
+
+priv fn paired_by(t: cn.theme.Theme, k: Kind, c: Chat) -> str {
+    let user = if k == .Discord && !blank(c.by_name) { "@${c.by_name} (${c.by})" } else { c.by.clone() }
+    t.fill(places_key(k, "pairedBy"), [("userId", user)])
+}
+
+priv fn thread_name(th: Thread) -> str {
+    if !blank(th.label) { th.label.clone() } else if !blank(th.title) { th.title.clone() } else { th.id.clone() }
+}
+
+pub fn binding_title(c: Card, b: Binding) -> str {
+    for th in c.threads { if th.id == b.thread { return thread_name(th) } }
+    if !blank(b.label) { b.label.clone() } else { b.thread.clone() }
+}
+
+pub fn binding_meta(t: cn.theme.Theme, k: Kind, s: Status, b: Binding) -> str {
+    let name = ""
+    for c in s.chats { if c.id == b.place { name = chat_name(t, k, c) } }
+    if name.is_empty() { name = t.fill(places_key(k, "unnamed"), [(id_arg(k), b.place.clone())]) }
+    if b.sub.is_empty() || k == .Discord { return name }
+    let sub = if k == .Telegram { "#${b.sub}" } else { b.sub.clone() }
+    if blank(b.label) { return "$name · $sub" }
+    "$name · ${b.label} ($sub)"
+}
+
+/// The threads left to link, named; two of the same name show their id.
+pub fn unbound(c: Card, s: Status) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for th in c.threads { if !bound(s, th.id) { out.push((th.id.clone(), thread_name(th))) } }
+    let same: Vec<bool> = []
+    for a in out {
+        let n: u64 = 0
+        for b in out { if a.1 == b.1 { n += 1 } }
+        same.push(n > 1)
+    }
+    for i in 0..out.len() { if same[i] { out[i].1 = "${out[i].1} (${out[i].0})" } }
+    out
+}
+
+pub fn username_ok(name: str) -> bool {
+    if name.len() < 3 || name.len() > 64 { return false }
+    for i in 0..name.len() { if !(std.text.is_ascii_alnum(name.byte(i)) || name.byte(i) == '_') { return false } }
+    true
+}
+
+pub fn subtitle(t: cn.theme.Theme, k: Kind, s: Status) -> str {
+    if !s.configured { return tr(t, key(k, "state.notConfiguredSubtitle")) }
+    let parts: Vec<str> = []
+    if k == .Slack {
+        if !blank(s.team) { parts.push(s.team.clone()) }
+    } else if !s.bot.is_empty() {
+        parts.push("@${s.bot}")
+    }
+    if !s.mask.is_empty() { parts.push(s.mask.clone()) }
+    if !s.app_mask.is_empty() { parts.push(s.app_mask.clone()) }
+    if parts.is_empty() { return tr(t, key(k, "state.configured")) }
+    std.text.join(parts, " · ")
+}
+
+// ---------------------------------------------------------------- pieces
+
+priv fn say(mut v: ui.View<CardMsg>, id: str, text: str, role: cn.theme.Role, ink: ui.Color) { cn.theme.label(mut v, id, text, role, ink) }
+priv fn muted(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, text: str) { say(mut v, id, text, .Small, t.c.text_muted) }
+priv fn failed(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, text: str) { cn.theme.note(mut v, t, id, text, .Danger, .Inline, { mut _v => }) }
+
+priv fn button(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, label: str, kind: cn.theme.ButtonKind, enabled: bool, move msg: CardMsg) {
+    let size: cn.theme.Size = if t.touch { .Touch } else { .Regular }
+    cn.theme.button(mut v, t, id, label, cn.theme.ButtonLook { kind, size, disabled: !enabled }, move msg)
+}
+
+priv fn toggle(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, name: str, on: bool, enabled: bool, move msg: CardMsg) {
+    cn.theme.switch(mut v, t, id, name, on, cn.theme.ChoiceLook { disabled: !enabled }, move msg)
+}
+
+priv fn heading(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, title: str) {
+    cn.theme.section_header(mut v, t, id, title, "", cn.theme.HeadingLook {}, { mut _v => })
+}
+
+priv fn picker(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, name: str, value: str, enabled: bool, default: bool) {
+    v.col(id, ui.Box { gap: 4.0 }) { mut v =>
+        muted(mut v, t, "name", name)
+        cn.theme.select(mut v, t, "value", name, value, "", cn.theme.SelectLook { disabled: !enabled }, cn.theme.ListState {}) { e => .List { default, e } }
+    }
+}
+
+/// A state dot and its name, with a detail under them; `side` draws at the end of the name's line.
+priv fn status_box(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, tone: str, title: str, detail: str, mono: bool, side: |mut ui.View<CardMsg>| -> (), rest: |mut ui.View<CardMsg>| -> ()) {
+    let c = t.c
+    let ink = if tone == "connected" { c.success } else if tone == "error" { c.error } else if tone == "connecting" { c.working } else { c.text_muted }
+    cn.theme.card(mut v, t, id, cn.theme.CardLook { pad: 8.0, gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            cn.theme.status_dot(mut v, "dot", ink)
+            v.col("title", ui.Box {}) { mut v => say(mut v, "text", title, .SmallMedium, c.text_primary) }
+            side(mut v)
+        }
+        say(mut v, "detail", detail, if mono { .MonoSmall } else { .Small }, c.text_muted)
+        rest(mut v)
+    }
+}
+
+/// A paired place or a linked thread: its name, what it is, and what can be done with it.
+priv fn item(mut v: ui.View<CardMsg>, t: cn.theme.Theme, id: str, title: str, meta: str, tag: str, detail: str, actions: |mut ui.View<CardMsg>| -> ()) {
+    cn.theme.card(mut v, t, id, cn.theme.CardLook { pad: 8.0, gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.col("title", ui.Box {}) { mut v => say(mut v, "text", title, .Button, t.c.text_primary) }
+            if !tag.is_empty() { cn.theme.chip(mut v, t, "tag", tag, .Success) }
+        }
+        muted(mut v, t, "meta", meta)
+        muted(mut v, t, "detail", detail)
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v => actions(mut v) }
+    }
+}
+
+// ---------------------------------------------------------------- the page
+
+/// A card per bridge the server offers.
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let shown = false
+    let refused = true
+    for c in s.cards {
+        if !c.hidden && (c.status is .Some(_) || !c.read_error.is_empty()) { shown = true }
+        if !c.hidden { refused = false }
+    }
+    v.col("page", ui.Box { gap: 12.0 }) { mut v =>
+        if shown {
+            for k in KINDS {
+                let i = k.index()
+                if s.cards[i].hidden || (s.cards[i].status is .None && s.cards[i].read_error.is_empty()) { continue }
+                v.scope(k.name(), { (move msg: CardMsg) -> Msg => .Card { k, msg } }) { mut v => bridge(s.cards[i], t, k, mut v) }
+            }
+        } else if refused {
+            cn.theme.empty_state(mut v, t, "unavailable", tr(t, "settings.chat.bridgesUnavailable"), "")
+        } else if !online(cx) {
+            cn.theme.note(mut v, t, "offline", tr(t, "rune.connect_error"), .Danger, .Box, { mut _v => })
+        } else {
+            cn.theme.loading(mut v, t, "loading", tr(t, "rune.loading"))
+        }
+    }
+}
+
+/// One bridge's disclosure.
+priv fn bridge(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    let open = c.is_open()
+    let (badge, warning): (str, bool) = if !c.read_error.is_empty() {
+        (tr(t, key(k, "state.error")), true)
+    } else if c.status is .Some(s) && s.configured {
+        let (_, state, warning) = bridge_state(k, s)
+        (tr(t, state), warning)
+    } else {
+        ("", false)
+    }
+    cn.theme.card(mut v, t, "card", cn.theme.CardLook { fill: .Some(t.c.surface_secondary), pad: 0.0, gap: 0.0 }) { mut v =>
+        cn.theme.disclosure(mut v, t, "head", tr(t, key(k, "title")), open, .Toggle) { mut v =>
+            if !badge.is_empty() { cn.theme.chip(mut v, t, "badge", badge, if warning { .Warning } else { .Success }) }
+        }
+        if open {
+            v.col("body", ui.Box { gap: 16.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                bot(c, t, k, mut v)
+                let .Some(s) = c.status else { return }
+                if !s.configured { return }
+                if s.chats.is_empty() || c.code is .Some(_) || s.pairing is .Some(_) { pairing_card(c, s, t, k, mut v) }
+                if !s.chats.is_empty() { linking(c, s, t, k, mut v) }
+                advanced(c, s, t, k, mut v)
+            }
+        }
+    }
+}
+
+priv fn bot(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    v.col("bot", ui.Box { gap: 8.0 }) { mut v =>
+        cn.theme.section_header(mut v, t, "head", tr(t, who(k, "title")), "", cn.theme.HeadingLook { icon: .Some(.Network) }) { mut v =>
+            cn.theme.icon_button(mut v, t, "refresh", tr(t, "remoteControl.refresh"), .RefreshCw, cn.theme.IconButtonLook { side: t.target(26.0), disabled: c.busy() }, .Refresh)
+        }
+        if c.status is .Some(s) {
+            let (tone, state, _) = bridge_state(k, s)
+            status_box(mut v, t, "status", tone, tr(t, state), subtitle(t, k, s), s.configured, { mut v =>
+                let at = v.scope_id().child("info")
+                cn.theme.icon_button(mut v, t, "info", tr(t, key(k, "title")), .Info, cn.theme.IconButtonLook { side: t.target(26.0) }, .Info { at })
+            }, { mut v =>
+                if !s.error.is_empty() { failed(mut v, t, "error", s.error) }
+            })
+        } else if c.reading is .Some(_) {
+            cn.theme.loading(mut v, t, "loading", tr(t, "rune.loading"))
+        }
+        let problem = if c.error.is_empty() { c.read_error.clone() } else { c.error.clone() }
+        if !problem.is_empty() { failed(mut v, t, "problem", tr(t, problem)) }
+    }
+}
+
+priv fn pairing_card(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    v.col("pairing", ui.Box { gap: 8.0 }) { mut v =>
+        heading(mut v, t, "title", tr(t, key(k, "pairing.stepTitle")))
+        pairing(c, s, t, k, mut v)
+    }
+}
+
+priv fn pairing(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    v.row("pair-actions", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, t, "create", tr(t, key(k, "pairing.create")), .Primary, c.ready() && s.enabled, .CreatePairing)
+        if s.pairing is .Some(_) || c.code is .Some(_) {
+            button(mut v, t, "cancel", tr(t, key(k, "pairing.cancel")), .Secondary, c.ready(), .CancelPairing)
+        }
+    }
+    if c.code is .Some((code, _)) {
+        let command = match k {
+            .Telegram => "/pair $code"
+            .Discord => "!pair $code"
+            .Slack => "pair $code"
+        }
+        status_box(mut v, t, "code", "connecting", tr(t, key(k, "pairing.active")), command, true, { mut _v => }, { mut _v => })
+        v.row("copy-row", ui.Box { gap: 8.0 }) { mut v =>
+            if k == .Telegram && username_ok(s.bot) {
+                let link = "https://t.me/${s.bot}?start=$code"
+                button(mut v, t, "open", tr(t, key(k, "pairing.openTelegram")), .Primary, true, .Open { url: link.clone() })
+                copy_button(c, t, "copy-link", key(k, "pairing.copyLink"), link, mut v)
+            }
+            let label = if k == .Telegram && !username_ok(s.bot) { "remoteControl.pairing.copy" } else { key(k, "pairing.copyCommand") }
+            copy_button(c, t, "copy", label, command, mut v)
+        }
+    } else if s.pairing is .Some(p) {
+        let left = t.fill(key(k, "pairing.attemptsRemaining"), [("count", "${p.attempts}")])
+        status_box(mut v, t, "preview", "connecting", tr(t, key(k, "pairing.active")), left, false, { mut _v => }, { mut _v => })
+    }
+}
+
+priv fn copy_button(c: Card, t: cn.theme.Theme, id: str, label: str, move text: str, mut v: ui.View<CardMsg>) {
+    let shown = if c.copied == text { "remoteControl.pairing.copied" } else { label.clone() }
+    button(mut v, t, id, tr(t, shown), .Secondary, true, .Copy { text })
+}
+
+priv fn linking(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    v.col("threads", ui.Box { gap: 8.0 }) { mut v =>
+        heading(mut v, t, "title", tr(t, key(k, "threads.title")))
+        if preferred(s) is .Some(chat) {
+            if choice(c, s) is .Some(th) {
+                let current = ""
+                for n in unbound(c, s) { if n.0 == th.id { current = n.1.clone() } }
+                picker(mut v, t, "thread", tr(t, key(k, "threads.select")), current, c.ready(), false)
+                if k == .Slack || (k == .Telegram && chat.form == "private") {
+                    let own = if k == .Slack { "threads.createThread" } else { "threads.createTopic" }
+                    toggle(mut v, t, "own", tr(t, key(k, own)), c.create_thread, c.ready(), .CreateThread)
+                }
+                v.row("link-row", ui.Box {}) { mut v =>
+                    button(mut v, t, "link", tr(t, key(k, "threads.link")), .Primary, c.ready() && s.enabled, .Link)
+                }
+            } else if s.bindings.is_empty() {
+                muted(mut v, t, "empty", tr(t, key(k, "threads.empty")))
+            }
+        }
+        for i in 0..s.bindings.len() {
+            let b: view Binding = s.bindings[i]
+            let title = binding_title(c, b)
+            let sent = c.tested is .Some(d) && d.bot == s.bot_id && d.team == s.team_id && test_reached(d, b)
+            let tag: str = if sent { tr(t, key(k, "test.sent")) } else if bridge_ready(s) { tr(t, key(k, "state.ready")) } else { "" }
+            let private = k == .Telegram && private_chat(s, b.place)
+            v.col_at("binding", i, ui.Box {}) { mut v =>
+                item(mut v, t, "item", title, binding_meta(t, k, s, b), tag, b.thread) { mut v =>
+                    if private && username_ok(s.bot) && !b.sub.is_empty() && b.sub != "0" && !b.sub.starts_with("-") {
+                        button(mut v, t, "topic", tr(t, key(k, "threads.openTopic")), .Secondary, true, .Open { url: "https://t.me/${s.bot}/${b.sub}" })
+                    }
+                    button(mut v, t, "test", tr(t, key(k, "test.send")), .Secondary, c.ready() && s.enabled, .Test { thread: b.thread.clone() })
+                    button(mut v, t, "unlink", tr(t, key(k, "threads.unlink")), .Secondary, c.ready(), .Unlink { thread: b.thread.clone() })
+                }
+            }
+        }
+        if s.bindings.is_empty() && s.auto_mirror && !s.default_place.is_empty() {
+            let (tone, state, _) = bridge_state(k, s)
+            let sent = c.tested is .Some(d) && d.bot == s.bot_id && d.team == s.team_id && test_reached_default(d, s)
+            let mirror: str = tr(t, key(k, "autoMirror.label"))
+            // Telegram says "sent" in place of the state, the others in place of the detail.
+            let title: str = if sent && k == .Telegram { tr(t, key(k, "test.sent")) } else { tr(t, state) }
+            let detail: str = if sent && k != .Telegram { tr(t, key(k, "test.sent")) } else { mirror }
+            status_box(mut v, t, "mirror", tone, title, detail, false, { mut _v => }, { mut v =>
+                v.row("test-row", ui.Box { justify: .End }) { mut v =>
+                    button(mut v, t, "test", tr(t, key(k, "test.send")), .Secondary, c.ready() && s.enabled, .Test { thread: "" })
+                }
+            })
+        }
+    }
+}
+
+priv fn private_chat(s: Status, place: str) -> bool {
+    for c in s.chats { if c.id == place { return c.form == "private" } }
+    false
+}
+
+priv fn advanced(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    v.col("advanced", ui.Box { gap: 8.0 }) { mut v =>
+        cn.theme.disclosure(mut v, t, "head", tr(t, key(k, "advanced.title")), c.advanced, .Advanced) { mut _v => }
+        if !c.advanced { return }
+        toggle(mut v, t, "enabled", tr(t, key(k, "enabled.label")), s.enabled, c.ready(), .Enabled { on: !s.enabled })
+        toggle(mut v, t, "mirror", tr(t, key(k, "autoMirror.label")), s.auto_mirror, c.ready(), .AutoMirror { on: !s.auto_mirror })
+        if !s.chats.is_empty() {
+            let current = tr(t, default_key(k, "none"))
+            for chat in s.chats { if chat.id == s.default_place { current = chat_label(t, k, chat) } }
+            picker(mut v, t, "default", tr(t, default_key(k, "label")), current, c.ready(), true)
+        }
+        paired(c, s, t, k, mut v)
+        v.row("bot-actions", ui.Box {}) { mut v =>
+            button(mut v, t, "remove", tr(t, who(k, "remove")), .Danger, c.ready(), .Ask { confirm: .Delete })
+        }
+        if c.confirm is .Some(.Delete) {
+            confirm(c, t, tr(t, who(k, "removeConfirmTitle")), tr(t, who(k, "removeConfirmBody")), tr(t, who(k, "remove")), mut v)
+        }
+    }
+}
+
+priv fn paired(c: Card, s: Status, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
+    v.col("paired", ui.Box { gap: 8.0 }) { mut v =>
+        heading(mut v, t, "title", tr(t, places_key(k, "title")))
+        if !s.chats.is_empty() && c.code is .None && s.pairing is .None { pairing(c, s, t, k, mut v) }
+        if s.chats.is_empty() { muted(mut v, t, "empty", tr(t, places_key(k, "empty"))) }
+        for i in 0..s.chats.len() {
+            let chat: view Chat = s.chats[i]
+            let name = chat_name(t, k, chat)
+            v.col_at("chat", i, ui.Box { gap: 8.0 }) { mut v =>
+                item(mut v, t, "item", name, chat_meta(t, k, chat, s.default_place == chat.id), "", paired_by(t, k, chat)) { mut v =>
+                    button(mut v, t, "unpair", tr(t, places_key(k, "unpair")), .Secondary, c.ready(), .Ask { confirm: .Unpair { place: chat.id.clone() } })
+                }
+                if c.confirm is .Some(.Unpair { place }) && place == chat.id {
+                    let title = t.fill(places_key(k, "unpairConfirmTitle"), [("name", name.clone())])
+                    confirm(c, t, title, tr(t, places_key(k, "unpairConfirmBody")), tr(t, places_key(k, "unpair")), mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn confirm(c: Card, t: cn.theme.Theme, title: str, body: str, apply: str, mut v: ui.View<CardMsg>) {
+    cn.theme.card(mut v, t, "confirm", cn.theme.CardLook { border: .Some(t.c.error), pad: 8.0 }) { mut v =>
+        heading(mut v, t, "title", title)
+        muted(mut v, t, "body", body)
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, t, "no", tr(t, "remoteAccess.password.actions.cancel"), .Secondary, !c.busy(), .Cancel)
+            button(mut v, t, "yes", apply, .Danger, c.ready(), .Confirm)
+        }
+    }
+}
+
+/// The pickers and the info tips: `default:telegram`, `thread:slack`, `info:discord`.
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    for k in KINDS {
+        if !name.ends_with(k.name()) { continue }
+        let i = k.index()
+        v.scope(k.name(), { (move msg: CardMsg) -> Msg => .Card { k, msg } }) { mut v => menu(s.cards[i], cx.theme, k, name, mut v) }
+    }
+}
+
+priv fn menu(c: Card, t: cn.theme.Theme, k: Kind, name: str, mut v: ui.View<CardMsg>) {
+    if name.starts_with("info:") {
+        v.col("info", ui.Box { w: .Fixed(280.0), pad: ui.Insets.all(12.0) }) { mut v =>
+            say(mut v, "text", tr(t, key(k, "info")), .Label, t.c.text_primary)
+        }
+        return
+    }
+    let .Some(s) = c.status else { return }
+    let default = name.starts_with("default:")
+    let items: Vec<cn.theme.MenuItem> = []
+    if default {
+        items.push(cn.theme.MenuItem { label: tr(t, default_key(k, "none")), checked: s.default_place.is_empty() })
+        for chat in s.chats { items.push(cn.theme.MenuItem { label: chat_label(t, k, chat), checked: chat.id == s.default_place }) }
+    } else {
+        let current = if choice(c, s) is .Some(th) { th.id.clone() } else { "" }
+        for n in unbound(c, s) { items.push(cn.theme.MenuItem { label: n.1.clone(), checked: n.0 == current }) }
+    }
+    v.col("options", ui.Box { w: .Fixed(280.0) }) { mut v =>
+        cn.theme.menu_lines(mut v, t, items, c.highlight) { e => .List { default, e } }
+    }
+}

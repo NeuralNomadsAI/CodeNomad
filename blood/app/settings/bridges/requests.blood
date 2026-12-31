@@ -1,0 +1,269 @@
+/// The `/api/{telegram,discord,slack}` routes and the Direct threads they link. Temporary home:
+/// these belong to `cn.client` once it has them.
+namespace cn.app.settings.bridges
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Telegram, Discord, Slack }
+
+pub const KINDS: [Kind; 3] = [.Telegram, .Discord, .Slack]
+
+/// Its route segment and message namespace.
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Telegram => "telegram"
+        .Discord => "discord"
+        .Slack => "slack"
+    }
+}
+
+pub fn Kind.index(k: Kind) -> u64 {
+    match k {
+        .Telegram => 0
+        .Discord => 1
+        .Slack => 2
+    }
+}
+
+/// A paired chat or channel. Telegram's numeric ids are text here.
+@derive(Eq)
+pub struct Chat {
+    pub id: str
+    pub title: str = ""
+    pub username: str = ""
+    /// `chatType` or `channelType`.
+    pub form: str = ""
+    pub by: str = ""
+    pub by_name: str = ""
+    pub team: str = ""
+}
+
+/// `sub` is Telegram's topic or Slack's thread, empty when there is none.
+@derive(Eq)
+pub struct Binding { pub thread: str, pub place: str, pub sub: str = "", pub label: str = "" }
+
+@derive(Copy, Eq)
+pub struct Pairing { pub expires: u64, pub attempts: u64 }
+
+@derive(Eq)
+pub struct Status {
+    pub configured: bool
+    pub enabled: bool
+    pub running: bool
+    pub auto_mirror: bool
+    pub bot_id: str = ""
+    pub bot: str = ""
+    pub team_id: str = ""
+    pub team: str = ""
+    pub mask: str = ""
+    pub app_mask: str = ""
+    pub default_place: str = ""
+    pub pairing: Option<Pairing> = .None
+    pub chats: Vec<Chat> = []
+    pub bindings: Vec<Binding> = []
+    pub error: str = ""
+}
+
+@derive(Eq)
+pub struct Thread { pub id: str, pub title: str, pub label: str = "" }
+
+/// What a route's answer holds.
+@derive(Copy, Eq, Show)
+pub enum Expect { Status, Nothing, Challenge, Receipt }
+
+/// One write.
+@derive(Eq)
+pub struct Call { pub method: http.Method, pub path: str, pub body: str = "", pub expect: Expect }
+
+pub enum Answer {
+    Status(Status)
+    Done
+    Challenge { code: str, expires: u64, status: Status }
+    /// Where a test message went.
+    Receipt { place: str, sub: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    Unauthorized
+    /// Forbidden or not found: the card hides.
+    Refused
+    Invalid
+    BadGateway
+    Unavailable
+}
+
+const MAX_BYTES: u64 = 262144
+
+pub fn failure(e: cn.client.Error) -> Failure {
+    match e.status() {
+        401 => .Unauthorized
+        403 | 404 => .Refused
+        400 | 413 => .Invalid
+        502 => .BadGateway
+        _ => .Unavailable
+    }
+}
+
+priv fn route(k: Kind, rest: str) -> str { "api/${k.name()}/$rest" }
+priv fn places(k: Kind) -> str { if k == .Telegram { "chats" } else { "channels" } }
+
+priv fn object(move pairs: Vec<(str, std.json.Value)>) -> str {
+    let o = std.json.object()
+    for p in pairs { o.push(p.0.clone(), p.1.clone()) }
+    o.finish().encode()
+}
+
+/// A chat or channel id as the wire writes it.
+priv fn place_id(k: Kind, place: str) -> std.json.Value {
+    let number: Option<i64> = try std.num.parse_i64(place)
+    if k == .Telegram && number is .Some(n) { return std.json.Value.from_i64(n) }
+    .Str(place.clone())
+}
+
+/// The fields of a configuration patch; `default_place` `.Some("")` clears the default.
+pub struct Patch {
+    pub enabled: Option<bool> = .None
+    pub auto_mirror: Option<bool> = .None
+    pub default_place: Option<str> = .None
+}
+
+pub fn configure(k: Kind, p: Patch) -> Call {
+    let pairs: Vec<(str, std.json.Value)> = []
+    if p.enabled is .Some(on) { pairs.push(("enabled", .Bool(on))) }
+    if p.auto_mirror is .Some(on) { pairs.push(("autoMirrorNewThreads", .Bool(on))) }
+    if p.default_place is .Some(id) {
+        let key = if k == .Telegram { "defaultChatId" } else { "defaultChannelId" }
+        pairs.push((key, if id.is_empty() { .Null } else { place_id(k, id) }))
+    }
+    Call { method: .Put, path: route(k, "config"), body: object(move pairs), expect: .Status }
+}
+
+pub fn delete_config(k: Kind) -> Call { Call { method: .Delete, path: route(k, "config"), expect: .Nothing } }
+pub fn create_pairing(k: Kind) -> Call { Call { method: .Post, path: route(k, "pairing"), expect: .Challenge } }
+pub fn cancel_pairing(k: Kind) -> Call { Call { method: .Delete, path: route(k, "pairing"), expect: .Nothing } }
+
+pub fn unpair(k: Kind, place: str) -> Call {
+    Call { method: .Delete, path: route(k, "${places(k)}/${cn.client.seg(place)}"), expect: .Status }
+}
+
+/// Links a Direct thread to a paired place, in a new topic or Slack thread of its own when `own`.
+pub fn bind(k: Kind, thread: str, place: str, own: bool) -> Call {
+    let pairs: Vec<(str, std.json.Value)> = [(if k == .Telegram { "chatId" } else { "channelId" }, place_id(k, place))]
+    if own && k != .Discord { pairs.push((if k == .Telegram { "createTopic" } else { "createThread" }, .Bool(true))) }
+    Call { method: .Put, path: route(k, "bindings/${cn.client.seg(thread)}"), body: object(move pairs), expect: .Status }
+}
+
+pub fn unbind(k: Kind, thread: str) -> Call {
+    Call { method: .Delete, path: route(k, "bindings/${cn.client.seg(thread)}"), expect: .Status }
+}
+
+/// `thread` empty tests the default chat or channel.
+pub fn test_message(k: Kind, thread: str) -> Call {
+    let pairs: Vec<(str, std.json.Value)> = []
+    if !thread.is_empty() { pairs.push(("threadId", .Str(thread.clone()))) }
+    Call { method: .Post, path: route(k, "test"), body: object(move pairs), expect: .Receipt }
+}
+
+/// A string, or a number spelled out; empty otherwise.
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    if x.as_str_view() is .Some(s) { return s.to_owned() }
+    if x.as_i64() is .Some(n) { return "$n" }
+    ""
+}
+
+priv fn list_at(v: std.json.Value, key: str) -> Option<view std.json.Value> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    .Some(x)
+}
+
+pub fn parse_status(k: Kind, v: std.json.Value) -> Status fails { cn.client.Error } {
+    let .Some(configured) = cn.client.bool_at(v, "configured") else { fail cn.client.invalid("invalid bridge status") }
+    let .Some(enabled) = cn.client.bool_at(v, "enabled") else { fail cn.client.invalid("invalid bridge status") }
+    let .Some(running) = cn.client.bool_at(v, "running") else { fail cn.client.invalid("invalid bridge status") }
+    let .Some(auto_mirror) = cn.client.bool_at(v, "autoMirrorNewThreads") else { fail cn.client.invalid("invalid bridge status") }
+    let tg = k == .Telegram
+    let s = Status {
+        configured, enabled, running, auto_mirror
+        bot_id: text_at(v, "botId")
+        bot: text_at(v, "botUsername")
+        team_id: text_at(v, "teamId")
+        team: text_at(v, "teamName")
+        mask: text_at(v, if k == .Slack { "maskedBotToken" } else { "maskedToken" })
+        app_mask: text_at(v, "maskedAppToken")
+        default_place: text_at(v, if tg { "defaultChatId" } else { "defaultChannelId" })
+        error: text_at(v, "lastError")
+    }
+    if v.get_view("activePairing") is .Some(p) && !p.is_null() {
+        s.pairing = .Some(Pairing {
+            expires: cn.client.u64_at(p, "expiresAt") ?? 0
+            attempts: cn.client.u64_at(p, "remainingAttempts") ?? 0
+        })
+    }
+    if list_at(v, if tg { "pairedChats" } else { "pairedChannels" }) is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(c) = list.at_view(i) else { continue }
+            let team = text_at(c, "teamName")
+            s.chats.push(Chat {
+                id: text_at(c, if tg { "chatId" } else { "channelId" })
+                title: text_at(c, if tg { "title" } else if k == .Discord { "name" } else { "label" })
+                username: text_at(c, "username")
+                form: text_at(c, if tg { "chatType" } else { "channelType" })
+                by: text_at(c, "pairedByUserId")
+                by_name: text_at(c, "pairedByUsername")
+                team: if team.is_empty() { text_at(c, "teamId") } else { move team }
+            })
+        }
+    }
+    if list_at(v, "bindings") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(b) = list.at_view(i) else { continue }
+            s.bindings.push(Binding {
+                thread: text_at(b, "threadId")
+                place: text_at(b, if tg { "chatId" } else { "channelId" })
+                sub: text_at(b, if tg { "messageThreadId" } else { "threadTs" })
+                label: text_at(b, if tg { "topicName" } else { "threadLabel" })
+            })
+        }
+    }
+    s
+}
+
+pub fn status(b: cn.client.Backend, k: Kind) -> Status needs { cn.client.Api } fails { cn.client.Error } {
+    parse_status(k, cn.client.ask_json(b, cn.client.get(route(k, "status")).max(MAX_BYTES))?)?
+}
+
+pub fn threads(b: cn.client.Backend) -> Vec<Thread> needs { cn.client.Api } fails { cn.client.Error } {
+    let v = cn.client.ask_json(b, cn.client.get("api/direct"))?
+    let .Some(list) = v.get_view("threads") else { fail cn.client.invalid("invalid thread list") }
+    let out: Vec<Thread> = []
+    for i in 0..list.len() {
+        let .Some(t) = list.at_view(i) else { continue }
+        out.push(Thread { id: text_at(t, "id"), title: text_at(t, "title"), label: text_at(t, "label") })
+    }
+    out
+}
+
+pub fn send(b: cn.client.Backend, k: Kind, call: Call) -> Answer needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.Request { method: call.method, path: call.path.clone() }.max(MAX_BYTES)
+    if !call.body.is_empty() { r = r.json(call.body) }
+    let reply = cn.client.ask(b, r)?
+    if call.expect == .Nothing { return .Done }
+    let v = reply.json()?
+    match call.expect {
+        .Status => .Status(parse_status(k, v)?)
+        .Challenge => {
+            let code = text_at(v, "code")
+            let .Some(expires) = cn.client.u64_at(v, "expiresAt") else { fail cn.client.invalid("invalid pairing challenge") }
+            let .Some(status) = v.get_view("status") else { fail cn.client.invalid("invalid pairing challenge") }
+            if code.is_empty() { fail cn.client.invalid("invalid pairing challenge") }
+            .Challenge { code, expires, status: parse_status(k, status)? }
+        }
+        .Receipt => {
+            let place = text_at(v, if k == .Telegram { "chatId" } else { "channelId" })
+            if place.is_empty() { fail cn.client.invalid("invalid test receipt") }
+            .Receipt { place, sub: text_at(v, if k == .Telegram { "messageThreadId" } else { "threadTs" }) }
+        }
+        .Nothing => .Done
+    }
+}
