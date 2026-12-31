@@ -1,0 +1,412 @@
+/// Settings  SideCars: local web servers the server proxies under `/sidecars/<id>/`.
+namespace cn.app.settings.sidecars
+
+pub struct Draft {
+    pub name: str = ""
+    pub port: str = "3000"
+    pub insecure: bool = false
+    pub preserve: bool = false
+}
+
+pub struct Input { pub name: str, pub port: u16, pub insecure: bool, pub preserve: bool }
+
+/// What a write meant to do.
+pub enum Op {
+    /// `id` is empty for a new one.
+    Save { id: str, input: Input }
+    Delete { id: str }
+}
+
+/// A write whose answer was lost: nothing else is written until a later read shows its effect.
+pub struct Unsure {
+    pub op: Op
+    pub draft_rev: u64
+    /// The read that may settle it; 0 before one could start.
+    pub waiting: u64 = 0
+    /// Set once that read showed nothing: only a later one is looked at.
+    pub missed: bool = false
+}
+
+pub struct State {
+    pub cache: Cache = Cache {}
+    pub draft: Draft = Draft {}
+    pub editing: str = ""
+    /// The draft as the edit started.
+    pub clean: Draft = Draft {}
+    /// Changes of the draft: an answer only clears the form it was sent from.
+    pub rev: u64 = 0
+    pub form_error: Option<str> = .None
+    pub action_error: Option<str> = .None
+    pub writing: Option<(Op, u64)> = .None
+    pub unsure: Option<Unsure> = .None
+    /// The window shows this computer's own server: only it has the direct HTTPS switch.
+    pub own_server: bool = true
+    pub direct_https: Option<bool> = .None
+    pub https_pending: bool = false
+}
+
+pub enum Outcome {
+    Saved { row: cn.client.sidecars.SideCar }
+    Deleted { id: str }
+    Refused { why: str }
+    Lost { why: str }
+}
+
+pub enum Msg {
+    Refresh
+    Loaded { seq: u64, items: Vec<cn.client.sidecars.SideCar>, complete: bool, error: Option<str> }
+    Changed { id: str, row: Option<cn.client.sidecars.SideCar> }
+    Name { text: str }
+    Port { text: str }
+    Https { on: bool }
+    Preserve { on: bool }
+    Submit
+    Edit { id: str }
+    CancelEdit
+    Delete { id: str }
+    Written { outcome: Outcome }
+    Direct { on: Option<bool> }
+    ToggleDirect
+}
+
+pub enum Job {
+    Read { seq: u64 }
+    Write { op: Op }
+    ReadDirect
+    SetDirect { on: bool }
+}
+
+pub fn State.busy(s: State) -> bool { s.writing.is_some() }
+
+/// No write may start: one is running or its outcome is unknown.
+pub fn State.blocked(s: State) -> bool { s.writing.is_some() || s.unsure.is_some() }
+
+priv fn same_draft(a: Draft, b: Draft) -> bool {
+    a.name == b.name && a.port == b.port && a.insecure == b.insecure && a.preserve == b.preserve
+}
+
+priv fn Draft.clone_draft(d: Draft) -> Draft { Draft { name: d.name.clone(), port: d.port.clone(), insecure: d.insecure, preserve: d.preserve } }
+
+priv fn reset_form(mut s: State) {
+    s.draft = Draft {}
+    s.editing = ""
+    s.form_error = .None
+    s.rev += 1
+}
+
+priv fn dirty(s: State) -> bool { !s.editing.is_empty() && !same_draft(s.draft, s.clean) }
+
+priv fn read(mut s: State, force: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.cache.want(force) is .Some(seq) { fx.run(.Read { seq }) }
+}
+
+/// The deleted one was being edited: a clean form is emptied, a changed one stays as a new entry.
+priv fn gone(mut s: State, id: str, rev: u64) {
+    if s.editing == id {
+        if rev == s.rev && !dirty(s) {
+            reset_form(mut s)
+        } else {
+            s.editing = ""
+            s.form_error = .Some("sidecars.open.notFound")
+            s.rev += 1
+        }
+    }
+    s.action_error = .None
+}
+
+/// Whether the list shows what the write meant.
+priv fn confirmed(items: [cn.client.sidecars.SideCar], op: Op) -> bool {
+    match op {
+        .Save { id, input } => {
+            let target = if id.is_empty() { cn.client.sidecars.derive_id(input.name) ?? "" } else { id.clone() }
+            for x in items {
+                if x.id == target && x.name == input.name && x.port == input.port && x.insecure == input.insecure && (x.prefix_mode == .Preserve) == input.preserve { return true }
+            }
+            false
+        }
+        .Delete { id } => {
+            for x in items { if x.id == id { return false } }
+            true
+        }
+    }
+}
+
+priv fn reconcile(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(u) = std.mem.replace(mut s.unsure, .None) else { return }
+    let settled = u.waiting > 0 && (if u.missed { s.cache.ok_seq > u.waiting } else { s.cache.ok_seq >= u.waiting })
+    if settled {
+        if confirmed(s.cache.items, u.op) {
+            match u.op {
+                .Save { .. } => if u.draft_rev == s.rev { reset_form(mut s) }
+                .Delete { id } => gone(mut s, id, u.draft_rev)
+            }
+            s.form_error = if s.form_error == .Some("rune.connect_error") { .None } else { s.form_error.clone() }
+            s.action_error = .None
+            return
+        }
+        // A later read can still race a delayed commit: the barrier stays.
+        if u.op is .Save { .. } { s.form_error = .Some("rune.connect_error") } else { s.action_error = .Some("rune.connect_error") }
+        u.waiting = s.cache.ok_seq
+        u.missed = true
+    } else if u.waiting > 0 && !u.missed && s.cache.failed_seq >= u.waiting {
+        u.waiting = s.cache.failed_seq
+        u.missed = true
+    } else if u.waiting == 0 && !s.cache.loading {
+        if s.cache.want(true) is .Some(seq) {
+            u.waiting = seq
+            fx.run(.Read { seq })
+        }
+    }
+    s.unsure = .Some(u)
+}
+
+priv fn submit(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.blocked() { return }
+    let name: str = s.draft.name.trim().clone()
+    let parsed: Option<u64> = try std.num.parse_u64(s.draft.port.trim())
+    let port = parsed ?? 0
+    if name.is_empty() || port == 0 || port > 65535 || (s.editing.is_empty() && cn.client.sidecars.derive_id(name) is .None) {
+        s.form_error = .Some("sidecars.form.validation")
+        return
+    }
+    let id = s.editing.clone()
+    let input = Input { name, port: port.to_u16(), insecure: s.draft.insecure, preserve: s.draft.preserve }
+    s.form_error = .None
+    write(mut s, .Save { id, input }, mut fx)
+}
+
+priv fn copy_op(op: Op) -> Op {
+    match op {
+        .Save { id, input } => .Save { id: id.clone(), input: Input { name: input.name.clone(), port: input.port, insecure: input.insecure, preserve: input.preserve } }
+        .Delete { id } => .Delete { id: id.clone() }
+    }
+}
+
+priv fn write(mut s: State, move op: Op, mut fx: cn.app.Fx<Msg, Job>) {
+    s.writing = .Some((copy_op(op), s.rev))
+    fx.run(.Write { op })
+}
+
+priv fn written(mut s: State, move outcome: Outcome, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some((op, rev)) = std.mem.replace(mut s.writing, .None) else { return }
+    match move outcome {
+        // Never sent or refused: nothing to read back.
+        .Refused { why } => if op is .Save { .. } { s.form_error = .Some(why) } else { s.action_error = .Some(why) }
+        .Saved { row } => {
+            s.cache.upsert(move row)
+            if rev == s.rev { reset_form(mut s) }
+            // The running read may predate the write.
+            if s.cache.loading { read(mut s, true, mut fx) }
+        }
+        .Deleted { id } => {
+            s.cache.remove(id)
+            if s.cache.loading { read(mut s, true, mut fx) }
+            gone(mut s, id, rev)
+        }
+        .Lost { why } => {
+            if op is .Save { .. } { s.form_error = .Some(why) } else { s.action_error = .Some(why) }
+            s.unsure = .Some(Unsure { op: copy_op(op), draft_rev: rev })
+            reconcile(mut s, mut fx)
+        }
+    }
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => read(mut s, true, mut fx)
+        .Loaded { seq, items, complete, error } => {
+            if s.cache.settle(seq, move items, complete, move error) is .Some(next) { fx.run(.Read { seq: next }) }
+            reconcile(mut s, mut fx)
+        }
+        .Changed { id, row } => s.cache.changed(id, move row)
+        .Name { text } => {
+            s.draft.name = text
+            s.form_error = .None
+            s.rev += 1
+        }
+        .Port { text } => {
+            s.draft.port = text
+            s.form_error = .None
+            s.rev += 1
+        }
+        .Https { on } => {
+            s.draft.insecure = !on
+            s.rev += 1
+        }
+        .Preserve { on } => {
+            s.draft.preserve = on
+            s.rev += 1
+        }
+        .Submit => submit(mut s, mut fx)
+        .Edit { id } => for x in s.cache.items {
+            if x.id != id { continue }
+            let draft = Draft { name: x.name.clone(), port: "${x.port}", insecure: x.insecure, preserve: x.prefix_mode == .Preserve }
+            s.clean = draft.clone_draft()
+            s.draft = draft
+            s.editing = id.clone()
+            s.form_error = .None
+            s.action_error = .None
+            s.rev += 1
+        }
+        .CancelEdit => reset_form(mut s)
+        .Delete { id } => if !s.blocked() {
+            s.action_error = .None
+            write(mut s, .Delete { id }, mut fx)
+        }
+        .Written { outcome } => written(mut s, move outcome, mut fx)
+        .Direct { on } => {
+            s.https_pending = false
+            if on is .Some(_) { s.direct_https = on }
+        }
+        .ToggleDirect => if s.own_server && !s.https_pending && s.direct_https is .Some(on) {
+            s.https_pending = true
+            fx.run(.SetDirect { on: !on })
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            read(mut s, true, mut fx)
+            if s.own_server { fx.run(.ReadDirect) }
+        }
+        .Server { topic, data, .. } => match topic {
+            "sidecar.updated" => if data.get_view("sidecar") is .Some(v) && cn.client.sidecars.parse(v) is .Some(row) {
+                s.cache.changed(row.id, .Some(row.clone()))
+            }
+            "sidecar.removed" => if cn.client.str_at(data, "sidecarId") is .Some(id) && !id.trim().is_empty() {
+                s.cache.changed(id.trim(), .None)
+            }
+            "storage.configChanged" => if s.own_server && !s.https_pending { fx.run(.ReadDirect) }
+            _ => ()
+        }
+        _ => ()
+    }
+}
+
+/// The base path a sidecar with this draft would get.
+priv fn base_path(s: State) -> str {
+    let id = if !s.editing.is_empty() { s.editing.clone() } else { cn.client.sidecars.derive_id(s.draft.name) ?? "your-sidecar" }
+    "/sidecars/$id"
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let free = !s.busy()
+    cn.app.settings.remote.card(mut v, t, "form") { mut v =>
+        cn.app.settings.remote.title(mut v, t, "title", t.tr("settings.section.sidecars.title"))
+        cn.app.settings.remote.line(mut v, t, "name-label", t.tr("sidecars.form.name"))
+        cn.app.settings.remote.field(mut v, t, "name", t.tr("sidecars.form.name"), s.draft.name, free) { move text => Msg.Name { text } }
+        cn.app.settings.remote.note(mut v, t, "base", "${t.tr("sidecars.basePath")}: ${base_path(s)}")
+        cn.app.settings.remote.line(mut v, t, "port-label", t.tr("sidecars.form.port"))
+        cn.app.settings.remote.field(mut v, t, "port", "3000", s.draft.port, free) { move text => Msg.Port { text } }
+        cn.app.settings.remote.note(mut v, t, "host", "127.0.0.1")
+        v.row("protocol", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.app.settings.remote.line(mut v, t, "label", t.tr("sidecars.form.protocol"))
+            choice(mut v, t, "https", t.tr("sidecars.form.protocol.https"), !s.draft.insecure, free, .Https { on: true })
+            choice(mut v, t, "http", t.tr("sidecars.form.protocol.http"), s.draft.insecure, free, .Https { on: false })
+        }
+        v.row("prefix", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.app.settings.remote.line(mut v, t, "label", t.tr("sidecars.form.prefixMode"))
+            choice(mut v, t, "strip", t.tr("sidecars.form.prefixMode.strip"), !s.draft.preserve, free, .Preserve { on: false })
+            choice(mut v, t, "preserve", t.tr("sidecars.form.prefixMode.preserve"), s.draft.preserve, free, .Preserve { on: true })
+        }
+        cn.app.settings.remote.note(mut v, t, "prefix-help", t.tr("sidecars.form.prefixMode.help"))
+        if s.form_error is .Some(e) { cn.app.settings.remote.problem(mut v, t, "error", t.tr(e)) }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            let label = t.tr(if s.editing.is_empty() { "sidecars.form.add" } else { "folderSelection.servers.dialog.save" })
+            cn.app.settings.remote.button(mut v, t, "submit", label, .Primary, !s.blocked(), .Submit)
+            if !s.editing.is_empty() {
+                cn.app.settings.remote.button(mut v, t, "cancel", t.tr("folderSelection.servers.dialog.cancel"), .Plain, free, .CancelEdit)
+            }
+        }
+    }
+    cn.app.settings.remote.card(mut v, t, "list") { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.col("title", ui.Box.fill()) { mut v => cn.app.settings.remote.title(mut v, t, "text", t.tr("sidecars.settings.listTitle")) }
+            cn.app.settings.remote.button(mut v, t, "refresh", t.tr("sidecars.refresh"), .Plain, !s.cache.loading, .Refresh)
+        }
+        if s.action_error is .Some(e) {
+            cn.app.settings.remote.problem(mut v, t, "action-error", t.tr(e))
+        } else if s.cache.error is .Some(e) {
+            cn.app.settings.remote.problem(mut v, t, "read-error", t.tr(e))
+        }
+        if s.cache.items.is_empty() {
+            cn.app.settings.remote.note(mut v, t, "empty", t.tr(if s.cache.loading { "sidecars.picker.loading" } else { "sidecars.settings.empty" }))
+        }
+        for x in s.cache.items {
+            v.row(x.id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("what", ui.Box.fill()) { mut v =>
+                    cn.app.settings.remote.line(mut v, t, "name", x.name)
+                    let mode = t.tr(if x.prefix_mode == .Preserve { "sidecars.form.prefixMode.preserve" } else { "sidecars.form.prefixMode.strip" })
+                    cn.app.settings.remote.note(mut v, t, "url", "${if x.insecure { "http" } else { "https" }}://127.0.0.1:${x.port}")
+                    cn.app.settings.remote.note(mut v, t, "path", "${t.tr("sidecars.basePath")}: /sidecars/${x.id} · $mode")
+                    cn.app.settings.remote.note(mut v, t, "status", t.tr(if x.running { "sidecars.status.running" } else { "sidecars.status.stopped" }))
+                }
+                let mine = if s.writing is .Some((.Delete { id }, _)) { id == x.id } else { false }
+                cn.app.settings.remote.button(mut v, t, "edit", t.tr("hotkeys.edit"), .Plain, free && !mine, .Edit { id: x.id.clone() })
+                cn.app.settings.remote.button(mut v, t, "delete", t.tr("settings.appearance.colorScheme.custom.delete"), .Danger, !s.blocked(), .Delete { id: x.id.clone() })
+            }
+        }
+    }
+    if s.own_server && s.direct_https is .Some(on) {
+        cn.app.settings.remote.card(mut v, t, "direct") { mut v =>
+            cn.app.settings.remote.switch(mut v, t, "switch", t.tr("sidecars.directHttps.title"), on, !s.https_pending, .ToggleDirect)
+            cn.app.settings.remote.note(mut v, t, "info", t.tr("sidecars.directHttps.info"))
+        }
+    }
+}
+
+priv fn choice(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, on: bool, enabled: bool, move msg: Msg) {
+    cn.app.settings.remote.button(mut v, t, key, name, if on { .Primary } else { .Plain }, enabled, move msg)
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { seq } => {
+            try {
+                let c = cn.client.sidecars.catalog(b)?
+                let complete = c.complete
+                tell(.Loaded { seq, items: [x.clone() for x in c.items], complete, error: .None })
+            } catch { e => tell(.Loaded { seq, items: [], complete: false, error: .Some(cn.client.sidecars.refusal_message(e)) }) }
+        }
+        .Write { op } => tell(.Written { outcome: run_write(b, move op) })
+        .ReadDirect => tell(.Direct { on: direct(b) })
+        .SetDirect { on } => {
+            let body = cn.client.value.with(cn.client.value.object(), "sidecarsOverDirectHttps", .Bool(on))
+            let r = cn.client.patch(cn.client.settings.Owner.Server.patch_url(b.base, false)).json(body.encode())
+            let answer = try cn.client.ask(b, r)
+            tell(.Direct { on: if answer is .Ok(_) { .Some(on) } else { direct(b) } })
+        }
+    }
+}
+
+priv fn direct(b: cn.client.Backend) -> Option<bool> needs { cn.client.Api } {
+    let r = cn.client.get(cn.client.settings.Owner.Server.read_url(b.base))
+    let answer = try cn.client.ask_json(b, r)
+    if answer is .Ok(v) { .Some(cn.client.bool_at(v, "sidecarsOverDirectHttps") == .Some(true)) } else { .None }
+}
+
+priv fn run_write(b: cn.client.Backend, move op: Op) -> Outcome needs { cn.client.Api } {
+    try {
+        match move op {
+            .Save { id, input } => {
+                let body = cn.client.sidecars.Input {
+                    name: input.name.clone(), port: input.port, insecure: input.insecure,
+                    prefix_mode: if input.preserve { .Preserve } else { .Strip },
+                }
+                let row = if id.is_empty() { cn.client.sidecars.create(b, body)? } else { cn.client.sidecars.update(b, id, body)? }
+                .Saved { row: row.clone() }
+            }
+            .Delete { id } => {
+                cn.client.sidecars.remove(b, id)?
+                .Deleted { id }
+            }
+        }
+    } catch {
+        e => if cn.client.sidecars.refused(e) { .Refused { why: cn.client.sidecars.refusal_message(e) } } else { .Lost { why: cn.client.sidecars.refusal_message(e) } }
+    }
+}

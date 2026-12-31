@@ -1,0 +1,88 @@
+namespace cn.app.settings.sidecars
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) } }
+
+priv fn say(mut s: State, move msg: Msg) -> Vec<Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), move msg, mut fx)
+    let cn.app.Fx { jobs, .. } = move fx
+    jobs
+}
+
+priv fn car(id: str, port: u16, updated_at: str) -> cn.client.sidecars.SideCar {
+    cn.client.sidecars.SideCar {
+        id: id.clone(), name: id.clone(), port, insecure: false, prefix_mode: .Strip,
+        running: true, created_at: "t", updated_at: updated_at.clone(),
+    }
+}
+
+priv fn loaded(seq: u64, move items: Vec<cn.client.sidecars.SideCar>) -> Msg { .Loaded { seq, items, complete: true, error: .None } }
+
+priv fn ports(s: State) -> Vec<u16> { [x.port for x in s.cache.items] }
+
+test "an event before the first answer lists nothing; events during a read win when newer" {
+    let s = State {}
+    let _ = say(mut s, .Changed { id: "docs", row: .Some(car("docs", 1, "t1")) })
+    assert !s.cache.loaded && s.cache.items.is_empty()
+
+    let jobs = say(mut s, .Refresh)
+    assert jobs[0] is .Read { seq: 1 }
+    let _ = say(mut s, .Changed { id: "newer", row: .Some(car("newer", 2, "t2")) })
+    let _ = say(mut s, .Changed { id: "stale", row: .Some(car("stale", 2, "t1")) })
+    let _ = say(mut s, .Changed { id: "gone", row: .None })
+    assert s.cache.listed() is .None
+    let _ = say(mut s, loaded(1, [car("gone", 1, "t1"), car("newer", 1, "t1"), car("stale", 1, "t1")]))
+    assert [x.id.clone() for x in s.cache.items] == ["newer", "stale"]
+    assert ports(s) == [2, 1]
+    assert s.cache.listed() is .Some(_)
+}
+
+test "a lost write blocks until a later read shows it, and keeps a newer draft" {
+    let s = State {}
+    let _ = say(mut s, .Refresh)
+    let _ = say(mut s, loaded(1, []))
+    let _ = say(mut s, .Name { text: "Docs" })
+    let jobs = say(mut s, .Submit)
+    assert jobs[0] is .Write { op: .Save { .. } }
+    let jobs = say(mut s, .Written { outcome: .Lost { why: "rune.connect_error" } })
+    assert jobs[0] is .Read { seq: 2 }
+    assert s.blocked() && say(mut s, .Submit).is_empty()
+
+    // Not there yet: the barrier stays for a later read.
+    let _ = say(mut s, loaded(2, []))
+    assert s.blocked() && s.form_error == .Some("rune.connect_error")
+
+    let _ = say(mut s, .Name { text: "Other" })
+    let _ = say(mut s, .Refresh)
+    let row = cn.client.sidecars.SideCar {
+        id: "docs", name: "Docs", port: 3000, insecure: false, prefix_mode: .Strip,
+        running: true, created_at: "t", updated_at: "t",
+    }
+    let _ = say(mut s, loaded(3, [row]))
+    assert !s.blocked() && s.draft.name == "Other" && s.form_error == .None
+}
+
+test "a refused write reads nothing back; an answered one empties the form it was sent from" {
+    let s = State {}
+    let _ = say(mut s, .Name { text: "Docs" })
+    let _ = say(mut s, .Port { text: "70000" })
+    assert say(mut s, .Submit).is_empty() && s.form_error == .Some("sidecars.form.validation")
+    let _ = say(mut s, .Port { text: "4000" })
+    let _ = say(mut s, .Submit)
+    assert say(mut s, .Written { outcome: .Refused { why: "sidecars.error.duplicate" } }).is_empty()
+    assert !s.blocked() && s.draft.name == "Docs"
+    let _ = say(mut s, .Submit)
+    let _ = say(mut s, .Written { outcome: .Saved { row: car("docs", 4000, "t") } })
+    assert s.draft.name.is_empty() && s.cache.items.len() == 1
+}
+
+test "deleting the entry being edited keeps a changed form as a new one" {
+    let s = State {}
+    let _ = say(mut s, .Refresh)
+    let _ = say(mut s, loaded(1, [car("docs", 4000, "t")]))
+    let _ = say(mut s, .Edit { id: "docs" })
+    let _ = say(mut s, .Port { text: "4001" })
+    let _ = say(mut s, .Delete { id: "docs" })
+    let _ = say(mut s, .Written { outcome: .Deleted { id: "docs" } })
+    assert s.editing.is_empty() && s.draft.port == "4001" && s.form_error == .Some("sidecars.open.notFound")
+}

@@ -1,0 +1,96 @@
+/// The server's SideCars as last read, kept current by its events.
+namespace cn.app.settings.sidecars
+
+pub struct Cache {
+    pub items: Vec<cn.client.sidecars.SideCar> = []
+    pub loaded: bool = false
+    pub loading: bool = false
+    /// The last read failed or was partial: nothing reads again until asked.
+    pub parked: bool = false
+    pub error: Option<str> = .None
+    /// Number of the last read started, of the last complete one and of the last failed one.
+    pub seq: u64 = 0
+    pub ok_seq: u64 = 0
+    pub failed_seq: u64 = 0
+    /// Last event per id during a read: it wins over an older row of the answer.
+    pub events: Vec<(str, Option<cn.client.sidecars.SideCar>)> = []
+    /// A forced read asked while one was running.
+    pub trailing: bool = false
+}
+
+pub fn Cache.upsert(mut c: Cache, move s: cn.client.sidecars.SideCar) {
+    if c.items.find_index({ x => x.id == s.id }) is .Some(i) { c.items[i] = s } else { c.items.push(s) }
+    c.items.sort_by { (a, b) -> std.Ordering => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+}
+
+pub fn Cache.remove(mut c: Cache, id: str) { c.items.retain { x => x.id != id } }
+
+/// The number of the read to run now, if one is due.
+pub fn Cache.want(mut c: Cache, force: bool) -> Option<u64> {
+    if c.loading {
+        if force { c.trailing = true }
+        return .None
+    }
+    if (c.loaded || c.parked) && !force { return .None }
+    .Some(c.start())
+}
+
+priv fn Cache.start(mut c: Cache) -> u64 {
+    c.loading = true
+    c.parked = false
+    c.error = .None
+    c.trailing = false
+    c.events = []
+    c.seq += 1
+    c.seq
+}
+
+/// A change the server announced; `.None` means removed.
+pub fn Cache.changed(mut c: Cache, id: str, move s: Option<cn.client.sidecars.SideCar>) {
+    if c.loading {
+        c.events.retain { e => e.0 != id }
+        c.events.push((id.clone(), s.clone()))
+    }
+    // Before the first answer the list means nothing.
+    if !c.loaded { return }
+    match move s {
+        .Some(row) => c.upsert(move row)
+        .None => c.remove(id)
+    }
+}
+
+/// Takes the answer of read `seq`. Returns the number of the read asked for meanwhile.
+pub fn Cache.settle(mut c: Cache, seq: u64, move items: Vec<cn.client.sidecars.SideCar>, complete: bool, move error: Option<str>) -> Option<u64> {
+    if seq != c.seq || !c.loading { return .None }
+    c.loading = false
+    let events = std.mem.replace(mut c.events, [])
+    if c.trailing { return .Some(c.start()) }
+    if error is .Some(e) {
+        c.parked = true
+        c.error = .Some(e.clone())
+        c.failed_seq = seq
+        return .None
+    }
+    c.items = items
+    c.loaded = true
+    // Partial rows are shown, but cannot settle a write or prune anything.
+    c.parked = !complete
+    if complete { c.ok_seq = seq } else { c.failed_seq = seq }
+    for e in events {
+        if e.1 is .Some(row) {
+            // Fixed-width UTC stamps; on a tie the list wins, an older event may still be coming.
+            if c.items.find_index({ x => x.id == row.id && std.text.cmp(x.updated_at, row.updated_at) != .Less }) is .None {
+                c.upsert(row.clone())
+            }
+        } else {
+            c.remove(e.0)
+        }
+    }
+    .None
+}
+
+/// The list, once a complete read settled and none is running.
+pub fn Cache.listed(c: Cache) -> Option<Vec<cn.client.sidecars.SideCar>> {
+    if !c.loaded || c.loading || c.parked || c.ok_seq == 0 { return .None }
+    .Some([x.clone() for x in c.items])
+}
