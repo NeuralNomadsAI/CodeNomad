@@ -1,0 +1,26 @@
+namespace cn.client.slack
+
+test "Slack settings send only what changed and refuse bad targets" {
+    let status_text = r#"{"configured":true,"enabled":true,"running":true,"maskedBotToken":"xoxb-***","autoMirrorNewThreads":false,"bindings":[{"threadId":"dth_1","channelId":"D01234567","threadTs":"1700000000.000100","createdAt":1}]}"#
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: status_text.into_bytes().view_of().to_vec() })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let got = update_config(b, UpdateConfigRequest { enabled: .Some(true), default_channel_id: .Some(.None) })?
+        assert got.masked_bot_token == .Some("xoxb-***") && got.paired_channels.is_empty()
+        let _ = set_binding(b, "dth_1", SetBindingRequest { channel_id: "D01234567", thread_ts: .Some("1700000000.000100") })?
+        for bad in [
+            SetBindingRequest { channel_id: "D01234567", thread_ts: .Some("1700000000.000100"), create_thread: .Some(true) },
+            SetBindingRequest { channel_id: "../bad" },
+            SetBindingRequest { channel_id: "D01234567", thread_ts: .Some("not-a-ts") },
+            SetBindingRequest { channel_id: "D01234567", thread_ts: .Some("1.2.3") },
+        ] {
+            assert try { set_binding(b, "dth_1", bad)? } is .Err(_)
+        }
+        assert try { unpair_channel(b, "C1234567")? } is .Err(_)
+        assert try { send_test(b, TestMessageRequest { thread_id: .Some("../bad") })? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].body == .Json(r#"{"enabled":true,"defaultChannelId":null}"#)
+        assert sent[1].body == .Json(r#"{"channelId":"D01234567","threadTs":"1700000000.000100"}"#)
+    }
+}

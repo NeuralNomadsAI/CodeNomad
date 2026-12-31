@@ -1,0 +1,146 @@
+/// The server's Discord bridge (`/api/discord/*`).
+namespace cn.client.discord
+
+pub const REPLY_BYTES: u64 = 262144
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PairedChannel {
+    pub channel_id: str,
+    pub channel_type: str,
+    pub guild_id: Option<str>,
+    pub name: Option<str>,
+    pub paired_by_user_id: str,
+    pub paired_by_username: Option<str>,
+    pub paired_at: u64,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ThreadBinding { pub thread_id: str, pub channel_id: str, pub created_at: u64 }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PairingPreview { pub expires_at: u64, pub remaining_attempts: u8 }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DiscordStatus {
+    pub configured: bool,
+    pub enabled: bool,
+    pub running: bool,
+    pub bot_id: Option<str>,
+    pub bot_username: Option<str>,
+    pub masked_token: Option<str>,
+    pub auto_mirror_new_threads: bool,
+    pub default_channel_id: Option<str>,
+    pub active_pairing: Option<PairingPreview>,
+    @std.Json(default) pub paired_channels: Vec<PairedChannel>,
+    @std.Json(default) pub bindings: Vec<ThreadBinding>,
+    pub last_error: Option<str>,
+    pub last_event_at: Option<u64>,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PairingChallenge { pub code: str, pub expires_at: u64, pub status: DiscordStatus }
+
+/// Only what is set is sent; `default_channel_id: .Some(.None)` clears it.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct UpdateConfigRequest {
+    @std.Json(omit_empty) pub bot_token: Option<str> = .None,
+    @std.Json(omit_empty) pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty) pub auto_mirror_new_threads: Option<bool> = .None,
+    @std.Json(omit_empty) pub default_channel_id: Option<Option<str>> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SetBindingRequest { pub channel_id: str }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TestMessageRequest {
+    @std.Json(omit_empty) pub thread_id: Option<str> = .None,
+    @std.Json(omit_empty) pub channel_id: Option<str> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TestMessageResponse { pub ok: bool, pub channel_id: str, pub message_id: str }
+
+/// A snowflake: up to 22 digits, above zero and within 64 bits.
+fn valid_channel_id(id: str) -> bool {
+    let digits = id.trim()
+    if digits.is_empty() || digits.len() > 22 { return false }
+    for i in 0..digits.len() {
+        if !std.text.is_ascii_digit(digits.byte(i)) { return false }
+    }
+    let value: Option<u64> = try std.num.parse_u64(digits)
+    (value ?? 0) > 0
+}
+
+fn refused() -> cn.client.Error { cn.client.invalid("Invalid Discord request") }
+
+fn binding_path(thread: str) -> str fails { cn.client.Error } {
+    if !cn.client.direct.valid_thread_id(thread) { fail refused() }
+    "api/discord/bindings/$thread"
+}
+
+fn status_of(b: cn.client.Backend, move r: cn.client.Request) -> DiscordStatus needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.ask(b, r.max(REPLY_BYTES))?.decode<DiscordStatus>()?
+}
+
+pub fn status(b: cn.client.Backend) -> DiscordStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.get("api/discord/status"))?
+}
+
+pub fn update_config(
+    b: cn.client.Backend,
+    request: UpdateConfigRequest,
+) -> DiscordStatus needs { cn.client.Api } fails { cn.client.Error } {
+    if request.default_channel_id is .Some(.Some(channel)) && !valid_channel_id(channel) { fail refused() }
+    status_of(b, cn.client.put("api/discord/config").json(std.json.encode(request)))?
+}
+
+pub fn delete_config(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.delete("api/discord/config"))?
+}
+
+pub fn create_pairing(b: cn.client.Backend) -> PairingChallenge needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.ask(b, cn.client.post("api/discord/pairing").max(REPLY_BYTES))?.decode<PairingChallenge>()?
+}
+
+pub fn cancel_pairing(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.delete("api/discord/pairing"))?
+}
+
+pub fn unpair_channel(b: cn.client.Backend, channel: str) -> DiscordStatus needs { cn.client.Api } fails { cn.client.Error } {
+    if !valid_channel_id(channel) { fail refused() }
+    status_of(b, cn.client.delete("api/discord/channels/${channel.trim()}"))?
+}
+
+pub fn set_binding(
+    b: cn.client.Backend,
+    thread: str,
+    request: SetBindingRequest,
+) -> DiscordStatus needs { cn.client.Api } fails { cn.client.Error } {
+    let path = binding_path(thread)?
+    if !valid_channel_id(request.channel_id) { fail refused() }
+    status_of(b, cn.client.put(path).json(std.json.encode(request)))?
+}
+
+pub fn remove_binding(b: cn.client.Backend, thread: str) -> DiscordStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.delete(binding_path(thread)?))?
+}
+
+pub fn send_test(
+    b: cn.client.Backend,
+    request: TestMessageRequest,
+) -> TestMessageResponse needs { cn.client.Api } fails { cn.client.Error } {
+    if request.thread_id is .Some(thread) && !cn.client.direct.valid_thread_id(thread) { fail refused() }
+    if request.channel_id is .Some(channel) && !valid_channel_id(channel) { fail refused() }
+    let call = cn.client.post("api/discord/test").json(std.json.encode(request)).max(REPLY_BYTES)
+    cn.client.ask(b, call)?.decode<TestMessageResponse>()?
+}

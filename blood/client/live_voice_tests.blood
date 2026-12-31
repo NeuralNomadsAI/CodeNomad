@@ -1,0 +1,53 @@
+namespace cn.client.live_voice
+
+test "a start clips its context to the gateway's UTF-16 budget" {
+    let a = "a".repeat(254)
+    let b = "b".repeat(255)
+    let start: ClientMessage = .Start(.Conversation {
+        context: Context { project: "demo", branch: "$b🚀!", title: "$a🚀!", status: "idle" },
+        memory: .None,
+    })
+    assert start.encode() == "{\"type\":\"start\",\"context\":{\"project\":\"demo\",\"branch\":\"$b\",\"worktree\":\"\",\"title\":\"$a🚀\",\"status\":\"idle\"}}"
+    let direct: ClientMessage = .Start(.Direct { conversation: .Some(.Some("ses_9")), memory: .Some("Assistant: Ready") })
+    assert direct.encode() == r#"{"type":"start","scope":"direct","conversation":"ses_9","memory":"Assistant: Ready"}"#
+    let none: ClientMessage = .Resume { start: .Direct { conversation: .Some(.None), memory: .None }, history: "h" }
+    assert none.encode() == r#"{"type":"start","scope":"direct","conversation":null,"history":"h"}"#
+    let cut: ClientMessage = .Truncate { item_id: "i", content_index: 0, audio_end_ms: 5 }
+    assert cut.encode() == r#"{"type":"truncate","itemId":"i","contentIndex":0,"audioEndMs":5}"#
+}
+
+test "only what the engine's gateway sends is read" {
+    assert parse_server_message(.GeminiLive, r#"{"type":"ready","inputRate":16000,"outputRate":24000}"#)
+        == .Some(.Ready { input_rate: 16000, output_rate: 24000 })
+    let call = r#"{"type":"tool-call","id":"call_1","name":"send_to_agent","arguments":{"text":"run tests"}}"#
+    assert parse_server_message(.GeminiLive, call)
+        == .Some(.ToolCall { id: "call_1", response_id: .None, tool: .SendToAgent { text: "run tests" } })
+    assert parse_server_message(.GeminiLive, r#"{"type":"waiting","active":true}"#) == .Some(.Waiting { active: true })
+    for bad in [r#"{"type":"tool-call","id":"call_1","name":"get_session_status","arguments":{}}"#,
+        r#"{"type":"waiting"}"#, r#"{"type":"ready","inputRate":16000,"outputRate":24000}"#,
+        r#"{"type":"turn-complete","thinking":true}"#, r#"{"type":"thinking","responseId":"a b"}"#, "no"] {
+        assert parse_server_message(.OpenAiRealtime, bad) is .None
+    }
+    assert CloseReason.from_close_frame(4000, "unconfigured") == .Unconfigured
+    assert CloseReason.from_close_frame(1000, "stopped") == .Stopped
+    assert parse_dictation_event(r#"{"type":"partial","text":"hi"}"#) == .Some(.Partial { text: "hi" })
+}
+
+fn drained(commands: std.sync.Channel<Command>) -> Vec<str> {
+    let out: Vec<str> = []
+    loop {
+        let .Ok(command) = commands.try_recv() else { break out }
+        if command is .Text(text) { out.push(text.clone()) }
+    }
+}
+
+test "dictation audio is cut into server-sized messages and a full queue ends it" {
+    let commands = std.sync.Channel.new<Command>(2)
+    defer commands.release()
+    let pcm: Vec<u8> = [0u8 for _ in 0u64..16387]
+    assert push_audio(commands, pcm.view_of())
+    let sent = drained(commands)
+    assert sent.len() == 2 && sent[1] == r#"{"type":"audio","pcm":"AAA="}"#
+    let long: Vec<u8> = [0u8 for _ in 0u64..50000]
+    assert !push_audio(commands, long.view_of()) && commands.is_closed()
+}

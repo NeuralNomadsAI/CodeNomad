@@ -1,0 +1,27 @@
+namespace cn.client.telegram
+
+test "Telegram settings send only what changed and refuse bad targets" {
+    let status_text = r#"{"configured":true,"enabled":true,"running":true,"botId":123456,"autoMirrorNewThreads":true,"defaultChatId":-1001234567,"activePairing":{"expiresAt":1700000000000,"remainingAttempts":9},"bindings":[{"threadId":"dth_abc","chatId":-1001234567,"messageThreadId":7,"createdAt":1}]}"#
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: status_text.into_bytes().view_of().to_vec() })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let got = update_config(b, UpdateConfigRequest { enabled: .Some(true), default_chat_id: .Some(.None) })?
+        assert !got.bot_topics_enabled && got.paired_chats.is_empty() && got.bindings[0].message_thread_id == .Some(7)
+        let _ = set_binding(b, "dth_abc", SetBindingRequest { chat_id: 9001, create_topic: .Some(true) })?
+        let _ = unpair_chat(b, -1001234567)?
+        for bad in [
+            SetBindingRequest { chat_id: 0 },
+            SetBindingRequest { chat_id: 1, message_thread_id: .Some(0) },
+            SetBindingRequest { chat_id: 1, message_thread_id: .Some(5), create_topic: .Some(true) },
+        ] {
+            assert try { set_binding(b, "dth_abc", bad)? } is .Err(_)
+        }
+        assert try { send_test(b, TestMessageRequest { thread_id: .Some("../bad") })? } is .Err(_)
+        assert try { send_test(b, TestMessageRequest { chat_id: .Some(0) })? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3
+        assert sent[0].body == .Json(r#"{"enabled":true,"defaultChatId":null}"#)
+        assert sent[1].body == .Json(r#"{"chatId":9001,"createTopic":true}"#)
+        assert sent[2].url.ends_with("/api/telegram/chats/-1001234567")
+    }
+}

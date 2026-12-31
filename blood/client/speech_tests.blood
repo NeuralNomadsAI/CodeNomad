@@ -13,16 +13,22 @@ test "audio goes out as base64 and speech comes back with its type" {
         assert heard.text == "bonjour rune" && heard.language == .Some("fr") && heard.duration_ms == .Some(420)
         let spoken = synthesize(b, " Hello world ", .Some("wav"), false)?
         assert spoken.mime_type == "audio/wav" && spoken.bytes == b"RIFFfakewavdata".to_vec()
+        let streamed: Vec<u8> = []
+        let mime = synthesize_stream(b, "Hello world", .Some("wav"), false) { piece =>
+            for x in piece { streamed.push(x) }
+            true
+        }?
+        assert mime == "audio/wav" && streamed == spoken.bytes
         save_live_voice_consent(b, "gemini-live")?
         let sent = http.ClientStubCtrl.requests()
         assert sent[0].body == .Json(r#"{"audioBase64":"AQIDBA==","mimeType":"audio/wav","filename":"dictation.wav","language":"fr"}"#)
         assert sent[1].body == .Json(r#"{"text":"Hello world","format":"wav"}"#)
-        assert sent[2].body == .Json(r#"{"engine":"gemini-live","version":2}"#)
+        assert sent[3].body == .Json(r#"{"engine":"gemini-live","version":2}"#)
         assert try { synthesize(b, "  ", .None, false)? } is .Err(.InvalidRequest)
         // Over the server's body limit: refused here.
         let big: Vec<u8> = [0u8 for _ in 0u64..800000]
         assert try { transcribe(b, Recording { audio: big, mime_type: "audio/wav" })? } is .Err(.PayloadTooLarge)
-        assert http.ClientStubCtrl.requests().len() == 3
+        assert http.ClientStubCtrl.requests().len() == 4
     }
 }
 

@@ -23,18 +23,22 @@ pub fn mime_type_for_format(format: str) -> str {
     }
 }
 
+fn refusal(status: u16) -> SpeechError {
+    match status {
+        400 => .InvalidRequest,
+        404 | 501 => .Unsupported,
+        413 => .PayloadTooLarge,
+        503 => .NotConfigured,
+        _ => .Failed,
+    }
+}
+
 fn sent(b: cn.client.Backend, request: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { SpeechError } {
     let answer = try cn.client.Api.send(b, request)
     if answer is .Err(.TooLarge { .. }) { fail .PayloadTooLarge }
     let .Ok(reply) = move answer else { fail .Failed }
     if reply.is_ok() { return reply }
-    match reply.status {
-        400 => fail .InvalidRequest,
-        404 | 501 => fail .Unsupported,
-        413 => fail .PayloadTooLarge,
-        503 => fail .NotConfigured,
-        _ => fail .Failed,
-    }
+    fail refusal(reply.status)
 }
 
 pub struct Recording {
@@ -68,6 +72,24 @@ pub fn transcribe(b: cn.client.Backend, recording: Recording) -> Transcription n
 
 pub struct Synthesized { pub bytes: Vec<u8>, pub mime_type: str }
 
+fn synthesis(text: str, format: Option<str>, live: bool) -> cn.client.Request fails { SpeechError } {
+    let said = text.trim().clone()
+    if said.is_empty() { fail .InvalidRequest }
+    let body = std.json.object()
+    body.push("text", .Str { value: said })
+    if format is .Some(name) { body.push("format", .Str { value: name.clone() }) }
+    if live { body.push("live", .Bool { value: true }) }
+    cn.client.post("api/speech/synthesize/stream")
+        .json(body.finish().encode())
+        .timeout(SYNTHESIZE_TIMEOUT_MS)
+        .max(MAX_SYNTHESIZED_BYTES)
+}
+
+fn mime_of(headers: http.ClientHeaders, format: Option<str>) -> str {
+    let named: str = if headers.get("Content-Type") is .Some(mime) { mime.trim().clone() } else { "" }
+    if named.is_empty() { mime_type_for_format(format ?? "mp3") } else { named }
+}
+
 /// `live` asks for `LIVE_PCM_MIME` as it is made; the answer is in `format` when the server or its
 /// provider cannot.
 pub fn synthesize(
@@ -76,21 +98,43 @@ pub fn synthesize(
     format: Option<str>,
     live: bool,
 ) -> Synthesized needs { cn.client.Api } fails { SpeechError } {
-    let said = text.trim().clone()
-    if said.is_empty() { fail .InvalidRequest }
-    let body = std.json.object()
-    body.push("text", .Str { value: said })
-    if format is .Some(name) { body.push("format", .Str { value: name.clone() }) }
-    if live { body.push("live", .Bool { value: true }) }
-    let request = cn.client.post("api/speech/synthesize/stream")
-        .json(body.finish().encode())
-        .timeout(SYNTHESIZE_TIMEOUT_MS)
-        .max(MAX_SYNTHESIZED_BYTES)
-    let reply = sent(b, request)?
+    let reply = sent(b, synthesis(text, format, live)?)?
     if reply.body.is_empty() { fail .Failed }
-    let named: str = if reply.headers.get("Content-Type") is .Some(mime) { mime.trim().clone() } else { "" }
-    let mime_type: str = if named.is_empty() { mime_type_for_format(format ?? "mp3") } else { named }
-    Synthesized { bytes: reply.body.clone(), mime_type }
+    Synthesized { bytes: reply.body.clone(), mime_type: mime_of(reply.headers, format) }
+}
+
+/// As `synthesize`, but `take` gets each fragment before the next is pulled from the same answer;
+/// `false` gives up. Returns the audio's type.
+pub fn synthesize_stream(
+    b: cn.client.Backend,
+    text: str,
+    format: Option<str>,
+    live: bool,
+    take: [u8] -> bool,
+) -> str needs { cn.client.Outgoing, http.Client } fails { SpeechError } {
+    let request = synthesis(text, format, live)?
+    let prepared = try cn.client.Outgoing.prepare(b, request)
+    let .Ok(q) = move prepared else { fail .Failed }
+    let opened = try http.Client.open(q)
+    let .Ok(answer) = move opened else { fail .Failed }
+    let (status, headers, body) = http.OpenedResponse.into_parts(move answer)
+    defer http.Client.close_body_quiet(move body)
+    if status < 200 || status >= 300 { fail refusal(status) }
+    let total = 0u64
+    loop {
+        let read = try http.Client.read_body(mut body, 65536)
+        let chunk = match move read {
+            .Ok(chunk) => chunk,
+            .Err(.Response { kind: .BodyTooLarge { .. }, .. }) => fail .PayloadTooLarge,
+            .Err(_) => fail .Failed,
+        }
+        total = total + chunk.data.len()
+        if total > MAX_SYNTHESIZED_BYTES { fail .PayloadTooLarge }
+        if !chunk.data.is_empty() && !take(chunk.data.view_of()) { fail .Failed }
+        if chunk.done { break () }
+    }
+    if total == 0 { fail .Failed }
+    mime_of(headers, format)
 }
 
 /// Records that the user accepted the notice for `engine`, the settings' consent key.

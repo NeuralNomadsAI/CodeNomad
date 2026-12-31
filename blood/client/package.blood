@@ -5,8 +5,6 @@ Package {
     test_caps: [.Env]
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
-    test_deps: [
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
 }

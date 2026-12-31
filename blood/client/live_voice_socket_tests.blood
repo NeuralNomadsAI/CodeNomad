@@ -1,0 +1,94 @@
+namespace cn.client.live_voice
+
+/// Accepts one upgrade, answers the client's first frame with `replies`, and returns the request
+/// head, that frame's text and the opcodes of every frame until the client leaves.
+fn serve(listener: std.os.Fd, replies: [(u8, Vec<u8>)]) -> (str, str, Vec<u8>) needs { std.sys.Net } {
+    let opcodes: Vec<u8> = []
+    let .Ok(fd) = try std.sys.Net.accept(listener) else { return ("", "", opcodes) }
+    defer std.sys.Net.close_quiet(move fd)
+    let seen: std.bytes.Bytes = std.bytes.Bytes.new()
+    let head = ""
+    while head.is_empty() {
+        if (try std.sys.Net.recv(fd, mut seen)) is .Ok(n) && n > 0 {} else { return ("", "", opcodes) }
+        let text = std.text.from_utf8_lossy(seen.view_of())
+        if text.contains("\r\n\r\n") { head = text }
+    }
+    let key = ""
+    for line in head.split("\r\n") {
+        if line.starts_with("Sec-WebSocket-Key: ") { key = line[19..line.len()].clone() }
+    }
+    let accept = http.websocket_accept_key(key)
+    let _ = try std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".into_bytes().view_of())
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    let first = ""
+    let at = 0u64
+    loop {
+        if http.ws_decode_frame(got.view_of()[at..got.len()], PROVIDER_BYTES) is .Frame { frame, consumed } {
+            at = at + consumed
+            opcodes.push(frame.opcode)
+            if opcodes.len() == 1 {
+                first = std.text.from_utf8_lossy(frame.payload.view_of())
+                for reply in replies {
+                    let _ = try std.sys.Net.send(fd, http.ws_encode_frame(true, reply.0, reply.1.view_of(), .None).view_of())
+                }
+            }
+            continue()
+        }
+        if (try std.sys.Net.recv(fd, mut got)) is .Ok(n) && n > 0 {} else { break () }
+    }
+    (head, first, opcodes)
+}
+
+test "the socket upgrades with its origin, exchanges messages and reports the close" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, tls.Unaudited, cn.client.Api.Live, http.Client.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let b = cn.client.Api.open("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")?
+        let commands = std.sync.Channel.new<Command>(COMMAND_QUEUE)
+        defer commands.release()
+        assert send(commands, .Stop)
+        // The close frame starts with the code 4000.
+        let replies: [(u8, Vec<u8>); 3] = [(1, b"{\"type\":\"activity\"}".to_vec()), (9, []), (8, [15u8, 160, 105, 100, 108, 101])]
+        scope {
+            let server = fork { serve(listener, replies) }
+            let seen: Vec<str> = []
+            let reason = run(b, "engine=gemini-live", true, commands) { received =>
+                if received is .Text(text) { seen.push(text.clone()) } else { seen.push("connected") }
+                true
+            }
+            let (head, first, _) = std.tasks.Task.join_ok(move server)
+            assert head.starts_with("GET /api/speech/conversation/live?engine=gemini-live HTTP/1.1")
+            assert head.contains("Origin: ${b.base[0..b.base.len() - 1]}")
+            assert first == r#"{"type":"stop"}"#
+            assert seen == ["connected", r#"{"type":"activity"}"#]
+            assert reason == .Idle
+        }
+    }
+}
+
+test "audio queued when a dictation is cancelled never leaves" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, tls.Unaudited, cn.client.Api.Live, http.Client.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let b = cn.client.Api.open("http://127.0.0.1:${std.sys.Net.local_port(listener)?}")?
+        let commands = std.sync.Channel.new<Command>(COMMAND_QUEUE)
+        defer commands.release()
+        assert start_dictation(commands, DictationStart { sample_rate: 8000 })
+        let replies: [(u8, Vec<u8>); 1] = [(1, b"{\"type\":\"ready\"}".to_vec())]
+        scope {
+            let server = fork { serve(listener, replies) }
+            let pcm: Vec<u8> = [1u8 for _ in 0u64..4000]
+            let reason = run(b, "engine=dictation", false, commands) { received =>
+                if received is .Text(_) {
+                    let _ = push_audio(commands, pcm.view_of())
+                    let _ = push_audio(commands, pcm.view_of())
+                    close(commands)
+                }
+                true
+            }
+            let (_, first, opcodes) = std.tasks.Task.join_ok(move server)
+            assert first == r#"{"type":"start","sampleRate":8000}"#
+            assert reason == .Stopped && opcodes == [1u8, 8].to_vec()
+        }
+    }
+}

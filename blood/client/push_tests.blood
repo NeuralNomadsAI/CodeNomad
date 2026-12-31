@@ -1,0 +1,28 @@
+namespace cn.client.push
+
+test "a subscription goes out and a forgotten notification leads nowhere" {
+    let status_text = r#"{"enabled":true,"vapidPublicKey":"BKey","subscribed":true,"preferences":{"directMessages":true,"needsInput":true,"sessionDone":false}}"#
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Put, .Exact("/api/push/subscription"), 200, status_text))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/push/routes/0123456789abcdef"), 200, r#"{"kind":"direct_message","threadId":"dth_1"}"#))
+        .with_default_reply(.Ok { status: 404, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let got = subscribe(b, PushSubscribeRequest {
+            subscription: PushSubscriptionInfo {
+                endpoint: "https://push.example/1",
+                expiration_time: .None,
+                keys: PushSubscriptionKeys { p256dh: "p", auth: "a" },
+            },
+            preferences: PushPreferences {},
+        })?
+        assert got.subscribed && got.preferences.direct_messages
+        let target = resolve_route(b, "0123456789abcdef")?
+        assert target is .Some(route) && route.kind == .DirectMessage && route.thread_id == .Some("dth_1")
+        assert resolve_route(b, "fedcba9876543210")? is .None
+        assert try { resolve_route(b, "../etc/passwd/0123456789")? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3
+        assert sent[0].body == .Json(r#"{"subscription":{"endpoint":"https://push.example/1","keys":{"p256dh":"p","auth":"a"}},"preferences":{"directMessages":true,"needsInput":true,"sessionDone":false}}"#)
+    }
+}

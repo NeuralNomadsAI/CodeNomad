@@ -1,0 +1,244 @@
+/// CodeNomad Direct threads (`/api/direct/*`).
+namespace cn.client.direct
+
+/// Server capability: replies take `files`. A server without it refuses a request that has any.
+pub const ATTACHMENTS_CAPABILITY: str = "direct-attachments"
+pub const REPLY_BYTES: u64 = 4194304
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ThreadTarget {
+    pub session_id: str,
+    pub directory: str,
+    @std.Json(omit_empty) pub mission_id: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SourceRef {
+    pub kind: str,
+    pub id: str,
+    @std.Json(omit_empty) pub version: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Choice { pub id: str, pub label: str }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Sender { Agent, User }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum MessageKind { Info, Update, Question, Decision, Reply }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum DeliveryStatus { Pending, Delivered, Failed }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DeliveryState {
+    pub status: DeliveryStatus,
+    pub opencode_message_id: str,
+    pub delivered_at: Option<u64>,
+    pub error: Option<str>,
+    pub attempts: u32,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum FormStatus { Pending, Answered, Cancelled }
+
+/// A native question form, answered under its own ID.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct FormCard {
+    pub id: str,
+    pub session_id: str,
+    pub title: str,
+    pub fields: Vec<std.json.Value>,
+    pub status: FormStatus,
+    pub answer: Option<std.json.Value>,
+}
+
+/// What a message keeps of an attached file. `size` and `sha256` describe the bytes as sent;
+/// OpenCode may re-encode an image, whose session attachment then has another digest.
+@derive(Eq, Show, std.Json)
+pub struct MessageFile { pub name: str, pub mime: str, pub size: u64, pub sha256: str }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DirectMessage {
+    pub id: str,
+    pub thread_id: str,
+    pub sender: Sender,
+    pub kind: MessageKind,
+    pub text: str,
+    @std.Json(default) pub files: Vec<MessageFile>,
+    @std.Json(default) pub choices: Vec<Choice>,
+    pub in_reply_to: Option<str>,
+    pub choice_id: Option<str>,
+    pub source_ref: Option<SourceRef>,
+    pub client_message_id: Option<str>,
+    pub device_id: Option<str>,
+    pub created_at: u64,
+    pub delivery: Option<DeliveryState>,
+    pub form: Option<FormCard>,
+}
+
+/// The text, or the file names of a reply made of files alone.
+pub fn DirectMessage.readable_text(m: DirectMessage) -> str {
+    if !m.text.is_empty() { return m.text.clone() }
+    std.text.join([f.name.clone() for f in m.files], ", ")
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DirectThreadSummary {
+    pub id: str,
+    pub target: ThreadTarget,
+    pub title: str,
+    pub label: Option<str>,
+    pub unread_count: u32,
+    pub needs_reply: bool,
+    pub last_read_message_id: Option<str>,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub message_count: u64,
+    pub last_message: Option<DirectMessage>,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct DirectThread {
+    pub id: str,
+    pub target: ThreadTarget,
+    pub title: str,
+    pub label: Option<str>,
+    pub unread_count: u32,
+    pub needs_reply: bool,
+    pub last_read_message_id: Option<str>,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub messages: Vec<DirectMessage>,
+}
+
+pub struct ReplyRequest {
+    pub client_message_id: str,
+    /// May be empty when `files` is not.
+    pub text: str,
+    /// The composer's prompt files: their `name` and inline URI are sent, nothing else.
+    /// The server keeps no contents, so a retry carries them again.
+    pub files: Vec<cn.client.prompt.File> = [],
+    pub in_reply_to: Option<str> = .None,
+    pub choice_id: Option<str> = .None,
+    pub source_ref: Option<SourceRef> = .None,
+    /// The answer will be read aloud. Sent as a query, which older servers ignore.
+    pub spoken: bool = false,
+}
+
+fn reply_body(r: ReplyRequest) -> str {
+    let body = std.json.object()
+    body.push("clientMessageId", .Str { value: r.client_message_id.clone() })
+    body.push("text", .Str { value: r.text.clone() })
+    if !r.files.is_empty() {
+        let rows = std.buf.new<std.json.Value>()
+        for f in r.files {
+            let row = std.json.object()
+            row.push("uri", .Str { value: f.uri.clone() })
+            if f.name is .Some(name) { row.push("name", .Str { value: name.clone() }) }
+            std.buf.push(mut rows, row.finish())
+        }
+        body.push("files", .List(rows))
+    }
+    if r.in_reply_to is .Some(id) { body.push("inReplyTo", .Str { value: id.clone() }) }
+    if r.choice_id is .Some(id) { body.push("choiceId", .Str { value: id.clone() }) }
+    if r.source_ref is .Some(source) {
+        let row = std.json.object()
+        row.push("kind", .Str { value: source.kind.clone() })
+        row.push("id", .Str { value: source.id.clone() })
+        if source.version is .Some(version) { row.push("version", .Str { value: version.clone() }) }
+        body.push("sourceRef", row.finish())
+    }
+    body.finish().encode()
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReplyResponse {
+    pub thread: DirectThread,
+    pub message: DirectMessage,
+    pub deduplicated: bool,
+}
+
+@derive(std.Json)
+struct ThreadsEnvelope { threads: Vec<DirectThreadSummary> }
+
+@derive(std.Json)
+struct ThreadEnvelope { thread: DirectThread }
+
+fn valid_token(id: str, max: u64) -> bool {
+    if id.is_empty() || id.len() > max { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+pub fn valid_thread_id(id: str) -> bool { id.starts_with("dth_") && valid_token(id[4..id.len()], 60) }
+
+fn path(thread: str) -> str fails { cn.client.Error } {
+    if !valid_thread_id(thread) { fail cn.client.invalid("Invalid Direct thread") }
+    "api/direct/threads/$thread"
+}
+
+fn thread_of(b: cn.client.Backend, move r: cn.client.Request) -> DirectThread needs { cn.client.Api } fails { cn.client.Error } {
+    let answer = cn.client.ask(b, r.max(REPLY_BYTES))?.decode<ThreadEnvelope>()?
+    answer.thread.clone()
+}
+
+pub fn list_threads(b: cn.client.Backend) -> Vec<DirectThreadSummary> needs { cn.client.Api } fails { cn.client.Error } {
+    let answer = cn.client.ask(b, cn.client.get("api/direct/threads").max(REPLY_BYTES))?.decode<ThreadsEnvelope>()?
+    answer.threads.clone()
+}
+
+pub fn get_thread(b: cn.client.Backend, thread: str) -> DirectThread needs { cn.client.Api } fails { cn.client.Error } {
+    thread_of(b, cn.client.get(path(thread)?))?
+}
+
+pub fn send_reply(
+    b: cn.client.Backend,
+    thread: str,
+    reply: ReplyRequest,
+) -> ReplyResponse needs { cn.client.Api } fails { cn.client.Error } {
+    let query: str = if reply.spoken { "?spoken=true" } else { "" }
+    let request = cn.client.post("${path(thread)?}/replies$query").json(reply_body(reply)).max(REPLY_BYTES)
+    cn.client.ask(b, request)?.decode<ReplyResponse>()?
+}
+
+/// Answers a question form, or dismisses it without an `answer`.
+pub fn settle_form(
+    b: cn.client.Backend,
+    thread: str,
+    form: str,
+    answer: Option<std.json.Value>,
+) -> DirectThread needs { cn.client.Api } fails { cn.client.Error } {
+    if !valid_token(form, 120) { fail cn.client.invalid("Invalid form") }
+    let url = "${path(thread)?}/forms/$form"
+    if answer is .Some(value) {
+        let body = std.json.object()
+        body.push("answer", value.clone())
+        return thread_of(b, cn.client.post("$url/reply").json(body.finish().encode()))?
+    }
+    thread_of(b, cn.client.delete(url))?
+}
+
+pub fn mark_read(
+    b: cn.client.Backend,
+    thread: str,
+    message: Option<str>,
+) -> DirectThread needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    if message is .Some(id) { body.push("messageId", .Str { value: id.clone() }) }
+    thread_of(b, cn.client.post("${path(thread)?}/read").json(body.finish().encode()))?
+}

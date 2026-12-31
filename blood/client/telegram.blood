@@ -1,0 +1,151 @@
+/// The server's Telegram bridge (`/api/telegram/*`).
+namespace cn.client.telegram
+
+pub const REPLY_BYTES: u64 = 262144
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PairedChat {
+    pub chat_id: i64,
+    pub chat_type: str,
+    pub title: Option<str>,
+    pub username: Option<str>,
+    pub paired_by_user_id: i64,
+    pub paired_at: u64,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ThreadBinding {
+    pub thread_id: str,
+    pub chat_id: i64,
+    pub message_thread_id: Option<i64>,
+    pub topic_name: Option<str>,
+    pub created_at: u64,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PairingPreview { pub expires_at: u64, pub remaining_attempts: u8 }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TelegramStatus {
+    pub configured: bool,
+    pub enabled: bool,
+    pub running: bool,
+    pub bot_id: Option<i64>,
+    pub bot_username: Option<str>,
+    @std.Json(default) pub bot_topics_enabled: bool,
+    pub masked_token: Option<str>,
+    pub auto_mirror_new_threads: bool,
+    pub default_chat_id: Option<i64>,
+    pub active_pairing: Option<PairingPreview>,
+    @std.Json(default) pub paired_chats: Vec<PairedChat>,
+    @std.Json(default) pub bindings: Vec<ThreadBinding>,
+    pub last_error: Option<str>,
+    pub last_poll_at: Option<u64>,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PairingChallenge { pub code: str, pub expires_at: u64, pub status: TelegramStatus }
+
+/// Only what is set is sent; `default_chat_id: .Some(.None)` clears it.
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct UpdateConfigRequest {
+    @std.Json(omit_empty) pub bot_token: Option<str> = .None,
+    @std.Json(omit_empty) pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty) pub auto_mirror_new_threads: Option<bool> = .None,
+    @std.Json(omit_empty) pub default_chat_id: Option<Option<i64>> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct SetBindingRequest {
+    pub chat_id: i64,
+    @std.Json(omit_empty) pub message_thread_id: Option<i64> = .None,
+    @std.Json(omit_empty) pub create_topic: Option<bool> = .None,
+    @std.Json(omit_empty) pub topic_name: Option<str> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TestMessageRequest {
+    @std.Json(omit_empty) pub thread_id: Option<str> = .None,
+    @std.Json(omit_empty) pub chat_id: Option<i64> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TestMessageResponse {
+    pub ok: bool,
+    pub chat_id: i64,
+    pub message_thread_id: Option<i64>,
+    pub message_id: i64,
+}
+
+fn refused() -> cn.client.Error { cn.client.invalid("Invalid Telegram request") }
+
+fn binding_path(thread: str) -> str fails { cn.client.Error } {
+    if !cn.client.direct.valid_thread_id(thread) { fail refused() }
+    "api/telegram/bindings/$thread"
+}
+
+fn status_of(b: cn.client.Backend, move r: cn.client.Request) -> TelegramStatus needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.ask(b, r.max(REPLY_BYTES))?.decode<TelegramStatus>()?
+}
+
+pub fn status(b: cn.client.Backend) -> TelegramStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.get("api/telegram/status"))?
+}
+
+pub fn update_config(
+    b: cn.client.Backend,
+    request: UpdateConfigRequest,
+) -> TelegramStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.put("api/telegram/config").json(std.json.encode(request)))?
+}
+
+pub fn delete_config(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.delete("api/telegram/config"))?
+}
+
+pub fn create_pairing(b: cn.client.Backend) -> PairingChallenge needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.ask(b, cn.client.post("api/telegram/pairing").max(REPLY_BYTES))?.decode<PairingChallenge>()?
+}
+
+pub fn cancel_pairing(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.delete("api/telegram/pairing"))?
+}
+
+pub fn unpair_chat(b: cn.client.Backend, chat: i64) -> TelegramStatus needs { cn.client.Api } fails { cn.client.Error } {
+    if chat == 0 { fail refused() }
+    status_of(b, cn.client.delete("api/telegram/chats/$chat"))?
+}
+
+pub fn set_binding(
+    b: cn.client.Backend,
+    thread: str,
+    request: SetBindingRequest,
+) -> TelegramStatus needs { cn.client.Api } fails { cn.client.Error } {
+    let path = binding_path(thread)?
+    if request.chat_id == 0 { fail refused() }
+    if request.message_thread_id is .Some(id) && (id <= 0 || request.create_topic == .Some(true)) { fail refused() }
+    status_of(b, cn.client.put(path).json(std.json.encode(request)))?
+}
+
+pub fn remove_binding(b: cn.client.Backend, thread: str) -> TelegramStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.delete(binding_path(thread)?))?
+}
+
+pub fn send_test(
+    b: cn.client.Backend,
+    request: TestMessageRequest,
+) -> TestMessageResponse needs { cn.client.Api } fails { cn.client.Error } {
+    if request.thread_id is .Some(thread) && !cn.client.direct.valid_thread_id(thread) { fail refused() }
+    if request.chat_id == .Some(0) { fail refused() }
+    let call = cn.client.post("api/telegram/test").json(std.json.encode(request)).max(REPLY_BYTES)
+    cn.client.ask(b, call)?.decode<TestMessageResponse>()?
+}

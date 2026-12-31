@@ -1,0 +1,35 @@
+namespace cn.client.direct
+
+const THREAD: str = r#"{"thread":{"id":"dth_0123","target":{"sessionId":"ses_1","directory":"/repo","missionId":"msn_1"},"title":"Orion","label":"Orion","unreadCount":0,"needsReply":false,"createdAt":1000,"updatedAt":2000,"messages":[]}}"#
+
+test "a reply sends what was filled in and reads the thread back" {
+    let message = r#""message":{"id":"dmsg_2","threadId":"dth_0123","sender":"user","kind":"reply","text":"","files":[{"name":"a.png","mime":"image/png","size":1,"sha256":"x"}],"sourceRef":{"kind":"workflow_visa","id":"ORI_010","version":"v3"},"createdAt":2000,"delivery":{"status":"delivered","opencodeMessageId":"msg_1","deliveredAt":2001,"attempts":1}},"deduplicated":false}"#
+    let thread: str = THREAD
+    let replied = "${thread[0..thread.len() - 1]},$message"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Target("/api/direct/threads/dth_0123/replies?spoken=true"), 200, replied))
+        .with_default_reply(.Ok { status: 200, body: THREAD.into_bytes().view_of().to_vec() })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let answer = send_reply(b, "dth_0123", ReplyRequest {
+            client_message_id: "cid-1",
+            text: "",
+            files: [cn.client.prompt.File { uri: "data:image/png;base64,AA==", name: .Some("a.png"), description: .Some("not sent") }],
+            source_ref: .Some(SourceRef { kind: "workflow_visa", id: "ORI_010", version: .Some("v3") }),
+            spoken: true,
+        })?
+        assert answer.message.readable_text() == "a.png" && answer.thread.target.mission_id == .Some("msn_1")
+        assert answer.message.delivery is .Some(state) && state.status == .Delivered
+        let _ = settle_form(b, "dth_0123", "frm_1", .None)?
+        let _ = settle_form(b, "dth_0123", "frm_1", .Some(.Bool { value: true }))?
+        let _ = mark_read(b, "dth_0123", .Some("dmsg_2"))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == .Json(r#"{"clientMessageId":"cid-1","text":"","files":[{"uri":"data:image/png;base64,AA==","name":"a.png"}],"sourceRef":{"kind":"workflow_visa","id":"ORI_010","version":"v3"}}"#)
+        assert sent[1].method == .Delete && sent[1].url.ends_with("/threads/dth_0123/forms/frm_1")
+        assert sent[2].url.ends_with("/forms/frm_1/reply") && sent[2].body == .Json(r#"{"answer":true}"#)
+        assert sent[3].body == .Json(r#"{"messageId":"dmsg_2"}"#)
+        for bad in ["dth_", "dth_../evil", "other_1234"] { assert try { get_thread(b, bad)? } is .Err(_) }
+        assert try { settle_form(b, "dth_0123", "../x", .None)? } is .Err(_)
+        assert http.ClientStubCtrl.requests().len() == 4
+    }
+}

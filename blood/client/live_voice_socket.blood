@@ -1,0 +1,113 @@
+/// The WebSocket of the live voice path. The caller forks `run` and talks to it through the
+/// `commands` channel it created with `COMMAND_QUEUE` places.
+namespace cn.client.live_voice
+
+/// A server that pings, every five seconds, is gone after this long without a frame.
+pub const SILENCE_MS: u64 = 12000
+/// How often a quiet socket looks for something to send.
+const POLL_MS: u64 = 20
+
+fn refused(status: u16) -> CloseReason {
+    match status {
+        503 => .Unconfigured,
+        429 | 409 => .Busy,
+        401 | 403 => .Revoked,
+        _ => .Connection,
+    }
+}
+
+fn failed(e: http.WsConnError) -> CloseReason {
+    match e {
+        .Protocol(.BadUpgrade { status, .. }) => refused(status),
+        .Protocol(.BadAcceptKey) => .Connection,
+        .Protocol(_) => .InvalidMessage,
+        .Transport(_) => .Connection,
+    }
+}
+
+fn headers(b: cn.client.Backend, url: str) -> Vec<(str, str)> needs { cn.client.Api } {
+    let out: Vec<(str, str)> = []
+    // A saved server's relay is told the local origin, with its proof.
+    if b.relay is .Some(relay) {
+        out.push(("x-codenomad-backend-authority", relay.proof.clone()))
+        if cn.client.loopback_origin(relay.base) is .Some(here) { out.push(("Origin", here.clone())) }
+    } else if (try std.url.parse(url)) is .Ok(u) {
+        out.push(("Origin", u.origin()))
+    }
+    let jar = cn.client.Api.cookies_for(b, url)
+    if !jar.is_empty() { out.push(("Cookie", std.text.join(["${x.0}=${x.1}" for x in jar], "; "))) }
+    out
+}
+
+/// Connects `query` (`engine=…`) and carries messages until the call ends, returning why.
+/// `deliver` takes what arrives and returns false for a message it can't read. With `keep_unsent`
+/// false (dictation), messages still queued when the channel closes are dropped.
+pub fn run(
+    b: cn.client.Backend,
+    query: str,
+    keep_unsent: bool,
+    commands: std.sync.Channel<Command>,
+    deliver: Received -> bool,
+) -> CloseReason needs {
+    cn.client.Api, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
+} {
+    let url = "${b.base}$PATH?$query"
+    let address: str = if url.starts_with("https://") {
+        "wss://${url[8..url.len()]}"
+    } else if url.starts_with("http://") {
+        "ws://${url[7..url.len()]}"
+    } else {
+        return .Connection
+    }
+    let config = http.WsDialConfig {
+        allow_insecure: true,
+        allow_private_ips: true,
+        connect_timeout_ms: ESTABLISH_MS,
+        client: http.WsClientConfig { max_frame_bytes: PROVIDER_BYTES, max_message_bytes: PROVIDER_BYTES },
+    }
+    let dialled = try http.WsConn.connect(address, headers(b, url).view_of(), .None, config)
+    let socket = match move dialled {
+        .Ok(socket) => socket,
+        .Err(e) => return failed(e),
+    }
+    if !deliver(.Connected) {
+        socket.close(.normal(), 150)
+        return .Stopped
+    }
+    let pinged = false
+    let heard = std.sys.Clock.now()
+    let reason: CloseReason = loop {
+        let sending: Option<CloseReason> = loop {
+            if !keep_unsent && commands.is_closed() { break .Some(.Stopped) }
+            match commands.try_recv() {
+                .Ok(.Text(text)) => {
+                    let wrote = try socket.send_text(text, http.read_deadline(std.sys.Clock.now(), SILENCE_MS))
+                    if wrote is .Err(_) { break .Some(.Connection) }
+                }
+                .Ok(.Close) => break .Some(.Stopped),
+                .Err(.Closed) => break .Some(.Stopped),
+                .Err(.Empty) => break .None,
+            }
+        }
+        if sending is .Some(why) { break why }
+        let next = try socket.next_event(http.read_deadline(std.sys.Clock.now(), POLL_MS))
+        match move next {
+            .Ok(.Some(event)) => {
+                heard = std.sys.Clock.now()
+                match move event {
+                    .Message(.Text(text)) => if !deliver(.Text(text.clone())) { break .InvalidMessage },
+                    .Message(.Binary(_)) => break .InvalidMessage,
+                    .Ping(_) => pinged = true,
+                    .Closed(.Clean(.Status { code, reason })) => break CloseReason.from_close_frame(code, reason),
+                    .Closed(_) => break .Connection,
+                    .Opened { .. } | .Pong(_) => (),
+                }
+            }
+            .Ok(.None) => break .Connection,
+            .Err(.Transport(.Timeout)) => if pinged && std.sys.Clock.now() - heard > SILENCE_MS * 1_000_000 { break .Connection },
+            .Err(e) => break failed(e),
+        }
+    }
+    socket.close(.normal(), 150)
+    reason
+}

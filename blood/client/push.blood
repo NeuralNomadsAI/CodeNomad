@@ -1,0 +1,94 @@
+/// Web Push (VAPID) subscriptions and notification targets (`/api/push/*`).
+namespace cn.client.push
+
+pub const REPLY_BYTES: u64 = 262144
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PushPreferences {
+    pub direct_messages: bool = true,
+    pub needs_input: bool = true,
+    pub session_done: bool = false,
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PushStatus {
+    pub enabled: bool,
+    pub vapid_public_key: str,
+    pub subscribed: bool,
+    pub preferences: PushPreferences,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PushSubscriptionKeys { pub p256dh: str, pub auth: str }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PushSubscriptionInfo {
+    pub endpoint: str,
+    @std.Json(omit_empty) pub expiration_time: Option<u64>,
+    pub keys: PushSubscriptionKeys,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PushSubscribeRequest {
+    pub subscription: PushSubscriptionInfo,
+    pub preferences: PushPreferences,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PushAlertKind { DirectMessage, NeedsInput, SessionDone }
+
+@derive(Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PushRouteTarget {
+    pub kind: PushAlertKind,
+    pub thread_id: Option<str>,
+    pub workspace_id: Option<str>,
+    pub session_id: Option<str>,
+    /// The project folder of the conversation.
+    pub directory: Option<str>,
+}
+
+pub fn valid_route_token(token: str) -> bool {
+    if token.len() < 16 || token.len() > 128 { return false }
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+fn status_of(b: cn.client.Backend, move r: cn.client.Request) -> PushStatus needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.ask(b, r.max(REPLY_BYTES))?.decode<PushStatus>()?
+}
+
+pub fn status(b: cn.client.Backend) -> PushStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.get("api/push/status"))?
+}
+
+pub fn subscribe(
+    b: cn.client.Backend,
+    request: PushSubscribeRequest,
+) -> PushStatus needs { cn.client.Api } fails { cn.client.Error } {
+    status_of(b, cn.client.put("api/push/subscription").json(std.json.encode(request)))?
+}
+
+pub fn unsubscribe(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.delete("api/push/subscription"))?
+}
+
+/// Where a notification leads, `None` once the server has forgotten it.
+pub fn resolve_route(
+    b: cn.client.Backend,
+    token: str,
+) -> Option<PushRouteTarget> needs { cn.client.Api } fails { cn.client.Error } {
+    if !valid_route_token(token) { fail cn.client.invalid("Invalid notification") }
+    let reply = cn.client.Api.send(b, cn.client.get("api/push/routes/$token").max(REPLY_BYTES))?
+    if reply.status == 404 { return .None }
+    let good = reply.ok()?
+    let target = good.decode<PushRouteTarget>()?
+    .Some(move target)
+}

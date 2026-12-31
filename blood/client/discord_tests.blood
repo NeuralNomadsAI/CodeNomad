@@ -1,0 +1,20 @@
+namespace cn.client.discord
+
+test "Discord settings send only what changed and refuse bad targets" {
+    let status_text = r#"{"configured":true,"enabled":true,"running":true,"botId":"111222333444555666","autoMirrorNewThreads":false,"bindings":[{"threadId":"dth_1","channelId":"999888777666555444","createdAt":1}]}"#
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: status_text.into_bytes().view_of().to_vec() })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let got = update_config(b, UpdateConfigRequest { enabled: .Some(true), default_channel_id: .Some(.None) })?
+        assert got.bindings[0].channel_id == "999888777666555444" && got.paired_channels.is_empty()
+        let _ = unpair_channel(b, " 999888777666555444 ")?
+        for bad in ["0", "abc", "../bad", "99999999999999999999999"] { assert try { unpair_channel(b, bad)? } is .Err(_) }
+        assert try { set_binding(b, "dth_1", SetBindingRequest { channel_id: "not-a-snowflake" })? } is .Err(_)
+        assert try { update_config(b, UpdateConfigRequest { default_channel_id: .Some(.Some("0")) })? } is .Err(_)
+        assert try { send_test(b, TestMessageRequest { thread_id: .Some("../bad") })? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].body == .Json(r#"{"enabled":true,"defaultChannelId":null}"#)
+        assert sent[1].url.ends_with("/api/discord/channels/999888777666555444")
+    }
+}

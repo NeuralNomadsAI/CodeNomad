@@ -1,0 +1,411 @@
+/// The JSON messages of `/api/speech/conversation/live` (server-rs `speech/live/contract.rs`),
+/// for a voice call and for live dictation.
+namespace cn.client.live_voice
+
+pub const PATH: str = "api/speech/conversation/live"
+pub const OUTPUT_RATE: u64 = 24000
+pub const PROVIDER_BYTES: u64 = 262144
+pub const IDLE_MS: u64 = 120000
+pub const WORK_IDLE_MS: u64 = 900000
+pub const MEMORY_BYTES: u64 = 4096
+pub const ESTABLISH_MS: u64 = 10000
+pub const MAX_CALLS: u64 = 256
+/// Keeps one audio message inside the server's 32 KiB limit.
+pub const AUDIO_CHUNK_BYTES: u64 = 16384
+
+@derive(Copy, Eq, Show)
+pub enum Engine { GeminiLive, OpenAiRealtime }
+
+pub fn Engine.key(e: Engine) -> str {
+    match e { .GeminiLive => "gemini-live", .OpenAiRealtime => "openai-realtime" }
+}
+
+pub fn Engine.input_rate(e: Engine) -> u64 {
+    match e { .GeminiLive => 16000, .OpenAiRealtime => 24000 }
+}
+
+pub struct Context {
+    pub project: str = "",
+    pub branch: str = "",
+    pub worktree: str = "",
+    pub title: str = "",
+    pub status: str,
+    pub session_id: Option<str> = .None,
+}
+
+/// The first 256 UTF-16 units, the gateway's budget for a context text.
+fn clip(text: str) -> str {
+    let units = 0u64
+    let end = 0u64
+    for c in text.chars() {
+        let code: u32 = c
+        units = units + (if code >= 0x10000 { 2 } else { 1 })
+        if units > 256 { break () }
+        end = end + (if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 })
+    }
+    text[0..end].clone()
+}
+
+fn context_json(c: Context) -> std.json.Value {
+    let value = std.json.object()
+    value.push("project", .Str { value: clip(c.project) })
+    value.push("branch", .Str { value: clip(c.branch) })
+    value.push("worktree", .Str { value: clip(c.worktree) })
+    value.push("title", .Str { value: clip(c.title) })
+    value.push("status", .Str { value: c.status.clone() })
+    if c.session_id is .Some(id) && !id.is_empty() { value.push("sessionId", .Str { value: id.clone() }) }
+    value.finish()
+}
+
+pub enum Start {
+    Conversation { context: Context, memory: Option<str> },
+    /// A call about the Direct threads, which the server reads and answers itself. A server that
+    /// also reaches ordinary conversations is told the one open on screen, `Some(None)` when none
+    /// is; `None` keeps the call to the threads.
+    Direct { conversation: Option<Option<str>>, memory: Option<str> },
+}
+
+pub enum ClientMessage {
+    Start(Start),
+    /// `start` again after a cut, with what was said before it.
+    Resume { start: Start, history: str },
+    /// The conversation now open on screen, during a Direct call.
+    Conversation { session: Option<str> },
+    Audio { pcm: str },
+    AudioEnd,
+    Interrupt { response_id: str },
+    Truncate { item_id: str, content_index: u64, audio_end_ms: u64 },
+    ToolResult { id: str, output: str },
+    Stop,
+}
+
+fn kind(name: str) -> std.json.ObjectBuilder {
+    let value = std.json.object()
+    value.push("type", .Str { value: name.clone() })
+    value
+}
+
+fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+fn start_object(start: Start) -> std.json.ObjectBuilder {
+    let value = kind("start")
+    match start {
+        .Conversation { context, memory } => {
+            value.push("context", context_json(context))
+            if memory is .Some(said) && !said.is_empty() { value.push("memory", text(said)) }
+        }
+        .Direct { conversation, memory } => {
+            value.push("scope", text("direct"))
+            if conversation is .Some(open) {
+                value.push("conversation", if open is .Some(id) { text(id) } else { .Null })
+            }
+            if memory is .Some(said) && !said.is_empty() { value.push("memory", text(said)) }
+        }
+    }
+    value
+}
+
+pub fn ClientMessage.encode(m: ClientMessage) -> str {
+    let value = match m {
+        .Start(start) => start_object(start),
+        .Resume { start, history } => {
+            let out = start_object(start)
+            out.push("history", text(history))
+            out
+        }
+        .Conversation { session } => {
+            let out = kind("conversation")
+            out.push("sessionId", if session is .Some(id) { text(id) } else { .Null })
+            out
+        }
+        .Audio { pcm } => {
+            let out = kind("audio")
+            out.push("pcm", text(pcm))
+            out
+        }
+        .AudioEnd => kind("audio-end"),
+        .Interrupt { response_id } => {
+            let out = kind("interrupt")
+            out.push("responseId", text(response_id))
+            out
+        }
+        .Truncate { item_id, content_index, audio_end_ms } => {
+            let out = kind("truncate")
+            out.push("itemId", text(item_id))
+            out.push("contentIndex", std.json.Value.from_u64(content_index))
+            out.push("audioEndMs", std.json.Value.from_u64(audio_end_ms))
+            out
+        }
+        .ToolResult { id, output } => {
+            let out = kind("tool-result")
+            out.push("id", text(id))
+            out.push("output", text(output))
+            out
+        }
+        .Stop => kind("stop"),
+    }
+    value.finish().encode()
+}
+
+@derive(Copy, Eq, Show)
+pub enum Role { User, Assistant }
+
+@derive(Eq, Show)
+pub enum Tool { SendToAgent { text: str }, GetSessionStatus, GetLastReply, GetRecentErrors }
+
+@derive(Eq, Show)
+pub enum ServerMessage {
+    Ready { input_rate: u64, output_rate: u64 },
+    SpeechStart,
+    Thinking { response_id: Option<str> },
+    Audio { pcm: str, item_id: Option<str>, content_index: Option<u64> },
+    Transcript { role: Role, text: str, finalized: bool, item_id: Option<str>, replace: bool },
+    ItemOrder { item_id: str, previous_item_id: Option<Option<str>> },
+    TurnComplete { thinking: bool },
+    Activity,
+    Waiting { active: bool },
+    Interrupted,
+    ToolCall { id: str, response_id: Option<str>, tool: Tool },
+    ToolCancel { id: str },
+}
+
+@derive(Copy, Eq, Show)
+pub enum CloseReason {
+    Stopped, Connection, Unconfigured, Busy, SetupTimeout, Idle, Duration, Limit, InvalidMessage,
+    ProviderError, ProviderDisconnected, Revoked,
+}
+
+pub fn CloseReason.from_close_frame(code: u16, reason: str) -> CloseReason {
+    if code == 1000 && reason == "stopped" { return .Stopped }
+    if code != 4000 { return .Connection }
+    match reason {
+        "stopped" => .Stopped,
+        "unconfigured" => .Unconfigured,
+        "busy" => .Busy,
+        "setup-timeout" => .SetupTimeout,
+        "idle" => .Idle,
+        "duration" => .Duration,
+        "limit" => .Limit,
+        "invalid-message" => .InvalidMessage,
+        "provider-error" => .ProviderError,
+        "provider-disconnected" => .ProviderDisconnected,
+        "revoked" => .Revoked,
+        _ => .Connection,
+    }
+}
+
+fn identifier(v: std.json.Value) -> Option<str> {
+    let s = v.as_str()?
+    if s.is_empty() || s.len() > 128 { return .None }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != ':' && c != '-' { return .None }
+    }
+    .Some(s)
+}
+
+fn required_id(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(member) = v.get_view(key) else { return .None }
+    identifier(member)
+}
+
+/// An absent identifier is fine; a malformed one spoils the message (the outer `None`).
+fn optional_id(v: std.json.Value, key: str) -> Option<Option<str>> {
+    let .Some(member) = v.get_view(key) else { return .Some(.None) }
+    let id = identifier(member)?
+    .Some(.Some(id))
+}
+
+/// Blank as JavaScript's `trim` sees it.
+fn blank(value: str) -> bool {
+    for c in value.chars() {
+        let code: u32 = c
+        if !(code == 0xfeff || (code != 0x85 && std.text.is_whitespace(c))) { return false }
+    }
+    true
+}
+
+fn tool(v: std.json.Value) -> Option<Tool> {
+    let name = cn.client.apis.text_of(v, "name")?
+    let .Some(args) = v.get_view("arguments") else { return .None }
+    if !args.is_object() { return .None }
+    if name == "send_to_agent" {
+        let said = cn.client.apis.text_of(args, "text")?
+        if blank(said) || said.len() > 4096 { return .None }
+        return .Some(.SendToAgent { text: said })
+    }
+    if args.len() != 0 { return .None }
+    match name {
+        "get_session_status" => .Some(.GetSessionStatus),
+        "get_last_reply" => .Some(.GetLastReply),
+        "get_recent_errors" => .Some(.GetRecentErrors),
+        _ => .None,
+    }
+}
+
+/// `None` for a message the engine's gateway never sends: the call then ends.
+pub fn parse_server_message(engine: Engine, raw: str) -> Option<ServerMessage> {
+    let .Ok(v) = try std.json.Value.parse(raw) else { return .None }
+    let name = cn.client.apis.text_of(v, "type")?
+    match name {
+        "ready" => {
+            let input_rate = cn.client.apis.num_of(v, "inputRate")?
+            let output_rate = cn.client.apis.num_of(v, "outputRate")?
+            if input_rate != engine.input_rate() || output_rate != OUTPUT_RATE { return .None }
+            .Some(.Ready { input_rate, output_rate })
+        }
+        "activity" => .Some(.Activity),
+        "waiting" => {
+            let active = cn.client.apis.flag_of(v, "active")?
+            .Some(.Waiting { active })
+        }
+        "speech-start" => .Some(.SpeechStart),
+        "thinking" => {
+            let response_id = optional_id(v, "responseId")?
+            .Some(.Thinking { response_id: response_id.clone() })
+        }
+        "audio" => {
+            let pcm = cn.client.apis.text_of(v, "pcm")?
+            if pcm.is_empty() { return .None }
+            let item_id = optional_id(v, "itemId")?
+            let content_index: Option<u64> = .None
+            if v.get_view("contentIndex") is .Some(member) {
+                let n = member.as_u64()?
+                if n > 32 { return .None }
+                content_index = .Some(n)
+            }
+            .Some(.Audio { pcm, item_id: item_id.clone(), content_index })
+        }
+        "transcript" => {
+            let said = cn.client.apis.text_of(v, "role")?
+            if said != "user" && said != "assistant" { return .None }
+            let role: Role = if said == "user" { .User } else { .Assistant }
+            let words = cn.client.apis.text_of(v, "text")?
+            let finalized = cn.client.apis.flag_of(v, "final")?
+            let item_id = optional_id(v, "itemId")?
+            let replace = v.get_view("replace").is_some()
+            if replace && cn.client.apis.flag_of(v, "replace") != .Some(true) { return .None }
+            .Some(.Transcript { role, text: words, finalized, item_id: item_id.clone(), replace })
+        }
+        "item-order" => {
+            if engine != .OpenAiRealtime { return .None }
+            let item_id = required_id(v, "itemId")?
+            let previous: Option<Option<str>> = .None
+            if v.get_view("previousItemId") is .Some(member) {
+                if member.is_null() {
+                    previous = .Some(.None)
+                } else {
+                    let id = identifier(member)?
+                    previous = .Some(.Some(id))
+                }
+            }
+            .Some(.ItemOrder { item_id, previous_item_id: previous.clone() })
+        }
+        "turn-complete" => {
+            let thinking = v.get_view("thinking").is_some()
+            if thinking && (engine != .GeminiLive || cn.client.apis.flag_of(v, "thinking") != .Some(true)) {
+                return .None
+            }
+            .Some(.TurnComplete { thinking })
+        }
+        "interrupted" => .Some(.Interrupted),
+        "tool-cancel" => {
+            let id = required_id(v, "id")?
+            .Some(.ToolCancel { id })
+        }
+        "tool-call" => {
+            let id = required_id(v, "id")?
+            let called = tool(v)?
+            let response_id: Option<str> = .None
+            if engine == .OpenAiRealtime {
+                let named = required_id(v, "responseId")?
+                response_id = .Some(named)
+            }
+            .Some(.ToolCall { id, response_id: response_id.clone(), tool: called.clone() })
+        }
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub enum DictationEvent {
+    Ready,
+    /// The whole text so far; it replaces the previous one.
+    Partial { text: str },
+    Final { text: str },
+}
+
+pub struct DictationStart {
+    /// The true rate of the pushed audio: 8000, 16000 or 24000 Hz. The server resamples.
+    pub sample_rate: u64,
+    pub language: Option<str> = .None,
+    pub prompt: Option<str> = .None,
+}
+
+pub fn DictationStart.encode(s: DictationStart) -> str {
+    let value = kind("start")
+    value.push("sampleRate", std.json.Value.from_u64(s.sample_rate))
+    if s.language is .Some(name) { value.push("language", text(name)) }
+    if s.prompt is .Some(words) { value.push("prompt", text(words)) }
+    value.finish().encode()
+}
+
+pub fn parse_dictation_event(raw: str) -> Option<DictationEvent> {
+    let .Ok(v) = try std.json.Value.parse(raw) else { return .None }
+    let name = cn.client.apis.text_of(v, "type")?
+    match name {
+        "ready" => .Some(.Ready),
+        "partial" => {
+            let words = cn.client.apis.text_of(v, "text")?
+            .Some(.Partial { text: words })
+        }
+        "final" => {
+            let words = cn.client.apis.text_of(v, "text")?
+            .Some(.Final { text: words })
+        }
+        _ => .None,
+    }
+}
+
+// What a socket's task takes from the caller, through a channel of `COMMAND_QUEUE` places.
+
+pub const COMMAND_QUEUE: u64 = 128
+pub enum Command { Text(str), Close }
+
+pub enum Received { Connected, Text(str) }
+
+/// Queues a message of a call.
+pub fn send(commands: std.sync.Channel<Command>, message: ClientMessage) -> bool {
+    commands.try_send(.Text(message.encode())).is_ok()
+}
+
+/// Ends a call or a dictation; dictation audio still queued is never sent.
+pub fn close(commands: std.sync.Channel<Command>) {
+    let _ = commands.try_send(.Close)
+    commands.close()
+}
+
+/// Queues the start of a dictation, which waits there until the socket opens.
+pub fn start_dictation(commands: std.sync.Channel<Command>, start: DictationStart) -> bool {
+    commands.try_send(.Text(start.encode())).is_ok()
+}
+
+/// Queues mono 16-bit little-endian PCM; a trailing odd byte is ignored. After `false` the text
+/// would silently miss audio: the queue is closed and no `Final` follows.
+pub fn push_audio(commands: std.sync.Channel<Command>, pcm: [u8]) -> bool {
+    let even = pcm.len() - pcm.len() % 2
+    let at = 0u64
+    while at < even {
+        let end = std.num.min<u64>(at + AUDIO_CHUNK_BYTES, even)
+        let message: ClientMessage = .Audio { pcm: std.enc.base64_str(pcm[at..end], .Standard) }
+        if !send(commands, message) {
+            commands.close()
+            return false
+        }
+        at = end
+    }
+    true
+}
+
+/// Ends the audio of a dictation; `Final` follows.
+pub fn finish_audio(commands: std.sync.Channel<Command>) -> bool { send(commands, .AudioEnd) }
