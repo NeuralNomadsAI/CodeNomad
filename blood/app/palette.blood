@@ -1,0 +1,201 @@
+/// The command palette: the commands of the window and its sessions, found by typing.
+namespace cn.app
+
+const PALETTE_W: f32 = 672.0
+const HEADING_H: f32 = 28.0
+const LINE_H: f32 = 28.0
+const TALL_H: f32 = 44.0
+const PALETTE_PAD: f32 = 8.0
+const MAX_SESSIONS: u64 = 100
+
+/// `at` is the chosen line, the first usable one when nothing was chosen.
+pub struct Palette { query: str = "", at: Option<u64> = .None }
+
+pub enum Go { Command { id: str }, Session { tab: u64, id: str } }
+
+/// A line of the palette.
+pub struct Entry {
+    heading: str
+    name: str
+    detail: str = ""
+    keys: str = ""
+    off: bool = false
+    go: Go
+}
+
+priv fn Entry.high(e: Entry) -> f32 { if e.detail.is_empty() { LINE_H } else { TALL_H } }
+
+priv fn heading(g: Group) -> str {
+    match g {
+        .Instance => "commandPalette.category.instance"
+        .Session => "commandPalette.category.session"
+        .AgentModel => "commandPalette.category.agentModel"
+        .InputFocus => "commandPalette.category.inputFocus"
+        .System => "commandPalette.category.system"
+    }
+}
+
+priv fn texts(move found: Vec<(cn.app.search.Rank, Entry)>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for (_, e) in move found { out.push(e) }
+    out
+}
+
+/// The message `part` of the command whose label is `base.label`, or nothing.
+priv fn beside(t: cn.theme.Theme, base: str, part: str) -> str {
+    let key = "$base.$part"
+    if !base.is_empty() && t.catalogue.has(key) { t.tr(key).to_owned() } else { "" }
+}
+
+/// What the palette shows for `query`. Lines of the same heading follow each other.
+pub fn entries(a: App, w: Win, query: str) -> Vec<Entry> {
+    let t: view cn.theme.Theme = a.cx.theme
+    let q: Option<cn.app.search.Query> = match cn.app.search.Query.read(query) {
+        .Nothing => return []
+        .All => .None
+        .Find { q } => .Some(q)
+    }
+    let found: Vec<(cn.app.search.Rank, Entry)> = []
+    for g in [Group.Instance, Group.Session, Group.AgentModel, Group.InputFocus, Group.System] {
+        for c in commands(a, w) {
+            if c.quiet || c.group != g { continue }
+            let name = t.tr(c.label).to_owned()
+            let base = c.label.strip_suffix(".label") ?? ""
+            let detail = beside(t, base, "description")
+            let rank = cn.app.search.Rank { bucket: 0, kind: 0, roles: 0, quality: 0 }
+            if q is .Some(q) {
+                let fields: Vec<(cn.app.search.Role, str)> = [(.Name, name.clone()), (.Detail, detail.clone()), (.Context, t.tr(heading(g)).to_owned())]
+                for word in beside(t, base, "keywords").split(",") { fields.push((.Alias, word.clone())) }
+                rank = q.rank(fields.view_of()) ?? continue
+            }
+            let keys: Vec<str> = []
+            for k in a.cx.chords_of(c) { keys.push(k.text()) }
+            found.push((rank, Entry { heading: heading(g).clone(), name, detail, keys: std.text.join(keys, " / "), off: c.off, go: .Command { id: c.id.clone() } }))
+        }
+    }
+    let .Some(q) = q else { return texts(move found) }
+    let sessions: Vec<(cn.app.search.Rank, Entry)> = []
+    for tab in a.tabs {
+        if tab.project.win != w.id { continue }
+        for r in tab.sidebar.rows {
+            let name = if r.title.is_empty() { t.tr("sessionList.session.untitled").to_owned() } else { r.title.clone() }
+            let id_role: cn.app.search.Role = if query.lower().contains("ses_") { .Name } else { .Detail }
+            let rank = q.rank([(.Name, name.clone()), (id_role, r.id.clone()), (.Context, tab.project.name.clone())]) ?? continue
+            sessions.push((rank, Entry { heading: "commandPalette.category.sessions", name, detail: tab.project.name.clone(), go: .Session { tab: tab.project.tab, id: r.id.clone() } }))
+        }
+    }
+    sessions.sort_by { x, y => y.0.cmp(x.0) }
+    sessions.truncate(MAX_SESSIONS)
+    found.append_move(move sessions)
+    found.sort_by { x, y => y.0.cmp(x.0) }
+    // The headings come in the order of their best line.
+    let order: Vec<str> = []
+    for f in found { if !order.contains(f.1.heading) { order.push(f.1.heading.clone()) } }
+    let out = texts(move found)
+    out.sort_by { x, y => (order.find_index { h => h == x.heading } ?? 0).cmp(order.find_index { h => h == y.heading } ?? 0) }
+    out
+}
+
+priv fn usable(list: Vec<Entry>, from: Option<u64>, back: bool) -> Option<u64> {
+    let n = list.len()
+    let i = from ?? (if back { 0 } else { n - 1 })
+    for _ in 0..n {
+        i = (if back { i + n - 1 } else { i + 1 }) % n
+        if !list[i].off { return .Some(i) }
+    }
+    .None
+}
+
+priv fn choose(win: u64, at: u64, tops: Vec<f32>, room: f32, most: f32) -> Msg {
+    .PaletteAt { win, at, scroll: std.f32.min(std.f32.max(tops[at] - room / 2.0, 0.0), most) }
+}
+
+fn draw_palette(a: App, w: Win, p: Palette, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let win = w.id
+    let vp = ui.Size { w: v.width(), h: v.height() }
+    let list = entries(a, w, p.query)
+    let at: Option<u64> = if p.at is .Some(i) && i < list.len() { p.at } else if list.is_empty() { .None } else { usable(list, .None, false) }
+    let room = vp.h * 0.6 - cn.theme.PANEL_HEADER_H
+    // Where each line starts: moving to one keeps it in the middle.
+    let tops: Vec<f32> = []
+    let y = PALETTE_PAD
+    for i in 0..list.len() {
+        if i == 0 || list[i].heading != list[i - 1].heading { y += HEADING_H }
+        tops.push(y)
+        y += list[i].high()
+    }
+    let most = std.f32.max(y + PALETTE_PAD - room, 0.0)
+    let layer = v.style(ui.Style { overlay: true, direction: if t.rtl() { .RightToLeft } else { .LeftToRight } })
+    v.stack("palette", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Palette { win })
+        for k in a.cx.chords("open-command-palette") { v.key(k.key, k.mods, .Palette { win }) }
+        if !list.is_empty() {
+            v.key(.Down, ui.Mods {}, choose(win, usable(list, at, false) ?? 0, tops, room, most))
+            v.key(.Up, ui.Mods {}, choose(win, usable(list, at, true) ?? 0, tops, room, most))
+        }
+        if at is .Some(i) { v.key(.Enter, ui.Mods {}, .PaletteRun { win, at: i }) }
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Palette { win })
+        v.decorative()
+        v.col("place", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: vp.h * 0.2, bottom: 16.0 } }) { mut v =>
+            let panel = v.style(ui.Style {
+                overlay: true, bg: .Some(c.surface_overlay), border_w: 1.0, border: .Some(c.border_base), clip_children: true
+                shadow_blur: 48.0, shadow_dy: 16.0, shadow_alpha: 0.4
+            })
+            v.col("panel", ui.Box { max_w: PALETTE_W, max_h: vp.h * 0.6, style: panel }) { mut v =>
+                v.describe_dialog()
+                v.describe_label(t.tr("commandPalette.title"))
+                let band = v.style(ui.Style { bg: .Some(c.surface_field) })
+                v.row("head", ui.Box { h: .Fixed(cn.theme.PANEL_HEADER_H - 4.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0), style: band }) { mut v =>
+                    cn.theme.icon(mut v, "icon", .Search, 20.0, c.text_muted)
+                    let hint = t.tr("commandPalette.searchPlaceholder")
+                    cn.theme.text_field(mut v, t, "query", hint, hint, p.query, cn.theme.FieldLook { bare: true, role: .Body, size: .Large }, { move s => .PaletteQuery { win, text: s } })
+                    cn.theme.close_button(mut v, t, "close", t.tr("toastHistory.close"), .Palette { win })
+                }
+                cn.theme.divider(mut v, t, "line")
+                if list.is_empty() {
+                    cn.theme.empty_state(mut v, t, "empty", t.fill("commandPalette.empty", [("query", p.query.trim())]), "")
+                    return
+                }
+                v.scroll("lines", ui.Box { h: .Hug, max_h: room, pad: ui.Insets.xy(0.0, PALETTE_PAD) }) { mut v =>
+                    for i in 0..list.len() {
+                        let e: view Entry = list[i]
+                        if i == 0 || e.heading != list[i - 1].heading {
+                            v.row(e.heading, ui.Box { h: .Fixed(HEADING_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                                cn.theme.label(mut v, "text", t.tr(e.heading), .Section, c.text_muted)
+                            }
+                        }
+                        line_of(a, win, i, e, at == .Some(i), mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn line_of(a: App, win: u64, i: u64, e: Entry, on: bool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let st = v.style(ui.Style {
+        bg: .Some(if on { c.menu_item_hover } else { ui.Color.clear() })
+        hover_bg: if e.off { .None } else { .Some(c.menu_item_hover) }
+        pad: ui.Insets.xy(12.0, 0.0)
+        opacity: if e.off { cn.theme.DISABLED_OPACITY } else { 1.0 }
+    })
+    v.row_ix(i, ui.Box { h: .Fixed(e.high()), align: .Center, gap: 8.0, style: st }) { mut v =>
+        if !e.off { v.on_click(.PaletteRun { win, at: i }) }
+        v.describe_label(if e.detail.is_empty() { e.name.clone() } else { "${e.name}, ${e.detail}" })
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }) | (if e.off { ui.DISABLED } else { 0 }), e.keys)
+        v.col("text", ui.Box {}) { mut v =>
+            v.decorative()
+            cn.theme.cut_label(mut v, "name", e.name, .Label, c.text_primary)
+            if !e.detail.is_empty() { cn.theme.cut_label(mut v, "detail", e.detail, .Small, c.text_muted) }
+        }
+        if !e.keys.is_empty() {
+            cn.theme.label(mut v, "keys", e.keys, .Small, c.text_muted)
+            v.decorative()
+        }
+    }
+}

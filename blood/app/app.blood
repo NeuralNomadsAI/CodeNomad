@@ -17,6 +17,7 @@ pub struct Win {
     pub settings: bool = false
     pub popups: Vec<Popup> = []
     pub hint: cn.theme.Hint = cn.theme.Hint {}
+    pub palette: Option<Palette> = .None
 }
 
 pub struct App {
@@ -28,6 +29,8 @@ pub struct App {
     pub next: u64 = 1
     /// Work the loop hands to the workers.
     pub work: Vec<Work> = []
+    /// Lasting jobs to end.
+    pub left: Vec<Left> = []
     /// Text the loop puts on the clipboard.
     pub clip: Option<str> = .None
     /// A page the loop opens in the system browser.
@@ -40,6 +43,17 @@ pub enum Msg {
     In { tab: u64, msg: AreaMsg }
     Event { event: Event }
     SelectTab { win: u64, tab: u64 }
+    CloseTab { tab: u64 }
+    MoveTab { tab: u64, to: u64 }
+    /// Runs a command by its name.
+    Run { win: u64, id: str }
+    /// Opens the palette, or closes it.
+    Palette { win: u64 }
+    PaletteQuery { win: u64, text: str }
+    PaletteAt { win: u64, at: u64, scroll: f32 }
+    PaletteRun { win: u64, at: u64 }
+    /// Opens a popup of the shell itself.
+    ShellPopup { win: u64, name: str, at: ui.Id }
     ToggleLeft { win: u64 }
     ToggleRight { win: u64 }
     Panel { win: u64, area: Area }
@@ -50,7 +64,15 @@ pub enum Msg {
     Focus { id: ui.Id }
 }
 
-pub struct Work { pub tab: u64, pub job: AreaJob, pub backend: Option<cn.client.Backend> }
+pub struct Work {
+    pub tab: u64
+    pub job: AreaJob
+    pub backend: Option<cn.client.Backend>
+    /// The name of a job that lasts.
+    pub long: Option<str> = .None
+}
+
+pub struct Left { tab: u64, area: Area, key: str }
 
 pub fn App.new(move theme: cn.theme.Theme) -> App { App { cx: Cx { theme }, wins: [Win { id: 1 }], next: 2 } }
 
@@ -84,8 +106,40 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Event { event } => tell(mut a, event, mut cmds)
         .SelectTab { win, tab } => if a.win_at(win) is .Some(w) {
             a.wins[w].tab = tab
+            a.wins[w].popups.clear()
             shown(mut a, w, mut cmds)
         }
+        .CloseTab { tab } => perform(mut a, tab, .Shell, .CloseTab { tab }, mut cmds)
+        .MoveTab { tab, to } => a.move_tab(tab, to)
+        .Run { win, id } => a.run(win, id, mut cmds)
+        .Palette { win } => if a.win_at(win) is .Some(w) {
+            if a.wins[w].palette is .Some(_) { a.wins[w].palette = .None } else {
+                a.wins[w].palette = .Some(Palette {})
+                cmds.focus(palette_id().child("head").child("query"))
+            }
+        }
+        .PaletteQuery { win, text } => if a.win_at(win) is .Some(w) {
+            a.wins[w].palette = .Some(Palette { query: text })
+            cmds.animate(palette_id().child("lines"), .Scroll, 0.0, motion.SETTLE)
+        }
+        .PaletteAt { win, at, scroll } => if a.win_at(win) is .Some(w) && std.mem.replace(mut a.wins[w].palette, .None) is .Some(p) {
+            a.wins[w].palette = .Some(Palette { at: .Some(at), ..p })
+            cmds.animate(palette_id().child("lines"), .Scroll, scroll, motion.SETTLE)
+        }
+        .PaletteRun { win, at } => {
+            let w = a.win_at(win) ?? return
+            let p = std.mem.replace(mut a.wins[w].palette, .None) ?? return
+            let list = entries(a, a.wins[w], p.query)
+            if at >= list.len() || list[at].off { return }
+            match list[at].go {
+                .Command { id } => a.run(win, id, mut cmds)
+                .Session { tab, id } => {
+                    a.wins[w].tab = tab
+                    perform(mut a, tab, .Shell, .OpenSession { tab, session: .Some(id.clone()) }, mut cmds)
+                }
+            }
+        }
+        .ShellPopup { win, name, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab: 0, area: .Shell, name, place: .At { id: at } }) }
         .ToggleLeft { win } => if a.win_at(win) is .Some(w) { a.wins[w].left = !a.wins[w].left }
         .ToggleRight { win } => if a.win_at(win) is .Some(w) { a.wins[w].right = !a.wins[w].right }
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
@@ -140,6 +194,9 @@ priv fn shown(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     if !a.wins[w].right { return }
     if a.tab_at(a.wins[w].tab) is .Some(i) { tell_one(mut a, i, .Shown { area: a.wins[w].panel }, mut cmds) }
 }
+
+/// Where the palette is drawn.
+fn palette_id() -> ui.Id { ui.key("window").child("palette").child("place").child("panel") }
 
 priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     let n = a.wins[w].popups.len()
@@ -234,7 +291,7 @@ pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
     tell_own(mut a.own, a.cx, event, mut out)
     settle(mut a, 0, .Shell, move out, mut cmds)
     for i in 0..a.tabs.len() {
-        if event is .Server { workspace, .. } && workspace != a.tabs[i].project.workspace { continue }
+        if event is .Server { workspace, .. } && !workspace.is_empty() && workspace != a.tabs[i].project.workspace { continue }
         tell_one(mut a, i, event, mut cmds)
     }
 }
@@ -263,7 +320,7 @@ priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
 
 /// Carries out what an update asked for.
 priv fn settle(mut a: App, tab: u64, area: Area, move out: Fx<Msg, Work>, mut cmds: ui.Cmds<Msg>) {
-    let Fx { cmds: own, jobs, acts } = move out
+    let Fx { cmds: own, jobs, acts, .. } = move out
     own.drain { move e => cmds.push(move e) }
     a.work.append_move(move jobs)
     for act in move acts { perform(mut a, tab, area, move act, mut cmds) }
@@ -307,12 +364,13 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .CloseTab { tab: gone } => {
             let .Some(i) = a.tab_at(gone) else { return }
+            let place = a.tabs_in(a.wins[w].id).find_index { t => t == gone } ?? 0
             let _ = a.tabs.remove(i) ?? return
-            let win = a.wins[w].id
             a.wins[w].popups.retain { p => p.tab != gone }
             if a.wins[w].tab == gone {
-                a.wins[w].tab = 0
-                for t in a.tabs { if t.project.win == win { a.wins[w].tab = t.project.tab } }
+                // The one that takes its place, or the last one.
+                let rest = a.tabs_in(a.wins[w].id)
+                a.wins[w].tab = if rest.is_empty() { 0 } else { rest[std.num.min(place, rest.len() - 1)] }
             }
         }
         .OpenSession { tab: target, session } => {
@@ -330,6 +388,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .Tell { msg } => cmds.send(.In { tab, msg })
         .Notify { text } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text } } })
+        .Leave { key } => a.left.push(Left { tab, area, key })
         .CopyText { text } => a.clip = .Some(text)
         .Upload { win, key, rgba, w: width, h } => a.cx.images.push(win, key, move rgba, width, h)
         .TogglePreferences => {
@@ -362,6 +421,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             if was != is { tell(mut a, if is { .Online } else { .Offline }, mut cmds) }
         }
         .Trim => trim(mut a)
+        .Announce { event } => tell(mut a, event, mut cmds)
         .SetPrefs { prefs } => {
             a.cx.prefs = prefs
             tell(mut a, .Prefs, mut cmds)

@@ -1,4 +1,4 @@
-/// The way out of the window's thread and back: jobs go to workers, messages come back, and the window wakes.
+/// The way out of the window's thread and back: jobs go to other threads, messages come back, and the window wakes.
 namespace cn.app
 
 pub shareable extern service Bell {
@@ -9,53 +9,140 @@ pub const WORKERS: u64 = 8
 /// Messages taken between two frames; the rest wait for the next one.
 const PER_FRAME: u64 = 256
 
+/// A job that lasts, and the way to end it.
+priv linear struct Long { id: u64, area: Area, work: Work, stop: std.tasks.CancelSource }
+
 pub struct Bus {
     jobs: std.sync.Channel<Work>
+    longs: std.sync.Mutex<Vec<Long>>
+    /// The lasting jobs to start.
+    starts: std.sync.Channel<u64>
     back: std.sync.Channel<Msg>
+    pub live: cn.client.stream.Live
     /// The window to wake, or 0 before it opens.
-    host: std.sync.Atomic<u64>
+    pub host: std.sync.Atomic<u64>
     /// What one worker tells another to stop recording or playing.
     sound: std.sync.Shared<cn.app.speech.Switch>
 }
 
 pub fn Bus.new() -> Bus {
-    Bus { jobs: std.sync.Channel.unbounded<Work>(), back: std.sync.Channel.unbounded<Msg>(), host: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared() }
+    Bus {
+        jobs: std.sync.Channel.unbounded<Work>(), longs: std.sync.Mutex.new(Vec.new_linear<Long>())
+        starts: std.sync.Channel.unbounded<u64>(), back: std.sync.Channel.unbounded<Msg>()
+        live: cn.client.stream.Live.new(), host: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared()
+    }
 }
 
-/// Lets the workers finish their job and stop.
+/// Lets every thread finish and stop.
 pub fn Bus.close(b: Bus) {
     b.jobs.close()
-    b.back.close()
+    b.starts.close()
+    b.longs.with { mut all => for l in all { l.stop.cancel() } }
+    b.live.stop()
 }
 
 pub fn Bus.release(move b: Bus) {
-    let Bus { jobs, back, sound, .. } = move b
+    let Bus { jobs, longs, starts, back, live, sound, .. } = move b
     cn.app.speech.drop_switch(move sound)
     std.sync.Channel.release(move jobs)
+    std.sync.Mutex.into_inner(move longs).drain_with { move l => Long.end(move l) }
+    std.sync.Channel.release(move starts)
     std.sync.Channel.release(move back)
+    cn.client.stream.Live.close(move live)
 }
 
+priv fn Bus.say(b: Bus, move m: Msg) needs { Bell } {
+    let _ = b.back.try_send(move m)
+    let host = b.host.load(.Acquire)
+    if host != 0 { let _ = Bell.post(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+}
+
+/// One worker.
 pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs() }
 }
 
-priv fn Bus.take_jobs(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.tasks.Tasks } {
+priv fn Bus.take_jobs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     while true {
         let w = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
-        run(move w) { move m =>
-            let _ = b.back.try_send(move m)
-            let host = b.host.load(.Acquire)
-            if host != 0 { let _ = Bell.post(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
-        }
+        run(move w, b.live) { move m => b.say(move m) }
     }
 }
 
-/// Sends the work an update left and brings back what the workers said. Says whether more is waiting.
+/// Gives each job that lasts a task of its own.
+pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, cn.host.audio.AudioSys, std.sys.Process, std.tasks.Tasks } {
+    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_longs() }
+}
+
+priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    scope {
+        let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let id = b.starts.recv() catch { std.sync.ChannelClosed {} => break }
+            while running.find_index({ t => t.is_finished() }) is .Some(i) {
+                match move (try running.swap_remove(i)) { .Ok(t) => std.tasks.Task.join_ok(move t), .Err(_) => {} }
+            }
+            running.push_linear(fork { b.last(id) })
+        }
+        running.drain_with { move t => std.tasks.Task.cancel(move t) }
+    }
+}
+
+priv fn Bus.last(b: Bus, id: u64) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let found: Option<(Work, std.tasks.CancelSource)> = b.longs.with { mut all =>
+        for l in all { if l.id == id { return .Some((l.work.clone(), l.stop.share())) } }
+        .None
+    }
+    // Ended before it began.
+    let .Some((work, stop)) = move found else { return }
+    race {
+        run(work.clone(), b.live) { move m => b.say(move m) },
+        stop.token().wait(),
+    }
+    stop.close()
+}
+
+priv fn Long.end(move l: Long) {
+    let Long { stop, .. } = move l
+    stop.cancel()
+    stop.close()
+}
+
+/// Sends the work an update left and brings back what was said. Says whether more is waiting.
 pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool {
-    for w in move std.mem.replace(mut a.work, []) { let _ = b.jobs.try_send(move w) }
+    let open: Vec<u64> = [0]
+    for t in a.tabs { open.push(t.project.tab) }
+    let left: Vec<Left> = std.mem.replace(mut a.left, [])
+    let work: Vec<Work> = std.mem.replace(mut a.work, [])
+    b.hand_out(left, open, work)
     for _ in 0..PER_FRAME {
         let .Ok(m) = b.back.try_recv() else { return false }
         take(mut a, move m)
     }
     true
+}
+
+/// Ends the lasting jobs that were left or whose tab is no longer open, then gives out the new work.
+priv fn Bus.hand_out(b: Bus, left: Vec<Left>, open: Vec<u64>, work: Vec<Work>) {
+    b.longs.with { mut all =>
+        for l in left { end(mut all) { x => x.work.tab == l.tab && x.area == l.area && x.work.long is .Some(k) && k == l.key } }
+        end(mut all) { x => !open.contains(x.work.tab) }
+        for w in work {
+            if w.long is .None {
+                let _ = b.jobs.try_send(w.clone())
+                continue
+            }
+            let area = w.job.area()
+            end(mut all) { x => x.work.tab == w.tab && x.area == area && x.work.long == w.long }
+            let id = std.sync.next_unique_id()
+            all.push_linear(Long { id, area, work: w.clone(), stop: std.tasks.CancelSource.new() })
+            let _ = b.starts.try_send(id)
+        }
+    }
+}
+
+priv fn end(mut all: Vec<Long>, gone: |Long| -> bool) {
+    while all.find_index(gone) is .Some(i) {
+        match move (try all.swap_remove(i)) { .Ok(l) => Long.end(move l), .Err(_) => return }
+    }
 }

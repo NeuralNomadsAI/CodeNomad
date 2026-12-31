@@ -84,6 +84,27 @@ pub fn AreaMsg.area(m: AreaMsg) -> Area {
     }
 }
 
+pub fn AreaJob.area(j: AreaJob) -> Area {
+    match j {
+        .Link { .. } => .Link
+        .Launcher { .. } => .Launcher
+        .Settings { .. } => .Settings
+        .Status { .. } => .Status
+        .Sidebar { .. } => .Sidebar
+        .Chat { .. } => .Chat
+        .Composer { .. } => .Composer
+        .Timeline { .. } => .Timeline
+        .Files { .. } => .Files
+        .Git { .. } => .Git
+        .Missions { .. } => .Missions
+        .Preview { .. } => .Preview
+        .Notifications { .. } => .Notifications
+        .Agent { .. } => .Agent
+        .Direct { .. } => .Direct
+        .State { .. } => .State
+    }
+}
+
 pub fn Area.ready(a: Area) -> bool {
     match a {
         .Shell | .State => true
@@ -107,9 +128,10 @@ pub fn Area.ready(a: Area) -> bool {
 
 /// Moves what an area asked for into the application's own list.
 priv fn Fx.take<M, J>(mut out: Fx<Msg, Work>, move fx: Fx<M, J>, tab: u64, backend: Option<cn.client.Backend>, msg: |move M| -> AreaMsg, job: |move J| -> AreaJob) {
-    let Fx { cmds, jobs, acts } = move fx
+    let Fx { cmds, jobs, long, acts } = move fx
     cmds.drain { move e => out.cmds.push(e.map { move m => Msg.In { tab, msg: msg(move m) } }) }
     for j in move jobs { out.jobs.push(Work { tab, job: job(move j), backend: backend.clone() }) }
+    for (key, j) in move long { out.jobs.push(Work { tab, job: job(move j), backend: backend.clone(), long: .Some(key) }) }
     out.acts.append_move(move acts)
 }
 
@@ -172,6 +194,24 @@ pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.Windo
     out.take(move f, t.project.tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } })
 }
 
+/// What the user can ask of a window: the shell's commands, then those of the areas that have some.
+pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
+    let out = shell_commands(a, w)
+    if a.tab_at(w.tab) is .Some(i) {
+        let t: view Tab = a.tabs[i]
+        let tab = t.project.tab
+        take_commands(mut out, cn.app.sidebar.commands(t.sidebar, a.cx, t.project), tab, { move m => .Sidebar { msg: m } })
+    }
+    out
+}
+
+priv fn take_commands<M>(mut out: Vec<Command<Msg>>, move own: Vec<Command<M>>, tab: u64, wrap: |move M| -> AreaMsg) {
+    for c in move own {
+        let Command { id, group, label, off, quiet, keys, msg } = move c
+        out.push(Command { id, group, label, off, quiet, keys, msg: .In { tab, msg: wrap(move msg) } })
+    }
+}
+
 /// Draws an area where the caller is. Its nodes are under the caller's id and the area's name.
 pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
     let cx: view Cx = a.cx
@@ -232,13 +272,13 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
     }
 }
 
-/// Runs on a worker. `tell` can be called any number of times.
-pub fn run(move w: Work, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
-    let Work { tab, job, backend } = move w
+/// Runs on another thread. An area whose `work` listens to the server's events itself takes `live` here.
+pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, cn.app.speech.Mic, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let Work { tab, job, backend, .. } = move w
     let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
     match move job {
         .State { job } => cn.app.state.work(move job, b, { move m => tell(.In { tab, msg: .State { msg: m } }) })
-        .Link { job } => cn.app.link.work(move job, b, { move m => tell(.In { tab, msg: .Link { msg: m } }) })
+        .Link { job } => cn.app.link.work(move job, live, { move m => tell(.In { tab, msg: .Link { msg: m } }) })
         .Launcher { job } => cn.app.launcher.work(move job, b, { move m => tell(.In { tab, msg: .Launcher { msg: m } }) })
         .Settings { job } => cn.app.settings.work(move job, b, { move m => tell(.In { tab, msg: .Settings { msg: m } }) })
         .Status { job } => cn.app.status.work(move job, b, { move m => tell(.In { tab, msg: .Status { msg: m } }) })

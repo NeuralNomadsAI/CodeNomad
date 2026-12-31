@@ -1,0 +1,174 @@
+/// Finds and ranks things by typing part of their name. Case and accents don't count.
+///
+/// `match Query.read(text) { .All => ..., .Nothing => ..., .Find { q } => q.rank([(.Name, title), (.Detail, path)]) }`
+namespace cn.app.search
+
+/// What a text is to the thing searched for: its name, another name, its description, or where it belongs.
+@derive(Copy, Eq, Show)
+pub enum Role { Name, Alias, Detail, Context }
+
+/// How well something matches. The greater, the better.
+@derive(Copy, Eq, Show)
+pub struct Rank { bucket: u8, kind: u8, roles: i32, quality: i32 }
+
+pub fn Rank.cmp(a: Rank, b: Rank) -> Ordering {
+    a.bucket.cmp(b.bucket).then(a.kind.cmp(b.kind)).then(a.roles.cmp(b.roles)).then(a.quality.cmp(b.quality))
+}
+
+const EXACT: u8 = 5
+const PREFIX: u8 = 4
+const WORD: u8 = 3
+const INSIDE: u8 = 2
+/// Its letters in order, with others between them.
+const SPREAD: u8 = 1
+
+const MAX_QUERY: u64 = 128
+const MAX_WORDS: u64 = 12
+const MAX_FIELD: u64 = 512
+const MAX_SPREAD: u64 = 64
+
+/// A text without case or accents. `starts` says which letters begin a word.
+priv struct Folded { chars: Vec<std.text.Char>, starts: Vec<bool> }
+
+/// `whole` is every word of a query that has several.
+pub struct Query { whole: Option<Folded>, words: Vec<Folded> }
+
+pub enum Read {
+    /// Nothing is typed: show everything.
+    All
+    Nothing
+    Find { q: Query }
+}
+
+pub fn Query.read(text: str) -> Read {
+    let text = text.trim()
+    if text.is_empty() { return .All }
+    let words: Vec<Folded> = []
+    for w in text.split_whitespace() { words.push(fold(w)) }
+    if words.len() > MAX_WORDS || words.any({ w => w.chars.is_empty() }) { return .Nothing }
+    let whole = fold(text)
+    if whole.chars.len() > MAX_QUERY { return .Nothing }
+    .Find { q: Query { whole: if words.len() > 1 { .Some(whole) } else { .None }, words } }
+}
+
+priv fn fold(text: str) -> Folded {
+    let out = Folded { chars: [], starts: [] }
+    let before: std.text.Char = ' '
+    for c in text.chars() {
+        if out.chars.len() >= MAX_FIELD { break }
+        let start = begins(before, c)
+        before = c
+        let base = c
+        while std.text.decompose(base) is .Some(d) { base = match d { .Single(x) => x, .Pair(x, _) => x } }
+        if std.text.combining_class(base) != 0 { continue }
+        out.chars.push(std.text.lower_char(base))
+        out.starts.push(start)
+    }
+    out
+}
+
+/// A letter after a space or a sign, a capital after a small letter, a digit after a letter and the reverse.
+priv fn digit(x: std.text.Char) -> bool { x >= '0' && x <= '9' }
+priv fn capital(x: std.text.Char) -> bool { std.text.lower_char(x) != x }
+
+priv fn begins(before: std.text.Char, c: std.text.Char) -> bool {
+    if !std.text.is_alphanumeric(before) { return true }
+    (capital(c) && !capital(before) && !digit(before)) || (std.text.is_alphanumeric(c) && digit(before) != digit(c))
+}
+
+/// How well `fields` answer the query: every word must be found in one of them.
+pub fn Query.rank(q: Query, fields: [(Role, str)]) -> Option<Rank> {
+    let folded: Vec<(Role, Folded)> = []
+    for f in fields { if !f.1.is_empty() { folded.push((f.0, fold(f.1.trim()))) } }
+    let several = q.whole is .Some(_)
+    let kind = EXACT
+    let roles: i32 = 0
+    let quality: i32 = 0
+    let bucket: u8 = 0
+    let first = weight(.Context)
+    let last = weight(.Name)
+    for w in q.words {
+        let (role, k, points) = best(folded, w, several)?
+        bucket = bucket_of(role, k)
+        kind = std.num.min(kind, k)
+        first = std.num.max(first, weight(role))
+        last = std.num.min(last, weight(role))
+        roles += weight(role)
+        quality += points
+    }
+    let .Some(whole) = q.whole else { return .Some(Rank { bucket, kind, roles, quality }) }
+    let solid = kind >= INSIDE
+    let together: u8 = if last == weight(.Name) { if solid { 7 } else { 3 } }
+        else if last == weight(.Alias) { if solid { 6 } else { 2 } }
+        else if solid { if first >= weight(.Alias) { 5 } else { 2 } }
+        else { 1 }
+    quality = quality / q.words.len().to_i32()
+    if best(folded, whole, true) is .Some((role, k, points)) {
+        quality += std.num.max(points, 0)
+        if k >= INSIDE { together = std.num.max(together, bucket_of(role, k)) }
+    }
+    .Some(Rank { bucket: together, kind, roles, quality })
+}
+
+priv fn best(fields: Vec<(Role, Folded)>, w: Folded, solid_first: bool) -> Option<(Role, u8, i32)> {
+    let found: Option<(Role, u8, i32)> = .None
+    for f in fields {
+        let .Some((k, points)) = match_in(f.1, w, f.0 == .Name || f.0 == .Alias) else { continue }
+        let better = if found is .Some((r0, k0, p0)) {
+            let solid = solid_first && k >= INSIDE
+            let solid0 = solid_first && k0 >= INSIDE
+            if solid != solid0 { solid } else { bucket_of(f.0, k).cmp(bucket_of(r0, k0)).then(points.cmp(p0)) == .Greater }
+        } else { true }
+        if better { found = .Some((f.0, k, points)) }
+    }
+    found
+}
+
+priv fn match_in(field: Folded, w: Folded, spread: bool) -> Option<(u8, i32)> {
+    let (n, m) = (field.chars.len(), w.chars.len())
+    if m <= n {
+        let rest = std.num.min(n - m, 500).to_i32()
+        let inside: Option<u64> = .None
+        for at in 0..(n - m + 1) {
+            if !here(field, w, at) { continue }
+            if at == 0 { return .Some(if n == m { (EXACT, 10_000) } else { (PREFIX, 8_000 - rest) }) }
+            if field.starts[at] { return .Some((WORD, 6_000 - std.num.min(at, 500).to_i32() * 4 - rest)) }
+            if inside is .None { inside = .Some(at) }
+        }
+        if inside is .Some(at) { return .Some((INSIDE, 4_000 - std.num.min(at, 500).to_i32() * 4 - rest)) }
+    }
+    if !spread || m > MAX_SPREAD { return .None }
+    let next: u64 = 0
+    let points: i32 = 0
+    let ran = false
+    let start = true
+    for c in field.chars {
+        if next < m && w.chars[next] == c {
+            points += 10 + (if ran { 12 } else { 0 }) + (if start { 8 } else { 0 })
+            ran = true
+            next += 1
+        } else {
+            ran = false
+            points -= 1
+        }
+        start = !std.text.is_alphanumeric(c)
+    }
+    if next == m { .Some((SPREAD, points)) } else { .None }
+}
+
+priv fn here(field: Folded, w: Folded, at: u64) -> bool {
+    for i in 0..w.chars.len() { if field.chars[at + i] != w.chars[i] { return false } }
+    true
+}
+
+priv fn weight(r: Role) -> i32 { match r { .Name => 40, .Alias => 30, .Detail => 12, .Context => 8 } }
+
+priv fn bucket_of(r: Role, kind: u8) -> u8 {
+    let by: [u8; 6] = match r {
+        .Name => [0, 5, 7, 8, 10, 12]
+        .Alias => [0, 3, 4, 6, 9, 11]
+        .Detail => [0, 0, 2, 2, 4, 4]
+        .Context => [0, 0, 1, 1, 2, 2]
+    }
+    by[kind.to_u64()]
+}

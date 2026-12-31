@@ -3,10 +3,22 @@ namespace cn.app.sidebar
 
 pub const READY: bool = true
 
-pub struct Row { id: str, title: str, parent: Option<str> = .None, updated: u64 = 0, archived: bool = false }
+/// A burst of events asks for one read.
+const SETTLE_MS: i64 = 300
+const MAX_PAGES: u64 = 50
 
 pub struct State {
     rows: Vec<Row> = []
+    /// What is on screen, made from `rows` after each change.
+    lines: Vec<Line> = []
+    unfolded: Set<str> = Set.new<str>()
+    sort: Sort = .Activity
+    /// Requests waiting for the user: which session each one is for.
+    asks: Map<str, str> = Map.new<str, str>()
+    /// Sessions whose status an event changed since the last read began: the event is right.
+    heard: Set<str> = Set.new<str>()
+    /// A read is about to start.
+    stale: bool = false
     loading: bool = false
     failed: Option<str> = .None
     /// Tells the answer to the last read from an older one.
@@ -19,6 +31,7 @@ pub enum Msg {
     Rows { read: u64, rows: Vec<Row> }
     Failed { read: u64, why: str }
     Open { id: str }
+    Fold { id: str }
     New
     Menu { id: str, at: ui.Id }
     CopyId
@@ -33,11 +46,19 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
     match move msg {
         .Refresh => {
             s.read += 1
+            s.stale = false
             s.loading = true
+            s.heard.clear()
             fx.run(.Read { read: s.read, directory: p.path.clone() })
         }
         .Rows { read, rows } => if read == s.read {
-            s.rows = rows
+            let before = std.mem.replace(mut s.rows, rows)
+            for old in before {
+                let i = s.at(old.id) ?? continue
+                // Unseen answers are known here only.
+                if s.heard.contains(old.id) || (old.status == .Idle && s.rows[i].status == .Quiet) { s.rows[i].status = old.status }
+            }
+            s.arrange(p)
             s.loading = false
             s.failed = .None
         }
@@ -46,6 +67,10 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
             s.failed = .Some(why)
         }
         .Open { id } => fx.act(.OpenSession { tab: p.tab, session: .Some(id) })
+        .Fold { id } => {
+            if !s.unfolded.remove(id) { let _ = s.unfolded.insert(id) }
+            s.arrange(p)
+        }
         .New => fx.act(.OpenSession { tab: p.tab, session: .None })
         .Menu { id, at } => {
             s.menu = id
@@ -71,11 +96,101 @@ priv fn ask(_s: State, move msg: cn.app.status.sessions.Msg, mut fx: cn.app.Fx<M
     fx.act(.Tell { msg: .Status { msg: .Sessions { msg } } })
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn State.at(s: State, id: str) -> Option<u64> { s.rows.find_index { r => r.id == id } }
+
+priv fn State.arrange(mut s: State, p: cn.app.Project) { s.lines = lines(s.rows, s.unfolded, p.session, s.sort) }
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
-        .Online => fx.send(.Refresh)
+        .Online | .Gap => fx.send(.Refresh)
+        .Session => {
+            let next = p.session.clone()
+            // Unfolds what holds the session; a parent met twice ends the walk.
+            for _ in 0..MAX_DEPTH {
+                let i = s.at(next ?? break) ?? break
+                if p.session == next && (s.rows[i].status == .Idle || s.rows[i].status == .Interrupted) { s.rows[i].status = .Quiet }
+                next = s.rows[i].parent.clone()
+                if next is .Some(up) { let _ = s.unfolded.insert(up.clone()) }
+            }
+            s.arrange(p)
+        }
+        .Server { data, .. } => s.hear(p, data, mut fx)
         _ => ()
     }
+}
+
+priv fn State.hear(mut s: State, p: cn.app.Project, data: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(r) = cn.client.stream.route_of(data) else { return }
+    if r.streaming { return }
+    let request = cn.client.str_at(data, "event.data.requestID") ?? cn.client.str_at(data, "event.data.id") ?? ""
+    match r.native {
+        "session.execution.started" | "session.step.started" => s.mark(p, r.session, .Working)
+        "session.compaction.started" => s.mark(p, r.session, .Compacting)
+        "session.retry.scheduled" => s.mark(p, r.session, .Retrying)
+        "session.execution.interrupted" => s.mark(p, r.session, .Interrupted)
+        "session.execution.succeeded" | "session.execution.failed" | "session.compaction.ended" | "session.compaction.failed" => {
+            s.mark(p, r.session, if r.session == p.session { .Quiet } else { .Idle })
+            // It is now the latest one.
+            s.reread(mut fx)
+        }
+        "permission.asked" => if r.session is .Some(id) {
+            let _ = s.asks.insert(request.to_owned(), id.clone())
+            s.mark(p, r.session, .Asks)
+        }
+        "form.created" => if cn.client.str_at(data, "event.data.form.sessionID") is .Some(id) {
+            let _ = s.asks.insert((cn.client.str_at(data, "event.data.form.id") ?? "").to_owned(), id.to_owned())
+            s.mark(p, .Some(id.to_owned()), .Asks)
+        }
+        "permission.replied" | "form.replied" | "form.cancelled" => {
+            let id = s.asks.remove(request) ?? r.session.clone() ?? return
+            if !s.asks.values().contains(id) { s.mark(p, .Some(id), .Working) }
+        }
+        "session.created" | "session.forked" | "session.renamed" | "session.moved" | "session.archived" | "session.unarchived" | "session.deleted" => s.reread(mut fx)
+        _ => ()
+    }
+}
+
+priv fn State.mark(mut s: State, p: cn.app.Project, session: Option<str>, status: Status) {
+    let .Some(id) = session else { return }
+    let _ = s.heard.insert(id.clone())
+    let i = s.at(id) ?? return
+    if s.rows[i].status == status { return }
+    s.rows[i].status = status
+    s.arrange(p)
+}
+
+priv fn State.reread(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.stale { return }
+    s.stale = true
+    fx.after(SETTLE_MS, .Refresh)
+}
+
+/// What the sessions of a project say together: the most pressing of their states.
+pub fn overall(s: State) -> Status {
+    for most in [Status.Asks, Status.Working, Status.Retrying, Status.Compacting, Status.Idle] {
+        if s.rows.any({ r => r.status == most }) { return most }
+    }
+    .Quiet
+}
+
+/// Opens the `i`th line on screen.
+priv fn State.nth(s: State, i: u64) -> Msg { if i < s.lines.len() { .Open { id: s.rows[s.lines[i].row].id.clone() } } else { .Refresh } }
+
+pub fn commands(s: State, _cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
+    let out: Vec<cn.app.Command<Msg>> = []
+    let n = s.lines.len()
+    let at = s.lines.find_index { l => p.session is .Some(id) && s.rows[l.row].id == id }
+    let round = std.num.max(n, 1)
+    out.push(cn.app.Command { id: "session-new", group: .Session, label: "commands.newSession.label", msg: .New })
+    out.push(cn.app.Command { id: "close-session", group: .Session, label: "commands.closeSession.label", off: p.session is .None, msg: .New })
+    if n > 1 {
+        out.push(cn.app.Command { id: "session-next", group: .Session, label: "commands.nextSession.label", msg: s.nth(if at is .Some(i) { (i + 1) % round } else { 0 }) })
+        out.push(cn.app.Command { id: "session-prev", group: .Session, label: "commands.previousSession.label", msg: s.nth(((at ?? 0) + round - 1) % round) })
+    }
+    for i in 0..std.num.min(n, 9) {
+        out.push(cn.app.Command { id: "session-tab-${i + 1}", group: .Session, label: "hotkeys.action.session-tab", quiet: true, msg: s.nth(i) })
+    }
+    out
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
@@ -85,26 +200,64 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let quiet = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), hover_color: .Some(c.text_primary) }
     if s.failed is .Some(why) { v.text("failed", why, muted) }
     if s.rows.is_empty() && s.failed is .None {
-        v.text("empty", cx.theme.tr(if s.loading { "sessionList.loading" } else { "sessionList.empty" }), muted)
+        v.text("empty", cx.theme.tr(if s.loading || cx.link != .Online { "sessionList.loading.initial" } else { "rune.empty_sessions" }), muted)
     }
     v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
-        for i in 0..s.rows.len() {
-            let r: view Row = s.rows[i]
-            if r.archived || r.parent is .Some(_) || p.deleting.contains(r.id) { continue }
+        // Every line is declared: a list of thousands needs `v.list`.
+        for l in s.lines {
+            let r: view Row = s.rows[l.row]
+            if p.deleting.contains(r.id) { continue }
             let open = p.session is .Some(id) && id == r.id
             let row = v.style(ui.Style {
-                pad: ui.Insets.xy(12.0, 0.0)
+                pad: ui.Insets { left: 8.0 + l.depth.to_f32() * 12.0, right: 8.0, top: 0.0, bottom: 0.0 }
                 bg: if open { .Some(c.session_active) } else { .None }
                 hover_bg: .Some(if open { c.session_active } else { c.surface_hover })
             })
             v.row(r.id, ui.Box { h: .Fixed(cx.theme.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
                 v.on_click(.Open { id: r.id.clone() })
+                if l.children {
+                    let ink = colors(cx, if l.open { .Quiet } else { l.below })
+                    let arrow = ui.Style { color: .Some(if ink is .Some((fg, _)) { fg } else { c.text_muted }), ..quiet }
+                    cn.app.press(mut v, "fold", if l.open { "▾" } else { "▸" }, .Fixed(20.0), .Fixed(24.0), arrow, .Fold { id: r.id.clone() })
+                    v.describe_click_label(cx.theme.tr(if l.open { "sessionList.expand.collapseAriaLabel" } else { "sessionList.expand.expandAriaLabel" }))
+                } else { v.spacer("fold", .Fixed(20.0), .Fixed(1.0)) }
                 let name: view str = if r.title.is_empty() { cx.theme.tr("sessionList.session.untitled") } else { r.title[..] }
-                v.text_box("title", name, .Fill, .Hug, title)
+                // A fixed height keeps one line and ends it with "…".
+                v.text_box("title", name, .Fill, .Fixed(18.0), title)
+                if colors(cx, r.status) is .Some((fg, bg)) {
+                    let pill = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(fg), bg: .Some(bg), corners: .Capsule, pad: ui.Insets.xy(8.0, 2.0) })
+                    v.row("status", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, style: pill }) { mut v =>
+                        v.text_box("label", cx.theme.tr(label(r.status)), .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(fg) }))
+                    }
+                }
                 let more = v.scope_id().child("more")
                 cn.app.press(mut v, "more", "···", .Fixed(24.0), .Fixed(24.0), quiet, .Menu { id: r.id.clone(), at: more })
             }
         }
+    }
+}
+
+/// The ink and the fill of a status, unless it has nothing to say.
+priv fn colors(cx: cn.app.Cx, s: Status) -> Option<(ui.Color, ui.Color)> {
+    let c = cx.theme.c
+    match s {
+        .Quiet => .None
+        .Idle => .Some((c.success, c.success_bg))
+        .Interrupted | .Asks => .Some((c.warning, c.warning_bg))
+        .Compacting => .Some((c.compacting, c.compacting_bg))
+        .Working => .Some((c.working, c.working_bg))
+        .Retrying => .Some((c.error, c.error_bg))
+    }
+}
+
+priv fn label(s: Status) -> str {
+    match s {
+        .Quiet | .Idle => "sessionList.status.idle"
+        .Interrupted => "sessionList.status.interrupted"
+        .Compacting => "sessionList.status.compacting"
+        .Working => "sessionList.status.working"
+        .Retrying => "sessionList.status.retrying"
+        .Asks => "sessionList.status.needsInput"
     }
 }
 
@@ -124,10 +277,26 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
 }
 
 priv fn rows(b: cn.client.Backend, directory: str) -> Vec<Row> needs { cn.client.Api } fails { cn.client.Error } {
-    let r = cn.client.get(b.instance("session")).query("directory", directory).query("parentID", "null").query("limit", "200").query("order", "desc")
-    let v = cn.client.ask_json(b, r)?
-    let .Some(data) = v.get_view("data") else { fail cn.client.invalid("invalid session inventory") }
     let out: Vec<Row> = []
+    let cursor = ""
+    for _ in 0..MAX_PAGES {
+        let r = cn.client.get(b.instance("session")).query("limit", "200")
+        r = if cursor.is_empty() { r.query("directory", directory).query("order", "desc") } else { r.query("cursor", cursor) }
+        let v = cn.client.ask_json(b, r)?
+        page(v, mut out)?
+        cursor = (cn.client.str_at(v, "cursor.next") ?? "").to_owned()
+        if cursor.is_empty() { break }
+    }
+    // A row can be old news: this says who works now.
+    let active = cn.client.ask_json(b, cn.client.get(b.instance("session/active")))?
+    if active.get_view("data") is .Some(now) {
+        for r in mut out { if r.status == .Quiet && now.get_view(r.id) is .Some(_) { r.status = .Working } }
+    }
+    out
+}
+
+priv fn page(v: std.json.Value, mut out: Vec<Row>) fails { cn.client.Error } {
+    let .Some(data) = v.get_view("data") else { fail cn.client.invalid("invalid session inventory") }
     for i in 0..data.len() {
         let .Some(x) = data.at_view(i) else { continue }
         let .Some(id) = cn.client.str_at(x, "id") else { fail cn.client.invalid("invalid session id") }
@@ -136,9 +305,20 @@ priv fn rows(b: cn.client.Backend, directory: str) -> Vec<Row> needs { cn.client
             title: (cn.client.str_at(x, "title") ?? "").to_owned()
             parent: if cn.client.str_at(x, "parentID") is .Some(q) { .Some(q.to_owned()) } else { .None }
             updated: cn.client.u64_at(x, "time.updated") ?? cn.client.u64_at(x, "time.created") ?? 0
+            created: cn.client.u64_at(x, "time.created") ?? 0
             archived: cn.client.u64_at(x, "time.archived") is .Some(_)
+            directory: (cn.client.str_at(x, "location.directory") ?? "").to_owned()
+            status: status_of(x)
         })
     }
-    out.sort_by { (x: Row, y: Row) -> Ordering => y.updated.cmp(x.updated).then(y.id.cmp(x.id)) }
-    out
+}
+
+priv fn status_of(x: std.json.Value) -> Status {
+    if (cn.client.bool_at(x, "pendingPermission") ?? false) || (cn.client.bool_at(x, "pendingForm") ?? false) { return .Asks }
+    match cn.client.str_at(x, "status") ?? "" {
+        "busy" | "running" => .Working
+        "compacting" => .Compacting
+        "retrying" => .Retrying
+        _ => if cn.client.is_at(x, "outcome", "interrupted") { .Interrupted } else { .Quiet }
+    }
 }

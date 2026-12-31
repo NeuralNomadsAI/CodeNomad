@@ -1,0 +1,229 @@
+/// The title bar: the project tabs, or one button for them all on a narrow window, then the application's buttons.
+namespace cn.app
+
+/// Below it, or when the tabs don't fit, one button stands for them all.
+const NARROW_W: f32 = 768.0
+const TAB_H: f32 = 39.0
+/// `ui` has no horizontal scroll: tabs shrink down to this, then give way to the button.
+const TAB_MIN: f32 = 96.0
+const TAB_MAX: f32 = 200.0
+const TAB_ON_MAX: f32 = 300.0
+const BAR_PAD: f32 = 8.0
+/// What a tab holds besides its name: padding, icon, gaps, close button and edge.
+const TAB_REST: f32 = 12.0 + 16.0 + 8.0 + 8.0 + 20.0 + 6.0 + 1.0
+const DOT_W: f32 = 14.0 + 8.0
+/// A smaller move of the pointer is a click.
+const DRAG_FROM: f32 = 6.0
+
+/// The height of the title bar.
+fn bar_h(t: cn.theme.Theme) -> f32 { t.target(TAB_H + 4.0) }
+
+/// The tabs of a window, in order.
+pub fn App.tabs_in(a: App, win: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for t in a.tabs { if t.project.win == win { out.push(t.project.tab) } }
+    out
+}
+
+/// Puts a tab before the `to`th of the others of its window.
+fn App.move_tab(mut a: App, tab: u64, to: u64) {
+    let from = a.tab_at(tab) ?? return
+    let win = a.tabs[from].project.win
+    let moved = a.tabs.remove(from) ?? return
+    let seen: u64 = 0
+    let at = a.tabs.len()
+    for i in 0..a.tabs.len() {
+        if a.tabs[i].project.win != win { continue }
+        if seen == to { at = i; break }
+        seen += 1
+    }
+    let _ = a.tabs.insert(at, move moved) ?? ()
+}
+
+/// Where a tab goes when its start is dragged to `x`: the place whose own start is nearest.
+fn drop_at(widths: Vec<f32>, dragged: u64, x: f32) -> u64 {
+    let best: u64 = 0
+    let near = std.f32.abs(x)
+    let start: f32 = 0.0
+    let place: u64 = 0
+    for i in 0..widths.len() {
+        if i == dragged { continue }
+        start += widths[i]
+        place += 1
+        let off = std.f32.abs(x - start)
+        if off < near {
+            near = off
+            best = place
+        }
+    }
+    best
+}
+
+priv fn capped(widths: Vec<f32>, cap: f32) -> f32 {
+    let s: f32 = 0.0
+    for w in widths { s += std.f32.min(w, cap) }
+    s
+}
+
+/// The width of each tab so that they all fit in `room`, or nothing when they can't.
+fn fit(wanted: Vec<f32>, room: f32) -> Option<Vec<f32>> {
+    let n = wanted.len()
+    let most: f32 = 0.0
+    for w in wanted { most = std.f32.max(most, w) }
+    if capped(wanted, most) <= room { return .Some(wanted.clone()) }
+    if capped(wanted, TAB_MIN) > room { return .None }
+    // The widest shrink first.
+    let (low, high) = (TAB_MIN, most)
+    for _ in 0..12 {
+        let mid = (low + high) / 2.0
+        if capped(wanted, mid) <= room { low = mid } else { high = mid }
+    }
+    let out: Vec<f32> = []
+    for i in 0..n { out.push(std.f32.floor(std.f32.min(wanted[i], low))) }
+    .Some(out)
+}
+
+fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let win = w.id
+    let wide = v.width()
+    let tabs: Vec<u64> = []
+    let widths: Vec<f32> = []
+    for i in 0..a.tabs.len() {
+        let tab: view Tab = a.tabs[i]
+        if tab.project.win != win { continue }
+        let name = v.measure_text(tab.project.name, cn.theme.font(.Label))
+        let want = std.f32.ceil(name) + TAB_REST + (if light(a, tab) is .Some(_) { DOT_W } else { 0.0 })
+        tabs.push(i)
+        widths.push(std.f32.min(want, if tab.project.tab == w.tab { TAB_ON_MAX } else { TAB_MAX }))
+    }
+    let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(BAR_PAD, 0.0) })
+    v.row("bar", ui.Box { h: .Fixed(bar_h(t)), align: .Center, gap: 4.0, style: bar }) { mut v =>
+        let shown: Option<Vec<f32>> = if wide < NARROW_W || t.touch { .None } else { fit(widths, wide - 2.0 * BAR_PAD - 240.0) }
+        if shown is .Some(widths) {
+            v.row("tabs", ui.Box { w: .Hug, h: .Fill, align: .End }) { mut v =>
+                for i in 0..tabs.len() { one_tab(a, w, a.tabs[tabs[i]], i, widths, mut v) }
+            }
+        } else if !tabs.is_empty() {
+            picker(a, w, mut v)
+        }
+        let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
+        let add = a.cx.with_keys(t.tr("instanceTabs.new.title").to_owned(), "new-instance")
+        cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        draw_area(a, 0, .Link, mut v)
+        let settings = t.tr("settings.title").to_owned()
+        cn.theme.icon_button(mut v, t, "settings", "$settings (${PREFERENCES.text()})", .Settings, look, .TogglePreferences { win })
+        draw_area(a, 0, .Notifications, mut v)
+        v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
+    }
+    line(a, "under", mut v)
+}
+
+/// What a tab says about its sessions: an icon or a dot, its colour, and its name.
+priv fn light(a: App, tab: Tab) -> Option<(Option<cn.theme.Icon>, ui.Color, str)> {
+    let c = a.cx.theme.c
+    match cn.app.sidebar.overall(tab.sidebar) {
+        .Asks => .Some((.Some(.ShieldAlert), c.error, "instanceTab.status.permission"))
+        .Working | .Retrying => .Some((.Some(.Activity), c.working, "instanceTab.status.working"))
+        .Compacting => .Some((.Some(.Activity), c.compacting, "instanceTab.status.compacting"))
+        .Idle => .Some((.None, c.success, "instanceTab.status.idle"))
+        .Quiet | .Interrupted => .None
+    }
+}
+
+priv fn draw_light(a: App, tab: Tab, mut v: ui.View<Msg>) {
+    let .Some((glyph, ink, name)) = light(a, tab) else { return }
+    v.row("light", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center }) { mut v =>
+        v.describe_label(a.cx.theme.fill("instanceTab.status.ariaLabel", [("status", a.cx.theme.tr(name).to_owned())]))
+        if glyph is .Some(g) { cn.theme.icon(mut v, "icon", g, 14.0, ink) } else { cn.theme.status_dot(mut v, "dot", ink) }
+    }
+}
+
+priv fn one_tab(a: App, w: Win, tab: Tab, at: u64, widths: Vec<f32>, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let win = w.id
+    let id = tab.project.tab
+    let on = id == w.tab
+    let ink = if on { c.tab_active_text } else { c.tab_inactive_text }
+    let back = if on { c.surface_chrome } else { c.surface_secondary }
+    let body = v.style(ui.Style {
+        bg: .Some(back), hover_bg: .Some(if on { back } else { c.tab_inactive_hover })
+        pad: ui.Insets { left: 12.0, right: 6.0, top: 0.0, bottom: 0.0 }
+    })
+    let edge = v.style(ui.Style { bg: .Some(c.tab_border) })
+    v.row_at("tab", id, ui.Box { w: .Fixed(widths[at]), h: .Fixed(TAB_H) }) { mut v =>
+        if at == 0 { v.rect("start", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge }) }
+        v.col("in", ui.Box.fill()) { mut v =>
+            v.rect("top", ui.Box { h: .Fixed(1.0), style: edge })
+            v.row("face", ui.Box { h: .Fill, align: .Center, gap: 8.0, style: body }) { mut v =>
+                v.on_click(.SelectTab { win, tab: id })
+                v.describe_label(tab.project.name)
+                v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), tab.project.path)
+                let screen = v.vp().w
+                v.on_drag { e =>
+                    if e.kind != .Move || std.f32.abs(e.dx) < DRAG_FROM { return .None }
+                    let x = if t.rtl() { screen - e.rect.right() - e.dx } else { e.rect.x + e.dx }
+                    let to = drop_at(widths, at, x - BAR_PAD - 1.0)
+                    if to == at { .None } else { .Some(.MoveTab { tab: id, to }) }
+                }
+                cn.theme.icon(mut v, "icon", .FolderOpen, 16.0, ink)
+                v.col("name", ui.Box {}) { mut v =>
+                    v.decorative()
+                    cn.theme.cut_label(mut v, "text", tab.project.name, .Label, ink)
+                }
+                draw_light(a, tab, mut v)
+                let close = t.tr("instanceTab.actions.close.ariaLabel").to_owned()
+                cn.theme.icon_button(mut v, t, "close", if on { a.cx.with_keys(close, "close-instance") } else { close.clone() }, .XMark,
+                    cn.theme.IconButtonLook { kind: .Danger, side: 20.0, glyph: 12.0 }, .CloseTab { tab: id })
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { button: .Middle, .. } { .Send(.CloseTab { tab: id }) } else { .Pass } }
+        v.rect("end", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+    }
+}
+
+/// The button that stands for every tab. It opens their list.
+priv fn picker(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let on = a.tab_at(w.tab)
+    let name = if on is .Some(i) { a.tabs[i].project.name.clone() } else { t.tr("newTab.title").to_owned() }
+    let st = v.style(ui.Style { bg: .Some(c.surface_control), hover_bg: .Some(c.surface_hover), border_w: 1.0, border: .Some(c.border_base), pad: ui.Insets.xy(10.0, 0.0) })
+    v.col("picker-place", ui.Box { h: .Fixed(TAB_H), justify: .Center, max_w: 320.0 }) { mut v =>
+        let id = v.scope_id().child("picker")
+        v.row("picker", ui.Box { h: .Fixed(t.target(cn.theme.TOUCH_COMPACT)), align: .Center, gap: 8.0, style: st }) { mut v =>
+            v.on_click(.ShellPopup { win: w.id, name: "tabs", at: id })
+            v.describe_label(name)
+            cn.theme.icon(mut v, "icon", .FolderOpen, 16.0, c.text_primary)
+            v.col("name", ui.Box {}) { mut v =>
+                v.decorative()
+                cn.theme.cut_label(mut v, "text", name, .Label, c.text_primary)
+            }
+            if on is .Some(i) { draw_light(a, a.tabs[i], mut v) }
+            cn.theme.icon(mut v, "chevron", .ChevronDown, 12.0, c.text_muted)
+        }
+    }
+}
+
+/// The popups of the shell itself.
+fn shell_popup(a: App, w: Win, _name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    v.scroll("tabs", ui.Box { w: .Fixed(std.f32.min(v.width() - 24.0, 320.0)), h: .Hug }) { mut v =>
+        for tab in a.tabs {
+            if tab.project.win != w.id { continue }
+            let id = tab.project.tab
+            v.col_at("tab", id, ui.Box {}) { mut v =>
+                cn.theme.list_row(mut v, t, "row", tab.project.name, cn.theme.RowLook { selected: id == w.tab }, .SelectTab { win: w.id, tab: id }) { mut v =>
+                    cn.theme.icon(mut v, "icon", .FolderOpen, 16.0, t.c.text_secondary)
+                    cn.theme.row_text(mut v, t, tab.project.name, "")
+                    draw_light(a, tab, mut v)
+                    cn.theme.icon_button(mut v, t, "close", t.tr("instanceTab.actions.close.ariaLabel"), .XMark,
+                        cn.theme.IconButtonLook { kind: .Danger, side: t.target(20.0), glyph: 12.0, tip: .None }, .CloseTab { tab: id })
+                }
+            }
+        }
+    }
+}

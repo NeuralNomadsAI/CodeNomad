@@ -1,25 +1,30 @@
-/// `cn.app [ADDRESS]`: opens the window on the server at ADDRESS.
+/// `cn.app [ADDRESS [PICTURE.png]]`: opens the window on the server at ADDRESS. PICTURE shows the window as it
+/// is now, for a run on a hidden desktop.
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    // A server is reached over HTTP too, on this computer or another, as the Rust application does.
-    let cleartext = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(cleartext), tls.Disabled, ui.WindowHost, cn.client.Api.Live, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } {
             let bus = cn.app.Bus.new()
             let code = scope {
                 let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..cn.app.WORKERS { workers.push_linear(fork { bus.serve() }) }
+                let lasting = fork { bus.serve_long() }
+                let streams = fork { bus.live.serve() }
+                let pins = fork { cn.client.serve_pins() }
                 let code = window(bus)
                 bus.close()
+                let _ = std.tasks.Task.join(move lasting)
+                let _ = std.tasks.Task.join(move streams)
+                std.tasks.Task.cancel(move pins)
                 Vec.drain_with(move workers) { move t => let _ = std.tasks.Task.join(move t) }
                 code
             }
             bus.release()
             code
         }
-    }
+    } }
 }
 
 /// The folder of the profile this launch opens. Without one the application works and keeps nothing.
@@ -45,6 +50,7 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
     a.cx.memory = cn.app.state.memory_for(cn.host.total_physical_memory())
     a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
     let first = true
+    let late = false
     while r.next(
         mut a,
         { a, mut sh =>
@@ -91,6 +97,12 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
                 if a.cx.images.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) { let _ = slot.sh.clipboard_write(text) }
                 if std.mem.replace(mut a.url, .None) is .Some(url) { browse(url) }
+                if std.sys.Env.arg(1) is .Some(picture) {
+                    // What this turn changed is drawn by the next one.
+                    late = !late
+                    if late { r.wake_now() }
+                    let _ = slot.sh.screenshot(picture)
+                }
                 r.restore_slot(i, move slot)
             }
         }

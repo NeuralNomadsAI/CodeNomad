@@ -1,0 +1,108 @@
+/// Which sessions the list shows, in which order: families, with what needs the user first.
+namespace cn.app.sidebar
+
+pub const MAX_DEPTH: u64 = 32
+
+/// What a session is doing, from the least to the most urgent.
+@derive(Copy, Eq, Show)
+pub enum Status { Quiet, Idle, Interrupted, Compacting, Working, Retrying, Asks }
+
+pub fn Status.rank(s: Status) -> u64 {
+    match s { .Quiet => 0, .Idle => 1, .Interrupted => 2, .Compacting => 3, .Working => 4, .Retrying => 5, .Asks => 6 }
+}
+/// Work under way keeps an archived session in the list.
+pub fn Status.live(s: Status) -> bool { s.rank() >= 3 }
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Activity, Created, Name }
+
+@derive(Eq)
+pub struct Row {
+    id: str
+    title: str
+    parent: Option<str> = .None
+    directory: str = ""
+    updated: u64 = 0
+    created: u64 = 0
+    archived: bool = false
+    favorite: bool = false
+    status: Status = .Quiet
+}
+
+/// A line of the list.
+@derive(Eq)
+pub struct Line {
+    /// Its place in the rows it was made from.
+    row: u64
+    depth: u64
+    children: bool = false
+    open: bool = false
+    /// The most urgent status under it.
+    below: Status = .Quiet
+}
+
+priv struct Node { row: u64, depth: u64, live: bool, asks: bool, below: Status, kids: Vec<Node> }
+
+/// `open` holds the unfolded sessions, `selected` the one on screen, which never disappears.
+pub fn lines(rows: [Row], open: Set<str>, selected: Option<str>, sort: Sort) -> Vec<Line> {
+    let known = Map.new<str, u64>()
+    for i in 0..rows.len() { let _ = known.insert(rows[i].id.clone(), i) }
+    let kids = Map.new<str, Vec<u64>>()
+    let roots: Vec<u64> = []
+    for i in 0..rows.len() {
+        let r: view Row = rows[i]
+        if r.id.starts_with("ses_cn_schedule_") { continue }
+        if r.parent is .Some(p) && known.contains(p) {
+            kids.update_or_insert(p.clone(), { => [i] }) { mut l => l.push(i) }
+        } else if r.parent is .None || selected == .Some(r.id.clone()) {
+            // The open session is shown before its parent is known.
+            roots.push(i)
+        }
+    }
+    let top: Vec<Node> = []
+    for i in roots { if node(rows, kids, selected, sort, i, 0, false) is .Some(n) { if keeps(rows, n) { top.push(n) } } }
+    order(rows, mut top, sort)
+    let out: Vec<Line> = []
+    for n in top { flatten(rows, n, open, mut out) }
+    out
+}
+
+priv fn keeps(rows: [Row], n: Node) -> bool { n.live || !rows[n.row].archived }
+
+priv fn node(rows: [Row], kids: Map<str, Vec<u64>>, selected: Option<str>, sort: Sort, i: u64, depth: u64, archived: bool) -> Option<Node> {
+    let r: view Row = rows[i]
+    let gone = archived || r.archived
+    let n = Node {
+        row: i, depth, asks: r.status == .Asks, below: .Quiet, kids: []
+        live: r.status.live() || (selected is .Some(s) && s == r.id)
+    }
+    if depth < MAX_DEPTH && kids.get_view(r.id) is .Some(list) {
+        for k in list {
+            let .Some(c) = node(rows, kids, selected, sort, k, depth + 1, gone) else { continue }
+            n.live = n.live || c.live
+            n.asks = n.asks || c.asks
+            // An archived session says only that it works or asks.
+            let own = if gone && !rows[k].status.live() { Status.Quiet } else { rows[k].status }
+            for s in [own, c.below] { if s.rank() > n.below.rank() { n.below = s } }
+            if c.live || !(gone || rows[k].archived) { n.kids.push(c) }
+        }
+    }
+    order(rows, mut n.kids, sort)
+    .Some(n)
+}
+
+priv fn order(rows: [Row], mut nodes: Vec<Node>, sort: Sort) {
+    nodes.sort_by { (a: Node, b: Node) -> Ordering =>
+        let x: view Row = rows[a.row]
+        let y: view Row = rows[b.row]
+        if sort == .Name { return x.title.trim().lower().cmp(y.title.trim().lower()).then(x.id.cmp(y.id)) }
+        let (p, q) = if sort == .Created { (x.created, y.created) } else { (x.updated, y.updated) }
+        b.asks.cmp(a.asks).then(y.favorite.cmp(x.favorite)).then(q.cmp(p)).then(y.id.cmp(x.id))
+    }
+}
+
+priv fn flatten(rows: [Row], n: Node, open: Set<str>, mut out: Vec<Line>) {
+    let unfolded = !n.kids.is_empty() && open.contains(rows[n.row].id)
+    out.push(Line { row: n.row, depth: n.depth, children: !n.kids.is_empty(), open: unfolded, below: n.below })
+    if unfolded { for k in n.kids { flatten(rows, k, open, mut out) } }
+}

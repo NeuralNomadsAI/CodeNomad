@@ -1,0 +1,47 @@
+namespace cn.app.sidebar.tree_tests
+
+priv fn row(id: str, parent: str, updated: u64) -> cn.app.sidebar.Row {
+    cn.app.sidebar.Row { id: id.clone(), title: id.clone(), parent: if parent.is_empty() { .None } else { .Some(parent.clone()) }, updated, created: 100 - updated }
+}
+
+priv fn shown(rows: [cn.app.sidebar.Row], open: [str], selected: str, sort: cn.app.sidebar.Sort) -> str {
+    let set = Set.new<str>()
+    for o in open { let _ = set.insert(o.clone()) }
+    let out = ""
+    for l in cn.app.sidebar.lines(rows, set, if selected.is_empty() { .None } else { .Some(selected.clone()) }, sort) {
+        if !out.is_empty() { out.push(" ") }
+        for _ in 0..l.depth { out.push(">") }
+        out.push(rows[l.row].id)
+    }
+    out
+}
+
+test "families: newest first, what asks and favorites before, children under an unfolded parent only" {
+    let rows = [row("a", "", 1), row("b", "", 3), row("c", "", 2), row("a1", "a", 9), row("a2", "a", 8), row("a11", "a1", 7), row("lost", "gone", 9)]
+    assert shown(rows, [], "", .Activity) == "b c a"
+    assert shown(rows, [], "", .Created) == "a c b"
+    assert shown(rows, [], "", .Name) == "a b c"
+    assert shown(rows, ["a", "b"], "", .Activity) == "b c a >a1 >a2"
+    assert shown(rows, ["a", "a1"], "", .Activity) == "b c a >a1 >>a11 >a2"
+    assert shown(rows, [], "lost", .Activity) == "lost b c a"
+    rows[2].favorite = true
+    rows[5].status = .Asks
+    assert shown(rows, [], "", .Activity) == "a c b"
+}
+
+test "an archived branch stays only while it works, asks or holds the open session" {
+    let rows = [row("root", "", 5), row("kid", "root", 4), row("deep", "kid", 3), row("other", "", 1)]
+    rows[0].archived = true
+    assert shown(rows, ["root", "kid"], "", .Activity) == "other"
+    assert shown(rows, ["root", "kid"], "deep", .Activity) == "root >kid >>deep other"
+    rows[1].status = .Working
+    assert shown(rows, ["root"], "", .Activity) == "root >kid other"
+}
+
+test "a folded parent tells the most urgent status below, and sessions that are each other's parent do not loop" {
+    let rows = [row("a", "", 1), row("b", "a", 1), row("c", "b", 1), row("x", "y", 1), row("y", "x", 1)]
+    rows[1].status = .Idle
+    rows[2].status = .Retrying
+    let l = cn.app.sidebar.lines(rows, Set.new<str>(), .None, .Activity)
+    assert l.len() == 1 && l[0].children && l[0].below == .Retrying
+}

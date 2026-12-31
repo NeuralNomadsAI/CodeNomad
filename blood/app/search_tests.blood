@@ -1,0 +1,41 @@
+namespace cn.app.search.tests
+
+priv fn rank(query: str, fields: [(cn.app.search.Role, str)]) -> Option<cn.app.search.Rank> {
+    if cn.app.search.Query.read(query) is .Find { q } { q.rank(fields) } else { .None }
+}
+
+/// Whether `query` prefers the name `a` to the name `b`.
+priv fn prefers(query: str, a: str, b: str) -> bool {
+    match (rank(query, [(.Name, a.clone())]), rank(query, [(.Name, b.clone())])) {
+        (.Some(x), .Some(y)) => x.cmp(y) == .Greater
+        (.Some(_), .None) => true
+        _ => false
+    }
+}
+
+test "a whole name comes before its start, then a word, then a part, then spread letters" {
+    let names = ["tab", "tab bar", "close tab", "stable", "the arab"]
+    for i in 1..names.len() { assert prefers("tab", names[i - 1], names[i]) }
+}
+
+test "case and accents don't count, and a capital starts a word" {
+    assert rank("RESUME", [(.Name, "Résumé")]) == rank("resume", [(.Name, "resume")])
+    assert prefers("nomad", "CodeNomad", "codenomad")
+}
+
+test "every word must be found, in any field; a name counts more than a description" {
+    assert rank("close tab", [(.Name, "Close Tab")]) is .Some(_)
+    assert rank("close demo", [(.Name, "Close Tab"), (.Context, "demo")]) is .Some(_)
+    assert rank("close paris", [(.Name, "Close Tab"), (.Context, "demo")]) is .None
+    let named = rank("tab", [(.Name, "New tab")]) ?? return
+    let told = rank("tab", [(.Name, "New"), (.Detail, "tab")]) ?? return
+    assert named.cmp(told) == .Greater
+    // Spread letters are looked for in names only.
+    assert rank("nwtb", [(.Name, "New tab")]) is .Some(_) && rank("nwtb", [(.Detail, "New tab")]) is .None
+}
+
+test "an empty search shows everything, an excessive one nothing" {
+    assert cn.app.search.Query.read("  ") is .All
+    assert cn.app.search.Query.read("a ".repeat(13)) is .Nothing
+    assert cn.app.search.Query.read("a".repeat(129)) is .Nothing
+}

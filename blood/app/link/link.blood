@@ -9,6 +9,7 @@ pub struct State {
     waiting: bool = false
     /// Tells the answer to the last attempt from an older one.
     attempt: u64 = 0
+    backend: Option<cn.client.Backend> = .None
 }
 
 pub struct Found { workspace: str, name: str, path: str }
@@ -19,9 +20,12 @@ pub enum Msg {
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
     Down { why: str }
     Refused { attempt: u64, error: cn.client.Error }
+    /// The server's events arrive, or stopped arriving.
+    Stream { up: bool }
+    Heard { event: cn.app.Event }
 }
 
-pub enum Job { Open { address: str, attempt: u64 } }
+pub enum Job { Open { address: str, attempt: u64 }, Listen { backend: cn.client.Backend } }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
@@ -36,12 +40,17 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         .Up { backend, projects, prefs } => {
             s.attempt += 1
             s.waiting = false
-            fx.act(.SetLink { link: .Online, backend: .Some(backend) })
+            s.backend = .Some(backend.clone())
+            // Online once the events arrive: what the areas read then can't miss a change.
+            fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()) })
             fx.act(.SetPrefs { prefs })
+            fx.follow("events", .Listen { backend })
             for p in move projects { fx.act(.OpenProject { workspace: p.workspace.clone(), name: p.name.clone(), path: p.path.clone() }) }
         }
         .Down { why } => {
             s.waiting = false
+            s.backend = .None
+            fx.leave("events")
             fx.act(.SetLink { link: .Failed { why }, backend: .None })
             fx.after(RETRY_MS, .Retry)
         }
@@ -55,6 +64,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 fx.after(RETRY_MS, .Retry)
             }
         }
+        .Stream { up } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: s.backend.clone() })
+        .Heard { event } => fx.act(.Announce { event })
     }
 }
 
@@ -82,15 +93,53 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         .Connecting => (cx.theme.c.warning, "instanceShell.connection.connecting")
         .Offline | .Failed { .. } => (cx.theme.c.error, "instanceShell.connection.disconnected")
     }
+    if cx.link is .Failed { why } {
+        v.text_box("why", why, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(cx.theme.c.text_muted) }))
+    }
     v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color), corners: .Circle }) })
     v.describe_label(cx.theme.tr(key))
 }
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, _b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
-    let .Open { address, attempt } = move job
-    tell(try { read(cn.client.Api.open(address)?)? } catch { error => .Refused { attempt, error } })
+pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Open { address, attempt } => tell(try { read(cn.client.Api.open(address)?)? } catch { error => .Refused { attempt, error } })
+        .Listen { backend } => listen(backend, live, tell)
+    }
+}
+
+/// The event of a frame. One that can't be read may have told anything.
+pub fn read_event(move f: cn.client.stream.Frame) -> cn.app.Event {
+    let cn.client.stream.Frame { value, broken, .. } = move f
+    if broken { return .Gap }
+    let workspace = (cn.client.str_at(value, "instanceId") ?? cn.client.str_at(value, "workspaceId") ?? "").to_owned()
+    .Server { topic: (cn.client.str_at(value, "type") ?? "").to_owned(), workspace, data: value }
+}
+
+/// Passes the server's events on until the job is cancelled, starting again when they stop.
+priv fn listen(b: cn.client.Backend, live: cn.client.stream.Live, tell: |move Msg| -> ()) {
+    let id = live.listen(.All, .None)
+    let _ = live.connect(id, b)
+    while !std.tasks.scope_cancelled() {
+        let next = live.with { mut h => h.next(id) }
+        let .Some((item, _)) = move next else {
+            live.wait(id, 60_000)
+            continue
+        }
+        match move item {
+            .Opened => tell(.Stream { up: true })
+            .Frame { frame } => tell(.Heard { event: read_event(move frame) })
+            .Skipped => tell(.Heard { event: .Gap })
+            .Closed { auth_expired } => {
+                if auth_expired { tell(.Down { why: "unauthorized" }); break }
+                tell(.Stream { up: false })
+                live.wait(id, 1000)
+                while !std.tasks.scope_cancelled() && live.connect(id, b) is .None { live.wait(id, 1000) }
+            }
+        }
+    }
+    live.forget(id)
 }
 
 /// The server's open projects and settings, on a connection that may already be signed in.

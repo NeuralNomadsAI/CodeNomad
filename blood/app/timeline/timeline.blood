@@ -233,7 +233,7 @@ priv fn about(data: std.json.Value, path: str, p: cn.app.Project) -> bool {
 
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
-        .Online => load(mut s, p, mut fx)
+        .Online | .Gap => load(mut s, p, mut fx)
         .Session => {
             if s.session == p.session { return }
             unhover(mut s, mut fx)
@@ -256,8 +256,8 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
         .Prefs => reproject(mut s, cx, 0, mut fx)
         .Server { data, .. } => {
             // A word of a streamed message changes no structure.
-            let word = cn.client.str_at(data, "type") is .Some(t) && t.ends_with(".delta")
-            if !s.waiting && !word && ["sessionID", "data.sessionID", "properties.sessionID"].any({ path => about(data, path, p) }) {
+            let word = cn.client.stream.route_of(data) is .Some(r) && r.streaming
+            if !s.waiting && !word && ["sessionID", "event.data.sessionID"].any({ path => about(data, path, p) }) {
                 s.waiting = true
                 fx.after(REFRESH_MS, .Refresh)
             }

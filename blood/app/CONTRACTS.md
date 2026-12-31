@@ -18,13 +18,20 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 
 ## Asking for something: `Fx`
 
-- `fx.run(job)`: work on another thread. A late answer to an older question is yours to drop: number your reads, as `sidebar` does. An answer for a closed tab is dropped for you. Eight workers serve everyone, so a job that never ends needs its own thread: ask for it.
+- `fx.run(job)`: work on another thread. A late answer to an older question is yours to drop: number your reads, as `sidebar` does. An answer for a closed tab is dropped for you. Eight workers serve everyone: a job that lasts goes through `follow`.
+- `fx.follow("key", job)`: a job that lasts, on a thread of its own. It is cancelled when you follow something else under the same key, call `fx.leave("key")`, or when the tab closes. Loop on `!std.tasks.scope_cancelled()`. `link.listen` is the example.
 - `fx.send`, `fx.after(ms, msg)`, `fx.focus(id)`: commands to the window.
 - `fx.act(...)`: a request to the application, listed in `Act` (`contract.blood`): open a session, show a panel, notify, copy. `.Tell { msg: .Composer { msg: ... } }` sends another area of the tab one of its messages. Need a new request? Add a variant and its arm in `app.blood`.
 
 ## Measured text
 
 `cn.richtext` lays text out with the window's fonts, which `update` and `draw` cannot reach. An area that uses it has a sixth function, `arrange(mut s, cx, p, host, room, rect)`, that `App.arrange` calls between two pictures with the room its last picture had; `rect(id)` finds a node of that picture. The message it answers asks for another picture. In a test, `r.lay()` inside `provide { ui.WindowHost }` does it.
+
+## Live events
+
+`event` receives `.Server { topic, workspace, data }` for each event of the area's project, and for those that name none. `topic` is the `type` of `data`, the whole event: `storage.configChanged`, `workspace.filesChanged`… The events of OpenCode itself all have the topic `instance.event`: `cn.client.stream.route_of(data)` gives their native name, their session and whether they are a piece of streamed text, and `event.data` in `data` holds the rest (`cn.client.str_at(data, "event.data.title")`). `sidebar` reads them. Return at once for those that don't concern you. `.Online` and `.Gap` mean events were missed: read again. The link is `.Online` only once events arrive, so nothing read after `.Online` can be out of date unnoticed.
+
+A conversation that must check what it reads against the events keeps a listener of its own: give its `work` the `live` that `run` receives in `areas.blood`, as `link` does.
 
 ## Shared values
 
@@ -56,6 +63,7 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 
 - `cn.app.testing.Rig` is the whole application without a window or a server: `tell`, `click`, `key`, `input`, `shows`, and `r.app.work` for the jobs asked for. `testing.at(.Sidebar)` gives the id your nodes are under. Test `work` with the `http` stub, as `client/README.md` shows.
 - `pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT]` draws the sample application to a picture, without a window. Put your sample state in `sample` of `shot.blood`. Look at it before landing, and compare it with `docs/screenshots`.
+- `pwsh -NoProfile -File blood\tools\try.ps1` runs the real application on an invisible desktop, against a server and an OpenCode of its own. It saves the window to `app.png` in the folder it names. Never use the server the user works with.
 
 ## Sharing files
 

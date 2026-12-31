@@ -91,8 +91,32 @@ pub enum Event {
     Prefs
     /// The right panel now shows `area` of this tab.
     Shown { area: Area }
-    /// Sent by the server. Areas of another project never see it.
+    /// Sent by the server: `topic` is the `type` of `data`, the whole event. OpenCode's own come as `instance.event`, which
+    /// `cn.client.stream.route_of(data)` reads. The areas of another project never see it.
     Server { topic: str, workspace: str, data: std.json.Value }
+    /// Events were lost: read again what they would have told.
+    Gap
+}
+
+/// The headings of the command palette.
+@derive(Copy, Eq, Show)
+pub enum Group { Instance, Session, AgentModel, InputFocus, System }
+
+/// Something the user can ask for by name: the palette lists it and its shortcut runs it. An area returns its own from
+/// `commands`, as `sidebar` does.
+pub struct Command<M> {
+    /// Its name in `ACTIONS`, which gives its shortcut.
+    id: str
+    group: Group
+    /// The message that names it. Next to `x.label`, `x.description` and `x.keywords` are used too.
+    label: str
+    /// It can't be done now.
+    off: bool = false
+    /// It only has a shortcut: the palette doesn't list it.
+    quiet: bool = false
+    /// Its shortcut, when it is not in `ACTIONS`.
+    keys: Vec<Chord> = []
+    msg: M
 }
 
 pub enum Place {
@@ -138,17 +162,22 @@ pub enum Act {
     OpenUrl { url: str }
     /// Shows the conversation of a folder, when its project is open.
     OpenConversation { directory: str, session: str }
+    /// Ends the job the area follows under this key.
+    Leave { key: str }
     // From the areas of the shell only.
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
     /// A tab keeps one more conversation: the oldest leave when there are too many.
     Trim
+    /// Tells every area.
+    Announce { event: Event }
 }
 
 /// What an update leaves behind: commands to the window, work for another thread, requests to the application.
 pub struct Fx<M, J> {
     pub cmds: ui.Cmds<M>
     pub jobs: Vec<J> = []
+    pub long: Vec<(str, J)> = []
     pub acts: Vec<Act> = []
 }
 
@@ -156,6 +185,10 @@ pub fn Fx.new<M, J>() -> Fx<M, J> { Fx<M, J> { cmds: ui.Cmds.new<M>() } }
 
 /// Runs `job` on another thread, through the area's `work`.
 pub fn Fx.run<M, J>(mut fx: Fx<M, J>, move job: J) { fx.jobs.push(move job) }
+/// Runs a job that lasts, on a thread of its own. It is cancelled when the area follows something else
+/// under the same `key`, calls `leave`, or when its tab closes.
+pub fn Fx.follow<M, J>(mut fx: Fx<M, J>, key: str, move job: J) { fx.long.push((key.clone(), move job)) }
+pub fn Fx.leave<M, J>(mut fx: Fx<M, J>, key: str) { fx.act(.Leave { key: key.clone() }) }
 pub fn Fx.act<M, J>(mut fx: Fx<M, J>, move act: Act) { fx.acts.push(move act) }
 pub fn Fx.send<M, J>(mut fx: Fx<M, J>, move msg: M) { fx.cmds.send(move msg) }
 pub fn Fx.after<M, J>(mut fx: Fx<M, J>, ms: i64, move msg: M) { fx.cmds.after(std.time.millis(ms), move msg) }

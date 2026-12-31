@@ -1,0 +1,64 @@
+/// What the user can ask of a window by name. The palette lists these commands and their shortcuts run them.
+namespace cn.app
+
+/// The commands of the shell. `areas.blood` adds those of the areas.
+pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
+    let settings = Command { id: "open-preferences", group: .System, label: "settings.title", keys: [PREFERENCES], msg: Msg.TogglePreferences { win: w.id } }
+    if w.settings { return [settings] }
+    let win = w.id
+    let tabs = a.tabs_in(win)
+    let n = tabs.len()
+    let at = tabs.find_index { t => t == w.tab }
+    // From the launcher, the first tab is next and the last one previous.
+    let next = if at is .Some(i) { (i + 1) % std.num.max(n, 1) } else { 0 }
+    let back = ((at ?? 0) + std.num.max(n, 1) - 1) % std.num.max(n, 1)
+    let still = if at is .Some(_) { n < 2 } else { n == 0 }
+    let out: Vec<Command<Msg>> = []
+    out.push(Command { id: "open-command-palette", group: .System, label: "hotkeys.action.open-command-palette", quiet: true, msg: .Palette { win } })
+    out.push(Command { id: "new-instance", group: .Instance, label: "commands.newInstance.label", off: w.tab == 0, msg: .SelectTab { win, tab: 0 } })
+    out.push(Command { id: "close-instance", group: .Instance, label: "commands.closeInstance.label", off: at is .None, msg: .CloseTab { tab: w.tab } })
+    out.push(Command { id: "instance-next", group: .Instance, label: "commands.nextInstance.label", off: still, msg: nth(w, tabs, next) })
+    out.push(Command { id: "instance-prev", group: .Instance, label: "commands.previousInstance.label", off: still, msg: nth(w, tabs, back) })
+    for i in 0..std.num.min(n, 9) {
+        out.push(Command { id: "app-tab-${i + 1}", group: .Instance, label: "hotkeys.action.app-tab", quiet: true, msg: nth(w, tabs, i) })
+    }
+    out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow })
+    out.push(settings)
+    if at is .Some(_) {
+        out.push(Command { id: "toggle-left-panel", group: .System, label: "window.menu.leftPanel", msg: .ToggleLeft { win } })
+        out.push(Command { id: "toggle-right-panel", group: .System, label: "window.menu.rightPanel", msg: .ToggleRight { win } })
+    }
+    out
+}
+
+priv fn nth(w: Win, tabs: Vec<u64>, i: u64) -> Msg { .SelectTab { win: w.id, tab: if i < tabs.len() { tabs[i] } else { w.tab } } }
+
+const PREFERENCES: Chord = Chord { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } }
+const NEW_WINDOW: Chord = Chord { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true, shift: true } }
+
+/// The chords that run `c`, unless a command listed before it already took them.
+pub fn Cx.chords_of<M>(cx: Cx, c: Command<M>) -> Vec<Chord> { if c.keys.is_empty() { cx.chords(c.id) } else { c.keys.clone() } }
+
+/// Binds the shortcuts of a window. Nothing works under a popup: it has the keyboard.
+fn shortcuts(a: App, w: Win, mut v: ui.View<Msg>) {
+    let taken: Vec<Chord> = []
+    for c in move commands(a, w) {
+        if c.off { continue }
+        for k in a.cx.chords_of(c) {
+            if taken.contains(k) { continue }
+            taken.push(k)
+            v.key(k.key, k.mods, .Run { win: w.id, id: c.id.clone() })
+        }
+    }
+}
+
+/// Runs a command by its name, as it is now.
+fn App.run(a: App, win: u64, id: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(w) = a.win_at(win) else { return }
+    for c in move commands(a, a.wins[w]) {
+        if c.id != id { continue }
+        let Command { off, msg, .. } = move c
+        if !off { cmds.send(move msg) }
+        return
+    }
+}

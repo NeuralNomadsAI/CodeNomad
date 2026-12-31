@@ -1,0 +1,232 @@
+/// The keyboard shortcuts: what each action is bound to, by default and by the user.
+namespace cn.app
+
+/// `cmd` is Ctrl outside macOS.
+@derive(Copy, Eq, Show)
+pub struct Chord { key: ui.KeyIn, mods: ui.Mods }
+
+/// An action that can have a shortcut. `keys` lists its default chords, `mac` those of macOS when they differ, and
+/// `soft` those used while Enter makes a new line instead of sending.
+pub struct Action {
+    id: str
+    label: str
+    /// Where it works: `app`, `home`, `instance`, `session`, `composer`, `aside`, `search`, `files` or `instance-tab`.
+    scope: str
+    keys: str = ""
+    mac: Option<str> = .None
+    soft: Option<str> = .None
+}
+
+/// What `id` is bound to now. Bind each with `v.key(chord.key, chord.mods, msg)`.
+pub fn Cx.chords(cx: Cx, id: str) -> Vec<Chord> {
+    let out: Vec<Chord> = []
+    if chosen(cx, id) is .Some(rules) {
+        for r in rules { add(mut out, r) }
+        return out
+    }
+    let i = ACTIONS.find_index { a => a.id == id } ?? return out
+    let a: view Action = ACTIONS[i]
+    let mac = std.os.macos()
+    // Ctrl+Shift+N opens a window there.
+    if id == "session-new" && std.os.target() is .Windows { return [Chord { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true, opt: true } }] }
+    let soft = !cx.pref_bool("promptSubmitOnEnter", true)
+    let keys = if mac && a.mac is .Some(m) { m.clone() } else if soft && a.soft is .Some(s) { s.clone() } else { a.keys.clone() }
+    for one in keys.split(" ") { if parse(one) is .Some(c) { add(mut out, c) } }
+    out
+}
+
+priv fn add(mut v: Vec<Chord>, c: Chord) {
+    // F6 moves between the regions of the window.
+    if (c.key is .F { n: 6 }) && !c.mods.cmd && !c.mods.opt && !c.mods.ctrl { return }
+    if !v.contains(c) { v.push(c) }
+}
+
+/// The user's own chords for an action, or nothing when it has none or one of them is unreadable.
+priv fn chosen(cx: Cx, id: str) -> Option<Vec<Chord>> {
+    let rules = cx.prefs.get_view("hotkeyOverrides")?.get_view(id)?
+    if !(rules is .List { .. }) || rules.len() > 8 { return .None }
+    let out: Vec<Chord> = []
+    for i in 0..rules.len() {
+        let r = rules.at_view(i)?
+        let name = cn.client.str_at(r, "key")?
+        for m in ["mod", "ctrl", "meta", "alt", "shift"] {
+            if r.get_view(m) is .Some(x) && !(x is .Bool { .. }) { return .None }
+        }
+        if chord(name, has(r, "mod"), has(r, "ctrl"), has(r, "meta"), has(r, "alt"), has(r, "shift")) is .Some(c) { out.push(c) }
+    }
+    .Some(out)
+}
+
+priv fn has(rule: std.json.Value, m: str) -> bool { cn.client.bool_at(rule, m) ?? false }
+
+/// `mod+shift+p`.
+priv fn parse(text: str) -> Option<Chord> {
+    let parts = text.split("+")
+    chord(parts[parts.len() - 1], parts.contains("mod"), parts.contains("ctrl"), parts.contains("meta"), parts.contains("alt"), parts.contains("shift"))
+}
+
+priv fn chord(name: str, primary: bool, ctrl: bool, meta: bool, alt: bool, shift: bool) -> Option<Chord> {
+    let mac = std.os.macos()
+    let key = key_named(name)?
+    .Some(Chord { key, mods: ui.Mods { cmd: primary || (if mac { meta } else { ctrl }), ctrl: if mac { ctrl } else { meta }, opt: alt, shift } })
+}
+
+priv fn key_named(name: str) -> Option<ui.KeyIn> {
+    let low = name.lower()
+    match low {
+        "enter" => return .Some(.Enter)
+        "escape" => return .Some(.Escape)
+        "tab" => return .Some(.Tab)
+        "backspace" => return .Some(.Backspace)
+        "delete" => return .Some(.Delete)
+        "insert" => return .Some(.Insert)
+        "home" => return .Some(.Home)
+        "end" => return .Some(.End)
+        "pageup" => return .Some(.PageUp)
+        "pagedown" => return .Some(.PageDown)
+        "arrowup" => return .Some(.Up)
+        "arrowdown" => return .Some(.Down)
+        "arrowleft" => return .Some(.Left)
+        "arrowright" => return .Some(.Right)
+        " " | "space" | "spacebar" => return .Some(.Space)
+        "plus" => return .Some(.Char { ch: '+' })
+        "{" | "bracketleft" => return .Some(.Char { ch: '[' })
+        "}" | "bracketright" => return .Some(.Char { ch: ']' })
+        _ => ()
+    }
+    if low.starts_with("digit") && low.len() == 6 { return key_named(low[5..]) }
+    if low.starts_with("f") && low.len() > 1 {
+        let n = std.num.parse_u64(low[1..]) ?? return .None
+        return if n >= 1 && n <= 24 { .Some(.F { n: n.to_u8() }) } else { .None }
+    }
+    let one: Option<u32> = .None
+    for c in low.chars() {
+        if one is .Some(_) { return .None }
+        one = .Some(c)
+    }
+    .Some(.Char { ch: one? })
+}
+
+/// `Ctrl+Shift+P`, or `⇧⌘P` on macOS.
+pub fn Chord.text(c: Chord) -> str {
+    let mac = std.os.macos()
+    let out = ""
+    let m = c.mods
+    if mac {
+        if m.ctrl { out.push("⌃") }
+        if m.opt { out.push("⌥") }
+        if m.shift { out.push("⇧") }
+        if m.cmd { out.push("⌘") }
+    } else {
+        if m.cmd { out.push("Ctrl+") }
+        if m.ctrl { out.push("Win+") }
+        if m.opt { out.push("Alt+") }
+        if m.shift { out.push("Shift+") }
+    }
+    out.push(match c.key {
+        .Char { ch } => std.text.from_scalar(ch).upper()
+        .F { n } => "F$n"
+        .Up => "↑"
+        .Down => "↓"
+        .Left => "←"
+        .Right => "→"
+        .Escape => "Esc"
+        .PageUp => "Page Up"
+        .PageDown => "Page Down"
+        other => "$other"
+    })
+    out
+}
+
+/// What `id` is bound to, for a tooltip or a menu. Empty when it has no shortcut.
+pub fn Cx.keys(cx: Cx, id: str) -> str {
+    let all: Vec<str> = []
+    for c in cx.chords(id) { all.push(c.text()) }
+    std.text.join(all, " / ")
+}
+
+/// `text (Ctrl+N)`, for the tooltip of a button.
+pub fn Cx.with_keys(cx: Cx, text: str, id: str) -> str {
+    let keys = cx.keys(id)
+    if keys.is_empty() { text.clone() } else { "$text ($keys)" }
+}
+
+/// Every action of the application, in the order of the settings page.
+pub const ACTIONS: [Action; 76] = [
+    Action { id: "open-command-palette", label: "hotkeys.action.open-command-palette", scope: "app", keys: "mod+shift+p" }
+    Action { id: "new-instance", label: "hotkeys.action.new-instance", scope: "main", keys: "mod+n" }
+    Action { id: "close-instance", label: "hotkeys.action.close-instance", scope: "app", keys: "mod+w" }
+    Action { id: "instance-prev", label: "hotkeys.action.instance-prev", scope: "app", keys: "mod+[" }
+    Action { id: "instance-next", label: "hotkeys.action.instance-next", scope: "app", keys: "mod+]" }
+    Action { id: "browse-folder", label: "hotkeys.action.browse-folder", scope: "home", keys: "mod+n" }
+    Action { id: "session-new", label: "hotkeys.action.session-new", scope: "instance", keys: "mod+shift+n" }
+    Action { id: "session-prev", label: "hotkeys.action.session-prev", scope: "instance", keys: "mod+shift+[" }
+    Action { id: "session-next", label: "hotkeys.action.session-next", scope: "instance", keys: "mod+shift+]" }
+    Action { id: "switch-to-info", label: "settings.nav.opencode", scope: "app", keys: "mod+shift+l" }
+    Action { id: "close-session", label: "hotkeys.action.close-session", scope: "session", keys: "mod+shift+w" }
+    Action { id: "session-abort", label: "hotkeys.action.session-abort", scope: "session", keys: "escape" }
+    Action { id: "session-search", label: "hotkeys.action.session-search", scope: "session", keys: "mod+f" }
+    Action { id: "user-message-prev", label: "hotkeys.action.user-message-prev", scope: "session", keys: "alt+arrowup", mac: .Some("mod+alt+arrowup") }
+    Action { id: "user-message-next", label: "hotkeys.action.user-message-next", scope: "session", keys: "alt+arrowdown", mac: .Some("mod+alt+arrowdown") }
+    Action { id: "clear-input", label: "hotkeys.action.clear-input", scope: "session", keys: "mod+k" }
+    Action { id: "focus-input", label: "hotkeys.action.focus-input", scope: "session", keys: "mod+p" }
+    Action { id: "focus-model", label: "hotkeys.action.focus-model", scope: "session", keys: "mod+shift+m" }
+    Action { id: "open-agent-selector", label: "hotkeys.action.open-agent-selector", scope: "session", keys: "mod+shift+a" }
+    Action { id: "focus-variant", label: "hotkeys.action.focus-variant", scope: "session", keys: "mod+shift+t" }
+    Action { id: "prompt-dictate", label: "promptInput.voiceInput.dictate", scope: "session", keys: "mod+shift+d" }
+    Action { id: "session-background", label: "hotkeys.action.session-background", scope: "composer", keys: "mod+b" }
+    Action { id: "prompt-send", label: "hotkeys.action.prompt-send", scope: "composer", keys: "enter", soft: .Some("mod+enter") }
+    Action { id: "prompt-alternate-send", label: "hotkeys.action.prompt-alternate-send", scope: "composer", keys: "alt+enter mod+shift+enter", mac: .Some("mod+shift+enter") }
+    Action { id: "prompt-newline", label: "hotkeys.action.prompt-newline", scope: "composer", keys: "shift+enter mod+enter", soft: .Some("enter shift+enter") }
+    Action { id: "prompt-history-prev", label: "hotkeys.action.prompt-history-prev", scope: "composer", keys: "arrowup" }
+    Action { id: "prompt-history-next", label: "hotkeys.action.prompt-history-next", scope: "composer", keys: "arrowdown" }
+    Action { id: "prompt-exit-shell", label: "hotkeys.action.prompt-exit-shell", scope: "composer", keys: "escape" }
+    Action { id: "prompt-blur", label: "hotkeys.action.prompt-blur", scope: "composer", keys: "escape" }
+    Action { id: "aside-send", label: "hotkeys.action.aside-send", scope: "aside", keys: "mod+enter" }
+    Action { id: "search-next-result", label: "hotkeys.action.search-next-result", scope: "search", keys: "enter" }
+    Action { id: "search-prev-result", label: "hotkeys.action.search-prev-result", scope: "search", keys: "shift+enter" }
+    Action { id: "file-save", label: "hotkeys.action.file-save", scope: "files", keys: "mod+s" }
+    Action { id: "instance-rename", label: "hotkeys.action.instance-rename", scope: "instance-tab", keys: "f2" }
+    Action { id: "app-tab-1", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+1" }
+    Action { id: "app-tab-2", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+2" }
+    Action { id: "app-tab-3", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+3" }
+    Action { id: "app-tab-4", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+4" }
+    Action { id: "app-tab-5", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+5" }
+    Action { id: "app-tab-6", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+6" }
+    Action { id: "app-tab-7", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+7" }
+    Action { id: "app-tab-8", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+8" }
+    Action { id: "app-tab-9", label: "hotkeys.action.app-tab", scope: "app", keys: "mod+9" }
+    Action { id: "session-tab-1", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+1" }
+    Action { id: "session-tab-2", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+2" }
+    Action { id: "session-tab-3", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+3" }
+    Action { id: "session-tab-4", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+4" }
+    Action { id: "session-tab-5", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+5" }
+    Action { id: "session-tab-6", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+6" }
+    Action { id: "session-tab-7", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+7" }
+    Action { id: "session-tab-8", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+8" }
+    Action { id: "session-tab-9", label: "hotkeys.action.session-tab", scope: "instance", keys: "mod+shift+9" }
+    Action { id: "new-temporary-instance", label: "commands.newTemporaryInstance.label", scope: "app" }
+    Action { id: "open-workspace-folder", label: "commands.openWorkspace.folder.label", scope: "instance" }
+    Action { id: "open-workspace-terminal", label: "commands.openWorkspace.terminal.label", scope: "instance" }
+    Action { id: "open-workspace-editor-vscode", label: "commands.openWorkspace.editor.label", scope: "instance" }
+    Action { id: "open-workspace-editor-cursor", label: "commands.openWorkspace.editor.label", scope: "instance" }
+    Action { id: "open-workspace-editor-zed", label: "commands.openWorkspace.editor.label", scope: "instance" }
+    Action { id: "open-workspace-editor-vscodium", label: "commands.openWorkspace.editor.label", scope: "instance" }
+    Action { id: "cleanup-blank-sessions", label: "commands.scrubSessions.label", scope: "instance" }
+    Action { id: "compact", label: "commands.compactSession.label", scope: "session" }
+    Action { id: "remove-session-tools-and-reasoning", label: "commands.removeSessionTechnicalParts.label", scope: "session" }
+    Action { id: "undo", label: "commands.undoLastMessage.label", scope: "session" }
+    Action { id: "redo", label: "commands.redoLastMessage.label", scope: "session" }
+    Action { id: "thinking", label: "settings.behavior.thinking.title", scope: "app" }
+    Action { id: "thinking-default-visibility", label: "settings.behavior.thinkingDefault.title", scope: "app" }
+    Action { id: "diff-view-split", label: "commands.diffViewSplit.label", scope: "app" }
+    Action { id: "diff-view-unified", label: "commands.diffViewUnified.label", scope: "app" }
+    Action { id: "tool-output-default-visibility", label: "settings.behavior.toolOutputsDefault.title", scope: "app" }
+    Action { id: "diagnostics-default-visibility", label: "settings.behavior.diagnosticsDefault.title", scope: "app" }
+    Action { id: "tool-inputs-visibility", label: "settings.behavior.toolInputsVisibility.title", scope: "app" }
+    Action { id: "token-usage-visibility", label: "settings.behavior.usageMetrics.title", scope: "app" }
+    Action { id: "auto-cleanup-blank-sessions", label: "settings.behavior.autoCleanup.title", scope: "app" }
+    Action { id: "open-help", label: "commands.openHelp.label", scope: "app" }
+    Action { id: "open-sponsor", label: "commands.openSponsor.label", scope: "app" }
+    Action { id: "open-about", label: "commands.openAbout.label", scope: "app" }
+]

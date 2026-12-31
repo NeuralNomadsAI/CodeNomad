@@ -12,7 +12,10 @@ test "losing the server keeps the tabs, and coming back reads the sessions again
     r.tell(0, .Link { msg: .Down { why: "gone" } })
     assert r.app.tabs.len() == 1 && r.tab().project.backend is .None
     r.tell(0, .Link { msg: .Up { backend: cn.client.Backend { conn: 2, base: "http://127.0.0.1:1/", client_id: "test" }, projects: [], prefs: .Null } })
-    assert r.app.work.any { w => w.job is .Sidebar { .. } } && r.tab().project.backend is .Some(b) && b.conn == 2 && b.workspace == "ws1"
+    assert r.app.work.len() == 1 && r.app.work[0].long == .Some("events")
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Stream { up: true } })
+    assert r.app.work.any({ w => w.job is .Sidebar { .. } }) && r.tab().project.backend is .Some(b) && b.conn == 2 && b.workspace == "ws1"
 }
 
 test "a refused password waits for one, and an attempt a sign-in overtook changes nothing" {
@@ -25,5 +28,6 @@ test "a refused password waits for one, and an attempt a sign-in overtook change
     assert r.app.cx.link == .Failed("")
     r.tell(0, .Link { msg: .Up { backend: cn.client.Backend { conn: 2, base: "http://127.0.0.1:4000/", client_id: "test" }, projects: [], prefs: .Null } })
     r.tell(0, .Link { msg: .Refused { attempt, error: .Timeout } })
-    assert r.app.cx.link == .Online
+    // Online once the events arrive.
+    assert r.app.cx.link == .Connecting
 }

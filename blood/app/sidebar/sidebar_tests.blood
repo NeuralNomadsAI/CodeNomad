@@ -33,6 +33,45 @@ test "a click opens a session; children and archived ones are not listed" {
     assert r.tab().project.session == .Some("ses_b")
 }
 
+priv fn hears(mut r: cn.app.testing.Rig, native: str, data: str) {
+    let text = "{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"data\":$data}}"
+    r.send(.Event { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", text)) })
+}
+
+priv fn status(r: cn.app.testing.Rig, id: str) -> cn.app.sidebar.Status {
+    for x in r.tab().sidebar.rows { if x.id == id { return x.status } }
+    .Quiet
+}
+
+test "a session says it works, asks, then that its answer was not seen; opening it clears that" {
+    let r = loaded()
+    let own = "{\"sessionID\":\"ses_a\"}"
+    hears(mut r, "session.execution.started", own)
+    assert status(r, "ses_a") == .Working
+    hears(mut r, "permission.asked", "{\"id\":\"per_1\",\"sessionID\":\"ses_a\"}")
+    hears(mut r, "permission.asked", "{\"id\":\"per_2\",\"sessionID\":\"ses_a\"}")
+    hears(mut r, "permission.replied", "{\"requestID\":\"per_1\",\"sessionID\":\"ses_a\"}")
+    assert status(r, "ses_a") == .Asks
+    hears(mut r, "permission.replied", "{\"requestID\":\"per_2\",\"sessionID\":\"ses_a\"}")
+    assert status(r, "ses_a") == .Working
+    hears(mut r, "session.execution.succeeded", own)
+    assert status(r, "ses_a") == .Idle
+    // A read that knows nothing of it keeps it.
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Rows { read: 1, rows: rows() } })
+    assert status(r, "ses_a") == .Idle
+    r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_a"))
+    assert status(r, "ses_a") == .Quiet
+}
+
+test "opening a child from elsewhere unfolds its parent, and the arrow folds it again" {
+    let r = loaded()
+    let list = cn.app.testing.at(.Sidebar).child("rows")
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_child" } })
+    assert r.shows(list.child("ses_child"))
+    r.click(list.child("ses_a").child("fold"))
+    assert !r.shows(list.child("ses_child"))
+}
+
 test "the menu of a session opens on it, copies its ID and closes; Escape closes it too" {
     let r = loaded()
     let more = cn.app.testing.at(.Sidebar).child("rows").child("ses_b").child("more")

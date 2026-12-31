@@ -1,0 +1,144 @@
+namespace cn.app.tests
+
+priv fn prefs(json: str) -> std.json.Value { std.json.decode<std.json.Value>(json) catch { _ => .Null } }
+
+/// Three projects open: `demo`, `site` and `tools`, the first one shown.
+priv fn three(w: f32) -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(w, 800.0)
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" }
+    r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [
+        cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }
+        cn.app.link.Found { workspace: "ws2", name: "site", path: "/repo/site" }
+        cn.app.link.Found { workspace: "ws3", name: "tools", path: "/repo/tools" }
+    ] } })
+    r.tell(0, .Link { msg: .Stream { up: true } })
+    r.send(.SelectTab { win: r.app.wins[0].id, tab: r.app.tabs[0].project.tab })
+    r
+}
+
+priv fn names(r: cn.app.testing.Rig) -> str {
+    let out: Vec<str> = []
+    for t in r.app.tabs { out.push(t.project.name.clone()) }
+    std.text.join(out, " ")
+}
+
+priv fn shown(r: cn.app.testing.Rig) -> str {
+    let i = r.app.tab_at(r.app.wins[0].tab) ?? return ""
+    r.app.tabs[i].project.name.clone()
+}
+
+priv const CTRL: ui.Mods = ui.Mods { cmd: true }
+priv const CTRL_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+
+test "shortcuts go from tab to tab, and around" {
+    let r = three(1280.0)
+    r.key(.Char { ch: '3' }, CTRL)
+    assert shown(r) == "tools"
+    r.key(.Char { ch: ']' }, CTRL)
+    assert shown(r) == "demo"
+    r.key(.Char { ch: '[' }, CTRL)
+    assert shown(r) == "tools"
+    r.key(.Char { ch: '9' }, CTRL)
+    assert shown(r) == "tools"
+}
+
+test "closing a tab shows the one that takes its place" {
+    let r = three(1280.0)
+    r.key(.Char { ch: '2' }, CTRL)
+    let site = r.app.wins[0].tab
+    r.send(.CloseTab { tab: site })
+    assert names(r) == "demo tools" && shown(r) == "tools"
+    r.send(.CloseTab { tab: r.app.wins[0].tab })
+    assert shown(r) == "demo"
+}
+
+test "a tab moves to any place" {
+    let r = three(1280.0)
+    let demo = r.app.tabs[0].project.tab
+    r.send(.MoveTab { tab: demo, to: 2 })
+    assert names(r) == "site tools demo"
+    r.send(.MoveTab { tab: demo, to: 1 })
+    assert names(r) == "site demo tools"
+    r.send(.MoveTab { tab: demo, to: 0 })
+    assert names(r) == "demo site tools"
+}
+
+test "a dragged tab goes where its start is nearest" {
+    let widths: Vec<f32> = [100.0, 200.0, 100.0]
+    assert cn.app.drop_at(widths, 0, 40.0) == 0
+    assert cn.app.drop_at(widths, 0, 130.0) == 1
+    assert cn.app.drop_at(widths, 0, 290.0) == 2
+    assert cn.app.drop_at(widths, 2, 20.0) == 0
+}
+
+test "tabs shrink to fit, the widest first, and give up below their least width" {
+    assert cn.app.fit([100.0, 200.0], 300.0) == .Some([100.0, 200.0])
+    let two = cn.app.fit([100.0, 200.0], 250.0) ?? []
+    assert two.len() == 2 && two[0] == 100.0 && two[1] <= 150.0 && two[1] >= 148.0
+    assert cn.app.fit([100.0, 200.0], 150.0) is .None
+}
+
+test "the palette finds a command by its words and runs it" {
+    let r = three(1280.0)
+    r.key(.Char { ch: 'p' }, CTRL_SHIFT)
+    let win = r.app.wins[0].id
+    assert r.app.wins[0].palette is .Some(_)
+    r.send(.PaletteQuery { win, text: "next instance" })
+    r.key(.Enter, ui.Mods {})
+    assert r.app.wins[0].palette is .None && shown(r) == "site"
+}
+
+test "the palette opens a session of another project" {
+    let r = three(1280.0)
+    let win = r.app.wins[0].id
+    let tools = r.app.tabs[2].project.tab
+    r.tell(tools, .Sidebar { msg: .Rows { read: r.app.tabs[2].sidebar.read, rows: [cn.app.sidebar.Row { id: "ses_zebra", title: "Paint the zebra" }] } })
+    r.send(.Palette { win })
+    r.send(.PaletteQuery { win, text: "zebra" })
+    r.key(.Enter, ui.Mods {})
+    assert shown(r) == "tools" && r.app.tabs[2].project.session == .Some("ses_zebra")
+}
+
+test "no shortcut works behind the palette, and Escape closes it" {
+    let r = three(1280.0)
+    r.send(.Palette { win: r.app.wins[0].id })
+    r.key(.Char { ch: '3' }, CTRL)
+    assert shown(r) == "demo"
+    r.key(.Escape, ui.Mods {})
+    assert r.app.wins[0].palette is .None
+}
+
+test "the user's shortcuts replace the default ones; an unreadable one is ignored" {
+    let r = three(1280.0)
+    let was = r.app.cx.keys("open-command-palette")
+    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[{\"key\":\"j\",\"mod\":true}]}}")
+    assert r.app.cx.keys("open-command-palette") != was && r.app.cx.chords("open-command-palette").len() == 1
+    r.draw()
+    r.key(.Char { ch: 'j' }, CTRL)
+    assert r.app.wins[0].palette is .Some(_)
+    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[{\"key\":\"j\",\"mod\":\"yes\"}]}}")
+    assert r.app.cx.keys("open-command-palette") == was
+    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"open-command-palette\":[]}}")
+    assert r.app.cx.keys("open-command-palette") == ""
+}
+
+test "F6 always moves between the regions of the window" {
+    let r = three(1280.0)
+    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"new-instance\":[{\"key\":\"F6\"},{\"key\":\"F6\",\"mod\":true}]}}")
+    assert r.app.cx.chords("new-instance").len() == 1
+}
+
+test "every default shortcut can be read" {
+    let r = three(1280.0)
+    for a in cn.app.ACTIONS { if !a.keys.is_empty() { assert !r.app.cx.chords(a.id).is_empty() } }
+}
+
+test "on a narrow window one button lists the tabs" {
+    let r = three(700.0)
+    let bar = ui.key("window").child("frame").child("bar")
+    r.click(bar.child("picker-place").child("picker"))
+    assert r.app.wins[0].popups.len() == 1
+    let list = ui.key("window").child("popup").index(0).child("place").child("panel").child("tabs")
+    r.click(list.child("tab").index(r.app.tabs[1].project.tab).child("row").child("row"))
+    assert shown(r) == "site" && r.app.wins[0].popups.is_empty()
+}

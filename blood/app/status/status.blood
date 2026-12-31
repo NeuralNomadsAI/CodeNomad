@@ -284,7 +284,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
             if p.session is .Some(id) { cleanup(mut s, cx, p, .Spare { id: id.clone() }, mut fx) }
             retarget(mut s, p, mut fx)
         }
-        .Online => {
+        .Online | .Gap => {
             if s.target is .None {
                 retarget(mut s, p, mut fx)
             } else {

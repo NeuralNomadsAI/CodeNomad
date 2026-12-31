@@ -20,6 +20,8 @@ pub fn Rig.new(w: f32, h: f32) -> Rig {
     let r = Rig { app: cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En)), scene: ui.Scene.open<cn.app.Msg>(4096, w, h) }
     let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" }
     r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }] } })
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Stream { up: true } })
     r
 }
 
