@@ -1,0 +1,247 @@
+/// One Mission of 1.x, from its document, its journal and its calendar.
+namespace cn.missions
+
+struct Candidate {
+    priv doc: Obj
+    priv prepared_by: Option<str>
+    priv calendar: bool
+    priv settled: u64
+}
+
+fn Candidate.title(c: Candidate) -> str { std.text.lower(c.doc.word("title")) }
+
+/// Which of two that describe the same work to keep.
+fn Candidate.outranks(c: Candidate, other: Candidate) -> bool {
+    let (a, b) = (c.rank(), other.rank())
+    for i in 0..a.len() { if a[i] != b[i] { return a[i] > b[i] } }
+    false
+}
+fn Candidate.rank(c: Candidate) -> Vec<i64> {
+    let scheduled = items_of(c.doc.get("schedules") ?? .Null).len() > 0
+    [if c.calendar { 1 } else { 0 }, if scheduled { 1 } else { 0 }, c.settled.to_i64(), c.doc.number("revision"), c.doc.number("updatedAt")]
+}
+
+/// The first of these fields that is not blank.
+priv fn first_word(from: Vec<std.json.Value>, name: str, last: Option<str>) -> Option<str> {
+    for v in from { if word(v, name) is .Some(s) { return .Some(s.clone()) } }
+    last.clone()
+}
+
+priv fn candidate(
+    project: OldProject, id: str, journal: Journal, calendar: Option<OldCalendar>, slot: std.json.Value, now: i64,
+) -> Candidate {
+    let raw = project.documents.lookup(id) ?? .Null
+    let saved = look(raw, "configuration")
+    let args: std.json.Value = if calendar is .Some(c) { c.args.clone() } else { .Null }
+    let sources: Vec<std.json.Value> = [args.clone(), saved.clone()]
+    let objective = first_word(sources, "objective", journal.objective)
+    let title = first_word(sources, "title", journal.title) ?? if objective is .Some(o) { shortened(o) } else { id.clone() }
+    // The user can have emptied them since.
+    let notes = if look(saved, "notes").as_str() is .Some(own) { word(args, "notes") ?? own.clone() }
+        else { first_word(sources, "notes", journal.notes) ?? "" }
+    let playbook = "custom"
+    for given in [look(args, "template"), look(saved, "template"), journal.playbook.clone()] {
+        if given.is_null() { continue }
+        let name = given.as_str() ?? ""
+        if name is "debug" | "wayfinder" | "delivery" | "compare" { playbook = name }
+        break
+    }
+    let profiles: std.json.Value = .Null
+    for given in [look(args, "profiles"), look(saved, "profiles"), journal.profiles.clone()] {
+        if given.is_object() { profiles = fitting(given, playbook); break }
+    }
+
+    let (once, waiting) = (look(raw, "oneTime"), look(raw, "pending"))
+    let first_play = look(once, "firstPlay")
+    let admitted = count_of(first_play, "admittedAt")
+    // Before it is admitted, a launch is only a reservation.
+    let pending = whole(waiting, "admittedAt")
+    let session = first_word([waiting.clone(), once.clone()], "coordinatorSessionID", journal.session)
+    if session.is_none() { session = first_word([saved.clone(), slot.clone(), args], "coordinatorSessionID", .None) }
+
+    let limits = limits_of(raw, calendar.is_some())
+    let exhausted = limits.exhausted(raw, now)
+    let state = field_text(raw, "state")
+    let paused = false
+    let known = true
+    let schedules: Vec<Obj> = []
+    if calendar is .Some(c) {
+        paused = !c.schedules.any({ rule => rule.is_on() })
+        schedules = c.schedules.clone()
+        // The Mission is paused, not its rules: they go on when it resumes.
+        if paused { for i in 0..schedules.len() { schedules[i].set("enabled", yes(true)) } }
+    } else {
+        let enabled = !(state is "stopped" | "finished") && !exhausted && !limits.unanchored
+        let own = schedules_of(id, title, look(saved, "launch"), enabled, whole(raw, "oneShotAt"))
+        known = own.is_some()
+        schedules = own ?? []
+    }
+
+    let past = past_runs(id, raw, slot, calendar.is_some(), now)
+    let runs = past.runs.clone()
+    let active = pending.is_some() || (admitted.is_some() && known && schedules.is_empty())
+    let ended: Option<str> = if (journal.status ?? "") is "completed" | "failed" { journal.status.clone() } else { .None }
+    let status = if calendar.is_some() {
+        let launch = look(slot, "launched")
+        let real = launch.is_object() && !is_true(launch, "placeholder")
+        let at = whole(launch, "at")
+        let reopened = if journal.reopened is .Some(since) { since > (at ?? 0) } else { false }
+        let settled: Option<str> = if journal.control == "stopped" { Option<str>.Some(ended ?? "stopped") }
+            else if reopened { .None }
+            else { either(word(launch, "outcome"), ended) }
+        if at is .Some(at) {
+            if settled.is_some() && real && field_text(launch, "missionID") == id {
+                let told = items_of(look(slot, "history")).any { run =>
+                    field_text(run, "missionID") == id && look(run, "at") == look(launch, "at")
+                }
+                if !told { runs.push(calendar_run(id, runs.len(), at, settled ?? "")) }
+            }
+        }
+        // The launch can be recorded before its Mission really started.
+        let started = once.get_view("firstPlay").is_none() || admitted.is_some()
+        let held = journal.control is "paused" | "stopped"
+        active = settled.is_none() && (pending.is_some() || (real && started && state == "running" && !held))
+        if paused { "paused" } else if active { "running" } else { "idle" }
+    } else if ((!look(raw, "blocked").is_null() && (look(raw, "blocked").as_bool() ?? true)) || limits.unanchored)
+        && !schedules.is_empty() && state != "stopped" && journal.control != "stopped" {
+        "paused"
+    } else if ended is .Some(ended) {
+        active = false
+        if ended == "failed" || !schedules.any({ rule => rule.is_on() }) { ended.clone() }
+            else if state == "paused" { "paused" }
+            else { "idle" }
+    } else if journal.control == "stopped" || state == "stopped" { "stopped" }
+        else if journal.control == "paused" || state == "paused" { "paused" }
+        else if pending.is_some() { "running" }
+        else if state == "finished" || (exhausted && !schedules.is_empty()) { "completed" }
+        else if !known { "draft" }
+        else if !schedules.is_empty() { "idle" }
+        else { journal.status.clone() ?? if state == "running" { "running" } else { "draft" } }
+
+    let settled = runs.len()
+    let made = whole(raw, "createdAt")
+    let created = if made is .Some(a) { lower(a, journal.created ?? a) } else { journal.created ?? now }
+    let updated = upper(created, upper(journal.updated ?? created, whole(raw, "firstPlayedAt") ?? created))
+    if status == "running" || (status == "paused" && active) {
+        let launched = pending
+        if launched.is_none() && calendar.is_some() { launched = whole(look(slot, "launched"), "at") }
+        let by_itself = calendar.is_some() || pending.is_some()
+        runs.push(object([
+            ("id", text("run_${short("$id\u{0}active", 16)}")), ("status", text("running")),
+            ("trigger", text(if by_itself { "schedule" } else { "manual" })),
+            ("startedAt", int(launched ?? admitted ?? updated)),
+        ]))
+    }
+    let counted = if slot.is_object() { count_of(slot, "launches") } else { count_of(raw, "launchedCount") }
+    let really = if runs.len() > past.not_started { runs.len() - past.not_started } else { 0 }
+    let doc = compact(object([
+        ("version", int(3)), ("id", text(id)), ("projectID", text(project.id)), ("projectCanonical", text(project.home)),
+        ("title", text(title)), ("objective", text(objective ?? title)), ("notes", text(notes)), ("template", text(playbook)),
+        ("profiles", profiles), ("status", text(status)), ("sessionID", opt(session)),
+        ("nodes", list([task.clone().done() for task in journal.tasks])), ("launches", int(upper(counted ?? 0, really.to_i64()))),
+        ("launchLimit", whole_or_null(limits.repeats, limits.count)), ("launchEndsAt", whole_or_null(limits.repeats, limits.end)),
+        ("schedules", list([rule.clone().done() for rule in schedules])), ("runs", list(runs)),
+        ("reports", list(journal.reports.clone())), ("summary", opt(journal.summary)),
+        ("revision", int(upper(whole(raw, "revision") ?? 1, 1))), ("createdAt", int(created)), ("updatedAt", int(updated)),
+    ]))
+    Candidate { doc: Obj.of(doc), prepared_by: journal.prepared_by.clone(), calendar: calendar.is_some(), settled }
+}
+
+fn Obj.is_on(o: Obj) -> bool { (o.get("enabled") ?? .Null).as_bool() ?? false }
+priv fn lower(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+priv fn upper(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+priv fn whole_or_null(shown: bool, v: Option<i64>) -> std.json.Value {
+    if shown { if v is .Some(n) { return int(n) } }
+    .Null
+}
+
+/// How often and until when its policy let it launch.
+priv struct Limits {
+    priv count: Option<i64>
+    priv end: Option<i64>
+    priv single: bool
+    /// The application only showed them for a Mission that launches again and again.
+    priv repeats: bool
+    /// It ends some time after a first launch that nothing tells.
+    priv unanchored: bool
+}
+
+priv fn limits_of(raw: std.json.Value, calendar: bool) -> Limits {
+    let policy = look(look(raw, "configuration"), "launch")
+    let ends = look(policy, "ends")
+    let timing = field_text(look(policy, "timing"), "kind")
+    let repeats = !calendar && timing is "cron" | "every" | "multi"
+    let after = count_of(ends, "afterMs")
+    let saved = count_of(raw, "slotEndsAt")
+    let relative: Option<i64> = .None
+    if count_of(raw, "firstPlayedAt") is .Some(first) { if after is .Some(after) { relative = .Some(std.i64.saturating_add(first, after)) } }
+    let end: Option<i64> = .None
+    for at in [saved, count_of(ends, "at"), relative] {
+        if at is .Some(at) { end = .Some(lower(at, end ?? at)) }
+    }
+    Limits {
+        count: count_of(ends, "maxLaunches"), end, repeats, single: timing is "in" | "at",
+        unanchored: repeats && after.is_some() && relative.is_none() && saved.is_none(),
+    }
+}
+
+priv fn Limits.exhausted(l: Limits, raw: std.json.Value, now: i64) -> bool {
+    if l.end is .Some(end) { if end <= now { return true } }
+    let limit = if l.single { Option<i64>.Some(1) } else { l.count }
+    if limit is .Some(limit) { (whole(raw, "launchedCount") ?? 0) >= limit } else { false }
+}
+
+priv struct Past { priv runs: Vec<std.json.Value>, priv not_started: u64 }
+
+priv fn past_runs(id: str, raw: std.json.Value, slot: std.json.Value, calendar: bool, now: i64) -> Past {
+    let out = Past { runs: [], not_started: 0 }
+    if look(raw, "history").is_array() && (!calendar || !look(slot, "history").is_array()) {
+        for old in items_of(look(raw, "history")) {
+            if !old.is_object() { continue }
+            let skipped = (old.get_view("admittedAt").is_some() && look(old, "admittedAt").is_null())
+                || field_text(old, "reason") == "not-started"
+            if skipped { out.not_started += 1 }
+            let created = whole(old, "createdAt")
+            out.runs.push(object([
+                ("id", text("run_${short("$id\u{0}${out.runs.len()}", 16)}")), ("trigger", text("schedule")),
+                ("status", text(how_ended(field_text(old, "outcome")))),
+                ("startedAt", int(created ?? whole(old, "dueAt") ?? now)), ("endedAt", int(whole(old, "settledAt") ?? created ?? now)),
+            ]))
+        }
+        return out
+    }
+    for old in items_of(look(slot, "history")) {
+        if old.is_object() {
+            out.runs.push(calendar_run(id, out.runs.len(), whole(old, "at") ?? now, field_text(old, "outcome")))
+        }
+    }
+    out
+}
+
+priv fn calendar_run(id: str, index: u64, at: i64, outcome: str) -> std.json.Value {
+    object([
+        ("id", text("run_${short("$id\u{0}cal\u{0}$at\u{0}$index", 16)}")), ("trigger", text("schedule")),
+        ("status", text(how_ended(outcome))), ("startedAt", int(at)), ("endedAt", int(at)),
+    ])
+}
+
+priv fn how_ended(outcome: str) -> str { if outcome is "completed" | "failed" { outcome.clone() } else { "stopped" } }
+
+/// The first 79 characters.
+priv fn shortened(objective: str) -> str {
+    let count: u64 = 0
+    for (at, _) in std.text.char_indices(objective) {
+        if count == 79 { return "${std.text.trim_end(objective[0..at])}." }
+        count += 1
+    }
+    objective.clone()
+}
+
+/// The agents and models it chose, as far as its playbook still has these roles.
+priv fn fitting(given: std.json.Value, playbook: str) -> std.json.Value {
+    let .Ok(profiles) = try read_json<Profiles>(std.json.encode(given)) else { return .Null }
+    profiles.roles.retain { role, _ => has_role(playbook, role) }
+    if (try check(playbook, profiles)) is .Err(_) { profiles.roles = Map.new() }
+    if (try check(playbook, profiles)) is .Err(_) { return .Null }
+    shape(profiles)
+}

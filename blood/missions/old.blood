@@ -1,0 +1,230 @@
+/// Reads the Missions of CodeNomad 1.x that its later plugin never converted, in the shape `Store.take_over` takes.
+/// Several versions wrote these rows: a field that is missing or of another type counts as absent.
+namespace cn.missions
+
+/// OpenCode up to 2.4 gave this ID to every folder without a commit.
+priv const GLOBAL: str = "global"
+
+/// What the plugin left in OpenCode.
+pub struct Old {
+    /// Its rows under `codenomad-missions/`: the rest of their key, then their value.
+    pub rows: Vec<(str, str)> = []
+    /// Its marks under `missions-v3/`: `<project>/_migrated` once it converted a project.
+    pub marks: Set<str> = Set.new()
+    /// The automations of OpenCode.
+    pub rules: Vec<std.json.Value> = []
+    /// The projects of OpenCode, by ID, and their folder.
+    pub projects: Map<str, str> = Map.new()
+}
+
+/// What a project of 1.x kept, by Mission or by calendar.
+struct OldProject {
+    priv id: str = ""
+    priv home: str = ""
+    priv documents: Map<str, std.json.Value> = Map.new()
+    priv events: Map<str, Vec<std.json.Value>> = Map.new()
+    priv slots: Map<str, std.json.Value> = Map.new()
+    priv deleted: Set<str> = Set.new()
+}
+
+pub fn Old.convert(o: Old, now: i64) -> Vec<std.json.Value> {
+    let projects: Map<str, OldProject> = Map.new()
+    for (key, raw) in o.rows {
+        let .Ok(value) = try std.json.Value.parse(raw) else { continue }
+        let parts = std.text.split(key, "/")
+        let count = parts.len()
+        let name = if count >= 3 && parts[0] == "documents-v1" && parts[1] == "project" { parts[2].clone() }
+            else if (count == 4 && parts[0] == "v2") || (count == 3 && parts[0] == "calendar-v1") { parts[1].clone() }
+            else { "" }
+        if name.is_empty() { continue }
+        let project = projects.lookup(name) ?? OldProject {}
+        let (id, home) = (word(value, "projectID"), word(value, "projectCanonical"))
+        if id is .Some(id) { if home is .Some(home) {
+            project.id = id.clone()
+            project.home = home.clone()
+        } }
+        if parts[0] == "v2" { project.events.push_entry(parts[2].clone(), value) }
+        else if parts[0] == "calendar-v1" { project.slots.insert(parts[2].clone(), value) }
+        else if count == 5 && parts[3] == "missions" { project.documents.insert(parts[4].clone(), value) }
+        else if count == 4 && parts[3] == "tombstones" {
+            for entry in items_of(look(value, "entries")) {
+                if word(entry, "id") is .Some(gone) { let _ = project.deleted.insert(gone.clone()) }
+            }
+        }
+        projects.insert(name, project)
+    }
+    // Nothing else names the project of a calendar without a Mission: it can even be only a rule of OpenCode.
+    for rule in o.rules {
+        if !is_calendar(rule) { continue }
+        let .Some(id) = word(rule, "projectID") else { continue }
+        let .Some(home) = word(rule, "directory") else { continue }
+        // Its folder can be inside the one of its project. The `global` project has none.
+        if id != GLOBAL { home = o.projects.lookup(id) ?? home.clone() }
+        if projects.values().any({ project => project.owns(id, home) }) { continue }
+        let name = token(id, home)
+        let project = projects.lookup(name) ?? OldProject {}
+        project.id = id.clone()
+        project.home = home.clone()
+        projects.insert(name, project)
+    }
+    let names = projects.keys()
+    names.sort()
+    let out: Vec<std.json.Value> = []
+    for name in names {
+        let project = projects.lookup(name) ?? OldProject {}
+        if !project.id.is_empty() && !o.converted(project) { out.append_move(project.convert(o.rules, now)) }
+    }
+    out
+}
+
+/// The plugin gave the Missions of a `global` folder to the project this folder became.
+priv fn Old.converted(o: Old, project: OldProject) -> bool {
+    if o.marks.contains("${token(project.id, project.home)}/_migrated") { return true }
+    project.id == GLOBAL
+        && o.projects.keys().any({ id => o.marks.contains("${token(id, project.home)}/_recovered_global") })
+}
+
+priv fn plain_path(path: str) -> str {
+    let out = std.text.replace(path, "\\", "/")
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    std.text.lower(out)
+}
+
+/// A folder shares the `global` ID with every other one.
+fn OldProject.owns(p: OldProject, id: str, folder: str) -> bool {
+    let (home, inside) = (plain_path(p.home), plain_path(folder))
+    p.id == id && (id != GLOBAL || inside == home || inside.starts_with("$home/"))
+}
+
+priv fn OldProject.convert(p: OldProject, rules: Vec<std.json.Value>, now: i64) -> Vec<std.json.Value> {
+    let project = p.clone()
+    let journals: Map<str, Journal> = Map.new()
+    p.events.for_each { id, events =>
+        let journal = replay(id, events)
+        if journal.deleted { let _ = project.deleted.insert(id.clone()) }
+        journals.insert(id.clone(), journal)
+    }
+    p.documents.for_each { id, doc =>
+        if whole(doc, "deletedAt").is_some() || !look(doc, "deletion").is_null() { let _ = project.deleted.insert(id.clone()) }
+    }
+    let calendars = calendars_of(project, rules)
+    let by_launch: Map<str, std.json.Value> = Map.new()
+    project.slots.for_each { _, slot =>
+        if word(look(slot, "launched"), "missionID") is .Some(id) { by_launch.insert(id.clone(), slot.clone()) }
+    }
+    let ids = project.documents.keys()
+    ids.append_move(journals.keys())
+    ids.append_move(calendars.keys())
+    ids.sort()
+    ids.dedup()
+    let found: Vec<Candidate> = []
+    for id in ids {
+        if project.deleted.contains(id) { continue }
+        let calendar = calendars.lookup(id)
+        let slot = if calendar is .Some(c) { c.slot.clone() } else { by_launch.lookup(id) ?? .Null }
+        found.push(candidate(project, id, journals.lookup(id) ?? Journal {}, calendar, slot, now))
+    }
+    join_parts(once_each(found))
+}
+
+/// A calendar and its last launch can describe the same work: one Mission per title and conversation.
+priv fn once_each(found: Vec<Candidate>) -> Vec<Candidate> {
+    let kept: Vec<Candidate> = []
+    for item in found {
+        let session = item.doc.get("sessionID")
+        let same = kept.find_index { other =>
+            session.is_some() && other.doc.get("sessionID") == session && other.title() == item.title()
+                && !(other.calendar && item.calendar)
+        }
+        if same is .Some(i) { if item.outranks(kept[i]) { kept[i] = item.clone() } } else { kept.push(item.clone()) }
+    }
+    kept
+}
+
+/// A Mission prepared by another one becomes a part of it, unless that one had already ended.
+priv fn join_parts(found: Vec<Candidate>) -> Vec<std.json.Value> {
+    let docs: Vec<Obj> = [item.doc.clone() for item in found]
+    let place: Map<str, u64> = Map.new()
+    for i in 0..docs.len() { place.insert(docs[i].word("id"), i) }
+    let above: Map<u64, u64> = Map.new()
+    for child in 0..found.len() {
+        let .Some(parent) = found[child].prepared_by else { continue }
+        let .Some(top) = place.lookup(parent) else { continue }
+        let ended = docs[top].word("status") is "completed" | "failed" | "stopped"
+            && docs[top].number("updatedAt") <= docs[child].number("createdAt")
+        let circle = false
+        let at: Option<u64> = .Some(top)
+        while at is .Some(i) {
+            circle = circle || i == child
+            at = above.lookup(i)
+        }
+        if ended || circle { continue }
+        above.insert(child, top)
+        docs[child].set("parentID", text(parent))
+        let part = docs[child].clone()
+        let status = part.word("status")
+        let node = object([
+            ("key", text("sub_${short(part.word("id"), 10)}")), ("kind", text("mission")),
+            ("title", part.get("title") ?? .Null), ("brief", part.get("objective") ?? .Null),
+            ("status", text(if status is "completed" | "failed" | "running" { status } else { "pending" })),
+            ("blockedBy", list([])), ("childMissionID", part.get("id") ?? .Null),
+            ("sessionID", part.get("sessionID") ?? .Null), ("createdAt", part.get("createdAt") ?? .Null),
+            ("updatedAt", part.get("updatedAt") ?? .Null),
+        ])
+        let nodes = items_of(docs[top].get("nodes") ?? .Null)
+        nodes.push(node)
+        docs[top].set("nodes", list(nodes))
+    }
+    [doc.clone().done() for doc in docs]
+}
+
+/// The same project has one name in every row of the plugin.
+priv fn token(id: str, home: str) -> str { short("$id\u{0}$home", 24) }
+
+/// The first digits of a SHA-256.
+priv fn short(value: str, length: u64) -> str { std.enc.hex_str(std.crypto.sha256(value))[0..length].clone() }
+
+/// A member of an object, null without it.
+priv fn look(v: std.json.Value, key: str) -> std.json.Value {
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { if keys.get(i) == key { return values.get(i).clone() } }
+    }
+    .Null
+}
+
+/// A text that is not blank, trimmed.
+priv fn plain(v: std.json.Value) -> Option<str> {
+    let s = (v.as_str() ?? "").trim()
+    if s.is_empty() { .None } else { .Some(s) }
+}
+priv fn word(v: std.json.Value, key: str) -> Option<str> { plain(look(v, key)) }
+
+priv fn as_whole(v: std.json.Value) -> Option<i64> {
+    if v.as_i64() is .Some(n) { return .Some(n) }
+    let .Some(f) = v.as_f64() else { return .None }
+    if f > -9e18 && f < 9e18 { .Some(f.to_i64()) } else { .None }
+}
+priv fn whole(v: std.json.Value, key: str) -> Option<i64> { as_whole(look(v, key)) }
+priv fn count_of(v: std.json.Value, key: str) -> Option<i64> {
+    let .Some(n) = whole(v, key) else { return .None }
+    if n >= 0 { .Some(n) } else { .None }
+}
+
+priv fn items_of(v: std.json.Value) -> Vec<std.json.Value> {
+    if v is .List { items } { [items.get(i).clone() for i in 0..items.len()] } else { [] }
+}
+priv fn words_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items_of(v) { if item.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+/// Without its empty members.
+priv fn compact(v: std.json.Value) -> std.json.Value {
+    let (all, out) = (Obj.of(v), Obj.new())
+    for i in 0..all.keys.len() { if !all.values[i].is_null() { out.set(all.keys[i], all.values[i].clone()) } }
+    out.done()
+}
+
+fn Obj.word(o: Obj, key: str) -> str { if o.get(key) is .Some(v) { v.as_str() ?? "" } else { "" } }
+fn Obj.number(o: Obj, key: str) -> i64 { if o.get(key) is .Some(v) { as_whole(v) ?? 0 } else { 0 } }

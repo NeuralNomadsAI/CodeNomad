@@ -1,0 +1,421 @@
+/// Takes over the Missions of the plugin, once. Their documents stay where they are.
+namespace cn.missions
+
+/// An agent at work learns it when its Mission goes on.
+priv const MOVED: str = "It was already at work, and your Mission tools changed: use tools.missions, the earlier tools.mission are gone. The switch interrupted your subagents and closed any question you had asked: check what each running step really did, report it, then start again what is not done, and ask again what you still need to know."
+
+/// What the record keeps of a plugin document.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Document {
+    priv id: str
+    @std.Json(rename: "projectID") priv project: str
+    priv project_canonical: str
+    @std.Json(rename: "parentID") priv parent: Option<str> = .None
+    priv title: str
+    priv objective: str
+    priv notes: str = ""
+    priv template: Option<str> = .None
+    priv status: Status
+    priv profiles: Profiles = Profiles {}
+    @std.Json(rename: "sessionID") priv session: Option<str> = .None
+    priv nodes: Vec<Node>
+    priv schedules: Vec<std.json.Value>
+    /// The runs of the document are only the last ones.
+    priv launches: u64 = 0
+    priv runs: Vec<OldRun>
+    priv reports: Vec<Report>
+    priv summary: Option<str> = .None
+    priv revision: i64
+    priv created_at: i64
+    priv updated_at: i64
+    /// Single launches that wait for the Mission to be free, already marked as done in their rule.
+    priv deferred_ticks: Vec<Deferred> = []
+    priv launch_limit: Option<i64> = .None
+    priv launch_ends_at: Option<i64> = .None
+    priv autonomy: Option<Autonomy> = .None
+    /// Paused with the Mission it is a part of, not by itself. Found here, never in a document.
+    @std.Json(rename: "\u{0}withParent") priv with_parent: bool = false
+}
+
+@derive(std.Json) priv struct Deferred { @std.Json(rename: "scheduleID") priv schedule: str }
+@derive(std.Json) priv struct Autonomy { @std.Json(rename: "tokenBudget") priv token_budget: Option<i64> = .None }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Node {
+    priv key: str
+    priv title: str
+    priv brief: str
+    priv role: Option<str> = .None
+    priv status: str
+    priv blocked_by: Vec<str>
+    @std.Json(rename: "childMissionID") priv child: Option<str> = .None
+    @std.Json(rename: "sessionID") priv session: Option<str> = .None
+    priv summary: Option<str> = .None
+    priv created_at: i64
+    priv updated_at: i64
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct OldRun {
+    priv id: str
+    priv trigger: str
+    @std.Json(rename: "scheduleID") priv schedule: Option<str> = .None
+    priv shell: bool = false
+    priv status: str
+    priv started_at: i64
+    priv ended_at: Option<i64> = .None
+    priv summary: Option<str> = .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Report {
+    priv node_key: Option<str> = .None
+    priv evidence: std.json.Value = .Null
+    priv artifact: Option<std.json.Value> = .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct Tick {
+    priv kind: str
+    @std.Json(rename: "oneShotDueAt") priv due: Option<i64> = .None
+    priv last_tick_at: Option<i64> = .None
+    priv last_outcome: Option<str> = .None
+    @std.Json(rename: "lastRunID") priv run: Option<str> = .None
+}
+
+priv fn Document.passes(d: Document) -> Vec<OldRun> { d.runs.filter { run => run.status != "skipped" && !run.shell } }
+
+/// The run under way. Anything else still marked as running was abandoned.
+priv fn Document.open(d: Document) -> Option<OldRun> {
+    if !(d.status is .Running | .Paused) { return .None }
+    let open = d.passes().filter { run => run.status == "running" }
+    if open.is_empty() { .None } else { .Some(open[open.len() - 1].clone()) }
+}
+
+/// The limits its user set in the plugin, which this engine does not apply. Empty without any.
+priv fn Document.limits(d: Document) -> str {
+    let out: Vec<str> = []
+    if d.launch_limit is .Some(count) { out.push("$count launches, ${d.launches} done") }
+    if d.launch_ends_at is .Some(at) { if utc(at) is .Some(date) { out.push("no launch after $date") } }
+    if d.autonomy is .Some(state) { if state.token_budget is .Some(count) { out.push("$count tokens per launch") } }
+    std.text.join(out, "; ")
+}
+
+/// A date as `2027-01-15T08:00:00Z`. None when no calendar has it.
+priv fn utc(ms: i64) -> Option<str> {
+    if ms < -62_135_596_800_000 || ms > 253_402_207_200_000 { return .None }
+    .Some(std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 }))
+}
+
+/// The plugin pauses a whole tree, so resuming the first one has to resume the parts it had launched.
+priv fn pause_with_parent(mut documents: Vec<Document>) {
+    let launched: Set<str> = Set.new()
+    for doc in documents {
+        if doc.status != .Paused || doc.open().is_none() { continue }
+        for node in doc.nodes {
+            if node.status == "running" { if node.child is .Some(child) { let _ = launched.insert(child.clone()) } }
+        }
+    }
+    for i in 0..documents.len() {
+        documents[i].with_parent = documents[i].status == .Paused && documents[i].open().is_some()
+            && launched.contains(documents[i].id)
+    }
+}
+
+/// The user decides whether a limited Mission goes on without its limit. Until then its parts do not work either.
+priv fn hold_limited(mut documents: Vec<Document>) {
+    let limited: Set<str> = Set.new()
+    let parents: Map<str, str> = Map.new()
+    for doc in documents {
+        if !doc.limits().is_empty() { let _ = limited.insert(doc.id.clone()) }
+        if doc.parent is .Some(parent) { parents.insert(doc.id.clone(), parent.clone()) }
+    }
+    for i in 0..documents.len() {
+        let own = limited.contains(documents[i].id)
+        let above = false
+        let at = parents.lookup(documents[i].id)
+        for _ in 0..parents.len() {
+            let .Some(id) = at else { break }
+            above = above || limited.contains(id)
+            at = parents.lookup(id)
+        }
+        let status = documents[i].status
+        if (own && status == .Idle) || ((own || above) && status == .Running) {
+            documents[i].status = .Paused
+            documents[i].with_parent = !own
+        }
+        if own {
+            let told = "CodeNomad no longer applies the limits of this Mission (${documents[i].limits()}). Only start or resume it if it can go on without them.\n\n${documents[i].notes}"
+            documents[i].notes = std.text.trim_end(told)
+        }
+    }
+}
+
+/// The Missions among the rows of the plugin.
+pub struct Readable {
+    pub found: Vec<std.json.Value>
+    /// Why the others stay there: one of them must not hold the rest.
+    pub left: Vec<str>
+}
+
+pub fn readable(rows: Vec<str>) -> Readable needs { cn.sqlite.Sqlite } fails { Error } {
+    let found: Vec<std.json.Value> = []
+    let left: Vec<str> = []
+    for raw in rows {
+        match try std.json.Value.parse(raw) {
+            // Its other rows are marks and counters.
+            .Ok(row) => if look(row, "version").as_i64() == Option<i64>.Some(3) && look(row, "nodes").is_array() {
+                found.push(row.clone())
+            }
+            .Err(e) => left.push("a row cannot be read: ${e.format()}")
+        }
+    }
+    // The plugin copies a Mission out of the `global` project and keeps the original, which it no longer runs.
+    found.sort_by { a, b => updated(b).cmp(updated(a)) }
+    let originals = found.filter { doc => field_text(doc, "projectID") == "global" }
+    found.retain { doc => field_text(doc, "projectID") != "global" }
+    found.append_move(originals)
+    let seen: Set<str> = Set.new()
+    let kept: Vec<std.json.Value> = []
+    let trial = Store.open(":memory:")?
+    defer trial.close()
+    for doc in found {
+        let id = field_text(doc, "id")
+        // Even when it cannot be read, the original must not come back instead.
+        if !seen.insert(id.clone()) { continue }
+        match try try_document(trial, doc) {
+            .Ok(_) => kept.push(doc.clone())
+            .Err(e) => left.push("Mission $id cannot be read: ${e.message()}")
+        }
+    }
+    Readable { found: kept, left }
+}
+
+priv fn updated(doc: std.json.Value) -> i64 { look(doc, "updatedAt").as_i64() ?? std.i64.MIN }
+
+priv fn try_document(s: Store, raw: std.json.Value) needs { cn.sqlite.Sqlite } fails { Error } {
+    let doc = read_json<Document>(std.json.encode(raw))?
+    write(s.db) { save_document(s.db, doc, Map.new(), 0)? }?
+}
+
+/// All of them, or none, except those the record already has. The plugin paused them for this; `live` are those to set
+/// going again.
+pub fn Store.take_over(s: Store, documents: Vec<std.json.Value>, live: Set<str>, now: i64) -> u64
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let read: Vec<Document> = []
+    for raw in documents {
+        let id = field_text(raw, "id")
+        let doc = read_json<Document>(std.json.encode(raw)) catch { e => fail .Invalid("Mission $id cannot be read: ${e.message()}") }
+        if live.contains(id) && doc.status == .Paused {
+            doc.status = if doc.open().is_some() { .Running } else { .Idle }
+        } else if !live.contains(id) && doc.status is .Running | .Idle {
+            doc.status = .Paused
+        }
+        read.push(doc)
+    }
+    write(s.db) {
+        let added: Vec<Document> = []
+        for doc in read {
+            if !holds(s.db, "SELECT EXISTS (SELECT 1 FROM mission WHERE id = ?1)", [t(doc.id)])? { added.push(doc.clone()) }
+        }
+        pause_with_parent(mut added)
+        hold_limited(mut added)
+        let known: Map<str, Document> = Map.new()
+        for doc in added { known.insert(doc.id.clone(), doc.clone()) }
+
+        // A sub-Mission can come before its parent.
+        script(s.db, "PRAGMA defer_foreign_keys=ON")?
+        for doc in added {
+            save_document(s.db, doc, known, now) catch { e => fail .Invalid("Mission ${doc.id}: ${e.message()}") }
+        }
+        // The parent gets the result of what it launched.
+        let _ = run(s.db, """
+            UPDATE pass SET trigger_kind = 'parent', cause = CAST(launched.attempt AS TEXT)
+            FROM (SELECT attempt.id AS attempt, step.spec ->> 'id' AS child FROM attempt
+              JOIN pass ON pass.id = attempt.pass JOIN step ON step.mission = pass.mission AND step.key = attempt.step
+              WHERE attempt.ended IS NULL AND step.spec ->> 'kind' = 'mission') AS launched
+            WHERE pass.mission = launched.child AND pass.ended IS NULL
+              AND pass.mission IN (SELECT value FROM json_each(?1))
+            """, [t(std.json.encode(known.keys()))])?
+        added.len()
+    }?
+}
+
+priv fn save_document(db: cn.sqlite.Db, doc: Document, known: Map<str, Document>, now: i64)
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let parent: Option<str> = .None
+    if doc.parent is .Some(id) {
+        if known.lookup(id) is .Some(above) { if above.project == doc.project { parent = .Some(id.clone()) } }
+    }
+    let playbook = (doc.template.clone() ?? "").trim()
+    let profiles = doc.profiles.clone()
+    if playbook.is_empty() {
+        playbook = "custom"
+        profiles.roles.retain { role, _ => has_role("custom", role) }
+    }
+    let _ = run(db, """
+        INSERT INTO mission (id, project, parent, title, objective, notes, playbook, profiles, directory, session, status, plan, revision, created, updated)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        """, [
+        t(doc.id), t(doc.project), ot(parent), t(doc.title), t(doc.objective), t(doc.notes), t(playbook),
+        t(std.json.encode(profiles)), t(doc.project_canonical), ot(doc.session), t(tag(doc.status)),
+        n(doc.nodes.len().to_i64()), n(doc.revision), n(doc.created_at), n(doc.updated_at),
+    ])?
+    let passes = save_passes(db, doc)?
+    for i in 0..doc.nodes.len() {
+        let node = doc.nodes[i].clone()
+        let child: Option<Document> = if node.child is .Some(id) { known.lookup(id) } else { .None }
+        let kind: StepKind = if child is .Some(part) { .Mission(part.id.clone()) } else {
+            .Task { role: node.role.clone() ?? "specialist", brief: node.brief.clone() }
+        }
+        let step = Step { key: node.key.clone(), title: node.title.clone(), blocked_by: node.blocked_by.clone(), kind }
+        let _ = run(db, "INSERT INTO step (mission, key, plan, spec, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            [t(doc.id), t(node.key), n(i.to_i64() + 1), t(step.encode()), n(node.created_at)])?
+        save_result(db, doc, node, child, passes)?
+    }
+    save_calendar(db, doc, now)?
+}
+
+/// A pass and when it started.
+priv struct Begun { priv id: str, priv started: i64 }
+
+/// Returns the passes, in order.
+priv fn save_passes(db: cn.sqlite.Db, doc: Document) -> Vec<Begun> needs { cn.sqlite.Sqlite } fails { Error } {
+    let out: Vec<Begun> = []
+    let runs = doc.passes()
+    let open = if doc.open() is .Some(run) { run.id.clone() } else { "" }
+    let earlier = if doc.launches > runs.len() { doc.launches - runs.len() } else { 0 }
+    for i in 0..runs.len() {
+        let old = runs[i].clone()
+        let is_open = !open.is_empty() && old.id == open
+        // The document can have learned more since its last run ended.
+        let summary = if i + 1 == runs.len() && doc.summary.is_some() { doc.summary.clone() } else { old.summary.clone() }
+        let outcome: PassOutcome = match old.status {
+            "completed" => .Completed
+            "failed" => .Failed
+            _ => .Stopped
+        }
+        let kind = if old.trigger is "schedule" | "parent" { old.trigger.clone() } else { "manual" }
+        let cause: Option<str> = if old.schedule is .Some(rule) { .Some("$rule@${old.id}") } else { .None }
+        let paused: Option<PauseReason> =
+            if !is_open || doc.status != .Paused { .None } else if doc.with_parent { .Some(.Parent) } else { .Some(.User) }
+        let _ = run(db, """
+            INSERT INTO pass (id, mission, number, trigger_kind, cause, started, ended, outcome, summary, paused, note)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            """, [
+            t(old.id), t(doc.id), n((earlier + i + 1).to_i64()), t(kind), ot(cause), n(old.started_at),
+            if is_open { cn.sqlite.Value.Null } else { n(old.ended_at ?? doc.updated_at) },
+            if is_open { cn.sqlite.Value.Null } else { t(tag(outcome)) }, ot(summary),
+            if paused is .Some(why) { t(tag(why)) } else { cn.sqlite.Value.Null },
+            if is_open { t(MOVED) } else { cn.sqlite.Value.Null },
+        ])?
+        out.push(Begun { id: old.id.clone(), started: old.started_at })
+    }
+    // The oldest documents have results without a run.
+    if out.is_empty() && doc.nodes.any({ node => state_of(node.status).is_some() }) {
+        let id = new_id(db, "run")?
+        let outcome: PassOutcome = match doc.status {
+            .Completed => .Completed
+            .Failed => .Failed
+            _ => .Stopped
+        }
+        let _ = run(db, """
+            INSERT INTO pass (id, mission, number, trigger_kind, started, ended, outcome, summary)
+            VALUES (?1, ?2, 1, 'manual', ?3, ?4, ?5, ?6)
+            """, [t(id), t(doc.id), n(doc.created_at), n(doc.updated_at), t(tag(outcome)), ot(doc.summary)])?
+        out.push(Begun { id, started: doc.created_at })
+    }
+    out
+}
+
+priv fn state_of(status: str) -> Option<AttemptState> {
+    match status {
+        "running" => .Some(.Running)
+        "completed" => .Some(.Succeeded)
+        "failed" | "blocked" => .Some(.Failed)
+        "cancelled" => .Some(.Cancelled)
+        _ => .None
+    }
+}
+
+/// The document only tells how each step ended last.
+priv fn save_result(db: cn.sqlite.Db, doc: Document, node: Node, child: Option<Document>, passes: Vec<Begun>)
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let .Some(state) = state_of(node.status) else { return }
+    let open = if doc.open() is .Some(run) { run.id.clone() } else { "" }
+    if state == .Running {
+        // It waits for its own calendar, or never started.
+        if child is .Some(part) { if part.open().is_none() { return } }
+        if open.is_empty() { state = .Cancelled }
+    }
+    let during = if passes.is_empty() { "" } else { passes[0].id.clone() }
+    if state == .Running { during = open } else {
+        for pass in passes { if pass.started <= node.updated_at { during = pass.id.clone() } }
+    }
+    if during.is_empty() { return }
+    let evidence: std.json.Value = .Null
+    let artifact: Option<str> = .None
+    for report in doc.reports {
+        if report.node_key == Option<str>.Some(node.key.clone()) {
+            evidence = sorted(report.evidence)
+            artifact = if report.artifact is .Some(v) { .Some(std.json.encode(sorted(v))) } else { .None }
+        }
+    }
+    let _ = run(db, """
+        INSERT INTO attempt (pass, step, number, plan, session, state, verdict, summary, evidence, artifact, started, ended)
+        VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        """, [
+        t(during), t(node.key), n(doc.nodes.len().to_i64()), ot(node.session), t(tag(state)),
+        if node.status == "blocked" { t("blocked") } else { cn.sqlite.Value.Null }, ot(node.summary),
+        t(std.json.encode(evidence)), ot(artifact), n(node.created_at),
+        if state.is_final() { n(node.updated_at) } else { cn.sqlite.Value.Null },
+    ])?
+}
+
+/// The next date of a rule of the plugin.
+priv fn due_of(rule: Rule, tick: Tick, deferred: bool, updated: i64, now: i64) -> Option<i64> fails { Error } {
+    if !rule.enabled { return .None }
+    if rule.trigger is .At { .. } {
+        if deferred { return if tick.due.is_some() { tick.due } else { tick.last_tick_at } }
+        if tick.last_tick_at.is_some() { return .None }
+        // Missed, it still happens, late.
+        return if tick.due.is_some() { tick.due } else { rule.trigger.date(updated)? }
+    }
+    .Some(rule.trigger.first(now)?)
+}
+
+/// Conditions start from what they show at the first look: the plugin remembers it in another form.
+priv fn save_calendar(db: cn.sqlite.Db, doc: Document, now: i64) needs { cn.sqlite.Sqlite } fails { Error } {
+    for position in 0..doc.schedules.len() {
+        let raw = std.json.encode(doc.schedules[position])
+        let tick = read_json<Tick>(raw)?
+        // Commands are not launches of a Mission.
+        if tick.kind == "shell" { continue }
+        let rule = Rule.decode(raw)?
+        let deferred = doc.deferred_ticks.any { late => late.schedule == rule.id }
+        // They held when its time came.
+        if deferred { rule.conditions = [] }
+        let due: Option<i64> = .None
+        // One date that cannot be read must not hold every Mission: the calendar shows this rule off.
+        match try due_of(rule, tick, deferred, doc.updated_at, now) {
+            .Ok(at) => { due = at }
+            .Err(_) => { rule.enabled = false }
+        }
+        let outcome: Option<str> = .None
+        if tick.last_tick_at.is_some() {
+            outcome = if tick.last_outcome == Option<str>.Some("failed") { .Some("skipped") } else { tick.last_outcome.clone() }
+        }
+        let ticks = doc.passes().filter({ run => run.schedule == Option<str>.Some(rule.id.clone()) }).len()
+        let _ = run(db, """
+            INSERT INTO rule (mission, key, position, spec, due, seen, ticks, last, outcome, pass)
+            VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, ?7, ?8, ?9)
+            """, [
+            t(doc.id), t(rule.id), n(position.to_i64()), t(std.json.encode(rule)), on(due), n(ticks.to_i64()),
+            on(tick.last_tick_at), ot(outcome), ot(tick.run),
+        ])?
+    }
+    if doc.status == .Idle || (doc.status is .Paused | .Running && doc.open().is_none()) {
+        let status: Status = if !alive(db, doc.id)? { last_result(db, doc.id)? } else if doc.status == .Paused { .Paused } else { .Idle }
+        set_status(db, doc.id, status, doc.updated_at)?
+    }
+}

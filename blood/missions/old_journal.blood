@@ -1,0 +1,169 @@
+/// What the events of one Mission of 1.x add up to.
+namespace cn.missions
+
+priv struct Journal {
+    priv deleted: bool = false
+    priv title: Option<str> = .None
+    priv objective: Option<str> = .None
+    priv notes: Option<str> = .None
+    priv playbook: std.json.Value = .Null
+    priv profiles: std.json.Value = .Null
+    priv session: Option<str> = .None
+    priv prepared_by: Option<str> = .None
+    priv status: Option<str> = .None
+    /// What the user last asked: "paused", "stopped" or "running".
+    priv control: str = ""
+    priv reopened: Option<i64> = .None
+    priv summary: Option<str> = .None
+    priv created: Option<i64> = .None
+    priv updated: Option<i64> = .None
+    priv tasks: Vec<Obj> = []
+    priv reports: Vec<std.json.Value> = []
+    priv retired: Set<str> = Set.new()
+}
+
+priv fn replay(mission: str, events: Vec<std.json.Value>) -> Journal {
+    let ordered = events.clone()
+    ordered.sort_by { a, b =>
+        let (x, y) = (whole(a, "createdAt") ?? 0, whole(b, "createdAt") ?? 0)
+        if x == y { field_text(a, "id").cmp(field_text(b, "id")) } else { x.cmp(y) }
+    }
+    let j = Journal {}
+    for event in ordered {
+        let at = whole(event, "createdAt") ?? 0
+        if at > 0 {
+            let first = j.created ?? at
+            j.created = .Some(if at < first { at } else { first })
+            j.updated = .Some(at)
+        }
+        let kind = field_text(event, "type")
+        if kind == "mission.deleted" || whole(event, "deletedAt").is_some() { j.deleted = true } else { j.apply(mission, kind, event, at) }
+    }
+    j.untangle()
+    j
+}
+
+/// The first text there is.
+priv fn either(new: Option<str>, old: Option<str>) -> Option<str> { if new.is_some() { new.clone() } else { old.clone() } }
+
+priv fn Journal.apply(mut j: Journal, mission: str, kind: str, event: std.json.Value, at: i64) {
+    match kind {
+        "mission.created" | "mission.prepared" => {
+            j.title = either(word(event, "title"), j.title)
+            j.objective = either(word(event, "objective"), j.objective)
+            j.notes = either(word(event, "notes"), j.notes)
+            j.session = either(word(look(event, "coordinator"), "sessionID"), j.session)
+            j.prepared_by = either(word(look(event, "preparedBy"), "missionID"), j.prepared_by)
+            j.playbook = look(event, "template")
+            if look(event, "profiles").is_object() { j.profiles = look(event, "profiles") }
+            if j.status.is_none() { j.status = .Some(if is_true(event, "prepared") { "draft" } else { "running" }) }
+        }
+        "mission.updated" | "mission.revised" => {
+            j.objective = either(word(event, "objective"), j.objective)
+            if is_true(event, "notesSpecified") { j.notes = word(event, "notes") }
+            for added in items_of(look(event, "addedTasks")) { j.add(mission, added, at) }
+            for entry in items_of(look(event, "retiredTasks")) {
+                let key = word(entry, "taskKey") ?? ""
+                if j.move_task(key, "cancelled", at) { let _ = j.retired.insert(key) }
+            }
+            for update in items_of(look(event, "dependencyUpdates")) {
+                let blocked = look(update, "blockedBy")
+                if !blocked.is_array() { continue }
+                if j.task(word(update, "taskKey") ?? "") is .Some(i) {
+                    j.tasks[i].set("blockedBy", texts(words_of(blocked)))
+                    j.tasks[i].set("updatedAt", int(at))
+                }
+            }
+        }
+        "task.created" => j.add(mission, look(event, "task"), at)
+        "task.dispatching" | "task.native-bound" => {
+            let key = word(event, "taskKey") ?? ""
+            if j.retired.contains(key) || !j.move_task(key, "running", at) { return }
+            if j.task(key) is .Some(i) { j.tasks[i].set_some("sessionID", word(look(event, "actor"), "sessionID")) }
+        }
+        "task.reported" => j.report(look(event, "report"), at)
+        "mission.control-requested" => match field_text(event, "action") {
+            "pause" => { j.control = "paused" }
+            "stop" => { j.control = "stopped" }
+            "resume" | "start" => { j.control = "running" }
+            _ => ()
+        }
+        "mission.finished" => {
+            j.status = .Some(if field_text(event, "outcome") == "failed" { "failed" } else { "completed" })
+            j.reopened = .None
+            j.summary = either(word(event, "summary"), j.summary)
+        }
+        "mission.reopened" => {
+            j.status = .Some("running")
+            j.control = "running"
+            j.reopened = .Some(at)
+        }
+        _ => ()
+    }
+}
+
+priv fn is_true(v: std.json.Value, key: str) -> bool { look(v, key).as_bool() ?? false }
+
+priv fn Journal.task(j: Journal, key: str) -> Option<u64> {
+    if key.is_empty() { .None } else { j.tasks.find_index { task => task.word("key") == key } }
+}
+
+/// Whether there is such a task.
+priv fn Journal.move_task(mut j: Journal, key: str, status: str, at: i64) -> bool {
+    let .Some(i) = j.task(key) else { return false }
+    j.tasks[i].set("status", text(status))
+    j.tasks[i].set("updatedAt", int(at))
+    true
+}
+
+priv fn Journal.add(mut j: Journal, mission: str, task: std.json.Value, at: i64) {
+    let .Some(key) = word(task, "key") else { return }
+    let _ = j.retired.remove(key)
+    let added = Obj.of(object([
+        ("id", text(word(task, "id") ?? "nod_${short("$mission\u{0}$key", 16)}")), ("key", text(key)), ("kind", text("task")),
+        ("title", text(word(task, "title") ?? key)), ("brief", text(word(task, "brief") ?? "")),
+        ("role", text(word(task, "role") ?? "specialist")), ("status", text("pending")),
+        ("blockedBy", texts(words_of(look(task, "blockedBy")))), ("createdAt", int(at)), ("updatedAt", int(at)),
+    ]))
+    if j.task(key) is .Some(i) { j.tasks[i] = added } else { j.tasks.push(added) }
+}
+
+priv fn Journal.report(mut j: Journal, report: std.json.Value, event_at: i64) {
+    if !report.is_object() { return }
+    let at = whole(report, "createdAt") ?? event_at
+    let key = word(report, "taskKey")
+    j.reports.push(compact(object([
+        ("nodeKey", opt(key)), ("evidence", texts(words_of(look(report, "evidence")))), ("artifact", look(report, "artifact")),
+    ])))
+    // It came after its task was withdrawn, or done again.
+    if is_true(report, "late") || j.retired.contains(key ?? "") { return }
+    let outcome = field_text(report, "outcome")
+    if !j.move_task(key ?? "", if outcome is "completed" | "failed" | "blocked" { outcome } else { "running" }, at) { return }
+    let .Some(i) = j.task(key ?? "") else { return }
+    j.tasks[i].set_some("summary", word(report, "summary"))
+    let worker = word(report, "sessionId")
+    if worker != j.session && j.tasks[i].word("sessionID").is_empty() { j.tasks[i].set_some("sessionID", worker) }
+}
+
+/// 1.x accepted steps that wait for each other, and would never start here.
+priv fn Journal.untangle(mut j: Journal) {
+    for i in 0..j.tasks.len() {
+        let own = j.tasks[i].word("key")
+        let kept: Vec<str> = []
+        for dep in words_of(j.tasks[i].get("blockedBy") ?? .Null) {
+            if !j.waits_for(dep, own) { kept.push(dep.clone()) }
+        }
+        j.tasks[i].set("blockedBy", texts(kept))
+    }
+}
+
+priv fn Journal.waits_for(j: Journal, from: str, target: str) -> bool {
+    let next: Vec<str> = [from.clone()]
+    let seen: Set<str> = Set.new()
+    while next.try_pop() is .Some(key) {
+        if key == target { return true }
+        if !seen.insert(key.clone()) { continue }
+        if j.task(key) is .Some(i) { next.append_move(words_of(j.tasks[i].get("blockedBy") ?? .Null)) }
+    }
+    false
+}

@@ -1,0 +1,184 @@
+/// When a Mission of 1.x launched by itself: its own launch policy, or a calendar kept as an automation of OpenCode.
+namespace cn.missions
+
+priv const CALENDAR_CODE: str = "return { state: { last: await tools.codenomad.mission_calendar_run(args) } }"
+
+/// A calendar and the Mission it stands for.
+priv struct OldCalendar {
+    priv args: std.json.Value
+    /// Its launches so far, or null.
+    priv slot: std.json.Value
+    priv schedules: Vec<Obj> = []
+}
+
+priv fn is_calendar(rule: std.json.Value) -> bool {
+    let action = look(rule, "action")
+    field_text(action, "type") == "code" && field_text(action, "code") == CALENDAR_CODE
+        && look(action, "args").is_object() && field_text(rule, "status") != "done"
+}
+
+priv fn calendar_id(v: std.json.Value) -> Option<str> {
+    let .Some(id) = v.as_str() else { return .None }
+    if id.len() < 3 || id.len() > 100 { return .None }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-') { return .None }
+    }
+    .Some(id)
+}
+
+/// The calendars of a project, by the Mission they stand for.
+priv fn calendars_of(project: OldProject, rules: Vec<std.json.Value>) -> Map<str, OldCalendar> {
+    let found: Map<str, OldCalendar> = Map.new()
+    for rule in rules {
+        if !is_calendar(rule) { continue }
+        let .Some(id) = word(rule, "projectID") else { continue }
+        let .Some(folder) = word(rule, "directory") else { continue }
+        let .Some(own) = word(rule, "id") else { continue }
+        // 1.x reserved one conversation per folder for its calendars.
+        let carrier = "ses_cn_schedule_calendar_${token(id, folder)}"
+        let trigger = Obj.of(look(rule, "trigger"))
+        let repeats = trigger.word("type") is "cron" | "every"
+        if !project.owns(id, folder) || field_text(rule, "sessionID") != carrier || !repeats { continue }
+        let args = look(look(rule, "action"), "args")
+        // Without one of its conditions, it would launch when it must not.
+        let .Some(conditions) = conditions_of(items_of(look(args, "when"))) else { continue }
+        let calendar = calendar_id(look(args, "calendar")) ?? own
+        let slot = project.slots.lookup(calendar) ?? .Null
+        let linked = calendar_id(look(look(slot, "launched"), "missionID"))
+        if linked.is_none() { linked = calendar_id(look(args, "prepared")) }
+        let mission = linked ?? ""
+        if mission.is_empty() || project.deleted.contains(mission) { mission = "msn_cal_${short(calendar, 24)}" }
+        let entry = found.lookup(mission) ?? OldCalendar { args, slot }
+        if (trigger.get("tz") ?? .Null).is_null() { trigger.set("tz", look(rule, "tz")) }
+        entry.schedules.push(Obj.of(object([
+            ("id", text(if entry.schedules.is_empty() { "cal:$calendar" } else { "sch_${short(own, 24)}" })),
+            ("name", text(word(rule, "name") ?? "")), ("kind", text("mission")),
+            ("enabled", yes(field_text(rule, "status") == "active")), ("trigger", compact(trigger.done())),
+            ("conditions", list(conditions)),
+        ])))
+        found.insert(mission, entry)
+    }
+    found
+}
+
+/// Empty for a launch by hand. None when it cannot be told, so that nothing launches by mistake.
+priv fn schedules_of(mission: str, title: str, launch: std.json.Value, enabled: bool, once: Option<i64>) -> Option<Vec<Obj>> {
+    let triggers: Vec<std.json.Value> = []
+    let conditions: Vec<std.json.Value> = []
+    let when = look(launch, "when")
+    let timing = look(launch, "timing")
+    if when.is_array() {
+        let items = items_of(when)
+        if items.len() == 1 && field_text(items[0], "kind") == "now" { return .Some([]) }
+        for item in items {
+            let cron: Option<std.json.Value> = if field_text(item, "kind") == "cron" { cron_of(item) } else { .None }
+            if cron is .Some(trigger) { triggers.push(trigger.clone()) } else {
+                let .Some(known) = condition_of(item) else { return .None }
+                conditions.push(known)
+            }
+        }
+        if triggers.is_empty() && !conditions.is_empty() {
+            triggers.push(object([("type", text("every")), ("every", text("15 minutes"))]))
+        }
+    } else if timing.is_object() {
+        let kind = field_text(timing, "kind")
+        match kind {
+            "cron" => if cron_of(timing) is .Some(trigger) { triggers.push(trigger.clone()) }
+            "multi" => for item in items_of(look(timing, "calendars")) {
+                if cron_of(item) is .Some(trigger) { triggers.push(trigger.clone()) }
+            }
+            "every" => {
+                let every = whole(timing, "intervalMs") ?? 0
+                if every > 0 {
+                    if every < 60_000 { every = 60_000 }
+                    let words = if every % 60_000 == 0 { "${every / 60_000} minutes" } else { "$every millis" }
+                    triggers.push(object([("type", text("every")), ("every", text(words))]))
+                }
+            }
+            "at" | "in" => {
+                // Editing a delay moves its date: only the date it saved then counts.
+                let at = (if kind == "in" { once } else { whole(timing, "at") }) ?? -1
+                if at < 0 { return .None }
+                let .Some(date) = utc(at) else { return .None }
+                triggers.push(compact(object([("type", text("at")), ("at", text(date)), ("tz", opt(word(timing, "zone")))])))
+            }
+            _ => ()
+        }
+        if !look(launch, "condition").is_null() {
+            let .Some(known) = condition_of(look(launch, "condition")) else { return .None }
+            conditions.push(known)
+        }
+        if triggers.is_empty() && (kind != "immediate" || !conditions.is_empty()) { return .None }
+    }
+    let out: Vec<Obj> = []
+    for i in 0..triggers.len() {
+        let id = short("$mission\u{0}$i\u{0}${std.json.encode(sorted(triggers[i]))}", 16)
+        out.push(Obj.of(object([
+            ("id", text("sch_$id")), ("name", text(if triggers.len() > 1 { "$title #${i + 1}" } else { title.clone() })),
+            ("kind", text("mission")), ("enabled", yes(enabled)), ("trigger", triggers[i].clone()),
+            ("conditions", list(conditions.clone())),
+        ])))
+    }
+    .Some(out)
+}
+
+priv fn cron_of(rule: std.json.Value) -> Option<std.json.Value> {
+    let .Some(cron) = word(rule, "expression") else { return .None }
+    .Some(object([("type", text("cron")), ("cron", text(cron)), ("tz", text(word(rule, "zone") ?? "UTC"))]))
+}
+
+/// None when this version does not know one of them.
+priv fn conditions_of(all: Vec<std.json.Value>) -> Option<Vec<std.json.Value>> {
+    let out: Vec<std.json.Value> = []
+    for raw in all {
+        let .Some(known) = condition_of(raw) else { return .None }
+        out.push(known)
+    }
+    .Some(out)
+}
+
+priv fn condition_of(raw: std.json.Value) -> Option<std.json.Value> {
+    let kind = word(raw, "kind") ?? ""
+    let given = word(raw, "provider") ?? ""
+    let provider = if given is "gitlab" | "gitea" { given } else { "github" }
+    let needed: Vec<str> = match kind {
+        "branch-commits" => ["ref"]
+        "remote-branch-commits" => ["host", "repository", "ref"]
+        "repository-activity" => ["host", "repository"]
+        _ => []
+    }
+    for name in needed { if word(raw, name).is_none() { return .None } }
+    let fields: Vec<(str, std.json.Value)> = [("kind", text(kind))]
+    match kind {
+        "files-changed" => {
+            let paths = words_of(look(raw, "paths")).filter { path => !path.is_empty() }
+            if paths.is_empty() { return .None }
+            fields.push(("paths", texts(paths)))
+        }
+        "branch-commits" => for name in ["ref", "directory"] { fields.push((name.clone(), opt(word(raw, name)))) }
+        "remote-branch-commits" => {
+            fields.push(("provider", text(provider)))
+            for name in ["host", "repository", "ref"] { fields.push((name.clone(), opt(word(raw, name)))) }
+        }
+        "repository-activity" => {
+            let event = word(raw, "event")
+            if event == Option<str>.Some("pull-request-created") { event = .Some("pull-request-opened") }
+            let activity = word(raw, "activity")
+            let known = if event is .Some(name) { name is "issue-created" | "pull-request-opened" | "pull-request-merged" }
+                else { (activity ?? "") is "issues" | "pull-requests" | "releases" | "all" }
+            if !known { return .None }
+            fields.push(("provider", text(provider)))
+            for name in ["host", "repository"] { fields.push((name.clone(), opt(word(raw, name)))) }
+            let author = word(raw, "author")
+            fields.push(("author", if author is .Some(name) { text(std.text.lower(name)) } else { .Null }))
+            fields.push(("event", opt(event)))
+            if event.is_none() { fields.push(("activity", opt(activity))) }
+        }
+        "github-issue" | "github-pull-request" | "github-security-alert" | "github-notification" => {
+            for name in ["repository", "author"] { fields.push((name.clone(), opt(word(raw, name)))) }
+        }
+        _ => return .None
+    }
+    .Some(compact(object(fields)))
+}

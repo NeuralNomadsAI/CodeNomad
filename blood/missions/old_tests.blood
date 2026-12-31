@@ -1,0 +1,89 @@
+/// The Missions of CodeNomad 1.x that nobody converted.
+namespace cn.missions
+
+priv const HOME: str = "/project"
+priv const NOW: i64 = 1_760_000_000_000
+
+/// A row of 1.x: `TOKEN` in its key stands for its project.
+fn row(project: str, key: str, value: str) -> (str, str) {
+    (std.text.replace(key, "TOKEN", token(project, HOME)),
+        std.json.encode(merged(value, "{\"projectID\":\"$project\",\"projectCanonical\":\"$HOME\"}")))
+}
+fn event(id: str, at: i64, kind: str, more: str) -> (str, str) {
+    row("prj", "v2/TOKEN/$id/evt_$at", std.json.encode(merged("{\"id\":\"evt_$at\",\"type\":\"$kind\",\"createdAt\":$at}", more)))
+}
+/// A Mission set to launch now.
+fn old_mission(project: str, id: str, state: str) -> (str, str) {
+    row(project, "documents-v1/project/TOKEN/missions/$id",
+        "{\"id\":\"$id\",\"createdAt\":10,\"state\":\"$state\",\"history\":[],\"configuration\":{\"title\":\"$id\",\"objective\":\"O\",\"template\":\"custom\",\"launch\":{\"when\":[{\"kind\":\"now\"}]}}}")
+}
+fn known_projects() -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    out.insert("prj", HOME.clone())
+    out
+}
+
+test "a Mission of 1.x keeps its work and its results" {
+    provide { cn.sqlite.Sqlite } {
+        let old = Old { rows: [
+            event("msn_a", 10, "mission.created", "{\"title\":\"Repair\",\"objective\":\"O\",\"template\":\"debug\",\"notes\":\"N\",\"coordinator\":{\"sessionID\":\"ses_a\"}}"),
+            event("msn_a", 20, "task.created", "{\"task\":{\"key\":\"fix\",\"title\":\"Fix\",\"brief\":\"B\",\"role\":\"r\"}}"),
+            event("msn_a", 21, "task.created", "{\"task\":{\"key\":\"check\",\"title\":\"Check\",\"blockedBy\":[\"fix\"]}}"),
+            event("msn_a", 30, "task.dispatching", "{\"taskKey\":\"fix\",\"actor\":{\"sessionID\":\"ses_worker\"}}"),
+            event("msn_a", 40, "task.reported", "{\"report\":{\"taskKey\":\"fix\",\"outcome\":\"completed\",\"summary\":\"Fixed\",\"evidence\":[\"log\"]}}"),
+            event("msn_b", 10, "mission.created", "{\"title\":\"Gone\",\"objective\":\"O\"}"),
+            event("msn_b", 20, "mission.deleted", "{}"),
+            ("v2/TOKEN/msn_c/evt_1", "{"),
+        ] }
+        let read = readable([std.json.encode(doc) for doc in old.convert(NOW)])?
+        assert read.left.is_empty()
+        fresh { s =>
+            let _ = s.take_over(read.found, Set.new(), NOW)?
+            assert s.missions("prj")?.len() == 1
+            let mission = s.mission("msn_a")?
+            assert mission.title == "Repair" && mission.notes == "N"
+            assert mission.status == .Paused && mission.session == Option<str>.Some("ses_a")
+            let results = s.attempts(s.passes("msn_a")?[0].id)?
+            assert results.len() == 1 && results[0].step == "fix" && results[0].summary == Option<str>.Some("Fixed")
+        }?
+    }
+}
+
+/// The rule OpenCode kept for a calendar made from `folder`.
+fn calendar_rule(id: str, folder: str, args: str) -> std.json.Value {
+    let rule = Obj.of(json("{\"id\":\"$id\",\"projectID\":\"prj\",\"sessionID\":\"ses_cn_schedule_calendar_${token("prj", folder)}\",\"directory\":\"$folder\",\"name\":\"Nightly\",\"trigger\":{\"type\":\"cron\",\"cron\":\"0 4 * * *\"},\"tz\":\"UTC\",\"status\":\"active\"}"))
+    rule.set("action", object([("type", text("code")), ("code", text(CALENDAR_CODE)), ("args", json(args))]))
+    rule.done()
+}
+
+test "a calendar without a Mission comes with its dates and launches" {
+    let night = "{\"calendar\":\"cal_night\",\"title\":\"Nightly\",\"objective\":\"O\"}"
+    let old = Old {
+        rows: [("calendar-v1/${token("prj", HOME)}/cal_night", "{\"launches\":1,\"history\":[{\"at\":50,\"outcome\":\"completed\"}]}")]
+        rules: [
+            calendar_rule("aut_1", HOME, night),
+            // Its condition is unknown: it would launch when it must not.
+            calendar_rule("aut_2", HOME, "{\"calendar\":\"cal_other\",\"title\":\"Other\",\"when\":[{\"kind\":\"new-kind\"}]}"),
+        ]
+    }
+    let docs = old.convert(NOW)
+    assert docs.len() == 1
+    assert at(docs[0], "status") == "\"idle\"" && at(docs[0], "schedules.0.trigger.tz") == "\"UTC\""
+    assert at(docs[0], "runs.0.startedAt") == "50"
+
+    // Made from a folder inside a project that the plugin converted since, and whose Mission the user removed.
+    let inside = Old { rules: [calendar_rule("aut_1", "$HOME/sub", night)], projects: known_projects() }
+    assert at(inside.convert(NOW)[0], "projectCanonical") == "\"$HOME\""
+    let _ = inside.marks.insert("${token("prj", HOME)}/_migrated")
+    assert inside.convert(NOW).is_empty()
+}
+
+test "what the plugin converted stays out" {
+    let old = Old { rows: [old_mission("prj", "msn_a", "paused"), old_mission("global", "msn_b", "paused")], projects: known_projects() }
+    assert old.convert(NOW).len() == 2
+    let _ = old.marks.insert("${token("prj", HOME)}/_migrated")
+    assert old.convert(NOW).len() == 1
+    // The folder became a project, which took the Missions of its `global` days.
+    let _ = old.marks.insert("${token("prj", HOME)}/_recovered_global")
+    assert old.convert(NOW).is_empty()
+}

@@ -1,0 +1,235 @@
+namespace cn.missions
+
+/// An object with the members of another one added.
+fn merged(base: str, more: str) -> std.json.Value {
+    let (out, added) = (Obj.of(json(base)), Obj.of(json(more)))
+    for i in 0..added.keys.len() { out.set(added.keys[i], added.values[i].clone()) }
+    out.done()
+}
+
+/// A document of the plugin.
+fn plugin_doc(id: str, status: str, more: str) -> std.json.Value {
+    merged("{\"version\":3,\"id\":\"$id\",\"projectID\":\"p\",\"projectCanonical\":\"/project\",\"parentID\":null,\"rootID\":\"$id\",\"title\":\"$id\",\"objective\":\"O\",\"template\":\"debug\",\"status\":\"$status\",\"autoReport\":false,\"nodes\":[],\"schedules\":[],\"runs\":[],\"reports\":[],\"revision\":7,\"createdAt\":5,\"updatedAt\":30}", more)
+}
+fn run_of(id: str, status: str, started: i64, more: str) -> str {
+    std.json.encode(merged("{\"id\":\"$id\",\"trigger\":\"manual\",\"status\":\"$status\",\"startedAt\":$started}", more))
+}
+fn task_node(key: str, status: str, more: str) -> str {
+    std.json.encode(merged("{\"id\":\"$key\",\"key\":\"$key\",\"kind\":\"task\",\"title\":\"$key\",\"brief\":\"B\",\"role\":\"implementer\",\"status\":\"$status\",\"blockedBy\":[],\"createdAt\":10,\"updatedAt\":25}", more))
+}
+fn part_node(key: str, child: str) -> str { task_node(key, "running", "{\"kind\":\"mission\",\"childMissionID\":\"$child\"}") }
+
+/// A Mission that launches every night, launched once by its rule. `tick` changes the rule.
+fn nightly(status: str, more: str, tick: str) -> std.json.Value {
+    let rule = std.json.encode(merged("{\"id\":\"sch_1\",\"name\":\"D\",\"kind\":\"mission\",\"enabled\":true,\"automationID\":\"aut_old\",\"trigger\":{\"type\":\"cron\",\"cron\":\"0 4 * * *\",\"tz\":\"Europe/Paris\"},\"lastTickAt\":20,\"lastOutcome\":\"fired\",\"lastRunID\":\"run_d\"}", tick))
+    let run = run_of("run_d", "completed", 20, "{\"trigger\":\"schedule\",\"scheduleID\":\"sch_1\",\"endedAt\":25,\"summary\":\"DONE\"}")
+    let doc = Obj.of(plugin_doc("msn_daily", status, "{\"launches\":1,\"runs\":[$run],\"schedules\":[$rule]}"))
+    let added = Obj.of(json(more))
+    for i in 0..added.keys.len() { doc.set(added.keys[i], added.values[i].clone()) }
+    doc.done()
+}
+
+fn ids(names: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for name in names { let _ = out.insert(name.clone()) }
+    out
+}
+
+/// An empty record that took these documents over at 100.
+fn taken_over<T>(documents: Vec<std.json.Value>, live: Vec<str>, body: |Store| -> T fails E) -> T
+    needs { cn.sqlite.Sqlite } fails { Error, E } {
+    let s = Store.open(":memory:")?
+    defer s.close()
+    let _ = s.take_over(documents, ids(live), 100)?
+    body(s)?
+}
+
+/// An old document of one project must not hold the Missions of the others.
+test "one bad document does not hold the others" {
+    provide { cn.sqlite.Sqlite } {
+        let docs: Vec<std.json.Value> = [
+            // The original of a Mission the plugin copied to its project.
+            plugin_doc("msn_a", "idle", "{\"projectID\":\"global\",\"updatedAt\":99}"),
+            plugin_doc("msn_a", "paused", "{}"),
+            plugin_doc("msn_b", "idle", "{\"projectID\":\"global\"}"),
+            json("{\"version\":3,\"id\":\"msn_b\",\"nodes\":[]}"),
+            json("{\"cursor\":1}"),
+            plugin_doc("msn_c", "completed", "{}"),
+        ]
+        let rows = [std.json.encode(doc) for doc in docs]
+        rows.push("{")
+        let read = readable(rows)?
+        assert read.left.len() == 2
+        fresh { s =>
+            assert s.take_over(read.found, Set.new(), 100)? == 2
+            let kept = s.mission("msn_a")?
+            assert kept.project == "p" && kept.updated == 30
+        }?
+    }
+}
+
+/// The plugin pauses a Mission with its parts: they must also resume together.
+test "parts paused with their Mission resume with it" {
+    provide { cn.sqlite.Sqlite } {
+        let docs: Vec<std.json.Value> = [
+            plugin_doc("msn_top", "paused", "{\"runs\":[${run_of("run_1", "running", 20, "{}")}],\"nodes\":[${part_node("part", "msn_part")}]}"),
+            plugin_doc("msn_part", "paused", "{\"parentID\":\"msn_top\",\"runs\":[${run_of("run_2", "running", 20, "{}")}]}"),
+        ]
+        taken_over(docs, []) { s => assert s.held("run_1")? == [("run_2", Option<str>.None)] }?
+    }
+}
+
+/// Without its limit, a Mission set for ten launches would run forever.
+test "a Mission with a limit waits for the user" {
+    provide { cn.sqlite.Sqlite } {
+        let docs: Vec<std.json.Value> = [
+            plugin_doc("msn_top", "paused", "{\"runs\":[${run_of("run_1", "running", 20, "{}")}],\"notes\":\"MINE\",\"autonomy\":{\"tokenBudget\":5000},\"nodes\":[${part_node("part", "msn_part")}]}"),
+            plugin_doc("msn_part", "paused", "{\"parentID\":\"msn_top\",\"runs\":[${run_of("run_2", "running", 20, "{}")}]}"),
+            plugin_doc("msn_daily", "paused", "{\"launchLimit\":10,\"launches\":3,\"launchEndsAt\":1800000000000,\"schedules\":[{\"id\":\"s\",\"name\":\"D\",\"kind\":\"mission\",\"enabled\":true,\"trigger\":{\"type\":\"every\",\"every\":\"1 hour\"}}]}"),
+        ]
+        taken_over(docs, ["msn_top", "msn_part", "msn_daily"]) { s =>
+            for id in ["msn_top", "msn_part", "msn_daily"] { assert s.mission(id)?.status == .Paused }
+            let notes = s.mission("msn_top")?.notes
+            assert notes.contains("5000 tokens per launch") && notes.ends_with("MINE")
+            assert s.mission("msn_daily")?.notes.contains("10 launches, 3 done; no launch after 2027-01-15T08:00:00Z")
+            assert s.mission("msn_part")?.notes == ""
+            // Its part goes on with it.
+            assert s.held("run_1")? == [("run_2", Option<str>.None)]
+        }?
+    }
+}
+
+/// They must look the same once this engine runs them, and none may start by itself twice.
+test "the Missions of the plugin are taken over" {
+    provide { cn.sqlite.Sqlite } {
+        let nodes = std.text.join([
+            task_node("fix", "completed", "{\"summary\":\"FIXED\",\"sessionID\":\"ses_f\"}"),
+            task_node("test", "running", "{\"blockedBy\":[\"fix\"],\"sessionID\":\"ses_t\"}"),
+            task_node("ask", "blocked", "{}"),
+            task_node("ship", "pending", "{\"blockedBy\":[\"test\"]}"),
+            part_node("part", "msn_child"),
+            part_node("daily", "msn_daily"),
+        ], ",")
+        let runs = "${run_of("run_1", "completed", 10, "{\"endedAt\":15,\"summary\":\"DONE\"}")},${run_of("run_2", "running", 20, "{}")}"
+        let docs: Vec<std.json.Value> = [
+            // A sub-Mission can come first.
+            plugin_doc("msn_child", "paused", "{\"parentID\":\"msn_top\",\"sessionID\":\"ses_c\",\"runs\":[${run_of("run_c", "running", 22, "{}")}]}"),
+            plugin_doc("msn_top", "paused", "{\"sessionID\":\"ses_1\",\"launches\":12,\"summary\":\"SO FAR\",\"runs\":[$runs],\"nodes\":[$nodes],\"reports\":[{\"id\":\"r\",\"nodeKey\":\"fix\",\"sessionID\":\"ses_f\",\"outcome\":\"completed\",\"summary\":\"FIXED\",\"evidence\":[\"commit\"],\"next\":[],\"createdAt\":25}]}"),
+            nightly("paused", "{\"parentID\":\"msn_top\"}", "{}"),
+            plugin_doc("msn_old", "completed", "{\"summary\":\"END\",\"nodes\":[${task_node("a", "completed", "{}")}]}"),
+        ]
+        taken_over(docs, ["msn_top", "msn_daily"]) { s =>
+            let top = read_doc(s, "msn_top")?
+            assert at(top, "status") == "\"running\"" && at(top, "launches") == "12" && at(top, "summary") == "\"SO FAR\""
+            // The part with its own calendar is ready, not at work.
+            assert pairs_of(Obj.of(top).get("nodes") ?? .Null, "key", "status")
+                == ["fix completed", "test running", "ask blocked", "ship pending", "part running", "daily ready"]
+            assert at(top, "nodes.0.summary") == "\"FIXED\"" && at(top, "nodes.1.sessionID") == "\"ses_t\""
+            assert at(top, "reports.0.evidence") == "[\"commit\"]"
+            let daily = read_doc(s, "msn_daily")?
+            assert at(daily, "status") == "\"idle\"" && at(daily, "rootID") == "\"msn_top\""
+            assert at(daily, "runs.0.scheduleID") == "\"sch_1\"" && at(daily, "schedules.0.lastRunID") == "\"run_d\""
+            assert (s.calendar("msn_daily")?[0].due ?? 0) > 100
+            let old = read_doc(s, "msn_old")?
+            assert at(old, "status") == "\"completed\"" && at(old, "summary") == "\"END\""
+            assert at(old, "nodes.0.status") == "\"completed\""
+            // The user had paused the part: it stays so.
+            assert s.running()?.len() == 1
+            assert s.mission("msn_child")?.status == .Paused
+
+            // The agent gets an opening with its new tools, and its part still answers it.
+            let _ = s.resume("run_c", .None, 101)?
+            assert s.prepare_opening("run_2", "ses_1", "stop", 102)?.text.contains("your Mission tools changed")
+            let _ = call(s, "ses_c", "finish", finish("completed", "PART"), 103)?
+            assert at(read_doc(s, "msn_top")?, "nodes.4.summary") == "\"PART\""
+
+            assert s.take_over(docs, ids(["msn_top", "msn_daily"]), 104)? == 0
+        }?
+    }
+}
+
+test "a launch the plugin missed happens once, one it made never again" {
+    provide { cn.sqlite.Sqlite } {
+        // Switched off with the plugin: nothing starts by itself.
+        taken_over([nightly("idle", "{}", "{}")], []) { s => assert s.mission("msn_daily")?.status == .Paused }?
+
+        let once = "\"trigger\":{\"type\":\"at\",\"at\":\"1970-01-01T00:00:00.050Z\"}"
+        let live: Vec<str> = ["msn_daily"]
+        taken_over([nightly("paused", "{}", "{$once}")], live) { s => assert s.due(100)?.is_empty() }?
+        // One that waited for the Mission to be free was already marked, and has not happened.
+        let waits = nightly("paused", "{\"deferredTicks\":[{\"scheduleID\":\"sch_1\",\"runID\":\"run_x\"}]}", "{$once}")
+        taken_over([waits], live) { s => assert due_at(s, 100)?.due == Option<i64>.Some(20) }?
+        taken_over([nightly("paused", "{}", "{$once,\"lastTickAt\":null}")], live) { s =>
+            assert due_at(s, 100)?.due == Option<i64>.Some(50)
+        }?
+
+        // One date that cannot be read does not hold the others.
+        let nowhere = "{\"trigger\":{\"type\":\"cron\",\"cron\":\"0 4 * * *\",\"tz\":\"Nowhere/Here\"},\"lastTickAt\":null}"
+        taken_over([nightly("paused", "{}", nowhere)], live) { s =>
+            assert at(read_doc(s, "msn_daily")?, "schedules.0.enabled") == "false"
+        }?
+    }
+}
+
+fn agent_named(m: Mission, role: str) -> str { role_of(m.profiles, role).agent ?? "" }
+
+test "a playbook that is gone keeps its Mission working, a missing one becomes custom" {
+    provide { cn.sqlite.Sqlite } {
+        let roles = "\"profiles\":{\"coordinator\":{\"agent\":\"coord\"},\"roles\":{\"specialist\":{\"agent\":\"spec\"},\"removed_role\":{\"agent\":\"old\"}}}"
+        let missing = Obj.of(plugin_doc("msn_missing", "idle", "{}"))
+        let bare = Obj.new()
+        for key in missing.keys { if key != "template" { bare.set(key, missing.get(key) ?? .Null) } }
+        let docs: Vec<std.json.Value> = [
+            plugin_doc("msn_removed", "idle", "{\"template\":\"removed_playbook\",$roles}"), bare.done(),
+            plugin_doc("msn_null", "idle", "{\"template\":null}"), plugin_doc("msn_empty", "idle", "{\"template\":\"\",$roles}"),
+        ]
+        taken_over(docs, []) { s =>
+            let kept = s.mission("msn_removed")?
+            assert kept.playbook == "removed_playbook" && kept.profiles.coordinator.agent == Option<str>.Some("coord")
+            assert agent_named(kept, "specialist") == "spec" && agent_named(kept, "removed_role") == "old"
+            let guide = instructions(kept)
+            assert guide.contains("Session Mesh") && guide.contains("specialist")
+            let step = Step { key: "k", title: "Work", kind: .Task { role: "removed_role", brief: "Do it" } }
+            let prompt = assignment(kept, step) ?? ""
+            assert prompt.contains("Session Mesh") && prompt.contains("as removed_role") && prompt.contains("Stay within scope.")
+            assert role_execution(kept, "removed_role").agent == Option<str>.Some("old")
+
+            assert s.mission("msn_missing")?.playbook == "custom" && s.mission("msn_null")?.playbook == "custom"
+            let empty = s.mission("msn_empty")?
+            assert empty.playbook == "custom" && empty.profiles.coordinator.agent == Option<str>.Some("coord")
+            assert agent_named(empty, "specialist") == "spec" && !empty.profiles.roles.contains("removed_role")
+        }?
+    }
+}
+
+/// Changes the part `child` of `parent`, as its coordinator does.
+fn edit_part(s: Store, parent: str, child: str, title: str, edit: Edit, profiles: str, now: i64) -> Mission
+    needs { cn.sqlite.Sqlite } fails { Error } {
+    let step = Step { key: child.clone(), title: title.clone(), kind: .Mission(child.clone()) }
+    let given: Option<std.json.Value> = if profiles.is_empty() { .None } else { .Some(json(profiles)) }
+    let _ = s.change_parts(parent, [Change { step, part: .Some(edit.clone()), profiles: given }], [], .None, ProfileDefaults {}, now)?
+    s.mission(child)?
+}
+
+test "a part whose playbook is gone can still be changed" {
+    provide { cn.sqlite.Sqlite } {
+        fresh { s =>
+            let top = s.create(NewMission { title: "Parent", playbook: "custom" }, 10)?.id
+            let profiles = with_role("removed_role", Execution { agent: .Some("old") })
+            profiles.coordinator = Execution { agent: .Some("coord") }
+            let child = s.create(NewMission { parent: .Some(top.clone()), title: "Child", playbook: "removed_playbook", profiles }, 11)?.id
+            let renamed = edit_part(s, top, child, "Child renamed",
+                Edit { title: .Some("Child renamed"), objective: .Some("Updated objective") }, "", 12)?
+            assert renamed.playbook == "removed_playbook" && renamed.title == "Child renamed"
+            assert renamed.objective == "Updated objective" && agent_named(renamed, "removed_role") == "old"
+            let led = edit_part(s, top, child, "Child renamed", Edit {}, "{\"coordinator\":{\"agent\":\"build\"}}", 13)?
+            assert led.playbook == "removed_playbook" && led.profiles.coordinator.agent == Option<str>.Some("build")
+            assert agent_named(led, "removed_role") == "old"
+            // Its roles are chosen again: they need a playbook that has them.
+            let normal = edit_part(s, top, child, "Child renamed", Edit {}, "{\"roles\":{\"specialist\":{\"agent\":\"spec\"}}}", 14)?
+            assert normal.playbook == "custom" && agent_named(normal, "specialist") == "spec"
+            assert !normal.profiles.roles.contains("removed_role")
+            assert (try edit_part(s, top, child, "T", Edit { playbook: .Some("nonexistent") }, "", 15)) is .Err(.Invalid(_))
+        }?
+    }
+}
