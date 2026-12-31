@@ -273,6 +273,14 @@ fn native_label(locale: &str, label: rune::labels::Label<'_>) -> Option<&'static
             Label::Minimize => "window.controls.minimize",
             Label::Maximize | Label::Restore => "window.controls.maximize",
             Label::Close => "window.controls.close",
+            // macOS default app and Window menu items.
+            Label::About(_) => "commands.openAbout.label",
+            Label::Hide(_) => "window.menu.native.hide",
+            Label::HideOthers => "window.menu.native.hideOthers",
+            Label::ShowAll => "window.menu.native.showAll",
+            Label::Quit(_) => "window.menu.native.quit",
+            Label::Zoom => "window.menu.native.zoom",
+            Label::BringAllToFront => "window.menu.native.bringAllToFront",
             Label::TextInput => "window.input.text",
             Label::PasswordInput => "window.input.password",
             // macOS menu bar titles, AppKit's own Edit and Window included.
