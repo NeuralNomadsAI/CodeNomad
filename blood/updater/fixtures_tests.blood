@@ -1,0 +1,104 @@
+/// A signing key, a release server in memory and real Ed25519 for the tests.
+namespace cn.updater
+
+pub const TARGET: str = "windows-x86_64-blood"
+
+pub layer Signatures.Test: Signatures {
+    fn ed25519(key: [u8], message: [u8], signature: [u8]) -> bool {
+        std.crypto.ed25519_verify_bytes(array32(key), message, signature) == .Valid
+    }
+}
+
+fn array32(bytes: [u8]) -> [u8; 32] {
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 { out[i] = bytes[i] }
+    out
+}
+
+pub struct Key { seed: [u8; 32], id: str }
+
+pub fn key(id: str) -> Key {
+    let seed: [u8; 32] = [7u8; 32]
+    for i in 0..8u64 { seed[i] = id.byte(i) }
+    Key { seed, id: id.clone() }
+}
+
+priv fn base64(bytes: [u8]) -> str { std.enc.base64_str(bytes, .Standard) }
+
+pub fn Key.public(k: Key) -> str {
+    let packet = std.bytes.of_str("Ed${k.id}")
+    let public = std.crypto.ed25519_public(k.seed)
+    packet.append_copy(public[0..32].to_vec())
+    base64(std.bytes.of_str("untrusted comment: test key\n${base64(packet)}\n"))
+}
+
+pub fn Key.sign(k: Key, bytes: [u8], comment: str, prehashed: bool = true) -> str {
+    let data = if prehashed {
+        let hash = std.crypto.Blake2b.new()
+        hash.update(bytes)
+        let digest = std.crypto.Blake2b.finish(mut hash)
+        std.crypto.ed25519_sign_bytes(k.seed, digest)
+    } else {
+        std.crypto.ed25519_sign_bytes(k.seed, bytes)
+    }
+    let packet = std.bytes.of_str(if prehashed { "ED${k.id}" } else { "Ed${k.id}" })
+    packet.append_copy(data[0..64].to_vec())
+    let trusted = data.to_vec()
+    trusted.append_copy(std.bytes.of_str(comment))
+    let global = std.crypto.ed25519_sign_bytes(k.seed, trusted)
+    base64(std.bytes.of_str("untrusted comment: test\n${base64(packet)}\ntrusted comment: $comment\n${base64(global)}\n"))
+}
+
+pub fn version_comment(version: str) -> str { "timestamp:1700000000\tfile:setup.exe\tversion:$version" }
+
+pub fn sha256(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+pub fn manifest(version: str, target: str, url: str, signature: str, sha256: str = "") -> str {
+    let hash = if sha256.is_empty() { "" } else { ",\"sha256\":\"$sha256\"" }
+    "{\"version\":\"$version\",\"platforms\":{\"$target\":{\"url\":\"$url\",\"signature\":\"$signature\"$hash}}}"
+}
+
+pub struct Route {
+    pub url: str,
+    pub body: str = "",
+    pub status: u64 = 200,
+    pub location: str = "",
+    pub last_modified: str = "",
+}
+
+/// Serves exact URLs, 404 otherwise, and writes each URL asked for to `log`.
+pub layer Http.Fake(move routes: Vec<Route>, move log: str): Http needs { std.sys.Fs } {
+    fn send(req: Request, wrote: |u64| -> bool) -> Response fails { Error, std.sys.IoError } {
+        fake_send(routes, log, req, wrote)?
+    }
+}
+
+fn fake_send(routes: [Route], log: str, req: Request, wrote: |u64| -> bool) -> Response needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !log.is_empty() {
+        let seen = if std.sys.Fs.exists(log)? { std.sys.Fs.read_text(log) ?? "" } else { "" }
+        seen.push("${req.url}\n")
+        std.sys.write_text(log, seen)?
+    }
+    for route in routes {
+        if route.url != req.url { continue }
+        let body = std.bytes.of_str(route.body)
+        if body.len() > req.limit { fail Error.TooLarge { limit: req.limit } }
+        if !req.out.is_empty() && route.status == 200 {
+            std.sys.Fs.write(req.out, body)?
+            if !wrote(route.body.len()) { fail Error.Http { reason: "cancelled" } }
+            return Response { status: 200, url: route.location.clone(), last_modified: route.last_modified.clone() }
+        }
+        return Response { status: route.status, url: route.location.clone(), last_modified: route.last_modified.clone(), body }
+    }
+    Response { status: 404 }
+}
+
+pub fn config(k: Key, current: str, manifest_url: str) -> Config {
+    Config { current_version: current.clone(), manifest_url: manifest_url.clone(), public_key: k.public(), target: TARGET.clone() }
+}
+
+/// Entries left in `root`.
+pub fn count(root: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(root)? { return 0 }
+    std.sys.Fs.list(root)?.len()
+}

@@ -1,0 +1,50 @@
+namespace cn.updater
+
+/// Every variant refuses the update.
+@derive(Eq)
+pub enum Error {
+    InProgress,
+    Unsupported { detail: str },
+    InvalidUrl { url: str, reason: str },
+    InvalidVersion { version: str },
+    InvalidManifest { reason: str },
+    TargetUnavailable { target: str },
+    Downgrade { current: str, candidate: str },
+    InvalidPublicKey { reason: str },
+    InvalidSignature { reason: str },
+    Unverified { reason: str },
+    ManifestVersion { expected: str, actual: str },
+    SignedVersion { expected: str, signed: str },
+    HashMismatch { expected: str, actual: str },
+    TooLarge { limit: u64 },
+    Http { reason: str },
+    InstallOption { reason: str },
+}
+
+impl std.Show for Error {
+    fn show(x: Error, mut s: str) {
+        let text = match x {
+            .InProgress => "An update operation is already running",
+            .Unsupported { detail } => "Desktop auto-updater is unsupported on platform: $detail",
+            .InvalidUrl { url, reason } => "Rejected update URL ($url): $reason",
+            .InvalidVersion { version } => "Invalid SemVer version: $version",
+            .InvalidManifest { reason } => "Invalid update manifest: $reason",
+            .TargetUnavailable { target } => "Update manifest does not contain target: $target",
+            .Downgrade { current, candidate } => "Refused downgrade from $current to $candidate",
+            .InvalidPublicKey { reason } => "Invalid updater public key: $reason",
+            .InvalidSignature { reason } => "Invalid updater signature: $reason",
+            .Unverified { reason } => "Updater signature verification failed: $reason",
+            .ManifestVersion { expected, actual } => "Manifest version ($actual) does not match expected release version ($expected)",
+            .SignedVersion { expected, signed } => if signed.is_empty() {
+                "Updater signature trusted comment does not record version:$expected"
+            } else {
+                "Signed update version ($signed) does not match manifest version ($expected)"
+            },
+            .HashMismatch { expected, actual } => "Artifact SHA-256 mismatch: expected $expected, got $actual",
+            .TooLarge { limit } => "Update payload exceeded size limit ($limit bytes)",
+            .Http { reason } => "Update HTTP request failed: $reason",
+            .InstallOption { reason } => "Invalid installer launch option: $reason",
+        }
+        s.push(text)
+    }
+}

@@ -1,0 +1,198 @@
+/// Check, then download into a private staging folder and verify. Nothing unverified stays on disk.
+namespace cn.updater
+
+pub const MAX_MANIFEST_BYTES: u64 = 1_048_576
+pub const MAX_ARTIFACT_BYTES: u64 = 536_870_912
+
+pub struct Config {
+    pub current_version: str,
+    pub manifest_url: str,
+    /// Base64 minisign public key, pinned at build time.
+    pub public_key: str,
+    pub target: str,
+    /// The version the feed selected: the manifest and the signature must both name it.
+    pub expected_version: str = "",
+    pub dates: Option<Dates> = .None,
+    /// The whole manifest must carry its own signature and a payload SHA-256.
+    pub signed_manifest: bool = false,
+    pub max_manifest_bytes: u64 = 1_048_576,
+    pub max_artifact_bytes: u64 = 536_870_912,
+    /// Tests only.
+    pub loopback: bool = false,
+}
+
+/// Pins a selected release; stable ones require a signed manifest.
+pub fn Config.pin(mut c: Config, candidate: Candidate) {
+    c.expected_version = candidate.version.clone()
+    c.dates = if candidate.dates is .Some(d) {
+        .Some(Dates { installed: d.installed.clone(), candidate: d.candidate.clone() })
+    } else {
+        .None
+    }
+    c.signed_manifest = stable_shape(candidate.version)
+}
+
+priv fn stable_shape(version: str) -> bool {
+    let parsed = semver.Version.parse(version) catch { semver.Error { .. } => return false }
+    parsed.pre.is_empty()
+}
+
+priv fn pinned(c: Config) -> str fails { Error } {
+    let expected = c.expected_version.trim().clone()
+    if c.dates.is_some() && expected.is_empty() {
+        fail invalid("preview ordering requires expected_version to bind the selected release")
+    }
+    expected
+}
+
+priv fn agent(current: str) -> str { "CodeNomad-Blood-Updater/${current.trim()}" }
+
+priv fn manifest_file(c: Config, move url: str) -> Vec<u8> needs { Http } fails { Error, std.sys.IoError } {
+    let response = get(Request { url, agent: agent(c.current_version), limit: c.max_manifest_bytes }, c.loopback) { _ => true }?
+    if response.status < 200 || response.status > 299 { fail Error.Http { reason: "manifest request returned HTTP ${response.status}" } }
+    if response.body.len() > c.max_manifest_bytes { fail Error.TooLarge { limit: c.max_manifest_bytes } }
+    std.mem.take(mut response.body)
+}
+
+/// The manifest's offer for this build, checked as far as possible before any artifact byte.
+pub fn check(c: Config) -> Outcome needs { Http, Signatures } fails { Error, std.sys.IoError } {
+    let expected = pinned(c)?
+    let key = PublicKey.parse(c.public_key)?
+    let signed = c.signed_manifest || c.target == ANDROID_TARGET
+    let url = validate_url(c.manifest_url, c.loopback)?
+    let body = manifest_file(c, url.clone())?
+    if signed {
+        if expected.is_empty() { fail invalid("a signed manifest requires a pinned release version") }
+        let detached = manifest_file(c, sig_url(url))?
+        let text = std.text.from_utf8_slice(detached) catch { std.Malformed { .. } => fail Error.InvalidSignature { reason: "not UTF-8" } }
+        Signature.parse(text)?.verify_bytes(key, body, expected)?
+    }
+    let info = parse_manifest(body, c.target, c.loopback)?
+    if signed && info.sha256.is_empty() { fail invalid("a signed manifest must contain a payload SHA-256") }
+    if !expected.is_empty() && info.version != expected {
+        fail Error.ManifestVersion { expected, actual: info.version.clone() }
+    }
+    let version = if expected.is_empty() { info.version.clone() } else { expected }
+    Signature.parse(info.signature)?.check_header(key, version)?
+    compare_versions(c.current_version, move info, dates_of(c))?
+}
+
+priv fn dates_of(c: Config) -> Option<view Dates> { if c.dates is .Some(d) { .Some(d) } else { .None } }
+
+/// `.sig` appended to the manifest URL's path.
+priv fn sig_url(url: str) -> str {
+    let end = url.find("?") catch { NotFound => url.len() }
+    "${url[0..end]}.sig${url[end..url.len()]}"
+}
+
+/// A verified artifact awaiting installation.
+pub struct Staged {
+    pub info: Info,
+    pub directory: str,
+    pub artifact: str,
+    pub sha256: str,
+    pub size: u64,
+}
+
+pub fn Staged.remove(s: Staged) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(s.directory)? { std.sys.Fs.remove_tree(s.directory)? }
+}
+
+/// Downloads, checks SHA-256 and both minisign signatures, and only then names the artifact.
+/// `wrote` hears the downloaded size; `false` cancels. Every failure removes the staging folder.
+pub fn download(c: Config, move info: Info, root: str, wrote: |u64| -> bool) -> Staged needs { Http, Signatures, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error, std.sys.IoError } {
+    if !is_target(info.target) || info.target != c.target {
+        fail Error.Unsupported { detail: "unexpected updater target: ${info.target}" }
+    }
+    let expected = pinned(c)?
+    if !expected.is_empty() && info.version != expected {
+        fail Error.ManifestVersion { expected, actual: info.version.clone() }
+    }
+    let version = if expected.is_empty() { info.version.clone() } else { expected }
+    let key = PublicKey.parse(c.public_key)?
+    let signature = Signature.parse(info.signature)?
+    signature.check_header(key, version)?
+    let copy = Info {
+        version: info.version.clone(), target: info.target.clone(), url: info.url.clone(),
+        signature: "", sha256: "", notes: "", pub_date: "",
+    }
+    if compare_versions(c.current_version, move copy, dates_of(c))? is .UpToDate {
+        fail Error.Downgrade { current: c.current_version.clone(), candidate: info.version.clone() }
+    }
+    let url = validate_url(info.url, c.loopback)?
+
+    let directory = stage_directory(root)?
+    errdefer remove_tree_quietly(directory)
+    let part = std.path.join(directory, "payload.part")
+    let response = get(Request { url, agent: agent(c.current_version), out: part.clone(), limit: c.max_artifact_bytes }, c.loopback, wrote)?
+    if response.status < 200 || response.status > 299 { fail Error.Http { reason: "artifact download returned HTTP ${response.status}" } }
+
+    let (sha256, blake, size) = digest(part, c.max_artifact_bytes)?
+    if !info.sha256.is_empty() && sha256 != info.sha256 { fail Error.HashMismatch { expected: info.sha256.clone(), actual: sha256 } }
+    if signature.prehashed {
+        signature.verify(key, blake)?
+    } else {
+        let bytes = std.sys.Fs.read(part)?
+        signature.verify(key, bytes)?
+    }
+    let artifact = std.path.join(directory, staged_name(info.target, info.version))
+    std.sys.Fs.rename(part, artifact)?
+    Staged { info, directory: directory.clone(), artifact, sha256, size }
+}
+
+priv fn remove_tree_quietly(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { .. } => {} }
+}
+
+/// SHA-256 (hex) and BLAKE2b-512 of the file as it is on disk, and its size.
+priv fn digest(path: str, limit: u64) -> (str, [u8; 64], u64) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let sha = std.crypto.Sha256.new()
+    let blake = std.crypto.Blake2b.new()
+    let size = 0u64
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let chunk = std.bytes.Bytes.with_capacity(65536)
+    while true {
+        chunk.clear()
+        let n = std.sys.Fs.read_some(fd, mut chunk)?
+        if n == 0 { break }
+        size += n
+        if size > limit { fail Error.TooLarge { limit } }
+        sha.update(chunk.view_of())
+        blake.update(chunk.view_of())
+    }
+    let digest = std.crypto.Sha256.finish(mut sha)
+    (std.enc.hex_32(digest), std.crypto.Blake2b.finish(mut blake), size)
+}
+
+priv fn staged_name(target: str, version: str) -> str {
+    let safe = std.bytes.Bytes.new()
+    for i in 0..version.len() {
+        let c = version.byte(i)
+        let keep = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'
+        safe.push_byte(if keep { c } else { '_' })
+    }
+    let name = std.text.from_utf8_slice(safe.view_of()) catch { std.Malformed { .. } => "" }
+    let extension = if target.starts_with("windows-") { ".exe" }
+        else if target.starts_with("darwin-") { ".app.tar.gz" }
+        else if target.starts_with("linux-") { ".AppImage" }
+        else { ".bin" }
+    "codenomad-blood-update-$name$extension"
+}
+
+/// A new `stage-<pid>-<random>-<nanos>` under `root`, which must be a real folder.
+priv fn stage_directory(root: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error, std.sys.IoError } {
+    plain_absolute(root, "staging_root")?
+    if kind_of(root) is .Some(kind) {
+        if kind != .Dir { fail std.sys.io(.Invalid, root) }
+    } else {
+        std.sys.Fs.make_dir_all(root)?
+    }
+    let bytes = std.sys.Random.bytes(4) catch { std.os.Errno { .. } => fail std.sys.io(.Other { code: 0 }, root) }
+    let sequence = 0u64
+    for b in bytes { sequence = sequence * 256 + b.to_u64() }
+    let nanos = std.sys.Clock.wall().ns
+    let directory = std.path.join(root, "stage-${std.os.current_pid()}-$sequence-$nanos")
+    std.sys.Fs.create_dir(directory)?
+    directory
+}

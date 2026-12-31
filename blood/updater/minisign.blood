@@ -1,0 +1,107 @@
+/// Minisign (Tauri's updater contract): the artifact signature and the trusted-comment signature
+/// must both verify against the pinned key, and the comment binds `version:<version>`.
+namespace cn.updater
+
+/// Ed25519 verification, provided by the application on `cn.tls`. Nothing is applied without it.
+pub service Signatures {
+    fn ed25519(key: [u8], message: [u8], signature: [u8]) -> bool
+}
+
+pub struct PublicKey { id: Vec<u8>, key: Vec<u8> }
+
+pub struct Signature {
+    /// `ED`: the signed message is the file's BLAKE2b-512; legacy `Ed`: the file itself.
+    pub prehashed: bool,
+    id: Vec<u8>,
+    data: Vec<u8>,
+    pub comment: str,
+    global: Vec<u8>,
+}
+
+priv fn bad_key(reason: str) -> Error { Error.InvalidPublicKey { reason: reason.clone() } }
+priv fn bad_signature(reason: str) -> Error { Error.InvalidSignature { reason: reason.clone() } }
+
+/// The lines of a base64 minisign file.
+priv fn lines(encoded: str) -> Option<Vec<str>> {
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(encoded.trim()), .Standard) catch { std.Malformed { .. } => return .None }
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => return .None }
+    let out: Vec<str> = []
+    for line in text.lines() { out.push(line.clone()) }
+    while out.len() > 0 && out[out.len() - 1].is_empty() { out.truncate(out.len() - 1) }
+    .Some(out)
+}
+
+priv fn packet(line: str, len: u64) -> Option<Vec<u8>> {
+    let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(line.trim()), .Standard) catch { std.Malformed { .. } => return .None }
+    if bytes.len() == len { .Some(bytes) } else { .None }
+}
+
+pub fn PublicKey.parse(encoded: str) -> PublicKey fails { Error } {
+    let .Some(text) = lines(encoded) else { fail bad_key("not a base64 minisign public key") }
+    if text.len() != 2 || !text[0].starts_with("untrusted comment:") { fail bad_key("expected a comment and a key line") }
+    let .Some(bytes) = packet(text[1], 42) else { fail bad_key("invalid key packet") }
+    if bytes[0] != 'E' || bytes[1] != 'd' { fail bad_key("unsupported public key algorithm tag") }
+    PublicKey { id: bytes[2..10].to_vec(), key: bytes[10..42].to_vec() }
+}
+
+pub fn Signature.parse(encoded: str) -> Signature fails { Error } {
+    let .Some(text) = lines(encoded) else { fail bad_signature("not a base64 minisign signature") }
+    if text.len() != 4 || !text[0].starts_with("untrusted comment:") { fail bad_signature("expected 4 lines") }
+    let .Some(bytes) = packet(text[1], 74) else { fail bad_signature("invalid signature packet") }
+    if bytes[0] != 'E' || (bytes[1] != 'D' && bytes[1] != 'd') { fail bad_signature("unsupported minisign signature algorithm") }
+    if !text[2].starts_with("trusted comment: ") { fail bad_signature("missing trusted comment line") }
+    let .Some(global) = packet(text[3], 64) else { fail bad_signature("invalid global signature") }
+    Signature {
+        prehashed: bytes[1] == 'D',
+        id: bytes[2..10].to_vec(),
+        data: bytes[10..74].to_vec(),
+        comment: text[2][17..text[2].len()].clone(),
+        global,
+    }
+}
+
+/// The `version:` field of a trusted comment; empty when it has none.
+pub fn signed_version(comment: str) -> str fails { Error } {
+    let found = ""
+    for field in comment.split("\t") {
+        if !field.starts_with("version:") { continue }
+        if field.len() == 8 || !found.is_empty() {
+            fail Error.InvalidSignature { reason: "trusted comment holds an empty or a second version field" }
+        }
+        found = field[8..field.len()].clone()
+    }
+    found
+}
+
+/// Before any artifact byte is fetched: the key, the signed comment and the version it names.
+pub fn Signature.check_header(s: Signature, key: PublicKey, expected: str) needs { Signatures } fails { Error } {
+    if s.id != key.id { fail Error.Unverified { reason: "signing key ID does not match pinned public key" } }
+    let message = s.data.clone()
+    message.append_copy(std.bytes.of_str(s.comment))
+    if !Signatures.ed25519(key.key, message, s.global) {
+        fail Error.Unverified { reason: "trusted comment Ed25519 verification failed" }
+    }
+    let signed = signed_version(s.comment)?
+    if signed != expected { fail Error.SignedVersion { expected: expected.clone(), signed } }
+}
+
+/// `message` is the artifact's BLAKE2b-512 when `s.prehashed`, else the artifact.
+pub fn Signature.verify(s: Signature, key: PublicKey, message: [u8]) needs { Signatures } fails { Error } {
+    if s.id != key.id { fail Error.Unverified { reason: "signing key ID does not match pinned public key" } }
+    if !Signatures.ed25519(key.key, message, s.data) {
+        fail Error.Unverified { reason: "artifact Ed25519 signature verification failed" }
+    }
+}
+
+/// Both signatures over bytes held in memory.
+pub fn Signature.verify_bytes(s: Signature, key: PublicKey, bytes: [u8], expected: str) needs { Signatures } fails { Error } {
+    if s.prehashed {
+        let hash = std.crypto.Blake2b.new()
+        hash.update(bytes)
+        let digest = std.crypto.Blake2b.finish(mut hash)
+        s.verify(key, digest)?
+    } else {
+        s.verify(key, bytes)?
+    }
+    s.check_header(key, expected)?
+}

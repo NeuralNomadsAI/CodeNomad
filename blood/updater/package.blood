@@ -1,0 +1,9 @@
+/// Signed desktop updates: release discovery, verified download and installation.
+Package {
+    name: "cn.updater"
+    caps: [.Env, .Fs, .Process, .Random, .Clock]
+    deps: [
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "tar", source: .Blood }
+    ]
+}

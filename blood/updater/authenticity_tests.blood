@@ -1,0 +1,172 @@
+/// An update that is not proven authentic is never applied.
+namespace cn.updater
+
+const MANIFEST_URL: str = "https://example.com/latest-blood.json"
+const PAYLOAD_URL: str = "https://example.com/setup.exe"
+const PAYLOAD: str = "legitimate installer content"
+
+fn offer(version: str, signature: str, sha256: str = "") -> Info {
+    Info { version: version.clone(), target: TARGET.clone(), url: PAYLOAD_URL.clone(), signature: signature.clone(), sha256: sha256.clone() }
+}
+
+/// The refusal of one download, which must leave nothing in the staging root.
+fn refusal(c: Config, move info: Info, move routes: Vec<Route>, root: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError } {
+    provide { Http.Fake(routes, ""), Signatures.Test } {
+        let outcome = try {
+            let staged = download(c, move info, root) { _ => true }?
+            "staged ${staged.artifact}"
+        } catch {
+            Error.Unverified { .. } => "unverified",
+            Error.SignedVersion { signed, .. } => "signed $signed",
+            Error.HashMismatch { .. } => "hash",
+            Error.TooLarge { .. } => "too large",
+            Error.Downgrade { .. } => "downgrade",
+            Error.InvalidSignature { .. } => "invalid signature",
+            Error.InvalidPublicKey { .. } => "invalid key",
+            Error.InvalidUrl { .. } => "invalid url",
+            Error.Http { reason } => reason,
+            _ => "other",
+        }
+        assert count(root)? == 0
+        outcome
+    }
+}
+
+fn served(body: str) -> Vec<Route> { [Route { url: PAYLOAD_URL.clone(), body: body.clone() }] }
+
+test "tampered, forged or mismatched artifacts are refused and leave nothing behind" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?.keep()
+        let root = std.path.join(temp, "stages")
+        let good = key("GOODKEY1")
+        let other = key("OTHERKEY")
+        let signed = good.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0"))
+        let c = config(good, "1.0.0", MANIFEST_URL)
+
+        assert refusal(c, offer("2.0.0", signed), served("tampered installer content"), root)? == "unverified"
+        let foreign = other.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0"))
+        assert refusal(c, offer("2.0.0", foreign), served(PAYLOAD), root)? == "unverified"
+        // The same key ID on another key.
+        let impostor = Key { seed: [9u8; 32], id: "GOODKEY1" }
+        let forged = impostor.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0"))
+        assert refusal(c, offer("2.0.0", forged), served(PAYLOAD), root)? == "unverified"
+        let older = good.sign(std.bytes.of_str(PAYLOAD), version_comment("1.9.9"))
+        assert refusal(c, offer("2.0.0", older), served(PAYLOAD), root)? == "signed 1.9.9"
+        let unbound = good.sign(std.bytes.of_str(PAYLOAD), "timestamp:1")
+        assert refusal(c, offer("2.0.0", unbound), served(PAYLOAD), root)? == "signed "
+        let twice = good.sign(std.bytes.of_str(PAYLOAD), "version:2.0.0\tversion:2.0.0")
+        assert refusal(c, offer("2.0.0", twice), served(PAYLOAD), root)? == "invalid signature"
+        assert refusal(c, offer("2.0.0", "not-base64!!!"), served(PAYLOAD), root)? == "invalid signature"
+        assert refusal(c, offer("2.0.0", signed, sha256(std.bytes.of_str("other"))), served(PAYLOAD), root)? == "hash"
+        let old = good.sign(std.bytes.of_str(PAYLOAD), version_comment("0.9.0"))
+        assert refusal(c, offer("0.9.0", old), served(PAYLOAD), root)? == "downgrade"
+
+        let small = config(good, "1.0.0", MANIFEST_URL)
+        small.max_artifact_bytes = 8
+        assert refusal(small, offer("2.0.0", signed), served(PAYLOAD), root)? == "too large"
+        let unsigned = config(good, "1.0.0", MANIFEST_URL)
+        unsigned.public_key = ""
+        assert refusal(unsigned, offer("2.0.0", signed), served(PAYLOAD), root)? == "invalid key"
+        let redirect: Vec<Route> = [Route { url: PAYLOAD_URL.clone(), status: 302, location: "http://evil.example.com/payload.exe" }]
+        assert refusal(c, offer("2.0.0", signed), redirect, root)? == "invalid url"
+        std.sys.Fs.remove_tree(temp)?
+    }
+}
+
+test "a verified download is staged under both signature forms" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?.keep()
+        let root = std.path.join(temp, "stages")
+        let good = key("GOODKEY1")
+        for prehashed in [true, false] {
+            let signed = good.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0"), prehashed)
+            let c = config(good, "1.0.0", MANIFEST_URL)
+            let hash = sha256(std.bytes.of_str(PAYLOAD))
+            provide { Http.Fake(served(PAYLOAD), ""), Signatures.Test } {
+                let staged = download(c, offer("2.0.0", signed, hash), root) { _ => true }?
+                assert std.sys.Fs.read_text(staged.artifact)? == PAYLOAD
+                assert staged.sha256 == hash
+                assert staged.size == PAYLOAD.len()
+                assert count(staged.directory)? == 1
+                staged.remove()?
+                let cancelled = try { let _ = download(c, offer("2.0.0", signed, hash), root) { _ => false }?; false } catch { Error.Http { .. } => true, _ => false }
+                assert cancelled
+                assert count(root)? == 0
+            }
+        }
+        std.sys.Fs.remove_tree(temp)?
+    }
+}
+
+/// The outcome of one check as text.
+fn checked(c: Config, move routes: Vec<Route>) -> str needs { std.sys.Fs } {
+    provide { Http.Fake(routes, ""), Signatures.Test } {
+        try {
+            match check(c)? {
+                .UpToDate => "current",
+                .Available(info) => "offer ${info.version}",
+            }
+        } catch {
+            Error.Downgrade { .. } => "downgrade",
+            Error.InvalidManifest { .. } => "invalid manifest",
+            Error.ManifestVersion { actual, .. } => "manifest $actual",
+            Error.Unverified { .. } => "unverified",
+            Error.SignedVersion { signed, .. } => "signed $signed",
+            Error.TargetUnavailable { .. } => "no target",
+            Error.InvalidUrl { .. } => "invalid url",
+            Error.Http { reason } => reason,
+            _ => "other",
+        }
+    }
+}
+
+fn published(body: str) -> Vec<Route> { [Route { url: MANIFEST_URL.clone(), body: body.clone() }] }
+
+fn listing(version: str) -> Vec<Route> {
+    let signature = key("TESTKEY1").sign(std.bytes.of_str(PAYLOAD), version_comment(version))
+    published(manifest(version, TARGET, PAYLOAD_URL, signature))
+}
+
+fn signed_routes(body: str, detached: str) -> Vec<Route> {
+    [Route { url: MANIFEST_URL.clone(), body: body.clone() }, Route { url: "$MANIFEST_URL.sig", body: detached.clone() }]
+}
+
+test "a check offers only a newer, correctly bound release" {
+    provide { std.sys.Host } {
+        let k = key("TESTKEY1")
+        let c = config(k, "1.2.0", MANIFEST_URL)
+        assert checked(c, listing("1.3.0")) == "offer 1.3.0"
+        assert checked(c, listing("1.2.0")) == "current"
+        assert checked(c, listing("1.1.9")) == "downgrade"
+
+        // Publication order needs the selected version to bind the release.
+        c.dates = Option.Some(Dates { installed: "2026-11-20T00:00:00Z", candidate: "2026-11-28T00:00:00Z" })
+        assert checked(c, listing("1.1.9")) == "invalid manifest"
+        c.expected_version = "1.2.9-dev.2"
+        assert checked(c, listing("1.1.9")) == "manifest 1.1.9"
+        c.expected_version = "1.1.9"
+        assert checked(c, listing("1.1.9")) == "offer 1.1.9"
+
+        let tauri = manifest("2.0.0", "windows-x86_64", PAYLOAD_URL, k.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0")))
+        assert checked(config(k, "1.2.0", MANIFEST_URL), published(tauri)) == "no target"
+        assert checked(config(k, "1.2.0", "http://example.com/latest-blood.json"), Vec.new()) == "invalid url"
+    }
+}
+
+test "a stable release needs a signature over the whole manifest and a payload hash" {
+    provide { std.sys.Host } {
+        let k = key("TESTKEY1")
+        let signature = k.sign(std.bytes.of_str(PAYLOAD), version_comment("2.0.0"))
+        let body = manifest("2.0.0", TARGET, PAYLOAD_URL, signature, sha256(std.bytes.of_str(PAYLOAD)))
+        let detached = k.sign(std.bytes.of_str(body), version_comment("2.0.0"))
+        let c = config(k, "1.0.0", MANIFEST_URL)
+        c.pin(Candidate { tag: "v2.0.0", version: "2.0.0" })
+        assert c.signed_manifest
+        assert checked(c, signed_routes(body, detached)) == "offer 2.0.0"
+        assert checked(c, signed_routes(body.replace("setup.exe", "other.exe"), detached)) == "unverified"
+        assert checked(c, signed_routes(body, k.sign(std.bytes.of_str(body), version_comment("1.0.0")))) == "signed 1.0.0"
+        assert checked(c, published(body)).contains("HTTP 404")
+        let hashless = manifest("2.0.0", TARGET, PAYLOAD_URL, signature)
+        assert checked(c, signed_routes(hashless, k.sign(std.bytes.of_str(hashless), version_comment("2.0.0")))) == "invalid manifest"
+    }
+}

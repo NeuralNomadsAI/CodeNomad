@@ -1,0 +1,243 @@
+/// Feeds, release selection and the manifest (`dev-docs/TAURI_UPDATER.md`, with `alpha`).
+namespace cn.updater
+
+// A Blood build has its own manifest and targets: the Rust application cannot be offered one,
+// and this updater never installs the Rust application over itself.
+pub const MANIFEST: str = "latest-blood.json"
+pub const ANDROID_TARGET: str = "android-arm64-blood"
+pub const STABLE_TAG_PREFIX: str = "blood-v"
+
+pub fn is_target(target: str) -> bool {
+    target == "windows-x86_64-blood" || target == "darwin-aarch64-blood" || target == "darwin-x86_64-blood" ||
+    target == "linux-x86_64-blood" || target == "linux-aarch64-blood" || target == ANDROID_TARGET
+}
+
+/// The manifest key of this build, when it can be updated at all.
+pub fn current_target() -> Option<str> {
+    let arm = std.os.host_cpu() == .Aarch64
+    match std.os.target() {
+        .Windows if !arm => .Some("windows-x86_64-blood"),
+        .MacOs => .Some(if arm { "darwin-aarch64-blood" } else { "darwin-x86_64-blood" }),
+        .Linux => .Some(if arm { "linux-aarch64-blood" } else { "linux-x86_64-blood" }),
+        _ => .None,
+    }
+}
+
+/// `-alpha`, `-alpha.`, `-alpha-` or `-alpha+`.
+pub fn is_alpha_label(label: str) -> bool {
+    let at = label.find("-") catch { NotFound => return false }
+    let rest = label[at + 1..label.len()]
+    let end = 0u64
+    while end < rest.len() {
+        let c = rest.byte(end)
+        if c == '.' || c == '-' || c == '+' { break }
+        end += 1
+    }
+    std.text.eq_ignore_ascii_case(rest[0..end], "alpha")
+}
+
+@derive(Copy, Eq, Show)
+pub enum Feed { Stable, Preview, Alpha }
+
+pub fn Feed.parse(raw: str) -> Option<Feed> {
+    let name = std.text.ascii_lower_str(raw.trim())
+    match name {
+        "stable" => .Some(.Stable),
+        "preview" => .Some(.Preview),
+        "alpha" => .Some(.Alpha),
+        _ => .None,
+    }
+}
+
+pub fn Feed.name(feed: Feed) -> str {
+    match feed { .Stable => "stable", .Preview => "preview", .Alpha => "alpha" }
+}
+
+/// The saved feed, else the one the installed version's label names.
+pub fn Feed.resolve(saved: Option<Feed>, current: str) -> Feed {
+    if saved is .Some(feed) { return feed }
+    if is_alpha_label(current) { return .Alpha }
+    let lower = std.text.ascii_lower_str(current)
+    if lower.contains("-dev-") || lower.contains("-dev.") { .Preview } else { .Stable }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`, which orders as text.
+pub fn is_timestamp(value: str) -> bool {
+    if value.len() != 20 { return false }
+    let shape = "0000-00-00T00:00:00Z"
+    for i in 0..20u64 {
+        let c = value.byte(i)
+        if shape.byte(i) == '0' { if c < '0' || c > '9' { return false } }
+        else if c != shape.byte(i) { return false }
+    }
+    true
+}
+
+pub struct Release {
+    pub tag: str,
+    pub draft: bool = false,
+    pub prerelease: bool = false,
+    pub published_at: str = "",
+    pub assets: Vec<str> = [],
+}
+
+/// The version a tag names; empty when it names none.
+pub fn tag_version(tag: str) -> str {
+    let rest = if tag.starts_with(STABLE_TAG_PREFIX) { tag[STABLE_TAG_PREFIX.len()..tag.len()].clone() }
+        else if tag.starts_with("v") { tag[1..tag.len()].clone() }
+        else { tag.clone() }
+    if rest.len() > 0 && rest.byte(0) >= '0' && rest.byte(0) <= '9' { rest } else { "" }
+}
+
+pub fn Release.version(r: Release) -> str { tag_version(r.tag) }
+
+pub fn Release.published(r: Release) -> str { if is_timestamp(r.published_at) { r.published_at.clone() } else { "" } }
+
+pub fn Release.listed(r: Release) -> bool { !r.draft && !r.version().is_empty() && !r.published().is_empty() }
+
+pub fn Release.installed(r: Release, current: str) -> bool { r.listed() && r.version() == current }
+
+/// Publication times, when a preview is ordered by them rather than by version.
+pub struct Dates { pub installed: str, pub candidate: str }
+
+pub struct Candidate {
+    pub tag: str,
+    pub version: str,
+    pub dates: Option<Dates> = .None,
+}
+
+/// Commit time in a preview version `X.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8`; empty without one.
+pub fn preview_commit_time(version: str) -> str {
+    let at = version.find("-dev-") catch { NotFound => return "" }
+    let parts = version[at + 5..version.len()].clone().split("-")
+    if parts.len() < 2 || parts[0].len() != 8 || parts[1].len() != 6 { return "" }
+    let day = parts[0].clone()
+    let time = parts[1].clone()
+    for i in 0..8u64 { if day.byte(i) > 127 { return "" } }
+    for i in 0..6u64 { if time.byte(i) > 127 { return "" } }
+    let stamp = "${day[0..4]}-${day[4..6]}-${day[6..8]}T${time[0..2]}:${time[2..4]}:${time[4..6]}Z"
+    if is_timestamp(stamp) { stamp } else { "" }
+}
+
+pub fn parse_version(raw: str) -> semver.Version fails { Error } {
+    semver.Version.parse(raw.trim()) catch { semver.Error { .. } => fail Error.InvalidVersion { version: raw.clone() } }
+}
+
+/// The newest signed release on `feed`: Stable by version, the others by publication time.
+pub fn latest_release(releases: [Release], feed: Feed) -> Option<u64> {
+    let best: Option<u64> = .None
+    let top = semver.Version.new(0, 0, 0)
+    let date = ""
+    for i in 0..releases.len() {
+        if !releases[i].listed() || !releases[i].assets.contains(MANIFEST) { continue }
+        let published = releases[i].published()
+        if feed == .Stable {
+            if releases[i].prerelease { continue }
+            let version = semver.Version.parse(releases[i].version()) catch { semver.Error { .. } => continue }
+            if !version.pre.is_empty() { continue }
+            let newer = if best.is_none() { true } else {
+                match semver.Version.cmp_precedence(version, top) { .Greater => true, .Less => false, .Equal => published >= date }
+            }
+            if newer { best = Option.Some(i); top = version; date = published }
+        } else {
+            if feed == .Preview && is_alpha_label(releases[i].tag) { continue }
+            if best.is_none() || published >= date { best = Option.Some(i); date = published }
+        }
+    }
+    best
+}
+
+pub fn select_candidate(releases: [Release], installed: Option<view Release>, current: str, feed: Feed) -> Option<Candidate> {
+    let .Some(at) = latest_release(releases, feed) else { return .None }
+    let version = releases[at].version()
+    if version == current { return .None }
+    let published = releases[at].published()
+    let since = if installed is .Some(release) { release.published() } else { "" }
+    let candidate = Candidate { tag: releases[at].tag.clone(), version }
+    if feed != .Stable && !since.is_empty() {
+        if published <= since { return .None }
+        candidate.dates = Option.Some(Dates { installed: since, candidate: published })
+        return .Some(candidate)
+    }
+    // Never a release that predates the installed preview's commit.
+    let built = preview_commit_time(current)
+    if !built.is_empty() && published < built { return .None }
+    .Some(candidate)
+}
+
+/// The manifest's entry for one target.
+pub struct Info {
+    pub version: str,
+    pub target: str,
+    pub url: str,
+    pub signature: str,
+    pub sha256: str = "",
+    pub notes: str = "",
+    pub pub_date: str = "",
+}
+
+pub enum Outcome {
+    UpToDate,
+    Available(Info),
+}
+
+priv fn invalid(reason: str) -> Error { Error.InvalidManifest { reason: reason.clone() } }
+
+/// A string field; `.None` when absent or null.
+priv fn text_field(object: std.json.Value, key: str) -> Option<str> fails { Error } {
+    let value = object.get(key) catch { NotFound => return .None }
+    match value {
+        .Null => .None,
+        .Str { value } => .Some(value.trim().clone()),
+        _ => fail invalid("field '$key' must be a string"),
+    }
+}
+
+priv fn required_field(object: std.json.Value, key: str) -> str fails { Error } {
+    let .Some(value) = text_field(object, key)? else { fail invalid("missing required field '$key'") }
+    if value.is_empty() { fail invalid("field '$key' must not be empty") }
+    value
+}
+
+priv fn is_hex(text: str) -> bool {
+    for i in 0..text.len() { if std.enc.hex_nibble(text.byte(i)).is_none() { return false } }
+    true
+}
+
+pub fn parse_manifest(body: [u8], target: str, loopback: bool) -> Info fails { Error } {
+    if !is_target(target) { fail Error.Unsupported { detail: "non-Blood updater target rejected: $target" } }
+    let text = std.text.from_utf8_slice(body) catch { std.Malformed { .. } => fail invalid("not UTF-8") }
+    let root = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => fail invalid("JSON parse error") }
+    let version = required_field(root, "version")?
+    let _ = parse_version(version)?
+    let notes = text_field(root, "notes")? ?? ""
+    let pub_date = text_field(root, "pub_date")? ?? ""
+    let platforms = root.get("platforms") catch { NotFound => fail invalid("manifest missing 'platforms' object") }
+    let entry = platforms.get(target) catch { NotFound => fail Error.TargetUnavailable { target: target.clone() } }
+    let url = validate_url(required_field(entry, "url")?, loopback)?
+    let signature = required_field(entry, "signature")?
+    let sha256 = std.text.ascii_lower_str(text_field(entry, "sha256")? ?? "")
+    if !sha256.is_empty() && (sha256.len() != 64 || !is_hex(sha256)) {
+        fail invalid("sha256 must be a 64-character hexadecimal string")
+    }
+    Info { version, target: target.clone(), url, signature, sha256, notes, pub_date }
+}
+
+/// Refuses downgrades: by publication time when `dates` orders the feed, else by precedence.
+pub fn compare_versions(current: str, move candidate: Info, dates: Option<view Dates>) -> Outcome fails { Error } {
+    let have = parse_version(current)?
+    let next = parse_version(candidate.version)?
+    let order = semver.Version.cmp_precedence(next, have)
+    if next == have || (dates.is_none() && order == .Equal) { return .UpToDate }
+    let downgrade = Error.Downgrade { current: current.clone(), candidate: candidate.version.clone() }
+    if dates is .Some(d) {
+        if !is_timestamp(d.installed) || !is_timestamp(d.candidate) {
+            fail invalid("preview publication timestamps must be UTC YYYY-MM-DDTHH:MM:SSZ")
+        }
+        if d.candidate == d.installed { return .UpToDate }
+        if d.candidate < d.installed { fail downgrade }
+        return .Available(candidate)
+    }
+    if order == .Less { fail downgrade }
+    .Available(candidate)
+}

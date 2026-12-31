@@ -1,0 +1,50 @@
+namespace cn.updater
+
+pub fn temp_root() -> str needs { std.sys.Env } {
+    let var = if std.os.target() is .Windows { "TEMP" } else { "TMPDIR" }
+    let base = std.sys.Env.var(var) ?? "/tmp"
+    std.path.join(base, "codenomad-blood-updates")
+}
+
+/// `<parent>/<prefix>-<random><suffix>`, a name no one else holds.
+pub fn unique(parent: str, prefix: str, suffix: str) -> str needs { std.sys.Random } fails { std.sys.IoError } {
+    let bytes = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => fail std.sys.io(.Other { code: 0 }, parent) }
+    std.path.join(parent, "$prefix-${std.enc.hex_str(bytes)}$suffix")
+}
+
+priv fn scratch_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let root = temp_root()
+    std.sys.Fs.make_dir_all(root)?
+    unique(root, "fetch", ".tmp")?
+}
+
+priv fn remove_quietly(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn file_size(path: str) -> u64 needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return 0 }
+    stat.len
+}
+
+/// What is at `path` itself, a link or junction never followed.
+pub fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(stat.kind)
+}
+
+/// Absolute, without `..`, and on Windows on a plain drive or UNC share.
+pub fn plain_absolute(path: str, field: str) fails { Error } {
+    let text = path.replace("\\", "/")
+    if std.os.target() is .Windows {
+        let drive = text.len() >= 3 && text.byte(1) == ':' && text.byte(2) == '/'
+        let unc = text.starts_with("//") && !text.starts_with("//?/") && !text.starts_with("//./")
+        if text.starts_with("//?/") || text.starts_with("//./") { fail option(field, "must use a plain drive or UNC prefix") }
+        if !drive && !unc { fail option(field, "must be an absolute path") }
+    } else if !text.starts_with("/") {
+        fail option(field, "must be an absolute path")
+    }
+    if text.split("/").contains("..") { fail option(field, "must not contain '..' segments") }
+}
+
+priv fn option(field: str, reason: str) -> Error { Error.InstallOption { reason: "$field $reason" } }
