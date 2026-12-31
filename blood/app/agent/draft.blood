@@ -1,0 +1,332 @@
+/// What the user has entered in one field, and what was seen of the field before.
+namespace cn.app.agent
+
+const MAX_PROVENANCE_ENTRIES: u64 = 256
+const MAX_PROVENANCE_BYTES: u64 = 65536
+pub const MAX_TEXT_UNITS: u64 = 20_000
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Free, Options, Number, Integer, Boolean, Multi, External, Unknown }
+
+/// Where a value of a multiple choice's answer comes from: a box, an unlisted default, or typing.
+@derive(Copy, Eq, Show)
+pub enum Source { Selected, Preserved, Typed }
+
+pub struct Entry {
+    pub value: str
+    pub source: Source
+    pub count: u64 = 1
+}
+
+fn Entry.duplicate(e: Entry) -> Entry { Entry { value: e.value.clone(), source: e.source, count: e.count } }
+
+/// Values a field has declared or defaulted to, so that a later definition cannot bring them back
+/// as typed text. Past its bounds everything counts as seen.
+pub struct Provenance {
+    priv values: Vec<str> = []
+    priv bytes: u64 = 0
+    priv exhausted: bool = false
+}
+
+fn Provenance.is_empty(p: Provenance) -> bool { p.values.is_empty() && !p.exhausted }
+
+fn Provenance.contains(p: Provenance, value: str) -> bool { p.exhausted || p.values.view_of().any({ v => v == value }) }
+
+fn Provenance.insert(mut p: Provenance, value: str) {
+    if p.contains(value) { return }
+    if p.values.len() >= MAX_PROVENANCE_ENTRIES || p.bytes + value.len() > MAX_PROVENANCE_BYTES {
+        p.exhaust()
+        return
+    }
+    p.bytes += value.len()
+    p.values.push(value.clone())
+}
+
+fn Provenance.exhaust(mut p: Provenance) {
+    p.exhausted = true
+    p.values.clear()
+    p.bytes = 0
+}
+
+fn Provenance.add(mut p: Provenance, values: Vec<str>) {
+    for v in values { p.insert(v) }
+}
+
+fn Provenance.merge(mut p: Provenance, other: Provenance) {
+    if other.exhausted { p.exhaust() } else { p.add(other.values) }
+}
+
+pub struct Draft {
+    pub text: str = ""
+    /// Typed values beside the options: one for a choice, comma or line separated for several.
+    pub custom: str = ""
+    priv text_base: str = ""
+    priv custom_base: str = ""
+    pub choice: Option<str> = .None
+    pub selected: Vec<str> = []
+    /// Defaults outside the options that a text field could not carry unchanged.
+    pub preserved: Vec<str> = []
+    pub preserved_on: Vec<str> = []
+    /// The answer's order, once something fixes it.
+    priv order: Option<Vec<Entry>> = .None
+    /// A default too large to show: nothing is sent until it is cleared.
+    pub oversized: bool = false
+    /// The field was given an empty text.
+    pub has_text: bool = false
+    priv cleared: bool = false
+    priv hidden_list: Option<Vec<str>> = .None
+    priv hidden_list_invalid: bool = false
+    priv declared: Option<Vec<str>> = .None
+    priv prior_choices: Provenance = Provenance {}
+    priv prior_hidden: Provenance = Provenance {}
+    priv hidden_value: Option<str> = .None
+    priv hidden_only: bool = false
+    priv kind: Kind = .Unknown
+    pub dirty: bool = false
+    priv custom_dirty: bool = false
+    priv url: Option<str> = .None
+    pub acknowledged: bool = false
+    /// The definition and value the server refused, not to be sent again unchanged.
+    priv rejected_field: str = ""
+    priv rejected_value: str = ""
+}
+
+pub fn units(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() {
+        let code: u32 = c
+        n += if code >= 0x10000 { 2 } else { 1 }
+    }
+    n
+}
+
+priv fn has(values: Vec<str>, value: str) -> bool { values.view_of().any({ v => v == value }) }
+
+priv fn without(mut values: Vec<str>, value: str) { values.retain { v => v != value } }
+
+/// One typed value, with the bytes it takes: its own, and its separator's.
+priv struct Typed {
+    start: u64
+    content_end: u64
+    full_end: u64
+    value: str
+}
+
+priv fn typed_entries(text: str) -> Vec<Typed> {
+    let out: Vec<Typed> = []
+    if units(text) > MAX_TEXT_UNITS { return out }
+    let at: u64 = 0
+    while at < text.len() {
+        let start = at
+        let i = at
+        while i < text.len() && text.byte(i) != '\n' && text.byte(i) != ',' { i += 1 }
+        let content_end = if i > start && text.byte(i - 1) == '\r' { i - 1 } else { i }
+        let full_end = if i < text.len() { i + 1 } else { i }
+        if i < text.len() && text.byte(i) == ',' {
+            for c in text[full_end..text.len()].chars() {
+                if c == '\n' || c == '\r' || !es_space(c) { break }
+                let code: u32 = c
+                full_end += if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 }
+            }
+        }
+        out.push(Typed { start, content_end, full_end, value: es_trim(text[start..content_end]) })
+        at = full_end
+    }
+    out
+}
+
+/// The non-empty values typed.
+pub fn typed_values(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in typed_entries(text) { if !e.value.is_empty() { out.push(e.value.clone()) } }
+    out
+}
+
+/// `text` without the typed values `gone` names, the others untouched; `.None` when none goes.
+priv fn without_typed(text: str, gone: |str| -> bool) -> Option<str> {
+    let entries = typed_entries(text)
+    let remove: Vec<bool> = []
+    for e in entries { remove.push(!e.value.is_empty() && gone(e.value)) }
+    if !remove.view_of().any({ r => r }) { return .None }
+    let out = ""
+    let cursor: u64 = 0
+    for i in 0..entries.len() {
+        if !remove[i] { continue }
+        let e: view Typed = entries[i]
+        // The last entry takes the separator before it.
+        let from = if e.full_end > e.content_end || i == 0 || remove[i - 1] { e.start } else { entries[i - 1].content_end }
+        if from > cursor { out.push(text[cursor..from]) }
+        cursor = std.num.max(cursor, e.full_end)
+    }
+    out.push(text[cursor..text.len()])
+    .Some(out)
+}
+
+pub fn Draft.edit_text(mut d: Draft, text: str) {
+    d.text = text.clone()
+    if !text.is_empty() { d.cleared = false }
+    d.dirty = true
+}
+
+pub fn Draft.edit_custom(mut d: Draft, text: str) {
+    d.custom = text.clone()
+    if !text.is_empty() { d.choice = .None }
+    d.custom_dirty = true
+    d.dirty = true
+}
+
+/// Leaves a free text out, though the server gave an empty one.
+pub fn Draft.clear_text(mut d: Draft) {
+    d.text = ""
+    d.text_base = ""
+    d.has_text = false
+    d.cleared = true
+    d.forget_rejection()
+    d.dirty = true
+}
+
+pub fn Draft.choose_option(mut d: Draft, value: str) {
+    d.choice = .Some(value.clone())
+    d.has_text = false
+    d.drop_custom()
+    d.dirty = true
+}
+
+pub fn Draft.clear_choice(mut d: Draft) {
+    if d.choice.is_some() || d.has_text || !d.custom.is_empty() { d.dirty = true }
+    d.choice = .None
+    d.has_text = false
+    d.drop_custom()
+}
+
+fn Draft.drop_custom(mut d: Draft) {
+    if d.custom.is_empty() { return }
+    d.custom = ""
+    d.custom_base = ""
+}
+
+pub fn Draft.clear_multiple(mut d: Draft) {
+    d.oversized = false
+    d.selected.clear()
+    d.preserved_on.clear()
+    d.order = .None
+    d.drop_custom()
+    d.custom_dirty = false
+    d.dirty = true
+}
+
+fn Draft.hidden_text(d: Draft) -> str { if d.hidden_value is .Some(h) { h.clone() } else { "" } }
+
+fn Draft.custom_edited(d: Draft) -> bool { d.custom_dirty || d.custom != d.custom_base }
+
+/// Whether the box of `value` shows as ticked.
+pub fn Draft.checked(d: Draft, value: str) -> bool { has(d.selected, value) || (!value.is_empty() && has(typed_values(d.custom), value)) }
+
+fn Draft.order_add(mut d: Draft, value: str, source: Source) {
+    let order: Vec<Entry> = []
+    if std.mem.take(mut d.order) is .Some(have) { order = have }
+    order.push(Entry { value: value.clone(), source })
+    d.order = .Some(order)
+}
+
+fn Draft.order_drop(mut d: Draft, value: str) {
+    if std.mem.take(mut d.order) is .Some(order) {
+        order.retain { e => e.value != value }
+        d.order = .Some(order)
+    }
+}
+
+/// Ticks or unticks an option.
+pub fn Draft.toggle(mut d: Draft, value: str) {
+    if d.oversized { return }
+    let in_custom = !value.is_empty() && has(typed_values(d.custom), value)
+    if has(d.selected, value) || in_custom {
+        without(mut d.selected, value)
+        if in_custom {
+            let edited = d.custom_edited()
+            if without_typed(d.custom, { v => v == value }) is .Some(rest) {
+                d.custom = rest.clone()
+                d.custom_base = rest
+                if edited { d.custom_dirty = true }
+            }
+        }
+        d.order_drop(value)
+    } else {
+        d.selected.push(value.clone())
+        d.order_add(value, .Selected)
+    }
+    d.dirty = true
+}
+
+pub fn Draft.toggle_preserved(mut d: Draft, value: str) {
+    if d.oversized { return }
+    if has(d.preserved_on, value) {
+        without(mut d.preserved_on, value)
+        d.order_drop(value)
+    } else {
+        d.preserved_on.push(value.clone())
+        d.order_add(value, .Preserved)
+    }
+    d.dirty = true
+}
+
+/// Takes what was typed into the answer's order once typing is over: a typed option ticks its box,
+/// and boxes ticked afterwards come after.
+pub fn Draft.commit_custom(mut d: Draft, offered: Vec<str>) {
+    if d.kind != .Multi || d.oversized || units(d.custom) > MAX_TEXT_UNITS { return }
+    let edited = d.custom_edited()
+    if d.custom.is_empty() && !edited { return }
+    let typed = typed_values(d.custom)
+    let promote: Vec<str> = []
+    for v in typed {
+        if has(offered, v) && !has(d.selected, v) && !has(promote, v) { promote.push(v.clone()) }
+    }
+    if promote.is_empty() && !edited { return }
+    let order: Vec<Entry> = []
+    let selected: Vec<str> = []
+    let preserved: Vec<str> = []
+    if d.order is .Some(prior) {
+        for e in prior {
+            if e.source == .Selected && has(d.selected, e.value) {
+                selected.push(e.value.clone())
+                order.push(e.duplicate())
+            } else if e.source == .Preserved && has(d.preserved_on, e.value) && !has(offered, e.value) {
+                preserved.push(e.value.clone())
+                order.push(e.duplicate())
+            }
+        }
+    }
+    for v in d.selected { if !has(selected, v) { order.push(Entry { value: v.clone(), source: .Selected }) } }
+    for v in d.preserved {
+        if has(d.preserved_on, v) && !has(offered, v) && !has(preserved, v) { order.push(Entry { value: v.clone(), source: .Preserved }) }
+    }
+    let once: Vec<str> = promote.clone()
+    for v in typed {
+        let source: Source = if has(once, v) { .Selected } else { .Typed }
+        without(mut once, v)
+        order.push(Entry { value: v.clone(), source })
+    }
+    if !promote.is_empty() {
+        let left: Set<str> = Set.new<str>()
+        for v in promote { let _ = left.insert(v.clone()) }
+        if without_typed(d.custom, { v => left.remove(v) }) is .Some(rest) { d.custom = rest }
+        for v in promote { d.selected.push(v.clone()) }
+    }
+    d.order = .Some(order)
+    d.custom_base = d.custom.clone()
+    d.custom_dirty = false
+    d.dirty = true
+}
+
+/// The server refused `value` for this definition of the field.
+pub fn Draft.refuse(mut d: Draft, field: str, value: str) {
+    d.rejected_field = field.clone()
+    d.rejected_value = value.clone()
+}
+
+fn Draft.forget_rejection(mut d: Draft) {
+    d.rejected_field = ""
+    d.rejected_value = ""
+}
+
+pub fn Draft.refused(d: Draft, field: str, value: str) -> bool { !d.rejected_field.is_empty() && d.rejected_field == field && d.rejected_value == value }

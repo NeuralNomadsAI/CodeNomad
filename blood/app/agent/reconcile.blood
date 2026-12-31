@@ -1,0 +1,440 @@
+/// Drafts follow the server's definitions: what was typed stays while it still means the same, and
+/// a default once hidden or declared never turns up as something the user typed.
+namespace cn.app.agent
+
+const MAX_CUSTOM: u64 = 64
+
+priv fn has_options(field: std.json.Value) -> bool {
+    if field.get_view("options") is .Some(o) { o.is_array() } else { false }
+}
+
+fn kind_at(field: std.json.Value) -> Kind {
+    match kind_of(field) {
+        "string" => if has_options(field) { .Options } else { .Free }
+        "number" => .Number
+        "integer" => .Integer
+        "boolean" => .Boolean
+        "multiselect" => .Multi
+        "external" => .External
+        _ => .Unknown
+    }
+}
+
+/// Every declared option value, past the ones shown.
+priv fn declared(field: std.json.Value) -> Option<Vec<str>> {
+    if !has_options(field) { return .None }
+    let out: Vec<str> = []
+    let .Some(rows) = field.get_view("options") else { return .None }
+    for i in 0..rows.len() {
+        if rows.at_view(i) is .Some(row) && cn.client.str_at(row, "value") is .Some(v) { out.push(v.to_owned()) }
+    }
+    .Some(out)
+}
+
+priv fn contains(values: Option<Vec<str>>, value: str) -> bool {
+    if values is .Some(all) { all.view_of().any({ v => v == value }) } else { false }
+}
+
+priv fn offered(field: std.json.Value) -> Vec<str> { [c.value.clone() for c in choices(field)] }
+
+priv fn listed(values: Vec<str>, value: str) -> bool { values.view_of().any({ v => v == value }) }
+
+/// Whether a text field would give `value` back unchanged.
+priv fn editable(value: str) -> bool {
+    !value.is_empty() && !value.contains("\n") && !value.contains("\r") && !value.contains(",") && es_trim(value) == value && value.trim() == value
+}
+
+/// The default of a field, as text.
+priv fn default_text(field: std.json.Value) -> Option<str> {
+    let .Some(v) = field.get_view("default") else { return .None }
+    if v.as_str_view() is .Some(s) { return .Some(s.to_owned()) }
+    let out = v.encode()
+    if out == "null" { .None } else { .Some(out) }
+}
+
+/// A draft holding the field's default.
+pub fn seed(field: std.json.Value) -> Draft {
+    let hidden = flag(field, "hidden") && kind_of(field) != "external"
+    let d = Draft { kind: kind_at(field), declared: declared(field), hidden_only: hidden, url: external_url(field) }
+    if kind_of(field) == "multiselect" {
+        if d.declared is .Some(all) { d.prior_choices.add(all) }
+        if field.get_view("default") is .Some(value) {
+            if hidden { d.seed_hidden_list(field, value) } else if value.is_array() { d.seed_list(field, value) }
+        }
+    } else if kind_of(field) == "string" && has_options(field) {
+        if d.declared is .Some(all) { d.prior_choices.add(all) }
+        if field.get_view("default") is .Some(value) && value.as_str_view() is .Some(found) {
+            let raw = found.to_owned()
+            if hidden { d.prior_hidden.insert(raw) }
+            if listed(offered(field), raw) {
+                d.choice = .Some(raw.clone())
+                d.prior_choices.insert(raw)
+            } else if contains(d.declared, raw) {
+                // Declared past the options shown: never typed text.
+                d.prior_choices.insert(raw)
+                if hidden { d.hidden_value = .Some(raw.clone()) }
+            } else if hidden {
+                d.hidden_value = .Some(raw.clone())
+            } else if flag(field, "custom") {
+                if raw.is_empty() { d.has_text = true } else { d.custom = raw.clone() }
+            }
+        }
+    } else if kind_of(field) == "number" || kind_of(field) == "integer" {
+        if field.get_view("default") is .Some(value) && value.as_f64() is .Some(_) {
+            let shown = value.encode()
+            if hidden {
+                d.prior_hidden.insert(shown.clone())
+                d.hidden_value = .Some(shown)
+            } else {
+                d.text = shown
+            }
+        }
+    } else if kind_of(field) == "string" {
+        if field.get_view("default") is .Some(value) && value.as_str_view() is .Some(raw) {
+            if hidden {
+                d.prior_hidden.insert(raw.to_owned())
+                d.hidden_value = .Some(raw.to_owned())
+            } else {
+                d.text = raw.to_owned()
+                d.has_text = true
+            }
+        }
+    } else if default_text(field) is .Some(shown) {
+        if hidden { d.hidden_value = .Some(shown) } else { d.text = shown }
+    } else if kind_of(field) == "boolean" && !hidden {
+        d.text = "false"
+    }
+    d.text_base = d.text.clone()
+    d.custom_base = d.custom.clone()
+    d
+}
+
+fn Draft.seed_hidden_list(mut d: Draft, field: std.json.Value, value: std.json.Value) {
+    if value.is_array() {
+        if value.len() > 64 {
+            d.oversized = true
+            return
+        }
+        let shown = offered(field)
+        let items: Vec<str> = []
+        for i in 0..value.len() {
+            let .Some(item) = value.at_view(i) else { continue }
+            let .Some(found) = item.as_str_view() else {
+                d.hidden_list_invalid = true
+                continue
+            }
+            let raw = found.to_owned()
+            if listed(shown, raw) || contains(d.declared, raw) { d.prior_choices.insert(raw) }
+            d.prior_hidden.insert(raw)
+            items.push(raw.clone())
+        }
+        d.hidden_list = .Some(items)
+    } else if value.encode() != "null" {
+        d.hidden_list_invalid = true
+    }
+}
+
+fn Draft.seed_list(mut d: Draft, field: std.json.Value, value: std.json.Value) {
+    if value.len() > 4096 {
+        d.oversized = true
+        return
+    }
+    let shown = offered(field)
+    let order: Vec<Entry> = []
+    let typed: Vec<str> = []
+    let typed_units: u64 = 0
+    let overflow = false
+    for i in 0..value.len() {
+        let .Some(item) = value.at_view(i) else { continue }
+        let .Some(found) = item.as_str_view() else { continue }
+        let raw = found.to_owned()
+        let source: Option<Source> = .None
+        if listed(shown, raw) {
+            if !listed(d.selected, raw) { d.selected.push(raw.clone()) }
+            d.prior_choices.insert(raw)
+            source = .Some(.Selected)
+        } else if contains(d.declared, raw) {
+            d.prior_choices.insert(raw)
+        } else if flag(field, "custom") {
+            if editable(raw) {
+                typed_units += units(raw) + if typed.is_empty() { 0u64 } else { 2 }
+                if typed.len() >= MAX_CUSTOM || typed_units > MAX_TEXT_UNITS {
+                    overflow = true
+                    break
+                }
+                typed.push(raw.clone())
+                source = .Some(.Typed)
+            } else {
+                if !listed(d.preserved, raw) {
+                    d.preserved.push(raw.clone())
+                    d.preserved_on.push(raw.clone())
+                }
+                source = .Some(.Preserved)
+            }
+        }
+        if source is .Some(found) {
+            let n = order.len()
+            // A value repeated in a row is one entry with a count.
+            if found != .Typed && n > 0 && order[n - 1].source == found && order[n - 1].value == raw {
+                order[n - 1].count += 1
+            } else {
+                order.push(Entry { value: raw.clone(), source: found })
+            }
+        }
+        if order.len() > MAX_CUSTOM || d.preserved.len() > MAX_CUSTOM {
+            overflow = true
+            break
+        }
+    }
+    if overflow {
+        d.selected.clear()
+        d.preserved.clear()
+        d.preserved_on.clear()
+        d.oversized = true
+    } else {
+        d.order = .Some(order)
+        if !typed.is_empty() { d.custom = std.text.join(typed, ", ") }
+    }
+}
+
+fn Draft.take_choice_provenance(mut d: Draft) -> Provenance {
+    let out = std.mem.replace(mut d.prior_choices, Provenance {})
+    if d.kind == .Options || d.kind == .Multi {
+        if std.mem.take(mut d.declared) is .Some(all) { out.add(all) }
+        if std.mem.take(mut d.choice) is .Some(chosen) { out.insert(chosen) }
+        out.add(d.selected)
+    }
+    out
+}
+
+fn Draft.take_hidden_provenance(mut d: Draft) -> Provenance {
+    let out = std.mem.replace(mut d.prior_hidden, Provenance {})
+    if d.hidden_only {
+        if d.hidden_list is .Some(items) { out.add(items) }
+        if d.hidden_value is .Some(v) { out.insert(v) }
+        if d.choice is .Some(c) { out.insert(c) }
+    }
+    out
+}
+
+/// Removes from a fresh draft the defaults the field once hid or offered.
+fn Draft.strip_leaked(mut d: Draft, field: std.json.Value, choices_seen: Provenance, hidden_seen: Provenance) {
+    if flag(field, "hidden") || (choices_seen.is_empty() && hidden_seen.is_empty()) { return }
+    let number = kind_of(field) == "number" || kind_of(field) == "integer"
+    let scalar: Option<str> = if field.get_view("default") is .Some(v) {
+        if v.as_str_view() is .Some(s) { .Some(s.to_owned()) } else if number && v.as_f64().is_some() { .Some(v.encode()) } else { .None }
+    } else {
+        .None
+    }
+    if scalar is .Some(raw) && (choices_seen.contains(raw) || hidden_seen.contains(raw)) {
+        if kind_of(field) != "boolean" && d.text == raw {
+            d.text = ""
+            d.text_base = ""
+            d.has_text = false
+        }
+        if d.custom == raw { d.drop_custom() }
+    }
+    if kind_of(field) == "multiselect" {
+        d.preserved.retain { v => !choices_seen.contains(v) && !hidden_seen.contains(v) }
+        d.preserved_on.retain { v => !choices_seen.contains(v) && !hidden_seen.contains(v) }
+        if std.mem.take(mut d.order) is .Some(order) {
+            order.retain { e => e.source == .Selected || !(choices_seen.contains(e.value) || hidden_seen.contains(e.value)) }
+            d.order = .Some(order)
+        }
+        if without_typed(d.custom, { v => choices_seen.contains(v) || hidden_seen.contains(v) }) is .Some(rest) {
+            d.custom = rest.clone()
+            d.custom_base = rest
+        }
+    }
+}
+
+/// A fresh draft that remembers what the old one had seen.
+priv fn reseed(field: std.json.Value, move choices_seen: Provenance, move hidden_seen: Provenance) -> Draft {
+    let next = seed(field)
+    next.strip_leaked(field, choices_seen, hidden_seen)
+    next.prior_choices.merge(choices_seen)
+    next.prior_hidden.merge(hidden_seen)
+    next
+}
+
+/// The draft of a field as the server describes it now.
+pub fn reconcile(move d: Draft, field: std.json.Value) -> Draft {
+    let kind = kind_at(field)
+    if !d.rejected_field.is_empty() && d.rejected_field != field.encode() { d.forget_rejection() }
+    let hidden = flag(field, "hidden") && kind_of(field) != "external"
+    let empty = d.text.is_empty() && d.custom.is_empty() && d.choice.is_none() && d.selected.is_empty() && d.preserved_on.is_empty() && !d.acknowledged
+    if d.hidden_only || (hidden && (!d.dirty || empty)) {
+        let next = reseed(field, d.take_choice_provenance(), d.take_hidden_provenance())
+        next.rejected_field = d.rejected_field.clone()
+        next.rejected_value = d.rejected_value.clone()
+        return next
+    }
+    let prior = d.kind
+    if prior != .Unknown && prior != kind {
+        let hidden_seen = d.take_hidden_provenance()
+        let choices_seen = d.take_choice_provenance()
+        if prior == .Options && kind == .Free && !d.custom.is_empty() {
+            // What was typed beside the options is now the text itself.
+            d.text = std.mem.take(mut d.custom)
+            d.text_base = d.text.clone()
+            d.custom_base = ""
+            d.drop_multiple_state()
+            d.hidden_value = .None
+            d.prior_choices = move choices_seen
+            d.prior_hidden = move hidden_seen
+            d.kind = kind
+            return d
+        }
+        if !(prior == .Free && kind == .Options && (d.dirty || !d.text.is_empty())) {
+            return reseed(field, move choices_seen, move hidden_seen)
+        }
+        d.hidden_value = .None
+        d.prior_choices = move choices_seen
+        d.prior_hidden = move hidden_seen
+    }
+    d.kind = kind
+    let current = declared(field)
+    if kind == .Multi {
+        d.reconcile_multiple(field, current)
+    } else if kind == .Options {
+        d.reconcile_options(field, current)
+    } else {
+        d.drop_multiple_state()
+        d.choice = .None
+        if kind == .External {
+            let url = external_url(field)
+            if d.url != url {
+                d.url = url
+                d.acknowledged = false
+            }
+            d.hidden_value = .None
+        } else if kind == .Free {
+            if !hidden {
+                d.hidden_value = .None
+            } else if d.text.is_empty() {
+                d.hidden_value = if field.get_view("default") is .Some(v) && v.as_str_view() is .Some(s) { .Some(s.to_owned()) } else { .None }
+            }
+            if d.text.is_empty() && !d.custom.is_empty() {
+                d.text = d.custom.clone()
+                d.text_base = d.text.clone()
+            }
+        } else if hidden && d.text.is_empty() {
+            let fresh = seed(field)
+            d.hidden_value = fresh.hidden_value.clone()
+        } else {
+            d.hidden_value = .None
+        }
+        d.drop_custom()
+    }
+    d.declared = current
+    d
+}
+
+fn Draft.drop_multiple_state(mut d: Draft) {
+    d.selected.clear()
+    d.preserved.clear()
+    d.preserved_on.clear()
+    d.order = .None
+    d.oversized = false
+    d.hidden_list = .None
+    d.hidden_list_invalid = false
+}
+
+fn Draft.reconcile_multiple(mut d: Draft, field: std.json.Value, current: Option<Vec<str>>) {
+    if current is .Some(all) { d.prior_choices.add(all) }
+    if !d.text.is_empty() {
+        d.text = ""
+        d.text_base = ""
+    }
+    d.choice = .None
+    let shown = offered(field)
+    let custom = flag(field, "custom")
+    let added: Vec<str> = []
+    for v in shown { if !contains(d.declared, v) { added.push(v.clone()) } }
+    // Typed text is taken in its own order before the new options claim it.
+    if !added.is_empty() && d.custom_edited() && typed_values(d.custom).view_of().any({ v => listed(added, v) }) {
+        let none: Vec<str> = []
+        d.commit_custom(none)
+    }
+    if has_options(field) { d.selected.retain { v => listed(shown, v) } }
+    let promoted: Vec<str> = []
+    let rest: Vec<str> = []
+    let rest_on: Vec<str> = []
+    for v in std.mem.take(mut d.preserved) {
+        let on = listed(d.preserved_on, v)
+        if listed(added, v) {
+            if on {
+                promoted.push(v.clone())
+                if !listed(d.selected, v) { d.selected.push(v.clone()) }
+            }
+        } else if !listed(shown, v) && custom {
+            if on { rest_on.push(v.clone()) }
+            rest.push(v.clone())
+        }
+    }
+    d.preserved = rest
+    d.preserved_on = rest_on
+    let oversized = units(d.custom) > MAX_TEXT_UNITS
+    let taken: Vec<str> = []
+    if !d.custom.is_empty() {
+        // A value typed by hand that is now offered ticks its box instead.
+        if !oversized {
+            if without_typed(d.custom, { v => listed(added, v) }) is .Some(left) {
+                for v in typed_values(d.custom) { if listed(added, v) { taken.push(v.clone()) } }
+                d.custom = left.clone()
+                d.custom_base = left
+                for v in taken { if !listed(d.selected, v) { d.selected.push(v.clone()) } }
+            }
+        }
+        if !custom { d.drop_custom() }
+    }
+    if std.mem.take(mut d.order) is .Some(order) {
+        for e in mut order {
+            if e.source == .Preserved && listed(promoted, e.value) { e.source = .Selected }
+        }
+        for e in mut order {
+            if e.source != .Typed { continue }
+            for i in 0..taken.len() {
+                if taken[i] == e.value {
+                    e.source = .Selected
+                    let _ = try taken.swap_remove(i)
+                    break
+                }
+            }
+        }
+        let typed = typed_values(d.custom)
+        order.retain { e => match e.source {
+            .Selected => listed(d.selected, e.value)
+            .Preserved => listed(d.preserved_on, e.value)
+            .Typed => custom && (oversized || listed(typed, e.value))
+        } }
+        d.order = .Some(order)
+    }
+}
+
+fn Draft.reconcile_options(mut d: Draft, field: std.json.Value, current: Option<Vec<str>>) {
+    d.drop_multiple_state()
+    let shown = offered(field)
+    let custom = flag(field, "custom")
+    if current is .Some(all) { d.prior_choices.add(all) }
+    if d.choice is .Some(chosen) && !listed(shown, chosen) { d.choice = .None }
+    if !d.text.is_empty() {
+        let prior = std.mem.take(mut d.text)
+        d.text_base = ""
+        if listed(shown, prior) {
+            d.choice = .Some(prior)
+            d.drop_custom()
+        } else if custom && d.custom.is_empty() {
+            d.custom = prior.clone()
+            d.custom_base = prior
+        }
+    }
+    if !d.custom.is_empty() {
+        if listed(shown, d.custom) && !contains(d.declared, d.custom) {
+            d.choice = .Some(d.custom.clone())
+            d.drop_custom()
+        } else if !custom {
+            d.drop_custom()
+        }
+    }
+}

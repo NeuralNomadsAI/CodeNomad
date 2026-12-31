@@ -57,6 +57,8 @@ pub struct State {
     reasons: Map<str, str> = Map.new<str, str>()
     /// By `<form>\n<field>`.
     drafts: Map<str, Draft> = Map.new<str, Draft>()
+    /// The last answer's values the server alone judges.
+    unjudged: Vec<Unjudged> = []
     /// Where the other sessions' requests were found, and where the next sweep resumes.
     directories: Map<str, str> = Map.new<str, str>()
     scan: cn.client.agent_api.ScanState = cn.client.agent_api.ScanState {}
@@ -64,6 +66,13 @@ pub struct State {
     page: u64 = 0
     reviewed: bool = false
     detail_asked: u64 = 0
+}
+
+/// A value sent without being judged here, with the field as it was defined.
+struct Unjudged {
+    field: str
+    definition: str
+    value: str
 }
 
 pub enum Msg {
@@ -83,6 +92,7 @@ pub enum Msg {
     Digit { serial: u64, n: u64 }
     Text { serial: u64, field: str, text: str }
     Acknowledge { serial: u64, field: str }
+    Clear { serial: u64, field: str }
     Submit { serial: u64, key: bool }
     Cancel { serial: u64 }
 }
@@ -108,7 +118,7 @@ pub enum Outcome {
 pub enum Job {
     Read { read: u64, session: str, scan: cn.client.agent_api.ScanState }
     Reply { key: str, reply: cn.client.agent_api.PermissionReply }
-    Answer { key: str, session: str, action: cn.client.agent_api.Action }
+    Answer { key: str, session: str, action: cn.client.agent_api.Action, local_times: Vec<str> }
     Detail { key: str, session: str, id: str }
 }
 
@@ -130,10 +140,11 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Page { serial, page } => if serial == s.serial { s.turn(page) }
         .Reason { id, text } => s.reasons.insert(id, text)
         .LoadDetail { serial } => if serial == s.serial { s.load_detail(mut fx) }
-        .Choose { serial, field, value } => if serial == s.serial { s.choose(field, value, mut fx) }
+        .Choose { serial, field, value } => if serial == s.serial { s.choose(field, value) }
         .Digit { serial, n } => if serial == s.serial { s.digit(n, mut fx) }
         .Text { serial, field, text } => if serial == s.serial { s.edit(field, text) }
         .Acknowledge { serial, field } => if serial == s.serial { s.acknowledge(field) }
+        .Clear { serial, field } => if serial == s.serial { s.clear(field) }
         .Submit { serial, key } => if serial == s.serial { s.submit(key, mut fx) }
         .Cancel { serial } => if serial == s.serial { s.cancel(mut fx) }
     }
@@ -410,6 +421,7 @@ fn State.replied(mut s: State, p: cn.app.Project, key: str, move outcome: Outcom
             }
         }
         .Rejected { why } => {
+            s.mark_refused(key, why)
             s.form_sent = .None
             s.form_error = .Some(why)
         }

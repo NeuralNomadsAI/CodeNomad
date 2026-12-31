@@ -1,0 +1,685 @@
+/// `format` and `pattern` of a text field, judged as OpenCode judges them. Whatever this cannot
+/// judge is left to the server: an answer is never refused here on a doubt.
+namespace cn.app.agent
+
+const MAX_PATTERN_BYTES: u64 = 2048
+const MAX_JS_DATE_MS: i64 = 8_640_000_000_000_000
+
+@derive(Copy, Eq, Show)
+pub enum Match { Yes, No, Server }
+
+/// Whether `format` is one the server knows.
+pub fn known_format(format: str) -> bool { format == "uri" || format == "email" || format == "date" || format == "date-time" }
+
+pub fn matches_format(format: str, value: str) -> Match {
+    match format {
+        "email" => yes(is_email(value))
+        "uri" => yes((try std.url.parse(value)) is .Ok(_))
+        "date" => yes(is_date(value))
+        "date-time" => date_time(value)
+        _ => .Yes
+    }
+}
+
+priv fn yes(holds: bool) -> Match { if holds { .Yes } else { .No } }
+
+pub fn es_space(n: u32) -> bool {
+    n == 9 || n == 10 || n == 11 || n == 12 || n == 13 || n == 32 || n == 0xA0 || n == 0x1680
+        || (n >= 0x2000 && n <= 0x200A) || n == 0x2028 || n == 0x2029 || n == 0x202F || n == 0x205F || n == 0x3000 || n == 0xFEFF
+}
+
+/// What ECMAScript's `trim` removes.
+pub fn es_trim(text: str) -> str {
+    let out = ""
+    let pending = ""
+    for c in text.chars() {
+        if es_space(c) {
+            if !out.is_empty() { pending.push_char(c) }
+        } else {
+            out.push(pending)
+            pending = ""
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+/// `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`.
+priv fn is_email(value: str) -> bool {
+    for c in value.chars() { if es_space(c) { return false } }
+    let parts = value.split("@")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].len() < 3 { return false }
+    let domain: view str = parts[1]
+    for i in 1..domain.len() - 1 { if domain.byte(i) == '.' { return true } }
+    false
+}
+
+priv fn digits_only(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    true
+}
+
+priv fn number(text: str) -> Option<i64> {
+    if text.len() > 9 || !digits_only(text) { return .None }
+    let n: i64 = 0
+    for i in 0..text.len() { n = n * 10 + (text.byte(i) - '0').to_i64() }
+    .Some(n)
+}
+
+priv fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+        4 | 6 | 9 | 11 => 30
+        2 => if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 }
+        _ => 0
+    }
+}
+
+priv fn is_date(text: str) -> bool {
+    let parts = text.split("-")
+    if text.len() != 10 || parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 { return false }
+    let .Some(year) = number(parts[0]) else { return false }
+    let .Some(month) = number(parts[1]) else { return false }
+    let .Some(day) = number(parts[2]) else { return false }
+    month >= 1 && month <= 12 && day >= 1 && day <= days_in_month(year, month)
+}
+
+// ---- date-time: what JavaScript's `Date` reads ----
+
+/// A place in ASCII text being read.
+priv struct Reader {
+    text: str
+    at: u64 = 0
+}
+
+priv fn Reader.done(r: Reader) -> bool { r.at >= r.text.len() }
+
+priv fn Reader.peek(r: Reader) -> u8 { if r.done() { 0 } else { r.text.byte(r.at) } }
+
+priv fn Reader.take(mut r: Reader, b: u8) -> bool {
+    if r.done() || r.peek() != b { return false }
+    r.at += 1
+    true
+}
+
+priv fn Reader.rest(r: Reader) -> str { r.text[r.at..r.text.len()] }
+
+priv fn Reader.one_or_two(mut r: Reader) -> Option<i64> {
+    let n: i64 = 0
+    let count: u64 = 0
+    while count < 2 && std.text.is_ascii_digit(r.peek()) {
+        n = n * 10 + (r.peek() - '0').to_i64()
+        r.at += 1
+        count += 1
+    }
+    if count == 0 { .None } else { .Some(n) }
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 12 }
+
+priv fn Reader.blanks(mut r: Reader) {
+    while is_blank(r.peek()) { r.at += 1 }
+}
+
+priv struct Stamp {
+    year: i64
+    month: i64 = 1
+    day: i64 = 1
+    hour: i64 = 0
+    minute: i64 = 0
+    second: i64 = 0
+    millis: i64 = 0
+    /// Minutes east of UTC.
+    zone: Option<i64> = .None
+    timed: bool = false
+}
+
+priv fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let yoe = y - era * 400
+    let m = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * m + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146_097 + doe - 719_468
+}
+
+priv fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468
+    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    (year, month, day)
+}
+
+priv fn Stamp.seconds(s: Stamp) -> i64 { days_from_civil(s.year, s.month, s.day) * 86_400 + s.hour * 3600 + s.minute * 60 + s.second }
+
+priv fn Stamp.in_range(s: Stamp) -> bool {
+    let ms = s.seconds() * 1000 + s.millis - (s.zone ?? 0) * 60_000
+    ms <= MAX_JS_DATE_MS && ms >= -MAX_JS_DATE_MS
+}
+
+priv fn position(text: str, needle: str) -> Option<u64> { (try text.find(needle)).ok() }
+
+priv fn zone_name(name: str) -> Option<i64> {
+    match name {
+        "Z" | "GMT" | "UTC" | "UT" => .Some(0)
+        "EDT" => .Some(-240)
+        "EST" | "CDT" => .Some(-300)
+        "CST" | "MDT" => .Some(-360)
+        "MST" | "PDT" => .Some(-420)
+        "PST" => .Some(-480)
+        _ => .None
+    }
+}
+
+/// What may follow a time: `.None` when it is not a time zone.
+priv fn zone(raw: str, short: bool) -> Option<Option<i64>> {
+    let text = raw.trim()
+    if text.is_empty() { return .Some(.None) }
+    let comment = false
+    if position(text, "(") is .Some(open) {
+        if !text.ends_with(")") { return .None }
+        let inner = text[open + 1..text.len() - 1]
+        if inner.is_empty() || inner.contains("(") || inner.contains(")") { return .None }
+        text = text[0..open].trim()
+        comment = true
+    }
+    if text.is_empty() { return if comment { .Some(.None) } else { .None } }
+    let upper = std.text.ascii_upper_str(text)
+    if zone_name(upper) is .Some(minutes) { return .Some(.Some(minutes)) }
+    let prefixed = upper.len() > 3 && (upper.starts_with("GMT") || upper.starts_with("UTC"))
+    let offset: str = if prefixed { upper[3..upper.len()].clone() } else { upper.clone() }
+    let sign: i64 = if offset.starts_with("+") { 1 } else if offset.starts_with("-") { -1 } else { return .None }
+    let body = offset[1..offset.len()]
+    let (hours, minutes): (str, str) = if body.len() == 5 && body.byte(2) == ':' {
+        (body[0..2].clone(), body[3..5].clone())
+    } else if body.len() == 4 && digits_only(body) {
+        (body[0..2].clone(), body[2..4].clone())
+    } else if (body.len() == 1 || body.len() == 2) && (short || prefixed) {
+        (body.clone(), "00")
+    } else {
+        return .None
+    }
+    let .Some(h) = number(hours) else { return .None }
+    let .Some(m) = number(minutes) else { return .None }
+    if h > 23 || m > 59 { return .None }
+    .Some(.Some(sign * (h * 60 + m)))
+}
+
+/// `h:mm[:ss[.f]]`, AM or PM where `legacy`, then a zone, to the end of the text.
+priv fn time(move from: Stamp, rest: str, legacy: bool) -> Option<Stamp> {
+    let s = move from
+    let r = Reader { text: rest.clone() }
+    let .Some(hour) = r.one_or_two() else { return .None }
+    if !r.take(':') { return .None }
+    let .Some(minute) = r.one_or_two() else { return .None }
+    s.hour = hour
+    s.minute = minute
+    s.timed = true
+    if r.take(':') {
+        let .Some(second) = r.one_or_two() else { return .None }
+        if second > 59 { return .None }
+        s.second = second
+        if r.take('.') {
+            let scale: i64 = 100
+            let any = false
+            while std.text.is_ascii_digit(r.peek()) {
+                s.millis += (r.peek() - '0').to_i64() * scale
+                scale /= 10
+                r.at += 1
+                any = true
+            }
+            if !any { return .None }
+        }
+    }
+    let meridiem = false
+    if legacy && is_blank(r.peek()) {
+        let after = Reader { text: rest.clone(), at: r.at }
+        after.blanks()
+        let word = after.rest()
+        let head = if word.len() >= 2 && word.is_char_boundary(2) { std.text.ascii_upper_str(word[0..2].clone()) } else { "" }
+        if (head == "AM" || head == "PM") && (word.len() == 2 || is_blank(word.byte(2))) {
+            if s.hour > 12 { return .None }
+            if s.hour == 12 { s.hour = 0 }
+            if head == "PM" { s.hour += 12 }
+            meridiem = true
+            r.at = after.at + 2
+        }
+    }
+    if s.minute > 59 { return .None }
+    if !meridiem && (s.hour > 24 || (s.hour == 24 && (s.minute != 0 || s.second != 0 || s.millis != 0))) { return .None }
+    let .Some(found) = zone(r.rest(), legacy) else { return .None }
+    s.zone = found
+    .Some(s)
+}
+
+/// `2026`, `+002026`, and how many bytes the year took.
+priv fn iso_year(text: str) -> Option<(i64, u64)> {
+    if text.len() >= 7 && (text.byte(0) == '+' || text.byte(0) == '-') && text.is_char_boundary(7) && digits_only(text[1..7]) {
+        let .Some(year) = number(text[1..7]) else { return .None }
+        // `-000000` is not a date.
+        if text.byte(0) == '-' { return if year == 0 { .None } else { .Some((-year, 7u64)) } }
+        return .Some((year, 7u64))
+    }
+    if text.len() >= 4 && text.is_char_boundary(4) && digits_only(text[0..4]) {
+        let .Some(year) = number(text[0..4]) else { return .None }
+        return .Some((year, 4u64))
+    }
+    .None
+}
+
+/// What follows an ISO date: `T14:30`, or a space and an older spelling.
+priv fn iso_tail(move s: Stamp, rest: str) -> Option<Stamp> {
+    if rest.is_empty() { return .Some(s) }
+    let first = rest.byte(0)
+    if first == 'T' || first == 't' { return time(s, rest[1..rest.len()], false) }
+    if first != ' ' && first != ',' { return .None }
+    let text = rest[1..rest.len()].trim()
+    if text.is_empty() { return .None }
+    time(s, text, true)
+}
+
+priv fn iso(text: str) -> Option<Stamp> {
+    let .Some((year, width)) = iso_year(text) else { return .None }
+    let s = Stamp { year }
+    let r = Reader { text: text.clone(), at: width }
+    if r.done() { return .Some(s) }
+    if r.take('-') {
+        let .Some(month) = r.one_or_two() else { return .None }
+        if month < 1 || month > 12 { return .None }
+        s.month = month
+        if r.done() { return .Some(s) }
+        if r.take('-') {
+            let .Some(day) = r.one_or_two() else { return .None }
+            if day < 1 || day > 31 { return .None }
+            s.day = day
+        }
+        return iso_tail(s, r.rest())
+    }
+    let first = r.peek()
+    if first == 'T' || first == 't' || first == ' ' || first == ',' { return iso_tail(s, r.rest()) }
+    .None
+}
+
+/// Where the first token of a numeric date ends.
+priv fn date_token(text: str) -> u64 {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == ' ' || b == '\t' || b == 'T' || b == 't' || b == ',' { return i }
+    }
+    text.len()
+}
+
+priv fn short_year(text: str) -> Option<i64> {
+    let .Some(v) = number(text) else { return .None }
+    match text.len() {
+        4 => .Some(v)
+        2 => .Some(if v < 50 { 2000 + v } else { 1900 + v })
+        _ => .None
+    }
+}
+
+/// `11/26/2026`, `2026/11/26`, with or without a time.
+priv fn numeric(text: str) -> Option<Stamp> {
+    let cut = date_token(text)
+    let date = text[0..cut].clone()
+    let sep: str = if date.contains("/") { "/" } else if date.contains("-") { "-" } else if date.contains(".") { "." } else { return .None }
+    let parts = date.split(sep)
+    if parts.len() != 3 { return .None }
+    let year_first = parts[0].len() == 4 && sep != "-"
+    if year_first { if parts[1].len() > 2 || parts[2].len() > 2 { return .None } } else if parts[0].len() > 2 || parts[1].len() > 2 { return .None }
+    let year = if year_first { number(parts[0]) } else { short_year(parts[2]) }
+    let month = number(parts[if year_first { 1u64 } else { 0u64 }])
+    let day = number(parts[if year_first { 2u64 } else { 1u64 }])
+    let .Some(year) = year else { return .None }
+    let .Some(month) = month else { return .None }
+    let .Some(day) = day else { return .None }
+    // `Date` rolls a day up to 31 into the next month.
+    if month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let s = Stamp { year, month, day }
+    let tail = text[cut..text.len()].clone()
+    if tail.starts_with(",") { tail = tail[1..tail.len()].clone() }
+    tail = tail.trim()
+    if tail.starts_with("T") || tail.starts_with("t") { tail = tail[1..tail.len()].clone() }
+    if tail.is_empty() { .Some(s) } else { time(s, tail, true) }
+}
+
+priv fn month_name(word: str) -> Option<i64> {
+    match std.text.ascii_lower_str(word) {
+        "jan" | "january" => .Some(1)
+        "feb" | "february" => .Some(2)
+        "mar" | "march" => .Some(3)
+        "apr" | "april" => .Some(4)
+        "may" => .Some(5)
+        "jun" | "june" => .Some(6)
+        "jul" | "july" => .Some(7)
+        "aug" | "august" => .Some(8)
+        "sep" | "sept" | "september" => .Some(9)
+        "oct" | "october" => .Some(10)
+        "nov" | "november" => .Some(11)
+        "dec" | "december" => .Some(12)
+        _ => .None
+    }
+}
+
+priv fn weekday(word: str) -> bool {
+    match std.text.ascii_lower_str(word) {
+        "mon" | "monday" | "tue" | "tues" | "tuesday" | "wed" | "wednesday" | "thu" | "thur" | "thurs" | "thursday" | "fri" | "friday" | "sat" | "saturday" | "sun" | "sunday" => true
+        _ => false
+    }
+}
+
+/// The next word of a written date, past spaces and commas.
+priv fn Reader.piece(mut r: Reader) -> Option<str> {
+    while is_blank(r.peek()) || r.peek() == ',' { r.at += 1 }
+    let from = r.at
+    while !r.done() && !is_blank(r.peek()) && r.peek() != ',' && r.peek() != '-' { r.at += 1 }
+    if r.at == from { return .None }
+    let out = r.text[from..r.at].clone()
+    let _ = r.take('-')
+    .Some(out)
+}
+
+priv fn Reader.after_weekday(mut r: Reader) -> Option<str> {
+    let .Some(first) = r.piece() else { return .None }
+    if weekday(first) { r.piece() } else { .Some(first) }
+}
+
+/// `Nov 26, 2026`, `26 Nov 2026 14:30 GMT`.
+priv fn named(text: str) -> Option<Stamp> {
+    let r = Reader { text: text.clone() }
+    let .Some(a) = r.after_weekday() else { return .None }
+    let .Some(b) = r.piece() else { return .None }
+    let .Some(c) = r.piece() else { return .None }
+    let (year, month, day): (Option<i64>, i64, Option<i64>) = if month_name(a) is .Some(m) {
+        if b.len() > 2 { return .None }
+        (short_year(c), m, number(b))
+    } else if month_name(b) is .Some(m) {
+        if a.len() == 4 && c.len() <= 2 { (number(a), m, number(c)) }
+        else if a.len() <= 2 { (short_year(c), m, number(a)) }
+        else { return .None }
+    } else {
+        return .None
+    }
+    let .Some(year) = year else { return .None }
+    let .Some(day) = day else { return .None }
+    if day < 1 || day > 31 { return .None }
+    let s = Stamp { year, month, day }
+    while is_blank(r.peek()) || r.peek() == ',' { r.at += 1 }
+    if r.done() { .Some(s) } else { time(s, r.rest(), true) }
+}
+
+/// The part before a `(...)` time zone comment.
+priv fn before_comment(text: str) -> str {
+    if position(text, "(") is .Some(open) { text[0..open].clone() } else { text.clone() }
+}
+
+priv fn written(text: str) -> Option<Stamp> {
+    if numeric(text) is .Some(s) { .Some(s) } else { named(text) }
+}
+
+priv fn is_date_time(text: str) -> bool {
+    let found: Option<Stamp> = if iso_year(text) is .Some((_, width)) {
+        let next: u8 = if width < text.len() { text.byte(width) } else { 0 }
+        if width == text.len() || next == '-' || next == 'T' || next == 't' {
+            iso(text)
+        } else if next == ' ' || next == ',' {
+            match iso(text) {
+                .Some(s) => .Some(s)
+                .None => written(text)
+            }
+        } else {
+            written(text)
+        }
+    } else {
+        written(text)
+    }
+    if found is .Some(s) { s.in_range() } else { false }
+}
+
+/// Words and marks only a date that `Date` might still read would carry.
+priv fn has_cue(text: str) -> bool {
+    let prefix = before_comment(text)
+    let word = ""
+    for c in "$prefix ".chars() {
+        let n: u32 = c
+        if n < 128 && (std.text.is_ascii_digit(n.to_u8()) || std.text.is_ascii_alpha(n.to_u8())) {
+            word.push_char(c)
+            continue
+        }
+        let upper = std.text.ascii_upper_str(word)
+        if month_name(word).is_some() || zone_name(upper) is .Some(_) && upper != "Z" || upper == "AM" || upper == "PM" { return true }
+        word = ""
+    }
+    for i in 0..prefix.len() {
+        let b = prefix.byte(i)
+        if (b == '+' || b == '-') && i + 1 < prefix.len() && std.text.is_ascii_digit(prefix.byte(i + 1)) { return true }
+        if b == ':' && i > 0 && i + 1 < prefix.len() && std.text.is_ascii_digit(prefix.byte(i - 1)) && std.text.is_ascii_digit(prefix.byte(i + 1)) { return true }
+    }
+    text.contains("(") && text.ends_with(")")
+}
+
+priv fn bad_clock(text: str) -> bool {
+    let from = if text.starts_with(",") { text[1..text.len()].trim() } else { text.trim() }
+    let r = Reader { text: from }
+    let .Some(hour) = r.one_or_two() else { return false }
+    if !r.take(':') { return false }
+    let .Some(minute) = r.one_or_two() else { return true }
+    let second: i64 = 0
+    if r.take(':') {
+        let .Some(found) = r.one_or_two() else { return true }
+        if found > 59 { return true }
+        second = found
+    }
+    if minute > 59 || hour > 24 || (hour == 24 && (minute != 0 || second != 0)) { return true }
+    if is_blank(r.peek()) {
+        let word = std.text.ascii_upper_str(r.rest().trim())
+        let head_is_meridiem = (word.starts_with("AM") || word.starts_with("PM")) && (word.len() == 2 || is_blank(word.byte(2)))
+        if head_is_meridiem && hour > 12 { return true }
+    }
+    false
+}
+
+/// A tail `Date` may still read after a date it accepts.
+priv fn readable_tail(tail: str) -> bool {
+    let text = if tail.starts_with(",") { tail[1..tail.len()].trim() } else { tail.trim() }
+    !text.is_empty() && !bad_clock(text) && has_cue(text)
+}
+
+/// A date spelled in a known way with a part that cannot exist.
+priv fn impossible(text: str) -> bool {
+    if text.starts_with("-000000") { return true }
+    if iso_year(text) is .Some((_, width)) && (width == text.len() || text.byte(width) == '-') {
+        let r = Reader { text: text.clone(), at: width }
+        if !r.take('-') { return true }
+        let .Some(month) = r.one_or_two() else { return true }
+        if month < 1 || month > 12 { return true }
+        if r.take('-') {
+            let .Some(day) = r.one_or_two() else { return true }
+            if day < 1 || day > 31 { return true }
+        }
+        let tail = r.rest()
+        if !(tail.starts_with(" ") || tail.starts_with(",")) { return true }
+        let trimmed = tail[1..tail.len()].trim()
+        return !(zone(trimmed, true) is .Some(_) || (!bad_clock(trimmed) && has_cue(trimmed)))
+    }
+    let cut = date_token(text)
+    let date = text[0..cut].clone()
+    let slash = position(date, "/")
+    let dash = position(date, "-")
+    let sep: str = match (slash, dash) {
+        (.Some(s), .Some(d)) => if s < d { "/" } else { "-" }
+        (.Some(_), .None) => "/"
+        (.None, .Some(_)) => "-"
+        (.None, .None) => ""
+    }
+    if !sep.is_empty() {
+        let parts = date.split(sep)
+        if parts.len() >= 3 && digits_only(parts[0]) && digits_only(parts[1]) {
+            let a: view str = parts[0]
+            let b: view str = parts[1]
+            let third = date[a.len() + b.len() + 2..date.len()]
+            let possible = if a.len() == 4 && sep != "-" {
+                b.len() <= 2 && third.len() <= 2 && within(number(b), 12) && within(number(third), 31)
+            } else if a.len() <= 2 && b.len() <= 2 {
+                short_year(third).is_some() && within(number(a), 12) && within(number(b), 31)
+            } else {
+                false
+            }
+            return !(possible && readable_tail(text[cut..text.len()]))
+        }
+    }
+    // A day that no month has, beside a month written out.
+    let r = Reader { text: text.clone() }
+    let .Some(a) = r.after_weekday() else { return false }
+    let .Some(b) = r.piece() else { return false }
+    let .Some(c) = r.piece() else { return false }
+    let day: Option<i64> = if month_name(a).is_some() {
+        if short_year(c).is_some() { number(b) } else { .None }
+    } else if month_name(b).is_some() {
+        if a.len() == 4 { if number(a).is_some() { number(c) } else { .None } }
+        else if short_year(c).is_some() { number(a) }
+        else { .None }
+    } else {
+        .None
+    }
+    if day is .Some(d) { d < 1 || d > 31 } else { false }
+}
+
+priv fn within(n: Option<i64>, max: i64) -> bool { if n is .Some(v) { v >= 1 && v <= max } else { false } }
+
+priv fn date_time(value: str) -> Match {
+    let text = es_trim(value)
+    let prefix = before_comment(text)
+    let digit = false
+    for c in prefix.chars() {
+        let n: u32 = c
+        if n >= 128 { return .No }
+        if std.text.is_ascii_digit(n.to_u8()) { digit = true }
+    }
+    if !digit { return .No }
+    if is_date_time(text) { return .Yes }
+    if impossible(text) { return .No }
+    if has_cue(text) { .Server } else { .No }
+}
+
+/// An edited date and time without a zone, which leaves as an instant.
+priv fn local_stamp(value: str) -> Option<Stamp> {
+    let text = es_trim(value)
+    for c in text.chars() {
+        let n: u32 = c
+        if n >= 128 { return .None }
+    }
+    if iso_year(text) is .Some((year, width)) {
+        let r = Reader { text: text.clone(), at: width }
+        if r.take('-') {
+            let .Some(month) = r.one_or_two() else { return numeric_local(text) }
+            if month >= 1 && month <= 12 && r.take('-') {
+                if r.one_or_two() is .Some(day) && day >= 1 && day <= 31 {
+                    let sep = r.peek()
+                    if sep != 'T' && sep != 't' && sep != ' ' { return .None }
+                    r.at += 1
+                    let .Some(s) = time(Stamp { year, month, day }, r.rest(), false) else { return .None }
+                    return if s.zone.is_none() { .Some(s) } else { .None }
+                }
+            }
+        }
+    }
+    numeric_local(text)
+}
+
+priv fn numeric_local(text: str) -> Option<Stamp> {
+    let .Some(s) = numeric(text) else { return .None }
+    if s.timed && s.zone.is_none() && s.in_range() { .Some(s) } else { .None }
+}
+
+pub fn is_local_date_time(value: str) -> bool { local_stamp(value).is_some() }
+
+priv fn pad(n: i64, width: u64) -> str {
+    let out = "$n"
+    while out.len() < width { out = "0$out" }
+    out
+}
+
+/// The instant a local date and time names, as `...Z`. `offset` gives the seconds east of UTC at
+/// an instant; around a change of clocks it follows JavaScript's `Date`.
+pub fn to_instant(value: str, offset: |i64| -> i64) -> Option<str> {
+    let .Some(s) = local_stamp(value) else { return .None }
+    let local = s.seconds()
+    let before = offset(local - 129_600)
+    let found: Option<i64> = .None
+    for candidate in [local - before, local - offset(local), local - offset(local + 129_600)] {
+        if candidate + offset(candidate) == local && (found is .None || candidate < (found ?? 0)) { found = .Some(candidate) }
+    }
+    // A time skipped by the clocks moves forward.
+    let utc = found ?? local - before
+    let ms = utc * 1000 + s.millis
+    if ms > MAX_JS_DATE_MS || ms < -MAX_JS_DATE_MS { return .None }
+    let days = if utc >= 0 { utc / 86_400 } else { (utc - 86_399) / 86_400 }
+    let rest = utc - days * 86_400
+    let (year, month, day) = civil_from_days(days)
+    let shown = if year >= 0 && year <= 9999 { pad(year, 4) } else if year > 0 { "+${pad(year, 6)}" } else { "-${pad(-year, 6)}" }
+    .Some("$shown-${pad(month, 2)}-${pad(day, 2)}T${pad(rest / 3600, 2)}:${pad(rest % 3600 / 60, 2)}:${pad(rest % 60, 2)}.${pad(s.millis, 3)}Z")
+}
+
+// ---- pattern ----
+
+/// Whether `pattern` means the same to this engine as to ECMAScript, for printable ASCII text.
+priv fn plain_pattern(pattern: str) -> bool {
+    let n = pattern.len()
+    let i: u64 = 0
+    let class = false
+    while i < n {
+        let b = pattern.byte(i)
+        if b >= 128 { return false }
+        if b == '\\' {
+            if i + 1 >= n { return false }
+            let e = pattern.byte(i + 1)
+            // Letters and digits other than these escape to different things, or are errors.
+            if std.text.is_ascii_alpha(e) || std.text.is_ascii_digit(e) {
+                let shared = e == 'd' || e == 'D' || e == 'w' || e == 'W' || e == 's' || e == 'S' || e == 'n' || e == 'r' || e == 't'
+                if !(shared || (!class && (e == 'b' || e == 'B'))) { return false }
+            }
+            i += 2
+            continue
+        }
+        if class {
+            if b == '[' { return false }
+            if (b == '&' || b == '~' || b == '-') && i + 1 < n && pattern.byte(i + 1) == b { return false }
+            if b == ']' { class = false }
+        } else if b == '[' {
+            class = true
+            let first: u8 = if i + 1 < n { pattern.byte(i + 1) } else { 0 }
+            // `[]` and `[^]` are empty classes to ECMAScript.
+            if first == ']' { return false }
+            if first == '^' {
+                if i + 2 < n && pattern.byte(i + 2) == ']' { return false }
+                i += 1
+            }
+        } else if b == '(' && i + 1 < n && pattern.byte(i + 1) == '?' {
+            if !(i + 2 < n && pattern.byte(i + 2) == ':') { return false }
+        }
+        i += 1
+    }
+    !class
+}
+
+/// `RegExp.test`: the pattern may match anywhere in the text.
+pub fn matches_pattern(pattern: str, value: str) -> Match {
+    if pattern.is_empty() { return .Yes }
+    if pattern.len() > MAX_PATTERN_BYTES || !plain_pattern(pattern) { return .Server }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !(b == '\t' || b == '\n' || (b >= 32 && b < 127)) { return .Server }
+    }
+    let compiled = try regex.Matcher.compile("(?-u)$pattern", regex.CompileOptions {})
+    let .Ok(matcher) = compiled else { return .Server }
+    yes(regex.is_match(matcher, value))
+}

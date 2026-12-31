@@ -8,7 +8,8 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let sent: Option<()> = try cn.client.agent_api.reply_permission(b.in_session(reply.session, .None), reply)
             tell(.Replied { key, outcome: if sent.is_some() { .Done } else { .Failed } })
         }
-        .Answer { key, session, action } => {
+        .Answer { key, session, action, local_times } => {
+            let action = if local_times.is_empty() { action } else { with_instants(move action, local_times) }
             let outcome: Outcome = match cn.client.agent_api.agent_form_action(b.in_session(session, .None), action, { _ => .None }) {
                 .Ok => .Done
                 .ValidationRejected(why) => .Rejected { why: why ?? "" }
@@ -28,5 +29,29 @@ priv fn load(b: cn.client.Backend, move scan: cn.client.agent_api.ScanState) -> 
         permissions: if permissions is .Some(list) { .Some(list.rows) } else { .None },
         forms,
         scan,
+    }
+}
+
+/// Local dates and times leave as instants, in the machine's time zone at each of them.
+priv fn with_instants(move action: cn.client.agent_api.Action, local_times: Vec<str>) -> cn.client.agent_api.Action needs { std.sys.Clock } {
+    match move action {
+        .Answer { id, answer, fields, owner, kind } => {
+            let out = std.json.object()
+            for field in fields {
+                let key = text_at(field, "key")
+                let .Some(value) = answer.get_view(key) else { continue }
+                let instant: Option<str> = if local_times.view_of().any({ k => k == key }) && value.as_str_view() is .Some(text) {
+                    to_instant(text.to_owned(), { at =>
+                        let secs = std.num.clamp(at, -9_000_000_000, 9_000_000_000)
+                        std.sys.Clock.zone_offset(std.time.Timestamp { ns: secs * 1_000_000_000 }) catch { _ => 0 }
+                    })
+                } else {
+                    .None
+                }
+                if instant is .Some(text) { out.push(key, .Str(text.clone())) } else { out.push(key, value.to_owned()) }
+            }
+            .Answer { id, answer: out.finish(), fields, owner, kind }
+        }
+        other => other
     }
 }

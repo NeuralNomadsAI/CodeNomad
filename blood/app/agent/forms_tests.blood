@@ -1,46 +1,240 @@
-/// What a field sends, leaves out or refuses.
+/// What a field sends, leaves out or refuses, and what a draft keeps when the field changes.
 namespace cn.app.agent.tests
 
 priv fn value(json: str) -> std.json.Value { std.json.Value.parse(json) catch { _ => std.json.Value.Null } }
 
-/// What `field` sends once `text` is typed (`custom` for a choice), or the problem.
-priv fn sends(field: str, typed: str) -> str {
-    let field = value(field)
-    let d = cn.app.agent.seed(field)
-    if !typed.is_empty() {
-        if cn.app.agent.choices(field).is_empty() && cn.app.agent.kind_of(field) != "multiselect" { d.text = typed.clone() } else { d.custom = typed.clone() }
-        d.dirty = true
-    }
+priv fn outcome(field: std.json.Value, d: cn.app.agent.Draft) -> str {
     match cn.app.agent.validate(field, d) {
-        .Ok(.Some(sent)) => sent.encode()
-        .Ok(.None) => "left out"
+        .Ok(sent) => if sent.value is .Some(v) { v.encode() } else { "left out" }
         .Err(problem) => "$problem"
     }
 }
 
+/// Types `typed` where the field takes text.
+priv fn typing(field: std.json.Value, mut d: cn.app.agent.Draft, typed: str) {
+    if typed.is_empty() { return }
+    if field.get_view("options").is_none() && cn.app.agent.kind_of(field) != "multiselect" { d.edit_text(typed) } else { d.edit_custom(typed) }
+}
+
+priv fn sends(field: str, typed: str) -> str {
+    let field = value(field)
+    let d = cn.app.agent.seed(field)
+    typing(field, mut d, typed)
+    outcome(field, d)
+}
+
 test "a field sends its value within its limits" {
-    let cases: [(str, str, str); 16] = [
+    let cases: [(str, str, str); 27] = [
         (r#"{"type":"string"}"#, "hi", "\"hi\"")
         (r#"{"type":"string"}"#, "", "left out")
         (r#"{"type":"string","required":true}"#, "", "Problem.Required")
         (r#"{"type":"string","default":""}"#, "", "\"\"")
         (r#"{"type":"string","maxLength":1}"#, "ab", "Problem.TooLong { max: 1 }")
+        (r#"{"type":"string","maxLength":"1"}"#, "a", "Problem.Unsupported")
         (r#"{"type":"string","pattern":"^[0-9]+$"}"#, "12a", "Problem.Format")
         (r#"{"type":"string","format":"date"}"#, "2026-02-29", "Problem.Format")
+        (r#"{"type":"string","format":"email"}"#, "a@b", "Problem.Format")
+        (r#"{"type":"string","format":"uri"}"#, "mailto:a@b.co", "\"mailto:a@b.co\"")
+        (r#"{"type":"string","format":"color"}"#, "red", "Problem.Unsupported")
         (r#"{"type":"integer"}"#, "1.5", "Problem.NotInteger")
+        (r#"{"type":"integer"}"#, "5.0", "5")
+        (r#"{"type":"number"}"#, ".5", "0.5")
         (r#"{"type":"number","maximum":3}"#, "4", "Problem.AboveMax { max: 3.0 }")
         (r#"{"type":"number"}"#, "x", "Problem.NotNumber")
+        (r#"{"type":"boolean"}"#, "", "false")
         (r#"{"type":"boolean","default":true}"#, "", "true")
         (r#"{"type":"string","options":[{"value":"a"}],"default":"a"}"#, "", "\"a\"")
+        (r#"{"type":"string","options":[{"value":"a"}],"default":"z"}"#, "", "left out")
+        (r#"{"type":"string","options":[{"value":""}]}"#, "", "left out")
         (r#"{"type":"string","options":[{"value":"a"}],"custom":true,"default":"a"}"#, "other", "\"other\"")
         (r#"{"type":"multiselect","options":[{"value":"a"}],"custom":true,"default":["a"]}"#, "b\n c ", "[\"a\",\"b\",\"c\"]")
         (r#"{"type":"multiselect","options":[{"value":"a"}],"minItems":2,"default":["a"]}"#, "", "Problem.TooFew { min: 2 }")
+        (r#"{"type":"multiselect"}"#, "", "Problem.Unsupported")
         (r#"{"type":"external","url":"https://example.test"}"#, "", "Problem.Required")
+        (r#"{"type":"external","url":"file:///etc"}"#, "", "Problem.Unsupported")
     ]
     for (field, typed, wanted) in cases {
         let got = sends(field, typed)
         assert got == wanted
     }
+}
+
+test "an untouched default is sent as the server gave it" {
+    let cases: [(str, str); 8] = [
+        (r#"{"type":"multiselect","options":[{"value":"a"}],"minItems":2,"default":["a","a"]}"#, "[\"a\",\"a\"]")
+        (r#"{"type":"multiselect","options":[],"custom":true,"default":["x,y"," z ","plain"]}"#, "[\"x,y\",\" z \",\"plain\"]")
+        (r#"{"type":"multiselect","options":[{"value":"a"},{"value":"b"}],"custom":true,"default":["mine","b","a"]}"#, "[\"mine\",\"b\",\"a\"]")
+        (r#"{"type":"string","hidden":true,"default":"kept"}"#, "\"kept\"")
+        (r#"{"type":"boolean","hidden":true,"default":false}"#, "false")
+        (r#"{"type":"multiselect","options":[{"value":"a"}],"hidden":true,"default":["a","z"]}"#, "Problem.NotOffered")
+        (r#"{"type":"string","format":"date-time","hidden":true,"required":true,"default":"Thu, 26 Nov 2026 14:30:00 GMT"}"#, "\"Thu, 26 Nov 2026 14:30:00 GMT\"")
+        (r#"{"type":"string","options":[{"value":"a"}],"custom":true,"default":""}"#, "\"\"")
+    ]
+    for (field, wanted) in cases {
+        let got = sends(field, "")
+        assert got == wanted
+    }
+}
+
+priv fn choices_field() -> std.json.Value { value(r#"{"type":"multiselect","options":[{"value":"a"},{"value":"b"}],"custom":true}"#) }
+
+test "ticking a box keeps the order of what was typed" {
+    let field = choices_field()
+    let offered: Vec<str> = ["a", "b"]
+    let d = cn.app.agent.seed(field)
+    d.edit_custom("x, a")
+    assert d.checked("a")
+    d.commit_custom(offered)
+    d.toggle("b")
+    assert d.custom == "x"
+    let got = outcome(field, d)
+    assert got == "[\"x\",\"a\",\"b\"]"
+    d.toggle("a")
+    let got = outcome(field, d)
+    assert got == "[\"x\",\"b\"]"
+    // Unticking a value typed and not yet settled takes it out of the text.
+    let d = cn.app.agent.seed(field)
+    d.edit_custom("a, y")
+    d.toggle("a")
+    assert d.custom == "y"
+    d.clear_multiple()
+    let got = outcome(field, d)
+    assert got == "[]"
+}
+
+/// What the field sends after the user typed or picked in `before`, and the server redefined it.
+priv fn after(before: str, typed: str, picked: str, now: str) -> str {
+    let old = value(before)
+    let d = cn.app.agent.seed(old)
+    typing(old, mut d, typed)
+    if !picked.is_empty() {
+        if cn.app.agent.kind_of(old) == "multiselect" { d.toggle(picked) } else { d.choose_option(picked) }
+    }
+    let field = value(now)
+    let next = cn.app.agent.reconcile(move d, field)
+    outcome(field, next)
+}
+
+const TEXT: str = r#"{"type":"string"}"#
+const ONE: str = r#"{"type":"string","options":[{"value":"a"}],"custom":true}"#
+const TWO: str = r#"{"type":"string","options":[{"value":"a"},{"value":"b"}],"custom":true}"#
+
+test "a draft follows the field without losing or inventing an answer" {
+    let cases: [(str, str, str, str, str); 12] = [
+        (TEXT, "hi", "", TEXT, "\"hi\"")
+        (ONE, "b", "", TWO, "\"b\"")
+        (TWO, "", "b", r#"{"type":"string","options":[{"value":"a"}]}"#, "left out")
+        (TWO, "", "b", TWO, "\"b\"")
+        (r#"{"type":"string","hidden":true,"default":"secret"}"#, "", "", TEXT, "left out")
+        (r#"{"type":"string","options":[{"value":"a"}],"default":"a"}"#, "", "", r#"{"type":"string","default":"a"}"#, "left out")
+        (TEXT, "a", "", TWO, "\"a\"")
+        (TWO, "mine", "", TEXT, "\"mine\"")
+        (r#"{"type":"number","default":4}"#, "", "", r#"{"type":"string","default":"five"}"#, "\"five\"")
+        (r#"{"type":"multiselect","options":[{"value":"a"}],"custom":true}"#, "b, c", "a", r#"{"type":"multiselect","options":[{"value":"a"},{"value":"b"}],"custom":true}"#, "[\"a\",\"b\",\"c\"]")
+        (r#"{"type":"multiselect","options":[{"value":"a"},{"value":"b"}]}"#, "", "b", r#"{"type":"multiselect","options":[{"value":"a"}]}"#, "[]")
+        (r#"{"type":"string","default":"old"}"#, "", "", r#"{"type":"string","default":"new"}"#, "\"old\"")
+    ]
+    for (before, typed, picked, now, wanted) in cases {
+        let got = after(before, typed, picked, now)
+        assert got == wanted
+    }
+}
+
+test "a link that changes has to be confirmed again" {
+    let old = value(r#"{"type":"external","url":"https://one.test"}"#)
+    let d = cn.app.agent.seed(old)
+    d.acknowledged = true
+    d.dirty = true
+    let same = cn.app.agent.reconcile(move d, old)
+    assert same.acknowledged
+    let next = cn.app.agent.reconcile(move same, value(r#"{"type":"external","url":"https://two.test"}"#))
+    assert !next.acknowledged
+}
+
+test "a value the server alone judges is not sent again once refused" {
+    let field = value(r#"{"type":"string","pattern":"^(?=a).*"}"#)
+    let d = cn.app.agent.seed(field)
+    d.edit_text("bbb")
+    let got = outcome(field, d)
+    assert got == "\"bbb\""
+    d.refuse(field.encode(), "bbb")
+    let got = outcome(field, d)
+    assert got == "Problem.Format"
+    d.edit_text("abb")
+    let got = outcome(field, d)
+    assert got == "\"abb\""
+}
+
+test "a refusal names its fields" {
+    let keys: Vec<str> = ["code", "name"]
+    let cases: [(str, str); 5] = [
+        ("Form field does not match pattern: code", "code")
+        (r#"{"error":{"field":"name"}}"#, "name")
+        (r#"{"issues":[{"path":["fields","code"]}]}"#, "code")
+        (r#"{"message":"Invalid value: name"}"#, "name")
+        ("Form field does not match pattern: other", "")
+    ]
+    for (body, wanted) in cases {
+        let got = std.text.join(cn.app.agent.refused_keys(body, keys), ",")
+        assert got == wanted
+    }
+}
+
+test "a pattern is judged here only where both engines agree" {
+    let cases: [(str, str, cn.app.agent.Match); 9] = [
+        ("[0-9]+", "ab1", .Yes)
+        (r"^\d{2}$", "123", .No)
+        (r"^\w+\s\w+$", "ab cd", .Yes)
+        ("^(?:a|b)*$", "abab", .Yes)
+        ("^.{2}$", "\u{e9}\u{e9}", .Server)
+        ("(?=a)", "a", .Server)
+        (r"\u0041", "A", .Server)
+        ("[[:digit:]]", "1", .Server)
+        ("[]", "1", .Server)
+    ]
+    for (pattern, text, wanted) in cases {
+        let got = cn.app.agent.matches_pattern(pattern, text)
+        assert got == wanted
+    }
+}
+
+test "a date and time is read as JavaScript reads it" {
+    let good: [str; 14] = [
+        "2026-11-26T14:30:00Z", "2026-11-26 4:30", "2026-02-29T10:00:00Z", "2026-04-31T08:00:00.000Z", "2026-02-30", "2026-02-29 10:00", "2/30/2026",
+        "Feb 30, 2026", "2026/11/26", "11/26/2026", "11-26-2026 14:30:00", "Thu, 26 Nov 2026 14:30:00 GMT", "Nov 26, 2026", "November 26, 2026 2:30 PM"
+    ]
+    for text in good {
+        let got = cn.app.agent.matches_format("date-time", text)
+        assert got == .Yes
+    }
+    let bad: [str; 11] = [
+        "99/99/2026", "2/32/2026", "2026-02-00T10:00:00Z", "2026-02-32T10:00:00Z", "13-01-2026 12:00", "Jan 99, 2026", "Feb 32, 2026", "2026/13/01",
+        "2026-11-26 garbage", "2026-11-26T25:00", "soon"
+    ]
+    for text in bad {
+        let got = cn.app.agent.matches_format("date-time", text)
+        assert got == .No
+    }
+    let got = cn.app.agent.matches_format("date-time", "2026-11-26 14:30 (Paris)")
+    assert got != .No
+}
+
+/// America/New_York in 2026.
+priv fn new_york(at: i64) -> i64 { if at >= 1_772_953_200 && at < 1_793_512_800 { -14_400 } else { -18_000 } }
+
+test "a local date and time leaves as an instant, across the clock changes" {
+    let cases: [(str, str); 4] = [
+        ("2026-01-15T12:00", "2026-01-15T17:00:00.000Z")
+        ("2026-03-08T02:30", "2026-03-08T07:30:00.000Z")
+        ("2026-11-01T01:30", "2026-11-01T05:30:00.000Z")
+        ("2026-2-3 4:30", "2026-02-03T09:30:00.000Z")
+    ]
+    for (typed, wanted) in cases {
+        let got = cn.app.agent.to_instant(typed, { at => new_york(at) })
+        assert (got ?? "") == wanted
+    }
+    assert !cn.app.agent.is_local_date_time("2026-11-26T14:30:00+02:00")
+    assert !cn.app.agent.is_local_date_time("2026-11-26")
 }
 
 test "a field shows only when its rules hold" {

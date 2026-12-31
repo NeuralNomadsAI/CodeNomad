@@ -273,28 +273,58 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, f
             control(s, cx, mut v, "false", t.tr("rune.no"), no, .Some(.Text { serial, field: key.clone(), text: "false" }))
         }
         _ => {
+            let multiple = kind_of(field) == "multiselect"
+            let custom = flag(field, "custom")
             for n in 0..offered.len() {
                 let value = offered[n].value.clone()
-                let picked = d.selected.contains(value.clone()) || (d.custom.is_empty() && d.choice == .Some(value.clone()))
-                let line = if offered[n].hint.is_empty() { "${n + 1}. ${offered[n].label}" } else { "${n + 1}. ${offered[n].label} — ${offered[n].hint}" }
+                let picked = if multiple {
+                    d.checked(value)
+                } else if custom && !d.custom.is_empty() {
+                    d.custom == value
+                } else {
+                    d.choice == .Some(value.clone())
+                }
+                let name: str = if offered[n].label.is_empty() { "${t.tr("question-receipt.answer")} ${n + 1}" } else { offered[n].label.clone() }
+                let line = if offered[n].hint.is_empty() { "${n + 1}. $name" } else { "${n + 1}. $name - ${offered[n].hint}" }
                 v.col_at("option", n, ui.Box {}) { mut v =>
                     control(s, cx, mut v, "pick", line, if picked { look.chosen } else { look.option }, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
                 }
             }
-            let free = offered.is_empty() && kind_of(field) != "multiselect"
-            if free || offered.is_empty() || flag(field, "custom") {
+            if multiple && custom {
+                for n in 0..d.preserved.len() {
+                    let value = d.preserved[n].clone()
+                    let picked = d.preserved_on.view_of().any({ x => x == value })
+                    let shown: str = if value.trim().is_empty() { "${t.tr("rune.other_values")} ${n + 1}" } else { value.clone() }
+                    v.col_at("other", n, ui.Box {}) { mut v =>
+                        control(s, cx, mut v, "pick", shown, if picked { look.chosen } else { look.option }, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
+                    }
+                }
+            }
+            let free = !multiple && field.get_view("options").is_none()
+            if free || custom {
                 let typed = if free { d.text.clone() } else { d.custom.clone() }
-                let hint = if free { text_at(field, "placeholder") } else { t.tr("toolCall.question.custom.placeholder").to_owned() }
+                let hint = if free { text_at(field, "placeholder") } else { t.tr(if multiple { "formRequest.customValuesPlaceholder" } else { "toolCall.question.custom.placeholder" }).to_owned() }
                 let target = key.clone()
                 cn.theme.text_field(mut v, t, "input", label, hint, typed, cn.theme.FieldLook {}, { move text => .Text { serial, field: target.clone(), text: text.clone() } })
                 v.on_key(.Enter, ui.Mods { cmd: true }, .Submit { serial, key: true })
             }
+            // Taking an answer back: an empty text, a choice that no longer fits, an oversized default.
+            let clear = if multiple {
+                d.oversized
+            } else if flag(field, "required") {
+                false
+            } else if free {
+                sends_empty(field, d)
+            } else {
+                (offered.is_empty() && d.custom.is_empty() && !d.dirty && d.has_text) || (problem.is_some() && (d.choice.is_some() || d.has_text))
+            }
+            if clear {
+                control(s, cx, mut v, "clear", t.tr("sessionList.selection.clearLabel"), look.button, .Some(.Clear { serial, field: key.clone() }))
+            }
         }
     }
-    // An untouched field is not wrong yet.
-    if problem is .Some(p) && d.dirty { v.text("problem", explain(cx, p), look.error) }
+    if problem is .Some(p) && visible(p, d) { v.text("problem", explain(cx, p), look.error) }
 }
-
 priv fn explain(cx: cn.app.Cx, p: Problem) -> str {
     let t: view cn.theme.Theme = cx.theme
     match p {
@@ -305,7 +335,9 @@ priv fn explain(cx: cn.app.Cx, p: Problem) -> str {
         .TooMany { max } => "${t.tr("formRequest.errors.validation")} (≤$max)"
         .BelowMin { min } => "${t.tr("formRequest.errors.validation")} (≥$min)"
         .AboveMax { max } => "${t.tr("formRequest.errors.validation")} (≤$max)"
-        _ => t.tr("formRequest.errors.validation").to_owned()
+        .NotOffered => t.tr("formRequest.selectPlaceholder").to_owned()
+        .Unsupported => t.tr("rune.unsupported_question").to_owned()
+        .Format | .NotNumber | .NotInteger => t.tr("toolCall.renderer.toolName.invalid").to_owned()
     }
 }
 
