@@ -1,0 +1,253 @@
+// The instruction entries this server writes into a conversation: the memory titles and the preview's guide.
+// OpenCode ignores a value that did not change.
+namespace cn.server.session_instructions
+
+/// Conversations whose entries are remembered.
+pub const REMEMBERED: u64 = 512
+/// Waits of `Host.pause` for a conversation's running writer before giving up.
+const WAITS: u64 = 200
+pub const MEMORY_KEY: str = "codenomad.memory"
+
+/// Memory's answer for one conversation: the titles to write, or none to remove them.
+pub struct Titles {
+    pub supported: bool
+    pub value: Option<str> = .None
+}
+
+/// What the entries need from the rest of the server. Each request is bounded by two seconds.
+pub service Host {
+    /// Whether the connection `endpoint` is still the current one.
+    fn current(endpoint: u64) -> bool;
+    /// Whether another server runs.
+    fn shared() -> bool;
+    /// With another server running: the conversation is of an open project this server writes for.
+    fn speaks(endpoint: u64, session: str) -> bool;
+    fn titles(session: str) -> Titles;
+    fn preview_available() -> bool;
+    /// Whether OpenCode has the instruction entries route.
+    fn entries_supported() -> bool;
+    /// Asked right before writing.
+    fn owns() -> bool;
+    /// `PUT` with a `{"value":..}` body, or `DELETE`, of an OpenCode path. The response's status, when answered.
+    fn write(endpoint: u64, path: str, body: Option<str>) -> Option<u64>;
+    /// Waits a moment for another writer.
+    fn pause();
+}
+
+/// What a conversation holds as far as this server wrote it.
+pub struct Slot {
+    /// Counts what may have changed the entry besides this server's writes.
+    pub changes: u64 = 0
+    /// The count it was last written under.
+    pub seen: u64 = 0
+    /// Held written (`true`) or removed (`false`); unknown otherwise.
+    pub memory: Option<bool> = .None
+    /// Never forgotten with the memory entry: OpenCode would give the guide again to a user who removed it.
+    pub guide: bool = false
+    /// One writer at a time.
+    pub busy: bool = false
+    /// Which remembering of the conversation this is.
+    pub born: u64 = 0
+}
+
+pub struct Written {
+    /// Another OpenCode can have another database.
+    pub endpoint: u64 = 0
+    pub memory_enabled: Option<bool> = .None
+    /// In the order the conversations were first seen.
+    pub slots: std.Map<str, Slot>
+    pub born: u64 = 0
+    /// Conversations being written as they start working.
+    pub starting: std.Set<str>
+}
+
+pub fn Written.new() -> Written { Written { slots: Map.new(), starting: Set.new() } }
+
+/// A `server` config write: forget held memory entries only when `memoryEnabled` actually changed.
+pub fn Written.memory_setting(mut w: Written, enabled: bool) {
+    let before = w.memory_enabled
+    w.memory_enabled = .Some(enabled)
+    if before == .Some(!enabled) {
+        for session in names(w) { w.changed(session) }
+    }
+}
+
+priv fn names(w: Written) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in w.slots.keys_view() { out.push(key.clone()) }
+    out
+}
+
+/// Another writer touches the entry of `session`. A client writing it calls this before its request and after it,
+/// however it ends.
+pub fn Written.changed(mut w: Written, session: str) {
+    if w.slots.lookup(session.clone()) is .Some(found) {
+        let slot = found
+        slot.changes += 1
+        w.slots.insert(session.clone(), move slot)
+    }
+}
+
+/// The slot of `session` under this connection, remembered among the latest `REMEMBERED`.
+priv fn remember(mut w: Written, endpoint: u64, session: str, memory_enabled: bool) {
+    if w.endpoint != endpoint {
+        w.endpoint = endpoint
+        w.slots = Map.new()
+    }
+    if w.memory_enabled.is_none() { w.memory_enabled = .Some(memory_enabled) }
+    if w.slots.contains(session) { return }
+    while w.slots.len() >= REMEMBERED {
+        let oldest = names(w)[0].clone()
+        let _ = w.slots.shift_remove(oldest)
+    }
+    w.born += 1
+    w.slots.insert(session.clone(), Slot { born: w.born })
+}
+
+priv struct Claim {
+    memory: Option<bool>
+    guide: bool
+    born: u64
+    changes: u64
+}
+
+/// Takes the conversation's writer turn, waiting for a running one.
+priv fn claim(
+    written: std.sync.Shared<std.sync.Mutex<Written>>,
+    endpoint: u64,
+    session: str,
+    memory_enabled: bool,
+) -> Option<Claim> needs { Host } {
+    for _ in 0..WAITS {
+        let taken: Option<Claim> = std.sync.Shared.with_mutex(written, { mut w =>
+            remember(mut w, endpoint, session, memory_enabled)
+            match w.slots.lookup(session.clone()) {
+                .None => Option<Claim>.None,
+                .Some(found) => if found.busy {
+                    Option<Claim>.None
+                } else {
+                    let slot = found
+                    slot.busy = true
+                    let claim = Claim { memory: slot.memory, guide: slot.guide, born: slot.born, changes: slot.changes }
+                    // A change since the last write leaves it unknown.
+                    if slot.seen != slot.changes {
+                        slot.seen = slot.changes
+                        slot.memory = .None
+                        claim.memory = .None
+                    }
+                    w.slots.insert(session.clone(), move slot)
+                    Option<Claim>.Some(claim)
+                },
+            }
+        })
+        if taken.is_some() { return taken }
+        Host.pause()
+    }
+    .None
+}
+
+priv fn release(written: std.sync.Shared<std.sync.Mutex<Written>>, session: str, claim: Claim) {
+    std.sync.Shared.with_mutex(written, { mut w =>
+        if w.slots.lookup(session.clone()) is .Some(found) && found.born == claim.born {
+            let slot = found
+            slot.busy = false
+            slot.memory = claim.memory
+            slot.guide = claim.guide
+            w.slots.insert(session.clone(), move slot)
+        }
+    })
+}
+
+/// Writes the entry `key`, or removes it with `None`.
+priv fn put(endpoint: u64, session: str, key: str, value: Option<str>) -> bool needs { Host } {
+    if !Host.current(endpoint) { return false }
+    let path = "/api/experimental/session/"
+    std.url.encode_component(mut path, session)
+    path.push("/instructions/entries/")
+    path.push(key)
+    let removing = value.is_none()
+    let body: Option<str> = .None
+    if value is .Some(text) {
+        let out = std.json.object()
+        out.push("value", std.json.Value.Str(text.clone()))
+        body = .Some(std.json.ObjectBuilder.finish(move out).encode())
+    }
+    let .Some(status) = Host.write(endpoint, path, body) else { return false }
+    ((status >= 200 && status < 300) || (removing && status == 404)) && Host.current(endpoint)
+}
+
+/// Before a turn: writes `codenomad.memory` once per conversation while memory stays enabled, removes it while memory
+/// is disabled, and writes the preview's guide while a preview can be driven. Advisory.
+///
+/// The guide is never removed: a removal is the user's wish, and it is not given again.
+pub fn sync(
+    written: std.sync.Shared<std.sync.Mutex<Written>>,
+    endpoint: u64,
+    session: str,
+    memory_enabled: bool,
+) needs { Host } {
+    let .Some(held) = claim(written, endpoint, session, memory_enabled) else { return }
+    let next = held
+    write_entries(endpoint, session, memory_enabled, mut next)
+    release(written, session, next)
+}
+
+priv fn write_entries(endpoint: u64, session: str, memory_enabled: bool, mut held: Claim) needs { Host } {
+    if Host.shared() && !Host.speaks(endpoint, session) {
+        // What the other server writes meanwhile is unknown.
+        held.memory = .None
+        return
+    }
+    let need_memory = held.memory != .Some(memory_enabled)
+    let titles = if memory_enabled && need_memory { Host.titles(session) } else { Titles { supported: true } }
+    let wanted = titles.value.is_some()
+    let rewrite = need_memory && titles.supported && held.memory != .Some(wanted)
+    // Without the entries route, nothing is asked at each turn.
+    let give = !held.guide && Host.preview_available() && Host.entries_supported()
+    if !(rewrite || give) || !Host.owns() { return }
+    if rewrite {
+        // Cut off or unanswered, the entry is unknown.
+        held.memory = .None
+        if put(endpoint, session, MEMORY_KEY, titles.value.clone()) {
+            held.memory = .Some(wanted)
+        } else if wanted && Host.owns() && put(endpoint, session, MEMORY_KEY, .None) {
+            // An uncertain put can leave the preceding entry installed: remove it and retry next turn.
+            held.memory = .Some(false)
+        }
+    }
+    if give { held.guide = put(endpoint, session, GUIDE_KEY, .Some(GUIDE_ENTRY.clone())) }
+}
+
+/// A conversation starts working. Its turn may not come from this server (OpenCode's TUI, a subagent, a schedule), so
+/// its entries are written now. Answers the conversation to pass to `started`, at most four of which run together.
+pub fn Written.observe(mut w: Written, kind: str, event: std.json.Value) -> Option<str> {
+    if kind != "session.execution.started" { return .None }
+    let .Some(data) = event.get_view("data") else { return .None }
+    let .Some(id) = data.get_view("sessionID") else { return .None }
+    let .Some(session) = id.as_str() else { return .None }
+    if !valid_id(session) || !w.starting.insert(session.clone()) { return .None }
+    .Some(session)
+}
+
+/// An OpenCode identifier: it goes into a request path.
+priv fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 514 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// `enabled` is the memory setting; `None` when the folder is not served or the setting cannot be read, which leaves
+/// the entries as they are.
+pub fn started(
+    written: std.sync.Shared<std.sync.Mutex<Written>>,
+    endpoint: u64,
+    session: str,
+    enabled: Option<bool>,
+) needs { Host } {
+    if enabled is .Some(memory) { sync(written, endpoint, session, memory) }
+    std.sync.Shared.with_mutex(written, { mut w => let _ = w.starting.remove(session) })
+}

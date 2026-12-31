@@ -1,0 +1,2 @@
+- Nothing calls it yet: `cn.server.session_instructions.Host` needs memory, automation, the OpenCode client (2 s per request) and the event stream; the core runs at most four `started` calls together.
+- Without an async lock, a second writer of one conversation polls (`Host.pause`) instead of queuing, and the two-second budget holds per request rather than over the whole write.

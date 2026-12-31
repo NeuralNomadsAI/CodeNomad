@@ -1,0 +1,150 @@
+namespace cn.server.session_instructions
+
+const SESSION: str = "ses_owned"
+
+priv struct World {
+    shared: bool = false
+    open: bool = true
+    preview: bool = false
+    /// A client writes the entry while this server's request is out.
+    touched_once: bool = false
+    pauses: u64 = 0
+    /// Each request: `PUT <key>` or `DELETE <key>`.
+    writes: Vec<str>
+}
+
+priv fn world() -> World { World { writes: [] } }
+
+priv layer Fake(
+    move cell: std.sync.Shared<std.sync.Mutex<World>>,
+    move written: std.sync.Shared<std.sync.Mutex<Written>>,
+): Host {
+    fn current(endpoint: u64) -> bool { true }
+    fn shared() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.shared }) }
+    fn speaks(endpoint: u64, session: str) -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.open }) }
+    fn titles(session: str) -> Titles { Titles { supported: true, value: .Some("titles") } }
+    fn preview_available() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.preview }) }
+    fn entries_supported() -> bool { true }
+    fn owns() -> bool { true }
+    fn write(endpoint: u64, path: str, body: Option<str>) -> Option<u64> {
+        let method = if body.is_some() { "PUT" } else { "DELETE" }
+        let touch = std.sync.Shared.with_mutex(cell, { mut w =>
+            let parts = path.split("/")
+            w.writes.push("$method ${parts[parts.len() - 1]}")
+            std.mem.replace(mut w.touched_once, false)
+        })
+        if touch { std.sync.Shared.with_mutex(written, { mut w => w.changed(SESSION) }) }
+        .Some(204)
+    }
+    fn pause() { std.sync.Shared.with_mutex(cell, { mut w => w.pauses += 1 }) }
+}
+
+priv fn log(cell: std.sync.Shared<std.sync.Mutex<World>>) -> str {
+    std.sync.Shared.with_mutex(cell, { mut w => std.text.join(w.writes, ", ") })
+}
+
+test "a written conversation is rewritten only after a change, a toggle or a new connection" {
+    let written = std.sync.Shared.new_mutex(Written.new())
+    defer std.sync.Shared.release_mutex(move written)
+    let cell = std.sync.Shared.new_mutex(world())
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { Fake(cell.share(), written.share()) } {
+        sync(written, 1, SESSION, true)
+        sync(written, 1, SESSION, true)
+        assert log(cell) == "PUT codenomad.memory"
+        sync(written, 1, SESSION, false)
+        sync(written, 1, SESSION, true)
+        assert log(cell) == "PUT codenomad.memory, DELETE codenomad.memory, PUT codenomad.memory"
+        // The setting going off and on again, without a turn between, still rewrites.
+        std.sync.Shared.with_mutex(written, { mut w =>
+            w.memory_setting(true)
+            w.memory_setting(false)
+            w.memory_setting(true)
+        })
+        sync(written, 1, SESSION, true)
+        assert log(cell).split(", ").len() == 4
+        std.sync.Shared.with_mutex(written, { mut w => w.memory_setting(true) })
+        sync(written, 1, SESSION, true)
+        assert log(cell).split(", ").len() == 4
+        sync(written, 2, SESSION, true)
+        assert log(cell).split(", ").len() == 5
+    }
+}
+
+test "a change during a write is written again by the next one" {
+    let written = std.sync.Shared.new_mutex(Written.new())
+    defer std.sync.Shared.release_mutex(move written)
+    let cell = std.sync.Shared.new_mutex(World { touched_once: true, writes: [] })
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { Fake(cell.share(), written.share()) } {
+        sync(written, 1, SESSION, true)
+        sync(written, 1, SESSION, true)
+        sync(written, 1, SESSION, true)
+    }
+    assert log(cell) == "PUT codenomad.memory, PUT codenomad.memory"
+}
+
+test "a second writer never runs beside the first" {
+    let written = std.sync.Shared.new_mutex(Written.new())
+    defer std.sync.Shared.release_mutex(move written)
+    let cell = std.sync.Shared.new_mutex(world())
+    defer std.sync.Shared.release_mutex(move cell)
+    std.sync.Shared.with_mutex(written, { mut w =>
+        w.endpoint = 1
+        w.slots.insert(SESSION.clone(), Slot { busy: true })
+    })
+    provide { Fake(cell.share(), written.share()) } { sync(written, 1, SESSION, true) }
+    assert log(cell) == ""
+    assert std.sync.Shared.with_mutex(cell, { mut w => w.pauses }) > 0
+}
+
+test "the guide is given once, while a preview can be driven" {
+    let written = std.sync.Shared.new_mutex(Written.new())
+    defer std.sync.Shared.release_mutex(move written)
+    let cell = std.sync.Shared.new_mutex(World { preview: true, writes: [] })
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { Fake(cell.share(), written.share()) } {
+        sync(written, 1, SESSION, false)
+        std.sync.Shared.with_mutex(written, { mut w => w.changed(SESSION) })
+        sync(written, 1, SESSION, true)
+    }
+    assert log(cell) == "DELETE codenomad.memory, PUT codenomad.browser, PUT codenomad.memory"
+}
+
+test "with another server the texts are written in open projects only" {
+    let written = std.sync.Shared.new_mutex(Written.new())
+    defer std.sync.Shared.release_mutex(move written)
+    let cell = std.sync.Shared.new_mutex(World { shared: true, writes: [] })
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { Fake(cell.share(), written.share()) } {
+        sync(written, 1, SESSION, true)
+        std.sync.Shared.with_mutex(cell, { mut w => w.open = false })
+        std.sync.Shared.with_mutex(written, { mut w => w.changed(SESSION) })
+        sync(written, 1, SESSION, true)
+    }
+    assert log(cell) == "PUT codenomad.memory"
+}
+
+test "a starting conversation is written once at a time and only the latest ones are remembered" {
+    let written = std.sync.Shared.new_mutex(Written.new())
+    defer std.sync.Shared.release_mutex(move written)
+    let cell = std.sync.Shared.new_mutex(world())
+    defer std.sync.Shared.release_mutex(move cell)
+    let event = std.json.Value.parse("{\"data\":{\"sessionID\":\"ses_owned\"}}") ?? std.json.Value.Null
+    let bad = std.json.Value.parse("{\"data\":{\"sessionID\":\"../x\"}}") ?? std.json.Value.Null
+    std.sync.Shared.with_mutex(written, { mut w =>
+        assert w.observe("session.updated", event).is_none()
+        assert w.observe("session.execution.started", bad).is_none()
+        assert w.observe("session.execution.started", event) == .Some("ses_owned")
+        assert w.observe("session.execution.started", event).is_none()
+    })
+    provide { Fake(cell.share(), written.share()) } {
+        started(written, 1, SESSION, .Some(true))
+        for i in 0..REMEMBERED { sync(written, 1, "ses_$i", false) }
+    }
+    std.sync.Shared.with_mutex(written, { mut w =>
+        assert w.starting.len() == 0
+        assert w.slots.len() == REMEMBERED
+        assert !w.slots.contains(SESSION)
+    })
+}
