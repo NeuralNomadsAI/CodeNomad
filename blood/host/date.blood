@@ -1,0 +1,365 @@
+/// Local civil time and localized dates (host-process/src/date): ICU on Windows, the zone database
+/// and fixed locale tables elsewhere.
+namespace cn.host.date
+
+pub shareable extern service DateSys {
+    fn local_clock(seconds: i64, mut out: [i32]) -> bool = "cnh_local_clock"
+    fn utc_offset(seconds: i64) -> i64 = "cnh_utc_offset"
+    fn icu_zone(mut out: [u8]) -> u64 = "cnh_icu_zone"
+    fn icu_format(kind: u32, millis: u64, locale: [u8], zone: [u8], mut out: [u8]) -> u64 = "cnh_icu_format"
+}
+
+@derive(Copy, Eq, Show)
+pub struct Clock {
+    pub year: i32
+    pub month: i32
+    pub day: i32
+    pub hour: i32
+    pub minute: i32
+    pub second: i32
+}
+
+/// The user's wall clock at `seconds` since the Unix epoch.
+pub fn local_clock(seconds: i64) -> Option<Clock> needs { DateSys } {
+    let p: Vec<i32> = Vec.filled(6, 0)
+    if !DateSys.local_clock(seconds, mut p.items.slice_mut(0, 6)) { return .None }
+    .Some(Clock { year: p[0], month: p[1], day: p[2], hour: p[3], minute: p[4], second: p[5] })
+}
+
+/// The host's zone: an IANA name, "UTC" or an offset.
+pub fn local_time_zone() -> Option<str> needs { DateSys, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if windows() {
+        let out: Vec<u8> = Vec.filled(256, 0)
+        let n = DateSys.icu_zone(mut out)
+        return if n == 0 { .None } else { .Some(text(out, n)) }
+    }
+    if std.sys.Env.var("TZ") is .Some(tz) {
+        let value: view str = if tz.starts_with(":") { tz[1..] } else { tz[0..] }
+        if fixed_zone(value) is .Some(z) { return .Some(z) }
+        if known_zone(value) is .Some(z) { return .Some(z) }
+        return current_offset()
+    }
+    if known_zone("/etc/localtime") is .Some(z) { return .Some(z) }
+    let named = try { std.sys.Fs.read_text("/etc/timezone")? } catch { _ => "" }
+    if known_zone(named.trim()) is .Some(z) { return .Some(z) }
+    current_offset()
+}
+
+/// Numeric date and time with seconds. On Windows `zone` is the host's unless it is "UTC".
+pub fn local_date_time(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Fs } {
+    if windows() { return icu(0, millis, locale, if zone == "UTC" { "UTC" } else { "" }) }
+    let c = civil_parts(millis, zone)?
+    .Some(civil(c, locale))
+}
+
+/// Medium date and short time, as `Intl` `dateStyle: "medium", timeStyle: "short"`. An empty or
+/// unknown `zone` is the host's.
+pub fn local_date_time_medium(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Fs } {
+    if windows() { return icu(1, millis, locale, icu_zone_id(zone)) }
+    let c = civil_parts(millis, zone)?
+    .Some(civil_medium(c, locale))
+}
+
+/// Medium date, as `Intl` `dateStyle: "medium"`.
+pub fn local_date_medium(millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys, std.sys.Fs } {
+    if windows() { return icu(2, millis, locale, icu_zone_id(zone)) }
+    let c = civil_parts(millis, zone)?
+    .Some(civil_date_medium(c, locale))
+}
+
+/// Git's strict ISO-8601 author time as the locale's month and day. Windows only; `.None` elsewhere
+/// and for anything malformed, so the caller shows the stamp's date.
+pub fn local_month_day(stamp: str, locale: str) -> Option<str> needs { DateSys } {
+    if !windows() || !strict_stamp(stamp) { return .None }
+    let at = try { std.time.parse_rfc3339(stamp)? } catch { _ => return .None }
+    if at.ns < 0 { return .None }
+    icu(3, (at.ns / 1_000_000).to_u64(), locale, "")
+}
+
+fn windows() -> bool { std.os.target() is .Windows }
+
+fn text(out: Vec<u8>, n: u64) -> str { std.text.from_utf8_lossy(out.view_of()[0..n]) }
+
+fn icu(kind: u32, millis: u64, locale: str, zone: str) -> Option<str> needs { DateSys } {
+    let out: Vec<u8> = Vec.filled(512, 0)
+    let n = DateSys.icu_format(kind, millis, locale, zone, mut out)
+    if n == 0 { .None } else { .Some(text(out, n)) }
+}
+
+/// `+05`, `+0545` and `+05:45` become ICU's `GMT+05:45`; names pass through for ICU to match.
+fn icu_zone_id(zone: str) -> str {
+    let zone: view str = zone.trim()
+    if std.text.eq_ignore_ascii_case(zone, "UTC") { return "UTC" }
+    if std.text.eq_ignore_ascii_case(zone, "GMT") { return "GMT" }
+    match offset_seconds(zone) {
+        .Some(s) => {
+            let m = (if s < 0 { -s } else { s }) / 60
+            "GMT${if s < 0 { "-" } else { "+" }}${two((m / 60).to_i32())}:${two((m % 60).to_i32())}"
+        },
+        .None => zone.to_owned(),
+    }
+}
+
+fn strict_stamp(s: str) -> bool {
+    if s.len() != 20 && s.len() != 25 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = match i {
+            4 | 7 => c == '-',
+            10 => c == 'T',
+            13 | 16 | 22 => c == ':',
+            19 => c == 'Z' && s.len() == 20 || (c == '+' || c == '-') && s.len() == 25,
+            _ => c >= '0' && c <= '9',
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// The clock in `zone` (name or offset), else the host's.
+fn civil_parts(millis: u64, zone: str) -> Option<Clock> needs { DateSys, std.sys.Fs } {
+    if millis / 1000 > 253_402_214_399 { return .None }
+    let seconds = (millis / 1000).to_i64()
+    let zone: view str = zone.trim()
+    let offset: Option<i64> = if zone.is_empty() {
+        .None
+    } else {
+        match offset_seconds(zone) {
+            .Some(s) => .Some(s),
+            .None => zone_offset(zone, seconds),
+        }
+    }
+    let .Some(offset) = offset else { return local_clock(seconds) }
+    let at = seconds + offset
+    let day = std.i64.div_floor(at, 86_400)
+    let rest = at - day * 86_400
+    let d = std.time.civil_from_days(day)
+    .Some(Clock {
+        year: d.year,
+        month: d.month.to_i32(),
+        day: d.day.to_i32(),
+        hour: (rest / 3600).to_i32(),
+        minute: (rest / 60 % 60).to_i32(),
+        second: (rest % 60).to_i32(),
+    })
+}
+
+const ZONE_DIRS: [str; 3] = ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo", "/usr/share/lib/zoneinfo"]
+
+/// The zone's file, matching each segment whatever its case.
+fn zone_file(name: str) -> Option<str> needs { std.sys.Fs } {
+    if !valid_zone_id(name) { return .None }
+    for dir in ZONE_DIRS {
+        let path = dir.clone()
+        let found = for segment in name.split("/") {
+            let entries = try { std.sys.Fs.list(path)? } catch { _ => break false }
+            let actual = ""
+            for e in entries {
+                if e.name == segment { actual = e.name.clone() }
+            }
+            if actual.is_empty() {
+                for e in entries {
+                    if std.text.eq_ignore_ascii_case(e.name, segment) { actual = e.name.clone() }
+                }
+            }
+            if actual.is_empty() { break false }
+            path = std.path.join(path, actual)
+        } else {
+            true
+        }
+        if found { return .Some(path) }
+    }
+    .None
+}
+
+fn zone_offset(name: str, seconds: i64) -> Option<i64> needs { std.sys.Fs } {
+    let path = zone_file(name)?
+    let zone = try { time.TimeZone.parse(std.sys.Fs.read(path)?.view_of())? } catch { _ => return .None }
+    .Some(zone.offset_at(seconds).offset_secs.to_i64())
+}
+
+/// The IANA name inside a zoneinfo path, or `zone` itself when it is one.
+fn zone_name(zone: str) -> Option<str> {
+    let parts = zone.split("zoneinfo/")
+    let name = parts[parts.len() - 1].clone()
+    if name.starts_with("posix/") { name = name[6..].clone() }
+    if valid_zone_id(name) { .Some(name) } else { .None }
+}
+
+fn valid_zone_id(zone: str) -> bool {
+    if zone.len() == 0 || zone.len() > 100 || zone.starts_with("/") || zone.ends_with("/") || zone.contains("//") {
+        return false
+    }
+    for i in 0..zone.len() {
+        let c = zone.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '/' || c == '_' || c == '+' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+fn known_zone(value: str) -> Option<str> needs { std.sys.Fs } {
+    let name = if value.starts_with("/") {
+        zone_name(try { std.sys.Fs.resolve(value)? } catch { _ => return .None })?
+    } else {
+        zone_name(value)?
+    }
+    if fixed_zone(name) is .Some(z) { return .Some(z) }
+    if zone_file(name) is .Some(_) { .Some(name) } else { .None }
+}
+
+fn current_offset() -> Option<str> needs { DateSys, std.sys.Clock } {
+    offset_name(DateSys.utc_offset(std.sys.Clock.now().to_i64()))
+}
+
+fn offset_name(seconds: i64) -> Option<str> {
+    let minutes = seconds / 60
+    let m = if minutes < 0 { -minutes } else { minutes }
+    if m >= 24 * 60 { return .None }
+    if m == 0 { return .Some("UTC") }
+    .Some("${if minutes < 0 { "-" } else { "+" }}${two((m / 60).to_i32())}:${two((m % 60).to_i32())}")
+}
+
+/// Seconds east of UTC for "UTC", "GMT", `+hh`, `+hhmm`, `+hh:mm`, optionally after `GMT`/`UTC`.
+fn offset_seconds(name: str) -> Option<i64> {
+    if std.text.eq_ignore_ascii_case(name, "UTC") || std.text.eq_ignore_ascii_case(name, "GMT") { return .Some(0) }
+    let s: view str = name[0..]
+    if name.len() > 3 {
+        let end = name.floor_char_boundary(3)
+        if std.text.eq_ignore_ascii_case(name[0..end], "gmt") || std.text.eq_ignore_ascii_case(name[0..end], "utc") { s = name[3..] }
+    }
+    let n = s.len()
+    if n != 3 && n != 5 && n != 6 { return .None }
+    let sign: i64 = if s.byte(0) == '+' { 1 } else if s.byte(0) == '-' { -1 } else { return .None }
+    if n == 6 && s.byte(3) != ':' { return .None }
+    let hour = two_digits(s, 1)?
+    let minute = if n == 3 { 0 } else { two_digits(s, n - 2)? }
+    if hour >= 24 || minute >= 60 { .None } else { .Some(sign * (hour * 3600 + minute * 60)) }
+}
+
+fn two_digits(s: str, at: u64) -> Option<i64> {
+    let (a, b) = (s.byte(at), s.byte(at + 1))
+    if a < '0' || a > '9' || b < '0' || b > '9' { return .None }
+    .Some(((a - '0') * 10 + (b - '0')).to_i64())
+}
+
+/// A POSIX `TZ` value without daylight rules as an offset name. Its sign is what to add to local
+/// time to reach UTC.
+fn fixed_zone(spec: str) -> Option<str> {
+    match spec {
+        "" | "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT" => return .Some("UTC"),
+        _ => {},
+    }
+    let from: u64 = 0
+    if spec.starts_with("<") {
+        from = (try { spec.find(">")? } catch { _ => return .None }) + 1
+    } else {
+        while from < spec.len() && (spec.byte(from) >= 'a' && spec.byte(from) <= 'z' || spec.byte(from) >= 'A' && spec.byte(from) <= 'Z') {
+            from += 1
+        }
+        if from < 3 { return .None }
+    }
+    let rest: view str = spec[from..]
+    let sign: i64 = if rest.starts_with("-") { 1 } else { -1 }
+    if rest.starts_with("-") || rest.starts_with("+") { rest = spec[from + 1..] }
+    let parts = rest.to_owned().split(":")
+    if parts.len() > 2 { return .None }
+    let hours = digits(parts[0])?
+    let minutes = if parts.len() == 2 { digits(parts[1])? } else { 0 }
+    if hours > 1000 || minutes >= 60 { return .None }
+    offset_name(sign * (hours * 3600 + minutes * 60))
+}
+
+fn digits(s: str) -> Option<i64> {
+    if s.is_empty() || s.len() > 6 { return .None }
+    let n: i64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_i64()
+    }
+    .Some(n)
+}
+
+fn two(n: i32) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The locale's numeric date and time with seconds, as `Intl` writes them.
+fn civil(c: Clock, locale: str) -> str {
+    let Clock { year: y, month: m, day: d, hour: h, minute: min, second: s } = c
+    let date = match locale {
+        "en" => "$m/$d/$y",
+        "de" | "he" => "$d.$m.$y",
+        "ru" | "tr" => "${two(d)}.${two(m)}.$y",
+        "fr" | "pt-BR" => "${two(d)}/${two(m)}/$y",
+        "ja" | "zh-Hans" => "$y/$m/$d",
+        "ne" => "$y-${two(m)}-${two(d)}",
+        _ => "$d/$m/$y",
+    }
+    if locale == "en" { return "$date, ${(h + 11) % 12 + 1}:${two(min)}:${two(s)} ${if h < 12 { "AM" } else { "PM" }}" }
+    let hour = match locale {
+        "es" | "he" | "ja" => "$h",
+        _ => two(h),
+    }
+    let separator = match locale {
+        "de" | "es" | "he" | "ne" | "pt-BR" | "ru" => ", ",
+        _ => " ",
+    }
+    localized_digits("$date$separator$hour:${two(min)}:${two(s)}", locale)
+}
+
+fn civil_date_medium(c: Clock, locale: str) -> str { localized_digits(date_medium(c, locale), locale) }
+
+fn civil_medium(c: Clock, locale: str) -> str {
+    let date = date_medium(c, locale)
+    let h = c.hour
+    let min = two(c.minute)
+    if locale == "en" { return "$date, ${(h + 11) % 12 + 1}:$min ${if h < 12 { "AM" } else { "PM" }}" }
+    let hour = match locale {
+        "es" | "he" | "ja" => "$h",
+        _ => two(h),
+    }
+    let separator = match locale {
+        "de" | "es" | "fr" | "he" | "ne" | "pt-BR" | "ru" => ", ",
+        _ => " ",
+    }
+    localized_digits("$date$separator$hour:$min", locale)
+}
+
+const EN: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const ES: [str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"]
+const FR: [str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+const HE: [str; 12] = ["בינו׳", "בפבר׳", "במרץ", "באפר׳", "במאי", "ביוני", "ביולי", "באוג׳", "בספט׳", "באוק׳", "בנוב׳", "בדצמ׳"]
+const NE: [str; 12] = ["जनवरी", "फेब्रुअरी", "मार्च", "अप्रिल", "मे", "जुन", "जुलाई", "अगस्ट", "सेप्टेम्बर", "अक्टोबर", "नोभेम्बर", "डिसेम्बर"]
+const PT: [str; 12] = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+const RU: [str; 12] = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."]
+const TR: [str; 12] = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"]
+const DEVANAGARI: [str; 10] = ["०", "१", "२", "३", "४", "५", "६", "७", "८", "९"]
+
+fn date_medium(c: Clock, locale: str) -> str {
+    let Clock { year: y, month: m, day: d, .. } = c
+    let i = (m - 1).to_u64()
+    match locale {
+        "en" => "${EN[i]} $d, $y",
+        "de" => "${two(d)}.${two(m)}.$y",
+        "es" => "$d ${ES[i]} $y",
+        "fr" => "$d ${FR[i]} $y",
+        "he" => "$d ${HE[i]} $y",
+        "ja" => "$y/${two(m)}/${two(d)}",
+        "ne" => "$y ${NE[i]} $d",
+        "pt-BR" => "$d de ${PT[i]}. de $y",
+        "ru" => "$d ${RU[i]} $y г.",
+        "tr" => "$d ${TR[i]} $y",
+        "zh-Hans" => "$y年${m}月${d}日",
+        _ => "$d/$m/$y",
+    }
+}
+
+fn localized_digits(text: str, locale: str) -> str {
+    let out = text.clone()
+    if locale == "ne" {
+        for d in 0..10 {
+            out = out.replace("$d", DEVANAGARI[d])
+        }
+    }
+    out
+}

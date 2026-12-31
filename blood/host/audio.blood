@@ -1,0 +1,419 @@
+/// PCM capture and playback (host-process/src/audio): winmm and MCI on Windows, the sound server's
+/// own recorders and players on Linux.
+namespace cn.host.audio
+
+pub shareable extern service AudioSys {
+    fn devices(input: bool) -> u32 = "cnh_audio_devices"
+    fn rec_open(rate: u32, chunk_bytes: u32) -> u64 = "cnh_rec_open"
+    fn rec_read(handle: u64, mut out: [u8], wait_ms: u32) -> i64 = "cnh_rec_read"
+    fn rec_flush(handle: u64) -> bool = "cnh_rec_flush"
+    fn rec_close(handle: u64) -> bool = "cnh_rec_close"
+    fn play_open(rate: u32, channels: u32) -> u64 = "cnh_play_open"
+    fn play_write(handle: u64, data: [u8]) -> bool = "cnh_play_write"
+    fn play_poll(handle: u64, wait_ms: u32) -> u64 = "cnh_play_poll"
+    fn play_pending(handle: u64) -> bool = "cnh_play_pending"
+    fn play_flush(handle: u64) -> u64 = "cnh_play_flush"
+    fn play_close(handle: u64) -> bool = "cnh_play_close"
+    fn mci(command: [u8], mut reply: [u8], mut reply_len: u32) -> bool = "cnh_mci"
+}
+
+pub const SPEECH_RATE: u32 = 16_000
+const RECORD_SECONDS: u64 = 120
+
+@derive(Copy, Eq, Show)
+pub enum Control {
+    Record,
+    Finish,
+    Cancel,
+}
+
+@derive(Copy, Eq, Show)
+pub enum RecordError {
+    Cancelled,
+    Empty,
+    Failed,
+}
+
+pub struct Recording {
+    pub pcm: Vec<u8>
+    pub rate: u32
+}
+
+pub fn input_available() -> bool needs { AudioSys } {
+    !(std.os.target() is .Windows) || AudioSys.devices(true) > 0
+}
+
+pub fn output_available() -> bool needs { AudioSys } {
+    !(std.os.target() is .Windows) || AudioSys.devices(false) > 0
+}
+
+/// A microphone delivering mono signed 16-bit little-endian PCM.
+linear struct Mic {
+    handle: u64
+    child: Option<std.sys.IoChild>
+}
+
+/// Starts capturing, or `.None` when nothing on this host can.
+fn Mic.open(rate: u32, chunk_bytes: u64) -> Option<Mic> needs { AudioSys, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let handle = AudioSys.rec_open(rate, chunk_bytes.to_u32())
+        return if handle == 0 { .None } else { .Some(Mic { handle, child: .None }) }
+    }
+    match move spawn_first(recorders(rate)) {
+        .Some(child) => .Some(Mic { handle: 0, child: .Some(child) }),
+        .None => .None,
+    }
+}
+
+/// Appends what arrived within 20 ms; false when the device failed or the recorder ended.
+fn Mic.read(mut m: Mic, mut into: Vec<u8>, chunk_bytes: u64) -> bool needs { AudioSys, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let chunk: Vec<u8> = Vec.filled(chunk_bytes, 0)
+        let n = AudioSys.rec_read(m.handle, mut chunk, 20)
+        if n < 0 { return false }
+        into.append_move(chunk.view_of()[0..n.to_u64()].to_vec())
+        return true
+    }
+    match move std.mem.replace(mut m.child, .None) {
+        .Some(c) => {
+            let child: std.sys.IoChild = move c
+            let got = std.bytes.Bytes.new()
+            // Silence past the 20 ms is not the recorder ending.
+            let alive = try { child.read_stdout_within(mut got, 20_000_000)? > 0 } catch {
+                std.sys.IoError { kind, .. } => kind is .TimedOut,
+            }
+            into.append_move(got.view_of().to_vec())
+            let old = std.mem.replace(mut m.child, .Some(move child))
+            if move old is .Some(x) { x.abort() }
+            alive
+        },
+        .None => {
+            false
+        },
+    }
+}
+
+/// Stops capturing and appends the samples still in flight.
+fn Mic.finish(move m: Mic, mut into: Vec<u8>, chunk_bytes: u64) -> bool needs { AudioSys, std.sys.Process } {
+    let ok = true
+    if std.os.target() is .Windows {
+        ok = AudioSys.rec_flush(m.handle)
+        let chunk: Vec<u8> = Vec.filled(chunk_bytes, 0)
+        loop {
+            let n = AudioSys.rec_read(m.handle, mut chunk, 0)
+            if n <= 0 { break }
+            into.append_move(chunk.view_of()[0..n.to_u64()].to_vec())
+        }
+    }
+    m.close() && ok
+}
+
+fn Mic.close(move m: Mic) -> bool needs { AudioSys, std.sys.Process } {
+    let Mic { handle, child } = move m
+    match move child {
+        .Some(c) => {
+            c.abort()
+            true
+        },
+        .None => AudioSys.rec_close(handle),
+    }
+}
+
+/// Records at `preferred_rate` (16 kHz when the device refuses it) until `control` answers
+/// otherwise, `max_bytes` or two minutes. `control` sees what has been recorded so far.
+pub fn record(
+    preferred_rate: u32,
+    max_bytes: u64,
+    control: [u8] -> Control,
+    started: u32 -> (),
+) -> Recording needs { AudioSys, std.sys.Process, std.sys.Clock } fails { RecordError } {
+    match control([]) {
+        .Cancel => fail RecordError.Cancelled,
+        .Finish => fail RecordError.Empty,
+        .Record => {},
+    }
+    let rate = if preferred_rate == 0 { SPEECH_RATE } else { preferred_rate }
+    let limit = byte_limit(rate, max_bytes)
+    // 200 ms per buffer.
+    let chunk = std.num.max(rate.to_u64() * 2 / 5, 320) / 2 * 2
+    let opened: Option<Mic> = match move Mic.open(rate, chunk) {
+        .Some(mic) => .Some(mic),
+        .None => if rate == SPEECH_RATE {
+            .None
+        } else {
+            rate = SPEECH_RATE
+            limit = byte_limit(rate, max_bytes)
+            chunk = SPEECH_RATE.to_u64() * 2 / 5
+            Mic.open(rate, chunk)
+        },
+    }
+    let .Some(mic) = move opened else { fail RecordError.Failed }
+    started(rate)
+    let until = std.time.Timer.start()
+    let pcm: Vec<u8> = []
+    let end: Option<RecordError> = .None
+    loop {
+        let command = control(pcm.view_of())
+        if command is .Cancel {
+            end = .Some(RecordError.Cancelled)
+            break
+        }
+        if command is .Finish || until.elapsed_ms() >= RECORD_SECONDS * 1000 || pcm.len() >= limit { break }
+        if !mic.read(mut pcm, chunk) {
+            end = .Some(RecordError.Failed)
+            break
+        }
+        pcm.truncate(limit)
+    }
+    if end is .Some(e) {
+        let _ = mic.close()
+        fail e
+    }
+    if !mic.finish(mut pcm, chunk) { fail RecordError.Failed }
+    pcm.truncate(std.num.min(limit, pcm.len() / 2 * 2))
+    if pcm.is_empty() { fail RecordError.Empty }
+    Recording { pcm, rate }
+}
+
+fn byte_limit(rate: u32, max_bytes: u64) -> u64 {
+    std.num.clamp(max_bytes, 2, RECORD_SECONDS * rate.to_u64() * 2) / 2 * 2
+}
+
+/// Streams about 100 ms at a time to `on_chunk` until it answers false; it is also called with
+/// nothing while the microphone is quiet, so that a caller can stop.
+pub fn stream_input(rate: u32, on_chunk: [u8] -> bool) needs { AudioSys, std.sys.Process } fails { RecordError } {
+    let chunk = std.num.max(rate.to_u64() * 2 / 10, 320) / 2 * 2
+    let .Some(mic) = move Mic.open(rate, chunk) else { fail RecordError.Failed }
+    let pcm: Vec<u8> = []
+    let ok = true
+    loop {
+        if !mic.read(mut pcm, chunk) {
+            ok = false
+            break
+        }
+        let even = pcm.len() / 2 * 2
+        if !on_chunk(pcm.view_of()[0..even]) { break }
+        pcm = pcm.view_of()[even..].to_vec()
+    }
+    if !mic.close() || !ok { fail RecordError.Failed }
+}
+
+/// A speaker taking mono or interleaved signed 16-bit little-endian PCM as it arrives.
+pub linear struct Speaker {
+    priv handle: u64
+    priv child: Option<std.sys.IoChild>
+    priv rate: u32
+    priv channels: u32
+}
+
+pub fn Speaker.open(rate: u32, channels: u32) -> Option<Speaker> needs { AudioSys, std.sys.Process } {
+    if rate == 0 || channels == 0 || channels > 8 { return .None }
+    if std.os.target() is .Windows {
+        let handle = AudioSys.play_open(rate, channels)
+        return if handle == 0 { .None } else { .Some(Speaker { handle, child: .None, rate, channels }) }
+    }
+    match move spawn_first(players(rate, channels)) {
+        .Some(child) => .Some(Speaker { handle: 0, child: .Some(child), rate, channels }),
+        .None => .None,
+    }
+}
+
+/// Queues `pcm`; false when the device refused it.
+pub fn Speaker.write(mut s: Speaker, pcm: [u8]) -> bool needs { AudioSys, std.sys.Process } {
+    let frames = pcm.len() / (s.channels.to_u64() * 2) * s.channels.to_u64() * 2
+    if frames == 0 { return true }
+    match move std.mem.replace(mut s.child, .None) {
+        .Some(c) => {
+            let child: std.sys.IoChild = move c
+            let ok = try {
+                child.write_all(pcm[0..frames])?
+                true
+            } catch { _ => false }
+            let old = std.mem.replace(mut s.child, .Some(move child))
+            if move old is .Some(c) { c.abort() }
+            ok
+        },
+        .None => {
+            AudioSys.play_write(s.handle, pcm[0..frames])
+        },
+    }
+}
+
+/// Bytes the device finished since the last call, after up to `wait_ms`. Windows only: a player
+/// process reports nothing.
+pub fn Speaker.played(s: Speaker, wait_ms: u32) -> u64 needs { AudioSys } {
+    if std.os.target() is .Windows { AudioSys.play_poll(s.handle, wait_ms) } else { 0 }
+}
+
+pub fn Speaker.playing(s: Speaker) -> bool needs { AudioSys } {
+    std.os.target() is .Windows && AudioSys.play_pending(s.handle)
+}
+
+/// Silences at once what is queued (barge-in) and returns the bytes that had already played.
+pub fn Speaker.flush(mut s: Speaker) -> u64 needs { AudioSys, std.sys.Process } {
+    if std.os.target() is .Windows { return AudioSys.play_flush(s.handle) }
+    // A player process buffers on its own: replace it.
+    match move std.mem.replace(mut s.child, .None) {
+        .Some(c) => {
+            c.abort()
+            let old = std.mem.replace(mut s.child, spawn_first(players(s.rate, s.channels)))
+            if move old is .Some(x) { x.abort() }
+        },
+        .None => {},
+    }
+    0
+}
+
+/// Releases the device, cutting whatever still plays.
+pub fn Speaker.close(move s: Speaker) -> bool needs { AudioSys, std.sys.Process } {
+    let Speaker { handle, child, .. } = move s
+    match move child {
+        .Some(c) => {
+            c.abort()
+            true
+        },
+        .None => AudioSys.play_close(handle),
+    }
+}
+
+/// Plays `pcm` to the end, stopping at once when `cancelled`. False when it could not be played.
+pub fn play(rate: u32, channels: u32, pcm: [u8], cancelled: () -> bool) -> bool needs { AudioSys, std.sys.Process, std.sys.Clock } {
+    if pcm.len() < channels.to_u64() * 2 || rate == 0 { return false }
+    if cancelled() { return true }
+    let .Some(speaker) = move Speaker.open(rate, channels) else { return false }
+    let deadline = pcm.len() * 1000 / (rate.to_u64() * channels.to_u64() * 2) + 10_000
+    let timer = std.time.Timer.start()
+    if std.os.target() is .Windows {
+        let ok = speaker.write(pcm)
+        while ok && speaker.playing() && !cancelled() {
+            if timer.elapsed_ms() >= deadline {
+                let _ = speaker.close()
+                return false
+            }
+            let _ = speaker.played(25)
+        }
+        return speaker.close() && ok
+    }
+    let Speaker { handle: _, child, .. } = move speaker
+    let .Some(child) = move child else { return false }
+    feed(move child, pcm, cancelled, deadline)
+}
+
+/// Writes everything to a player process and waits for it to drain.
+fn feed(move child: std.sys.IoChild, pcm: [u8], cancelled: () -> bool, deadline_ms: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let c: std.sys.IoChild = move child
+    let at: u64 = 0
+    while at < pcm.len() && !cancelled() {
+        let end = std.num.min(at + 8192, pcm.len())
+        let ok = try {
+            c.write_all(pcm[at..end])?
+            true
+        } catch { _ => false }
+        if !ok {
+            c.abort()
+            return false
+        }
+        at = end
+    }
+    c.close_stdin()
+    let timer = std.time.Timer.start()
+    let exit: Option<std.sys.Exit> = .None
+    while exit is .None && !cancelled() && timer.elapsed_ms() < deadline_ms {
+        exit = try { c.wait_within(25_000_000)? } catch { _ => break }
+    }
+    let ok = cancelled() || exit == .Some(std.sys.Exit.Code { code: 0 })
+    c.abort()
+    ok
+}
+
+/// Plays MP3 bytes through MCI from a temporary file (Windows only).
+pub fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool needs { AudioSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    if !(std.os.target() is .Windows) || bytes.is_empty() || !output_available() { return false }
+    if cancelled() { return true }
+    let alias = "cnrune_tts_${std.sys.Process.pid()}_${std.sys.Clock.now_ns()}"
+    let dir = std.sys.Env.var("TEMP") ?? return false
+    let path = "$dir\\codenomad-rune-tts-$alias.mp3"
+    let wrote = try {
+        std.sys.Fs.write(path, bytes.to_vec())?
+        true
+    } catch { _ => false }
+    if !wrote { return false }
+    defer std.sys.Fs.remove_file_quiet(path)
+    if mci("open \"$path\" type mpegvideo alias $alias") is .None { return false }
+    let _ = mci("set $alias time format milliseconds")
+    let length = mci("status $alias length") ?? ""
+    let reported = try { std.num.parse_u64(length.trim())? } catch { _ => 0 }
+    if reported == 0 { reported = std.num.clamp(bytes.len() / 4, 60_000, 3_600_000) }
+    let limit = std.num.clamp(reported, 10_000, 3_600_000) + 30_000
+    let ok = mci("play $alias") is .Some(_)
+    if ok {
+        let timer = std.time.Timer.start()
+        let heard = false
+        while !cancelled() {
+            let .Some(mode) = mci("status $alias mode") else {
+                ok = heard
+                break
+            }
+            let mode = std.text.ascii_lower_str(mode)
+            if mode == "playing" {
+                heard = true
+            } else if mode == "stopped" {
+                break
+            } else if !heard && timer.elapsed_ms() >= 3000 {
+                ok = false
+                break
+            }
+            if timer.elapsed_ms() >= limit {
+                ok = false
+                break
+            }
+            std.tasks.sleep(std.time.millis(25)) ?? break
+        }
+    }
+    let _ = mci("stop $alias")
+    let _ = mci("close $alias")
+    ok
+}
+
+/// The reply of an MCI command, `.None` when it failed.
+fn mci(command: str) -> Option<str> needs { AudioSys } {
+    let reply: Vec<u8> = Vec.filled(256, 0)
+    let len: u32 = 0
+    if !AudioSys.mci(command, mut reply, mut len) { return .None }
+    .Some(std.text.from_utf8_lossy(reply.view_of()[0..len.to_u64()]))
+}
+
+/// The first of `lines` this host has.
+fn spawn_first(lines: Vec<str>) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    for line in lines {
+        match move try cn.host.spawn(command(line)) {
+            .Ok(child) => return .Some(child),
+            .Err(_) => {},
+        }
+    }
+    .None
+}
+
+fn command(line: str) -> std.sys.Command {
+    let words = line.split(" ")
+    let cmd = std.sys.command(words[0])
+    cmd.args = words.view_of()[1..].to_vec()
+    cmd
+}
+
+/// Each recorder writing raw PCM to its output, in the order they are tried.
+fn recorders(rate: u32) -> Vec<str> {
+    [
+        "parec --format=s16le --rate=$rate --channels=1 --latency-msec=40 --raw",
+        "pw-record --latency 40ms --format s16 --rate $rate --channels 1 -",
+        "arecord -q -f S16_LE -r $rate -c 1 -t raw -",
+    ]
+}
+
+fn players(rate: u32, channels: u32) -> Vec<str> {
+    [
+        "paplay --raw --latency-msec=80 --format=s16le --rate=$rate --channels=$channels",
+        "pw-play --latency 80ms --format s16 --rate $rate --channels $channels -",
+        "aplay -q -f S16_LE -r $rate -c $channels -t raw -",
+    ]
+}

@@ -2,19 +2,22 @@
 /// Ports crates/codenomad-host-process, codenomad-windows-notifications and codenomad-windows-install.
 Package {
     name: "cn.host"
+    deps: [
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
     ffi: Ffi {
         symbols: ["cnh_*"]
         windows: Link {
-            c_sources: ["native/process.c", "native/launch_win.c"]
+            c_sources: ["native/process.c", "native/launch_win.c", "native/date.c", "native/audio.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
-            libs: ["user32", "advapi32"]
+            libs: ["user32", "advapi32", "winmm"]
         }
         linux: Link {
-            c_sources: ["native/process.c", "native/launch_posix.c"]
+            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
         }
         macos: Link {
-            c_sources: ["native/process.c", "native/launch_posix.c"]
+            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
         }
     }

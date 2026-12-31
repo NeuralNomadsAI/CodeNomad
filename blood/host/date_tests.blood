@@ -1,0 +1,95 @@
+namespace cn.host.date
+
+test "POSIX fixed zones become offsets" {
+    for (spec, name, seconds) in [("UTC0", "UTC", 0i64), ("GMT+0", "UTC", 0), ("EST5", "-05:00", -18_000), ("<+0545>-5:45", "+05:45", 20_700)] {
+        assert (fixed_zone(spec) ?? "") == name
+        assert offset_seconds(name) == .Some(seconds)
+    }
+    assert fixed_zone("EST5EDT,M3.2.0/2,M11.1.0/2") is .None
+    assert fixed_zone("Europe/Paris") is .None
+    for (name, seconds) in [("GMT+05:45", 20_700i64), ("UTC-05:00", -18_000), ("utc", 0), ("+0545", 20_700), ("+05", 18_000), ("-0530", -19_800)] {
+        assert offset_seconds(name) == .Some(seconds)
+    }
+    assert offset_seconds("abét") is .None
+    assert offset_seconds("+aé1") is .None
+}
+
+test "host zone links keep the IANA name" {
+    assert (zone_name("/var/db/timezone/zoneinfo/Europe/Paris") ?? "") == "Europe/Paris"
+    assert (zone_name("/usr/share/zoneinfo/posix/America/New_York") ?? "") == "America/New_York"
+    assert zone_name("/etc/localtime") is .None
+    assert zone_name("../Europe/Paris") is .None
+}
+
+test "each app locale writes its own stamp" {
+    let full = Clock { year: 2026, month: 3, day: 4, hour: 8, minute: 7, second: 6 }
+    let medium = Clock { year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 0 }
+    for (locale, stamp, short, date) in [
+        ("en", "3/4/2026, 8:07:06 AM", "Mar 4, 2026, 8:07 AM", "Dec 1, 2026"),
+        ("de", "4.3.2026, 08:07:06", "04.03.2026, 08:07", "01.12.2026"),
+        ("es", "4/3/2026, 8:07:06", "4 mar 2026, 8:07", "1 dic 2026"),
+        ("fr", "04/03/2026 08:07:06", "4 mars 2026, 08:07", "1 déc. 2026"),
+        ("pt-BR", "04/03/2026, 08:07:06", "4 de mar. de 2026, 08:07", "1 de dez. de 2026"),
+        ("he", "4.3.2026, 8:07:06", "4 במרץ 2026, 8:07", "1 בדצמ׳ 2026"),
+        ("ja", "2026/3/4 8:07:06", "2026/03/04 8:07", "2026/12/01"),
+        ("ne", "२०२६-०३-०४, ०८:०७:०६", "२०२६ मार्च ४, ०८:०७", "२०२६ डिसेम्बर १"),
+        ("ru", "04.03.2026, 08:07:06", "4 мар. 2026 г., 08:07", "1 дек. 2026 г."),
+        ("tr", "04.03.2026 08:07:06", "4 Mar 2026 08:07", "1 Ara 2026"),
+        ("zh-Hans", "2026/3/4 08:07:06", "2026年3月4日 08:07", "2026年12月1日"),
+    ] {
+        assert civil(full, locale) == stamp
+        assert civil_medium(full, locale) == short
+        assert civil_date_medium(medium, locale) == date
+    }
+}
+
+@target(os: "windows")
+test "ICU writes dates in the asked zone, else in the host's" {
+    provide { std.sys.Host, DateSys } {
+        // 2026-11-30T02:28:45Z
+        let millis: u64 = 1_796_005_725_000
+        assert (local_date_time(millis, "en", "UTC") ?? "").contains("45")
+        let en = local_date_time_medium(millis, "en", "UTC") ?? ""
+        assert en.contains("Nov") && !en.contains("45")
+        assert (local_date_time_medium(millis, "fr", "UTC") ?? "").contains("nov.")
+        assert local_date_time_medium(millis, "en", "Not/A_Zone") == local_date_time_medium(millis, "en", "")
+        assert (local_date_medium(millis, "en", "UTC") ?? "") == "Nov 30, 2026"
+        assert (local_date_medium(millis, "fr", "UTC") ?? "") == "30 nov. 2026"
+        for zone in ["America/Los_Angeles", "america/los_angeles"] {
+            assert (local_date_medium(1_796_085_000_000, "en", zone) ?? "") == "Nov 30, 2026"
+        }
+        for zone in ["+05", "+0545", "+05:45", "GMT+05:45", "utc+0545"] {
+            assert (local_date_medium(1_796_157_000_000, "en", zone) ?? "") == "Dec 2, 2026"
+        }
+        assert (local_date_medium(1_796_157_000_000, "en", "utc") ?? "") == "Dec 1, 2026"
+    }
+}
+
+@target(os: "windows")
+test "a Git stamp becomes the local month and day" {
+    provide { DateSys } {
+        let fr = local_month_day("2026-09-25T22:10:00Z", "fr") ?? ""
+        assert !fr.is_empty()
+        assert (local_month_day("2026-09-26T00:10:00+02:00", "fr") ?? "") == fr
+        assert (local_month_day("2026-09-25T22:10:00Z", "en") ?? "") != fr
+        assert local_month_day("2026-02-30T12:34:56Z", "fr") is .None
+        assert local_month_day(" malformed ", "fr") is .None
+    }
+}
+
+@target(os: "linux")
+test "a named zone follows its database" {
+    provide { std.sys.Host, DateSys } {
+        // 2026-07-15T04:30:00Z
+        assert (local_date_time_medium(1_784_089_800_000, "en", "america/new_york") ?? "") == "Jul 15, 2026, 12:30 AM"
+        assert (local_date_medium(1_784_089_800_000, "en", "Europe/Paris") ?? "") == "Jul 15, 2026"
+    }
+}
+
+test "the host clock and zone answer" {
+    provide { std.sys.Host, DateSys } {
+        let c = local_clock(1_700_000_000) ?? fail std.NotFound {}
+        assert c.year == 2023 && c.month == 11
+        assert !(local_time_zone() ?? "").is_empty()
+    }
+}

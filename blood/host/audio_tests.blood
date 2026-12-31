@@ -1,0 +1,35 @@
+namespace cn.host.audio
+
+test "a recording is bounded to two minutes of whole samples" {
+    assert byte_limit(16_000, 0) == 2
+    assert byte_limit(16_000, 1001) == 1000
+    assert byte_limit(16_000, std.u64.MAX) == 3_840_000
+}
+
+test "a cancelled or finished request never opens the microphone" {
+    provide { std.sys.Host, AudioSys } {
+        for (answer, expected) in [(Control.Cancel, RecordError.Cancelled), (Control.Finish, RecordError.Empty)] {
+            let got = try { record(SPEECH_RATE, 1024, { _ => answer }, { _ => })? } catch {
+                e => {
+                    assert e == expected
+                    Recording { pcm: [], rate: 0 }
+                },
+            }
+            assert got.rate == 0
+        }
+    }
+}
+
+// Silence: nothing is heard, and the microphone is never opened by a test.
+test "silence plays to the end and can be cut" (seed: u64) {
+    provide { std.sys.Host, AudioSys } {
+        if !output_available() { return }
+        let silence: Vec<u8> = Vec.filled(3200, 0)
+        assert play(SPEECH_RATE, 1, silence.view_of(), { => false })
+        let .Some(speaker) = move Speaker.open(SPEECH_RATE, 1) else { return }
+        assert speaker.write(silence.view_of())
+        let _ = speaker.flush()
+        assert !speaker.playing()
+        assert speaker.close()
+    }
+}
