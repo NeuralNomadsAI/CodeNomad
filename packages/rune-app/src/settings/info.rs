@@ -3,7 +3,7 @@ use crate::{platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
     settings::{
-        info::metadata,
+        info::{metadata, metadata_across_restart},
         server_admin::{self as server_admin_client, INSTALL_TIMEOUT},
     },
 };
@@ -61,11 +61,12 @@ fn read_meta(
             let mut delay = 2;
             let mut unchanged = std::time::Duration::ZERO;
             loop {
-                let value = metadata(&backend).await.ok();
                 if !restarting {
-                    return value.ok_or("settings.info.connectivity.loadFailed");
+                    return metadata(&backend)
+                        .await
+                        .map_err(|_| "settings.info.connectivity.loadFailed");
                 }
-                if let Some(meta) = value {
+                if let Ok(meta) = metadata_across_restart(&backend).await {
                     if expected
                         .as_ref()
                         .is_none_or(|version| meta["serverVersion"] == *version)
