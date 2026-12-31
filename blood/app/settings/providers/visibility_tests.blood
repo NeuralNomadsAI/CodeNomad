@@ -1,0 +1,95 @@
+namespace cn.app.settings.providers.visibility_tests
+
+priv fn json(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+priv fn hides(ids: str) -> std.json.Value {
+    json("{\"settings\":{\"modelVisibility\":{\"demo\":{\"hiddenModelIds\":$ids}}}}")
+}
+
+priv fn read_id(mut v: cn.app.settings.providers.Visibility) -> u64 {
+    if v.next(true) is .Some(.Read { id }) { id } else { 0 }
+}
+
+priv fn save(mut v: cn.app.settings.providers.Visibility) -> (u64, str) {
+    if v.next(true) is .Some(.Save { id, patch }) { (id, patch.encode()) } else { (0, "") }
+}
+
+priv fn loaded(move doc: std.json.Value) -> cn.app.settings.providers.Visibility {
+    let v = cn.app.settings.providers.Visibility {}
+    let id = read_id(mut v)
+    v.read_done(id, .Some(doc))
+    v
+}
+
+test "nothing is written before the document is read, nor after a failed read" {
+    let v = cn.app.settings.providers.Visibility {}
+    v.toggle("demo", "A")
+    assert !v.has_edits() && !v.hidden("demo", "A")
+    let id = read_id(mut v)
+    v.read_done(id, .None)
+    v.toggle("demo", "A")
+    assert v.load_failed && !v.has_edits()
+}
+
+test "a refused save returns to what the document holds" {
+    let v = loaded(hides("[\"old\"]"))
+    v.toggle("demo", "new")
+    assert v.hidden("demo", "new")
+    let (id, _) = save(mut v)
+    v.save_done(id, .Rejected)
+    assert v.save_failed && !v.has_edits() && v.hidden("demo", "old") && !v.hidden("demo", "new")
+}
+
+test "choices made during a save survive its confirmation and join the next one" {
+    let v = loaded(json("{\"settings\":{}}"))
+    v.toggle("demo", "a")
+    let (first, sent) = save(mut v)
+    assert sent == hides("[\"a\"]").encode()
+    v.toggle("demo", "b")
+    v.save_done(first, .Applied(json(sent)))
+    assert v.hidden("demo", "a") && v.hidden("demo", "b")
+    v.toggle("demo", "c")
+    let (second, next) = save(mut v)
+    assert next == hides("[\"a\",\"b\",\"c\"]").encode()
+    // Showing the only hidden model sends an empty list.
+    let w = loaded(hides("[\"a\"]"))
+    w.toggle("demo", "a")
+    let (_, empty) = save(mut w)
+    assert empty == hides("[]").encode()
+}
+
+test "a lost answer is settled by reading: saved, or reported and not replayed" {
+    for (document, failed, next) in [(hides("[\"A\"]"), false, "[\"A\",\"B\"]"), (json("{}"), true, "[\"B\"]")] {
+        let v = loaded(json("{}"))
+        v.toggle("demo", "A")
+        let (id, _) = save(mut v)
+        v.toggle("demo", "B")
+        v.save_done(id, .Uncertain)
+        let again = read_id(mut v)
+        v.read_done(again, .Some(document.clone()))
+        assert v.save_failed == failed
+        let (_, patch) = save(mut v)
+        assert patch == hides(next).encode()
+    }
+}
+
+test "queued choices are applied over what another window saved meanwhile" {
+    let v = loaded(json("{}"))
+    v.toggle("demo", "A")
+    let (id, _) = save(mut v)
+    v.toggle("demo", "B")
+    v.invalidate()
+    v.save_done(id, .Applied(hides("[\"A\"]")))
+    let stale = read_id(mut v)
+    v.invalidate()
+    v.read_done(stale, .Some(hides("[\"A\"]")))
+    assert !v.interactive()
+    let fresh = read_id(mut v)
+    v.read_done(fresh, .Some(hides("[\"C\"]")))
+    let (_, patch) = save(mut v)
+    assert patch == hides("[\"B\",\"C\"]").encode()
+}

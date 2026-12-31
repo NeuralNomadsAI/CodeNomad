@@ -1,0 +1,178 @@
+/// Which models of each provider the picker hides: `ui.settings.modelVisibility`.
+namespace cn.app.settings.providers
+
+/// Explicit choices only, by provider then model: a fresh read may have changed the other models.
+pub struct Visibility {
+    loaded: bool = false
+    pub load_failed: bool = false
+    pub save_failed: bool = false
+    confirmed: Map<str, Set<str>> = Map.new()
+    submitted: Map<str, Map<str, bool>> = Map.new()
+    pending: Map<str, Map<str, bool>> = Map.new()
+    /// The request in flight, and whether it saves.
+    flight: Option<(u64, bool)> = .None
+    seq: u64 = 0
+    /// Moves when the document may have changed, and the one the last read was asked at.
+    revision: u64 = 0
+    read_at: u64 = 0
+}
+
+pub enum Request {
+    Read { id: u64 }
+    Save { id: u64, patch: std.json.Value }
+}
+
+pub fn Visibility.interactive(v: Visibility) -> bool { v.loaded && !v.load_failed }
+
+pub fn Visibility.has_edits(v: Visibility) -> bool { !v.submitted.is_empty() || !v.pending.is_empty() }
+
+/// The configuration may have changed elsewhere.
+pub fn Visibility.invalidate(mut v: Visibility) { v.revision += 1 }
+
+pub fn Visibility.retry(mut v: Visibility) {
+    v.load_failed = false
+    v.save_failed = false
+    v.loaded = false
+    v.flight = .None
+}
+
+/// Opening the list reads the document again.
+pub fn Visibility.reopen(mut v: Visibility) {
+    v.save_failed = false
+    v.invalidate()
+    v.loaded = false
+    v.load_failed = false
+}
+
+priv fn choice(edits: Map<str, Map<str, bool>>, provider: str, model: str) -> Option<bool> {
+    let .Some(models) = edits.get_view(provider) else { return .None }
+    models.get_cloned(model)
+}
+
+pub fn Visibility.hidden(v: Visibility, provider: str, model: str) -> bool {
+    choice(v.pending, provider, model) ?? choice(v.submitted, provider, model)
+        ?? if v.confirmed.get_view(provider) is .Some(ids) { ids.contains(model) } else { false }
+}
+
+priv fn Visibility.set(mut v: Visibility, provider: str, model: str, hidden: bool) {
+    v.save_failed = false
+    let _ = v.pending.ensure_str(provider, Map.new())
+    let _ = v.pending.modify(provider) { mut m => m.insert(model.clone(), hidden) }
+}
+
+/// Nothing is queued before the document is read: a patch would drop what it hides.
+pub fn Visibility.toggle(mut v: Visibility, provider: str, model: str) {
+    if v.interactive() { v.set(provider, model, !v.hidden(provider, model)) }
+}
+
+/// `models` are `(provider, model)` pairs.
+pub fn Visibility.show_all(mut v: Visibility, models: [(str, str)], visible: bool) {
+    if !v.interactive() { return }
+    for m in models { v.set(m.0, m.1, !visible) }
+}
+
+/// What to send now, if anything. `open` is whether the list is on screen.
+pub fn Visibility.next(mut v: Visibility, open: bool) -> Option<Request> {
+    if !open && v.flight is .None && !v.has_edits() { return .None }
+    if v.read_at != v.revision && (v.loaded || v.load_failed) {
+        v.loaded = false
+        v.load_failed = false
+    }
+    if v.flight is .Some(_) { return .None }
+    if v.loaded && !v.pending.is_empty() {
+        let patch = v.begin_save()
+        v.seq += 1
+        v.flight = .Some((v.seq, true))
+        return .Some(.Save { id: v.seq, patch })
+    }
+    if (open || v.has_edits()) && !v.loaded && !v.load_failed {
+        v.seq += 1
+        v.flight = .Some((v.seq, false))
+        v.read_at = v.revision
+        return .Some(.Read { id: v.seq })
+    }
+    .None
+}
+
+/// The answer to a read, `.None` when it failed.
+pub fn Visibility.read_done(mut v: Visibility, id: u64, document: Option<std.json.Value>) {
+    if v.flight != .Some((id, false)) { return }
+    v.flight = .None
+    if v.read_at != v.revision { return }
+    if document is .Some(doc) { v.apply(doc) } else { v.load_failed = true }
+}
+
+pub fn Visibility.save_done(mut v: Visibility, id: u64, outcome: cn.client.settings.PatchOutcome) {
+    if v.flight != .Some((id, true)) { return }
+    v.flight = .None
+    match outcome {
+        .Applied(doc) => if v.read_at != v.revision { v.submitted = Map.new() } else { v.apply(doc) }
+        .Rejected => {
+            v.save_failed = true
+            v.submitted = Map.new()
+        }
+        // The next read says what was saved.
+        .Uncertain => v.loaded = false
+    }
+}
+
+/// Adopts the document; a choice sent and not found in it was not saved, unless a later one covers it.
+priv fn Visibility.apply(mut v: Visibility, doc: std.json.Value) {
+    let confirmed: Map<str, Set<str>> = Map.new()
+    if cn.client.at(doc, "settings.modelVisibility") is .Some(map) {
+        match map.to_owned() {
+            .Object { keys, values } => for i in 0..keys.len() {
+                let ids: Set<str> = Set.new()
+                if values[i].get_view("hiddenModelIds") is .Some(list) && list.is_array() {
+                    for j in 0..list.len() {
+                        if list.at_view(j) is .Some(x) && x.as_str() is .Some(id) { let _ = ids.insert(id.clone()) }
+                    }
+                }
+                if ids.len() > 0 { confirmed.insert(keys[i].clone(), ids) }
+            }
+            _ => ()
+        }
+    }
+    v.confirmed = confirmed
+    for provider in v.submitted.keys_view() {
+        let .Some(sent) = v.submitted.get_view(provider) else { continue }
+        for model in sent.keys_view() {
+            let saved = if v.confirmed.get_view(provider) is .Some(ids) { ids.contains(model) } else { false }
+            if choice(v.pending, provider, model) is .None && sent.get_cloned(model) != .Some(saved) {
+                v.save_failed = true
+            }
+        }
+    }
+    v.submitted = Map.new()
+    v.loaded = true
+    v.load_failed = false
+}
+
+/// The patch of the queued choices over what the document hides, only for the providers touched.
+priv fn Visibility.begin_save(mut v: Visibility) -> std.json.Value {
+    v.submitted = std.mem.take(mut v.pending)
+    let visibility = std.json.object()
+    for provider in v.submitted.keys_view() {
+        let .Some(edits) = v.submitted.get_view(provider) else { continue }
+        let ids: Vec<str> = []
+        if v.confirmed.get_view(provider) is .Some(hidden) {
+            for id in hidden.items_view() {
+                if edits.get_cloned(id) != .Some(false) { ids.push(id.clone()) }
+            }
+        }
+        for model in edits.keys_view() {
+            if edits.get_cloned(model) == .Some(true) && !ids.contains(model) { ids.push(model.clone()) }
+        }
+        ids.sort()
+        let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        for id in ids { items.push(.Str { value: id.clone() }) }
+        let entry = std.json.object()
+        entry.push("hiddenModelIds", .List { items })
+        visibility.push(provider, entry.finish())
+    }
+    let settings = std.json.object()
+    settings.push("modelVisibility", visibility.finish())
+    let patch = std.json.object()
+    patch.push("settings", settings.finish())
+    patch.finish()
+}
