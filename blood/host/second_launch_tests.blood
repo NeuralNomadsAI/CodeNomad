@@ -1,0 +1,85 @@
+namespace cn.host.second_launch
+
+fn scope_id(tag: str) -> str needs { std.sys.Clock, std.sys.Process } {
+    "test-$tag-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+}
+
+/// Retries while a freshly started owner is not serving yet.
+fn focus_soon(scope: str) -> bool needs { LaunchSys, std.tasks.Tasks } {
+    for _ in 0..100 {
+        if ask(scope) { return true }
+        pause()
+    }
+    false
+}
+
+/// The hand-over itself, without the environment a worker cannot read.
+fn ask(scope: str) -> bool needs { LaunchSys } { LaunchSys.focus(scope, "", false) }
+
+/// Long enough for a freshly started owner to be serving.
+fn pause() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(50)) ?? () }
+
+test "activation tokens are one printable word" {
+    assert usable("xdg-token_1/abc")
+    assert !usable("")
+    assert !usable("a b")
+    assert !usable("a\nb")
+}
+
+test "a launch focuses the owner only when it asks for it, and a survivor takes over" {
+    provide { std.sys.Host, std.tasks.PoolTasks, LaunchSys } {
+        let scope = scope_id("handoff")
+        assert !try_focus_existing(scope)
+        let a = Owner.open(scope) ?? fail std.NotFound {}
+        let b = Owner.open(scope) ?? fail std.NotFound {}
+        let hits_a: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        let hits_b: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        all {
+            a.serve { _ => { let _ = hits_a.fetch_add(1, .SeqCst) } },
+            {
+                pause()
+                b.serve { _ => { let _ = hits_b.fetch_add(1, .SeqCst) } }
+            },
+            {
+                pause()
+                pause()
+                // Off by default: the owner answers, but the new launch opens its own window.
+                assert !ask(scope)
+                assert hits_a.load(.SeqCst) == 0
+                a.set_focus_existing(true)
+                b.set_focus_existing(true)
+                assert focus_soon(scope)
+                assert hits_a.load(.SeqCst) == 1 && hits_b.load(.SeqCst) == 0
+                a.stop()
+                assert focus_soon(scope)
+                assert hits_a.load(.SeqCst) == 1 && hits_b.load(.SeqCst) == 1
+                b.stop()
+            },
+        }
+        assert !try_focus_existing(scope)
+        a.close()
+        b.close()
+    }
+}
+
+test "an owner that closes during the hand-over leaves the new launch alive" {
+    provide { std.sys.Host, std.tasks.PoolTasks, LaunchSys } {
+        let scope = scope_id("closing")
+        let owner = Owner.open(scope) ?? fail std.NotFound {}
+        let asked: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        owner.set_focus_existing(true)
+        all {
+            owner.serve { _ => {
+                let _ = asked.fetch_add(1, .SeqCst)
+                owner.set_focus_existing(false)
+            } },
+            {
+                pause()
+                assert !ask(scope)
+                assert asked.load(.SeqCst) == 1
+                owner.stop()
+            },
+        }
+        owner.close()
+    }
+}

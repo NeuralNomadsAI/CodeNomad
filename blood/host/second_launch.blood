@@ -1,0 +1,65 @@
+/// One owning window per scope (host-process/src/second_launch). A new launch asks it to take
+/// focus; surviving windows take over when it closes. Wire protocol and object names match the
+/// Rust hosts, so both can run side by side.
+namespace cn.host.second_launch
+
+pub shareable extern service LaunchSys {
+    fn focus(scope: [u8], token: [u8], require_token: bool) -> bool = "cnh_launch_focus"
+    fn open(scope: [u8]) -> u64 = "cnh_launch_open"
+    fn next(handle: u64, mut token: [u8], mut len: u32) -> bool = "cnh_launch_next"
+    fn done(handle: u64) = "cnh_launch_done"
+    fn focus_existing(handle: u64, on: bool) = "cnh_launch_focus_existing"
+    fn stop(handle: u64) = "cnh_launch_stop"
+    fn close(handle: u64) = "cnh_launch_close"
+}
+
+/// This window's claim on a scope. One task runs `serve`; `close` it after that task is joined.
+@derive(Copy)
+pub struct Owner {
+    priv id: u64
+}
+
+/// True only when a running window of `scope` took focus: this launch has nothing left to do.
+pub fn try_focus_existing(scope: str) -> bool needs { LaunchSys, std.sys.Env } {
+    let linux = std.os.target() is .Linux
+    let wayland = linux && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
+    let token = std.sys.Env.var("XDG_ACTIVATION_TOKEN") ?? ""
+    if !linux { token = "" }
+    if linux && !wayland && !usable(token) { token = std.sys.Env.var("DESKTOP_STARTUP_ID") ?? "" }
+    LaunchSys.focus(scope, token, wayland)
+}
+
+fn set(name: str) -> bool needs { std.sys.Env } { !(std.sys.Env.var(name) ?? "").is_empty() }
+
+/// An activation token the owner accepts.
+fn usable(token: str) -> bool {
+    if token.len() == 0 || token.len() > 512 { return false }
+    for i in 0..token.len() {
+        if token.byte(i) <= ' ' || token.byte(i) > '~' { return false }
+    }
+    true
+}
+
+pub fn Owner.open(scope: str) -> Option<Owner> needs { LaunchSys } {
+    let id = LaunchSys.open(scope)
+    if id == 0 { .None } else { .Some(Owner { id }) }
+}
+
+/// Waits for ownership, then answers launches until `stop`. `focus` brings the window to the front,
+/// with the Linux activation token when the launch had one.
+pub fn Owner.serve(o: Owner, focus: Option<str> -> ()) needs { LaunchSys } {
+    let token: Vec<u8> = Vec.filled(512, 0)
+    let len: u32 = 0
+    while LaunchSys.next(o.id, mut token, mut len) {
+        let text = std.text.from_utf8_lossy(token.view_of()[0..len.to_u64()])
+        focus(if len == 0 { .None } else { .Some(text) })
+        LaunchSys.done(o.id)
+    }
+}
+
+/// The live `focusExistingWindowOnSecondLaunch` setting; off, a new launch opens its own window.
+pub fn Owner.set_focus_existing(o: Owner, on: bool) needs { LaunchSys } { LaunchSys.focus_existing(o.id, on) }
+
+pub fn Owner.stop(o: Owner) needs { LaunchSys } { LaunchSys.stop(o.id) }
+
+pub fn Owner.close(o: Owner) needs { LaunchSys } { LaunchSys.close(o.id) }

@@ -5,16 +5,16 @@ Package {
     ffi: Ffi {
         symbols: ["cnh_*"]
         windows: Link {
-            c_sources: ["native/process.c"]
-            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE"]
-            libs: ["user32"]
+            c_sources: ["native/process.c", "native/launch_win.c"]
+            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
+            libs: ["user32", "advapi32"]
         }
         linux: Link {
-            c_sources: ["native/process.c"]
-            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_DEFAULT_SOURCE"]
+            c_sources: ["native/process.c", "native/launch_posix.c"]
+            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
         }
         macos: Link {
-            c_sources: ["native/process.c"]
+            c_sources: ["native/process.c", "native/launch_posix.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
         }
     }
