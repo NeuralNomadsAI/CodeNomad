@@ -7,11 +7,12 @@ $root = Split-Path $PSScriptRoot
 $env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\' + (Split-Path (Split-Path $root) -Leaf)
 Set-Location $root
 # Children inherit it: the user's own programs come first.
-(Get-Process -Id $PID).PriorityClass = 'BelowNormal'
+if (!$env:CN_LANDING) { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' }
 
 # One start at a time, so that each sees the memory the previous one took. A landing does not queue.
 $admit = [Threading.Mutex]::new($false, 'Local\cn-blood-admit')
 if (!$env:CN_LANDING) {
+    & "$PSScriptRoot\trim.ps1"
     try { [void]$admit.WaitOne() } catch [Threading.AbandonedMutexException] {}
     while ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt 17) { Start-Sleep 2 }
 }

@@ -1,23 +1,21 @@
-# Lands the commits of this worktree on feat/blood: test the named packages, then, one task at a time, rebase, check everything, push.
+# Lands the commits of this worktree on feat/blood: rebase, test the named packages, hand them to integrate.ps1, wait for its answer.
 # Usage: pwsh -NoProfile -File blood\tools\land.ps1 <package folder>...
 $env:GIT_EDITOR = 'false'; $env:GIT_TERMINAL_PROMPT = '0'
-$bl = "$PSScriptRoot\bl.ps1"; Set-Location (Split-Path (Split-Path $PSScriptRoot))
-function Rebase { git rebase -q feat/blood; if ($LASTEXITCODE) { 'Rebase conflict: resolve it, git rebase --continue, then run this again.'; exit 1 } }
+Set-Location (Split-Path (Split-Path $PSScriptRoot))
+$name = Split-Path $pwd -Leaf; $ref = "refs/blood/queue/$name"; $answer = "R:\cn-blood\queue\$name.txt"
 if (git status --porcelain) { 'Commit your changes first.'; exit 1 }
-Rebase
-foreach ($p in $args) { pwsh -NoProfile -File $bl test $p; if ($LASTEXITCODE) { "Tests failed: $p"; exit 1 } }
-$turn = [Threading.Mutex]::new($false, 'Local\cn-blood-land')
-try { [void]$turn.WaitOne() } catch [Threading.AbandonedMutexException] {}
-try {
-    $env:CN_LANDING = '1'
-    for ($i = 0; $i -lt 4; $i++) {
-        Rebase
-        pwsh -NoProfile -File $bl check .
-        if ($LASTEXITCODE) { 'The workspace no longer checks after the rebase.'; exit 1 }
-        git push -q . HEAD:refs/heads/feat/blood 2>$null
-        if (!$LASTEXITCODE) { "Landed $(git log --oneline -1)"; break }
+git rebase -q feat/blood
+if ($LASTEXITCODE) { 'Rebase conflict: resolve it, git rebase --continue, then run this again.'; exit 1 }
+foreach ($p in $args) { pwsh -NoProfile -File "$PSScriptRoot\bl.ps1" test $p; if ($LASTEXITCODE) { "Tests failed: $p"; exit 1 } }
+Remove-Item $answer -ErrorAction SilentlyContinue
+git update-ref $ref HEAD
+& "$PSScriptRoot\trim.ps1"
+for ($i = 0; $i -lt 300; $i++) {
+    Start-Sleep 3
+    if (Test-Path $answer) {
+        $text = [IO.File]::ReadAllText($answer); $text
+        if (!$text.StartsWith('Landed')) { exit 1 }
+        git rebase -q feat/blood; exit 0
     }
-    if ($i -eq 4) { 'feat/blood kept moving; run this again.'; exit 1 }
-} finally { $turn.ReleaseMutex() }
-git push -q origin feat/blood 2>$null
-exit 0
+}
+'Still queued: go on working, it will land without you. The answer will be in ' + $answer; exit 0
