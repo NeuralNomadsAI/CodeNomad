@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 mkdir -p out
 # Blood targets AVX2 machines by default.
 export BLOOD_CPU="${BLOOD_CPU:-x86-64-v2}"
-for target in cn.app.main:codenomad cn.server.main:codenomad-rs; do
+for target in cn.app.main.main:codenomad cn.server.main:codenomad-rs; do
   blood --no-color build "${target%:*}" -o "out/${target#*:}"
   strip "out/${target#*:}"
 done

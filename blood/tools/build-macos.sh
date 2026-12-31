@@ -9,7 +9,7 @@ name="CodeNomad Blood"
 app="out/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-for target in cn.app.main:codenomad cn.server.main:codenomad-rs; do
+for target in cn.app.main.main:codenomad cn.server.main:codenomad-rs; do
   exe="$app/Contents/MacOS/${target#*:}"
   blood --no-color build "${target%:*}" -o "$exe"
   strip -x "$exe"
