@@ -1,0 +1,46 @@
+/// The server the client's own tests talk to.
+namespace cn.client
+
+test "a call carries what its connection learned, and nothing leaks to another" {
+    let h = http.ClientHeaders.new()
+    h.set("Set-Cookie", "sid=abc; Path=/; HttpOnly")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Post, .Exact("/api/auth/login"), 200, move h, []))
+        .with_default_reply(.Ok { status: 200, body: b"{\"ok\":true}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?
+        let other = Api.open("http://127.0.0.1:4000/")?
+        assert b.base == "http://127.0.0.1:4000/" && b.conn != other.conn
+        let _ = ask(b, post("api/auth/login").json("{}"))?
+        assert bool_at(ask_json(b, get("api/meta").query("q", "a b"))?, "ok") == .Some(true)
+        let _ = ask(other, get("http://127.0.0.1:4000/api/meta"))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[1].headers.get("Cookie") == .Some("sid=abc") && sent[1].url == "http://127.0.0.1:4000/api/meta?q=a+b"
+        assert sent[2].url == "http://127.0.0.1:4000/api/meta" && !sent[2].headers.contains("Cookie") && !sent[2].headers.contains("Origin")
+        assert Api.cookies_for(b, "http://127.0.0.1:4000/x") == [("sid", "abc")]
+        assert Api.cookies_for(b, "http://127.0.0.1:4001/x").is_empty()
+    }
+}
+
+test "a refused answer keeps the server's words" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/no"), 404, "{\"error\":\"Workspace not found\"}"))
+        .with_route(http.StubRoute.err(.Get, .Exact("/late"), .Timeout(.Total)))
+        .with_route(http.StubRoute.text(.Get, .Exact("/big"), 200, "0123456789"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?
+        let e = (try ask(b, get("no"))).err() ?? .Timeout
+        assert e.status() == 404 && e.message() == .Some("Workspace not found") && !e.is_unauthorized()
+        assert (try ask(b, get("late"))) is .Err(.Timeout)
+        assert (try ask(b, get("big").max(4))) is .Err(.TooLarge { max: 4 })
+    }
+}
+
+test "only a server root is an address" {
+    for (bad) in ["ftp://a/", "http://a/x", "https://u:p@a/", "https://a/?q", "https://a/#f", "a:1", "", "https://a\\b/"] {
+        assert (try endpoint(bad)) is .Err(_)
+    }
+    assert endpoint(" https://Example.com:443 ")? == "https://example.com/"
+    assert endpoint("http://[::1]:9/")? == "http://[::1]:9/"
+    assert loopback_origin("http://127.8.0.1:3/x") == .Some("http://127.8.0.1:3") && loopback_origin("http://0.0.0.0/") is .None
+}

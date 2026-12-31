@@ -1,0 +1,32 @@
+/// Reading answers whose shape isn't trusted: a missing key and a wrong type are both `.None`.
+namespace cn.client
+
+/// The value behind a dotted path, as `at(v, "event.data.sessionID")`.
+pub fn at(v: std.json.Value, path: str) -> Option<view std.json.Value> {
+    let cur: view std.json.Value = v
+    for key in std.text.split_views(path, ".") {
+        let .Some(next) = cur.get_view(key) else { return .None }
+        cur = next
+    }
+    .Some(cur)
+}
+
+pub fn str_at(v: std.json.Value, path: str) -> Option<view str> {
+    let .Some(x) = at(v, path) else { return .None }
+    x.as_str_view()
+}
+
+pub fn u64_at(v: std.json.Value, path: str) -> Option<u64> {
+    let .Some(x) = at(v, path) else { return .None }
+    x.as_u64()
+}
+
+pub fn bool_at(v: std.json.Value, path: str) -> Option<bool> {
+    let .Some(x) = at(v, path) else { return .None }
+    x.as_bool()
+}
+
+/// Whether the text at `path` is exactly `want`.
+pub fn is_at(v: std.json.Value, path: str, want: str) -> bool { str_at(v, path) is .Some(s) && s == want }
+
+pub fn len_at(v: std.json.Value, path: str) -> u64 { if at(v, path) is .Some(x) && x.is_array() { x.len() } else { 0 } }

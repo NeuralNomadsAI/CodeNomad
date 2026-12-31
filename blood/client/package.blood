@@ -1,5 +1,8 @@
 /// CodeNomad's HTTP and event client: requests, live streams and recovery.
 Package {
     name: "cn.client"
-    caps: [.Clock, .Net, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
 }

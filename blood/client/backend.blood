@@ -1,0 +1,51 @@
+/// Where a call goes: a server, and in it a workspace and a session.
+namespace cn.client
+
+/// A saved server reached through the local one.
+@derive(Eq)
+pub struct Relay { pub base: str, pub proof: str }
+
+/// Cheap to clone and safe to hand to another task. What the connection learns (cookies, caches,
+/// identity) stays in `Api`, under `conn`.
+@derive(Eq)
+pub struct Backend {
+    /// The connection: two backends with the same number share everything it learned.
+    pub conn: u64
+    /// Ends with `/`.
+    pub base: str
+    pub workspace: str = ""
+    pub session: str = ""
+    pub directory: Option<str> = .None
+    pub client_id: str
+    pub fresh: bool = false
+    pub relay: Option<Relay> = .None
+}
+
+/// `api/workspaces/<id>/<rest>`, CodeNomad's own routes.
+pub fn Backend.api(b: Backend, rest: str) -> str { "api/workspaces/${b.workspace}/$rest" }
+
+/// `workspaces/<id>/instance/api/<rest>`, OpenCode's routes.
+pub fn Backend.instance(b: Backend, rest: str) -> str { "workspaces/${b.workspace}/instance/api/$rest" }
+
+/// The local host's base: a saved server's relay base without its `api/backends/<id>/`.
+pub fn Backend.host_base(b: Backend) -> view str {
+    if b.relay is .None { return b.base }
+    let .Ok(end) = try b.base.rfind("api/backends/") else { return b.base }
+    b.base[..end]
+}
+
+pub fn Backend.in_workspace(b: Backend, workspace: str) -> Backend {
+    Backend { workspace: workspace.clone(), session: "", directory: .None, ..b.clone() }
+}
+
+pub fn Backend.in_session(b: Backend, session: str, directory: Option<str>) -> Backend {
+    Backend { session: session.clone(), directory: directory.clone(), ..b.clone() }
+}
+
+pub fn Backend.same_session_scope(b: Backend, o: Backend) -> bool {
+    b.conn == o.conn && b.base == o.base && b.workspace == o.workspace && b.session == o.session
+}
+
+pub fn Backend.same_checkout(b: Backend, o: Backend) -> bool {
+    b.conn == o.conn && b.base == o.base && b.workspace == o.workspace && b.directory.is_some() && b.directory == o.directory
+}

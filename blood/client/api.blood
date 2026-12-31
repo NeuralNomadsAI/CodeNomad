@@ -1,0 +1,165 @@
+/// The one door to a server. Modules take `needs { Api }`, call `send` or `ask`, and never see a socket.
+namespace cn.client
+
+pub shareable service Api {
+    /// Opens a connection to a server root address. Nothing is sent yet.
+    fn open(address: str) -> Backend fails { Error };
+    /// Sends one request and reads the whole answer, whatever its status. Never follows a redirect.
+    fn send(b: Backend, r: Request) -> Reply fails { Error };
+    /// Gives this connection a cookie, as `name=value`.
+    fn set_cookie(b: Backend, cookie: str) fails { Error };
+    /// The cookies this connection would send to `url`, for a page shown in a WebView.
+    fn cookies_for(b: Backend, url: str) -> Vec<(str, str)>;
+    /// Forgets the connection.
+    fn forget(b: Backend);
+}
+
+/// Sends and requires a 2xx answer.
+pub fn ask(b: Backend, r: Request) -> Reply needs { Api } fails { Error } { Api.send(b, r)?.ok()? }
+
+pub fn ask_json(b: Backend, r: Request) -> std.json.Value needs { Api } fails { Error } { ask(b, r)?.json()? }
+
+priv struct Conn {
+    id: u64
+    origin: str
+    jar: http.CookieJar
+    /// `Origin` and `User-Agent`, for servers other than this computer's.
+    remote: bool
+}
+
+priv struct Conns { all: Vec<Conn> = [] }
+
+priv fn Conns.index(c: Conns, id: u64) -> Option<u64> { c.all.find_index { x => x.id == id } }
+
+pub layer Api.Live: Api needs { http.Client, std.sys.Clock, std.sys.Random } {
+    let conns: std.sync.Mutex<Conns> = std.sync.Mutex.new(Conns {})
+
+    fn open(address: str) -> Backend fails { Error } { open_conn(conns, address)? }
+    fn send(b: Backend, r: Request) -> Reply fails { Error } { send_live(conns, b, r)? }
+    fn set_cookie(b: Backend, cookie: str) fails { Error } {
+        let now = now_secs()
+        conns.with { mut c =>
+            if c.index(b.conn) is .Some(i) {
+                let .Ok(u) = try std.url.parse(c.all[i].origin) else { return () }
+                let _ = c.all[i].jar.store_set_cookie(u.host, "/", u.scheme == "https", cookie, now)
+            }
+        }
+    }
+    fn cookies_for(b: Backend, url: str) -> Vec<(str, str)> { cookies_of(conns, b.conn, url, now_secs()) }
+    fn forget(b: Backend) {
+        conns.with { mut c =>
+            c.all.retain { x => x.id != b.conn }
+        }
+    }
+}
+
+priv fn now_secs() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// `http://` or `https://`, a host and nothing else.
+priv fn root_url(address: str) -> std.url.Url fails { Error } {
+    let text = address.trim()
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) == 127 || text.byte(i) == '\\' { fail invalid("server root endpoint required") }
+    }
+    let u = std.url.parse(text) catch { std.Malformed { .. } => fail invalid("server root endpoint required") }
+    let plain = (u.scheme == "http" || u.scheme == "https") && !u.host.is_empty() && u.path == "/"
+    if !plain || !u.userinfo.is_empty() || u.query.is_some() || u.fragment.is_some() || text.contains("@") {
+        fail invalid("server root endpoint required")
+    }
+    u
+}
+
+/// The root address as every base is written: `https://host:port/`.
+pub fn endpoint(address: str) -> str fails { Error } { root_url(address)?.href() }
+
+/// The origin of a base on this computer: `localhost`, `127.0.0.0/8` or `[::1]`.
+pub fn loopback_origin(base: str) -> Option<str> {
+    let .Ok(u) = try std.url.parse(base) else { return .None }
+    let here = u.host == "localhost" || u.host == "[::1]" || (u.host.starts_with("127.") && is_ipv4(u.host))
+    if here && (u.scheme == "http" || u.scheme == "https") { .Some(u.origin()) } else { .None }
+}
+
+priv fn is_ipv4(host: str) -> bool {
+    for i in 0..host.len() { if host.byte(i) != '.' && !std.text.is_ascii_digit(host.byte(i)) { return false } }
+    true
+}
+
+priv fn open_conn(conns: std.sync.Mutex<Conns>, address: str) -> Backend needs { std.sys.Random } fails { Error } {
+    let u = root_url(address)?
+    let origin = u.origin()
+    let id = std.sync.next_unique_id()
+    let jar = http.CookieJar.new() catch { std.sys.IoError { .. } => fail .NotSent("random source unavailable") }
+    let conn = Conn { id, origin: origin.clone(), jar, remote: !(u.scheme == "http" && u.host == "127.0.0.1") }
+    conns.with { mut c => c.all.push(move conn) }
+    Backend { conn: id, base: "$origin/", client_id: client_id()? }
+}
+
+/// `bytes` random bytes, in hexadecimal.
+pub fn random_hex(bytes: u64) -> str needs { std.sys.Random } fails { Error } {
+    std.text.to_hex(std.sys.Random.bytes(bytes) catch { std.os.Errno { .. } => fail .NotSent("random source unavailable") })
+}
+
+pub fn client_id() -> str needs { std.sys.Random } fails { Error } { "rune-${random_hex(16)?}" }
+
+pub fn user_agent() -> str {
+    match std.os.target() {
+        .Windows => "CodeNomad (Windows)",
+        .MacOs => "CodeNomad (Macintosh)",
+        .Linux => "CodeNomad (Linux)",
+        .Wasm => "CodeNomad",
+    }
+}
+
+priv fn cookies_of(conns: std.sync.Mutex<Conns>, id: u64, url: str, now: i64) -> Vec<(str, str)> {
+    let .Ok(u) = try std.url.parse(url) else { return [] }
+    let origin = u.origin()
+    conns.with { mut c =>
+        let out: Vec<(str, str)> = []
+        if c.index(id) is .Some(i) && c.all[i].origin == origin {
+            for x in c.all[i].jar.matching_cookies(u.host, u.path, u.scheme == "https", now) { out.push((x.name.clone(), x.value.clone())) }
+        }
+        out
+    }
+}
+
+/// The request as it leaves, with what the connection adds to it.
+priv fn wire(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: i64) -> http.ClientRequest fails { Error, http.InvalidHeader } {
+    let url = if r.path.starts_with(b.base) { r.path.clone() } else { "${b.base}${r.path}" }
+    let jar = cookies_of(conns, b.conn, url, now)
+    let known = conns.with { mut c => c.index(b.conn) }
+    let .Some(i) = known else { fail .NotSent("connection closed") }
+    let (origin, remote) = conns.with { mut c => (c.all[i].origin.clone(), c.all[i].remote) }
+    let q = http.ClientRequest.new(r.method, url)
+    if remote { q = q.with_header("Origin", origin)?.with_header("User-Agent", user_agent())? }
+    if b.relay is .Some(relay) && url.starts_with(relay.base) {
+        q = q.with_header("x-codenomad-backend-authority", relay.proof)?
+        if loopback_origin(relay.base) is .Some(here) { q = q.with_header("Origin", here)? }
+    }
+    for h in r.headers { q = q.with_header(h.0, h.1)? }
+    if !jar.is_empty() { q = q.with_header("Cookie", std.text.join(["${x.0}=${x.1}" for x in jar], "; "))? }
+    q.body = r.body.clone()
+    q.with_max_response_bytes(r.limit).with_timeout(http.ClientTimeout {
+        connect_ms: r.timeout_ms, headers_ms: r.timeout_ms, total_ms: r.timeout_ms, idle_ms: r.timeout_ms,
+    })
+}
+
+priv fn send_live(conns: std.sync.Mutex<Conns>, b: Backend, r: Request) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
+    let now = now_secs()
+    let q = wire(conns, b, r, now) catch {
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => fail .NotSent("invalid header"),
+        _ => ?,
+    }
+    let answer = try http.Client.execute(q)
+    // A kept connection the server closed meanwhile fails without an answer: reads may go again once.
+    if answer is .Err(.Request { kind: .Transport { .. }, .. }) && (r.method is .Get || r.method is .Head) { answer = try http.Client.execute(q) }
+    let got = match move answer { .Ok(a) => a, .Err(e) => fail from_http(e) }
+    let set = got.headers.get_all("Set-Cookie")
+    if !set.is_empty() && (try std.url.parse(q.url)) is .Ok(u) {
+        conns.with { mut c =>
+            if c.index(b.conn) is .Some(i) && c.all[i].origin == u.origin() {
+                for x in set { let _ = c.all[i].jar.store_set_cookie(u.host, u.path, u.scheme == "https", x, now) }
+            }
+        }
+    }
+    Reply { status: got.status, headers: got.headers, body: got.body }
+}

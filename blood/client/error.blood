@@ -1,0 +1,50 @@
+/// How a call to CodeNomad fails. Every module of the client uses this one type.
+namespace cn.client
+
+@derive(Eq, Show)
+pub enum Error {
+    /// No answer: the server was not reached, or the connection ended first.
+    Offline { detail: str }
+    /// The request can't have left this computer.
+    NotSent { detail: str }
+    Timeout
+    Cancelled
+    /// The server's certificate isn't the paired one any more.
+    PinMismatch
+    /// An answer other than 2xx, with the start of its text.
+    Status { status: u16, body: str }
+    TooLarge { max: u64 }
+    /// The answer isn't what the route promises, or the request makes no sense.
+    Invalid { why: str }
+}
+
+pub fn Error.status(e: Error) -> u16 { if e is .Status { status, .. } { status } else { 0 } }
+
+pub fn Error.is_unauthorized(e: Error) -> bool { e.status() == 401 }
+
+/// The text the server gave under `error` or `message`.
+pub fn Error.message(e: Error) -> Option<str> {
+    let .Status { body, .. } = e else { return .None }
+    let .Ok(v) = try std.json.Value.parse(body) else { return .None }
+    for key in ["error", "message"] {
+        if str_at(v, key) is .Some(s) && !s.is_empty() { return .Some(s.to_owned()) }
+    }
+    .None
+}
+
+pub fn invalid(why: str) -> Error { .Invalid(why.clone()) }
+
+priv fn from_http(e: http.ClientError) -> Error {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Timeout { .. } => .Timeout,
+            .Cancelled => .Cancelled,
+            .Connect { .. } | .Dns { .. } | .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .PrivateAddress { .. } => .NotSent(e.describe()),
+            _ => .Offline(e.describe()),
+        },
+        .Response { kind, .. } => match kind {
+            .BodyTooLarge { max, .. } => .TooLarge(max),
+            _ => .Invalid(e.describe()),
+        },
+    }
+}

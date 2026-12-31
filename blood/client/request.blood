@@ -1,0 +1,90 @@
+/// Requests and answers. A path is relative to the server's base: `get("api/meta")`.
+namespace cn.client
+
+pub const REQUEST_TIMEOUT_MS: u64 = 30_000
+pub const REPLY_BYTES: u64 = 2_097_152
+
+@derive(Eq)
+pub struct Request {
+    pub method: http.Method
+    pub path: str
+    pub headers: Vec<(str, str)> = []
+    pub body: http.ClientBody = .Empty
+    pub timeout_ms: u64 = REQUEST_TIMEOUT_MS
+    /// Largest answer to accept.
+    pub limit: u64 = REPLY_BYTES
+}
+
+pub struct Reply {
+    pub status: u16
+    pub headers: http.ClientHeaders
+    pub body: Vec<u8>
+}
+
+pub fn get(path: str) -> Request { Request { method: .Get, path: path.clone() } }
+pub fn head(path: str) -> Request { Request { method: .Head, path: path.clone() } }
+pub fn post(path: str) -> Request { Request { method: .Post, path: path.clone() } }
+pub fn put(path: str) -> Request { Request { method: .Put, path: path.clone() } }
+pub fn patch(path: str) -> Request { Request { method: .Patch, path: path.clone() } }
+pub fn delete(path: str) -> Request { Request { method: .Delete, path: path.clone() } }
+
+pub fn Request.query(move r: Request, key: str, value: str) -> Request {
+    let path = r.path.clone()
+    r.path = ""
+    std.url.push_with_query(mut r.path, path, key, value)
+    r
+}
+
+pub fn Request.header(move r: Request, name: str, value: str) -> Request {
+    r.headers.push((name.clone(), value.clone()))
+    r
+}
+
+/// `r.json(v.encode())`, or the text of a `std.json.Writer`.
+pub fn Request.json(move r: Request, text: str) -> Request {
+    r.body = .Json(text.clone())
+    r
+}
+
+pub fn Request.bytes(move r: Request, move data: Vec<u8>) -> Request {
+    r.body = .Bytes(data)
+    r
+}
+
+pub fn Request.timeout(move r: Request, ms: u64) -> Request {
+    r.timeout_ms = ms
+    r
+}
+
+pub fn Request.max(move r: Request, bytes: u64) -> Request {
+    r.limit = bytes
+    r
+}
+
+pub fn Reply.is_ok(r: Reply) -> bool { r.status >= 200 && r.status < 300 }
+
+/// Fails with `Error.Status` unless the answer is 2xx.
+pub fn Reply.ok(move r: Reply) -> Reply fails { Error } {
+    if r.is_ok() { return r }
+    fail .Status { status: r.status, body: std.text.from_utf8_lossy(r.body[..std.num.min<u64>(r.body.len(), 8192)]) }
+}
+
+pub fn Reply.text(r: Reply) -> str fails { Error } {
+    std.text.from_utf8_slice(r.body) catch { std.Malformed { .. } => fail invalid("Invalid UTF-8 response") }
+}
+
+pub fn Reply.json(r: Reply) -> std.json.Value fails { Error } {
+    std.json.Value.parse_bytes(r.body) catch { e => fail invalid("Invalid JSON response: ${e.format()}") }
+}
+
+/// Decodes into a type with `@derive(std.Json)`.
+pub fn Reply.decode<T: std.Json>(r: Reply) -> T fails { Error } {
+    std.json.decode_bytes<T>(r.body) catch { e => fail invalid("Invalid JSON response: ${e.format()}") }
+}
+
+/// A path segment holding any text.
+pub fn seg(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
