@@ -102,6 +102,10 @@ pub(crate) fn show_timeline(s: &State) -> bool {
     s.settings.shared.borrow().show_timeline()
 }
 
+pub(crate) fn timeline_mask(s: &State) -> u32 {
+    s.settings.shared.borrow().timeline_mask()
+}
+
 pub(crate) fn scroll_controls_in_timeline_corner(s: &State) -> bool {
     s.settings
         .shared

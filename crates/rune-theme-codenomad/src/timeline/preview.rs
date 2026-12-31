@@ -28,9 +28,11 @@ thread_local! {
     static EXCERPT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub type HeaderIcon = &'static rune::Icon;
+
 #[derive(Clone, Copy)]
 pub struct Header<'a> {
-    pub icon: &'static rune::Icon,
+    pub icon: HeaderIcon,
     pub title: &'a str,
     pub detail: Option<&'a str>,
     pub chip: Option<&'a str>,

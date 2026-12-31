@@ -55,28 +55,39 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn transcript_preset_display(&self) -> &'static str {
-        let Some((pending, base_preset, pending_usage_exp)) = self
-            .config
-            .pending_transcript_preset(transcript_preset::saved_preset(self.transcript_settings()))
-        else {
-            return self.transcript_preset();
-        };
-        if pending != "custom" {
-            return pending;
+        self.config
+            .simulated_transcript_settings()
+            .map(|simulated| transcript_preset::selected(&simulated))
+            .unwrap_or_else(|| self.transcript_preset())
+    }
+
+    pub(in crate::settings) fn timeline_visible(&self, key: &str, pending: bool) -> bool {
+        if pending && let Some(simulated) = self.config.simulated_transcript_settings() {
+            return transcript_preset::timeline_visible(&simulated, key);
         }
-        if base_preset == "custom" {
-            return "custom";
+        transcript_preset::timeline_visible(self.transcript_settings(), key)
+    }
+
+    pub(in crate::settings) fn timeline_mask(&self) -> u32 {
+        transcript_preset::timeline_mask(transcript_preset::timeline_filters(
+            self.transcript_settings(),
+        ))
+    }
+
+    pub(in crate::settings) fn set_timeline_visibility_batch(
+        &mut self,
+        rows: impl IntoIterator<Item = (&'static str, bool)>,
+    ) {
+        if !self.transcript_ready() {
+            return;
         }
-        let usage_expansion = pending_usage_exp
-            .unwrap_or_else(|| transcript_preset::usage_expansion(self.transcript_settings()));
-        if transcript_preset::matches_named_details(
-            base_preset,
-            |row| self.transcript_mode(row, true),
-            usage_expansion,
-        ) {
-            base_preset
-        } else {
-            "custom"
+        let batch: Vec<_> = rows
+            .into_iter()
+            .filter(|&(key, on)| self.timeline_visible(key, true) != on)
+            .map(|(key, on)| (Choice::Timeline(key), if on { "true" } else { "false" }))
+            .collect();
+        if !batch.is_empty() && self.config.stage_transcript_batch(batch) {
+            self.revision += 1;
         }
     }
 

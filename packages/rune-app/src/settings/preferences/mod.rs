@@ -731,7 +731,10 @@ fn general_config(choice: Choice) -> bool {
 }
 
 fn is_transcript(choice: Choice) -> bool {
-    matches!(choice, Choice::TranscriptPreset | Choice::TranscriptRow(_))
+    matches!(
+        choice,
+        Choice::TranscriptPreset | Choice::TranscriptRow(_) | Choice::Timeline(_)
+    )
 }
 
 fn general_state(choice: Choice) -> bool {

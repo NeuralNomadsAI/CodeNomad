@@ -27,6 +27,54 @@ impl Blocks {
             .min_by(|(ka, a), (kb, b)| a.total_cmp(b).then_with(|| ka.cmp(kb)))
             .map(|(key, _)| key.clone())
     }
+
+    pub(super) fn last(&self, [_, top, _, h]: [f32; 4]) -> Option<String> {
+        if h <= 0.0 {
+            return None;
+        }
+        // Ignore a sliver of the next block entering just above the composer.
+        let line = top + h - 4.0;
+        self.0
+            .borrow_mut()
+            .retain(|_, bounds| bounds.strong_count() > 0);
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|(key, bounds)| {
+                let [_, y, _, height] = bounds.upgrade()?.get();
+                (height > 0.0 && y + height > top && y < line).then_some((key, y))
+            })
+            .max_by(|(ka, a), (kb, b)| a.total_cmp(b).then_with(|| ka.cmp(kb)))
+            .map(|(key, _)| key.clone())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bottom_selection_follows_viewport_resizes_and_ignores_clipped_rows() {
+    let blocks = Blocks::default();
+    let rows = [
+        ("above", 50.0),
+        ("first", 100.0),
+        ("last", 150.0),
+        ("next", 200.0),
+    ]
+    .map(|(id, y)| {
+        let bounds = Rc::new(rune_theme_codenomad::layout::DrawnRect::new([
+            0.0, y, 300.0, 50.0,
+        ]));
+        blocks
+            .0
+            .borrow_mut()
+            .insert(id.to_owned(), Rc::downgrade(&bounds));
+        bounds
+    });
+    let selected = |h| blocks.last([0.0, 100.0, 300.0, h]);
+    assert_eq!(selected(103.0).as_deref(), Some("last"));
+    assert_eq!(selected(108.0).as_deref(), Some("next"));
+    assert_eq!(selected(50.0).as_deref(), Some("first"));
+    drop(rows);
+    assert!(selected(108.0).is_none());
 }
 
 pub(crate) fn watch(

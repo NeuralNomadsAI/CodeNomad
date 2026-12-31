@@ -18,6 +18,7 @@ pub(in crate::settings::preferences) enum Choice {
     NewConversationPermissions,
     TranscriptPreset,
     TranscriptRow(Row),
+    Timeline(&'static str),
     LogLevel,
     SidecarsOverDirectHttps,
     OpenCodeBinary,
@@ -211,6 +212,9 @@ impl Choice {
             Self::TranscriptRow(row) => {
                 row.put(&mut patch["settings"], &snapshot["settings"], value, atomic)
             }
+            Self::Timeline(key) => {
+                patch["settings"]["timelineVisibility"][key] = json!(value == "true")
+            }
             Self::Mode => patch["appearancePreferences"]["mode"] = json!(value),
             Self::Shortcut(_)
             | Self::ShortcutReset
@@ -391,6 +395,9 @@ impl Choice {
                 &snapshot["settings"],
             ),
             Self::TranscriptRow(row) => row.confirmed(value, &snapshot["settings"]),
+            Self::Timeline(key) => {
+                snapshot["settings"]["timelineVisibility"][key] == (value == "true")
+            }
             Self::Mode => appearance["mode"] == value,
             Self::Shortcut(_)
             | Self::ShortcutReset
@@ -667,5 +674,8 @@ impl ChoiceValue {
 pub(super) type Choices = BTreeMap<Choice, ChoiceValue>;
 
 pub(super) fn is_transcript(choice: Choice) -> bool {
-    matches!(choice, Choice::TranscriptPreset | Choice::TranscriptRow(_))
+    matches!(
+        choice,
+        Choice::TranscriptPreset | Choice::TranscriptRow(_) | Choice::Timeline(_)
+    )
 }

@@ -24,7 +24,9 @@ Die **Nachrichten-Zeitleiste** zeigt die gesamte Unterhaltung. Fahren Sie mit de
 
 - Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Berechtigung.
 - Subagent-Markierungen nutzen ein dezentes Robotersymbol. Beim Überfahren einer geladenen Werkzeug- oder Subagent-Markierung erscheinen Details und verfügbare Ausgabe dieses Aufrufs.
-- Eine eingeklappte Werkzeuggruppe hat eine einzige Markierung.
+- Über das Zeitleisten-Symbol rechts in jeder Denk-, System- oder Werkzeugzeile in **Nachrichteninhalt** lassen sich die Markierungen ein- oder ausblenden. Ist die Zeile ausgeblendet oder die Zeitleiste in den Einstellungen deaktiviert, ist der Schalter deaktiviert und behält die Auswahl.
+- Benutzernachrichten, Assistentenantworten, Komprimierungen und wartende Anfragen bleiben immer auf der Zeitleiste.
+- Eine eingeklappte Werkzeuggruppe zeigt eine Markierung, wenn ein Mitglied aktiv ist; benannte Voreinstellungen halten alle aktiv, und eine Änderung wechselt zu **Benutzerdefiniert**, das die Auswahl speichert und wiederherstellt.
 - Ist die Unterhaltung zu schmal, wird die Zeitleiste ausgeblendet.
 - Um die Pfeile unter die Zeitleiste zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.
 
