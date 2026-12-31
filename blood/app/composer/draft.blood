@@ -1,0 +1,279 @@
+/// What a prompt is made of before it leaves: its text and its parts.
+namespace cn.app.composer
+
+pub const MAX_FILE: u64 = 20 * 1024 * 1024
+pub const MAX_FILES: u64 = 10
+pub const MAX_TOTAL: u64 = 20 * 1024 * 1024
+pub const MAX_PARTS: u64 = 64
+pub const MAX_PASTE: u64 = 32 * 1024 * 1024
+pub const MAX_SHELL: u64 = 128 * 1024
+/// A paste that finds no room as a part stays in the text up to this size.
+pub const MAX_INLINE: u64 = 32 * 1024
+
+@derive(Eq)
+pub enum Part {
+    /// A long paste, shown as `[pasted #id]`.
+    Pasted { id: u64, text: str }
+    Device { name: str, mime: str, bytes: Vec<u8>, token: Option<str> }
+    Project { name: str, path: str, uri: str, directory: bool }
+    Path { path: str }
+    Agent { name: str }
+    Skill { id: str, name: str }
+}
+
+@derive(Eq)
+pub struct Draft {
+    text: str = ""
+    parts: Vec<Part> = []
+    /// Stretches that mean only themselves: a pasted or quoted `@name` mentions nobody.
+    literal: Vec<Span> = []
+    shell: bool = false
+}
+
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.is_empty() && d.parts.is_empty() }
+
+/// Takes the text of the field.
+pub fn Draft.edit(mut d: Draft, text: str) {
+    d.literal = moved(d.literal, d.text, text)
+    d.text = text.clone()
+}
+
+/// The `[pasted #id]` markers that stand for a part.
+pub fn Draft.markers(d: Draft) -> Vec<(Span, u64)> {
+    let out: Vec<(Span, u64)> = []
+    for m in numbered(d.text, "pasted") { if free(m.0, d.literal) { out.push(m) } }
+    out
+}
+
+/// Pastes whose marker was deleted wait for an undo; they count for nothing.
+pub fn Draft.active(d: Draft, p: Part) -> bool {
+    let .Pasted { id, .. } = p else { return true }
+    for m in d.markers() { if m.1 == id { return true } }
+    false
+}
+
+pub fn Draft.count(d: Draft) -> u64 {
+    let n = 0u64
+    for p in d.parts { if d.active(p) { n += 1 } }
+    n
+}
+
+/// Whether the parts need a server that takes attachments.
+pub fn Draft.attaches(d: Draft) -> bool {
+    for p in d.parts { if !(p is .Pasted { .. }) { return true } }
+    false
+}
+
+/// The payload is there and within its bounds.
+pub fn Draft.sendable(d: Draft) -> bool {
+    if d.count() > MAX_PARTS { return false }
+    if d.shell { return d.command() is .Some(_) }
+    !trimmed(d.text, true, true).is_empty() || d.attaches()
+}
+
+/// Adds a part, unless it is there already or finds no room.
+pub fn Draft.attach(mut d: Draft, move p: Part) -> bool {
+    if d.count() >= MAX_PARTS { return false }
+    match p {
+        .Pasted { id, text } => {
+            let total = text.len()
+            for q in d.parts { if q is .Pasted { id: other, text: t } { if other == id { return false }; total += t.len() } }
+            if total > MAX_PASTE { return false }
+        }
+        .Device { bytes, .. } => {
+            let files = 0u64
+            let total = bytes.len()
+            for q in d.parts { if q is .Device { bytes: b, .. } { files += 1; total += b.len() } }
+            if bytes.len() > MAX_FILE || files >= MAX_FILES || total > MAX_TOTAL { return false }
+        }
+        _ => for q in d.parts { if q.same(p) { return false } }
+    }
+    d.parts.push(p)
+    true
+}
+
+priv fn Part.same(a: Part, b: Part) -> bool {
+    match (a, b) {
+        (.Project { uri: x, .. }, .Project { uri: y, .. }) => x == y
+        (.Skill { id: x, .. }, .Skill { id: y, .. }) => x == y
+        _ => a == b
+    }
+}
+
+/// How the text names a part.
+pub fn Part.tokens(p: Part) -> Vec<str> {
+    match p {
+        .Agent { name } => ["@$name"]
+        .Path { path } => ["@$path", "@${bare(path)}/"]
+        .Project { path, directory, .. } => if directory && path != "./" { ["@$path", "@${bare(path)}/"] } else { ["@$path"] }
+        .Pasted { id, .. } => ["[pasted #$id]"]
+        .Device { token, .. } => if token is .Some(t) { [t.clone()] } else { [] }
+        .Skill { .. } => []
+    }
+}
+
+priv fn bare(path: str) -> str { if path.starts_with("./") { path[2..].clone() } else { path.clone() } }
+
+/// Takes a part away, with every mention of it.
+pub fn Draft.remove(mut d: Draft, i: u64) {
+    if i >= d.parts.len() { return }
+    let tokens = d.parts[i].tokens()
+    if !(d.parts[i] is .Pasted { .. }) { let _ = d.parts.try_remove(i) }
+    for t in tokens {
+        let at = token_spans(d.text, t)
+        let k = at.len()
+        while k > 0 {
+            k -= 1
+            if free(at[k], d.literal) { d.cut(at[k]) }
+        }
+    }
+}
+
+priv fn Draft.cut(mut d: Draft, at: Span) {
+    let text = d.text[..at.a].clone()
+    text.push(d.text[at.z..])
+    d.edit(text)
+}
+
+/// Deleting next to a mention, or over it, deletes it whole and detaches it. Returns what to delete.
+pub fn Draft.unmention(mut d: Draft, sel: Span, backwards: bool) -> Option<Span> {
+    for i in 0..d.parts.len() {
+        if d.parts[i] is .Pasted { .. } { continue }
+        for t in d.parts[i].tokens() {
+            let all = token_spans(d.text, t)
+            for at in all {
+                if !free(at, d.literal) { continue }
+                let hit = if sel.a < sel.z { sel.a <= at.a && at.z <= sel.z } else if backwards { sel.a == at.z } else { sel.a == at.a }
+                if !hit { continue }
+                let gone = if sel.a < sel.z { sel } else { at }
+                // A file named elsewhere in the text stays attached.
+                let elsewhere = d.parts[i] is .Device { .. } && all.find_index({ o => !o.meets(gone) }) is .Some(_)
+                if !elsewhere { let _ = d.parts.try_remove(i) }
+                return .Some(gone)
+            }
+        }
+    }
+    .None
+}
+
+/// Turns a paste of more than three lines or 150 characters into a part. Returns what to insert.
+pub fn Draft.paste(mut d: Draft, text: str) -> str {
+    let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    if clean.count("\n") < 3 && utf16_len(clean) <= 150 { return clean }
+    let top = 0u64
+    for m in numbered(d.text, "pasted") { top = std.num.max(top, m.1) }
+    for m in numbered(clean, "pasted") { top = std.num.max(top, m.1) }
+    for p in d.parts { if p is .Pasted { id, .. } { top = std.num.max(top, id) } }
+    // A pasted marker can carry the largest number there is.
+    if top == std.u64.MAX { return clean }
+    if d.attach(.Pasted { id: top + 1, text: clean.clone() }) { "[pasted #${top + 1}]" } else { clean }
+}
+
+/// Opens a file from this computer as `[Image #1]` and the like; other files carry no mark.
+pub fn media_label(mime: str) -> Option<str> {
+    if mime.starts_with("image/") { .Some("Image") } else if mime.starts_with("audio/") { .Some("Audio") } else if mime.starts_with("video/") { .Some("Video") } else { .None }
+}
+
+pub fn Draft.next_token(d: Draft, mime: str) -> Option<str> {
+    let .Some(label) = media_label(mime) else { return .None }
+    let top = 0u64
+    for m in numbered(d.text, label) { top = std.num.max(top, m.1) }
+    for p in d.parts {
+        if p is .Device { token: .Some(t), .. } { for m in numbered(t, label) { top = std.num.max(top, m.1) } }
+    }
+    if top == std.u64.MAX { .None } else { .Some("[$label #${top + 1}]") }
+}
+
+// ---------------------------------------------------------------- what leaves
+
+priv struct Built { text: str = "", spans: Vec<Span> = [] }
+
+priv fn Built.add(mut b: Built, text: str, literal: bool) {
+    let a = b.text.len()
+    b.text.push(text)
+    if literal && !text.is_empty() { b.spans.push(Span { a, z: b.text.len() }) }
+}
+
+/// The text from byte `from`, with its pastes opened and, for a prompt, its paths resolved.
+/// `spans` are the stretches no mention may point into.
+priv fn Draft.build(d: Draft, from: u64, paths: bool, most: u64) -> Option<Built> {
+    let out = Built {}
+    let at = from
+    for k in 0..d.literal.len() + 1 {
+        let last = k == d.literal.len()
+        let lit = if last { Span { a: d.text.len(), z: d.text.len() } } else { d.literal[k] }
+        if lit.z <= from && !last { continue }
+        let a = std.num.max(lit.a, at)
+        let inline = trimmed(d.text[at..a], at == from, a == d.text.len())
+        let text = if paths { d.resolve(inline) } else { inline.to_owned() }
+        let done = 0u64
+        for m in numbered(text, "pasted") {
+            for p in d.parts {
+                if p is .Pasted { id, text: body } && id == m.1 {
+                    if out.text.len() + m.0.a - done + body.len() > most { return .None }
+                    out.add(text[done..m.0.a], false)
+                    out.add(body, true)
+                    done = m.0.z
+                }
+            }
+        }
+        out.add(text[done..], false)
+        out.add(d.text[a..lit.z], true)
+        if out.text.len() > most { return .None }
+        at = lit.z
+    }
+    .Some(out)
+}
+
+/// `@./file` and the picked `@file` become `./file`: what an agent opens as it is.
+priv fn Draft.resolve(d: Draft, text: str) -> str {
+    let out = ""
+    let done = 0u64
+    let from = 0u64
+    while std.text.find_sub_in(text, from, text.len(), "@.") is .Some(a) {
+        from = a + 2
+        if !mention_start(text, a) { continue }
+        let root: str = if from < text.len() && text.byte(from) == '/' { "." } else if next_is_blank(text, from) { "./" } else { continue }
+        out.push(text[done..a])
+        out.push(root)
+        done = from
+    }
+    out.push(text[done..])
+    for p in d.parts {
+        let path = match p { .Project { path, .. } => bare(path), .Path { path } => bare(path), _ => continue }
+        while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+        if path.is_empty() || path == "." { continue }
+        let token = "@$path"
+        let next = ""
+        let done = 0u64
+        let from = 0u64
+        while std.text.find_sub_in(out, from, out.len(), token) is .Some(a) {
+            from = a + token.len()
+            if !mention_start(out, a) || !(next_is_blank(out, from) || out.byte(from) == '/') { continue }
+            next.push(out[done..a])
+            next.push("./$path")
+            done = from
+        }
+        if done > 0 {
+            next.push(out[done..])
+            out = next
+        }
+    }
+    out
+}
+
+/// What the shell runs.
+pub fn Draft.command(d: Draft) -> Option<str> {
+    let .Some(b) = d.build(0, false, MAX_SHELL) else { return .None }
+    if b.text.is_empty() { .None } else { .Some(b.text) }
+}
+
+/// What a command gets, from byte `from` of the text.
+pub fn Draft.args(d: Draft, from: u64) -> Option<str> {
+    if from >= d.text.len() { return .Some("") }
+    let .Some(b) = d.build(from, true, MAX_PASTE) else { return .None }
+    .Some(b.text)
+}
+
+/// The prompt's whole text, as the history of prompts keeps it.
+pub fn Draft.resolved(d: Draft) -> Option<str> { d.args(0) }

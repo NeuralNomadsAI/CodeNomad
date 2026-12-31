@@ -1,0 +1,91 @@
+namespace cn.app.composer
+
+priv fn device(name: str, size: u64) -> Part { .Device { name: name.clone(), mime: "application/octet-stream", bytes: Vec.zeroed_u8(size), token: .None } }
+
+test "what is being typed at the caret" {
+    for text in ["packages/@scope/x", "user@example", "🦀 @files afterwards"] { assert query(text, text.len()) == .None }
+    let bom = "a${std.text.from_scalar(0xfeff)}@f"
+    let nel = "a${std.text.from_scalar(0x85)}@f"
+    for (text, from) in [("🦀 ask @rev", 9u64), ("🦀@src", 4), ("(@files", 1), ("@packages/@scope/x", 0), (bom, 4), (nel, 3)] {
+        assert query(text, text.len()) == .Some(.Mention { at: Span { a: from, z: text.len() } })
+    }
+    assert query("🦀 @x", 4) == .None
+    assert query("/test @name", 5) == .Some(.Command { at: Span { a: 0, z: 5 } })
+    assert query("/test @name", 11) == .Some(.Mention { at: Span { a: 6, z: 11 } })
+    assert query("/test", 0) == .None
+}
+
+test "a literal stretch follows the edits around it" {
+    let was = "say @bob now"
+    let spans: Vec<Span> = [Span { a: 4, z: 8 }]
+    assert moved(spans, was, "well, say @bob now") == [Span { a: 10, z: 14 }]
+    assert moved(spans, was, "say @bob now, please") == spans
+    assert moved(spans, was, "say @bobby now") == [Span { a: 4, z: 10 }] || moved(spans, was, "say @bobby now") == spans
+    assert moved(spans, was, "say now").is_empty()
+}
+
+test "the text of a prompt opens its pastes and resolves its paths, once" {
+    let d = Draft { parts: [
+        .Project { name: "a b", path: "./a b#%.txt", uri: "file:///p/a", directory: false }
+        .Path { path: "./doc" }
+        .Pasted { id: 1, text: "x\n@./literal [pasted #1]\ny\nz" }
+        .Agent { name: "reviewer" }
+    ] }
+    for (text, want) in [
+        ("  🦀 @reviewer @./a b#%.txt @./doc @..  ", "🦀 @reviewer ./a b#%.txt ./doc @.."),
+        ("see @doc/x and @docs", "see ./doc/x and @docs"),
+        ("before [pasted #1] after", "before x\n@./literal [pasted #1]\ny\nz after"),
+        ("[Pasted # 1 ]", "x\n@./literal [pasted #1]\ny\nz"),
+        ("[pasted #7] @.", "[pasted #7] ./"),
+    ] {
+        let one = Draft { text: text.clone(), ..d.clone() }
+        assert one.resolved() == .Some(want.clone())
+    }
+    let quoted = Draft { text: "> [pasted #1] @./x", literal: [Span { a: 0, z: 18 }], ..d.clone() }
+    assert quoted.resolved() == .Some("> [pasted #1] @./x")
+    let command = Draft { text: "/run  @./doc", ..d.clone() }
+    assert command.args(5) == .Some("./doc")
+    let shell = Draft { text: " cat @./doc [pasted #1] ", shell: true, ..d.clone() }
+    assert shell.command() == .Some("cat @./doc x\n@./literal [pasted #1]\ny\nz")
+}
+
+test "a long paste becomes one part with a number nothing else has" {
+    let d = Draft { text: "before " }
+    assert d.paste("a\r\nb") == "a\nb" && d.parts.is_empty()
+    assert d.paste("1\r\n2 [pasted #8]\r\n3\r\n4") == "[pasted #9]"
+    assert d.parts == [.Pasted { id: 9, text: "1\n2 [pasted #8]\n3\n4" }]
+    // Its marker is not in the text yet, or was undone.
+    assert d.count() == 0
+    d.edit("before [pasted #9]")
+    assert d.count() == 1
+    assert d.paste("é".repeat(150)) == "é".repeat(150) && d.paste("é".repeat(151)) == "[pasted #10]"
+}
+
+test "parts stay within their number and size" {
+    let d = Draft {}
+    assert !d.attach(device("big", MAX_FILE + 1)) && d.attach(device("full", MAX_FILE)) && !d.attach(device("one", 1))
+    assert d.attach(.Project { name: "doc", path: "./doc", uri: "file:///p/doc", directory: false })
+    assert !d.attach(.Project { name: "again", path: "./doc", uri: "file:///p/doc", directory: false })
+    let d = Draft {}
+    for _ in 0..MAX_FILES { assert d.attach(device("same", 1)) }
+    assert !d.attach(device("same", 1))
+    for i in 0..MAX_PARTS - MAX_FILES { assert d.attach(.Agent { name: "a$i" }) }
+    assert !d.attach(.Agent { name: "more" })
+}
+
+test "a mention goes whole, with its part, and a quoted one stays" {
+    let d = Draft { text: "@reviewer hi", parts: [.Agent { name: "reviewer" }] }
+    let copy = d.clone()
+    assert copy.unmention(Span { a: 9, z: 9 }, true) == .Some(Span { a: 0, z: 9 })
+    assert d.unmention(Span { a: 5, z: 5 }, true) == .None && d.parts.len() == 1
+    assert d.unmention(Span { a: 0, z: 0 }, false) == .Some(Span { a: 0, z: 9 }) && d.parts.is_empty()
+    let quoted = Draft { text: "@reviewer quoted @reviewer", parts: [.Agent { name: "reviewer" }], literal: [Span { a: 10, z: 26 }] }
+    assert quoted.unmention(Span { a: 26, z: 26 }, true) == .None
+    quoted.remove(0)
+    assert quoted.text == " quoted @reviewer" && quoted.parts.is_empty()
+    // A picture named twice stays attached when one name goes.
+    let shot = Draft { text: "[Image #1] and [Image #1]", parts: [.Device { name: "p.png", mime: "image/png", bytes: b"x", token: .Some("[Image #1]") }] }
+    assert shot.unmention(Span { a: 25, z: 25 }, true) == .Some(Span { a: 15, z: 25 }) && shot.parts.len() == 1
+    assert shot.unmention(Span { a: 0, z: 25 }, true) is .Some(_) && shot.parts.is_empty()
+    assert shot.next_token("image/png") == .Some("[Image #2]") && shot.next_token("text/plain") == .None
+}

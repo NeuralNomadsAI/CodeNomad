@@ -1,0 +1,127 @@
+/// One attempt at a time, and what becomes of it. A prompt is never lost, and never sent twice:
+/// an attempt that may have arrived holds its conversation until its own ID proves it, or until
+/// the server says it does not have it.
+namespace cn.app.composer
+
+/// Holds kept for commands of one conversation; more of them wait.
+pub const MAX_HOLDS: u64 = 24
+
+@derive(Eq, Show)
+pub enum Kind { Prompt, Slash { name: str, args: str }, Shell { command: str } }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Confirmed
+    /// The server can't have it.
+    Rejected
+    /// It may have it.
+    Unconfirmed
+}
+
+/// What left the field and has no answer yet.
+pub struct Out {
+    /// Numbers the attempt until the worker names it.
+    n: u64
+    id: str = ""
+    kind: Kind
+    draft: Draft
+    /// Its own ID was seen in the conversation.
+    seen: bool = false
+}
+
+/// An attempt which may have arrived.
+pub struct Hold {
+    id: str
+    kind: Kind
+    /// The field shows its text, untouched since.
+    own: bool
+}
+
+/// The composer of one conversation, on screen or not.
+pub struct Slot {
+    /// Empty for the one that has no conversation yet.
+    session: str
+    draft: Draft = Draft {}
+    out: Option<Out> = .None
+    holds: Vec<Hold> = []
+    failed: bool = false
+    /// Rises when the draft changes otherwise than by typing: the field reads it again.
+    reset: u64 = 0
+}
+
+pub fn Slot.held(s: Slot) -> Option<view Hold> {
+    for h in s.holds { if h.kind == .Prompt { return .Some(h) } }
+    .None
+}
+
+/// Whether what the field holds may already have been received.
+pub fn Slot.blocks(s: Slot, kind: Kind) -> bool {
+    if s.out is .Some(_) || s.held() is .Some(_) { return true }
+    if kind == .Prompt {
+        // A shell command given back, then typed as a message by leaving Shell mode.
+        for h in s.holds { if h.own && h.kind is .Shell { .. } { return true } }
+        return false
+    }
+    if s.holds.len() >= MAX_HOLDS { return true }
+    for h in s.holds { if h.kind == kind { return true } }
+    false
+}
+
+/// Takes the draft out of the field for attempt `n`.
+pub fn Slot.begin(mut s: Slot, n: u64, move kind: Kind) {
+    s.out = .Some(Out { n, kind, draft: std.mem.replace(mut s.draft, Draft {}) })
+    s.failed = false
+    s.reset += 1
+}
+
+/// The user changed the field: nothing may take it back from them any more.
+pub fn Slot.touched(mut s: Slot) {
+    s.failed = false
+    for h in mut s.holds { h.own = false }
+}
+
+/// Gives the attempt the ID its request carries.
+pub fn Slot.name(mut s: Slot, n: u64, id: str) {
+    if s.out is .Some(o) && o.n == n {
+        let .Some(o) = std.mem.replace(mut s.out, .None) else { return }
+        s.out = .Some(Out { id: id.clone(), ..o })
+    }
+}
+
+/// The answer to attempt `n`. Returns whether it was waited for.
+pub fn Slot.settle(mut s: Slot, n: u64, outcome: Outcome) -> bool {
+    if !(s.out is .Some(o) && o.n == n) { return false }
+    let .Some(o) = std.mem.replace(mut s.out, .None) else { return false }
+    let Out { id, kind, draft, seen, .. } = move o
+    if seen || outcome == .Confirmed { return true }
+    // Text typed since comes first; the sent one stays in the history of prompts.
+    let own = s.draft.is_empty()
+    if own {
+        s.draft = draft
+        s.reset += 1
+    }
+    if outcome == .Rejected { s.failed = true } else { s.holds.push(Hold { id, kind, own }) }
+    true
+}
+
+/// The conversation or its queue shows `id`, read from the server. Returns whether it settles something.
+pub fn Slot.seen(mut s: Slot, id: str) -> bool {
+    if id.is_empty() { return false }
+    let hit = false
+    if s.out is .Some(o) && o.id == id && !o.seen {
+        let .Some(o) = std.mem.replace(mut s.out, .None) else { return false }
+        s.out = .Some(Out { seen: true, ..o })
+        hit = true
+    }
+    let own = false
+    for h in s.holds { if h.id == id { hit = true; own = own || h.own } }
+    s.holds.retain { h => h.id != id }
+    if own {
+        s.draft = Draft {}
+        s.reset += 1
+    }
+    hit
+}
+
+/// The server does not have `id` and is idle: the draft is only a draft again.
+pub fn Slot.release(mut s: Slot, id: str) { s.holds.retain { h => h.id != id } }

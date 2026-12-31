@@ -1,0 +1,124 @@
+/// What the text of a prompt points at: `/command`, `@mention`, `[pasted #1]`, `[Image #1]`.
+namespace cn.app.composer
+
+/// Bytes of a text.
+@derive(Copy, Eq, Show)
+pub struct Span { a: u64, z: u64 }
+
+pub fn Span.meets(s: Span, o: Span) -> bool { s.a < o.z && o.a < s.z }
+
+pub fn free(at: Span, taken: [Span]) -> bool {
+    for t in taken { if t.meets(at) { return false } }
+    true
+}
+
+/// JavaScript's `\s`: it counts the byte order mark and not NEXT LINE.
+pub fn blank(c: u32) -> bool { c == 0xfeff || (c != 0x85 && std.text.is_whitespace(std.text.Char(c))) }
+
+priv fn next_is_blank(text: str, at: u64) -> bool { at >= text.len() || blank(std.text.scalar_at(text, at)) }
+
+pub fn trimmed(text: str, start: bool, end: bool) -> view str {
+    let a = 0u64
+    let z = text.len()
+    while start && a < z && blank(std.text.scalar_at(text, a)) { a += std.text.scalar_len(text.byte(a)) }
+    while end && z > a {
+        let p = std.text.char_start_before(text, z)
+        if !blank(std.text.scalar_at(text, p)) { break }
+        z = p
+    }
+    text[a..z]
+}
+
+/// Whether an `@` here starts a mention rather than sit inside a word, an address or a path.
+pub fn mention_start(text: str, at: u64) -> bool {
+    if at == 0 { return true }
+    let b = text.byte(at - 1)
+    !(std.text.is_ascii_alnum(b) || "_./\\:+~-".contains(std.text.from_scalar(b.to_u32())))
+}
+
+@derive(Copy, Eq, Show)
+pub enum Query { Command { at: Span }, Mention { at: Span } }
+
+/// What is being typed at the caret.
+pub fn query(text: str, caret: u64) -> Option<Query> {
+    if text.starts_with("/") && caret >= 1 {
+        let end = 1u64
+        while end < text.len() && !next_is_blank(text, end) { end += std.text.scalar_len(text.byte(end)) }
+        if caret <= end { return .Some(.Command { at: Span { a: 0, z: caret } }) }
+    }
+    let at = caret
+    while at > 0 {
+        at = std.text.char_start_before(text, at)
+        if blank(std.text.scalar_at(text, at)) { break }
+        if text.byte(at) == '@' && mention_start(text, at) { return .Some(.Mention { at: Span { a: at, z: caret } }) }
+    }
+    .None
+}
+
+/// Where `token` stands on its own. One in brackets needs no space around it.
+pub fn token_spans(text: str, token: str) -> Vec<Span> {
+    let out: Vec<Span> = []
+    if token.is_empty() { return out }
+    let bracketed = token.starts_with("[") && token.ends_with("]")
+    let from = 0u64
+    while std.text.find_sub_in(text, from, text.len(), token) is .Some(a) {
+        let z = a + token.len()
+        if bracketed || (mention_start(text, a) && next_is_blank(text, z)) { out.push(Span { a, z }) }
+        from = z
+    }
+    out
+}
+
+pub fn utf16_len(text: str) -> u64 {
+    let n = 0u64
+    for c in text.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+/// `[label #12]` markers and their numbers.
+pub fn numbered(text: str, label: str) -> Vec<(Span, u64)> {
+    let out: Vec<(Span, u64)> = []
+    let from = 0u64
+    while std.text.find_sub_in(text, from, text.len(), "]") is .Some(end) {
+        let chunk = text[from..end]
+        if (try chunk.rfind("[")) is .Ok(open) {
+            let inner = chunk[open + 1..].trim()
+            if std.text.is_char_boundary(inner, std.num.min<u64>(label.len(), inner.len())) && inner.len() > label.len()
+                && std.text.eq_ignore_ascii_case(inner[..label.len()], label) {
+                let rest = inner[label.len()..].trim()
+                if rest.starts_with("#") {
+                    let digits = rest[1..].trim()
+                    let n: Option<u64> = try std.text.parse_u64(digits)
+                    if n is .Some(n) && all_digits(digits) { out.push((Span { a: from + open, z: end + 1 }, n)) }
+                }
+            }
+        }
+        from = end + 1
+    }
+    out
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    !s.is_empty()
+}
+
+/// Spans of `was`, moved to where the same text is in `now`. One the change went through is dropped.
+pub fn moved(spans: [Span], was: str, now: str) -> Vec<Span> {
+    let short = std.num.min<u64>(was.len(), now.len())
+    let head = 0u64
+    while head < short && was.byte(head) == now.byte(head) { head += 1 }
+    let tail = 0u64
+    while tail < short - head && was.byte(was.len() - 1 - tail) == now.byte(now.len() - 1 - tail) { tail += 1 }
+    let out: Vec<Span> = []
+    for s in spans {
+        if s.z <= head { out.push(s) } else if s.a >= was.len() - tail {
+            out.push(Span { a: s.a + now.len() - was.len(), z: s.z + now.len() - was.len() })
+        } else if s.a <= head && s.z >= was.len() - tail {
+            // Edited inside: what is left of it stays literal.
+            let z = s.z + now.len() - was.len()
+            if s.a < z { out.push(Span { a: s.a, z }) }
+        }
+    }
+    out
+}

@@ -1,0 +1,141 @@
+namespace cn.app.composer
+
+priv fn typing(text: str) -> Slot { Slot { session: "ses", draft: Draft { text: text.clone(), parts: [.Device { name: "a.txt", mime: "text/plain", bytes: b"abc", token: .None }] } } }
+
+priv fn sent(text: str) -> Slot {
+    let s = typing(text)
+    s.begin(1, .Prompt)
+    s.name(1, "msg_1")
+    s
+}
+
+test "an attempt leaves the field free, and one more cannot leave before its answer" {
+    let s = sent("one")
+    assert s.draft.is_empty() && s.blocks(.Prompt)
+    assert s.settle(1, .Confirmed) && !s.blocks(.Prompt) && s.draft.is_empty() && !s.failed
+    assert !s.settle(1, .Rejected) && !s.failed
+}
+
+test "a refusal gives the text and the files back, never over newer text" {
+    let s = sent("one")
+    assert s.settle(1, .Rejected)
+    assert s.draft == typing("one").draft && s.failed && !s.blocks(.Prompt)
+    s.touched()
+    assert !s.failed
+    let s = sent("one")
+    s.draft.edit("newer")
+    s.touched()
+    assert s.settle(1, .Rejected) && s.draft.text == "newer" && s.failed
+}
+
+test "an attempt that may have arrived holds the conversation until its own ID shows up" {
+    let s = sent("one")
+    let _ = s.settle(1, .Unconfirmed)
+    assert s.draft == typing("one").draft && s.blocks(.Prompt) && !s.failed
+    assert !s.seen("msg_other") && s.blocks(.Prompt)
+    assert s.seen("msg_1") && !s.blocks(.Prompt) && s.draft.is_empty()
+}
+
+test "a late confirmation leaves what was typed since" {
+    // Typed over the text given back.
+    let s = sent("one")
+    let _ = s.settle(1, .Unconfirmed)
+    s.draft.edit("one more thing")
+    s.touched()
+    assert s.seen("msg_1") && s.draft.text == "one more thing" && !s.blocks(.Prompt)
+    // Typed before the answer, even the same words.
+    let s = sent("one")
+    s.draft.edit("one")
+    s.touched()
+    let _ = s.settle(1, .Unconfirmed)
+    assert s.seen("msg_1") && s.draft.text == "one"
+}
+
+test "the conversation's own proof wins over a later refusal or lost answer" {
+    for outcome in [Outcome.Rejected, .Unconfirmed, .Confirmed] {
+        let s = sent("one")
+        assert s.seen("msg_1")
+        // Still one at a time.
+        assert s.blocks(.Prompt)
+        let _ = s.settle(1, outcome)
+        assert s.draft.is_empty() && !s.failed && !s.blocks(.Prompt)
+    }
+}
+
+test "Keep as draft frees the text without touching it" {
+    let s = sent("one")
+    let _ = s.settle(1, .Unconfirmed)
+    s.release("msg_1")
+    assert s.draft == typing("one").draft && !s.blocks(.Prompt)
+    assert !s.seen("msg_1") && !s.draft.is_empty()
+}
+
+test "a command that may have run blocks only itself; its text cannot leave as a message" {
+    let review = Kind.Slash { name: "review", args: "src" }
+    let s = typing("/review src")
+    s.begin(1, review.clone())
+    s.name(1, "msg_1")
+    let _ = s.settle(1, .Unconfirmed)
+    assert s.blocks(review) && !s.blocks(.Slash { name: "review", args: "docs" }) && !s.blocks(.Prompt)
+    let shell = Kind.Shell { command: "make deploy" }
+    let s = Slot { session: "ses", draft: Draft { text: "make deploy", shell: true } }
+    s.begin(1, shell.clone())
+    s.name(1, "msg_1")
+    let _ = s.settle(1, .Unconfirmed)
+    assert s.draft.shell && s.blocks(shell) && s.blocks(.Prompt)
+    s.touched()
+    assert s.blocks(shell) && !s.blocks(.Prompt)
+    assert s.seen("msg_1") && s.draft.text == "make deploy" && !s.blocks(shell)
+}
+
+/// Any order of typing, sending, answers, proofs and lost answers. The server here keeps what it
+/// received: nothing may reach it twice, and what it did not get is still at hand.
+test "whatever the order, a prompt reaches the server at most once and is never lost" (seed: u64, mut t: std.Tape) {
+    let s = Slot { session: "ses" }
+    let server: Vec<str> = []
+    let history: Vec<str> = []
+    // Given up by the user, or sent before newer text took the field: the history of prompts has it.
+    let replaced: Vec<str> = []
+    let written = 0u64
+    let n = 0u64
+    // The request on its way: its text, and whether the server got it.
+    let way: Option<(str, bool)> = .None
+    for _ in 0..60 {
+        match t.pick(6) {
+            0 => {
+                written += 1
+                if !s.draft.text.is_empty() { replaced.push(s.draft.text.clone()) }
+                s.draft.edit("text $written")
+                s.touched()
+            }
+            1 => if s.draft.sendable() && !s.blocks(.Prompt) {
+                n += 1
+                let text = s.draft.text.clone()
+                s.begin(n, .Prompt)
+                s.name(n, text)
+                history.push(text.clone())
+                let got = t.pick(2) == 1
+                if got { server.push(text.clone()) }
+                way = .Some((text, got))
+            }
+            2 => if way is .Some(w) {
+                let outcome = if t.pick(2) == 1 { Outcome.Unconfirmed } else if w.1 { Outcome.Confirmed } else { Outcome.Rejected }
+                if !s.draft.is_empty() { replaced.push(w.0.clone()) }
+                let _ = s.settle(n, outcome)
+                way = .None
+            }
+            3 => for id in server { let _ = s.seen(id) }
+            4 => {
+                let free = if s.held() is .Some(h) { if server.contains(h.id.clone()) { "" } else { h.id.clone() } } else { "" }
+                if !free.is_empty() { s.release(free) }
+            }
+            _ => ()
+        }
+        for a in 0..server.len() { for b in 0..a { assert server[a] != server[b] } }
+        for text in history {
+            let there = server.contains(text.clone()) || s.draft.text == text || (s.out is .Some(o) && o.draft.text == text)
+            assert there || replaced.contains(text.clone())
+        }
+    }
+    let _ = seed
+}
