@@ -1,0 +1,53 @@
+/// The sound of this computer, as far as the Voice page needs it. The platform code that records,
+/// speaks and plays provides it; until then `Audio.Absent` says nothing can.
+namespace cn.app.settings.speech
+
+@derive(Copy, Eq, Show)
+pub enum SystemDictation { VoiceTyping, Recognizer }
+
+/// What this computer can do.
+@derive(Copy, Eq)
+pub struct Devices {
+    pub microphone: bool = false
+    pub playback: bool = false
+    /// A live conversation can capture and play at once.
+    pub live: bool = false
+    pub system_voice: bool = false
+    pub dictation: Option<SystemDictation> = .None
+    /// Hex is installed and its files verified.
+    pub hex_ready: bool = false
+}
+
+pub struct Clip { pub mime: str, pub bytes: Vec<u8> }
+
+@derive(Copy, Eq, Show)
+pub enum CaptureError { PermissionDenied, Empty, Failed }
+
+@derive(Copy, Eq, Show)
+pub struct PlayFailed {}
+
+/// The `id` of a recording or a playback is how another job ends it.
+pub service Audio {
+    fn devices() -> Devices;
+    /// Opens the microphone for mono 16-bit PCM of at most `max` bytes at `rate`, as a WAV.
+    fn record(id: u64, rate: u64, max: u64) fails { CaptureError };
+    /// Waits for the end of recording `id`. `.None` when it was cancelled.
+    fn take(id: u64) -> Option<Clip> fails { CaptureError };
+    /// Ends recording `id`, keeping its audio or not.
+    fn finish(id: u64, keep: bool);
+    /// Plays to the end, or until `halt(id)`.
+    fn play(id: u64, clip: Clip) fails { PlayFailed };
+    fn halt(id: u64);
+    /// Reads `text` with the device's own voice.
+    fn speak(text: str, language: str) -> Option<Clip>;
+}
+
+pub layer Audio.Absent: Audio {
+    fn devices() -> Devices { Devices {} }
+    fn record(id: u64, rate: u64, max: u64) fails { CaptureError } { fail .Failed }
+    fn take(id: u64) -> Option<Clip> fails { CaptureError } { .None }
+    fn finish(id: u64, keep: bool) {}
+    fn play(id: u64, clip: Clip) fails { PlayFailed } { fail PlayFailed {} }
+    fn halt(id: u64) {}
+    fn speak(text: str, language: str) -> Option<Clip> { .None }
+}

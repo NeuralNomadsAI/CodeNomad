@@ -1,0 +1,35 @@
+namespace cn.app.settings.speech
+
+priv fn route(method: http.Method, path: str, status: u16, body: str) -> http.StubRoute {
+    http.StubRoute.text(method, .Exact(path.clone()), status, body)
+}
+
+test "a missing capabilities route is not an error, and a transcription sends the recording" {
+    let stub = http.ClientStubConfig.empty()
+        .with_route(route(.Get, "/api/speech/capabilities", 404, "{}"))
+        .with_route(route(.Post, "/api/speech/transcribe", 200, "{\"text\":\"hi\"}"))
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert read_caps(b) is .Unsupported
+        assert transcribe(b, Clip { mime: "audio/wav", bytes: std.bytes.of_str("abc") }) == .Some("hi")
+        let sent = http.ClientStubCtrl.requests()
+        let body = if sent[1].body is .Json(text) { text.clone() } else { "" }
+        assert body == "{\"audioBase64\":\"YWJj\",\"mimeType\":\"audio/wav\",\"filename\":\"dictation.wav\"}"
+    }
+}
+
+test "a save whose answer is lost is settled by reading the document again" {
+    let patch = "{\"speech\":{\"sttProvider\":\"b\"}}"
+    for (stored, expected) in [("{\"speech\":{\"sttProvider\":\"b\"}}", true), ("{}", false)] {
+        let stub = http.ClientStubConfig.empty()
+            .with_route(route(.Patch, "/api/storage/config/server", 500, "{}"))
+            .with_route(route(.Get, "/api/storage/config/server", 200, stored))
+        provide { http.Client.Stub(move stub), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let outcome = patch_doc(b, .Server, std.json.Value.parse(patch)?.clone())
+            assert outcome is .Uncertain
+            let doc = read_doc(b, .Server)
+            assert (doc is .Some(d) && confirmed(std.json.Value.parse(patch)?.clone(), d)) == expected
+        }
+    }
+}

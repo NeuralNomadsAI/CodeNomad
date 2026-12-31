@@ -1,0 +1,145 @@
+/// What each picker of the page offers: only what works, and the current choice.
+namespace cn.app.settings.speech
+
+pub struct Pick {
+    pub msg: Msg
+    pub label: str
+    pub off: bool = false
+    pub current: bool = false
+}
+
+pub struct Picks {
+    pub list: Vec<Pick> = []
+    pub enabled: bool = false
+}
+
+pub const PICKERS: [str; 5] = ["engine", "reader", "mode", "format", "conversation"]
+
+pub fn State.server_ready(s: State, online: bool) -> bool {
+    online && s.doc.value is .Some(_) && !s.doc.failed
+}
+
+pub fn choices(s: State, cx: cn.app.Cx, name: str) -> Picks {
+    match name {
+        "engine" => listeners(s, cx)
+        "reader" => readers(s, cx)
+        "mode" => modes(s, cx)
+        "format" => formats(s, cx)
+        "conversation" => talkers(s, cx)
+        _ => Picks {}
+    }
+}
+
+priv fn able(p: SoundProvider, stt: bool) -> bool { if stt { p.transcribes() } else { p.reads_aloud() } }
+
+priv fn listed(p: SoundProvider, stt: bool, chosen: Option<str>) -> bool { able(p, stt) || chosen == .Some(p.id.clone()) }
+
+/// The providers able to serve a direction, and the chosen one even while it cannot: a selection is
+/// shown, never moved. Its id is empty when nothing is chosen. A name repeated, or taken by a device
+/// engine, shows its id. Each is `(id, label, unavailable)`.
+priv fn provider_choices(cx: cn.app.Cx, c: Capabilities, stt: bool, chosen: Option<str>, reserved: Vec<str>) -> Vec<(str, str, bool)> {
+    let missing = cx.theme.tr("settings.voice.notConfigured").to_owned()
+    let out: Vec<(str, str, bool)> = []
+    for i in 0..c.providers.len() {
+        let p: view SoundProvider = c.providers[i]
+        if !listed(p, stt, chosen) { continue }
+        let repeated = false
+        for j in 0..c.providers.len() {
+            if j != i && c.providers[j].name == p.name && listed(c.providers[j], stt, chosen) { repeated = true }
+        }
+        let label = p.name.clone()
+        if repeated || reserved.view_of().any({ r => r == p.name }) { label = "${p.name} (${p.id})" }
+        let off = !able(p, stt)
+        if off { label = "$label ($missing)" }
+        out.push((p.id.clone(), label, off))
+    }
+    if chosen is .None && !c.providers.is_empty() { out.push(("", missing.clone(), true)) }
+    out
+}
+
+priv fn offer(mut list: Vec<Pick>, move p: Pick) {
+    if !p.off || p.current { list.push(move p) }
+}
+
+priv fn listeners(s: State, cx: cn.app.Cx) -> Picks {
+    let online = cx.link == .Online
+    let system = cx.theme.tr(if std.os.target() is .Windows { "settings.speech.device.windowsDictation" } else { "settings.speech.device.system" }).to_owned()
+    let hex = cx.theme.tr("settings.speech.device.hex").to_owned()
+    let shown = s.shown_engine()
+    let list: Vec<Pick> = []
+    let caps: Option<Capabilities> = if online { s.caps.clone() } else { .None }
+    if caps is .Some(c) && !c.providers.is_empty() {
+        let chosen = c.stt_provider ?? ""
+        for p in provider_choices(cx, c, true, c.stt_provider.clone(), [system.clone(), hex.clone()]) {
+            offer(mut list, Pick {
+                msg: .PickListener { listener: .Provider { id: p.0.clone() } }
+                label: p.1.clone(), off: p.2, current: shown == .Api && p.0 == chosen
+            })
+        }
+    } else {
+        offer(mut list, Pick { msg: .PickListener { listener: .Server }, label: cx.theme.tr("settings.speech.device.api").to_owned(), off: !online, current: shown == .Api })
+    }
+    let ready = s.device.audio.microphone && s.device.audio.hex_ready
+    offer(mut list, Pick {
+        msg: .PickListener { listener: .Engine { engine: .Hex } }
+        label: if ready { hex } else { cx.theme.tr("settings.speech.device.hexUnavailable").to_owned() }
+        off: !ready, current: shown == .Hex
+    })
+    let has_system = s.device.audio.dictation is .Some(_)
+    if has_system || shown == .System {
+        offer(mut list, Pick { msg: .PickListener { listener: .Engine { engine: .System } }, label: system, off: !has_system, current: shown == .System })
+    }
+    // Nothing stands for a removed engine.
+    if s.device.must_choose() {
+        for i in 0..list.len() { list[i].current = false }
+    }
+    let enabled = s.device.can_change() && s.saving is .None && !list.is_empty()
+    Picks { list, enabled }
+}
+
+priv fn readers(s: State, cx: cn.app.Cx) -> Picks {
+    let online = cx.link == .Online
+    let own = s.reads_with_system()
+    let ready = s.server_ready(online)
+    let label = cx.theme.tr("settings.speech.device.system").to_owned()
+    let list: Vec<Pick> = []
+    let caps: Option<Capabilities> = if online { s.caps.clone() } else { .None }
+    if caps is .Some(c) {
+        let shown = c.tts_provider ?? ""
+        for p in provider_choices(cx, c, false, c.tts_provider.clone(), [label.clone()]) {
+            // The device's voices stand for no provider, so nothing is missing while they read.
+            if own && p.2 { continue }
+            list.push(Pick { msg: .PickReader { id: p.0.clone() }, label: p.1.clone(), off: p.2 || !ready, current: !own && p.0 == shown })
+        }
+    }
+    let system = own || ((caps is .Some(_) || s.device.loaded) && s.device.audio.system_voice)
+    if system { list.push(Pick { msg: .PickReader { id: "system" }, label, current: own }) }
+    let unavailable = !online || s.cap_failed || s.doc.failed
+    let enabled = s.saving is .None && !list.is_empty() && (ready || (unavailable && system))
+    Picks { list, enabled }
+}
+
+priv fn modes(s: State, cx: cn.app.Cx) -> Picks {
+    let saved = playback_settings(s.doc.value ?? .Null).0
+    let list: Vec<Pick> = []
+    for m in MODES { list.push(Pick { msg: .PickMode { mode: m }, label: cx.theme.tr(m.label_key()).to_owned(), current: m == saved }) }
+    Picks { list, enabled: s.writable(cx.link == .Online) }
+}
+
+priv fn formats(s: State, cx: cn.app.Cx) -> Picks {
+    let saved = playback_settings(s.doc.value ?? .Null).1
+    let list: Vec<Pick> = []
+    for f in FORMATS { list.push(Pick { msg: .PickFormat { format: f }, label: f.label(), current: f == saved }) }
+    Picks { list, enabled: s.writable(cx.link == .Online) }
+}
+
+priv fn talkers(s: State, cx: cn.app.Cx) -> Picks {
+    let list: Vec<Pick> = []
+    for e in ENGINES {
+        let works = e == .Classic || (s.device.audio.live && s.caps is .Some(c) && c.talks(e))
+        offer(mut list, Pick { msg: .PickEngine { engine: e }, label: cx.theme.tr(e.label_key()).to_owned(), off: !works, current: e == s.conv.engine })
+    }
+    let unavailable = s.conv.read_failed || s.cap_failed || s.doc.failed
+    let enabled = cx.link == .Online && s.caps is .Some(_) && s.conv.loaded && !unavailable && !s.conv.changing && s.saving is .None
+    Picks { list, enabled }
+}

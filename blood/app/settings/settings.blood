@@ -82,14 +82,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             appear(mut s, cx, mut fx)
         }
         .Close => {
-            leave(mut s)
+            leave(mut s, cx, mut fx)
             s.shown = false
             fx.act(.ClosePreferences)
         }
         .Select { section } => {
             fx.act(.ClosePopup)
             if section != s.section {
-                leave(mut s)
+                leave(mut s, cx, mut fx)
                 s.section = section
                 appear(mut s, cx, mut fx)
             }
@@ -100,8 +100,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
     }
 }
 
-priv fn leave(mut s: State) {
-    for page in s.section.pages() { leave_page(mut s, page) }
+priv fn leave(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    for page in s.section.pages() { leave_page(mut s, cx, page, mut fx) }
 }
 
 /// Tells the pages that just came on screen to read.
@@ -210,7 +210,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     popup_page(s, cx, name, mut v)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .Page { job } => work_page(move job, b, { move m => tell(.Page { msg: m }) })
         .Store { job } => cn.app.settings.preferences.work(move job, b, { move m => tell(.Store { msg: m }) })

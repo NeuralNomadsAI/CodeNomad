@@ -1,0 +1,34 @@
+/// The page inside the Settings window.
+namespace cn.app.settings.speech
+
+priv fn tell(mut r: cn.app.testing.Rig, move msg: Msg) { r.tell(0, .Settings { msg: .Page { msg: .Voice { msg } } }) }
+
+priv fn saved(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work {
+        if w.job is .Settings { job: .Page { job: .Voice { job: .Save { patch, .. } } } } { out.push(patch.encode()) }
+    }
+    out
+}
+
+test "a picker opens its list, a choice is saved, and leaving the section ends a recording" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.settings(.Voice)
+    let devices = Devices { microphone: true }
+    tell(mut r, .DeviceRead { choice: .Some(Choice { engine: .Some(.Api), revision: "" }), devices, own_voice: false })
+    let docs = r.app.own.settings.pages.voice.docs_read
+    tell(mut r, .DocRead { serial: docs, value: .Some(std.json.object().finish()) })
+    let serial = r.app.own.settings.pages.voice.caps_read
+    let caps = Capabilities { available: true, supports_stt: true, stt_configured: true }
+    tell(mut r, .CapsRead { serial, outcome: .Loaded(caps) })
+
+    let mode = cn.app.testing.page(.Voice, "voice").child("playback").child("mode-row").child("control").child("controls").child("mode")
+    r.click(mode)
+    r.click(cn.app.testing.popup(0, "settings").child("voice").child("menu").child("lines").index(1))
+    assert saved(r) == [r#"{"speech":{"playbackMode":"buffered"}}"#]
+
+    tell(mut r, .TestInput)
+    r.app.work.clear()
+    r.tell(0, .Settings { msg: .Select { section: .General } })
+    assert r.app.work.view_of().any({ w => w.job is .Settings { job: .Page { job: .Voice { job: .StopListening { keep: false, .. } } } } })
+}

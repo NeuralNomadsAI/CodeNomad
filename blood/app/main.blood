@@ -3,17 +3,20 @@ namespace cn.app.main
 
 pub fn main() -> u8 {
     provide { http.Client.Host, tls.Disabled, ui.WindowHost, cn.client.Api.Live, cn.app.Bell } {
-        let bus = cn.app.Bus.new()
-        let code = scope {
-            let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..cn.app.WORKERS { workers.push_linear(fork { bus.serve() }) }
-            let code = window(bus)
-            bus.close()
-            Vec.drain_with(move workers) { move t => let _ = std.tasks.Task.join(move t) }
+        // Workers may only read the environment's immutable snapshot.
+        provide { std.sys.Env.Snapshot } {
+            let bus = cn.app.Bus.new()
+            let code = scope {
+                let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+                for _ in 0..cn.app.WORKERS { workers.push_linear(fork { bus.serve() }) }
+                let code = window(bus)
+                bus.close()
+                Vec.drain_with(move workers) { move t => let _ = std.tasks.Task.join(move t) }
+                code
+            }
+            bus.release()
             code
         }
-        bus.release()
-        code
     }
 }
 

@@ -2,15 +2,16 @@
 namespace cn.app.settings
 
 @derive(Copy, Eq, Show)
-pub enum Page { General, Bridges }
+pub enum Page { General, Bridges, Voice }
 
-pub const PAGES: [Page; 2] = [.General, .Bridges]
+pub const PAGES: [Page; 3] = [.General, .Bridges, .Voice]
 
 /// What a section shows, top to bottom. A section with nothing is not listed.
 pub fn Section.pages(s: Section) -> Vec<Page> {
     match s {
         .General => [.General]
         .Chat => [.Bridges]
+        .Voice => [.Voice]
         _ => []
     }
 }
@@ -20,22 +21,26 @@ pub fn Page.key(p: Page) -> str {
     match p {
         .General => "general"
         .Bridges => "bridges"
+        .Voice => "voice"
     }
 }
 
 pub struct Pages {
     pub general: cn.app.settings.general.State = cn.app.settings.general.State {}
     pub bridges: cn.app.settings.bridges.State = cn.app.settings.bridges.State {}
+    pub voice: cn.app.settings.speech.State = cn.app.settings.speech.State {}
 }
 
 pub enum PageMsg {
     General { msg: cn.app.settings.general.Msg }
     Bridges { msg: cn.app.settings.bridges.Msg }
+    Voice { msg: cn.app.settings.speech.Msg }
 }
 
 pub enum PageJob {
     General { job: cn.app.settings.general.Job }
     Bridges { job: cn.app.settings.bridges.Job }
+    Voice { job: cn.app.settings.speech.Job }
 }
 
 /// Moves what a page asked for into the settings' own list; its popups carry its name.
@@ -55,6 +60,7 @@ pub fn update_page(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut out: cn.a
     match move msg {
         .General { msg } => { let f = cn.app.Fx.new<cn.app.settings.general.Msg, cn.app.settings.general.Job>(); cn.app.settings.general.update(mut s.pages.general, cx, move msg, mut f); take(mut out, move f, .General, { move m => .General { msg: m } }, { move j => .General { job: j } }) }
         .Bridges { msg } => { let f = cn.app.Fx.new<cn.app.settings.bridges.Msg, cn.app.settings.bridges.Job>(); cn.app.settings.bridges.update(mut s.pages.bridges, cx, move msg, mut f); take(mut out, move f, .Bridges, { move m => .Bridges { msg: m } }, { move j => .Bridges { job: j } }) }
+        .Voice { msg } => { let f = cn.app.Fx.new<cn.app.settings.speech.Msg, cn.app.settings.speech.Job>(); cn.app.settings.speech.update(mut s.pages.voice, cx, move msg, mut f); take(mut out, move f, .Voice, { move m => .Voice { msg: m } }, { move j => .Voice { job: j } }) }
     }
 }
 
@@ -62,14 +68,17 @@ pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut 
     match page {
         .General => { let f = cn.app.Fx.new<cn.app.settings.general.Msg, cn.app.settings.general.Job>(); cn.app.settings.general.event(mut s.pages.general, cx, e, mut f); take(mut out, move f, .General, { move m => .General { msg: m } }, { move j => .General { job: j } }) }
         .Bridges => { let f = cn.app.Fx.new<cn.app.settings.bridges.Msg, cn.app.settings.bridges.Job>(); cn.app.settings.bridges.event(mut s.pages.bridges, cx, e, mut f); take(mut out, move f, .Bridges, { move m => .Bridges { msg: m } }, { move j => .Bridges { job: j } }) }
+        .Voice => { let f = cn.app.Fx.new<cn.app.settings.speech.Msg, cn.app.settings.speech.Job>(); cn.app.settings.speech.event(mut s.pages.voice, cx, e, mut f); take(mut out, move f, .Voice, { move m => .Voice { msg: m } }, { move j => .Voice { job: j } }) }
     }
 }
 
 /// The page goes off screen: its section was left or the window closed.
-pub fn leave_page(mut s: State, page: Page) {
+pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Msg, Job>) {
     match page {
         .General => ()
         .Bridges => cn.app.settings.bridges.hide(mut s.pages.bridges)
+        // Ends a recording or a playback.
+        .Voice => update_page(mut s, cx, .Voice { msg: .Leave }, mut out)
     }
 }
 
@@ -78,6 +87,7 @@ pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         match page {
             .General => v.scope("general", { (move m: cn.app.settings.general.Msg) -> Msg => .Page { msg: .General { msg: m } } }) { mut v => cn.app.settings.general.draw(s.pages.general, cx, mut v) }
             .Bridges => v.scope("bridges", { (move m: cn.app.settings.bridges.Msg) -> Msg => .Page { msg: .Bridges { msg: m } } }) { mut v => cn.app.settings.bridges.draw(s.pages.bridges, cx, mut v) }
+            .Voice => v.scope("voice", { (move m: cn.app.settings.speech.Msg) -> Msg => .Page { msg: .Voice { msg: m } } }) { mut v => cn.app.settings.speech.draw(s.pages.voice, cx, mut v) }
         }
     }
 }
@@ -87,17 +97,19 @@ pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     for page in PAGES {
         let prefix = "${page.key()}/"
         if !name.starts_with(prefix) { continue }
-        let own: view str = name[prefix.len()..name.len()]
+        let own = name[prefix.len()..name.len()].clone()
         match page {
             .General => v.scope("general", { (move m: cn.app.settings.general.Msg) -> Msg => .Page { msg: .General { msg: m } } }) { mut v => cn.app.settings.general.popup(s.pages.general, cx, own, mut v) }
             .Bridges => v.scope("bridges", { (move m: cn.app.settings.bridges.Msg) -> Msg => .Page { msg: .Bridges { msg: m } } }) { mut v => cn.app.settings.bridges.popup(s.pages.bridges, cx, own, mut v) }
+            .Voice => v.scope("voice", { (move m: cn.app.settings.speech.Msg) -> Msg => .Page { msg: .Voice { msg: m } } }) { mut v => cn.app.settings.speech.popup(s.pages.voice, cx, own, mut v) }
         }
     }
 }
 
-pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .General { job } => cn.app.settings.general.work(move job, b, { move m => tell(.General { msg: m }) })
         .Bridges { job } => cn.app.settings.bridges.work(move job, b, { move m => tell(.Bridges { msg: m }) })
+        .Voice { job } => cn.app.settings.speech.work(move job, b, { move m => tell(.Voice { msg: m }) })
     }
 }

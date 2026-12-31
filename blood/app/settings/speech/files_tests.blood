@@ -1,0 +1,86 @@
+namespace cn.app.settings.speech
+
+priv fn put(base: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(base, "device-speech"))?
+    std.sys.Fs.write_atomic(std.path.join(base, name), std.bytes.of_str(text))?
+}
+
+priv fn stored(base: str) -> str needs { std.sys.Fs } {
+    try { read_choice(base)? } catch { e => return "$e" }
+    let c = try { read_choice(base)? } catch { _ => Choice { engine: .None, revision: "" } }
+    "${if c.engine is .Some(e) { e.name() } else { "unknown" }}:${c.revision.len()}"
+}
+
+test "a choice is written under the lock and read back; a stale revision is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base = dir.path()
+        assert stored(base) == "api:0"
+        let first = write_choice(base, .System, "")?
+        assert stored(base) == "system:36"
+        let again = try { write_choice(base, .Hex, "")? }
+        assert again is .Err(.Changed)
+        let _ = write_choice(base, .Api, first)?
+        assert stored(base) == "api:36"
+        assert std.sys.Fs.read_text(std.path.join(base, "device-speech/choice.json"))?.starts_with("{\"version\":1,\"engine\":\"api\",\"revision\":\"")
+        assert !std.sys.Fs.exists(std.path.join(base, "device-speech/choices.lock"))?
+    }
+}
+
+test "a removed engine keeps its revision so it can be replaced; anything else unreadable stays so" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base = dir.path()
+        let rev = "0123abcd-0123-4abc-8abc-0123456789ab"
+        // `system` without its mark was the removed SAPI engine.
+        put(base, "device-speech/choice.json", "{\"version\":1,\"engine\":\"system\",\"revision\":\"$rev\"}")?
+        assert stored(base) == "unknown:36"
+        let _ = write_choice(base, .Api, rev)?
+        assert stored(base) == "api:36"
+        let bad = ["{", "{\"version\":2,\"engine\":\"api\",\"revision\":\"$rev\"}", "{\"version\":1,\"engine\":\"api\",\"revision\":\"x\"}", "${" ".repeat(300)}"]
+        for text in bad {
+            put(base, "device-speech/choice.json", text)?
+            let got = try { read_choice(base)? }
+            assert got is .Err(.Unreadable)
+        }
+    }
+}
+
+test "another program's lock refuses the write" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base = dir.path()
+        put(base, "device-speech/choices.lock", "{\"pid\":1,\"token\":\"theirs\"}")?
+        let got = try { write_choice(base, .Hex, "")? }
+        assert got is .Err(.Busy)
+        assert std.sys.Fs.read_text(std.path.join(base, "device-speech/choices.lock"))?.contains("theirs")
+    }
+}
+
+test "the device's own voice is a marker file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base = dir.path()
+        assert !reads_with_system(base)
+        assert choose_system_voice(base, true) && reads_with_system(base)
+        assert !choose_system_voice(base, false) && !reads_with_system(base)
+    }
+}
+
+test "each server keeps its conversation engine, and a file that cannot be read is not overwritten" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-voice")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base = dir.path()
+        assert read_engine(base, "http://a") == .Classic
+        assert write_engine(base, "http://a", .GeminiLive) && write_engine(base, "http://b", .OpenAiRealtime)
+        assert read_engine(base, "http://a") == .GeminiLive && read_engine(base, "http://b") == .OpenAiRealtime
+        put(base, "voice-conversation-engines.json", "{ broken")?
+        assert !write_engine(base, "http://a", .Classic)
+        assert std.sys.Fs.read_text(std.path.join(base, "voice-conversation-engines.json"))? == "{ broken"
+    }
+}

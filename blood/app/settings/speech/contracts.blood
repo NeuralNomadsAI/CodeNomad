@@ -1,0 +1,240 @@
+/// The server's voice providers and capabilities, the playback choices and who reads aloud.
+namespace cn.app.settings.speech
+
+@derive(Copy, Eq, Show)
+pub enum SoundKey { Saved, Environment, Missing }
+
+/// A registered provider, as `/api/speech/capabilities` lists it. Never a key.
+@derive(Eq)
+pub struct SoundProvider {
+    pub id: str
+    pub name: str = ""
+    pub key: SoundKey = .Missing
+    /// Absent: the provider does not offer that ability.
+    pub stt_model: Option<str> = .None
+    pub tts_model: Option<str> = .None
+    pub live_model: Option<str> = .None
+    pub tts_voice: Option<str> = .None
+    pub live_voice: Option<str> = .None
+}
+
+pub fn SoundProvider.transcribes(p: SoundProvider) -> bool { p.key != .Missing && p.stt_model is .Some(_) }
+pub fn SoundProvider.reads_aloud(p: SoundProvider) -> bool { p.key != .Missing && p.tts_model is .Some(_) }
+
+pub struct Capabilities {
+    pub available: bool
+    pub supports_stt: bool = false
+    pub supports_tts: bool = false
+    pub supports_streaming_tts: bool = false
+    pub tts_formats: Vec<str> = []
+    pub streaming_tts_formats: Vec<str> = []
+    pub stt_configured: bool = false
+    pub tts_configured: bool = false
+    /// Empty when the server keeps no registry.
+    pub providers: Vec<SoundProvider> = []
+    /// Who transcribes and who reads aloud: provider ids.
+    pub stt_provider: Option<str> = .None
+    pub tts_provider: Option<str> = .None
+    /// Whether Gemini Live and OpenAI Realtime are configured; absent from a server without them.
+    pub live: Option<(bool, bool)> = .None
+    pub desktop_engine: bool = false
+}
+
+pub fn Capabilities.provider(c: Capabilities, id: str) -> Option<view SoundProvider> from { c } {
+    for i in 0..c.providers.len() {
+        if c.providers[i].id == id { return .Some(c.providers[i]) }
+    }
+    .None
+}
+
+/// Whether `engine` is configured on a server that has live conversations.
+pub fn Capabilities.talks(c: Capabilities, engine: Engine) -> bool {
+    let .Some((gemini, openai)) = c.live else { return false }
+    match engine { .Classic => false, .GeminiLive => gemini, .OpenAiRealtime => openai }
+}
+
+/// ECMAScript's `trim`: the whitespace the server removes, which keeps U+0085 and drops U+FEFF.
+pub fn js_trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        let code: u32 = c
+        let width: u64 = if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 }
+        if !js_space(code) {
+            if start == s.len() { start = at }
+            end = at + width
+        }
+        at += width
+    }
+    if start == s.len() { "" } else { s[start..end].clone() }
+}
+
+priv fn js_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+priv fn named(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = cn.client.str_at(v, key) else { return .None }
+    let t = js_trim(x.to_owned())
+    if t.is_empty() { .None } else { .Some(t) }
+}
+
+priv fn strings(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = v.get_view(key) else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(x) && x.as_str_view() is .Some(s) { out.push(s.to_owned()) }
+    }
+    out
+}
+
+priv fn flag(v: std.json.Value, key: str) -> bool { cn.client.bool_at(v, key) ?? false }
+
+priv fn providers_of(v: std.json.Value) -> Vec<SoundProvider> {
+    let out: Vec<SoundProvider> = []
+    let .Some(list) = v.get_view("soundProviders") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        let .Some(e) = list.at_view(i) else { continue }
+        let .Some(id) = named(e, "id") else { continue }
+        let name = named(e, "name") ?? id.clone()
+        let key: SoundKey = match cn.client.str_at(e, "key") ?? "" { "saved" => .Saved, "environment" => .Environment, _ => .Missing }
+        out.push(SoundProvider {
+            id, name, key
+            stt_model: named(e, "sttModel"), tts_model: named(e, "ttsModel"), live_model: named(e, "liveModel")
+            tts_voice: named(e, "ttsVoice"), live_voice: named(e, "liveVoice")
+        })
+    }
+    out
+}
+
+/// `.None` for an answer that is not a capabilities document.
+pub fn parse_capabilities(v: std.json.Value) -> Option<Capabilities> {
+    let .Some(available) = cn.client.bool_at(v, "available") else { return .None }
+    let .Some(configured) = cn.client.bool_at(v, "configured") else { return .None }
+    let live: Option<(bool, bool)> = if cn.client.at(v, "voiceConversation") is .Some(vc) && (vc.get_view("geminiLive").is_some() || vc.get_view("openaiRealtime").is_some()) {
+        .Some((cn.client.bool_at(vc, "geminiLive.configured") ?? false, cn.client.bool_at(vc, "openaiRealtime.configured") ?? false))
+    } else { .None }
+    .Some(Capabilities {
+        available
+        supports_stt: flag(v, "supportsStt")
+        supports_tts: flag(v, "supportsTts")
+        supports_streaming_tts: flag(v, "supportsStreamingTts")
+        tts_formats: strings(v, "ttsFormats")
+        streaming_tts_formats: strings(v, "streamingTtsFormats")
+        stt_configured: cn.client.bool_at(v, "sttConfigured") ?? configured
+        tts_configured: cn.client.bool_at(v, "ttsConfigured") ?? configured
+        providers: providers_of(v)
+        stt_provider: named(v, "sttProvider")
+        tts_provider: named(v, "ttsProvider")
+        live
+        desktop_engine: flag(v, "desktopVoiceConversationEngine")
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Streaming, Buffered }
+
+pub const MODES: [Mode; 2] = [.Streaming, .Buffered]
+
+pub fn Mode.name(m: Mode) -> str { match m { .Streaming => "streaming", .Buffered => "buffered" } }
+
+pub fn Mode.label_key(m: Mode) -> str {
+    match m { .Streaming => "settings.speech.playbackMode.streaming", .Buffered => "settings.speech.playbackMode.buffered" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Format { Mp3, Wav, Opus, Aac }
+
+pub const FORMATS: [Format; 4] = [.Mp3, .Wav, .Opus, .Aac]
+
+pub fn Format.name(f: Format) -> str { match f { .Mp3 => "mp3", .Wav => "wav", .Opus => "opus", .Aac => "aac" } }
+pub fn Format.label(f: Format) -> str { match f { .Mp3 => "MP3", .Wav => "WAV", .Opus => "Opus", .Aac => "AAC" } }
+
+pub fn Format.mime(f: Format) -> str {
+    match f { .Mp3 => "audio/mpeg", .Wav => "audio/wav", .Opus => "audio/ogg", .Aac => "audio/aac" }
+}
+
+/// The playback choices of `config.server.speech`.
+pub fn playback_settings(doc: std.json.Value) -> (Mode, Format) {
+    let mode: Mode = if cn.client.str_at(doc, "speech.playbackMode") is .Some(s) && s == "buffered" { .Buffered } else { .Streaming }
+    let format: Format = match cn.client.str_at(doc, "speech.ttsFormat") ?? "" { "wav" => .Wav, "opus" => .Opus, "aac" => .Aac, _ => .Mp3 }
+    (mode, format)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Support { Available, NoStreaming, BadFormat }
+
+pub fn playback_support(mode: Mode, format: Format, c: Capabilities) -> Support {
+    let name = format.name()
+    match mode {
+        .Buffered => if lacks(c.tts_formats, name) { .BadFormat } else { .Available }
+        .Streaming => if !c.supports_streaming_tts || lacks(c.streaming_tts_formats, name) { .NoStreaming } else { .Available }
+    }
+}
+
+/// A list that names formats and leaves this one out.
+priv fn lacks(list: Vec<str>, name: str) -> bool {
+    for i in 0..list.len() {
+        if std.text.eq_ignore_ascii_case(list[i], name) { return false }
+    }
+    !list.is_empty()
+}
+
+@derive(Copy, Eq, Show)
+pub enum Voice { Server, Device }
+
+/// Who reads aloud: the server's voice when it is configured, gives audio in this mode and format
+/// and this device has not chosen its own, else the device's.
+pub fn voice_of(caps: Option<Capabilities>, mode: Mode, format: Format, chosen: bool, system: bool) -> Option<Voice> {
+    let server = !chosen && caps is .Some(c) && c.available && c.supports_tts && c.tts_configured
+        && playback_support(mode, format, c) == .Available
+    if server { .Some(.Server) } else if system { .Some(.Device) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Engine { Classic, GeminiLive, OpenAiRealtime }
+
+pub const ENGINES: [Engine; 3] = [.Classic, .GeminiLive, .OpenAiRealtime]
+
+pub fn Engine.name(e: Engine) -> str {
+    match e { .Classic => "classic", .GeminiLive => "gemini-live", .OpenAiRealtime => "openai-realtime" }
+}
+
+pub fn Engine.parse(raw: str) -> Option<Engine> {
+    match raw { "classic" => .Some(.Classic), "gemini-live" => .Some(.GeminiLive), "openai-realtime" => .Some(.OpenAiRealtime), _ => .None }
+}
+
+pub fn Engine.label_key(e: Engine) -> str {
+    match e {
+        .Classic => "settings.voice.conversation.classic"
+        .GeminiLive => "settings.voice.conversation.gemini-live"
+        .OpenAiRealtime => "settings.voice.conversation.openai-realtime"
+    }
+}
+
+/// The registered provider whose key, model and voice a live engine uses.
+pub fn Engine.sound_provider(e: Engine) -> Option<str> {
+    match e { .Classic => .None, .GeminiLive => .Some("gemini"), .OpenAiRealtime => .Some("openai") }
+}
+
+/// Whether a fresh read of the server document shows every value a `speech` patch wrote.
+pub fn confirmed(want: std.json.Value, have: std.json.Value) -> bool {
+    match want {
+        .Null => have.is_null()
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let key: view str = std.buf.get(keys, i)
+                // `hasApiKey` cannot tell which key is stored.
+                if key == "apiKey" { return false }
+                let found: std.json.Value = if have.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
+                if !confirmed(std.buf.get(values, i), found) { return false }
+            }
+            true
+        }
+        _ => want.encode() == have.encode()
+    }
+}

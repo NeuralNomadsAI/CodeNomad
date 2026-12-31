@@ -1,0 +1,67 @@
+namespace cn.app.settings.speech
+
+priv fn json(text: str) -> std.json.Value { (std.json.Value.parse(text) ?? .Null).clone() }
+
+priv fn caps(text: str) -> Capabilities { parse_capabilities(json(text)) ?? Capabilities { available: false } }
+
+priv const FULL: str = "{\"available\":true,\"configured\":true,\"supportsTts\":true,\"supportsStt\":true,\"ttsFormats\":[\"mp3\",\"wav\"],\"supportsStreamingTts\":true,\"streamingTtsFormats\":[\"mp3\"]}"
+
+test "capabilities fall back to `configured`, name a provider by its id and have no live section on older servers" {
+    let c = caps("{\"available\":true,\"configured\":true,\"ttsConfigured\":false,\"soundProviders\":[{\"id\":\"a\",\"key\":\"saved\",\"sttModel\":\"m\"},{\"id\":\" \"},{\"id\":\"b\",\"name\":\"B\",\"key\":\"missing\",\"sttModel\":\"m\"}]}")
+    assert c.stt_configured && !c.tts_configured && c.live is .None && !c.desktop_engine
+    assert c.providers.len() == 2 && c.providers[0].name == "a"
+    assert c.providers[0].transcribes() && !c.providers[0].reads_aloud() && !c.providers[1].transcribes()
+    assert caps("{\"available\":true,\"configured\":false,\"voiceConversation\":{\"geminiLive\":{\"configured\":true}}}").talks(.GeminiLive)
+    assert parse_capabilities(json("{\"configured\":true}")) is .None
+}
+
+test "playback needs a listed format, and streaming needs the provider to stream" {
+    let c = caps(FULL)
+    let table: [(Mode, Format, Support); 4] = [
+        (.Buffered, .Wav, .Available), (.Buffered, .Aac, .BadFormat),
+        (.Streaming, .Mp3, .Available), (.Streaming, .Wav, .NoStreaming),
+    ]
+    for row in table { assert playback_support(row.0, row.1, c) == row.2 }
+    assert playback_support(.Buffered, .Aac, caps("{\"available\":true,\"configured\":true}")) == .Available
+    assert playback_support(.Streaming, .Mp3, caps("{\"available\":true,\"configured\":true}")) == .NoStreaming
+}
+
+test "the server's voice reads only while it can and this device has not chosen its own" {
+    let c = caps(FULL)
+    assert voice_of(.Some(c.clone()), .Streaming, .Mp3, false, true) == .Some(.Server)
+    assert voice_of(.Some(c.clone()), .Streaming, .Mp3, true, true) == .Some(.Device)
+    assert voice_of(.Some(c.clone()), .Streaming, .Wav, false, true) == .Some(.Device)
+    assert voice_of(.None, .Streaming, .Mp3, false, false) is .None
+}
+
+test "playback settings default to streaming MP3" {
+    assert playback_settings(.Null) == (.Streaming, .Mp3)
+    assert playback_settings(json("{\"speech\":{\"playbackMode\":\"buffered\",\"ttsFormat\":\"opus\"}}")) == (.Buffered, .Opus)
+}
+
+test "a lost save is confirmed only when a fresh read shows every value it wrote" {
+    let table = [
+        ("{\"speech\":{\"ttsFormat\":\"wav\"}}", "{\"speech\":{\"ttsFormat\":\"wav\",\"x\":1}}", true),
+        ("{\"speech\":{\"ttsFormat\":\"wav\"}}", "{\"speech\":{\"ttsFormat\":\"mp3\"}}", false),
+        ("{\"soundProviders\":{\"a\":{\"ttsVoice\":null}}}", "{\"soundProviders\":{\"a\":{}}}", true),
+        ("{\"soundProviders\":{\"a\":{\"ttsVoice\":null}}}", "{\"soundProviders\":{\"a\":{\"ttsVoice\":\"v\"}}}", false),
+        // The server never shows a key.
+        ("{\"speech\":{\"apiKey\":\"k\"}}", "{\"speech\":{\"apiKey\":\"k\"}}", false),
+    ]
+    for row in table { assert confirmed(json(row.0), json(row.1)) == row.2 }
+}
+
+test "a typed voice survives a refresh, follows the server once saved, and blank restores the default" {
+    let d = Draft {}
+    d.sync("a", "alloy")
+    assert d.text == "alloy" && !d.dirty() && d.patch("ttsVoice") is .None
+    d.text = " nova "
+    d.sync("a", "alloy")
+    assert d.text == " nova " && (d.patch("ttsVoice") ?? .Null).encode() == "{\"soundProviders\":{\"a\":{\"ttsVoice\":\"nova\"}}}"
+    d.sync("a", "nova")
+    assert d.text == "nova" && !d.dirty()
+    d.text = "  "
+    assert (d.patch("liveVoice") ?? .Null).encode() == "{\"soundProviders\":{\"a\":{\"liveVoice\":null}}}"
+    d.sync("b", "echo")
+    assert d.text == "echo"
+}

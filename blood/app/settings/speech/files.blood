@@ -1,0 +1,223 @@
+/// This device's own voice choices, under the application's data folder: `device-speech/choice.json`
+/// with its `choices.lock`, the `device-speech/read-with-system` marker and the conversation engines.
+namespace cn.app.settings.speech
+
+const MAX_CHOICE_BYTES: u64 = 256
+const LOCK: str = "choices.lock"
+const LOCK_STALE_NS: i64 = 15_000_000_000
+
+/// The folder device preferences live under, or `.None` when the environment names no usable one.
+pub fn data_base() -> Option<str> needs { std.sys.Env } {
+    let root = match std.os.target() {
+        .Windows => env("APPDATA") ?? under(env("USERPROFILE"), "AppData/Roaming")
+        .MacOs => under(env("HOME"), "Library/Application Support")
+        _ => {
+            let set = env("XDG_CONFIG_HOME") ?? ""
+            if std.path.is_abs(set) { set } else { under(env("HOME"), ".config") }
+        }
+    }
+    if root.is_empty() { .None } else { .Some(cn.app.platform.join(root, cn.app.platform.DATA_FOLDER)) }
+}
+
+priv fn env(name: str) -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(name) }
+
+priv fn under(home: Option<str>, tail: str) -> str {
+    if home is .Some(h) { std.path.join(h, tail) } else { "" }
+}
+
+/// The engine of this device's dictation.
+@derive(Copy, Eq, Show)
+pub enum Dictation { Api, Hex, System }
+
+pub fn Dictation.name(d: Dictation) -> str { match d { .Api => "api", .Hex => "hex", .System => "system" } }
+
+/// What `choice.json` says. `engine` is `.None` for an engine this version does not know.
+pub struct Choice {
+    pub engine: Option<Dictation>
+    /// Empty only while there is no file.
+    pub revision: str
+}
+
+/// Why a choice cannot be read or written.
+@derive(Eq, Show)
+pub enum ChoiceError {
+    /// The file is unreadable or not a choice: nothing may be uploaded on its account.
+    Unreadable
+    /// Another program holds `choices.lock`.
+    Busy
+    /// The choice changed since it was read.
+    Changed
+}
+
+priv fn valid_revision(r: str) -> bool {
+    if r.len() != 36 { return false }
+    for i in 0..r.len() {
+        let c = r.byte(i)
+        if !(c >= 'a' && c <= 'f') && !(c >= '0' && c <= '9') && c != '-' { return false }
+    }
+    true
+}
+
+fn choice_path(base: str) -> str { std.path.join(std.path.join(base, "device-speech"), "choice.json") }
+
+/// A missing file is no choice. A symlink, an oversized or a malformed file fails.
+pub fn read_choice(base: str) -> Choice needs { std.sys.Fs } fails { ChoiceError } {
+    let bytes: Option<str> = try {
+        .Some(std.sys.Fs.read_regular_bounded_nofollow(choice_path(base), MAX_CHOICE_BYTES)?.to_str()?)
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        _ => fail .Unreadable
+    }
+    let .Some(text) = bytes else { return Choice { engine: .Some(.Api), revision: "" } }
+    let v = std.json.Value.parse(text) catch { _ => fail .Unreadable }
+    if cn.client.u64_at(v, "version") != .Some(1) { fail .Unreadable }
+    let .Some(revision) = cn.client.str_at(v, "revision") else { fail .Unreadable }
+    if !valid_revision(revision.to_owned()) { fail .Unreadable }
+    let .Some(engine) = cn.client.str_at(v, "engine") else { fail .Unreadable }
+    // `system` also named the removed SAPI engine, saved without this mark.
+    let marked = cn.client.bool_at(v, "systemDictation") == .Some(true)
+    let known: Option<Dictation> = if engine == "api" { .Some(.Api) }
+        else if engine == "hex" { .Some(.Hex) }
+        else if engine == "system" && marked { .Some(.System) }
+        else { .None }
+    Choice { engine: known, revision: revision.to_owned() }
+}
+
+/// A random UUID v4, as the desktop applications write revisions and lock tokens.
+pub fn uuid() -> str needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => [] }
+    let out = ""
+    let hex = "0123456789abcdef"
+    for i in 0u64..16 {
+        let x: u8 = b.get(i) ?? 0
+        if i == 6 { x = (x & 0x0f) | 0x40 }
+        if i == 8 { x = (x & 0x3f) | 0x80 }
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        let hi = (x >> 4).to_u64()
+        let lo = (x & 15).to_u64()
+        out.push(hex[hi..hi + 1])
+        out.push(hex[lo..lo + 1])
+    }
+    out
+}
+
+priv fn create_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+/// Takes `choices.lock` in `dir`, taking over one older than 15 seconds. Answers its token.
+pub fn lock_choices(dir: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { ChoiceError } {
+    let path = std.path.join(dir, LOCK)
+    let token = uuid()
+    let body = "{\"pid\":${std.sync.next_unique_id()},\"token\":\"$token\"}"
+    for _ in 0..2 {
+        let made = try { create_new(path, std.bytes.of_str(body))?; true } catch {
+            std.sys.IoError { kind: .Exists, .. } => false
+            _ => fail .Unreadable
+        }
+        if made { return token }
+        break_stale(dir, path)?
+    }
+    fail .Busy
+}
+
+priv fn break_stale(dir: str, path: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { ChoiceError } {
+    let modified: Option<i64> = try { .Some(std.sys.Fs.stat(path)?.modified.ns) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        _ => fail .Unreadable
+    }
+    let .Some(at) = modified else { return }
+    if std.sys.Clock.wall().ns - at <= LOCK_STALE_NS { fail .Busy }
+    let .Ok(seen) = try std.sys.Fs.read(path) else { return }
+    let aside = std.path.join(dir, "$LOCK.stale-${uuid()}")
+    if (try std.sys.Fs.rename(path, aside)) is .Err(_) { return }
+    let .Ok(moved) = try std.sys.Fs.read(aside) else { return }
+    if moved.view_of() == seen.view_of() {
+        let _ = try std.sys.Fs.remove(aside)
+        return
+    }
+    // Another holder replaced the lock between the read and the rename: put it back.
+    let _ = try std.sys.Fs.rename(aside, path)
+    fail .Busy
+}
+
+/// Removes the lock while it is still ours.
+pub fn unlock_choices(dir: str, token: str) needs { std.sys.Fs } {
+    let path = std.path.join(dir, LOCK)
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return }
+    let .Ok(v) = try std.json.Value.parse(text) else { return }
+    if cn.client.str_at(v, "token") is .Some(t) && t == token { let _ = try std.sys.Fs.remove(path) }
+}
+
+/// Replaces the choice read at revision `expected`. Answers the new revision.
+pub fn write_choice(base: str, engine: Dictation, expected: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { ChoiceError } {
+    let dir = std.path.join(base, "device-speech")
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail .Unreadable }
+    let token = lock_choices(dir)?
+    defer unlock_choices(dir, token)
+    if read_choice(base)?.revision != expected { fail .Changed }
+    let revision = uuid()
+    let mark = if engine == .System { ",\"systemDictation\":true" } else { "" }
+    let body = "{\"version\":1,\"engine\":\"${engine.name()}\",\"revision\":\"$revision\"$mark}"
+    replace_file(choice_path(base), "$revision", body) catch { std.sys.IoError { .. } => fail .Unreadable }
+    revision
+}
+
+/// Writes `body` beside `path`, then renames it over.
+priv fn replace_file(path: str, tag: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.$tag.tmp"
+    errdefer std.sys.Fs.remove(tmp) catch { _ => () }
+    create_new(tmp, std.bytes.of_str(body))?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+priv fn marker(base: str) -> str { std.path.join(std.path.join(base, "device-speech"), "read-with-system") }
+
+/// Whether this device chose its own voices to read.
+pub fn reads_with_system(base: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(marker(base)) catch { _ => false } }
+
+/// Keeps the choice. One that cannot be written is not taken: answers what now holds.
+pub fn choose_system_voice(base: str, system: bool) -> bool needs { std.sys.Fs } {
+    let path = marker(base)
+    try {
+        if system {
+            std.sys.Fs.make_dir_all(std.path.join(base, "device-speech"))?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(""))?
+        } else {
+            std.sys.Fs.remove(path)?
+        }
+    } catch { std.sys.IoError { .. } => () }
+    reads_with_system(base)
+}
+
+priv fn engines_path(base: str) -> str { std.path.join(base, "voice-conversation-engines.json") }
+
+priv fn engines(base: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    try {
+        let v = std.json.Value.parse(std.sys.Fs.read_text(engines_path(base))?)?
+        if v.is_object() { .Some(v.clone()) } else { .None }
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .Some(std.json.object().finish())
+        _ => .None
+    }
+}
+
+/// The conversation engine chosen here for the server at `origin`.
+pub fn read_engine(base: str, origin: str) -> Engine needs { std.sys.Fs } {
+    let .Some(all) = engines(base) else { return .Classic }
+    let .Some(name) = cn.client.str_at(all, origin) else { return .Classic }
+    Engine.parse(name.to_owned()) ?? .Classic
+}
+
+/// Keeps every other server's choice. A file that cannot be read is left as it is.
+pub fn write_engine(base: str, origin: str, engine: Engine) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let .Some(all) = engines(base) else { return false }
+    cn.client.value.set(mut all, origin, .Str(engine.name()))
+    try {
+        std.sys.Fs.make_dir_all(base)?
+        replace_file(engines_path(base), uuid(), all.encode())?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

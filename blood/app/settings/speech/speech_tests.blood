@@ -1,0 +1,138 @@
+namespace cn.app.settings.speech
+
+priv fn backend() -> cn.client.Backend { cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" } }
+
+priv fn cx() -> cn.app.Cx {
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), backend: .Some(backend()), link: .Online }
+}
+
+priv fn say(mut s: State, move msg: Msg) -> Vec<Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), move msg, mut fx)
+    let cn.app.Fx { jobs, .. } = move fx
+    jobs
+}
+
+priv fn hear(mut s: State, c: cn.app.Cx, e: cn.app.Event) -> Vec<Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut s, c, e, mut fx)
+    let cn.app.Fx { jobs, .. } = move fx
+    jobs
+}
+
+priv fn answered() -> Capabilities {
+    let text = "{\"available\":true,\"configured\":true,\"supportsStt\":true,\"supportsTts\":true,\"sttProvider\":\"a\",\"ttsProvider\":\"a\",\"soundProviders\":[{\"id\":\"a\",\"name\":\"Voice\",\"key\":\"saved\",\"sttModel\":\"m\",\"ttsModel\":\"t\",\"ttsVoice\":\"alloy\"},{\"id\":\"b\",\"name\":\"Voice\",\"key\":\"saved\",\"sttModel\":\"m\",\"ttsModel\":\"t\"},{\"id\":\"c\",\"name\":\"Off\",\"key\":\"missing\",\"sttModel\":\"m\"}],\"voiceConversation\":{\"geminiLive\":{\"configured\":false}}}"
+    parse_capabilities(std.json.Value.parse(text) ?? .Null) ?? Capabilities { available: false }
+}
+
+/// Shown, with the device, both documents and the capabilities read.
+priv fn loaded() -> State {
+    let s = State {}
+    let _ = hear(mut s, cx(), .Online)
+    let devices = Devices { microphone: true, playback: true, system_voice: true }
+    let _ = say(mut s, .DeviceRead { choice: .Some(Choice { engine: .Some(.Api), revision: "" }), devices, own_voice: false })
+    let docs = s.docs_read
+    let _ = say(mut s, .DocRead { serial: docs, value: .Some(std.json.object().finish()) })
+    let caps = s.caps_read
+    let _ = say(mut s, .CapsRead { serial: caps, outcome: .Loaded(answered()) })
+    s
+}
+
+priv fn labels(s: State, name: str) -> Vec<str> { [p.label.clone() for p in choices(s, cx(), name).list] }
+
+test "coming on screen reads this device, the document and the capabilities, then the conversation engine" {
+    let s = State {}
+    let jobs = hear(mut s, cx(), .Online)
+    assert jobs.len() == 3 && jobs[0] is .ReadDevice && jobs[1] is .ReadDoc { .. } && jobs[2] is .ReadCaps { .. }
+    let caps = s.caps_read
+    let jobs = say(mut s, .CapsRead { serial: caps, outcome: .Loaded(answered()) })
+    assert jobs.len() == 1 && jobs[0] is .ReadEngine { desktop: false, .. }
+}
+
+test "only providers that work are offered; a repeated name shows its id" {
+    let s = loaded()
+    assert labels(s, "engine") == ["Voice (a)", "Voice (b)"]
+    assert labels(s, "reader") == ["Voice (a)", "Voice (b)", "System"]
+    assert labels(s, "conversation") == ["Dictation and playback"]
+    assert s.voice.text == "alloy"
+}
+
+test "the device moves to another provider only once the server has saved it" {
+    for ok in [true, false] {
+        let s = loaded()
+        let jobs = say(mut s, .PickListener { listener: .Provider { id: "b" } })
+        assert jobs.len() == 1 && jobs[0] is .Save { card: .Dictation, .. }
+        let binding = s.binding
+        let jobs = say(mut s, .Saved { binding, card: .Dictation, doc: .None, ok })
+        assert jobs.view_of().any({ j => j is .ReadCaps { .. } }) == ok
+        assert (s.save_failed == .Some(.Dictation)) == !ok
+    }
+}
+
+test "the device's voices are this device's choice; a playback provider is the server's" {
+    let s = loaded()
+    let jobs = say(mut s, .PickReader { id: "system" })
+    assert jobs.len() == 1 && jobs[0] is .OwnVoice { on: true }
+    let jobs = say(mut s, .PickReader { id: "b" })
+    assert jobs[0] is .Save { card: .Playback, .. }
+    let binding = s.binding
+    let jobs = say(mut s, .Saved { binding, card: .Playback, doc: .None, ok: true })
+    assert jobs[0] is .OwnVoice { on: false }
+}
+
+test "mode and format are saved one at a time" {
+    let s = loaded()
+    let jobs = say(mut s, .PickMode { mode: .Buffered })
+    assert jobs[0] is .Save { card: .Options, patch, .. } && patch.encode() == "{\"speech\":{\"playbackMode\":\"buffered\"}}"
+    assert say(mut s, .PickFormat { format: .Wav }).is_empty()
+}
+
+test "a server without speech routes is not asked again until it reconnects" {
+    let s = loaded()
+    let _ = say(mut s, .Retry)
+    let serial = s.caps_read
+    let _ = say(mut s, .CapsRead { serial, outcome: .Unsupported })
+    let changed: cn.app.Event = .Server { topic: "storage.configChanged", workspace: "", data: .Null }
+    assert !hear(mut s, cx(), changed).view_of().any({ j => j is .ReadCaps { .. } })
+    assert hear(mut s, cx(), .Online).view_of().any({ j => j is .ReadCaps { .. } })
+}
+
+test "an answer from the server connected before is dropped" {
+    let s = loaded()
+    let old = s.binding
+    let _ = say(mut s, .PickReader { id: "b" })
+    let other = cx()
+    other.backend = .Some(cn.client.Backend { conn: 2, base: "http://127.0.0.1:2/", client_id: "test" })
+    let _ = hear(mut s, other, .Online)
+    assert s.caps is .None && s.saving is .None
+    assert say(mut s, .Saved { binding: old, card: .Playback, doc: .None, ok: true }).is_empty()
+}
+
+test "a failed capabilities read keeps the last answer" {
+    let s = loaded()
+    let _ = say(mut s, .Retry)
+    let serial = s.caps_read
+    let _ = say(mut s, .CapsRead { serial, outcome: .Failed })
+    assert s.cap_failed && s.caps is .Some(_)
+}
+
+test "a dictation test records, transcribes and shows the words; leaving drops the recording" {
+    let s = loaded()
+    let jobs = say(mut s, .TestInput)
+    assert jobs[0] is .Listen { .. }
+    let id = s.input.id()
+    let _ = say(mut s, .Recording { id })
+    assert say(mut s, .TestInput)[0] is .StopListening { keep: true, .. }
+    let _ = say(mut s, .Transcribing { id })
+    let _ = say(mut s, .Heard { id, result: .Ok(" hello ") })
+    assert s.input_result == .Some("hello") && s.input == .Idle
+    let _ = say(mut s, .TestInput)
+    let jobs = say(mut s, .Leave)
+    assert jobs[0] is .StopListening { keep: false, .. }
+}
+
+test "an engine that is not installed cannot be chosen, and the saved one is not written again" {
+    let s = loaded()
+    assert say(mut s, .PickListener { listener: .Engine { engine: .Hex } }).is_empty()
+    assert say(mut s, .PickListener { listener: .Provider { id: "a" } })[0] is .Choose { engine: .Api, .. }
+}

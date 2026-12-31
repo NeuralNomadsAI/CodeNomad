@@ -1,0 +1,113 @@
+/// The page's requests, files and sound, away from the window's thread.
+namespace cn.app.settings.speech
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
+    // The platform's sound, once it lands, replaces this layer.
+    provide { Audio.Absent } { run(move job, b, tell) }
+}
+
+priv fn run(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, Audio, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } {
+    match move job {
+        .ReadDevice => {
+            let devices = Audio.devices()
+            let base = data_base()
+            let choice: Option<Choice> = if base is .Some(dir) {
+                try { .Some(read_choice(dir)?) } catch { _ => .None }
+            } else {
+                .Some(Choice { engine: .Some(.Api), revision: "" })
+            }
+            let own_voice = base is .Some(dir) && reads_with_system(dir)
+            tell(.DeviceRead { choice, devices, own_voice })
+        }
+        .ReadDoc { serial } => tell(.DocRead { serial, value: read_doc(b, .Server) })
+        .ReadCaps { serial } => tell(.CapsRead { serial, outcome: read_caps(b) })
+        .Choose { engine, revision } => {
+            let .Some(dir) = data_base() else {
+                tell(.Chose { engine, result: .Err(.Unreadable), reread: .None })
+                return
+            }
+            let result = try { write_choice(dir, engine, revision)? }
+            let reread: Option<Choice> = if result is .Err(_) { try { .Some(read_choice(dir)?) } catch { _ => .None } } else { .None }
+            tell(.Chose { engine, result, reread })
+        }
+        .OwnVoice { on } => if data_base() is .Some(dir) { tell(.OwnVoice { on: choose_system_voice(dir, on) }) }
+        .Save { binding, card, patch } => {
+            let (doc, ok): (Option<std.json.Value>, bool) = match patch_doc(b, .Server, patch) {
+                .Applied(doc) => (.Some(doc.clone()), true)
+                .Rejected => (.None, false)
+                // The answer was lost: only a fresh read says what happened.
+                .Uncertain => {
+                    let doc = read_doc(b, .Server)
+                    let ok = doc is .Some(d) && confirmed(patch, d)
+                    (doc, ok)
+                }
+            }
+            tell(.Saved { binding, card, doc, ok })
+        }
+        .ReadEngine { binding, desktop } => {
+            let engine: Option<Engine> = if desktop {
+                match read_desktop_engine(b) {
+                    .Ok(.Some(e)) => .Some(e)
+                    _ => .None
+                }
+            } else if data_base() is .Some(dir) {
+                .Some(read_engine(dir, origin(b)))
+            } else {
+                .Some(.Classic)
+            }
+            tell(.EngineRead { binding, engine })
+        }
+        .SetEngine { binding, engine, desktop } => {
+            let saved: Option<Engine> = if desktop {
+                set_desktop_engine(b, engine)
+            } else if data_base() is .Some(dir) && write_engine(dir, origin(b), engine) {
+                .Some(engine)
+            } else {
+                .None
+            }
+            tell(.EngineSaved { binding, engine: saved })
+        }
+        .Listen { id } => listen(id, b, tell)
+        .StopListening { id, keep } => Audio.finish(id, keep)
+        .Speak { id, text, language, format } => {
+            let clip = if format is .Some(f) { synthesize(b, text, f) } else { Audio.speak(text, language) }
+            let .Some(c) = clip else {
+                tell(.Played { id, failed: true })
+                return
+            }
+            tell(.Playing { id })
+            let played = try { Audio.play(id, c)? }
+            tell(.Played { id, failed: played is .Err(_) })
+        }
+        .Hush { id } => Audio.halt(id)
+    }
+}
+
+/// The server a conversation engine is kept for.
+priv fn origin(b: cn.client.Backend) -> str {
+    let base = b.base.trim().clone()
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    base
+}
+
+priv fn listen(id: u64, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, Audio } {
+    try {
+        Audio.record(id, API_PCM_RATE, API_MAX_PCM_BYTES)?
+        tell(.Recording { id })
+        let taken = Audio.take(id)?
+        let .Some(clip) = taken else { return }
+        tell(.Transcribing { id })
+        match transcribe(b, clip) {
+            .Some(words) => tell(.Heard { id, result: .Ok(words.clone()) })
+            .None => tell(.Heard { id, result: .Err("promptInput.voiceInput.error.transcribe") })
+        }
+    } catch {
+        CaptureError.Empty => tell(.Heard { id, result: .Err("settings.speech.testInput.empty") })
+        CaptureError.PermissionDenied => tell(.Heard { id, result: .Err(permission_key()) })
+        CaptureError.Failed => tell(.Heard { id, result: .Err("promptInput.voiceInput.error.transcribe") })
+    }
+}
+/// What to say when the microphone is refused.
+fn permission_key() -> str {
+    if std.os.target() is .MacOs { "promptInput.voiceInput.error.permissionDenied" } else { "promptInput.voiceInput.error.permission" }
+}

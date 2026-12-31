@@ -1,0 +1,189 @@
+/// The Voice page: a card each for dictation, playback and conversation, and their popups.
+namespace cn.app.settings.speech
+
+const PICKER_W: f32 = 240.0
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let online = cx.link == .Online
+    // One retry for the whole page while the server cannot be read.
+    if online && (s.cap_failed || s.doc.failed) {
+        cn.theme.note(mut v, t, "unreachable", t.tr("settings.speech.status.error"), .Danger, .Box) { mut v =>
+            button(t, "retry", "settings.voice.retry", s.saving is .None, .Retry, mut v)
+        }
+    }
+    cn.app.settings.card(mut v, t, "dictation", "") { mut v => dictation(s, cx, mut v) }
+    cn.app.settings.card(mut v, t, "playback", "") { mut v => playback(s, cx, mut v) }
+    if online {
+        cn.app.settings.card(mut v, t, "conversation", "") { mut v => conversation(s, cx, mut v) }
+    }
+}
+
+/// A named setting with its controls on one line.
+priv fn row(t: cn.theme.Theme, key: str, title: str, mut v: ui.View<Msg>, controls: |mut ui.View<Msg>| -> ()) {
+    cn.app.settings.setting(mut v, t, key, t.tr(title)) { mut v =>
+        v.row("controls", ui.Box { align: .Center, gap: cn.theme.SPACE_SM }) { mut v => controls(mut v) }
+    }
+}
+
+priv fn note(t: cn.theme.Theme, key: str, message: str, mut v: ui.View<Msg>) {
+    cn.theme.note(mut v, t, key, t.tr(message), .Danger, .Inline) { mut _v => () }
+}
+
+/// A message with the button that acts on it.
+priv fn failure(t: cn.theme.Theme, key: str, message: str, action: str, enabled: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { align: .Center, gap: cn.theme.SPACE_SM }) { mut v =>
+        note(t, "text", message, mut v)
+        button(t, "action", action, enabled, move msg, mut v)
+    }
+}
+
+priv fn button(t: cn.theme.Theme, key: str, label: str, enabled: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    cn.theme.button(mut v, t, key, t.tr(label), cn.theme.ButtonLook { size: .Small, disabled: !enabled }, move msg)
+}
+
+priv fn picker(s: State, cx: cn.app.Cx, key: str, title: str, mut v: ui.View<Msg>) {
+    let picks = choices(s, cx, key)
+    let shown = ""
+    for p in picks.list { if p.current { shown = p.label.clone() } }
+    let look = cn.theme.SelectLook { width: PICKER_W, disabled: !picks.enabled }
+    cn.theme.select(mut v, cx.theme, key, cx.theme.tr(title), shown, "", look, cn.theme.ListState {}) { e => .List { name: key.clone(), e } }
+}
+
+/// The button that shows what a setting is for.
+priv fn info(t: cn.theme.Theme, key: str, title: str, mut v: ui.View<Msg>) {
+    let at = v.scope_id().child(key)
+    cn.theme.icon_button(mut v, t, key, t.tr(title), .Info, cn.theme.IconButtonLook { tip: .None }, .Menu { name: key.clone(), at })
+}
+
+priv fn dictation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let online = cx.link == .Online
+    row(t, "head", "settings.voice.dictation.title", mut v) { mut v =>
+        picker(s, cx, "engine", "settings.voice.dictation.title", mut v)
+        // The test records for the server's transcription only; a running one keeps its Stop.
+        if s.shown_engine() == .Api || s.input != .Idle {
+            let (label, enabled) = match s.input {
+                .Idle => ("settings.speech.testInput.action", s.can_test_input(online))
+                .Requesting { .. } => ("settings.speech.testInput.requesting", false)
+                .Recording { .. } => ("settings.speech.testInput.stop", true)
+                .Transcribing { .. } => ("settings.speech.testInput.transcribing", false)
+            }
+            let glyph: cn.theme.Icon = if s.input is .Recording { .. } { .StopSquare } else { .Mic }
+            cn.theme.icon_button(mut v, t, "test", t.tr(label), glyph, cn.theme.IconButtonLook { disabled: !enabled }, .TestInput)
+        }
+    }
+    if s.dictation_problem(online) is .Some(key) { note(t, "problem", key, mut v) }
+    if s.device.read_failed && !s.device.must_choose() {
+        failure(t, "unread", "settings.speech.device.readFailed", "settings.speech.device.retry", !s.device.reading, .RereadDevice, mut v)
+    }
+    if s.save_failed == .Some(.Dictation) { note(t, "save-error", "settings.speech.save.error", mut v) }
+    if s.device.save_failed { note(t, "device-error", "settings.speech.device.failed", mut v) }
+    if s.input_result is .Some(words) {
+        cn.theme.label(mut v, "result", words, .Small, t.c.text_primary)
+        v.describe_live_polite()
+    } else if s.input_error is .Some(key) {
+        note(t, "test-error", key, mut v)
+    }
+    // The composer's microphone button.
+    let title = "settings.behavior.promptVoiceInput.title"
+    row(t, "prompt", title, mut v) { mut v =>
+        info(t, "info-input", title, mut v)
+        let on = cx.pref_bool("showPromptVoiceInput", true)
+        let look = cn.theme.ChoiceLook { text: false, disabled: !cx.prefs.is_object() }
+        cn.theme.switch(mut v, t, "switch", t.tr(title), on, look, .SetVoiceInput { on: !on })
+    }
+}
+
+priv fn playback(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let online = cx.link == .Online
+    row(t, "head", "settings.voice.playback.title", mut v) { mut v =>
+        picker(s, cx, "reader", "settings.voice.playback.title", mut v)
+        let (label, enabled) = match s.playback {
+            .Idle => ("settings.speech.testPlayback.action", s.can_test_playback(online))
+            .Generating { .. } => ("settings.speech.testPlayback.generating", true)
+            .Playing { .. } => ("settings.speech.testPlayback.stop", true)
+        }
+        let glyph: cn.theme.Icon = if s.playback is .Playing { .. } { .StopSquare } else { .Volume2 }
+        // The device's voice reads the interface's sentence in its language.
+        let msg = Msg.TestPlayback { sample: t.tr("settings.speech.testPlayback.sample").to_owned(), language: t.catalogue.locale.tag() }
+        cn.theme.icon_button(mut v, t, "test", t.tr(label), glyph, cn.theme.IconButtonLook { disabled: !enabled }, msg)
+    }
+    if s.playback_problem(online) is .Some(key) { note(t, "problem", key, mut v) }
+    if s.playback_error is .Some(key) { note(t, "test-error", key, mut v) }
+    if s.save_failed == .Some(.Playback) { note(t, "save-error", "settings.speech.save.error", mut v) }
+    let own = s.reads_with_system()
+    if !own && s.caps is .Some(c) && c.tts_provider is .Some(id) && c.provider(id) is .Some(_) {
+        voice_field(s, t, .PlaybackVoice, s.voice, s.server_ready(online) && s.saving is .None, mut v)
+        if s.save_failed == .Some(.PlaybackVoice) { note(t, "voice-error", "settings.speech.save.error", mut v) }
+    }
+    // The device's voices take neither.
+    if own || !online { return }
+    let (mode, format) = playback_settings(s.doc.value ?? .Null)
+    let support: Option<Support> = if s.caps is .Some(c) && c.available && c.supports_tts && c.tts_configured {
+        .Some(playback_support(mode, format, c))
+    } else { .None }
+    row(t, "mode-row", "settings.speech.playbackMode.title", mut v) { mut v =>
+        info(t, "info-mode", "settings.speech.playbackMode.title", mut v)
+        picker(s, cx, "mode", "settings.speech.playbackMode.title", mut v)
+    }
+    if support == .Some(.NoStreaming) { note(t, "no-streaming", "settings.speech.compatibility.streamingUnavailable", mut v) }
+    row(t, "format-row", "settings.speech.ttsFormat.title", mut v) { mut v =>
+        picker(s, cx, "format", "settings.speech.ttsFormat.title", mut v)
+    }
+    if support == .Some(.BadFormat) { note(t, "bad-format", "voice.command.unsupportedFormat", mut v) }
+    if s.save_failed == .Some(.Options) { note(t, "options-error", "settings.speech.save.error", mut v) }
+}
+
+priv fn voice_field(s: State, t: cn.theme.Theme, card: Card, d: Draft, enabled: bool, mut v: ui.View<Msg>) {
+    let title = "settings.voice.conversation.voice"
+    row(t, "voice", title, mut v) { mut v =>
+        let look = cn.theme.FieldLook { width: PICKER_W, disabled: !enabled }
+        let hint = t.tr("settings.appearance.fonts.defaultPlaceholder")
+        cn.theme.text_field(mut v, t, "value", t.tr(title), hint, d.text, look) { move text => .VoiceTyped { card, text: text.clone() } }
+        if enabled { v.on_key(.Enter, ui.Mods {}, .SaveVoice { card }) }
+        if d.dirty() {
+            let word = if s.saving == .Some(card) { "settings.speech.save.saving" } else { "settings.speech.save.action" }
+            button(t, "save", word, enabled, .SaveVoice { card }, mut v)
+        }
+    }
+}
+
+priv fn conversation(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    row(t, "head", "settings.voice.conversation.title", mut v) { mut v =>
+        picker(s, cx, "conversation", "settings.voice.conversation.title", mut v)
+    }
+    if s.conversation_problem() is .Some(key) { note(t, "problem", key, mut v) }
+    if s.conv.read_failed {
+        failure(t, "unread", "settings.voice.conversation.loadError", "settings.voice.retry", true, .Retry, mut v)
+    } else if s.conv.save_failed {
+        note(t, "engine-error", "settings.voice.conversation.saveError", mut v)
+    }
+    if s.caps is .Some(c) && c.live is .Some(_) && s.conv.engine.sound_provider() is .Some(id) && c.provider(id) is .Some(_) {
+        let unavailable = s.conv.read_failed || s.cap_failed || s.doc.failed
+        let enabled = s.saving is .None && !s.conv.changing && s.doc.value is .Some(_) && !unavailable
+        voice_field(s, t, .Conversation, s.conv.voice, enabled, mut v)
+        if s.save_failed == .Some(.Conversation) { note(t, "save-error", "settings.speech.save.error", mut v) }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, key: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if key == "info-input" || key == "info-mode" {
+        let message = if key == "info-input" { "settings.behavior.promptVoiceInput.subtitle" } else { "settings.speech.playbackMode.subtitle" }
+        v.col("info", ui.Box { w: .Fixed(PICKER_W), pad: ui.Insets.all(cn.theme.SPACE_MD) }) { mut v =>
+            cn.theme.label(mut v, "text", t.tr(message), .Label, t.c.text_primary)
+        }
+        return
+    }
+    let picks = choices(s, cx, key)
+    let items: Vec<cn.theme.MenuItem> = []
+    for p in picks.list {
+        items.push(cn.theme.MenuItem { label: p.label.clone(), checked: p.current, disabled: p.off || !picks.enabled })
+    }
+    v.col("menu", ui.Box { w: .Fixed(PICKER_W) }) { mut v =>
+        cn.theme.menu_lines(mut v, t, items.view_of(), s.list_at) { e => .List { name: key.clone(), e } }
+    }
+}

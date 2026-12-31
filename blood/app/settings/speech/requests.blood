@@ -1,0 +1,92 @@
+/// The server's speech routes and the preference documents the page reads and patches.
+namespace cn.app.settings.speech
+
+/// Audio an 8 kHz WAV may hold and still fit the 1 MiB envelope of a transcription.
+pub const API_PCM_RATE: u64 = 8_000
+pub const API_MAX_PCM_BYTES: u64 = 783_316
+const MAX_SYNTHESIZED_BYTES: u64 = 33_554_432
+const SYNTHESIZE_TIMEOUT_MS: u64 = 125_000
+
+priv fn read(path: str) -> cn.client.Request {
+    cn.client.get(path).header("Cache-Control", "no-store")
+}
+
+/// One of the server's preference documents, `.None` when it cannot be read.
+pub fn read_doc(b: cn.client.Backend, owner: cn.client.settings.Owner) -> Option<std.json.Value> needs { cn.client.Api } {
+    try {
+        let r = read(owner.read_url(b.base)).max(owner.document_limit())
+        let doc = cn.client.ask_json(b, r)?
+        if (try { owner.validate(doc)? }) is .Ok(_) { .Some(doc) } else { .None }
+    } catch { _ => .None }
+}
+
+pub fn patch_doc(b: cn.client.Backend, owner: cn.client.settings.Owner, patch: std.json.Value) -> cn.client.settings.PatchOutcome needs { cn.client.Api } {
+    let r = cn.client.patch(owner.patch_url(b.base, false)).json(patch.encode()).max(owner.document_limit())
+    let answer = try cn.client.Api.send(b, r)
+    match move answer {
+        .Ok(reply) => owner.patch_outcome(false, reply.status, (try { reply.json()? } catch { _ => .Null }))
+        .Err(e) => if e is .NotSent { .. } { .Rejected } else { .Uncertain }
+    }
+}
+
+pub enum CapsOutcome { Loaded(Capabilities), Unsupported, Failed }
+
+pub fn read_caps(b: cn.client.Backend) -> CapsOutcome needs { cn.client.Api } {
+    try {
+        let reply = cn.client.Api.send(b, read("api/speech/capabilities"))?
+        if reply.status == 404 || reply.status == 501 { return .Unsupported }
+        if parse_capabilities((move reply).ok()?.json()?) is .Some(c) { .Loaded(c) } else { .Failed }
+    } catch { _ => .Failed }
+}
+
+/// The host's desktop conversation engine. `.Ok(.None)`: the host keeps none.
+pub fn read_desktop_engine(b: cn.client.Backend) -> Result<Option<Engine>, ()> needs { cn.client.Api } {
+    try {
+        // A saved server's session follows this computer's own choice.
+        let reply = cn.client.Api.send(b, read("${b.host_base()}api/speech/conversation/engine"))?
+        if reply.status == 404 { return .Ok(.None) }
+        let v = (move reply).ok()?.json()?
+        let .Some(name) = cn.client.str_at(v, "engine") else { return .Err(()) }
+        if Engine.parse(name.to_owned()) is .Some(e) { .Ok(.Some(e)) } else { .Err(()) }
+    } catch { _ => .Err(()) }
+}
+
+pub fn set_desktop_engine(b: cn.client.Backend, engine: Engine) -> Option<Engine> needs { cn.client.Api } {
+    try {
+        let r = cn.client.patch("api/speech/conversation/engine").json("{\"engine\":\"${engine.name()}\"}")
+        let v = cn.client.ask_json(b, r)?
+        let .Some(name) = cn.client.str_at(v, "engine") else { return .None }
+        Engine.parse(name.to_owned())
+    } catch { _ => .None }
+}
+
+/// The server's transcription of a recording.
+pub fn transcribe(b: cn.client.Backend, clip: Clip) -> Option<str> needs { cn.client.Api } {
+    if clip.bytes.is_empty() { return .None }
+    let body = std.json.object()
+    body.push("audioBase64", .Str(std.enc.base64_str(clip.bytes, .Standard)))
+    body.push("mimeType", .Str(clip.mime.clone()))
+    body.push("filename", .Str("dictation.wav"))
+    let text = body.finish().encode()
+    if text.len() > 1_048_576 { return .None }
+    try {
+        let v = cn.client.ask_json(b, cn.client.post("api/speech/transcribe").json(text))?
+        let .Some(t) = cn.client.str_at(v, "text") else { return .None }
+        .Some(t.to_owned())
+    } catch { _ => .None }
+}
+
+/// The whole of the server's reading of `text`.
+pub fn synthesize(b: cn.client.Backend, text: str, format: Format) -> Option<Clip> needs { cn.client.Api } {
+    try {
+        let body = std.json.object()
+        body.push("text", .Str(text.trim().clone()))
+        body.push("format", .Str(format.name()))
+        let r = cn.client.post("api/speech/synthesize/stream").json(body.finish().encode())
+            .timeout(SYNTHESIZE_TIMEOUT_MS).max(MAX_SYNTHESIZED_BYTES)
+        let reply = cn.client.ask(b, r)?
+        if reply.body.is_empty() { return .None }
+        let mime = (reply.headers.get("Content-Type") ?? "").trim().clone()
+        .Some(Clip { mime: if mime.is_empty() { format.mime() } else { mime }, bytes: reply.body.clone() })
+    } catch { _ => .None }
+}

@@ -1,0 +1,666 @@
+/// Settings > Voice: who listens, who reads aloud and who converses.
+///
+/// The window says `.Online` when the page comes on screen, and sends `.Leave` when it goes.
+namespace cn.app.settings.speech
+
+/// Where the last save came from, to show its failure there.
+@derive(Copy, Eq, Show)
+pub enum Card { Dictation, Playback, PlaybackVoice, Conversation, Options }
+
+@derive(Copy, Eq, Show)
+pub enum CapState { Idle, Loading, Loaded, Unsupported }
+
+/// A server document as last read; a failed read keeps the older one.
+pub struct Doc { pub value: Option<std.json.Value> = .None, pub failed: bool = false }
+
+/// The voice name typed for one provider. Follows the server until edited, and again once the
+/// server shows the edit.
+pub struct Draft {
+    pub provider: str = ""
+    pub baseline: str = ""
+    pub text: str = ""
+}
+
+pub fn Draft.sync(mut d: Draft, provider: str, saved: str) {
+    let same = d.provider == provider
+    if same && d.text != d.baseline && js_trim(d.text) != saved { return }
+    d.text = saved.clone()
+    d.provider = provider.clone()
+    d.baseline = saved.clone()
+}
+
+pub fn Draft.dirty(d: Draft) -> bool { !d.provider.is_empty() && js_trim(d.text) != d.baseline }
+
+/// A blank voice restores the provider's default.
+pub fn Draft.patch(d: Draft, field: str) -> Option<std.json.Value> {
+    if !d.dirty() { return .None }
+    let voice = js_trim(d.text)
+    let value: std.json.Value = if voice.is_empty() { .Null } else { .Str(voice) }
+    .Some(object([("soundProviders", object([(d.provider.clone(), object([(field.clone(), value)]))]))]))
+}
+
+pub fn object(move members: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for m in members { out.push(m.0.clone(), m.1.clone()) }
+    out.finish()
+}
+
+pub struct Device {
+    pub loaded: bool = false
+    pub reading: bool = false
+    pub selecting: bool = false
+    pub read_failed: bool = false
+    pub save_failed: bool = false
+    pub engine: Dictation = .Api
+    /// No choice is stored: `engine` is only the default.
+    pub unchosen: bool = false
+    pub revision: str = ""
+    /// This device reads with its own voices.
+    pub own_voice: bool = false
+    pub audio: Devices = Devices {}
+}
+
+pub fn Device.busy(d: Device) -> bool { d.reading || d.selecting }
+
+pub fn Device.can_change(d: Device) -> bool { d.loaded && !d.busy() && (!d.read_failed || d.must_choose()) }
+
+/// The saved engine no longer exists. Its valid revision allows an explicit replacement.
+pub fn Device.must_choose(d: Device) -> bool { d.read_failed && !d.revision.is_empty() }
+
+pub fn Device.can_select(d: Device, engine: Dictation) -> bool {
+    d.can_change() && (d.read_failed || d.unchosen || d.engine != engine)
+        && (engine != .Hex || d.audio.hex_ready) && (engine != .System || d.audio.dictation is .Some(_))
+}
+
+priv fn Device.apply(mut d: Device, choice: Option<Choice>) {
+    let engine: Option<Dictation> = if choice is .Some(c) { c.engine } else { .None }
+    d.read_failed = engine is .None
+    if engine is .Some(e) { d.engine = e }
+    d.revision = if choice is .Some(c) { c.revision.clone() } else { "" }
+    // Only a missing file reads without a revision.
+    d.unchosen = !d.read_failed && d.revision.is_empty()
+}
+
+pub struct Conversation {
+    pub engine: Engine = .Classic
+    pub loaded: bool = false
+    pub reading: bool = false
+    pub changing: bool = false
+    pub read_failed: bool = false
+    pub save_failed: bool = false
+    pub voice: Draft = Draft {}
+}
+
+/// The API input test; `id` also names its recording.
+@derive(Copy, Eq, Show)
+pub enum InputTest { Idle, Requesting { id: u64 }, Recording { id: u64 }, Transcribing { id: u64 } }
+
+pub fn InputTest.id(t: InputTest) -> u64 {
+    match t { .Idle => 0, .Requesting { id } => id, .Recording { id } => id, .Transcribing { id } => id }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlaybackTest { Idle, Generating { id: u64 }, Playing { id: u64 } }
+
+pub fn PlaybackTest.id(t: PlaybackTest) -> u64 {
+    match t { .Idle => 0, .Generating { id } => id, .Playing { id } => id }
+}
+
+pub struct State {
+    /// The server the page is about.
+    pub server: str = ""
+    /// Numbers the reads and tests; a late answer to an older one is dropped.
+    pub serial: u64 = 0
+    /// `serial` when `server` was selected: writes answered from before are another server's.
+    pub binding: u64 = 0
+    pub caps: Option<Capabilities> = .None
+    pub cap_state: CapState = .Idle
+    pub cap_failed: bool = false
+    pub caps_read: u64 = 0
+    pub docs_read: u64 = 0
+    /// `config/server`.
+    pub doc: Doc = Doc {}
+    pub saving: Option<Card> = .None
+    pub save_failed: Option<Card> = .None
+    /// The card whose chosen provider this device switches to once it is saved.
+    pub follows: Option<Card> = .None
+    pub device: Device = Device {}
+    pub conv: Conversation = Conversation {}
+    pub voice: Draft = Draft {}
+    pub input: InputTest = .Idle
+    pub input_result: Option<str> = .None
+    pub input_error: Option<str> = .None
+    pub playback: PlaybackTest = .Idle
+    pub playback_error: Option<str> = .None
+    /// The line of the open list the keyboard is on.
+    pub list_at: Option<u64> = .None
+}
+
+/// Whether the device's voices are the ones shown: chosen here, or no provider can read.
+pub fn State.reads_with_system(s: State) -> bool {
+    s.device.own_voice || (s.caps is .Some(c) && !c.tts_configured
+        && !c.providers.view_of().any({ p => p.reads_aloud() }) && s.device.audio.system_voice)
+}
+
+/// The engine the next dictation uses: while none is chosen, the system's stands in for a service
+/// the server does not have.
+pub fn State.shown_engine(s: State) -> Dictation {
+    let unconfigured = match s.cap_state {
+        .Unsupported => true
+        .Loaded => if s.caps is .Some(c) { !(c.available && c.supports_stt && c.stt_configured) } else { false }
+        .Idle | .Loading => false
+    }
+    if s.device.unchosen && !s.device.audio.hex_ready && !s.cap_failed && unconfigured && s.device.audio.dictation is .Some(_) {
+        .System
+    } else {
+        s.device.engine
+    }
+}
+
+/// Why the chosen engine cannot dictate, as a message key.
+pub fn State.dictation_problem(s: State, online: bool) -> Option<str> {
+    if s.device.must_choose() { return .Some("settings.speech.device.choose") }
+    // A failed read has its own row, and nothing is known before the read ends.
+    if s.device.read_failed || !s.device.loaded { return .None }
+    let microphone: Option<str> = if s.device.audio.microphone { .None } else { .Some("voice.microphone.unavailable") }
+    match s.shown_engine() {
+        .System => if s.device.audio.dictation is .None { .Some("settings.voice.unavailable") } else { .None }
+        .Hex => microphone
+        .Api => {
+            if !online || s.cap_failed { return .None }
+            match s.cap_state {
+                .Idle | .Loading => .None
+                .Unsupported => .Some("settings.voice.unavailable")
+                .Loaded => {
+                    let .Some(c) = s.caps else { return .None }
+                    if !c.available || !c.supports_stt { .Some("settings.voice.unavailable") }
+                    else if !c.stt_configured { .Some("settings.voice.notConfigured") }
+                    else { microphone }
+                }
+            }
+        }
+    }
+}
+
+/// Why the chosen voice cannot read. Mode and format show their own.
+pub fn State.playback_problem(s: State, online: bool) -> Option<str> {
+    if s.reads_with_system() {
+        return if s.device.audio.system_voice { .None } else { .Some("settings.voice.unavailable") }
+    }
+    // The page's retry row covers a server that cannot be read.
+    if !online || s.cap_failed || s.doc.failed { return .None }
+    match s.cap_state {
+        .Idle | .Loading => .None
+        .Unsupported => .Some("settings.voice.unavailable")
+        .Loaded => {
+            let .Some(c) = s.caps else { return .None }
+            if s.doc.value is .None { .None }
+            else if !c.available || !c.supports_tts { .Some("settings.voice.unavailable") }
+            else if !c.tts_configured { .Some("settings.voice.notConfigured") }
+            else { .None }
+        }
+    }
+}
+
+/// Why the chosen conversation engine cannot talk.
+pub fn State.conversation_problem(s: State) -> Option<str> {
+    if s.cap_state == .Unsupported { return .Some("settings.voice.unavailable") }
+    if s.cap_failed || s.doc.failed || !s.conv.loaded || s.cap_state == .Loading { return .None }
+    let .Some(c) = s.caps else { return .None }
+    let .Some(id) = s.conv.engine.sound_provider() else {
+        let (mode, format) = playback_settings(s.doc.value ?? .Null)
+        let audio = s.device.audio
+        let voice = voice_of(.Some(c.clone()), mode, format, s.device.own_voice, audio.system_voice)
+        return if audio.playback && voice is .Some(_) { .None }
+            else if !audio.playback || !c.available || !c.tts_configured || !c.supports_tts { .Some("voice.command.setupPlayback") }
+            else { .Some("voice.command.unsupportedFormat") }
+    }
+    if c.live is .None { return .Some("settings.voice.conversation.unsupported") }
+    if s.doc.value is .None { return .None }
+    let entry = c.provider(id)
+    if entry is .None { return .Some("settings.voice.conversation.keyMissing") }
+    let .Some(p) = entry else { return .None }
+    if p.key == .Missing { .Some("settings.voice.conversation.keyMissing") }
+    else if p.live_model is .None { .Some("settings.voice.conversation.modelMissing") }
+    else if !c.talks(s.conv.engine) { .Some("settings.voice.notConfigured") }
+    else if !s.device.audio.live { .Some("voice.command.device") }
+    else { .None }
+}
+
+/// A test records for the server's transcription only.
+pub fn State.can_test_input(s: State, online: bool) -> bool {
+    online && s.device.audio.microphone && s.caps is .Some(c) && c.available && c.supports_stt && c.stt_configured
+}
+
+/// A typed voice is heard once saved.
+pub fn State.can_test_playback(s: State, online: bool) -> bool {
+    let audio = s.device.audio
+    if !audio.playback || s.voice.dirty() { return false }
+    if s.reads_with_system() { return audio.system_voice }
+    online && !s.doc.failed && s.doc.value is .Some(_) && s.saving is .None
+        && s.caps is .Some(c) && c.available && c.supports_tts && c.tts_configured
+}
+
+/// Whether the document can be patched now.
+pub fn State.writable(s: State, online: bool) -> bool {
+    s.server_ready(online) && s.saving is .None
+}
+
+/// What the dictation picker stands for.
+@derive(Eq)
+pub enum Listener {
+    /// A provider of the server's registry, `""` while none is chosen.
+    Provider { id: str }
+    /// A server without a registry.
+    Server
+    Engine { engine: Dictation }
+}
+
+pub enum Msg {
+    Leave
+    Retry
+    RereadDevice
+    /// A popup opens on the node `at`.
+    Menu { name: str, at: ui.Id }
+    /// What the picker `name`, or its open list, asks for.
+    List { name: str, e: cn.theme.ListEvent }
+    DeviceRead { choice: Option<Choice>, devices: Devices, own_voice: bool }
+    DocRead { serial: u64, value: Option<std.json.Value> }
+    CapsRead { serial: u64, outcome: CapsOutcome }
+    PickListener { listener: Listener }
+    Chose { engine: Dictation, result: Result<str, ChoiceError>, reread: Option<Choice> }
+    /// A provider id, or `"system"` for the device's own voices.
+    PickReader { id: str }
+    OwnVoice { on: bool }
+    PickMode { mode: Mode }
+    PickFormat { format: Format }
+    PickEngine { engine: Engine }
+    Saved { binding: u64, card: Card, doc: Option<std.json.Value>, ok: bool }
+    EngineRead { binding: u64, engine: Option<Engine> }
+    EngineSaved { binding: u64, engine: Option<Engine> }
+    VoiceTyped { card: Card, text: str }
+    SaveVoice { card: Card }
+    SetVoiceInput { on: bool }
+    TestInput
+    Recording { id: u64 }
+    Transcribing { id: u64 }
+    /// The words heard, or the key of the message saying why there are none.
+    Heard { id: u64, result: Result<str, str> }
+    TestPlayback { sample: str, language: str }
+    Playing { id: u64 }
+    Played { id: u64, failed: bool }
+}
+
+pub enum Job {
+    ReadDevice
+    ReadDoc { serial: u64 }
+    ReadCaps { serial: u64 }
+    Choose { engine: Dictation, revision: str }
+    OwnVoice { on: bool }
+    Save { binding: u64, card: Card, patch: std.json.Value }
+    ReadEngine { binding: u64, desktop: bool }
+    SetEngine { binding: u64, engine: Engine, desktop: bool }
+    Listen { id: u64 }
+    StopListening { id: u64, keep: bool }
+    /// `format` `.None`: with the device's own voice.
+    Speak { id: u64, text: str, language: str, format: Option<Format> }
+    Hush { id: u64 }
+}
+
+priv fn online(cx: cn.app.Cx) -> bool { cx.link == .Online }
+
+priv fn next(mut s: State) -> u64 {
+    s.serial += 1
+    s.serial
+}
+
+priv fn read_device(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.device.busy() { return }
+    s.device.reading = true
+    fx.run(.ReadDevice)
+}
+
+priv fn read_doc_again(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if !online(cx) { return }
+    s.docs_read = next(mut s)
+    fx.run(.ReadDoc { serial: s.docs_read })
+}
+
+priv fn read_capabilities(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if !online(cx) || s.cap_state == .Unsupported { return }
+    s.caps_read = next(mut s)
+    if s.caps is .None { s.cap_state = .Loading }
+    fx.run(.ReadCaps { serial: s.caps_read })
+}
+
+priv fn read_server(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    read_doc_again(mut s, cx, mut fx)
+    read_capabilities(mut s, cx, mut fx)
+}
+
+/// Drops the reads in flight and the answers they would bring.
+priv fn forget_reads(mut s: State) {
+    s.caps_read = 0
+    s.docs_read = 0
+    s.follows = .None
+    if s.cap_state == .Loading { s.cap_state = if s.caps is .Some(_) { .Loaded } else { .Idle } }
+}
+
+priv fn stop_input(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.input is .Requesting { id } | .Recording { id } { fx.run(.StopListening { id, keep: false }) }
+    s.input = .Idle
+}
+
+priv fn stop_playback(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.playback != .Idle { fx.run(.Hush { id: s.playback.id() }) }
+    s.playback = .Idle
+}
+
+/// A registered provider's id and saved voice.
+priv fn saved_voice(c: Capabilities, id: str, live: bool) -> Option<(str, str)> {
+    for i in 0..c.providers.len() {
+        let p: view SoundProvider = c.providers[i]
+        if p.id != id { continue }
+        let voice: Option<str> = if live { p.live_voice.clone() } else { p.tts_voice.clone() }
+        return .Some((p.id.clone(), voice ?? ""))
+    }
+    .None
+}
+
+/// The voice fields follow the providers in use. The conversation engine is this device's, so its
+/// voice follows it at once; the playback one waits for a current answer.
+priv fn sync_voices(mut s: State) {
+    let .Some(c) = s.caps else { return }
+    let talker = saved_voice(c, s.conv.engine.sound_provider() ?? "", true)
+    if talker is .Some(p) { s.conv.voice.sync(p.0.clone(), p.1.clone()) } else { s.conv.voice = Draft {} }
+    if s.cap_failed || s.caps_read != 0 { return }
+    let reader = saved_voice(c, c.tts_provider ?? "", false)
+    if reader is .Some(p) { s.voice.sync(p.0.clone(), p.1.clone()) } else { s.voice = Draft {} }
+}
+
+priv fn ask_engine(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(c) = s.caps else { return }
+    if s.conv.loaded || s.conv.read_failed || s.conv.reading || s.conv.changing { return }
+    s.conv.reading = true
+    fx.run(.ReadEngine { binding: s.binding, desktop: c.desktop_engine })
+}
+
+priv fn save(mut s: State, cx: cn.app.Cx, card: Card, move patch: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) -> bool {
+    if !s.writable(online(cx)) { return false }
+    s.saving = .Some(card)
+    s.save_failed = .None
+    s.follows = .None
+    fx.run(.Save { binding: s.binding, card, patch })
+    true
+}
+
+priv fn choose(mut s: State, engine: Dictation, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.device.can_select(engine) { return }
+    stop_input(mut s, mut fx)
+    s.device.save_failed = false
+    s.device.selecting = true
+    fx.run(.Choose { engine, revision: s.device.revision.clone() })
+}
+
+/// Starts over when the page is now about another server.
+priv fn open(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let server = if cx.backend is .Some(b) { "${b.conn} ${b.base}" } else { "" }
+    if s.server != server {
+        stop_input(mut s, mut fx)
+        stop_playback(mut s, mut fx)
+        let device = std.mem.replace(mut s.device, Device {})
+        let serial = s.serial + 1
+        s = State { server, serial, binding: serial, device }
+    }
+    read_device(mut s, mut fx)
+    read_server(mut s, cx, mut fx)
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Leave => {
+            stop_input(mut s, mut fx)
+            stop_playback(mut s, mut fx)
+            forget_reads(mut s)
+            s.device.loaded = false
+        }
+        .Retry => {
+            if s.saving is .None { s.save_failed = .None }
+            s.cap_failed = false
+            if !s.conv.changing {
+                s.conv.read_failed = false
+                s.conv.save_failed = false
+                s.conv.loaded = false
+                s.conv.reading = false
+            }
+            if s.cap_state == .Unsupported { s.cap_state = .Idle }
+            read_server(mut s, cx, mut fx)
+        }
+        .RereadDevice => read_device(mut s, mut fx)
+        .Menu { name, at } => fx.popup(name, .At { id: at })
+        .List { name, e } => match e {
+            .Toggle { from } => {
+                s.list_at = .None
+                fx.popup(name, .At { id: from.id })
+            }
+            .Close => fx.act(.ClosePopup)
+            .Move { at } => s.list_at = .Some(at)
+            .Pick { at } => {
+                let picks = choices(s, cx, name)
+                if picks.enabled && at < picks.list.len() && !picks.list[at].off { update(mut s, cx, picks.list[at].msg.clone(), mut fx) }
+            }
+        }
+        .DeviceRead { choice, devices, own_voice } => {
+            s.device.reading = false
+            s.device.loaded = true
+            let was = s.device.engine
+            s.device.audio = devices
+            s.device.own_voice = own_voice
+            s.device.apply(choice)
+            if s.device.engine != was { stop_input(mut s, mut fx) }
+        }
+        .DocRead { serial, value } => if serial == s.docs_read {
+            s.docs_read = 0
+            took(mut s.doc, value)
+        }
+        .CapsRead { serial, outcome } => if serial == s.caps_read {
+            s.caps_read = 0
+            match move outcome {
+                .Loaded(c) => {
+                    s.caps = .Some(c)
+                    s.cap_state = .Loaded
+                    s.cap_failed = false
+                }
+                .Unsupported => {
+                    s.caps = .None
+                    s.cap_state = .Unsupported
+                    s.cap_failed = false
+                }
+                .Failed => {
+                    // The last answer stays beside the error.
+                    s.cap_failed = true
+                    s.cap_state = if s.caps is .Some(_) { .Loaded } else { .Idle }
+                }
+            }
+            sync_voices(mut s)
+            ask_engine(mut s, mut fx)
+        }
+        .PickListener { listener } => {
+            fx.act(.ClosePopup)
+            s.follows = .None
+            match listener {
+                // The device moves to another provider only once the server has saved it.
+                .Provider { id } if (s.caps ?? Capabilities { available: false }).stt_provider != .Some(id.clone()) => {
+                    let patch = object([("speech", object([("sttProvider", .Str(id.clone()))]))])
+                    if save(mut s, cx, .Dictation, patch, mut fx) { s.follows = .Some(.Dictation) }
+                }
+                .Provider { id: _ } | .Server => choose(mut s, .Api, mut fx)
+                .Engine { engine } => choose(mut s, engine, mut fx)
+            }
+        }
+        .Chose { engine, result, reread } => {
+            s.device.selecting = false
+            match result {
+                .Ok(revision) => {
+                    s.device.engine = engine
+                    s.device.revision = revision.clone()
+                    s.device.read_failed = false
+                    s.device.unchosen = false
+                    s.device.save_failed = false
+                }
+                .Err(_) => {
+                    s.device.apply(reread)
+                    s.device.save_failed = true
+                }
+            }
+        }
+        .PickReader { id } => {
+            fx.act(.ClosePopup)
+            s.follows = .None
+            let chosen: Option<str> = if s.caps is .Some(c) { c.tts_provider.clone() } else { .None }
+            // The device's own voices are this device's choice; the server keeps its provider.
+            if id == "system" {
+                fx.run(.OwnVoice { on: true })
+            } else if chosen == .Some(id.clone()) {
+                fx.run(.OwnVoice { on: false })
+            } else {
+                let patch = object([("speech", object([("ttsProvider", .Str(id))]))])
+                if save(mut s, cx, .Playback, patch, mut fx) { s.follows = .Some(.Playback) }
+            }
+        }
+        .OwnVoice { on } => s.device.own_voice = on
+        .PickMode { mode } => {
+            fx.act(.ClosePopup)
+            if playback_settings(s.doc.value ?? .Null).0 != mode {
+                let patch = object([("speech", object([("playbackMode", .Str(mode.name()))]))])
+                let _ = save(mut s, cx, .Options, patch, mut fx)
+            }
+        }
+        .PickFormat { format } => {
+            fx.act(.ClosePopup)
+            if playback_settings(s.doc.value ?? .Null).1 != format {
+                let patch = object([("speech", object([("ttsFormat", .Str(format.name()))]))])
+                let _ = save(mut s, cx, .Options, patch, mut fx)
+            }
+        }
+        .PickEngine { engine } => {
+            fx.act(.ClosePopup)
+            let .Some(c) = s.caps else { return }
+            if s.conv.changing || engine == s.conv.engine || (engine != .Classic && c.live is .None) { return }
+            s.conv.changing = true
+            s.conv.save_failed = false
+            fx.run(.SetEngine { binding: s.binding, engine, desktop: c.desktop_engine })
+        }
+        .Saved { binding, card, doc, ok } => if binding == s.binding {
+            let follows = std.mem.replace(mut s.follows, .None)
+            s.saving = .None
+            if doc is .Some(value) {
+                s.doc = Doc { value: .Some(value.clone()) }
+            }
+            if !ok {
+                s.save_failed = .Some(card)
+                if doc is .None { read_doc_again(mut s, cx, mut fx) }
+                return
+            }
+            if follows == .Some(.Playback) { fx.run(.OwnVoice { on: false }) }
+            if follows == .Some(.Dictation) { choose(mut s, .Api, mut fx) }
+            read_capabilities(mut s, cx, mut fx)
+        }
+        .EngineRead { binding, engine } => if binding == s.binding && s.conv.reading {
+            s.conv.reading = false
+            if engine is .Some(e) {
+                s.conv.engine = e
+                s.conv.loaded = true
+                sync_voices(mut s)
+            } else {
+                s.conv.read_failed = true
+            }
+        }
+        .EngineSaved { binding, engine } => if binding == s.binding {
+            s.conv.changing = false
+            if engine is .Some(e) {
+                s.conv.engine = e
+                s.conv.loaded = true
+                s.conv.save_failed = false
+                sync_voices(mut s)
+            } else {
+                s.conv.save_failed = true
+            }
+        }
+        .VoiceTyped { card, text } => if card == .Conversation { s.conv.voice.text = text.clone() } else { s.voice.text = text.clone() }
+        .SaveVoice { card } => {
+            let patch = if card == .Conversation { s.conv.voice.patch("liveVoice") } else { s.voice.patch("ttsVoice") }
+            if patch is .Some(p) { let _ = save(mut s, cx, card, p.clone(), mut fx) }
+        }
+        .SetVoiceInput { on } => {
+            let patch = object([("showPromptVoiceInput", .Bool(on))])
+            fx.act(.PatchPrefs { patch })
+        }
+        .TestInput => match s.input {
+            .Recording { id } => fx.run(.StopListening { id, keep: true })
+            .Transcribing { .. } => s.input = .Idle
+            .Requesting { .. } => ()
+            .Idle => {
+                if !s.can_test_input(online(cx)) { return }
+                stop_playback(mut s, mut fx)
+                s.input_result = .None
+                s.input_error = .None
+                let id = next(mut s)
+                s.input = .Requesting { id }
+                fx.run(.Listen { id })
+            }
+        }
+        .Recording { id } => if s.input == (.Requesting { id }) { s.input = .Recording { id } }
+        .Transcribing { id } => if s.input.id() == id { s.input = .Transcribing { id } }
+        .Heard { id, result } => if s.input.id() == id {
+            s.input = .Idle
+            match result {
+                .Ok(words) => {
+                    let words = words.trim().clone()
+                    if words.is_empty() { s.input_error = .Some("settings.speech.testInput.empty") } else { s.input_result = .Some(words) }
+                }
+                .Err(key) => s.input_error = .Some(key.clone())
+            }
+        }
+        .TestPlayback { sample, language } => {
+            if s.playback != .Idle {
+                stop_playback(mut s, mut fx)
+                return
+            }
+            if !s.can_test_playback(online(cx)) { return }
+            stop_input(mut s, mut fx)
+            s.playback_error = .None
+            let format: Option<Format> = if s.reads_with_system() { .None } else { .Some(playback_settings(s.doc.value ?? .Null).1) }
+            let id = next(mut s)
+            s.playback = .Generating { id }
+            fx.run(.Speak { id, text: sample.clone(), language: language.clone(), format })
+        }
+        .Playing { id } => if s.playback.id() == id { s.playback = .Playing { id } }
+        .Played { id, failed } => if s.playback.id() == id {
+            s.playback = .Idle
+            if failed { s.playback_error = .Some("messageItem.actions.speak.error.generate") }
+        }
+    }
+}
+
+priv fn took(mut doc: Doc, read: Option<std.json.Value>) {
+    doc.failed = read is .None
+    if read is .Some(v) { doc.value = .Some(v.clone()) }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            // A server that came back may offer the routes it did not have.
+            if s.cap_state == .Unsupported { s.cap_state = .Idle }
+            open(mut s, cx, mut fx)
+        }
+        .Offline => {
+            stop_input(mut s, mut fx)
+            stop_playback(mut s, mut fx)
+            forget_reads(mut s)
+        }
+        .Server { topic, .. } => if topic == "storage.configChanged" { read_server(mut s, cx, mut fx) }
+        _ => ()
+    }
+}
