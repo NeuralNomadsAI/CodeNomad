@@ -34,7 +34,7 @@ Der Anbieter kann für diese Tests Kosten berechnen.
 2. Tippen Sie darauf, um zu starten, und erneut, um zu stoppen, oder halten Sie es beim Sprechen gedrückt. `Ctrl+Shift+D` (`Cmd+Shift+D` unter macOS) tut dasselbe.
 3. Prüfen Sie den Text und senden Sie ihn. Das Diktat sendet ihn nicht für Sie, außer Sie drücken Ihre Sendetaste, während es noch zuhört.
 
-Mit **Esc** brechen Sie ab. Auch ein Wechsel der Unterhaltung oder das Verlassen des Fensters bricht ab. Im Browser braucht das Mikrofon [HTTPS](mobile.md#secure-context).
+Mit **Esc** brechen Sie ab. Auch ein Wechsel der Unterhaltung oder das Verlassen des Fensters bricht die Aufnahme ab, während der **Diktiermodus** über Unterhaltungen, Tabs und Neustarts hinweg aktiviert bleibt, bis Sie ihn ausschalten. Im Browser braucht das Mikrofon [HTTPS](mobile.md#secure-context).
 
 ### Details und Grenzen {#dictate-details}
 
@@ -85,7 +85,7 @@ Sprechen Sie über die Unterhaltung, in der Sie sich befinden. Wählen Sie eines
 
 Dann in der Unterhaltung:
 
-1. Öffnen Sie **Weitere Aktionen** und aktivieren Sie **Gesprächsmodus**.
+1. Öffnen Sie **Weitere Aktionen** und aktivieren Sie **Gesprächsmodus**. Er bleibt über Unterhaltungen, Tabs und Neustarts hinweg aktiviert, bis Sie ihn ausschalten.
 2. Verwenden Sie zum Starten die Schaltfläche, die neben **Weitere Aktionen** erscheint.
 3. Wählen Sie für einen Live-Assistenten **Zustimmen und starten** und erlauben Sie das Mikrofon.
 

@@ -34,7 +34,7 @@ Le fournisseur peut facturer ces essais.
 2. Touchez-le pour démarrer et de nouveau pour arrêter, ou maintenez-le pendant que vous parlez. `Ctrl+Shift+D` (`Cmd+Shift+D` sur macOS) fait la même chose.
 3. Vérifiez le texte, puis envoyez-le. La dictée ne l’envoie pas pour vous, sauf si vous appuyez sur votre touche d’envoi pendant qu’elle écoute encore.
 
-Appuyez sur **Échap** pour annuler. Changer de conversation ou quitter la fenêtre annule aussi. Dans un navigateur, le micro demande le [HTTPS](mobile.md#secure-context).
+Appuyez sur **Échap** pour annuler. Changer de conversation ou quitter la fenêtre annule aussi l’enregistrement, tandis que le **Mode dictée** reste sélectionné entre les conversations, les onglets et les redémarrages jusqu’à ce que vous le désactiviez. Dans un navigateur, le micro demande le [HTTPS](mobile.md#secure-context).
 
 ### Détails et limites {#dictate-details}
 
@@ -85,7 +85,7 @@ Parlez de la conversation dans laquelle vous êtes. Choisissez un mode dans **Pa
 
 Ensuite, dans la conversation :
 
-1. Ouvrez **Plus d’actions** et cochez **Mode conversation**.
+1. Ouvrez **Plus d’actions** et cochez **Mode conversation**. Il reste sélectionné entre les conversations, les onglets et les redémarrages jusqu’à ce que vous le désactiviez.
 2. Utilisez le bouton qui apparaît à côté de **Plus d’actions** pour démarrer.
 3. Pour un assistant en direct, choisissez **Accepter et démarrer** et autorisez le micro.
 

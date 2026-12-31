@@ -25,6 +25,7 @@ use std::{
 
 mod gesture;
 mod live;
+mod mode_persistence;
 
 fn has_state(node: &rune::rune_json::Value, state: &str) -> bool {
     node["states"]

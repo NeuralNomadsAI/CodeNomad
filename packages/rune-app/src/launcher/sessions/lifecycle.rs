@@ -183,6 +183,9 @@ pub(in crate::launcher) fn can_rebind(s: &State, id: &str) -> bool {
 }
 
 pub(crate) fn clear_conversation_only(s: &mut State, forget_display: bool) {
+    let voice_mode = s.composer.voice.mode;
+    s.composer.voice.cancel_dictation();
+    s.composer.live_voice.dismiss();
     s.attachments.cancel();
     s.composer.picker.reset();
     s.composer.device.cancel();
@@ -192,6 +195,7 @@ pub(crate) fn clear_conversation_only(s: &mut State, forget_display: bool) {
     s.agent = None;
     s.attachments = Default::default();
     s.composer = Default::default();
+    s.composer.voice.mode = voice_mode;
     s.transcript_display.clear_session(forget_display);
     s.status_permissions.attach(None);
     s.status_services.attach(None);

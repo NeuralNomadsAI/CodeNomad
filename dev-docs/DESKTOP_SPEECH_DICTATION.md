@@ -65,6 +65,7 @@ endpoint untouched.
 - Send while listening or transcribing records the request on the dictation. [`poll.rs`](../packages/rune-app/src/composer/speech/poll.rs) sends only after it has inserted the words; recovery, an error, an empty transcript or a cancelled dictation send nothing.
 - Escape cancels before any other Escape action of the composer.
 - A recording is cancelled when the window loses focus (which covers Android going to the background), the conversation changes, the composer is hidden, covered by in-window Settings, locked or in Shell mode, or a voice call or a [Direct thread's voice](DIRECT_CHANNEL_VOICE_UI.md#thread-voice) starts. Keyboard focus moving elsewhere keeps a dictation left running. The capture limit ends it with its words.
+- The selected composer voice mode (**Dictation mode** or **Conversation mode**) is persisted under `composerVoiceMode` in `state.yaml` (`Owner::State`) and preserved across conversation switches, session close, tab switches, and restarts without auto-starting recording or a live call.
 
 ## System dictation
 

@@ -257,6 +257,50 @@ impl Preferences {
         }
     }
 
+    fn parse_composer_voice_mode(raw: &str) -> Option<&'static str> {
+        match raw {
+            "off" => Some("off"),
+            "dictation" => Some("dictation"),
+            "conversation" => Some("conversation"),
+            _ => None,
+        }
+    }
+
+    pub(in crate::settings) fn saved_composer_voice_mode(&self) -> Option<&'static str> {
+        self.saved(Owner::State)?
+            .get("composerVoiceMode")?
+            .as_str()
+            .and_then(Self::parse_composer_voice_mode)
+    }
+
+    pub(in crate::settings) fn composer_voice_mode_pending(&self) -> bool {
+        self.state
+            .requested_text(Choice::ComposerVoiceMode)
+            .is_some()
+    }
+
+    pub(in crate::settings) fn composer_voice_mode(&self) -> Option<&'static str> {
+        self.state
+            .requested_text(Choice::ComposerVoiceMode)
+            .and_then(Self::parse_composer_voice_mode)
+            .or_else(|| self.saved_composer_voice_mode())
+    }
+
+    pub(in crate::settings) fn set_composer_voice_mode(&mut self, mode: &'static str) {
+        if self.authentication_required {
+            return;
+        }
+        let current = self.composer_voice_mode().unwrap_or("off");
+        if current == mode && !self.composer_voice_mode_pending() {
+            return;
+        }
+        self.state.stage(Choice::ComposerVoiceMode, mode);
+        self.revision += 1;
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
     pub(in crate::settings) fn model_favorites(&self) -> Vec<(String, String)> {
         self.state.model_list(Choice::ModelFavorites)
     }
