@@ -163,7 +163,7 @@ serving `application/octet-stream`. The client bounds the download at 8 MiB.
 **Tool image.** A staged Undo keeps the images of messages before its
 boundary in sequence order available; those after it return 404 until the
 boundary is removed. [`require_visible`](../packages/server-rs/src/sessions/media.rs)
-checks that order with `outlinePreview`, a
+checks that order with `media_visible`, a
 [native history read](SESSION_HISTORY_NAVIGATION.md#native-history-reads), when a
 boundary exists and the requested ID differs from it. A change of placement
 during that lookup returns 409.

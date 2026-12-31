@@ -7,7 +7,8 @@
 `.github/workflows/dev-release.yml` publishes `vX.Y.Z-dev-YYYYMMDD-HHMMSS-SHA8` prereleases
 from `dev` through the same pipeline; the stamp is the commit's UTC committer time, so
 same-day previews sort in `dev` order on the Releases page. The nightly run at 01:00 UTC
-skips a published preview for that commit and reuses an existing draft. A new manual
+skips a published preview for that commit and reuses an existing draft. A manual dispatch can name
+the full `sha` of a `dev` commit, refused when older than the last published preview. A new manual
 dispatch for a published preview appends the run number padded to nine digits. Direct dispatch is
 also available in
 `.github/workflows/rune-release.yml` and `.github/workflows/rune-alpha-release.yml`.
