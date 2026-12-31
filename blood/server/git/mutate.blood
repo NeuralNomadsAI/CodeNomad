@@ -1,0 +1,306 @@
+/// Stage and unstage: exact names under Git's index lock, selected entries only.
+namespace cn.server.git
+
+const MAX_RESTORE_BYTES: u64 = 4 * TWO_MIB
+
+/// The owned checkout a mutation acts on: the opened folder and the checkout root it belongs to.
+pub struct Checkout { pub folder: str, pub root: str }
+
+fn changed() -> cn.server.fs_util.Refusal { cn.server.git_exec.conflict("Worktree changed") }
+fn head_changed() -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.Refusal { status: 409u16, message: "HEAD changed", code: "git_head_changed" }
+}
+fn one_by_one() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Staging requires individual files") }
+
+/// Git still resolves the folder to the checkout the request was admitted for.
+fn confirm_root(g: cn.server.git_exec.Git, co: Checkout) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = cn.server.git_exec.user_run(g, co.folder, ["rev-parse", "--show-toplevel"])?
+    let text = out.text()
+    let end = text.len()
+    while end > 0u64 && (text.byte(end - 1u64) == 10u8 || text.byte(end - 1u64) == 13u8) { end = end - 1u64 }
+    let top = cn.server.fs_util.normalize_git_output(text[0u64..end].clone())
+    let real: str = try { cn.server.fs_util.canonicalize(top)? } catch { std.sys.IoError { .. } => "" }
+    if out.code != 0i32 || !cn.server.fs_util.admits_for("", co.folder, top) || real != co.root { fail changed() }
+}
+
+/// NUL-ended names, as `--pathspec-file-nul` and `update-index -z --stdin` read them.
+fn nul_list(paths: [str]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    for p in paths {
+        for i in 0u64..p.len() { out.push(p.byte(i)) }
+        out.push(0u8)
+    }
+    out
+}
+
+/// Every `/`-terminated prefix of a selected path that is itself selected.
+fn selected_parents(paths: [str]) -> std.Set<str> {
+    let selected: std.Set<str> = std.Set.new()
+    for p in paths { let _ = selected.insert(p.clone()) }
+    let parents: std.Set<str> = std.Set.new()
+    for p in paths {
+        for end in 0u64..p.len() {
+            if p.byte(end) == 47u8 {
+                let head: str = p[0u64..end].clone()
+                if selected.contains(head) { let _ = parents.insert(head) }
+            }
+        }
+    }
+    parents
+}
+
+/// Paths in argument lists of at most 64 names and 8 KiB.
+fn chunks(paths: [str]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = Vec.new()
+    let current: Vec<str> = Vec.new()
+    let bytes: u64 = 0
+    for p in paths {
+        if current.len() == 64u64 || !current.is_empty() && bytes + p.len() + 1u64 > 8192u64 {
+            out.push(move current)
+            current = Vec.new()
+            bytes = 0u64
+        }
+        bytes += p.len() + 1u64
+        current.push(p.clone())
+    }
+    if !current.is_empty() { out.push(move current) }
+    out
+}
+
+fn with_paths(head: [str], paths: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for a in head { out.push(a.clone()) }
+    for p in paths { out.push(p.clone()) }
+    out
+}
+
+fn read_text(g: cn.server.git_exec.Git, dir: str, args: [str]) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let cn.server.git_exec.Output { code, bytes, err } = cn.server.git_exec.run(g, dir, args, TWO_MIB)?
+    if code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    path_text(move bytes)?
+}
+
+struct Listed { meta: str, path: str }
+
+/// `<meta>\t<path>` records.
+fn listed(text: str) -> Vec<Listed> fails { cn.server.fs_util.Refusal } {
+    let out: Vec<Listed> = Vec.new()
+    for record in nul_fields(text) {
+        let parts = std.text.splitn(record, "\t", 2u64)
+        if parts.len() != 2u64 { fail cn.server.git_exec.bad("Git read failed") }
+        out.push(Listed { meta: parts[0u64].clone(), path: parts[1u64].clone() })
+    }
+    out
+}
+
+struct HeadEntry { path: str, entry: str }
+
+/// `mode,hash` of the selected files of `head`. `ls-tree` may show a tree at one end of a rename,
+/// so only exact leaf entries count.
+fn head_entries(g: cn.server.git_exec.Git, dir: str, paths: [str], head: str) -> Vec<HeadEntry> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let files: Vec<HeadEntry> = Vec.new()
+    for chunk in chunks(paths) {
+        let args = with_paths(["ls-tree", "-z", head.clone(), "--"], chunk.view_of())
+        for found in listed(read_text(g, dir, args.view_of())?)? {
+            if found.meta.starts_with("040000 ") || !chunk.contains(found.path) { continue }
+            let fields = std.text.split(found.meta, " ")
+            if fields.len() < 3u64 || !cn.server.git_exec.sha(fields[2u64]) { fail cn.server.git_exec.bad("Git read failed") }
+            let mode: str = fields[0u64].clone()
+            if mode != "100644" && mode != "100755" && mode != "120000" && mode != "160000" { fail cn.server.git_exec.bad("Git read failed") }
+            files.push(HeadEntry { path: found.path.clone(), entry: "$mode,${fields[2u64]}" })
+        }
+    }
+    files
+}
+
+/// Refuses a selection that reaches beyond single files (a folder, an unknown or unmatched name).
+fn check_selection(g: cn.server.git_exec.Git, dir: str, paths: [str], directories: [str], staging: bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let missing: std.Set<str> = std.Set.new()
+    let selected: std.Set<str> = std.Set.new()
+    for p in paths {
+        let _ = missing.insert(p.clone())
+        let _ = selected.insert(p.clone())
+    }
+    let folders: std.Set<str> = std.Set.new()
+    for d in directories { let _ = folders.insert(d.clone()) }
+    let parents: std.Set<str> = if directories.is_empty() { std.Set.new() } else { selected_parents(paths) }
+    for chunk in chunks(paths) {
+        let args = with_paths(["ls-files", "--stage", "-t", "-z", "--"], chunk.view_of())
+        for found in listed(read_text(g, dir, args.view_of())?)? {
+            if !selected.contains(found.path) || found.meta.starts_with("S ") { fail one_by_one() }
+            let _ = missing.remove(found.path)
+            if found.meta.starts_with("H 160000 ") || found.meta.starts_with("M 160000 ") || staging && parents.contains(found.path) {
+                let _ = folders.remove(found.path)
+            }
+        }
+    }
+    if !staging && !folders.is_empty() {
+        // A removed gitlink or a file renamed into its own subtree can have a directory on disk
+        // even though HEAD holds a file.
+        for found in head_entries(g, dir, directories, "HEAD")? {
+            if found.entry.starts_with("160000,") || parents.contains(found.path) { let _ = folders.remove(found.path) }
+        }
+    }
+    if !folders.is_empty() { fail one_by_one() }
+    if staging && !missing.is_empty() {
+        // `update-index` accepts ignored files. Check new names only: an indexed parent here
+        // would also list unselected descendants.
+        let fresh: Vec<str> = Vec.new()
+        for p in paths {
+            if missing.contains(p) { fresh.push(p.clone()) }
+        }
+        for chunk in chunks(fresh.view_of()) {
+            let args = with_paths(["ls-files", "--others", "--exclude-standard", "--directory", "-z", "--"], chunk.view_of())
+            for p in nul_fields(read_text(g, dir, args.view_of())?) { let _ = missing.remove(p) }
+        }
+        if !missing.is_empty() { fail one_by_one() }
+    }
+}
+
+fn is_missing(path: str) -> bool needs { cn.server.git_exec.Machine } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        false
+    } catch {
+        std.sys.IoError { kind, path: at } => cn.server.fs_util.is_missing_or_not_dir(std.sys.IoError { kind, path: at.clone() }),
+    }
+}
+
+fn is_folder(path: str) -> bool needs { cn.server.git_exec.Machine } {
+    try { std.sys.Fs.lstat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// Git checks file and folder collisions as it consumes each name: the selected deletions go first
+/// in the same `update-index` call. Never `--replace`: an unselected collision must survive.
+fn stage_input(dir: str, paths: [str]) -> (Vec<u8>, bool) needs { cn.server.git_exec.Machine } {
+    let parents = selected_parents(paths)
+    let removed: Vec<str> = Vec.new()
+    let present: Vec<str> = Vec.new()
+    for p in paths {
+        let full = cn.server.fs_util.join(dir, p)
+        let deletion = is_missing(full) || is_folder(full) && parents.contains(p)
+        if deletion { removed.push(p.clone()) } else { present.push(p.clone()) }
+    }
+    let allow_remove = !removed.is_empty()
+    for p in present { removed.push(p.clone()) }
+    (nul_list(removed.view_of()), allow_remove)
+}
+
+/// The admitted form of a request's selection, and which of them are folders on disk.
+fn admit_paths(co: Checkout, items: [str], mut folders: Vec<str>) -> Vec<str> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if items.is_empty() { fail cn.server.git_exec.bad("Invalid path count") }
+    cn.server.fs_util.check_root(co.folder)?
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<str> = Vec.new()
+    for item in items {
+        let p = cn.server.fs_util.git_relative(item)?
+        cn.server.fs_util.links.guard(co.folder, p)?
+        if seen.insert(p.clone()) {
+            if is_folder(cn.server.fs_util.links.target(co.folder, p)) { folders.push(p.clone()) }
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// `git-stage`. `live` is asked again right before the index changes.
+pub fn stage(g: cn.server.git_exec.Git, co: Checkout, items: [str], live: () -> bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let folders: Vec<str> = Vec.new()
+    let paths = admit_paths(co, items, mut folders)?
+    confirm_root(g, co)?
+    if !live() { fail changed() }
+    check_selection(g, co.folder, paths.view_of(), folders.view_of(), true)?
+    let (input, allow_remove) = stage_input(co.folder, paths.view_of())
+    if !live() { fail changed() }
+    let args: Vec<str> = ["update-index", "--add"]
+    if allow_remove { args.push("--remove") }
+    args.push("-z")
+    args.push("--stdin")
+    let cmd = cn.server.git_exec.user_command(g, co.folder, args.view_of(), true, .None)
+    cn.server.git_exec.execute(g, cmd, .Some(input.view_of()))?.mutation()?
+}
+
+/// `git-unstage`: restores only the selected index entries, even if a path became a folder.
+pub fn unstage(g: cn.server.git_exec.Git, co: Checkout, items: [str], live: () -> bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let folders: Vec<str> = Vec.new()
+    let paths = admit_paths(co, items, mut folders)?
+    confirm_root(g, co)?
+    if !live() { fail changed() }
+    check_selection(g, co.folder, paths.view_of(), folders.view_of(), false)?
+    let revision = unstage_head(g, co.folder)?
+    let batches: Vec<Vec<str>> = match revision {
+        .Some(at) => restore_batches(g, co.folder, paths.view_of(), at.0, at.1)?,
+        .None => Vec.new(),
+    }
+    if !live() { fail changed() }
+    let lock = lock_snapshot(g, co.folder)?
+    errdefer discard_lock(lock.path)
+    if revision is .None {
+        // Keeps Git's protection of staged-only content on an unborn branch.
+        let args = ["rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"]
+        let cmd = cn.server.git_exec.user_command(g, co.folder, args, true, .Some(lock.path.clone()))
+        cn.server.git_exec.execute(g, cmd, .Some(nul_list(paths.view_of()).view_of()))?.mutation()?
+    } else {
+        for batch in batches {
+            let args = with_paths(["update-index", "--add", "--force-remove", "--force-write-index"], batch.view_of())
+            let cmd = cn.server.git_exec.user_command(g, co.folder, args.view_of(), true, .Some(lock.path.clone()))
+            cn.server.git_exec.execute(g, cmd, .None)?.mutation()?
+        }
+    }
+    // A commit can have completed while the selection was prepared: check the source again
+    // while holding index.lock.
+    if unstage_head(g, co.folder)? != revision { fail head_changed() }
+    if !live() { fail changed() }
+    publish_lock(lock)?
+}
+
+/// (prefix of the folder, HEAD), `None` on an unborn branch.
+fn unstage_head(g: cn.server.git_exec.Git, dir: str) -> Option<(str, str)> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = cn.server.git_exec.run(g, dir, ["rev-parse", "--show-prefix", "--verify", "--quiet", "HEAD"], 32768u64)?
+    if out.code == 1i32 && out.err.is_empty() { return .None }
+    let cn.server.git_exec.Output { code, bytes, err } = move out
+    if code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    let text = std.text.trim_end(path_text(move bytes)?)
+    let lines = std.text.split(text, "\n")
+    let hash = lines[lines.len() - 1u64].clone()
+    if !cn.server.git_exec.sha(hash) { fail cn.server.git_exec.bad("Git read failed") }
+    let prefix: str = if lines.len() > 1u64 { lines[0u64].clone() } else { "" }
+    .Some((prefix, hash))
+}
+
+/// `update-index` argument lists of bounded size.
+struct Batches { out: Vec<Vec<str>> = Vec.new(), current: Vec<str> = Vec.new(), bytes: u64 = 0, total: u64 = 0 }
+
+fn Batches.push(mut b: Batches, option: str, value: str) fails { cn.server.fs_util.Refusal } {
+    let cost = value.len() + 16u64
+    b.total += cost
+    if cost > 12000u64 || b.total > MAX_RESTORE_BYTES { fail cn.server.git_exec.bad("Invalid path count") }
+    if b.bytes + cost > 12000u64 {
+        b.out.push(b.current.clone())
+        b.current = Vec.new()
+        b.bytes = 0u64
+    }
+    b.bytes += cost
+    if !option.is_empty() { b.current.push(option.clone()) }
+    b.current.push(value.clone())
+}
+
+fn restore_batches(g: cn.server.git_exec.Git, dir: str, paths: [str], prefix: str, head: str) -> Vec<Vec<str>> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    // `--index-info` implies `--replace`, which can evict an unselected ancestor or descendant;
+    // `--cacheinfo` refuses that collision under Git's lock.
+    let entries = head_entries(g, dir, paths, head)?
+    let b = Batches {}
+    // Both ends are removed first: neither rename direction depends on request order.
+    for p in paths {
+        let local: str = "./$p"
+        b.push("", local)?
+    }
+    for found in entries {
+        // `--cacheinfo` names are relative to the repository root.
+        let value: str = "${found.entry},$prefix${found.path}"
+        b.push("--cacheinfo", value)?
+    }
+    let Batches { out, current, bytes, total } = move b
+    out.push(move current)
+    out
+}

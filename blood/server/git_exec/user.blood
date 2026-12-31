@@ -1,0 +1,94 @@
+/// Explicit mutations (`update-index`, `rm --cached`, `commit`) use the host's Git configuration:
+/// global and system filters such as Git LFS, hooks and signing.
+namespace cn.server.git_exec
+
+const USER_TIMEOUT_NS: u64 = 120_000_000_000
+const USER_STDOUT_MAX: u64 = 64 * 1024
+
+/// Ambient overrides that would relocate the checkout the route admitted.
+fn relocates(name: str) -> bool {
+    for drop in [
+        "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_QUARANTINE_PATH",
+    ] {
+        if name == drop { return true }
+    }
+    false
+}
+
+/// `git` in `dir` with the user's configuration. `literal` adds the stage and unstage guards
+/// (no hooks, fsmonitor or submodule recursion, names taken literally). `index` names another index.
+pub fn user_command(g: Git, dir: str, args: [str], literal: bool, index: Option<str>) -> std.sys.Command {
+    let env: Vec<str> = Vec.new()
+    for pair in g.vars {
+        let name = std.text.ascii_upper_str(pair.0)
+        if relocates(name) { continue }
+        if literal && (name == "GIT_GLOB_PATHSPECS" || name == "GIT_NOGLOB_PATHSPECS" || name == "GIT_ICASE_PATHSPECS" || name == "GIT_LITERAL_PATHSPECS") {
+            continue
+        }
+        env.push("${pair.0}=${pair.1}")
+    }
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    cmd.timeout_ns = USER_TIMEOUT_NS
+    if literal {
+        env.push("GIT_LITERAL_PATHSPECS=1")
+        for setting in [g.hooks.clone(), "core.fsmonitor=false", "submodule.recurse=false"] {
+            std.sys.arg(mut cmd, "-c")
+            std.sys.arg(mut cmd, setting)
+        }
+    }
+    if index is .Some(path) { env.push("GIT_INDEX_FILE=$path") }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.env = .Some(env)
+    cmd
+}
+
+/// Runs a mutation, keeping the first 64 KiB of stdout and 32 KiB of stderr however verbose hooks
+/// and filters are; its whole process group ends on timeout.
+pub fn execute(g: Git, cmd: std.sys.Command, input: Option<view [u8]>) -> Output needs { std.sys.Process } fails { cn.server.fs_util.Refusal } {
+    let options = std.sys.SpawnOptions {
+        stdin: if input is .Some(_) { .Pipe } else { .Null },
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let child = try {
+        std.sys.spawn_io(cmd, options)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail if kind is .NotFound { missing_git(g) } else { conflict("Git could not start") },
+    }
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let said = try talk(mut child, input, mut out, mut err)
+    child.abort()
+    let code: i32 = match move said {
+        .Ok(.Code { code }) => code.to_i32(),
+        .Ok(_) => -1i32,
+        .Err(e) => fail conflict(if e.kind is .TimedOut { "Git operation timed out" } else { "Git outcome unavailable" }),
+    }
+    Output { code, bytes: std.bytes.Bytes.into_vec(move out), err: std.bytes.Bytes.into_vec(move err) }
+}
+
+/// Feeds the input, keeps the first bytes of each pipe while draining it to its end, then waits.
+fn talk(mut child: std.sys.IoChild, input: Option<view [u8]>, mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let deadline = std.perf.now_ns() + USER_TIMEOUT_NS
+    if input is .Some(bytes) { feed(mut child, bytes, mut out)? }
+    child.close_stdin()
+    while child.read_stdout_some(mut out)? > 0u64 {
+        if out.len() > USER_STDOUT_MAX { out.truncate(USER_STDOUT_MAX) }
+    }
+    while child.read_stderr_some(mut err)? > 0u64 {
+        if err.len() > STDERR_MAX { err.truncate(STDERR_MAX) }
+    }
+    match child.wait_within(deadline - std.num.min(deadline, std.perf.now_ns()))? {
+        .Some(exit) => exit,
+        .None => fail std.sys.io(std.sys.IoKind.TimedOut, "git"),
+    }
+}
+
+/// A user command without input.
+pub fn user_run(g: Git, dir: str, args: [str]) -> Output needs { std.sys.Process } fails { cn.server.fs_util.Refusal } {
+    execute(g, user_command(g, dir, args, false, .None), .None)?
+}

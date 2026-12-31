@@ -1,0 +1,62 @@
+/// Ref and index publications take Git's per-checkout lock.
+namespace cn.server.git
+
+struct IndexLock { index: str, path: str }
+
+fn discard_lock(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn lock_failed(message: str) -> cn.server.fs_util.Refusal { cn.server.git_exec.conflict(message) }
+
+/// Creates `index.lock` holding a copy of the index, with its timestamp: Git compares it to the
+/// cached worktree stat data. The caller publishes or discards it.
+fn lock_snapshot(g: cn.server.git_exec.Git, dir: str) -> IndexLock needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = cn.server.git_exec.run(g, dir, ["rev-parse", "--path-format=absolute", "--git-path", "index"], 32768u64)?.ok()?
+    let index = cn.server.fs_util.normalize_git_output(std.text.trim_end(out.text()))
+    let .Some(split) = cn.server.fs_util.split_leaf(index) else { fail cn.server.git_exec.bad("Git read failed") }
+    if !cn.server.fs_util.local_absolute(index) && !cn.server.fs_util.unc_share_absolute(index) || split.1 != "index" {
+        fail cn.server.git_exec.bad("Git read failed")
+    }
+    let path = cn.server.fs_util.join(split.0, "index.lock")
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o666u32)?
+        std.sys.Fs.close_quiet(move fd)
+    } catch {
+        std.sys.IoError { .. } => fail lock_failed("Cannot lock Git index"),
+    }
+    errdefer discard_lock(path)
+    let copied: bool = try {
+        let held: Option<std.sys.Stat> = try {
+            .Some(std.sys.Fs.lstat(index)?)
+        } catch {
+            std.sys.IoError { kind, path: at } => if kind is .NotFound { .None } else { fail std.sys.IoError { kind, path: at.clone() } },
+        }
+        match held {
+            .Some(stat) => {
+                if stat.kind != std.sys.FileKind.File { fail std.sys.io(std.sys.IoKind.Invalid, index) }
+                if std.sys.Fs.copy_file(index, path)? != stat.len { fail std.sys.io(std.sys.IoKind.Invalid, index) }
+                std.sys.Fs.set_times(path, .Omit, .At { value: stat.modified })?
+                true
+            },
+            .None => false,
+        }
+    } catch {
+        std.sys.IoError { .. } => fail lock_failed("Cannot copy Git index"),
+    }
+    if !copied {
+        // A `--no-checkout` clone has HEAD but no index.
+        discard_lock(path)
+        let cmd = cn.server.git_exec.user_command(g, dir, ["read-tree", "--empty"], true, .Some(path.clone()))
+        cn.server.git_exec.execute(g, cmd, .None)?.mutation()?
+    }
+    IndexLock { index, path }
+}
+
+fn publish_lock(lock: IndexLock) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    try {
+        std.sys.Fs.rename(lock.path, lock.index)?
+    } catch {
+        std.sys.IoError { .. } => fail lock_failed("Cannot update Git index"),
+    }
+}

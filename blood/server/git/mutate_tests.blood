@@ -1,0 +1,98 @@
+namespace cn.server.git
+
+fn yes() -> bool { true }
+
+/// `git` for a fixture, its trailing newline dropped.
+fn ask(dir: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.text.trim_end(cn.server.git_exec.fixture_git(dir, args)?)
+}
+
+/// The refusal message of staging or unstaging `paths`, `""` when it went through.
+fn change(g: cn.server.git_exec.Git, co: Checkout, paths: [str], staging: bool) -> str needs { cn.server.git_exec.Machine } {
+    try {
+        if staging { stage(g, co, paths, yes)? } else { unstage(g, co, paths, yes)? }
+        ""
+    } catch {
+        cn.server.fs_util.Refusal { message, .. } => message.clone(),
+    }
+}
+
+/// The server's environment with `home` as the only source of user configuration.
+fn homed(home: str) -> Vec<(str, str)> needs { std.sys.Env } {
+    let out: Vec<(str, str)> = Vec.new()
+    for pair in cn.server.git_exec.environment_snapshot() {
+        let name = std.text.ascii_upper_str(pair.0)
+        if name.starts_with("GIT_") || name == "HOME" || name == "USERPROFILE" || name == "XDG_CONFIG_HOME" { continue }
+        out.push((pair.0.clone(), pair.1.clone()))
+    }
+    for name in ["HOME", "USERPROFILE"] { out.push((name.clone(), home.clone())) }
+    let system: str = "1"
+    out.push(("GIT_CONFIG_NOSYSTEM", system))
+    out
+}
+
+test "stage and unstage use the user's filters and take names literally" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("stage")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let home = cn.server.fs_util.join(repo, "home")
+        std.sys.Fs.make_dir_all(home)?
+        write(home, ".gitconfig", "[filter \"testlfs\"]\n\tclean = printf 'pointer\\n'\n\trequired = true\n")?
+        let g = cn.server.git_exec.Git.new(homed(home))
+        defer g.close()
+        let co = Checkout { folder: repo.clone(), root: repo.clone() }
+        write(repo, ".gitattributes", "*.bin filter=testlfs -text\n")?
+        write(repo, "asset.bin", "raw payload")?
+        write(repo, "a[1].txt", "bracket\n")?
+        write(repo, "a1.txt", "plain\n")?
+        assert change(g, co, ["asset.bin", "a[1].txt"], true) == ""
+        assert ask(repo, ["cat-file", "-p", ":asset.bin"])? == "pointer"
+        assert ask(repo, ["ls-files", "--cached"])? == "a[1].txt\nasset.bin"
+        // Unborn branch: `rm --cached` of exactly the selected name.
+        assert change(g, co, ["a1.txt"], true) == "" && change(g, co, ["a[1].txt"], false) == ""
+        assert ask(repo, ["ls-files", "--cached"])? == "a1.txt\nasset.bin"
+        commit_all(repo)?
+        write(repo, "a[1].txt", "bracket-2\n")?
+        write(repo, "a1.txt", "plain-2\n")?
+        assert change(g, co, ["a[1].txt", "a1.txt"], true) == "" && change(g, co, ["a[1].txt"], false) == ""
+        assert ask(repo, ["diff", "--cached", "--name-only"])? == "a1.txt"
+        // A failing required filter never indexes the raw bytes.
+        write(home, ".gitconfig", "[filter \"testlfs\"]\n\tclean = false\n\trequired = true\n")?
+        write(repo, "broken.bin", "raw payload")?
+        assert change(g, co, ["broken.bin"], true) != ""
+        assert ask(repo, ["ls-files", "--", "broken.bin"])? == ""
+    }
+}
+
+test "the selection stays file by file: folders, ignored and unknown names are refused" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("scope")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        let co = Checkout { folder: repo.clone(), root: repo.clone() }
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(repo, "dir"))?
+        write(repo, "dir/one", "1\n")?
+        write(repo, "gone", "g\n")?
+        write(repo, ".gitignore", "ignored\n")?
+        write(repo, "ignored", "i\n")?
+        commit_all(repo)?
+        write(repo, "dir/one", "2\n")?
+        for bad in ["dir", "ignored-new", "../escape"] { assert change(g, co, [bad.clone()], true) != "" }
+        assert change(g, co, [], true) == "Invalid path count"
+        // A file replaced by a folder of the same name: the removal goes in first.
+        std.sys.Fs.remove(cn.server.fs_util.join(repo, "gone"))?
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(repo, "gone"))?
+        write(repo, "gone/inside", "new\n")?
+        assert change(g, co, ["gone", "gone/inside"], true) == ""
+        assert ask(repo, ["diff", "--cached", "--name-status"])? == "D\tgone\nA\tgone/inside"
+        assert change(g, co, ["gone", "gone/inside"], false) == ""
+        assert ask(repo, ["diff", "--cached", "--name-status"])? == ""
+        // Another writer's index.lock stops the publication and stays theirs.
+        write(repo, ".git/index.lock", "theirs")?
+        assert change(g, co, ["dir/one"], false) == "Cannot lock Git index"
+        assert std.sys.Fs.read_text(cn.server.fs_util.join(repo, ".git/index.lock"))? == "theirs"
+    }
+}
