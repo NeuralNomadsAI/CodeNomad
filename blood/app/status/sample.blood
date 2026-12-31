@@ -1,0 +1,17 @@
+/// What `shot` shows of the Status panel.
+namespace cn.app.status
+
+pub fn sample(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    let number = r.tab().status.number
+    r.tell(tab, .Status { msg: .Record { number, target: Target { session: "ses_1", directory: "/work/codenomad" }, totals: Totals { input: 48210, output: 6120, reasoning: 1530, cached: 39040 } } })
+    let goal = cn.app.status.goal.Goal { id: "g1", objective: "Port the application shell", phase: .Active, rounds: 3, max_rounds: 10 }
+    r.tell(tab, .Status { msg: .Goal { number, msg: .Snapshot { goal: .Some(goal) } } })
+    r.tell(tab, .Status { msg: .Permissions { number, msg: .Mode { mode: .Supervised } } })
+    r.tell(tab, .Status { msg: .Mcp { number, msg: .Listed { directory: "/work/codenomad", servers: [
+        cn.app.status.mcp.Server { name: "playwright", title: "", state: .Running, why: "" }
+        cn.app.status.mcp.Server { name: "linear", title: "Linear", state: .NeedsAuth, why: "" }
+    ] } } })
+    r.tell(tab, .Status { msg: .Toggle { id: "mcp" } })
+    r.tell(tab, .Status { msg: .Toggle { id: "permissions" } })
+}

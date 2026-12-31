@@ -257,3 +257,10 @@ priv fn filter(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, variant: 
 pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
     match job { .Nothing => () }
 }
+
+/// What `shot` shows: a few notices and the history opened on them.
+pub fn sample(mut r: cn.app.testing.Rig) {
+    r.tell(0, .Notifications { msg: .Notice { text: "Cleaned up 3 empty sessions." } })
+    r.tell(0, .Notifications { msg: .Post { category: .Opencode, variant: .Error, title: "OpenCode", body: "The provider refused the request: quota reached.", lasts_ms: 10000 } })
+    r.tell(0, .Notifications { msg: .Open })
+}

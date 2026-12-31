@@ -118,7 +118,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let muted = cn.app.status.muted(cx, mut v)
     v.text_box("objective", g.objective, .Fill, .Hug, cn.app.status.label(cx, mut v))
     if !g.reason.is_empty() { v.text_box("reason", g.reason, .Fill, .Hug, muted) }
-    let rounds = cx.theme.fill("instanceShell.goal.rounds", [("rounds", "${g.rounds}"), ("maxRounds", "${g.max_rounds}")])
+    let rounds = cx.theme.fill("instanceShell.goal.rounds", [("rounds", "${g.rounds}"), ("max", "${g.max_rounds}")])
     v.text("state", "${cx.theme.tr(phase_key(g.phase))} · $rounds", muted)
     v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
         for name in ["pause", "resume", "clear"] {
