@@ -1,0 +1,123 @@
+/// What a coordinator conversation is doing, read from OpenCode, and how it is stopped.
+namespace cn.server.missions
+
+priv const READ_MS: u64 = 5_000
+priv const SEND_MS: u64 = 10_000
+
+enum Unread {
+    /// The conversation was deleted.
+    Gone
+    /// The server is shutting down.
+    Stopped
+    Failed { why: str }
+}
+
+priv fn unexpected(path: str) -> Unread { .Failed("OpenCode gave an unexpected answer to $path") }
+
+/// The `data` OpenCode answers about `session`.
+fn fetch(at: u64, session: str, path: str, query: Vec<(str, str)>, timeout_ms: u64) -> std.json.Value
+    needs { Host, cn.server.direct.Host } fails { Unread } {
+    if !cn.server.opencode_wire.valid_id(session) { fail .Gone }
+    let found = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "GET", path: path.clone(), query: query.clone(), timeout_ms,
+    })
+    if Host.stopping() { fail .Stopped }
+    let .Some(answer) = found else { fail .Failed("OpenCode did not answer") }
+    let body = parsed(answer.body)
+    if answer.status == 404 && is(body, "_tag", "SessionNotFoundError") && is(body, "sessionID", session) { fail .Gone }
+    if answer.status != 200 { fail .Failed("OpenCode answered HTTP ${answer.status} to $path") }
+    if !body.is_object() { fail unexpected(path) }
+    look(body, "data")
+}
+
+fn latest_stop(at: u64, session: str) -> Option<cn.missions.Stop> needs { Host, cn.server.direct.Host } fails { Unread } {
+    let path = "/api/session/$session/message"
+    let data = fetch(at, session, path, [("type", "idle"), ("order", "desc"), ("limit", "1")], READ_MS)?
+    if !data.is_array() { fail unexpected(path) }
+    let rows = items(data)
+    if rows.is_empty() { return .None }
+    let row = rows[0].clone()
+    let ending: cn.missions.Ending = match said(row, "outcome") {
+        "succeeded" => .Succeeded
+        "failed" => .Failed
+        "interrupted" => .Interrupted
+        _ => fail unexpected(path)
+    }
+    match (is(row, "type", "idle"), word(row, "id"), look(look(row, "time"), "created").as_i64()) {
+        (true, .Some(id), .Some(when)) => .Some(cn.missions.Stop { id: id.clone(), ending, at: when })
+        _ => fail unexpected(path)
+    }
+}
+
+/// Where the conversation runs.
+fn directory(at: u64, session: str) -> str needs { Host, cn.server.direct.Host } fails { Unread } {
+    let path = "/api/session/$session"
+    let .Some(found) = word(look(fetch(at, session, path, [], READ_MS)?, "location"), "directory") else { fail unexpected(path) }
+    found
+}
+
+/// The reads that follow `stop`, in the order `Observed` requires. Any missing answer is an error: never guess idle.
+/// A shell command started before the pass was `opened`, or marked `persistent`, is not work the pass waits for.
+fn rest(at: u64, session: str, stop: Option<cn.missions.Stop>, opened: Option<i64>) -> cn.missions.Observed
+    needs { Host, cn.server.direct.Host, std.sys.Clock } fails { Unread } {
+    let jobs = running_jobs(at, session)?
+    let inbox = fetch(at, session, "/api/session/$session/inbox", [], READ_MS)?
+    if !inbox.is_array() { fail unexpected("/api/session/$session/inbox") }
+    let active = fetch(at, session, "/api/session/active", [], READ_MS)?
+    if !active.is_object() { fail unexpected("/api/session/active") }
+    let again = latest_stop(at, session)?
+    cn.missions.Observed {
+        stop: stop.clone(), jobs: jobs.count({ job => holds_pass(job, opened) }), inbox: inbox.len(), active: has(active, session),
+        stop_again: again, now: now_ms(),
+    }
+}
+
+priv fn running_jobs(at: u64, session: str) -> Vec<std.json.Value> needs { Host, cn.server.direct.Host } fails { Unread } {
+    let path = "/api/experimental/job"
+    let found = fetch(at, session, path, [("sessionID", session.clone()), ("descendants", "true"), ("status", "running")], READ_MS)?
+    if !found.is_array() { fail unexpected(path) }
+    items(found)
+}
+
+priv fn holds_pass(job: std.json.Value, opened: Option<i64>) -> bool {
+    if (word(job, "status") ?? "running") != "running" { return false }
+    if !is(job, "kind", "shell") { return true }
+    let .Some(since) = opened else { return false }
+    !yes(job, "persistent") && (look(look(job, "time"), "started").as_i64() ?? since) >= since
+}
+
+/// Asks OpenCode for a change. A conversation that does not exist has nothing to change.
+fn change(at: u64, method: str, path: str, query: Vec<(str, str)>) -> bool needs { cn.server.direct.Host } {
+    let .Some(answer) = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: method.clone(), path: path.clone(), query: query.clone(), timeout_ms: SEND_MS,
+    }) else { return false }
+    answer.status == 404 || (answer.status >= 200 && answer.status < 300)
+}
+
+/// Stops the coordinator, then the background work it and its subagents started. `asker` is the conversation that asks
+/// for it, then those above it: it still has to answer the user, so its own turn ends by itself. False when OpenCode did
+/// not do it all.
+fn interrupt(at: u64, session: str, asker: Vec<str>) -> bool needs { Host, cn.server.direct.Host } {
+    let place = asker.find_index({ a => a == session })
+    if !cn.server.opencode_wire.valid_id(session) || (place ?? 0) > 0 { return true }
+    if place.is_none() && !change(at, "POST", "/api/session/$session/interrupt", []) { return false }
+    let jobs = running_jobs(at, session) catch { Unread.Gone => return true, _ => return false }
+    for job in jobs {
+        let id = said(job, "id")
+        if !is(job, "status", "running") || !cn.server.opencode_wire.valid_id(id) { continue }
+        if !change(at, "POST", "/api/experimental/job/$id/cancel", [("quiet", "true")]) { return false }
+    }
+    true
+}
+
+/// Interrupts the Missions that paused or stopped. One that fails is tried again at the next tick.
+fn halt(m: Missions, at: u64) needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite } {
+    let halts = m.with({ s => s.halts()? }) catch { w => { Host.warn(w.message()); return } }
+    for h in halts {
+        if Host.stopping() { return }
+        // The user may have launched it again since the first read.
+        let pending = m.with({ s => s.halts()? }) catch { _ => [] }
+        if !pending.any({ p => p.0 == h.0 }) || !interrupt(at, h.1, []) { continue }
+        m.with({ s => s.halted(h.0)? }) catch { w => Host.warn(w.message()) }
+    }
+}

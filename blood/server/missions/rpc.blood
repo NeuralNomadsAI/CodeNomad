@@ -1,0 +1,621 @@
+/// Answers the application and the agents for the Missions of this server: the methods and shapes behind every route
+/// and view.
+namespace cn.server.missions
+
+priv const PAGE_ROWS: u64 = 50
+
+/// The project of a window, as it was when the request arrived.
+struct Opened {
+    window: str
+    path: str
+    created: str
+    dir: str
+    project: str
+    canonical: str
+    at: u64
+    /// Identity of the folder on its disk.
+    initial: str
+    display: cn.server.worktrees.Display
+}
+
+/// One request.
+priv struct Ask {
+    opened: Opened
+    /// The conversation that asks, then those above it. Empty for the application.
+    asker: Vec<str>
+    /// The revision the user decided from.
+    seen: Option<i64>
+    scope: Scope
+}
+
+fn Missions.call(m: Missions, opened: Opened, asker: Vec<str>, method: str, input: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    defer m.publish()
+    m.operate(opened, asker, method, input) catch {
+        cn.server.fs_util.Refusal { status, message, code } => fail coded(status, message, code)
+        cn.missions.Error.Stale => fail refused(.Stale)
+        cn.missions.Error.NotFound(what) => fail refused(.NotFound(what.clone()))
+        cn.missions.Error.Conflict(why) => fail refused(.Conflict(why.clone()))
+        cn.missions.Error.Invalid(why) => fail refused(.Invalid(why.clone()))
+        cn.missions.Error.Newer(format) => fail refused(.Newer(format))
+        cn.missions.Error.Record { code, why } => fail refused(.Record { code, why: why.clone() })
+    }
+}
+
+priv fn Missions.operate(m: Missions, opened: Opened, asker: Vec<str>, method: str, input: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let a = Ask {
+        opened: opened.clone(), asker: asker.clone(), seen: look(input, "expectedRevision").as_i64(), scope: m.reach(opened)?,
+    }
+    match method {
+        "inventory" => return m.inventory(a, input)?
+        "summaries" => {
+            let all = m.every(a, false)?
+            all.reverse()
+            return object([("missions", list(all))])
+        }
+        "list" => {
+            let all = m.every(a, true)?
+            let lines = [line_of(doc) for doc in all]
+            return object([("missions", list([
+                object([("mission", doc.clone()), ("rollup", rollup(said(doc, "id"), lines))]) for doc in all
+            ]))])
+        }
+        "create" => return m.create(a, input)?
+        _ => ()
+    }
+    // Refuses a Mission of another project before anything else.
+    let mission = m.owned(a, said(input, "missionID"))?
+    match method {
+        "document" => m.told(a, mission)?
+        "get" => {
+            let all = m.every(a, true)?
+            let lines = [line_of(doc) for doc in all]
+            object([
+                ("mission", m.read(a, mission.id)?), ("tree", list([all[i].clone() for i in tree(mission.id, lines)])),
+                ("rollup", rollup(mission.id, lines)),
+            ])
+        }
+        "update" => m.update(a, mission, input)?
+        "update_step" => m.update_step(a, mission.id, input)?
+        "delete" => m.delete(a, mission, yes(input, "deleteManagedSessions") || yes(input, "deleteSessions"))?
+        "control" => match said(input, "action") {
+            "start" => m.start(a, mission.id)?
+            "pause" => m.pause(a, mission, yes(input, "graceful"))?
+            "resume" => m.resume(a, mission)?
+            "stop" => m.stop(a, mission)?
+            _ => fail refuse(400, "Invalid Mission control action")
+        }
+        _ => fail refuse(404, "Unknown Mission operation")
+    }
+}
+
+/// Tells the open windows which Missions changed, whoever changed them.
+fn Missions.publish(m: Missions) needs { Host, cn.sqlite.Sqlite } {
+    let changes = m.changed() catch { _ => return }
+    for c in changes {
+        Host.tell(std.json.encode(object([
+            ("type", text("rpc.codenomad.missions.changed")),
+            ("data", object([
+                ("missionID", text(c.mission)), ("rootID", text(c.root)), ("revision", std.json.Value.from_i64(c.revision)),
+            ])),
+        ])))
+    }
+}
+
+fn refused(e: cn.missions.Error) -> cn.server.fs_util.Refusal {
+    match e {
+        .Stale => coded(409, e.message(), "revision-conflict")
+        .NotFound(_) => coded(404, e.message(), "mission-not-found")
+        .Conflict(_) => refuse(409, e.message())
+        .Invalid(_) => refuse(400, e.message())
+        _ => refuse(502, e.message())
+    }
+}
+
+// ---- Reads
+
+/// The folders of this project, once its Missions left under another project ID joined it.
+priv fn Missions.reach(m: Missions, opened: Opened) -> Scope
+    needs { Host, cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let (same, other) = m.with({ s => s.root_directories(opened.project)? })?
+    let scope = Scope.of(opened.canonical, opened.dir)
+    scope.learn(same)
+    scope.learn(other)
+    if other.any({ folder => scope.owns(folder) }) {
+        let moved = m.with({ s => s.reattach_project(opened.project) { folder => scope.owns(folder) }? })?
+        if moved > 0 { Host.info("Reattached $moved Mission(s) to project ${opened.project} for ${opened.canonical}") }
+    }
+    scope
+}
+
+priv fn Missions.owned(m: Missions, a: Ask, id: str) -> cn.missions.Mission
+    needs { cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    m.with({ s =>
+        let mission = s.mission(id)?
+        if mission.project != a.opened.project || !a.scope.owns_mission(s, mission)? { fail .NotFound("Mission $id") }
+        mission
+    })?
+}
+
+priv fn Missions.read(m: Missions, a: Ask, id: str) -> std.json.Value
+    needs { cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    m.with({ s => cn.missions.document(s, s.mission(id)?, a.opened.canonical)? })?
+}
+
+/// Every Mission of the project, the oldest first.
+priv fn Missions.every(m: Missions, a: Ask, whole: bool) -> Vec<std.json.Value>
+    needs { cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    m.with({ s =>
+        let out: Vec<std.json.Value> = []
+        for mission in a.scope.missions(s, a.opened.project)? {
+            out.push(if whole { cn.missions.document(s, mission, a.opened.canonical)? }
+                else { cn.missions.listed(s, mission, a.opened.canonical)? })
+        }
+        out
+    })?
+}
+
+/// One Mission, with what its coordinator conversation used so far.
+priv fn Missions.told(m: Missions, a: Ask, mission: cn.missions.Mission) -> std.json.Value
+    needs { cn.server.direct.Host, cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let doc = m.read(a, mission.id)?
+    if has(doc, "autonomy") {
+        let used: Option<u64> = if mission.session is .Some(session) { tokens(a.opened.at, session) } else { .None }
+        // An unknown use is not zero.
+        doc = if used is .Some(n) { with(doc, "autonomy", with(look(doc, "autonomy"), "tokens", num(n))) }
+            else { only(doc, { key => key != "autonomy" }) }
+    }
+    object([("mission", doc)])
+}
+
+priv fn tokens(at: u64, session: str) -> Option<u64> needs { cn.server.direct.Host } {
+    let record = session_record(at, session) catch { _ => return .None }
+    let used = look(record, "tokens")
+    let (input, output) = (look(used, "input").as_f64(), look(used, "output").as_f64())
+    if input.is_none() || output.is_none() { return .None }
+    let total: f64 = 0.0
+    for part in [input, output, look(used, "reasoning").as_f64()] { total += part ?? 0.0 }
+    if total >= 0.0 && total < 9.0e15 { .Some(total.to_u64()) } else { .None }
+}
+
+/// What OpenCode records of a conversation.
+fn session_record(at: u64, session: str) -> std.json.Value needs { cn.server.direct.Host } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.opencode_wire.valid_id(session) { fail refuse(400, "Invalid session ID") }
+    let .Some(answer) = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "GET", path: "/api/session/$session", timeout_ms: 10_000,
+    }) else { fail refuse(503, "OpenCode unavailable") }
+    if answer.status == 404 { fail refuse(404, "Session not found") }
+    let record = look(parsed(answer.body), "data")
+    if answer.status != 200 || !is(record, "id", session) { fail refuse(503, "OpenCode unavailable") }
+    record
+}
+
+priv fn Missions.inventory(m: Missions, a: Ask, input: std.json.Value) -> std.json.Value
+    needs { cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let calendars = is(input, "view", "calendars")
+    let wanted = word(input, "missionID")
+    let offset = count(input, "offset") ?? 0
+    m.with({ s =>
+        let found: Vec<cn.missions.Mission> = []
+        for mission in a.scope.missions(s, a.opened.project)? {
+            if wanted is .Some(id) { if mission.id != id { continue } }
+            // A calendar of blank rules has nothing to show.
+            if calendars && (mission.status is .Completed | .Failed | .Stopped
+                || !s.calendar(mission.id)?.any({ line => !line.rule.trigger.blank() })) { continue }
+            found.push(mission.clone())
+        }
+        found.reverse()
+        let order: Vec<std.json.Value> = []
+        let page: Vec<std.json.Value> = []
+        for i in 0..found.len() {
+            order.push(list([text(found[i].id), std.json.Value.from_i64(found[i].revision)]))
+            if i >= offset && page.len() < PAGE_ROWS { page.push(row(cn.missions.document(s, found[i], a.opened.canonical)?)) }
+        }
+        object([
+            ("order", text(digest(std.json.encode(list(move order))))), ("total", num(found.len())), ("missions", list(move page)),
+        ])
+    })?
+}
+
+/// What a page of the inventory shows: no body of a step, no report.
+priv fn row(doc: std.json.Value) -> std.json.Value {
+    let active = rows(doc, "nodes").filter({ node => !yes(node, "retired") })
+    let actors: Set<str> = Set.new()
+    let working = active.clone()
+    working.push(doc.clone())
+    for actor in working { if word(actor, "sessionID") is .Some(id) { let _ = actors.insert(id) } }
+    let out = cn.missions.Obj.of(only(doc, { key => !(key is "nodes" | "reports" | "autonomy") }))
+    out.set("taskCount", num(active.len()))
+    out.set("actorCount", num(actors.len()))
+    out.set("scheduled", flag(!rows(doc, "schedules").is_empty()))
+    out.done()
+}
+
+/// What a rollup counts of a Mission.
+priv struct Line { id: str, parent: str, status: str, steps: Vec<str>, scheduled: u64 }
+
+priv fn line_of(doc: std.json.Value) -> Line {
+    let steps: Vec<str> = []
+    for node in rows(doc, "nodes") { if is(node, "kind", "task") && !yes(node, "retired") { steps.push(said(node, "status")) } }
+    Line {
+        id: said(doc, "id"), parent: said(doc, "parentID"), status: said(doc, "status"), steps,
+        scheduled: rows(doc, "schedules").count({ rule => yes(rule, "enabled") }),
+    }
+}
+
+/// A Mission and its descendants, by position.
+priv fn tree(root: str, lines: Vec<Line>) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for i in 0..lines.len() { if lines[i].id == root { found.push(i) } }
+    let next: u64 = 0
+    while next < found.len() {
+        let id = lines[found[next]].id.clone()
+        for i in 0..lines.len() { if lines[i].parent == id && !found.contains(i) { found.push(i) } }
+        next += 1
+    }
+    found
+}
+
+priv fn rollup(root: str, lines: Vec<Line>) -> std.json.Value {
+    let found = tree(root, lines)
+    let (total, scheduled) = (0u64, 0u64)
+    let steps: Map<str, u64> = Map.new()
+    let missions: Map<str, u64> = Map.new()
+    for i in found {
+        missions.insert(lines[i].status.clone(), (missions.lookup(lines[i].status) ?? 0) + 1)
+        for status in lines[i].steps { steps.insert(status.clone(), (steps.lookup(status) ?? 0) + 1); total += 1 }
+        scheduled += lines[i].scheduled
+    }
+    let out = cn.missions.Obj.of(object([("missionID", text(root)), ("totalMissions", num(found.len()))]))
+    for (name, status) in [("active", "running"), ("idle", "idle"), ("paused", "paused"), ("completed", "completed"), ("failed", "failed")] {
+        out.set("${name}Missions", num(missions.lookup(status) ?? 0))
+    }
+    out.set("totalTasks", num(total))
+    for status in ["running", "blocked", "completed", "failed"] { out.set("${status}Tasks", num(steps.lookup(status) ?? 0)) }
+    out.set("scheduledCount", num(scheduled))
+    out.done()
+}
+
+// ---- Fields
+
+/// A text, `.None` without it.
+priv fn wanted(input: std.json.Value, key: str) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    if look(input, key).is_null() { return .None }
+    let .Some(found) = word(input, key) else { fail refuse(400, "Invalid $key") }
+    .Some(found)
+}
+priv fn required(input: std.json.Value, key: str) -> str fails { cn.server.fs_util.Refusal } {
+    let .Some(found) = wanted(input, key)? else { fail refuse(400, "missing field `$key`") }
+    found
+}
+priv fn choice(input: std.json.Value, key: str) -> Option<bool> fails { cn.server.fs_util.Refusal } {
+    let found = look(input, key)
+    if !found.is_null() && found.as_bool().is_none() { fail refuse(400, "Invalid $key") }
+    found.as_bool()
+}
+
+priv fn calendar(input: std.json.Value) -> Option<Vec<cn.missions.Rule>> needs { Host } fails { cn.server.fs_util.Refusal } {
+    let raw = look(input, "schedules")
+    if raw.is_null() { return .None }
+    if !raw.is_array() { fail refuse(400, "Invalid schedules") }
+    let out: Vec<cn.missions.Rule> = []
+    for one in items(raw) {
+        let rule = cn.missions.Rule.decode(std.json.encode(one)) catch { e => fail refuse(400, e.message()) }
+        for condition in rule.conditions { if Host.refuses(condition) is .Some(why) { fail refuse(400, why) } }
+        out.push(rule)
+    }
+    .Some(out)
+}
+
+priv fn execution(input: std.json.Value, key: str) -> Option<cn.missions.Execution> fails { cn.server.fs_util.Refusal } {
+    if look(input, key).is_null() { return .None }
+    .Some(std.json.decode<cn.missions.Execution>(std.json.encode(look(input, key))) catch {
+        std.json.Bad { .. } => fail refuse(400, "Invalid $key")
+    })
+}
+priv fn whole_profiles(raw: std.json.Value) -> cn.missions.Profiles fails { cn.server.fs_util.Refusal } {
+    std.json.decode<cn.missions.Profiles>(std.json.encode(raw)) catch { std.json.Bad { .. } => fail refuse(400, "Invalid profiles") }
+}
+priv fn choices(input: std.json.Value) -> Option<cn.missions.ProfileChoices> fails { cn.server.fs_util.Refusal } {
+    if look(input, "profileChoices").is_null() { return .None }
+    .Some(cn.missions.ProfileChoices.from_json(look(input, "profileChoices")) catch { e => fail refused(e) })
+}
+
+priv fn manual() -> cn.missions.Trigger { cn.missions.Trigger { kind: "manual" } }
+
+/// A part belongs to the project of its parent.
+priv fn check_parent(a: Ask, s: cn.missions.Store, id: str) needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let parent = s.mission(id)?
+    if parent.project != a.opened.project || !a.scope.owns_mission(s, parent)? {
+        fail .Conflict("A sub-Mission belongs to the project of its parent")
+    }
+}
+
+// ---- Changes
+
+priv fn Missions.create(m: Missions, a: Ask, input: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let (title, objective) = (required(input, "title")?, required(input, "objective")?)
+    let playbook = wanted(input, "template")? ?? "custom"
+    let raw = look(input, "profiles")
+    let chosen = choices(input)?
+    let profiles = cn.missions.Profiles {}
+    if chosen is .Some(own) { cn.missions.validate_choices(playbook, own) catch { e => fail refused(e) } }
+    else if raw.is_null() { chosen = .Some(cn.missions.ProfileChoices {}) }
+    else if yes(input, "fromAgent") {
+        chosen = .Some(cn.missions.choices_from_partial_json(playbook, raw) catch { e => fail refused(e) })
+    } else { profiles = whole_profiles(raw)? }
+    if chosen is .Some(own) { profiles = cn.missions.resolve_profiles(playbook, defaults(), own) }
+    cn.missions.check(playbook, profiles) catch { e => fail refused(e) }
+    let rules = calendar(input)? ?? []
+    let session = wanted(input, "sessionID")?
+    if session is .Some(id) {
+        let owned = cn.server.direct.verify_owned_session_at(a.opened.at, id) catch {
+            cn.server.direct.Failure { status, message } => fail refuse(status.to_u16(), message)
+        }
+        if !a.scope.holds(said(look(owned.record, "location"), "directory")) {
+            fail refuse(400, "This conversation belongs to another project")
+        }
+        // A subagent could not delegate its steps.
+        if word(owned.record, "parentID").is_some() { fail refuse(400, "A subagent conversation cannot coordinate a Mission") }
+    }
+    let scheduled = rules.any({ rule => rule.enabled })
+    let starts = choice(input, "start")? ?? !scheduled
+    let new = cn.missions.NewMission {
+        project: a.opened.project.clone(), parent: wanted(input, "parentID")?, title, objective,
+        notes: wanted(input, "notes")? ?? "", playbook, profiles, profile_choices: chosen,
+        directory: a.opened.dir.clone(), session, calendar: rules,
+    }
+    let now = now_ms()
+    let id = m.with({ s =>
+        if new.parent is .Some(parent) { check_parent(a, s, parent)? }
+        let mission = s.create(new, now)?
+        if starts {
+            let above: Option<cn.missions.Pass> = if mission.parent is .Some(parent) { s.current_pass(parent)? } else { .None }
+            let works = if above is .Some(pass) { pass.paused.is_none() && !scheduled } else { false }
+            // Its parent is at work, and gets the result.
+            if above is .Some(pass) && works { let _ = s.start_child(pass.id, mission.id, mission.id, now)? }
+            else { let _ = s.open_pass(mission.id, manual(), now)? }
+        }
+        mission.id.clone()
+    })?
+    m.read(a, id)?
+}
+
+/// What becomes of the profiles in an update.
+priv struct Profiled {
+    profiles: Option<cn.missions.Profiles> = .None
+    choices: Option<Option<cn.missions.ProfileChoices>> = .None
+    touched: bool = false
+    /// The Mission keeps a playbook this version does not know.
+    keeps: bool = false
+}
+
+priv fn Missions.update(m: Missions, a: Ask, current: cn.missions.Mission, input: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let id = current.id.clone()
+    let rules = calendar(input)?
+    let (current, saved, dedicated) = m.with({ s => (s.at_revision(id, a.seen)?, s.profile_choices(id)?, s.dedicated_session(id)?) })?
+    let template = wanted(input, "template")?
+    let unknown = template.is_none() && !cn.missions.known_playbook(current.playbook)
+    let playbook = template.clone() ?? if unknown { "custom" } else { current.playbook.clone() }
+    let named = unknown && !current.playbook.trim().is_empty()
+    let next = profiled(current, saved, playbook, unknown, named, input)?
+    let target = next.profiles.clone() ?? current.profiles.clone()
+    if template.is_some() || next.touched {
+        let bad = if next.keeps { try cn.missions.check_execution(target.coordinator) } else { try cn.missions.check(playbook, target) }
+        if bad is .Err(e) { fail refused(e) }
+    }
+    let live: Option<cn.missions.Execution> = .None
+    if execution(input, "expectedCoordinator")? is .Some(expected) {
+        if next.touched && dedicated && current.session.is_some() {
+            let found = session_selection(session_record(a.opened.at, current.session.clone() ?? "")?)
+            if found != expected {
+                fail coded(409, "Coordinator session selection changed since the form opened", "session-selection-stale")
+            }
+            live = .Some(found)
+        }
+    }
+    let own = target.coordinator.clone()
+    let changed: Option<bool> = if own != current.profiles.coordinator { .Some(true) } else { .None }
+    let sync: Option<bool> = if !next.touched { .None } else if !dedicated || own.is_empty() { .Some(false) }
+        else if live is .Some(found) { .Some(found != own) } else if !look(input, "profileChoices").is_null() { .Some(true) }
+        else if yes(input, "partialProfiles") { changed } else { .Some(false) }
+    // Absent keeps the parent, null leaves it.
+    let parent: Option<Option<str>> = if has(input, "parentID") { .Some(word(input, "parentID")) } else { .None }
+    let suspended: Option<bool> = if choice(input, "scheduleEnabled")? is .Some(on) { .Some(!on) } else { .None }
+    let edit = cn.missions.Edit {
+        title: wanted(input, "title")?, objective: wanted(input, "objective")?, notes: wanted(input, "notes")?,
+        playbook: if template.is_none() && next.touched && unknown && !next.keeps { .Some("custom") } else { template },
+        profiles: next.profiles, profile_choices: next.choices, sync_coordinator: sync, calendar: rules, suspended, parent,
+    }
+    m.with({ s =>
+        if edit.parent is .Some(.Some(above)) { check_parent(a, s, above)? }
+        let _ = s.edit(id, a.seen, edit, now_ms())?
+    })?
+    m.read(a, id)?
+}
+
+priv fn profiled(
+    current: cn.missions.Mission, saved: Option<cn.missions.ProfileChoices>, playbook: str, unknown: bool, named: bool,
+    input: std.json.Value,
+) -> Profiled needs { Host } fails { cn.server.fs_util.Refusal } {
+    if choices(input)? is .Some(own) {
+        cn.missions.validate_choices(playbook, own) catch { e => fail refused(e) }
+        let resolved = cn.missions.resolve_profiles(playbook, defaults(), own)
+        if execution(input, "expectedResolvedCoordinator")? is .Some(expected) {
+            if expected != resolved.coordinator {
+                fail coded(409, "Mission defaults changed since the form opened", "profiles-stale")
+            }
+        }
+        return Profiled { profiles: .Some(resolved), choices: .Some(.Some(own.clone())), touched: true }
+    }
+    let raw = look(input, "profiles")
+    if raw.is_null() { return Profiled {} }
+    if yes(input, "partialProfiles") {
+        let keeps = named && !cn.missions.partial_touches_roles(raw)
+        let merged = if keeps { try cn.missions.merge_partial_coordinator(current.profiles, raw, saved) }
+            else { try cn.missions.merge_partial_profiles(playbook, current.profiles, raw, saved) }
+        match merged {
+            .Ok(done) => {
+                let kept: Option<Option<cn.missions.ProfileChoices>> = if done.1.is_some() { .Some(done.1.clone()) } else { .None }
+                return Profiled { profiles: .Some(done.0.clone()), choices: kept, touched: true, keeps }
+            }
+            .Err(e) => fail refused(e)
+        }
+    }
+    let whole = whole_profiles(raw)?
+    // Older forms echo the profiles they were given on every change.
+    if yes(input, "preserveUnchangedProfiles") && look(input, "expectedCoordinator").is_null()
+        && (playbook == current.playbook || unknown) && whole == current.profiles { return Profiled {} }
+    let keeps = named && whole.roles == current.profiles.roles
+    Profiled { profiles: .Some(whole), choices: .Some(.None), touched: true, keeps }
+}
+
+priv fn Missions.update_step(m: Missions, a: Ask, id: str, input: std.json.Value) -> std.json.Value
+    needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let key = required(input, "stepKey")?
+    let edit = cn.missions.StepEdit { title: wanted(input, "title")?, brief: wanted(input, "brief")?, role: wanted(input, "role")? }
+    m.with({ s => let _ = s.edit_step(id, a.seen, key, edit, now_ms())? }) catch {
+        cn.missions.Error.NotFound(what) => fail coded(404, what, "step-not-found")
+        cn.missions.Error.Conflict(why) => fail coded(409, why, "step-not-editable")
+        _ => ?
+    }
+    m.read(a, id)?
+}
+
+priv fn Missions.affected(m: Missions, a: Ask, id: str) -> std.json.Value
+    needs { cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    object([("affectedIDs", texts([id.clone()])), ("mission", m.read(a, id)?)])
+}
+
+priv fn Missions.start(m: Missions, a: Ask, id: str) -> std.json.Value
+    needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    m.with({ s =>
+        let _ = s.at_revision(id, a.seen)?
+        let _ = s.open_pass(id, manual(), now_ms())?
+    })?
+    m.affected(a, id)?
+}
+
+/// The conversation left to interrupt once the record says the Mission does not go on.
+priv struct Pending { pass: str, session: str, marked: bool }
+
+priv fn Missions.pause(m: Missions, a: Ask, mission: cn.missions.Mission, graceful: bool) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let id = mission.id.clone()
+    let reason: cn.missions.PauseReason = if graceful { .Graceful } else { .User }
+    let now = now_ms()
+    let pending: Option<Pending> = m.with({ s =>
+        let _ = s.at_revision(id, a.seen)?
+        let .Some(pass) = s.current_pass(id)? else {
+            s.suspend(id, true, now)?
+            return Option<Pending>.None
+        }
+        let current = s.mission(id)?
+        let active = current.status == .Running || pass.paused == Option<cn.missions.PauseReason>.Some(.Graceful)
+        let works = active && s.at_work(pass.id)?
+        let marked = works && !graceful && current.session.is_some() && !a.asker.contains(current.session.clone() ?? "")
+        let _ = s.pause_and_halt(pass.id, reason, marked, now)?
+        if graceful || !works { return Option<Pending>.None }
+        // One that is being created has no session in the record yet.
+        Option.Some(Pending { pass: pass.id.clone(), session: current.session.clone() ?? cn.missions.session_id(pass.id), marked })
+    })?
+    // Paused first: from here the engine sends nothing, and what follows only stops what already runs.
+    if pending is .Some(p) { m.interrupt_now(a, id, p)? }
+    m.affected(a, id)?
+}
+
+/// Resumes a Mission, and the sub-Missions paused with it.
+priv fn Missions.resume(m: Missions, a: Ask, mission: cn.missions.Mission) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let id = mission.id.clone()
+    let passes = m.with({ s =>
+        let all: Vec<(str, Option<str>)> = []
+        if s.current_pass(id)? is .Some(pass) {
+            all = s.held(pass.id)?
+            all.push((pass.id.clone(), mission.session.clone()))
+        }
+        all
+    })?
+    // The stop that follows the pause would pause each of them again: the turn owed for it is saved with the resume.
+    let owed: Vec<(str, Option<cn.missions.Owed>)> = []
+    for p in passes {
+        let turn: Option<cn.missions.Owed> = .None
+        if p.1 is .Some(session) {
+            let stop = latest_stop(a.opened.at, session) catch {
+                // The engine then closes the pass and says so.
+                Unread.Gone => Option<cn.missions.Stop>.None
+                _ => fail refuse(503, "OpenCode unavailable")
+            }
+            if stop is .Some(stop) {
+                turn = .Some(cn.missions.Owed { session: session.clone(), stop: stop.id.clone(), text: cn.missions.continue_text(0) })
+            }
+        }
+        owed.push((p.0.clone(), turn))
+    }
+    let now = now_ms()
+    m.with({ s =>
+        let _ = s.at_revision(id, a.seen)?
+        let .Some(open) = s.current_pass(id)? else { return s.suspend(id, false, now)? }
+        // The Mission comes last: after a crash it is still paused, and resuming it again finishes the job.
+        let held = s.held(open.id)?
+        for o in owed {
+            if o.0 == open.id || held.any({ h => h.0 == o.0 }) { let _ = s.resume(o.0, o.1, now)? }
+        }
+    })?
+    m.affected(a, id)?
+}
+
+priv fn Missions.stop(m: Missions, a: Ask, mission: cn.missions.Mission) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let id = mission.id.clone()
+    let pending: Option<Pending> = m.with({ s =>
+        let _ = s.at_revision(id, a.seen)?
+        let session = s.mission(id)?.session.clone()
+        let pass = s.current_pass(id)?
+        let marked = session.is_some() && !a.asker.contains(session.clone() ?? "")
+        let _ = s.stop(id, marked, now_ms())?
+        // Looked at after the unsent turns were dropped, like what `stop` marked.
+        if pass is .Some(pass) && session is .Some(session) {
+            if s.at_work(pass.id)? { return Option.Some(Pending { pass: pass.id.clone(), session: session.clone(), marked }) }
+        }
+        Option<Pending>.None
+    })?
+    if pending is .Some(p) { m.interrupt_now(a, id, p)? }
+    m.affected(a, id)?
+}
+
+/// Marked, the engine tries again what OpenCode did not do.
+priv fn Missions.interrupt_now(m: Missions, a: Ask, mission: str, p: Pending)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    if interrupt(a.opened.at, p.session, a.asker) {
+        if p.marked { m.with({ s => s.halted(p.pass)? }) catch { e => Host.warn("Mission $mission halt flag stays set: ${e.message()}") } }
+    } else if p.marked { Host.warn("Interrupting Mission $mission waits for OpenCode") }
+    else { fail refuse(503, "OpenCode unavailable") }
+}
+
+/// Removes the Mission first: whatever fails next, no engine sends its agent anything anymore.
+priv fn Missions.delete(m: Missions, a: Ask, mission: cn.missions.Mission, sessions: bool) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.server.fs_util.Refusal, cn.missions.Error } {
+    let removed = m.with({ s =>
+        let _ = s.at_revision(mission.id, a.seen)?
+        s.remove(mission.id, now_ms())?
+    })?
+    for gone in removed {
+        let .Some(session) = gone.mission.session else { continue }
+        let (shared, open) = m.with({ s => (s.drives(session)?.is_some(), s.coordinators()?.contains(session)) })?
+        // Only a conversation created for the Mission goes with it.
+        if sessions && gone.made && !shared && !a.asker.contains(session) {
+            let _ = change(a.opened.at, "DELETE", "/api/session/$session", [])
+            continue
+        }
+        if gone.at_work { let _ = interrupt(a.opened.at, session, a.asker) }
+        if !open { let _ = change(a.opened.at, "DELETE", guide_path(session), []) }
+    }
+    object([("affectedIDs", texts([gone.mission.id.clone() for gone in removed]))])
+}

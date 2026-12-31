@@ -1,0 +1,526 @@
+/// Moves the Missions of the plugin to the record of this server, once. Nothing runs twice: the plugin pauses its
+/// Missions before it leaves, so its copies stay still even if an older CodeNomad installs it again.
+namespace cn.server.missions
+
+/// What an older CodeNomad left in OpenCode, and OpenCode's own database.
+pub shareable service Installed {
+    /// This server takes the Missions of the plugin.
+    fn takes() -> bool;
+    /// An older CodeNomad is running (`older_install.OLDER_RUNS`).
+    fn older_runs() -> bool;
+    /// The database the connected OpenCode writes, proven by a write it made. Why it is not known, if so.
+    fn database(endpoint: u64) -> Result<str, str>;
+    /// Removes the older entries from the configuration folder of the connected OpenCode, which it returns. The one of
+    /// the Missions only when `missions`.
+    fn leave(endpoint: u64, missions: bool) -> Result<str, str>;
+    /// The same in the folders this computer knows, without OpenCode.
+    fn leave_local(missions: bool) -> Result<Vec<str>, str>;
+    /// One of these folders holds an entry again.
+    fn returned(folders: Vec<str>, missions: bool) -> bool;
+    /// Folders of the open projects.
+    fn opened() -> Vec<str>;
+}
+
+const PLUGIN: str = "codenomad.missions"
+/// What its calendars run in OpenCode.
+priv const TICK_CODE: str = "return { state: { last: await tools.codenomad.mission_tick(args) } }"
+/// What the automation of CodeNomad 1.2 and 1.3 that looks after `/goal` Missions runs, every minute and for ever.
+priv const WATCH_CODE: str = "await tools.codenomad.mission_goal_reconcile({}); return null"
+/// Next to OpenCode's database: names the data folder of the CodeNomad that took them, and is held while it does.
+/// Another CodeNomad can use the same OpenCode with its own data folder.
+priv const OWNER: str = "codenomad-missions"
+/// Whether each Mission goes on after the move. Written before the plugin pauses them, for a server that stops halfway:
+/// once the plugin has left, nothing else tells which ones it did not run.
+priv const LIVE: str = "missions-live.json"
+/// Next to the record, once those of 1.x were taken: a Mission removed since must not come back.
+const DONE: str = "missions-1x.done"
+priv const PAUSE_MS: u64 = 45_000
+priv const ANSWER_MS: u64 = 15_000
+priv const LEAVES_NS: u64 = 30_000_000_000
+/// For a plugin that OpenCode is still loading.
+priv const LOADS_NS: u64 = 10_000_000_000
+priv const DAY_MS: i64 = 86_400_000
+priv const RULES: str = "/api/experimental/automation"
+
+/// Where OpenCode keeps this entry of the plugin.
+fn plugin_key(name: str) -> str {
+    let encoded = ""
+    for i in 0..PLUGIN.len() { encoded.push("00${std.enc.hex_str([PLUGIN.byte(i)])}") }
+    "plugin:$encoded:$name"
+}
+
+priv fn owner_file(database: str) -> str {
+    let split = cn.server.fs_util.split_leaf(database)
+    let .Some(split) = split else { return "$database.$OWNER" }
+    let dot = split.1.rfind(".") ?? 0
+    cn.server.fs_util.join(split.0, "${if dot > 0 { split.1[0..dot].clone() } else { split.1.clone() }}.$OWNER")
+}
+
+/// Whether the folder that took the Missions of this OpenCode is `data`.
+priv fn is_same_folder(taken: str, data: str) -> bool needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let a = cn.server.fs_util.host_identity(taken) catch { _ => return false }
+    let b = cn.server.fs_util.host_identity(data) catch { _ => return false }
+    a == b
+}
+
+priv fn io_waits(e: std.sys.IoError) -> cn.missions.Error { waits(cn.server.fs_util.io_refusal(e).message) }
+
+/// The plugin has paused Missions, or was about to, and they are not in the record yet.
+fn halfway(data: str) -> bool needs { std.sys.Fs } { there(std.path.join(data, LIVE)) }
+
+fn runs_there(taken: str) -> str { "The Missions of this OpenCode run in $taken" }
+
+fn Missions.move_here(m: Missions, at: u64)
+    needs { Host, Installed, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.missions.Error } {
+    // A change asked by the application waits, then reaches the record.
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    if Installed.older_runs() { fail waits(cn.server.older_install.OLDER_RUNS) }
+    let database = match Installed.database(at) {
+        .Ok(path) => path.clone()
+        // Another file would give no Mission, and this server would record that there are none.
+        .Err(why) => fail waits("the Missions of the plugin cannot be read ($why)")
+    }
+    let owner: std.os.Fd = std.sys.Fs.open(owner_file(database), .ReadWriteCreate) catch { e => fail io_waits(e) }
+    // Held until the record is there.
+    defer std.sys.Fs.close_quiet(move owner)
+    std.sys.Fs.lock(owner, .ExclusiveNonBlocking) catch { _ => fail waits("another CodeNomad server is moving them") }
+    if present(m.data) { return }
+    let size = std.sys.Fs.stat_fd(owner) catch { e => fail io_waits(e) }
+    let bytes = std.sys.Fs.read_exact_at(owner, 0, size.len) catch { e => fail io_waits(e) }
+    let taken = std.bytes.to_str(bytes) ?? ""
+    let other = !taken.is_empty() && !is_same_folder(taken, m.data)
+    if other && present(taken) {
+        // Two engines, or the plugin, would work on the same conversations: this server starts switched off, without any.
+        if Installed.leave(at, true) is .Err(why) { fail waits(why) }
+        switch_off(m.data, runs_there(taken)) catch { e => fail io_waits(e) }
+        let _ = m.save([], Set.new())?
+        Host.info(runs_there(taken))
+        return
+    }
+    if other && halfway(taken) { fail waits("the CodeNomad server of $taken has not finished moving them") }
+    std.sys.Fs.truncate(owner, 0) catch { e => fail io_waits(e) }
+    let _ = std.sys.Fs.write_at(owner, 0, std.bytes.of_str(m.data)) catch { e => fail io_waits(e) }
+    m.take_all(at, database)?
+}
+
+/// Whether the configuration switches the plugin off: as a whole, by the files of the project, by the others.
+priv struct Off { here: bool, project: bool, elsewhere: bool }
+
+/// How the plugin answered a pause.
+priv struct Answers {
+    refused: Map<str, str> = Map.new()
+    silent: Map<str, str> = Map.new()
+}
+
+/// The Missions of the plugin while they move, and whether each goes on here.
+priv struct Moving {
+    documents: Vec<std.json.Value>
+    live: Set<str>
+    /// The plugin does not find them: it did not run them, so they do not start here either.
+    unseen: Set<str>
+    rules: Map<str, Off> = Map.new()
+}
+
+fn moves(doc: std.json.Value) -> bool { said(doc, "status") is "running" | "idle" }
+priv fn home_of(doc: std.json.Value) -> str { said(doc, "projectCanonical") }
+
+priv fn Moving.note(mut v: Moving) {
+    for doc in v.documents { if moves(doc) { let _ = v.live.insert(said(doc, "id")) } }
+    let unseen = v.unseen.clone()
+    v.live.retain({ id => !unseen.contains(id) })
+}
+
+/// The projects of these Missions that are still there.
+priv fn homes(documents: Vec<std.json.Value>, live: Set<str>) -> Set<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let out: Set<str> = Set.new()
+    for doc in documents {
+        if live.contains(said(doc, "id")) && cn.server.fs_util.is_dir(home_of(doc)) { let _ = out.insert(home_of(doc)) }
+    }
+    out
+}
+
+priv fn Missions.take_all(m: Missions, at: u64, database: str)
+    needs { Host, Installed, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.missions.Error } {
+    let v = Moving { documents: read_plugin(database)?.found, live: Set.new(), unseen: Set.new() }
+    let file = std.path.join(m.data, LIVE)
+    if there(file) {
+        let known = std.json.Value.parse(std.sys.Fs.read_text(file) catch { _ => "" }) catch { _ => fail waits("$LIVE cannot be read") }
+        let .Object { keys, values } = known else { fail waits("$LIVE cannot be read") }
+        for i in 0..keys.len() {
+            let _ = if values.get(i).as_bool() ?? false { v.live.insert(keys.get(i).clone()) } else { v.unseen.insert(keys.get(i).clone()) }
+        }
+    }
+    v.note()
+
+    // Whatever can fail comes before the first pause: until then, the plugin goes on as if nothing happened.
+    let global = switched_off(at, m.data)?.elsewhere
+    v.survey(at, homes(v.documents, v.live))?
+    // Those of CodeNomad 1.x that the plugin does not run: there is nothing to pause.
+    let old = read_old(at, database, v.documents)?
+    let old_homes = homes(old.documents, old.live)
+    for home in old_homes.clone().items_view() {
+        // A folder that nobody opened for long must not hold the others.
+        let one: Set<str> = Set.new()
+        let _ = one.insert(home.clone())
+        v.survey(at, one) catch { w => {
+            Host.warn("The Missions of CodeNomad 1.x of $home arrive paused: ${w.message()}")
+            for doc in old.documents { if home_of(doc) == home { let _ = old.live.remove(said(doc, "id")) } }
+            let _ = old_homes.remove(home)
+        } }
+    }
+    let trial = v.documents.clone()
+    trial.append_move(old.documents.clone())
+    let _ = m.convert(trial, v.live)?
+
+    let answers = Answers {}
+    v.pause_all(at, database, file, mut answers)?
+    remember(file, v)?
+
+    // The plugin can still be at work in the projects of these Missions, paused by an earlier try or not, and in those of
+    // the windows.
+    let places = homes(v.documents, v.live)
+    v.survey(at, places)?
+    for home in old_homes.items_view() { let _ = places.insert(home.clone()) }
+    // Where the user switched the plugin off, nothing runs, before or after.
+    let on = !global || v.rules.values().any({ off => !off.here })
+    let switched = if on { try switch_on(m.data) } else { try switch_off(m.data, "") }
+    if switched is .Err(e) { fail io_waits(e) }
+    // Off everywhere, so is this engine: only a project with its own rule keeps its Missions paused after that.
+    let off: Set<str> = Set.new()
+    for home in v.rules.keys_view() {
+        if v.rules.lookup(home) is .Some(rule) { if (if on { rule.here } else { rule.project }) { let _ = off.insert(home.clone()) } }
+    }
+    for doc in v.documents {
+        let id = said(doc, "id")
+        if !moves(doc) || v.unseen.contains(id) || !places.contains(home_of(doc)) { continue }
+        // Without the plugin, nothing drives it: it goes on here as it is. One it refuses to pause must not stay with it
+        // forever: a document of the project it cannot read, or a folder that moved, makes it refuse them all.
+        if !answers.refused.contains(id) && loaded(at, home_of(doc)) != Option<bool>.Some(false) {
+            fail waits("the plugin did not pause Mission $id (${answers.silent.lookup(id) ?? "it is still working"})")
+        }
+    }
+    for home in Installed.opened() { let _ = places.insert(home.clone()) }
+
+    if Installed.leave(at, true) is .Err(why) { fail waits(why) }
+    for home in places.items_view() { wait_left(at, home)? }
+    for doc in v.documents {
+        let id = said(doc, "id")
+        if !moves(doc) || v.unseen.contains(id) { continue }
+        Host.warn("Mission $id moves without the pause of the plugin: ${answers.refused.lookup(id) ?? "it had left"}")
+        // As the pause does. The opening of its pass follows, whatever happens to this.
+        for session in at_work(doc) { let _ = interrupt(at, session, []) }
+    }
+    drop_rules(at)?
+    let last = read_plugin(database)?
+    // An agent may have launched one meanwhile.
+    v.documents = last.found.clone()
+    v.note()
+    let converted: Set<str> = Set.new()
+    for doc in v.documents { let _ = converted.insert(said(doc, "id")) }
+    for doc in old.documents {
+        let id = said(doc, "id")
+        // The plugin converted it meanwhile, in a project with a window.
+        if converted.contains(id) { continue }
+        if old.live.contains(id) && !off.contains(home_of(doc)) {
+            for session in at_work(doc) { let _ = interrupt(at, session, []) }
+            let _ = v.live.insert(id)
+        }
+        v.documents.push(doc.clone())
+    }
+    for doc in v.documents {
+        let id = said(doc, "id")
+        if v.unseen.contains(id) || off.contains(home_of(doc)) { let _ = v.live.remove(id) }
+    }
+    let moved = m.save(v.documents, v.live)?
+    for cause in last.left { Host.warn("Left with the plugin: $cause") }
+    Host.info("This server now runs the $moved Missions of the plugin")
+}
+
+/// Pausing a Mission pauses its parts, except those with their own calendar.
+priv fn Moving.pause_all(mut v: Moving, at: u64, database: str, file: str, mut answers: Answers)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Process, cn.server.fs_util.Native } fails { cn.missions.Error } {
+    for round in 0u64..3 {
+        // The plugin can have converted others since, or an agent launched one.
+        v.note()
+        remember(file, v)?
+        let (roots, parts): (Vec<std.json.Value>, Vec<std.json.Value>) = ([], [])
+        for doc in v.documents {
+            // Nothing runs in a project that is gone.
+            if !moves(doc) || v.unseen.contains(said(doc, "id")) || !cn.server.fs_util.is_dir(home_of(doc)) { continue }
+            if word(doc, "parentID").is_none() { roots.push(doc.clone()) } else { parts.push(doc.clone()) }
+        }
+        roots.append_move(parts)
+        if roots.is_empty() { return }
+        if round > 0 && !Host.pause(LOADS_NS) { fail waits("the server is stopping") }
+        for doc in roots {
+            let id = said(doc, "id")
+            // Only its last answer counts.
+            let _ = answers.refused.remove(id)
+            let _ = answers.silent.remove(id)
+            match pause(at, doc) {
+                .Yes => ()
+                .Unseen => { let _ = v.unseen.insert(id) }
+                .Refused(why) => answers.refused.insert(id, why.clone())
+                .NoAnswer(why) => answers.silent.insert(id, why.clone())
+            }
+        }
+        v.documents = read_plugin(database)?.found.clone()
+    }
+    v.note()
+}
+
+priv fn remember(file: str, v: Moving) needs { std.sys.Fs, std.sys.Process } fails { cn.missions.Error } {
+    let out = cn.missions.Obj.new()
+    for id in v.live.items_view() { out.set(id, flag(true)) }
+    for id in v.unseen.items_view() { out.set(id, flag(false)) }
+    cn.server.fs_util.write_private(file, std.bytes.of_str(std.json.encode(out.done()))) catch { e => fail io_waits(e) }
+}
+
+/// The record appears whole, or not at all.
+priv fn Missions.save(m: Missions, documents: Vec<std.json.Value>, live: Set<str>) -> u64
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.missions.Error } {
+    let moved = m.convert(documents, live)?
+    std.sys.Fs.rename(std.path.join(m.data, "$FILE.part"), std.path.join(m.data, FILE)) catch { e => fail io_waits(e) }
+    let _ = try std.sys.Fs.remove(std.path.join(m.data, LIVE))
+    let _ = try std.sys.write_text(std.path.join(m.data, DONE), "")
+    moved
+}
+
+priv fn Missions.convert(m: Missions, documents: Vec<std.json.Value>, live: Set<str>) -> u64
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.missions.Error } {
+    let part = std.path.join(m.data, "$FILE.part")
+    for end in ["", "-wal", "-shm"] { let _ = try std.sys.Fs.remove("$part$end") }
+    let store = cn.missions.Store.open(part) catch { e => fail waits(e.message()) }
+    defer store.close()
+    store.take_over(documents, live, now_ms()) catch { e => fail waits(e.message()) }
+}
+
+/// The conversations of its open run: the coordinator and its tasks. Without such a run, they work for the user.
+priv fn at_work(doc: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if !is(doc, "status", "running") || !rows(doc, "runs").any({ run => is(run, "status", "running") && !yes(run, "shell") }) { return out }
+    let all = rows(doc, "nodes").filter({ node => is(node, "kind", "task") && is(node, "status", "running") })
+    all.push(doc.clone())
+    for one in all { if word(one, "sessionID") is .Some(id) { if !out.contains(id) { out.push(id) } } }
+    out
+}
+
+/// The plugin keeps each Mission as one document in OpenCode's key-value table, under its own prefix. Also why some
+/// cannot be taken.
+priv fn read_plugin(database: str) -> cn.missions.Readable needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    try {
+        let db = cn.server.sessions.history.open_readonly(database)?
+        defer db.close()
+        if !has_table(db, "kv")? { return cn.missions.Readable { found: [], left: [] } }
+        let found = db.all("SELECT value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'", [.Text(plugin_key("missions-v3/"))]) { row =>
+            row.text(0)?
+        }?
+        cn.missions.readable(found) catch { e => fail waits(e.message()) }
+    } catch {
+        cn.missions.Error.Conflict(why) => fail waits(why)
+        _ => fail waits("the Missions of the plugin cannot be read")
+    }
+}
+
+priv fn has_table(db: cn.sqlite.Db, name: str) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.first("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [.Text(name.clone())]) { row => row.int(0)? }?.is_some()
+}
+
+// ---- What is asked of OpenCode
+
+priv fn ask(at: u64, method: str, path: str, home: str, body: str, timeout_ms: u64) -> (u64, std.json.Value)
+    needs { cn.server.direct.Host } fails { cn.missions.Error } {
+    let query: Vec<(str, str)> = if home.is_empty() { [] } else { [("location[directory]", home.clone())] }
+    let .Some(answer) = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: method.clone(), path: path.clone(), query, body: body.clone(), timeout_ms,
+    }) else { fail waits("OpenCode is not available") }
+    (answer.status, parsed(answer.body))
+}
+priv fn is_success(status: u64) -> bool { status >= 200 && status < 300 }
+
+priv enum Paused {
+    /// Only what the plugin saved counts: its parent may have paused it since.
+    Yes
+    /// The plugin does not find a Mission saved under an earlier ID of its project.
+    Unseen
+    Refused(str)
+    NoAnswer(str)
+}
+
+priv fn pause(at: u64, doc: std.json.Value) -> Paused needs { cn.server.direct.Host } {
+    let input = object([("input", object([("missionID", look(doc, "id")), ("action", text("pause")), ("compact", flag(true))]))])
+    let (status, answer) = ask(at, "POST", "/api/rpc/$PLUGIN/control", home_of(doc), std.json.encode(input), PAUSE_MS) catch {
+        w => return .NoAnswer(w.message().clone())
+    }
+    if is_success(status) && !has(answer, "error") { return .Yes }
+    let error = if has(answer, "error") { look(answer, "error") } else { answer.clone() }
+    let own = is(error, "type", "mission.error")
+    if own && is(look(error, "data"), "code", "not-found") { return .Unseen }
+    let why = word(error, "message") ?? word(answer, "message") ?? "Mission RPC error"
+    if own { .Refused(why) } else { .NoAnswer(why) }
+}
+
+/// The automations of OpenCode, none when it does not have them.
+priv fn automations(at: u64) -> Vec<std.json.Value> needs { cn.server.direct.Host } fails { cn.missions.Error } {
+    let (status, answer) = ask(at, "GET", RULES, "", "", ANSWER_MS)?
+    if status is 403 | 404 { return [] }
+    if !look(answer, "data").is_array() { fail waits("the automations of OpenCode cannot be read") }
+    rows(answer, "data")
+}
+
+/// The calendars of the plugin were OpenCode automations that called it.
+fn drop_rules(at: u64) needs { cn.server.direct.Host } fails { cn.missions.Error } {
+    for rule in automations(at)? {
+        let action = look(rule, "action")
+        let ticks = is(action, "type", "code") && is(action, "code", TICK_CODE)
+        let .Some(id) = word(rule, "id") else { continue }
+        if !ticks && !(is(action, "type", "code") && is(action, "code", WATCH_CODE)) { continue }
+        let answer = try ask(at, "DELETE", "$RULES/$id", "", "", ANSWER_MS)
+        // The Missions do not wait for the other one: it calls a tool that is gone.
+        if !ticks { continue }
+        match answer {
+            .Err(e) => fail e
+            .Ok(done) => if !is_success(done.0) && done.0 != 404 { fail waits("the automation $id of the plugin stays in OpenCode") }
+        }
+    }
+}
+
+/// Reads the configuration of the projects that `rules` does not have yet.
+priv fn Moving.survey(mut v: Moving, at: u64, homes: Set<str>) needs { cn.server.direct.Host } fails { cn.missions.Error } {
+    for home in homes.items_view() { if !v.rules.contains(home) { v.rules.insert(home.clone(), switched_off(at, home)?) } }
+}
+
+priv fn switched_off(at: u64, home: str) -> Off needs { cn.server.direct.Host } fails { cn.missions.Error } {
+    let (status, config) = ask(at, "GET", "/api/config", home, "", ANSWER_MS) catch { _ => (0u64, std.json.Value.Null) }
+    let entries = if config.is_array() { config } else { look(config, "data") }
+    let first = items(entries).find({ entry => is(entry, "type", "directory") })
+    let global = if first is .Some(entry) { said(entry, "path") } else { "" }
+    if !is_success(status) || global.is_empty() { fail waits("the configuration of OpenCode cannot be read") }
+    off_in(items(entries), global, home, cn.server.fs_util.node_path.Style.host())
+}
+
+fn off_in(entries: Vec<std.json.Value>, global: str, home: str, style: cn.server.fs_util.node_path.Style) -> Off {
+    let (project, elsewhere): (Vec<std.json.Value>, Vec<std.json.Value>) = ([], [])
+    for entry in entries {
+        let folder = style.dirname(said(entry, "path"))
+        let root = if style.basename(folder) == ".opencode" { style.dirname(folder) } else { folder.clone() }
+        if word(entry, "path").is_some() && !style.same(folder, global) && style.contains(root, home) { project.push(entry.clone()) }
+        else { elsewhere.push(entry.clone()) }
+    }
+    Off { here: is_removed(entries), project: is_removed(project), elsewhere: is_removed(elsewhere) }
+}
+
+/// The last rule about the plugin decides.
+priv fn is_removed(entries: Vec<std.json.Value>) -> bool {
+    let off = false
+    for entry in entries {
+        for named in words(look(entry, "info"), "plugins") {
+            let removes = named.starts_with("-")
+            let selector = if removes { named[1..named.len()].clone() } else { named.clone() }
+            if selects_plugin(selector) { off = removes }
+        }
+    }
+    off
+}
+
+/// `*`, its exact name, or `codenomad.*`.
+fn selects_plugin(selector: str) -> bool {
+    if selector == "*" || selector == PLUGIN { return true }
+    selector.ends_with(".*") && PLUGIN.starts_with(selector[0..selector.len() - 1].clone())
+}
+
+/// None when OpenCode does not say.
+priv fn loaded(at: u64, home: str) -> Option<bool> needs { cn.server.direct.Host } {
+    let (status, answer) = ask(at, "GET", "/api/plugin", home, "", ANSWER_MS) catch { _ => return .None }
+    if !is_success(status) || !look(answer, "data").is_array() { return .None }
+    .Some(rows(answer, "data").any({ plugin => is(plugin, "id", PLUGIN) }))
+}
+
+/// Waits until OpenCode has unloaded the plugin.
+priv fn wait_left(at: u64, home: str) needs { Host, cn.server.direct.Host, std.sys.Clock } fails { cn.missions.Error } {
+    let until = std.sys.Clock.now() + LEAVES_NS
+    while loaded(at, home) != Option<bool>.Some(false) {
+        if std.sys.Clock.now() >= until { fail waits("OpenCode still runs the Missions plugin") }
+        if !Host.pause(500_000_000) { fail waits("the server is stopping") }
+    }
+}
+
+// ---- The Missions of CodeNomad 1.x that the plugin never converted: nobody opened their project since. The record takes
+// them straight from OpenCode's database, so their folder can be closed, or gone.
+
+priv struct Found {
+    documents: Vec<std.json.Value>
+    /// Those that 1.x still ran before this start. After weeks with a later version, nothing starts by itself.
+    live: Set<str>
+}
+
+/// `known` are the documents of the plugin: it converted these ones.
+priv fn read_old(at: u64, database: str, known: Vec<std.json.Value>) -> Found
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock, std.sys.Fs, cn.server.fs_util.Native } fails { cn.missions.Error } {
+    let automations = automations(at)?
+    let ids: Set<str> = Set.new()
+    for doc in known { let _ = ids.insert(said(doc, "id")) }
+    let (old, first) = old_rows(database) catch { _ => fail waits("the Missions of 1.x cannot be read") }
+    old.rules = automations
+    let raw: Vec<str> = []
+    for doc in old.convert(now_ms()) { if !ids.contains(said(doc, "id")) { raw.push(std.json.encode(doc)) } }
+    let read = cn.missions.readable(raw) catch { e => fail waits(e.message()) }
+    for cause in read.left { Host.warn("Left in OpenCode, from CodeNomad 1.x: $cause") }
+    let recent = (first ?? now_ms()) > now_ms() - DAY_MS
+    let (live, gone): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for doc in read.found {
+        let home = home_of(doc)
+        if !cn.server.fs_util.is_dir(home) {
+            if gone.insert(home.clone()) { Host.warn("The Missions of CodeNomad 1.x of $home wait there: this folder is not here") }
+        } else if recent && moves(doc) { let _ = live.insert(said(doc, "id")) }
+    }
+    Found { documents: read.found.clone(), live }
+}
+
+/// For a record that an earlier version made without them. They all arrive paused.
+fn Missions.take_late(m: Missions, at: u64)
+    needs { Host, Installed, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock, std.sys.Fs, cn.server.fs_util.Native } fails { cn.missions.Error } {
+    let database = match Installed.database(at) { .Ok(path) => path.clone(), .Err(why) => fail waits(why) }
+    // Another CodeNomad runs the Missions of this OpenCode.
+    let owner = std.sys.Fs.read_text(owner_file(database)) catch {
+        std.sys.IoError { kind, path } => if kind == .NotFound { "" } else { fail waits("$path cannot be read") }
+        std.Malformed { .. } => fail waits("the owner of the Missions cannot be read")
+    }
+    if owner.is_empty() || is_same_folder(owner, m.data) {
+        let found = read_old(at, database, [])?.documents.clone()
+        let moved = m.with({ s => s.take_over(found, Set.new(), now_ms())? })?
+        if moved > 0 { Host.info("$moved Missions of CodeNomad 1.x joined the others, paused") }
+        // Trying this again would bring back a Mission removed since.
+        let _ = try drop_rules(at)
+    }
+    std.sys.write_text(std.path.join(m.data, DONE), "") catch { e => fail io_waits(e) }
+}
+
+/// What the plugin left, and when it first converted a project.
+priv fn old_rows(database: str) -> (cn.missions.Old, Option<i64>) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.server.sessions.history.open_readonly(database)?
+    defer db.close()
+    let old = cn.missions.Old {}
+    if !has_table(db, "kv")? { return (old, .None) }
+    old.rows = db.all("SELECT substr(key, length(?1) + 1), value FROM kv WHERE key >= ?1 AND key < ?1 || x'7f'",
+        [.Text(plugin_key("codenomad-missions/"))]) { row => (row.text(0)?, row.text(1)?) }?
+    let marks = db.all("SELECT substr(key, length(?1) + 1), CASE WHEN json_valid(value) THEN value ->> 'migratedAt' END
+         FROM kv WHERE key >= ?1 AND key < ?1 || x'7f' AND substr(key, length(?1) + 25, 2) = '/_'",
+        [.Text(plugin_key("missions-v3/"))]) { row => (row.text(0)?, row.value(1)?) }?
+    let first: Option<i64> = .None
+    for mark in marks {
+        let _ = old.marks.insert(mark.0.clone())
+        if mark.1 is .Int { v } { first = .Some(if first is .Some(least) && least < v { least } else { v }) }
+    }
+    if has_table(db, "project")? {
+        let projects = db.all("SELECT id, worktree FROM project", []) { row => (row.text(0)?, row.text(1)?) }?
+        for project in projects {
+            // The plugin names a folder as the system does.
+            old.projects.insert(project.0.clone(), if std.os.windows() { project.1.replace("/", "\\") } else { project.1.clone() })
+        }
+    }
+    (old, first)
+}

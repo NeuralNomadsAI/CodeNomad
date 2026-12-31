@@ -1,0 +1,161 @@
+/// What the Missions need from the rest of the server, and the state they keep in it.
+namespace cn.server.missions
+
+/// What a launch condition shows now, to compare with next time.
+pub struct Shown {
+    pub seen: std.json.Value
+    /// What changed since the last look. The first look only sets the starting point.
+    pub event: Option<str> = .None
+}
+
+/// An open project.
+pub struct Window {
+    pub id: str
+    pub path: str
+    pub created: str
+    /// Where OpenCode runs for it.
+    pub directory: str
+    /// Taken when the request arrives: false once a deletion crossed its folder.
+    pub display: cn.server.worktrees.Display
+}
+
+/// Beside `cn.server.direct.Host`, which carries the requests to OpenCode, the ownership of folders and their guards.
+/// The integration provides both; tests fake them.
+pub shareable service Host {
+    fn stopping() -> bool;
+    /// Waits that long, false at once when the server stops.
+    fn pause(ns: u64) -> bool;
+    /// Who the server sends as.
+    fn principal() -> cn.server.direct.Caller;
+    /// The connection to OpenCode, without making one.
+    fn connected() -> Option<u64>;
+    fn window(id: str) -> Option<Window>;
+    fn shown(display: cn.server.worktrees.Display, path: str) -> bool;
+    /// The open project this folder belongs to.
+    fn window_of(folder: str) -> Option<str>;
+    /// Opens the project of this folder. Why it does not open, if so.
+    fn open_project(directory: str) -> Option<str>;
+    /// Links the tools named `missions` (`all_tools`) in these folders, and drops the other links.
+    fn link(folders: Vec<str>);
+    /// OpenCode has listed the tools there.
+    fn linked(folder: str) -> bool;
+    /// Folders of the conversations at work lately in the open projects.
+    fn places(endpoint: u64) -> Vec<str>;
+    /// Allows these tools where the plugin allowed its own. Why it could not, if so.
+    fn allow_tools(endpoint: u64, session: str, actions: Vec<str>) -> Option<str>;
+    /// One event, as JSON, to every open window.
+    fn tell(event: str);
+    /// `ui.settings.missionProfileDefaults` of `config.yaml`.
+    fn defaults() -> std.json.Value;
+    /// Looks at a launch condition from a checkout of the project. `seen` is what the last look returned.
+    fn look(directory: str, condition: std.json.Value, seen: Option<std.json.Value>) -> Result<Shown, str>;
+    /// Why a launch condition is refused, if so.
+    fn refuses(condition: std.json.Value) -> Option<str>;
+    /// The Git common directory of a folder, verified without running Git.
+    fn common_directory(folder: str) -> Option<str>;
+    /// The checkouts registered under a Git common directory, those deleted since included.
+    fn checkouts(common: str) -> Vec<str>;
+    fn warn(text: str);
+    fn info(text: str);
+}
+
+/// Why a step of the engine waits for the next try.
+fn waits(why: str) -> cn.missions.Error { .Conflict { why: why.clone() } }
+
+/// The Missions of this server. One per server.
+pub struct Missions {
+    pub data: str
+    /// The folder every project must be in, empty for none.
+    priv scope: str
+    /// One lock for the engine, the tools of the agents and the application: a decision and its change are one step.
+    /// Out of its place while someone works with it.
+    priv record: std.sync.Mutex<Option<cn.missions.Store>>
+    turn: std.sync.Semaphore
+    opened: std.sync.Atomic<bool>
+    /// Why they are not open yet.
+    priv held: std.sync.Mutex<str>
+    priv projects: std.sync.Mutex<Vec<Known>>
+    priv receipts: std.sync.Mutex<Receipts>
+    reads: std.sync.Semaphore
+    /// One change at a time, up to the publication of its receipt.
+    controls: std.sync.Semaphore
+}
+
+pub fn Missions.new(data: str, scope: str) -> Missions {
+    let projects: Vec<Known> = []
+    Missions {
+        data: data.clone(), scope: scope.clone(), record: std.sync.Mutex.new(Option<cn.missions.Store>.None),
+        turn: std.sync.Semaphore.new(1), opened: std.sync.Atomic.new(false), held: std.sync.Mutex.new(""), projects: std.sync.Mutex.new(move projects), receipts: std.sync.Mutex.new(Receipts {}),
+        reads: std.sync.Semaphore.new(1), controls: std.sync.Semaphore.new(1),
+    }
+}
+
+pub fn Missions.close(move m: Missions) needs { cn.sqlite.Sqlite } {
+    let Missions { data: _, scope: _, turn: _, opened: _, record, held, projects, receipts, reads: _, controls: _ } = move m
+    let _ = held.into_inner()
+    let _ = projects.into_inner()
+    let _ = receipts.into_inner()
+    match move record.into_inner() { .Some(s) => s.close(), .None => () }
+}
+
+/// Opens the record, once.
+fn Missions.open(m: Missions) needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    if m.is_open() { return }
+    let store = cn.missions.Store.open(std.path.join(m.data, FILE))?
+    let before = m.record.with({ mut slot => std.mem.replace(mut slot, Option.Some(move store)) })
+    match move before { .Some(s) => s.close(), .None => () }
+    m.opened.store(true, .Release)
+}
+
+fn Missions.is_open(m: Missions) -> bool { m.opened.load(.Acquire) }
+
+priv fn Missions.put_back(m: Missions, move store: cn.missions.Store) needs { cn.sqlite.Sqlite } {
+    let before = m.record.with({ mut slot => std.mem.replace(mut slot, Option.Some(move store)) })
+    match move before { .Some(s) => s.close(), .None => () }
+    m.turn.release(1)
+}
+
+fn Missions.take_out(m: Missions) -> cn.missions.Store fails { cn.missions.Error } {
+    m.turn.acquire(1)
+    match move m.record.with({ mut slot => std.mem.replace(mut slot, Option<cn.missions.Store>.None) }) {
+        .Some(store) => store
+        .None => { m.turn.release(1); fail waits("Missions are not open yet") }
+    }
+}
+
+/// Does one thing with the record.
+fn Missions.with<T>(m: Missions, work: |cn.missions.Store| -> T fails E) -> T needs { cn.sqlite.Sqlite } fails { cn.missions.Error, E } {
+    let store = m.take_out()?
+    defer m.put_back(move store)
+    work(store)?
+}
+
+/// The Missions changed since the last call.
+fn Missions.changed(m: Missions) -> Vec<cn.missions.Changed> needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let store = m.take_out()?
+    defer m.put_back(move store)
+    store.changes()?
+}
+
+/// Waits for its turn among the reads, or among the changes.
+fn Missions.enter(m: Missions, change: bool) { if change { m.controls.acquire(1) } else { m.reads.acquire(1) } }
+fn Missions.leave(m: Missions, change: bool) { if change { m.controls.release(1) } else { m.reads.release(1) } }
+
+fn Missions.hold(m: Missions, why: str) { m.held.with({ mut held => held = why.clone() }) }
+
+/// Why this server cannot answer for its Missions, if so. The panel reads again while it gets this.
+fn Missions.ready(m: Missions) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    if m.is_open() && switched_on(m.data) { return }
+    let why = if m.is_open() { off_reason(m.data) } else { m.held.with({ mut held => held.clone() }) }
+    if why.is_empty() { why = "Missions are not open yet" }
+    // The application words this one itself, since the user can end it.
+    fail coded(503, why, if why.ends_with(cn.server.older_install.OLDER_RUNS) { "older-codenomad-running" } else { "" })
+}
+
+/// Whether a Mission of this server still uses `session`, `.None` when it holds none. True when its record cannot say.
+pub fn Missions.drives(m: Missions, session: str) -> Option<bool> needs { cn.sqlite.Sqlite, std.sys.Fs } {
+    if !m.is_open() { return if present(m.data) { .Some(true) } else { .None } }
+    .Some(m.with({ s => s.drives(session)?.is_some() }) ?? true)
+}
+
+fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }

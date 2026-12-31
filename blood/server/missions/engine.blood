@@ -1,0 +1,242 @@
+/// Keeps the Missions of the record moving: reads where each coordinator stopped, then sends the turn it is owed.
+/// Decisions and durable state live in `cn.missions`; contract in `dev-docs/MISSIONS_ENGINE.md`.
+namespace cn.server.missions
+
+/// After a failed read or delivery. The saved turn waits.
+priv const RETRY_NS: u64 = 30_000_000_000
+priv const OPEN_MS: u64 = 15_000
+priv const PUT_MS: u64 = 10_000
+
+/// The last attempt failed: its error, and when to try again.
+struct Held { why: str, until: u64, generation: i64 = 0 }
+
+pub struct Engine {
+    /// By Mission.
+    waiting: Map<str, Held>
+    /// Missions whose queued coordinator profile was not applied.
+    sync_held: Map<str, Held>
+    /// Directory of each coordinator conversation.
+    homes: Map<str, str>
+    /// Instructions last given to each coordinator conversation.
+    guides: Map<str, str>
+}
+
+pub fn Engine.new() -> Engine { Engine { waiting: Map.new(), sync_held: Map.new(), homes: Map.new(), guides: Map.new() } }
+
+pub fn Engine.tick(mut e: Engine, m: Missions)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let (running, coordinators) = m.with({ s => (s.running()?, s.coordinators()?) }) catch {
+        w => { Host.warn(w.message()); return }
+    }
+    e.homes.retain({ session, _ => coordinators.contains(session) })
+    if Host.connected() is .Some(at) {
+        e.settle_homes(at, coordinators)
+        halt(m, at)
+        e.retire_guides(m, at)
+        e.sync_coordinators(m, at)
+    }
+    e.waiting.retain({ id, _ => running.any({ run => run.mission == id }) })
+    for run in running {
+        if Host.stopping() || !switched_on(m.data) { return }
+        let last = e.waiting.lookup(run.mission)
+        if last is .Some(h) { if std.sys.Clock.now() < h.until { continue } }
+        try {
+            e.advance(m, run)?
+            let _ = e.waiting.remove(run.mission)
+        } catch {
+            w => {
+                let why = w.message()
+                if Host.stopping() { return }
+                if !(last is .Some(h) && h.why == why) { Host.warn("Mission ${run.mission} is waiting: $why") }
+                e.waiting.insert(run.mission.clone(), Held { why: why.clone(), until: std.sys.Clock.now() + RETRY_NS })
+            }
+        }
+    }
+}
+
+/// Links the tools where each coordinator is now: after a restart or a move, an agent in the middle of a turn needs
+/// them back. So does a paused one, which can still be recording what it did.
+priv fn Engine.settle_homes(mut e: Engine, at: u64, coordinators: Set<str>) needs { Host, cn.server.direct.Host } {
+    for session in coordinators.items_view() {
+        let home = directory(at, session) catch { _ => continue }
+        e.homes.insert(session.clone(), home)
+    }
+    let places = Host.places(at)
+    for home in e.homes.values_view() { if !places.contains(home) { places.push(home.clone()) } }
+    Host.link(places)
+}
+
+fn Engine.advance(mut e: Engine, m: Missions, run: cn.missions.Running)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.missions.Error } {
+    // The server only connects to OpenCode for an open project.
+    let .Some(at) = Host.connected() else { return open_project(m, run.mission, .None)? }
+    let session = match run.session { .Some(s) => s.clone(), .None => open_conversation(m, at, run)? }
+    let stop = latest_stop(at, session) catch { why => return lose(m, run, why)? }
+    if run.own { e.guide(m, at, run, session)? }
+    if run.opened.is_none() { return e.launch(m, at, run, session, stop)? }
+    let .Some(stop) = stop else { return }
+    let turn = m.with({ s => s.turn(run.pass, stop.id)? })?
+    // Most ticks end here: the agent is still working on the turn it was sent.
+    if turn is .Some(t) { if t.sent.is_some() { return } }
+    let seen = rest(at, session, .Some(stop.clone()), run.opened) catch { why => return lose(m, run, why)? }
+    if Host.stopping() { return }
+    // The agent may have recorded progress since this check began.
+    let .Some(now) = m.with({ s => s.running()? })?.find({ open => open.pass == run.pass }) else { return }
+    match cn.missions.next_move(turn, now, seen) {
+        .Wait => return
+        .Pause(reason) => {
+            m.with({ s => let _ = s.pause(now.pass, reason, .Some(stop.id.clone()), now_ms())? })?
+            return
+        }
+        .Continue => ()
+    }
+    if !now.own { e.guide(m, at, now, session)? }
+    if !e.tools_ready(at, session)? || !e.sync_for(m, at, now.mission, now.opened)? { return }
+    let owed = cn.missions.Owed {
+        session: session.clone(), stop: stop.id.clone(), text: cn.missions.continue_text(now.stalled),
+        failures: if run.own && stop.ending == .Failed { now.failures + 1 } else { 0 },
+    }
+    let turn = m.with({ s => s.prepare_turn(now.pass, owed, now_ms())? })?
+    e.deliver(m, at, now, turn)?
+}
+
+/// The first turn of a pass.
+priv fn Engine.launch(
+    mut e: Engine, m: Missions, at: u64, run: cn.missions.Running, session: str, stop: Option<cn.missions.Stop>,
+) needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } fails { cn.missions.Error } {
+    // The agent first finishes what it does for the Mission before this one.
+    if !run.own {
+        let seen = rest(at, session, stop, .None) catch { why => return lose(m, run, why)? }
+        if !seen.at_rest() { return }
+        e.guide(m, at, run, session)?
+    }
+    if !e.tools_ready(at, session)? || !e.sync_for(m, at, run.mission, .None)? { return }
+    if Host.allow_tools(at, session, actions()) is .Some(why) { fail waits(why) }
+    // The launch does not depend on how earlier work in this conversation ended.
+    let from = if stop is .Some(s) { s.id.clone() } else { "start" }
+    let turn = m.with({ s => s.prepare_opening(run.pass, session, from, now_ms())? })?
+    e.deliver(m, at, run, turn)?
+}
+
+/// A conversation that is gone ends its pass.
+priv fn lose(m: Missions, run: cn.missions.Running, why: Unread) needs { cn.sqlite.Sqlite, std.sys.Clock } fails { cn.missions.Error } {
+    match why {
+        .Gone => m.with({ s => s.lose_session(run.pass, now_ms())? })?
+        .Stopped => ()
+        .Failed(why) => fail waits(why)
+    }
+}
+
+/// Whether the agent would find its tools where its conversation is now.
+priv fn Engine.tools_ready(mut e: Engine, at: u64, session: str) -> bool
+    needs { Host, cn.server.direct.Host } fails { cn.missions.Error } {
+    let home = directory(at, session) catch { Unread.Failed(why) => fail waits(why), _ => return false }
+    e.homes.insert(session.clone(), home.clone())
+    Host.linked(home)
+}
+
+/// The turn is saved: after a lost answer or a restart, it is sent again under the same ID, which OpenCode accepts once.
+priv fn Engine.deliver(e: Engine, m: Missions, at: u64, run: cn.missions.Running, turn: cn.missions.Turn)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.missions.Error } {
+    if e.homes.lookup(turn.session) is .Some(home) { open_project(m, run.mission, .Some(home.clone()))? }
+    let body = std.json.encode(object([
+        ("id", text(turn.message)), ("text", text(turn.text)), ("delivery", text("queue")),
+        ("metadata", object([("missionID", text(run.mission)), ("runID", text(run.pass))])),
+    ]))
+    cn.server.direct.send_guarded(Host.principal(), at, turn.session, "POST", "synthetic", body, false) {
+        => Option<cn.server.direct.Failure>.None
+    } catch {
+        cn.server.direct.Failure { message, .. } => { if Host.stopping() { return } else { fail waits(message) } }
+    }
+    m.with({ s => s.confirm_turn(turn.message, now_ms())? })?
+}
+
+// ---- The conversation of a coordinator
+
+/// A Mission goes on without a window: the server opens its project when it is closed.
+priv fn open_project(m: Missions, mission: str, place: Option<str>)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let project = m.with({ s => s.mission(mission)?.directory.clone() })?
+    // Opening it again would not help a conversation that left it.
+    for folder in [place.clone() ?? project.clone(), project.clone()] {
+        if cn.server.direct.Host.resolve(folder).is_some() { return }
+    }
+    if Host.open_project(project) is .Some(why) { fail waits("its project does not open: $why") }
+}
+
+/// Creates the conversation of the first launch under an ID derived from the pass: after a lost answer or a crash,
+/// OpenCode returns the same one.
+priv fn open_conversation(m: Missions, at: u64, run: cn.missions.Running) -> str
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs } fails { cn.missions.Error } {
+    let mission = m.with({ s => s.mission(run.mission)? })?
+    let folder = mission.directory.clone()
+    // Like a subagent, a sub-Mission starts where its parent works now.
+    if mission.parent is .Some(id) {
+        if m.with({ s => s.mission(id)?.session.clone() })? is .Some(parent) {
+            folder = directory(at, parent) catch { _ => folder.clone() }
+        }
+    }
+    open_project(m, run.mission, .Some(folder.clone()))?
+    let .Some(owned) = cn.server.direct.Host.resolve(folder) else { fail waits("its project is not open") }
+    let session = cn.missions.session_id(run.pass)
+    let guard = match move cn.server.direct.Host.admit(session, owned.checkout) {
+        .Ok(guard) => guard
+        .Err(why) => fail waits(why)
+    }
+    defer cn.server.direct.Host.release(guard)
+    // A deletion that ended just before, or one about to begin, is not in the guard.
+    if cn.server.direct.Host.changed(owned).is_some() || !there(owned.directory) { fail waits("its folder was deleted") }
+    let body = cn.missions.Obj.of(selected(sanitized(at, folder, mission.profiles.coordinator)))
+    body.set("id", text(session))
+    body.set("title", text(mission.title))
+    body.set("location", object([("directory", text(folder))]))
+    let allowed: Vec<std.json.Value> = []
+    let names: Vec<str> = ["execute"]
+    names.append_move(actions())
+    for action in names {
+        allowed.push(object([("action", text(action)), ("resource", text("*")), ("effect", text("allow"))]))
+    }
+    body.set("permissions", list(move allowed))
+    let found = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "POST", path: "/api/session", body: std.json.encode(body.done()), timeout_ms: OPEN_MS,
+    })
+    if Host.stopping() { fail waits("the server is stopping") }
+    let .Some(answer) = found else { fail waits("OpenCode did not create its conversation") }
+    if answer.status != 200 { fail waits("OpenCode answered HTTP ${answer.status} when creating its conversation") }
+    if !is(look(parsed(answer.body), "data"), "id", session) {
+        fail waits("OpenCode created another conversation than the one asked")
+    }
+    m.with({ s => s.give_session(run.pass, session)? })?
+    session
+}
+
+// ---- The instructions of a Mission, kept in the conversation of its coordinator while it runs
+
+fn guide_path(session: str) -> str { "/api/experimental/session/$session/instructions/entries/missions" }
+
+/// Gives the agent its instructions, again when the user changed the Mission. OpenCode tells it what changed.
+priv fn Engine.guide(mut e: Engine, m: Missions, at: u64, run: cn.missions.Running, session: str)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let given = m.with({ s => cn.missions.instructions(s.mission(run.mission)?) })?
+    if e.guides.lookup(session) == Option<str>.Some(given.clone()) { return }
+    // Recorded first: whatever happens next, they are removed at the end.
+    m.with({ s => s.guided(run.pass, true)? })?
+    let found = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "PUT", path: guide_path(session), body: std.json.encode(object([("value", text(given))])), timeout_ms: PUT_MS,
+    })
+    if Host.stopping() { fail waits("the server is stopping") }
+    let .Some(answer) = found else { fail waits("OpenCode did not take its instructions") }
+    if answer.status < 200 || answer.status > 299 { fail waits("OpenCode answered HTTP ${answer.status} to its instructions") }
+    e.guides.insert(session.clone(), given)
+}
+
+/// Removes them from the conversations whose Mission ended. One that fails is tried again at the next tick.
+priv fn Engine.retire_guides(mut e: Engine, m: Missions, at: u64) needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite } {
+    let stale = m.with({ s => s.stale_guides()? }) catch { w => { Host.warn(w.message()); return } }
+    for old in stale {
+        if Host.stopping() { return }
+        let _ = e.guides.remove(old.1)
+        if !change(at, "DELETE", guide_path(old.1), []) { continue }
+        m.with({ s => s.guided(old.0, false)? }) catch { w => Host.warn(w.message()) }
+    }
+}

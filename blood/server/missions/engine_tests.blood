@@ -1,0 +1,367 @@
+/// A relaunch is never lost or doubled, ported from `engine/tests.rs`.
+namespace cn.server.missions
+
+/// Runs `body` with a fresh server around one project.
+priv fn served<T>(body: |Missions, std.sync.Shared<std.sync.Mutex<World>>| -> T fails E) -> T
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, cn.server.fs_util.Native, cn.sqlite.Sqlite } fails { std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("cn-missions")?
+    defer t.close_quiet()
+    let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+    defer std.sync.Shared.release_mutex(move cell)
+    let m = Missions.new(t.path(), "")
+    defer m.close()
+    body(m, cell)?
+}
+
+test "each stop gets one turn, even when the answer is lost and the server restarts" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        lose_next(cell)
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+
+        // The agent already moved on: the restarted server must answer the new stop, never the old one again.
+        restart(m, mut e)?
+        tick(mut e, m, cell)
+        stop_at(cell, "msg_stop1", "succeeded")
+        tick(mut e, m, cell)
+        let all = see(cell, { mut w => w.sends.clone() })
+        assert all.len() == 2 && !is(all[1], "id", said(all[0], "id"))
+        assert is(look(all[1], "metadata"), "missionID", id)
+        assert see(cell, { mut w => w.accepted.len() }) == 2
+    } }? }
+}
+
+test "a send that never arrived is repeated with the same ID" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        // A worktree deletion refuses the send after the turn was saved.
+        std.sync.Shared.with_mutex(cell, { mut w => w.blocked = "being deleted" })
+        tick(mut e, m, cell)
+        assert sends(cell) == 0 && e.waiting.len() == 1
+        std.sync.Shared.with_mutex(cell, { mut w => w.blocked = "" })
+        let saved = m.with({ s => s.turn(pass_of(s, id)?, "msg_stop0")? })?
+        let message = if saved is .Some(turn) { assert turn.sent.is_none(); turn.message.clone() } else { "" }
+        restart(m, mut e)?
+        tick(mut e, m, cell)
+        assert see(cell, { mut w => w.accepted.clone() }) == [message]
+        assert see(cell, { mut w => w.guards }) == 0
+    } }? }
+}
+
+test "a launch creates one conversation and opens it once" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let own = cn.missions.Execution { model: .Some(cn.missions.Model { provider: "p", id: "m" }) }
+        let id = launched(m, cell, cn.missions.NewMission {
+            title: "Title", objective: "OBJECTIVE", profiles: cn.missions.Profiles { coordinator: own },
+        })?
+        let e = Engine.new()
+        // A new conversation has not stopped yet.
+        stop_at(cell, "", "")
+        lose_next(cell)
+        tick(mut e, m, cell)
+        assert sends(cell) == 0 && e.waiting.len() == 1
+        // The server restarts, creates the same conversation, then loses the answer to the opening.
+        restart(m, mut e)?
+        tick(mut e, m, cell)
+        tick(mut e, m, cell)
+
+        let created = see(cell, { mut w => w.created.clone() })
+        let session = cn.missions.session_id(m.with({ s => pass_of(s, id)? })?)
+        assert created.len() == 2 && created[0] == created[1]
+        assert is(created[0], "id", session)
+        assert differs(look(created[0], "model"), "{\"providerID\":\"p\",\"id\":\"m\",\"variant\":null}").is_empty()
+        assert is(rows(created[0], "permissions")[1], "action", "missions_read")
+        let all = see(cell, { mut w => w.sends.clone() })
+        assert said(all[0], "text").contains("Title") && !said(all[1], "text").contains("Title")
+        assert (see(cell, { mut w => w.guide.clone() }) ?? "").contains("OBJECTIVE")
+        m.with({ s => let _ = s.edit(id, .None, cn.missions.Edit { objective: .Some("CHANGED") }, 9)? })?
+        tick(mut e, m, cell)
+        assert (see(cell, { mut w => w.guide.clone() }) ?? "").contains("CHANGED")
+        assert is(tool(m, session, "read", "null").0, "id", id)
+        // The user can go on in this conversation: the Mission leaves it once it ended, even after a restart.
+        let _ = tool(m, session, "finish", "{\"outcome\":\"completed\",\"summary\":\"\"}")
+        restart(m, mut e)?
+        e.tick(m)
+        assert see(cell, { mut w => w.guide.is_none() })
+    } }? }
+}
+
+test "an opening whose answer was lost is sent again under its ID, not as another one" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        // The user launches a Mission from a conversation they just interrupted: that is not a reason to pause it.
+        let id = launched(m, cell, cn.missions.NewMission { session: .Some(SESSION.clone()) })?
+        let e = Engine.new()
+        stop_at(cell, "msg_stop0", "interrupted")
+        lose_next(cell)
+        tick(mut e, m, cell)
+        stop_at(cell, "msg_other", "interrupted")
+        tick(mut e, m, cell)
+        assert see(cell, { mut w => w.created.is_empty() && w.accepted.len() == 1 && w.sends.len() == 2 })
+        assert state_of(m, id)? == "running"
+    } }? }
+}
+
+priv fn command(started: i64) -> str { "{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":$started}}" }
+
+test "background work holds the turn, a command left from before does not" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        jobs_are(cell, ["{\"id\":\"job_1\",\"status\":\"running\"}"])
+        tick(mut e, m, cell)
+        assert sends(cell) == 0 && state_of(m, id)? == "running"
+        // Finished jobs must never hold the turn, nor a command from before the opening, at 2.
+        jobs_are(cell, ["{\"id\":\"job_1\",\"status\":\"completed\"}", "{\"id\":\"job_2\",\"status\":\"error\"}", command(1)])
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+        // The Mission started this one: its agent waits for the result.
+        jobs_are(cell, [command(3)])
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+        // For the next launch, it is an earlier one.
+        m.with({ s =>
+            let _ = s.close_pass(pass_of(s, id)?, .Completed, "", .Completed, 8)?
+            let _ = s.open_pass(id, manual(), 9)?
+        })?
+        jobs_are(cell, [command(3), "{\"kind\":\"subagent\",\"status\":\"running\",\"time\":{\"started\":1}}"])
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+        jobs_are(cell, [command(3)])
+        tick(mut e, m, cell)
+        assert sends(cell) == 2
+    } }? }
+}
+
+test "an agent that cannot go on pauses the Mission" {
+    for (outcome, state) in [("interrupted", "paused interrupted"), ("failed", "running")] {
+        // A failed one is tried again in a minute.
+        provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+            let id = working(m, cell)?
+            let e = Engine.new()
+            stop_at(cell, "msg_stop0", outcome)
+            tick(mut e, m, cell)
+            tick(mut e, m, cell)
+            assert sends(cell) == 0 && state_of(m, id)? == state
+        } }? }
+    }
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        for _ in 0u64..8 { tick(mut e, m, cell) }
+        assert sends(cell) == 5 && state_of(m, id)? == "paused stalled"
+    } }? }
+}
+
+test "a failed turn comes back later and later until the pause" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        let sent: u64 = 0
+        for wait in [1i64, 4, 16, 64] {
+            stop_at(cell, "msg_fail$sent", "failed")
+            if sent == 2 { lose_next(cell) }
+            for (minutes, wanted) in [(wait - 1, sent), (wait, sent + 1)] {
+                let at = now_ms() - minutes * 60_000
+                std.sync.Shared.with_mutex(cell, { mut w => w.stopped = at })
+                restart(m, mut e)?
+                tick(mut e, m, cell)
+                assert sends(cell) == wanted && state_of(m, id)? == "running"
+            }
+            sent += 1
+        }
+        stop_at(cell, "msg_fail4", "failed")
+        tick(mut e, m, cell)
+        assert sends(cell) == 4 && state_of(m, id)? == "paused failed"
+    } }? }
+}
+
+test "progress recorded during a check is not a stall" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        for _ in 0u64..5 { tick(mut e, m, cell) }
+        let before = m.with({ s => s.running()? })?
+        assert before[0].stalled == 5
+        let _ = tool(m, SESSION, "plan", "{\"set\":[{\"key\":\"fix\",\"title\":\"Fix\",\"role\":\"builder\",\"brief\":\"Fix it\"}]}")
+        let _ = tool(m, SESSION, "start", "{\"step\":\"fix\"}")
+        let sent = sends(cell)
+        e.advance(m, before[0])?
+        assert sends(cell) == sent + 1 && state_of(m, id)? == "running"
+    } }? }
+}
+
+test "an agent gets its turn only once its tools are there" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        std.sync.Shared.with_mutex(cell, { mut w => w.unlisted = true })
+        e.tick(m)
+        assert sends(cell) == 0 && e.waiting.is_empty()
+        std.sync.Shared.with_mutex(cell, { mut w => w.unlisted = false })
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+
+        assert tool(m, "ses_other", "finish", "{\"outcome\":\"failed\",\"summary\":\"\"}").1
+        assert tool(m, SESSION, "nope", "{}").1
+        assert is(tool(m, SESSION, "read", "null").0, "id", id)
+        assert is(tool(m, SESSION, "finish", "{\"outcome\":\"completed\",\"summary\":\"ok\"}").0, "status", "completed")
+        stop_at(cell, "msg_stop9", "succeeded")
+        tick(mut e, m, cell)
+        assert sends(cell) == 1 && e.homes.is_empty()
+    } }? }
+}
+
+test "a paused agent keeps its tools wherever it is" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        tick(mut e, m, cell)
+        m.with({ s => let _ = s.pause(pass_of(s, id)?, .User, .None, 9)? })?
+        restart(m, mut e)?
+        let first = see(cell, { mut w => w.directory.clone() })
+        for place in [first.clone(), "$first-moved"] {
+            std.sync.Shared.with_mutex(cell, { mut w => w.place = place.clone() })
+            e.tick(m)
+            assert see(cell, { mut w => w.links.contains(place) })
+        }
+        assert sends(cell) == 1
+    } }? }
+}
+
+test "a deleted conversation ends the launch, and the next one gets a new one" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let e = Engine.new()
+        std.sync.Shared.with_mutex(cell, { mut w => w.stop = .None })
+        tick(mut e, m, cell)
+        assert state_of(m, id)? == "failed" && m.with({ s => s.mission(id)?.session.is_none() })?
+        m.with({ s => let _ = s.open_pass(id, manual(), 9)? })?
+        stop_at(cell, "", "")
+        tick(mut e, m, cell)
+        assert see(cell, { mut w => w.created.len() }) == 1 && sends(cell) == 1
+    } }? }
+}
+
+test "any conversation manages the Missions of its project" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let first = working(m, cell)?
+        m.with({ s => let _ = s.remove(first, 9)? })?
+        let created = tool(m, SESSION, "create",
+            "{\"title\":\"T\",\"objective\":\"O\",\"playbook\":\"debug\",\"calendar\":[{\"name\":\"D\",\"kind\":\"mission\",\"trigger\":{\"type\":\"cron\",\"cron\":\"0 4 * * *\"}}]}").0
+        assert is(created, "status", "idle") && is(created, "playbook", "debug")
+        let (id, revision) = (said(created, "id"), count(created, "revision") ?? 0)
+        for wrong in [
+            "{\"mission\":\"$id\",\"revision\":${revision - 1},\"title\":\"OLD\"}", "{\"mission\":\"$id\",\"title\":\"BLIND\"}",
+            "{\"mission\":\"$id\",\"revision\":$revision,\"template\":\"custom\"}",
+        ] { assert tool(m, SESSION, "update", wrong).1 }
+        let changed = tool(m, SESSION, "update", "{\"mission\":\"$id\",\"revision\":$revision,\"title\":\"NEW\"}").0
+        assert is(changed, "title", "NEW") && rows(changed, "calendar").len() == 1
+        assert is(tool(m, SESSION, "control", "{\"mission\":\"$id\",\"action\":\"start\"}").0, "status", "running")
+        let all = tool(m, SESSION, "list", "{}").0
+        assert count(all, "total") == Option<u64>.Some(1) && is(rows(all, "missions")[0], "id", id)
+        assert is(tool(m, SESSION, "list", "{\"mission\":\"$id\"}").0, "objective", "O")
+
+        // So does its subagent.
+        std.sync.Shared.with_mutex(cell, { mut w => w.session = "ses_worker" })
+        assert count(tool(m, "ses_worker", "list", "{}").0, "total") == Option<u64>.Some(1)
+        // Even once its conversation is deleted.
+        std.sync.Shared.with_mutex(cell, { mut w => w.session = "ses_orphan" })
+        let removed = tool(m, "ses_orphan", "control", "{\"mission\":\"$id\",\"action\":\"delete\"}").0
+        assert words(removed, "deleted") == [id]
+        assert m.with({ s => s.missions("prj")?.is_empty() })?
+    } }? }
+}
+
+test "an agent that stops its own Mission can still answer" {
+    for worker in [false, true] {
+        provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+            let id = launched(m, cell, cn.missions.NewMission { project: "prj" })?
+            let e = Engine.new()
+            stop_at(cell, "", "")
+            tick(mut e, m, cell)
+            jobs_are(cell, ["{\"id\":\"job_1\",\"status\":\"running\"}"])
+            if worker { std.sync.Shared.with_mutex(cell, { mut w => w.session = "ses_worker" }) }
+            let asker = see(cell, { mut w => w.session.clone() })
+            assert is(tool(m, asker, "control", "{\"mission\":\"$id\",\"action\":\"stop\"}").0, "status", "stopped")
+            let gone = tool(m, asker, "control", "{\"mission\":\"$id\",\"action\":\"delete\",\"conversations\":true}").0
+            assert words(gone, "deleted") == [id]
+            // The job of a subagent can be the very one that asks.
+            let cancelled: Vec<str> = if worker { [] } else { ["POST /api/experimental/job/job_1/cancel"] }
+            assert ended(cell) == cancelled
+        } }? }
+    }
+}
+
+priv fn control(m: Missions, id: str, action: str, revision: std.json.Value, request: str) -> (u16, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    http(m, "old-control", [id.clone()], "{\"requestId\":\"$request\",\"action\":\"$action\",\"expectedRevision\":${std.json.encode(revision)}}")
+}
+priv fn pending(m: Missions) -> Vec<(str, str)> needs { cn.sqlite.Sqlite } fails { cn.missions.Error } { m.with({ s => s.halts()? })? }
+priv fn failing(cell: std.sync.Shared<std.sync.Mutex<World>>, on: bool) { std.sync.Shared.with_mutex(cell, { mut w => w.fail_interrupt = on }) }
+
+test "a missed interrupt on pause or stop completes after a restart" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let e = Engine.new()
+        let created = http(m, "old-create", [], "{\"objective\":\"OBJECTIVE\",\"start\":true}").1
+        let (id, session) = (said(created, "missionID"), said(created, "coordinatorSessionId"))
+        stop_at(cell, "", "")
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+
+        // The pause succeeds while OpenCode refuses the interrupt; the restarted server finishes it once.
+        jobs_are(cell, ["{\"id\":\"job_1\",\"status\":\"running\"}"])
+        failing(cell, true)
+        let read = http(m, "get", [id.clone()], "null").1
+        let (status, paused) = control(m, id, "pause", look(look(read, "mission"), "revision"), "req-pause-1")
+        assert status == 200 && is(look(paused, "mission"), "runState", "paused")
+        assert ended(cell).is_empty() && pending(m)?.len() == 1
+        restart(m, mut e)?
+        failing(cell, false)
+        e.tick(m)
+        let cut = "POST /api/session/$session/interrupt"
+        assert ended(cell) == [cut.clone(), "POST /api/experimental/job/job_1/cancel"] && pending(m)?.is_empty()
+        e.tick(m)
+        assert ended(cell).len() == 2
+
+        // Resuming before the retry clears the pending interrupt and sends no late one.
+        jobs_are(cell, [])
+        let resumed = control(m, id, "resume", look(look(paused, "mission"), "revision"), "req-resume-1").1
+        assert is(look(resumed, "mission"), "runState", "running")
+        tick(mut e, m, cell)
+        failing(cell, true)
+        let again = control(m, id, "pause", look(look(resumed, "mission"), "revision"), "req-pause-2").1
+        assert pending(m)?.len() == 1
+        failing(cell, false)
+        let back = control(m, id, "resume", look(look(again, "mission"), "revision"), "req-resume-2").1
+        assert is(look(back, "mission"), "runState", "running") && pending(m)?.is_empty()
+        e.tick(m)
+        assert ended(cell).len() == 2
+
+        // A stop also stays until a restarted engine finished interrupting.
+        failing(cell, true)
+        let stopped = control(m, id, "stop", look(look(back, "mission"), "revision"), "req-stop").1
+        assert is(look(stopped, "mission"), "status", "stopped") && ended(cell).len() == 2 && pending(m)?.len() == 1
+        restart(m, mut e)?
+        failing(cell, false)
+        e.tick(m)
+        let done = ended(cell)
+        assert done.len() == 3 && done[2] == cut && pending(m)?.is_empty()
+    } }? }
+}
+
+test "a conversation at work brings the tools to its folder" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let e = Engine.new()
+        std.sync.Shared.with_mutex(cell, { mut w => w.lately = ["/part"] })
+        e.tick(m)
+        assert see(cell, { mut w => w.links.clone() }) == ["/part"]
+        std.sync.Shared.with_mutex(cell, { mut w => w.lately = [] })
+        e.tick(m)
+        assert see(cell, { mut w => w.links.is_empty() })
+    } }? }
+}

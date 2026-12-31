@@ -1,0 +1,298 @@
+/// One OpenCode conversation and the server around it. A message accepted by OpenCode starts a turn that ends at once.
+namespace cn.server.missions
+
+const SESSION: str = "ses_coordinator"
+const WINDOW: str = "w1"
+
+struct World {
+    /// The open project.
+    directory: str = ""
+    /// Where the conversation is now.
+    place: str = ""
+    session: str = "ses_coordinator"
+    /// Conversations asked for, in order.
+    created: Vec<std.json.Value> = []
+    /// ID and outcome of the latest `idle` message; `.None` once the conversation is deleted, no ID before it stops.
+    stop: Option<(str, str)>
+    /// When it stopped.
+    stopped: i64 = 0
+    /// JSON rows.
+    jobs: Vec<str> = []
+    /// IDs accepted by OpenCode, in order.
+    accepted: Vec<str> = []
+    sends: Vec<std.json.Value> = []
+    /// Accept the next message, then lose the answer.
+    lose_answer: bool = false
+    /// OpenCode has not listed the tools.
+    unlisted: bool = false
+    /// Instructions of the conversation.
+    guide: Option<str> = .None
+    /// Requests to stop or delete a conversation or a job.
+    ended: Vec<str> = []
+    /// Fail interrupts and job cancels.
+    fail_interrupt: bool = false
+    /// Why a send is refused, such as a worktree deletion.
+    blocked: str = ""
+    guards: u64 = 0
+    links: Vec<str> = []
+    /// Folders of the conversations at work lately.
+    lately: Vec<str> = []
+    closed: bool = false
+    stopping: bool = false
+    /// `agent` and `model` of the conversation, as JSON members.
+    selection: str = ""
+    /// The changes of agent and model.
+    selected: Vec<str> = []
+    fail_model: bool = false
+    models: str = "[]"
+    agents: str = "[]"
+    defaults: str = "{}"
+    warnings: Vec<str> = []
+    told: Vec<str> = []
+    /// Of the project, as OpenCode answers for a folder.
+    project: str = "prj"
+    commons: Map<str, str> = Map.new()
+    checkouts: Vec<str> = []
+}
+
+priv fn reply(status: u64, body: str) -> Option<cn.server.direct.Answer> { .Some(cn.server.direct.Answer { status, body: body.clone() }) }
+priv fn data(body: str) -> Option<cn.server.direct.Answer> { reply(200, "{\"data\":$body}") }
+priv fn quoted(s: str) -> str { std.json.encode(text(s)) }
+priv fn missing(session: str) -> Option<cn.server.direct.Answer> {
+    reply(404, "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"$session\"}")
+}
+
+priv fn serve(mut w: World, call: cn.server.direct.Call) -> Option<cn.server.direct.Answer> {
+    let (method, path) = (call.method.clone(), call.path.clone())
+    if method == "POST" && path == "/api/session" {
+        let body = parsed(call.body)
+        w.session = said(body, "id")
+        w.created.push(body.clone())
+        if w.lose_answer { w.lose_answer = false; return .None }
+        return data(call.body)
+    }
+    if path == "/api/location" {
+        return reply(200, "{\"directory\":${quoted(w.directory)},\"project\":{\"id\":\"${w.project}\",\"canonical\":${quoted(w.directory)}}}")
+    }
+    if path == "/api/model" { return data(w.models) }
+    if path == "/api/agent" { return data(w.agents) }
+    if path.ends_with("/instructions/entries/missions") {
+        w.guide = if method == "PUT" { word(parsed(call.body), "value") } else { .None }
+        return reply(204, "")
+    }
+    let cuts = path.ends_with("/interrupt") || path.ends_with("/cancel")
+    if cuts && w.fail_interrupt { return reply(503, "") }
+    if method == "DELETE" || cuts {
+        w.ended.push("$method $path")
+        if path.ends_with("/interrupt") { w.stop = .Some(("msg_user", "interrupted")) }
+        return data("{}")
+    }
+    let session = w.session.clone()
+    let .Some(stop) = w.stop.clone() else { return missing(session) }
+    let made = if w.created.is_empty() { SESSION.clone() } else { said(w.created[w.created.len() - 1], "id") }
+    let above = match session { "ses_worker" => made, "ses_orphan" => "ses_deleted", _ => "" }
+    if path == "/api/session/ses_deleted" { return missing("ses_deleted") }
+    if !above.is_empty() && path == "/api/session/$above" {
+        return data("{\"id\":\"$above\",\"time\":{\"created\":1},\"location\":{\"directory\":${quoted(w.directory)}}}")
+    }
+    if path == "/api/session/active" { return data("{}") }
+    if path == "/api/experimental/job" {
+        assert call.query.any({ q => q.0 == "status" && q.1 == "running" })
+        return data("[${std.text.join(w.jobs, ",")}]")
+    }
+    match path.replace("/api/session/$session", "") {
+        "" => {
+            let parent = if above.is_empty() { "null" } else { quoted(above) }
+            data("{\"id\":\"$session\",\"parentID\":$parent,\"time\":{\"created\":1},\"location\":{\"directory\":${quoted(w.place)}},\"tokens\":{\"input\":10,\"output\":5}${w.selection}}")
+        }
+        "/message" => data(if stop.0.is_empty() { "[]" } else {
+            "[{\"id\":\"${stop.0}\",\"type\":\"idle\",\"outcome\":\"${stop.1}\",\"time\":{\"created\":${w.stopped}}}]"
+        })
+        "/inbox" => data("[]")
+        "/environment" => data("{}")
+        "/agent" | "/model" => {
+            if path.ends_with("/model") && w.fail_model { return reply(503, "") }
+            w.selected.push(call.body.clone())
+            data("{}")
+        }
+        "/synthetic" => {
+            let body = parsed(call.body)
+            let id = said(body, "id")
+            w.sends.push(body)
+            if !w.accepted.contains(id) {
+                w.accepted.push(id)
+                w.stop = .Some(("msg_stop${w.accepted.len()}", "succeeded"))
+            }
+            if w.lose_answer { w.lose_answer = false; return .None }
+            data("{}")
+        }
+        _ => reply(501, "")
+    }
+}
+
+layer OpenCode(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.server.direct.Host {
+    fn emit(event: str) {}
+    fn caller_live(caller: cn.server.direct.Caller) -> bool { std.sync.Shared.with_mutex(cell, { mut w => !w.stopping }) }
+    fn endpoint() -> Option<u64> { .Some(1) }
+    fn current(endpoint: u64) -> bool { true }
+    fn opencode(endpoint: u64, call: cn.server.direct.Call) -> Option<cn.server.direct.Answer> {
+        std.sync.Shared.with_mutex(cell, { mut w => serve(mut w, call) })
+    }
+    fn resolve(directory: str) -> Option<cn.server.direct.Target> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.closed || !(directory == w.directory || directory == w.place) { return Option<cn.server.direct.Target>.None }
+            Option<cn.server.direct.Target>.Some(cn.server.direct.Target {
+                directory: directory.clone(), checkout: directory.clone(), identity: directory.clone(),
+            })
+        })
+    }
+    fn admit(session_id: str, checkout: str) -> Result<u64, str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if !w.blocked.is_empty() { return Result<u64, str>.Err(w.blocked.clone()) }
+            w.guards += 1
+            Result<u64, str>.Ok(w.guards)
+        })
+    }
+    fn release(guard: u64) { std.sync.Shared.with_mutex(cell, { mut w => w.guards -= 1 }) }
+    fn changed(target: cn.server.direct.Target) -> Option<str> { .None }
+    fn environment() -> Option<cn.server.direct.Environment> {
+        .Some(cn.server.direct.Environment { variables: "{}", memory_enabled: false })
+    }
+    fn await_tools(directory: str) {}
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) {}
+    fn permissions_stale(record: std.json.Value) -> bool { false }
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "" }
+    fn push(thread_id: str, session_id: str, message_id: str) {}
+    fn mirror(thread_id: str, message_id: str) {}
+    fn text(key: str) -> str { key.clone() }
+    fn queue_follow_ups() -> bool { false }
+}
+
+layer Around(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host {
+    fn stopping() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.stopping }) }
+    fn pause(ns: u64) -> bool { std.sync.Shared.with_mutex(cell, { mut w => !w.stopping }) }
+    fn principal() -> cn.server.direct.Caller { cn.server.direct.Caller { id: 0 } }
+    fn connected() -> Option<u64> { .Some(1) }
+    fn window(id: str) -> Option<Window> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.closed || id != WINDOW { return Option<Window>.None }
+            Option<Window>.Some(Window {
+                id: id.clone(), path: w.directory.clone(), created: "2026", directory: w.directory.clone(),
+                display: cn.server.worktrees.Display { since: 1 },
+            })
+        })
+    }
+    fn shown(display: cn.server.worktrees.Display, path: str) -> bool { true }
+    fn window_of(folder: str) -> Option<str> { if std.sync.Shared.with_mutex(cell, { mut w => w.closed }) { .None } else { .Some(WINDOW.clone()) } }
+    fn open_project(directory: str) -> Option<str> {
+        std.sync.Shared.with_mutex(cell, { mut w => w.closed = false })
+        .None
+    }
+    fn link(folders: Vec<str>) { std.sync.Shared.with_mutex(cell, { mut w => w.links = folders.clone() }) }
+    fn linked(folder: str) -> bool { std.sync.Shared.with_mutex(cell, { mut w => !w.unlisted && w.links.contains(folder) }) }
+    fn places(endpoint: u64) -> Vec<str> { std.sync.Shared.with_mutex(cell, { mut w => w.lately.clone() }) }
+    fn allow_tools(endpoint: u64, session: str, actions: Vec<str>) -> Option<str> { .None }
+    fn tell(event: str) { std.sync.Shared.with_mutex(cell, { mut w => w.told.push(event.clone()) }) }
+    fn defaults() -> std.json.Value { parsed(std.sync.Shared.with_mutex(cell, { mut w => w.defaults.clone() })) }
+    fn look(directory: str, condition: std.json.Value, seen: Option<std.json.Value>) -> Result<Shown, str> {
+        .Ok(Shown { seen: condition.clone(), event: if seen.is_some() && seen != Option<std.json.Value>.Some(condition.clone()) { .Some("changed") } else { .None } })
+    }
+    fn refuses(condition: std.json.Value) -> Option<str> { .None }
+    fn common_directory(folder: str) -> Option<str> { std.sync.Shared.with_mutex(cell, { mut w => w.commons.lookup(folder) }) }
+    fn checkouts(common: str) -> Vec<str> { std.sync.Shared.with_mutex(cell, { mut w => w.checkouts.clone() }) }
+    fn warn(text: str) { std.sync.Shared.with_mutex(cell, { mut w => w.warnings.push(text.clone()) }) }
+    fn info(text: str) {}
+}
+
+// ---- What the tests do with them
+
+/// A world whose project is a real folder of `root`.
+fn world_at(root: str) -> World needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
+    let base = cn.server.fs_util.canonicalize(root)?
+    let directory = cn.server.fs_util.join(base, "workspace")
+    std.sys.Fs.make_dir_all(directory)?
+    World { directory: directory.clone(), place: directory, stop: .Some(("msg_stop0", "succeeded")) }
+}
+
+fn see<T>(cell: std.sync.Shared<std.sync.Mutex<World>>, look: (mut World) -> T) -> T { std.sync.Shared.with_mutex(cell, look) }
+
+fn stop_at(cell: std.sync.Shared<std.sync.Mutex<World>>, id: str, outcome: str) needs { std.sys.Clock } {
+    let now = now_ms()
+    std.sync.Shared.with_mutex(cell, { mut w => w.stop = .Some((id.clone(), outcome.clone())); w.stopped = now })
+}
+fn jobs_are(cell: std.sync.Shared<std.sync.Mutex<World>>, jobs: Vec<str>) { std.sync.Shared.with_mutex(cell, { mut w => w.jobs = jobs.clone() }) }
+fn lose_next(cell: std.sync.Shared<std.sync.Mutex<World>>) { std.sync.Shared.with_mutex(cell, { mut w => w.lose_answer = true }) }
+fn sends(cell: std.sync.Shared<std.sync.Mutex<World>>) -> u64 { see(cell, { mut w => w.sends.len() }) }
+fn ended(cell: std.sync.Shared<std.sync.Mutex<World>>) -> Vec<str> { see(cell, { mut w => w.ended.clone() }) }
+
+/// A Mission that was just launched, in the project of `cell`.
+fn launched(m: Missions, cell: std.sync.Shared<std.sync.Mutex<World>>, new: cn.missions.NewMission) -> str
+    needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    m.open()?
+    let own = cn.missions.NewMission { directory: see(cell, { mut w => w.directory.clone() }), ..new.clone() }
+    m.with({ s =>
+        let id = s.create(own, 1)?.id.clone()
+        let _ = s.open_pass(id, manual(), 2)?
+        id
+    })?
+}
+
+/// One whose coordinator already received its opening.
+fn working(m: Missions, cell: std.sync.Shared<std.sync.Mutex<World>>) -> str needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let id = launched(m, cell, cn.missions.NewMission { project: "prj", session: .Some(SESSION.clone()) })?
+    m.with({ s =>
+        let pass = pass_of(s, id)?
+        let opening = s.prepare_opening(pass, SESSION, "start", 2)?
+        s.confirm_turn(opening.message, 2)?
+    })?
+    id
+}
+
+fn pass_of(s: cn.missions.Store, mission: str) -> str needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let .Some(pass) = s.current_pass(mission)? else { fail .NotFound("pass") }
+    pass.id.clone()
+}
+
+/// What the server knows after a restart: its record, read again from the disk.
+fn restart(m: Missions, mut e: Engine) needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    m.take_out()?.close()
+    m.turn.release(1)
+    m.opened.store(false, .Release)
+    m.open()?
+    e = Engine.new()
+}
+
+/// One tick that does not wait for the retry of a failure, with the tools already in the project.
+fn tick(mut e: Engine, m: Missions, cell: std.sync.Shared<std.sync.Mutex<World>>)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    std.sync.Shared.with_mutex(cell, { mut w => w.lately = [w.directory.clone()] })
+    e.waiting.clear()
+    e.tick(m)
+}
+
+/// Its status and why it is paused, such as `running` or `paused stalled`.
+fn state_of(m: Missions, id: str) -> str needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    m.with({ s =>
+        let status = parsed(std.json.encode(s.mission(id)?.status)).as_str() ?? ""
+        let paused = if s.current_pass(id)? is .Some(pass) { if pass.paused is .Some(why) { parsed(std.json.encode(why)).as_str() ?? "" } else { "" } } else { "" }
+        if paused.is_empty() { status } else { "$status $paused" }
+    })?
+}
+
+/// What a tool answers, and whether it failed.
+fn tool(m: Missions, session: str, name: str, input: str) -> (std.json.Value, bool)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    let out = m.answer(session, object([("name", text(name)), ("arguments", parsed(input))]))
+    (look(out, "structuredContent"), yes(out, "isError"))
+}
+
+/// The status and body of one route.
+fn http(m: Missions, name: str, params: Vec<str>, body: str) -> (u16, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    let all: Vec<str> = [WINDOW.clone()]
+    for param in params { all.push(param.clone()) }
+    match try m.serve(Request { name: name.clone(), params: all, body: parsed(body) }) {
+        .Ok(answer) => (200u16, answer.clone())
+        .Err(cn.server.fs_util.Refusal { status, message, code }) => (status, object([("error", text(message)), ("code", text(code))]))
+    }
+}

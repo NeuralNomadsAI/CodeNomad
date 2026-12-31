@@ -1,0 +1,147 @@
+/// The Mission tools of the agents, on the link named `missions`. A coordinator records its work with them; any
+/// conversation creates, reads and changes the Missions of its project, as the application does.
+namespace cn.server.missions
+
+/// The coordinator's tools, then those of any conversation. Distinct from the `mission` tools of the plugin: both can be
+/// present in one directory.
+pub fn all_tools() -> std.json.Value {
+    let tools = items(cn.missions.tools())
+    let step = look(look(look(look(look(look(tools[1], "inputSchema"), "properties"), "set"), "items"), "properties"), "profiles")
+    let profiles = with(step, "description",
+        text("{ coordinator, roles: { <role>: \u{2026} } }, each { agent, model: { providerID, id, variant } }"))
+    let ids: Vec<std.json.Value> = [look(p, "id") for p in rows(cn.missions.playbooks(), "playbooks")]
+    let own = OWN_TOOLS.replace("\"PLAYBOOKS\"", std.json.encode(list(move ids))).replace("\"PROFILES\"", std.json.encode(profiles))
+    tools.append_move(items(parsed(own)))
+    list(move tools)
+}
+
+/// What OpenCode asks permission for. Each tool by its name: subagents inherit these, and a pattern would also open
+/// tools of the user. The instruction entries of a conversation send its agent to `help`.
+fn actions() -> Vec<str> {
+    let out: Vec<str> = ["missions_${said(tool, "name")}" for tool in items(all_tools())]
+    out.push("codenomad_help")
+    out
+}
+
+/// Answers `tools/call`. `session` is what the metadata of the link says of the caller. Calls of one link come one at a
+/// time: an agent's next change reads what its previous one wrote.
+pub fn Missions.answer(m: Missions, session: str, params: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    try {
+        let value = m.tool(session, params)?
+        object([
+            ("content", list([object([("type", text("text")), ("text", text(std.json.encode(value)))])])),
+            ("structuredContent", value),
+        ])
+    } catch { e => cn.server.agent_tools.refusal(e.message()) }
+}
+
+priv fn Missions.tool(m: Missions, session: str, params: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } fails { cn.missions.Error } {
+    if !switched_on(m.data) { fail waits("Missions are switched off") }
+    if session.is_empty() { fail waits("OpenCode did not say which conversation calls") }
+    let input = look(params, "arguments")
+    if input.is_null() { input = object([]) }
+    let tool = said(params, "name")
+    let method = match (tool, word(input, "mission").is_some()) {
+        ("control", _) => if is(input, "action", "delete") { "delete" } else { "control" }
+        ("list", known) => if known { "document" } else { "inventory" }
+        ("create" | "update", _) => tool.clone()
+        _ => ""
+    }
+    if !method.is_empty() {
+        return m.manage(session, method, input) catch { cn.server.fs_util.Refusal { message, .. } => fail waits(message) }
+    }
+    let own = defaults()
+    m.with({ s => cn.missions.act(s, session, cn.missions.Action.decode(tool, input)?, own, now_ms())? })?
+}
+
+/// The operations are those of the application.
+priv fn Missions.manage(m: Missions, session: str, method: str, input: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(at) = Host.connected() else { fail refuse(409, "OpenCode is not available") }
+    let caller = session_record(at, session)?
+    let folder = said(look(caller, "location"), "directory")
+    let window = Host.window_of(folder)
+    let owned = cn.server.direct.Host.resolve(folder)
+    let (.Some(window), .Some(owned)) = (window, owned) else {
+        fail refuse(409, "The project of this conversation is not open in CodeNomad")
+    }
+    let reads = method is "inventory" | "document"
+    m.enter(!reads)
+    defer m.leave(!reads)
+    // A new Mission starts where it was asked for.
+    let opened = Opened { dir: owned.directory.clone(), ..m.open_window(window)? }
+    let asker: Vec<str> = [session.clone()]
+    let above = word(caller, "parentID")
+    while !reads && above.is_some() {
+        let parent = above.clone() ?? ""
+        if asker.contains(parent) { break }
+        above = try { word(session_record(at, parent)?, "parentID") } catch {
+            // OpenCode keeps the subagents of a deleted conversation.
+            cn.server.fs_util.Refusal { status, message, code } =>
+                if status == 404 { .None } else { fail coded(status, message, code) }
+        }
+        asker.push(parent)
+    }
+    let fields = cn.missions.Obj.of(translated(input, session)?)
+    if method == "create" { fields.set("fromAgent", flag(true)) }
+    if method == "update" {
+        fields.set("partialProfiles", flag(true))
+        // The application can leave it out; an agent often works from what it read long ago.
+        if (fields.get("expectedRevision") ?? .Null).as_i64().is_none() {
+            fail refuse(400, "revision is the one you read in the Mission")
+        }
+    }
+    let answer = m.call(opened, asker, method, fields.done())?
+    match method {
+        "document" => look(answer, "mission")
+        "delete" => object([("deleted", look(answer, "affectedIDs"))])
+        "inventory" => object([
+            ("total", look(answer, "total")), ("missions", list([told_row(doc) for doc in rows(answer, "missions")])),
+        ])
+        "control" => told_row(look(answer, "mission"))
+        _ => told_row(answer)
+    }
+}
+
+/// The words of the tools, in those of the application.
+priv fn translated(input: std.json.Value, session: str) -> std.json.Value fails { cn.server.fs_util.Refusal } {
+    let out = cn.missions.Obj.new()
+    let .Object { keys, values } = input else { return out.done() }
+    for i in 0..keys.len() {
+        let value = values.get(i).clone()
+        let name = match keys.get(i) {
+            "mission" => "missionID"
+            "parent" => "parentID"
+            "playbook" => "template"
+            "calendar" => "schedules"
+            "calendar_enabled" => "scheduleEnabled"
+            "revision" => "expectedRevision"
+            "conversations" => "deleteManagedSessions"
+            "here" => {
+                if value.as_bool() ?? false { out.set("sessionID", text(session)) }
+                continue
+            }
+            "action" | "graceful" | "title" | "objective" | "notes" | "profiles" | "start" | "offset" => keys.get(i).clone()
+            _ => fail refuse(400, "Unknown field ${keys.get(i)}")
+        }
+        if value.is_null() { continue }
+        // An empty parent leaves the current one.
+        if name == "parentID" && value.as_str() == Option<str>.Some("") { value = .Null }
+        out.set(name, move value)
+    }
+    out.done()
+}
+
+/// A Mission in the words of the tools.
+priv fn told_row(mission: std.json.Value) -> std.json.Value {
+    let out = cn.missions.Obj.new()
+    for (field, name) in [
+        ("id", "id"), ("revision", "revision"), ("title", "title"), ("status", "status"), ("gracefulPause", "gracefulPause"),
+        ("template", "playbook"), ("parentID", "parent"), ("sessionID", "sessionID"), ("summary", "summary"),
+        ("taskCount", "taskCount"), ("schedules", "calendar"), ("updatedAt", "updatedAt"),
+    ] { if !look(mission, field).is_null() { out.set(name, look(mission, field)) } }
+    out.done()
+}

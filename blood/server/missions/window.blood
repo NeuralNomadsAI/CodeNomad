@@ -1,0 +1,144 @@
+/// The project of a window, as OpenCode names it, and the check that it is still the same before a change.
+namespace cn.server.missions
+
+priv const FRESH_NS: u64 = 15_000_000_000
+priv const MOST_KNOWN: u64 = 1024
+priv const LOCATE_MS: u64 = 15_000
+
+/// What OpenCode last said of a folder.
+struct Known { at: u64, dir: str, path: str, initial: str, project: str, canonical: str, read: u64 }
+
+fn Missions.known(m: Missions, at: u64, w: Window, initial: str) -> Option<(str, str)> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    m.projects.with { mut all =>
+        // Another disk behind the same path is another project.
+        all.retain({ k => now < k.read + FRESH_NS && (k.at != at || k.dir != w.directory || (k.path == w.path && k.initial == initial)) })
+        if all.find({ k => k.at == at && k.dir == w.directory }) is .Some(k) {
+            Option<(str, str)>.Some((k.project.clone(), k.canonical.clone()))
+        } else { Option<(str, str)>.None }
+    }
+}
+
+priv fn Missions.remember(m: Missions, o: Opened) needs { std.sys.Clock } {
+    let read = std.sys.Clock.now()
+    m.projects.with { mut all =>
+        all.retain({ k => k.at != o.at || k.dir != o.dir })
+        if all.len() >= MOST_KNOWN { let _ = try all.remove(0) }
+        all.push(Known {
+            at: o.at, dir: o.dir.clone(), path: o.path.clone(), initial: o.initial.clone(), project: o.project.clone(),
+            canonical: o.canonical.clone(), read,
+        })
+    }
+}
+
+/// Opens the project of a window for one request.
+fn Missions.open_window(m: Missions, id: str) -> Opened
+    needs { Host, cn.server.direct.Host, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(w) = Host.window(id) else { fail refuse(404, "Workspace unavailable") }
+    if w.directory.is_empty() { fail refuse(403, "Workspace directory unavailable") }
+    let initial = cn.server.fs_util.host_identity(w.path) catch { _ => fail refuse(403, "Workspace root unavailable") }
+    cn.server.fs_util.check_root(w.path) catch { _ => fail refuse(403, "Workspace root unavailable") }
+    let .Some(at) = Host.connected() else { fail refuse(503, "OpenCode unavailable") }
+    let opened = Opened {
+        window: id.clone(), path: w.path.clone(), created: w.created.clone(), dir: w.directory.clone(), project: "", canonical: "",
+        at, initial: initial.clone(), display: w.display,
+    }
+    if m.known(at, w, initial) is .Some(found) {
+        m.ready()?
+        return Opened { project: found.0.clone(), canonical: found.1.clone(), ..opened }
+    }
+    let .Some(answer) = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "GET", path: "/api/location", query: [("location[directory]", w.directory.clone())], timeout_ms: LOCATE_MS,
+    }) else { fail refuse(503, "OpenCode unavailable") }
+    if answer.status < 200 || answer.status > 299 { fail refuse(403, "Workspace location unavailable") }
+    let found = parsed(answer.body)
+    let folder = cn.server.fs_util.normalize_git_output(said(found, "directory"))
+    if !cn.server.fs_util.admits_for(m.scope, w.path, folder) { fail refuse(403, "Workspace path mismatch") }
+    let real = cn.server.fs_util.canonicalize(folder) catch { _ => fail refuse(403, "Workspace path mismatch") }
+    if real != w.path { fail refuse(403, "Workspace path mismatch") }
+    let own = look(found, "project")
+    let project = said(own, "id")
+    if !valid_id(project, 240) { fail refuse(403, "Workspace project ID unavailable") }
+    let .Some(canonical) = word(own, "canonical") else { fail refuse(403, "Workspace canonical path unavailable") }
+    m.ready()?
+    let done = Opened { project, canonical, ..opened }
+    done.verify()?
+    m.remember(done)
+    done
+}
+
+/// The window still shows the folder the request started with.
+fn Opened.verify(o: Opened) needs { Host, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let .Some(w) = Host.window(o.window) else { fail refuse(404, "Workspace unavailable") }
+    let now = cn.server.fs_util.host_identity(w.path) catch { _ => "" }
+    if w.path != o.path || w.created != o.created || w.directory != o.dir || now != o.initial
+        || Host.connected() != Option<u64>.Some(o.at) || !Host.shown(o.display, o.path) {
+        fail refuse(409, "Workspace changed during Mission request")
+    }
+}
+
+// ---- What the last changes answered, to answer again a request whose answer was lost
+
+priv const MOST_RECEIPTS: u64 = 256
+
+struct Receipt { window: str, initial: str, project: str, canonical: str, value: std.json.Value }
+
+/// In memory only: an application that lost its answer asks again within seconds.
+struct Receipts { created: Vec<Receipt> = [], controls: Vec<Receipt> = [] }
+
+priv fn keep_receipt(mut all: Vec<Receipt>, o: Opened, value: std.json.Value) {
+    if all.len() >= MOST_RECEIPTS { let _ = try all.remove(0) }
+    all.push(Receipt {
+        window: o.window.clone(), initial: o.initial.clone(), project: o.project.clone(), canonical: o.canonical.clone(), value: value.clone(),
+    })
+}
+
+priv fn last_receipt(all: Vec<Receipt>, o: Opened, wanted: std.json.Value -> bool) -> Option<std.json.Value> {
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let r = all[i]
+        if r.window == o.window && r.initial == o.initial && r.project == o.project && r.canonical == o.canonical && wanted(r.value) {
+            return .Some(r.value.clone())
+        }
+    }
+    .None
+}
+
+fn Missions.record_creation(m: Missions, o: Opened, request: str, sum: str, response: std.json.Value) {
+    let kept = with(with(response, "requestId", text(request)), "state", text("created"))
+    kept = object([("sum", text(sum)), ("answer", with(kept, "acknowledgement", text("replayed")))])
+    m.receipts.with({ mut all => keep_receipt(mut all.created, o, kept) })
+}
+
+/// What a creation answered, and the digest of what it was asked.
+fn Missions.creation(m: Missions, o: Opened, request: str) -> Option<(std.json.Value, str)> {
+    let found = m.receipts.with({ mut all => last_receipt(all.created, o, { v => is(look(v, "answer"), "requestId", request) }) })
+    if found is .Some(kept) { .Some((look(kept, "answer"), said(kept, "sum"))) } else { .None }
+}
+
+/// The action that gave `doc` its revision, and the coordinator the application knew then.
+fn Missions.record_control(m: Missions, o: Opened, doc: std.json.Value, receipt: std.json.Value, coordinator: Option<str>) {
+    // Pausing a paused Mission changes nothing: the receipt that gave this revision stays.
+    if (count(doc, "revision") ?? 0) <= (count(receipt, "expectedRevision") ?? 0) { return }
+    let control = cn.missions.Obj.of(object([
+        ("action", look(receipt, "action")), ("expectedRevision", look(receipt, "expectedRevision")),
+        ("completedRevision", look(doc, "revision")), ("pending", num(0)), ("receipts", num(0)), ("unconfirmedReceipts", num(0)),
+        ("partialDescendants", num(0)),
+    ]))
+    if yes(receipt, "graceful") { control.set("graceful", flag(true)) }
+    if word(receipt, "requestID") is .Some(id) {
+        if valid_id(id, 128) { control.set("id", text(id)); control.set("requestID", text(id)) }
+    }
+    let kept = object([("mission", look(doc, "id")), ("coordinator", opt(coordinator)), ("control", control.done())])
+    m.receipts.with({ mut all => keep_receipt(mut all.controls, o, kept) })
+}
+
+fn Missions.control_of(m: Missions, o: Opened, doc: std.json.Value) -> Option<(std.json.Value, Option<str>)> {
+    let (id, revision) = (said(doc, "id"), count(doc, "revision"))
+    let found = m.receipts.with({ mut all =>
+        last_receipt(all.controls, o, { v => is(v, "mission", id) && count(look(v, "control"), "completedRevision") == revision })
+    })
+    if found is .Some(kept) { .Some((look(kept, "control"), word(kept, "coordinator"))) } else { .None }
+}

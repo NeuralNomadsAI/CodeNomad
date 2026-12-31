@@ -1,0 +1,165 @@
+/// The background work of the Missions: takes them from the plugin, opens the record, then drives it.
+namespace cn.server.missions
+
+priv const TICK_NS: u64 = 3_000_000_000
+priv const AFTER_NS: u64 = 30_000_000_000
+/// Launch conditions looked at together: a slow one does not hold the other rules.
+priv const LOOKERS: u64 = 4
+
+/// Something that failed, and when to try it again. The same error is logged once.
+priv struct Retry { why: str = "", until: u64 = 0 }
+priv fn Retry.waits(r: Retry) -> bool needs { std.sys.Clock } { std.sys.Clock.now() < r.until }
+priv fn Retry.held(mut r: Retry, why: str, said: str) needs { Host, std.sys.Clock } {
+    if r.why != why { Host.warn("$said: $why") }
+    r.why = why.clone()
+    r.until = std.sys.Clock.now() + AFTER_NS
+}
+
+/// What was last cleared of an older CodeNomad: with or without its Missions, in which OpenCode, and where.
+priv struct Cleared { missions: bool, at: Option<u64>, folders: Vec<str> }
+
+/// Runs until the server stops.
+pub fn Missions.run(m: Missions)
+    needs { Host, Installed, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.server.fs_util.Native, std.tasks.Tasks } {
+    let busy = std.sync.Mutex.new(Set.new<i64>())
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        tasks.push_linear(fork { m.drive() })
+        for _ in 0..LOOKERS { tasks.push_linear(fork { m.launches(busy) }) }
+        for t in move tasks { t.join_ok() }
+    }
+    let _ = busy.into_inner()
+}
+
+priv fn Missions.drive(m: Missions)
+    needs { Host, Installed, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.server.fs_util.Native } {
+    let engine = Engine.new()
+    let (moving, opening, clearing, late) = (Retry {}, Retry {}, Retry {}, Retry {})
+    let cleared: Option<Cleared> = .None
+    let look_at: u64 = 0
+    loop {
+        // The plugin goes on until something connects this server to OpenCode.
+        if !present(m.data) && Installed.takes() && !moving.waits() {
+            if Host.connected() is .Some(at) {
+                match try m.move_here(at) {
+                    .Ok(_) => m.hold("")
+                    .Err(w) => {
+                        if Host.stopping() { return }
+                        // Before the first pause, the plugin still runs them.
+                        m.hold(if halfway(m.data) {
+                            "Missions are paused while they move to the CodeNomad server, which tries again: ${w.message()}"
+                        } else { "Missions stay with the OpenCode plugin while the CodeNomad server tries again: ${w.message()}" })
+                        moving.held(w.message(), "The Missions stay with the plugin for now")
+                    }
+                }
+            }
+        }
+        // Another server can have moved them, and an older CodeNomad started again installs its plugin again.
+        let (holds, at) = (present(m.data), Host.connected())
+        if cleared is .Some(c) {
+            let gone = false
+            if std.sys.Clock.now() >= look_at {
+                look_at = std.sys.Clock.now() + AFTER_NS
+                gone = Installed.returned(c.folders, c.missions)
+            }
+            if gone || c.missions != holds || c.at != at { cleared = .None }
+        }
+        if Installed.takes() && cleared.is_none() && !clearing.waits() {
+            match try clear_older(at, holds) {
+                .Ok(folders) => {
+                    cleared = .Some(Cleared { missions: holds, at, folders: folders.clone() })
+                    look_at = std.sys.Clock.now() + AFTER_NS
+                    clearing = Retry {}
+                }
+                .Err(w) => clearing.held(w.message(), "The plugin of an older CodeNomad stays in OpenCode")
+            }
+        }
+        if !m.is_open() && present(m.data) && !opening.waits() {
+            match try m.open() {
+                .Ok(_) => { opening = Retry {} }
+                .Err(e) => {
+                    if e is .Newer { .. } { Host.warn("Missions are unavailable: ${e.message()}"); m.hold(e.message()); return }
+                    opening.held(e.message(), "Missions record is waiting")
+                }
+            }
+        }
+        if m.is_open() {
+            if switched_on(m.data) {
+                if !late.waits() && !there(std.path.join(m.data, DONE)) {
+                    if at is .Some(at) { m.take_late(at) catch { w => late.held(w.message(), "The Missions of CodeNomad 1.x wait") } }
+                }
+                engine.tick(m)
+            } else { Host.link([]) }
+            m.publish()
+        }
+        if !Host.pause(TICK_NS) { return }
+    }
+}
+
+priv fn clear_older(at: Option<u64>, missions: bool) -> Vec<str> needs { Installed } fails { cn.missions.Error } {
+    let folders = match Installed.leave_local(missions) { .Ok(all) => all.clone(), .Err(why) => fail waits(why) }
+    if at is .Some(at) {
+        match Installed.leave(at, missions) {
+            .Ok(folder) => if !folders.contains(folder) { folders.push(folder.clone()) }
+            .Err(why) => fail waits(why)
+        }
+    }
+    folders
+}
+
+// ---- Calendars. Looking at conditions can take long, so it never holds the turns of the agents.
+
+priv fn Missions.launches(m: Missions, busy: std.sync.Mutex<Set<i64>>)
+    needs { Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let failed = ""
+    loop {
+        if m.is_open() && switched_on(m.data) {
+            // A rule that was not consumed is due again after a restart.
+            let due = m.with({ s => s.due(now_ms())? }) catch {
+                w => {
+                    if failed != w.message() { Host.warn("Mission calendars are waiting: ${w.message()}") }
+                    failed = w.message().clone()
+                    []
+                }
+            }
+            for (mission, rule) in due {
+                if Host.stopping() { return }
+                if !busy.with({ mut all => all.insert(rule.id) }) { continue }
+                m.launch_from(mission, rule)
+                let _ = busy.with({ mut all => all.remove(rule.id) })
+            }
+        }
+        if !Host.pause(TICK_NS) { return }
+    }
+}
+
+fn Missions.launch_from(m: Missions, mission: cn.missions.Mission, rule: cn.missions.Scheduled)
+    needs { Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock } {
+    let look = look_at_conditions(mission, rule)
+    // Switched off meanwhile: it stays due.
+    if !switched_on(m.data) { return }
+    m.with({ s =>
+        // Another one of these tasks can have consumed this date after it was read here.
+        let now = s.calendar(mission.id)?.find({ line => line.id == rule.id })
+        if now is .Some(line) { if line.due == rule.due { let _ = s.tick(rule, look, now_ms())? } }
+    }) catch { w => Host.warn("Schedule ${rule.rule.name} of Mission ${mission.id} failed: ${w.message()}") }
+}
+
+priv fn look_at_conditions(mission: cn.missions.Mission, rule: cn.missions.Scheduled) -> cn.missions.Look needs { Host } {
+    if rule.rule.conditions.is_empty() { return .Changed { seen: [], event: .None } }
+    let (seen, events): (Vec<std.json.Value>, Vec<str>) = ([], [])
+    for i in 0..rule.rule.conditions.len() {
+        let last: Option<std.json.Value> = if i < rule.seen.len() { .Some(rule.seen[i].clone()) } else { .None }
+        match Host.look(mission.directory, rule.rule.conditions[i], last) {
+            .Ok(shown) => {
+                seen.push(shown.seen.clone())
+                if shown.event is .Some(event) { events.push(event.clone()) }
+            }
+            .Err(why) => {
+                Host.warn("Schedule ${rule.rule.name} of Mission ${mission.id}: $why")
+                return .Unread
+            }
+        }
+    }
+    if events.is_empty() { .Unchanged { seen } } else { .Changed { seen, event: .Some(std.text.join(events, "; ")) } }
+}

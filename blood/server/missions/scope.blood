@@ -1,0 +1,164 @@
+/// Which folders belong to an open project: its Missions stay with their folder and its linked checkouts when OpenCode
+/// changes the ID of the project, apart from other clones of the same remote and from nested projects.
+namespace cn.server.missions
+
+priv const WORKTREES: str = ".codenomad/worktrees/"
+
+priv fn posix_absolute(raw: str) -> bool { !std.os.windows() && raw.starts_with("/") && !raw.starts_with("//?/") }
+
+priv fn drive(s: str) -> bool {
+    s.len() >= 2 && std.text.is_ascii_alpha(s.byte(0)) && s.byte(1) == ':' && (s.len() == 2 || s.byte(2) is '/' | '\\')
+}
+
+priv fn trim_end_slashes(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '/' { end -= 1 }
+    s[0..end].clone()
+}
+
+priv fn single_slashes(s: str) -> str {
+    let out = s.clone()
+    while out.contains("//") { out = out.replace("//", "/") }
+    out
+}
+
+/// The part after `\\?\`, and whether it names a network share.
+priv fn verbatim(s: str) -> Option<(str, bool)> {
+    let rest = s.replace("\\", "/").strip_prefix("//?/") ?? return .None
+    if rest.len() >= 4 && std.text.ascii_lower_str(rest[0..4].clone()) == "unc/" { return .Some((rest[4..rest.len()].clone(), true)) }
+    if drive(rest) { .Some((rest, false)) } else { .None }
+}
+
+/// A path as a key to compare. Windows forms are read the same on every system.
+fn folder_key(raw: str) -> str {
+    let s = raw.clone()
+    if !posix_absolute(raw) {
+        s = raw.trim().replace("\\", "/")
+        if s.is_empty() { return "" }
+        if verbatim(s) is .Some(found) { s = if found.1 { "//${found.0}" } else { found.0.clone() } }
+        if drive(s) {
+            let key = std.text.lower(trim_end_slashes(single_slashes(s)))
+            return if key.len() == 2 { "$key/" } else { key }
+        }
+        if s.starts_with("//") {
+            let body = trim_end_slashes(single_slashes(s))
+            return if body.is_empty() { "" } else { "/${std.text.lower(body)}" }
+        }
+    }
+    let path = trim_end_slashes(s)
+    if path.is_empty() { "/" } else { path }
+}
+
+/// The path to look at on this disk.
+priv fn probed(raw: str) -> str {
+    let s = cn.server.fs_util.normalize_git_output(if posix_absolute(raw) { raw.clone() } else { raw.trim() })
+    let .Some(found) = verbatim(s) else { return s }
+    if !found.1 { return s[4..s.len()].clone() }
+    if std.os.windows() { "\\\\${found.0.replace("/", "\\")}" } else { "//${found.0}" }
+}
+
+/// What an open project owns.
+struct Scope {
+    anchor: str
+    roots: Set<str>
+    /// Where the worktrees this application made are, deleted ones included.
+    prefixes: Vec<str> = []
+    common: Option<str> = .None
+    known: Map<str, bool>
+}
+
+fn Scope.of(canonical: str, dir: str) -> Scope needs { Host, std.sys.Fs, cn.server.fs_util.Native } {
+    let anchor = probed(if canonical.is_empty() { dir } else { canonical })
+    if cn.server.fs_util.admits_for("", anchor, anchor) { anchor = cn.server.fs_util.canonicalize(anchor) ?? anchor }
+    let s = Scope { anchor, roots: Set.new(), known: Map.new() }
+    for raw in [canonical.clone(), dir.clone()] {
+        s.root(raw)
+        if s.real(raw) is .Some(real) { s.root(real) }
+    }
+    for raw in [canonical.clone(), dir.clone()] {
+        if s.common.is_none() { if s.probe(raw) is .Some(folder) { s.common = Host.common_directory(folder) } }
+    }
+    let .Some(common) = s.common.clone() else { return s }
+    let checkouts = Host.checkouts(common)
+    for checkout in checkouts { s.root(checkout) }
+    let mains: Vec<str> = [canonical.clone(), s.real(canonical) ?? ""]
+    if cn.server.fs_util.split_leaf(common) is .Some(split) {
+        if split.1.eq_ignore_ascii_case(".git") && checkouts.contains(split.0) { mains.push(split.0.clone()) }
+    }
+    for main in mains {
+        let key = folder_key(main)
+        let prefix = "${trim_end_slashes(key)}/$WORKTREES"
+        if !key.is_empty() && !s.prefixes.contains(prefix) { s.prefixes.push(prefix) }
+    }
+    s
+}
+
+priv fn Scope.root(mut s: Scope, raw: str) {
+    let key = folder_key(raw)
+    if !key.is_empty() { let _ = s.roots.insert(key) }
+}
+
+/// The path, when it may be looked at: no network share the project is not on.
+priv fn Scope.probe(s: Scope, raw: str) -> Option<str> {
+    let path = probed(raw)
+    if cn.server.fs_util.admits_for("", s.anchor, path) { .Some(path) } else { .None }
+}
+
+priv fn Scope.real(s: Scope, raw: str) -> Option<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let .Some(path) = s.probe(raw) else { return .None }
+    let real = cn.server.fs_util.canonicalize(path) catch { _ => return .None }
+    if cn.server.fs_util.admits_canonical("", s.anchor, real) { .Some(real) } else { .None }
+}
+
+/// Looks at these folders now, so that `owns` answers without the disk.
+fn Scope.learn(mut s: Scope, folders: Vec<str>) needs { Host, std.sys.Fs, cn.server.fs_util.Native } {
+    for folder in folders { if !s.known.contains(folder) { s.known.insert(folder.clone(), s.holds(folder)) } }
+}
+
+fn Scope.owns(s: Scope, folder: str) -> bool { s.known.lookup(folder) ?? s.roots.contains(folder_key(folder)) }
+
+/// Looks at the disk.
+fn Scope.holds(s: Scope, folder: str) -> bool needs { Host, std.sys.Fs, cn.server.fs_util.Native } {
+    let key = folder_key(folder)
+    if key.is_empty() { return false }
+    if s.roots.contains(key) { return true }
+    let .Some(path) = s.probe(folder) else { return s.deleted_worktree(key) }
+    try { let _ = std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { kind, .. } => return kind is .NotFound | .NotDir && s.deleted_worktree(key)
+    }
+    let .Some(real) = s.real(folder) else { return false }
+    s.roots.contains(folder_key(real)) || (s.common.is_some() && Host.common_directory(real) == s.common)
+}
+
+priv fn Scope.deleted_worktree(s: Scope, key: str) -> bool {
+    s.prefixes.any { prefix =>
+        key.starts_with(prefix) && key.len() > prefix.len()
+            && std.text.split(key[prefix.len()..key.len()].clone(), "/").all({ part => !(part is "" | "." | "..") })
+    }
+}
+
+// ---- Missions
+
+/// A part of a Mission belongs where its root is.
+fn Scope.owns_mission(s: Scope, store: cn.missions.Store, mission: cn.missions.Mission) -> bool
+    needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    s.owns(if mission.parent.is_none() { mission.directory } else { root_folder(store, mission)? })
+}
+
+priv fn root_folder(store: cn.missions.Store, mission: cn.missions.Mission) -> str
+    needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let root = store.root(mission.id) catch {
+        // Its ancestors are gone.
+        cn.missions.Error.Record { code, why } => if code == 0 { return mission.directory.clone() } else { fail .Record { code, why: why.clone() } }
+        _ => ?
+    }
+    store.mission(root)?.directory.clone()
+}
+
+/// The Missions of the project, the oldest first.
+fn Scope.missions(s: Scope, store: cn.missions.Store, project: str) -> Vec<cn.missions.Mission>
+    needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let out: Vec<cn.missions.Mission> = []
+    for mission in store.missions(project)? { if s.owns_mission(store, mission)? { out.push(mission.clone()) } }
+    out
+}

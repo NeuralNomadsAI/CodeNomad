@@ -1,0 +1,29 @@
+/// The files that say whether this server runs the Missions. The plugins and their switches read them too.
+namespace cn.server.missions
+
+pub const FILE: str = "missions.sqlite"
+/// Present while Missions are switched off: nothing is sent or launched, and agents lose the tools. Holds the reason
+/// when the user did not do it.
+priv const OFF: str = "missions.off"
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// This server runs the Missions, even while their record is not open yet.
+pub fn present(data: str) -> bool needs { std.sys.Fs } { there(std.path.join(data, FILE)) }
+
+pub fn switched_on(data: str) -> bool needs { std.sys.Fs } { !there(std.path.join(data, OFF)) }
+
+pub fn switch_on(data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(std.path.join(data, OFF)) catch {
+        std.sys.IoError { kind, path } => if kind != .NotFound { fail std.sys.IoError { kind, path: path.clone() } }
+    }
+}
+
+pub fn switch_off(data: str, reason: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(std.path.join(data, OFF), std.bytes.of_str(reason))?
+}
+
+pub fn off_reason(data: str) -> str needs { std.sys.Fs } {
+    let reason = std.sys.Fs.read_text(std.path.join(data, OFF)) catch { _ => "" }
+    if reason.is_empty() { "Missions are switched off" } else { reason }
+}

@@ -1,0 +1,379 @@
+/// The changes older applications ask: created once per request ID, with the revision they decided from.
+namespace cn.server.missions
+
+priv const MOST_REVISION: u64 = 9_007_199_254_740_991
+
+fn conflict(code: str) -> cn.server.fs_util.Refusal { coded(409, "Mission operation conflict", code) }
+
+priv fn request_id(raw: std.json.Value) -> str fails { cn.server.fs_util.Refusal } {
+    let id = said(raw, if has(raw, "requestId") { "requestId" } else { "requestID" })
+    if !valid_id(id, 128) || id != id.trim() { fail refuse(400, "Invalid Mission request ID") }
+    id
+}
+
+fn seen_revision(raw: std.json.Value) -> u64 fails { cn.server.fs_util.Refusal } {
+    let found = count(raw, "expectedRevision") ?? 0
+    if found == 0 || found > MOST_REVISION { fail refuse(400, "Invalid Mission revision") }
+    found
+}
+
+fn Missions.old_create(m: Missions, window: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(objective) = plain(raw, "objective") else { fail refuse(400, "Mission objective is required") }
+    let input = cn.missions.Obj.of(object([
+        ("title", text(plain(raw, "title") ?? cut(objective, 80))), ("objective", text(objective)),
+        ("template", text(word(raw, "template") ?? "custom")), ("start", flag(yes(raw, "start"))),
+    ]))
+    for key in ["notes", "parentID"] { input.set_some(key, word(raw, key)) }
+    for key in ["profiles", "profileChoices"] { if look(raw, key).is_object() { input.set(key, look(raw, key)) } }
+    for key in ["coordinatorSessionID", "coordinatorSessionId"] { if word(raw, key) is .Some(id) { input.set("sessionID", text(id)) } }
+    let request: Option<str> = if has(raw, "requestId") { .Some(request_id(raw)?) } else { .None }
+    let sum = digest(canonical(raw))
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    let o = m.open_window(window)?
+    o.verify()?
+    if request is .Some(id) {
+        if m.creation(o, id) is .Some(found) {
+            if found.1 != sum { fail conflict("request-conflict") }
+            return found.0
+        }
+    }
+    let doc = m.change(o, "create", input.done())?
+    let answer = created_answer(doc, o.project, o.canonical, o.dir)
+    if request is .Some(id) { m.record_creation(o, id, sum, answer) }
+    answer
+}
+
+fn created_answer(doc: std.json.Value, project: str, canonical: str, dir: str) -> std.json.Value {
+    object([
+        ("mission", changed_mission(doc, project, canonical, dir)), ("missionID", look(doc, "id")),
+        ("coordinatorSessionId", text(coordinator_of(doc))), ("acknowledgement", text("fresh")),
+    ])
+}
+
+fn Missions.old_update(m: Missions, window: str, id: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    if !valid_id(id, 240) { fail refuse(400, "Invalid Mission ID") }
+    if !raw.is_object() { fail refuse(400, "Invalid Mission update payload") }
+    let input = cn.missions.Obj.new()
+    copied(raw, mut input, [
+        "expectedRevision", "parentID", "title", "objective", "notes", "template", "schedules", "profiles", "profileChoices",
+        "expectedCoordinator", "expectedResolvedCoordinator", "scheduleEnabled",
+    ])
+    mark_older_profiles(raw, mut input)
+    let read: Option<(Opened, std.json.Value)> = .None
+    if has(raw, "launch") {
+        if look(raw, "launch").is_null() { input.set("schedules", list([])) } else {
+            let found = m.document(window, id)?
+            match rules_of(raw, raw, calendar_of(found.1) ?? "", .Some(found.1.clone()))? {
+                .New(rules) => input.set("schedules", rules.clone())
+                .Same => ()
+                .Absent => fail bad_calendar("Invalid launch criteria")
+            }
+            read = .Some(found)
+        }
+    }
+    let changes = input.done()
+    if changes.len() == 0 { fail refuse(400, "Empty Mission update payload") }
+    changes = with(changes, "missionID", text(id))
+    let doc = if read is .Some(found) {
+        // The rules were made for the revision just read.
+        if !has(changes, "expectedRevision") { changes = with(changes, "expectedRevision", look(found.1, "revision")) }
+        m.controls.acquire(1)
+        defer m.controls.release(1)
+        m.change(found.0, "update", changes)?
+    } else { m.asked(window, "update", changes, true)?.1 }
+    object([("mission", summary(doc))])
+}
+
+fn Missions.old_delete(m: Missions, window: str, id: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let _ = request_id(raw)?
+    let expected = seen_revision(raw)?
+    let .Some(sessions) = look(raw, "deleteManagedSessions").as_bool() else { fail refuse(400, "Invalid Mission deletion options") }
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    let (o, doc) = m.document(window, id)?
+    if count(doc, "revision") != Option<u64>.Some(expected) { fail conflict("revision-conflict") }
+    let out = m.change(o, "delete", object([
+        ("missionID", text(id)), ("expectedRevision", num(expected)), ("deleteManagedSessions", flag(sessions)),
+    ]))?
+    object([("deleted", flag(true)), ("affectedIDs", look(out, "affectedIDs"))])
+}
+
+/// Asks `action` of the revision in `before`.
+fn Missions.act_on(m: Missions, o: Opened, before: std.json.Value, action: str, graceful: bool) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let input = object([("missionID", look(before, "id")), ("action", text(action)), ("expectedRevision", look(before, "revision"))])
+    m.change(o, "control", if graceful { with(input, "graceful", flag(true)) } else { input })?
+}
+
+/// What the application asked, for the answer to a control.
+struct Asked { action: str, request: Option<str> = .None, expected: Option<u64> = .None, graceful: bool = false }
+
+fn controlled_answer(doc: std.json.Value, o: Opened, asked: Asked, coordinator: Option<str>, affected: std.json.Value) -> std.json.Value {
+    let mission = changed_mission(doc, o.project, o.canonical, o.dir)
+    if coordinator is .Some(session) {
+        mission = with(with(mission, "coordinatorSessionId", text(session)), "actors", list([coordinator_actor(session, o.dir)]))
+    }
+    let receipt = cn.missions.Obj.of(object([
+        ("missionID", look(doc, "id")), ("action", text(asked.action)), ("pending", list([])), ("unconfirmedReceipts", num(0)),
+        ("receipts", list([])), ("completedRevision", num(held(doc, "revision", 1))),
+    ]))
+    receipt.set_some("requestID", asked.request)
+    if asked.expected is .Some(revision) { receipt.set("expectedRevision", num(revision)) }
+    if asked.graceful { receipt.set("graceful", flag(true)) }
+    object([("ok", flag(true)), ("affectedIDs", affected.clone()), ("mission", with(mission, "control", receipt.done()))])
+}
+
+fn Missions.old_control(m: Missions, window: str, id: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let action = said(raw, "action")
+    if !(action is "start" | "pause" | "resume" | "stop") { fail refuse(400, "Invalid Mission control action") }
+    let request = request_id(raw)?
+    let expected = seen_revision(raw)?
+    let graceful = has(raw, "graceful")
+    if graceful && (!yes(raw, "graceful") || action != "pause") { fail refuse(400, "Invalid Mission pause options") }
+    let asked = Asked { action: action.clone(), request: .Some(request.clone()), expected: .Some(expected), graceful }
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    let (o, before) = m.document(window, id)?
+    let scheduled = !rows(before, "schedules").is_empty()
+    let coordinator: Option<str> = .None
+    let out: std.json.Value = .Null
+    if count(before, "revision") != Option<u64>.Some(expected) {
+        // The application pauses a calendar before pausing its running Mission. Only the exact change this server made
+        // is acknowledged, never a later pause by someone else.
+        let .Some(found) = m.control_of(o, before) else { fail conflict("revision-conflict") }
+        let prior = found.0.clone()
+        let same = if word(prior, "requestID") is .Some(own) { own == request } else { scheduled && graceful }
+        if count(prior, "expectedRevision") != Option<u64>.Some(expected) || !is(prior, "action", action)
+            || yes(prior, "graceful") != graceful || !same { fail conflict("revision-conflict") }
+        out = object([("mission", before), ("affectedIDs", texts([id.clone()]))])
+        coordinator = found.1.clone()
+    } else {
+        let again = action == "start" && is(before, "status", "paused") && (!scheduled || has_open_run(before))
+        out = m.act_on(o, before, if again { "resume" } else { action }, graceful)?
+        // The application knows the coordinator it saw, which can appear or go with this change.
+        if look(before, "sessionID").is_null() || look(look(out, "mission"), "sessionID").is_null() {
+            coordinator = .Some(coordinator_of(before))
+        }
+    }
+    let doc = look(out, "mission")
+    let answer = controlled_answer(doc, o, asked, coordinator, look(out, "affectedIDs"))
+    if action != "resume" { m.record_control(o, doc, look(look(answer, "mission"), "control"), coordinator) }
+    answer
+}
+
+fn Missions.recover(m: Missions, window: str, id: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let expected = seen_revision(raw)?
+    if !is(raw, "target", "coordinator") || has(raw, "taskKey") { fail conflict("recovery-conflict") }
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    let (o, doc) = m.document(window, id)?
+    if count(doc, "revision") != Option<u64>.Some(expected) { fail conflict("revision-conflict") }
+    if !is(doc, "status", "failed") || !valid_id(said(doc, "sessionID"), 240) { fail conflict("recovery-conflict") }
+    let out = m.act_on(o, doc, "start", false)?
+    object([
+        ("admitted", flag(true)), ("mission", changed_mission(look(out, "mission"), o.project, o.canonical, o.dir)),
+        ("affectedIDs", look(out, "affectedIDs")),
+    ])
+}
+
+// ---- Calendars
+
+priv fn unavailable() -> cn.server.fs_util.Refusal {
+    coded(503, "Mission calendar registration unavailable", "calendar-unavailable")
+}
+
+fn Missions.calendars(m: Missions, window: str, r: Request) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let wrong = bad_calendar("Invalid calendar window")
+    let mission: Option<str> = .None
+    if r.calendar_mission is .Some(raw) {
+        let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(raw), .UrlNoPad, .Strict) catch { _ => fail wrong }
+        let id = std.bytes.to_str(bytes) ?? ""
+        if !valid_id(id, 240) { fail wrong }
+        mission = .Some(id)
+    }
+    let offset: u64 = 0
+    if r.field("offset") is .Some(raw) {
+        offset = std.text.parse_u64(raw) catch { _ => fail wrong }
+    }
+    let order = r.field("order")
+    if (offset > 0) != order.is_some() || (offset > 0 && mission.is_some()) { fail wrong }
+    m.calendar_window(window, offset, order, mission)?
+}
+
+fn Missions.calendar_window(m: Missions, window: str, offset: u64, order: Option<str>, mission: Option<str>) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let (o, page) = m.calendar_page(window, offset, mission)?
+    let total = count(page, "total") ?? 0
+    if (offset > 0 && offset >= total) || (order ?? said(page, "order")) != said(page, "order") { fail unavailable() }
+    let docs = rows(page, "missions")
+    let live = m.live([said(doc, "id") for doc in docs]) catch { _ => fail unavailable() }
+    o.verify()?
+    let shown: Vec<std.json.Value> = []
+    // Launch criteria can expand when shown.
+    let bytes: u64 = 1024
+    for doc in docs {
+        let .Some(view) = calendar_view(doc, live) else { fail unavailable() }
+        bytes += std.json.encode(view).len() + 1
+        if bytes > 4_194_304 {
+            if shown.is_empty() { fail unavailable() }
+            break
+        }
+        shown.push(view.clone())
+    }
+    let end = offset + shown.len()
+    let out = object([("calendars", list(move shown))])
+    if offset == 0 && end >= total { return out }
+    with(out, "window", object([("order", look(page, "order")), ("offset", num(offset)), ("end", num(end)), ("total", num(total))]))
+}
+
+priv fn Missions.calendar_page(m: Missions, window: str, offset: u64, mission: Option<str>) -> (Opened, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let input = cn.missions.Obj.of(object([("view", text("calendars")), ("offset", num(offset))]))
+    input.set_some("missionID", mission)
+    m.asked(window, "inventory", input.done(), false)?
+}
+
+/// What the calendar view shows of each rule, by the `automationID` of the documents.
+priv fn Missions.live(m: Missions, missions: Vec<str>) -> Map<str, Live> needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    m.with({ s =>
+        let out: Map<str, Live> = Map.new()
+        for mission in missions {
+            for rule in s.calendar(mission)? {
+                let zone = match rule.rule.trigger { .Cron { tz, .. } | .Every { tz, .. } | .At { tz, .. } => tz.clone() }
+                let outcome: Option<str> = if rule.outcome is .Some(o) { parsed(std.json.encode(o)).as_str() } else { .None }
+                out.insert(rule.automation(), Live {
+                    tz: zone, due: positive(rule.due), last: positive(rule.last), outcome, count: positive(.Some(rule.ticks)) ?? 0,
+                })
+            }
+        }
+        out
+    })?
+}
+priv fn positive(n: Option<i64>) -> Option<u64> { if n is .Some(n) { if n >= 0 { .Some(n.to_u64()) } else { .None } } else { .None } }
+
+/// The Mission a calendar belongs to, by its own ID or that of its calendar.
+priv fn Missions.find_calendar(m: Missions, window: str, calendar: str, mission: Option<str>) -> Option<(Opened, std.json.Value)>
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let (o, first) = m.calendar_page(window, 0, mission)?
+    let (page, offset) = (first.clone(), 0u64)
+    loop {
+        let docs = rows(page, "missions")
+        for doc in docs {
+            if is_scheduled(doc) && (is(doc, "id", calendar) || calendar_of(doc) == Option<str>.Some(calendar.clone())) {
+                return .Some((o, doc.clone()))
+            }
+        }
+        offset += docs.len()
+        if docs.is_empty() || offset >= (count(first, "total") ?? 0) { return .None }
+        page = m.calendar_page(window, offset, .None)?.1
+        o.verify()?
+        if look(page, "order") != look(first, "order") { fail unavailable() }
+    }
+}
+
+fn Missions.create_calendar(m: Missions, window: str, input: std.json.Value, raw: std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let (_, doc) = m.asked(window, "create", input, true)?
+    if !yes(raw, "paused") { return }
+    let _ = m.asked(window, "control", object([
+        ("missionID", look(doc, "id")), ("action", text("pause")), ("graceful", flag(true)), ("expectedRevision", look(doc, "revision")),
+    ]), true)?
+}
+
+fn Missions.save_calendar(m: Missions, window: str, calendar: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    if !valid_id(calendar, 240) { fail bad_calendar("Invalid calendar ID") }
+    let found = m.find_calendar(window, calendar, .None)?
+    let existing: Option<std.json.Value> = if found is .Some(f) { .Some(f.1.clone()) } else { .None }
+    match plan_calendar(calendar, raw, existing)? {
+        .Nothing => ()
+        .Create(input) => m.create_calendar(window, input, raw)?
+        .Update(input) => {
+            if found is .Some(f) {
+                // The plan reuses the rules of the revision it read.
+                m.controls.acquire(1)
+                defer m.controls.release(1)
+                let _ = m.change(f.0, "update", with(input, "expectedRevision", look(f.1, "revision")))?
+            }
+        }
+    }
+    m.calendar_window(window, 0, .None, .None)?
+}
+
+fn Missions.delete_calendar(m: Missions, window: str, calendar: str) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    if !valid_id(calendar, 240) { fail bad_calendar("Invalid calendar ID") }
+    m.drop_calendar(window, calendar)?
+    m.calendar_window(window, 0, .None, .None)?
+}
+
+priv fn Missions.drop_calendar(m: Missions, window: str, calendar: str)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    let .Some(found) = m.find_calendar(window, calendar, .None)? else { fail no_calendar() }
+    let (o, before) = (found.0, found.1.clone())
+    let input = object([("missionID", look(before, "id")), ("expectedRevision", look(before, "revision")), ("schedules", list([]))])
+    // Its parts stay suspended until it stops. Making it manual instead frees them with the rules.
+    let stops = is(before, "status", "paused") && !has_open_run(before)
+    let doc = m.change(o, "update", if stops { with(input, "scheduleEnabled", flag(false)) } else { input })?
+    if stops { let _ = m.act_on(o, doc, "stop", false)? }
+}
+
+fn Missions.calendar_action(m: Missions, window: str, calendar: str, action: str, raw: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    if !valid_id(calendar, 240) || !(action is "pause" | "resume") { fail bad_calendar("Invalid calendar action") }
+    if !raw.is_object() { fail bad_calendar("Invalid calendar control target") }
+    let bound: Option<(str, u64)> = .None
+    if raw.len() > 0 {
+        let revision = seen_revision(raw) catch { _ => fail bad_calendar("Invalid calendar control target") }
+        if !valid_id(said(raw, "missionID"), 240) { fail bad_calendar("Invalid calendar control target") }
+        bound = .Some((said(raw, "missionID"), revision))
+    }
+    let id = m.control_calendar(window, calendar, action, bound)?
+    m.calendar_window(window, 0, .None, if bound.is_some() { .Some(id) } else { .None })?
+}
+
+priv fn Missions.control_calendar(m: Missions, window: str, calendar: str, action: str, bound: Option<(str, u64)>) -> str
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    m.controls.acquire(1)
+    defer m.controls.release(1)
+    let mission: Option<str> = if bound is .Some(b) { .Some(b.0.clone()) } else { .None }
+    let .Some(found) = m.find_calendar(window, calendar, mission)? else {
+        fail if bound.is_some() { conflict("revision-conflict") } else { no_calendar() }
+    }
+    let (o, before) = (found.0, found.1.clone())
+    if bound is .Some(b) {
+        if !is(before, "id", b.0) || count(before, "revision") != Option<u64>.Some(b.1) { fail conflict("revision-conflict") }
+    }
+    let pausing = action == "pause"
+    let out = m.act_on(o, before, action, pausing)?
+    if pausing {
+        let receipt = object([("action", text(action)), ("graceful", flag(true)), ("expectedRevision", look(before, "revision"))])
+        m.record_control(o, look(out, "mission"), receipt, .None)
+    }
+    said(before, "id")
+}

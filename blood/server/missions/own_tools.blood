@@ -1,0 +1,204 @@
+/// The tools any conversation of a project gets, as `manage.rs` describes them. `PLAYBOOKS` stands for the known
+/// playbooks and `PROFILES` for the profiles of a step.
+namespace cn.server.missions
+
+priv const OWN_TOOLS: str = """
+    [
+      {
+        "name": "list",
+        "description": "List project Missions (50/page, newest first); pass mission for full details.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "mission": {
+              "type": "string",
+              "description": "Mission ID"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      {
+        "name": "create",
+        "description": "Create an autonomous Mission when requested (starts now unless scheduled). For a sub-part, plan a playbook step instead.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "title",
+            "objective"
+          ],
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Short title"
+            },
+            "objective": {
+              "type": "string",
+              "description": "Self-contained goal (coordinator does not see this chat)"
+            },
+            "notes": {
+              "type": "string",
+              "description": "Constraints/preferences"
+            },
+            "playbook": {
+              "type": "string",
+              "enum": "PLAYBOOKS",
+              "description": "Playbook ID"
+            },
+            "profiles": "PROFILES",
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "kind",
+                  "trigger"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Keep to edit existing rule"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Rule purpose"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "mission",
+                      "prompt"
+                    ],
+                    "description": "mission repeats objective; prompt adds prompt"
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "description": "Request (for kind=prompt)"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "trigger": {
+                    "type": "object",
+                    "description": "{type:\\"cron\\",cron:\\"0 4 * * *\\",tz:\\"Europe/Paris\\"} | {type:\\"every\\",every:\\"2 hours\\"} | {type:\\"at\\",at:\\"2027-01-31T09:00\\",tz} once"
+                  },
+                  "conditions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    },
+                    "description": "Run when any changed since last check: {kind:\\"files-changed\\",paths} | {kind:\\"branch-commits\\",ref} | {kind:\\"remote-branch-commits\\",provider,host,repository,ref} | {kind:\\"repository-activity\\",provider,host,repository,event:issue-created|pull-request-opened|pull-request-merged or activity:issues|pull-requests|releases|all,author} | {kind:\\"github-issue\\"|\\"github-pull-request\\"|\\"github-security-alert\\"|\\"github-notification\\",repository}; provider: github|gitlab|gitea"
+                  }
+                }
+              },
+              "description": "Schedule rules"
+            },
+            "parent": {
+              "type": "string",
+              "description": "Parent Mission ID (empty = none)"
+            },
+            "start": {
+              "type": "boolean",
+              "description": "Start now"
+            },
+            "here": {
+              "type": "boolean",
+              "description": "Coordinate in this chat"
+            }
+          }
+        }
+      },
+      {
+        "name": "update",
+        "description": "Patch given fields of a Mission.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "mission",
+            "revision"
+          ],
+          "properties": {
+            "mission": {
+              "type": "string",
+              "description": "Mission ID"
+            },
+            "revision": {
+              "type": "integer",
+              "description": "Read revision (refused if stale)"
+            },
+            "title": {
+              "type": "string"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "string"
+            },
+            "playbook": {
+              "type": "string",
+              "enum": "PLAYBOOKS"
+            },
+            "profiles": {
+              "type": "object",
+              "description": "Same shape as create.profiles"
+            },
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "description": "Replaces whole schedule (same rule shape as create.calendar)"
+            },
+            "parent": {
+              "type": "string",
+              "description": "Parent Mission ID (empty clears)"
+            },
+            "calendar_enabled": {
+              "type": "boolean",
+              "description": "Pause/resume calendar"
+            }
+          }
+        }
+      },
+      {
+        "name": "control",
+        "description": "Control a Mission and its sub-Missions when requested.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "mission",
+            "action"
+          ],
+          "properties": {
+            "mission": {
+              "type": "string",
+              "description": "Mission ID"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "start",
+                "pause",
+                "resume",
+                "stop",
+                "delete"
+              ]
+            },
+            "conversations": {
+              "type": "boolean",
+              "description": "delete: also delete spawned chats (except caller)"
+            },
+            "graceful": {
+              "type": "boolean",
+              "description": "pause: wait for running work"
+            }
+          }
+        }
+      }
+    ]
+    """

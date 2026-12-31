@@ -1,0 +1,259 @@
+/// The routes of the application. A remote or mobile application can be older than its server: a family retires in the
+/// stable release after the first one whose application no longer calls it. Retirement conditions are in
+/// `missions/v2_compat.rs`.
+namespace cn.server.missions
+
+/// One request, already read.
+struct Request {
+    /// The entry of `ROUTES`.
+    name: str
+    params: Vec<str> = []
+    fields: Vec<(str, str)> = []
+    /// `x-codenomad-calendar-mission`.
+    calendar_mission: Option<str> = .None
+    body: std.json.Value = .Null
+}
+
+fn Request.field(r: Request, key: str) -> Option<str> {
+    if r.fields.find({ f => f.0 == key }) is .Some(f) { .Some(f.1.clone()) } else { .None }
+}
+fn Request.param(r: Request, i: u64) -> str { if i < r.params.len() { r.params[i].clone() } else { "" } }
+
+/// Method, path, name and the most bytes of its body, 0 without one. Literal paths before those with a name.
+priv fn routes() -> Vec<(http.Method, str, str, u64)> {
+    let (all, one) = ("/api/workspaces/:id/missions", "/api/workspaces/:id/missions/:mission")
+    let most = cn.server.BODY
+    [
+        (.Get, "/api/missions/playbooks", "whole-playbooks", 0), (.Get, "/api/missions/v3/playbooks", "playbooks", 0),
+        (.Get, "$all/v3", "list", 0), (.Post, "$all/v3", "create", most), (.Get, "$all/v3/summaries", "summaries", 0),
+        (.Get, "$all/v3/:mission", "get", 0), (.Patch, "$all/v3/:mission", "update", most), (.Delete, "$all/v3/:mission", "delete", 0),
+        (.Patch, "$all/v3/:mission/steps/:step", "step", most), (.Get, "$all/v3/:mission/map", "map", 0),
+        (.Get, "$all/v3/:mission/text", "text", 0), (.Post, "$all/v3/:mission/control", "control", most),
+        (.Post, all.clone(), "old-create", most), (.Get, "$all/calendars", "calendars", 0), (.Post, "$all/calendars", "new-calendar", most),
+        (.Put, "$all/calendars/:calendar", "save-calendar", most), (.Delete, "$all/calendars/:calendar", "delete-calendar", 0),
+        (.Post, "$all/calendars/:calendar/:action", "calendar-action", most), (.Get, "$all/creation/:request", "creation", 0),
+        (.Post, "$all/panel-page", "panel", 16_384), (.Post, "$one/control", "old-control", most), (.Post, "$one/recover", "recover", most),
+        (.Get, "$one/content", "content", 0), (.Patch, one.clone(), "old-update", most), (.Delete, one, "old-delete", most),
+    ]
+}
+
+/// Takes the requests of this area, like the `route` of any other.
+pub fn route(m: Missions, mut ex: cn.server.Ex) -> bool
+    needs { cn.server.Machine, Host, cn.server.direct.Host, cn.sqlite.Sqlite } fails { cn.server.fs_util.Refusal } {
+    for (method, path, name, most) in routes() {
+        if !ex.on(method, path) { continue }
+        let fields: Vec<(str, str)> = []
+        for key in ["offset", "order", "field", "step", "result", "kind", "taskKey", "reportID", "change", "digest", "deleteSessions"] {
+            if ex.field(key) is .Some(value) { fields.push((key.clone(), value)) }
+        }
+        let body: std.json.Value = .Null
+        if name == "calendar-action" {
+            let raw = ex.body(most)?
+            // Nothing asked is not the same as something unreadable.
+            body = if raw.is_empty() { object([]) } else { parsed(std.bytes.to_str(raw) ?? "") }
+        } else if most > 0 { body = ex.json_body(most)? }
+        if name == "whole-playbooks" && !(ex.query is "" | "taskMode=native" | "taskMode=independent") {
+            fail refuse(400, "Invalid playbook request")
+        }
+        let asked = Request {
+            name: name.clone(), params: ex.params.clone(), fields, calendar_mission: ex.header("x-codenomad-calendar-mission"), body,
+        }
+        match try m.serve(asked) {
+            .Ok(answer) => {
+                if name == "calendars" { ex.set("cache-control", "no-store") }
+                ex.json(200, std.json.encode(answer))
+            }
+            .Err(cn.server.fs_util.Refusal { status, message, code }) => {
+                let told = cn.missions.Obj.of(object([("error", text(message))]))
+                if !code.is_empty() { told.set("code", text(code)) }
+                if code == "calendar-unsupported" { told.set("reason", text("event")) }
+                ex.json(status, std.json.encode(told.done()))
+            }
+        }
+        return true
+    }
+    false
+}
+
+fn Missions.serve(m: Missions, r: Request) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let (window, id) = (r.param(0), r.param(1))
+    match r.name {
+        "whole-playbooks" => cn.missions.playbooks()
+        "playbooks" => playbook_summaries()
+        "list" => m.asked(window, "list", object([]), false)?.1
+        "summaries" => {
+            let (o, out) = m.asked(window, "summaries", object([]), false)?
+            object([("projectID", text(o.project)), ("missions", list([brief(doc) for doc in rows(out, "missions")]))])
+        }
+        "get" => m.asked(window, "get", target(id)?, false)?.1
+        "create" => {
+            if !r.body.is_object() { fail refuse(400, "Invalid Mission creation payload") }
+            m.asked(window, "create", r.body, true)?.1
+        }
+        "update" => {
+            let _ = target(id)?
+            if !r.body.is_object() { fail refuse(400, "Invalid Mission update payload") }
+            if r.body.len() == 0 { fail refuse(400, "Empty Mission update payload") }
+            let own = only(r.body, { key => key != "preserveUnchangedProfiles" })
+            m.asked(window, "update", with(own, "missionID", text(id)), true)?.1
+        }
+        "delete" => {
+            let input = target(id)?
+            if r.field("deleteSessions") is .Some(raw) {
+                if !(raw is "true" | "false") { fail refuse(400, "Invalid Mission deletion options") }
+                input = with(input, "deleteSessions", flag(raw == "true"))
+            }
+            m.asked(window, "delete", input, true)?.1
+        }
+        "step" => {
+            let step = r.param(2)
+            if !valid_id(id, 240) || !valid_id(step, 240) { fail refuse(400, "Invalid Mission or step ID") }
+            if !r.body.is_object() { fail refuse(400, "Invalid step update payload") }
+            if !(has(r.body, "title") || has(r.body, "brief") || has(r.body, "role")) { fail refuse(400, "Empty step update payload") }
+            m.asked(window, "update_step", with(with(r.body, "missionID", text(id)), "stepKey", text(step)), true)?.1
+        }
+        "control" => {
+            let _ = target(id)?
+            if !r.body.is_object() { fail refuse(400, "Invalid Mission control payload") }
+            m.asked(window, "control", with(r.body, "missionID", text(id)), true)?.1
+        }
+        "map" => {
+            let (o, doc) = m.document(window, id)?
+            // The last action, while it is what gave this revision: it settles a request whose answer was lost.
+            let last: std.json.Value = .Null
+            if m.control_of(o, doc) is .Some(found) { if has(found.0, "requestID") { last = found.0.clone() } }
+            object([("projectID", text(o.project)), ("directory", text(o.dir)), ("mission", with(map(doc), "control", last))])
+        }
+        "text" => m.whole_text(window, id, r)?
+        "panel" => paginated(m.panel(window, r.body)?, look(r.body, "cursor"))
+        "content" => m.slice(window, id, r)?
+        "creation" => {
+            if !valid_id(id, 128) { fail refuse(400, "Invalid creation request ID") }
+            let o = m.open_window(window)?
+            o.verify()?
+            let .Some(found) = m.creation(o, id) else { fail refuse(404, "Creation receipt not found") }
+            found.0
+        }
+        "old-create" => m.old_create(window, r.body)?
+        "old-update" => m.old_update(window, id, r.body)?
+        "old-delete" => m.old_delete(window, id, r.body)?
+        "old-control" => m.old_control(window, id, r.body)?
+        "recover" => m.recover(window, id, r.body)?
+        "calendars" => m.calendars(window, r)?
+        "new-calendar" => {
+            m.create_calendar(window, new_calendar(r.body, "")?, r.body)?
+            m.calendar_window(window, 0, .None, .None)?
+        }
+        "save-calendar" => m.save_calendar(window, id, r.body)?
+        "delete-calendar" => m.delete_calendar(window, id)?
+        "calendar-action" => m.calendar_action(window, id, r.param(2), r.body)?
+        _ => fail refuse(404, "Not found")
+    }
+}
+
+priv fn target(id: str) -> std.json.Value fails { cn.server.fs_util.Refusal } {
+    if !valid_id(id, 240) { fail refuse(400, "Invalid Mission ID") }
+    object([("missionID", text(id))])
+}
+
+/// One operation on the Missions of a window.
+fn Missions.asked(m: Missions, window: str, method: str, input: std.json.Value, change: bool) -> (Opened, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    m.enter(change)
+    defer m.leave(change)
+    let o = m.open_window(window)?
+    let out = if change { m.change(o, method, input)? } else { m.call(o, [], method, input)? }
+    (o, out)
+}
+
+/// The caller holds `controls`, until it published its receipt.
+fn Missions.change(m: Missions, o: Opened, method: str, input: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    o.verify()?
+    m.call(o, [], method, input)?
+}
+
+fn Missions.document(m: Missions, window: str, id: str) -> (Opened, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let (o, out) = m.asked(window, "document", target(id)?, false)?
+    (o, look(out, "mission"))
+}
+
+/// A whole text: of the Mission, of a step or of a result. Evidence, next steps and artifacts keep their JSON form.
+priv fn Missions.whole_text(m: Missions, window: str, id: str, r: Request) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(field) = r.field("field") else { fail refuse(400, "missing field `field`") }
+    let (step, result) = (r.field("step"), r.field("result"))
+    if step.is_some() && result.is_some() { fail refuse(400, "Ask for a step or a result, not both") }
+    let kind = if step.is_some() { "task" } else if result.is_some() { "report" } else { "mission" }
+    let (_, doc) = m.document(window, id)?
+    let key = if step is .Some(raw) { step_key(raw) } else { "" }
+    let .Some(body) = body_of(doc, kind, field, key, result ?? "") else { fail refuse(404, "Mission text not found") }
+    object([("revision", look(doc, "revision")), ("content", if body.json { parsed(body.text) } else { text(body.text) })])
+}
+
+priv fn Missions.slice(m: Missions, window: str, id: str, r: Request) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let _ = target(id)?
+    let wanted = Wanted {
+        kind: r.field("kind") ?? "mission", field: r.field("field") ?? "objective", step: r.field("taskKey"),
+        report: r.field("reportID"), digest: r.field("digest") ?? "",
+    }
+    if r.field("offset") is .Some(raw) {
+        wanted.offset = std.text.parse_u64(raw) catch { _ => fail refuse(400, "Invalid content offset") }
+    }
+    if r.field("change") is .Some(raw) {
+        let number: Option<u64> = try std.text.parse_u64(raw)
+        wanted.change = number
+    }
+    match try m.document(window, id) {
+        .Ok(found) => content(found.0.project, id, found.1, wanted)
+        .Err(cn.server.fs_util.Refusal { status, message, code }) => {
+            if status != 404 { fail coded(status, message, code) }
+            let o = m.open_window(window)?
+            o.verify()?
+            object([
+                ("available", flag(true)), ("version", num(1)), ("projectID", text(o.project)), ("missionID", text(id)),
+                ("refused", text("mission-not-found")),
+            ])
+        }
+    }
+}
+
+priv fn Missions.panel(m: Missions, window: str, asked: std.json.Value) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let source = word(asked, "source") ?? "summaries"
+    match source {
+        "summaries" => {
+            let input = object([("view", text(source)), ("offset", num(held(look(asked, "window"), "offset", 0)))])
+            let (o, page) = m.asked(window, "inventory", input, false)?
+            let shown: Vec<str> = [canonical(summary(doc)) for doc in rows(page, "missions")]
+            return list_page(source, o.project, shown, count(page, "total") ?? 0, said(page, "order"), asked)
+        }
+        // Always empty. An older application still asks, and shows an error without an answer.
+        "cleanups" => {
+            let o = m.open_window(window)?
+            o.verify()?
+            return list_page(source, o.project, [], 0, rows_digest([]), asked)
+        }
+        "mission" | "tasks" | "task-marks" | "activity" => ()
+        _ => fail refuse(400, "Unsupported panel-page source")
+    }
+    let id = word(asked, "missionID") ?? said(look(asked, "task"), "missionID")
+    if !valid_id(id, 240) { fail refuse(400, "Missing missionID") }
+    let (o, doc) = m.document(window, id)?
+    match source {
+        "mission" => header_page(o.project, o.canonical, o.dir, doc, if m.control_of(o, doc) is .Some(found) { found.0.clone() } else { .Null })
+        "tasks" => steps_page(o.project, doc, look(asked, "task"))
+        "task-marks" => marks_page(o.project, doc, asked)
+        _ => activity_page(o.project, o.dir, doc, asked, now_ms().to_u64())
+    }
+}

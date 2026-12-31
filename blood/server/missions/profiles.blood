@@ -1,0 +1,176 @@
+/// The agent and model of a coordinator: checked against what OpenCode has, and applied to its conversation at rest.
+namespace cn.server.missions
+
+priv const CATALOG_MS: u64 = 10_000
+priv const AGAIN_NS: u64 = 30_000_000_000
+
+fn defaults() -> cn.missions.ProfileDefaults needs { Host } { cn.missions.parse_profile_defaults(.Some(Host.defaults())) }
+
+/// In OpenCode's own shape.
+fn selected(e: cn.missions.Execution) -> std.json.Value { parsed(std.json.encode(e)) }
+
+/// The live selection of a conversation. An empty or `default` variant is none.
+fn session_selection(record: std.json.Value) -> cn.missions.Execution {
+    let model = look(record, "model")
+    cn.missions.Execution {
+        agent: plain(record, "agent"),
+        model: match (plain(model, "providerID"), plain(model, "id")) {
+            (.Some(provider), .Some(id)) => .Some(cn.missions.Model {
+                provider: provider.clone(), id: id.clone(), variant: plain(model, "variant").filter({ v => v != "default" }),
+            })
+            _ => .None
+        },
+    }
+}
+
+/// What the catalogs of OpenCode list for a folder.
+priv fn catalog(at: u64, path: str, folder: str) -> Vec<std.json.Value> needs { Host, cn.server.direct.Host } fails { cn.missions.Error } {
+    let found = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "GET", path: path.clone(), query: [("location[directory]", folder.clone())], timeout_ms: CATALOG_MS,
+    })
+    if Host.stopping() { fail waits("the server is stopping") }
+    let .Some(answer) = found else { fail waits("OpenCode could not read $path") }
+    if answer.status < 200 || answer.status > 299 { fail waits("OpenCode could not read $path") }
+    let body = parsed(answer.body)
+    let listed = if look(body, "data").is_array() { look(body, "data") } else { body }
+    if !listed.is_array() { fail waits("OpenCode gave an unexpected answer to $path") }
+    items(listed)
+}
+
+/// The model without a variant OpenCode does not have, `.None` when it does not have the model either.
+priv fn available(models: Vec<std.json.Value>, model: cn.missions.Model) -> Option<cn.missions.Model> needs { Host } {
+    let .Some(row) = models.find({ row =>
+        is(row, "providerID", model.provider) && is(row, "id", model.id) && yes(row, "enabled") && !is(row, "status", "deprecated")
+    }) else { return .None }
+    if model.variant is .Some(variant) {
+        if !rows(row, "variants").any({ v => is(v, "id", variant) }) {
+            Host.warn("Variant $variant unavailable on ${model.provider}/${model.id}; using default")
+            return .Some(cn.missions.Model { provider: model.provider.clone(), id: model.id.clone() })
+        }
+    }
+    .Some(model.clone())
+}
+
+/// What a new conversation is created with: a variant its model lacks would refuse it.
+fn sanitized(at: u64, folder: str, own: cn.missions.Execution) -> cn.missions.Execution needs { Host, cn.server.direct.Host } {
+    let .Some(model) = own.model else { return own.clone() }
+    if model.variant.is_none() { return own.clone() }
+    let models = catalog(at, "/api/model", folder) catch { _ => return own.clone() }
+    let .Some(found) = available(models, model) else { return own.clone() }
+    cn.missions.Execution { agent: own.agent.clone(), model: .Some(found.clone()) }
+}
+
+priv fn Engine.hold_sync(mut e: Engine, item: cn.missions.CoordinatorSync, why: str) needs { Host, std.sys.Clock } {
+    if Host.stopping() { return }
+    let same = if e.sync_held.lookup(item.mission) is .Some(h) { h.generation == item.generation && h.why == why } else { false }
+    if !same { Host.warn("Mission ${item.mission} coordinator sync waits: $why") }
+    e.sync_held.insert(item.mission.clone(), Held {
+        why: why.clone(), until: std.sys.Clock.now() + AGAIN_NS, generation: item.generation,
+    })
+}
+
+priv fn Engine.sync_waits(e: Engine, item: cn.missions.CoordinatorSync) -> bool needs { std.sys.Clock } {
+    if e.sync_held.lookup(item.mission) is .Some(h) { h.generation == item.generation && std.sys.Clock.now() < h.until } else { false }
+}
+
+/// Applies the queued agents and models to the conversations made for a Mission, once they are at rest.
+fn Engine.sync_coordinators(mut e: Engine, m: Missions, at: u64)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } {
+    let (syncs, running) = m.with({ s => (s.coordinator_syncs()?, s.running()?) }) catch { w => { Host.warn(w.message()); return } }
+    e.sync_held.retain({ id, h => syncs.any({ item => item.mission == id && item.generation == h.generation }) })
+    for item in syncs {
+        if Host.stopping() { return }
+        if e.sync_waits(item) { continue }
+        let opened: Option<i64> = if running.find({ run => run.mission == item.mission }) is .Some(run) { run.opened } else { .None }
+        let _ = e.sync(m, at, item, opened)
+    }
+}
+
+/// Whether nothing is left to apply to the conversation of `mission` before a turn.
+fn Engine.sync_for(mut e: Engine, m: Missions, at: u64, mission: str, opened: Option<i64>) -> bool
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.missions.Error } {
+    let .Some(item) = m.with({ s => s.coordinator_sync(mission)? })? else { return true }
+    !e.sync_waits(item) && e.sync(m, at, item, opened)
+}
+
+priv fn Engine.sync(mut e: Engine, m: Missions, at: u64, item: cn.missions.CoordinatorSync, opened: Option<i64>) -> bool
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } {
+    try {
+        let done = apply(m, at, item, opened)?
+        if done { let _ = e.sync_held.remove(item.mission) }
+        done
+    } catch { w => { e.hold_sync(item, w.message()); false } }
+}
+
+priv fn current(m: Missions, item: cn.missions.CoordinatorSync) -> bool needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    m.with({ s =>
+        let same = if s.coordinator_sync(item.mission)? is .Some(row) { row.generation == item.generation } else { false }
+        same && s.dedicated_session(item.mission)?
+    })?
+}
+
+priv fn select(at: u64, session: str, what: str, value: std.json.Value) needs { Host, cn.server.direct.Host } fails { cn.missions.Error } {
+    let path = "/api/session/$session/$what"
+    let found = cn.server.direct.Host.opencode(at, cn.server.direct.Call {
+        method: "POST", path: path.clone(), body: std.json.encode(object([(what.clone(), value.clone())])), timeout_ms: CATALOG_MS,
+    })
+    if Host.stopping() { fail waits("the server is stopping") }
+    let .Some(answer) = found else { fail waits("OpenCode did not answer $path") }
+    if answer.status < 200 || answer.status > 299 { fail waits("OpenCode answered HTTP ${answer.status} to $path") }
+}
+
+/// True once applied, or when there is nothing to apply it to anymore.
+priv fn apply(m: Missions, at: u64, item: cn.missions.CoordinatorSync, opened: Option<i64>) -> bool
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Clock } fails { cn.missions.Error } {
+    let forgets = !m.with({ s => s.dedicated_session(item.mission)? })?
+    if !forgets {
+        try {
+            let stop = latest_stop(at, item.session)?
+            // Never change them during a turn: OpenCode switches the rest of the answer.
+            if !rest(at, item.session, stop, opened)?.at_rest() { return false }
+            let record = fetch(at, item.session, "/api/session/${item.session}", [], CATALOG_MS)?
+            if !switch_to(m, at, item, record)? { return false }
+        } catch {
+            Unread.Gone => (),
+            Unread.Stopped => return false,
+            Unread.Failed(why) => fail waits(why),
+            _ => ?
+            
+        }
+    }
+    m.with({ s => s.clear_coordinator_sync(item.mission, item.generation)? })?
+    true
+}
+
+/// False when a newer choice replaced this one meanwhile.
+priv fn switch_to(m: Missions, at: u64, item: cn.missions.CoordinatorSync, record: std.json.Value) -> bool
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let .Some(folder) = plain(look(record, "location"), "directory") else {
+        fail waits("OpenCode gave no directory for coordinator session")
+    }
+    let live = session_selection(record)
+    let agent = (item.agent.clone() ?? "").trim()
+    let new_agent = !agent.is_empty() && live.agent != Option<str>.Some(agent.clone())
+    if new_agent {
+        let agents = catalog(at, "/api/agent", folder)?
+        if !agents.any({ row => is(row, "id", agent) && !yes(row, "hidden") && !is(row, "mode", "subagent") }) {
+            fail waits("Agent $agent is unavailable")
+        }
+    }
+    let model = item.model.clone()
+    if item.model is .Some(wanted) {
+        if new_agent || live.model != model {
+            model = available(catalog(at, "/api/model", folder)?, wanted)
+            if model.is_none() { fail waits("Model ${wanted.provider}/${wanted.id} is unavailable") }
+        }
+    }
+    let new_model = model.is_some() && (new_agent || live.model != model)
+    if !current(m, item)? { return false }
+    // Two requests: when the second one fails, the next tick sees the new agent and repeats only the model.
+    if new_agent {
+        select(at, item.session, "agent", text(agent))?
+        if new_model && !current(m, item)? { return false }
+    }
+    if model is .Some(wanted) { if new_model { select(at, item.session, "model", parsed(std.json.encode(wanted)))? } }
+    true
+}
