@@ -307,14 +307,6 @@ impl Backend {
         if info.id != id {
             return Err("session response identity mismatch".into());
         }
-        let updated = super::inventory::session_updated(row);
-        let created = super::inventory::session_created(row);
-        if updated > 0 || created > 0 {
-            self.client.record_session_meta_with_times(
-                &project.id,
-                [(info.id.clone(), directory.to_owned(), updated, created)],
-            );
-        }
         let mut backend = self.clone();
         backend.workspace = project.id.clone();
         backend.session = id.into();
