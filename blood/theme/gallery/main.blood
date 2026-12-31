@@ -1,0 +1,247 @@
+/// Draws every control in one palette: `gallery PALETTE dark|light PAGE --headless-render out.png --frames 5`.
+namespace cn.theme.gallery
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let id = std.sys.Env.arg(0) ?? "mist"
+        let dark = (std.sys.Env.arg(1) ?? "dark") == "dark"
+        let page = std.sys.Env.arg(2) ?? "buttons"
+        let steps = std.sys.Env.arg(3) ?? ""
+        let g = Gallery { t: cn.theme.Theme.built_in(id, dark, false, page == "touch", .En), page }
+        run(mut g, steps)
+    }
+}
+
+struct Gallery {
+    t: cn.theme.Theme
+    page: str
+    menu: cn.theme.ListState = cn.theme.ListState {}
+    select: cn.theme.ListState = cn.theme.ListState {}
+    chosen: u64 = 1
+    query: str = ""
+    on: bool = true
+    tab: u64 = 0
+}
+
+enum Msg { Nothing, Menu { e: cn.theme.ListEvent }, Select { e: cn.theme.ListEvent }, Flip, Tab { i: u64 }, Query { s: str } }
+
+/// Plays `steps`, then closes the window, which writes the picture: `m X Y` moves the pointer, `l X Y` clicks,
+/// `k CODE` presses a key, `w N` waits N frames. Commas separate them, and `_` stands for the space.
+fn run(mut g: Gallery, steps: str) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 900.0, h: 640.0 } } }
+    let todo = "w_6,$steps,w_40".split(",")
+    let next: u64 = 0
+    let wait: u64 = 0
+    while r.next(
+        mut g
+        { _g, mut sh =>
+            sh.window_with(ui.app.MAIN, "Gallery", spec)
+            sh.frame()
+        }
+        { _id, g, mut v => draw(g, mut v) }
+        { mut g, move msg, mut cmds => update(mut g, move msg, mut cmds) }
+    ) {
+        r.invalidate(ui.app.MAIN)
+        if wait > 0 { wait = wait - 1; continue }
+        let step = (if next < todo.len() { todo[next] } else { "q" }).split("_")
+        next = next + 1
+        let x = if step.len() > 1 { std.num.parse_i64(step[1]) ?? 0 } else { 0 }
+        let y = if step.len() > 2 { std.num.parse_i64(step[2]) ?? 0 } else { 0 }
+        if step[0] == "w" { wait = x.to_u64(); continue }
+        wait = 3
+        r.with_window(ui.app.MAIN) { mut w =>
+            // Positions travel in sixteenths of a point.
+            let a = (x * 16).to_i32()
+            let b = (y * 16).to_i32()
+            match step[0] {
+                "m" => { let _ = w.post_event(ui.engine.EV_MOVE, 0, a, b) }
+                "l" => {
+                    let _ = w.post_event(ui.engine.EV_MOVE, 0, a, b)
+                    let _ = w.post_event(ui.engine.EV_DOWN, 0, a, b)
+                    let _ = w.post_event(ui.engine.EV_UP, 0, a, b)
+                }
+                "k" => { let _ = w.post_event(ui.engine.EV_KEY, 0, x.to_i32(), 0) }
+                "q" => { let _ = w.post_event(ui.engine.EV_QUIT, 0, 0, 0) }
+                _ => {}
+            }
+        }
+    }
+    0
+}
+
+fn update(mut g: Gallery, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Menu { e } => { let _ = g.menu.apply(e, mut cmds) }
+        .Select { e } => { if g.select.apply(e, mut cmds) is .Some(i) { g.chosen = i } }
+        .Flip => { g.on = !g.on }
+        .Tab { i } => { g.tab = i }
+        .Query { s } => { g.query = move s }
+        .Nothing => {}
+    }
+}
+
+fn draw(g: Gallery, mut v: ui.View<Msg>) {
+    let t = g.t
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let page = v.style(ui.Style { bg: .Some(t.c.surface_canvas), pad: ui.Insets.all(cn.theme.SPACE_LG) })
+        v.col("page", ui.Box { style: page, w: .Fill, h: .Fill, gap: cn.theme.SPACE_LG }) { mut v =>
+            match g.page {
+                "icons" => icons(t, mut v)
+                "popups" => popups(g, mut v)
+                "forms" | "touch" => forms(g, mut v)
+                "surfaces" => surfaces(g, mut v)
+                "dialog" => {}
+                _ => buttons(t, mut v)
+            }
+        }
+        cn.theme.menu(mut v, t, "menu-open", "Actions", actions(), g.menu, { e => Msg.Menu { e } })
+        cn.theme.select_list(mut v, t, "select-open", "Effort", options(g.chosen), g.select, { e => Msg.Select { e } })
+        if g.page == "dialog" {
+            cn.theme.confirm(mut v, t, "confirm", "Delete session", "This deletes the session and its messages. It cannot be undone.", "Delete", true, Msg.Nothing, Msg.Nothing)
+        }
+    }
+}
+
+fn actions() -> Vec<cn.theme.MenuItem> {
+    [
+        cn.theme.MenuItem { label: "Open", icon: .Some(.FolderOpen), shortcut: "Ctrl+O" }
+        cn.theme.MenuItem { label: "Rename", icon: .Some(.Pencil), detail: "Changes the title only" }
+        cn.theme.MenuItem { label: "Fork", icon: .Some(.GitBranch), disabled: true }
+        cn.theme.MenuItem { kind: .Separator }
+        cn.theme.MenuItem { label: "Danger zone", kind: .Header }
+        cn.theme.MenuItem { label: "Delete", kind: .Danger, icon: .Some(.Trash) }
+    ].to_vec()
+}
+
+fn options(chosen: u64) -> Vec<cn.theme.MenuItem> {
+    [
+        cn.theme.MenuItem { label: "Low", checked: chosen == 0 }
+        cn.theme.MenuItem { label: "Medium", checked: chosen == 1 }
+        cn.theme.MenuItem { label: "High", checked: chosen == 2 }
+    ].to_vec()
+}
+
+fn popups(g: Gallery, mut v: ui.View<Msg>) {
+    let t = g.t
+    let names: [str; 3] = ["Low", "Medium", "High"]
+    // The scroll area proves that what floats is not cut by what it sits in.
+    v.scroll("area", ui.Box { h: .Fixed { pt: 60.0 } }) { mut v =>
+        v.row("row", ui.Box { gap: 24.0 }) { mut v =>
+            cn.theme.menu_button(mut v, t, "menu", "Actions", .MoreHorizontal, cn.theme.IconButtonLook { tip: .BelowStart }, g.menu, { e => Msg.Menu { e } })
+            cn.theme.select(mut v, t, "select", "Effort", names[g.chosen], "Choose", cn.theme.SelectLook { width: 220.0 }, g.select, { e => Msg.Select { e } })
+            cn.theme.select(mut v, t, "inline", "Effort", names[g.chosen], "Choose", cn.theme.SelectLook { inline: true }, g.select, { e => Msg.Select { e } })
+            v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+            cn.theme.menu_button(mut v, t, "end", "More actions", .MoreHorizontal, cn.theme.IconButtonLook { tip: .BelowEnd }, g.menu, { e => Msg.Menu { e } })
+        }
+    }
+    v.spacer("push", .Fill, .Fill)
+    cn.theme.menu_button(mut v, t, "up", "Above", .ChevronUp, cn.theme.IconButtonLook { tip: .Above }, g.menu, { e => Msg.Menu { e } })
+}
+
+fn forms(g: Gallery, mut v: ui.View<Msg>) {
+    let t = g.t
+    v.row("fields", ui.Box { gap: 12.0 }) { mut v =>
+        cn.theme.text_field(mut v, t, "empty", "Name", "Your name", "", cn.theme.FieldLook { width: 180.0 }, { move s => Msg.Query { s } })
+        cn.theme.text_field(mut v, t, "full", "Name", "Your name", "Ada Lovelace", cn.theme.FieldLook { width: 180.0 }, { move s => Msg.Query { s } })
+        cn.theme.text_field(mut v, t, "bad", "Port", "Port", "99999", cn.theme.FieldLook { width: 120.0, invalid: true, role: .MonoSmall }, { move s => Msg.Query { s } })
+        cn.theme.text_field(mut v, t, "off", "Off", "Off", "Cannot change", cn.theme.FieldLook { width: 180.0, disabled: true }, { move s => Msg.Query { s } })
+    }
+    v.row("search", ui.Box { gap: 12.0 }) { mut v =>
+        cn.theme.search_field(mut v, t, "a", "Search files", g.query, "", cn.theme.SearchLook {}, { move s => Msg.Query { s } })
+        cn.theme.search_field(mut v, t, "b", "Search files", "theme", "3 of 12", cn.theme.SearchLook { band: true }, { move s => Msg.Query { s } })
+    }
+    v.row("checks", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        cn.theme.checkbox(mut v, t, "on", "Include tests", g.on, cn.theme.ChoiceLook {}, Msg.Flip)
+        cn.theme.checkbox(mut v, t, "off", "Hidden files", !g.on, cn.theme.ChoiceLook {}, Msg.Flip)
+        cn.theme.checkbox(mut v, t, "mixed", "Some", false, cn.theme.ChoiceLook { mixed: true }, Msg.Nothing)
+        cn.theme.checkbox(mut v, t, "dis", "Locked", true, cn.theme.ChoiceLook { disabled: true }, Msg.Nothing)
+        cn.theme.radio(mut v, t, "r1", "Ask", g.on, cn.theme.ChoiceLook {}, Msg.Flip)
+        cn.theme.radio(mut v, t, "r2", "Allow", !g.on, cn.theme.ChoiceLook {}, Msg.Flip)
+    }
+    v.row("switches", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        cn.theme.switch(mut v, t, "on", "Notifications", g.on, cn.theme.ChoiceLook {}, Msg.Flip)
+        cn.theme.switch(mut v, t, "off", "Sounds", !g.on, cn.theme.ChoiceLook {}, Msg.Flip)
+        cn.theme.switch(mut v, t, "mcp", "Server", true, cn.theme.ChoiceLook { compact: true, success: true, text: false }, Msg.Nothing)
+        cn.theme.switch(mut v, t, "dis", "Locked", false, cn.theme.ChoiceLook { disabled: true }, Msg.Nothing)
+    }
+    cn.theme.segmented(mut v, t, "segments", "Theme", ["System", "Light", "Dark"], g.tab, { i => Msg.Tab { i } })
+}
+
+fn surfaces(g: Gallery, mut v: ui.View<Msg>) {
+    let t = g.t
+    v.row("columns", ui.Box { gap: 16.0, h: .Fill }) { mut v =>
+        v.col("left", ui.Box { gap: 12.0 }) { mut v =>
+            cn.theme.card(mut v, t, "card", cn.theme.CardLook {}) { mut v =>
+                cn.theme.section_header(mut v, t, "head", "Provider usage", "Updated two minutes ago", cn.theme.HeadingLook { icon: .Some(.BarChart3) }) { mut v => cn.theme.button(mut v, t, "more", "Details", cn.theme.ButtonLook { size: .Small }, Msg.Nothing) }
+                cn.theme.progress(mut v, t, "bar", "Used", 0.62, t.c.accent)
+                v.row("chips", ui.Box { gap: 6.0 }) { mut v =>
+                    cn.theme.chip(mut v, t, "a", "Neutral", .Neutral)
+                    cn.theme.chip(mut v, t, "b", "Working", .Working)
+                    cn.theme.chip(mut v, t, "c", "Ready", .Success, .Some(.Check))
+                    cn.theme.chip(mut v, t, "d", "Error", .Danger)
+                    cn.theme.chip(mut v, t, "e", "12", .Inset)
+                    cn.theme.chip(mut v, t, "f", "New", .Accent)
+                }
+            }
+            cn.theme.note(mut v, t, "n1", "The server did not answer.", .Danger, .Box) { mut v => cn.theme.button(mut v, t, "retry", "Retry", cn.theme.ButtonLook { size: .Mini }, Msg.Nothing) }
+            cn.theme.note(mut v, t, "n2", "Reconnecting", .Neutral, .Banner) { mut _v => }
+            cn.theme.note(mut v, t, "n3", "This name is taken.", .Warning, .Inline) { mut _v => }
+            cn.theme.loading(mut v, t, "load", "Loading sessions")
+            cn.theme.empty_state(mut v, t, "empty", "No sessions yet", "Start one with the button above.", .Some(.Conversation))
+        }
+        v.col("right", ui.Box {}) { mut v =>
+            cn.theme.disclosure(mut v, t, "group", "Today", true, Msg.Nothing) { mut v => cn.theme.chip(mut v, t, "n", "3", .Inset) }
+            row(t, mut v, 0, "Port the theme to Blood", "Working", true)
+            row(t, mut v, 1, "A very long session title that cannot fit on the one line it is given here", "2 hours ago", false)
+            row(t, mut v, 2, "Fix the updater", "", false)
+            cn.theme.disclosure(mut v, t, "older", "Yesterday", false, Msg.Nothing) { mut _v => }
+            cn.theme.list_row(mut v, t, "mission", "Mission", cn.theme.RowLook { selected: true, tone: .Highlight }, Msg.Nothing) { mut v => cn.theme.row_text(mut v, t, "Mission", "2 of 5 steps") }
+        }
+    }
+}
+
+fn row(t: cn.theme.Theme, mut v: ui.View<Msg>, i: u64, title: str, detail: str, selected: bool) {
+    cn.theme.list_row(mut v, t, "row$i", title, cn.theme.RowLook { selected, tone: .Session, divider: true }, Msg.Nothing) { mut v =>
+        cn.theme.status_dot(mut v, "dot", if selected { t.c.working } else { t.c.success })
+        cn.theme.row_text(mut v, t, title, detail)
+        cn.theme.row_actions(mut v, t, false) { mut v =>
+            cn.theme.icon_button(mut v, t, "star", "Favorite", .Star, cn.theme.IconButtonLook { side: 20.0, glyph: 12.0 }, Msg.Nothing)
+            cn.theme.icon_button(mut v, t, "del", "Delete", .Trash, cn.theme.IconButtonLook { side: 20.0, glyph: 12.0, kind: .Danger }, Msg.Nothing)
+        }
+    }
+}
+fn icons(t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let i: u64 = 0
+    while i < cn.theme.ICONS.len() {
+        v.row_ix(i, ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+            for j in i..std.num.min<u64>(i + 20, cn.theme.ICONS.len()) {
+                v.stack_ix(j, ui.Box.fixed(28.0, 28.0)) { mut v => cn.theme.icon(mut v, "i", cn.theme.ICONS[j], 28.0, t.c.text_primary) }
+            }
+        }
+        i = i + 20
+    }
+}
+
+fn buttons(t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let kinds: [cn.theme.ButtonKind; 5] = [.Primary, .Secondary, .Ghost, .Danger, .Link]
+    let sizes: [cn.theme.Size; 5] = [.Mini, .Small, .Regular, .Large, .Touch]
+    for i in 0..5 {
+        v.row_at("kind", i, ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            for j in 0..5 {
+                v.row_ix(j, ui.Box.hug()) { mut v =>
+                    cn.theme.button(mut v, t, "b", "Save changes", cn.theme.ButtonLook { kind: kinds[i], size: sizes[j], icon: .Some(.Check), disabled: j == 3 }, Msg.Nothing)
+                }
+            }
+        }
+    }
+    v.row("icons", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        cn.theme.icon_button(mut v, t, "copy", "Copy", .Copy, cn.theme.IconButtonLook {}, Msg.Nothing)
+        cn.theme.icon_button(mut v, t, "pin", "Pin", .Star, cn.theme.IconButtonLook { on: .Some(true) }, Msg.Nothing)
+        cn.theme.icon_button(mut v, t, "off", "Settings", .Settings, cn.theme.IconButtonLook { disabled: true }, Msg.Nothing)
+        cn.theme.icon_button(mut v, t, "big", "Settings", .Settings, cn.theme.IconButtonLook { side: 40.0, glyph: 16.0 }, Msg.Nothing)
+        cn.theme.close_button(mut v, t, "close", "Close", Msg.Nothing)
+        cn.theme.spinner(mut v, "spin", 24.0, t.c.accent)
+    }
+}

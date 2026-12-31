@@ -1,0 +1,112 @@
+namespace cn.theme
+
+enum TestMsg { List { e: ListEvent }, Flip, Close, Typed { s: str } }
+
+struct TestApp { t: Theme, list: ListState = ListState {}, picked: Option<u64> = .None, on: bool = false, closed: u64 = 0, text: str = "", window: bool = false }
+
+priv fn test_items() -> Vec<MenuItem> {
+    [MenuItem { label: "Open" }, MenuItem { kind: .Separator }, MenuItem { label: "Fork", disabled: true }, MenuItem { label: "Delete", kind: .Danger }].to_vec()
+}
+
+priv fn test_draw(a: TestApp, mut v: ui.View<TestMsg>) {
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("push", .Fill, .Fixed { pt: 100.0 })
+            menu_button(mut v, a.t, "menu", "Actions", .MoreHorizontal, IconButtonLook {}, a.list, { e => TestMsg.List { e } })
+            checkbox(mut v, a.t, "check", "Tests", a.on, ChoiceLook {}, TestMsg.Flip)
+            checkbox(mut v, a.t, "locked", "Locked", false, ChoiceLook { disabled: true }, TestMsg.Flip)
+        }
+        menu(mut v, a.t, "open", "Actions", test_items(), a.list, { e => TestMsg.List { e } })
+        if a.window { confirm(mut v, a.t, "confirm", "Delete", "Sure?", "Delete", true, TestMsg.Close, TestMsg.Flip) }
+    }
+}
+
+priv fn test_on(mut a: TestApp, move msg: TestMsg, move cmds: ui.Cmds<TestMsg>) -> ui.Cmds<TestMsg> {
+    match msg {
+        .List { e } => { if a.list.apply(e, mut cmds) is .Some(i) { a.picked = .Some(i) } }
+        .Flip => { a.on = !a.on }
+        .Close => { a.closed += 1 }
+        .Typed { s } => { a.text = move s }
+    }
+    cmds
+}
+
+priv fn send(mut w: ui.Scene<TestMsg>, mut a: TestApp, mut sh: ui.FakeShell, ev: ui.Input) {
+    w.input_with(mut a, ev, test_draw, test_on)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, test_draw)
+}
+
+priv fn click(mut w: ui.Scene<TestMsg>, mut a: TestApp, mut sh: ui.FakeShell, x: f32, y: f32) {
+    send(mut w, mut a, mut sh, .Move { x, y })
+    send(mut w, mut a, mut sh, .Down { x, y })
+    send(mut w, mut a, mut sh, .Up { x, y })
+}
+
+priv fn test_scene(a: TestApp, mut sh: ui.FakeShell) -> ui.Scene<TestMsg> {
+    let w = ui.Scene.open<TestMsg>(256, 600.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, test_draw)
+    w
+}
+
+test "a menu opens under its button, and the keyboard skips what cannot be chosen" {
+    let a = TestApp { t: Theme.built_in("mist", true, false, false, .En) }
+    let sh = ui.FakeShell {}
+    let w = test_scene(a, mut sh)
+    click(mut w, mut a, mut sh, 13.0, 113.0)
+    assert a.list.open
+    assert a.list.from.rect.y == 100.0 && a.list.from.rect.w == 26.0
+    send(mut w, mut a, mut sh, .Key { key: .Down })
+    assert a.list.at == .Some(0)
+    send(mut w, mut a, mut sh, .Key { key: .Down })
+    assert a.list.at == .Some(3)
+    send(mut w, mut a, mut sh, .Key { key: .Down })
+    assert a.list.at == .Some(0)
+    send(mut w, mut a, mut sh, .Key { key: .Up })
+    send(mut w, mut a, mut sh, .Key { key: .Enter })
+    assert a.picked == .Some(3)
+    assert !a.list.open
+}
+
+test "a menu closes on Escape and on a click outside, which presses nothing under it" {
+    let a = TestApp { t: Theme.built_in("mist", true, false, false, .En) }
+    let sh = ui.FakeShell {}
+    let w = test_scene(a, mut sh)
+    click(mut w, mut a, mut sh, 13.0, 113.0)
+    send(mut w, mut a, mut sh, .Key { key: .Escape })
+    assert !a.list.open
+    // Closed, its button has the keyboard again: Enter opens it, at the same place.
+    send(mut w, mut a, mut sh, .Key { key: .Enter })
+    assert a.list.open && a.list.from.rect.y == 100.0
+    click(mut w, mut a, mut sh, 580.0, 390.0)
+    assert !a.list.open && a.picked is .None
+}
+
+test "a disabled choice does nothing, and an enabled one takes Space" {
+    let a = TestApp { t: Theme.built_in("mist", true, false, false, .En) }
+    let sh = ui.FakeShell {}
+    let w = test_scene(a, mut sh)
+    click(mut w, mut a, mut sh, 12.0, 168.0)
+    assert !a.on
+    click(mut w, mut a, mut sh, 12.0, 140.0)
+    assert a.on
+    send(mut w, mut a, mut sh, .Key { key: .Space })
+    assert !a.on
+}
+
+test "a confirmation closes on Escape but not on a click outside, and covers the page" {
+    let a = TestApp { t: Theme.built_in("mist", true, false, false, .En), window: true }
+    let sh = ui.FakeShell {}
+    let w = test_scene(a, mut sh)
+    click(mut w, mut a, mut sh, 12.0, 140.0)
+    assert a.closed == 0 && !a.on
+    send(mut w, mut a, mut sh, .Key { key: .Escape })
+    assert a.closed == 1
+}
+
+test "a translucent colour looks on its canvas as the web mixes it" {
+    let t = Theme.built_in("mist", true, false, false, .En)
+    let want = ui.Color.over_srgb(t.c.surface_canvas, t.c.text_muted, 0.2)
+    let got = over(t.c.surface_canvas, t.c.list_highlight)
+    assert (got.r - want.r).abs() < 0.004 && (got.g - want.g).abs() < 0.004 && (got.b - want.b).abs() < 0.004
+}

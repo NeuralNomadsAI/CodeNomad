@@ -285,7 +285,17 @@ pub struct Colors {
 }
 
 priv fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
-priv fn tint(rgb: u32, alpha: f64) -> ui.Color { ui.Color.from_rgb(rgb, (std.f64.round(alpha * 255.0) / 255.0).to_f32()) }
+priv fn tint(canvas: u32, rgb: u32, alpha: f64) -> ui.Color { glass(solid(canvas), solid(rgb), alpha.to_f32()) }
+
+/// `c` at `alpha` as it looks over `under` when colours are mixed as the web and the Rust client do, in sRGB. `ui`
+/// mixes in linear light, where the same alpha gives a much lighter fill on a dark surface.
+pub fn glass(under: ui.Color, c: ui.Color, alpha: f32) -> ui.Color {
+    let want = ui.Color.over_srgb(under, c, alpha)
+    let (r, g, b) = (c.r - under.r, c.g - under.g, c.b - under.b)
+    let whole = r * r + g * g + b * b
+    if whole <= 0.0 { return c.with_alpha(alpha) }
+    c.with_alpha(((want.r - under.r) * r + (want.g - under.g) * g + (want.b - under.b) * b) / whole)
+}
 
 /// `id` only matters for the two Classic palettes, which keep a few hand-picked shades while their inputs are untouched.
 pub fn derive(id: str, dark: bool, high_contrast: bool, source: Inputs) -> Colors {
@@ -342,19 +352,19 @@ pub fn derive(id: str, dark: bool, high_contrast: bool, source: Inputs) -> Color
         surface_control: solid(mix_oklab(secondary, 0.72, base))
         surface_hover: solid(mix_srgb(text, 0.04, secondary))
         surface_interactive_hover: solid(mix_oklab(text, 0.04, secondary))
-        surface_hover_overlay: tint(text, 0.04)
-        selection_neutral: tint(text, 0.07)
-        selection_neutral_strong: tint(text, 0.10)
-        menu_item_hover: tint(text, 0.07)
-        menu_item_selected: tint(quiet, if dark { 0.22 } else { 0.16 })
-        scrollbar_thumb: tint(quiet, 0.18)
-        scrollbar_thumb_hover: tint(quiet, 0.42)
-        scrim: ui.Color.from_rgb(0x000000, if dark { 0.6 } else { 0.5019608 })
+        surface_hover_overlay: tint(canvas, text, 0.04)
+        selection_neutral: tint(canvas, text, 0.07)
+        selection_neutral_strong: tint(canvas, text, 0.10)
+        menu_item_hover: tint(canvas, text, 0.07)
+        menu_item_selected: tint(canvas, quiet, if dark { 0.22 } else { 0.16 })
+        scrollbar_thumb: tint(canvas, quiet, 0.18)
+        scrollbar_thumb_hover: tint(canvas, quiet, 0.42)
+        scrim: tint(canvas, 0x000000, if dark { 0.6 } else { 0.5019608 })
         border_base: solid(border)
         border_muted: solid(border_muted)
         border_strong: solid(border_strong)
         border_divider: solid(mix_oklab(border, 0.82, text))
-        border_row: tint(border, 0.78)
+        border_row: tint(canvas, border, 0.78)
         focus_ring: solid(accent)
         text_primary: solid(text)
         text_secondary: solid(text_secondary)
@@ -365,23 +375,23 @@ pub fn derive(id: str, dark: bool, high_contrast: bool, source: Inputs) -> Color
         text_on_error: solid(ink_on(error))
         accent: solid(accent)
         accent_hover: solid(accent_hover)
-        list_highlight: tint(quiet, if dark { 0.2 } else { 0.12 })
-        list_highlight_border: tint(quiet, if dark { 0.4 } else { 0.25 })
+        list_highlight: tint(canvas, quiet, if dark { 0.2 } else { 0.12 })
+        list_highlight_border: tint(canvas, quiet, if dark { 0.4 } else { 0.25 })
         session_active: solid(mix_srgb(quiet, if dark { 0.22 } else { 0.12 }, secondary))
-        attachment_chip: tint(accent, 0.1)
-        attachment_chip_ring: tint(accent, if dark { 0.2 } else { 0.1 })
-        badge_neutral: tint(accent, if dark { 0.15 } else { 0.05 })
+        attachment_chip: tint(canvas, accent, 0.1)
+        attachment_chip_ring: tint(canvas, accent, if dark { 0.2 } else { 0.1 })
+        badge_neutral: tint(canvas, accent, if dark { 0.15 } else { 0.05 })
         success: solid(success)
-        success_bg: tint(success, 0.16)
-        success_ring: tint(success, 0.42)
+        success_bg: tint(canvas, success, 0.16)
+        success_ring: tint(canvas, success, 0.42)
         warning: solid(warning)
-        warning_bg: tint(warning, 0.16)
+        warning_bg: tint(canvas, warning, 0.16)
         error: solid(error)
-        error_bg: tint(error, 0.16)
+        error_bg: tint(canvas, error, 0.16)
         compacting: solid(compacting)
-        compacting_bg: tint(compacting, if dark { 0.28 } else { 0.18 })
+        compacting_bg: tint(canvas, compacting, if dark { 0.28 } else { 0.18 })
         working: solid(working)
-        working_bg: tint(working, if dark { 0.25 } else { 0.16 })
+        working_bg: tint(canvas, working, if dark { 0.25 } else { 0.16 })
         message_user_bg: solid(user_bg)
         message_user_border: solid(user)
         message_assistant_bg: solid(assistant_bg)
@@ -393,7 +403,7 @@ pub fn derive(id: str, dark: bool, high_contrast: bool, source: Inputs) -> Color
         tab_inactive_hover: solid(mix_srgb(text, 0.04, secondary))
         tab_border: solid(border)
         new_tab: solid(secondary)
-        tab_focus_ring: tint(accent, 0.5)
+        tab_focus_ring: tint(canvas, accent, 0.5)
         switch_off: solid(mix_oklab(quiet, if dark { 0.34 } else { 0.28 }, secondary))
         unchecked_border: solid(mix_oklab(text_secondary, if dark { 0.62 } else { 0.50 }, border_strong))
     }

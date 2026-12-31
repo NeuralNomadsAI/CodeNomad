@@ -1,0 +1,198 @@
+/// What the user fills in or switches: text fields, search, checkboxes, switches, radio buttons and segments.
+namespace cn.theme
+
+@derive(Copy)
+pub struct FieldLook {
+    /// `.Small`, `.Regular` or `.Large`.
+    size: Size = .Regular
+    role: Role = .Label
+    /// 0 takes the width it is given.
+    width: f32 = 0.0
+    /// No fill or border, inside something that already has them.
+    bare: bool = false
+    /// What it holds cannot be used as it is.
+    invalid: bool = false
+    disabled: bool = false
+}
+
+/// The look of whatever the user types into, for an editor drawn elsewhere.
+pub fn Theme.field_style(t: Theme, look: FieldLook) -> ui.Style {
+    ui.Style {
+        font: font(look.role)
+        color: .Some(t.c.text_primary)
+        caret_ink: .Some(t.c.text_primary)
+        bg: .Some(if look.bare { ui.Color.clear() } else { t.c.surface_field })
+        border_w: if look.bare { 0.0 } else { 1.0 }
+        border: .Some(if look.invalid { t.c.error } else { t.c.border_base })
+        pressed_border: .Some(if look.invalid { t.c.error } else { t.c.focus_ring })
+        pad: ui.Insets.xy(if look.bare { 0.0 } else { SPACE_SM }, 0.0)
+        opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
+    }
+}
+
+/// One line of text. `name` is its accessible name and `hint` what it shows while empty. To act on Enter, call
+/// `v.on_key(.Enter, ui.Mods {}, msg)` right after.
+pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, send: |move str| -> Msg) {
+    let style = v.style(t.field_style(look))
+    let h: ui.Sizing = .Fixed { pt: t.target(look.size.height()) }
+    let w: ui.Sizing = if look.width > 0.0 { .Fixed { pt: look.width } } else { .Fill }
+    if look.disabled {
+        v.row(key, ui.Box { style, w, h, align: .Center }) { mut v =>
+            v.describe_label(name)
+            v.describe(ui.DISABLED, value)
+            label(mut v, "value", if value.is_empty() { hint } else { value }, look.role, if value.is_empty() { t.c.text_muted } else { t.c.text_primary })
+            v.decorative()
+        }
+        return
+    }
+    v.field(key, hint, value, ui.FieldSpec { w, h, style, font: .Some(font(look.role)) }) { move s => send(move s) }
+    v.describe_label(name)
+}
+
+@derive(Copy)
+pub struct SearchLook {
+    size: Size = .Regular
+    /// A full-width band at the top of a list, instead of a bordered field.
+    band: bool = false
+}
+
+/// A search or filter field: a magnifier, the text, `status` such as "3 of 12", and an X while there is text.
+pub fn search_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, hint: str, value: str, status: str, look: SearchLook, send: |move str| -> Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(t.c.surface_field)
+        border_w: if look.band { 0.0 } else { 1.0 }
+        border: .Some(t.c.border_base)
+        pad: ui.Insets { left: if look.band { SPACE_MD } else { SPACE_SM }, right: SPACE_XS, top: 0.0, bottom: 0.0 }
+    })
+    let h = std.f32.max(look.size.height(), CONTROL_SMALL_H + 2.0)
+    v.row(key, ui.Box { style: st, h: .Fixed { pt: t.target(h) }, gap: SPACE_SM, align: .Center }) { mut v =>
+        icon(mut v, "icon", .Search, ICON, t.c.text_muted)
+        text_field(mut v, t, "text", hint, hint, value, FieldLook { size: .Small, bare: true }, { move s => send(move s) })
+        if !status.is_empty() {
+            label(mut v, "status", status, .Small, t.c.text_muted)
+            v.describe_live_polite()
+        }
+        if !value.is_empty() { icon_button(mut v, t, "clear", t.tr("files.contentSearch.clear"), .XMark, IconButtonLook { kind: .Danger, side: 20.0, tip: .BelowEnd }, send("")) }
+    }
+}
+
+@derive(Copy)
+pub struct ChoiceLook {
+    /// Shows its name beside it. Without it, the name is only read aloud.
+    text: bool = true
+    disabled: bool = false
+    /// Some of what it stands for is on.
+    mixed: bool = false
+    /// Green instead of the accent, for something that runs.
+    success: bool = false
+    /// The small switch of dense rows.
+    compact: bool = false
+}
+
+priv fn choice_box<Msg>(mut v: ui.View<Msg>, t: Theme, look: ChoiceLook) -> ui.Box {
+    let style = v.style(ui.Style {
+        hover_bg: if look.disabled || !look.text { .None } else { .Some(t.c.surface_hover_overlay) }
+        pad: if look.text { ui.Insets.xy(SPACE_XS, SPACE_XS) } else { ui.Insets.zero() }
+        opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    ui.Box { style, w: .Hug, min_w: t.target(20.0), min_h: t.target(20.0), gap: SPACE_SM, align: .Center, justify: if look.text { .Start } else { .Center } }
+}
+
+priv fn choice_act<Msg>(mut v: ui.View<Msg>, name: str, look: ChoiceLook, move msg: Msg) {
+    if look.disabled { let _ = move msg } else { v.on_click(move msg) }
+    v.describe_label(name)
+}
+
+priv fn choice_text<Msg>(mut v: ui.View<Msg>, t: Theme, name: str, look: ChoiceLook) {
+    if !look.text { return }
+    label(mut v, "text", name, .Label, t.c.text_primary)
+    v.decorative()
+}
+
+/// Chooses any number of things. `msg` asks to flip it.
+pub fn checkbox<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool, look: ChoiceLook, move msg: Msg) {
+    v.row(key, choice_box(mut v, t, look)) { mut v =>
+        choice_act(mut v, name, look, move msg)
+        v.describe((if on { ui.CHECKED } else { 0 }) | (if look.disabled { ui.DISABLED } else { 0 }), "")
+        let full = on || look.mixed
+        let st = v.style(ui.Style {
+            bg: .Some(if full { t.c.accent } else { t.c.surface_field })
+            border_w: 1.0
+            border: .Some(if full { t.c.accent } else { t.c.unchecked_border })
+        })
+        v.row("box", ui.Box { style: st, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
+            if full { icon(mut v, "mark", if look.mixed { .Minus } else { .Check }, 12.0, t.c.text_on_accent) }
+        }
+        choice_text(mut v, t, name, look)
+    }
+}
+
+/// Chooses one thing among several. Give every button of the group the same column or row.
+pub fn radio<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool, look: ChoiceLook, move msg: Msg) {
+    v.row(key, choice_box(mut v, t, look)) { mut v =>
+        choice_act(mut v, name, look, move msg)
+        v.describe_radio(on)
+        let st = v.style(ui.Style {
+            bg: .Some(if on { t.c.accent } else { t.c.surface_field })
+            border_w: 1.0
+            border: .Some(if on { t.c.accent } else { t.c.unchecked_border })
+            radius: 8.0
+        })
+        v.row("ring", ui.Box { style: st, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
+            if on {
+                let dot = v.style(ui.Style { bg: .Some(t.c.text_on_accent), radius: 4.0 })
+                v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
+            }
+        }
+        choice_text(mut v, t, name, look)
+    }
+}
+
+/// Turns one thing on or off at once.
+pub fn switch<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, on: bool, look: ChoiceLook, move msg: Msg) {
+    v.row(key, choice_box(mut v, t, look)) { mut v =>
+        choice_act(mut v, name, look, move msg)
+        v.describe_switch(on)
+        let (w, h): (f32, f32) = if look.compact { (32.0, 20.0) } else { (36.0, 24.0) }
+        let full = if look.success { t.c.success } else { t.c.accent }
+        let knob = if on { if look.success { t.c.text_on_success } else { t.c.text_on_accent } } else if t.dark { t.c.text_primary } else { t.c.surface_field }
+        let track = v.style(ui.Style {
+            bg: .Some(if on { full } else { t.c.switch_off })
+            border_w: 1.0
+            border: .Some(if on { full } else { t.c.border_base })
+            radius: h * 0.5
+            pad: ui.Insets.all(2.0)
+        })
+        v.row("track", ui.Box { style: track, w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: if on { .End } else { .Start } }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(knob), radius: (h - 4.0) * 0.5, animate: true })
+            v.rect("knob", ui.Box { style: st, w: .Fixed { pt: h - 4.0 }, h: .Fixed { pt: h - 4.0 } })
+        }
+        choice_text(mut v, t, name, look)
+    }
+}
+
+/// A few exclusive choices side by side. The left and right arrows move the choice.
+pub fn segmented<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, labels: [str], chosen: u64, pick: |u64| -> Msg) {
+    let rail = v.style(ui.Style { bg: .Some(t.c.surface_control), border_w: 1.0, border: .Some(t.c.border_base) })
+    v.row(key, ui.Box { style: rail, w: .Hug, h: .Fixed { pt: t.target(CONTROL_H) } }) { mut v =>
+        v.describe_label(name)
+        let n = labels.len()
+        for i in 0..n {
+            let on = i == chosen
+            let st = v.style(ui.Style {
+                bg: .Some(if on { t.c.accent } else { ui.Color.clear() })
+                hover_bg: .Some(if on { t.c.accent_hover } else { t.c.surface_hover_overlay })
+                pad: ui.Insets.xy(SPACE_MD, 0.0)
+            })
+            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fill, align: .Center }) { mut v =>
+                v.on_click(pick(i))
+                v.describe_label(labels[i])
+                v.describe_radio(on)
+                if chosen > 0 { v.on_key(if t.rtl() { .Right } else { .Left }, ui.Mods {}, pick(chosen - 1)) }
+                if chosen + 1 < n { v.on_key(if t.rtl() { .Left } else { .Right }, ui.Mods {}, pick(chosen + 1)) }
+                label(mut v, "text", labels[i], .Button, if on { t.c.text_on_accent } else { t.c.text_secondary })
+                v.decorative()
+            }
+        }
+    }
+}

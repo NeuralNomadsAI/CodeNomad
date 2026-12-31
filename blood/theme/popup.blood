@@ -1,0 +1,301 @@
+/// What floats over the page: tooltips, popups, menus and selects.
+namespace cn.theme
+
+/// Where a tooltip floats around its control. A scroll area cuts what leaves it: near its edges, choose `Start` or `End`,
+/// which line up with that side of the control.
+@derive(Copy, Eq, Show)
+pub enum Tip { None, Below, BelowStart, BelowEnd, Above, AboveStart, AboveEnd }
+
+/// The tooltip of the control whose box is open, `side` points high. It follows the pointer without a new draw.
+pub fn tip<Msg>(mut v: ui.View<Msg>, t: Theme, place: Tip, text: str, side: f32) {
+    if place == .None || text.is_empty() || t.touch { return }
+    let above = place == .Above || place == .AboveStart || place == .AboveEnd
+    let justify: ui.Justify = match place {
+        .BelowEnd | .AboveEnd => .End
+        .BelowStart | .AboveStart => .Start
+        _ => .Center
+    }
+    let shift = v.style(ui.Style { pad: ui.Insets { left: 0.0, right: 0.0, top: if above { 0.0 } else { side + SPACE_XS }, bottom: if above { side + SPACE_XS } else { 0.0 } } })
+    v.col("tip", ui.Box { style: shift, w: .Fill, h: .Fill, justify: if above { .End } else { .Start } }) { mut v =>
+        v.decorative()
+        // The tooltip is wider than its control: a row of the largest width leaves it room.
+        v.row("side", ui.Box { justify }) { mut v => v.row("at", ui.Box { w: .Fixed { pt: 280.0 }, justify }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true
+                blocks_input: false
+                bg: .Some(t.c.surface_overlay)
+                border_w: 1.0
+                border: .Some(t.c.border_base)
+                pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+                shadow_blur: 12.0
+                shadow_dy: 4.0
+                shadow_alpha: 0.24
+                opacity: 0.0
+                hover_opacity: .Some(1.0)
+                inherit_hover: true
+                // The opacity climbs slowly and only its end is shown: this is the wait before the tooltip.
+                opacity_window: ui.OpacityWindow { start: 0.97, end: 1.0 }
+                transition: .Curve(motion.SETTLE.enter)
+                group_opacity: true
+            })
+            v.row("box", ui.Box { style: st, w: .Hug, max_w: 280.0 }) { mut v =>
+                let ink = v.style(ui.Style { font: font(.Small), color: .Some(t.c.text_primary) })
+                v.text("text", text, ink)
+            }
+        } }
+    }
+}
+
+/// The control that opened something, and its place in the window.
+@derive(Copy, Eq)
+pub struct Anchor { rect: ui.Rect = ui.Rect.zero(), id: ui.Id = ui.Id.none() }
+
+/// A box floating next to `anchor`, the control that opened it, on the side with room. Clicking outside or pressing
+/// Escape sends `close`. `width` 0 takes the width of the content.
+///
+/// Draw it last in the window's root stack, never inside the control: a scroll area would cut it.
+pub fn popup<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, anchor: Anchor, width: f32, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let vp = v.vp()
+    let from = if anchor.rect.w > 0.0 { anchor.rect } else { ui.Rect.new((vp.w - width) * 0.5, vp.h * 0.25, width, 0.0) }
+    let below = vp.h - from.bottom()
+    let above = below < 260.0 && from.y > below
+    let wide = if width > 0.0 { width } else { POPUP_MAX_W }
+    let end = from.x + wide > vp.w - SPACE_SM && from.right() > vp.w * 0.5
+    let layer = v.style(ui.Style { overlay: true })
+    v.stack(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(move close)
+        v.decorative()
+        let shift = v.style(ui.Style { pad: ui.Insets {
+            left: if end { 0.0 } else { std.f32.max(std.f32.min(from.x, vp.w - wide - SPACE_SM), SPACE_SM) }
+            right: if end { std.f32.max(vp.w - from.right(), SPACE_SM) } else { 0.0 }
+            top: if above { 0.0 } else { from.bottom() + SPACE_XS }
+            bottom: if above { vp.h - from.y + SPACE_XS } else { 0.0 }
+        } })
+        v.col("at", ui.Box { style: shift, w: .Fill, h: .Fill, justify: if above { .End } else { .Start } }) { mut v =>
+            v.row("side", ui.Box { justify: if end { .End } else { .Start } }) { mut v =>
+                let st = v.style(ui.Style {
+                    overlay: true
+                    bg: .Some(t.c.surface_overlay)
+                    border_w: 1.0
+                    border: .Some(t.c.border_base)
+                    shadow_blur: 24.0
+                    shadow_dy: 8.0
+                    shadow_alpha: 0.32
+                    clip_children: true
+                })
+                let w: ui.Sizing = if width > 0.0 { .Fixed { pt: width } } else { .Hug }
+                v.col("box", ui.Box { style: st, w, max_w: wide, max_h: std.f32.max(if above { from.y } else { below }, 120.0) - 2.0 * SPACE_SM }) { mut v =>
+                    v.describe_label(name)
+                    body(mut v)
+                }
+            }
+        }
+    }
+}
+
+const POPUP_MAX_W: f32 = 360.0
+
+/// A button of any look that opens a popup: `open` is given its place, for `popup`. `body` draws what it shows.
+pub fn trigger<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, box: ui.Box, name: str, is_open: bool, open: |Anchor| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, box) { mut v =>
+        let id = v.scope_id()
+        // A screen reader presses it without telling where it is: the popup then opens in the middle.
+        pressable(mut v, name, if is_open { ui.EXPANDED } else { 0 }, open(Anchor { id }))
+        // A click carries no place; a drag that ends on the control does.
+        v.on_drag { e => if e.kind == .End && e.rect.contains(e.x, e.y) { .Some(open(Anchor { rect: e.rect, id })) } else { .None } }
+        body(mut v)
+    }
+    let id = v.scope_id().child(key)
+    v.on_input_masked(ui.InputMask.of(.Key)) { move e =>
+        match e.kind {
+            .Key { key, repeat } if !is_open && !repeat && (key == .Enter || key == .Space || key == .Down) => .Send(open(Anchor { rect: e.rect, id }))
+            _ => .Pass
+        }
+    }
+}
+// ---------------------------------------------------------------- lists that open: menus and selects
+
+/// What a menu or a select asks for. Hand it to `ListState.apply`.
+@derive(Copy, Eq)
+pub enum ListEvent {
+    /// Opens next to `from`, or closes.
+    Toggle { from: Anchor }
+    Close
+    Move { at: u64 }
+    Pick { at: u64 }
+}
+
+/// Whether a menu or a select is open, and the line the keyboard is on.
+@derive(Copy, Eq)
+pub struct ListState { open: bool = false, at: Option<u64> = .None, from: Anchor = Anchor {} }
+
+/// Applies `e`, and returns the line that was picked. Closing gives the keyboard back to the button that opened it.
+pub fn ListState.apply<Msg>(mut s: ListState, e: ListEvent, mut cmds: ui.Cmds<Msg>) -> Option<u64> {
+    let back = s.from.id
+    match e {
+        .Toggle { from } => { s = if s.open { ListState {} } else { ListState { open: true, from } } }
+        .Close => {
+            s = ListState {}
+            if back != ui.Id.none() { cmds.focus(back) }
+        }
+        .Move { at } => { s.at = .Some(at) }
+        .Pick { at } => {
+            s = ListState {}
+            if back != ui.Id.none() { cmds.focus(back) }
+            return .Some(at)
+        }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ItemKind { Action, Danger, Header, Separator }
+
+/// A line of a menu.
+pub struct MenuItem {
+    label: str = ""
+    kind: ItemKind = .Action
+    icon: Option<Icon> = .None
+    /// A second, quieter line.
+    detail: str = ""
+    /// Its keyboard shortcut, already written for this system.
+    shortcut: str = ""
+    /// The current choice.
+    checked: bool = false
+    disabled: bool = false
+}
+
+priv fn MenuItem.usable(m: MenuItem) -> bool { !m.disabled && (m.kind == .Action || m.kind == .Danger) }
+
+/// The next usable line from `at`, going round the ends.
+fn next_item(items: [MenuItem], at: Option<u64>, back: bool) -> Option<u64> {
+    let n = items.len()
+    let i = at ?? (if back { 0 } else { n - 1 })
+    for _ in 0..n {
+        i = if back { (i + n - 1) % n } else { (i + 1) % n }
+        if items[i].usable() { return .Some(i) }
+    }
+    .None
+}
+
+/// The lines of an open menu, with their keys: arrows, Home, End, Enter and Space.
+pub fn menu_lines<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, items: [MenuItem], at: Option<u64>, send: |ListEvent| -> Msg) {
+    if items.is_empty() { return }
+    let current = at
+    if at is .None { for i in 0..items.len() { if items[i].checked { current = .Some(i); break } } }
+    if next_item(items, current, false) is .Some(i) { v.key(.Down, ui.Mods {}, send(.Move { at: i })) }
+    if next_item(items, current, true) is .Some(i) { v.key(.Up, ui.Mods {}, send(.Move { at: i })) }
+    if next_item(items, .None, false) is .Some(i) { v.key(.Home, ui.Mods {}, send(.Move { at: i })) }
+    if next_item(items, .None, true) is .Some(i) { v.key(.End, ui.Mods {}, send(.Move { at: i })) }
+    if current is .Some(i) && i < items.len() && items[i].usable() {
+        v.key(.Enter, ui.Mods {}, send(.Pick { at: i }))
+        v.key(.Space, ui.Mods {}, send(.Pick { at: i }))
+    }
+    let list = v.style(ui.Style { pad: ui.Insets.all(SPACE_XS) })
+    v.scroll("lines", ui.Box { style: list }) { mut v =>
+        for i in 0..items.len() {
+            let m = items[i]
+            match m.kind {
+                .Separator => {
+                    let line = v.style(ui.Style { bg: .Some(t.c.border_divider) })
+                    let pad = v.style(ui.Style { pad: ui.Insets.xy(0.0, SPACE_XS) })
+                    v.col_ix(i, ui.Box { style: pad }) { mut v => v.rect("line", ui.Box { style: line, h: .Fixed { pt: 1.0 } }) }
+                }
+                .Header => {
+                    let pad = v.style(ui.Style { pad: ui.Insets.xy(SPACE_SM, SPACE_XS) })
+                    v.col_ix(i, ui.Box { style: pad }) { mut v => label(mut v, "title", m.label, .Section, t.c.text_muted) }
+                }
+                .Action | .Danger => menu_line(mut v, t, i, m, current == .Some(i), send(.Pick { at: i }))
+            }
+        }
+    }
+}
+
+priv fn menu_line<Msg>(mut v: ui.View<Msg>, t: Theme, i: u64, m: MenuItem, lit: bool, move pick: Msg) {
+    let ink = if m.kind == .Danger { t.c.error } else { t.c.text_primary }
+    let rest = if lit { t.c.menu_item_hover } else if m.checked { t.c.menu_item_selected } else { ui.Color.clear() }
+    let st = v.style(ui.Style {
+        bg: .Some(rest)
+        hover_bg: if m.disabled { .None } else { .Some(t.c.menu_item_hover) }
+        pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+        opacity: if m.disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    v.row_ix(i, ui.Box { style: st, min_h: t.target(CONTROL_H), gap: SPACE_SM, align: .Center }) { mut v =>
+        pressable(mut v, m.label, ui.SELECTABLE | (if m.checked || lit { ui.SELECTED } else { 0 }) | (if m.disabled { ui.DISABLED } else { 0 }), move pick)
+        if m.icon is .Some(g) { icon(mut v, "icon", g, ICON, if m.kind == .Danger { ink } else { t.c.text_secondary }) }
+        v.col("text", ui.Box { w: .Fill }) { mut v =>
+            v.decorative()
+            label(mut v, "label", m.label, .Label, ink)
+            if !m.detail.is_empty() { label(mut v, "detail", m.detail, .Small, t.c.text_muted) }
+        }
+        if !m.shortcut.is_empty() { label(mut v, "shortcut", m.shortcut, .Small, t.c.text_muted) }
+        if m.checked { icon(mut v, "check", .Check, ICON, t.c.accent) }
+    }
+}
+
+/// An open menu, or nothing. Draw it last in the window's root stack.
+pub fn menu<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, items: [MenuItem], s: ListState, send: |ListEvent| -> Msg) {
+    if !s.open { return }
+    popup(mut v, t, key, name, s.from, 0.0, send(.Close)) { mut v =>
+        v.col("menu", ui.Box { w: .Hug, min_w: 200.0 }) { mut v => menu_lines(mut v, t, items, s.at, send) }
+    }
+}
+
+/// The icon button that opens a `menu`.
+pub fn menu_button<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, glyph: Icon, look: IconButtonLook, s: ListState, send: |ListEvent| -> Msg) {
+    let shown = IconButtonLook { open: .Some(s.open), ..look }
+    trigger(mut v, key, icon_box(mut v, shown), name, s.open, { from => send(.Toggle { from }) }) { mut v => icon_face(mut v, t, name, glyph, shown) }
+}
+
+@derive(Copy)
+pub struct SelectLook {
+    /// 0 takes the width it is given.
+    width: f32 = 0.0
+    /// No fill or border, for the composer's bar.
+    inline: bool = false
+    disabled: bool = false
+}
+
+/// A field that opens a list to choose from, drawn by `select_list`. `name` is its accessible name, `value` the
+/// choice it shows, and `hint` what it shows without one.
+pub fn select<Msg: std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, value: str, hint: str, look: SelectLook, s: ListState, send: |ListEvent| -> Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if look.inline { ui.Color.clear() } else { t.c.surface_control })
+        hover_bg: if look.disabled { .None } else { .Some(if look.inline { t.c.surface_interactive_hover } else { t.c.surface_hover }) }
+        border_w: if look.inline { 0.0 } else { 1.0 }
+        border: .Some(t.c.border_base)
+        pad: ui.Insets.xy(SPACE_SM, 0.0)
+        opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    let w: ui.Sizing = if look.width > 0.0 { .Fixed { pt: look.width } } else if look.inline { .Hug } else { .Fill }
+    let box = ui.Box { style: st, w, h: .Fixed { pt: t.target(CONTROL_H) } }
+    if look.disabled {
+        v.stack(key, box) { mut v =>
+            v.describe_label(name)
+            v.describe(ui.DISABLED, value)
+            select_face(mut v, t, value, hint, look, false)
+        }
+        return
+    }
+    trigger(mut v, key, box, name, s.open, { from => send(.Toggle { from }) }) { mut v =>
+        v.describe(if s.open { ui.EXPANDED } else { 0 }, value)
+        select_face(mut v, t, value, hint, look, s.open)
+    }
+}
+
+priv fn select_face<Msg>(mut v: ui.View<Msg>, t: Theme, value: str, hint: str, look: SelectLook, open: bool) {
+    v.row("line", ui.Box { w: if look.inline { .Hug } else { .Fill }, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        let f = font(.Label)
+        let ink = v.style(ui.Style { font: f, color: .Some(if value.is_empty() { t.c.text_muted } else { t.c.text_primary }) })
+        v.text_box("value", if value.is_empty() { hint } else { value }, if look.inline { .Hug } else { .Fill }, .Fixed { pt: f.line_height }, ink)
+        v.decorative()
+        icon(mut v, "chevron", .ChevronDown, 12.0, t.c.text_muted, IconLook { turn: if open { 180.0 } else { 0.0 } })
+    }
+}
+/// The open list of a `select`, as wide as it, or nothing. Draw it last in the window's root stack.
+pub fn select_list<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, items: [MenuItem], s: ListState, send: |ListEvent| -> Msg) {
+    if !s.open { return }
+    popup(mut v, t, key, name, s.from, std.f32.max(s.from.rect.w, 200.0), send(.Close)) { mut v => menu_lines(mut v, t, items, s.at, send) }
+}

@@ -1,0 +1,184 @@
+/// Text buttons, icon buttons and the close button.
+namespace cn.theme
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind {
+    /// The main action: accent fill.
+    Primary
+    /// The default: control fill and a border.
+    Secondary
+    /// No fill or border.
+    Ghost
+    /// Deletes or stops something.
+    Danger
+    /// An accent text action in a sentence or a row.
+    Link
+}
+
+/// 20, 24, 28, 32 and 40 points high.
+@derive(Copy, Eq, Show)
+pub enum Size { Mini, Small, Regular, Large, Touch }
+
+pub fn Size.height(s: Size) -> f32 {
+    match s {
+        .Mini => CONTROL_MINI_H
+        .Small => CONTROL_SMALL_H
+        .Regular => CONTROL_H
+        .Large => TOUCH_COMPACT
+        .Touch => TOUCH_TARGET
+    }
+}
+
+pub fn Size.glyph(s: Size) -> f32 {
+    match s {
+        .Mini => 12.0
+        .Small | .Regular => ICON
+        .Large | .Touch => 16.0
+    }
+}
+
+@derive(Copy)
+pub struct ButtonLook {
+    kind: ButtonKind = .Secondary
+    size: Size = .Regular
+    icon: Option<Icon> = .None
+    trailing: Option<Icon> = .None
+    /// Replaces the rest fill, for a button lying on a canvas or a bar.
+    fill: Option<ui.Color> = .None
+    /// Quieter ink.
+    muted: bool = false
+    disabled: bool = false
+    /// Takes the width it is given instead of its label's.
+    wide: bool = false
+    /// Set on a button that opens something: whether it is open.
+    open: Option<bool> = .None
+    /// Set on a button that stays on: whether it is.
+    on: Option<bool> = .None
+}
+
+priv fn state_flags(open: Option<bool>, on: Option<bool>, disabled: bool) -> u8 {
+    (if open == .Some(true) { ui.EXPANDED } else { 0 }) | (if on == .Some(true) { ui.CHECKED } else { 0 }) | (if disabled { ui.DISABLED } else { 0 })
+}
+
+/// Makes the box just opened press like a button: pointer, Enter and Space, name and state.
+fn pressable<Msg>(mut v: ui.View<Msg>, label: str, flags: u8, move msg: Msg) {
+    if flags & ui.DISABLED == 0 { v.on_click(move msg) } else { let _ = move msg }
+    v.describe_label(label)
+    if flags != 0 { v.describe(flags, "") }
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, label: str, look: ButtonLook, move msg: Msg) {
+    let link = look.kind == .Link
+    let ink = match look.kind {
+        .Primary => t.c.text_on_accent
+        .Danger => t.c.error
+        .Link => t.c.accent
+        .Secondary | .Ghost => if look.muted { t.c.text_secondary } else { t.c.text_primary }
+    }
+    let rest = look.fill ?? match look.kind {
+        .Primary => t.c.accent
+        .Secondary | .Danger => t.c.surface_control
+        .Ghost | .Link => ui.Color.clear()
+    }
+    let hover = match look.kind {
+        .Primary => t.c.accent_hover
+        .Link => ui.Color.clear()
+        .Ghost => t.c.surface_hover_overlay
+        .Secondary | .Danger => if look.fill is .Some(_) { t.c.surface_hover } else { over(rest, t.c.surface_hover_overlay) }
+    }
+    // Mixed here rather than with an opacity, which would fade the label twice over its fill.
+    if look.disabled {
+        ink = t.faded(ink)
+        if rest.a > 0.0 { rest = t.faded(rest) }
+        hover = rest
+    }
+    let pad: f32 = if link { 2.0 } else { match look.size { .Mini | .Small => SPACE_SM, .Regular | .Large => SPACE_MD, .Touch => SPACE_LG } }
+    let st = v.style(ui.Style {
+        bg: .Some(rest)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(hover)
+        border_w: if look.kind == .Secondary || look.kind == .Danger { 1.0 } else { 0.0 }
+        border: .Some(if look.disabled { t.faded(t.c.border_base) } else { t.c.border_base })
+        pad: ui.Insets.xy(pad, 0.0)
+    })
+    let w: ui.Sizing = if look.wide { .Fill } else { .Hug }
+    v.row(key, ui.Box { style: st, w, h: .Fixed { pt: look.size.height() }, gap: SPACE_XS + 2.0, align: .Center, justify: .Center }) { mut v =>
+        pressable(mut v, label, state_flags(look.open, look.on, look.disabled), move msg)
+        if look.icon is .Some(g) { icon(mut v, "icon", g, look.size.glyph(), ink) }
+        let text = v.style(ui.Style { font: font(if look.size == .Mini || look.size == .Small { .SmallMedium } else { .Button }), color: .Some(ink) })
+        v.text("label", label, text)
+        v.decorative()
+        if look.trailing is .Some(g) { icon(mut v, "trailing", g, look.size.glyph(), ink) }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum IconKind {
+    /// A one-shot command.
+    Action
+    /// Closes, removes or deletes: neutral at rest, red under the pointer.
+    Danger
+}
+
+@derive(Copy)
+pub struct IconButtonLook {
+    kind: IconKind = .Action
+    /// The button's side. `t.target(side)` gives the finger size on touch.
+    side: f32 = 26.0
+    glyph: f32 = 14.0
+    /// Set on a button that stays on: accent fill when it is.
+    on: Option<bool> = .None
+    /// Set on a button that opens something.
+    open: Option<bool> = .None
+    disabled: bool = false
+    /// Its rest ink, instead of the quiet one.
+    ink: Option<ui.Color> = .None
+    turn: f32 = 0.0
+    /// Flips the arrow in a right-to-left language.
+    mirror: bool = false
+    tip: Tip = .Below
+}
+
+/// A button that only shows an icon. `name` is its accessible name and its tooltip.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, glyph: Icon, look: IconButtonLook, move msg: Msg) {
+    v.stack(key, icon_box(mut v, look)) { mut v =>
+        pressable(mut v, name, state_flags(look.open, look.on, look.disabled), move msg)
+        icon_face(mut v, t, name, glyph, look)
+    }
+}
+
+fn icon_plate(look: IconButtonLook) -> f32 { if look.side > 26.0 { std.f32.max(look.side - 4.0, 26.0) } else { look.side } }
+
+fn icon_box<Msg>(mut v: ui.View<Msg>, look: IconButtonLook) -> ui.Box {
+    let style = v.style(ui.Style { pad: ui.Insets.all((look.side - icon_plate(look)) * 0.5), opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 } })
+    ui.Box { style, w: .Fixed { pt: look.side }, h: .Fixed { pt: look.side } }
+}
+
+/// What an icon button shows, inside a box that already presses.
+fn icon_face<Msg>(mut v: ui.View<Msg>, t: Theme, name: str, glyph: Icon, look: IconButtonLook) {
+    let lit = look.on == .Some(true) && !look.disabled
+    let ink = if lit { t.c.text_on_accent } else { look.ink ?? t.c.text_secondary }
+    let (fill, hover, hover_ink) = if lit {
+        let (a, b) = t.toggle_fills()
+        (a, b, ink)
+    } else if look.kind == .Danger {
+        (ui.Color.clear(), glass(t.c.surface_canvas, t.c.error, 0.65), t.c.text_on_error)
+    } else {
+        (ui.Color.clear(), t.c.surface_hover_overlay, if look.on is .Some(_) { t.c.accent } else { t.c.text_primary })
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(fill)
+        hover_bg: if look.disabled { .None } else { .Some(hover) }
+        pressed_bg: if look.disabled { .None } else { .Some(if look.kind == .Danger { t.c.error } else { hover }) }
+        inherit_hover: true
+        radius: if icon_plate(look) <= 20.0 { 4.0 } else { 6.0 }
+    })
+    v.row("plate", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        icon(mut v, "icon", glyph, look.glyph, ink, IconLook { hover: if look.disabled { .None } else { .Some(hover_ink) }, turn: look.turn, mirror: look.mirror && t.rtl() })
+    }
+    if look.open != .Some(true) { tip(mut v, t, look.tip, name, look.side) }
+}
+/// The X that closes a window, clears a field or dismisses an item. `label` says which.
+pub fn close_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, label: str, move msg: Msg) {
+    icon_button(mut v, t, key, label, .XMark, IconButtonLook { kind: .Danger, side: t.target(CONTROL_SMALL_H), tip: .BelowEnd }, move msg)
+}

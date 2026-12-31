@@ -1,0 +1,323 @@
+/// What holds and introduces content: cards, headings, rows, chips, messages and windows.
+namespace cn.theme
+
+// ---------------------------------------------------------------- cards and headings
+
+@derive(Copy)
+pub struct CardLook {
+    /// `t.c.surface_canvas` when unset. Choose it by role.
+    fill: Option<ui.Color> = .None
+    border: Option<ui.Color> = .None
+    pad: f32 = 12.0
+    gap: f32 = 8.0
+}
+
+/// A square bordered box.
+pub fn card<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, look: CardLook, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style {
+        bg: .Some(look.fill ?? t.c.surface_canvas)
+        border_w: 1.0
+        border: .Some(look.border ?? t.c.border_base)
+        pad: ui.Insets.all(look.pad)
+    })
+    v.col(key, ui.Box { style: st, gap: look.gap }) { mut v => body(mut v) }
+}
+
+/// A line between two things, across the width.
+pub fn divider<Msg>(mut v: ui.View<Msg>, t: Theme, key: str) {
+    let st = v.style(ui.Style { bg: .Some(t.c.border_divider) })
+    v.rect(key, ui.Box { style: st, h: .Fixed { pt: 1.0 } })
+    v.decorative()
+}
+
+@derive(Copy)
+pub struct HeadingLook {
+    role: Role = .BodySemibold
+    ink: Option<ui.Color> = .None
+    icon: Option<Icon> = .None
+}
+
+/// A section's title, with `detail` under it and whatever `trailing` draws at the end of the row.
+pub fn section_header<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, detail: str, look: HeadingLook, trailing: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: SPACE_SM, align: .Center }) { mut v =>
+        if look.icon is .Some(g) { icon(mut v, "icon", g, ICON, t.c.text_muted) }
+        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+            label(mut v, "title", title, look.role, look.ink ?? t.c.text_primary)
+            v.describe_heading()
+            if !detail.is_empty() { label(mut v, "detail", detail, .Small, t.c.text_muted) }
+        }
+        trailing(mut v)
+    }
+}
+
+// ---------------------------------------------------------------- rows
+
+/// How a chosen row stands out.
+@derive(Copy, Eq, Show)
+pub enum RowTone {
+    /// Files, trees and lists.
+    Neutral
+    /// An accent-free fill with a border: missions and tasks.
+    Highlight
+    /// The session being read.
+    Session
+}
+
+@derive(Copy)
+pub struct RowLook {
+    tone: RowTone = .Neutral
+    selected: bool = false
+    disabled: bool = false
+    /// Set on a row that folds what follows it.
+    open: Option<bool> = .None
+    /// The least height. On touch, at least 40.
+    height: f32 = 36.0
+    /// Space before the content, such as a tree's indent.
+    indent: f32 = 0.0
+    divider: bool = false
+}
+
+/// A row that can be chosen. `name` is what a screen reader says for it.
+pub fn list_row<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, look: RowLook, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let rest = if !look.selected { ui.Color.clear() } else {
+        match look.tone {
+            .Neutral => t.c.selection_neutral_strong
+            .Highlight => t.c.list_highlight
+            .Session => t.c.session_active
+        }
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(rest)
+        hover_bg: if look.disabled || look.selected { .None } else { .Some(t.c.surface_hover_overlay) }
+        border_w: if look.selected && look.tone == .Highlight { 1.0 } else { 0.0 }
+        border: .Some(t.c.list_highlight_border)
+        pad: ui.Insets { left: SPACE_MD + look.indent, right: SPACE_SM, top: SPACE_XS, bottom: SPACE_XS }
+        opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    v.col(key, ui.Box {}) { mut v =>
+        v.row("row", ui.Box { style: st, min_h: t.target(look.height), gap: SPACE_SM, align: .Center }) { mut v =>
+            pressable(mut v, name, state_flags(look.open, .None, look.disabled) | ui.SELECTABLE | (if look.selected { ui.SELECTED } else { 0 }), move msg)
+            body(mut v)
+        }
+        if look.divider { divider(mut v, t, "line") }
+    }
+}
+
+/// The title of a row, cut with an ellipsis when it does not fit, over an optional quieter line.
+pub fn row_text<Msg>(mut v: ui.View<Msg>, t: Theme, title: str, detail: str) {
+    v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+        v.decorative()
+        cut_label(mut v, "title", title, .Label, t.c.text_primary)
+        if !detail.is_empty() { cut_label(mut v, "detail", detail, .Small, t.c.text_muted) }
+    }
+}
+
+/// The buttons at the end of a row, shown under the pointer. `always` keeps them, which touch does by itself.
+pub fn row_actions<Msg>(mut v: ui.View<Msg>, t: Theme, always: bool, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(if always || t.touch { ui.Style {} } else { ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), pressed_opacity: .Some(1.0), inherit_hover: true } })
+    v.row("actions", ui.Box { style: st, w: .Hug, gap: 2.0, align: .Center }) { mut v => body(mut v) }
+}
+
+/// The row that folds or shows what follows it. Draw the content after it while `open`.
+pub fn disclosure<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, open: bool, move toggle: Msg, trailing: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover_overlay), pad: ui.Insets.xy(SPACE_XS, 0.0) })
+    v.row(key, ui.Box { style: st, min_h: t.target(CONTROL_H), gap: SPACE_XS + 2.0, align: .Center }) { mut v =>
+        pressable(mut v, title, state_flags(.Some(open), .None, false), move toggle)
+        chevron(mut v, t, "chevron", open)
+        v.col("title", ui.Box {}) { mut v => cut_label(mut v, "text", title, .Button, t.c.text_primary) }
+        v.decorative()
+        trailing(mut v)
+    }
+}
+
+/// The arrow of something that folds.
+pub fn chevron<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, open: bool) {
+    icon(mut v, key, .ChevronRight, 12.0, t.c.text_muted, IconLook { turn: if open { if t.rtl() { -90.0 } else { 90.0 } } else { 0.0 }, mirror: t.rtl() })
+}
+
+// ---------------------------------------------------------------- chips and dots
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Neutral, Metadata, Attachment, Inset, Accent, Control, Working, Compacting, Success, Warning, Danger, Stopped }
+
+/// The fill, ink and border of a chip.
+pub fn Theme.tone(t: Theme, tone: Tone) -> (ui.Color, ui.Color, Option<ui.Color>) {
+    match tone {
+        .Neutral => (t.c.badge_neutral, t.c.accent, .None)
+        .Metadata => (t.c.badge_neutral, t.c.text_secondary, .None)
+        .Attachment => (t.c.attachment_chip, t.c.accent, .Some(t.c.attachment_chip_ring))
+        .Inset => (t.c.surface_inset, t.c.text_secondary, .Some(t.c.border_base))
+        .Accent => (t.c.accent, t.c.text_on_accent, .None)
+        .Control => (t.c.surface_control, t.c.text_secondary, .Some(t.c.border_base))
+        .Working => (t.c.working_bg, t.c.working, .None)
+        .Compacting => (t.c.compacting_bg, t.c.compacting, .None)
+        .Success => (t.c.success_bg, t.c.success, .None)
+        .Warning => (t.c.warning_bg, t.c.warning, .None)
+        .Danger => (t.c.error_bg, t.c.error, .None)
+        .Stopped => (glass(t.c.surface_canvas, t.c.text_muted, 0.16), t.c.text_muted, .None)
+    }
+}
+
+/// A tag, a status, a count or an amount.
+pub fn chip<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, tone: Tone, glyph: Option<Icon> = .None) {
+    let (bg, ink, border) = t.tone(tone)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        border_w: if border is .Some(_) { 1.0 } else { 0.0 }
+        border
+        corners: .Capsule
+        pad: ui.Insets.xy(SPACE_SM, 2.0)
+    })
+    v.row(key, ui.Box { style: st, w: .Hug, gap: SPACE_XS, align: .Center }) { mut v =>
+        if glyph is .Some(g) { icon(mut v, "icon", g, 12.0, ink) }
+        label(mut v, "text", text, .Tag, ink)
+    }
+}
+
+/// A round status light: 8 points, or 6 in a chip. Say the state in words next to it.
+pub fn status_dot<Msg>(mut v: ui.View<Msg>, key: str, ink: ui.Color, side: f32 = 8.0) {
+    let st = v.style(ui.Style { bg: .Some(ink), radius: side * 0.5 })
+    v.rect(key, ui.Box { style: st, w: .Fixed { pt: side }, h: .Fixed { pt: side } })
+    v.decorative()
+}
+
+// ---------------------------------------------------------------- messages
+
+@derive(Copy, Eq, Show)
+pub enum NoteKind {
+    /// Text alone.
+    Inline
+    /// A bordered box.
+    Box
+    /// A band across the top of a panel.
+    Banner
+}
+
+/// Tells the user something, read aloud when it appears. `trailing` draws what they can do about it.
+pub fn note<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, tone: Tone, kind: NoteKind, trailing: |mut ui.View<Msg>| -> ()) {
+    let ink = match tone {
+        .Danger => t.c.error
+        .Warning => t.c.warning
+        .Success => t.c.success
+        _ => t.c.text_secondary
+    }
+    let boxed = kind == .Box
+    let st = v.style(ui.Style {
+        bg: if kind == .Inline { .None } else if kind == .Banner || tone == .Neutral { .Some(t.c.surface_inset) } else { .None }
+        border_w: if boxed { 1.0 } else { 0.0 }
+        border: .Some(if ink == t.c.text_secondary { t.c.border_muted } else { ink })
+        pad: if kind == .Inline { ui.Insets.zero() } else { ui.Insets.xy(if boxed { SPACE_SM } else { SPACE_MD }, SPACE_XS) }
+    })
+    v.row(key, ui.Box { style: st, gap: SPACE_SM, align: .Center }) { mut v =>
+        v.col("text", ui.Box {}) { mut v =>
+            label(mut v, "message", text, .Small, ink)
+            v.describe_live_polite()
+        }
+        trailing(mut v)
+    }
+}
+
+/// What a list or a panel shows when there is nothing in it.
+pub fn empty_state<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, detail: str, glyph: Option<Icon> = .None) {
+    let st = v.style(ui.Style { pad: ui.Insets.all(SPACE_LG) })
+    v.col(key, ui.Box { style: st, gap: SPACE_SM }) { mut v =>
+        if glyph is .Some(g) { v.row("icon", ui.Box { justify: .Center }) { mut v => icon(mut v, "icon", g, 24.0, t.c.text_muted) } }
+        v.row("title", ui.Box { justify: .Center }) { mut v => label(mut v, "text", title, .Label, t.c.text_secondary) }
+        if !detail.is_empty() { v.row("detail", ui.Box { justify: .Center }) { mut v => label(mut v, "text", detail, .Small, t.c.text_muted) } }
+    }
+}
+
+/// A spinner and what is loading.
+pub fn loading<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str) {
+    v.row(key, ui.Box { gap: SPACE_SM, align: .Center }) { mut v =>
+        spinner(mut v, "spinner", ICON, t.c.text_muted)
+        label(mut v, "text", text, .Small, t.c.text_muted)
+        v.describe_live_polite()
+    }
+}
+
+/// How much of a whole is used, from 0 to 1.
+pub fn progress<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, ratio: f32, ink: ui.Color, height: f32 = 8.0) {
+    let track = v.style(ui.Style { bg: .Some(t.c.surface_inset), border_w: 1.0, border: .Some(t.c.border_base), pad: ui.Insets.all(1.0) })
+    let part = std.f32.max(std.f32.min(ratio, 1.0), 0.0)
+    v.grid(key, ui.Box { style: track, h: .Fixed { pt: height } }, [.Fr { n: part }, .Fr { n: 1.0 - part }]) { mut v =>
+        v.describe_label(name)
+        v.describe_range(part, 0.0, 1.0)
+        let st = v.style(ui.Style { bg: .Some(ink) })
+        v.rect("fill", ui.Box { style: st, h: .Fixed { pt: height - 2.0 } })
+        v.rect("rest", ui.Box { h: .Fixed { pt: height - 2.0 } })
+    }
+}
+
+// ---------------------------------------------------------------- windows
+
+@derive(Copy)
+pub struct WindowLook {
+    width: f32 = 440.0
+    /// 0 fits the content, up to 80 % of the window.
+    height: f32 = 0.0
+    /// Space around the content.
+    pad: f32 = 16.0
+    /// Clicking outside closes it. Leave it off when something typed would be lost.
+    outside: bool = true
+}
+
+/// The top bar of a window or a panel: its title, what `actions` draws, then an X.
+pub fn window_header<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, move close: Msg, actions: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box {}) { mut v =>
+        let st = v.style(ui.Style { pad: ui.Insets { left: SPACE_MD, right: SPACE_XS + 2.0, top: 0.0, bottom: 0.0 } })
+        v.row("bar", ui.Box { style: st, h: .Fixed { pt: std.f32.max(CHROME_H, t.target(CHROME_H)) }, gap: SPACE_XS, align: .Center }) { mut v =>
+            v.col("title", ui.Box {}) { mut v =>
+                cut_label(mut v, "text", title, .Button, t.c.text_primary)
+                v.describe_heading()
+            }
+            actions(mut v)
+            close_button(mut v, t, "close", t.tr("direct.close"), move close)
+        }
+        divider(mut v, t, "line")
+    }
+}
+
+/// A window over a dimmed page. Escape closes it. Draw it last in the window's root stack.
+/// `footer` draws its buttons, aligned at the end and always visible: Cancel first, the action last.
+pub fn dialog<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, look: WindowLook, move close: Msg, body: |mut ui.View<Msg>| -> (), footer: |mut ui.View<Msg>| -> ()) {
+    let vp = v.vp()
+    let layer = v.style(ui.Style { overlay: true, bg: .Some(t.c.scrim) })
+    v.stack(key, ui.Box { style: layer, w: .Fixed { pt: vp.w }, h: .Fixed { pt: vp.h } }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        if look.outside { v.on_click(close.clone()) }
+        v.decorative()
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            v.row("center", ui.Box { justify: .Center }) { mut v =>
+                let st = v.style(ui.Style {
+                    overlay: true
+                    bg: .Some(t.c.surface_overlay)
+                    border_w: 1.0
+                    border: .Some(t.c.border_base)
+                    shadow_blur: 48.0
+                    shadow_dy: 16.0
+                    shadow_alpha: 0.4
+                    clip_children: true
+                })
+                let h: ui.Sizing = if look.height > 0.0 { .Fixed { pt: std.f32.min(look.height, vp.h - SPACE_XL) } } else { .Hug }
+                v.col("window", ui.Box { style: st, w: .Fixed { pt: std.f32.min(look.width, vp.w - SPACE_XL) }, h, max_h: vp.h * 0.8 }) { mut v =>
+                    v.describe_pane_title(title)
+                    window_header(mut v, t, "header", title, move close, { mut _v => })
+                    let inner = v.style(ui.Style { pad: ui.Insets.all(look.pad) })
+                    v.scroll("body", ui.Box { style: inner, h: if look.height > 0.0 { .Fill } else { .Hug }, gap: SPACE_MD }) { mut v => body(mut v) }
+                    let foot = v.style(ui.Style { pad: ui.Insets { left: SPACE_LG, right: SPACE_LG, top: SPACE_SM, bottom: SPACE_LG } })
+                    v.row("footer", ui.Box { style: foot, gap: SPACE_SM, justify: .End }) { mut v => footer(mut v) }
+                }
+            }
+        }
+    }
+}
+
+/// Asks before doing something. `danger` for what cannot be undone.
+pub fn confirm<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: Theme, key: str, title: str, text: str, action: str, danger: bool, move cancel: Msg, move act: Msg) {
+    dialog(mut v, t, key, title, WindowLook { outside: false }, cancel.clone(), { mut v => label(mut v, "text", text, .Body, t.c.text_primary) }, { mut v =>
+        button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), ButtonLook { size: if t.touch { .Touch } else { .Regular } }, cancel.clone())
+        button(mut v, t, "act", action, ButtonLook { kind: if danger { .Danger } else { .Primary }, size: if t.touch { .Touch } else { .Regular } }, act.clone())
+    })
+}

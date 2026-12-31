@@ -1,0 +1,15 @@
+/// Text in one of the interface's fonts.
+namespace cn.theme
+
+/// Wraps when it does not fit.
+pub fn label<Msg>(mut v: ui.View<Msg>, key: str, text: str, role: Role, ink: ui.Color) {
+    let st = v.style(ui.Style { font: font(role), color: .Some(ink) })
+    v.text(key, text, st)
+}
+
+/// One line that takes the width it is given, cut with an ellipsis when it does not fit.
+pub fn cut_label<Msg>(mut v: ui.View<Msg>, key: str, text: str, role: Role, ink: ui.Color) {
+    let f = font(role)
+    let st = v.style(ui.Style { font: f, color: .Some(ink) })
+    v.text_box(key, text, .Fill, .Fixed { pt: f.line_height }, st)
+}
