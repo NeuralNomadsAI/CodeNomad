@@ -732,7 +732,7 @@ fn workflow_shell_and_header_handle_wide_narrow_drawer_breadcrumbs_and_plan_note
 
 #[test]
 fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_wide() {
-    let build = |s: &App, width: f32| {
+    fn build(s: &App, width: f32) -> rune::El {
         let cam_labels = WorkflowCameraLabels {
             toolbar: "Caméra".into(),
             zoom_out: "Dézoomer".into(),
@@ -764,11 +764,11 @@ fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_w
             |_, _, _| {},
         );
         rune::col().w(width).full_height().child(header)
-    };
+    }
 
     let mut narrow = Runtime::new(
         App::default(),
-        move |s, _| build(s, 280.0),
+        |s, _| build(s, 280.0),
         (280.0, 640.0),
         Env::new(true, 1.0),
     );
@@ -792,7 +792,7 @@ fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_w
 
     let mut wide = Runtime::new(
         App::default(),
-        move |s, _| build(s, 1100.0),
+        |s, _| build(s, 1100.0),
         (1100.0, 640.0),
         Env::new(true, 1.0),
     );
