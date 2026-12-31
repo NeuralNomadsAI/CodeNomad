@@ -2,13 +2,13 @@ namespace cn.app.timeline.tests
 
 priv fn prefs(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
 
-priv fn step(move layout: str, tools: u64) -> cn.app.timeline.Entry {
-    cn.app.timeline.Entry { id: "msg_step", seq: 2, kind: .Assistant, tools, reasoning: 1, text: .Some(9), tool_names: ["read", "bash", "edit"], layout: .Some(layout) }
+priv fn step(move layout: str, tools: u64) -> cn.client.timeline.Entry {
+    cn.client.timeline.Entry { id: "msg_step", seq: 2, kind: .Assistant, tools, reasoning: 1, text: .Some(9), tool_names: .Some(["read", "bash", "edit"]), layout: .Some(layout) }
 }
 
 /// The marks as `T0 X1:bash`.
-priv fn drawn(entries: [cn.app.timeline.Entry], settings: str) -> str {
-    let marks = cn.app.timeline.project(entries, cn.app.timeline.Filters.of(prefs(settings)))
+priv fn drawn(entries: [cn.client.timeline.Entry], settings: str) -> str {
+    let marks = cn.app.timeline.project(entries, cn.app.timeline.Filters.of(prefs(settings))) catch { _ => cn.app.timeline.Marks {} }
     let out = ""
     for m in marks.list {
         let letter = match m.block { .User => "U", .Assistant => "T", .Reasoning => "R", .Tool => "X", .Compaction => "C", .System => "S" }
@@ -37,15 +37,15 @@ test "marks follow the parts in order, and the preferences hide what the transcr
 
 test "a step too long to describe keeps the native ordinals past its gap" {
     let e = step("RX-XT", 5)
-    e.tool_names = []
-    e.omitted = .Some(cn.app.timeline.Omitted { reasoning: 2, text: 1, continues: false })
+    e.tool_names = .None
+    e.omitted = .Some(cn.client.timeline.Omitted { reasoning: 2, text: 1, continues: false })
     assert drawn([e], "{\"showThinkingBlocks\":true}") == "R0 X0 X4 T1"
 }
 
 test "the current block falls back to its run, its message, then the message before" {
-    let user = cn.app.timeline.Entry { id: "msg_user", seq: 1, kind: .User }
-    let context = cn.app.timeline.Entry { id: "msg_context", seq: 3, kind: .System }
-    let marks = cn.app.timeline.project([user, step("TTX", 1), context], cn.app.timeline.Filters.of(.Null))
+    let user = cn.client.timeline.Entry { id: "msg_user", seq: 1, kind: .User }
+    let context = cn.client.timeline.Entry { id: "msg_context", seq: 3, kind: .System }
+    let marks = cn.app.timeline.project([user, step("TTX", 1), context], cn.app.timeline.Filters.of(.Null)) catch { _ => cn.app.timeline.Marks {} }
     // U0 T0 X0
     assert marks.find(1, .Tool, 0) == .Some(2)
     assert marks.find(1, .Assistant, 1) == .Some(1)
@@ -53,38 +53,12 @@ test "the current block falls back to its run, its message, then the message bef
     assert marks.find(2, .System, 0) == .Some(2)
 }
 
-priv fn page(entries: str, checkpoints: str, total: u64, cursor: str) -> std.json.Value {
-    prefs("{\"status\":\"outline\",\"total\":$total,\"entries\":[$entries],\"checkpoints\":[$checkpoints]$cursor}")
-}
-
 priv fn row(id: str, seq: u64) -> str { "{\"id\":\"$id\",\"seq\":$seq,\"type\":\"user\",\"tools\":0,\"reasoning\":0,\"text\":1}" }
 
-priv fn mark(after: i64, through: u64, changed: bool) -> str {
+test "each job reads in the scope of its conversation" {
+    let session = "{\"data\":{\"id\":\"s1\",\"projectID\":\"p1\",\"location\":{\"directory\":\"/d\"}}}"
     let digest = "a".repeat(64)
-    "{\"after\":$after,\"through\":$through,\"digest\":\"$digest\",\"changed\":$changed}"
-}
-
-test "an index is taken page by page, and refused when its rows do not match its coverage" {
-    let scan = cn.app.timeline.Scan.new()
-    assert !scan.accept(page(row("msg_a", 1), mark(-1, 4, true), 2, ",\"cursor\":{\"after\":4,\"through\":9}"), .None)?
-    assert scan.accept(page(row("msg_b", 5), mark(4, 9, true), 2, ""), .None)?
-    for bad in [
-        page("${row("msg_a", 1)},${row("msg_a", 2)}", mark(-1, 4, true), 2, ""),
-        page(row("msg_a", 7), mark(-1, 4, true), 1, ""),
-        page("", mark(2, 4, true), 0, ""),
-        page("", mark(-1, 4, false), 0, ""),
-    ] {
-        let scan = cn.app.timeline.Scan.new()
-        assert (try scan.accept(bad, .None)) is .Err(_)
-    }
-}
-
-test "the server gets the reads it serves, stamped as it stamps them" {
-    let session = "{\"data\":{\"id\":\"s1\",\"projectID\":\"p1\",\"location\":{\"directory\":\"/d\"},\"revert\":{\"messageID\":\"msg_2\",\"a\":1}}}"
-    // SHA-256 of `["s1","p1","/d",{"a":1,"messageID":"msg_2"}]`, computed outside the code under test.
-    assert cn.app.timeline.placement_stamp(prefs(session).get("data") ?? .Null) == "2d462eff371632429c8e194727d9c9f60f7467450fe525bbb89322e656539284"
-    let digest = "a".repeat(64)
-    let outline = "{\"status\":\"outline\",\"total\":1,\"entries\":[${row("msg_a", 1)}],\"checkpoints\":[{\"after\":-1,\"through\":1,\"digest\":\"$digest\",\"changed\":true}]}"
+    let outline = "{\"status\":\"outline\",\"total\":1,\"entries\":[${row("msg_a", 1)}],\"cursor\":null,\"checkpoints\":[{\"after\":-1,\"through\":1,\"digest\":\"$digest\",\"changed\":true}]}"
     let page = "{\"status\":\"page\",\"hits\":[{\"sessionID\":\"s1\",\"messageID\":\"msg_a\",\"role\":\"user\",\"partIndex\":0,\"kind\":\"text\",\"excerpt\":\"needle\"}],\"scanned\":1,\"skipped\":0,\"cursor\":null}"
     let fake = http.ClientStubConfig.empty()
         .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/ws1/instance/api/session/s1"), 200, session))
@@ -93,26 +67,26 @@ test "the server gets the reads it serves, stamped as it stamps them" {
         .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/query"), 200, page))
     provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
         let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
-        assert cn.app.timeline.read_outline(b, "s1", .None)?.entries.len() == 1
-        assert cn.app.timeline.read_excerpts(b, "s1", ["msg_a"])?.len() == 1
-        assert cn.app.timeline.search(b, "s1", " needle ", false, false, .None)?.hits.len() == 1
-        let sent = http.ClientStubCtrl.requests()
-        // Session, outline, session again: an unattested page is checked by a second read.
-        assert sent.len() == 5 && sent[1].headers.get("x-codenomad-history-placement") == .Some("1")
+        let got: Vec<cn.app.timeline.Msg> = []
+        cn.app.timeline.work(.Outline { read: 1, session: "s1" }, b, { move m => got.push(move m) })
+        cn.app.timeline.work(.Excerpts { read: 1, session: "s1", ids: ["msg_a"] }, b, { move m => got.push(move m) })
+        cn.app.timeline.work(.Search { job: .Query { seq: 1, session: "s1", query: " needle ", everywhere: false, technical: false, cursor: .None } }, b, { move m => got.push(move m) })
+        assert got[0] is .Loaded { outline, .. } && outline.entries.len() == 1
+        assert got[1] is .Excerpts { rows, .. } && rows.len() == 1
+        assert got[2] is .Search { msg: .Found { found, .. } } && found.hits.len() == 1
     }
 }
-
-priv fn loaded(move entries: Vec<cn.app.timeline.Entry>) -> cn.app.testing.Rig {
+priv fn loaded(move entries: Vec<cn.client.timeline.Entry>) -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     let tab = r.tab().project.tab
     r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
-    r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: cn.app.timeline.Outline { entries: move entries } } })
+    r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: cn.client.timeline.Outline { entries: move entries } } })
     r
 }
 
-priv fn users(n: u64) -> Vec<cn.app.timeline.Entry> {
-    let out: Vec<cn.app.timeline.Entry> = []
-    for i in 0..n { out.push(cn.app.timeline.Entry { id: "msg_$i", seq: i + 1, kind: .User }) }
+priv fn users(n: u64) -> Vec<cn.client.timeline.Entry> {
+    let out: Vec<cn.client.timeline.Entry> = []
+    for i in 0..n { out.push(cn.client.timeline.Entry { id: "msg_$i", seq: i + 1, kind: .User }) }
     out
 }
 
@@ -126,7 +100,7 @@ test "a conversation that opens reads its index, and one left behind never comes
     assert r.app.work.any({ w => w.job is .Timeline { job: .Outline { session, .. } } && session == "ses_1" })
     let first = r.tab().timeline.read
     r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_2" } } })
-    r.tell(tab, .Timeline { msg: .Loaded { read: first, outline: cn.app.timeline.Outline { entries: users(3) } } })
+    r.tell(tab, .Timeline { msg: .Loaded { read: first, outline: cn.client.timeline.Outline { entries: users(3) } } })
     assert r.tab().timeline.marks.list.is_empty() && !r.shows(mark_at(0))
 }
 
@@ -146,7 +120,7 @@ test "of 10,000 marks only those on screen are built; the rail opens at its end 
 test "a hover preview leaves the rail usable and goes with the pointer" {
     let r = loaded(users(5))
     let tab = r.tab().project.tab
-    r.tell(tab, .Timeline { msg: .Excerpts { read: r.tab().timeline.read, asked: ["msg_1"], rows: [cn.app.timeline.Excerpt { id: "msg_1", text: "hello" }] } })
+    r.tell(tab, .Timeline { msg: .Excerpts { read: r.tab().timeline.read, asked: ["msg_1"], rows: [cn.client.timeline.Excerpt { id: "msg_1", text: "hello", tools: "" }] } })
     r.tell(tab, .Timeline { msg: .Hover { at: 1, id: mark_at(1) } })
     r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
     let body = cn.app.testing.popup(0, "timeline").child("peek").child("body")
@@ -155,13 +129,13 @@ test "a hover preview leaves the rail usable and goes with the pointer" {
     assert r.tab().timeline.current == .Some(3) && !r.shows(body)
 }
 
-priv fn hit(session: str, n: u64) -> cn.app.timeline.Hit {
-    cn.app.timeline.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: "text", excerpt: "needle $n" }
+priv fn hit(session: str, n: u64) -> cn.client.search.Hit {
+    cn.client.search.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: .Text, excerpt: "needle $n" }
 }
 
 priv fn answer(mut r: cn.app.testing.Rig, from: u64, count: u64, move cursor: Option<str>) {
     let tab = r.tab().project.tab
-    let hits: Vec<cn.app.timeline.Hit> = []
+    let hits: Vec<cn.client.search.Hit> = []
     for n in from..from + count { hits.push(hit("ses_1", n)) }
     r.tell(tab, .Timeline { msg: .Search { msg: .Found { seq: r.tab().timeline.search.seq, found: cn.app.timeline.Found { hits: move hits, cursor } } } })
 }
@@ -238,16 +212,21 @@ test "the pointer previews a mark it is over, and a press makes it current" {
     assert !long.tab().timeline.follow && long.shows(mark_at(65)) && !long.shows(mark_at(99))
 }
 
+priv fn marked(entries: [cn.client.timeline.Entry]) -> u64 {
+    let marks = cn.app.timeline.project(entries, cn.app.timeline.Filters.of(.Null)) catch { _ => cn.app.timeline.Marks {} }
+    marks.list.len()
+}
+
 pub fn bench_project_10k(mut b: std.perf.Bencher) -> u64 {
-    let entries: Vec<cn.app.timeline.Entry> = []
+    let entries: Vec<cn.client.timeline.Entry> = []
     for i in 0..5000u64 {
-        entries.push(cn.app.timeline.Entry { id: "msg_u$i", seq: i * 2 + 1, kind: .User })
+        entries.push(cn.client.timeline.Entry { id: "msg_u$i", seq: i * 2 + 1, kind: .User })
         let e = step("RXXTXT", 3)
         e.id = "msg_a$i"
         entries.push(e)
     }
     let n: u64 = 0
-    while b.step() { n += cn.app.timeline.project(entries, cn.app.timeline.Filters.of(.Null)).list.len() }
+    while b.step() { n += marked(entries) }
     n
 }
 

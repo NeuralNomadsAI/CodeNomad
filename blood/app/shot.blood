@@ -111,14 +111,14 @@ priv fn launcher(mut r: cn.app.testing.Rig, screen: str) {
     }
 }
 
-priv fn conversation() -> cn.app.timeline.Outline {
-    let entries: Vec<cn.app.timeline.Entry> = []
+priv fn conversation() -> cn.client.timeline.Outline {
+    let entries: Vec<cn.client.timeline.Entry> = []
     for turn in 0..6u64 {
-        entries.push(cn.app.timeline.Entry { id: "msg_${turn * 2}", seq: turn * 2 + 1, kind: .User, text: .Some(20) })
-        entries.push(cn.app.timeline.Entry { id: "msg_${turn * 2 + 1}", seq: turn * 2 + 2, kind: .Assistant, tools: 3, reasoning: 1, text: .Some(200), tool_names: ["read", "bash", "edit"], layout: .Some("RXXTXT") })
+        entries.push(cn.client.timeline.Entry { id: "msg_${turn * 2}", seq: turn * 2 + 1, kind: .User, text: .Some(20) })
+        entries.push(cn.client.timeline.Entry { id: "msg_${turn * 2 + 1}", seq: turn * 2 + 2, kind: .Assistant, tools: 3, reasoning: 1, text: .Some(200), tool_names: .Some(["read", "bash", "edit"]), layout: .Some("RXXTXT") })
     }
-    entries.push(cn.app.timeline.Entry { id: "msg_c", seq: 20, kind: .Compaction })
-    cn.app.timeline.Outline { entries }
+    entries.push(cn.client.timeline.Entry { id: "msg_c", seq: 20, kind: .Compaction })
+    cn.client.timeline.Outline { entries }
 }
 
 /// Settings > Chat: a linked Telegram bot, a Discord one still to set up, no Slack route.

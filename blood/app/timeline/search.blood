@@ -2,6 +2,26 @@
 namespace cn.app.timeline
 
 const DEBOUNCE_MS: i64 = 250
+/// Hits a literal search gathers before it waits for "show more".
+const PAGE_HITS: u64 = 32
+const QUERY_UNITS: u64 = 200
+
+/// What one request answers. `note` is the message to show instead of hits, empty for a page.
+pub struct Found {
+    hits: Vec<cn.client.search.Hit> = []
+    scanned: u64 = 0
+    skipped: u64 = 0
+    cursor: Option<str> = .None
+    note: str = ""
+    /// The ranked window left matches out: a bound was reached, or some conversations are elsewhere.
+    capped: bool = false
+    excluded: bool = false
+}
+
+pub fn searchable(query: str) -> bool {
+    let units = cn.client.utf16_units(query.trim())
+    units >= cn.client.search.MIN_QUERY_UNITS && units <= QUERY_UNITS
+}
 
 pub struct Search {
     query: str = ""
@@ -45,7 +65,7 @@ pub enum SearchMsg {
     Run { seq: u64 }
     More
     Found { seq: u64, found: Found }
-    Failed { seq: u64 }
+    Failed { seq: u64, everywhere: bool }
     Titled { session: str, title: str }
     Select { at: u64 }
     Step { by: i64 }
@@ -86,15 +106,19 @@ priv fn terms(query: str, everywhere: bool) -> Vec<str> {
     out
 }
 
-pub fn target(h: Hit, query: str, everywhere: bool) -> cn.app.Target {
-    let block: cn.app.Block = if h.kind == "reasoning" { .Reasoning } else if h.kind == "tool" { .Tool } else if h.role == "user" { .User } else { .Assistant }
+pub fn target(h: cn.client.search.Hit, query: str, everywhere: bool) -> cn.app.Target {
+    let block: cn.app.Block = match h.kind {
+        .Reasoning => .Reasoning
+        .Tool => .Tool
+        .Text => if h.role == "user" { .User } else { .Assistant }
+    }
     cn.app.Target { message: h.message.clone(), block, part: .Some(h.part), terms: terms(query, everywhere) }
 }
 
 /// Brings the hit on screen in the open conversation, unless the preferences hide its kind.
 priv fn show(mut s: Search, cx: cn.app.Cx, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
     let h = s.found.hits[at]
-    let hidden = (h.kind == "reasoning" && cn.client.bool_at(cx.prefs, "showThinkingBlocks") != .Some(true))
+    let hidden = (h.kind == .Reasoning && cn.client.bool_at(cx.prefs, "showThinkingBlocks") != .Some(true))
         || (h.role == "system" && !system_shown(cx.prefs))
     if hidden {
         s.refused = "history.destinationFiltered"
@@ -169,10 +193,10 @@ pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: 
             // One request at a time: a newer query stops the scan by itself.
             if !s.everywhere && s.found.hits.len() < s.until { request(mut s, p, mut fx) }
         }
-        .Failed { seq } => if seq == s.seq {
+        .Failed { seq, everywhere } => if seq == s.seq {
             s.running = false
             s.answered = true
-            s.found.note = "messageSection.search.failed"
+            s.found.note = if everywhere { "history.rankedUnavailable" } else { "messageSection.search.failed" }
         }
         .Titled { session, title } => { s.titles.insert(move session, move title) }
         .Select { at } => select(mut s, cx, p, at, mut fx)
@@ -195,15 +219,35 @@ pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: 
     }
 }
 
+priv fn found(p: cn.client.search.Page) -> Found { Found { hits: p.hits.clone(), scanned: p.scanned, skipped: p.skipped, cursor: p.cursor.clone() } }
+
+priv fn search(b: cn.client.Backend, query: str, everywhere: bool, technical: bool, cursor: Option<str>) -> Found needs { cn.client.Api } fails { cn.client.search.SearchError } {
+    // One batch per job: the update asks for the next, so a newer query stops the scan.
+    if !everywhere { return found(cn.client.search.literal_search(b, query, technical, cursor, { _ => false })?) }
+    match cn.client.search.ranked(b, query, technical, cursor)? {
+        .Window(w) => Found { capped: w.capped, excluded: !w.exclusions.is_empty(), ..found(w.page) }
+        .Unsupported => Found { note: "history.rankedUnsupported" }
+        .RestartRequired => Found { note: "history.rankedRestart" }
+    }
+}
+
+priv fn record_title(b: cn.client.Backend, session: str) -> str needs { cn.client.Api } fails { cn.client.Error } {
+    let v = cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(session)}")))?
+    cn.client.value.text(v.get_view("data") ?? v, "title")
+}
+
 pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
         .Query { seq, session, query, everywhere, technical, cursor } => tell(try {
-            .Search { msg: .Found { seq, found: search(b, session, query, everywhere, technical, cursor)? } }
-        } catch { _ => .Search { msg: .Failed { seq } } })
+            .Search { msg: .Found { seq, found: search(b.in_session(session, .None), query, everywhere, technical, cursor)? } }
+        } catch { _ => .Search { msg: .Failed { seq, everywhere } } })
         .Titles { sessions } => for id in move sessions {
-            let found = try { title(b, id)? } catch { _ => "" }
-            tell(.Search { msg: .Titled { session: id, title: found } })
+            let title = try { record_title(b, id)? } catch { _ => "" }
+            tell(.Search { msg: .Titled { session: id, title } })
         }
-        .Read { seq, session, message } => tell(.Search { msg: .Read { seq, text: try { message_text(b, session, message)? } catch { e => e.message() ?? "" } } })
+        .Read { seq, session, message } => {
+            let text = try { cn.client.search.preview(b.in_session(session, .None), message)?.row.body } catch { _ => "" }
+            tell(.Search { msg: .Read { seq, text } })
+        }
     }
 }

@@ -59,7 +59,7 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
 
 priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
     let c = cx.theme.c
-    let h: view Hit = s.found.hits[i]
+    let h: view cn.client.search.Hit = s.found.hits[i]
     let chosen = s.selected == .Some(i)
     let elsewhere = !(p.session is .Some(open) && open == h.session)
     let row = v.style(ui.Style {
