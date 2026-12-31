@@ -230,3 +230,8 @@ test "a staged undo cuts at its loaded message whatever the ids" {
     let native = ["msg_23a1", "msg_23b1", "msg_23c1"]
     assert before_revert(native, "msg_23b5") == 2 && before_revert(native, "msg_0") == 0 && before_revert(native, "msg_z") == 3
 }
+
+test "shared rows must keep their order" {
+    assert order_consistent(plain(["u1", "a1", "u2"]), plain(["u0", "u1", "a1", "a2", "u2"]))
+    assert !order_consistent(plain(["u1", "u2", "a1"]), plain(["u1", "a1", "u2"]))
+}
