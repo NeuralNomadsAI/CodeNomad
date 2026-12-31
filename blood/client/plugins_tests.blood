@@ -109,6 +109,28 @@ test "an MCP server name is one path segment and never a traversal" {
     }
 }
 
+test "an MCP sign-in is kept only when it finishes by itself at an http address" {
+    for (mode, url, kept) in [
+        ("auto", "https://linear.example/oauth", true),
+        ("code", "https://linear.example/oauth", false),
+        ("auto", "javascript:alert(1)", false),
+    ] {
+        let method = r#"{"location":{"directory":"/repo"},"data":{"methods":[{"id":"form","type":"oauth","form":[{"key":"org"}]},{"id":"mcp_1","type":"oauth"}]}}"#
+        let attempt = "{\"location\":{\"directory\":\"/repo\"},\"data\":{\"attemptID\":\"att_1\",\"url\":\"$url\",\"instructions\":\"\",\"mode\":\"$mode\"}}"
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Get, .Prefix("/workspaces/w/instance/api/integration/mcp_1"), 200, method))
+            .with_route(http.StubRoute.text(.Post, .Prefix("/workspaces/w/instance/api/integration/mcp_1/connect/oauth"), 200, attempt))
+            .with_route(http.StubRoute.text(.Delete, .Prefix("/workspaces/w/instance/api/integration/mcp_1/connect/oauth/att_1"), 204, ""))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("w")
+            let started = try { let _ = start_mcp_oauth(b, "/repo", "mcp_1")? }
+            assert started.is_ok() == kept
+            // A sign-in that is not kept is cancelled.
+            assert http.ClientStubCtrl.request_count() == (if kept { 2 } else { 3 })
+        }
+    }
+}
+
 test "a server without plugin controls still lists its plugins" {
     assert ADD_SOURCE_TIMEOUT_MS >= 50000
     let fake = http.ClientStubConfig.empty()

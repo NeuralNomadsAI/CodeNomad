@@ -1,3 +1,2 @@
-- MCP OAuth start (`start_mcp_oauth`) is not ported, only the method choice: it needs provider auth (`oauth_connect`, `oauth_cancel`) in `cn.client`.
 - Mission preference defaults (`MissionProfileDefault`, typed `ProfileChoices`, the preferences snapshot and patch) are not ported: they are `settings/missions`. Missions carry `profileChoices` as raw JSON.
 - The unnamed extra fields of a calendar's Mission are dropped on read: nothing shows or sends them back.

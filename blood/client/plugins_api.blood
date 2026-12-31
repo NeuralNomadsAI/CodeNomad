@@ -221,6 +221,34 @@ pub fn valid_server_name(name: str) -> bool {
     true
 }
 
+priv fn valid_integration_id(id: str) -> bool {
+    !id.is_empty() && id != "." && id != ".." && id.len() <= 256 && !id.contains("/") && !id.contains("\\")
+        && !id.contains("?") && !id.contains("#") && !cn.client.apis.has_control(id)
+}
+
+/// Starts the browser sign-in an MCP server's `integrationID` registers. Only one that finishes by itself at an
+/// http address is kept.
+pub fn start_mcp_oauth(b: cn.client.Backend, directory: str, integration: str) -> cn.client.settings.provider_auth.OAuthAttempt
+    needs { cn.client.Api } fails { cn.client.settings.provider_auth.AuthError }
+{
+    if !scoped(b, directory) || !valid_integration_id(integration) { fail .Failed }
+    let r = cn.client.get(b.instance("integration/${cn.client.seg(integration)}"))
+        .query("location[directory]", directory).header("cache-control", "no-store").timeout(TIMEOUT_MS).max(MAX_RESPONSE_BYTES)
+    let .Ok(reply) = try cn.client.Api.send(b, r) else { fail .Failed }
+    if reply.status == 403 || reply.status == 404 || reply.status == 405 || reply.status == 501 { fail .Unsupported }
+    if !reply.is_ok() { fail .Failed }
+    let .Ok(value) = try reply.json() else { fail .Failed }
+    if !location_matches(directory, cn.client.str_at(value, "location.directory") ?? "") { fail .Failed }
+    let .Some(data) = value.get_view("data") else { fail .Failed }
+    let .Some(method) = mcp_oauth_method(data.to_owned()) else { fail .Failed }
+    let attempt = cn.client.settings.provider_auth.oauth_connect(b, b.workspace, directory, integration, method, .None)?
+    if !(attempt.mode is .Auto) || !cn.client.settings.provider_auth.is_http_url(attempt.url) {
+        cn.client.settings.provider_auth.oauth_cancel(b, b.workspace, directory, integration, attempt.attempt_id)
+        fail .Failed
+    }
+    attempt
+}
+
 pub fn toggle_mcp(b: cn.client.Backend, directory: str, server: str, connect: bool) needs { cn.client.Api } fails { ActionError } {
     if !scoped(b, directory) || !valid_server_name(server) { fail .Failed }
     let verb = if connect { "connect" } else { "disconnect" }
