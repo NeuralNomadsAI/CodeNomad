@@ -5,3 +5,4 @@
 - Audio on macOS: no capture or playback (the Rust host uses CoreAudio through `cpal`). Unblocked by a `cnh_*` AudioQueue side.
 - Microphone on Linux: `parec`, `pw-record` or `arecord` only; the Rust host's native worker is not ported.
 - Desktop notifications on Linux (D-Bus, with click actions) and macOS, and the Windows taskbar badge: not in `cn.host` and not covered by `ui.desktop`. Credentials and tray: the Rust app uses neither, so nothing to port.
+- System voice on macOS (`AVSpeechSynthesizer`): not ported; Windows voices and `espeak-ng` are.

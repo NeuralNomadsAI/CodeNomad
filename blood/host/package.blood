@@ -8,16 +8,16 @@ Package {
     ffi: Ffi {
         symbols: ["cnh_*"]
         windows: Link {
-            c_sources: ["native/process.c", "native/launch_win.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c"]
+            c_sources: ["native/process.c", "native/launch_win.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
             libs: ["user32", "advapi32", "winmm", "shell32", "ole32", "oleaut32", "uuid", "runtimeobject", "ws2_32"]
         }
         linux: Link {
-            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c"]
+            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]
         }
         macos: Link {
-            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c"]
+            c_sources: ["native/process.c", "native/launch_posix.c", "native/date.c", "native/audio.c", "native/desktop.c", "native/toast.c", "native/install.c", "native/speech.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
         }
     }

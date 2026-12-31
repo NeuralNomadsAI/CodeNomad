@@ -1,0 +1,38 @@
+namespace cn.host.system_voice
+
+test "app locales name espeak voices" {
+    for (locale, name) in [("fr-FR", "fr"), ("zh-Hans", "cmn"), ("pt_BR.UTF-8", "pt-br"), ("pt-PT", "pt")] {
+        assert voice(locale) == name
+    }
+}
+
+test "only mono PCM16 is taken, whatever the data size claims" {
+    let head: Vec<u8> = b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\xff\xff\xff\xff\x10\x00\x20\x00".to_vec()
+    let spoken = parse_mono_wav(head.view_of()) ?? fail std.NotFound {}
+    assert spoken.sample_rate == 16_000 && spoken.pcm == [0x10u8, 0, 0x20, 0]
+    let stereo = head.clone()
+    stereo[22] = 2
+    assert parse_mono_wav(stereo.view_of()) is .None
+    assert parse_mono_wav(head.view_of()[0..20]) is .None
+}
+
+@target(os: "linux")
+test "the text goes to standard input, and failure or cancellation gives nothing" {
+    provide { std.sys.Host } {
+        assert (run("cat", [], "hé", { => false }) ?? []) == b"h\xC3\xA9\n".to_vec()
+        assert run("false", [], "text", { => false }) is .None
+        assert run("codenomad-no-such-program", [], "text", { => false }) is .None
+        let timer = std.time.Timer.start()
+        assert run("sleep", ["30"], "text", { => timer.elapsed_ms() > 50 }) is .None
+        assert timer.elapsed_ms() < 10_000
+    }
+}
+
+test "a device voice speaks to PCM and obeys cancellation" {
+    provide { std.sys.Host, std.tasks.PoolTasks, VoiceSys } {
+        if !available() { return }
+        let spoken = synthesize("Bonjour", "fr", { => false }) ?? fail std.NotFound {}
+        assert spoken.sample_rate > 0 && spoken.pcm.len() > 1000
+        assert synthesize("Bonjour", "fr", { => true }) is .None
+    }
+}

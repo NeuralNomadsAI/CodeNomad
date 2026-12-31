@@ -1,0 +1,147 @@
+/// Speech by the device's own voices: text in, PCM out, nothing played
+/// (rune-app/src/platform/speech/system_voice). Windows' installed voices, or `espeak-ng`.
+namespace cn.host.system_voice
+
+pub shareable extern service VoiceSys {
+    fn available() -> bool = "cnh_speech_available"
+    fn start(text: [u8], language: [u8]) -> u64 = "cnh_speech_start"
+    fn poll(handle: u64) -> i32 = "cnh_speech_poll"
+    fn load(handle: u64) -> u64 = "cnh_speech_load"
+    fn read(handle: u64, mut out: [u8]) -> bool = "cnh_speech_read"
+    fn close(handle: u64) = "cnh_speech_close"
+}
+
+const PROGRAM: str = "espeak-ng"
+/// A synthesis that takes longer is given up.
+const LIMIT_MS: u64 = 30_000
+
+/// Mono signed 16-bit little-endian PCM.
+pub struct Spoken {
+    pub sample_rate: u32
+    pub pcm: Vec<u8>
+}
+
+pub fn available() -> bool needs { VoiceSys, std.sys.Process } {
+    if std.os.target() is .Windows { return VoiceSys.available() }
+    let cmd = std.sys.command(PROGRAM)
+    cmd.args = ["--version"]
+    try { std.sys.Process.run_status(cmd)?.status == (std.sys.Exit.Code { code: 0 }) } catch { _ => false }
+}
+
+/// `language` is a tag such as `fr`, or empty for the system's. `.None` without a voice, on failure
+/// and once `cancelled`.
+pub fn synthesize(text: str, language: str, cancelled: () -> bool) -> Option<Spoken> needs { VoiceSys, std.sys.Process, std.sys.Env, std.sys.Clock, std.tasks.Tasks } {
+    let wav = if std.os.target() is .Windows {
+        windows_voice(text, language, cancelled)?
+    } else {
+        // `[[` would be read as phoneme codes.
+        let spoken = text.replace("[", "[ ")
+        let locale = if language.is_empty() { std.sys.Env.var("LANG") ?? "" } else { language.clone() }
+        let name = voice(locale)
+        // Without a voice of that language, the default one reads.
+        match run(PROGRAM, ["--stdin", "--stdout", "-b", "1", "-v", name], spoken, cancelled) {
+            .Some(bytes) => bytes,
+            .None => run(PROGRAM, ["--stdin", "--stdout", "-b", "1"], spoken, cancelled)?,
+        }
+    }
+    parse_mono_wav(wav.view_of())
+}
+
+fn windows_voice(text: str, language: str, cancelled: () -> bool) -> Option<Vec<u8>> needs { VoiceSys, std.sys.Clock, std.tasks.Tasks } {
+    let handle = VoiceSys.start(text, language)
+    if handle == 0 { return .None }
+    defer VoiceSys.close(handle)
+    let timer = std.time.Timer.start()
+    loop {
+        let state = VoiceSys.poll(handle)
+        if state > 0 { break }
+        if state < 0 || cancelled() || timer.elapsed_ms() >= LIMIT_MS { return .None }
+        std.tasks.sleep(std.time.millis(20)) ?? return .None
+    }
+    let size = VoiceSys.load(handle)
+    if size == 0 { return .None }
+    let out: Vec<u8> = Vec.filled(size, 0)
+    if !VoiceSys.read(handle, mut out) { return .None }
+    .Some(out)
+}
+
+/// espeak-ng's name for the voice of a locale such as `fr-FR` or `zh-Hans`.
+fn voice(locale: str) -> str {
+    let tag = std.text.ascii_lower_str(locale.split(".")[0].split("@")[0]).replace("_", "-")
+    let primary = tag.split("-")[0].clone()
+    match primary {
+        "zh" => "cmn",
+        "pt" => if tag == "pt-br" { "pt-br" } else { "pt" },
+        _ => primary,
+    }
+}
+
+/// What `program` writes when fed `text` on its input; `.None` when it fails or is stopped. It reads
+/// all of its input before writing.
+fn run(program: str, args: Vec<str>, text: str, cancelled: () -> bool) -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Clock } {
+    if cancelled() { return .None }
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let .Ok(started) = move try cn.host.spawn(cmd) else { return .None }
+    let child: std.sys.IoChild = move started
+    // espeak-ng 1.51 replaces the last byte it reads with the end of its string.
+    let wrote = try {
+        child.write_all("$text\n")?
+        true
+    } catch { _ => false }
+    child.close_stdin()
+    let timer = std.time.Timer.start()
+    let out = std.bytes.Bytes.new()
+    let done = false
+    while wrote && !done && !cancelled() && timer.elapsed_ms() < LIMIT_MS {
+        // Silence past the 20 ms is not the end of the output.
+        done = try { child.read_stdout_within(mut out, 20_000_000)? == 0 } catch {
+            std.sys.IoError { kind, .. } => !(kind is .TimedOut),
+        }
+    }
+    let ok = false
+    if done && !cancelled() {
+        let exit = try { child.wait_within(5_000_000_000)? } catch { _ => .None }
+        ok = exit == .Some(std.sys.Exit.Code { code: 0 })
+    }
+    child.abort()
+    if ok { .Some(out.view_of().to_vec()) } else { .None }
+}
+
+/// An uncompressed mono 16-bit PCM RIFF/WAVE file, whatever its chunk order.
+fn parse_mono_wav(bytes: [u8]) -> Option<Spoken> {
+    if bytes.len() < 12 || !tagged(bytes, 0, "RIFF") || !tagged(bytes, 8, "WAVE") { return .None }
+    let at: u64 = 12
+    let rate: u32 = 0
+    let pcm: Vec<u8> = []
+    while bytes.len() >= at + 8 {
+        let size = le(bytes, at + 4, 4)
+        let body = at + 8
+        // A streamed WAV declares 0xFFFFFFFF as its data size.
+        let end = std.num.min(body + size, bytes.len())
+        if tagged(bytes, at, "fmt ") && end - body >= 16 {
+            if le(bytes, body, 2) != 1 || le(bytes, body + 2, 2) != 1 || le(bytes, body + 14, 2) != 16 { return .None }
+            rate = le(bytes, body + 4, 4).to_u32()
+        } else if tagged(bytes, at, "data") {
+            pcm = bytes[body..end].to_vec()
+        }
+        at = body + size + size % 2
+    }
+    if rate == 0 || pcm.len() < 2 { return .None }
+    .Some(Spoken { sample_rate: rate, pcm })
+}
+
+fn tagged(bytes: [u8], at: u64, tag: str) -> bool {
+    for i in 0..4 {
+        if bytes[at + i] != tag.byte(i) { return false }
+    }
+    true
+}
+
+fn le(bytes: [u8], at: u64, width: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..width {
+        n = n * 256 + bytes[at + width - 1 - i].to_u64()
+    }
+    n
+}
