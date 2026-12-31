@@ -1,0 +1,431 @@
+/// Settings > Config Files: the host's configuration files, one draft at a time.
+namespace cn.app.settings.config_files
+
+pub const READY: bool = true
+
+/// A submitted text whose save is not confirmed, and the file it was meant for.
+pub struct Draft { path: Option<str>, contents: str }
+
+pub struct State {
+    pub files: Option<Vec<cn.client.settings.config_files.File>> = .None
+    pub active: Option<u64> = .None
+    /// The text as it is on disk, with `\n` line ends.
+    original: Option<str> = .None
+    pub draft: str = ""
+    version: Option<str> = .None
+    path: Option<str> = .None
+    exists: bool = false
+    crlf: bool = false
+    pub syntax_line: Option<u64> = .None
+    /// The read in flight.
+    reading: Option<u64> = .None
+    writing: Option<(u64, str, Draft)> = .None
+    unconfirmed: Map<str, Draft> = Map.new()
+    /// The text shown may be older than what an unconfirmed save wrote.
+    unconfirmed_baseline: bool = false
+    /// The file to read next.
+    goal: Option<u64> = .None
+    /// The file waiting for the draft to be discarded.
+    pub confirm: Option<u64> = .None
+    /// A message key.
+    pub notice: Option<str> = .None
+    pub saved_notice: bool = false
+    pub conflict: bool = false
+    /// The disk is to be compared with the draft's base before anything is written.
+    pub reverify: bool = false
+    /// The draft's base was read over the current connection.
+    verified: bool = false
+    remembered: Option<str> = .None
+    seq: u64 = 0
+}
+
+pub enum Saved {
+    Done { version: Option<str> }
+    Conflict
+    /// Refused: nothing changed.
+    Refused
+    /// Not confirmed; the file may be in any state.
+    Unknown
+    Replaced
+    PartialWrite
+}
+
+pub enum Msg {
+    Listed { id: u64, files: Option<Vec<cn.client.settings.config_files.File>>, remembered: Option<str> }
+    Loaded { id: u64, index: u64, content: Option<cn.client.settings.config_files.Content> }
+    Verified { id: u64, index: u64, content: Option<cn.client.settings.config_files.Content> }
+    Written { id: u64, outcome: Saved }
+    Choose { index: u64 }
+    Reload
+    Edit { text: str }
+    Save
+    Discard { accept: bool }
+    Retry
+}
+
+pub enum Job {
+    List { id: u64 }
+    Load { id: u64, index: u64, file: str }
+    Verify { id: u64, index: u64, file: str }
+    Write { id: u64, file: str, path: Option<str>, contents: str, version: Option<str> }
+    Remember { file: str }
+}
+
+pub fn State.dirty(s: State) -> bool {
+    if s.original is .Some(text) { text != s.draft } else { false }
+}
+
+pub fn State.busy(s: State) -> bool { s.writing is .Some(_) }
+
+/// Whether leaving would lose a save that is not confirmed.
+pub fn State.has_unconfirmed_write(s: State) -> bool { s.busy() || !s.unconfirmed.is_empty() }
+
+pub fn State.too_large(s: State) -> bool {
+    let max = cn.client.settings.config_files.MAX_CONTENT
+    if s.draft.len() > max { return true }
+    if !s.crlf || s.draft.len() <= max / 2 { return false }
+    let lines = 0u64
+    for i in 0..s.draft.len() {
+        if s.draft.byte(i) == '\n' { lines += 1 }
+    }
+    s.draft.len() + lines > max
+}
+
+pub fn State.writable(s: State, connected: bool) -> bool {
+    connected && !s.reverify && !s.conflict && (s.active is .None || s.verified)
+}
+
+pub fn State.can_save(s: State, connected: bool) -> bool {
+    s.writable(connected) && s.active is .Some(_) && !s.busy() && s.reading is .None && s.dirty() && !s.too_large()
+}
+
+/// What a read or a save taught about a listed file.
+priv fn State.note_file(mut s: State, index: u64, exists: bool, path: Option<str>) {
+    let .Some(files) = s.files else { return }
+    let next: Vec<cn.client.settings.config_files.File> = []
+    for i in 0..files.len() {
+        let f: view cn.client.settings.config_files.File = files[i]
+        let here = i == index
+        next.push(cn.client.settings.config_files.File {
+            id: f.id.clone(), label: f.label.clone(), language: f.language.clone(),
+            path: if here { path.clone() ?? f.path.clone() } else { f.path.clone() },
+            exists: if here { .Some(exists) } else { f.exists },
+        })
+    }
+    s.files = .Some(next)
+}
+
+priv fn State.diagnose(mut s: State) {
+    let language = if s.active is .Some(i) { if s.files is .Some(files) { files[i].language.clone() } else { "" } } else { "" }
+    s.syntax_line = match language {
+        "json" => error_line(s.draft, false)
+        "jsonc" => error_line(s.draft, true)
+        _ => .None
+    }
+}
+
+priv fn State.show_conflict(mut s: State) {
+    s.saved_notice = false
+    s.conflict = true
+    s.notice = .Some("filesPanel.draftConflict")
+}
+
+priv fn State.reload(mut s: State, index: u64) {
+    s.notice = .None
+    s.saved_notice = false
+    s.goal = .Some(index)
+}
+
+/// The file to open first: the last chosen one while it is there, else what OpenCode reads first.
+pub fn default_index(files: [cn.client.settings.config_files.File], remembered: Option<str>) -> Option<u64> {
+    if files.is_empty() { return .None }
+    let any = files.any { f => f.exists == .Some(true) }
+    if remembered is .Some(id) {
+        for i in 0..files.len() {
+            if files[i].id == id && (files[i].exists != .Some(false) || !any) { return .Some(i) }
+        }
+    }
+    let known = any || (files.any { f => f.exists is .Some(_) })
+    let jsonc: Option<u64> = .None
+    let first: Option<u64> = .None
+    for i in 0..files.len() {
+        let counts = !any || files[i].exists == .Some(true)
+        if counts && files[i].language == "jsonc" { jsonc = .Some(i) }
+        if counts && first is .None { first = .Some(i) }
+    }
+    if !known { return .Some(0) }
+    .Some(jsonc ?? first ?? 0)
+}
+
+priv fn file_id(s: State, index: u64) -> Option<str> {
+    let .Some(files) = s.files else { return .None }
+    if index >= files.len() { .None } else { .Some(files[index].id.clone()) }
+}
+
+/// Asks for the next read, one at a time.
+priv fn drive(mut s: State, connected: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if !connected || s.reading is .Some(_) || s.busy() || s.notice is .Some(_) { return }
+    let id = s.seq + 1
+    if s.files is .None {
+        fx.run(.List { id })
+    } else {
+        let goal = s.goal
+        if goal is .None && s.active is .None && s.files is .Some(files) { goal = default_index(files.view_of(), s.remembered) }
+        if goal is .Some(index) && file_id(s, index) is .Some(file) {
+            s.goal = goal
+            fx.run(.Load { id, index, file })
+        } else if s.reverify && s.active is .Some(index) && file_id(s, index) is .Some(file) {
+            fx.run(.Verify { id, index, file })
+        } else {
+            return
+        }
+    }
+    s.seq = id
+    s.reading = .Some(id)
+}
+
+priv fn crlf(text: str) -> bool { text.contains("\r\n") && !text.replace("\r\n", "").contains("\n") }
+
+priv fn normal(text: str) -> str { text.replace("\r\n", "\n") }
+
+priv fn confirms(d: Draft, c: cn.client.settings.config_files.Content) -> bool {
+    d.path is .Some(_) && c.path == d.path && c.has_exact_contents(std.bytes.of_str(d.contents))
+}
+
+priv fn settle(mut s: State, index: u64, content: cn.client.settings.config_files.Content) -> bool {
+    let .Some(id) = file_id(s, index) else { return false }
+    if s.unconfirmed.get_view(id) is .Some(sent) && confirms(sent, content) {
+        let _ = s.unconfirmed.remove(id)
+        return true
+    }
+    false
+}
+
+priv fn open(mut s: State, index: u64, content: cn.client.settings.config_files.Content) {
+    if s.goal == .Some(index) { s.goal = .None }
+    let _ = settle(mut s, index, content)
+    s.active = .Some(index)
+    s.path = content.path.clone()
+    s.note_file(index, content.exists, content.path.clone())
+    s.exists = content.exists
+    s.crlf = crlf(content.contents)
+    s.draft = normal(content.contents)
+    s.original = .Some(s.draft.clone())
+    s.version = content.version.clone()
+    // An explicit reload replaces the base without acknowledging an older save.
+    s.unconfirmed_baseline = false
+    s.verified = true
+    s.reverify = false
+    s.conflict = false
+    s.diagnose()
+}
+
+/// Compares the disk with the draft's base after a reconnection, without touching the draft.
+priv fn verify(mut s: State, index: u64, content: cn.client.settings.config_files.Content) {
+    let confirmed = settle(mut s, index, content)
+    s.reverify = false
+    if s.active != .Some(index) { return }
+    let disk = normal(content.contents)
+    let unchanged = s.version == content.version && s.path == content.path && content.exists == s.exists
+        && s.original == .Some(disk.clone())
+    let recovered = confirmed && s.unconfirmed_baseline
+    if !recovered && !unchanged {
+        s.verified = false
+        s.show_conflict()
+        return
+    }
+    if recovered {
+        s.original = .Some(disk)
+        s.version = content.version.clone()
+        s.exists = true
+        s.unconfirmed_baseline = false
+        s.saved_notice = !s.dirty()
+    }
+    s.crlf = crlf(content.contents)
+    s.verified = true
+    s.conflict = false
+    s.notice = .None
+}
+
+priv fn written(mut s: State, move outcome: Saved) {
+    let sent = std.mem.take(mut s.writing)
+    let .Some((_, file, draft)) = move sent else { return }
+    s.saved_notice = false
+    match move outcome {
+        .Done { version } => {
+            let _ = s.unconfirmed.remove(file)
+            s.unconfirmed_baseline = false
+            s.original = .Some(normal(draft.contents))
+            s.version = version
+            s.exists = true
+            if s.active is .Some(i) { s.note_file(i, true, .None) }
+            s.notice = .None
+            s.saved_notice = true
+        }
+        .Conflict => s.show_conflict()
+        .Refused => s.notice = .Some("settings.configFiles.errors.save")
+        other => {
+            s.unconfirmed.insert(file, Draft { path: draft.path.clone(), contents: draft.contents.clone() })
+            s.unconfirmed_baseline = true
+            match other {
+                .Replaced => s.show_conflict()
+                .PartialWrite => s.notice = .Some("settings.configFiles.errors.partialWrite")
+                _ => s.notice = .Some("settings.configFiles.errors.save")
+            }
+        }
+    }
+}
+
+/// A different file is remembered as the one to open next time.
+priv fn remember(mut s: State, index: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.active == .Some(index) { return }
+    if file_id(s, index) is .Some(file) {
+        s.remembered = .Some(file.clone())
+        fx.run(.Remember { file })
+    }
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let connected = cx.link == .Online
+    match move msg {
+        .Listed { id, files, remembered } => if s.reading == .Some(id) {
+            s.reading = .None
+            s.remembered = remembered
+            if files is .None { s.notice = .Some("settings.configFiles.errors.loadList") }
+            s.files = files
+        }
+        .Loaded { id, index, content } => if s.reading == .Some(id) {
+            s.reading = .None
+            if content is .Some(c) {
+                open(mut s, index, c)
+            } else {
+                s.goal = .None
+                s.notice = .Some("settings.configFiles.errors.loadContent")
+            }
+        }
+        .Verified { id, index, content } => if s.reading == .Some(id) {
+            s.reading = .None
+            if content is .Some(c) { verify(mut s, index, c) } else { s.notice = .Some("settings.configFiles.errors.loadContent") }
+        }
+        .Written { id, outcome } => if s.writing is .Some(w) && w.0 == id { written(mut s, move outcome) }
+        .Choose { index } => if !s.busy() && s.reading is .None {
+            if s.dirty() {
+                s.confirm = .Some(index)
+            } else {
+                remember(mut s, index, mut fx)
+                s.reload(index)
+            }
+        }
+        .Reload => if !s.busy() && s.reading is .None && s.active is .Some(index) {
+            if s.dirty() { s.confirm = .Some(index) } else { s.reload(index) }
+        }
+        .Edit { text } => {
+            s.draft = text
+            s.saved_notice = false
+            s.diagnose()
+        }
+        .Save => if s.can_save(connected) && s.active is .Some(index) && file_id(s, index) is .Some(file) {
+            let contents = if s.crlf { s.draft.replace("\n", "\r\n") } else { s.draft.clone() }
+            s.seq += 1
+            s.writing = .Some((s.seq, file.clone(), Draft { path: s.path.clone(), contents: contents.clone() }))
+            s.notice = .None
+            s.saved_notice = false
+            fx.run(.Write { id: s.seq, file, path: s.path.clone(), contents, version: s.version.clone() })
+        }
+        .Discard { accept } => if s.confirm is .Some(index) {
+            s.confirm = .None
+            if accept {
+                remember(mut s, index, mut fx)
+                s.reload(index)
+            }
+        }
+        .Retry => {
+            s.notice = .None
+            if !s.reverify && s.active is .None && s.files is .Some(files) { s.goal = default_index(files.view_of(), s.remembered) }
+        }
+    }
+    drive(mut s, connected, mut fx)
+}
+
+/// Back on screen or back online: a clean file is read again, a draft is only compared with the disk.
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.reading = .None
+            s.verified = false
+            s.saved_notice = false
+            s.notice = .None
+            s.conflict = false
+            if s.active is .Some(index) && !s.busy() {
+                if s.dirty() || s.unconfirmed_baseline {
+                    s.goal = .None
+                    s.reverify = true
+                } else {
+                    s.reverify = false
+                    s.goal = .Some(index)
+                }
+            } else if s.active is .None {
+                s.files = .None
+            }
+            drive(mut s, true, mut fx)
+        }
+        .Offline => {
+            s.reading = .None
+            s.goal = .None
+            s.confirm = .None
+            s.verified = false
+        }
+        _ => ()
+    }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+/// A failed save says what happened; without an answer, the file itself is read back.
+priv fn write_outcome(b: cn.client.Backend, file: str, path: Option<str>, contents: str, version: Option<str>) -> Saved
+    needs { cn.client.Api }
+{
+    try {
+        .Done { version: cn.client.settings.config_files.save(b, file, contents, version)? }
+    } catch {
+        cn.client.settings.config_files.ConfigError.Conflict => .Conflict
+        cn.client.settings.config_files.ConfigError.Refused
+            | cn.client.settings.config_files.ConfigError.TooLarge
+            | cn.client.settings.config_files.ConfigError.InvalidIdentity => .Refused
+        cn.client.settings.config_files.ConfigError.PartialWrite => .PartialWrite
+        _ => read_back(b, file, path, contents)
+    }
+}
+
+priv fn read_back(b: cn.client.Backend, file: str, path: Option<str>, contents: str) -> Saved needs { cn.client.Api } {
+    try {
+        let found = cn.client.settings.config_files.read(b, file)?
+        if path is .None || found.path != path {
+            Saved.Replaced
+        } else if found.has_exact_contents(std.bytes.of_str(contents)) {
+            Saved.Done { version: found.version.clone() }
+        } else {
+            Saved.Unknown
+        }
+    } catch { _ => Saved.Unknown }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .List { id } => {
+            let state = try cn.client.settings.Owner.State.read(b)
+            let remembered: Option<str> = if state is .Ok(doc) && cn.client.str_at(doc, "lastConfigFileId") is .Some(file) {
+                .Some(file.to_owned())
+            } else { .None }
+            tell(.Listed { id, files: (try cn.client.settings.config_files.list(b)).ok(), remembered })
+        }
+        .Load { id, index, file } => tell(.Loaded { id, index, content: (try cn.client.settings.config_files.read(b, file)).ok() })
+        .Verify { id, index, file } => tell(.Verified { id, index, content: (try cn.client.settings.config_files.read(b, file)).ok() })
+        .Write { id, file, path, contents, version } => tell(.Written { id, outcome: write_outcome(b, file, path, contents, version) })
+        .Remember { file } => {
+            let patch = std.json.object()
+            patch.push("lastConfigFileId", .Str { value: file.clone() })
+            let _ = cn.client.settings.Owner.State.patch(b, patch.finish(), false)
+        }
+    }
+}

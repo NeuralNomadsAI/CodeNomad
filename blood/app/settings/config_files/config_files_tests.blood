@@ -1,0 +1,134 @@
+namespace cn.app.settings.config_files.page_tests
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online } }
+
+priv fn file(id: str, language: str, exists: Option<bool>) -> cn.client.settings.config_files.File {
+    cn.client.settings.config_files.File { id: id.clone(), label: id.clone(), path: "/c/$id", language: language.clone(), exists }
+}
+
+priv fn content(id: str, text: str) -> cn.client.settings.config_files.Content {
+    cn.client.settings.config_files.Content {
+        id: id.clone(), contents: text.clone(), exists: true, version: .Some("v1"), path: .Some("/c/$id"),
+        content_hash: .Some(std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text)))),
+    }
+}
+
+priv fn pair(json: Option<bool>, jsonc: Option<bool>) -> Vec<cn.client.settings.config_files.File> {
+    [file("j", "json", json), file("c", "jsonc", jsonc)]
+}
+
+priv struct Page {
+    s: cn.app.settings.config_files.State = cn.app.settings.config_files.State {}
+    jobs: Vec<cn.app.settings.config_files.Job> = []
+}
+
+priv fn Page.send(mut p: Page, move msg: cn.app.settings.config_files.Msg) {
+    let fx = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
+    cn.app.settings.config_files.update(mut p.s, cx(), move msg, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn Page.online(mut p: Page) {
+    let fx = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
+    cn.app.settings.config_files.event(mut p.s, cx(), .Online, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+/// The number of the read the page waits for.
+priv fn Page.read(p: Page) -> u64 {
+    for job in p.jobs {
+        match job {
+            .List { id } => return id
+            .Load { id, .. } => return id
+            .Verify { id, .. } => return id
+            _ => ()
+        }
+    }
+    0
+}
+
+priv fn loaded(text: str) -> Page {
+    let p = Page {}
+    p.online()
+    let id = p.read()
+    p.send(.Listed { id, files: .Some([file("a", "json", .Some(true)), file("b", "jsonc", .Some(false))]), remembered: .None })
+    let next = p.read()
+    p.send(.Loaded { id: next, index: 0, content: .Some(content("a", text)) })
+    p
+}
+
+test "the default file follows what exists, the last choice and OpenCode's order" {
+    for (json, jsonc, remembered, want) in [
+        (Option<bool>.Some(false), Option<bool>.Some(true), "", 1u64),
+        (.Some(true), .Some(false), "", 0),
+        (.Some(true), .Some(true), "", 1),
+        (.Some(false), .Some(false), "", 1),
+        (.None, .None, "", 0),
+        (.Some(true), .Some(true), "j", 0),
+        (.Some(false), .Some(false), "j", 0),
+        (.Some(false), .Some(true), "j", 1),
+        (.Some(true), .Some(false), "c", 0),
+    ] {
+        let last: Option<str> = if remembered.is_empty() { .None } else { .Some(remembered.clone()) }
+        assert cn.app.settings.config_files.default_index(pair(json, jsonc).view_of(), last) == .Some(want)
+    }
+}
+
+test "leaving a dirty draft asks first, and only a confirmed switch is remembered" {
+    let p = loaded("{}\n")
+    p.send(.Edit { text: "{\"dirty\":true}\n" })
+    p.send(.Choose { index: 1 })
+    assert p.s.confirm == .Some(1) && p.jobs.is_empty()
+    p.send(.Discard { accept: false })
+    assert p.s.dirty() && p.jobs.is_empty()
+    p.send(.Choose { index: 1 })
+    p.send(.Discard { accept: true })
+    assert p.jobs.len() == 2 && p.jobs[0] is .Remember { file } && file == "b"
+    assert p.jobs[1] is .Load { index: 1, .. }
+}
+
+test "a CRLF file is saved with its line ends, and one too large never leaves" {
+    let p = loaded("{\r\n}\r\n")
+    p.send(.Edit { text: "{\n \n}\n" })
+    p.send(.Save)
+    assert p.jobs[0] is .Write { contents, .. } && contents == "{\r\n \r\n}\r\n"
+    let q = loaded("{}\r\n")
+    q.send(.Edit { text: "{}${" ".repeat(cn.client.settings.config_files.MAX_CONTENT - 3)}\n" })
+    q.send(.Save)
+    assert q.s.too_large() && q.jobs.is_empty() && !q.s.has_unconfirmed_write()
+}
+
+test "a failed read leaves the other files choosable" {
+    let p = loaded("{}")
+    p.send(.Reload)
+    let id = p.read()
+    p.send(.Loaded { id, index: 0, content: .None })
+    assert p.s.notice is .Some(_) && p.jobs.is_empty()
+    p.send(.Choose { index: 1 })
+    assert p.jobs.any { j => j is .Load { index: 1, .. } }
+}
+
+test "a reconnection compares a draft with the disk and never overwrites it" {
+    for (disk, conflict) in [("{}", false), ("{\"other\":1}", true)] {
+        let p = loaded("{}")
+        p.send(.Edit { text: "{\"mine\":1}" })
+        p.online()
+        assert p.jobs[0] is .Verify { .. } && !p.s.can_save(true)
+        let id = p.read()
+        p.send(.Verified { id, index: 0, content: .Some(content("a", disk)) })
+        assert p.s.draft == "{\"mine\":1}" && p.s.conflict == conflict && p.s.can_save(true) == !conflict
+    }
+}
+
+test "a save with no answer blocks leaving until the file shows it" {
+    let p = loaded("{}")
+    p.send(.Edit { text: "{\"mine\":1}" })
+    p.send(.Save)
+    let id = if p.jobs[0] is .Write { id, .. } { id } else { 0 }
+    p.send(.Written { id, outcome: .Unknown })
+    assert p.s.has_unconfirmed_write() && p.s.notice == .Some("settings.configFiles.errors.save")
+    p.online()
+    let read = p.read()
+    p.send(.Verified { id: read, index: 0, content: .Some(content("a", "{\"mine\":1}")) })
+    assert !p.s.has_unconfirmed_write() && !p.s.dirty() && p.s.saved_notice
+}
