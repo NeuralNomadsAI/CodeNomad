@@ -83,7 +83,7 @@ pub(crate) use accessors::{
     remote_servers_snapshot, scroll_controls_in_timeline_corner, session_sort, set_session_sort,
     show_prompt_voice_input, show_provider_usage_credit_balance, show_timeline,
     speech_playback_mode, speech_tts_format, state_loaded, stop_confirming_mission_delete,
-    timeline_mask, transcript_mode, transcript_visibility_mask, window_filter_header,
+    transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(test)]
 pub(crate) use accessors::{set_model_favorites_only, toggle_favorite_model};
@@ -127,8 +127,8 @@ pub(crate) use fixtures::preferences_requested;
 #[cfg(test)]
 pub(crate) use fixtures::{
     fixture_appearance, fixture_backend, fixture_config_doc, fixture_message_usage,
-    fixture_model_preferences, fixture_refreshing, fixture_set_timeline_visibility,
-    fixture_settings, fixture_shortcuts, fixture_state, has_window,
+    fixture_model_preferences, fixture_refreshing, fixture_settings, fixture_shortcuts,
+    fixture_state, has_window,
 };
 pub(crate) use opencode::{Restart, Restarted, Service, read_service};
 pub(crate) use poll::poll;
@@ -163,11 +163,7 @@ pub(crate) use speech::{
     engine_change_epoch as voice_engine_change_epoch, has_local_live_voice_consent,
     read_local_conversation_engine, remember_local_live_voice_consent,
 };
-#[cfg(test)]
-pub(crate) use transcript_preset::timeline_mask as timeline_mask_of;
-pub(crate) use transcript_preset::{
-    Row as TranscriptRow, TIMELINE_ALL_VISIBLE_MASK, timeline_mask_visible,
-};
+pub(crate) use transcript_preset::Row as TranscriptRow;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
 pub(crate) use view::automation_window_fixture;
 #[cfg(all(feature = "test-support", not(any(target_arch = "wasm32", mobile))))]
@@ -325,7 +321,6 @@ pub(crate) struct Host {
     last_fonts: Option<(String, String)>,
     last_revision: u64,
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
-    last_timeline_mask: Option<u32>,
     last_window_filter: Option<Option<String>>,
     transcript_filters: transcript_filters::Filters,
     memory_cleanup: Option<memory::cleanup::Run>,
@@ -359,7 +354,6 @@ impl Host {
             last_fonts: None,
             last_revision: 0,
             last_transcript: None,
-            last_timeline_mask: None,
             last_window_filter: None,
             transcript_filters: Default::default(),
             memory_cleanup: None,

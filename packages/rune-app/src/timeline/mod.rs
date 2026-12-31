@@ -7,7 +7,6 @@ mod navigation;
 mod poll;
 mod preview;
 mod projection;
-mod rail;
 mod reading_line;
 mod reflow;
 pub(crate) mod search;
@@ -30,7 +29,6 @@ pub(crate) use poll::poll;
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(in crate::timeline) use projection::reproject;
-pub(crate) use rail::sync_rail_filters;
 pub(crate) use reading_line::watch as watch_block;
 pub(in crate::timeline) use reflow::apply_width;
 #[cfg(test)]
@@ -218,8 +216,7 @@ pub(crate) struct Timeline {
     width_probe: WidthProbe,
     markers: Vec<Marker>,
     folded: HashMap<String, String>,
-    folded_tools: HashMap<String, (String, &'static str)>,
-    rail: rail::Rail,
+    folded_tools: HashMap<String, String>,
     filters_changed: bool,
     filter_revision: u64,
     has_raw_markers: bool,
@@ -329,7 +326,6 @@ impl Timeline {
         self.markers.clear();
         self.folded.clear();
         self.folded_tools.clear();
-        self.rail.reset_kept();
         self.has_raw_markers = false;
         self.resident.clear();
         self.refresh = true;

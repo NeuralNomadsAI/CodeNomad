@@ -24,9 +24,7 @@ The **Message timeline** shows the whole conversation. Hover a marker for an exc
 
 - Tool markers follow **Message content**: a hidden tool has none, unless it waits for a permission.
 - Subagent markers use a muted robot icon. Hovering a loaded tool or subagent marker previews that call’s details and available output.
-- Use the timeline icon on the right of each thinking, system or tool row in **Message content** to show or hide its markers on the timeline. It is disabled while that row is hidden or the timeline is turned off in Settings, keeping your selection.
-- User messages, assistant replies, compaction and requests waiting for input always stay on the timeline.
-- A collapsed group of tools has one marker when any member is enabled; named presets keep every marker enabled, and changing one switches to **Custom**, which saves and restores your choices.
+- A collapsed group of tools has one marker.
 - The timeline is hidden when the conversation is too narrow.
 - To move the arrows under the timeline, use **Put the first/latest message arrows under the timeline** in **Settings → General**.
 

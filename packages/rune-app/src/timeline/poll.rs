@@ -172,8 +172,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if std::mem::take(&mut t.changed) || (t.resident.is_empty() && !s.messages.is_empty()) {
         changed |= reproject(s);
     }
-    let filters = crate::settings::timeline_mask(s);
-    changed |= owner(s).sync_rail(filters);
     let shown = owner(s).has_raw_markers || !owner(s).markers.is_empty();
     if !shown {
         owner(s).rail_bounds.0.set([0.0; 4]);

@@ -568,8 +568,6 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     let transcript_revision = s.revision;
-    let timeline_mask = settings::timeline_mask(s);
-    let timeline_demanded = timeline::demanded(s);
     changed |= settings::poll(s, tx)
         | settings::limit_blank(s, now, tx)
         | settings::poll_window_actions(s, tx);
@@ -595,10 +593,6 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if s.revision != transcript_revision {
         timeline::filters_changed(s);
-    }
-    if settings::timeline_mask(s) != timeline_mask || (!timeline_demanded && timeline::demanded(s))
-    {
-        changed |= timeline::sync_rail_filters(s);
     }
     changed |= timeline::search::settle_destination_with(s, tx, launcher::bind_search);
     #[cfg(any(target_arch = "wasm32", mobile))]

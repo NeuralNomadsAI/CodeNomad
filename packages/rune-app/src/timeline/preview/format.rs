@@ -10,7 +10,7 @@ use std::borrow::Cow;
 pub(super) const MAX_UNITS: usize = 4096;
 
 pub(super) struct OwnedHeader {
-    pub(super) icon: theme::HeaderIcon,
+    pub(super) icon: &'static rune::Icon,
     pub(super) title: String,
     pub(super) detail: Option<String>,
     pub(super) chip: Option<String>,

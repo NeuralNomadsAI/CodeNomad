@@ -63,9 +63,9 @@ pub(in crate::timeline) fn marker_match(
         return SearchMark::None;
     }
     let key = (
-        timeline.rail_version(),
+        timeline.version,
         timeline.markers.as_ptr() as usize,
-        timeline.rail_len(),
+        timeline.markers.len(),
         page.hits.as_ptr() as usize,
         page.hits.len(),
         model.selected,
@@ -95,7 +95,7 @@ pub(in crate::timeline) fn marker_match(
         if !index.entries.is_empty() {
             let mut present: std::collections::HashMap<&str, u8> =
                 std::collections::HashMap::with_capacity(index.entries.len());
-            for m in timeline.rail_markers() {
+            for m in &timeline.markers {
                 if index.entries.contains_key(&m.message) {
                     *present.entry(m.message.as_str()).or_insert(0) |= marker_kind_bit(m.kind);
                 }
@@ -151,92 +151,4 @@ pub(in crate::timeline) fn marker_version(s: &State) -> u64 {
         }
     }
     h.finish()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::timeline::{Marker, MarkerKind};
-    use codenomad_client::search::{Hit, Kind, Page};
-    use rune_theme_codenomad::timeline::SearchMark;
-
-    #[test]
-    fn marker_match_falls_back_when_rail_filters_out_tool_and_updates_on_toggle() {
-        let mut s = crate::init();
-        let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        backend.session = "here".into();
-        s.transcript_display.timeline.backend = Some(backend);
-        s.transcript_display.timeline.markers = vec![
-            Marker {
-                id: "m1:Assistant:0:false".into(),
-                message: "m1".into(),
-                kind: MarkerKind::Assistant,
-                ordinal: 0,
-                continued: false,
-                omitted_before: false,
-                tool: None,
-                pending: false,
-            },
-            Marker {
-                id: "m1:Tool:0:false".into(),
-                message: "m1".into(),
-                kind: MarkerKind::Tool,
-                ordinal: 0,
-                continued: false,
-                omitted_before: false,
-                tool: Some("read".into()),
-                pending: false,
-            },
-        ];
-        s.transcript_display.timeline.version = 1;
-        let model = &mut s.transcript_display.timeline.search;
-        model.open = true;
-        model.text = "needle".into();
-        model.selected = Some(0);
-        model.results = Some(super::super::Ranked::Ranked {
-            version: 1,
-            capped: false,
-            examined_before: 0,
-            exclusions: Vec::new(),
-            page: Page {
-                hits: vec![Hit {
-                    session: "here".into(),
-                    message: "m1".into(),
-                    role: "assistant".into(),
-                    kind: Kind::Tool,
-                    part: 0,
-                    excerpt: "Technical needle".into(),
-                }],
-                cursor: None,
-                scanned: 1,
-                skipped: 0,
-            },
-        });
-
-        s.transcript_display
-            .timeline
-            .sync_rail(crate::settings::timeline_mask_of(
-                &serde_json::json!({ "read": false }),
-            ));
-        assert_eq!(s.transcript_display.timeline.rail_len(), 1);
-        assert_eq!(
-            marker_match(&s, s.transcript_display.timeline.rail_marker(0)),
-            SearchMark::Active
-        );
-
-        s.transcript_display
-            .timeline
-            .sync_rail(crate::settings::timeline_mask_of(
-                &serde_json::json!({ "read": true }),
-            ));
-        assert_eq!(s.transcript_display.timeline.rail_len(), 2);
-        assert_eq!(
-            marker_match(&s, s.transcript_display.timeline.rail_marker(0)),
-            SearchMark::None
-        );
-        assert_eq!(
-            marker_match(&s, s.transcript_display.timeline.rail_marker(1)),
-            SearchMark::Active
-        );
-    }
 }
