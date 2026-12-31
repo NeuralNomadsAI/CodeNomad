@@ -1,0 +1,192 @@
+/// What the Info page reads out of `api/meta`, the diagnostics it copies and the issue it fills.
+namespace cn.app.settings.info
+
+pub const FEEDS: [str; 3] = ["stable", "preview", "alpha"]
+
+/// A short single-line member of the metadata.
+pub fn value(meta: std.json.Value, path: str) -> Option<str> {
+    let .Some(text) = cn.client.str_at(meta, path) else { return .None }
+    let s: str = text.to_owned()
+    if s.is_empty() || s.len() > 4096 || cn.client.apis.has_control(s) { .None } else { .Some(s) }
+}
+
+pub fn server_os(meta: std.json.Value) -> Option<str> {
+    if value(meta, "system.name") is .Some(name) { return .Some(name) }
+    let .Some(platform) = value(meta, "system.platform") else { return .None }
+    .Some(match platform {
+        "win32" => "Windows"
+        "darwin" => "macOS"
+        "linux" => "Linux"
+        _ => platform.clone()
+    })
+}
+
+priv fn bare_host(host: str) -> str {
+    let h = host.trim().clone()
+    while h.starts_with("[") || h.starts_with("]") { h = h[1..h.len()].clone() }
+    while h.ends_with("[") || h.ends_with("]") { h = h[0..h.len() - 1].clone() }
+    h
+}
+
+/// Whether the server listens on every address (`0.0.0.0` or `::`).
+priv fn wildcard(host: str) -> bool {
+    let h = bare_host(host)
+    if !h.contains(".") && !h.contains(":") { return false }
+    for i in 0..h.len() {
+        let c = h.byte(i)
+        if c != '0' && c != '.' && c != ':' { return false }
+    }
+    true
+}
+
+/// The message key of the listening mode.
+pub fn listening_mode(meta: std.json.Value) -> str {
+    if value(meta, "host") is .Some(host) && wildcard(host) { return "settings.info.connectivity.mode.all" }
+    match value(meta, "listeningMode") ?? "" {
+        "all" | "specific" => "settings.info.connectivity.mode.specific"
+        _ => "settings.info.connectivity.mode.local"
+    }
+}
+
+pub struct Address { pub family: str, pub scope_key: str, pub url: str }
+
+/// The addresses the server's listener answers on.
+pub fn addresses(meta: std.json.Value) -> Vec<Address> {
+    let out: Vec<Address> = []
+    let .Some(host) = value(meta, "host") else { return out }
+    let .Some(list) = meta.get_view("addresses") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..std.num.min<u64>(list.len(), 128) {
+        let .Some(address) = list.at_view(i) else { continue }
+        let .Some(ip) = value(address, "ip") else { continue }
+        if !wildcard(host) && std.text.ascii_lower_str(bare_host(host)) != std.text.ascii_lower_str(bare_host(ip)) { continue }
+        let .Some(family) = value(address, "family") else { continue }
+        let .Some(remote) = value(address, "remoteUrl") else { continue }
+        let .Some(url) = cn.client.settings.info.listener_origin(remote) else { continue }
+        let scope_key = match value(address, "scope") ?? "" {
+            "external" => "remoteAccess.address.scope.network"
+            "internal" => "remoteAccess.address.scope.internal"
+            _ => "remoteAccess.address.scope.loopback"
+        }
+        out.push(Address { family: std.text.upper(family), scope_key: scope_key.clone(), url })
+    }
+    out
+}
+
+/// What the device running the application says of itself.
+pub struct Client { pub runtime: str, pub platform: str, pub os: str }
+
+priv fn origin(meta: std.json.Value, key: str) -> Option<str> {
+    let .Some(url) = value(meta, key) else { return .None }
+    cn.client.settings.info.listener_origin(url)
+}
+
+priv fn line(mut out: str, t: cn.theme.Theme, key: str, v: Option<str>) {
+    out.push("${t.tr(key)}: ${v ?? "-"}\n")
+}
+
+/// The diagnostics to copy. Listeners keep their origin only: no path, query or credential.
+pub fn report(
+    t: cn.theme.Theme,
+    meta: std.json.Value,
+    opencode: Option<cn.client.settings.opencode_status.OpenCodeStatus>,
+    client: Client,
+    date: str,
+) -> str {
+    let out = "${t.tr("settings.info.diagnostics.reportTitle")}\n============================\n"
+    let installed: Option<str> = if opencode is .Some(o) { o.current.clone() } else { .None }
+    let daemon: Option<str> = if opencode is .Some(o) { o.running.clone() } else { .None }
+    line(mut out, t, "settings.info.diagnostics.generated", .Some(date.clone()))
+    line(mut out, t, "settings.info.version.server", value(meta, "serverVersion"))
+    line(mut out, t, "instanceInfo.labels.opencodeVersion", if installed is .Some(_) { installed.clone() } else { daemon.clone() })
+    if installed is .Some(_) && daemon is .Some(_) && installed != daemon {
+        line(mut out, t, "settings.opencode.setup.daemon", daemon)
+    }
+    line(mut out, t, "settings.info.server.os", server_os(meta))
+    line(mut out, t, "settings.info.server.arch", value(meta, "system.arch"))
+    line(mut out, t, "settings.info.version.ui", value(meta, "ui.version"))
+    line(mut out, t, "settings.info.version.uiSource", value(meta, "ui.source"))
+    line(mut out, t, "settings.info.runtime.type", .Some(client.runtime.clone()))
+    line(mut out, t, "settings.info.runtime.platform", .Some(client.platform.clone()))
+    line(mut out, t, "settings.info.runtime.os", .Some(client.os.clone()))
+    line(mut out, t, "remoteAccess.sections.listeningMode.label", .Some(t.tr(listening_mode(meta)).to_owned()))
+    line(mut out, t, "settings.info.connectivity.host", value(meta, "host"))
+    line(mut out, t, "settings.info.connectivity.localListener", origin(meta, "localUrl"))
+    line(mut out, t, "settings.info.connectivity.remoteListener", origin(meta, "remoteUrl"))
+    line(mut out, t, "settings.info.server.root", value(meta, "workspaceRoot"))
+    let list = addresses(meta)
+    out.push("${t.tr("remoteAccess.sections.addresses.label")}: ${list.len()}\n")
+    for a in list { out.push("- ${a.family} \u{b7} ${t.tr(a.scope_key)}: ${a.url}\n") }
+    out
+}
+
+/// A version or platform name fit for a public issue, or nothing.
+priv fn word(v: Option<str>) -> str {
+    let .Some(w) = v else { return "" }
+    if w.len() > 128 { return "" }
+    for i in 0..w.len() {
+        let c = w.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '.' || c == '_' || c == '-' || c == '+') { return "" }
+    }
+    w.clone()
+}
+
+/// Whether a word of `name` reads as an IPv4 address.
+priv fn holds_address(name: str) -> bool {
+    let digits = ""
+    for i in 0..name.len() + 1 {
+        let c: u8 = if i < name.len() { name.byte(i) } else { ' ' }
+        if (c >= '0' && c <= '9') || c == '.' {
+            digits.push_byte(c)
+            continue
+        }
+        let parts = digits.split(".")
+        if parts.len() == 4 && (parts.all { p => (std.num.parse_u64(p) ?? 256) <= 255 }) { return true }
+        digits = ""
+    }
+    false
+}
+
+/// The new issue page: versions and platforms only, never an address or a path.
+/// `form` says whether the published issue form still takes the fields, when known.
+pub fn bug_link(
+    meta: std.json.Value,
+    opencode: Option<cn.client.settings.opencode_status.OpenCodeStatus>,
+    form: Option<bool>,
+    client: Client,
+) -> str {
+    let server = word(value(meta, "serverVersion"))
+    let ui = word(value(meta, "ui.version"))
+    let version = if server.is_empty() { ui.clone() }
+        else if !ui.is_empty() && server != ui { "$server (UI $ui)" }
+        else { server.clone() }
+    let installed = word(if opencode is .Some(o) { o.current.clone() } else { .None })
+    let running = word(if opencode is .Some(o) { o.running.clone() } else { .None })
+    let engine = if installed.is_empty() { running.clone() }
+        else if !running.is_empty() && installed != running { "$installed (running daemon $running)" }
+        else { installed.clone() }
+    let platform = match value(meta, "system.platform") ?? "" {
+        "win32" | "windows" => "Windows"
+        "darwin" | "macos" => "macOS"
+        "linux" => "Linux"
+        "freebsd" => "FreeBSD"
+        _ => "-"
+    }
+    let os: str = platform.clone()
+    if value(meta, "system.name") is .Some(name) && name.len() <= 128 && plain_name(name) && !holds_address(name) {
+        os = name.clone()
+    }
+    let context = "- Client: ${client.runtime} (${client.platform})\n- UI source: ${word(value(meta, "ui.source"))}\n- Server OS: $os ${word(value(meta, "system.arch"))}"
+    cn.client.settings.info.bug_report_link([version, engine, client.os.clone(), context], form)
+}
+
+priv fn plain_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        // Letters of any script are UTF-8 bytes above 127.
+        if !(c > 127 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == ' ' || c == '(' || c == ')' || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}

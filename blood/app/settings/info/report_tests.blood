@@ -1,0 +1,39 @@
+namespace cn.app.settings.info.report_tests
+
+priv fn meta() -> std.json.Value {
+    let parsed = try std.json.Value.parse(r#"{"serverVersion":"9.0.1","ui":{"version":"9.0.2","source":"fixture"},
+        "host":"192.0.2.10","localUrl":"http://127.0.0.1:3456","remoteUrl":"https://192.0.2.10:3457/path?token=private",
+        "workspaceRoot":"D:/private/project","password":"not-in-either","system":{"name":"Box 10.0.0.7","platform":"win32"},
+        "addresses":[{"ip":"192.0.2.10","family":"ipv4","remoteUrl":"https://192.0.2.10:3457"},
+            {"ip":"192.0.2.11","family":"ipv4","remoteUrl":"https://192.0.2.11:3457"}]}"#)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+priv fn client() -> cn.app.settings.info.Client {
+    cn.app.settings.info.Client { runtime: "desktop", platform: "Windows", os: "Windows" }
+}
+
+test "the copied report and the public issue have different data boundaries" {
+    let t = cn.theme.Theme.built_in("", true, false, false, .En)
+    let local = cn.app.settings.info.report(t, meta(), .None, client(), "2027-01-01T00:00:00Z")
+    assert local.contains("D:/private/project") && local.contains("192.0.2.10:3457")
+    assert !local.contains("token=private") && !local.contains("192.0.2.11") && !local.contains("not-in-either")
+    let issue = cn.app.settings.info.bug_link(meta(), .None, .None, client())
+    assert issue.contains("9.0.1") && issue.contains("9.0.2")
+    assert !issue.contains("192.0.2") && !issue.contains("127.0.0.1") && !issue.contains("private") && !issue.contains("10.0.0.7")
+}
+
+test "only a wildcard host lists every address" {
+    for (host, count, mode) in [
+        ("0.0.0.0", 2u64, "settings.info.connectivity.mode.all"),
+        ("[::]", 2, "settings.info.connectivity.mode.all"),
+        ("192.0.2.11", 1, "settings.info.connectivity.mode.local"),
+        ("127.0.0.1", 0, "settings.info.connectivity.mode.local"),
+    ] {
+        let doc = meta().encode().replace("\"host\":\"192.0.2.10\"", "\"host\":\"$host\"")
+        let parsed = (try std.json.Value.parse(doc)).ok() ?? .Null
+        assert cn.app.settings.info.addresses(parsed).len() == count
+        assert cn.app.settings.info.listening_mode(parsed) == mode
+    }
+}
