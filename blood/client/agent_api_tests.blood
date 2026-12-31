@@ -1,0 +1,233 @@
+namespace cn.client.agent_api
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+fn read_forms(body: str, session: str) -> Vec<Form> {
+    let read = try forms(value(body), session)
+    assert read.is_ok()
+    match move read {
+        .Ok(found) => found,
+        .Err(_) => [],
+    }
+}
+
+fn pending(metadata: str, extra: str) -> Vec<cn.client.agent_permissions.PermissionList> {
+    let body = "{\"data\":[{\"id\":\"p_edit\",\"sessionID\":\"s\",\"action\":\"edit\",\"resources\":[\"a.rs\"]$extra,\"metadata\":$metadata}]}"
+    let read = try cn.client.agent_permissions.parse_page(body, "s")
+    assert read.is_ok()
+    match move read {
+        .Ok(list) => [list],
+        .Err(_) => [],
+    }
+}
+
+fn reply(decision: str, move expected: Option<PermissionReview>) -> Reply {
+    Reply { id: "p_edit", decision: decision.clone(), expected, session: "s" }
+}
+
+fn refusal(r: Reply, queue: [Permission]) -> Option<ControlError> {
+    let checked = try {
+        check_reply(r)?
+        if r.decision != "reject" {
+            if !check_pending(r, queue)? { check_current(r, queue[0])? }
+        }
+    }
+    if checked is .Err(e) { .Some(e) } else { .None }
+}
+
+fn header(call: Call, name: str) -> Option<str> {
+    for h in call.headers {
+        if h.0 == name { return .Some(h.1.clone()) }
+    }
+    .None
+}
+
+test "approval revalidates what was reviewed while denial needs no match" {
+    let lists = pending("{\"diff\":\"-old\\n+new\\n\",\"path\":\"a.rs\"}", "")
+    let queue = lists[0].rows.view_of()
+    let current = queue[0].review()
+    let changed = queue[0].review()
+    changed.diff = .Some(.Source { text: "-old\n+other\n", path: .Some(PermissionDiffPath.of("a.rs")) })
+    assert refusal(reply("once", .None), queue) == .Some(.InvalidReply)
+    assert refusal(reply("always", .Some(changed.clone())), queue) == .Some(.InvalidReply)
+    // The queue predates review v2, so the detail is read before approving.
+    assert try { check_pending(reply("once", .Some(current.clone())), queue)? } is .Ok(true)
+    assert try { check_current(reply("once", .Some(current.clone())), queue[0])? } is .Ok(_)
+    let checked = try check_current(reply("once", .Some(changed.clone())), queue[0])
+    assert match checked { .Err(e) => e == .ReviewChanged, _ => false }
+    assert refusal(reply("reject", .Some(changed)), queue).is_none()
+    let gone = Reply { id: "p_gone", decision: "once", expected: .Some(current.clone()), session: "s" }
+    assert try { let _ = check_pending(gone, queue)? } is .Err(_)
+    let bad = Reply { id: "../x", decision: "reject", session: "s" }
+    assert try { check_reply(bad)? } is .Err(_)
+}
+
+test "a bounded request can be rejected but never approved" {
+    let lists = pending("{}", ",\"message\":123")
+    let queue = lists[0].rows.view_of()
+    assert !queue[0].supported
+    assert try { let _ = check_pending(reply("once", .Some(queue[0].review())), queue)? } is .Err(_)
+    assert try { check_reply(reply("reject", .None))? } is .Ok(_)
+}
+
+test "an approval carries the proof of the protocol the request speaks" {
+    let lists = pending("{\"diff\":\"+ok\\n\",\"path\":\"a.rs\"}", "")
+    let queue = lists[0].rows.view_of()
+    let approve = reply("once", .Some(queue[0].review()))
+    let v1 = try reply_call("http://h/", "ws1", approve, false)
+    let v2 = try reply_call("http://h/", "ws1", approve, true)
+    let no = try reply_call("http://h/", "ws1", reply("reject", .None), true)
+    assert v1.is_ok() && v2.is_ok() && no.is_ok()
+    if v1 is .Ok(call) {
+        assert call.url == "http://h/workspaces/ws1/instance/api/session/s/permission/p_edit/reply"
+        assert call.body == r#"{"decision":"once","message":""}"#
+        assert header(call, "x-codenomad-permission-review") == .Some("v1")
+        assert match header(call, "x-codenomad-permission-diff") { .Some(d) => d.len() == 64, .None => false }
+    }
+    if v2 is .Ok(call) {
+        assert header(call, "x-codenomad-permission-review") == .Some("v2")
+        assert match header(call, "x-codenomad-permission-diff") {
+            .Some(d) => cn.client.agent_permissions.valid_review_proof_v2(d),
+            .None => false,
+        }
+    }
+    if no is .Ok(call) {
+        assert header(call, "x-codenomad-permission-review") == .Some("v1")
+        assert header(call, "x-codenomad-permission-diff").is_none()
+    }
+    assert speaks_review_v2(["v2"]) && !speaks_review_v2(["v2", "v2"]) && !speaks_review_v2([])
+    let deferred = pending("{\"codenomadPatchDeferred\":true}", "")
+    let rows = deferred[0].rows.view_of()
+    assert try { check_reply(reply("once", .Some(rows[0].review())))? } is .Err(_)
+}
+
+fn form(id: str, session: str, metadata: str) -> str {
+    let meta = if metadata.is_empty() { "" } else { ",\"metadata\":$metadata" }
+    "{\"id\":\"$id\",\"sessionID\":\"$session\",\"title\":\"Questions\",\"fields\":[{\"key\":\"q0\",\"type\":\"string\"}]$meta}"
+}
+
+fn tool(message: str, call: str) -> str {
+    "{\"kind\":\"question\",\"tool\":{\"messageID\":\"$message\",\"id\":\"$call\"}}"
+}
+
+test "only a question tool's form is a question" {
+    let asked = read_forms("{\"data\":[${form("a", "s", tool("msg_1", "call_1"))},${form("b", "s", tool("msg_2", "functions.question:0"))}]}", "s")
+    assert asked.len() == 2 && asked[0].is_question() && asked[1].is_question() && !asked[0].infer_websearch
+    assert asked[0].tool == .Some(ToolSource { message: "msg_1", call: "call_1" })
+    let others: Vec<str> = []
+    let metadata = ["", r#"{"tool":{"messageID":"msg_1","id":"call_1"}}"#, r#"{"kind":"question"}"#, tool("bad/msg", "call_1"),
+        tool("msg_1", "   "), tool("msg_1", "call\\n1"), r#"{"kind":"Question","tool":{"messageID":"msg_1","id":"call_1"}}"#,
+        r#"{"kind":"question ","tool":{"messageID":"msg_1","id":"call_1"}}"#, r#"{"kind":true}"#,
+        r#"{"kind":"websearch.provider"}"#]
+    for i in 0u64..10 { others.push(form("f$i", "s", metadata[i])) }
+    let decoded = read_forms("{\"data\":[${std.text.join(others, ",")}]}", "s")
+    assert decoded.len() == 10
+    for f in decoded { assert !f.is_question() && f.infer_websearch == (f.id == "f9") }
+    let global = read_forms("{\"data\":[${form("g", "global", tool("msg_1", "call_1"))}]}", "global")
+    assert !global[0].is_question()
+    for bad in ["{}", "{\"data\":[${form("a", "other", "")}]}", "{\"data\":[${form("a", "s", "")},${form("a", "s", "")}]}",
+        r#"{"data":[{"id":"a","sessionID":"s","title":"t","fields":[]}]}"#] {
+        assert try { let _ = forms(value(bad), "s")? } is .Err(_)
+    }
+}
+
+test "workspace rows name their owner and leave the active session's to its own queue" {
+    let rows = value("[${form("g", "global", tool("msg_1", "call_1"))},${form("o", "ses_other", tool("msg_2", "call_2"))},${form("mine", "ses_active", "")}]")
+    let seen: Set<str> = Set.new<str>()
+    let out: Vec<Form> = []
+    assert workspace_form_rows(rows, "ses_active", true, .None, mut seen, mut out)
+    assert out.len() == 2 && out[0].owner == .Global(.None) && !out[0].is_question()
+    assert out[1].owner == .OtherSession("ses_other") && out[1].is_question()
+}
+
+test "an answer is refused once its question changed kind or fields" {
+    let question = read_forms("{\"data\":[${form("same", "s", tool("msg_1", "call_1"))}]}", "s")
+    let plain = read_forms("{\"data\":[${form("same", "s", "")}]}", "s")
+    let fields = question[0].fields.view_of()
+    assert try { check_answer(question.view_of(), "same", fields, .Some(.Question))? } is .Ok(_)
+    assert try { check_answer(question.view_of(), "same", fields, .None)? } is .Err(_)
+    assert try { check_answer(plain.view_of(), "same", fields, .Some(.Question))? } is .Err(_)
+    assert try { check_answer(plain.view_of(), "same", fields, .None)? } is .Ok(_)
+    assert try { check_answer(plain.view_of(), "same", [], .None)? } is .Err(_)
+    // Member order alone is not a change.
+    assert same_json(value(r#"{"a":1,"b":[2]}"#), value(r#"{"b":[2],"a":1}"#))
+    assert !same_json(value(r#"{"a":1}"#), value(r#"{"a":1,"b":2}"#))
+}
+
+test "form writes go to their owner with its location" {
+    let location = FormLocation { directory: "D:/répo (1)", workspace_id: .Some("wrk") }
+    let call = try answer_call("http://h/", "ws1", "s", "frm", value(r#"{"q0":"A"}"#), .Global(.Some(location.clone())))
+    assert call.is_ok()
+    if call is .Ok(sent) {
+        assert sent.url == "http://h/workspaces/ws1/instance/api/session/global/form/frm/reply"
+        assert sent.body == r#"{"answer":{"q0":"A"}}"#
+        assert header(sent, "x-opencode-directory") == .Some("D%3A%2Fr%C3%A9po%20(1)")
+        assert header(sent, "x-codenomad-location") == .Some("%7B%22directory%22%3A%22D%3A%2Fr%C3%A9po%20(1)%22%2C%22workspaceID%22%3A%22wrk%22%7D")
+    }
+    assert try { let _ = cancel_call("http://h/", "ws1", "s", "frm", .OtherSession("../x"))? } is .Err(_)
+    assert form_reply_outcome(204, []) == .Ok
+    assert form_reply_outcome(422, std.bytes.of_str("  no  ").view_of()) == .ValidationRejected(.Some("no"))
+    assert form_reply_outcome(400, []) == .ValidationRejected(.None)
+    assert form_reply_outcome(500, []) == .Failed
+}
+
+test "only an exact refusal says a session is gone" {
+    assert owner_absence(404, value(r#"{"_tag":"SessionNotFoundError","sessionID":"a"}"#), "a") == .Some(.Deleted)
+    assert owner_absence(404, value(r#"{"_tag":"SessionNotFoundError","sessionID":"b"}"#), "a").is_none()
+    assert owner_absence(404, value(r#"{"error":"session not found"}"#), "a") == .Some(.NotFound)
+    assert owner_absence(404, value(r#"{"error":"Workspace not found"}"#), "a").is_none()
+    assert owner_absence(403, value(r#"{"reason":"session_located_elsewhere"}"#), "a") == .Some(.LocatedElsewhere)
+    assert owner_absence(403, value(r#"{"error":"Forbidden"}"#), "a").is_none()
+}
+
+test "the model catalogue lists enabled models and their variants once" {
+    let reply = value(r#"{"data":[
+        {"id":"m","providerID":"p","name":"M","enabled":true,"cost":[{"input":0,"output":0}],"limit":{"context":200000,"input":0},
+         "variants":[{"id":"default"},{"id":"high","limit":{"input":1000}}]},
+        {"id":"m","providerID":"p","name":"M","enabled":true},
+        {"id":"off","providerID":"p","name":"Off","enabled":false}]}"#)
+    let names: Map<str, str> = Map.new<str, str>()
+    names.insert("p", "Provider")
+    let read = try models(reply, names)
+    assert read.is_ok()
+    if read is .Ok(found) {
+        assert found.len() == 2 && found[0].label == "Provider · M" && found[1].label == "Provider · M · high"
+        assert found[0].included && found[0].reference.encode() == r#"{"id":"m","providerID":"p"}"#
+        assert match found[0].limit { .Some(l) => l.available() == .Some(200000), .None => false }
+        assert match found[1].limit { .Some(l) => l.available() == .Some(1000), .None => false }
+        assert try { offered(found.view_of(), value(r#"{"providerID":"p","id":"m"}"#))? } is .Ok(_)
+        assert try { offered(found.view_of(), value(r#"{"id":"off","providerID":"p"}"#))? } is .Err(_)
+    }
+    for bad in ["{}", r#"{"data":[{"id":"","providerID":"p","name":"n","enabled":true}]}"#] {
+        assert try { let _ = models(value(bad), Map.new<str, str>())? } is .Err(_)
+    }
+}
+
+test "a session record gives the dock its model, agent and state" {
+    let record = value(r#"{"data":{"id":"s","agent":" build ","model":{"id":"m","providerID":"p","variant":"default"},
+        "location":{"directory":"/repo"},"time":{"busy":5,"idle":4}}}"#)
+    let got = session_snapshot(.Some(record.clone()), "s")
+    assert got.session_known && got.running && !got.is_child
+    assert got.agent == .Some("build") && got.directory == .Some("/repo") && got.root_directory == .Some("/repo")
+    assert match got.current { .Some(m) => m.encode() == r#"{"id":"m","providerID":"p"}"#, .None => false }
+    assert !session_snapshot(.None, "s").session_known
+    let idle = value(r#"{"data":{"id":"s","location":{"directory":"/repo/"},"time":{"busy":4,"idle":4}}}"#)
+    assert inactive(value(r#"{"data":{}}"#), idle, "s", "/repo")
+    assert !inactive(value(r#"{"data":{"s":{}}}"#), idle, "s", "/repo")
+    assert !inactive(value(r#"{"data":{}}"#), record, "s", "/repo")
+    assert notifiable("ses_1") && !notifiable("ses_cn_schedule_1")
+    assert notification_title("  ", "ses_1") == "ses_1"
+}
+
+test "server paths compare as the server spells them" {
+    assert same_path(r"D:\CodeNomad\", "d:/codenomad")
+    assert same_path(r"\\Server\Share\Project\", r"\\server/SHARE/project")
+    assert same_path("/project/", "/project")
+    assert !same_path("/Project", "/project") && !same_path(r"/project\child", "/project/child")
+    assert !same_path("//server/share", r"\\server\share") && !same_path("relative", "relative")
+}

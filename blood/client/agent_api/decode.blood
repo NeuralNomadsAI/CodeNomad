@@ -1,0 +1,321 @@
+/// The model catalogue, pending forms and the session record.
+namespace cn.client.agent_api
+
+/// A string of at most `max` bytes.
+fn bounded(v: std.json.Value, key: str, max: u64) -> str fails { ControlError } {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { fail .InvalidString }
+    if text.len() > max { fail .InvalidString }
+    text.clone()
+}
+
+fn price(cost: Option<std.json.Value>, key: str) -> f64 {
+    let .Some(raw) = cost else { return 0.0 }
+    let entry: std.json.Value = if raw.at_view(0) is .Some(first) { first.to_owned() } else { raw.clone() }
+    if entry.get_view(key) is .Some(n) { n.as_f64() ?? 0.0 } else { 0.0 }
+}
+
+fn whole(v: std.json.Value, key: str) -> Option<u64> {
+    let .Some(member) = v.get_view(key) else { return .None }
+    if member.as_u64() is .Some(n) { return .Some(n) }
+    let .Some(n) = member.as_f64() else { return .None }
+    if n >= 0.0 && n <= 9007199254740991.0 && n == n.to_u64().to_f64() { .Some(n.to_u64()) } else { .None }
+}
+
+fn model_limit(v: std.json.Value) -> Option<ModelLimit> {
+    let .Some(limit) = v.get_view("limit") else { return .None }
+    let out = ModelLimit { input: whole(limit, "input"), context: whole(limit, "context"), output: whole(limit, "output") }
+    if out.input.is_some() || out.context.is_some() || out.output.is_some() { .Some(out) } else { .None }
+}
+
+fn reference(id: str, provider: str, variant: Option<str>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", .Str(id.clone()))
+    out.push("providerID", .Str(provider.clone()))
+    if variant is .Some(v) { out.push("variant", .Str(v.clone())) }
+    out.finish()
+}
+
+/// The enabled models and their variants. `provider_names` wins over a row's own provider name.
+pub fn models(reply: std.json.Value, provider_names: Map<str, str>) -> Vec<Model> fails { ControlError } {
+    let .Some(rows) = reply.get_view("data") else { fail .InvalidCatalogue }
+    if !rows.is_array() || rows.len() > 2048 { fail .InvalidCatalogue }
+    let out: Vec<Model> = []
+    let seen: Set<str> = Set.new<str>()
+    let count: u64 = 0
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        if cn.client.apis.flag_of(row, "enabled") != .Some(true) { continue }
+        let id = bounded(row, "id", 512)?
+        let provider = bounded(row, "providerID", 256)?
+        let name = bounded(row, "name", 512)?
+        if id.is_empty() || provider.is_empty() { fail .EmptyModel }
+        let label: str = if provider_names.get_view(provider) is .Some(known) {
+            known.to_owned()
+        } else if cn.client.apis.words_of(row, "providerName") is .Some(named) {
+            named.clone()
+        } else {
+            provider.clone()
+        }
+        let cost: Option<std.json.Value> = if row.get_view("cost") is .Some(c) { .Some(c.to_owned()) } else { .None }
+        let included = price(cost.clone(), "input") == 0.0 && price(cost, "output") == 0.0
+        let limit = model_limit(row)
+        let plain = reference(id, provider, .None)
+        count += 1
+        if seen.insert(plain.encode()) {
+            out.push(Model { reference: plain, label: "$label · $name", included, limit: limit.clone() })
+        }
+        if row.get_view("variants") is .Some(variants) && variants.is_array() && variants.len() <= 32 {
+            for j in 0..variants.len() {
+                let .Some(variant) = variants.at_view(j) else { continue }
+                let v = bounded(variant, "id", 256)?
+                if v == "default" { continue }
+                let own = model_limit(variant)
+                let named = reference(id, provider, .Some(v.clone()))
+                count += 1
+                if seen.insert(named.encode()) {
+                    out.push(Model {
+                        reference: named,
+                        label: "$label · $name · $v",
+                        included,
+                        limit: if own.is_some() { own } else { limit.clone() },
+                    })
+                }
+            }
+        }
+        if count > 4096 { fail .CatalogueBound }
+    }
+    out
+}
+
+/// `id` to display name of `/provider`; nothing for a reply that lists none.
+pub fn provider_names(reply: std.json.Value) -> Map<str, str> {
+    let names: Map<str, str> = Map.new<str, str>()
+    let .Some(rows) = reply.get_view("data") else { return names }
+    if !rows.is_array() || rows.len() > 2048 { return names }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let .Some(id) = cn.client.apis.words_of(row, "id") else { continue }
+        names.insert(id.clone(), cn.client.apis.words_of(row, "name") ?? id.clone())
+    }
+    names
+}
+
+fn location_directory(value: str) -> bool {
+    !value.trim().is_empty() && !value.contains("\0") && value.len() <= 4096
+}
+
+/// The location a workspace read answered for, else the directory that was asked.
+pub fn form_location(value: Option<std.json.Value>, fallback: Option<str>) -> Option<FormLocation> {
+    let own: Option<str> = if value is .Some(v) { cn.client.apis.text_of(v, "directory") } else { .None }
+    let directory = if own is .Some(d) && location_directory(d) {
+        d.clone()
+    } else if fallback is .Some(d) && location_directory(d) {
+        d.clone()
+    } else {
+        return .None
+    }
+    let named: Option<str> = if value is .Some(v) { cn.client.apis.text_of(v, "workspaceID") } else { .None }
+    let workspace_id: Option<str> = if named is .Some(id) && !id.trim().is_empty() && !id.contains("\0") && id.len() <= 256 {
+        .Some(id.clone())
+    } else {
+        .None
+    }
+    .Some(FormLocation { directory, workspace_id })
+}
+
+fn call_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 512 || cn.client.apis.has_control(id) { return false }
+    for c in id.chars() {
+        let code: u32 = c
+        if code == 32 || code == 160 || code == 0x2028 || code == 0x2029 || code == 0x3000 { return false }
+    }
+    true
+}
+
+fn first_member(v: std.json.Value, keys: [str]) -> Option<std.json.Value> {
+    for key in keys {
+        if v.get_view(key) is .Some(found) { return .Some(found.to_owned()) }
+    }
+    .None
+}
+
+fn either_member(a: std.json.Value, a_keys: [str], b: std.json.Value, b_keys: [str]) -> Option<std.json.Value> {
+    let found = first_member(a, a_keys)
+    if found.is_some() { found } else { first_member(b, b_keys) }
+}
+
+fn session_text(v: Option<std.json.Value>) -> Option<str> {
+    let .Some(value) = v else { return .None }
+    let .Some(id) = value.as_str() else { return .None }
+    if cn.client.apis.valid_id(id) { .Some(id.clone()) } else { .None }
+}
+
+/// The `source` member of a row when it names a tool call.
+pub fn tool_source(row: std.json.Value) -> Option<ToolSource> {
+    let source = row.get_view("source")?
+    if cn.client.apis.text_of(source, "type") != .Some("tool") { return .None }
+    let message = cn.client.apis.text_of(source, "messageID")?
+    let call = cn.client.apis.text_of(source, "id")?
+    if !cn.client.apis.valid_id(message) || call.is_empty() || call.len() > 512 { return .None }
+    .Some(ToolSource { message, call })
+}
+
+/// Where a question's metadata says it comes from.
+fn form_tool(row: std.json.Value, metadata: std.json.Value) -> Option<ToolSource> {
+    let source: std.json.Value = if metadata.get_view("tool") is .Some(t) && t.is_object() {
+        t.to_owned()
+    } else if metadata.get_view("source") is .Some(s) && s.is_object() {
+        s.to_owned()
+    } else {
+        std.json.Value.Null
+    }
+    let message_keys = ["messageID", "messageId"]
+    let call_keys = ["id", "callID", "callId"]
+    let message = either_member(source, message_keys, metadata, message_keys)
+    let call = either_member(source, call_keys, metadata, ["callID", "callId"])
+    if session_text(message) is .Some(m) && session_text(call) is .Some(c) {
+        .Some(ToolSource { message: m.clone(), call: c.clone() })
+    } else {
+        tool_source(row)
+    }
+}
+
+fn from_question_tool(metadata: std.json.Value, tool: Option<ToolSource>) -> bool {
+    if tool is .Some(source) && call_id(source.call) { return true }
+    let .Some(named) = metadata.get_view("tool") else { return false }
+    let .Some(message) = cn.client.apis.text_of(named, "messageID") else { return false }
+    let .Some(call) = cn.client.apis.text_of(named, "id") else { return false }
+    cn.client.apis.valid_id(message) && call_id(call)
+}
+
+fn form_row(row: std.json.Value, owner: FormOwner, mut seen: Set<str>) -> Form fails { ControlError } {
+    let id = bounded(row, "id", 256)?
+    let title = bounded(row, "title", 4096)?
+    let .Some(listed) = row.get_view("fields") else { fail .InvalidFields }
+    if !listed.is_array() || listed.len() == 0 || listed.len() > 32 { fail .InvalidFields }
+    if !cn.client.apis.valid_id(id) || !seen.insert(id.clone()) { fail .InvalidIdentity }
+    let fields: Vec<std.json.Value> = []
+    for i in 0..listed.len() {
+        if listed.at_view(i) is .Some(f) { fields.push(f.to_owned()) }
+    }
+    let metadata: std.json.Value = if row.get_view("metadata") is .Some(m) { m.to_owned() } else { std.json.Value.Null }
+    let tool = form_tool(row, metadata)
+    let kind_name = cn.client.apis.text_of(metadata, "kind")
+    let global = if owner is .Global(_) { true } else { false }
+    let question = !global && cn.client.apis.text_of(row, "sessionID") != .Some("global")
+        && kind_name == .Some("question") && from_question_tool(metadata, tool.clone())
+    let kind: Option<FormKind> = if question { .Some(.Question) } else { .None }
+    Form { id, title, fields, tool, kind, infer_websearch: kind_name == .Some("websearch.provider"), owner: owner.clone() }
+}
+
+/// Adds the rows of a workspace read that belong to the global scope or, when asked, to another
+/// session. False when a row was unreadable or did not fit.
+pub fn workspace_form_rows(rows: std.json.Value, active: str, include_others: bool, location: Option<FormLocation>, mut seen: Set<str>, mut out: Vec<Form>) -> bool {
+    // The broker can return 1024 rows, including the active session's separate queue.
+    let complete = rows.len() <= 1024
+    for i in 0..rows.len() {
+        if i >= 1024 { break }
+        let .Some(row) = rows.at_view(i) else { continue }
+        let .Some(session) = cn.client.apis.text_of(row, "sessionID") else {
+            complete = false
+            continue
+        }
+        if !cn.client.apis.valid_id(session) {
+            complete = false
+            continue
+        }
+        let owner = if session == "global" {
+            FormOwner.Global(location.clone())
+        } else if include_others && session != active {
+            FormOwner.OtherSession(session.clone())
+        } else {
+            continue
+        }
+        if out.len() >= MAX_PENDING { return false }
+        match try { form_row(row, owner, mut seen)? } {
+            .Ok(form) => out.push(form),
+            .Err(_) => complete = false,
+        }
+    }
+    complete
+}
+
+/// The pending forms of one session; a row of another refuses the reply.
+pub fn forms(reply: std.json.Value, session: str) -> Vec<Form> fails { ControlError } {
+    let .Some(rows) = reply.get_view("data") else { fail .PendingBound }
+    if !rows.is_array() || rows.len() > MAX_PENDING { fail .PendingBound }
+    let out: Vec<Form> = []
+    let seen: Set<str> = Set.new<str>()
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        if cn.client.apis.text_of(row, "sessionID") != .Some(session.clone()) { fail .ForeignQuestion }
+        out.push(form_row(row, .Session, mut seen)?)
+    }
+    out
+}
+
+fn location_of(record: std.json.Value) -> Option<std.json.Value> {
+    let row = record.get_view("data")?
+    let location = row.get_view("location")?
+    .Some(location.to_owned())
+}
+
+/// The directory the session record names, as sent.
+pub fn session_directory(record: std.json.Value) -> Option<str> {
+    let location = location_of(record)?
+    cn.client.apis.text_of(location, "directory")
+}
+
+/// The directory of a root session outside any workspace.
+pub fn root_directory(record: std.json.Value, id: str) -> Option<str> {
+    let row = record.get_view("data")?
+    if cn.client.apis.text_of(row, "id") != .Some(id.clone()) || !cn.client.apis.absent(row, "parentID") { return .None }
+    let location = row.get_view("location")?
+    let path = cn.client.apis.text_of(location, "directory")?
+    if cn.client.apis.absolute(path) && cn.client.apis.absent(location, "workspaceID") { .Some(path.clone()) } else { .None }
+}
+
+/// What the interruption dock takes from one session read. The server's context usage is read from
+/// the same record by the content area.
+pub struct Snapshot {
+    pub models: Option<Vec<Model>> = .None,
+    pub current: Option<std.json.Value> = .None,
+    pub agent: Option<str> = .None,
+    pub is_child: bool = false,
+    pub directory: Option<str> = .None,
+    pub session_known: bool = false,
+    pub running: bool = false,
+    pub root_directory: Option<str> = .None,
+}
+
+fn clock(row: std.json.Value, key: str) -> f64 {
+    let .Some(time) = row.get_view("time") else { return 0.0 }
+    let .Some(value) = time.get_view(key) else { return 0.0 }
+    value.as_f64() ?? 0.0
+}
+
+/// The session's model; OpenCode can echo an omitted variant as "default".
+fn current_model(row: std.json.Value) -> Option<std.json.Value> {
+    let model = row.get_view("model")?
+    if model.is_null() { return .None }
+    if cn.client.apis.text_of(model, "variant") != .Some("default") { return .Some(model.to_owned()) }
+    let .Object { keys, values } = model else { return .Some(model.to_owned()) }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] != "variant" { out.push(keys[i].clone(), values[i].clone()) }
+    }
+    .Some(out.finish())
+}
+
+/// `record` is the `session/{id}` reply, or nothing when it could not be read.
+pub fn session_snapshot(record: Option<std.json.Value>, id: str) -> Snapshot {
+    let .Some(reply) = record else { return Snapshot {} }
+    let out = Snapshot { session_known: true, root_directory: root_directory(reply, id) }
+    let .Some(row) = reply.get_view("data") else { return out }
+    out.current = current_model(row)
+    if cn.client.apis.words_of(row, "agent") is .Some(agent) && agent.len() <= 256 { out.agent = .Some(agent.clone()) }
+    if session_directory(reply) is .Some(path) && cn.client.apis.absolute(path) { out.directory = .Some(path.clone()) }
+    out.running = clock(row, "busy") > clock(row, "idle")
+    out.is_child = !cn.client.apis.absent(row, "parentID") && cn.client.apis.text_of(row, "parentID") != .Some("")
+    out
+}

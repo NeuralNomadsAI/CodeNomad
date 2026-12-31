@@ -1,0 +1,432 @@
+/// Typed, bounded permission review projections and their v2 proofs, shared by client and server.
+namespace cn.client.agent_permissions
+
+pub const MAX_REVIEW_FIELD_BYTES: u64 = 4096
+pub const MAX_REVIEW_ITEMS: u64 = 64
+pub const MAX_AUTOMATION_NAME_BYTES: u64 = 512
+pub const MAX_TRIGGER_VALUE_BYTES: u64 = 256
+pub const MAX_TRIGGER_TZ_BYTES: u64 = 128
+pub const MAX_AUTOMATION_BODY_BYTES: u64 = 262144
+pub const MAX_AUTOMATION_TOOLS: u64 = 128
+pub const MAX_AUTOMATION_TOOL_BYTES: u64 = 256
+pub const MAX_ARTIFACT_TITLE_BYTES: u64 = 512
+pub const MAX_ARTIFACT_PROVIDER_BYTES: u64 = 256
+pub const MAX_ARTIFACT_DESTINATION_BYTES: u64 = 1024
+
+pub const MAX_RAW_SCALAR_JSON_BYTES: u64 = 16384
+pub const MAX_RAW_TOOLS_JSON_BYTES: u64 = 262144
+pub const MAX_RAW_BODY_JSON_BYTES: u64 = 2097152
+
+pub const REVIEW_V2_HEADER: str = "v2"
+pub const REVIEW_PROOF_PREFIX: str = "v2:"
+
+@derive(Copy, Eq, Show)
+pub enum ArtifactVisibility { Local, Private, Public }
+
+pub fn ArtifactVisibility.key(v: ArtifactVisibility) -> str {
+    match v { .Local => "local", .Private => "private", .Public => "public" }
+}
+
+pub fn ArtifactVisibility.parse(value: str) -> Option<ArtifactVisibility> {
+    match value {
+        "local" => .Some(.Local),
+        "private" => .Some(.Private),
+        "public" => .Some(.Public),
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub enum AutomationTrigger {
+    At { at: str, tz: Option<str> },
+    Every { every: str, tz: Option<str> },
+    Cron { cron: str, tz: Option<str> },
+}
+
+/// The `type` of a trigger, also the name of its value.
+pub fn AutomationTrigger.kind(t: AutomationTrigger) -> str {
+    match t { .At { .. } => "at", .Every { .. } => "every", .Cron { .. } => "cron" }
+}
+
+pub fn AutomationTrigger.value(t: AutomationTrigger) -> str {
+    match t {
+        .At { at, .. } => at.clone(),
+        .Every { every, .. } => every.clone(),
+        .Cron { cron, .. } => cron.clone(),
+    }
+}
+
+pub fn AutomationTrigger.tz(t: AutomationTrigger) -> Option<str> {
+    match t {
+        .At { tz, .. } => tz.clone(),
+        .Every { tz, .. } => tz.clone(),
+        .Cron { tz, .. } => tz.clone(),
+    }
+}
+
+@derive(Eq, Show)
+pub enum AutomationPayload {
+    Command(str),
+    Code { code: str, tools: Vec<str> },
+}
+
+@derive(Eq, Show)
+pub struct AutomationReview {
+    pub name: str,
+    pub trigger: AutomationTrigger,
+    pub payload: AutomationPayload,
+}
+
+@derive(Eq, Show)
+pub struct ArtifactPublishReview {
+    pub title: str,
+    pub provider: str,
+    pub destination: str,
+    pub visibility: ArtifactVisibility,
+}
+
+@derive(Eq, Show)
+pub enum PermissionReviewDetail {
+    Automation(AutomationReview),
+    ArtifactPublish(ArtifactPublishReview),
+    Deferred,
+    Unavailable,
+}
+
+/// The review members of a request's metadata, as raw JSON.
+pub struct RawReview {
+    pub automation: Option<str> = .None,
+    pub unattended: Option<str> = .None,
+    pub trigger: Option<str> = .None,
+    pub command: Option<str> = .None,
+    pub code: Option<str> = .None,
+    pub tools: Option<str> = .None,
+    pub title: Option<str> = .None,
+    pub provider: Option<str> = .None,
+    pub destination: Option<str> = .None,
+    pub visibility: Option<str> = .None,
+    pub has_automation_key: bool = false,
+    pub required_invalid: bool = false,
+    pub deferred: bool = false,
+    pub unavailable: bool = false,
+    pub overflow: bool = false,
+    pub has_duplicate_key: bool = false,
+    pub has_unqualified_key: bool = false,
+}
+
+fn keep(mut slot: Option<str>, raw: str, max: u64, mut overflow: bool, mut duplicate: bool) {
+    if slot.is_some() { duplicate = true }
+    if raw.len() > max {
+        overflow = true
+    } else {
+        slot = .Some(raw.clone())
+    }
+}
+
+pub fn RawReview.capture(mut r: RawReview, key: str, raw: str) {
+    if (key == "automation" || key == "unattended") && raw != "null" { r.has_automation_key = true }
+    let scalar = MAX_RAW_SCALAR_JSON_BYTES
+    match key {
+        "automation" => keep(mut r.automation, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        "unattended" => keep(mut r.unattended, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        "trigger" => keep(mut r.trigger, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        "command" => keep(mut r.command, raw, MAX_RAW_BODY_JSON_BYTES, mut r.overflow, mut r.has_duplicate_key),
+        "code" => keep(mut r.code, raw, MAX_RAW_BODY_JSON_BYTES, mut r.overflow, mut r.has_duplicate_key),
+        "tools" => keep(mut r.tools, raw, MAX_RAW_TOOLS_JSON_BYTES, mut r.overflow, mut r.has_duplicate_key),
+        "title" => keep(mut r.title, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        "provider" => keep(mut r.provider, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        "destination" => keep(mut r.destination, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        "visibility" => keep(mut r.visibility, raw, scalar, mut r.overflow, mut r.has_duplicate_key),
+        _ => if raw != "null" { r.has_unqualified_key = true },
+    }
+}
+
+fn non_null(raw: Option<str>) -> bool {
+    if raw is .Some(text) { text != "null" } else { false }
+}
+
+pub fn RawReview.has_automation_marker(r: RawReview) -> bool {
+    r.has_automation_key || non_null(r.unattended.clone()) || non_null(r.automation.clone())
+}
+
+/// Whether a reply to this request must carry a review proof.
+pub fn RawReview.is_guarded(r: RawReview, action: str) -> bool {
+    action == "artifact_publish" || r.has_automation_marker()
+}
+
+pub fn RawReview.detail(r: RawReview, action: str, resources: [str], save: [str], metadata_is_object: bool) -> Option<PermissionReviewDetail> {
+    if r.unavailable { return .Some(.Unavailable) }
+    if r.deferred { return .Some(.Deferred) }
+    let artifact = action == "artifact_publish"
+    let automation = metadata_is_object && r.has_automation_marker()
+    if !artifact && !automation { return .None }
+    if !metadata_is_object || (artifact && automation) || r.overflow || r.has_duplicate_key
+        || r.has_unqualified_key || r.required_invalid {
+        return .Some(.Unavailable)
+    }
+    if automation {
+        if automation_of(r) is .Some(review) { return .Some(.Automation(review.clone())) }
+    } else if artifact_of(r, resources, save) is .Some(review) {
+        return .Some(.ArtifactPublish(review.clone()))
+    }
+    .Some(.Unavailable)
+}
+
+fn string_of(raw: Option<str>) -> Option<str> {
+    let .Some(text) = raw else { return .None }
+    json_string(text)
+}
+
+fn single_line(text: str, max: u64) -> bool {
+    !text.trim().is_empty() && text.len() <= max && !cn.client.apis.has_control(text)
+}
+
+fn token(text: str, max: u64) -> bool {
+    if text.is_empty() || text.len() > max || cn.client.apis.has_control(text) { return false }
+    for c in text.chars() {
+        let code: u32 = c
+        if code == 32 || code == 160 || code == 0x1680 || (code >= 0x2000 && code <= 0x200a)
+            || code == 0x2028 || code == 0x2029 || code == 0x202f || code == 0x205f || code == 0x3000 {
+            return false
+        }
+    }
+    true
+}
+
+fn body(text: str) -> bool {
+    !text.trim().is_empty() && text.len() <= MAX_AUTOMATION_BODY_BYTES && !text.contains("\0")
+}
+
+fn automation_of(r: RawReview) -> Option<AutomationReview> {
+    if non_null(r.title.clone()) || non_null(r.provider.clone()) || non_null(r.destination.clone())
+        || non_null(r.visibility.clone()) {
+        return .None
+    }
+    if r.unattended != .Some("true") { return .None }
+    let name = string_of(r.automation.clone())?
+    if !single_line(name, MAX_AUTOMATION_NAME_BYTES) { return .None }
+    let trigger = trigger_of(r.trigger.clone()?)?
+    let has_command = non_null(r.command.clone())
+    let has_code = non_null(r.code.clone())
+    let has_tools = non_null(r.tools.clone())
+    let payload = if has_command && !has_code && !has_tools {
+        let command = string_of(r.command.clone())?
+        if !body(command) { return .None }
+        AutomationPayload.Command(command)
+    } else if !has_command && has_code && has_tools {
+        let code = string_of(r.code.clone())?
+        if !body(code) { return .None }
+        let tools = tools_of(r.tools.clone()?)?
+        AutomationPayload.Code { code, tools }
+    } else {
+        return .None
+    }
+    .Some(AutomationReview { name, trigger, payload })
+}
+
+fn artifact_of(r: RawReview, resources: [str], save: [str]) -> Option<ArtifactPublishReview> {
+    if non_null(r.automation.clone()) || non_null(r.unattended.clone()) || non_null(r.trigger.clone())
+        || non_null(r.command.clone()) || non_null(r.code.clone()) || non_null(r.tools.clone()) {
+        return .None
+    }
+    let title = string_of(r.title.clone())?
+    let provider = string_of(r.provider.clone())?
+    let destination = string_of(r.destination.clone())?
+    let visibility = ArtifactVisibility.parse(string_of(r.visibility.clone())?)?
+    if !single_line(title, MAX_ARTIFACT_TITLE_BYTES) || !token(provider, MAX_ARTIFACT_PROVIDER_BYTES)
+        || !single_line(destination, MAX_ARTIFACT_DESTINATION_BYTES) {
+        return .None
+    }
+    let expected = "$destination:${visibility.key()}"
+    if resources.len() != 1 || resources[0] != expected { return .None }
+    if save.len() > 1 || (save.len() == 1 && save[0] != expected) { return .None }
+    .Some(ArtifactPublishReview { title, provider, destination, visibility })
+}
+
+/// `{type, at|every|cron, tz?}` with exactly the value its type names and no other member.
+fn trigger_of(raw: str) -> Option<AutomationTrigger> {
+    let parsed = try std.json.Value.parse(raw)
+    let .Some(value) = parsed.ok() else { return .None }
+    let .Object { keys, values } = value else { return .None }
+    let seen: Set<str> = Set.new<str>()
+    let kind: Option<str> = .None
+    let named: Vec<(str, str)> = []
+    let tz: Option<str> = .None
+    let fields = std.json.Cursor.new(raw)
+    while true {
+        let .Ok(next) = try fields.next_field() else { return .None }
+        let .Some(f) = next else { break }
+        let key = (try f.key_str()).ok()?
+        if !seen.insert(key.clone()) { return .None }
+        let text = (try f.value.raw()).ok()?
+        let text_raw = std.bytes.to_str(text) ?? ""
+        let absent = text_raw == "null"
+        let string = json_string(text_raw)
+        if key == "type" {
+            if string.is_none() { return .None }
+            kind = string
+        } else if key == "at" || key == "every" || key == "cron" {
+            if !absent { named.push((key.clone(), string?)) }
+        } else if key == "tz" {
+            if !absent {
+                let zone = string?
+                if !token(zone, MAX_TRIGGER_TZ_BYTES) { return .None }
+                tz = .Some(zone)
+            }
+        } else {
+            return .None
+        }
+    }
+    let tag = kind?
+    if named.len() != 1 || named[0].0 != tag || !single_line(named[0].1, MAX_TRIGGER_VALUE_BYTES) {
+        return .None
+    }
+    let at = named[0].1.clone()
+    match tag {
+        "at" => .Some(.At { at, tz }),
+        "every" => .Some(.Every { every: at, tz }),
+        "cron" => .Some(.Cron { cron: at, tz }),
+        _ => .None,
+    }
+}
+
+fn tools_of(raw: str) -> Option<Vec<str>> {
+    if !raw.starts_with("[") { return .None }
+    let out: Vec<str> = []
+    let items = std.json.Cursor.new(raw)
+    while true {
+        let step = try items.next_elem()
+        let .Some(next) = step.ok() else { return .None }
+        let .Some(item) = next else { break }
+        let text = std.bytes.to_str((try item.raw()).ok()?) ?? ""
+        let tool = json_string(text)?
+        if out.len() >= MAX_AUTOMATION_TOOLS || !token(tool, MAX_AUTOMATION_TOOL_BYTES) { return .None }
+        out.push(tool)
+    }
+    .Some(out)
+}
+
+pub fn valid_review_proof_v2(value: str) -> bool {
+    if value.len() != 67 || !value.starts_with(REVIEW_PROOF_PREFIX) { return false }
+    let hex: str = value[3..value.len()].clone()
+    std.enc.is_lower_hex(hex)
+}
+
+// Every value is length-prefixed with eight big-endian bytes, so that no two reviews collide.
+fn count_into(mut out: std.bytes.Bytes, n: u64) {
+    let shift: u64 = 64
+    while shift > 0 {
+        shift -= 8
+        out.push_byte((n >> shift).to_u8())
+    }
+}
+
+fn text_into(mut out: std.bytes.Bytes, value: str) {
+    count_into(mut out, value.len())
+    out.push_str(value)
+}
+
+fn list_into(mut out: std.bytes.Bytes, items: [str]) {
+    count_into(mut out, items.len())
+    for item in items { text_into(mut out, item) }
+}
+
+/// The proof that a reply answers exactly the request the user reviewed.
+pub fn review_proof_v2(session: str, request: str, action: str, resources: [str], save: [str], diff: str, detail: Option<PermissionReviewDetail>) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    text_into(mut out, "codenomad-permission-review-v2")
+    text_into(mut out, session)
+    text_into(mut out, request)
+    text_into(mut out, action)
+    list_into(mut out, resources)
+    list_into(mut out, save)
+    text_into(mut out, diff)
+    if detail is .Some(review) {
+        match review {
+            .Automation(automation) => {
+                out.push_byte(1)
+                text_into(mut out, automation.name)
+                let tag: u8 = match automation.trigger { .At { .. } => 1, .Every { .. } => 2, .Cron { .. } => 3 }
+                out.push_byte(tag)
+                text_into(mut out, automation.trigger.value())
+                if automation.trigger.tz() is .Some(zone) {
+                    out.push_byte(1)
+                    text_into(mut out, zone)
+                } else {
+                    out.push_byte(0)
+                }
+                match automation.payload {
+                    .Command(command) => {
+                        out.push_byte(1)
+                        text_into(mut out, command)
+                    },
+                    .Code { code, tools } => {
+                        out.push_byte(2)
+                        text_into(mut out, code)
+                        list_into(mut out, tools.view_of())
+                    },
+                }
+            },
+            .ArtifactPublish(artifact) => {
+                out.push_byte(2)
+                text_into(mut out, artifact.title)
+                text_into(mut out, artifact.provider)
+                text_into(mut out, artifact.destination)
+                text_into(mut out, artifact.visibility.key())
+            },
+            .Deferred | .Unavailable => return .None,
+        }
+    } else {
+        out.push_byte(0)
+    }
+    let hex = std.enc.hex_32(std.crypto.sha256(out.into_vec().view_of()))
+    .Some("$REVIEW_PROOF_PREFIX$hex")
+}
+
+/// Writes a projection back into a request's metadata, for the relay.
+pub fn insert_detail_fields(mut out: std.json.ObjectBuilder, detail: Option<PermissionReviewDetail>) {
+    let .Some(review) = detail else { return }
+    match review {
+        .Automation(automation) => {
+            out.push("automation", .Str(automation.name.clone()))
+            out.push("unattended", .Bool(true))
+            let trigger = std.json.object()
+            trigger.push("type", .Str(automation.trigger.kind()))
+            trigger.push(automation.trigger.kind(), .Str(automation.trigger.value()))
+            if automation.trigger.tz() is .Some(zone) { trigger.push("tz", .Str(zone.clone())) }
+            out.push("trigger", trigger.finish())
+            match automation.payload {
+                .Command(command) => out.push("command", .Str(command.clone())),
+                .Code { code, tools } => {
+                    out.push("code", .Str(code.clone()))
+                    let list = std.buf.new<std.json.Value>()
+                    for tool in tools { list.push(.Str(tool.clone())) }
+                    out.push("tools", .List(list))
+                },
+            }
+        },
+        .ArtifactPublish(artifact) => {
+            out.push("title", .Str(artifact.title.clone()))
+            out.push("provider", .Str(artifact.provider.clone()))
+            out.push("destination", .Str(artifact.destination.clone()))
+            out.push("visibility", .Str(artifact.visibility.key()))
+        },
+        .Deferred => out.push("codenomadReviewDeferred", .Bool(true)),
+        .Unavailable => out.push("codenomadReviewUnavailable", .Bool(true)),
+    }
+}
+
+/// A list of at most 64 strings of at most 4096 bytes, or `[]` for an absent one that may be.
+pub fn bounded_strings(value: Option<std.json.Value>, allow_absent: bool) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let present = if value is .Some(v) { !v.is_null() } else { false }
+    if !present { return if allow_absent { .Some(out) } else { .None } }
+    let v = value?
+    if !v.is_array() || v.len() > MAX_REVIEW_ITEMS { return .None }
+    for i in 0..v.len() {
+        let text = v.at_view(i)?.as_str()?
+        if text.len() > MAX_REVIEW_FIELD_BYTES { return .None }
+        out.push(text)
+    }
+    .Some(out)
+}

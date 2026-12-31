@@ -1,0 +1,463 @@
+/// Bounded projection of the native `/session/{id}/permission` responses.
+namespace cn.client.agent_permissions
+
+const MAX_PERMISSIONS: u64 = 128
+const MAX_DIFF_BYTES: u64 = 33554432
+/// Keeps one display page per pending request after the large-patch budget is spent.
+const SINGLE_PAGE_BYTES: u64 = 3 * cn.client.agent_api.DIFF_PAGE_UNITS
+/// Hard wire ceiling of a permission read, and so of one selected patch.
+pub const STREAM_MAX_BYTES: u64 = 134217728
+
+@derive(Copy, Eq, Show)
+pub enum PermissionsError {
+    Invalid,
+    Foreign,
+    UnexpectedDetail,
+}
+
+pub struct PermissionList {
+    pub rows: Vec<cn.client.agent_api.Permission> = [],
+    /// Omitted requests may still be pending; only the returned rows are confirmed.
+    pub truncated: bool = false,
+}
+
+/// The longest prefix of `value` within `max` bytes that ends on a character, and whether it was cut.
+pub fn truncate_utf8(value: str, max: u64) -> (str, bool) {
+    if value.len() <= max { return (value.clone(), false) }
+    let end = max
+    while end > 0 && !value.is_char_boundary(end) { end -= 1 }
+    (value[0..end].clone(), true)
+}
+
+/// The text of a raw JSON string; nothing when `raw` is another value or holds a lone surrogate.
+pub fn json_string(raw: str) -> Option<str> {
+    if !raw.starts_with("\"") { return .None }
+    let pull = std.json.Pull.with_surrogates(raw, .Reject)
+    (try pull.read_str()).ok()
+}
+
+/// Whether a patch shows anything: more than blanks and byte order marks.
+pub fn nonempty(text: str) -> bool {
+    for c in text.chars() {
+        let code: u32 = c
+        let blank = (code >= 9 && code <= 13) || code == 32 || code == 160 || code == 0x1680
+            || (code >= 0x2000 && code <= 0x200a) || code == 0x2028 || code == 0x2029
+            || code == 0x202f || code == 0x205f || code == 0x3000 || code == 0xfeff
+        if !blank { return true }
+    }
+    false
+}
+
+/// The patch of `metadata.files`, as raw JSON: one file keeps its path, several are joined under
+/// `Index:` lines. Fails on a patch or path that is not sound text.
+pub fn files_patch(files: str) -> Option<(str, Option<str>)> fails { PermissionsError, std.json.Bad } {
+    if !files.starts_with("[") { return .None }
+    let patches: Vec<(str, Option<str>)> = []
+    let rows = std.json.Cursor.new(files)
+    while rows.next_elem()? is .Some(row) {
+        if row.kind()? != .Object { continue }
+        let patch = member(row, "patch")?
+        if !patch.starts_with("\"") { continue }
+        let .Some(text) = json_string(patch) else { fail .Invalid }
+        if !nonempty(text) { continue }
+        let file = member(row, "file")?
+        let path: Option<str> = if file.starts_with("\"") {
+            let .Some(name) = json_string(file) else { fail .Invalid }
+            .Some(name)
+        } else {
+            .None
+        }
+        patches.push((text, path))
+    }
+    if patches.len() == 0 { return .None }
+    if patches.len() == 1 { return .Some(patches[0].clone()) }
+    let combined = ""
+    for patch in patches {
+        if patch.1 is .Some(path) {
+            combined.push("Index: ")
+            combined.push(std.json.Value.Str(path.clone()).encode())
+            combined.push("\n")
+        }
+        combined.push(patch.0)
+        combined.push("\n")
+    }
+    .Some((combined, .None))
+}
+
+/// The raw JSON of an object's member, the last one when repeated; empty when absent.
+fn member(object: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let found = ""
+    let fields = object.clone()
+    while fields.next_field()? is .Some(f) {
+        if f.key_str()? == key { found = text_of_raw(f.value.raw()?) }
+    }
+    found
+}
+
+fn text_of_raw(raw: [u8]) -> str {
+    std.bytes.to_str(raw) ?? ""
+}
+
+/// The whole body as one JSON value, with nothing after it, ready for a cursor.
+fn document(body: str) -> str fails { PermissionsError } {
+    let parsed = try std.json.Value.parse(body)
+    if parsed is .Err(_) { fail .Invalid }
+    body.trim().clone()
+}
+
+/// `{ "data": [rows] }` of one session; a row of another session refuses the whole page.
+pub fn parse_page(body: str, session: str) -> PermissionList fails { PermissionsError } {
+    let text = document(body)?
+    try {
+        let root = std.json.Cursor.new(text)
+        if root.kind()? != .Object { fail .Invalid }
+        let data = member(root, "data")?
+        if data == "" { fail .Invalid }
+        rows_of(data, .Some(session.clone()), .None)?
+    } catch {
+        std.json.Bad { .. } => fail .Invalid,
+        e => fail e,
+    }
+}
+
+/// The permissions of a workspace scan: every session's but `active`, whose queue has its own read
+/// and must not spend these budgets.
+pub fn parse_external(rows: str, active: str) -> PermissionList fails { PermissionsError } {
+    let text = document(rows)?
+    try { rows_of(text, .None, .Some(active.clone()))? } catch {
+        std.json.Bad { .. } => fail .Invalid,
+        e => fail e,
+    }
+}
+
+/// `{ "data": row }` of one selected request.
+pub fn parse_detail(body: str, session: str, id: str) -> cn.client.agent_api.Permission fails { PermissionsError } {
+    let text = document(body)?
+    try {
+        let root = std.json.Cursor.new(text)
+        if root.kind()? != .Object { fail .UnexpectedDetail }
+        let data = ""
+        let fields = root.clone()
+        while fields.next_field()? is .Some(f) {
+            if data == "" && f.key_str()? == "data" { data = text_of_raw(f.value.raw()?) }
+        }
+        if data == "" { fail .UnexpectedDetail }
+        let row = row_of(std.json.Cursor.new(data), .Some(session.clone()), false, STREAM_MAX_BYTES)?
+        match move row {
+            .Entry(permission) if permission.id == id => permission,
+            _ => fail .UnexpectedDetail,
+        }
+    } catch {
+        std.json.Bad { .. } => fail .Invalid,
+        e => fail e,
+    }
+}
+
+fn rows_of(data: str, session: Option<str>, skipped: Option<str>) -> PermissionList fails { PermissionsError, std.json.Bad } {
+    let root = std.json.Cursor.new(data)
+    if root.kind()? != .Array { fail .Invalid }
+    let out: Vec<cn.client.agent_api.Permission> = []
+    let truncated = false
+    let seen: Map<str, u64> = Map.new<str, u64>()
+    let budget = MAX_DIFF_BYTES
+    while root.next_elem()? is .Some(element) {
+        if skipped is .Some(active) && element.kind()? == .Object
+            && json_string(member(element, "sessionID")?) == .Some(active.clone()) {
+            continue
+        }
+        let allowed = if budget > SINGLE_PAGE_BYTES { budget } else { SINGLE_PAGE_BYTES }
+        let outcome = row_of(element, session.clone(), out.len() >= MAX_PERMISSIONS, allowed)?
+        match move outcome {
+            .Skip => {},
+            .IdOnly(id) => {
+                if seen.get_view(id) is .Some(at) {
+                    out[at].supported = false
+                } else {
+                    truncated = true
+                }
+            },
+            .Entry(permission) => {
+                if seen.get_view(permission.id) is .Some(at) {
+                    out[at].supported = false
+                    continue
+                }
+                if permission.diff is .Some(diff) && diff is .Source { text, .. } {
+                    budget = if budget > text.len() { budget - text.len() } else { 0 }
+                }
+                seen.insert(permission.id.clone(), out.len())
+                out.push(permission)
+            },
+        }
+    }
+    PermissionList { rows: out, truncated }
+}
+
+enum Row {
+    Skip,
+    IdOnly(str),
+    Entry(cn.client.agent_api.Permission),
+}
+
+/// A string cut at the field limit; anything else is empty and marks the request as unreviewable.
+fn field_text(value: std.json.Cursor, null_is_ok: bool) -> (str, bool) fails { std.json.Bad } {
+    match value.kind()? {
+        .Str => truncate_utf8(value.as_str()?, MAX_REVIEW_FIELD_BYTES),
+        .Null => ("", !null_is_ok),
+        _ => ("", true),
+    }
+}
+
+/// At most 64 bounded strings, and whether anything was cut or refused.
+fn field_texts(value: std.json.Cursor, null_is_ok: bool) -> (Vec<str>, bool) fails { std.json.Bad } {
+    let items: Vec<str> = []
+    let kind = value.kind()?
+    if kind != .Array { return (items, !(null_is_ok && kind == .Null)) }
+    let bounded = false
+    let count: u64 = 0
+    let list = value.clone()
+    while list.next_elem()? is .Some(item) {
+        count += 1
+        if count > MAX_REVIEW_ITEMS || item.kind()? != .Str {
+            bounded = true
+            continue
+        }
+        let (text, cut) = truncate_utf8(item.as_str()?, MAX_REVIEW_FIELD_BYTES)
+        bounded = bounded || cut
+        items.push(text)
+    }
+    (items, bounded)
+}
+
+fn id_of(value: std.json.Cursor) -> Option<str> fails { std.json.Bad } {
+    if value.kind()? != .Str { return .None }
+    let id = value.as_str()?
+    if cn.client.apis.valid_id(id) { .Some(id) } else { .None }
+}
+
+/// A call id named by the request: absent, unusable, or the id itself.
+enum CallId {
+    Absent,
+    Invalid,
+    Valid(str),
+}
+
+fn call_id(value: std.json.Cursor) -> CallId fails { std.json.Bad } {
+    if id_of(value)? is .Some(id) { .Valid(id.clone()) } else { .Invalid }
+}
+
+struct Metadata {
+    is_object: bool = false,
+    part_upper: CallId = .Absent,
+    part_camel: CallId = .Absent,
+    diff: Option<cn.client.agent_api.PermissionDiff> = .None,
+    /// `filePath` then `path`: `.Some(.None)` is a name that is not sound text.
+    file_path: Option<Option<str>> = .None,
+    path: Option<Option<str>> = .None,
+    review: RawReview = .{},
+}
+
+fn metadata_of(value: std.json.Cursor, diff_budget: u64) -> Metadata fails { std.json.Bad } {
+    let out = Metadata {}
+    if value.kind()? != .Object { return out }
+    out.is_object = true
+    let files = ""
+    let fields = value.clone()
+    while fields.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        let raw = text_of_raw(f.value.raw()?)
+        match key {
+            "partID" => out.part_upper = call_id(f.value)?,
+            "partId" => out.part_camel = call_id(f.value)?,
+            "diff" => out.diff = if !raw.starts_with("\"") {
+                .None
+            } else {
+                match json_string(raw) {
+                    .None => .Some(.Unavailable),
+                    .Some(text) if !nonempty(text) => .None,
+                    .Some(text) if text.len() <= diff_budget => .Some(.Source { text: text.clone(), path: .None }),
+                    .Some(_) => .Some(.Deferred),
+                }
+            },
+            "files" => files = raw,
+            "codenomadPatchDeferred" => if raw == "true" { out.diff = .Some(.Deferred) },
+            "codenomadReviewDeferred" => if raw == "true" { out.review.deferred = true },
+            "codenomadReviewUnavailable" => if raw == "true" { out.review.unavailable = true },
+            "required" => {
+                let kind = f.value.kind()?
+                if kind != .Null && kind != .Bool { out.review.required_invalid = true }
+            },
+            "automation" | "unattended" | "trigger" | "command" | "code" | "tools"
+            | "title" | "provider" | "destination" | "visibility" => out.review.capture(key, raw),
+            "filePath" => out.file_path = path_name(raw),
+            "path" => out.path = path_name(raw),
+            _ => if raw != "null" { out.review.has_unqualified_key = true },
+        }
+    }
+    if out.diff.is_none() && files != "" {
+        let patched: Option<Option<(str, Option<str>)>> = try files_patch(files)
+        if patched is .Some(patch) {
+            if patch is .Some((text, path)) {
+                if text.len() <= diff_budget {
+                    out.file_path = .None
+                    out.path = .None
+                    let named: Option<cn.client.agent_api.PermissionDiffPath> = if path is .Some(p) {
+                        .Some(cn.client.agent_api.PermissionDiffPath.of(p))
+                    } else {
+                        .None
+                    }
+                    out.diff = .Some(.Source { text: text.clone(), path: named })
+                } else {
+                    out.diff = .Some(.Deferred)
+                }
+            }
+        } else {
+            out.diff = .Some(.Unavailable)
+        }
+    }
+    out
+}
+
+fn path_name(raw: str) -> Option<Option<str>> {
+    if raw.starts_with("\"") { .Some(json_string(raw)) } else { .None }
+}
+
+struct Origin {
+    is_tool: bool = false,
+    message: Option<str> = .None,
+    id: CallId = .Absent,
+    /// The call id as sent, kept for tool sources whose ids are not session-like.
+    raw_id: Option<str> = .None,
+}
+
+fn origin_of(value: std.json.Cursor) -> Origin fails { std.json.Bad } {
+    let out = Origin {}
+    if value.kind()? != .Object { return out }
+    let fields = value.clone()
+    while fields.next_field()? is .Some(f) {
+        match f.key_str()? {
+            "type" => out.is_tool = f.value.kind()? == .Str && f.value.as_str()? == "tool",
+            "messageID" => out.message = id_of(f.value)?,
+            "id" => {
+                out.id = call_id(f.value)?
+                out.raw_id = if f.value.kind()? == .Str {
+                    let text = f.value.as_str()?
+                    if !text.is_empty() && text.len() <= 512 { .Some(text) } else { .None }
+                } else {
+                    .None
+                }
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+fn first_named(move a: CallId, move b: CallId) -> CallId {
+    match a { .Absent => b, _ => a }
+}
+
+fn row_of(row: std.json.Cursor, expected: Option<str>, capped: bool, diff_budget: u64) -> Row fails { PermissionsError, std.json.Bad } {
+    if row.kind()? != .Object { return .Skip }
+    let session: Option<str> = .None
+    let id: Option<str> = .None
+    let action: (str, bool) = ("", true)
+    let resources: Vec<str> = []
+    let resources_cut = true
+    let save: Vec<str> = []
+    let save_cut = false
+    let message: (str, bool) = ("", false)
+    let part_upper = CallId.Absent
+    let part_camel = CallId.Absent
+    let metadata = Metadata {}
+    let origin = Origin {}
+    let fields = row.clone()
+    while fields.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        if key == "sessionID" {
+            if expected is .Some(want) {
+                if f.value.kind()? != .Str || f.value.as_str()? != want { fail .Foreign }
+                session = .Some(want.clone())
+            } else {
+                session = id_of(f.value)?
+                if session == .Some("global") { session = .None }
+            }
+            continue
+        }
+        if key == "id" {
+            id = id_of(f.value)?
+            continue
+        }
+        if capped { continue }
+        match key {
+            "action" => action = field_text(f.value, false)?,
+            "resources" => {
+                let (items, cut) = field_texts(f.value, false)?
+                resources = items
+                resources_cut = cut
+            },
+            "save" => {
+                let (items, cut) = field_texts(f.value, true)?
+                save = items
+                save_cut = cut
+            },
+            "message" => message = field_text(f.value, true)?,
+            "partID" => part_upper = call_id(f.value)?,
+            "partId" => part_camel = call_id(f.value)?,
+            "metadata" => metadata = metadata_of(f.value, diff_budget)?,
+            "source" => origin = origin_of(f.value)?,
+            _ => {},
+        }
+    }
+    let .Some(session_id) = session else {
+        if expected.is_some() { fail .Foreign }
+        return .Skip
+    }
+    let .Some(id_text) = id else { return .Skip }
+    if capped { return .IdOnly(id_text.clone()) }
+
+    let bounded = action.1 || resources_cut || save_cut || message.1
+    let can_save = !save_cut && save.view_of().any({ s => !s.trim().is_empty() })
+    let slot = first_named(move part_upper,
+        first_named(move part_camel,
+            first_named(move metadata.part_upper,
+                first_named(move metadata.part_camel, move origin.id))))
+    let tool: Option<cn.client.agent_api.ToolSource> = if origin.message is .Some(msg) {
+        if slot is .Valid(call) {
+            .Some(cn.client.agent_api.ToolSource { message: msg.clone(), call: call.clone() })
+        } else if origin.is_tool && origin.raw_id is .Some(call) {
+            .Some(cn.client.agent_api.ToolSource { message: msg.clone(), call: call.clone() })
+        } else {
+            .None
+        }
+    } else {
+        .None
+    }
+
+    let named = if metadata.file_path.is_some() { metadata.file_path.clone() } else { metadata.path.clone() }
+    let diff = metadata.diff.clone()
+    if diff is .Some(current) && current is .Source { text, path } {
+        if named is .Some(name) && name.is_none() {
+            diff = .Some(.Unavailable)
+        } else if path.is_none() && named is .Some(name) && name is .Some(file) {
+            diff = .Some(.Source { text: text.clone(), path: .Some(cn.client.agent_api.PermissionDiffPath.of(file)) })
+        }
+    }
+    let detail = metadata.review.detail(action.0, resources.view_of(), save.view_of(), metadata.is_object)
+    if bounded && detail.is_some() { detail = .Some(.Unavailable) }
+    let unreadable = if diff is .Some(current) { current is .Unavailable } else { false }
+    let unreviewable = if detail is .Some(current) { current is .Unavailable } else { false }
+    .Entry(cn.client.agent_api.Permission {
+        id: id_text.clone(),
+        session_id: session_id.clone(),
+        action: action.0.clone(),
+        resources,
+        save,
+        message: message.0.clone(),
+        supported: !bounded && !unreadable && !unreviewable,
+        can_save,
+        tool,
+        diff,
+        detail,
+        review_v2: false,
+    })
+}

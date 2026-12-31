@@ -1,0 +1,243 @@
+namespace cn.client.agent_permissions
+
+// A fixture that does not parse traps, so that it cannot pass for a refusal.
+fn page(body: str, session: str) -> Vec<cn.client.agent_api.Permission> {
+    let read = try parse_page(body, session)
+    assert read.is_ok()
+    match move read {
+        .Ok(list) => list.rows,
+        .Err(_) => [],
+    }
+}
+
+fn refused(body: str, session: str) -> Option<PermissionsError> {
+    let read = try parse_page(body, session)
+    if read is .Err(e) { .Some(e) } else { .None }
+}
+
+fn envelope(rows: Vec<str>) -> str {
+    let joined = std.text.join(rows.clone(), ",")
+    "{\"data\":[$joined]}"
+}
+
+fn row(id: str, session: str, action: str, rest: str) -> str {
+    let comma = if rest.is_empty() { "" } else { "," }
+    "{\"id\":\"$id\",\"sessionID\":\"$session\",\"action\":\"$action\"$comma$rest}"
+}
+
+fn run(ch: str, n: u64) -> str {
+    let out = ""
+    for i in 0..n { out.push(ch) }
+    out
+}
+
+fn resources(n: u64) -> str {
+    let items: Vec<str> = []
+    for i in 0..n { items.push("\"file_$i.rs\"") }
+    let joined = std.text.join(items, ",")
+    "\"resources\":[$joined]"
+}
+
+test "oversized or malformed fields are cut at a character and leave only approval refused" {
+    let long_action = "${run("a", 4094)}🦀tail"
+    let long_resource = "${run("b", 4095)}€tail"
+    let long_message = "${run("é", 2047)}🦀extra"
+    let rows: Vec<str> = [
+        "42",
+        row("", "ses_1", "bash", "\"resources\":[]"),
+        row("../bad", "ses_1", "bash", "\"resources\":[]"),
+        row("perm_valid", "ses_1", "bash", "\"resources\":[\"git status\"],\"message\":\"ok\""),
+        row("perm_dup", "ses_1", "read", "\"resources\":[\"a.txt\"]"),
+        row("perm_dup", "ses_1", "bash", "\"resources\":[\"rm -rf /\"]"),
+        row("perm_action", "ses_1", long_action, "\"resources\":[\"cmd\"]"),
+        row("perm_res_bytes", "ses_1", "bash", "\"resources\":[\"$long_resource\"]"),
+        row("perm_res_count", "ses_1", "read", resources(80)),
+        row("perm_msg", "ses_1", "bash", "\"resources\":[\"ls\"],\"message\":\"$long_message\""),
+        "{\"id\":\"perm_bad_fields\",\"sessionID\":\"ses_1\",\"action\":123,\"resources\":\"not-array\",\"message\":false}",
+        row("perm_mixed_res", "ses_1", "edit", "\"resources\":[\"a.rs\",99,\"b.rs\"]"),
+    ]
+    let got = page(envelope(rows), "ses_1")
+    let ids: Vec<str> = []
+    let supported: Vec<bool> = []
+    for p in got {
+        ids.push(p.id.clone())
+        supported.push(p.supported)
+    }
+    assert ids == ["perm_valid", "perm_dup", "perm_action", "perm_res_bytes", "perm_res_count", "perm_msg",
+        "perm_bad_fields", "perm_mixed_res"]
+    assert supported == [true, false, false, false, false, false, false, false]
+    assert got[0].action == "bash" && got[0].resources == ["git status"] && got[0].message == "ok"
+    assert got[2].action == run("a", 4094)
+    assert got[3].resources.len() == 1 && got[3].resources[0].len() == 4095
+    assert got[4].resources.len() == 64 && got[4].resources[63] == "file_63.rs"
+    assert got[5].message == run("é", 2047)
+    assert got[6].action == "" && got[6].resources.is_empty() && got[6].message == ""
+    assert got[7].resources == ["a.rs", "b.rs"]
+}
+
+test "a row of another session refuses the whole page, even past the cap" {
+    for bad in [row("p", "other", "bash", "\"resources\":[]"), "{\"id\":\"p\",\"action\":\"bash\"}",
+        "{\"id\":\"p\",\"sessionID\":null}", "{\"id\":\"p\",\"sessionID\":123}"] {
+        assert refused(envelope([bad.clone()]), "ses_1") == .Some(.Foreign)
+    }
+    let many: Vec<str> = []
+    for i in 0u64..140 { many.push(row("p_$i", "ses_1", "read", "\"resources\":[]")) }
+    many.push(row("p_tail", "other", "bash", "\"resources\":[]"))
+    assert refused(envelope(many), "ses_1") == .Some(.Foreign)
+    assert refused("{\"data\":{}}", "ses_1") == .Some(.Invalid)
+    assert refused("[]", "ses_1") == .Some(.Invalid)
+    assert refused("{\"data\":[]} {}", "ses_1") == .Some(.Invalid)
+}
+
+test "malformed rows never hide a valid one and the cap still sees duplicates" {
+    let rows: Vec<str> = []
+    for i in 0u64..135 { rows.push(row("../bad", "ses_1", "bash", "\"resources\":[]")) }
+    rows.push(row("p_after", "ses_1", "read", "\"resources\":[\"ok.rs\"]"))
+    let got = page(envelope(rows), "ses_1")
+    assert got.len() == 1 && got[0].id == "p_after" && got[0].supported
+
+    let many: Vec<str> = []
+    for i in 0u64..135 { many.push(row("perm_$i", "ses_cap", "read", "\"resources\":[\"f.rs\"]")) }
+    many.push(row("perm_3", "ses_cap", "bash", "\"resources\":[\"rm -rf /\"]"))
+    let capped = try parse_page(envelope(many), "ses_cap")
+    assert capped.is_ok()
+    if capped is .Ok(list) {
+        assert list.rows.len() == 128 && list.rows[0].supported && !list.rows[3].supported && list.truncated
+    }
+}
+
+fn patched(metadata: str) -> Vec<cn.client.agent_api.Permission> {
+    page(envelope([row("p_edit", "ses_1", "edit", "\"resources\":[\"example.rs\"],\"metadata\":$metadata")]), "ses_1")
+}
+
+test "metadata keeps the exact patch and prefers filePath" {
+    let patch = " @@ -1 +1 @@\r\n-old\r\n+🦀\r\n"
+    let wire = std.json.Value.Str(patch.clone()).encode()
+    for case in [("\"a/b.rs\"", "a/b.rs"), ("false", "b/c.rs")] {
+        let got = patched("{\"diff\":$wire,\"filePath\":${case.0},\"path\":\"b/c.rs\"}")
+        assert got[0].supported
+        assert got[0].diff == .Some(.Source { text: patch.clone(), path: .Some(cn.client.agent_api.PermissionDiffPath.of(case.1)) })
+    }
+    for metadata in ["{\"diff\":{\"patch\":\"+a\"}}", "{\"diff\":\" \\t\\r\\n\\ufeff\"}"] {
+        let got = patched(metadata)
+        assert got[0].supported && got[0].diff.is_none()
+    }
+    assert cn.client.agent_api.PermissionDiffPath.of("d/same.rs").label == "same.rs"
+    assert cn.client.agent_api.PermissionDiffPath.of("d/same.rs") != cn.client.agent_api.PermissionDiffPath.of("other/same.rs")
+}
+
+test "file patches keep one file's identity and join several under their names" {
+    let one = patched("{\"files\":[{\"file\":\"a.rs\",\"patch\":\"+one\\n\"}]}")
+    assert one[0].diff == .Some(.Source { text: "+one\n", path: .Some(cn.client.agent_api.PermissionDiffPath.of("a.rs")) })
+    let two = patched("{\"files\":[{\"file\":\"a.rs\",\"patch\":\"+one\\n\"},{\"file\":\"b.rs\",\"patch\":\"+two\\n\"}]}")
+    assert two[0].diff == .Some(.Source { text: "Index: \"a.rs\"\n+one\n\nIndex: \"b.rs\"\n+two\n\n", path: .None })
+}
+
+test "a patch that is not sound text stays listed and unapprovable" {
+    let rows: Vec<str> = [
+        row("p1", "s", "edit", r#""resources":[],"metadata":{"diff":"\uD800"}"#),
+        row("p2", "s", "edit", r#""resources":[],"metadata":{"diff":"+ok","path":"\uDC00"}"#),
+        row("p3", "s", "edit", r#""resources":[],"metadata":{"diff":"+valid"}"#),
+    ]
+    let got = page(envelope(rows), "s")
+    assert got.len() == 3 && got[2].supported
+    for i in 0u64..2 {
+        assert !got[i].supported && got[i].diff == .Some(.Unavailable)
+    }
+}
+
+test "large patches are deferred once the queue has spent its budget" {
+    let short = run("€", 10000)
+    let rows: Vec<str> = [
+        row("p_large", "s", "edit", "\"resources\":[],\"metadata\":{\"diff\":\"${run("x", 33554432)}\"}"),
+        row("p_later", "s", "edit", "\"resources\":[],\"metadata\":{\"diff\":\"${run("y", 31000)}\"}"),
+        row("p_short", "s", "edit", "\"resources\":[],\"metadata\":{\"diff\":\"$short\"}"),
+    ]
+    let got = page(envelope(rows), "s")
+    assert got[1].supported && got[1].diff == .Some(.Deferred)
+    assert got[2].supported && got[2].diff == .Some(.Source { text: short.clone(), path: .None })
+}
+
+test "the call a request names wins over its source, and tool sources keep provider ids" {
+    let got = page(envelope([
+        row("a", "s", "edit", "\"resources\":[],\"source\":{\"type\":\"tool\",\"messageID\":\"msg_1\",\"id\":\"call_1\"},\"metadata\":{\"partID\":\"prt_meta\"}"),
+        row("b", "s", "edit", "\"resources\":[],\"source\":{\"type\":\"tool\",\"messageID\":\"msg_1\",\"id\":\"functions.edit:0\"}"),
+        row("c", "s", "edit", "\"resources\":[],\"source\":{\"messageID\":\"msg_1\",\"id\":\"functions.edit:0\"}"),
+    ]), "s")
+    assert got[0].tool == .Some(cn.client.agent_api.ToolSource { message: "msg_1", call: "prt_meta" })
+    assert got[1].tool == .Some(cn.client.agent_api.ToolSource { message: "msg_1", call: "functions.edit:0" })
+    assert got[2].tool.is_none()
+}
+
+test "a workspace scan leaves the active session's queue out of its budgets" {
+    let rows = "[${row("mine", "ses_a", "read", "\"resources\":[]")},${row("theirs", "ses_b", "read", "\"resources\":[]")},${row("nobody", "global", "read", "\"resources\":[]")}]"
+    let read = try parse_external(rows, "ses_a")
+    assert read.is_ok()
+    if read is .Ok(list) { assert list.rows.len() == 1 && list.rows[0].id == "theirs" && !list.truncated }
+}
+
+test "one selected request must be the one asked for" {
+    let body = "{\"data\":${row("p_next", "s", "edit", "\"resources\":[],\"metadata\":{\"diff\":\"+new\"}")}}"
+    let read = try parse_detail(body, "s", "p_next")
+    assert read.is_ok()
+    assert try { let _ = parse_detail(body, "s", "p_other")? } is .Err(_)
+    assert try { let _ = parse_detail(body, "other", "p_next")? } is .Err(_)
+}
+
+test "automations and publications project typed reviews that bind their proof" {
+    let code = row("per_auto", "s", "code", r#""resources":["nightly"],"metadata":{"automation":"nightly","unattended":true,"trigger":{"type":"cron","cron":"0 4 * * *","tz":"UTC"},"code":"await x()","tools":["fs.read"]}"#)
+    let art = row("per_art", "s", "artifact_publish", r#""resources":["gist:public"],"save":["gist:public"],"metadata":{"title":"Weekly report","provider":"gist","destination":"gist","visibility":"public"}"#)
+    let got = page(envelope([code, art]), "s")
+    assert got[0].supported && !got[0].can_save
+    assert got[0].detail == .Some(.Automation(AutomationReview {
+        name: "nightly",
+        trigger: .Cron { cron: "0 4 * * *", tz: .Some("UTC") },
+        payload: .Code { code: "await x()", tools: ["fs.read"] },
+    }))
+    assert got[1].supported && got[1].can_save
+    assert got[1].detail == .Some(.ArtifactPublish(ArtifactPublishReview {
+        title: "Weekly report", provider: "gist", destination: "gist", visibility: .Public,
+    }))
+    let detail = got[0].detail.clone()
+    let proof = review_proof_v2("s", "per_auto", "code", ["nightly"], [], "none", detail.clone())
+    if proof is .Some(value) {
+        assert valid_review_proof_v2(value) && proof != review_proof_v2("s", "per_auto", "code", ["nightly"], [], "other", detail.clone())
+    } else {
+        assert false
+    }
+    assert review_proof_v2("s", "p", "code", [], [], "none", .Some(.Deferred)).is_none()
+}
+
+test "a review that does not add up is unavailable, so only rejection is left" {
+    let cases = [
+        // Not the whole automation, or members of the other kind.
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*"}}"#,
+        r#"{"automation":"n","unattended":false,"trigger":{"type":"cron","cron":"*"},"command":"c"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","every":"1h"},"command":"c"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*","extra":1},"command":"c"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*"},"command":"c","title":"t"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*"},"code":"c"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*"},"command":"c","other":1}"#,
+        r#"{"automation":"n","automation":"m","unattended":true,"trigger":{"type":"cron","cron":"*"},"command":"c"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*"},"command":"c","required":"yes"}"#,
+        r#"{"automation":"n","unattended":true,"trigger":{"type":"cron","cron":"*"},"command":"\uD800"}"#,
+        r#"{"codenomadReviewUnavailable":true}"#,
+    ]
+    for metadata in cases {
+        let got = page(envelope([row("p", "s", "code", "\"resources\":[],\"metadata\":$metadata")]), "s")
+        assert !got[0].supported && got[0].detail == .Some(.Unavailable)
+    }
+    // A publication whose resource does not name its destination and visibility.
+    let got = page(envelope([row("p", "s", "artifact_publish", r#""resources":["gist:private"],"metadata":{"title":"t","provider":"gist","destination":"gist","visibility":"public"}"#)]), "s")
+    assert got[0].detail == .Some(.Unavailable)
+}
+
+test "the relay writes back exactly what it projected" {
+    let got = page(envelope([row("p", "s", "code", r#""resources":[],"metadata":{"automation":"n","unattended":true,"trigger":{"type":"every","every":"1h"},"command":"run"}"#)]), "s")
+    let out = std.json.object()
+    insert_detail_fields(mut out, got[0].detail.clone())
+    let written = out.finish().encode()
+    assert written == r#"{"automation":"n","unattended":true,"trigger":{"type":"every","every":"1h"},"command":"run"}"#
+    assert bounded_strings(.None, true) == .Some([])
+    assert bounded_strings(.None, false).is_none()
+}
