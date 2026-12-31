@@ -1,0 +1,210 @@
+// Rotation at send admission, at the end of a step, at a throttled request and before a restart.
+namespace cn.server.provider_usage.selection
+
+/// What the choice found. Only the restart at a reset reads it.
+@derive(Copy, Eq, Show)
+pub enum Checked {
+    /// An account can serve, or the active one cannot be read: a restart goes ahead.
+    Ready
+    /// Every account is full; the earliest reset one of them announces, else one that has just passed.
+    AllFull(Option<u64>)
+    /// Auto-select is off, or nothing here can take the turn over.
+    GivenUp
+    /// Busy, changed or unreadable from OpenCode: the same check may answer later.
+    Later
+}
+
+priv struct Attempt {
+    age: Age
+    /// The send's own: the caller's authentication is checked before anything leaves.
+    caller: bool
+    gives_way: bool
+}
+
+/// Before a prompt or a command is forwarded. Never blocks when disabled or when quota is unavailable; an ambiguous
+/// activation fails.
+pub fn before_send(
+    s: Service,
+    endpoint: u64,
+    session: str,
+) needs { Native, Host, cn.server.provider_usage.Net } fails { Denied } {
+    if !any_enabled_in(Host.policy()) { return }
+    let attempt = Attempt { age: .New, caller: true, gives_way: false }
+    let _ = foreground(s, endpoint, session, attempt)?
+}
+
+/// The same decision at the end of each step of a turn, margin included. A send or a refusal never waits for it: it is
+/// dropped unless its activation is already on its way.
+pub fn after_step(s: Service, endpoint: u64, session: str) needs { Native, Host, cn.server.provider_usage.Net } {
+    if !any_enabled_in(Host.policy()) { return }
+    let deadline = cn.server.provider_usage.Net.now_ms() + PREFLIGHT_MS
+    let attempt = Attempt { age: .Recent, caller: false, gives_way: true }
+    // Nothing waits on the outcome: a failed or late check leaves the next send or refusal to decide.
+    let _ = try switch_session(s, endpoint, session, attempt, deadline)
+}
+
+/// OpenCode is about to retry a throttled request: the account is left only if it is spent, as at a send.
+pub fn on_rate_refusal(s: Service, endpoint: u64, session: str) needs { Native, Host, cn.server.provider_usage.Net } {
+    // A failed switch leaves the next refusal to decide.
+    let _ = try foreground(s, endpoint, session, Attempt { age: .New, caller: false, gives_way: false })
+}
+
+/// The check before a turn is restarted at a reset: the send's own, on a fresh reading.
+pub fn before_restart(s: Service, endpoint: u64, session: str) -> Checked needs { Native, Host, cn.server.provider_usage.Net } {
+    let result = try foreground(s, endpoint, session, Attempt { age: .New, caller: false, gives_way: false })
+    match result {
+        .Ok(checked) => checked,
+        .Err(_) => .Later,
+    }
+}
+
+/// Announces a send or a refusal, and takes its turn on the connection.
+pub fn enter(s: Service, endpoint: u64, deadline: u64) -> bool needs { Host, cn.server.provider_usage.Net } {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].foreground += 1
+    })
+    while true {
+        let taken = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            if a.connections[i].gate { return false }
+            a.connections[i].gate = true
+            true
+        })
+        if taken { return true }
+        if cn.server.provider_usage.Net.now_ms() > deadline { return false }
+        Host.sleep(10)
+    }
+    false
+}
+
+pub fn exit(s: Service, endpoint: u64, taken: bool) {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if taken { a.connections[i].gate = false }
+        if a.connections[i].foreground > 0 { a.connections[i].foreground -= 1 }
+    })
+}
+
+priv fn foreground(
+    s: Service,
+    endpoint: u64,
+    session: str,
+    attempt: Attempt,
+) -> Checked needs { Native, Host, cn.server.provider_usage.Net } fails { Denied } {
+    let deadline = cn.server.provider_usage.Net.now_ms() + PREFLIGHT_MS
+    let taken = enter(s, endpoint, deadline)
+    defer exit(s, endpoint, taken)
+    if !taken { return .Later }
+    switch_session(s, endpoint, session, attempt, deadline)?
+}
+
+/// Switches the active account of a session's provider when its quota calls for it.
+priv fn switch_session(
+    s: Service,
+    endpoint: u64,
+    session: str,
+    attempt: Attempt,
+    deadline: u64,
+) -> Checked needs { Native, Host, cn.server.provider_usage.Net } fails { Denied } {
+    if attempt.caller && !Host.principal_live() { fail .Unauthorized }
+    if !Native.current(endpoint) { fail .Unavailable }
+    let (epoch, manual, revision) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        (a.connections[i].epoch, a.connections[i].manual, a.policy_revision)
+    })
+    if !any_enabled_in(Host.policy()) { return .GivenUp }
+    if manual > 0 { return .Later }
+    let .Some(record) = native_session(endpoint, session) else { return .Later }
+    let model = cn.server.settings.at(record, "model")
+    let location = cn.server.settings.at(record, "location")
+    let .Some(provider_id) = cn.server.settings.text_of(model, "providerID") else { return .GivenUp }
+    let .Some(model_id) = cn.server.settings.text_of(model, "id") else { return .GivenUp }
+    if cn.server.settings.has(location, "workspaceID") { return .GivenUp }
+    let .Some(directory) = cn.server.settings.text_of(location, "directory") else { return .GivenUp }
+    if !Host.owns(directory) { return .Later }
+    let .Some(provider) = native_provider(endpoint, provider_id, directory) else { return .Later }
+    let .Some(spec) = adapter_for_provider(provider) else { return .GivenUp }
+    let integration = spec.integration.clone()
+    if !enabled_in(Host.policy(), integration) { return .GivenUp }
+    let .Some(binding) = native_integration(endpoint, integration, directory) else { return .Later }
+    if !cn.server.settings.at(binding, "connections").is_array() { return .Later }
+    let connections = connections_of(binding)
+    if connections.is_empty() { return .GivenUp }
+    let .Some(selected) = account_of(spec, connections[0]) else { return .GivenUp }
+    if needs_auth(connections[0]) { return .GivenUp }
+    let .Some(entries) = native_credentials(endpoint) else { return .Later }
+    let .Some(entry) = entry_of(entries, integration, selected, true) else { return .Later }
+    let now = cn.server.provider_usage.Net.now_ms()
+    // Such as an expired token, which OpenCode renews with the request.
+    let .Some(current) = build_credential(spec, entry, now) else { return .Ready }
+    let scope = current.quota_scope(model_id)
+    let margin = s.margin(endpoint, provider_id, now)
+    let reading = credential_quota(s, current, model_id, attempt.age, deadline)
+    let at = cn.server.provider_usage.Net.now_ms()
+    let read = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        reading.reconcile(mut a.connections[i], epoch, integration, selected, scope, at)
+    })
+    let rotation = Rotation {
+        endpoint,
+        spec: move spec,
+        epoch,
+        policy_revision: revision,
+        session: session.clone(),
+        directory: directory.clone(),
+        provider: provider_id.clone(),
+        model: model_id.clone(),
+        connections: move connections,
+        entries: move entries,
+        active_id: selected.clone(),
+        active_identity: current.identity.clone(),
+        active_scope: scope.clone(),
+        margin,
+        deadline,
+        gives_way: attempt.gives_way,
+        caller: attempt.caller,
+    }
+    if rotation.fenced(s) { return lost(endpoint, attempt)? }
+    let (marked, held) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        let marked = a.connections[i].marks.has(integration, selected, scope, at)
+        let held = a.connections[i].holds(integration, selected, read, margin)
+        (marked, held)
+    })
+    let .Some(why) = leave(read, marked, held, margin) else { return .Ready }
+    // A send leaves only a spent account: the margin is for step ends, which nothing waits on.
+    if why == .Spare && attempt.age == .New { return .Ready }
+    let skipped: Vec<Option<u64>> = [read.reset_at]
+    let picked = rotation.pick(s, why, attempt.age == .Recent, mut skipped)
+    match move picked {
+        .Fenced => lost(endpoint, attempt)?,
+        .NoAccount => {
+            if why != .Spent { return .Ready }
+            let soonest: Option<u64> = .None
+            let passed: Option<u64> = .None
+            let asked_at = cn.server.provider_usage.Net.now_ms()
+            for reset in skipped {
+                let .Some(value) = reset else { continue }
+                if value > asked_at {
+                    soonest = .Some(if soonest is .Some(other) { std.num.min(other, value) } else { value })
+                } else if passed.is_none() {
+                    passed = .Some(value)
+                }
+            }
+            .AllFull(if soonest.is_some() { soonest } else { passed })
+        },
+        .Account(candidate) => match rotation.activate(s, candidate)? {
+            .Unconfirmed => fail .SelectionFailed,
+            .Done => .Ready,
+            .Abandoned => .Later,
+        },
+    }
+}
+
+/// A choice given up: the caller is told when its own authority or connection is what ended.
+priv fn lost(endpoint: u64, attempt: Attempt) -> Checked needs { Native, Host } fails { Denied } {
+    if attempt.caller && !Host.principal_live() { fail .Unauthorized }
+    if !Native.current(endpoint) { fail .Unavailable }
+    .Later
+}

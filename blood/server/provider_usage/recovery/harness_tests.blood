@@ -1,0 +1,392 @@
+// A fake OpenCode and fake providers: what the behaviour tests of the account choice and of refused turns run on.
+// No real account, provider or service is involved.
+namespace cn.server.provider_usage.recovery
+
+priv const NOW: u64 = 1_780_000_000_000
+priv const HOUR: u64 = 3_600_000
+priv const ENDPOINT: u64 = 1
+
+/// What happens while the next quota call is out.
+priv enum Hook {
+    None
+    PolicyWritten
+    SendArrives
+    Slow
+    /// The user makes this account the active one.
+    Chosen(str)
+    ModelPicked(str)
+}
+
+priv struct World {
+    integration: str
+    provider: str
+    model: str = "model-1"
+    /// Account IDs, the active one first.
+    order: Vec<str>
+    entries: Vec<std.json.Value>
+    needs_auth: Vec<str>
+    /// Status and body by account, the latest winning; `once` answers are given first and only once.
+    replies: Vec<(str, u64, str)>
+    once: Vec<(str, u64, str)>
+    asked: Vec<str>
+    /// Every native request.
+    calls: Vec<str>
+    activations: u64 = 0
+    activate_status: u64 = 204
+    now: u64 = NOW
+    policy: str
+    down: bool = false
+    messages: str
+    /// The Usage reading of the conversation; none when empty.
+    usage: str = ""
+    /// The messages sent into conversations.
+    sent: Vec<str>
+    hook: Hook = .None
+}
+
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+priv fn entry(integration: str, id: str) -> std.json.Value {
+    let value = if integration == "openai" {
+        "{\"type\":\"oauth\",\"methodID\":\"chatgpt-browser\",\"access\":\"token-$id\",\"refresh\":\"r\",\"expires\":${NOW + 100 * HOUR},\"metadata\":{\"accountID\":\"acct-$id\",\"email\":\"$id@example.com\"}}"
+    } else if integration == "opencode-go" {
+        "{\"type\":\"key\",\"key\":\"secret-$id\"}"
+    } else if integration == "google" {
+        "{\"type\":\"oauth\",\"methodID\":\"antigravity\",\"access\":\"access-$id\",\"refresh\":\"refresh-$id|project-$id\",\"expires\":${NOW + 100 * HOUR},\"metadata\":{\"email\":\"$id@example.com\"}}"
+    } else {
+        "{\"type\":\"oauth\",\"access\":\"$id\"}"
+    }
+    parsed("{\"id\":\"$id\",\"integrationID\":\"$integration\",\"label\":\"default\",\"value\":$value}")
+}
+
+/// Accounts of one integration, the first one active, with auto-select on.
+priv fn accounts(integration: str, ids: [str]) -> std.sync.Shared<std.sync.Mutex<World>> {
+    let order: Vec<str> = []
+    let entries: Vec<std.json.Value> = []
+    for id in ids {
+        order.push(id.clone())
+        entries.push(entry(integration, id))
+    }
+    std.sync.Shared.new_mutex(World {
+        integration: integration.clone(),
+        provider: integration.clone(),
+        order: move order,
+        entries: move entries,
+        needs_auth: [],
+        replies: [],
+        once: [],
+        asked: [],
+        calls: [],
+        policy: "{\"autoSelect\":{\"$integration\":true}}",
+        messages: "[{\"id\":\"msg_2\",\"type\":\"assistant\",\"error\":{\"type\":\"provider.quota\"}}]",
+        sent: [],
+    })
+}
+
+priv fn reply(w: std.sync.Shared<std.sync.Mutex<World>>, account: str, status: u64, body: str) {
+    std.sync.Shared.with_mutex(w, { mut w => w.replies.push((account.clone(), status, body.clone())) })
+}
+
+priv fn reply_once(w: std.sync.Shared<std.sync.Mutex<World>>, account: str, status: u64, body: str) {
+    std.sync.Shared.with_mutex(w, { mut w => w.once.push((account.clone(), status, body.clone())) })
+}
+
+priv fn codex_body(used: u64, reset: u64) -> str {
+    "{\"rate_limit\":{\"primary_window\":{\"used_percent\":$used,\"limit_window_seconds\":18000,\"reset_at\":$reset}}}"
+}
+
+/// A Codex account's window, resetting in an hour.
+priv fn meter(w: std.sync.Shared<std.sync.Mutex<World>>, id: str, used: u64) { reply(w, id, 200, codex_body(used, (NOW + HOUR) / 1000)) }
+
+/// Three Codex accounts, `one` active.
+priv fn codex(one: u64, two: u64, three: u64) -> std.sync.Shared<std.sync.Mutex<World>> {
+    let w = accounts("openai", ["one", "two", "three"])
+    meter(w, "one", one)
+    meter(w, "two", two)
+    meter(w, "three", three)
+    w
+}
+
+priv fn active(w: std.sync.Shared<std.sync.Mutex<World>>) -> str {
+    std.sync.Shared.with_mutex(w, { mut w => w.order[0].clone() })
+}
+
+priv fn asked(w: std.sync.Shared<std.sync.Mutex<World>>) -> str {
+    std.sync.Shared.with_mutex(w, { mut w => std.text.join(w.asked, " ") })
+}
+
+priv fn sends(w: std.sync.Shared<std.sync.Mutex<World>>) -> u64 {
+    std.sync.Shared.with_mutex(w, { mut w => w.sent.len() })
+}
+
+priv fn now(w: std.sync.Shared<std.sync.Mutex<World>>) -> u64 {
+    std.sync.Shared.with_mutex(w, { mut w => w.now })
+}
+
+priv fn advance(w: std.sync.Shared<std.sync.Mutex<World>>, ms: u64) {
+    std.sync.Shared.with_mutex(w, { mut w => w.now += ms })
+}
+
+fn World.activate(mut w: World, id: str) {
+    let order: Vec<str> = [id.clone()]
+    for other in w.order {
+        if other != id { order.push(other.clone()) }
+    }
+    w.order = move order
+}
+
+fn World.credentials(w: World) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for row in w.entries {
+        let copy = row.clone()
+        let selected = cn.server.settings.text_of(row, "id") == .Some(w.order[0].clone())
+        cn.server.settings.put(mut copy, "active", cn.server.settings.jbool(selected))
+        out.push(move copy)
+    }
+    cn.server.settings.jlist(move out)
+}
+
+fn World.connections(w: World) -> str {
+    let rows: Vec<str> = []
+    for id in w.order {
+        let method = if w.integration == "opencode-go" { "key" } else { "oauth" }
+        let status = ""
+        for locked in w.needs_auth {
+            if locked == id { status = ",\"status\":{\"status\":\"needs_auth\"}" }
+        }
+        rows.push("{\"type\":\"credential\",\"id\":\"$id\",\"label\":\"default\",\"method\":\"$method\"$status}")
+    }
+    std.text.join(rows, ",")
+}
+
+fn World.answer(w: World, path: str) -> Option<std.json.Value> {
+    let parts = path.split("?")
+    let segments = parts[0].split("/")
+    let location = "\"location\":{\"directory\":\"/project\"}"
+    if path == "/api/credential" {
+        let out = cn.server.settings.obj()
+        cn.server.settings.put(mut out, "data", w.credentials())
+        return .Some(move out)
+    }
+    // "", "api", kind, id, sub
+    let kind: str = "${segments[2]}"
+    let id: str = "${segments[3]}"
+    if kind == "session" && segments.len() == 5 {
+        let sub: str = "${segments[4]}"
+        return .Some(parsed("{\"data\":${if sub == "inbox" { "[]" } else { w.messages.clone() }}}"))
+    }
+    if kind == "session" {
+        return .Some(parsed("{\"data\":{\"id\":\"$id\",$location,\"model\":{\"providerID\":\"${w.provider}\",\"id\":\"${w.model}\"}}}"))
+    }
+    if kind == "provider" {
+        return .Some(parsed("{$location,\"data\":{\"id\":\"$id\",\"integrationID\":\"${w.integration}\"}}"))
+    }
+    if kind == "integration" {
+        return .Some(parsed("{$location,\"data\":{\"id\":\"$id\",\"connections\":[${w.connections()}]}}"))
+    }
+    .None
+}
+
+priv layer FakeNative(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.server.provider_usage.selection.Native {
+    fn current(endpoint: u64) -> bool { true }
+    fn get(endpoint: u64, path: str) -> Option<std.json.Value> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            w.calls.push("GET $path")
+            if w.down { return Option<std.json.Value>.None }
+            w.answer(path)
+        })
+    }
+    fn post(endpoint: u64, path: str) -> Option<u64> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            w.calls.push("POST $path")
+            w.activations += 1
+            let parts = path.split("/")
+            let id: str = "${parts[3]}"
+            // A lost confirmation: the account is switched all the same.
+            w.activate(id)
+            Option<u64>.Some(w.activate_status)
+        })
+    }
+}
+
+priv layer FakeHost(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.server.provider_usage.selection.Host {
+    fn principal_live() -> bool { true }
+    fn policy() -> std.json.Value { std.sync.Shared.with_mutex(cell, { mut w => parsed(w.policy) }) }
+    fn owns(directory: str) -> bool { directory == "/project" }
+    fn sleep(ms: u64) { std.sync.Shared.with_mutex(cell, { mut w => w.now += ms }) }
+}
+
+/// The account a quota call is about, from its headers.
+priv fn account_of_call(request: cn.server.provider_usage.Request) -> str {
+    let key = ""
+    for row in request.headers {
+        if row.name == "ChatGPT-Account-Id" {
+            let id: str = "${row.value[5..row.value.len()]}"
+            return id
+        }
+        if row.name == "Authorization" {
+            let words = row.value.split(" ")
+            let last: str = "${words[words.len() - 1]}"
+            let pieces = last.split("-")
+            key = "${pieces[pieces.len() - 1]}"
+        }
+    }
+    key
+}
+
+priv layer FakeNet(
+    move cell: std.sync.Shared<std.sync.Mutex<World>>,
+    move state: std.sync.Shared<std.sync.Mutex<cn.server.provider_usage.selection.Accounts>>,
+): cn.server.provider_usage.Net {
+    fn exchange(request: cn.server.provider_usage.Request) -> cn.server.provider_usage.Wire {
+        let account = account_of_call(request)
+        let (hook, status, body) = std.sync.Shared.with_mutex(cell, { mut w =>
+            w.asked.push(account.clone())
+            let status: u64 = 503
+            let body = "{}"
+            for row in w.replies {
+                if row.0 == account {
+                    status = row.1
+                    body = row.2.clone()
+                }
+            }
+            for i in 0..w.once.len() {
+                if w.once[i].0 == account {
+                    status = w.once[i].1
+                    body = w.once[i].2.clone()
+                    let _ = w.once.try_remove(i)
+                    break
+                }
+            }
+            (std.mem.replace(mut w.hook, Hook.None), status, body)
+        })
+        match hook {
+            .None => {}
+            .PolicyWritten => std.sync.Shared.with_mutex(state, { mut a => a.policy_revision += 1 }),
+            .SendArrives => std.sync.Shared.with_mutex(state, { mut a => a.connections[0].foreground += 1 }),
+            .Slow => std.sync.Shared.with_mutex(cell, { mut w => w.now += 20000 }),
+            .Chosen(id) => {
+                std.sync.Shared.with_mutex(state, { mut a => a.connections[0].epoch += 1 })
+                std.sync.Shared.with_mutex(cell, { mut w => w.activate(id) })
+            }
+            .ModelPicked(model) => std.sync.Shared.with_mutex(cell, { mut w => w.model = model.clone() }),
+        }
+        cn.server.provider_usage.Wire.Answer(cn.server.provider_usage.Response {
+            status,
+            retry_after: "",
+            grpc_status: .None,
+            redirected: false,
+            body: std.bytes.of_str(body),
+        })
+    }
+    fn env(name: str) -> Option<str> { .None }
+    /// Time moves at each look, as it does between two requests.
+    fn now_ms() -> u64 {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            w.now += 1
+            w.now
+        })
+    }
+}
+
+priv layer FakeTurns(move cell: std.sync.Shared<std.sync.Mutex<World>>): Turns {
+    fn snapshot(endpoint: u64, session: str, directory: str, provider: str, model: str) -> Option<std.json.Value> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.usage.is_empty() { return Option<std.json.Value>.None }
+            .Some(parsed(w.usage))
+        })
+    }
+    fn acquire() -> Option<u64> { .Some(ENDPOINT) }
+    fn drives(session: str) -> Option<bool> { .None }
+    fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool {
+        std.sync.Shared.with_mutex(cell, { mut w => w.sent.push(payload.encode()) })
+        true
+    }
+}
+
+/// The user makes `id` the active account in OpenCode, not yet reported.
+priv fn pick_by_hand(w: std.sync.Shared<std.sync.Mutex<World>>, id: str) {
+    std.sync.Shared.with_mutex(w, { mut w => w.activate(id) })
+}
+
+/// The send check of a conversation on `model`, then the active account.
+priv fn send(
+    s: cn.server.provider_usage.selection.Service,
+    w: std.sync.Shared<std.sync.Mutex<World>>,
+    model: str,
+) -> str needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net } {
+    std.sync.Shared.with_mutex(w, { mut world => world.model = model.clone() })
+    let result = try cn.server.provider_usage.selection.before_send(s, ENDPOINT, "ses_1")
+    assert result.is_ok()
+    active(w)
+}
+
+/// What `decide_retry` answers to `error` for a turn that ended on it.
+priv fn refused(
+    s: cn.server.provider_usage.selection.Service,
+    w: std.sync.Shared<std.sync.Mutex<World>>,
+    session: str,
+    error: str,
+) -> Decision needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    let (provider, model) = std.sync.Shared.with_mutex(w, { mut w => (w.provider.clone(), w.model.clone()) })
+    let record = parsed("{\"id\":\"$session\",\"location\":{\"directory\":\"/project\"},\"model\":{\"providerID\":\"$provider\",\"id\":\"$model\"}}")
+    decide_retry(s, ENDPOINT, session, record, parsed(error), .Stopped)
+}
+
+/// Whether the server holds the turn about `hours` for the reset, or restarts at once when `hours` is zero.
+priv fn held(decision: Decision, hours: u64) -> bool {
+    let expected = hours * HOUR
+    match decision {
+        .Wait { delay_ms } => hours > 0 && delay_ms + 10_000 >= expected && delay_ms <= expected + 45_000,
+        .Retry { delay_ms } => hours == 0 && delay_ms == ROTATED_DELAY_MS,
+        .Stop => hours > 26,
+        .Keep => false,
+    }
+}
+
+/// One event of the stream, then the work it asks for.
+priv fn event(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    w: std.sync.Shared<std.sync.Mutex<World>>,
+    id: str,
+    kind: str,
+    data: str,
+) needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    for job in seen(s, r, w, id, kind, data) { run(s, r, job.copied()) }
+}
+
+/// The work an event asks for, not yet done.
+priv fn seen(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    w: std.sync.Shared<std.sync.Mutex<World>>,
+    id: str,
+    kind: str,
+    data: str,
+) -> Vec<Job> needs { cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net } {
+    let native = parsed("{\"id\":\"$id\",\"type\":\"$kind\",\"created\":${now(w)},\"data\":$data}")
+    observe(s, r, ENDPOINT, native)
+}
+
+priv fn hook_copy(h: Hook) -> Hook {
+    match h {
+        .None => .None,
+        .PolicyWritten => .PolicyWritten,
+        .SendArrives => .SendArrives,
+        .Slow => .Slow,
+        .Chosen(id) => .Chosen(id.clone()),
+        .ModelPicked(id) => .ModelPicked(id.clone()),
+    }
+}
+
+fn Job.copied(job: Job) -> Job {
+    match job {
+        .StepCheck { endpoint, session } => .StepCheck { endpoint, session: session.clone() },
+        .Attribute { endpoint, failure } => .Attribute { endpoint, failure: failure.clone() },
+        .RateRefusal { endpoint, session } => .RateRefusal { endpoint, session: session.clone() },
+        .Refusal { endpoint, session, error, ask, since } =>
+            .Refusal { endpoint, session: session.clone(), error: error.clone(), ask, since },
+    }
+}

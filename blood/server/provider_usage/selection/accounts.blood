@@ -1,0 +1,66 @@
+// What Settings shows of an integration's accounts: whether they can rotate, whether they do, and the email behind each
+// `default` label. Credential exports never leave this server.
+namespace cn.server.provider_usage.selection
+
+const MAX_LISTED: u64 = 128
+
+pub struct Snapshot {
+    /// Two accounts can be read and rotated.
+    pub supported: bool
+    pub enabled: bool
+    /// Email by connection ID.
+    pub logins: std.json.Value
+}
+
+/// The route's answer.
+pub fn Snapshot.json(s: Snapshot) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "supported", cn.server.settings.jbool(s.supported))
+    cn.server.settings.put(mut out, "enabled", cn.server.settings.jbool(s.enabled))
+    cn.server.settings.put(mut out, "logins", s.logins.clone())
+    out
+}
+
+/// The path segments and folder both account routes accept.
+pub fn valid_request(workspace: str, integration: str, directory: str) -> bool {
+    !workspace.is_empty() && within(workspace, 256) && !integration.is_empty() && within(integration, 256)
+        && !directory.is_empty() && within(directory, 4096) && !directory.contains("\0")
+}
+
+/// Read from the owned Location of `directory`, after the caller checked that the workspace owns it.
+pub fn account_snapshot(
+    endpoint: u64,
+    integration: str,
+    directory: str,
+) -> Snapshot needs { Native, Host, cn.server.provider_usage.Net } fails { Denied } {
+    if !Native.current(endpoint) { fail .Unavailable }
+    let .Some(spec) = adapter(integration) else {
+        return Snapshot { supported: false, enabled: false, logins: cn.server.settings.obj() }
+    }
+    let .Some(binding) = native_integration(endpoint, integration, directory) else { fail .Unavailable }
+    let .Some(entries) = native_credentials(endpoint) else { fail .Unavailable }
+    if !cn.server.settings.at(binding, "connections").is_array() { fail .Unavailable }
+    let logins = cn.server.settings.obj()
+    let eligible: Vec<str> = []
+    let now = cn.server.provider_usage.Net.now_ms()
+    let connections = connections_of(binding)
+    for index in 0..std.num.min(connections.len(), MAX_LISTED) {
+        let item = connections[index].clone()
+        let .Some(id) = account_of(spec, item) else { continue }
+        if id.is_empty() || !within(id, 256) { continue }
+        let .Some(entry) = entry_of(entries, integration, id, false) else { continue }
+        let .Some(credential) = build_credential(spec, entry, now) else { continue }
+        if !needs_auth(item) && credential.readable() && !eligible.contains(id) { eligible.push(id.clone()) }
+        if cn.server.settings.text_of(item, "label") == .Some("default") && credential.login is .Some(email) {
+            cn.server.settings.put(mut logins, id, cn.server.settings.jstr(email))
+        }
+    }
+    if !Native.current(endpoint) { fail .Unavailable }
+    Snapshot { supported: eligible.len() >= 2, enabled: enabled_in(Host.policy(), integration), logins }
+}
+
+/// Whether the settings may be written: only a supported integration has a policy, and it cannot be turned on without
+/// two accounts.
+pub fn may_write(snapshot: Snapshot, integration: str, enabled: bool) -> bool {
+    supports(integration) && (!enabled || snapshot.supported)
+}

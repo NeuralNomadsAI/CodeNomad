@@ -1,0 +1,594 @@
+// What to do about a turn refused on quota: change account, and when to try again.
+namespace cn.server.provider_usage.recovery
+
+const SHORT_WAIT_MS: u64 = 60000
+const SHORT_BUFFER_MS: u64 = 2000
+pub const ROTATED_DELAY_MS: u64 = 250
+const RESET_MARGIN_MS: u64 = 15000
+const STAGGER_MS: u64 = 30000
+pub const MAX_RETRY_WAIT_MS: u64 = 93600000
+/// A meter this full is taken as the binding one when the provider already refused before it reached 100%.
+const LAGGING_PERCENT: f64 = 75.0
+
+@derive(Copy, Eq, Show)
+pub enum Decision {
+    Keep
+    /// The reset is unknown or too far.
+    Stop
+    Retry { delay_ms: u64 }
+    /// No turn is left to hold: the server waits this long, then restarts it.
+    Wait { delay_ms: u64 }
+}
+
+/// When the server asks: while OpenCode pauses the turn, when it can only change the account, or once the turn has
+/// ended (`Stopped`), when it also learns when to restart it.
+@derive(Copy, Eq)
+pub enum Ask { Server, Stopped }
+
+priv fn quota_text(raw: Option<str>, max: u64) -> bool {
+    let .Some(raw) = raw else { return false }
+    if !cn.server.provider_usage.selection.within(raw, max) { return false }
+    let lowered = std.text.ascii_lower_str(raw)
+    for needle in ["quota", "insufficient_quota", "usage limit", "usage_limit", "limit reached", "limit_reached",
+        "exhausted", "out of credits", "credit balance"] {
+        if lowered.contains(needle) { return true }
+    }
+    false
+}
+
+priv fn refusal_body(error: std.json.Value) -> Option<str> {
+    if cn.server.settings.text_of(error, "body") is .Some(found) { return .Some(found) }
+    cn.server.provider_usage.selection.error_body(error)
+}
+
+/// The account's quota is used up: a usage-limit error type, or a 429 that names the quota.
+pub fn is_quota_refusal(error: std.json.Value) -> bool {
+    cn.server.provider_usage.selection.is_limit_error(cn.server.settings.text_of(error, "type"))
+        || (cn.server.settings.at(error, "status").as_f64() == .Some(429.0)
+            && (quota_text(cn.server.settings.text_of(error, "message"), 4096) || quota_text(refusal_body(error), 65536)))
+}
+
+/// Spreads conversations waiting for one reset, so that subagents sharing a quota do not all resume in the same second.
+priv fn stagger(session: str) -> u64 { std.hash.xxh64(std.bytes.of_str(session).view_of(), 0) % STAGGER_MS }
+
+priv fn earliest(started: u64, a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let out: Option<u64> = .None
+    for candidate in [a, b] {
+        let .Some(at) = candidate else { continue }
+        if at <= started { continue }
+        out = .Some(if out is .Some(other) { std.num.min(other, at) } else { at })
+    }
+    out
+}
+
+priv fn later(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    .Some(std.num.max(x, y))
+}
+
+priv fn ahead(at: Option<u64>, now: u64) -> Option<u64> {
+    if at is .Some(found) && found > now { .Some(found) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub struct SnapshotReset {
+    pub exhausted: bool
+    pub reset_at: Option<u64> = .None
+}
+
+priv struct Window {
+    limit: cn.server.provider_usage.selection.Limit
+    hint: Option<u64>
+}
+
+/// Unresolved windows are kept apart until Usage has had a chance to supply their resets. A display snapshot only
+/// informs the wait: the choice of an account always reads anew.
+pub struct ActiveWait {
+    pub budget: Option<u64> = .None
+    pub reset: Option<u64> = .None
+    pub fallback: Option<u64> = .None
+    pub unresolved_scope: bool = false
+    pub windows: Vec<Window>
+    pub observed: Vec<cn.server.provider_usage.selection.Limit>
+    pub confirmed: Vec<cn.server.provider_usage.selection.Limit>
+}
+
+pub fn ActiveWait.new() -> ActiveWait { ActiveWait { windows: [], observed: [], confirmed: [] } }
+
+pub fn ActiveWait.confirm(mut a: ActiveWait, limit: cn.server.provider_usage.selection.Limit) {
+    if !a.confirmed.contains(limit) { a.confirmed.push(limit.clone()) }
+}
+
+pub fn ActiveWait.add(mut a: ActiveWait, limit: cn.server.provider_usage.selection.Limit, hint: Option<u64>) {
+    a.windows.push(Window { limit: limit.clone(), hint })
+}
+
+/// Takes what the marks of the active account say.
+pub fn ActiveWait.collect(mut a: ActiveWait, applied: Vec<cn.server.provider_usage.selection.Applied>) {
+    a.reset = .None
+    for entry in applied {
+        if entry.mark.confirmed { a.confirm(entry.limit) }
+        match entry.limit {
+            .Scope(_) => {
+                a.unresolved_scope = true
+                a.fallback = entry.mark.reset_at
+            }
+            .Budget(_) => a.budget = later(a.budget, entry.mark.reset_at),
+            _ => {
+                if entry.mark.evidence == .Measured {
+                    a.reset = later(a.reset, entry.mark.reset_at)
+                    a.observed.push(entry.limit.clone())
+                } else {
+                    a.add(entry.limit, entry.mark.reset_at)
+                }
+            }
+        }
+    }
+}
+
+pub fn ActiveWait.needs_usage(a: ActiveWait, candidate: Option<u64>) -> bool {
+    // A dated budget bounds the wait but says nothing about the quota reset.
+    a.unresolved_scope || !a.windows.is_empty()
+        || (a.reset.is_none() && (a.budget.is_some() || a.fallback.is_some() || candidate.is_none()))
+}
+
+priv fn snapshot_limit(key: str) -> Option<cn.server.provider_usage.selection.Limit> {
+    if key == "5h" { return .Some(.Session) }
+    if key == "7d" { return .Some(.Weekly) }
+    if key.starts_with("7d:") {
+        let name: str = "${key[3..key.len()]}"
+        return .Some(.ModelWeekly(cn.server.provider_usage.model_window_key(name)))
+    }
+    if key == "chat" { return .Some(.Chat) }
+    if key == "premium" { return .Some(.Premium) }
+    .None
+}
+
+priv fn covers(
+    known: cn.server.provider_usage.selection.Limit,
+    candidate: cn.server.provider_usage.selection.Limit,
+    scope: str,
+) -> bool {
+    if known is .ModelWeekly(a) && candidate is .ModelWeekly(b) {
+        let .Some(x) = cn.server.provider_usage.model_rank(scope, a) else { return false }
+        let .Some(y) = cn.server.provider_usage.model_rank(scope, b) else { return false }
+        return (x.0 && !y.0) || (x.0 == y.0 && x.1 >= y.1)
+    }
+    known == candidate
+}
+
+priv struct Metered {
+    used: f64
+    reset: Option<u64>
+}
+
+priv fn metered(window: std.json.Value, now: u64) -> Option<Metered> {
+    let .Some(used) = cn.server.settings.at(window, "usedPercent").as_f64() else { return .None }
+    if !std.f64.is_finite(used) { return .None }
+    let reset: Option<u64> = .None
+    if cn.server.settings.at(window, "resetAt").as_f64() is .Some(at) && std.f64.is_finite(at) && at > now.to_f64() {
+        reset = .Some(std.f64.round(at).to_u64())
+    }
+    .Some(Metered { used, reset })
+}
+
+/// Usage can supersede a quota hint, but an independent budget must also reset.
+pub fn ActiveWait.resolve(
+    a: ActiveWait,
+    snapshot: Option<std.json.Value>,
+    model: str,
+    confirmed: bool,
+    now: u64,
+) -> SnapshotReset {
+    let result = a.resolve_quota(snapshot, model, confirmed, now)
+    result.reset_at = later(result.reset_at, a.budget)
+    result
+}
+
+priv fn ActiveWait.resolve_quota(
+    a: ActiveWait,
+    snapshot: Option<std.json.Value>,
+    model: str,
+    confirmed: bool,
+    now: u64,
+) -> SnapshotReset {
+    let reading = snapshot ?? .Null
+    let read = snapshot.is_some()
+    // Only the built-in readers share the adapters' window names. A plugin's snapshot has its own vocabulary, even on a
+    // native integration.
+    let provider = cn.server.settings.text_of(reading, "providerId") ?? ""
+    let native = read && (provider == "claude" || provider == "claude-code" || provider == "github-copilot")
+    let scope = cn.server.provider_usage.model_key(model)
+    let windows = cn.server.settings.at(reading, "windows")
+    // A more specific version outranks the family. The same meter may still be lagging when the only confirmation is the
+    // provider's generic error.
+    if native && windows.is_object() {
+        for key in cn.server.settings.keys_of(windows) {
+            let .Some(limit) = snapshot_limit(key) else { continue }
+            let kept = a.confirmed.any { known => covers(limit, known, scope) }
+            let shadowed = a.observed.any { known => (known != limit || !a.windows.is_empty()) && covers(known, limit, scope) }
+            if !kept && shadowed { cn.server.settings.remove(mut windows, key) }
+        }
+        cn.server.settings.put(mut reading, "windows", windows.clone())
+    }
+    if a.windows.is_empty() || (read && !native) {
+        let result = if read {
+            extract_reset(reading, model, confirmed, now)
+        } else {
+            SnapshotReset { exhausted: false, reset_at: a.reset }
+        }
+        let hint: Option<u64> = .None
+        for row in a.windows { hint = later(hint, ahead(row.hint, now)) }
+        let found = result.reset_at
+        if found.is_none() { found = hint }
+        if found.is_none() { found = a.fallback }
+        result.reset_at = later(a.reset, found)
+        return result
+    }
+    let reset = ahead(a.reset, now)
+    let exhausted = false
+    let pending: Vec<u64> = []
+    for i in 0..a.windows.len() { pending.push(i) }
+    for key in cn.server.settings.keys_of(windows) {
+        let .Some(limit) = snapshot_limit(key) else { continue }
+        let other = pending.any { i => a.windows[i].limit != limit && covers(a.windows[i].limit, limit, scope) }
+        if other { continue }
+        let .Some(value) = metered(cn.server.settings.at(windows, key), now) else { continue }
+        if value.used >= 100.0 { exhausted = true }
+        let .Some(at) = value.reset else { continue }
+        let lagging = (a.confirmed.any { known => covers(limit, known, scope) }) && value.used >= LAGGING_PERCENT
+        if value.used < 100.0 && !lagging { continue }
+        pending.retain { i => !covers(limit, a.windows[i].limit, scope) }
+        reset = later(reset, .Some(at))
+    }
+    for i in pending { reset = later(reset, ahead(a.windows[i].hint, now)) }
+    if reset.is_none() { reset = a.fallback }
+    SnapshotReset { exhausted, reset_at: reset }
+}
+
+/// The binding reset of a Usage snapshot, built-in or plugin, with Antigravity's family windows filtered by the model.
+pub fn extract_reset(snapshot: std.json.Value, model: str, confirmed: bool, now: u64) -> SnapshotReset {
+    let windows = cn.server.settings.at(snapshot, "windows")
+    if !windows.is_object() { return SnapshotReset { exhausted: false } }
+    let family = cn.server.provider_usage.google_family(model) ?? ""
+    let copilot = cn.server.settings.text_of(snapshot, "providerId") == .Some("github-copilot")
+    let exhausted = false
+    let full_reset: Option<u64> = .None
+    let best_used = -1.0
+    let best_reset: Option<u64> = .None
+    for key in cn.server.settings.keys_of(windows) {
+        if key == "credits_balance" || key.starts_with("credits_balance:") || key == "mcp-tools" { continue }
+        if !cn.server.provider_usage.google_matches_family(key, family) || (copilot && key == "completions") { continue }
+        let .Some(value) = metered(cn.server.settings.at(windows, key), now) else { continue }
+        if value.used >= 100.0 {
+            exhausted = true
+            full_reset = later(full_reset, value.reset)
+        } else if confirmed && value.used >= LAGGING_PERCENT && value.reset is .Some(at) {
+            let better = match best_reset {
+                .Some(held) => value.used > best_used || (value.used == best_used && at < held),
+                .None => true,
+            }
+            if better {
+                best_used = value.used
+                best_reset = .Some(at)
+            }
+        }
+    }
+    SnapshotReset { exhausted, reset_at: if exhausted { full_reset } else { best_reset } }
+}
+
+/// `candidate` is the earliest reset another account announced, `hint` the refusal's own wait.
+pub fn schedule_retry(
+    session: str,
+    confirmed: bool,
+    candidate: Option<u64>,
+    active: SnapshotReset,
+    hint: Option<u64>,
+    started: u64,
+    now: u64,
+) -> Decision {
+    let at = earliest(started, candidate, active.reset_at)
+    if at.is_none() { at = ahead(hint, started) }
+    let remaining: Option<u64> = .None
+    if at is .Some(found) { remaining = .Some(if found > now { found - now } else { 0 }) }
+    let short = match remaining {
+        .Some(ms) => ms < SHORT_WAIT_MS,
+        .None => true,
+    }
+    if !confirmed && !active.exhausted && short { return .Keep }
+    let .Some(left) = remaining else { return .Stop }
+    if left > MAX_RETRY_WAIT_MS { return .Stop }
+    let margin = if left < SHORT_WAIT_MS { SHORT_BUFFER_MS } else { RESET_MARGIN_MS + stagger(session) }
+    .Retry { delay_ms: left + margin }
+}
+
+/// What `decide_retry` keeps of one refusal while it works.
+priv struct Refused {
+    endpoint: u64
+    session: str
+    directory: str
+    provider: str
+    model: str
+    ask: Ask
+    limit_name: Option<str>
+    error_reset: Option<u64>
+    kind: cn.server.provider_usage.selection.FailureKind
+    explicit: bool
+    started: u64
+    epoch: u64
+    revision: u64
+    deadline: u64
+}
+
+priv fn authority(s: cn.server.provider_usage.selection.Service, r: Refused) -> bool needs { cn.server.provider_usage.selection.Native } {
+    let endpoint = r.endpoint
+    let epoch = r.epoch
+    cn.server.provider_usage.selection.Native.current(endpoint) && std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].epoch == epoch
+    })
+}
+
+/// A retry on a rotated account advances this conversation's switch watermark, so that the switch that produced it is
+/// not read again as another conversation's on the next failure. An ended turn retries nothing: its restart opens its
+/// own step, and a request that left before the change must still count as the old account's.
+priv fn rotated(s: cn.server.provider_usage.selection.Service, r: Refused) -> Decision needs { cn.server.provider_usage.Net } {
+    let now = cn.server.provider_usage.Net.now_ms()
+    let endpoint = r.endpoint
+    let epoch = r.epoch
+    let stopped = r.ask == .Stopped
+    let session = r.session.clone()
+    let provider = r.provider.clone()
+    let model = r.model.clone()
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if a.connections[i].epoch != epoch { return Decision.Keep }
+        if !stopped { a.connections[i].marks.retry_started(session, now.to_f64(), .Some(provider.clone()), .Some(model.clone())) }
+        .Retry { delay_ms: ROTATED_DELAY_MS }
+    })
+}
+
+/// Serialized with every other choice on the connection: whether another conversation already rotated to a usable
+/// account after the failing step started, else marks the exhausted one and rotates, else tells when to try again.
+pub fn decide_retry(
+    s: cn.server.provider_usage.selection.Service,
+    endpoint: u64,
+    session: str,
+    record: std.json.Value,
+    error: std.json.Value,
+    ask: Ask,
+) -> Decision needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    let location = cn.server.settings.at(record, "location")
+    if cn.server.settings.has(location, "workspaceID") { return .Keep }
+    let directory = cn.server.settings.text_of(location, "directory") ?? ""
+    let model = cn.server.settings.at(record, "model")
+    let provider_id = cn.server.settings.text_of(model, "providerID") ?? ""
+    let model_id = cn.server.settings.text_of(model, "id") ?? ""
+    if directory.is_empty() || provider_id.is_empty() || model_id.is_empty() || !is_quota_refusal(error) { return .Keep }
+    let message = cn.server.settings.text_of(error, "message")
+    if message is .Some(found) && !cn.server.provider_usage.selection.within(found, 4096) { message = .None }
+    let body = refusal_body(error)
+    if body is .Some(found) && !cn.server.provider_usage.selection.within(found, 65536) { body = .None }
+    let kind = cn.server.settings.text_of(error, "type")
+    let started = cn.server.provider_usage.Net.now_ms()
+    let (epoch, manual, revision) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        (a.connections[i].epoch, a.connections[i].manual, a.policy_revision)
+    })
+    if manual != 0 { return .Keep }
+    let refused = Refused {
+        endpoint,
+        session: session.clone(),
+        directory: directory.clone(),
+        provider: provider_id.clone(),
+        model: model_id.clone(),
+        ask,
+        limit_name: cn.server.provider_usage.selection.limit_name(body),
+        error_reset: cn.server.provider_usage.selection.error_reset(error, body, message, started),
+        kind: cn.server.provider_usage.selection.FailureKind.from_error(kind, message, body),
+        explicit: cn.server.provider_usage.selection.is_limit_error(kind),
+        started,
+        epoch,
+        revision,
+        deadline: started + cn.server.provider_usage.selection.PREFLIGHT_MS,
+    }
+    let taken = cn.server.provider_usage.selection.enter(s, endpoint, refused.deadline)
+    let decision: Decision = if taken { gated(s, refused) } else { .Keep }
+    cn.server.provider_usage.selection.exit(s, endpoint, taken)
+    // OpenCode tries again after this pause within the same step, without another step-start event: a retry that follows
+    // the user's account change belongs to the account they chose.
+    if ask == .Server && decision == .Keep {
+        let now = cn.server.provider_usage.Net.now_ms()
+        std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            if a.connections[i].manual == 0 && a.connections[i].marks.manual_change_after_step(session, started.to_f64()) {
+                a.connections[i].marks.retry_started(session, now.to_f64(), .Some(provider_id.clone()), .Some(model_id.clone()))
+            }
+        })
+    }
+    decision
+}
+
+priv struct Gathered {
+    active: ActiveWait
+    confirmed: bool
+    earliest: Option<u64> = .None
+    /// Whether one of the selected accounts can be read and changed.
+    usable: bool = false
+}
+
+priv fn gated(
+    s: cn.server.provider_usage.selection.Service,
+    r: Refused,
+) -> Decision needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    let endpoint = r.endpoint
+    let session = r.session.clone()
+    let started = r.started
+    let epoch = r.epoch
+    if !cn.server.provider_usage.selection.Native.current(endpoint) { return .Keep }
+    let step = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if a.connections[i].epoch != epoch || a.connections[i].marks.manual_change_after_step(session, started.to_f64()) {
+            Option<(f64, Option<u64>)>.None
+        } else {
+            Option<(f64, Option<u64>)>.Some(a.connections[i].marks.retry_step_for(session, started.to_f64()))
+        }
+    })
+    let .Some((step_at, step_seq)) = step else { return .Keep }
+    let .Some(provider) = cn.server.provider_usage.selection.native_provider(endpoint, r.provider, r.directory) else { return .Keep }
+    let found = cn.server.provider_usage.selection.adapter_for_provider(provider)
+    let managed = found.is_some()
+    let gathered = Gathered { active: ActiveWait.new(), confirmed: r.explicit }
+    if found is .Some(spec) {
+        if !cn.server.provider_usage.selection.enabled_in(cn.server.provider_usage.selection.Host.policy(), spec.integration) { return .Keep }
+        if account_change(s, r, spec, step_at, step_seq, mut gathered) is .Some(decided) { return decided }
+    }
+    // The rest only sets when to try again. A provider without an account adapter has nothing but that.
+    if r.ask == .Server || (managed && !gathered.usable) { return .Keep }
+    let claude = ["claude", "anthropic", "claude-code", "claude-agent"]
+    if !managed && cn.server.provider_usage.selection.one_of(std.text.ascii_lower_str(r.provider), claude)
+        && r.kind.claude_limit_for(cn.server.provider_usage.model_key(r.model)) is .Some(limit) {
+        gathered.active.add(limit, r.error_reset)
+        if r.explicit { gathered.active.confirm(limit) }
+    }
+    // Every provider with a Usage reading is dated by it, extensions included (`provider-usage.<id>/read`).
+    let snapshot: Option<std.json.Value> = .None
+    if gathered.active.needs_usage(gathered.earliest) {
+        snapshot = Turns.snapshot(endpoint, r.session, r.directory, r.provider, r.model)
+    }
+    // A delayed meter must not stop or suspend a turn after a manual account change.
+    if !authority(s, r) || cn.server.provider_usage.Net.now_ms() > r.deadline { return .Keep }
+    // Validated against one cutoff throughout the lookup: a reset crossed during it is due now, and only the final delay
+    // uses the completion time.
+    let resolved = gathered.active.resolve(snapshot, r.model, gathered.confirmed, started)
+    let decision = schedule_retry(r.session, gathered.confirmed, gathered.earliest, resolved, r.error_reset, started,
+        cn.server.provider_usage.Net.now_ms())
+    match decision {
+        .Retry { delay_ms } => .Wait { delay_ms },
+        other => other,
+    }
+}
+
+/// The part for a provider with accounts to choose from. `.Some` ends the decision.
+priv fn account_change(
+    s: cn.server.provider_usage.selection.Service,
+    r: Refused,
+    spec: cn.server.provider_usage.selection.Adapter,
+    step_at: f64,
+    step_seq: Option<u64>,
+    mut g: Gathered,
+) -> Option<Decision> needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net } {
+    let endpoint = r.endpoint
+    let integration = spec.integration.clone()
+    let epoch = r.epoch
+    let .Some(binding) = cn.server.provider_usage.selection.native_integration(endpoint, integration, r.directory) else { return .None }
+    let connections = cn.server.provider_usage.selection.connections_of(binding)
+    if connections.is_empty() { return .None }
+    let .Some(selected) = cn.server.provider_usage.selection.account_of(spec, connections[0]) else { return .None }
+    if cn.server.provider_usage.selection.needs_auth(connections[0]) { return .None }
+    let .Some(entries) = cn.server.provider_usage.selection.native_credentials(endpoint) else { return .None }
+    let .Some(entry) = cn.server.provider_usage.selection.entry_of(entries, integration, selected, true) else { return .None }
+    let .Some(current) = cn.server.provider_usage.selection.build_credential(spec, entry, cn.server.provider_usage.Net.now_ms()) else { return .None }
+    g.usable = true
+    let scope = current.quota_scope(r.model)
+    let reading = cn.server.provider_usage.selection.credential_quota(s, current, r.model, .New, r.deadline)
+    if !authority(s, r) { return .Some(.Keep) }
+    if reading.outcome.state == .Exhausted { g.confirmed = true }
+    let failure = current.failure_limit(scope, r.kind)
+    let named = failure == .Chat || failure == .Premium
+    let claude_window = integration == "anthropic" && r.kind.claude_limit_for(scope).is_some()
+    g.active.observed = reading.limits_in(.Available)
+    let window_failure = named && !g.active.observed.contains(failure)
+    if (window_failure || claude_window) && r.explicit { g.active.confirmed.push(failure.clone()) }
+    let now = cn.server.provider_usage.Net.now_ms()
+    let (current_read, switched, moved) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        let read = reading.reconcile(mut a.connections[i], epoch, integration, selected, scope, now)
+        let switched = match step_seq {
+            .Some(seq) => a.connections[i].marks.changed_after(integration, seq),
+            .None => a.connections[i].marks.switched_since(integration, step_at),
+        }
+        let marked = a.connections[i].marks.has(integration, selected, scope, now)
+        (read, switched, marked)
+    })
+    // Another conversation already rotated this integration after the failing attempt started and the new active account
+    // is usable: retry on it at once, without marking it exhausted.
+    if switched && !moved && (current_read.state == .Available || (current_read.state == .Unknown && spec.reactive)) {
+        return .Some(rotated(s, r))
+    }
+    if current_read.state == .Available && !r.explicit && !window_failure { return .Some(.Keep) }
+    g.active.reset = current_read.reset_at
+    let scoped = integration == "anthropic" || integration == "github-copilot"
+    let reset_at = if scoped { r.error_reset } else if current_read.reset_at.is_some() { current_read.reset_at } else { r.error_reset }
+    let name = r.limit_name.clone()
+    let error_reset = r.error_reset
+    let marked = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        let again = match step_seq {
+            .Some(seq) => a.connections[i].marks.changed_after(integration, seq),
+            .None => a.connections[i].marks.switched_since(integration, step_at),
+        }
+        if a.connections[i].epoch != epoch || a.connections[i].manual != 0 || again {
+            Option<Vec<cn.server.provider_usage.selection.Applied>>.None
+        } else {
+            if !named || window_failure {
+                a.connections[i].marks.mark_failure(integration, selected, failure, reset_at, name, now)
+            }
+            Option<Vec<cn.server.provider_usage.selection.Applied>>.Some(if scoped {
+                a.connections[i].marks.applicable(integration, selected, scope, now)
+            } else {
+                []
+            })
+        }
+    })
+    if marked is .Some(applied) {
+        if scoped {
+            g.active.collect(applied)
+            if !g.active.confirmed.is_empty() { g.confirmed = true }
+        } else {
+            g.active.fallback = error_reset
+            if g.active.fallback.is_none() {
+                g.active.fallback = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+                    let i = a.at(endpoint)
+                    match a.connections[i].marks.blocking(integration, selected, scope, now) {
+                        .Some(mark) => mark.reset_at,
+                        .None => .None,
+                    }
+                })
+            }
+        }
+    }
+    let rotation = cn.server.provider_usage.selection.Rotation {
+        endpoint,
+        spec: cn.server.provider_usage.selection.adapter_of(spec),
+        epoch,
+        policy_revision: r.revision,
+        session: r.session.clone(),
+        directory: r.directory.clone(),
+        provider: r.provider.clone(),
+        model: r.model.clone(),
+        connections: move connections,
+        entries: move entries,
+        active_id: selected.clone(),
+        active_identity: current.identity.clone(),
+        active_scope: scope.clone(),
+        margin: s.margin(endpoint, r.provider, now),
+        deadline: r.deadline,
+    }
+    let skipped: Vec<Option<u64>> = []
+    let picked = rotation.pick(s, .Spent, false, mut skipped)
+    for reset in skipped { g.earliest = earliest(r.started, g.earliest, reset) }
+    match move picked {
+        .Fenced => .Some(.Keep),
+        .NoAccount => if authority(s, r) { .None } else { .Some(.Keep) },
+        .Account(candidate) => {
+            if !authority(s, r) { return .Some(.Keep) }
+            let result = try rotation.activate(s, candidate)
+            match result {
+                .Ok(activation) => if activation == .Done { .Some(rotated(s, r)) } else { .Some(.Keep) },
+                .Err(_) => .Some(.Keep),
+            }
+        },
+    }
+}

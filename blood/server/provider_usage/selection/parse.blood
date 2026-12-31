@@ -1,0 +1,289 @@
+// OpenCode's quota refusals: their kind, limit name and announced reset.
+namespace cn.server.provider_usage.selection
+
+const MAX_BODY: u64 = 65536
+const MAX_MESSAGE: u64 = 4096
+const MAX_RESET_HORIZON_MS: u64 = 2678400000
+
+@derive(Copy, Eq, Show)
+pub enum FailureKind { Quota, AccountBudget, ModelBudget, Session, Weekly, SonnetWeekly, OpusWeekly, Chat, Premium }
+
+pub struct Failure {
+    pub session: str
+    /// Native event time (daemon clock, milliseconds).
+    pub failed_at: f64
+    pub kind: FailureKind
+    /// Go's `metadata.limitName` or Claude's `rateLimitType`.
+    pub limit_name: Option<str> = .None
+    pub reset_at: Option<u64> = .None
+    /// Switch watermark captured when the failure was received.
+    pub watermark: Option<u64> = .None
+}
+
+/// Whether `text` is at most `max` UTF-16 units.
+pub fn within(text: str, max: u64) -> bool {
+    if text.len() <= max { return true }
+    let units: u64 = 0
+    for ch in text.chars() {
+        let code: u32 = ch
+        units += if code >= 65536 { 2 } else { 1 }
+    }
+    units <= max
+}
+
+priv fn alnum(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// The runs of ASCII letters and digits.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=text.len() {
+        if i < text.len() && alnum(text.byte(i)) { continue }
+        if i > start { out.push("${text[start..i]}") }
+        start = i + 1
+    }
+    out
+}
+
+priv fn same_word(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
+
+/// The body of a Claude refusal, unless it says the request was not rejected.
+priv fn rejected_body(raw: Option<str>) -> Option<std.json.Value> {
+    let .Some(raw) = raw else { return .None }
+    if !within(raw, MAX_BODY) { return .None }
+    let parsed: std.json.Value = std.json.Value.parse(raw) ?? .Null
+    if parsed.is_null() { return .None }
+    if cn.server.settings.text_of(parsed, "status") is .Some(status) && !same_word(status, "rejected") { return .None }
+    .Some(parsed)
+}
+
+pub fn FailureKind.from_error(kind: Option<str>, message: Option<str>, body: Option<str>) -> FailureKind {
+    if kind is .Some(name) {
+        if name == "provider.budget-limit" { return .AccountBudget }
+        if name == "provider.model-budget-limit" { return .ModelBudget }
+    }
+    if rejected_body(body) is .Some(parsed) && cn.server.settings.text_of(parsed, "rateLimitType") is .Some(window) {
+        if window == "five_hour" { return .Session }
+        if window == "seven_day" { return .Weekly }
+        if window == "seven_day_sonnet" { return .SonnetWeekly }
+        if window == "seven_day_opus" { return .OpusWeekly }
+    }
+    let texts: Vec<(Option<str>, u64)> = [(message.clone(), MAX_MESSAGE), (body.clone(), MAX_BODY)]
+    for (text, max) in texts {
+        let .Some(text) = text else { continue }
+        if !within(text, max) { continue }
+        let found = words(text)
+        for i in 1..std.num.max(found.len(), 1) {
+            if !same_word(found[i], "quota") && !same_word(found[i], "limit") { continue }
+            if same_word(found[i - 1], "chat") { return .Chat }
+            if same_word(found[i - 1], "premium") { return .Premium }
+        }
+    }
+    .Quota
+}
+
+/// The Claude window a refusal of `scope` names.
+pub fn FailureKind.claude_limit_for(kind: FailureKind, scope: str) -> Option<Limit> {
+    match kind {
+        .Session => .Some(.Session),
+        .Weekly => .Some(.Weekly),
+        .SonnetWeekly => family_limit(scope, "sonnet"),
+        .OpusWeekly => family_limit(scope, "opus"),
+        _ => .None,
+    }
+}
+
+priv fn family_limit(scope: str, family: str) -> Option<Limit> {
+    if scope.is_empty() || cn.server.provider_usage.model_rank(scope, family).is_some() {
+        .Some(.ModelWeekly(family.clone()))
+    } else {
+        .None
+    }
+}
+
+/// OpenCode keeps no reset time for undated `provider.quota` failures. A rolling 5-hour limit expires after 5 h; weekly,
+/// monthly and unknown limits are rechecked after 24 h rather than parked for their whole window.
+pub fn mark_ttl(name: Option<str>) -> u64 {
+    let .Some(raw) = name else { return 86400000 }
+    let trimmed = raw.trim()
+    if same_word(trimmed, "five_hour") || same_word(trimmed, "five hour") || same_word(trimmed, "five-hour") {
+        return 18000000
+    }
+    if trimmed.starts_with("5") {
+        let rest = "${trimmed[1..trimmed.len()]}".trim()
+        if same_word(rest, "h") || same_word(rest, "hour") || same_word(rest, "hours") { return 18000000 }
+    }
+    86400000
+}
+
+/// OpenCode's usage-limit error types.
+pub fn is_limit_error(kind: Option<str>) -> bool {
+    let .Some(kind) = kind else { return false }
+    one_of(kind, ["provider.quota", "provider.free-limit", "provider.go-limit", "provider.chatgpt-limit",
+        "provider.chatgpt-workspace-limit", "provider.budget-limit", "provider.model-budget-limit"])
+}
+
+/// The response body of an error object.
+pub fn error_body(error: std.json.Value) -> Option<str> {
+    cn.server.settings.text_of(cn.server.settings.at(error, "response"), "body")
+}
+
+/// The quota failure of a `session.step.failed` or `session.execution.failed` event.
+pub fn parse_failure(event: std.json.Value, now: u64) -> Option<Failure> {
+    let .Some(kind) = cn.server.settings.text_of(event, "type") else { return .None }
+    if kind != "session.step.failed" && kind != "session.execution.failed" { return .None }
+    let data = cn.server.settings.at(event, "data")
+    let error = cn.server.settings.at(data, "error")
+    if !is_limit_error(cn.server.settings.text_of(error, "type")) { return .None }
+    let .Some(session) = cn.server.settings.text_of(data, "sessionID") else { return .None }
+    if session.is_empty() || !within(session, 512) { return .None }
+    let failed_at = match cn.server.settings.at(event, "created").as_f64() {
+        .Some(at) if at >= 0.0 => at,
+        _ => now.to_f64(),
+    }
+    let body = error_body(error)
+    let message = cn.server.settings.text_of(error, "message")
+    .Some(Failure {
+        session,
+        failed_at,
+        kind: FailureKind.from_error(cn.server.settings.text_of(error, "type"), message, body),
+        limit_name: limit_name(body),
+        reset_at: error_reset(error, body, message, now),
+    })
+}
+
+pub fn limit_name(raw: Option<str>) -> Option<str> {
+    let .Some(raw) = raw else { return .None }
+    if !within(raw, MAX_BODY) { return .None }
+    let parsed: std.json.Value = std.json.Value.parse(raw) ?? .Null
+    let status = cn.server.settings.text_of(parsed, "status")
+    let rejected = if status is .Some(found) { same_word(found, "rejected") } else { true }
+    let name = cn.server.settings.text_of(cn.server.settings.at(parsed, "metadata"), "limitName")
+    if name.is_none() && rejected { name = cn.server.settings.text_of(parsed, "rateLimitType") }
+    let .Some(found) = name else { return .None }
+    if !within(found, 64) { return .None }
+    .Some(found)
+}
+
+/// A provider time in seconds or milliseconds, when it is ahead by at most 31 days.
+priv fn future(candidate: f64, now: u64) -> Option<u64> {
+    if !std.f64.is_finite(candidate) || candidate <= 0.0 { return .None }
+    let ms = if candidate < 10000000000.0 { candidate * 1000.0 } else { candidate }
+    if !std.f64.is_finite(ms) || ms <= now.to_f64() || ms > 1000000000000000.0 { return .None }
+    let ms = std.f64.round(ms).to_u64()
+    if ms > now && ms - now <= MAX_RESET_HORIZON_MS { .Some(ms) } else { .None }
+}
+
+/// An RFC 3339 time in epoch milliseconds.
+priv fn instant(text: str) -> Option<f64> {
+    let parsed = try std.time.parse_rfc3339(text)
+    if parsed.is_err() { return .None }
+    cn.server.provider_usage.timestamp(cn.server.settings.jstr(text))
+}
+
+priv fn stamp(value: std.json.Value, now: u64) -> Option<u64> {
+    if value.as_f64() is .Some(n) { return future(n, now) }
+    let .Some(raw) = value.as_str() else { return .None }
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 128 { return .None }
+    if instant(text) is .Some(ms) { return future(ms, now) }
+    let n: f64 = std.num.parse_f64(text) ?? 0.0
+    future(n, now)
+}
+
+priv fn bounded_ms(ms: f64) -> Option<u64> {
+    if !std.f64.is_finite(ms) || ms <= 0.0 || ms > 1000000000000000.0 { return .None }
+    let ms = std.f64.round(ms).to_u64()
+    if ms > 0 && ms <= MAX_RESET_HORIZON_MS { .Some(ms) } else { .None }
+}
+
+priv fn duration(value: std.json.Value, key: str) -> Option<u64> {
+    let in_ms = key.ends_with("_ms") || key.ends_with("Ms")
+    if value.as_f64() is .Some(n) { return bounded_ms(if in_ms { n } else { n * 1000.0 }) }
+    let .Some(raw) = value.as_str() else { return .None }
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 64 { return .None }
+    let lowered = std.text.ascii_lower_str(text)
+    let (cut, multiplier): (u64, f64) = if lowered.ends_with("ms") {
+        (2, 1.0)
+    } else if lowered.ends_with("s") {
+        (1, 1000.0)
+    } else if lowered.ends_with("m") {
+        (1, 60000.0)
+    } else if lowered.ends_with("h") {
+        (1, 3600000.0)
+    } else {
+        (0, if in_ms { 1.0 } else { 1000.0 })
+    }
+    let digits = "${lowered[0..lowered.len() - cut]}".trim()
+    let n: f64 = std.num.parse_f64(digits) ?? 0.0
+    if !std.f64.is_finite(n) || n <= 0.0 { return .None }
+    bounded_ms(n * multiplier)
+}
+
+priv fn json_reset(value: std.json.Value, now: u64, depth: u64) -> Option<u64> {
+    if depth > 4 { return .None }
+    if value.is_array() {
+        let items = cn.server.settings.items_of(value)
+        for i in 0..std.num.min(items.len(), 16) {
+            if json_reset(items[i], now, depth + 1) is .Some(found) { return .Some(found) }
+        }
+        return .None
+    }
+    if !value.is_object() { return .None }
+    for key in ["resetAt", "reset_at", "resetTime", "resets_at", "resetsAt", "quotaResetTimeStamp"] {
+        if cn.server.settings.field(value, key) is .Some(found) && stamp(found, now) is .Some(at) { return .Some(at) }
+    }
+    let overage = cn.server.settings.text_of(value, "overageStatus")
+    let limit = cn.server.settings.text_of(value, "rateLimitType")
+    let refused = (if overage is .Some(s) { same_word(s, "rejected") } else { false })
+        || (if limit is .Some(s) { same_word(s, "overage") } else { false })
+    if refused {
+        let found = cn.server.settings.field(value, "overageResetsAt")
+        if found.is_none() { found = cn.server.settings.field(value, "overage_resets_at") }
+        if found is .Some(at) && stamp(at, now) is .Some(ms) { return .Some(ms) }
+    }
+    for key in ["retryAfter", "retry_after", "retryAfterMs", "retry_after_ms", "retryDelay", "retry_delay"] {
+        if cn.server.settings.field(value, key) is .Some(found) && duration(found, key) is .Some(ms) {
+            return .Some(now + ms)
+        }
+    }
+    for key in ["error", "metadata", "rate_limit", "rateLimit", "details"] {
+        if cn.server.settings.field(value, key) is .Some(child) && json_reset(child, now, depth + 1) is .Some(at) {
+            return .Some(at)
+        }
+    }
+    .None
+}
+
+/// OpenCode forwards the provider's own wait as `retryAfterMs`; it outranks any hint in the body.
+pub fn error_reset(error: std.json.Value, body: Option<str>, message: Option<str>, now: u64) -> Option<u64> {
+    if cn.server.settings.at(error, "retryAfterMs").as_f64() is .Some(ms) && future(now.to_f64() + ms, now) is .Some(at) {
+        return .Some(at)
+    }
+    text_reset(body, message, now)
+}
+
+priv fn punctuation(b: u8) -> bool { b == '(' || b == ')' || b == '[' || b == ']' || b == ',' || b == '.' || b == ';' || b == '"' || b == '\'' }
+
+/// The reset a body or a message announces.
+pub fn text_reset(body: Option<str>, message: Option<str>, now: u64) -> Option<u64> {
+    if body is .Some(raw) && within(raw, MAX_BODY) {
+        let parsed: std.json.Value = std.json.Value.parse(raw) ?? .Null
+        if json_reset(parsed, now, 0) is .Some(at) { return .Some(at) }
+    }
+    let .Some(text) = message else { return .None }
+    if !within(text, MAX_MESSAGE) { return .None }
+    let tokens: u64 = 0
+    for line in text.lines() {
+        for piece in line.replace("\t", " ").split(" ") {
+            if piece.is_empty() { continue }
+            tokens += 1
+            if tokens > 128 { return .None }
+            let token = piece.trim_bytes { b => punctuation(b) }
+            if token.len() < 20 || !token.contains("T") { continue }
+            if instant(token) is .Some(ms) && future(ms, now) is .Some(at) { return .Some(at) }
+        }
+    }
+    .None
+}

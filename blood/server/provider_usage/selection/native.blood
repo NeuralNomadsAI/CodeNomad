@@ -1,0 +1,98 @@
+// The OpenCode reads a choice is made on, each checked against what was asked and the connection still being current.
+namespace cn.server.provider_usage.selection
+
+priv fn segment(path: str, id: str) -> str {
+    let out: str = path.clone()
+    std.url.encode_component(mut out, id)
+    out
+}
+
+priv fn valid(id: str) -> bool { !id.is_empty() && id != "." && id != ".." }
+
+priv fn read(endpoint: u64, path: str) -> Option<std.json.Value> needs { Native } {
+    let payload = Native.get(endpoint, path)
+    if !Native.current(endpoint) { return .None }
+    payload
+}
+
+pub fn native_session(endpoint: u64, session: str) -> Option<std.json.Value> needs { Native } {
+    if !valid(session) { return .None }
+    let .Some(payload) = read(endpoint, segment("/api/session/", session)) else { return .None }
+    let data = cn.server.settings.at(payload, "data")
+    if cn.server.settings.text_of(data, "id") != .Some(session.clone()) { return .None }
+    .Some(data)
+}
+
+/// The `data` rows of a list under a conversation, such as its messages or its inbox.
+pub fn native_session_list(endpoint: u64, session: str, route: str) -> Option<Vec<std.json.Value>> needs { Native } {
+    let base = segment("/api/session/", session)
+    let .Some(payload) = Native.get(endpoint, "$base/$route") else { return .None }
+    let data = cn.server.settings.at(payload, "data")
+    if !data.is_array() { return .None }
+    .Some(cn.server.settings.items_of(data))
+}
+
+priv fn located(endpoint: u64, base: str, id: str, directory: str) -> Option<std.json.Value> needs { Native } {
+    if !valid(id) { return .None }
+    let path = segment(base, id)
+    path.push("?location%5Bdirectory%5D=")
+    std.url.encode_component(mut path, directory)
+    let .Some(payload) = read(endpoint, path) else { return .None }
+    let location = cn.server.settings.at(payload, "location")
+    let data = cn.server.settings.at(payload, "data")
+    if cn.server.settings.text_of(location, "directory") != .Some(directory.clone())
+        || cn.server.settings.has(location, "workspaceID") || cn.server.settings.text_of(data, "id") != .Some(id.clone()) {
+        return .None
+    }
+    .Some(data)
+}
+
+pub fn native_provider(endpoint: u64, provider: str, directory: str) -> Option<std.json.Value> needs { Native } {
+    located(endpoint, "/api/provider/", provider, directory)
+}
+
+pub fn native_integration(endpoint: u64, integration: str, directory: str) -> Option<std.json.Value> needs { Native } {
+    located(endpoint, "/api/integration/", integration, directory)
+}
+
+/// The credential export. Its entries are secrets.
+pub fn native_credentials(endpoint: u64) -> Option<Vec<std.json.Value>> needs { Native } {
+    let .Some(payload) = read(endpoint, "/api/credential") else { return .None }
+    let data = cn.server.settings.at(payload, "data")
+    if !data.is_array() { return .None }
+    .Some(cn.server.settings.items_of(data))
+}
+
+/// The entry of `integration` with `id`, the active one only when asked.
+pub fn entry_of(entries: Vec<std.json.Value>, integration: str, id: str, active: bool) -> Option<std.json.Value> {
+    for entry in entries {
+        if cn.server.settings.text_of(entry, "integrationID") != .Some(integration.clone()) { continue }
+        if cn.server.settings.text_of(entry, "id") != .Some(id.clone()) { continue }
+        if active && cn.server.settings.at(entry, "active").as_bool() != .Some(true) { continue }
+        return .Some(entry.clone())
+    }
+    .None
+}
+
+/// The connections of an integration record.
+pub fn connections_of(integration: std.json.Value) -> Vec<std.json.Value> {
+    cn.server.settings.items_of(cn.server.settings.at(integration, "connections"))
+}
+
+/// The ID of a connection that is a stored credential the adapter rotates.
+pub fn account_of(spec: Adapter, connection: std.json.Value) -> Option<str> {
+    if cn.server.settings.text_of(connection, "type") != .Some("credential") { return .None }
+    let method = cn.server.settings.text_of(connection, "method") ?? ""
+    if !spec.accepts(method) { return .None }
+    cn.server.settings.text_of(connection, "id")
+}
+
+pub fn needs_auth(connection: std.json.Value) -> bool {
+    cn.server.settings.text_of(cn.server.settings.at(connection, "status"), "status") == .Some("needs_auth")
+}
+
+pub fn active_credential(endpoint: u64, spec: Adapter, id: str) -> Option<Credential> needs { Native, cn.server.provider_usage.Net } {
+    let .Some(entries) = native_credentials(endpoint) else { return .None }
+    let .Some(entry) = entry_of(entries, spec.integration, id, true) else { return .None }
+    build_credential(spec, entry, cn.server.provider_usage.Net.now_ms())
+}

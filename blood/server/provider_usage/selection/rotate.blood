@@ -1,0 +1,242 @@
+// The one account choice shared by send admission, step ends and refused requests.
+namespace cn.server.provider_usage.selection
+
+/// Why the active account should be left.
+@derive(Copy, Eq, Show)
+pub enum Leave {
+    /// Full or refused: any usable account takes over, one under the margin first.
+    Spent
+    /// Past the margin: only an account known to be under it takes over.
+    Spare
+}
+
+/// `held` is set when the user picked the account while it was already past the margin.
+pub fn leave(active: Outcome, marked: bool, held: bool, margin: u64) -> Option<Leave> {
+    if active.state == .Exhausted || (marked && active.state != .Available) { return .Some(.Spent) }
+    if active.state == .Available && active.used >= margin && !held { return .Some(.Spare) }
+    .None
+}
+
+/// What one choice is made on. A change to any of it before the activation cancels the switch.
+pub struct Rotation {
+    pub endpoint: u64
+    pub spec: Adapter
+    pub epoch: u64
+    pub policy_revision: u64
+    pub session: str
+    pub directory: str
+    pub provider: str
+    pub model: str
+    pub connections: Vec<std.json.Value>
+    pub entries: Vec<std.json.Value>
+    pub active_id: str
+    pub active_identity: str
+    pub active_scope: str
+    /// Percent used from which an account does not qualify, one value for the whole decision.
+    pub margin: u64
+    pub deadline: u64
+    /// A step check: it is dropped as soon as a send or a refusal is there.
+    pub gives_way: bool = false
+    /// Whether an activation must also hold the caller's authentication.
+    pub caller: bool = false
+}
+
+pub struct Candidate {
+    pub id: str
+    credential: Credential
+    scope: str
+    unknown: bool
+}
+
+pub enum Picked {
+    Account(Candidate)
+    NoAccount
+    /// The user, the policy or the connection changed while accounts were being read, or time ran out.
+    Fenced
+}
+
+@derive(Copy, Eq, Show)
+pub enum Activation {
+    Done
+    /// Something moved; nothing was sent.
+    Abandoned
+    /// OpenCode did not confirm the switch.
+    Unconfirmed
+}
+
+pub fn Rotation.fenced(r: Rotation, s: Service) -> bool needs { Native, Host, cn.server.provider_usage.Net } {
+    if !Native.current(r.endpoint) || cn.server.provider_usage.Net.now_ms() > r.deadline { return true }
+    let enabled = enabled_in(Host.policy(), r.spec.integration)
+    let endpoint = r.endpoint
+    let (epoch, manual, revision, foreground) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        (a.connections[i].epoch, a.connections[i].manual, a.policy_revision, a.connections[i].foreground)
+    })
+    r.epoch != epoch || manual > 0 || r.policy_revision != revision || !enabled || (r.gives_way && foreground > 0)
+}
+
+/// The first account in native order that fits `why`, among at most 20. `recent` allows readings up to a minute old, and
+/// `skipped` receives the reset of each account that cannot serve. Once an account can take over a full one, the rest are
+/// only looked up, never asked.
+pub fn Rotation.pick(
+    r: Rotation,
+    s: Service,
+    why: Leave,
+    recent: bool,
+    mut skipped: Vec<Option<u64>>,
+) -> Picked needs { Native, Host, cn.server.provider_usage.Net } {
+    let integration = r.spec.integration.clone()
+    let past_margin: Option<Candidate> = .None
+    let endpoint = r.endpoint
+    for index in 1..std.num.min(r.connections.len(), 21) {
+        let connection = r.connections[index].clone()
+        let .Some(id) = account_of(r.spec, connection) else { continue }
+        if needs_auth(connection) { continue }
+        let now = cn.server.provider_usage.Net.now_ms()
+        let scope_now = r.active_scope.clone()
+        let bounced = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            a.connections[i].marks.is_ping_pong(integration, id, scope_now, now.to_f64())
+        })
+        if bounced { continue }
+        let .Some(entry) = entry_of(r.entries, integration, id, false) else { continue }
+        let .Some(credential) = build_credential(r.spec, entry, now) else { continue }
+        let scope = credential.quota_scope(r.model)
+        let age: Age = if why == .Spent && past_margin.is_some() {
+            .Known
+        } else if why == .Spent && !recent {
+            .New
+        } else {
+            .Recent
+        }
+        let reading = credential_quota(s, credential, r.model, age, r.deadline)
+        let epoch = r.epoch
+        let at = cn.server.provider_usage.Net.now_ms()
+        let read = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            let mut_connection = i
+            reading.reconcile(mut a.connections[mut_connection], epoch, integration, id, scope, at)
+        })
+        if r.fenced(s) { return .Fenced }
+        let usable = match read.state {
+            .Available => true,
+            .Exhausted => {
+                skipped.push(read.reset_at)
+                false
+            }
+            .Unknown => {
+                let mark = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+                    let i = a.at(endpoint)
+                    a.connections[i].marks.blocking(integration, id, scope, at)
+                })
+                if mark is .Some(found) {
+                    skipped.push(found.reset_at)
+                    false
+                } else {
+                    r.spec.reactive
+                }
+            }
+            .Rejected => false,
+        }
+        if !usable { continue }
+        let unknown = read.state == .Unknown
+        let candidate = Candidate { id: id.clone(), credential: move credential, scope, unknown }
+        // Past the margin on any model disqualifies, so that two models cannot trade accounts back and forth.
+        if read.state == .Available && read.peak < r.margin { return .Account(move candidate) }
+        // Otherwise a full account is still left for the first usable one in native order.
+        if why == .Spent {
+            if unknown && past_margin.is_none() { return .Account(move candidate) }
+            if past_margin.is_none() { past_margin = .Some(move candidate) }
+        }
+    }
+    match move past_margin {
+        .Some(candidate) => .Account(move candidate),
+        .None => .NoAccount,
+    }
+}
+
+priv fn identity_in(spec: Adapter, entries: Vec<std.json.Value>, id: str, active: bool, now: u64) -> Option<str> {
+    let .Some(entry) = entry_of(entries, spec.integration, id, active) else { return .None }
+    let .Some(credential) = build_credential(spec, entry, now) else { return .None }
+    .Some(credential.identity.clone())
+}
+
+/// Activates `candidate` if both accounts and the session are still what they were. `validate` asks again that the
+/// session's folder is owned.
+pub fn Rotation.activate(
+    r: Rotation,
+    s: Service,
+    candidate: Candidate,
+) -> Activation needs { Native, Host, cn.server.provider_usage.Net } fails { Denied } {
+    let integration = r.spec.integration.clone()
+    let endpoint = r.endpoint
+    if r.fenced(s) || !Host.owns(r.directory) { return .Abandoned }
+    let .Some(latest) = native_integration(endpoint, integration, r.directory) else { return .Abandoned }
+    let .Some(entries) = native_credentials(endpoint) else { return .Abandoned }
+    let connections = connections_of(latest)
+    if connections.is_empty() || cn.server.settings.text_of(connections[0], "type") != .Some("credential")
+        || cn.server.settings.text_of(connections[0], "id") != .Some(r.active_id.clone()) {
+        return .Abandoned
+    }
+    let target_ok = false
+    for connection in connections {
+        if cn.server.settings.text_of(connection, "type") == .Some("credential")
+            && cn.server.settings.text_of(connection, "id") == .Some(candidate.id.clone()) {
+            target_ok = !needs_auth(connection)
+            break
+        }
+    }
+    if !target_ok { return .Abandoned }
+    let now = cn.server.provider_usage.Net.now_ms()
+    if identity_in(r.spec, entries, r.active_id, true, now) != .Some(r.active_identity.clone())
+        || identity_in(r.spec, entries, candidate.id, false, now) != .Some(candidate.credential.identity.clone()) {
+        return .Abandoned
+    }
+    let .Some(session) = native_session(endpoint, r.session) else { return .Abandoned }
+    let location = cn.server.settings.at(session, "location")
+    let model = cn.server.settings.at(session, "model")
+    if cn.server.settings.text_of(location, "directory") != .Some(r.directory.clone())
+        || cn.server.settings.has(location, "workspaceID")
+        || cn.server.settings.text_of(model, "providerID") != .Some(r.provider.clone())
+        || cn.server.settings.text_of(model, "id") != .Some(r.model.clone()) || !Host.owns(r.directory) {
+        return .Abandoned
+    }
+    if r.caller && !Host.principal_live() { fail .Unauthorized }
+    if !Native.current(endpoint) { fail .Unavailable }
+    let enabled = enabled_in(Host.policy(), integration)
+    let switched_at = cn.server.provider_usage.Net.now_ms()
+    let target = candidate.id.clone()
+    let scope = candidate.scope.clone()
+    let unknown = candidate.unknown
+    let active_id = r.active_id.clone()
+    let active_scope = r.active_scope.clone()
+    let epoch = r.epoch
+    let revision = r.policy_revision
+    let gives_way = r.gives_way
+    let cleared = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        let current_revision = a.policy_revision
+        if epoch != a.connections[i].epoch || a.connections[i].manual > 0 || revision != current_revision || !enabled
+            || a.connections[i].activating || (gives_way && a.connections[i].foreground > 0)
+            || (unknown && a.connections[i].marks.has(integration, target, scope, switched_at)) {
+            return false
+        }
+        a.connections[i].activating = true
+        a.connections[i].marks.switched(integration, switched_at.to_f64(), .Id(target.clone()))
+        a.connections[i].marks.record_auto_switch(integration, active_id, active_scope, switched_at.to_f64())
+        a.connections[i].activating_account(integration, target)
+        true
+    })
+    if !cleared { return .Abandoned }
+    let path = "/api/credential/"
+    std.url.encode_component(mut path, candidate.id)
+    path.push("/activate")
+    let done = Native.post(endpoint, path) == .Some(204)
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].activating = false
+        // A failed or ambiguous activation leaves the active account unknown.
+        if !done { a.connections[i].marks.active_unknown(integration) }
+    })
+    if done { .Done } else { .Unconfirmed }
+}

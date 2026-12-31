@@ -1,0 +1,340 @@
+// What an account's quota reading says about a request, and how it settles the reactive marks.
+namespace cn.server.provider_usage.selection
+
+/// The margin: at a step end, an account with a window this full is left for one that is under it. From three
+/// conversations at work on the provider, more is spent between two checks: it is lower.
+pub fn margin_for(at_work: u64) -> u64 { if at_work < 3 { 95 } else { 90 } }
+
+@derive(Copy, Eq, Show)
+pub enum ReadState { Unknown, Available, Exhausted, Rejected }
+
+@derive(Copy)
+pub struct Outcome {
+    pub state: ReadState
+    pub reset_at: Option<u64> = .None
+    /// Percent used, rounded down, of the fullest window applying to this request.
+    pub used: u64 = 0
+    /// The same over every window of the account, whatever model it applies to.
+    pub peak: u64 = 0
+}
+
+pub struct Observed {
+    limit: Limit
+    reading: Outcome
+    applies: bool
+}
+
+/// One reading, each independently reported window kept until its own recovery or reset.
+pub struct QuotaRead {
+    pub outcome: Outcome
+    pub windows: Vec<Observed>
+    /// Reused from an earlier call: it must not clear a mark made since.
+    pub stale: bool = false
+}
+
+priv fn quota_read(state: ReadState) -> QuotaRead { QuotaRead { outcome: Outcome { state }, windows: [] } }
+
+priv fn number_of(window: std.json.Value, key: str) -> Option<f64> {
+    cn.server.settings.at(window, key).as_f64()
+}
+
+/// Past reset snapshots and empty or non-numeric usage are not availability evidence.
+priv fn window_outcome(window: std.json.Value, now: u64) -> Outcome {
+    let .Some(used) = number_of(window, "usedPercent") else { return Outcome { state: .Unknown } }
+    if !std.f64.is_finite(used) { return Outcome { state: .Unknown } }
+    let reset = number_of(window, "resetAt")
+    if reset is .Some(at) && (!std.f64.is_finite(at) || at <= now.to_f64()) { return Outcome { state: .Unknown } }
+    let percent = std.num.clamp(used, 0.0, 100.0).to_u64()
+    if used >= 100.0 {
+        let reset_at: Option<u64> = if reset is .Some(at) { .Some(std.f64.round(at).to_u64()) } else { .None }
+        Outcome { state: .Exhausted, reset_at, used: percent, peak: percent }
+    } else {
+        Outcome { state: .Available, used: percent, peak: percent }
+    }
+}
+
+priv fn later(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    .Some(std.num.max(x, y))
+}
+
+priv fn QuotaRead.observe(mut read: QuotaRead, limit: Limit, windows: std.json.Value, name: str, now: u64, applies: bool) {
+    let .Some(window) = cn.server.settings.field(windows, name) else { return }
+    let reading = window_outcome(window, now)
+    // Copilot chat shows no percentage when unlimited: that is availability all the same.
+    if reading.state == .Unknown && limit == .Chat && cn.server.settings.at(window, "usedPercent").is_null() {
+        let reset = number_of(window, "resetAt")
+        let ahead = if reset is .Some(at) { std.f64.is_finite(at) && at > now.to_f64() } else { true }
+        let consumption = cn.server.settings.at(window, "consumption")
+        if ahead && (cn.server.settings.at(consumption, "unlimited").as_bool() == .Some(true)
+            || cn.server.settings.at(consumption, "creditsUsed").is_number()) {
+            reading = Outcome { state: .Available }
+        }
+    }
+    if reading.state == .Unknown { return }
+    read.outcome.peak = std.num.max(read.outcome.peak, reading.peak)
+    if applies {
+        read.outcome.used = std.num.max(read.outcome.used, reading.used)
+        if reading.state == .Exhausted {
+            read.outcome.state = .Exhausted
+            read.outcome.reset_at = later(read.outcome.reset_at, reading.reset_at)
+        } else if limit != .Chat && read.outcome.state == .Unknown {
+            // Copilot chat can block a send, but only premium qualifies a candidate.
+            read.outcome.state = .Available
+        }
+    }
+    read.windows.push(Observed { limit: limit.clone(), reading, applies })
+}
+
+/// The applying limits read in `state`.
+pub fn QuotaRead.limits_in(read: QuotaRead, state: ReadState) -> Vec<Limit> {
+    let out: Vec<Limit> = []
+    for row in read.windows {
+        if row.applies && row.reading.state == state { out.push(row.limit.clone()) }
+    }
+    out
+}
+
+/// Settles the marks against this reading and returns what it says of the request.
+pub fn QuotaRead.reconcile(
+    read: QuotaRead,
+    mut c: Connection,
+    epoch: u64,
+    integration: str,
+    id: str,
+    scope: str,
+    now: u64,
+) -> Outcome {
+    let outcome = read.outcome
+    if c.manual > 0 || c.epoch != epoch { return outcome }
+    if read.stale {
+        if outcome.state != .Rejected && c.marks.blocking(integration, id, scope, now) is .Some(mark) {
+            outcome.state = .Exhausted
+            outcome.reset_at = mark.reset_at
+        }
+        return outcome
+    }
+    if integration != "anthropic" && integration != "github-copilot" {
+        if outcome.state == .Available { c.marks.clear(integration, id, scope) }
+        return outcome
+    }
+    let hint = c.marks.scope_hint(integration, id, scope, now)
+    let available_shared: u64 = 0
+    // Exhausted families are registered before available model overrides are resolved, in either wire order.
+    for exhausted in [true, false] {
+        for row in read.windows {
+            if (row.reading.state == .Exhausted) != exhausted { continue }
+            if exhausted {
+                c.marks.mark_until(integration, id, row.limit.clone(), row.reading.reset_at,
+                    if row.applies { hint } else { .None }, now)
+                continue
+            }
+            match row.limit {
+                .Session | .Weekly | .Chat | .Premium => available_shared += 1,
+                .ModelWeekly(key) => {
+                    c.marks.model_available(integration, id, key, now)
+                    continue
+                }
+                _ => {}
+            }
+            c.marks.clear_exact(integration, id, row.limit)
+        }
+    }
+    // A specific full window now accounts for the failure. The generic deadline is not revived after this window
+    // resets. Budgets have independent keys.
+    if outcome.state == .Exhausted || available_shared == 2 { c.marks.clear_exact(integration, id, .Scope(scope.clone())) }
+    if outcome.state != .Rejected && c.marks.blocking(integration, id, scope, now) is .Some(mark) {
+        outcome.state = .Exhausted
+        outcome.reset_at = mark.reset_at
+    }
+    outcome
+}
+
+/// Whether the provider refused the account itself.
+pub fn definite_rejection(status: u64) -> bool { status >= 400 && status < 500 && status != 408 && status != 429 }
+
+/// Every dated window of a reading must be readable; one full window exhausts it.
+pub fn quota_outcome(windows: std.json.Value, now: u64) -> Outcome {
+    let outcome = Outcome { state: .Unknown }
+    for name in cn.server.settings.keys_of(windows) {
+        let window = cn.server.settings.at(windows, name)
+        let dated = if number_of(window, "windowSeconds") is .Some(s) { std.f64.is_finite(s) && s > 0.0 } else { false }
+        if !dated && name != "monthly" && name != "monthly-code" { continue }
+        let reading = window_outcome(window, now)
+        if reading.state == .Unknown { return Outcome { state: .Unknown } }
+        if outcome.state == .Unknown || reading.state == .Exhausted {
+            outcome.state = reading.state
+            outcome.reset_at = later(outcome.reset_at, reading.reset_at)
+        }
+        outcome.used = std.num.max(outcome.used, reading.used)
+        outcome.peak = std.num.max(outcome.peak, reading.peak)
+    }
+    outcome
+}
+
+/// The strict Codex parser: malformed declared windows, missing or past resets, repeated durations, percentages out of
+/// range and contradictory availability flags are rejected before anything can omit or clamp them.
+pub fn parse_codex_quota(payload: std.json.Value, now: u64) -> cn.server.provider_usage.Usage fails { cn.server.provider_usage.Failed } {
+    let unreadable = cn.server.provider_usage.failed()
+    let rate = cn.server.settings.at(payload, "rate_limit")
+    if !rate.is_object() { fail unreadable }
+    for flag in ["allowed", "limit_reached"] {
+        if cn.server.settings.field(rate, flag) is .Some(value) && !value.is_bool() { fail unreadable }
+    }
+    let durations: Vec<f64> = []
+    let exhausted = false
+    let windows = cn.server.settings.obj()
+    for name in ["primary_window", "secondary_window"] {
+        let source = cn.server.settings.at(rate, name)
+        if source.is_null() { continue }
+        if !source.is_object() { fail unreadable }
+        let .Some(seconds) = cn.server.provider_usage.num(cn.server.settings.at(source, "limit_window_seconds")) else { fail unreadable }
+        if seconds <= 0.0 || durations.contains(seconds) { fail unreadable }
+        let .Some(used) = cn.server.provider_usage.num(cn.server.settings.at(source, "used_percent")) else { fail unreadable }
+        if used < 0.0 || used > 100.0 { fail unreadable }
+        let .Some(reset) = cn.server.provider_usage.timestamp(cn.server.settings.at(source, "reset_at")) else { fail unreadable }
+        if reset <= now.to_f64() { fail unreadable }
+        durations.push(seconds)
+        if used == 100.0 { exhausted = true }
+        cn.server.settings.put(mut windows, cn.server.provider_usage.label(.Some(seconds)),
+            cn.server.provider_usage.window(.Some(used), .Some(seconds), .Some(reset)))
+    }
+    if durations.is_empty() { fail unreadable }
+    if !exhausted && (cn.server.settings.at(rate, "allowed").as_bool() == .Some(false)
+        || cn.server.settings.at(rate, "limit_reached").as_bool() == .Some(true)) {
+        fail unreadable
+    }
+    cn.server.provider_usage.usage(windows)
+}
+
+priv fn fetch(s: Service, credential: Credential) -> cn.server.provider_usage.Usage needs { cn.server.provider_usage.Net } fails { cn.server.provider_usage.Failed } {
+    match credential.kind {
+        .Codex { access, account } => {
+            let headers: Vec<cn.server.provider_usage.Header> = [
+                cn.server.provider_usage.header("Authorization", "Bearer $access"),
+                cn.server.provider_usage.header("ChatGPT-Account-Id", account),
+                cn.server.provider_usage.header("Content-Type", "application/json"),
+            ]
+            let payload = cn.server.provider_usage.get("https://chatgpt.com/backend-api/wham/usage", move headers, true)?
+            parse_codex_quota(payload, cn.server.provider_usage.Net.now_ms())?
+        },
+        .Go { projected } => cn.server.provider_usage.go_selection(projected, cn.server.provider_usage.Net.now_ms())?,
+        .Google { projected, .. } => {
+            let auth = cn.server.settings.obj()
+            cn.server.settings.put(mut auth, "google", projected.clone())
+            cn.server.provider_usage.google_read(s.google, auth)?
+        },
+        .Plan { integration, projected } => {
+            if !credential.readable() { fail cn.server.provider_usage.failed() }
+            let auth = cn.server.settings.obj()
+            cn.server.settings.put(mut auth, integration, projected.clone())
+            if integration == "anthropic" { return cn.server.provider_usage.claude_fresh(auth)? }
+            let aliases: Vec<str> = [integration.clone()]
+            if integration == "github-copilot" { return cn.server.provider_usage.copilot(aliases.view_of(), auth)? }
+            let context = cn.server.provider_usage.Context { integration: integration.clone(), status: "available" }
+            cn.server.provider_usage.plan_read(integration, aliases.view_of(), context, auth)?
+        },
+    }
+}
+
+/// The reading of one account, reused or asked as `age` allows. A call that ran past `deadline` was given up on: it
+/// leaves the last answer.
+pub fn credential_quota(
+    s: Service,
+    credential: Credential,
+    model: str,
+    age: Age,
+    deadline: u64,
+) -> QuotaRead needs { cn.server.provider_usage.Net } {
+    let identity = credential.identity.clone()
+    let now = cn.server.provider_usage.Net.now_ms()
+    let claim = std.sync.Shared.with_mutex(s.accounts, { mut a => a.claim(identity, age, now) })
+    let stale = false
+    let fetched: Fetched = .Failed { definite: false }
+    match move claim {
+        .Reuse(kept) => {
+            fetched = kept
+            stale = true
+        }
+        .Call { asked } => {
+            let result = try { fetch(s, credential)? }
+            fetched = match move result {
+                .Ok(usage) => .Read(move usage),
+                .Err(failed) => .Failed {
+                    definite: if failed.status is .Some(status) { definite_rejection(status) } else { false },
+                },
+            }
+            if cn.server.provider_usage.Net.now_ms() <= deadline {
+                let kept = fetched.clone()
+                std.sync.Shared.with_mutex(s.accounts, { mut a => a.keep(identity, asked, move kept) })
+            }
+        }
+    }
+    let read = interpret(credential, fetched, model, cn.server.provider_usage.Net.now_ms())
+    read.stale = stale
+    read
+}
+
+priv fn interpret(credential: Credential, fetched: Fetched, model: str, now: u64) -> QuotaRead {
+    match fetched {
+        .Failed { definite } => quota_read(if definite { .Rejected } else { .Unknown }),
+        .Read(usage) => match credential.kind {
+            .Codex { .. } | .Go { .. } => QuotaRead { outcome: quota_outcome(usage.windows, now), windows: [] },
+            .Google { method, .. } => {
+                let outcome = quota_outcome(cn.server.provider_usage.google_select_windows(usage.clone(), method, model), now)
+                // Another family's full window disqualifies the account as a target too.
+                for name in cn.server.settings.keys_of(usage.windows) {
+                    outcome.peak = std.num.max(outcome.peak, window_outcome(cn.server.settings.at(usage.windows, name), now).peak)
+                }
+                for row in usage.models {
+                    for name in cn.server.settings.keys_of(row.windows) {
+                        outcome.peak = std.num.max(outcome.peak, window_outcome(cn.server.settings.at(row.windows, name), now).peak)
+                    }
+                }
+                QuotaRead { outcome, windows: [] }
+            },
+            .Plan { integration, .. } => interpret_plan(integration, usage, model, now),
+        },
+    }
+}
+
+priv fn interpret_plan(integration: str, usage: cn.server.provider_usage.Usage, model: str, now: u64) -> QuotaRead {
+    let read = quota_read(.Unknown)
+    if integration == "anthropic" {
+        let scope = cn.server.provider_usage.model_key(model)
+        read.observe(.Session, usage.windows, "5h", now, true)
+        read.observe(.Weekly, usage.windows, "7d", now, true)
+        let selected = cn.server.provider_usage.selected_model(usage.models, scope) ?? usage.models.len()
+        for i in 0..usage.models.len() {
+            let key = cn.server.provider_usage.model_window_key(usage.models[i].id)
+            if !key.is_empty() { read.observe(.ModelWeekly(key.clone()), usage.models[i].windows, "7d", now, i == selected) }
+        }
+        return read
+    }
+    if integration == "github-copilot" {
+        read.observe(.Chat, usage.windows, "chat", now, true)
+        read.observe(.Premium, usage.windows, "premium", now, true)
+        return read
+    }
+    // The z.ai MCP tool meter is not the model's; Kimi and MiniMax name windows without a duration.
+    let windows = cn.server.settings.obj()
+    for name in cn.server.settings.keys_of(usage.windows) {
+        if (integration == "zai-coding-plan" || integration == "zhipuai-coding-plan") && name == "mcp-tools" { continue }
+        let window = cn.server.settings.at(usage.windows, name)
+        let dated = if number_of(window, "windowSeconds") is .Some(s) { std.f64.is_finite(s) && s > 0.0 } else { false }
+        if !dated {
+            let minimax = integration == "minimax-coding-plan" || integration == "minimax-cn-coding-plan"
+            let seconds: std.json.Value = if name == "weekly" && (minimax || integration == "kimi-for-coding") {
+                cn.server.provider_usage.jnum(cn.server.provider_usage.WEEK)
+            } else if name == "5h" && minimax {
+                cn.server.provider_usage.jnum(cn.server.provider_usage.FIVE_HOURS)
+            } else {
+                .Null
+            }
+            cn.server.settings.put(mut window, "windowSeconds", move seconds)
+        }
+        cn.server.settings.put(mut windows, name, move window)
+    }
+    QuotaRead { outcome: quota_outcome(windows, now), windows: [] }
+}

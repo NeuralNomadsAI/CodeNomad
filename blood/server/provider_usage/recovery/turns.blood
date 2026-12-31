@@ -1,0 +1,263 @@
+// Refused turns: the account is changed during OpenCode's pause, or once the turn has failed, and then a root
+// conversation is started again, at once or, with every account full, at the reset. A provider without an account
+// adapter has no account to change: its conversation only waits for the reset.
+namespace cn.server.provider_usage.recovery
+
+/// A root and its subagents can be refused together, and the root's turn is the one to restart.
+pub const MAX_RECOVERIES: u64 = 32
+/// Marks the message that restarts a turn.
+pub const RESTART_SOURCE: str = "codenomad.quota-restart"
+pub const RESTART_TEXT: str = "The previous turn stopped on the account's quota. Continue where you stopped."
+/// Before trying again when the conversation or its account could not be checked: doubled at each try, up to the second.
+const AGAIN_MS: u64 = 60000
+const AGAIN_MAX_MS: u64 = 1800000
+
+/// What refused turns and waits need from the rest of the server, beside the account choice's services.
+pub service Turns {
+    /// The conversation's Usage reading (`read.rs` › `read_snapshot_for_session`), bounded by 8 seconds.
+    fn snapshot(endpoint: u64, session: str, directory: str, provider: str, model: str) -> Option<std.json.Value>;
+    /// The current OpenCode connection, waiting at most the preflight time.
+    fn acquire() -> Option<u64>;
+    /// Whether this server's Missions drive the conversation; `.None` when it holds no Missions.
+    fn drives(session: str) -> Option<bool>;
+    /// Sends the synthetic message `payload` behind the gates of a Direct reply. The host asks `still_wanted` right
+    /// before the message leaves. False when it did not go.
+    fn deliver(endpoint: u64, session: str, payload: std.json.Value, since: u64, integration: str) -> bool;
+}
+
+/// The waits, beside the account choice's state.
+pub linear struct Recovery {
+    pub waits: std.sync.Shared<std.sync.Mutex<Waits>>
+}
+
+pub fn Recovery.new() -> Recovery { Recovery { waits: std.sync.Shared.new_mutex(Waits.new()) } }
+
+pub fn Recovery.close(move r: Recovery) {
+    let Recovery { waits } = move r
+    std.sync.Shared.release_mutex(move waits)
+}
+
+/// Whether nothing arrived since `since` that cancels the restart of this conversation.
+pub fn Recovery.still_wanted(r: Recovery, since: u64, session: str, integration: str) -> bool {
+    std.sync.Shared.with_mutex(r.waits, { mut w => !w.cancelled(since, session, integration) })
+}
+
+/// The user does not want the conversation restarted (`DELETE /api/quota-waits/{session}`).
+pub fn Recovery.cancel(r: Recovery, session: str) {
+    std.sync.Shared.with_mutex(r.waits, { mut w => w.forget(session) })
+}
+
+/// After the auto-select policy of `integration` was written.
+pub fn Recovery.policy_written(r: Recovery, s: cn.server.provider_usage.selection.Service, integration: str, enabled: bool) {
+    s.note_policy_change()
+    if !enabled { std.sync.Shared.with_mutex(r.waits, { mut w => w.forget_integration(integration) }) }
+}
+
+/// What a restart is about: the failed step and the conversation's model then.
+pub enum Point {
+    Unreadable
+    Nothing
+    At { failed: str, model: std.json.Value }
+}
+
+/// The failed step to restart from, among `newest_first` messages. None for a subagent (its parent receives the
+/// failure), for a Mission or archived conversation, when the refusal is not the last thing that happened, or when the
+/// previous restart got nowhere. A restart at a reset (`waited`) may follow an immediate one that got nowhere, not
+/// another restart at a reset. `driven` is this server's own answer about Missions; without one, the mark on the
+/// conversations they create decides.
+pub fn restart_point(
+    session: std.json.Value,
+    driven: Option<bool>,
+    inbox: Vec<std.json.Value>,
+    newest_first: Vec<std.json.Value>,
+    waited: bool,
+) -> Option<str> {
+    let mission = driven ?? !cn.server.settings.at(cn.server.settings.at(session, "metadata"), "codenomad.mission").is_null()
+    if !cn.server.settings.at(session, "parentID").is_null() || !cn.server.settings.at(session, "revert").is_null()
+        || !cn.server.settings.at(cn.server.settings.at(session, "time"), "archived").is_null() || !inbox.is_empty() || mission {
+        return .None
+    }
+    let failed: Option<str> = .None
+    for message in newest_first {
+        let kind = cn.server.settings.text_of(message, "type") ?? ""
+        if kind == "idle" || kind == "system" { continue }
+        if failed.is_none() {
+            if kind != "assistant" || !is_quota_refusal(cn.server.settings.at(message, "error")) { return .None }
+            let .Some(id) = cn.server.settings.text_of(message, "id") else { return .None }
+            failed = .Some(id)
+            continue
+        }
+        if kind == "user" || (kind == "assistant" && cn.server.settings.at(message, "error").is_null()) { break }
+        if kind != "synthetic" { continue }
+        let metadata = cn.server.settings.at(message, "metadata")
+        if cn.server.settings.text_of(metadata, "source") == .Some(RESTART_SOURCE.clone())
+            && (!waited || cn.server.settings.at(metadata, "waited").as_bool() == .Some(true)) {
+            return .None
+        }
+    }
+    failed
+}
+
+priv fn point(
+    endpoint: u64,
+    session: str,
+    waited: bool,
+) -> Point needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, Turns } {
+    let .Some(record) = cn.server.provider_usage.selection.native_session(endpoint, session) else { return .Unreadable }
+    let .Some(directory) = cn.server.settings.text_of(cn.server.settings.at(record, "location"), "directory") else { return .Unreadable }
+    if !cn.server.provider_usage.selection.Host.owns(directory) { return .Unreadable }
+    let driven = Turns.drives(session)
+    // The inbox first: what leaves it between the two reads shows in the messages.
+    let .Some(inbox) = cn.server.provider_usage.selection.native_session_list(endpoint, session, "inbox") else { return .Unreadable }
+    let .Some(messages) = cn.server.provider_usage.selection.native_session_list(endpoint, session, "message?order=desc&limit=20") else { return .Unreadable }
+    let .Some(failed) = restart_point(record, driven, inbox, messages, waited) else { return .Nothing }
+    .At { failed: failed.clone(), model: cn.server.settings.at(record, "model") }
+}
+
+/// Sends the one message that resumes a failed root turn, unless anything else already moved the conversation or it left
+/// the model that was refused. Its ID comes from the failed step, so OpenCode accepts it once. False when it could not be
+/// checked or sent, which a later try may mend.
+priv fn restart(
+    r: Recovery,
+    endpoint: u64,
+    session: str,
+    waited: bool,
+    noted: Wait,
+    since: u64,
+) -> bool needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, Turns } {
+    let at = point(endpoint, session, waited)
+    let failed = ""
+    match at {
+        .Unreadable => return false,
+        .Nothing => return true,
+        .At { failed: id, model } => {
+            if !noted.is_on(model) { return true }
+            failed = id.clone()
+        }
+    }
+    let metadata = cn.server.settings.obj()
+    cn.server.settings.put(mut metadata, "source", cn.server.settings.jstr(RESTART_SOURCE))
+    cn.server.settings.put(mut metadata, "waited", cn.server.settings.jbool(waited))
+    let payload = cn.server.settings.obj()
+    cn.server.settings.put(mut payload, "id", cn.server.settings.jstr("${failed}_quota"))
+    cn.server.settings.put(mut payload, "text", cn.server.settings.jstr(RESTART_TEXT))
+    cn.server.settings.put(mut payload, "metadata", move metadata)
+    // Asked again right before the message leaves: a stop leaves no trace in the conversation.
+    if !r.still_wanted(since, session, noted.integration) { return false }
+    Turns.deliver(endpoint, session, payload, since, noted.integration)
+}
+
+/// What `decide_retry` did about the refused conversation, then what follows from it, both about the provider, model and
+/// integration it had when the refusal was handled.
+pub fn handle_refusal(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    endpoint: u64,
+    session: str,
+    error: std.json.Value,
+    ask: Ask,
+    since: u64,
+) needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    let .Some(record) = cn.server.provider_usage.selection.native_session(endpoint, session) else { return }
+    let .Some(directory) = cn.server.settings.text_of(cn.server.settings.at(record, "location"), "directory") else { return }
+    if !cn.server.provider_usage.selection.Host.owns(directory) { return }
+    let model = cn.server.settings.at(record, "model")
+    let .Some(provider_id) = cn.server.settings.text_of(model, "providerID") else { return }
+    let .Some(model_id) = cn.server.settings.text_of(model, "id") else { return }
+    let .Some(provider) = cn.server.provider_usage.selection.native_provider(endpoint, provider_id, directory) else { return }
+    let adapter = cn.server.provider_usage.selection.adapter_for_provider(provider)
+    let usage_only = adapter.is_none()
+    let integration = if adapter is .Some(spec) { spec.integration.clone() } else { provider_id.clone() }
+    let noted = Wait { at: 0, due: 0, tries: 0, integration, usage_only, provider: provider_id.clone(), model: model_id.clone() }
+    let decision = decide_retry(s, endpoint, session, record, error, ask)
+    if ask == .Server { return }
+    match decision {
+        .Retry { .. } => {
+            let _ = restart(r, endpoint, session, false, noted, since)
+        }
+        .Wait { delay_ms } => {
+            // Kept unless it was cancelled meanwhile.
+            let found = point(endpoint, session, true)
+            let .At { model: now_on, .. } = found else { return }
+            if !noted.is_on(now_on) { return }
+            let at = cn.server.provider_usage.Net.now_ms() + delay_ms
+            let wait = Wait { at, due: at, ..noted }
+            std.sync.Shared.with_mutex(r.waits, { mut w => w.set(session, move wait, since) })
+        }
+        .Keep | .Stop => {}
+    }
+}
+
+/// The check before the restart of a provider without accounts to choose from: a fresh Usage reading. An unreadable one
+/// restarts, as for an account that cannot be read.
+priv fn quota_back(
+    endpoint: u64,
+    session: str,
+    wait: Wait,
+    now: u64,
+) -> cn.server.provider_usage.selection.Checked needs { cn.server.provider_usage.selection.Native, Turns } {
+    let .Some(record) = cn.server.provider_usage.selection.native_session(endpoint, session) else { return .Later }
+    let .Some(directory) = cn.server.settings.text_of(cn.server.settings.at(record, "location"), "directory") else { return .Later }
+    let .Some(snapshot) = Turns.snapshot(endpoint, session, directory, wait.provider, wait.model) else { return .Ready }
+    let reset = extract_reset(snapshot, wait.model, false, now)
+    // A spent window whose date has passed is asked again shortly.
+    if reset.exhausted { return .AllFull(.Some(reset.reset_at ?? now)) }
+    .Ready
+}
+
+/// At the reset: the account is read once, and the conversation restarted if one can serve it. Returns the next try: at
+/// the next reset with every account still full, or shortly when something could not be checked.
+pub fn resume(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    session: str,
+    wait: Wait,
+    now: u64,
+    since: u64,
+) -> Option<Wait> needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    if !wait.usage_only && !cn.server.provider_usage.selection.enabled_in(cn.server.provider_usage.selection.Host.policy(), wait.integration) {
+        return .None
+    }
+    let again = std.num.min(AGAIN_MS << std.num.min(wait.tries, 5), AGAIN_MAX_MS)
+    let later = Wait { at: now + again, tries: wait.tries + 1, ..wait.clone() }
+    let .Some(endpoint) = Turns.acquire() else { return .Some(move later) }
+    match point(endpoint, session, true) {
+        .Unreadable => return .Some(move later),
+        .Nothing => return .None,
+        .At { model, .. } => if !wait.is_on(model) { return .None },
+    }
+    let checked = if wait.usage_only {
+        quota_back(endpoint, session, wait, now)
+    } else {
+        cn.server.provider_usage.selection.before_restart(s, endpoint, session)
+    }
+    match checked {
+        .Ready => if restart(r, endpoint, session, true, wait, since) { .None } else { .Some(move later) },
+        .Later => .Some(move later),
+        .AllFull(reset_at) => {
+            let active = SnapshotReset { exhausted: true, reset_at }
+            match schedule_retry(session, true, .None, active, .None, now, now) {
+                .Retry { delay_ms } => .Some(Wait { at: now + delay_ms, due: now + delay_ms, tries: 0, ..wait.clone() }),
+                // The announced reset passed while the accounts were being read.
+                _ => if reset_at is .Some(at) && at <= now { .Some(move later) } else { .None },
+            }
+        },
+        .GivenUp => .None,
+    }
+}
+
+/// Restarts the conversation whose time came first, if one has at `now`. One at a call, so that each outcome is saved
+/// before the next, which gets a fresh clock.
+pub fn wake(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    now: u64,
+) needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    let (session, wait, since) = std.sync.Shared.with_mutex(r.waits, { mut w =>
+        let session = w.due(now) ?? ""
+        (session.clone(), w.get(session), w.mark())
+    })
+    let .Some(before) = wait else { return }
+    let next = if now > before.due + STALE_MS { Option<Wait>.None } else { resume(s, r, session, before, now, since) }
+    std.sync.Shared.with_mutex(r.waits, { mut w => w.settle(session, before, move next) })
+}

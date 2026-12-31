@@ -1,0 +1,227 @@
+// Every native event, open project or not: what it changes at once, and the work it asks for off the event stream.
+namespace cn.server.provider_usage.recovery
+
+pub enum Job {
+    StepCheck { endpoint: u64, session: str }
+    Attribute { endpoint: u64, failure: cn.server.provider_usage.selection.Failure }
+    RateRefusal { endpoint: u64, session: str }
+    Refusal { endpoint: u64, session: str, error: std.json.Value, ask: Ask, since: u64 }
+}
+
+priv fn handled(kind: str) -> bool {
+    cn.server.provider_usage.selection.one_of(kind, ["credential.switched", "session.step.started", "session.step.ended",
+        "session.step.failed", "session.execution.succeeded", "session.execution.failed",
+        "session.execution.interrupted", "session.retry.scheduled"])
+}
+
+/// Synchronous and bounded. The host runs each returned job on a task of its own (`run`).
+pub fn observe(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    endpoint: u64,
+    event: std.json.Value,
+) -> Vec<Job> needs { cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net } {
+    let jobs: Vec<Job> = []
+    let .Some(kind) = cn.server.settings.text_of(event, "type") else { return jobs }
+    let data = cn.server.settings.at(event, "data")
+    let session_id = cn.server.settings.text_of(data, "sessionID")
+    let location = cn.server.settings.at(event, "location")
+    let native_workspace = cn.server.settings.has(location, "workspaceID")
+    // A conversation that runs again, is stopped, archived or gone is not restarted at a reset.
+    if cn.server.provider_usage.selection.one_of(kind, ["session.execution.started", "session.execution.interrupted",
+        "session.archived", "session.deleted"]) && session_id is .Some(id) {
+        r.cancel(id)
+    }
+    if !handled(kind) { return jobs }
+    // Most step ends call for no check: they leave before taking a place or a dedupe slot.
+    if kind == "session.step.ended"
+        && (native_workspace || !cn.server.provider_usage.selection.any_enabled_in(cn.server.provider_usage.selection.Host.policy())) {
+        return jobs
+    }
+    let event_id = cn.server.settings.text_of(event, "id")
+    let now = cn.server.provider_usage.Net.now_ms()
+    let fresh = std.sync.Shared.with_mutex(s.accounts, { mut a => a.dedupe.once(event_id) })
+    if !fresh { return jobs }
+    let created = cn.server.settings.at(event, "created").as_f64() ?? now.to_f64()
+    if kind.starts_with("session.execution.") && session_id is .Some(id) {
+        std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            a.connections[i].marks.turn_ended(id)
+        })
+    }
+    // Before the failure dedupe below, which keeps only the first report of a refusal.
+    if kind == "session.retry.scheduled" || kind == "session.execution.failed" {
+        if refused_job(s, r, endpoint, kind, data, native_workspace, now) is .Some(job) { jobs.push(move job) }
+    }
+    if kind == "credential.switched" {
+        let .Some(integration) = cn.server.settings.text_of(data, "integrationID") else { return jobs }
+        let credential = cn.server.settings.field(data, "credentialID")
+        let active: cn.server.provider_usage.selection.Active = .Unknown
+        let chosen_id: Option<str> = .None
+        if credential is .Some(found) {
+            if found.is_null() {
+                active = .Nothing
+            } else if found.as_str() is .Some(id) {
+                active = .Id(id.clone())
+                chosen_id = .Some(id.clone())
+            }
+        }
+        let chosen = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            let chosen = match chosen_id {
+                .Some(id) => a.connections[i].switch_reported(integration, id),
+                .None => {
+                    let _ = a.connections[i].requested.remove(integration)
+                    false
+                }
+            }
+            a.connections[i].marks.switched(integration, created, move active)
+            chosen
+        })
+        if chosen { std.sync.Shared.with_mutex(r.waits, { mut w => w.forget_integration(integration) }) }
+        return jobs
+    }
+    if kind == "session.step.ended" {
+        let .Some(id) = session_id else { return jobs }
+        let admitted = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            if a.connections[i].step_checks >= cn.server.provider_usage.selection.MAX_PENDING { return false }
+            a.connections[i].step_checks += 1
+            true
+        })
+        if admitted { jobs.push(.StepCheck { endpoint, session: id.clone() }) }
+        return jobs
+    }
+    if kind == "session.step.started" {
+        let .Some(id) = session_id else { return jobs }
+        let model = cn.server.settings.at(data, "model")
+        let provider = cn.server.settings.text_of(model, "providerID")
+        let model_id = cn.server.settings.text_of(model, "id")
+        // The request left before this event: a switch in between does not make it the new account's.
+        let sent = cn.server.settings.at(data, "started").as_f64() ?? created
+        std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            a.connections[i].marks.step_started(id, sent, provider.clone(), model_id.clone())
+        })
+        return jobs
+    }
+    let .Some(failure) = cn.server.provider_usage.selection.parse_failure(event, now) else { return jobs }
+    let session = failure.session.clone()
+    let failed_at = failure.failed_at
+    let watermark = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if !a.dedupe.accept_failure(session, failed_at)
+            || a.connections[i].observer_pending >= cn.server.provider_usage.selection.MAX_PENDING {
+            return Option<u64>.None
+        }
+        a.connections[i].observer_pending += 1
+        .Some(a.connections[i].marks.watermark())
+    })
+    let .Some(mark) = watermark else { return jobs }
+    failure.watermark = .Some(mark)
+    jobs.push(.Attribute { endpoint, failure: move failure })
+    jobs
+}
+
+priv fn refused_job(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    endpoint: u64,
+    kind: str,
+    data: std.json.Value,
+    native_workspace: bool,
+    now: u64,
+) -> Option<Job> needs { cn.server.provider_usage.selection.Host } {
+    let .Some(session) = cn.server.settings.text_of(data, "sessionID") else { return .None }
+    let error = cn.server.settings.at(data, "error")
+    let quota = is_quota_refusal(error)
+    let failed = kind == "session.execution.failed"
+    if failed && !quota { return .None }
+    if !failed && !quota && cn.server.settings.text_of(error, "type") != .Some("provider.rate-limit") { return .None }
+    // Only a stopped turn can concern a provider without accounts to choose from. A pause after the user changed account
+    // is looked at all the same: the retry that follows belongs to the account they chose.
+    if !failed && !cn.server.provider_usage.selection.any_enabled_in(cn.server.provider_usage.selection.Host.policy()) {
+        let changed = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            a.connections[i].marks.manual_change_after_step(session, now.to_f64())
+        })
+        if !changed { return .None }
+    }
+    if native_workspace { return .None }
+    let admitted = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if a.connections[i].recoveries >= MAX_RECOVERIES { return false }
+        a.connections[i].recoveries += 1
+        true
+    })
+    if !admitted { return .None }
+    if !failed && !quota { return .Some(.RateRefusal { endpoint, session: session.clone() }) }
+    // Noted on the event stream: whatever arrives after this refusal cancels what it may bring.
+    let since = std.sync.Shared.with_mutex(r.waits, { mut w => w.mark() })
+    let ask: Ask = if failed { .Stopped } else { .Server }
+    .Some(.Refusal { endpoint, session: session.clone(), error: error.clone(), ask, since })
+}
+
+/// Runs one job of `observe`.
+pub fn run(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    move job: Job,
+) needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    match move job {
+        .StepCheck { endpoint, session } => {
+            cn.server.provider_usage.selection.after_step(s, endpoint, session)
+            std.sync.Shared.with_mutex(s.accounts, { mut a =>
+                let i = a.at(endpoint)
+                if a.connections[i].step_checks > 0 { a.connections[i].step_checks -= 1 }
+            })
+        }
+        .Attribute { endpoint, failure } => {
+            attribute(s, endpoint, failure)
+            std.sync.Shared.with_mutex(s.accounts, { mut a =>
+                let i = a.at(endpoint)
+                if a.connections[i].observer_pending > 0 { a.connections[i].observer_pending -= 1 }
+            })
+        }
+        .RateRefusal { endpoint, session } => {
+            cn.server.provider_usage.selection.on_rate_refusal(s, endpoint, session)
+            recovered(s, endpoint)
+        }
+        .Refusal { endpoint, session, error, ask, since } => {
+            handle_refusal(s, r, endpoint, session, error, ask, since)
+            recovered(s, endpoint)
+        }
+    }
+}
+
+priv fn recovered(s: cn.server.provider_usage.selection.Service, endpoint: u64) {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if a.connections[i].recoveries > 0 { a.connections[i].recoveries -= 1 }
+    })
+}
+
+/// One attribution at a time on a connection, given ten seconds to get its turn.
+priv fn attribute(
+    s: cn.server.provider_usage.selection.Service,
+    endpoint: u64,
+    failure: cn.server.provider_usage.selection.Failure,
+) needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net } {
+    let deadline = cn.server.provider_usage.Net.now_ms() + 10000
+    while true {
+        let taken = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            if a.connections[i].observing { return false }
+            a.connections[i].observing = true
+            true
+        })
+        if taken { break }
+        if cn.server.provider_usage.Net.now_ms() > deadline { return }
+        cn.server.provider_usage.selection.Host.sleep(10)
+    }
+    let _ = cn.server.provider_usage.selection.mark_quota_failure(s, endpoint, failure)
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].observing = false
+    })
+}

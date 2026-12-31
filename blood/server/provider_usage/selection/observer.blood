@@ -1,0 +1,85 @@
+// Attributes a quota failure seen on the event stream to the account that sent the request.
+namespace cn.server.provider_usage.selection
+
+/// Marks the account the failed step used, unless anything since makes that uncertain.
+pub fn mark_quota_failure(
+    s: Service,
+    endpoint: u64,
+    failure: Failure,
+) -> bool needs { Native, Host, cn.server.provider_usage.Net } {
+    let session_id = failure.session.clone()
+    let failed_at = failure.failed_at
+    let noted = failure.watermark
+    let (watermark, step, epoch) = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        let watermark = noted ?? a.connections[i].marks.watermark()
+        (watermark, a.connections[i].marks.step_for(session_id, failed_at), a.connections[i].epoch)
+    })
+    if !Native.current(endpoint) { return false }
+    let .Some(session) = native_session(endpoint, session_id) else { return false }
+    let model = cn.server.settings.at(session, "model")
+    let location = cn.server.settings.at(session, "location")
+    let provider_id = ""
+    let model_id = ""
+    match (step.provider.clone(), step.model.clone()) {
+        (.Some(p), .Some(m)) => {
+            provider_id = p
+            model_id = m
+        }
+        (.None, .None) => {
+            let .Some(p) = cn.server.settings.text_of(model, "providerID") else { return false }
+            provider_id = p
+            model_id = cn.server.settings.text_of(model, "id") ?? ""
+        }
+        _ => return false,
+    }
+    if cn.server.settings.has(location, "workspaceID") { return false }
+    let .Some(directory) = cn.server.settings.text_of(location, "directory") else { return false }
+    let .Some(provider) = native_provider(endpoint, provider_id, directory) else { return false }
+    let .Some(spec) = adapter_for_provider(provider) else { return false }
+    let integration = spec.integration.clone()
+    if !enabled_in(Host.policy(), integration) { return false }
+    let .Some(binding) = native_integration(endpoint, integration, directory) else { return false }
+    let connections = connections_of(binding)
+    if connections.is_empty() { return false }
+    let .Some(selected) = account_of(spec, connections[0]) else { return false }
+    let started = step.at
+    let other = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        match a.connections[i].marks.active_at(integration, started) {
+            .Id(known) => known != selected,
+            .Nothing => true,
+            .Unknown => false,
+        }
+    })
+    if other { return false }
+    let .Some(active) = active_credential(endpoint, spec, selected) else { return false }
+    let scope = active.quota_scope(model_id)
+    let limit = active.failure_limit(scope, failure.kind)
+    let identity = active.identity.clone()
+    if fenced(s, endpoint, epoch, integration, started, watermark) { return false }
+    Host.sleep(MARK_SETTLE_MS)
+    let .Some(latest) = native_integration(endpoint, integration, directory) else { return false }
+    let after = connections_of(latest)
+    if after.is_empty() || account_of(spec, after[0]) != .Some(selected.clone()) { return false }
+    let .Some(again) = active_credential(endpoint, spec, selected) else { return false }
+    if again.identity != identity || !Native.current(endpoint) { return false }
+    if fenced(s, endpoint, epoch, integration, started, watermark) { return false }
+    let reset_at = failure.reset_at
+    let name = failure.limit_name.clone()
+    let now = cn.server.provider_usage.Net.now_ms()
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].marks.mark_failure(integration, selected, limit, reset_at, name, now)
+    })
+    true
+}
+
+priv fn fenced(s: Service, endpoint: u64, epoch: u64, integration: str, started: f64, watermark: u64) -> bool {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        a.connections[i].epoch != epoch || a.connections[i].manual > 0
+            || a.connections[i].marks.switched_since(integration, started)
+            || a.connections[i].marks.changed_after(integration, watermark)
+    })
+}

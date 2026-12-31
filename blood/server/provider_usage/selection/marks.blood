@@ -1,0 +1,465 @@
+// Per-connection quota exhaustion marks and the bookkeeping that attributes a native event to an account.
+namespace cn.server.provider_usage.selection
+
+const MAX_MARKS: u64 = 256
+const MAX_STEPS: u64 = 512
+const MAX_SEEN: u64 = 1024
+pub const MAX_PENDING: u64 = 8
+const FAILURE_DEDUPE_MS: f64 = 10000.0
+pub const HOUR_MS: u64 = 3600000
+const SESSION_TTL_MS: u64 = 18000000
+const MAX_MARK_TTL_MS: u64 = 86400000
+const AUTO_SWITCH_PING_PONG_MS: f64 = 15000.0
+/// Attribution window when the failing step's start was not observed (e.g. after reconnect).
+const UNOBSERVED_STEP_MS: f64 = 60000.0
+/// A turn silent for this long no longer counts as at work, in case its end was missed.
+const AT_WORK_MS: f64 = 600000.0
+
+@derive(Eq, Hash)
+pub enum Limit {
+    Scope(str)
+    Budget(str)
+    Session
+    Weekly
+    ModelWeekly(str)
+    Chat
+    Premium
+}
+
+@derive(Copy, Eq)
+pub enum Evidence { Available, Measured, Reactive, Generic }
+
+@derive(Copy)
+pub struct Mark {
+    pub expires_at: u64
+    pub reset_at: Option<u64>
+    pub evidence: Evidence
+    /// The meter reached 100%, independently of whether it supplied a reset.
+    pub confirmed: bool
+}
+
+/// The newest `limit` entries; a key put again becomes the newest.
+struct Bounded<K, V> {
+    map: std.OrderedMap<K, V>
+}
+
+priv fn Bounded.new<K, V>() -> Bounded<K, V> { Bounded { map: std.OrderedMap.new() } }
+
+priv fn Bounded.put<K: std.Eq + std.Hash + std.Clone, V>(mut b: Bounded<K, V>, move key: K, move value: V, limit: u64) {
+    let _ = b.map.remove(key)
+    while b.map.len() >= limit {
+        let oldest: K = try { b.map.key_at(0)? } catch { std.NotFound { .. } => break }
+        let _ = b.map.remove(oldest)
+    }
+    b.map.insert(move key, move value)
+}
+
+@derive(Eq, Hash)
+struct MarkKey {
+    integration: str
+    id: str
+    limit: Limit
+}
+
+/// The active account after a switch: a known one, known to be none, or unknown.
+pub enum Active { Id(str), Nothing, Unknown }
+
+priv struct SwitchRecord {
+    at: f64
+    seq: u64
+    credential: Active
+}
+
+priv struct AutoSwitch {
+    at: f64
+    from_cred: str
+    scope: str
+}
+
+priv struct Step {
+    at: f64
+    provider: Option<str>
+    model: Option<str>
+    after_seq: Option<u64>
+    /// The turn has not ended.
+    running: bool
+}
+
+pub struct Marks {
+    marks: Bounded<MarkKey, Mark>
+    switches: Bounded<str, SwitchRecord>
+    auto_switches: Bounded<str, AutoSwitch>
+    steps: Bounded<str, Step>
+    manual_at: f64
+    manual_seq: u64
+    sequence: u64
+}
+
+pub fn Marks.new() -> Marks {
+    Marks {
+        marks: Bounded.new(),
+        switches: Bounded.new(),
+        auto_switches: Bounded.new(),
+        steps: Bounded.new(),
+        manual_at: -std.f64.INFINITY,
+        manual_seq: 0,
+        sequence: 0,
+    }
+}
+
+priv fn key(integration: str, id: str, limit: Limit) -> MarkKey {
+    MarkKey { integration: integration.clone(), id: id.clone(), limit: limit.clone() }
+}
+
+priv fn Marks.live(m: Marks, k: MarkKey, now: u64) -> Option<Mark> {
+    let .Some(found) = m.marks.map.get_view(k) else { return .None }
+    if found.expires_at > now { .Some(Mark { expires_at: found.expires_at, reset_at: found.reset_at, evidence: found.evidence, confirmed: found.confirmed }) } else { .None }
+}
+
+priv fn Marks.keys(m: Marks) -> Vec<MarkKey> {
+    let out: Vec<MarkKey> = []
+    for i in 0..m.marks.map.len() {
+        if m.marks.map.key_view_at(i) is .Some(found) { out.push(found.to_owned()) }
+    }
+    out
+}
+
+/// An earlier generic failure's hint, to attribute it when the counter is identified later.
+pub fn Marks.scope_hint(m: Marks, integration: str, id: str, scope: str, now: u64) -> Option<Mark> {
+    let .Some(mark) = m.live(key(integration, id, .Scope(scope.clone())), now) else { return .None }
+    if mark.reset_at.is_some() { .Some(mark) } else { .None }
+}
+
+/// One key per limit: a measured reset wins, otherwise the latest dated failure wins. `name` is the provider's own
+/// name of the limit, which dates an undated one.
+pub fn Marks.mark_failure(
+    mut m: Marks,
+    integration: str,
+    id: str,
+    limit: Limit,
+    reset_at: Option<u64>,
+    name: Option<str>,
+    now: u64,
+) {
+    // A reset reached during attribution is not an undated failure.
+    if reset_at is .Some(at) && at <= now { return }
+    let expires_at = match reset_at {
+        .Some(at) => std.num.min(at, now + MAX_MARK_TTL_MS),
+        .None => now + mark_ttl(name),
+    }
+    // Once a generic failure can be attributed, keep its hint on the undated counters only. A later generic failure
+    // may revise it, never a named reset.
+    if limit is .Scope(scope) {
+        let attributed = false
+        let update: Vec<(Limit, bool)> = []
+        for entry in m.applicable(integration, id, scope, now) {
+            if entry.limit is .Scope(_) | .Budget(_) { continue }
+            attributed = true
+            if reset_at.is_some() && (entry.mark.reset_at.is_none() || entry.mark.evidence == .Generic) {
+                update.push((entry.limit.clone(), entry.mark.confirmed))
+            }
+        }
+        if attributed {
+            m.clear_exact(integration, id, limit)
+            for (window, confirmed) in update {
+                m.marks.put(key(integration, id, window), Mark { expires_at, reset_at, evidence: .Generic, confirmed }, MAX_MARKS)
+            }
+            return
+        }
+    }
+    if limit is .ModelWeekly(family) { m.clear_model_available(integration, id, family) }
+    let k = key(integration, id, limit)
+    let previous = m.live(k, now)
+    if previous is .Some(old) && (old.evidence == .Measured || (old.reset_at.is_some() && reset_at.is_none())) { return }
+    let confirmed = if previous is .Some(old) { old.confirmed } else { false }
+    m.marks.put(move k, Mark { expires_at, reset_at, evidence: .Reactive, confirmed }, MAX_MARKS)
+}
+
+priv fn Marks.clear_model_available(mut m: Marks, integration: str, id: str, family: str) {
+    for k in m.keys() {
+        if k.limit is .ModelWeekly(model) && k.integration == integration && k.id == id
+            && cn.server.provider_usage.model_rank(model, family).is_some()
+            && m.marks.map.get_view(k) is .Some(mark) && mark.evidence == .Available {
+            let _ = m.marks.map.remove(k)
+        }
+    }
+}
+
+/// A limit a full reading reports.
+pub fn Marks.mark_until(
+    mut m: Marks,
+    integration: str,
+    id: str,
+    limit: Limit,
+    reset_at: Option<u64>,
+    hint: Option<Mark>,
+    now: u64,
+) {
+    if reset_at is .Some(at) && at <= now { return }
+    if limit is .Scope(_) | .Budget(_) {
+        m.mark_failure(integration, id, limit, reset_at, .None, now)
+        return
+    }
+    // A new full family supersedes old positive exceptions. Fresh model readings are applied afterwards; measured
+    // per-version limits retain their own reset.
+    if limit is .ModelWeekly(family) { m.clear_model_available(integration, id, family) }
+    let k = key(integration, id, limit)
+    let previous = m.live(k, now)
+    let mark = if reset_at is .Some(at) {
+        Mark { expires_at: at, reset_at, evidence: .Measured, confirmed: true }
+    } else if previous is .Some(old) && old.reset_at.is_some() {
+        Mark { expires_at: old.expires_at, reset_at: old.reset_at, evidence: old.evidence, confirmed: true }
+    } else if hint is .Some(found) {
+        Mark { expires_at: found.expires_at, reset_at: found.reset_at, evidence: .Generic, confirmed: true }
+    } else {
+        let ttl = if limit == .Session { SESSION_TTL_MS } else { MAX_MARK_TTL_MS }
+        Mark { expires_at: now + ttl, reset_at: .None, evidence: .Reactive, confirmed: true }
+    }
+    m.marks.put(move k, mark, MAX_MARKS)
+}
+
+/// Remembers a positive version only while a broader exhausted family could mask it on a partial read.
+pub fn Marks.model_available(mut m: Marks, integration: str, id: str, model: str, now: u64) {
+    let k = key(integration, id, .ModelWeekly(model.clone()))
+    let _ = m.marks.map.remove(k)
+    let expires_at: u64 = 0
+    for other in m.keys() {
+        if other.limit is .ModelWeekly(label) && other.integration == integration && other.id == id
+            && m.live(other, now) is .Some(mark) && mark.evidence != .Available
+            && cn.server.provider_usage.model_rank(model, label).is_some() {
+            expires_at = std.num.max(expires_at, mark.expires_at)
+        }
+    }
+    if expires_at > 0 {
+        m.marks.put(move k, Mark { expires_at, reset_at: .None, evidence: .Available, confirmed: false }, MAX_MARKS)
+    }
+}
+
+pub struct Applied {
+    pub limit: Limit
+    pub mark: Mark
+}
+
+/// The marks that apply to `scope`. Model specificity is resolved once; a generic failure is a fallback, not an extra
+/// window to wait for beside the counters that explain it.
+pub fn Marks.applicable(m: Marks, integration: str, id: str, scope: str, now: u64) -> Vec<Applied> {
+    let model: Option<Applied> = .None
+    let best: (bool, u64) = (false, 0)
+    let generic: Option<Applied> = .None
+    let limits: Vec<Applied> = []
+    for k in m.keys() {
+        if k.integration != integration || k.id != id { continue }
+        let .Some(mark) = m.live(k, now) else { continue }
+        let entry = Applied { limit: k.limit.clone(), mark }
+        match entry.limit {
+            .ModelWeekly(label) => {
+                if cn.server.provider_usage.model_rank(scope, label) is .Some(rank)
+                    && (model.is_none() || (rank.0 && !best.0) || (rank.0 == best.0 && rank.1 >= best.1)) {
+                    best = rank
+                    model = .Some(move entry)
+                }
+            }
+            .Scope(named) => {
+                if named.is_empty() || named == scope { generic = .Some(move entry) }
+            }
+            .Budget(named) => {
+                if named.is_empty() || named == scope { limits.push(move entry) }
+            }
+            _ => limits.push(move entry),
+        }
+    }
+    if model is .Some(found) && found.mark.evidence != .Available {
+        limits.push(Applied { limit: found.limit.clone(), mark: found.mark })
+    }
+    if (limits.all { e => e.limit is .Budget(_) }) && generic is .Some(found) {
+        limits.push(Applied { limit: found.limit.clone(), mark: found.mark })
+    }
+    limits
+}
+
+/// The applicable mark with the latest reset.
+pub fn Marks.blocking(m: Marks, integration: str, id: str, scope: str, now: u64) -> Option<Mark> {
+    let out: Option<Mark> = .None
+    for entry in m.applicable(integration, id, scope, now) {
+        if out is .Some(held) && (held.reset_at ?? 0) > (entry.mark.reset_at ?? 0) { continue }
+        out = .Some(entry.mark)
+    }
+    out
+}
+
+pub fn Marks.has(m: Marks, integration: str, id: str, scope: str, now: u64) -> bool {
+    m.blocking(integration, id, scope, now).is_some()
+}
+
+pub fn Marks.clear(mut m: Marks, integration: str, id: str, scope: str) {
+    m.clear_exact(integration, id, .Scope(scope.clone()))
+}
+
+pub fn Marks.clear_exact(mut m: Marks, integration: str, id: str, limit: Limit) {
+    let _ = m.marks.map.remove(key(integration, id, limit))
+}
+
+pub fn Marks.record_auto_switch(mut m: Marks, integration: str, from_cred: str, scope: str, at: f64) {
+    if integration != "google" { return }
+    m.auto_switches.put(integration.clone(), AutoSwitch { at, from_cred: from_cred.clone(), scope: scope.clone() }, MAX_MARKS)
+}
+
+/// Prevents two families (Antigravity's Gemini and Claude/GPT) fighting over the one active account, without blocking
+/// same-scope rotation when a newly picked account fails at once.
+pub fn Marks.is_ping_pong(m: Marks, integration: str, candidate: str, scope: str, now: f64) -> bool {
+    if scope.is_empty() { return false }
+    let .Some(record) = m.auto_switches.map.get_view(integration) else { return false }
+    !record.scope.is_empty() && record.scope != scope && now >= record.at && now - record.at < AUTO_SWITCH_PING_PONG_MS
+        && record.from_cred == candidate
+}
+
+pub fn Marks.manual_change(mut m: Marks, now: u64) {
+    m.marks.map.clear()
+    m.auto_switches.map.clear()
+    m.manual_at = now.to_f64()
+    m.sequence += 1
+    m.manual_seq = m.sequence
+}
+
+/// `credential` `Unknown` keeps what was known before.
+pub fn Marks.switched(mut m: Marks, integration: str, at: f64, move credential: Active) {
+    m.sequence += 1
+    let merged_at = at
+    let merged = credential
+    if m.switches.map.get_view(integration) is .Some(previous) {
+        if previous.at > merged_at { merged_at = previous.at }
+        if merged is .Unknown {
+            merged = match previous.credential {
+                .Id(id) => .Id(id.clone()),
+                .Nothing => .Nothing,
+                .Unknown => .Unknown,
+            }
+        }
+    }
+    let record = SwitchRecord { at: merged_at, seq: m.sequence, credential: move merged }
+    // An update keeps its place: only a new integration can evict the oldest.
+    if m.switches.map.contains(integration) {
+        let _ = m.switches.map.replace(integration.clone(), move record)
+    } else {
+        m.switches.put(integration.clone(), move record, MAX_MARKS)
+    }
+}
+
+/// A failed or ambiguous activation: the active credential is no longer known.
+pub fn Marks.active_unknown(mut m: Marks, integration: str) {
+    let .Some(previous) = m.switches.map.get_view(integration) else { return }
+    let record = SwitchRecord { at: previous.at, seq: previous.seq, credential: .Unknown }
+    let _ = m.switches.map.replace(integration.clone(), move record)
+}
+
+pub fn Marks.switched_since(m: Marks, integration: str, at: f64) -> bool {
+    let switched = if m.switches.map.get_view(integration) is .Some(found) { found.at } else { -std.f64.INFINITY }
+    switched >= at || m.manual_at >= at
+}
+
+pub fn Marks.watermark(m: Marks) -> u64 { m.sequence }
+
+pub fn Marks.changed_after(m: Marks, integration: str, watermark: u64) -> bool {
+    let seq: u64 = if m.switches.map.get_view(integration) is .Some(found) { found.seq } else { 0 }
+    seq > watermark || m.manual_seq > watermark
+}
+
+/// The active credential at or before `at`; `Unknown` when it cannot be told.
+pub fn Marks.active_at(m: Marks, integration: str, at: f64) -> Active {
+    let .Some(latest) = m.switches.map.get_view(integration) else { return .Unknown }
+    if latest.at > at { return .Unknown }
+    match latest.credential {
+        .Id(id) => .Id(id.clone()),
+        .Nothing => .Nothing,
+        .Unknown => .Unknown,
+    }
+}
+
+pub fn Marks.step_started(mut m: Marks, session: str, at: f64, move provider: Option<str>, move model: Option<str>) {
+    m.steps.put(session.clone(), Step { at, provider, model, after_seq: .None, running: true }, MAX_STEPS)
+}
+
+/// The step stays: a failure is still attributed to it.
+pub fn Marks.turn_ended(mut m: Marks, session: str) {
+    let .Some(step) = m.steps.map.get_view(session) else { return }
+    let ended = Step {
+        at: step.at,
+        provider: step.provider.clone(),
+        model: step.model.clone(),
+        after_seq: step.after_seq,
+        running: false,
+    }
+    let _ = m.steps.map.replace(session.clone(), move ended)
+}
+
+/// Conversations in a turn that last sent their request to `provider`.
+pub fn Marks.at_work(m: Marks, provider: str, now: f64) -> u64 {
+    let n: u64 = 0
+    for i in 0..m.steps.map.len() {
+        if m.steps.map.value_view_at(i) is .Some(step) && step.running && step.provider is .Some(name) && name == provider
+            && now - step.at < AT_WORK_MS {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The start of a retry on a rotated account at the current switch watermark, which avoids a future time that
+/// same-millisecond calls would reject.
+pub fn Marks.retry_started(mut m: Marks, session: str, at: f64, move provider: Option<str>, move model: Option<str>) {
+    let step = Step { at, provider, model, after_seq: .Some(m.sequence), running: true }
+    m.steps.put(session.clone(), move step, MAX_STEPS)
+}
+
+/// The step a failure at `failed_at` belongs to, and the model it went to.
+pub struct Attributed {
+    pub at: f64
+    pub provider: Option<str> = .None
+    pub model: Option<str> = .None
+}
+
+pub fn Marks.step_for(m: Marks, session: str, failed_at: f64) -> Attributed {
+    if m.steps.map.get_view(session) is .Some(step) && step.at <= failed_at {
+        return Attributed { at: step.at, provider: step.provider.clone(), model: step.model.clone() }
+    }
+    Attributed { at: failed_at - UNOBSERVED_STEP_MS }
+}
+
+pub fn Marks.retry_step_for(m: Marks, session: str, failed_at: f64) -> (f64, Option<u64>) {
+    if m.steps.map.get_view(session) is .Some(step) && (step.after_seq.is_some() || step.at <= failed_at) {
+        return (step.at, step.after_seq)
+    }
+    (failed_at - UNOBSERVED_STEP_MS, .None)
+}
+
+pub fn Marks.manual_change_after_step(m: Marks, session: str, failed_at: f64) -> bool {
+    let (at, sequence) = m.retry_step_for(session, failed_at)
+    match sequence {
+        .Some(seq) => m.manual_seq > seq,
+        .None => m.manual_at >= at,
+    }
+}
+
+/// Event IDs already handled, and the last failure of each conversation.
+pub struct Dedupe {
+    seen: Bounded<str, bool>
+    recent: Bounded<str, f64>
+}
+
+pub fn Dedupe.new() -> Dedupe { Dedupe { seen: Bounded.new(), recent: Bounded.new() } }
+
+pub fn Dedupe.once(mut d: Dedupe, id: Option<str>) -> bool {
+    let .Some(id) = id else { return true }
+    if d.seen.map.contains(id) { return false }
+    d.seen.put(id.clone(), true, MAX_SEEN)
+    true
+}
+
+pub fn Dedupe.accept_failure(mut d: Dedupe, session: str, failed_at: f64) -> bool {
+    if d.recent.map.get_view(session) is .Some(previous) {
+        let apart = failed_at - previous
+        if apart < FAILURE_DEDUPE_MS && apart > -FAILURE_DEDUPE_MS { return false }
+    }
+    d.recent.put(session.clone(), failed_at, MAX_SEEN)
+    true
+}

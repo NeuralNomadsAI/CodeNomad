@@ -1,0 +1,216 @@
+// Turns stopped with every account full, waiting for the announced reset. The event stream only touches memory; the one
+// timer reads and writes the file that keeps the waits across a restart of the server (`quota-waits.json` in the
+// server's data). Clients learn them from one event holding them all, which the hub replays to each new subscriber.
+namespace cn.server.provider_usage.recovery
+
+pub const FILE: str = "quota-waits.json"
+/// The clock is read at least this often: a timer stands still while the machine sleeps.
+pub const CLOCK_CHECK_MS: u64 = 60000
+const MAX_WAITS: u64 = 128
+const MAX_CANCELS: u64 = 512
+/// No try is made later than this after the planned time.
+pub const STALE_MS: u64 = 93600000
+
+@derive(Eq)
+pub struct Wait {
+    /// Wall-clock milliseconds of the next try.
+    pub at: u64
+    /// The planned time, kept when a try is put off.
+    pub due: u64
+    /// Times the try was put off since then, which spaces the next one.
+    pub tries: u64
+    /// The accounts' integration, else the provider: the notice names it.
+    pub integration: str
+    /// No account to choose from: the provider's Usage reading alone tells when the quota is back.
+    pub usage_only: bool
+    /// A conversation on another model by then is left alone.
+    pub provider: str
+    pub model: str
+}
+
+/// Whether a conversation's `model`, as OpenCode gives it, is still the one that was refused.
+pub fn Wait.is_on(w: Wait, model: std.json.Value) -> bool {
+    cn.server.settings.text_of(model, "providerID") == .Some(w.provider.clone())
+        && cn.server.settings.text_of(model, "id") == .Some(w.model.clone())
+}
+
+priv fn Wait.json(w: Wait) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "at", cn.server.settings.jint(w.at))
+    cn.server.settings.put(mut out, "due", cn.server.settings.jint(w.due))
+    cn.server.settings.put(mut out, "tries", cn.server.settings.jint(w.tries))
+    cn.server.settings.put(mut out, "integration", cn.server.settings.jstr(w.integration))
+    cn.server.settings.put(mut out, "usage_only", cn.server.settings.jbool(w.usage_only))
+    cn.server.settings.put(mut out, "provider", cn.server.settings.jstr(w.provider))
+    cn.server.settings.put(mut out, "model", cn.server.settings.jstr(w.model))
+    out
+}
+
+priv fn wait_of(v: std.json.Value) -> Option<Wait> {
+    let .Some(at) = cn.server.settings.at(v, "at").as_u64() else { return .None }
+    let .Some(due) = cn.server.settings.at(v, "due").as_u64() else { return .None }
+    let .Some(tries) = cn.server.settings.at(v, "tries").as_u64() else { return .None }
+    let .Some(integration) = cn.server.settings.text_of(v, "integration") else { return .None }
+    let .Some(provider) = cn.server.settings.text_of(v, "provider") else { return .None }
+    let .Some(model) = cn.server.settings.text_of(v, "model") else { return .None }
+    let usage_only = cn.server.settings.at(v, "usage_only").as_bool() ?? false
+    .Some(Wait { at, due, tries, integration, usage_only, provider, model })
+}
+
+pub struct Waits {
+    /// By conversation.
+    rows: std.OrderedMap<str, Wait>
+    /// Counts cancellations: a decision notes the count it started at.
+    count: u64
+    /// The count at the last cancellation of a conversation, and of an integration.
+    sessions: std.Map<str, u64>
+    integrations: std.Map<str, u64>
+    /// Older notes count as cancelled: the two maps were emptied.
+    floor: u64
+    /// What the file and the clients were last given.
+    saved: str
+    shown: str
+}
+
+pub fn Waits.new() -> Waits {
+    Waits {
+        rows: std.OrderedMap.new(),
+        count: 0,
+        sessions: Map.new(),
+        integrations: Map.new(),
+        floor: 0,
+        saved: "{}",
+        shown: "",
+    }
+}
+
+/// Noted before a decision, so that a cancellation arriving meanwhile still counts.
+pub fn Waits.mark(w: Waits) -> u64 { w.count }
+
+pub fn Waits.cancelled(w: Waits, since: u64, session: str, integration: str) -> bool {
+    since < w.floor || (w.sessions.lookup(session.clone()) ?? 0) > since
+        || (w.integrations.lookup(integration.clone()) ?? 0) > since
+}
+
+priv fn Waits.cancel(mut w: Waits) -> u64 {
+    if w.sessions.len() + w.integrations.len() >= MAX_CANCELS {
+        w.sessions = Map.new()
+        w.integrations = Map.new()
+        w.floor = w.count + 1
+    }
+    w.count += 1
+    w.count
+}
+
+pub fn Waits.set(mut w: Waits, session: str, move wait: Wait, since: u64) {
+    if !w.cancelled(since, session, wait.integration) && (w.rows.len() < MAX_WAITS || w.rows.contains(session)) {
+        w.rows.insert(session.clone(), move wait)
+    }
+}
+
+pub fn Waits.get(w: Waits, session: str) -> Option<Wait> {
+    if w.rows.get_view(session) is .Some(found) { return .Some(found.clone().to_owned()) }
+    .None
+}
+
+pub fn Waits.forget(mut w: Waits, session: str) {
+    let count = w.cancel()
+    w.sessions.insert(session.clone(), count)
+    let _ = w.rows.remove(session)
+}
+
+/// The user chose an account: what follows is theirs.
+pub fn Waits.forget_integration(mut w: Waits, integration: str) {
+    let count = w.cancel()
+    w.integrations.insert(integration.clone(), count)
+    for session in w.sessions_of() {
+        if w.rows.get_view(session) is .Some(wait) && wait.integration == integration { let _ = w.rows.remove(session) }
+    }
+}
+
+priv fn Waits.sessions_of(w: Waits) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..w.rows.len() {
+        if w.rows.key_view_at(i) is .Some(found) { out.push(found.to_owned()) }
+    }
+    out
+}
+
+/// The rows, as the file holds them and the clients receive them.
+pub fn Waits.json(w: Waits) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    for session in w.sessions_of() {
+        if w.rows.get_view(session) is .Some(wait) { cn.server.settings.put(mut out, session, wait.json()) }
+    }
+    out
+}
+
+/// Takes in what the file holds, less what was cancelled before it was read.
+pub fn Waits.load(mut w: Waits, text: str) {
+    let saved: std.json.Value = std.json.Value.parse(text) ?? .Null
+    for session in cn.server.settings.keys_of(saved) {
+        let .Some(wait) = wait_of(cn.server.settings.at(saved, session)) else { return }
+        if !w.cancelled(0, session, wait.integration) && !w.rows.contains(session) { w.rows.insert(session.clone(), move wait) }
+    }
+    w.saved = w.json().encode()
+}
+
+/// The text to write, when the rows differ from what the file holds. `kept` confirms the write.
+pub fn Waits.unsaved(w: Waits) -> Option<str> {
+    let text = w.json().encode()
+    if text == w.saved { .None } else { .Some(text) }
+}
+
+pub fn Waits.kept(mut w: Waits, text: str) { w.saved = text.clone() }
+
+/// The `storage.stateChanged` event to announce, when the rows changed since the last one.
+pub fn Waits.announcement(mut w: Waits) -> Option<std.json.Value> {
+    let rows = w.json()
+    let text = rows.encode()
+    if text == w.shown { return .None }
+    w.shown = move text
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "type", cn.server.settings.jstr("storage.stateChanged"))
+    cn.server.settings.put(mut out, "owner", cn.server.settings.jstr("quotaWaits"))
+    cn.server.settings.put(mut out, "value", move rows)
+    .Some(out)
+}
+
+/// How long the timer may sleep.
+pub fn Waits.pause(w: Waits, now: u64) -> u64 {
+    let pause = CLOCK_CHECK_MS
+    for i in 0..w.rows.len() {
+        if w.rows.value_view_at(i) is .Some(wait) {
+            let left = if wait.at > now { wait.at - now } else { 0 }
+            pause = std.num.min(pause, left)
+        }
+    }
+    pause
+}
+
+/// The conversation whose time came first, if one has at `now`.
+pub fn Waits.due(w: Waits, now: u64) -> Option<str> {
+    let found: Option<str> = .None
+    let first: u64 = 0
+    for i in 0..w.rows.len() {
+        if w.rows.value_view_at(i) is .Some(wait) && wait.at <= now && (found.is_none() || wait.at < first) {
+            first = wait.at
+            if w.rows.key_view_at(i) is .Some(session) { found = .Some(session.to_owned()) }
+        }
+    }
+    found
+}
+
+/// Replaces `before` with the outcome of its try, unless it was forgotten or set anew meanwhile.
+pub fn Waits.settle(mut w: Waits, session: str, before: Wait, move next: Option<Wait>) {
+    match w.rows.get_view(session) {
+        .Some(held) => if held != before { return },
+        .None => return,
+    }
+    match move next {
+        .Some(wait) => w.rows.insert(session.clone(), move wait),
+        .None => {
+            let _ = w.rows.remove(session)
+        }
+    }
+}

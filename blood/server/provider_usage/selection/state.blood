@@ -1,0 +1,280 @@
+// What this server knows about each native connection's accounts, and what the account choice needs from the rest of
+// the server. Quota reads go to `cn.server.provider_usage.Net`, which also holds the clock.
+namespace cn.server.provider_usage.selection
+
+/// A send, a refusal or a step check is bounded by this.
+pub const PREFLIGHT_MS: u64 = 15000
+pub const MARK_SETTLE_MS: u64 = 500
+/// How long a step check reuses an account's reading.
+pub const READING_TTL_MS: u64 = 60000
+const MAX_READINGS: u64 = 64
+const MAX_CONNECTIONS: u64 = 4
+const WAIT_MS: u64 = 10
+
+/// OpenCode's HTTP API on the connection `endpoint`.
+pub service Native {
+    /// Whether the connection is still the current one.
+    fn current(endpoint: u64) -> bool;
+    /// The bounded JSON body of an authenticated `GET` answered 200.
+    fn get(endpoint: u64, path: str) -> Option<std.json.Value>;
+    /// The status of an authenticated `POST` without body, when answered in time.
+    fn post(endpoint: u64, path: str) -> Option<u64>;
+}
+
+pub service Host {
+    /// Whether the caller's authentication still holds.
+    fn principal_live() -> bool;
+    /// The `providerAccounts` owner of the settings.
+    fn policy() -> std.json.Value;
+    /// Whether the server may act on a conversation of this folder.
+    fn owns(directory: str) -> bool;
+    fn sleep(ms: u64);
+}
+
+/// What a choice stopped on. None of them says why the provider refused.
+@derive(Copy, Eq, Show)
+pub enum Denied {
+    /// OpenCode did not confirm the switch: the send does not go.
+    SelectionFailed
+    Unauthorized
+    /// The connection was retired before anything was sent.
+    Unavailable
+}
+
+/// One provider call's result for an account; the model is applied afterwards.
+pub enum Fetched {
+    Read(cn.server.provider_usage.Usage)
+    /// `definite`: the provider refused the account itself.
+    Failed { definite: bool }
+}
+
+/// The last answer about an account and the last time it was asked, kept apart: a call that is pending or given up
+/// leaves the answer readable.
+pub struct Reading {
+    pub identity: str
+    pub asked: u64
+    pub answered: u64 = 0
+    pub answer: Option<Fetched> = .None
+}
+
+pub struct Connection {
+    pub endpoint: u64
+    pub epoch: u64 = 0
+    /// Local account changes in flight.
+    pub manual: u64 = 0
+    pub marks: Marks
+    /// The account last picked outside this service, by integration.
+    pub held: std.Map<str, str>
+    /// The account this service asked OpenCode to activate, until that switch is reported.
+    pub requested: std.Map<str, str>
+    /// One choice at a time.
+    pub gate: bool = false
+    /// An activation request is out.
+    pub activating: bool = false
+    /// Sends and refusals waiting for the gate or holding it: step checks give way to them.
+    pub foreground: u64 = 0
+    pub observing: bool = false
+    pub observer_pending: u64 = 0
+    pub step_checks: u64 = 0
+    pub recoveries: u64 = 0
+}
+
+pub struct Accounts {
+    pub connections: Vec<Connection>
+    pub policy_revision: u64 = 0
+    pub dedupe: Dedupe
+    pub readings: Vec<Reading>
+}
+
+pub fn Accounts.new() -> Accounts { Accounts { connections: [], dedupe: Dedupe.new(), readings: [] } }
+
+/// The position of `endpoint`'s connection, made if missing; the oldest ones go.
+pub fn Accounts.at(mut a: Accounts, endpoint: u64) -> u64 {
+    for i in 0..a.connections.len() {
+        if a.connections[i].endpoint == endpoint { return i }
+    }
+    while a.connections.len() >= MAX_CONNECTIONS { let _ = a.connections.try_remove(0) }
+    a.connections.push(Connection { endpoint, marks: Marks.new(), held: Map.new(), requested: Map.new() })
+    a.connections.len() - 1
+}
+
+/// Whether the user picked `id` while it was past the margin, which keeps it until it is full. A reading under the
+/// margin ends that: the account is then left like any other.
+pub fn Connection.holds(mut c: Connection, integration: str, id: str, read: Outcome, margin: u64) -> bool {
+    match c.held.get_view(integration) {
+        .Some(held) => if held != id { return false },
+        .None => return false,
+    }
+    if read.state == .Available && read.peak < margin {
+        let _ = c.held.remove(integration)
+        return false
+    }
+    true
+}
+
+/// Recorded before the request leaves, so that its report is ours even if the answer is lost.
+pub fn Connection.activating_account(mut c: Connection, integration: str, id: str) {
+    let _ = c.held.remove(integration)
+    c.requested.insert(integration.clone(), id.clone())
+}
+
+/// Any switch this service did not ask for is the user's, or another client's, which counts the same. Any report ends
+/// the request: left behind, it would pass a later choice off as ours.
+pub fn Connection.switch_reported(mut c: Connection, integration: str, id: str) -> bool {
+    if c.requested.remove(integration) is .Some(asked) && asked == id { return false }
+    c.held.insert(integration.clone(), id.clone())
+    true
+}
+
+/// The service's state. Its functions never hold a lock across a call.
+pub linear struct Service {
+    pub accounts: std.sync.Shared<std.sync.Mutex<Accounts>>
+    pub google: std.sync.Shared<std.sync.Mutex<cn.server.provider_usage.GoogleTokens>>
+}
+
+pub fn Service.new() -> Service {
+    Service {
+        accounts: std.sync.Shared.new_mutex(Accounts.new()),
+        google: std.sync.Shared.new_mutex(cn.server.provider_usage.GoogleTokens.new()),
+    }
+}
+
+pub fn Service.close(move s: Service) {
+    let Service { accounts, google } = move s
+    std.sync.Shared.release_mutex(move accounts)
+    std.sync.Shared.release_mutex(move google)
+}
+
+pub fn Service.note_policy_change(s: Service) {
+    std.sync.Shared.with_mutex(s.accounts, { mut a => a.policy_revision += 1 })
+}
+
+pub fn Service.policy_revision(s: Service) -> u64 {
+    std.sync.Shared.with_mutex(s.accounts, { mut a => a.policy_revision })
+}
+
+/// The margin for a decision about `provider`, from the conversations at work on it.
+pub fn Service.margin(s: Service, endpoint: u64, provider: str, now: u64) -> u64 {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        margin_for(a.connections[i].marks.at_work(provider, now.to_f64()))
+    })
+}
+
+/// Fences a local account change before its request, including switches away and back. It also forgets the marks.
+/// Every `manual_begin` is followed by one `manual_end`.
+pub fn Service.manual_begin(s: Service, endpoint: u64) needs { Host, cn.server.provider_usage.Net } {
+    while true {
+        let now = cn.server.provider_usage.Net.now_ms()
+        let fenced = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(endpoint)
+            if a.connections[i].activating { return false }
+            a.connections[i].epoch += 1
+            a.connections[i].manual += 1
+            a.connections[i].marks.manual_change(now)
+            a.connections[i].requested = Map.new()
+            true
+        })
+        if fenced { break }
+        Host.sleep(WAIT_MS)
+    }
+}
+
+pub fn Service.manual_end(s: Service, endpoint: u64) needs { cn.server.provider_usage.Net } {
+    let now = cn.server.provider_usage.Net.now_ms()
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        if a.connections[i].manual > 0 { a.connections[i].manual -= 1 }
+        a.connections[i].epoch += 1
+        a.connections[i].marks.manual_change(now)
+    })
+}
+
+/// What a display read captured, to tell whether its account is still the selected one when it is published.
+pub struct ReadMark {
+    pub endpoint: u64
+    pub epoch: u64
+    pub watermark: u64
+}
+
+pub fn Service.read_mark(s: Service, endpoint: u64) -> ReadMark {
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(endpoint)
+        ReadMark { endpoint, epoch: a.connections[i].epoch, watermark: a.connections[i].marks.watermark() }
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Freshness {
+    Fresh
+    /// A local change is in flight.
+    Stale
+    /// An account changed since: publish only if the credentials the read used are unchanged.
+    Recheck
+}
+
+/// `integrations` are the provider's names under which an account can be switched.
+pub fn Service.freshness(s: Service, mark: ReadMark, integrations: [str]) -> Freshness {
+    let names = integrations.to_vec()
+    std.sync.Shared.with_mutex(s.accounts, { mut a =>
+        let i = a.at(mark.endpoint)
+        if a.connections[i].manual > 0 { return Freshness.Stale }
+        let changed = a.connections[i].epoch != mark.epoch
+        for name in names {
+            if a.connections[i].marks.changed_after(name, mark.watermark) { changed = true }
+        }
+        if changed { .Recheck } else { .Fresh }
+    })
+}
+
+pub enum Claim {
+    /// What to reuse: an answer under a minute old, else a failure when no call is due.
+    Reuse(Fetched)
+    /// The caller now calls; `asked` identifies the call.
+    Call { asked: u64 }
+}
+
+/// How recent a reading a decision needs.
+@derive(Copy, Eq)
+pub enum Age {
+    /// Asked now.
+    New
+    /// Up to a minute old, else asked now, at most once a minute.
+    Recent
+    /// Up to a minute old, else unknown: no call.
+    Known
+}
+
+pub fn Accounts.claim(mut a: Accounts, identity: str, age: Age, now: u64) -> Claim {
+    let found = a.readings.len()
+    for i in 0..a.readings.len() {
+        if a.readings[i].identity == identity { found = i }
+    }
+    if age != .New {
+        if found < a.readings.len() {
+            let answered = a.readings[found].answered
+            if a.readings[found].answer is .Some(kept) && now - answered < READING_TTL_MS { return .Reuse(kept.clone()) }
+        }
+        if age == .Known || (found < a.readings.len() && now - a.readings[found].asked < READING_TTL_MS) {
+            return .Reuse(.Failed { definite: false })
+        }
+    }
+    if found < a.readings.len() {
+        a.readings[found].asked = now
+    } else {
+        if a.readings.len() >= MAX_READINGS { let _ = a.readings.try_remove(0) }
+        a.readings.push(Reading { identity: identity.clone(), asked: now })
+    }
+    .Call { asked: now }
+}
+
+pub fn Accounts.keep(mut a: Accounts, identity: str, asked: u64, move fetched: Fetched) {
+    for i in 0..a.readings.len() {
+        if a.readings[i].identity != identity { continue }
+        if a.readings[i].answer.is_none() || a.readings[i].answered <= asked {
+            a.readings[i].answered = asked
+            a.readings[i].answer = .Some(move fetched)
+        }
+        return
+    }
+}

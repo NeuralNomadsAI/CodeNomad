@@ -1,0 +1,261 @@
+// Sends, step ends and event attribution: which account is left, for which one, and when nothing moves.
+namespace cn.server.provider_usage.recovery
+
+priv fn step(
+    s: cn.server.provider_usage.selection.Service,
+    w: std.sync.Shared<std.sync.Mutex<World>>,
+) -> str needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net } {
+    // More than a minute after the previous step end.
+    advance(w, 61_000)
+    cn.server.provider_usage.selection.after_step(s, ENDPOINT, "ses_1")
+    active(w)
+}
+
+/// The data of a step starting on `provider`.
+priv fn started(provider: str, session: str) -> str {
+    "{\"sessionID\":\"$session\",\"model\":{\"providerID\":\"$provider\",\"id\":\"model-1\"}}"
+}
+
+priv struct Margin {
+    used: (u64, u64, u64)
+    after: str
+}
+
+test "a step end leaves the account at the margin for one under it; a send only a full one" {
+    for row in [
+        Margin { used: (95, 20, 20), after: "two" },
+        Margin { used: (94, 20, 20), after: "one" },
+        Margin { used: (96, 97, 20), after: "three" },
+        // Accounts past the margin are used up, never traded back and forth.
+        Margin { used: (96, 97, 99), after: "one" },
+        Margin { used: (100, 97, 99), after: "two" },
+    ] {
+        let w = codex(row.used.0, row.used.1, row.used.2)
+        defer std.sync.Shared.release_mutex(move w)
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+            assert step(s, w) == row.after
+        }
+    }
+    let w = codex(96, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        assert send(s, w, "model-1") == "one"
+        assert asked(w) == "one"
+    }
+}
+
+test "a full account takes the first usable one and asks no further; the margin then leads on" {
+    let w = codex(100, 96, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        assert send(s, w, "model-1") == "two"
+        assert asked(w) == "one two"
+        assert step(s, w) == "three"
+    }
+}
+
+test "a running turn reads each account once a minute, and nothing is read with auto-select off" {
+    let w = codex(96, 97, 98)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        cn.server.provider_usage.selection.after_step(s, ENDPOINT, "ses_1")
+        cn.server.provider_usage.selection.after_step(s, ENDPOINT, "ses_1")
+        assert asked(w) == "one two three"
+        std.sync.Shared.with_mutex(w, { mut w =>
+            w.policy = "{}"
+            w.calls = []
+            w.asked = []
+        })
+        cn.server.provider_usage.selection.after_step(s, ENDPOINT, "ses_1")
+        assert send(s, w, "model-1") == "one"
+        assert std.sync.Shared.with_mutex(w, { mut w => w.calls.len() + w.asked.len() }) == 0
+    }
+}
+
+test "a user's choice past the margin is kept until the account is full" {
+    let w = codex(20, 97, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        pick_by_hand(w, "two")
+        event(s, r, w, "evt_two", "credential.switched", "{\"integrationID\":\"openai\",\"credentialID\":\"two\"}")
+        assert step(s, w) == "two"
+        meter(w, "two", 99)
+        assert step(s, w) == "two"
+        meter(w, "two", 100)
+        assert step(s, w) == "one"
+        // Chosen while it had room, it is left at the margin like any other.
+        meter(w, "two", 20)
+        pick_by_hand(w, "two")
+        event(s, r, w, "evt_two_again", "credential.switched", "{\"integrationID\":\"openai\",\"credentialID\":\"two\"}")
+        assert step(s, w) == "two"
+        meter(w, "two", 97)
+        assert step(s, w) == "one"
+    }
+}
+
+test "the report of its own switch is not a user's choice, even when the confirmation was lost" {
+    for confirmation in [204u64, 202] {
+        let w = codex(96, 20, 20)
+        defer std.sync.Shared.release_mutex(move w)
+        std.sync.Shared.with_mutex(w, { mut w => w.activate_status = confirmation })
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            assert step(s, w) == "two"
+            std.sync.Shared.with_mutex(w, { mut w => w.activate_status = 204 })
+            event(s, r, w, "evt_own", "credential.switched", "{\"integrationID\":\"openai\",\"credentialID\":\"two\"}")
+            meter(w, "two", 96)
+            meter(w, "one", 20)
+            assert step(s, w) == "one"
+        }
+    }
+}
+
+test "three conversations at work lower the margin; an ended turn no longer counts" {
+    let w = codex(91, 92, 99)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        for id in ["ses_1", "ses_2"] { event(s, r, w, "evt_$id", "session.step.started", started("openai", id)) }
+        assert step(s, w) == "one"
+        event(s, r, w, "evt_ses_3", "session.step.started", started("openai", "ses_3"))
+        // `two` is past the lower margin too: moving there would trade back and forth.
+        assert step(s, w) == "one"
+        meter(w, "two", 89)
+        assert step(s, w) == "two"
+        event(s, r, w, "evt_done", "session.execution.succeeded", "{\"sessionID\":\"ses_3\"}")
+        meter(w, "two", 91)
+        assert step(s, w) == "two"
+    }
+}
+
+priv struct Fence {
+    hook: Hook
+    /// The account after a send that found its own full.
+    after: str
+}
+
+test "what changes while accounts are read cancels the switch" {
+    for row in [
+        Fence { hook: .PolicyWritten, after: "one" },
+        Fence { hook: .Chosen("three"), after: "three" },
+    ] {
+        let w = codex(100, 20, 20)
+        defer std.sync.Shared.release_mutex(move w)
+        std.sync.Shared.with_mutex(w, { mut w => w.hook = hook_copy(row.hook) })
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+            assert send(s, w, "model-1") == row.after
+            assert asked(w) == "one"
+        }
+    }
+}
+
+test "a step check gives way to a send that arrives while it reads" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w => w.hook = .SendArrives })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        assert step(s, w) == "one"
+        assert asked(w) == "one"
+    }
+}
+
+test "a local account change in flight blocks every switch, and an unconfirmed one fails the send" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        s.manual_begin(ENDPOINT)
+        assert send(s, w, "model-1") == "one"
+        s.manual_end(ENDPOINT)
+        std.sync.Shared.with_mutex(w, { mut w => w.activate_status = 202 })
+        let result = try cn.server.provider_usage.selection.before_send(s, ENDPOINT, "ses_1")
+        assert result.is_err()
+        let after = now(w)
+        let known = std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            a.connections[0].marks.active_at("openai", (after + 10).to_f64()) is .Id(_)
+        })
+        assert !known
+    }
+}
+
+test "a slow reading that was given up on is not reused" {
+    let w = codex(20, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w => w.hook = .Slow })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()) } {
+        assert send(s, w, "model-1") == "one"
+        assert std.sync.Shared.with_mutex(s.accounts, { mut a => a.readings[0].answer.is_none() })
+    }
+}
+
+test "a reactive account rotates on a definite refusal or a mark, never on an unknown quota alone" {
+    let w = accounts("opencode-go", ["one", "two", "three"])
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        assert send(s, w, "model-1") == "one"
+        let full = "{\"usage\":{\"rolling\":{\"status\":\"rate-limited\",\"percent\":100,\"resetInSec\":3600}}}"
+        reply(w, "one", 200, full)
+        reply(w, "two", 402, "{}")
+        assert send(s, w, "model-1") == "three"
+        // A failure seen on the event stream marks the account that sent the request.
+        reply(w, "one", 503, "{}")
+        advance(w, 10)
+        event(s, r, w, "evt_step", "session.step.started", started("opencode-go", "ses_1"))
+        let failed = "{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.quota\"}}"
+        event(s, r, w, "evt_failed", "session.step.failed", failed)
+        assert send(s, w, "model-1") == "one"
+        // A local account change forgets the marks and fences the steps sent before it.
+        advance(w, 10)
+        event(s, r, w, "evt_step_2", "session.step.started", started("opencode-go", "ses_1"))
+        s.manual_begin(ENDPOINT)
+        s.manual_end(ENDPOINT)
+        event(s, r, w, "evt_failed_2", "session.step.failed", failed)
+        assert std.sync.Shared.with_mutex(s.accounts, { mut a => !a.connections[0].marks.has("opencode-go", "one", "", a.connections[0].marks.watermark()) })
+        assert send(s, w, "model-1") == "one"
+    }
+}
+
+test "a step end in a native workspace or with auto-select off starts no check" {
+    let w = codex(96, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        let native = parsed("{\"id\":\"a\",\"type\":\"session.step.ended\",\"location\":{\"workspaceID\":\"wrk_1\"},\"data\":{\"sessionID\":\"ses_1\"}}")
+        assert observe(s, r, ENDPOINT, native).is_empty()
+        assert seen(s, r, w, "b", "session.step.ended", "{\"sessionID\":\"ses_1\"}").len() == 1
+        std.sync.Shared.with_mutex(w, { mut w => w.policy = "{}" })
+        assert seen(s, r, w, "c", "session.step.ended", "{\"sessionID\":\"ses_1\"}").is_empty()
+    }
+}
