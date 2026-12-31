@@ -1,0 +1,191 @@
+/// The Git and worktree calls of a workspace.
+namespace cn.client.git
+
+/// A success body within `limit`; anything else the server says is a `Refusal`.
+pub fn read(b: cn.client.Backend, r: cn.client.Request, limit: u64) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let reply = answered(b, r, limit)?
+    body_of(reply)?
+}
+
+fn answered(b: cn.client.Backend, r: cn.client.Request, limit: u64) -> cn.client.Reply
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError }
+{
+    cn.client.Api.send(b, r.clone().max(limit)) catch {
+        cn.client.Error.TooLarge { .. } => fail GitError.OversizedContent,
+        _ => ?,
+    }
+}
+
+fn body_of(reply: cn.client.Reply) -> std.json.Value fails { GitError, Refusal } {
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    if reply.is_ok() {
+        let .Ok(value) = parsed else { fail GitError.UnexpectedResponse }
+        return value.clone()
+    }
+    let said: std.json.Value = if parsed is .Ok(value) && reply.body.len() <= REPLY_BYTES { value.clone() } else { .Null }
+    fail Refusal.from_reply(reply.status, said)
+}
+
+/// A change: only `ok: true` confirms it.
+pub fn mutate(b: cn.client.Backend, r: cn.client.Request) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let value = read(b, r, REPLY_BYTES) catch {
+        GitError.OversizedContent | GitError.UnexpectedResponse => fail GitError.UnconfirmedMutation,
+        _ => ?,
+    }
+    acknowledged(value)?
+    value
+}
+
+pub fn status_of(b: cn.client.Backend, tree: Worktree, hide: bool) -> StatusInventory
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let query: Vec<(str, str)> = []
+    if hide { query.push(("hideWhitespace", "1")) }
+    let url = tree_route(b.base, b.workspace, tree.slug, ["git-status"], query.view_of())?
+    let reply = answered(b, cn.client.get(url), INVENTORY_BYTES)?
+    let truncated = reply.headers.contains("x-codenomad-git-status-truncated")
+    status(body_of(reply)?, tree.directory, truncated)?
+}
+
+pub fn hide_whitespace_of(b: cn.client.Backend) -> bool
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    hide_whitespace(read(b, cn.client.get("api/storage/config/ui"), INVENTORY_BYTES)?)?
+}
+
+pub fn history_of(b: cn.client.Backend, slug: str, previous: Option<(str, u64)>) -> Page
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let query = history_query(previous)?
+    let url = tree_route(b.base, b.workspace, slug, ["git-history"], query.view_of())?
+    history(read(b, cn.client.get(url), INVENTORY_BYTES)?, previous)?
+}
+
+pub fn commit_details(b: cn.client.Backend, tree: Worktree, commit: str) -> Details
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    if !valid_sha(commit) { fail GitError.InvalidRequest }
+    let url = tree_route(b.base, b.workspace, tree.slug, ["git-history", commit.clone()], [])?
+    details(read(b, cn.client.get(url), INVENTORY_BYTES)?, commit, tree.directory)?
+}
+
+pub fn local_diff_of(b: cn.client.Backend, tree: Worktree, section: Section, path: str, original: Option<str>) -> Diff
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    exact_path(path, tree.directory)?
+    let query: Vec<(str, str)> = [("path", path.clone()), ("scope", section.key())]
+    if original is .Some(o) {
+        exact_path(o, tree.directory)?
+        query.push(("originalPath", o.clone()))
+    }
+    let url = tree_route(b.base, b.workspace, tree.slug, ["git-diff"], query.view_of())?
+    local_diff(read(b, cn.client.get(url), DIFF_BYTES)?, section, path, original)?
+}
+
+pub fn commit_diff(b: cn.client.Backend, tree: Worktree, commit: str, path: str) -> Diff
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    if !valid_sha(commit) { fail GitError.InvalidRequest }
+    exact_path(path, tree.directory)?
+    let url = tree_route(b.base, b.workspace, tree.slug, ["git-history", commit.clone()], [("path", path.clone())])?
+    diff(read(b, cn.client.get(url), DIFF_BYTES)?, path)?
+}
+
+/// Stages (from `Unstaged`) or unstages `paths`, batch by batch; a failure stops the rest.
+pub fn move_paths(b: cn.client.Backend, tree: Worktree, from: Section, paths: [str])
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let tail = move_route(from, paths, tree.directory)?
+    let url = tree_route(b.base, b.workspace, tree.slug, tail.view_of(), [])?
+    for batch in path_batches(paths) {
+        let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        for i in batch.0..batch.1 { items.push(.Str { value: paths[i].clone() }) }
+        let body = std.json.object()
+        body.push("paths", .List { items })
+        let _ = mutate(b, cn.client.post(url).json(body.finish().encode()))?
+    }
+}
+
+pub fn commit(b: cn.client.Backend, slug: str, message: str)
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let body = std.json.object()
+    body.push("message", .Str { value: commit_message(message)? })
+    let url = tree_route(b.base, b.workspace, slug, ["git-commit"], [])?
+    let _ = mutate(b, cn.client.post(url).json(body.finish().encode()))?
+}
+
+pub fn init(b: cn.client.Backend, directory: str)
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    if !cn.client.apis.absolute(directory) { fail GitError.InvalidRequest }
+    let body = std.json.object()
+    body.push("directory", .Str { value: directory.clone() })
+    let url = route(b.base, b.workspace, ["git-init"], [])?
+    let _ = mutate(b, cn.client.post(url).json(body.finish().encode()))?
+}
+
+/// Places the backend's session, and its family, in worktree `slug`.
+pub fn place_session(b: cn.client.Backend, slug: str) -> Vec<str>
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    if !cn.client.apis.valid_id(b.session) || !valid_slug(slug) { fail GitError.InvalidRequest }
+    let body = std.json.object()
+    body.push("worktreeSlug", .Str { value: slug.clone() })
+    let url = route(b.base, b.workspace, ["sessions", b.session.clone(), "worktree"], [])?
+    let reply = read(b, cn.client.post(url).json(body.finish().encode()), 262144)?
+    if cn.client.apis.text_of(reply, "worktreeSlug") != .Some(slug.clone()) { fail GitError.UnexpectedResponse }
+    placement_members(reply, b.session)?
+}
+
+pub fn worktrees_of(b: cn.client.Backend, fresh: bool) -> Worktrees
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    let value: str = if fresh { "true" } else { "false" }
+    let url = route(b.base, b.workspace, ["worktrees"], [("fresh", value)])?
+    worktrees(read(b, cn.client.get(url), INVENTORY_BYTES)?)?
+}
+
+/// The checkout of a local host action: the displayed inventory is not authority.
+pub fn workspace_checkout(b: cn.client.Backend, slug: str) -> str
+    needs { cn.client.Api }
+    fails { cn.client.Error, GitError, Refusal }
+{
+    if slug == "root" {
+        let data = read(b, cn.client.get(route(b.base, b.workspace, [], [])?), REPLY_BYTES)?
+        let path = cn.client.apis.text_of(data, "path") ?? ""
+        if cn.client.apis.absolute(path) { return path }
+    } else if valid_slug(slug) {
+        let inventory = worktrees_of(b, true)?
+        for tree in inventory.trees {
+            if tree.slug == slug && !tree.missing { return tree.directory.clone() }
+        }
+    }
+    fail GitError.CheckoutUnavailable
+}
+
+/// The running sessions of a directory, as OpenCode tells them.
+pub fn placement_activity(b: cn.client.Backend, directory: str) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error }
+{
+    cn.client.ask_json(b, cn.client.get(b.instance("session/active")).query("directory", directory))?
+}

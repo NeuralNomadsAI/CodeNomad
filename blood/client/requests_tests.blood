@@ -1,0 +1,90 @@
+/// The calls of the screens, against a fake server.
+namespace cn.client
+
+test "a Git change is confirmed, refused or unknown, never assumed" {
+    let root = "/api/workspaces/w/worktrees"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/w/worktrees/a/git-commit"), 200, "{\"ok\":false}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/w/worktrees/b/git-commit"), 422,
+            "{\"error\":\"  pre-commit hook rejected  \",\"code\":\"hook_failed\"}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/w/worktrees/c/git-commit"), 200, "{not-valid-json"))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/storage/config/ui"), 200, "{not-valid-json"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?.in_workspace("w")
+        let cases: [(str, str); 4] = [
+            ("a", "git_unconfirmed_mutation"), ("b", "pre-commit hook rejected"),
+            ("c", "git_unconfirmed_mutation"), ("", "git_unexpected_response"),
+        ]
+        for case in cases {
+            let got = try {
+                if case.0.is_empty() {
+                    let _ = cn.client.git.hide_whitespace_of(b)?
+                } else {
+                    cn.client.git.commit(b, case.0, " hello ")?
+                }
+                ""
+            } catch {
+                cn.client.git.GitError.UnconfirmedMutation => "git_unconfirmed_mutation",
+                cn.client.git.GitError.UnexpectedResponse => "git_unexpected_response",
+                cn.client.git.Refusal { message, .. } => message ?? "",
+                _ => "other",
+            }
+            assert got == case.1
+        }
+        assert http.ClientStubCtrl.requests().len() == 4
+    }
+}
+
+test "staging stops at the first batch the server does not confirm" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/w/worktrees/root/git-stage"), 500, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?.in_workspace("w")
+        let tree = cn.client.git.Worktree {
+            slug: "root", label: .None, directory: "D:/repo", service_directory: .None, branch: .None, head: .None, missing: false,
+        }
+        let paths: Vec<str> = []
+        for i in 0u64..600 { paths.push("$i.txt") }
+        let refused = try {
+            cn.client.git.move_paths(b, tree, .Unstaged, paths.view_of())?
+            false
+        } catch {
+            _ => true,
+        }
+        assert refused && http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "a save says why it did not happen, and returns the new version" {
+    let h = http.ClientHeaders.new()
+    h.set("ETag", "v2")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Put, .Target("/api/workspaces/w/files/content?path=a&directory=D%3A%2Frepo"), 200, move h, []))
+        .with_route(http.StubRoute.text(.Put, .Target("/api/workspaces/w/files/content?path=b&directory=D%3A%2Frepo"), 409, "{\"error\":\"Worktree deletion is in progress\"}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/workspaces/w/files"), 400, "{\"error\":\"Directory listing too large\"}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?.in_workspace("w")
+        let saved = cn.client.files.write(b, "D:/repo", "a", "x", "v1")?
+        assert match saved { .Saved(version) => version == .Some("v2"), _ => false }
+        let conflict = cn.client.files.write(b, "D:/repo", "b", "x", "v1")?
+        assert match conflict { .Conflict(why) => why == .WorktreeDeleting, _ => false }
+        let listed = try { let _ = cn.client.files.list(b, "D:/repo", ".")? }
+        assert match listed { .Err(e) => e == .ListingTooLarge, _ => false }
+    }
+}
+
+test "folders are refused with the server's words" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/filesystem/folders"), 409, "Folder already exists"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Api.open("http://127.0.0.1:4000")?
+        let got = try {
+            let _ = cn.client.folders.create(b, .Some("/work"), "demo")?
+            ""
+        } catch {
+            cn.client.Error.Invalid { why } => why,
+            _ => "other",
+        }
+        assert got == "Folder already exists"
+    }
+}

@@ -1,0 +1,120 @@
+/// Listing, reading, searching and saving workspace files.
+namespace cn.client.files
+
+/// A dropped connection, an answer over the limit: the file's own error for either.
+fn answered(b: cn.client.Backend, r: cn.client.Request, limit: u64) -> cn.client.Reply
+    needs { cn.client.Api }
+    fails { FileError }
+{
+    cn.client.Api.send(b, r.clone().max(limit)) catch {
+        cn.client.Error.TooLarge { .. } => fail FileError.TooLarge,
+        _ => fail FileError.Transport,
+    }
+}
+
+/// The body as JSON; `Null` for a refusal without any.
+fn body_of(reply: cn.client.Reply) -> std.json.Value {
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    if parsed is .Ok(value) { value.clone() } else { .Null }
+}
+
+fn json_of(reply: cn.client.Reply) -> std.json.Value fails { FileError } {
+    let value = body_of(reply)
+    if value.is_null() { fail .UnexpectedResponse }
+    value
+}
+
+pub fn list(b: cn.client.Backend, directory: str, path: str) -> Vec<Entry> needs { cn.client.Api } fails { FileError } {
+    let reply = answered(b, cn.client.get(list_url(b.base, b.workspace, directory, path)?), 2097152)?
+    if !reply.is_ok() { fail refusal(reply.status, body_of(reply), true) }
+    entries(json_of(reply)?, directory, path)?
+}
+
+pub fn preview_of(b: cn.client.Backend, directory: str, path: str) -> Preview needs { cn.client.Api } fails { FileError } {
+    let url = preview_url(b.base, b.workspace, directory, path)?
+    let reply = answered(b, cn.client.get(url), MAX_PREVIEW_JSON)?
+    if !reply.is_ok() { fail refusal(reply.status, body_of(reply), false) }
+    preview(json_of(reply)?, b.workspace, path)?
+}
+
+pub fn preview_host_file(b: cn.client.Backend, path: str) -> Preview needs { cn.client.Api } fails { FileError } {
+    let reply = answered(b, cn.client.get(host_preview_url(b.base, path)), MAX_PREVIEW_JSON)?
+    if !reply.is_ok() { fail host_refusal(reply.status, std.text.from_utf8_lossy(reply.body)) }
+    host_preview(json_of(reply)?, b.workspace, path)?
+}
+
+/// A resolved reader target, which may be an absolute path of the server's computer.
+pub fn preview_path(b: cn.client.Backend, directory: str, path: str) -> Preview needs { cn.client.Api } fails { FileError } {
+    if host_path(directory, path) { preview_host_file(b, path)? } else { preview_of(b, directory, path)? }
+}
+
+pub fn write(b: cn.client.Backend, directory: str, path: str, contents: str, expected_version: str) -> WriteResult
+    needs { cn.client.Api }
+    fails { FileError }
+{
+    let (url, body) = write_request(b.base, b.workspace, directory, path, contents, expected_version)?
+    let reply = answered(b, cn.client.put(url).json(body), 2097152)?
+    if reply.status == 409 { return .Conflict(write_conflict(body_of(reply))) }
+    if !reply.is_ok() { fail refusal(reply.status, body_of(reply), false) }
+    let version: Option<str> = if reply.headers.get("etag") is .Some(tag) && tag.len() <= 128 {
+        .Some(tag.clone())
+    } else {
+        .None
+    }
+    .Saved(version)
+}
+
+pub fn search_contents(b: cn.client.Backend, directory: str, q: str, case_sensitive: bool, limit: u64) -> ContentSearchResult
+    needs { cn.client.Api }
+    fails { FileError }
+{
+    let url = content_search_url(b.base, b.workspace, directory, q, case_sensitive, limit)?
+    let reply = answered(b, cn.client.get(url), MAX_CONTENT_SEARCH_RESPONSE_BYTES)?
+    if !reply.is_ok() { fail content_search_refusal(reply.status, body_of(reply)) }
+    content_search(json_of(reply)?, directory, limit)?
+}
+
+/// One version of a media file: a player stays on it across seeks.
+pub struct Media { pub url: str, pub version: str, pub length: u64, pub first: Vec<u8> }
+
+struct Block { version: str, size: u64, bytes: Vec<u8> }
+
+/// `.None` when the file still has the `current` version.
+fn block(b: cn.client.Backend, url: str, start: u64, current: Option<str>) -> Option<Block>
+    needs { cn.client.Api }
+    fails { FileError }
+{
+    let request = cn.client.get(url).header("range", block_range(start))
+    if current is .Some(tag) { request = request.header("if-none-match", tag) }
+    let reply = answered(b, request, MEDIA_BLOCK)?
+    if current.is_some() && reply.status == 304 { return .None }
+    // CodeNomad answers 501 when this server has no media route.
+    if reply.status == 501 { fail .Unavailable }
+    // Copies read through here too: an empty file has no first byte and no ETag.
+    if start == 0 && reply.status == 416 && reply.headers.get("content-range") == .Some("bytes */0") {
+        return .Some(Block { version: "", size: 0, bytes: [] })
+    }
+    if !reply.is_ok() { fail refusal(reply.status, body_of(reply), false) }
+    let .Some(range) = reply.headers.get("content-range") else { fail .UnexpectedResponse }
+    let (size, expected) = block_bounds(reply.status, range, start)?
+    let .Some(version) = reply.headers.get("etag") else { fail .UnexpectedResponse }
+    if reply.body.len() != expected { fail .UnexpectedResponse }
+    .Some(Block { version: version.clone(), size, bytes: reply.body.clone() })
+}
+
+/// `.None` keeps the player and its position after an unrelated filesystem change.
+pub fn open_media(b: cn.client.Backend, directory: str, path: str, current: Option<str>) -> Option<Media>
+    needs { cn.client.Api }
+    fails { FileError }
+{
+    let url = media_url(b.base, b.workspace, directory, path, .None)?
+    let .Some(first) = block(b, url, 0, current)? else { return .None }
+    let pinned = media_url(b.base, b.workspace, directory, path, .Some(first.version.clone()))?
+    .Some(Media { url: pinned, version: first.version.clone(), length: first.size, first: first.bytes.clone() })
+}
+
+pub fn Media.block_at(m: Media, b: cn.client.Backend, offset: u64) -> Vec<u8> needs { cn.client.Api } fails { FileError } {
+    let .Some(got) = block(b, m.url, offset, .None)? else { fail .UnexpectedResponse }
+    if got.size != m.length || got.version != m.version { fail .Conflict }
+    got.bytes.clone()
+}

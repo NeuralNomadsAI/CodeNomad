@@ -1,0 +1,23 @@
+/// Listing and creating folders on the server.
+namespace cn.client.folders
+
+pub fn list(b: cn.client.Backend, path: Option<str>) -> Folders
+    needs { cn.client.Api }
+    fails { cn.client.Error, FolderError }
+{
+    parse(cn.client.ask_json(b, cn.client.get(list_url(b.base, path)))?)?
+}
+
+/// Refused with what the server says of it.
+pub fn create(b: cn.client.Backend, parent_path: Option<str>, name: str) -> CreatedFolder
+    needs { cn.client.Api }
+    fails { cn.client.Error, FolderError }
+{
+    let (url, body) = create_request(b.base, parent_path, name)
+    let reply = cn.client.Api.send(b, cn.client.post(url).json(body))?
+    if !reply.is_ok() {
+        let end = std.num.min<u64>(reply.body.len(), 8192)
+        fail cn.client.invalid(refusal_message(reply.status, std.text.from_utf8_lossy(reply.body[..end])))
+    }
+    parse_created(reply.json()?)?
+}

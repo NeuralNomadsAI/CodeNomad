@@ -1,0 +1,58 @@
+/// Creating and removing linked worktrees, and discard and amend in them.
+namespace cn.client.worktrees
+
+fn unsent(e: cn.client.Error) -> ActionError {
+    ActionError { status: .None, code: .None, message: "$e", unauthorized: false }
+}
+
+fn answered(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { ActionError } {
+    let reply = cn.client.Api.send(b, r.clone().timeout(MUTATION_TIMEOUT_MS)) catch { e => fail unsent(e) }
+    if !reply.is_ok() {
+        let end = std.num.min<u64>(reply.body.len(), ERROR_LIMIT)
+        let body = std.text.from_utf8_lossy(reply.body[..end])
+        fail ActionError.from_reply(reply.status, "HTTP ${reply.status}", body)
+    }
+    reply
+}
+
+pub fn create(b: cn.client.Backend, slug: str, from_slug: str) -> CreatedWorktree
+    needs { cn.client.Api }
+    fails { ActionError }
+{
+    let (url, body) = create_request(b.base, b.workspace, slug, from_slug)?
+    let reply = answered(b, cn.client.post(url).json(body))?
+    if reply.body.len() > RESPONSE_LIMIT { fail ActionError.invalid("oversized response") }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let .Ok(value) = parsed else { fail ActionError.invalid("Invalid JSON response") }
+    created(value)?
+}
+
+pub fn remove(b: cn.client.Backend, slug: str, force: bool) needs { cn.client.Api } fails { ActionError } {
+    let url = delete_url(b.base, b.workspace, slug, force)?
+    let _ = answered(b, cn.client.delete(url))?
+}
+
+/// Discards the changes of `paths`; `also_unstaged` names staged rows whose worktree side goes too.
+pub fn discard(
+    b: cn.client.Backend,
+    slug: str,
+    directory: str,
+    paths: [str],
+    include_staged: bool,
+    also_unstaged: [str],
+)
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal }
+{
+    let (url, body) = cn.client.git_ops.discard_request(b.base, b.workspace, slug, directory, paths, include_staged, also_unstaged)?
+    let _ = cn.client.git.mutate(b, cn.client.post(url).json(body))?
+}
+
+/// Amends the displayed `head`; the new commit, when the server names it.
+pub fn amend(b: cn.client.Backend, slug: str, head: str, reference: str, message: str) -> Option<str>
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal }
+{
+    let (url, body) = cn.client.git_ops.amend_request(b.base, b.workspace, slug, head, reference, message)?
+    cn.client.git_ops.amended(cn.client.git.mutate(b, cn.client.post(url).json(body))?)?
+}
