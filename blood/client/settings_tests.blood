@@ -1,0 +1,97 @@
+namespace cn.client.settings
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+test "a document is an object and a lost answer is never taken for a save" {
+    let doc = value(r#"{"settings":{"x":1}}"#)
+    assert match Owner.Config.patch_outcome(false, 200, doc) { .Applied(_) => true, _ => false }
+    assert match Owner.Config.patch_outcome(true, 400, doc) { .Rejected => true, _ => false }
+    assert match Owner.Config.patch_outcome(false, 400, doc) { .Uncertain => true, _ => false }
+    let bad = value(r#"{"settings":[]}"#)
+    assert match Owner.Config.patch_outcome(false, 200, bad) { .Uncertain => true, _ => false }
+    assert Owner.Server.atomic(value(r#"{"secureEnvVarsMask":"x"}"#), false)
+    assert !Owner.State.atomic(value(r#"{"secureEnvVarsMask":"x"}"#), false)
+    assert Owner.Config.read_url("http://h/") == "http://h/api/storage/config/ui?authoritative=1"
+}
+
+test "recent folders are recomputed only when the server says the list was stale" {
+    assert match recent_folders(value("{}")) { .Some(rows) => rows.is_empty(), .None => false }
+    assert recent_folders(value(r#"{"recentFolders":{}}"#)).is_none()
+    assert recent_folders_outcome(412, value("{}")).is_none()
+    assert match recent_folders_outcome(200, value(r#"{"recentFolders":[]}"#)) { .Some(.Applied(_)) => true, _ => false }
+    assert match recent_folders_outcome(200, value("{}")) { .Some(.Uncertain) => true, _ => false }
+}
+
+test "a session's directory comes from its own record" {
+    let reply = value(r#"{"data":{"id":"ses_1","location":{"directory":"/repo"}}}"#)
+    assert session_directory(reply, "ses_1")? == "/repo"
+    assert try { session_directory(reply, "ses_2")? } is .Err(_)
+}
+
+test "an invalid primary label never promotes a secondary account" {
+    let reply = value(r#"{"location":{"directory":"/r"},"data":[{"id":"provider","connections":[
+        {"type":"credential","label":"invalid\nlabel"},{"type":"env","name":"SECONDARY"}]}]}"#)
+    let empty = value(r#"{"location":{"directory":"/r"},"data":[]}"#)
+    let got = cn.client.settings.providers.providers(reply, empty, empty, empty, .None)?
+    assert got.1.len() == 1 && got.1[0].active.is_none()
+}
+
+test "models exclude search-only providers and keep the account to look up" {
+    let integrations = value(r#"{"location":{"directory":"D:\\r"},"data":[
+        {"id":"search","connections":[{"type":"credential","label":"Search"}]},
+        {"id":"both","connections":[{"type":"credential","id":"active","label":"default"}]}]}"#)
+    let providers = value(r#"{"location":{"directory":"D:\\r"},"data":[{"id":"both-models","integrationID":"both"}]}"#)
+    let models = value(r#"{"location":{"directory":"D:\\r"},"data":[{"id":"model","providerID":"both-models"}]}"#)
+    let search = value(r#"{"location":{"directory":"D:\\r"},"data":[{"id":"search"},{"id":"both"}]}"#)
+    let requested: Option<str> = .Some("d:/r/")
+    let (_, rows) = cn.client.settings.providers.providers(integrations, providers, models, search, requested)?
+    assert rows.len() == 1
+    assert match rows[0].active { .Some(account) => account.default_credential == .Some("active"), .None => false }
+    let elsewhere: Option<str> = .Some("D:/other")
+    assert try { cn.client.settings.providers.providers(integrations, providers, models, search, elsewhere)? } is .Err(_)
+    assert cn.client.settings.providers.email(.Str { value: "user@example.test" }) == .Some("user@example.test")
+    assert cn.client.settings.providers.email(.Str { value: "user@example.test\nhidden" }).is_none()
+    assert cn.client.settings.providers.email(.Str { value: "a@b@c.d" }).is_none()
+}
+
+test "provider changes come from connected instances" {
+    let changed = value(r#"{"type":"instance.event","instanceId":"w","event":{"type":"model.updated"}}"#)
+    assert cn.client.settings.providers.provider_change(changed) == .Some("w")
+    let other = value(r#"{"type":"instance.event","instanceId":"w","event":{"type":"message.updated"}}"#)
+    assert cn.client.settings.providers.provider_change(other).is_none()
+    let down = value(r#"{"type":"instance.eventStatus","instanceId":"w","status":"disconnected"}"#)
+    assert cn.client.settings.providers.provider_change(down).is_none()
+    assert cn.client.settings.providers.encode_location_header("/a b") == "%7B%22directory%22%3A%22%2Fa%20b%22%7D"
+}
+
+test "setup status distinguishes daemon from executable and drops invalid fields" {
+    let data = value(r#"{"state":"ready","serviceState":"stopped","currentVersion":"2.3.0",
+        "daemonVersion":"line\nbreak","minimumVersion":"2.2.3"}"#)
+    let status = cn.client.settings.opencode_status.parse(data)?
+    assert status.state == .Disconnected && status.current == .Some("2.3.0") && status.running.is_none()
+    assert try { cn.client.settings.opencode_status.parse(value(r#"{"state":"unrecognized"}"#))? } is .Err(_)
+    for service in ["restart_available", "restart_required"] {
+        let body = "{\"state\":\"ready\",\"serviceState\":\"$service\",\"daemonVersion\":\"2.2.5\",\"checkError\":\"update_check_failed\"}"
+        let got = cn.client.settings.opencode_status.parse(value(body))?
+        assert got.check_failed && !got.update_available && got.running == .Some("2.2.5") && got.restart.is_some()
+    }
+}
+
+test "release links and the bug form follow the published contracts" {
+    let good = "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0"
+    assert cn.client.settings.info.release_link(good) == .Some(good)
+    assert cn.client.settings.info.release_link("https://evil.test/CodeNomad/releases/tag/v1.2.0").is_none()
+    assert cn.client.settings.info.release_link("https://me@github.com/a/b/releases/tag/v1").is_none()
+    assert cn.client.settings.info.listener_origin("https://127.0.0.1:9/x?y") == .Some("https://127.0.0.1:9")
+    let form = "name: Bug\nbody:\n  - type: input\n    id: codenomad-version\n  - type: input\n    id: opencode-version\n  - type: input\n    id: os-version\n  - type: textarea\n    id: extra\n"
+    assert cn.client.settings.info.inspect_form(form) == .Some(true)
+    assert cn.client.settings.info.inspect_form(form.replace("id: extra", "id: extra-removed")) == .Some(false)
+    let filled = cn.client.settings.info.bug_report_link(["1.2", "2.3", "Windows", "Blood"], .None)
+    assert filled.contains("template=bug_report.yml&codenomad-version=1.2")
+    assert cn.client.settings.info.bug_report_link(["1.2", "2.3", "Windows", "Blood"], .Some(false)).contains("&body=")
+}

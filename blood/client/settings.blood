@@ -1,0 +1,129 @@
+/// Host-owned configuration and appearance, independent of any project location.
+namespace cn.client.settings
+
+@derive(Eq, Show)
+pub enum SettingsError {
+    InvalidDocument,
+    InvalidLocation,
+    ProviderLocationChanged,
+    InvalidIntegrations,
+    InvalidProviders,
+    InvalidModels,
+    InvalidSearchProviders,
+    InvalidStatus,
+    ForeignHost,
+}
+
+/// One of the server's preference documents.
+@derive(Copy, Eq, Show)
+pub enum Owner { Config, State, Server }
+
+/// The response header naming the revision of the recent folders list.
+pub const RECENT_FOLDERS_REVISION: str = "x-codenomad-recent-folders-revision"
+
+fn Owner.path(owner: Owner) -> Vec<str> {
+    match owner {
+        .Config => ["api", "storage", "config", "ui"],
+        .State => ["api", "storage", "state", "ui"],
+        .Server => ["api", "storage", "config", "server"],
+    }
+}
+
+/// The document's URL; a read asks for the authoritative copy and must not be cached.
+pub fn Owner.url(owner: Owner, base: str) -> str {
+    cn.client.apis.url(base, owner.path().view_of(), [])
+}
+
+pub fn Owner.read_url(owner: Owner, base: str) -> str {
+    cn.client.apis.url(base, owner.path().view_of(), [("authoritative", "1")])
+}
+
+/// A patch of the server document that names the environment mask must be applied atomically.
+pub fn Owner.atomic(owner: Owner, patch: std.json.Value, asked: bool) -> bool {
+    asked || (owner == .Server && patch.get_view("secureEnvVarsMask").is_some())
+}
+
+pub fn Owner.patch_url(owner: Owner, base: str, atomic: bool) -> str {
+    let query: Vec<(str, str)> = []
+    if atomic { query.push(("conditional", "atomic-v1")) }
+    cn.client.apis.url(base, owner.path().view_of(), query.view_of())
+}
+
+/// Saved briefs can exceed 2 MiB in UTF-8, like the Missions reader allows.
+pub fn Owner.document_limit(owner: Owner) -> u64 {
+    match owner { .Config => 4194304, .State | .Server => 2097152 }
+}
+
+pub fn Owner.validate(owner: Owner, document: std.json.Value) fails { SettingsError } {
+    if !document.is_object() { fail .InvalidDocument }
+    if owner == .Config && document.get_view("settings") is .Some(settings) && !settings.is_object() {
+        fail .InvalidDocument
+    }
+}
+
+/// What a patch did: the new document, a refusal that changed nothing, or no way to know.
+pub enum PatchOutcome {
+    Applied(std.json.Value),
+    Rejected,
+    Uncertain,
+}
+
+/// Reads a patch's answer. A server that stops accepting atomic patches answers `400`: the
+/// caller then forgets what it had attested about this server.
+pub fn Owner.patch_outcome(owner: Owner, atomic: bool, status: u16, body: std.json.Value) -> PatchOutcome {
+    if atomic && status == 400 { return .Rejected }
+    if status < 200 || status >= 300 { return .Uncertain }
+    let checked = try { owner.validate(body)? }
+    if checked.is_err() { return .Uncertain }
+    .Applied(body.clone())
+}
+
+/// The recent folders of a state document; `.None` when the member is not a list.
+pub fn recent_folders(state: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let rows: Vec<std.json.Value> = []
+    let .Some(list) = state.get_view("recentFolders") else { return .Some(rows) }
+    if list.is_null() { return .Some(rows) }
+    if !list.is_array() { return .None }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(row) { rows.push(row.to_owned()) }
+    }
+    .Some(rows)
+}
+
+/// The patch replacing the recent folders.
+pub fn recent_folders_patch(rows: [std.json.Value]) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for row in rows { items.push(row.clone()) }
+    let body = std.json.object()
+    body.push("recentFolders", .List { items })
+    body.finish()
+}
+
+/// What the answer to a conditional save of the recent folders means; `.None` asks the caller to
+/// recompute its edit on a fresh read, at most three times.
+pub fn recent_folders_outcome(status: u16, body: std.json.Value) -> Option<PatchOutcome> {
+    if status == 412 { return .None }
+    if status != 200 || !body.is_object() { return .Some(.Uncertain) }
+    if body.get_view("recentFolders") is .Some(list) && list.is_array() { return .Some(.Applied(body.clone())) }
+    .Some(.Uncertain)
+}
+
+/// The directory a session works in, from the answer of `GET .../instance/api/session/{id}`.
+pub fn session_directory(reply: std.json.Value, session: str) -> str fails { SettingsError } {
+    let .Some(record) = reply.get_view("data") else { fail .InvalidLocation }
+    let .Some(location) = record.get_view("location") else { fail .InvalidLocation }
+    if cn.client.apis.text_of(record, "id") != .Some(session.clone()) || location.get_view("workspaceID").is_some() {
+        fail .InvalidLocation
+    }
+    let .Some(directory) = cn.client.apis.text_of(location, "directory") else { fail .InvalidLocation }
+    if !cn.client.apis.absolute(directory) { fail .InvalidLocation }
+    directory
+}
+
+/// A route of the workspace's OpenCode instance: `workspaces/{workspace}/instance/api/{segments}`.
+pub fn instance_url(base: str, workspace: str, segments: [str], query: [(str, str)]) -> str fails { SettingsError } {
+    if !cn.client.apis.valid_id(workspace) { fail .InvalidLocation }
+    let all: Vec<str> = ["workspaces", workspace.clone(), "instance", "api"]
+    for s in segments { all.push(s.clone()) }
+    cn.client.apis.url(base, all.view_of(), query)
+}

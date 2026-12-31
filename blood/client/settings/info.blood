@@ -1,0 +1,105 @@
+/// Host information, release links and the bug report form.
+namespace cn.client.settings.info
+
+/// Release offers may include GitHub release notes alongside the metadata.
+pub const META_LIMIT: u64 = 262144
+pub const BUG_SOURCE: str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad/dev/.github/ISSUE_TEMPLATE/bug_report.yml"
+pub const BUG_SOURCE_LIMIT: u64 = 64000
+const BUG_PAGE: str = "https://github.com/NeuralNomadsAI/CodeNomad/issues/new"
+
+fn bug_fields() -> [str; 4] {
+    ["codenomad-version", "opencode-version", "os-version", "extra"]
+}
+
+pub fn meta_url(base: str) -> str {
+    cn.client.apis.url(base, ["api", "meta"], [])
+}
+
+/// The metadata of `api/meta`, refused when it comes from another server than the one attested.
+pub fn metadata(meta: std.json.Value, server_identity: Option<str>) fails { cn.client.settings.SettingsError } {
+    if !meta.is_object() { fail .ForeignHost }
+    if server_identity is .Some(id) && cn.client.apis.text_of(meta, "serverId") != .Some(id.clone()) {
+        fail .ForeignHost
+    }
+}
+
+/// The updater publishes a GitHub release page, not an executable to run.
+pub fn release_link(text: str) -> Option<str> {
+    let parsed = try std.url.parse(text)
+    let .Some(url) = parsed.ok() else { return .None }
+    if url.scheme != "https" || url.port.is_some() || !url.userinfo.is_empty() || url.host != "github.com"
+        || url.query.is_some() || url.fragment.is_some() {
+        return .None
+    }
+    let parts = url.path.split("/")
+    // "/owner/repo/releases/latest" or ".../releases/tag/<tag>"
+    if parts.len() < 5 || parts[1].is_empty() || parts[2].is_empty() || parts[3] != "releases" { return .None }
+    let latest = parts.len() == 5 && parts[4] == "latest"
+    let tagged = parts.len() == 6 && parts[4] == "tag" && !parts[5].is_empty()
+    if latest || tagged { .Some(url.text.clone()) } else { .None }
+}
+
+/// The origin of a listener address, without credentials.
+pub fn listener_origin(text: str) -> Option<str> {
+    let parsed = try std.url.parse(text)
+    let .Some(url) = parsed.ok() else { return .None }
+    if (url.scheme != "http" && url.scheme != "https") || url.host.is_empty() || !url.userinfo.is_empty() {
+        return .None
+    }
+    .Some(url.origin())
+}
+
+/// Whether the published issue form still takes the fields CodeNomad fills; unknown for other
+/// YAML layouts.
+pub fn inspect_form(text: str) -> Option<bool> {
+    let lines = text.lines()
+    let start = loop (i: u64 = 0) {
+        if i >= lines.len() { return .None }
+        if lines[i] == "body:" { break i + 1 }
+        continue(i + 1)
+    }
+    if start >= lines.len() || !lines[start].starts_with("  - type: ") { return .None }
+    let fields = bug_fields()
+    let found: Set<str> = Set.new<str>()
+    let kind = ""
+    for i in start..lines.len() {
+        let line = lines[i].clone()
+        if line.starts_with("  - type: ") {
+            kind = line[10..line.len()].trim().clone()
+        } else if line.starts_with("    id: ") {
+            let id = line[8..line.len()].trim().clone()
+            for field in fields {
+                if field == id && (kind == "input" || kind == "textarea") { let _ = found.insert(id.clone()) }
+            }
+        } else if !line.is_empty() && !line.starts_with(" ") {
+            break
+        }
+    }
+    .Some(found.len() == 4)
+}
+
+/// The new issue page, filled with the environment: codenomad, opencode, os and context.
+pub fn bug_report_link(environment: [str; 4], compatible: Option<bool>) -> str {
+    let query: Vec<(str, str)> = []
+    if compatible == .Some(false) {
+        let body = "### Issue Summary\n\n\n### Steps to Reproduce\n\n1. \n\n### Expected Behavior\n\n\n### Environment\n\n- CodeNomad Version: ${environment[0]}\n- OpenCode Version: ${environment[1]}\n- Operating System: ${environment[2]}\n${environment[3]}\n"
+        query.push(("title", "[Bug]: "))
+        query.push(("body", body))
+    } else {
+        query.push(("template", "bug_report.yml"))
+        let fields = bug_fields()
+        for i in 0u64..4 {
+            if !environment[i].is_empty() { query.push((fields[i].clone(), environment[i].clone())) }
+        }
+    }
+    let out = BUG_PAGE.clone()
+    let mark = "?"
+    for pair in query {
+        out.push(mark)
+        std.url.encode_form(mut out, pair.0)
+        out.push("=")
+        std.url.encode_form(mut out, pair.1)
+        mark = "&"
+    }
+    out
+}

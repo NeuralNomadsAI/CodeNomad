@@ -87,6 +87,21 @@ pub fn absolute(path: str) -> bool {
     path.starts_with("/")
 }
 
+fn path_key(path: str) -> str {
+    let windows = !path.starts_with("/")
+    let key = path.clone()
+    if windows { key = key.replace("\\", "/").clone() }
+    while key.ends_with("/") { key = key[0..key.len() - 1].clone() }
+    if windows { std.text.lower(key) } else { key }
+}
+
+/// Whether two server paths name the same folder as they are spelled: Windows ignores case and
+/// the separator, POSIX does not.
+pub fn same_path(left: str, right: str) -> bool {
+    absolute(left) && absolute(right) && left.starts_with("/") == right.starts_with("/")
+        && path_key(left) == path_key(right)
+}
+
 pub fn has_control(text: str) -> bool {
     for c in text.chars() {
         let code: u32 = c

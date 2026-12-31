@@ -1,0 +1,102 @@
+/// What the host says about its OpenCode installation and service.
+namespace cn.client.settings.opencode_status
+
+/// The host can spend 60 s on the release lookup before probing the daemon.
+pub const TIMEOUT_MS: u64 = 120000
+
+@derive(Eq, Show)
+pub struct LegacyReplacement { pub path: str, pub version: str }
+
+@derive(Copy, Eq, Show)
+pub enum State { Connected, ServiceError, UpdateRequired, Disconnected, Missing, Error }
+
+@derive(Copy, Eq, Show)
+pub enum Restart { Available, Required }
+
+/// The message key that announces the restart.
+pub fn Restart.message(r: Restart) -> str {
+    match r {
+        .Available => "settings.opencode.setup.restartAvailable",
+        .Required => "settings.opencode.setup.restartRequired",
+    }
+}
+
+pub struct OpenCodeStatus {
+    pub current: Option<str>,
+    pub running: Option<str>,
+    pub minimum: Option<str>,
+    pub recommended: Option<str>,
+    pub latest: Option<str>,
+    pub update_available: bool,
+    pub check_failed: bool,
+    pub state: State,
+    pub restart: Option<Restart>,
+    pub can_upgrade: bool,
+    pub legacy_replacement: Option<LegacyReplacement>,
+    pub needs_shared_installation: bool,
+    pub foreign_installation: bool,
+    pub has_installation_source: bool,
+    pub binary_path: Option<str>,
+}
+
+pub fn url(base: str, recheck: bool) -> str {
+    let query: Vec<(str, str)> = []
+    if recheck { query.push(("recheck", "1")) }
+    cn.client.apis.url(base, ["api", "opencode", "update"], query.view_of())
+}
+
+fn line(v: std.json.Value, key: str, limit: u64) -> Option<str> {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    if text.is_empty() || text.len() > limit || cn.client.apis.has_control(text) { .None } else { .Some(text) }
+}
+
+pub fn parse_legacy_replacement(v: std.json.Value) -> Option<LegacyReplacement> {
+    let .Some(path) = line(v, "path", 16384) else { return .None }
+    let units = 0u64
+    for c in path.chars() {
+        let code: u32 = c
+        units = units + if code > 65535 { 2u64 } else { 1u64 }
+    }
+    if units > 4096 { return .None }
+    let .Some(version) = line(v, "version", 256) else { return .None }
+    .Some(LegacyReplacement { path, version })
+}
+
+pub fn parse(data: std.json.Value) -> OpenCodeStatus fails { cn.client.settings.SettingsError } {
+    let service = cn.client.apis.text_of(data, "serviceState") ?? ""
+    let host = cn.client.apis.text_of(data, "state") ?? ""
+    let state: State = if service == "ready" || service == "restart_available" { .Connected }
+        else if service == "error" { .ServiceError }
+        else if service == "restart_required" || service == "incompatible" { .UpdateRequired }
+        else if host == "ready" { .Disconnected }
+        else if host == "missing" { .Missing }
+        else if host == "update_required" { .UpdateRequired }
+        else if host == "error" { .Error }
+        else { fail .InvalidStatus }
+    let restart: Option<Restart> = if service == "restart_available" { .Some(.Available) }
+        else if service == "restart_required" { .Some(.Required) }
+        else { .None }
+    let legacy_present = !cn.client.apis.absent(data, "legacyReplacement")
+    let legacy_replacement: Option<LegacyReplacement> =
+        if data.get_view("legacyReplacement") is .Some(v) { parse_legacy_replacement(v) } else { .None }
+    let source = cn.client.apis.text_of(data, "installationSource") ?? ""
+    let foreign = if data.get_view("foreignInstallation") is .Some(f) { f.is_object() } else { false }
+    OpenCodeStatus {
+        state,
+        restart,
+        current: line(data, "currentVersion", 256),
+        running: line(data, "daemonVersion", 256),
+        minimum: line(data, "minimumVersion", 256),
+        recommended: line(data, "recommendedVersion", 256),
+        latest: line(data, "latestVersion", 256),
+        update_available: cn.client.apis.flag_of(data, "updateAvailable") == .Some(true),
+        check_failed: cn.client.apis.text_of(data, "checkError") == .Some("update_check_failed"),
+        can_upgrade: cn.client.apis.flag_of(data, "canUpgrade") == .Some(true)
+            && (!legacy_present || legacy_replacement.is_some()),
+        legacy_replacement,
+        needs_shared_installation: cn.client.apis.flag_of(data, "needsSharedInstallation") == .Some(true),
+        foreign_installation: foreign && source != "managed",
+        has_installation_source: !source.is_empty(),
+        binary_path: line(data, "binaryPath", 32768),
+    }
+}

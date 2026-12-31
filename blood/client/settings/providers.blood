@@ -1,0 +1,223 @@
+/// The providers of a Location and the account each one is signed in with.
+namespace cn.client.settings.providers
+
+pub const ACCOUNT_LOOKUP_CONCURRENCY: u64 = 6
+
+pub struct Account {
+    pub label: str,
+    pub environment: bool,
+    /// The credential still labelled `default`, whose login replaces the label.
+    pub default_credential: Option<str>,
+}
+
+pub struct Provider { pub id: str, pub name: str, pub active: Option<Account> }
+
+/// The instance a server frame says the providers changed in.
+pub fn provider_change(frame: std.json.Value) -> Option<str> {
+    let kind = cn.client.apis.text_of(frame, "type") ?? ""
+    if kind == "instance.eventStatus" {
+        if cn.client.apis.text_of(frame, "status") != .Some("connected") { return .None }
+    } else {
+        if kind != "instance.event" { return .None }
+        let .Some(event) = frame.get_view("event") else { return .None }
+        let name = cn.client.apis.text_of(event, "type") ?? ""
+        if !(name == "integration.updated" || name == "credential.updated" || name == "credential.switched"
+            || name == "model.updated" || name == "provider.updated" || name == "plugin.updated"
+            || name == "models-dev.refreshed" || name == "config.updated" || name == "websearch.updated"
+            || name == "session.moved" || name == "server.connected") {
+            return .None
+        }
+    }
+    instance_of(frame)
+}
+
+/// The instance a server frame says the agents or models Missions choose from changed in.
+pub fn mission_catalog_change(frame: std.json.Value) -> Option<str> {
+    if cn.client.apis.text_of(frame, "type") != .Some("instance.event") { return .None }
+    let .Some(event) = frame.get_view("event") else { return .None }
+    let name = cn.client.apis.text_of(event, "type") ?? ""
+    if !(name == "agent.updated" || name == "plugin.updated" || name == "models-dev.refreshed") { return .None }
+    instance_of(frame)
+}
+
+fn instance_of(frame: std.json.Value) -> Option<str> {
+    let .Some(id) = cn.client.apis.text_of(frame, "instanceId") else { return .None }
+    if cn.client.apis.valid_id(id) { .Some(id) } else { .None }
+}
+
+/// The `x-opencode-location` header value of a directory.
+pub fn encode_location_header(directory: str) -> str {
+    let body = std.json.object()
+    body.push("directory", .Str { value: directory.clone() })
+    let json = body.finish().encode()
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..json.len() {
+        let b = json.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+            || b == '.' || b == '!' || b == '~' || b == '*' || b == '\'' || b == '(' || b == ')' {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b / 16).to_u64()))
+            out.push_byte(hex.byte((b % 16).to_u64()))
+        }
+    }
+    out
+}
+
+/// A short single-line name the interface can show.
+pub fn label(v: std.json.Value) -> Option<str> {
+    let .Some(text) = v.as_str() else { return .None }
+    if text.is_empty() || text.len() > 1024 || cn.client.apis.has_control(text) { return .None }
+    let count = 0u64
+    for _ in text.chars() { count = count + 1 }
+    if count > 256 { .None } else { .Some(text) }
+}
+
+fn label_at(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(member) { label(member) } else { .None }
+}
+
+/// A sign-in address, only for display.
+pub fn email(v: std.json.Value) -> Option<str> {
+    let .Some(address) = v.as_str() else { return .None }
+    let parts = address.split("@")
+    if parts.len() != 2 || parts[0].is_empty() { return .None }
+    let host = parts[1].split(".")
+    if host.len() < 2 || host[host.len() - 1].is_empty() || host.len() == 2 && host[0].is_empty() { return .None }
+    let units = 0u64
+    for c in address.chars() {
+        let code: u32 = c
+        units = units + if code > 65535 { 2u64 } else { 1u64 }
+        // White space and control characters have no place in an address.
+        if code <= 32 || (code >= 127 && code <= 160) || code == 5760 || (code >= 8192 && code <= 8202)
+            || code == 8232 || code == 8233 || code == 8239 || code == 8287 || code == 12288 {
+            return .None
+        }
+    }
+    if units > 254 { .None } else { .Some(address) }
+}
+
+fn list(v: std.json.Value, limit: u64) -> bool {
+    v.is_array() && v.len() <= limit
+}
+
+/// Joins the answers of `integration`, `provider`, `model` and `websearch/provider`.
+fn join(
+    integrations: std.json.Value,
+    providers: std.json.Value,
+    models: std.json.Value,
+    search: std.json.Value,
+) -> Vec<Provider> fails { cn.client.settings.SettingsError } {
+    if !list(integrations, 2048) { fail .InvalidIntegrations }
+    if !list(providers, 2048) { fail .InvalidProviders }
+    if !models.is_array() { fail .InvalidModels }
+    if !search.is_array() { fail .InvalidSearchProviders }
+    let modelled: Set<str> = Set.new<str>()
+    for i in 0..models.len() {
+        if models.at_view(i) is .Some(m) && cn.client.apis.text_of(m, "providerID") is .Some(id) {
+            let _ = modelled.insert(id.clone())
+        }
+    }
+    let searching: Set<str> = Set.new<str>()
+    for i in 0..search.len() {
+        if search.at_view(i) is .Some(row) && cn.client.apis.text_of(row, "id") is .Some(id) {
+            let _ = searching.insert(id.clone())
+        }
+    }
+    let with_models: Set<str> = Set.new<str>()
+    let entries: Map<str, Provider> = Map.new<str, Provider>()
+    for i in 0..providers.len() {
+        let .Some(provider) = providers.at_view(i) else { continue }
+        let .Some(id) = label_at(provider, "id") else { continue }
+        let key = label_at(provider, "integrationID") ?? id.clone()
+        if modelled.contains(id) { let _ = with_models.insert(key.clone()) }
+        if !entries.contains(key) {
+            entries.insert(key.clone(), Provider {
+                id: key.clone(),
+                name: label_at(provider, "name") ?? id.clone(),
+                active: .None,
+            })
+        }
+    }
+    for i in 0..integrations.len() {
+        let .Some(integration) = integrations.at_view(i) else { continue }
+        let .Some(id) = label_at(integration, "id") else { continue }
+        let first: Option<std.json.Value> = if integration.get_view("connections") is .Some(c) {
+            if c.at_view(0) is .Some(head) { .Some(head.to_owned()) } else { .None }
+        } else {
+            .None
+        }
+        if first.is_none() && !entries.contains(id) { continue }
+        let active: Option<Account> = if first is .Some(entry) { account(entry) } else { .None }
+        entries.insert(id.clone(), Provider {
+            id: id.clone(),
+            name: label_at(integration, "name") ?? id.clone(),
+            active,
+        })
+    }
+    let keys: Vec<str> = []
+    for key in entries.keys_view() {
+        if !searching.contains(key) || with_models.contains(key) { keys.push(key.clone()) }
+    }
+    keys.sort()
+    let rows: Vec<Provider> = []
+    for key in keys {
+        if entries.remove(key) is .Some(row) { rows.push(row) }
+    }
+    rows.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    rows
+}
+
+/// The signed-in account is the first connection of an integration, never a later one.
+fn account(entry: std.json.Value) -> Option<Account> {
+    let kind = cn.client.apis.text_of(entry, "type") ?? ""
+    if kind != "env" && kind != "credential" { return .None }
+    let environment = kind == "env"
+    let .Some(name) = label_at(entry, if environment { "name" } else { "label" }) else { return .None }
+    let default_credential: Option<str> = if !environment && name == "default" { label_at(entry, "id") } else { .None }
+    .Some(Account { label: name, environment, default_credential })
+}
+
+/// The providers of one Location, from the four answers of its instance, which must all name it.
+/// `requested` is the directory of the session they were asked for.
+pub fn providers(
+    integrations: std.json.Value,
+    providers: std.json.Value,
+    models: std.json.Value,
+    search: std.json.Value,
+    requested: Option<str>,
+) -> (str, Vec<Provider>) fails { cn.client.settings.SettingsError } {
+    let .Some(received) = location_of(integrations) else { fail .InvalidLocation }
+    if location_of(providers) != .Some(received.clone()) || location_of(models) != .Some(received.clone())
+        || location_of(search) != .Some(received.clone()) {
+        fail .ProviderLocationChanged
+    }
+    if requested is .Some(directory) && !cn.client.apis.same_path(directory, received) { fail .ProviderLocationChanged }
+    let rows = join(data_of(integrations), data_of(providers), data_of(models), data_of(search))?
+    (received, rows)
+}
+
+fn data_of(reply: std.json.Value) -> std.json.Value {
+    if reply.get_view("data") is .Some(data) { data.to_owned() } else { .Null }
+}
+
+/// The directory an instance answer is about.
+pub fn location_of(reply: std.json.Value) -> Option<str> {
+    let .Some(location) = reply.get_view("location") else { return .None }
+    let .Some(directory) = cn.client.apis.text_of(location, "directory") else { return .None }
+    if cn.client.apis.absolute(directory) { .Some(directory) } else { .None }
+}
+
+/// The login of `credential` in the answer of `provider-accounts/{integration}`.
+pub fn account_login(snapshot: std.json.Value, credential: str) -> Option<str> {
+    let .Some(logins) = snapshot.get_view("logins") else { return .None }
+    let .Some(value) = logins.get_view(credential) else { return .None }
+    email(value)
+}
+
+pub fn account_url(base: str, workspace: str, integration: str, directory: str) -> str {
+    cn.client.apis.url(base, ["api", "workspaces", workspace.clone(), "provider-accounts", integration.clone()],
+        [("directory", directory.clone())])
+}
