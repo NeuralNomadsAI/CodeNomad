@@ -1,0 +1,151 @@
+/// The host's configuration files that Preferences edits.
+namespace cn.client.settings.config_files
+
+pub const MAX_CONTENT: u64 = 1048576
+pub const LIST_LIMIT: u64 = 65536
+/// JSON control-character escaping can expand each byte up to six times.
+pub const READ_LIMIT: u64 = 6307840
+
+pub struct File { pub id: str, pub label: str, pub path: str, pub language: str, pub exists: Option<bool> }
+
+pub struct Content {
+    pub id: str,
+    pub contents: str,
+    pub exists: bool,
+    pub version: Option<str>,
+    pub path: Option<str>,
+    pub content_hash: Option<str>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ConfigError {
+    InvalidIdentity,
+    InvalidList,
+    InvalidContent,
+    TooLarge,
+    /// The save was refused and changed nothing.
+    Refused,
+    /// The file changed since it was read.
+    Conflict,
+    /// The configuration file may be partially written.
+    PartialWrite,
+    Unconfirmed,
+}
+
+/// Whether the file on disk is exactly what was submitted, compared as bytes before display decoding.
+pub fn Content.has_exact_contents(c: Content, submitted: [u8]) -> bool {
+    let hash = std.crypto.sha256(submitted)
+    c.exists && c.content_hash == .Some(std.enc.hex_str(hash))
+}
+
+fn valid_id(id: str) -> bool {
+    id.len() <= 128 && cn.client.apis.valid_id(id)
+}
+
+pub fn list_url(base: str) -> str {
+    cn.client.apis.url(base, ["api", "config-files"], [])
+}
+
+pub fn content_url(base: str, id: str) -> str fails { ConfigError } {
+    if !valid_id(id) { fail .InvalidIdentity }
+    cn.client.apis.url(base, ["api", "config-files", id.clone(), "content"], [])
+}
+
+pub fn files(reply: std.json.Value) -> Vec<File> fails { ConfigError } {
+    if !reply.is_array() || reply.len() > 64 { fail .InvalidList }
+    let ids: Set<str> = Set.new<str>()
+    let out: Vec<File> = []
+    for i in 0..reply.len() {
+        let .Some(row) = reply.at_view(i) else { fail .InvalidList }
+        let id = shown(row, "id")?
+        if !valid_id(id) || !ids.insert(id.clone()) { fail .InvalidList }
+        out.push(File {
+            id,
+            label: shown(row, "label")?,
+            path: shown(row, "path")?,
+            language: shown(row, "language")?,
+            exists: cn.client.apis.flag_of(row, "exists"),
+        })
+    }
+    out
+}
+
+fn shown(row: std.json.Value, key: str) -> str fails { ConfigError } {
+    let text = cn.client.apis.text_of(row, key) ?? ""
+    if text.is_empty() || text.len() > 4096 || cn.client.apis.has_control(text) { fail .InvalidList }
+    text
+}
+
+fn optional(reply: std.json.Value, key: str) -> Option<str> fails { ConfigError } {
+    if cn.client.apis.absent(reply, key) { return .None }
+    let .Some(text) = cn.client.apis.text_of(reply, key) else { fail .InvalidContent }
+    .Some(text)
+}
+
+fn hex64(text: str) -> bool {
+    text.len() == 64 && std.enc.is_lower_hex(std.text.ascii_lower_str(text))
+}
+
+pub fn content(reply: std.json.Value, id: str) -> Content fails { ConfigError } {
+    let .Some(contents) = cn.client.apis.text_of(reply, "contents") else { fail .InvalidContent }
+    let .Some(exists) = cn.client.apis.flag_of(reply, "exists") else { fail .InvalidContent }
+    let version = optional(reply, "version")?
+    let path = optional(reply, "path")?
+    let content_hash = optional(reply, "contentHash")?
+    if cn.client.apis.text_of(reply, "id") != .Some(id.clone()) || contents.len() > MAX_CONTENT
+        || (!exists && !contents.is_empty()) {
+        fail .InvalidContent
+    }
+    if path is .Some(p) && (p.is_empty() || p.len() > 4096 || cn.client.apis.has_control(p)) { fail .InvalidContent }
+    if version is .Some(v) && !hex64(v) { fail .InvalidContent }
+    if content_hash is .Some(h) && !hex64(h) { fail .InvalidContent }
+    Content { id: id.clone(), contents, exists, version, path, content_hash }
+}
+
+pub fn save_body(contents: str, expected_version: Option<str>) -> str fails { ConfigError } {
+    if contents.len() > MAX_CONTENT { fail .TooLarge }
+    let body = std.json.object()
+    body.push("contents", .Str { value: contents.clone() })
+    if expected_version is .Some(v) { body.push("expectedVersion", .Str { value: v.clone() }) }
+    body.finish().encode()
+}
+
+/// What a save answered: the new version, from its status, `ETag` and body.
+pub fn saved(status: u16, etag: Option<str>, body: std.json.Value, expected: bool) -> Option<str> fails { ConfigError } {
+    if status >= 500 && cn.client.apis.text_of(body, "code") == .Some("config_file_partial_write") {
+        fail .PartialWrite
+    }
+    if status == 409 { fail .Conflict }
+    if status >= 400 && status < 500 && status != 408 { fail .Refused }
+    if status != 204 { fail .Unconfirmed }
+    let version: Option<str> = .None
+    if etag is .Some(tag) && tag.len() > 2 && tag.starts_with("\"") && tag.ends_with("\"") {
+        let inner = tag[1..tag.len() - 1].clone()
+        if hex64(inner) { version = .Some(inner) }
+    }
+    if version.is_none() && expected { fail .Unconfirmed }
+    version
+}
+
+pub fn list(b: cn.client.Backend) -> Vec<File> needs { cn.client.Api } fails { cn.client.Error, ConfigError } {
+    let reply = cn.client.ask(b, cn.client.get(list_url(b.base)).max(LIST_LIMIT))?
+    files(reply.json()?)?
+}
+
+pub fn read(b: cn.client.Backend, id: str) -> Content needs { cn.client.Api } fails { cn.client.Error, ConfigError } {
+    let reply = cn.client.ask(b, cn.client.get(content_url(b.base, id)?).max(READ_LIMIT))?
+    content(reply.json()?, id)?
+}
+
+pub fn save(b: cn.client.Backend, id: str, contents: str, expected_version: Option<str>) -> Option<str>
+    needs { cn.client.Api }
+    fails { cn.client.Error, ConfigError }
+{
+    let body = save_body(contents, expected_version)?
+    let request = cn.client.put(content_url(b.base, id)?).json(body)
+    let reply = cn.client.Api.send(b, request)?
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let said: std.json.Value = if parsed is .Ok(value) { value.clone() } else { .Null }
+    let etag: Option<str> = if reply.headers.get("etag") is .Some(tag) { .Some(tag.clone()) } else { .None }
+    saved(reply.status, etag, said, expected_version.is_some())?
+}

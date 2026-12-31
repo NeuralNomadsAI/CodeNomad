@@ -1,0 +1,162 @@
+/// Image generation and media storage settings of a Location.
+namespace cn.client.settings.images
+
+pub const REPLY_BYTES: u64 = 262144
+
+@derive(Eq, Show)
+pub enum Selection { Off, Auto, Model(str) }
+
+pub struct ModelOption { pub model_ref: str, pub name: str }
+
+/// The file that overrides a global setting for this Location.
+@derive(Eq, Show)
+pub struct Override { pub path: Option<str> }
+
+pub struct Generation {
+    pub global: Selection,
+    pub effective: Selection,
+    pub overridden: Option<Override>,
+    /// `.None` when the native image-model catalog could not be read.
+    pub models: Option<Vec<ModelOption>>,
+}
+
+pub struct MediaStorage {
+    pub global: bool,
+    pub effective: bool,
+    pub overridden: Option<Override>,
+    pub project_path: Option<str>,
+}
+
+pub struct Snapshot {
+    pub directory: str,
+    pub generation: Option<Generation>,
+    pub media_storage: Option<MediaStorage>,
+    pub blocked_by: Option<Override>,
+}
+
+pub enum Mutation { SetGeneration(Selection), SetMediaStorage(bool) }
+
+@derive(Copy, Eq, Show)
+pub enum ImagesError { InvalidRequest, InvalidLocation, LocationChanged, InvalidSelection, InvalidModels, InvalidStorage }
+
+/// `provider/model` with an optional `#variant`.
+pub fn valid_model_ref(value: str) -> bool {
+    let units = 0u64
+    for c in value.chars() {
+        let code: u32 = c
+        units = units + if code > 65535 { 2u64 } else { 1u64 }
+    }
+    if units > 512 || cn.client.apis.has_control(value) { return false }
+    let .Ok(slash) = try value.find("/") else { return false }
+    let provider = value[0..slash].clone()
+    let rest = value[slash + 1..value.len()].clone()
+    if provider.is_empty() || provider.contains("#") || rest.is_empty() { return false }
+    let parts = rest.split("#")
+    parts.len() == 1 || (parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty())
+}
+
+fn selection(entry: std.json.Value, key: str) -> Selection fails { ImagesError } {
+    if cn.client.apis.flag_of(entry, key) is .Some(on) { return if on { .Auto } else { .Off } }
+    let .Some(text) = cn.client.apis.text_of(entry, key) else { fail .InvalidSelection }
+    if !valid_model_ref(text) { fail .InvalidSelection }
+    .Model(text)
+}
+
+fn clean_path(v: std.json.Value) -> Option<str> {
+    let .Some(path) = cn.client.apis.text_of(v, "path") else { return .None }
+    if path.is_empty() || path.len() > 4096 || cn.client.apis.has_control(path) { .None } else { .Some(path) }
+}
+
+fn override_at(v: std.json.Value, key: str) -> Option<Override> {
+    let .Some(member) = v.get_view(key) else { return .None }
+    if !member.is_object() { return .None }
+    .Some(Override { path: clean_path(member) })
+}
+
+fn models(entry: std.json.Value) -> Option<Vec<ModelOption>> fails { ImagesError } {
+    if cn.client.apis.absent(entry, "models") { return .None }
+    let .Some(list) = entry.get_view("models") else { return .None }
+    if !list.is_array() || list.len() > 1024 { fail .InvalidModels }
+    let out: Vec<ModelOption> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { continue }
+        let .Some(model_ref) = cn.client.apis.text_of(item, "ref") else { continue }
+        if !valid_model_ref(model_ref) { continue }
+        let label: Option<str> = if item.get_view("name") is .Some(n) { cn.client.settings.providers.label(n) } else { .None }
+        out.push(ModelOption { name: label ?? model_ref.clone(), model_ref })
+    }
+    .Some(out)
+}
+
+pub fn snapshot(reply: std.json.Value, directory: str) -> Snapshot fails { ImagesError } {
+    let .Some(received) = cn.client.settings.providers.location_of(reply) else { fail .InvalidLocation }
+    if !cn.client.apis.same_path(directory, received) { fail .LocationChanged }
+    let generation: Option<Generation> = .None
+    if !cn.client.apis.absent(reply, "generation") && reply.get_view("generation") is .Some(entry) {
+        generation = .Some(Generation {
+            global: selection(entry, "global")?,
+            effective: selection(entry, "effective")?,
+            overridden: override_at(entry, "override"),
+            models: models(entry)?,
+        })
+    }
+    let media_storage: Option<MediaStorage> = .None
+    if !cn.client.apis.absent(reply, "mediaStorage") && reply.get_view("mediaStorage") is .Some(storage) {
+        let .Some(global) = cn.client.apis.flag_of(storage, "global") else { fail .InvalidStorage }
+        let .Some(effective) = cn.client.apis.flag_of(storage, "effective") else { fail .InvalidStorage }
+        let project_path: Option<str> = if storage.get_view("project") is .Some(p) && p.is_object() {
+            clean_path(p)
+        } else {
+            .None
+        }
+        media_storage = .Some(MediaStorage { global, effective, overridden: override_at(storage, "override"), project_path })
+    }
+    Snapshot { directory: directory.clone(), generation, media_storage, blocked_by: override_at(reply, "blockedBy") }
+}
+
+pub fn save_body(directory: str, change: Mutation) -> str fails { ImagesError } {
+    if !cn.client.apis.absolute(directory) { fail .InvalidRequest }
+    let location = std.json.object()
+    location.push("directory", .Str { value: directory.clone() })
+    let body = std.json.object()
+    body.push("location", location.finish())
+    match change {
+        .SetGeneration(choice) => match choice {
+            .Off => body.push("generation", .Bool { value: false }),
+            .Auto => body.push("generation", .Bool { value: true }),
+            .Model(model_ref) => {
+                if !valid_model_ref(model_ref) { fail .InvalidSelection }
+                body.push("generation", .Str { value: model_ref.clone() })
+            }
+        },
+        .SetMediaStorage(on) => body.push("mediaStorage", .Bool { value: on }),
+    }
+    body.finish().encode()
+}
+
+fn url(base: str, workspace: str, directory: Option<str>) -> str fails { ImagesError } {
+    if !cn.client.apis.valid_id(workspace) { fail .InvalidRequest }
+    let query: Vec<(str, str)> = []
+    if directory is .Some(d) { query.push(("directory", d.clone())) }
+    cn.client.apis.url(base, ["api", "workspaces", workspace.clone(), "image-settings"], query.view_of())
+}
+
+/// `.None` when the server has no such settings.
+pub fn load(b: cn.client.Backend, directory: str) -> Option<Snapshot>
+    needs { cn.client.Api }
+    fails { cn.client.Error, ImagesError }
+{
+    let address = url(b.base, b.workspace, .Some(directory.clone()))?
+    let reply = cn.client.Api.send(b, cn.client.get(address).max(REPLY_BYTES))?
+    if cn.client.settings.providers.route_missing(reply.status, std.text.from_utf8_lossy(reply.body)) { return .None }
+    let checked = reply.clone().ok()?
+    .Some(snapshot(checked.json()?, directory)?)
+}
+
+pub fn save(b: cn.client.Backend, directory: str, change: Mutation)
+    needs { cn.client.Api }
+    fails { cn.client.Error, ImagesError }
+{
+    let body = save_body(directory, change)?
+    let _ = cn.client.ask(b, cn.client.put(url(b.base, b.workspace, .None)?).json(body))?
+}

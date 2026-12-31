@@ -1,0 +1,208 @@
+/// Installing, validating and starting the host's OpenCode, and reading its log.
+namespace cn.client.settings.opencode_actions
+
+const FAILED: str = "settings.opencode.setup.actionFailed"
+
+@derive(Eq, Show)
+pub struct BinaryValidation {
+    pub valid: bool,
+    pub version: Option<str>,
+    pub error: Option<str>,
+    pub v2_required: bool,
+}
+
+@derive(Copy, Eq, Show)
+pub enum LoginStartState { On, Off, Unavailable }
+
+@derive(Copy, Eq, Show)
+pub enum LoginStartError { UnsupportedBinary, Failed }
+
+pub struct OpenCodeLogs { pub path: str, pub text: str, pub truncated: bool }
+
+/// An install that did not happen, as the message key to show.
+@derive(Eq, Show)
+pub struct InstallError { pub message: str }
+
+@derive(Eq, Show)
+pub enum ActionError {
+    InvalidValidation,
+    InvalidLoginStart,
+    InvalidLogPath,
+    InvalidLogText,
+    InvalidLogFlag,
+    /// The server's own words.
+    Rejected(str),
+}
+
+fn update_url(base: str) -> str {
+    cn.client.apis.url(base, ["api", "opencode", "update"], [])
+}
+
+pub fn install_error_key(code: str) -> str {
+    if code == "installation_busy" || code == "installation_in_use" || code == "legacy_replacement_required"
+        || code == "legacy_removed_install_failed" || code == "legacy_partially_removed" {
+        "settings.opencode.setup.$code"
+    } else {
+        FAILED.clone()
+    }
+}
+
+pub fn install_body(replace_legacy: Option<cn.client.settings.opencode_status.LegacyReplacement>) -> str {
+    let body = std.json.object()
+    if replace_legacy is .Some(legacy) {
+        let old = std.json.object()
+        old.push("path", .Str { value: legacy.path.clone() })
+        old.push("version", .Str { value: legacy.version.clone() })
+        body.push("replaceLegacy", old.finish())
+    }
+    body.finish().encode()
+}
+
+/// Only `success: true` with the installed version is an installation.
+pub fn installed(status: u16, reply: std.json.Value) fails { InstallError } {
+    let version = cn.client.apis.text_of(reply, "version") ?? ""
+    if status >= 200 && status < 300 && cn.client.apis.flag_of(reply, "success") == .Some(true)
+        && !version.is_empty() && version.len() <= 256 {
+        return ()
+    }
+    fail InstallError { message: install_error_key(cn.client.apis.text_of(reply, "error") ?? "") }
+}
+
+fn reply_value(reply: cn.client.Reply) -> std.json.Value {
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    if parsed is .Ok(value) { value.clone() } else { .Null }
+}
+
+pub fn install(b: cn.client.Backend, replace_legacy: Option<cn.client.settings.opencode_status.LegacyReplacement>)
+    needs { cn.client.Api }
+    fails { InstallError }
+{
+    let request = cn.client.post(update_url(b.base)).json(install_body(replace_legacy)).timeout(300000).max(4096)
+    let reply = cn.client.Api.send(b, request) catch { _ => fail InstallError { message: FAILED.clone() } }
+    installed(reply.status, reply_value(reply))?
+}
+
+/// A diagnostic as one bounded line: control characters dropped, white space collapsed.
+pub fn sanitize_diagnostic(raw: str, limit: u64) -> Option<str> {
+    let out = ""
+    let previous_space = true
+    for c in raw.chars() {
+        let code: u32 = c
+        let space = code == 32 || code == 9 || code == 10 || code == 13 || code == 160
+        if !space && (code < 32 || (code >= 127 && code < 160)) { continue }
+        if space {
+            if !previous_space && out.len() < limit {
+                out.push(" ")
+                previous_space = true
+            }
+        } else {
+            let width: u64 = if code < 128 { 1 } else if code < 2048 { 2 } else if code < 65536 { 3 } else { 4 }
+            if out.len() + width > limit { break }
+            std.text.push_char(mut out, c)
+            previous_space = false
+        }
+    }
+    let trimmed = out.trim().clone()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+fn clean_text(v: std.json.Value, key: str, limit: u64) -> Option<str> {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    if text.is_empty() || text.len() > limit || cn.client.apis.has_control(text) { .None } else { .Some(text) }
+}
+
+fn diagnostic(reply: std.json.Value) -> Option<str> {
+    let .Some(raw) = cn.client.apis.text_of(reply, "error") else { return .None }
+    sanitize_diagnostic(raw, 240)
+}
+
+pub fn binary_validation(reply: std.json.Value) -> BinaryValidation fails { ActionError } {
+    let .Some(valid) = cn.client.apis.flag_of(reply, "valid") else { fail .InvalidValidation }
+    let v2_required = cn.client.apis.text_of(reply, "errorCode") == .Some("opencode_v2_required")
+    if valid && v2_required { fail .InvalidValidation }
+    BinaryValidation { valid, version: clean_text(reply, "version", 256), error: diagnostic(reply), v2_required }
+}
+
+pub fn validate_binary(b: cn.client.Backend, path: str) -> BinaryValidation
+    needs { cn.client.Api }
+    fails { cn.client.Error, ActionError }
+{
+    let body = std.json.object()
+    body.push("path", .Str { value: path.clone() })
+    let url = cn.client.apis.url(b.base, ["api", "storage", "binaries", "validate"], [])
+    let reply = cn.client.Api.send(b, cn.client.post(url).json(body.finish().encode()).max(16384))?
+    let value = reply.json()?
+    if !reply.is_ok() { fail .Rejected(diagnostic(value) ?? "Binary validation failed") }
+    binary_validation(value)?
+}
+
+fn login_url(base: str) -> str {
+    cn.client.apis.url(base, ["api", "opencode", "login-start"], [])
+}
+
+pub fn login_start_state(reply: std.json.Value) -> LoginStartState fails { ActionError } {
+    let state = cn.client.apis.text_of(reply, "state") ?? ""
+    if state == "on" { .On }
+    else if state == "off" { .Off }
+    else if state == "unavailable" { .Unavailable }
+    else { fail .InvalidLoginStart }
+}
+
+pub fn login_start(b: cn.client.Backend) -> LoginStartState
+    needs { cn.client.Api }
+    fails { cn.client.Error, ActionError }
+{
+    let reply = cn.client.ask(b, cn.client.get(login_url(b.base)).timeout(15000).max(4096))?
+    login_start_state(reply.json()?)?
+}
+
+/// What changing login start answered: a `200` must say the state that was asked.
+pub fn login_start_changed(status: u16, reply: std.json.Value, enabled: bool) -> LoginStartState fails { LoginStartError } {
+    if status < 200 || status >= 300 {
+        if cn.client.apis.text_of(reply, "error") == .Some("login-start-unsupported-binary") { fail .UnsupportedBinary }
+        fail .Failed
+    }
+    let state = login_start_state(reply) catch { _ => fail LoginStartError.Failed }
+    let expected: LoginStartState = if enabled { .On } else { .Off }
+    if state != expected { fail .Failed }
+    state
+}
+
+pub fn set_login_start(b: cn.client.Backend, enabled: bool) -> LoginStartState
+    needs { cn.client.Api }
+    fails { LoginStartError }
+{
+    let body = std.json.object()
+    body.push("enabled", .Bool { value: enabled })
+    let request = cn.client.post(login_url(b.base)).json(body.finish().encode()).max(4096)
+    let reply = cn.client.Api.send(b, request) catch { _ => fail LoginStartError.Failed }
+    login_start_changed(reply.status, reply_value(reply), enabled)?
+}
+
+pub fn parse_logs(reply: std.json.Value) -> OpenCodeLogs fails { ActionError } {
+    let .Some(path) = clean_text(reply, "path", 32768) else { fail .InvalidLogPath }
+    let .Some(text) = cn.client.apis.text_of(reply, "text") else { fail .InvalidLogText }
+    if text.len() > 524288 { fail .InvalidLogText }
+    let .Some(truncated) = cn.client.apis.flag_of(reply, "truncated") else { fail .InvalidLogFlag }
+    OpenCodeLogs { path, text, truncated }
+}
+
+pub fn logs(b: cn.client.Backend) -> OpenCodeLogs needs { cn.client.Api } fails { cn.client.Error, ActionError } {
+    let url = cn.client.apis.url(b.base, ["api", "opencode", "logs"], [])
+    let reply = cn.client.ask(b, cn.client.get(url).timeout(20000).max(1048576))?
+    parse_logs(reply.json()?)?
+}
+
+/// The install offer, for the host's own application.
+pub fn offer(b: cn.client.Backend) -> cn.client.settings.opencode_status.OpenCodeStatus
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError, ActionError }
+{
+    let meta = cn.client.ask_json(b, cn.client.get(cn.client.settings.info.meta_url(b.base)).max(cn.client.settings.info.META_LIMIT))?
+    if cn.client.apis.flag_of(meta, "localRequest") != .Some(true) {
+        fail .Rejected("OpenCode maintenance unavailable on this server")
+    }
+    let reply = cn.client.ask_json(b, cn.client.get(cn.client.settings.opencode_status.url(b.base, false))
+        .timeout(cn.client.settings.opencode_status.TIMEOUT_MS))?
+    cn.client.settings.opencode_status.parse(reply)?
+}

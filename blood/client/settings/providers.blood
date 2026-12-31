@@ -221,3 +221,19 @@ pub fn account_url(base: str, workspace: str, integration: str, directory: str) 
     cn.client.apis.url(base, ["api", "workspaces", workspace.clone(), "provider-accounts", integration.clone()],
         [("directory", directory.clone())])
 }
+
+/// Whether a refusal says the server has no such route, rather than no such thing: `501`, the
+/// router's plain `404 not found`, a lone `message`, or Fastify's `Route ... not found`.
+pub fn route_missing(status: u16, body: str) -> bool {
+    if status == 501 { return true }
+    if status != 404 { return false }
+    let text = body.trim().clone()
+    if std.text.ascii_lower_str(text) == "404 not found" { return true }
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(v) = parsed else { return false }
+    let missing = std.text.ascii_lower_str(cn.client.apis.text_of(v, "message") ?? "") == "not found"
+    if v.is_object() && v.len() == 1 { return missing }
+    let not_found = std.text.ascii_lower_str(cn.client.apis.text_of(v, "error") ?? "") == "not found"
+    cn.client.apis.num_of(v, "statusCode") == .Some(404) && not_found
+        && (cn.client.apis.text_of(v, "message") ?? "").starts_with("Route ")
+}

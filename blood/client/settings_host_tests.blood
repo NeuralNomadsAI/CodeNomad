@@ -1,0 +1,106 @@
+/// Configuration files, image settings and OpenCode actions.
+namespace cn.client.settings
+
+fn parsed(text: str) -> std.json.Value {
+    let out = try std.json.Value.parse(text)
+    assert out.is_ok()
+    out.ok() ?? .Null
+}
+
+test "a saved file is compared as bytes, before display decoding" {
+    let bytes: Vec<u8> = b"broken \xff".to_vec()
+    let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    let shown = "{\"id\":\"config\",\"contents\":\"broken ?\",\"exists\":true,\"contentHash\":\"$hash\"}"
+    let got = cn.client.settings.config_files.content(parsed(shown), "config")?
+    assert got.has_exact_contents(bytes.view_of())
+    assert !got.has_exact_contents(b"broken ?")
+    assert try { cn.client.settings.config_files.content(parsed(shown), "other")? } is .Err(_)
+}
+
+test "a configuration save tells partial, refused and unconfirmed writes apart" {
+    let none = parsed("{}")
+    let version = "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
+    let tag: Option<str> = .Some(version)
+    assert cn.client.settings.config_files.saved(204, tag, none, true)?.is_some()
+    let partial = parsed(r#"{"code":"config_file_partial_write"}"#)
+    let cases: [(u16, std.json.Value, cn.client.settings.config_files.ConfigError); 5] = [
+        (500, partial, .PartialWrite),
+        (500, none.clone(), .Unconfirmed),
+        (409, none.clone(), .Conflict),
+        (400, none.clone(), .Refused),
+        (204, none.clone(), .Unconfirmed),
+    ]
+    for case in cases {
+        let got = try { cn.client.settings.config_files.saved(case.0, .None, case.1, true)? }
+        assert match got { .Err(e) => e == case.2, _ => false }
+    }
+}
+
+test "image settings keep the effective selection, the override and valid models only" {
+    let reply = parsed(r#"{"location":{"directory":"/repo"},"generation":{"global":"openai/gpt-image-2#high",
+        "effective":true,"override":{"path":"/repo/opencode.jsonc"},
+        "models":[{"ref":"openai/gpt-image-2","name":"GPT Image 2"},{"ref":"bad-ref","name":"Ignored"}]},
+        "mediaStorage":{"global":false,"effective":true,"project":{"path":"/repo/.opencode/opencode.jsonc"}}}"#)
+    let got = cn.client.settings.images.snapshot(reply, "/repo")?
+    assert match got.generation {
+        .Some(g) => g.global == .Model("openai/gpt-image-2#high") && g.effective == .Auto
+            && (match g.models { .Some(m) => m.len() == 1, .None => false })
+            && (match g.overridden { .Some(o) => o.path == .Some("/repo/opencode.jsonc"), .None => false }),
+        .None => false,
+    }
+    assert match got.media_storage {
+        .Some(s) => !s.global && s.effective && s.project_path == .Some("/repo/.opencode/opencode.jsonc"),
+        .None => false,
+    }
+    let blocked = cn.client.settings.images.snapshot(parsed(r#"{"location":{"directory":"/repo"},
+        "generation":{"global":false,"effective":false,"models":null},"mediaStorage":null,
+        "blockedBy":{"path":"/global/opencode.json"}}"#), "/repo")?
+    assert blocked.media_storage.is_none() && blocked.blocked_by.is_some()
+    assert try { cn.client.settings.images.snapshot(reply, "/other")? } is .Err(_)
+}
+
+test "install, validation, login start and logs are read strictly" {
+    let actions = parsed(r#"{"success":false,"error":"legacy_partially_removed"}"#)
+    let got = try { cn.client.settings.opencode_actions.installed(502, actions)? }
+    assert match got { .Err(e) => e.message == "settings.opencode.setup.legacy_partially_removed", _ => false }
+    let unknown = cn.client.settings.opencode_actions.install_error_key("upgrade_failed")
+    assert unknown == "settings.opencode.setup.actionFailed"
+    let v1 = cn.client.settings.opencode_actions.binary_validation(parsed(
+        r#"{"valid":false,"errorCode":"opencode_v2_required","error":"Requires\nV2\tbinary"}"#))?
+    assert !v1.valid && v1.v2_required && v1.error == .Some("Requires V2 binary")
+    let both = parsed(r#"{"valid":true,"errorCode":"opencode_v2_required"}"#)
+    assert try { cn.client.settings.opencode_actions.binary_validation(both)? } is .Err(_)
+    let off = parsed(r#"{"state":"off"}"#)
+    assert try { cn.client.settings.opencode_actions.login_start_changed(200, off, true)? } is .Err(_)
+    assert cn.client.settings.opencode_actions.login_start_changed(200, off, false)? == .Off
+    let unsupported = parsed(r#"{"error":"login-start-unsupported-binary"}"#)
+    let refused = try { cn.client.settings.opencode_actions.login_start_changed(422, unsupported, true)? }
+    assert match refused { .Err(e) => e == .UnsupportedBinary, _ => false }
+    let bad = parsed(r#"{"path":"bad\npath","text":"","truncated":false}"#)
+    assert try { cn.client.settings.opencode_actions.parse_logs(bad)? } is .Err(_)
+}
+
+test "a missing route is not a missing thing" {
+    assert cn.client.settings.providers.route_missing(501, "")
+    assert cn.client.settings.providers.route_missing(404, "404 Not Found")
+    assert cn.client.settings.providers.route_missing(404, r#"{"message":"Not Found"}"#)
+    assert cn.client.settings.providers.route_missing(404, r#"{"statusCode":404,"error":"Not Found","message":"Route GET:/x not found"}"#)
+    assert !cn.client.settings.providers.route_missing(404, r#"{"error":"Workspace not found"}"#)
+}
+
+test "recent folders are saved against their revision and recomputed when stale" {
+    let h = http.ClientHeaders.new()
+    h.set("x-codenomad-recent-folders-revision", "r1")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("/api/storage/state/ui"), 200, move h, b"{\"recentFolders\":[]}".to_vec()))
+        .with_route(http.StubRoute.text(.Patch, .Exact("/api/storage/state/ui"), 412, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let outcome = mutate_recent_folders(b) { mut rows =>
+            rows.push(.Str { value: "D:/repo" })
+            true
+        }
+        assert match outcome { .Rejected => true, _ => false }
+        assert http.ClientStubCtrl.requests().len() == 6
+    }
+}

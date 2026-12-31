@@ -1,0 +1,142 @@
+/// The calls of the preference documents and of the pages that read them.
+namespace cn.client.settings
+
+/// The authoritative copy of a preference document.
+pub fn Owner.read(owner: Owner, b: cn.client.Backend) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error, SettingsError }
+{
+    let request = cn.client.get(owner.read_url(b.base)).header("Cache-Control", "no-store").max(owner.document_limit())
+    let document = cn.client.ask_json(b, request)?
+    owner.validate(document)?
+    document
+}
+
+pub fn Owner.patch(owner: Owner, b: cn.client.Backend, patch: std.json.Value, atomic: bool) -> PatchOutcome
+    needs { cn.client.Api }
+{
+    let conditional = owner.atomic(patch, atomic)
+    let request = cn.client.patch(owner.patch_url(b.base, conditional)).json(patch.encode()).max(owner.document_limit())
+    let reply = try cn.client.Api.send(b, request)
+    let .Ok(answer) = reply else { return .Uncertain }
+    let parsed = try std.json.Value.parse_bytes(answer.body)
+    let body: std.json.Value = if parsed is .Ok(value) { value.clone() } else { .Null }
+    owner.patch_outcome(conditional, answer.status, body)
+}
+
+/// Applies `merge` to the recent folders, again on a fresh read only when the server says the list
+/// was stale. `merge` returning `false` keeps what the server has.
+pub fn mutate_recent_folders(b: cn.client.Backend, merge: (mut Vec<std.json.Value>) -> bool) -> PatchOutcome
+    needs { cn.client.Api }
+{
+    let owner: Owner = .State
+    for attempt in 0u64..3 {
+        let request = cn.client.get(owner.read_url(b.base)).header("Cache-Control", "no-store")
+        let sent = try cn.client.Api.send(b, request)
+        let .Ok(read) = sent else { return .Uncertain }
+        if read.status != 200 { return .Uncertain }
+        let revisions = read.headers.get_all(RECENT_FOLDERS_REVISION)
+        if revisions.len() > 1 || (attempt > 0 && revisions.is_empty()) { return .Rejected }
+        let parsed = try std.json.Value.parse_bytes(read.body)
+        let .Ok(state) = parsed else { return .Uncertain }
+        if !state.is_object() { return .Uncertain }
+        let .Some(rows) = recent_folders(state) else { return .Rejected }
+        if !merge(mut rows) { return .Applied(state.clone()) }
+        let patch = recent_folders_patch(rows.view_of())
+        if revisions.is_empty() { return owner.patch(b, patch, false) }
+        let conditional = cn.client.patch(owner.url(b.base))
+            .header(RECENT_FOLDERS_REVISION, revisions[0])
+            .json(patch.encode())
+        let answered = try cn.client.Api.send(b, conditional)
+        let .Ok(answer) = answered else { return .Uncertain }
+        let body = try std.json.Value.parse_bytes(answer.body)
+        let said: std.json.Value = if body is .Ok(value) { value.clone() } else { .Null }
+        if recent_folders_outcome(answer.status, said) is .Some(outcome) { return outcome }
+    }
+    .Rejected
+}
+
+pub fn session_directory_of(b: cn.client.Backend, session: str) -> str
+    needs { cn.client.Api }
+    fails { cn.client.Error, SettingsError }
+{
+    if !cn.client.apis.valid_id(session) { fail SettingsError.InvalidLocation }
+    let url = instance_url(b.base, b.workspace, ["session", session.clone()], [])?
+    session_directory(cn.client.ask_json(b, cn.client.get(url))?, session)?
+}
+
+fn location_answer(b: cn.client.Backend, segments: [str], directory: Option<str>) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error, SettingsError }
+{
+    let query: Vec<(str, str)> = []
+    if directory is .Some(d) { query.push(("location[directory]", d.clone())) }
+    let url = instance_url(b.base, b.workspace, segments, query.view_of())?
+    cn.client.ask_json(b, cn.client.get(url))?
+}
+
+/// The providers of the workspace, or of its session's directory.
+pub fn providers_of(b: cn.client.Backend, session: Option<str>) -> Vec<cn.client.settings.providers.Provider>
+    needs { cn.client.Api }
+    fails { cn.client.Error, SettingsError }
+{
+    let directory: Option<str> = if session is .Some(id) { .Some(session_directory_of(b, id)?) } else { .None }
+    // ponytail: one after another; fork the four reads if opening the list is slow over a relay.
+    let integrations = location_answer(b, ["integration"], directory)?
+    let providers = location_answer(b, ["provider"], directory)?
+    let models = location_answer(b, ["model"], directory)?
+    let search = location_answer(b, ["websearch", "provider"], directory)?
+    let (received, rows) = cn.client.settings.providers.providers(integrations, providers, models, search, directory)?
+    let lookups = rows.any { r => pending(r).is_some() }
+    if !lookups || !accounts_available(b) { return rows }
+    for i in 0..rows.len() {
+        let .Some(credential) = pending(rows[i]) else { continue }
+        let url = cn.client.settings.providers.account_url(b.base, b.workspace, rows[i].id, received)
+        let answer = try cn.client.ask_json(b, cn.client.get(url))
+        if answer is .Ok(snapshot) && cn.client.settings.providers.account_login(snapshot, credential) is .Some(email) {
+            if rows[i].active is .Some(account) {
+                let next = cn.client.settings.providers.Account {
+                    label: email.clone(), environment: account.environment, default_credential: .Some(credential.clone()),
+                }
+                rows[i].active = .Some(next)
+            }
+        }
+    }
+    rows
+}
+
+fn pending(row: cn.client.settings.providers.Provider) -> Option<str> {
+    let .Some(account) = row.active else { return .None }
+    account.default_credential.clone()
+}
+
+/// Whether the server manages provider accounts.
+pub fn accounts_available(b: cn.client.Backend) -> bool needs { cn.client.Api } {
+    let answer = try cn.client.ask_json(b, cn.client.get(cn.client.settings.info.meta_url(b.base)))
+    let .Ok(meta) = answer else { return false }
+    let .Some(capabilities) = meta.get_view("capabilities") else { return false }
+    for i in 0..capabilities.len() {
+        if capabilities.at_view(i) is .Some(item) && item.as_str() == .Some("integrations") { return true }
+    }
+    false
+}
+
+pub fn opencode_status_of(b: cn.client.Backend, recheck: bool) -> cn.client.settings.opencode_status.OpenCodeStatus
+    needs { cn.client.Api }
+    fails { cn.client.Error, SettingsError }
+{
+    let request = cn.client.get(cn.client.settings.opencode_status.url(b.base, recheck))
+        .timeout(cn.client.settings.opencode_status.TIMEOUT_MS)
+    cn.client.settings.opencode_status.parse(cn.client.ask_json(b, request)?)?
+}
+
+/// `api/meta` of the server.
+pub fn metadata_of(b: cn.client.Backend) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error, SettingsError }
+{
+    let request = cn.client.get(cn.client.settings.info.meta_url(b.base)).max(cn.client.settings.info.META_LIMIT)
+    let meta = cn.client.ask_json(b, request)?
+    cn.client.settings.info.metadata(meta, .None)?
+    meta
+}
