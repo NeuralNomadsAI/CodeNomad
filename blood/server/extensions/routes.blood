@@ -1,0 +1,214 @@
+/// `/api/panel-extensions` and the part of `/api/panel-scripts` that needs no OpenCode (`blood/gaps/extensions.md`).
+namespace cn.server.extensions
+
+const REQUEST_LIMIT: u64 = (ZIP_LIMIT + 2) / 3 * 4 + 4096
+const CHANGE_LIMIT: u64 = 8192
+
+/// Archives are decompressed two at a time; a further one is answered as unavailable.
+pub struct Jobs { pub slots: std.sync.Semaphore }
+
+pub fn Jobs.new() -> Jobs { Jobs { slots: std.sync.Semaphore.new(2) } }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+struct InspectRequest { archive_base64: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+struct HtmlInstall {
+    archive_base64: str
+    digest: str
+    previous_digest: Option<str> = .None
+    acknowledged: bool
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+struct ScriptInstall {
+    archive_base64: str
+    digest: str
+    installed: Option<str> = .None
+    acknowledged: bool
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ChangeRequest {
+    digest: str
+    enabled: Option<bool> = .None
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    let answered = try { dispatch(app, mut ex)? }
+    match answered {
+        .Ok(.None) => return false,
+        .Ok(.Some(value)) => {
+            ex.set("cache-control", "no-store")
+            ex.json(200, value.encode())
+        }
+        .Err(e) => {
+            ex.set("cache-control", "no-store")
+            ex.json(e.status().to_u16(), "{\"error\":\"${e.code()}\"}")
+        }
+    }
+    true
+}
+
+priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Value>
+    needs { cn.server.Machine } fails { Refusal } {
+    let data = app.launch.data.clone()
+    if ex.on(.Get, "/api/panel-extensions") {
+        no_query(ex)?
+        let items: Vec<std.json.Value> = []
+        for row in read_html_store(data)? { items.push(summary(row.manifest, row.digest, .Some(row.global))) }
+        return .Some(.List { items: move items.items })
+    }
+    if ex.on(.Post, "/api/panel-extensions") {
+        no_query(ex)?
+        let p = std.json.decode_bytes<HtmlInstall>(body(mut ex, REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        let previous_ok = match p.previous_digest { .Some(d) => valid_digest(d), .None => true }
+        if !p.acknowledged || !valid_digest(p.digest) || !previous_ok { fail Refusal.Invalid }
+        let panel = html_job(app, p.archive_base64)?
+        if !ex.live() { fail Refusal.Disabled }
+        if panel.digest != p.digest { fail Refusal.Conflict }
+        let _ = install_html(data, move panel, p.previous_digest.clone())?
+        return done("installed")
+    }
+    if ex.on(.Post, "/api/panel-extensions/inspect") {
+        let p = std.json.decode_bytes<InspectRequest>(body(mut ex, REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        let panel = html_job(app, p.archive_base64)?
+        return .Some(summary(panel.manifest, panel.digest, .None))
+    }
+    let patching = ex.on(.Patch, "/api/panel-extensions/:id")
+    if patching || ex.on(.Delete, "/api/panel-extensions/:id") {
+        let id = ex.params[0].clone()
+        if !valid_id(id) { fail Refusal.Invalid }
+        no_query(ex)?
+        let p = change_body(mut ex)?
+        if patching != (p.enabled is .Some(_)) { fail Refusal.Invalid }
+        if !ex.live() { fail Refusal.Disabled }
+        change_html(data, id, p.digest, p.enabled)?
+        return done(if patching { "updated" } else { "removed" })
+    }
+    if ex.on(.Get, "/api/panel-extensions/:id/panel") {
+        let id = ex.params[0].clone()
+        let (instance, digest) = panel_query(ex)?
+        if !valid_id(id) || !valid_digest(digest) || instance.is_empty() || utf16_len(instance) > 256 {
+            fail Refusal.Invalid
+        }
+        let open = app.open.state.with({ mut tabs => tabs.store.index(instance) is .Some(_) })
+        if !open { fail Refusal.Missing }
+        let out = std.json.object()
+        out.push("html", std.json.Value.Str(html_of(data, id, digest)?))
+        return .Some(out.finish())
+    }
+    if ex.on(.Get, "/api/panel-scripts") {
+        return .Some(listed(read_scripts(data)?))
+    }
+    if ex.on(.Post, "/api/panel-scripts") {
+        // Install bodies stay compatible with servers that refuse unknown members.
+        let enable = ex.query.split("&").any({ pair => pair == "enableByDefault=true" })
+        let p = std.json.decode_bytes<ScriptInstall>(body(mut ex, REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        let installed_ok = match p.installed { .Some(d) => valid_digest(d), .None => true }
+        if !p.acknowledged || !valid_digest(p.digest) || !installed_ok { fail Refusal.Invalid }
+        let record = script_job(app, p.archive_base64)?
+        if !ex.live() { fail Refusal.Disabled }
+        if record.digest != p.digest { fail Refusal.Conflict }
+        // Nothing adds a package's agents and skills to OpenCode yet: such a package is not installed.
+        for name in record.files.keys_view() { if is_opencode_file(name) { fail Refusal.Unavailable } }
+        record.enabled = enable
+        let _ = install_script(data, move record, .Some(p.installed.clone()))?
+        let out = std.json.object()
+        out.push("installed", std.json.Value.Bool(true))
+        out.push("activationHandled", std.json.Value.Bool(true))
+        return .Some(out.finish())
+    }
+    if ex.on(.Post, "/api/panel-scripts/inspect") {
+        let p = std.json.decode_bytes<InspectRequest>(body(mut ex, REQUEST_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        let record = script_job(app, p.archive_base64)?
+        return .Some(summary(record.manifest, record.digest, .None))
+    }
+    let patching = ex.on(.Patch, "/api/panel-scripts/:id")
+    if patching || ex.on(.Delete, "/api/panel-scripts/:id") {
+        let id = ex.params[0].clone()
+        let p = change_body(mut ex)?
+        if !ex.live() { fail Refusal.Disabled }
+        if patching != (p.enabled is .Some(_)) { fail Refusal.Invalid }
+        if change_script(data, id, p.digest, p.enabled)? is .Some(removed) {
+            // Its notes go with it, best effort once the store no longer lists it.
+            try { std.sys.Fs.remove_tree(notes_folder(data, removed.id))? } catch { std.sys.IoError { .. } => {} }
+        }
+        return done("changed")
+    }
+    if ex.on(.Get, "/api/panel-scripts/:id/sources") {
+        let id = ex.params[0].clone()
+        let digest = ex.field("digest") ?? fail Refusal.Invalid
+        if ex.query.contains("&") { fail Refusal.Invalid }
+        let files = std.json.object()
+        let found = sources(data, id, digest)?
+        for name in found.keys_view() {
+            if found.get_view(name) is .Some(text) { files.push(name.clone(), std.json.Value.Str(text.to_owned())) }
+        }
+        let out = std.json.object()
+        out.push("files", files.finish())
+        return .Some(out.finish())
+    }
+    .None
+}
+
+priv fn done(key: str) -> Option<std.json.Value> {
+    let out = std.json.object()
+    out.push(key.clone(), std.json.Value.Bool(true))
+    .Some(out.finish())
+}
+
+priv fn summary(manifest: Manifest, digest: str, enabled: Option<bool>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("manifest", std.json.Value.parse(std.json.encode(manifest)) catch { _ => std.json.Value.Null })
+    out.push("digest", std.json.Value.Str(digest.clone()))
+    if enabled is .Some(on) { out.push("enabled", std.json.Value.Bool(on)) }
+    out.finish()
+}
+
+priv fn no_query(ex: cn.server.Ex) fails { Refusal } {
+    if !ex.query.is_empty() { fail Refusal.Invalid }
+}
+
+/// The body of a request announcing JSON, within `max` bytes.
+priv fn body(mut ex: cn.server.Ex, max: u64) -> std.bytes.Bytes needs { std.sys.Net, std.sys.Poll } fails { Refusal } {
+    if !(ex.header("content-type") ?? "").starts_with("application/json") { fail Refusal.Invalid }
+    let raw = try { ex.body(max)? } catch {
+        cn.server.fs_util.Refusal { status, .. } => fail (if status == 413 { Refusal.Limit } else { Refusal.Invalid }),
+    }
+    raw
+}
+
+priv fn change_body(mut ex: cn.server.Ex) -> ChangeRequest needs { std.sys.Net, std.sys.Poll } fails { Refusal } {
+    let p = std.json.decode_bytes<ChangeRequest>(body(mut ex, CHANGE_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+    if !valid_digest(p.digest) { fail Refusal.Invalid }
+    p
+}
+
+/// Exactly `instanceId` and `digest`.
+priv fn panel_query(ex: cn.server.Ex) -> (str, str) fails { Refusal } {
+    let parts: u64 = 0
+    for part in ex.query.split("&") { if !part.is_empty() { parts += 1 } }
+    if parts != 2 { fail Refusal.Invalid }
+    let instance = ex.field("instanceId") ?? fail Refusal.Invalid
+    let digest = ex.field("digest") ?? fail Refusal.Invalid
+    (move instance, move digest)
+}
+
+priv fn html_job(app: cn.server.App, archive: str) -> HtmlPanel needs { cn.server.Machine } fails { Refusal } {
+    let bytes = decode_archive(archive)?
+    if !app.extensions.slots.try_acquire_one() { fail Refusal.Unavailable }
+    defer app.extensions.slots.release(1)
+    read_html_archive(bytes.view_of())?
+}
+
+priv fn script_job(app: cn.server.App, archive: str) -> Script needs { cn.server.Machine } fails { Refusal } {
+    let bytes = decode_archive(archive)?
+    if !app.extensions.slots.try_acquire_one() { fail Refusal.Unavailable }
+    defer app.extensions.slots.release(1)
+    read_script_archive(bytes.view_of())?
+}

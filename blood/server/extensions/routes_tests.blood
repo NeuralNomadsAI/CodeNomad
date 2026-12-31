@@ -1,0 +1,63 @@
+/// The extension routes, through the whole request path.
+namespace cn.server.extensions
+
+const HTML_META: str = "{\"id\":\"audit.one\",\"name\":\"Sample\",\"version\":\"1.0.0\",\"author\":\"Example\",\"license\":\"MIT\",\"repository\":\"https://github.com/NeuralNomadsAI/CodeNomad\",\"apiVersion\":1,\"permissions\":[\"session.context\"]}"
+const SCRIPT_META: str = "{\"id\":\"audit.script\",\"name\":\"Sample\",\"version\":\"1.0.0\",\"author\":\"Example\",\"license\":\"MIT\",\"repository\":\"https://github.com/NeuralNomadsAI/CodeNomad\",\"apiVersion\":1,\"permissions\":[\"session.context\"]}"
+
+priv fn install_text(zipped: Vec<u8>, extra: str) -> str {
+    "{\"archiveBase64\":\"${std.enc.base64_str(zipped.view_of(), .Standard)}\",\"digest\":\"${sha256_hex(zipped.view_of())}\",\"acknowledged\":true$extra}"
+}
+
+test "an HTML panel is installed, enabled, listed and removed over HTTP" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-html-routes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base })
+        defer app.close()
+        let json = [("content-type", "application/json")]
+        let pack = zipped([("manifest.json", HTML_META), ("panel.html", "<p>1</p>")])?
+        let digest = sha256_hex(pack.view_of())
+        let empty = cn.server.call(app, "POST", "/api/panel-extensions/inspect", json, "{\"archiveBase64\":\"\"}")
+        assert empty.status == 400 && empty.body == "{\"error\":\"panel-extension-invalid\"}"
+        let installed = cn.server.call(app, "POST", "/api/panel-extensions", json, install_text(pack, ""))
+        std.test.assert_eq("install", installed.body, "{\"installed\":true}")
+        let listed = cn.server.call(app, "GET", "/api/panel-extensions", [], "")
+        assert listed.status == 200 && listed.body.contains("\"enabled\":false")
+        let one = "/api/panel-extensions/audit.one"
+        let enabled = cn.server.call(app, "PATCH", one, json, "{\"digest\":\"$digest\",\"enabled\":true}")
+        assert enabled.body == "{\"updated\":true}"
+        assert cn.server.call(app, "GET", "$one/panel?instanceId=ws1", [], "").status == 400
+        assert cn.server.call(app, "GET", "$one/panel?instanceId=missing&digest=$digest", [], "").status == 404
+        let removed = cn.server.call(app, "DELETE", one, json, "{\"digest\":\"$digest\"}")
+        assert removed.body == "{\"removed\":true}"
+        assert cn.server.call(app, "GET", "/api/panel-extensions", [], "").body == "[]"
+    }
+}
+
+test "a panel script is reviewed, installed, read and removed over HTTP" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-script-routes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.sys.Fs.resolve(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base })
+        defer app.close()
+        let json = [("content-type", "application/json")]
+        let pack = zipped([("manifest.json", SCRIPT_META), ("init.js", "export default 1")])?
+        let digest = sha256_hex(pack.view_of())
+        let reviewed = cn.server.call(app, "POST", "/api/panel-scripts/inspect", json,
+            "{\"archiveBase64\":\"${std.enc.base64_str(pack.view_of(), .Standard)}\"}")
+        assert reviewed.status == 200 && reviewed.body.contains(digest)
+        let installed = cn.server.call(app, "POST", "/api/panel-scripts?enableByDefault=true", json, install_text(pack, ""))
+        std.test.assert_eq("install", installed.body, "{\"installed\":true,\"activationHandled\":true}")
+        // Reviewed over "not installed", which it no longer is.
+        let other = zipped([("manifest.json", SCRIPT_META), ("init.js", "export default 2")])?
+        assert cn.server.call(app, "POST", "/api/panel-scripts", json, install_text(other, "")).status == 409
+        let one = "/api/panel-scripts/audit.script"
+        let read = cn.server.call(app, "GET", "$one/sources?digest=$digest", [], "")
+        assert read.body == "{\"files\":{\"init.js\":\"export default 1\"}}"
+        assert cn.server.call(app, "DELETE", one, json, "{\"digest\":\"$digest\",\"enabled\":true}").status == 400
+        assert cn.server.call(app, "DELETE", one, json, "{\"digest\":\"$digest\"}").body == "{\"changed\":true}"
+        assert cn.server.call(app, "GET", "/api/panel-scripts", [], "").body == "[]"
+    }
+}
