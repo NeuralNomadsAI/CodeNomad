@@ -47,6 +47,9 @@ pub fn Inventory.close(move i: Inventory) {
     due.release()
 }
 
+/// Moves with every invalidation: a proof taken under another serial is stale.
+pub fn Inventory.serial(i: Inventory) -> u64 { i.cache.with({ mut c => c.serial }) }
+
 /// Every catalogue is read again before it authorizes anything; after a change of CodeNomad's
 /// own (`required`), before it is shown too.
 pub fn Inventory.invalidate(i: Inventory, required: bool) {

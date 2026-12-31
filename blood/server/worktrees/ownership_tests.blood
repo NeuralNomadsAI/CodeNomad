@@ -1,0 +1,89 @@
+namespace cn.server.worktrees
+
+priv fn open_workspace(app: cn.server.App, id: str, folder: str) {
+    let opening = cn.server.workspaces.Opening {
+        id: id.clone(), path: folder.clone(), binary: "opencode".clone(),
+        location: std.json.Value.parse("{\"directory\":${quoted(folder)}}") ?? .Null,
+    }
+    let registered = app.open.state.with({ mut tabs => (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok() })
+    assert registered
+}
+
+/// `owns`, `plain_subfolder` and the checkout `resolve` names for one folder.
+priv fn asked(app: cn.server.App, id: str, here: str, rows: str, base: str, folder: str) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } {
+    provide { Fake(here, rows) } {
+        let exact = match try owns(app, id, folder) {
+            .Ok(found) => if found.is_some() { "owns" } else { "-" },
+            .Err(_) => "unreadable",
+        }
+        let inside = match try resolve(app, id, folder, false) {
+            .Ok(.Some(found)) => found.checkout.replace(base, "").replace("\\", "/")[1..].clone(),
+            .Ok(.None) => "-".clone(),
+            .Err(_) => "unreadable".clone(),
+        }
+        "$exact ${plain_subfolder(app, id, folder)} $inside"
+    }
+}
+test "ownership admits checkouts and the folders in them, never a foreign or nested repository" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-own")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let s = scene(base)?
+        let main = s.main.clone()
+        let nested = s.nested.clone()
+        let here = here_json(main, main, main)
+        let rows = rows_json([main.clone(), nested.clone(), s.external.clone()])
+        let foreign = cn.server.git_exec.repository(base, "foreign")?
+        let inner = cn.server.git_exec.repository(join(nested, "app"), "inner")?
+        let link = join(nested, "out")
+        cn.server.temporary_workspaces.link_dir(link, foreign)?
+        open_workspace(app, "w", main)
+
+        std.test.assert_eq("opened", asked(app, "w", here, rows, base, main), "owns false repo")
+        std.test.assert_eq("worktree", asked(app, "w", here, rows, base, nested), "owns false repo/.codenomad/worktrees/feat")
+        std.test.assert_eq("subfolder", asked(app, "w", here, rows, base, join(s.external, "app")), "- true aside")
+        std.test.assert_eq("not yet there", asked(app, "w", here, rows, base, join(nested, "later/deeper")), "- false repo/.codenomad/worktrees/feat")
+        std.test.assert_eq("another repository", asked(app, "w", here, rows, base, foreign), "- false -")
+        std.test.assert_eq("link to it", asked(app, "w", here, rows, base, link), "- false -")
+        std.test.assert_eq("repository inside", asked(app, "w", here, rows, base, inner), "- false repo/.codenomad/worktrees/feat")
+        let narrow = cn.server.App.new(.{ root: main.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer narrow.close()
+        open_workspace(narrow, "w", main)
+        std.test.assert_eq("out of scope", asked(narrow, "w", here, rows, base, s.external), "- false -")
+
+        // A proof dies with the checkout's identity.
+        let proof = provide { Fake(here, rows) } { owns(app, "w", nested)? }
+        assert proof.is_some()
+        if proof is .Some(proof) {
+            assert proof.live(app.worktrees)
+            std.sys.Fs.rename(nested, join(base, "moved"))?
+            std.sys.Fs.make_dir_all(nested)?
+            assert !proof.live(app.worktrees)
+        }
+    }
+}
+
+test "a folder which is no repository owns what is inside it, and discovery refuses a half layout" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-own")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let plain = join(base, "plain")
+        std.sys.Fs.make_dir_all(join(plain, "sub"))?
+        open_workspace(app, "w", plain)
+        std.test.assert_eq("opened", asked(app, "w", "{}", "[]", base, plain), "owns false plain")
+        std.test.assert_eq("below", asked(app, "w", "{}", "[]", base, join(plain, "sub")), "- false plain")
+        std.test.assert_eq("beside", asked(app, "w", "{}", "[]", base, base), "- false -")
+
+        let half = join(base, "half")
+        std.sys.Fs.make_dir_all(join(half, ".git"))?
+        assert (try discover(app.git, half)).is_err()
+        assert discover(app.git, plain)?.is_none()
+    }
+}

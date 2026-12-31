@@ -1,0 +1,312 @@
+// `ownership/`, `proof.rs`, `subfolder.rs`: who owns a folder. `owns` admits only the project folder
+// of a checkout; `resolve` also the folders below one (subagent depth, pending requests), links to
+// foreign folders refused. A failure means ownership could not be read: deny, claim no departure.
+namespace cn.server.worktrees
+
+pub fn unverified() -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.refusal(503, "Git ownership could not be verified")
+}
+
+priv fn catalogue_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    app.worktrees.validated(app.git, app.launch.root, id, opened)?
+}
+
+priv fn fresh_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    app.worktrees.read(app.git, app.launch.root, id, opened)?
+}
+// ---- Filesystem-only Git discovery
+
+pub struct Discovered { root: str, admin: str, common: str }
+
+priv fn discovery_redirected(git: cn.server.git_exec.Git) -> bool {
+    for name in [
+        "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        if git.var(name).is_some() { return true }
+    }
+    false
+}
+
+priv fn ceilings(git: cn.server.git_exec.Git) -> Vec<str> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let out: Vec<str> = []
+    let .Some(raw) = git.var("GIT_CEILING_DIRECTORIES") else { return out }
+    for entry in raw.split(if std.os.windows() { ";" } else { ":" }) {
+        // Only a plain canonical folder is compared here; anything else is left to Git.
+        let entry: str = entry.clone()
+        if !cn.server.fs_util.workspace_absolute(entry) || !canonical(entry) { fail unverified() }
+        out.push(entry)
+    }
+    out
+}
+
+priv fn pointed(anchor: str, file: str, prefix: str) -> str needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(text) = cn.server.git_exec.small(file) else { fail unverified() }
+    let line = text.trim_end()
+    if !line.starts_with(prefix) { fail unverified() }
+    let .Some(path) = cn.server.git_exec.resolve_git_pointer(anchor, line[prefix.len()..].clone()) else {
+        fail unverified()
+    }
+    path
+}
+
+priv fn real_of(path: str, anchor: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let real = try { cn.server.fs_util.canonicalize(path)? } catch { std.sys.IoError { .. } => fail unverified() }
+    if !cn.server.fs_util.admits_canonical("", anchor, real) { fail unverified() }
+    real
+}
+
+/// The checkout holding `dir`; `.None` when it is verified that none does. An incomplete or
+/// ambiguous layout fails.
+pub fn discover(git: cn.server.git_exec.Git, dir: str) -> Option<Discovered> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if discovery_redirected(git) { fail unverified() }
+    let current = try { cn.server.fs_util.canonicalize(dir)? } catch { std.sys.IoError { .. } => fail unverified() }
+    if !cn.server.fs_util.is_dir(current) { fail unverified() }
+    let stops = ceilings(git)?
+    let flavor = std.path.host_flavor()
+    let device = match try std.sys.Fs.lstat(current) { .Ok(s) => s.dev, .Err(_) => fail unverified() }
+    loop {
+        let name = try { std.path.file_name_in(flavor, current)? } catch { _ => "".clone() }
+        if name.eq_ignore_ascii_case(".git") { fail unverified() }
+        if !absent(join(current, ".git")) { break }
+        if !absent(join(current, "HEAD")) || !absent(join(current, "commondir")) { fail unverified() }
+        let parent = try { std.path.parent_in(flavor, current)? } catch { _ => return .None }
+        if parent.is_empty() || parent == current || stops.contains(parent) { return .None }
+        if !std.os.windows() {
+            match try std.sys.Fs.lstat(parent) {
+                .Ok(s) => if s.dev != device { return .None },
+                .Err(_) => fail unverified(),
+            }
+        }
+        current = parent
+    }
+    let entry = join(current, ".git")
+    let git_dir = if cn.server.fs_util.is_dir(entry) { entry.clone() } else { pointed(current, entry, "gitdir: ")? }
+    let admin = real_of(git_dir, current)?
+    let marker = join(git_dir, "commondir")
+    let target = if absent(marker) { admin.clone() } else { pointed(admin, marker, "")? }
+    let common = real_of(target, current)?
+    if admin != common {
+        // The administration names its checkout back.
+        let _ = pointed(admin, join(admin, "gitdir"), "")?
+    }
+    if !cn.server.fs_util.is_dir(join(common, "objects")) || !cn.server.fs_util.is_dir(join(common, "refs"))
+        || !valid_head(admin) {
+        fail unverified()
+    }
+    .Some(Discovered { root: current, admin, common })
+}
+
+priv fn outside_git(git: cn.server.git_exec.Git, dir: str) -> bool needs { cn.server.git_exec.Machine } {
+    match try discover(git, dir) { .Ok(.None) => true, _ => false }
+}
+
+/// The canonical Git common directory of `dir`; `.None` outside a repository.
+pub fn common_directory(git: cn.server.git_exec.Git, dir: str) -> Option<str> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let read = try discover(git, dir)
+    if read is .Ok(found) {
+        return match found { .Some(d) => .Some(d.common.clone()), .None => .None }
+    }
+    let args: Vec<str> = ["rev-parse".clone(), "--path-format=absolute".clone(), "--git-common-dir".clone()]
+    let out = cn.server.git_exec.run_probe(git, dir, args.view_of(), 16_384)?
+    if out.not_a_repository() { return .None }
+    if out.code != 0 { fail unverified() }
+    let .Some(real) = physical_dir("", dir, out.text().trim().clone()) else { fail unverified() }
+    .Some(real)
+}
+
+/// The top of the checkout holding `dir`, else `dir`.
+priv fn repository_root(git: cn.server.git_exec.Git, dir: str) -> str needs { cn.server.git_exec.Machine } {
+    let args: Vec<str> = ["rev-parse".clone(), "--show-toplevel".clone()]
+    let ran = try cn.server.git_exec.run_probe(git, dir, args.view_of(), 16_384)
+    if ran is .Ok(out) {
+        if out.code == 0 {
+            if physical_dir("", dir, out.text().trim().clone()) is .Some(top) { return top.clone() }
+        }
+    }
+    dir.clone()
+}
+
+// ---- Subfolders included
+
+pub struct Owned {
+    /// The folder as OpenCode is to be given it.
+    pub directory: str
+    /// The checkout the deletion fence identifies it by.
+    pub checkout: str
+}
+
+/// A folder of a workspace which is no repository: owned while the opened folder stays itself.
+priv fn plain_owner(git: cn.server.git_exec.Git, root: str, target: str, exists: bool, strict: bool) -> Option<Owned>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if !canonical(root) || strict && !outside_git(git, root) { fail unverified() }
+    if (!strict || exists) && inside(root, target) { return .Some(Owned { directory: target.clone(), checkout: root.clone() }) }
+    .None
+}
+
+/// The checkout owning `directory`, which need not exist yet. `strict` tells a confirmed
+/// non-owner from an unreadable folder.
+pub fn resolve(app: cn.server.App, id: str, directory: str, strict: bool) -> Option<Owned>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    let opened = workspace_folder(app, id)?
+    let root = opened.path.clone()
+    let scope = app.launch.root.clone()
+    if !cn.server.fs_util.admits_for(scope, root, directory) { return .None }
+    let target: Option<str> = .None
+    let found = try cn.server.fs_util.canonicalize(directory)
+    match found {
+        .Ok(real) => {
+            if !cn.server.fs_util.admits_canonical(scope, root, real) { return .None }
+            target = .Some(real.clone())
+        }
+        .Err(e) => if strict && !(e.kind is .NotFound) {
+            if cn.server.fs_util.admits_scoped_for(scope, root, directory) { fail unverified() }
+            return .None
+        },
+    }
+    if target == .Some(root.clone()) {
+        return .Some(Owned { directory: root.clone(), checkout: repository_root(app.git, root) })
+    }
+    if target is .Some(real) && !inside(root, real) {
+        let shared = if strict {
+            let a = discover(app.git, root)?
+            let b = discover(app.git, real)?
+            match a { .Some(a) => match b { .Some(b) => a.common == b.common, .None => false }, .None => false }
+        } else {
+            let a = common_directory(app.git, root)?
+            a.is_some() && a == common_directory(app.git, real)?
+        }
+        if !shared { return .None }
+    }
+    let .Some(resolved) = cn.server.fs_util.canonical_or_ancestor(directory) else { fail unverified() }
+    if !cn.server.fs_util.admits_canonical(scope, root, resolved) { return .None }
+
+    let current = app.worktrees.current(id)
+    let cached = current.is_some()
+    let snapshot = match current { .Some(snapshot) => snapshot.clone(), .None => fresh_of(app, id, opened)? }
+    for attempt in 0..2 {
+        let held = if attempt == 0 { snapshot.clone() } else { fresh_of(app, id, opened)? }
+        match held {
+            .Git(catalogue) => {
+                if catalogue.deepest(resolved) is .Some(i) {
+                    return .Some(Owned { directory: resolved.clone(), checkout: catalogue.trees[i].layout.root.clone() })
+                }
+            }
+            .NotGit => return plain_owner(app.git, root, resolved, target.is_some(), strict)?,
+            .Unreadable | .MissingGit => fail unverified(),
+        }
+        // A kept catalogue may predate the checkout: one fresh read settles it.
+        if !cached { break }
+    }
+    .None
+}
+
+// ---- Exact proofs
+
+/// What authorizes an action on a folder, to be checked again right before it.
+pub enum Proof {
+    /// The opened folder itself.
+    Root { directory: str, path: str, identity: str }
+    Linked { directory: str, tree: Tree, root: Tree, serial: u64 }
+}
+
+pub fn Proof.live(p: Proof, inventory: Inventory) -> bool needs { cn.server.git_exec.Machine } {
+    match p {
+        .Root { directory, path, identity: proved } =>
+            (try { cn.server.fs_util.canonicalize(directory)? == path } catch { std.sys.IoError { .. } => false })
+                && identity(path) == .Some(proved.clone()),
+        .Linked { directory, tree, root, serial } => {
+            if inventory.serial() != serial || !root.layout.live_opened() { return false }
+            let .Some(real) = physical_dir("", root.path, directory) else { return false }
+            tree.owns(real)
+        }
+    }
+}
+
+/// The proof that `directory` is the project folder of a checkout of the opened repository.
+pub fn owns(app: cn.server.App, id: str, directory: str) -> Option<Proof>
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    let opened = workspace_folder(app, id)?
+    let root = opened.path.clone()
+    let scope = app.launch.root.clone()
+    if !cn.server.fs_util.admits_for(scope, root, directory) { return .None }
+    if opened.service == directory {
+        let found = try cn.server.fs_util.canonicalize(directory)
+        match found {
+            .Ok(real) => {
+                if real != root { return .None }
+                let .Some(id) = identity(real) else { fail unverified() }
+                return .Some(.Root { directory: directory.clone(), path: real.clone(), identity: id })
+            }
+            .Err(e) => {
+                if e.kind is .NotFound | .NotDir { return .None }
+                fail unverified()
+            }
+        }
+    }
+    // Confined lexically before the filesystem is asked anything.
+    if !cn.server.fs_util.admits_scoped_for(scope, root, directory) { return .None }
+    let spelled = cn.server.fs_util.normalize_git_output(directory)
+    let found = try cn.server.fs_util.canonicalize(spelled)
+    let real = match found {
+        .Ok(real) => real.clone(),
+        .Err(e) => {
+            if e.kind is .NotFound | .NotDir { return .None }
+            fail unverified()
+        }
+    }
+    if !cn.server.fs_util.is_dir(real) || !scope.is_empty() && !cn.server.fs_util.under(scope, real) { return .None }
+
+    let current = app.worktrees.current(id)
+    let cached = current.is_some()
+    for attempt in 0..2 {
+        let serial = app.worktrees.serial()
+        let snapshot = if attempt == 0 && cached { current.clone() ?? .Unreadable } else { fresh_of(app, id, opened)? }
+        match snapshot {
+            .Git(catalogue) => {
+                if catalogue.exact(real) is .Some(i) && catalogue.index("root") is .Some(at) {
+                    return .Some(.Linked {
+                        directory: directory.clone(), tree: catalogue.trees[i].clone(), root: catalogue.trees[at].clone(),
+                        serial,
+                    })
+                }
+            }
+            .NotGit => {
+                if canonical(root) && outside_git(app.git, root) { return .None }
+                fail unverified()
+            }
+            .Unreadable | .MissingGit => fail unverified(),
+        }
+        if !cached { break }
+    }
+    .None
+}
+
+/// A folder inside a checkout of the opened repository, holding no repository of its own.
+pub fn plain_subfolder(app: cn.server.App, id: str, directory: str) -> bool
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } {
+    let asked = try workspace_folder(app, id)
+    let .Ok(opened) = asked else { return false }
+    let scope = app.launch.root.clone()
+    if !cn.server.fs_util.admits_for(scope, opened.path, directory) { return false }
+    let found = try cn.server.fs_util.canonicalize(directory)
+    let .Ok(real) = found else { return false }
+    if !cn.server.fs_util.is_dir(real) || !scope.is_empty() && !cn.server.fs_util.under(scope, real) { return false }
+    let read = try catalogue_of(app, id, opened)
+    let .Ok(snapshot) = read else { return false }
+    let .Git(catalogue) = snapshot else { return false }
+    let .Some(i) = catalogue.deepest(real) else { return false }
+    let project = catalogue.trees[i].path.clone()
+    if project == real { return false }
+    // The nearest checkout of the folder must be that one: no repository in between.
+    match try discover(app.git, real) {
+        .Ok(.Some(nearest)) => nearest.root == catalogue.trees[i].layout.root,
+        _ => false,
+    }
+}

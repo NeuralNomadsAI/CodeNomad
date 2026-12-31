@@ -1,1 +1,4 @@
-- Only `fence` and `exclude` are ported. Missing: the checkout catalogue (`inventory/`), ownership and proofs (`ownership/`, `proof*`, `exact_root_cache`), `subfolder`, creation, removal with session evacuation, session placement (`linked/`), every `/api/workspaces/{id}/worktrees*` route and their tests. Creation and removal need the OpenCode client (`/api/worktree`, sessions, shells, terminals).
+- `GET /api/workspaces/{id}/worktrees` answers 502 for a repository: `App` has no OpenCode client yet (`NoNative` in `worktrees/routes.blood`; needs `/api/location`, `POST /api/worktree/refresh`, `GET /api/worktree`).
+- Nothing calls `Inventory.invalidate` on OpenCode's project events yet, and `workspace.worktreesChanged` is not broadcast. An invalidation covers every project.
+- Not ported: media, history and receipt proofs (`ownership/media_path`, `LoadedOwnership`, `HistoryInventory`, `receipt_location`), event ownership, the filesystem-only read placement, the batch and exact-root proofs.
+- Missing: creation, subfolder settling of request locations, session placement, removal with evacuation and their routes.
