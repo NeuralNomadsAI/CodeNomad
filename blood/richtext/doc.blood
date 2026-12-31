@@ -114,8 +114,60 @@ pub fn Doc.prepend(mut d: Doc, move p: Page) {
     d.kept = (d.kept.0 + 1u64, d.kept.1 + 1u64)
 }
 
+/// Where a place stands once the pages `at..end` are replaced by `add` others.
+fn after(p: Pos, at: u64, end: u64, add: u64) -> Option<Pos> {
+    if p.page >= end { .Some(Pos { page: p.page - end + at + add, ..p }) } else if p.page < at { .Some(p) } else { .None }
+}
+
+/// Replaces `cut` pages from `at` by `pages`. What is on screen, the selection and a drag stay on
+/// their pages; a selection that touched a page taken away goes.
+pub fn Doc.splice(mut d: Doc, at: u64, cut: u64, move pages: Vec<Page>) {
+    let old = d.pages.len()
+    let end = std.num.min(at + cut, old)
+    let add = pages.len()
+    if at == old {
+        for p in move pages { d.push(move p) }
+        return
+    }
+    let all: Vec<Page> = Vec.with_capacity(old - (end - at) + add)
+    let i = 0u64
+    for p in move std.mem.replace(mut d.pages, []) {
+        if i == at { all.append_move(move std.mem.replace(mut pages, [])) }
+        if i < at || i >= end { all.push(move p) }
+        i += 1u64
+    }
+    d.pages = all
+    let a = d.list.anchor
+    if a.row >= end { a.row = a.row - end + at + add }
+    else if a.row >= at { a = ui.Anchor { row: std.num.min(at, d.pages.len().saturating_sub(1u64)), within: 0i64 } }
+    d.list = list_of(d.pages, d.view_h)
+    d.list.anchor = a
+    if d.list.len() == 0u64 { d.list.anchor = ui.Anchor { row: 0u64, within: 0i64 } } else { let _ = d.list.scroll_by(0.0) }
+    if d.sel is .Some(s) {
+        d.sel = if after(s.anchor, at, end, add) is .Some(a) && after(s.head, at, end, add) is .Some(h) { .Some(Sel { anchor: a, head: h }) } else { .None }
+    }
+    if after(d.grip.0, at, end, add) is .Some(a) && after(d.grip.1, at, end, add) is .Some(z) { d.grip = (a, z) }
+    else { d.dragging = false; d.grip = (START, START) }
+    d.kept = (0u64, d.pages.len())
+}
+
+/// How far under the top of the view the line of `at` starts.
+fn Doc.line_top(d: Doc, at: Pos) -> f32 {
+    let top = ui.engine.points(d.list.rows.top(at.page)) + d.pages[at.page].pad.top - d.offset()
+    if d.block(at) is .Some(b) {
+        let (_, k) = b.caret(at.byte)
+        top += b.y + (if k < b.lines.len() { b.lines[k].y } else { 0.0 })
+    }
+    top
+}
+
 /// Lays out what `w` by `h` points show, at the current scroll.
 pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) needs { ui.WindowHost } {
+    // At a new width, the line at the top of the view stays there.
+    let held: Option<(Pos, f32)> = if d.width > 0.0 && w != d.width && !d.follow && d.pages.len() > 0u64 {
+        let p = d.hit(0.0, 0.0)
+        .Some((p, d.line_top(p)))
+    } else { .None }
     d.width = w
     d.view_h = h
     d.list.view = ui.engine.height_units(h)
@@ -125,9 +177,17 @@ pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) needs { ui.WindowHost } 
         let at = d.list.shown()
         let moved = false
         for r in at.first..at.end {
+            let fresh = d.pages[r].h == 0.0
             let _ = d.pages[r].layout(f, d.space, w)
-            if d.list.resize(r, d.pages[r].height()) { moved = true }
+            let a = d.list.anchor
+            let left = d.list.rows.height(r) - a.within
+            if d.list.resize(r, d.pages[r].height()) {
+                moved = true
+                // Scrolling up reached a page never measured: its end, already on screen, stays.
+                if fresh && r == a.row && a.within > 0i64 { let _ = d.list.scroll_to(d.list.rows.top(r + 1u64) - left) }
+            }
         }
+        if held is .Some(keep) { if d.list.scroll_by(d.line_top(keep.0) - keep.1) { moved = true } }
         if d.follow { let _ = d.list.scroll_to(std.i64.MAX) }
         if !moved { break }
     }
@@ -400,13 +460,9 @@ fn Doc.step_line(d: Doc, at: Pos, down: bool, x: f32) -> Pos {
 
 /// Scrolls as little as needed to show `at`.
 pub fn Doc.reveal(mut d: Doc, at: Pos) {
-    let top = ui.engine.points(d.list.rows.top(at.page)) + d.pages[at.page].pad.top
     let line: f32 = 24.0
-    if d.block(at) is .Some(b) {
-        let (_, k) = b.caret(at.byte)
-        top += b.y + (if k < b.lines.len() { b.lines[k].y } else { 0.0 })
-    }
-    let y = top - d.offset()
+    let y = d.line_top(at)
+
     if y < 0.0 { let _ = d.scroll_by(y) }
     else if y + line > d.view_h { let _ = d.scroll_by(y + line - d.view_h) }
 }
