@@ -1,0 +1,78 @@
+/// One message of the UI's event stream, with what a slow reader's queue may fold it into.
+namespace cn.server.events.hub
+
+@derive(Eq)
+pub enum Fold {
+    /// Concatenates this string of the native event's data.
+    Append(str)
+    /// The later message carries the whole state.
+    Replace
+    /// Union of `workspace.filesChanged` changes.
+    Changes
+}
+
+pub struct Frame {
+    pub text: str
+    /// Workspace of a native event: what a targeted resynchronization reads again.
+    pub workspace: Option<str>
+    /// Ordering domain. A frame folds only into the latest queued frame of its scope; one without
+    /// a scope (status, lifecycle) is a barrier no later frame folds across.
+    pub scope: Option<str>
+    pub key: str
+    pub fold: Option<Fold>
+}
+
+priv const SEP: str = "\u{0}"
+
+pub fn event_text(workspace: str, event: str) -> str {
+    "{\"event\":$event,\"instanceId\":\"$workspace\",\"type\":\"instance.event\"}"
+}
+
+/// `text` is one line of JSON.
+pub fn Frame.new(move text: str) -> Frame {
+    let kind = cn.server.opencode_wire.json.str_or(text, ["type"], "")
+    if kind == "instance.event" { return native_frame(move text) }
+    let key = match kind {
+        "workspace.filesChanged" | "workspace.worktreesChanged" => "$kind$SEP${cn.server.opencode_wire.json.raw_at(text, ["workspaceId"])}"
+        "instance.dataChanged" => "$kind$SEP${cn.server.opencode_wire.json.raw_at(text, ["instanceId"])}"
+        "memory.changed" => kind.clone()
+        _ => {
+            if !kind.starts_with("storage.") {
+                return Frame { text, workspace: .None, scope: .None, key: "", fold: .None }
+            }
+            let owner = cn.server.opencode_wire.json.raw_at(text, ["owner"])
+            // Panel invalidations name only their target, not a whole owner's state.
+            if kind == "storage.stateChanged" && (owner == "\"panelScriptNotes\"" || owner == "\"panelPluginData\"") {
+                "$kind$SEP$owner$SEP${cn.server.opencode_wire.json.raw_at(text, ["value"])}"
+            } else {
+                "$kind$SEP$owner"
+            }
+        }
+    }
+    let fold = if kind == "workspace.filesChanged" { Fold.Changes } else { Fold.Replace }
+    Frame { text, workspace: .None, scope: .Some(key.clone()), key, fold: .Some(move fold) }
+}
+
+priv fn native_frame(move text: str) -> Frame {
+    let workspace = cn.server.opencode_wire.json.text_at(text, ["instanceId"])
+    let .Some(ws) = workspace else { return Frame { text, workspace: .None, scope: .None, key: "", fold: .None } }
+    let session = cn.server.opencode_wire.json.text_at(text, ["event", "data", "sessionID"])
+    let .Some(sid) = session else { return Frame { text, workspace: .Some(ws), scope: .None, key: "", fold: .None } }
+    let kind = cn.server.opencode_wire.json.str_or(text, ["event", "type"], "")
+    let message = cn.server.opencode_wire.json.raw_at(text, ["event", "data", "assistantMessageID"])
+    let (part, how) = match kind {
+        "session.text.delta" | "session.reasoning.delta" => ("ordinal", Option.Some(Fold.Append("delta")))
+        "session.tool.input.delta" => ("id", Option.Some(Fold.Append("delta")))
+        "session.compaction.delta" => ("", Option.Some(Fold.Append("text")))
+        "session.tool.progress" => ("id", Option.Some(Fold.Replace))
+        "session.usage.updated" => ("", Option.Some(Fold.Replace))
+        _ => ("", Option<Fold>.None)
+    }
+    let key = if part.is_empty() { kind.clone() } else { "$kind$SEP$message$SEP${cn.server.opencode_wire.json.raw_at(text, ["event", "data", part])}" }
+    let folds = !cn.server.opencode_wire.json.has(text, ["event", "durable"]) && match how {
+        .Some(.Append(field)) => cn.server.opencode_wire.json.text_at(text, ["event", "data", field.clone()]).is_some()
+        _ => true
+    }
+    let scope = "$ws$SEP$sid"
+    Frame { text, workspace: .Some(ws), scope: .Some(scope), key, fold: if folds { how } else { .None } }
+}

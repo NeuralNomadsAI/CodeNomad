@@ -1,6 +1,7 @@
 Package {
     name: "cn.server"
     deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "yaml", source: .Blood }
     ]
     ffi: Ffi {
@@ -8,7 +9,4 @@ Package {
         common: Link { c_sources: ["fs_util/native/fs.c"] }
         windows: Link { libs: ["advapi32"] }
     }
-    deps: [
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
 }

@@ -1,0 +1,400 @@
+/// Event queues bounded in bytes, one per reader of `/api/events`. A slow reader's backlog folds the
+/// messages that supersede or extend each other, then trades a workspace's native events for the
+/// resynchronization the UI runs after a reconnection: never a silent loss.
+namespace cn.server.events.hub
+
+/// Backlog one reader may hold, and all readers together.
+pub const SUBSCRIBER_BYTES: u64 = 4_194_304
+pub const RETAINED_BYTES: u64 = 33_554_432
+pub const BACKLOG: str = "Event backlog exceeded"
+pub const FOLD_BYTES: u64 = 65_536
+/// Beyond this, folded file changes collapse to one whole-directory change each.
+pub const CHANGES: u64 = 256
+
+pub enum Next {
+    Frame(str)
+    Empty
+    /// The backlog became a global resynchronization: the stream ends once it is sent.
+    Closed
+}
+
+/// Replaces `text[from..to]` of the frame when the item is sent.
+priv struct Splice { from: u64, to: u64, text: std.bytes.Bytes, parts: Vec<str> }
+
+priv struct Item {
+    frame: u64
+    bytes: u64
+    splice: Option<Splice>
+    /// Sending this item completes the resynchronization of this workspace.
+    settles: Option<str>
+}
+
+priv struct Slot { frame: Frame, refs: u64 }
+
+/// Frames shared by the queues, each held once in a reused slot. `retained` counts what the queues hold.
+priv struct Pool { slots: Vec<Slot>, free: Vec<u64>, retained: u64 }
+
+priv struct Queue {
+    id: u64
+    reference_files: bool
+    items: Vec<Item>
+    /// `items[head]` is next; earlier ones are sent.
+    head: u64
+    /// Absolute index of `items[head]`; `tails` holds absolute indices.
+    base: u64
+    bytes: u64
+    tails: Map<str, u64>
+    owed: Set<str>
+    closing: bool
+}
+
+priv struct Status { generation: u64, frame: u64 }
+
+pub struct Hub {
+    priv pool: Pool
+    priv subs: Vec<Queue>
+    priv next_sub: u64
+    /// Latest `instance.eventStatus` per workspace, replayed to new readers and closing a resynchronization.
+    priv statuses: std.OrderedMap<str, Status>
+    /// Latest set of turns waiting for a quota reset, replayed likewise.
+    priv waits: Option<u64>
+    priv ready: Vec<u64>
+}
+
+pub fn Hub.new() -> Hub {
+    Hub { pool: Pool { slots: [], free: [], retained: 0 }, subs: [], next_sub: 0, statuses: std.OrderedMap.new(), waits: .None, ready: [] }
+}
+
+priv fn Pool.add(mut p: Pool, move frame: Frame) -> u64 {
+    if (try p.free.pop()).ok() is .Some(id) {
+        p.slots[id] = Slot { frame, refs: 1 }
+        return id
+    }
+    p.slots.push(Slot { frame, refs: 1 })
+    p.slots.len() - 1
+}
+
+priv fn Pool.drop(mut p: Pool, id: u64) {
+    p.slots[id].refs -= 1
+    if p.slots[id].refs == 0 {
+        p.slots[id].frame = Frame { text: "", workspace: .None, scope: .None, key: "", fold: .None }
+        p.free.push(id)
+    }
+}
+
+/// Queues a frame, taking a reference to it.
+priv fn Queue.push(mut q: Queue, mut p: Pool, frame: u64, move settles: Option<str>) {
+    let at = q.base + q.items.len() - q.head
+    match p.slots[frame].frame.scope {
+        .Some(scope) => q.tails.insert(scope.clone(), at)
+        .None => q.tails.clear()
+    }
+    let bytes = p.slots[frame].frame.text.len()
+    p.slots[frame].refs += 1
+    p.retained += bytes
+    q.bytes += bytes
+    q.items.push(Item { frame, bytes, splice: .None, settles })
+}
+
+/// Folds `frame` into the latest queued frame of its scope when that one has the same key.
+priv fn Queue.fold(mut q: Queue, mut p: Pool, frame: u64) -> bool {
+    let .Some(scope) = p.slots[frame].frame.scope else { return false }
+    let .Some(how) = p.slots[frame].frame.fold else { return false }
+    let .Some(tail) = q.tails.get_view(scope) else { return false }
+    if tail < q.base { return false }
+    let i = q.head + tail - q.base
+    let held = q.items[i].frame
+    if p.slots[held].frame.fold.is_none() || p.slots[held].frame.key != p.slots[frame].frame.key { return false }
+    let before = q.items[i].bytes
+    let after: u64 = match how {
+        .Replace => {
+            p.slots[frame].refs += 1
+            q.items[i] = Item { frame, bytes: p.slots[frame].frame.text.len(), splice: .None, settles: .None }
+            p.drop(held)
+            q.items[i].bytes
+        }
+        .Append(field) => {
+            let keys = ["event", "data", field.clone()]
+            let .Some(more) = cn.server.opencode_wire.json.text_at(p.slots[frame].frame.text, keys) else { return false }
+            if before + p.slots[frame].frame.text.len() > FOLD_BYTES { return false }
+            if q.items[i].splice.is_none() {
+                let .Some(at) = string_end(p.slots[held].frame.text, keys) else { return false }
+                q.items[i].splice = .Some(Splice { from: at, to: at, text: std.bytes.Bytes.new(), parts: [] })
+            }
+            let .Some(s) = std.mem.take(mut q.items[i].splice) else { return false }
+            cn.server.opencode_wire.json.push_escaped(mut s.text, more)
+            let bytes = p.slots[held].frame.text.len() + s.text.len()
+            q.items[i].splice = .Some(move s)
+            bytes
+        }
+        .Changes => {
+            let .Some(more) = cn.server.opencode_wire.json.elements(p.slots[frame].frame.text, ["changes"]) else { return false }
+            if q.items[i].splice.is_none() {
+                let text: view str = p.slots[held].frame.text
+                let .Some(at) = cn.server.opencode_wire.json.span(text, ["changes"]) else { return false }
+                let .Some(parts) = cn.server.opencode_wire.json.elements(text, ["changes"]) else { return false }
+                q.items[i].splice = .Some(Splice { from: at.off, to: at.off + at.len, text: std.bytes.Bytes.new(), parts })
+            }
+            let .Some(s) = std.mem.take(mut q.items[i].splice) else { return false }
+            for change in more { if !s.parts.contains(change) { s.parts.push(change.clone()) } }
+            if s.parts.len() > CHANGES { s.parts = whole_directories(s.parts) }
+            s.text.clear()
+            s.text.push_byte('[')
+            s.text.push_str(std.text.join(s.parts, ","))
+            s.text.push_byte(']')
+            let bytes = p.slots[held].frame.text.len() + s.text.len()
+            q.items[i].splice = .Some(move s)
+            bytes
+        }
+    }
+    q.items[i].bytes = after
+    q.bytes = q.bytes + after - before
+    p.retained = p.retained + after - before
+    true
+}
+
+/// Offset of the closing quote of the string at `keys`.
+priv fn string_end(text: str, keys: [str]) -> Option<u64> {
+    let .Some(s) = cn.server.opencode_wire.json.span(text, keys) else { return .None }
+    .Some(s.off + s.len - 1)
+}
+
+priv fn whole_directories(changes: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for change in changes {
+        let whole = "{\"directory\":${cn.server.opencode_wire.json.raw_at(change, ["directory"])},\"path\":\".\"}"
+        if !out.contains(whole) { out.push(whole) }
+    }
+    out
+}
+
+/// One legal large frame may pass even beyond the reader's limit.
+priv fn Queue.over(q: Queue) -> bool {
+    if q.bytes <= SUBSCRIBER_BYTES { return false }
+    let largest: u64 = 0
+    for i in q.head..q.items.len() { largest = std.num.max(largest, q.items[i].bytes) }
+    q.bytes - largest > SUBSCRIBER_BYTES
+}
+
+/// Drops the native frames of the workspace holding the most bytes, owing it a resynchronization,
+/// until the backlog fits; what still overflows becomes a global one.
+priv fn Queue.shed(mut q: Queue, mut p: Pool, statuses: std.OrderedMap<str, Status>, shared: bool) {
+    q.tails.clear()
+    while q.over() || (shared && p.retained > RETAINED_BYTES) {
+        let native: std.OrderedMap<str, u64> = std.OrderedMap.new()
+        for i in q.head..q.items.len() {
+            if p.slots[q.items[i].frame].frame.workspace is .Some(ws) {
+                native.insert(ws.clone(), (native.get_cloned(ws) ?? 0) + q.items[i].bytes)
+            }
+        }
+        let worst = ""
+        let most: u64 = 0
+        native.for_each { ws, bytes => if bytes >= most { worst = ws.clone(); most = bytes } }
+        if native.is_empty() { break }
+        q.discard(mut p, .Some(worst.clone()))
+        q.resync(mut p, worst, statuses)
+    }
+    if q.over() || (shared && p.retained > RETAINED_BYTES) {
+        q.discard(mut p, .None)
+        q.owed.clear()
+        for ws in statuses.keys() { q.resync(mut p, ws, statuses) }
+        q.closing = true
+    }
+}
+
+/// Drops the queued frames of one workspace, or all of them.
+priv fn Queue.discard(mut q: Queue, mut p: Pool, workspace: Option<str>) {
+    let kept: Vec<Item> = []
+    let items = std.mem.replace(mut q.items, [])
+    let sent = q.head
+    q.head = 0
+    for item in move items {
+        if sent > 0 {
+            sent -= 1
+            continue
+        }
+        let drop = match workspace {
+            .Some(ws) => p.slots[item.frame].frame.workspace == Option.Some(ws.clone())
+            .None => true
+        }
+        if drop {
+            q.bytes -= item.bytes
+            p.retained -= item.bytes
+            p.drop(item.frame)
+        } else { kept.push(move item) }
+    }
+    q.items = move kept
+}
+
+/// `error`, then the workspace's current status: the UI reads the workspace again once it is connected.
+priv fn Queue.resync(mut q: Queue, mut p: Pool, workspace: str, statuses: std.OrderedMap<str, Status>) {
+    if !q.owed.insert(workspace.clone()) { return }
+    let status = statuses.get_view(workspace)
+    let generation: u64 = match status { .Some(s) => s.generation, .None => 0 }
+    let error = p.add(Frame.new(status_text(workspace, "error", generation, .Some(BACKLOG))))
+    match status {
+        .Some(s) => {
+            q.push(mut p, error, .None)
+            q.push(mut p, s.frame, .Some(workspace.clone()))
+        }
+        .None => q.push(mut p, error, .Some(workspace.clone()))
+    }
+    p.drop(error)
+}
+
+/// A workspace's connection status as the UI reads it.
+pub fn status_text(workspace: str, status: str, generation: u64, reason: Option<str>) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("type", "instance.eventStatus")
+    w.field_str("instanceId", workspace)
+    w.field_str("status", status)
+    w.field_u64("generation", generation)
+    if reason is .Some(r) { w.field_str("reason", r) }
+    w.end_object()
+    (move w).finish()
+}
+
+/// Registers a reader, which first receives every workspace's status and the quota waits.
+pub fn Hub.subscribe(mut h: Hub, reference_files: bool) -> u64 {
+    let id = h.next_sub
+    h.next_sub += 1
+    let q = Queue { id, reference_files, items: [], head: 0, base: 0, bytes: 0, tails: Map.new(), owed: Set.new(), closing: false }
+    for s in h.statuses.values() { q.push(mut h.pool, s.frame, .None) }
+    if h.waits is .Some(f) { q.push(mut h.pool, f, .None) }
+    if q.bytes > 0 { h.ready.push(id) }
+    h.subs.push(move q)
+    h.trim()
+    id
+}
+
+pub fn Hub.unsubscribe(mut h: Hub, id: u64) {
+    let .Some(i) = h.subs.find_index({ q => q.id == id }) else { return }
+    h.subs[i].discard(mut h.pool, .None)
+    let _ = h.subs.remove(i) catch { NotFound {} => return }
+}
+
+pub fn Hub.has_subscribers(h: Hub) -> bool { !h.subs.is_empty() }
+
+/// Whether some reader takes attachments as references.
+pub fn Hub.wants_references(h: Hub) -> bool { h.subs.any({ q => q.reference_files }) }
+
+/// Bytes queued for all readers.
+pub fn Hub.retained(h: Hub) -> u64 { h.pool.retained }
+
+/// Readers that received something since the last call: the caller wakes them.
+pub fn Hub.take_ready(mut h: Hub) -> Vec<u64> { std.mem.replace(mut h.ready, []) }
+
+/// Publishes one line of JSON.
+pub fn Hub.publish(mut h: Hub, move text: str) {
+    let kind = cn.server.opencode_wire.json.str_or(text, ["type"], "")
+    let is_status = kind == "instance.eventStatus"
+    let is_waits = kind == "storage.stateChanged" && cn.server.opencode_wire.json.str_or(text, ["owner"], "") == "quotaWaits"
+    if h.subs.is_empty() && !is_status && !is_waits { return }
+    let frame = h.pool.add(Frame.new(move text))
+    if is_waits {
+        h.pool.slots[frame].refs += 1
+        if h.waits is .Some(old) { h.pool.drop(old) }
+        h.waits = .Some(frame)
+    }
+    if is_status { h.remember_status(frame) }
+    h.deliver(frame, .None, false)
+    h.pool.drop(frame)
+}
+
+/// Publishes a native event. `referenced` is the event for readers that take attachments as
+/// references. `only_references` marks an event that already carries references: the other readers
+/// cannot use it, so they resynchronize and reconnect.
+pub fn Hub.publish_event(mut h: Hub, workspace: str, event: str, referenced: Option<str>, only_references: bool) {
+    if h.subs.is_empty() { return }
+    let frame = h.pool.add(Frame.new(event_text(workspace, event)))
+    let other: Option<u64> = match referenced {
+        .Some(e) => .Some(h.pool.add(Frame.new(event_text(workspace, e))))
+        .None => .None
+    }
+    h.deliver(frame, other, only_references)
+    h.pool.drop(frame)
+    if other is .Some(f) { h.pool.drop(f) }
+}
+
+priv fn Hub.remember_status(mut h: Hub, frame: u64) {
+    let text = h.pool.slots[frame].frame.text.clone()
+    let .Some(ws) = cn.server.opencode_wire.json.text_at(text, ["instanceId"]) else { return }
+    if h.statuses.get_view(ws) is .Some(old) { h.pool.drop(old.frame) }
+    let reason = cn.server.opencode_wire.json.str_or(text, ["reason"], "")
+    if cn.server.opencode_wire.json.str_or(text, ["status"], "") == "disconnected" && (reason == "workspace stopped" || reason == "workspace error") {
+        let _ = h.statuses.remove(ws)
+        return
+    }
+    h.pool.slots[frame].refs += 1
+    let generation = cn.server.opencode_wire.json.u64_at(text, ["generation"]) ?? 0
+    h.statuses.insert(ws, Status { generation, frame })
+}
+
+priv fn Hub.deliver(mut h: Hub, plain: u64, referenced: Option<u64>, only_references: bool) {
+    for i in 0..h.subs.len() {
+        if h.subs[i].closing { continue }
+        h.ready.push(h.subs[i].id)
+        let frame = if h.subs[i].reference_files { referenced ?? plain } else { plain }
+        if only_references && !h.subs[i].reference_files {
+            if h.pool.slots[frame].frame.workspace.clone() is .Some(ws) { h.subs[i].resync(mut h.pool, ws, h.statuses) }
+            h.subs[i].closing = true
+            continue
+        }
+        if !h.subs[i].fold(mut h.pool, frame) { h.subs[i].push(mut h.pool, frame, .None) }
+        if h.subs[i].over() { h.subs[i].shed(mut h.pool, h.statuses, false) }
+    }
+    h.trim()
+}
+
+/// Sheds the largest backlogs until all readers fit the shared budget.
+priv fn Hub.trim(mut h: Hub) {
+    while h.pool.retained > RETAINED_BYTES {
+        let worst: Option<u64> = .None
+        let most: u64 = 0
+        for i in 0..h.subs.len() {
+            if !h.subs[i].closing && h.subs[i].bytes > 0 && h.subs[i].bytes >= most {
+                worst = .Some(i)
+                most = h.subs[i].bytes
+            }
+        }
+        let .Some(i) = worst else { break }
+        h.subs[i].shed(mut h.pool, h.statuses, true)
+        h.ready.push(h.subs[i].id)
+    }
+}
+
+/// The reader's next message. An unknown reader's stream is over.
+pub fn Hub.pop(mut h: Hub, id: u64) -> Next {
+    let .Some(i) = h.subs.find_index({ q => q.id == id }) else { return .Closed }
+    if h.subs[i].head == h.subs[i].items.len() { return if h.subs[i].closing { .Closed } else { .Empty } }
+    let at = h.subs[i].head
+    let item = std.mem.replace(mut h.subs[i].items[at], Item { frame: 0, bytes: 0, splice: .None, settles: .None })
+    if h.pool.slots[item.frame].frame.scope is .Some(scope) {
+        if h.subs[i].tails.get_cloned(scope) == Option.Some(h.subs[i].base) { let _ = h.subs[i].tails.remove(scope) }
+    }
+    h.subs[i].head += 1
+    h.subs[i].base += 1
+    h.subs[i].bytes -= item.bytes
+    h.pool.retained -= item.bytes
+    if item.settles is .Some(ws) { let _ = h.subs[i].owed.remove(ws) }
+    if h.subs[i].head == h.subs[i].items.len() {
+        h.subs[i].tails.clear()
+        h.subs[i].items.clear()
+        h.subs[i].head = 0
+    } else if at >= 1024 && at * 2 >= h.subs[i].items.len() {
+        h.subs[i].discard(mut h.pool, .Some(""))
+    }
+    let text = h.pool.slots[item.frame].frame.text.clone()
+    h.pool.drop(item.frame)
+    match item.splice {
+        .Some(s) => {
+            let out = std.bytes.Bytes.with_capacity(text.len() + s.text.len())
+            out.push_str(text[0..s.from])
+            out.push_bytes(s.text)
+            out.push_str(text[s.to..])
+            .Frame((move out).into_str_lossy())
+        }
+        .None => .Frame(text)
+    }
+}

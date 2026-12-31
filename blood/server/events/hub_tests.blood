@@ -1,0 +1,185 @@
+namespace cn.server.events.hub
+
+priv const WS: str = "11111111-1111-1111-1111-111111111111"
+priv const OTHER: str = "22222222-2222-2222-2222-222222222222"
+
+priv fn native(ws: str, kind: str, data: str) -> str { event_text(ws, "{\"type\":\"$kind\",\"data\":{$data}}") }
+priv fn delta(session: str, ordinal: u64, text: str) -> str {
+    native(WS, "session.text.delta", "\"sessionID\":\"$session\",\"assistantMessageID\":\"msg_1\",\"ordinal\":$ordinal,\"delta\":${std.json.encode(text)}")
+}
+priv fn status(s: str) -> str { status_text(WS, s, 3, .None) }
+priv fn changed(owner: str, value: str) -> str { "{\"type\":\"storage.stateChanged\",\"owner\":\"$owner\",\"value\":$value}" }
+
+priv fn usage(n: str) -> str { native(WS, "session.usage.updated", "\"sessionID\":\"ses_a\",\"cost\":$n") }
+priv fn stored(n: str) -> str { "{\"type\":\"storage.configChanged\",\"owner\":\"ui\",\"value\":{\"n\":$n}}" }
+priv fn files(paths: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for p in paths { parts.push("{\"directory\":\"/w\",\"path\":\"$p\"}") }
+    "{\"type\":\"workspace.filesChanged\",\"workspaceId\":\"w\",\"changes\":[${std.text.join(parts, ",")}]}"
+}
+
+priv fn drain(mut h: Hub, id: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    while h.pop(id) is .Frame(text) { out.push(text) }
+    out
+}
+priv fn get(text: str, keys: [str]) -> str { cn.server.opencode_wire.json.str_or(text, keys, "") }
+priv fn deltas(frames: Vec<str>, session: str) -> str {
+    let out = ""
+    for f in frames {
+        if get(f, ["event", "data", "sessionID"]) == session { out.push(get(f, ["event", "data", "delta"])) }
+    }
+    out
+}
+
+priv fn pending(sent: Vec<str>) -> Vec<str> {
+    let h = Hub.new()
+    let sub = h.subscribe(false)
+    for m in sent { h.publish(m.clone()) }
+    drain(mut h, sub)
+}
+
+test "only a whole owner's state supersedes the previous one" {
+    let (a, b) = (changed("panelScriptNotes", "{\"id\":\"panel.a\"}"), changed("panelScriptNotes", "{\"id\":\"panel.b\"}"))
+    assert pending([a.clone(), b.clone(), a.clone()]) == [a, b]
+    let (p, q) = (changed("panelPluginData", "{\"pluginId\":\"a\",\"scope\":\"global\"}"), changed("panelPluginData", "{\"pluginId\":\"a\",\"scope\":\"session\"}"))
+    assert pending([p.clone(), q.clone()]) == [p, q]
+    assert pending([changed("ui", "{\"n\":1}"), changed("ui", "{\"n\":2}")]) == [changed("ui", "{\"n\":2}")]
+}
+
+test "a reader that keeps up receives every frame unchanged" {
+    let h = Hub.new()
+    let sub = h.subscribe(false)
+    for i in 0..3 {
+        h.publish(delta("ses_a", 0, "$i"))
+        assert drain(mut h, sub) == [delta("ses_a", 0, "$i")]
+    }
+    assert h.retained() == 0
+}
+
+test "a slow reader folds deltas without crossing other events of the session" {
+    let h = Hub.new()
+    let (slow, fast) = (h.subscribe(false), h.subscribe(false))
+    let ended = native(WS, "session.text.ended", "\"sessionID\":\"ses_a\",\"assistantMessageID\":\"msg_1\",\"ordinal\":0,\"text\":\"abcd\"")
+    for m in [delta("ses_a", 0, "a"), delta("ses_b", 0, "x"), delta("ses_a", 0, "b\n\"q\""), delta("ses_a", 1, "c"), ended, delta("ses_a", 0, "d")] {
+        h.publish(m.clone())
+        assert drain(mut h, fast) == [m.clone()]
+    }
+    let got = drain(mut h, slow)
+    assert got.len() == 5
+    assert get(got[0], ["event", "data", "delta"]) == "ab\n\"q\""
+    assert get(got[3], ["event", "type"]) == "session.text.ended"
+    assert deltas(got, "ses_a") == "ab\n\"q\"cd"
+    assert deltas(got, "ses_b") == "x"
+    assert h.retained() == 0
+}
+
+test "folded items stay within their limit and lose nothing" {
+    let h = Hub.new()
+    let sub = h.subscribe(false)
+    let chunk = std.text.repeat("a", 2048)
+    for _ in 0..40 { h.publish(delta("ses_a", 0, chunk)) }
+    let got = drain(mut h, sub)
+    assert got.len() >= 2
+    for f in got { assert f.len() <= FOLD_BYTES }
+    assert deltas(got, "ses_a") == std.text.repeat(chunk, 40)
+    assert h.retained() == 0
+}
+
+test "durable events and events without text are never folded" {
+    let durable = event_text(WS, "{\"type\":\"session.usage.updated\",\"durable\":{},\"data\":{\"sessionID\":\"ses_a\"}}")
+    assert pending([durable.clone(), durable.clone()]).len() == 2
+    let empty = native(WS, "session.text.delta", "\"sessionID\":\"ses_a\"")
+    assert pending([empty.clone(), empty.clone()]).len() == 2
+}
+
+test "state events keep the latest and a status is a barrier" {
+    let got = pending([usage("1"), stored("1"), usage("2"), stored("2"), status("error"), status("connected"), stored("3")])
+    assert got == [usage("2"), stored("2"), status("error"), status("connected"), stored("3")]
+}
+
+test "file changes fold into a union, then whole directories" {
+    assert pending([files(["a", "b"]), files(["b", "c"])]) == [files(["a", "b", "c"])]
+    let many: Vec<str> = []
+    for i in 0..CHANGES + 1 { many.push("$i") }
+    assert pending([files(["a"]), files(many)]) == [files(["."])]
+}
+
+test "overflow trades the heaviest workspace for one resynchronization" {
+    let h = Hub.new()
+    h.publish(status("connected"))
+    let sub = h.subscribe(false)
+    h.publish(native(OTHER, "session.text.started", "\"sessionID\":\"ses_b\""))
+    let pad = std.text.repeat("x", 65_536)
+    for i in 0..SUBSCRIBER_BYTES / 65_536 + 8 {
+        h.publish(native(WS, "session.text.started", "\"sessionID\":\"ses_a\",\"n\":$i,\"pad\":\"$pad\""))
+    }
+    h.publish("{\"type\":\"memory.changed\"}")
+    let got = drain(mut h, sub)
+    assert got[0] == status("connected") && get(got[1], ["instanceId"]) == OTHER
+    assert got[2] == status_text(WS, "error", 3, .Some(BACKLOG)) && got[3] == status("connected")
+    let errors: u64 = 0
+    for f in got { if get(f, ["status"]) == "error" { errors += 1 } }
+    assert errors == 1
+    assert got[got.len() - 1] == "{\"type\":\"memory.changed\"}"
+    assert h.retained() == 0
+}
+
+test "an overflow no workspace explains resynchronizes all of them and closes" {
+    let h = Hub.new()
+    h.publish(status("connected"))
+    let sub = h.subscribe(false)
+    assert drain(mut h, sub) == [status("connected")]
+    let pad = std.text.repeat("y", 262_144)
+    for i in 0..SUBSCRIBER_BYTES / 262_144 + 4 { h.publish("{\"type\":\"workspace.created\",\"workspace\":{\"id\":$i,\"pad\":\"$pad\"}}") }
+    assert drain(mut h, sub) == [status_text(WS, "error", 3, .Some(BACKLOG)), status("connected")]
+    assert h.pop(sub) is .Closed
+    h.unsubscribe(sub)
+    assert h.retained() == 0 && !h.has_subscribers()
+}
+
+test "statuses and quota waits replay to new readers until the workspace stops" {
+    let h = Hub.new()
+    h.publish(status("connecting"))
+    h.publish(status("connected"))
+    h.publish(changed("quotaWaits", "{\"ses_a\":{\"at\":1}}"))
+    h.publish(changed("quotaWaits", "{}"))
+    let first = h.subscribe(false)
+    assert drain(mut h, first) == [status("connected"), changed("quotaWaits", "{}")]
+    h.publish(status_text(WS, "disconnected", 3, .Some("workspace stopped")))
+    let second = h.subscribe(false)
+    assert drain(mut h, second) == [changed("quotaWaits", "{}")]
+}
+
+test "the shared budget sheds slow queues without disturbing a fast one" {
+    let h = Hub.new()
+    h.publish(status("connected"))
+    let slow: Vec<u64> = []
+    for _ in 0..16 { slow.push(h.subscribe(false)) }
+    let fast = h.subscribe(false)
+    assert drain(mut h, fast) == [status("connected")]
+    let pad = std.text.repeat("x", 262_144)
+    for i in 0..16 {
+        let m = native(WS, "session.text.started", "\"sessionID\":\"ses_a\",\"n\":$i,\"pad\":\"$pad\"")
+        h.publish(m.clone())
+        assert h.retained() <= RETAINED_BYTES
+        assert drain(mut h, fast) == [m]
+    }
+    let resynced = false
+    for s in slow { for f in drain(mut h, s) { if get(f, ["reason"]) == BACKLOG { resynced = true } } }
+    assert resynced
+}
+
+test "attachments go by reference only to readers that take them" {
+    let h = Hub.new()
+    let (legacy, references) = (h.subscribe(false), h.subscribe(true))
+    assert h.wants_references()
+    h.publish_event(WS, "{\"type\":\"t\",\"full\":1}", .Some("{\"type\":\"t\"}"), false)
+    assert drain(mut h, legacy) == [event_text(WS, "{\"type\":\"t\",\"full\":1}")]
+    assert drain(mut h, references) == [event_text(WS, "{\"type\":\"t\"}")]
+    // An event that never had the attachment ends the readers that need it.
+    h.publish_event(WS, "{\"type\":\"t\"}", .None, true)
+    assert drain(mut h, references) == [event_text(WS, "{\"type\":\"t\"}")]
+    assert get(drain(mut h, legacy)[0], ["reason"]) == BACKLOG
+    assert h.pop(legacy) is .Closed
+}

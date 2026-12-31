@@ -1,0 +1,64 @@
+/// Reads JSON text by path without building a tree; whatever is missing or malformed is absent.
+namespace cn.server.opencode_wire.json
+
+@derive(Copy)
+pub struct Span { pub off: u64, pub len: u64 }
+
+/// Where the source of the value at `keys` is, without the blanks around it.
+pub fn span(text: [u8], keys: [str]) -> Option<Span> {
+    let from = std.json.skip_ws(text, 0)
+    let to = text.len()
+    for k in keys {
+        let c = std.json.Cursor.new(text[from..to])
+        let .Some(v) = c.get_field(k) catch { std.json.Bad { .. } => .None } else { return .None }
+        let len = (v.raw() catch { std.json.Bad { .. } => return .None }).len()
+        from += std.json.skip_ws(text[from..to], v.offset())
+        to = from + len
+    }
+    .Some(Span { off: from, len: to - from })
+}
+
+pub fn has(text: [u8], keys: [str]) -> bool { span(text, keys).is_some() }
+
+/// The source of the value at `keys`, `null` when absent.
+pub fn raw_at(text: [u8], keys: [str]) -> str {
+    let .Some(s) = span(text, keys) else { return "null" }
+    std.text.from_utf8_lossy(text[s.off..s.off + s.len])
+}
+
+/// The string at `keys`; absent when it is another kind of value.
+pub fn text_at(text: [u8], keys: [str]) -> Option<str> {
+    let .Some(s) = span(text, keys) else { return .None }
+    .Some(std.json.Cursor.new(text[s.off..s.off + s.len]).as_str() catch { std.json.Bad { .. } => return .None })
+}
+
+pub fn str_or(text: [u8], keys: [str], fallback: str) -> str {
+    match text_at(text, keys) { .Some(s) => s, .None => fallback.clone() }
+}
+
+pub fn u64_at(text: [u8], keys: [str]) -> Option<u64> {
+    let .Some(s) = span(text, keys) else { return .None }
+    .Some(std.json.Cursor.new(text[s.off..s.off + s.len]).as_u64() catch { std.json.Bad { .. } => return .None })
+}
+
+/// The sources of the elements of the array at `keys`.
+pub fn elements(text: [u8], keys: [str]) -> Option<Vec<str>> {
+    let .Some(s) = span(text, keys) else { return .None }
+    let c = std.json.Cursor.new(text[s.off..s.off + s.len])
+    let kind = c.kind() catch { std.json.Bad { .. } => return .None }
+    if kind != std.json.Kind.Array { return .None }
+    let out: Vec<str> = []
+    while (c.next_elem() catch { std.json.Bad { .. } => return .None }) is .Some(e) {
+        out.push(std.text.from_utf8_lossy(e.raw() catch { std.json.Bad { .. } => return .None }))
+    }
+    .Some(out)
+}
+
+/// `s` as a JSON string, quotes included.
+pub fn quoted(s: str) -> str { std.json.encode(s) }
+
+/// The characters of `s` inside a JSON string, without its quotes.
+pub fn push_escaped(mut out: std.bytes.Bytes, s: str) {
+    let q = std.json.encode(s)
+    out.push_str_range(q, 1, q.len() - 2)
+}
