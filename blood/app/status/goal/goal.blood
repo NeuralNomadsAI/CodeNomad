@@ -1,0 +1,187 @@
+/// The session's goal, and pausing, resuming or clearing it.
+namespace cn.app.status.goal
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Active, Paused, Complete }
+
+pub struct Goal {
+    id: str
+    objective: str
+    reason: str = ""
+    phase: Phase
+    rounds: u64 = 0
+    max_rounds: u64 = 0
+}
+
+pub struct State {
+    goal: Option<Goal> = .None
+    unsupported: bool = false
+    reading: bool = false
+    /// A change arrived while reading: that answer is already old.
+    dirty: bool = false
+    pending: bool = false
+}
+
+pub enum Msg {
+    Read
+    /// `.None`: the session has no goal.
+    Snapshot { goal: Option<Goal> }
+    Unsupported
+    Unavailable
+    Command { name: str }
+    Sent { error: Option<str> }
+}
+
+pub enum Job {
+    Read { session: str }
+    Command { session: str, name: str }
+}
+
+/// Nothing to show without a goal.
+pub fn visible(s: State) -> bool { s.goal is .Some(_) && !s.unsupported }
+
+pub fn update(mut s: State, cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Snapshot { goal } => {
+            s.reading = false
+            if s.dirty { return read(mut s, t, mut fx) }
+            s.goal = goal
+            s.unsupported = false
+        }
+        .Unsupported => {
+            s.reading = false
+            s.unsupported = true
+            s.goal = .None
+        }
+        .Unavailable => {
+            s.reading = false
+            if s.dirty { read(mut s, t, mut fx) }
+        }
+        .Command { name } => {
+            if s.pending || !allows(s, name) { return }
+            s.pending = true
+            fx.run(.Command { session: t.session.clone(), name })
+        }
+        .Sent { error } => {
+            s.pending = false
+            if error is .Some(why) {
+                fx.act(.Notify { text: if why.is_empty() { cx.theme.tr("instanceShell.goal.error").to_owned() } else { why.clone() } })
+            }
+            read(mut s, t, mut fx)
+        }
+    }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if t.session.starts_with("ses_cn_schedule_") { return }
+    if s.reading {
+        s.dirty = true
+        return
+    }
+    s.reading = true
+    s.dirty = false
+    fx.run(.Read { session: t.session.clone() })
+}
+
+pub fn allows(s: State, name: str) -> bool {
+    let .Some(g) = s.goal else { return false }
+    match name {
+        "pause" => g.phase == .Active
+        "resume" => g.phase == .Paused
+        "clear" => true
+        _ => false
+    }
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) { read(mut s, t, mut fx) }
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, props: std.json.Value, _shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if name == "rpc.opencode.goal.changed" && cn.client.str_at(props, "sessionID") is .Some(id) && id == t.session { read(mut s, t, mut fx) }
+}
+
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
+    let .Some(g) = s.goal else { return .None }
+    .Some(cx.theme.tr(phase_key(g.phase)).to_owned())
+}
+
+priv fn phase_key(p: Phase) -> str {
+    match p {
+        .Active => "instanceShell.goal.status.active"
+        .Paused => "instanceShell.goal.status.paused"
+        .Complete => "instanceShell.goal.status.complete"
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(g) = s.goal else { return }
+    let muted = cn.app.status.muted(cx, mut v)
+    v.text_box("objective", g.objective, .Fill, .Hug, cn.app.status.label(cx, mut v))
+    if !g.reason.is_empty() { v.text_box("reason", g.reason, .Fill, .Hug, muted) }
+    let rounds = cx.theme.fill("instanceShell.goal.rounds", [("rounds", "${g.rounds}"), ("maxRounds", "${g.max_rounds}")])
+    v.text("state", "${cx.theme.tr(phase_key(g.phase))} · $rounds", muted)
+    v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
+        for name in ["pause", "resume", "clear"] {
+            if name != "clear" && !allows(s, name) { continue }
+            cn.app.status.button(cx, mut v, name, cx.theme.tr("instanceShell.goal.actions.$name"), !s.pending, .Command { name: name.clone() })
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { session } => tell(try {
+            let r = cn.client.get(b.api("sessions/${cn.client.seg(session)}/goal")).max(524_288).timeout(10_000)
+            parse(cn.client.ask_json(b, r)?)
+        } catch { _ => .Unavailable })
+        .Command { session, name } => {
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.key("name")
+            w.string("goal")
+            w.key("text")
+            w.string(name)
+            w.key("delivery")
+            w.string("steer")
+            w.end_object()
+            let r = cn.client.post(b.instance("session/${cn.client.seg(session)}/command")).json(w.finish())
+            let error: Option<str> = try { let _ = cn.client.ask(b, r)?; .None } catch { e => .Some(e.message() ?? "") }
+            tell(.Sent { error })
+        }
+    }
+}
+
+pub fn parse(v: std.json.Value) -> Msg {
+    match cn.client.str_at(v, "status") ?? "" {
+        "unsupported" => .Unsupported
+        "goal" => {
+            let .Some(g) = v.get_view("goal") else { return .Unavailable }
+            if g.is_null() { return .Snapshot { goal: .None } }
+            let id = cn.client.str_at(g, "id") ?? ""
+            let objective = cn.client.str_at(g, "objective") ?? ""
+            let reason = cn.client.str_at(g, "reason") ?? ""
+            let phase: Phase = match cn.client.str_at(g, "status") ?? "" {
+                "active" => .Active
+                "paused" => .Paused
+                "complete" => .Complete
+                _ => return .Unavailable
+            }
+            let .Some(rounds) = cn.client.u64_at(g, "rounds") else { return .Unavailable }
+            let .Some(max_rounds) = cn.client.u64_at(g, "maxRounds") else { return .Unavailable }
+            if id.is_empty() || id.len() > 256 || objective.len() > 65_536 || reason.len() > 16_384 { return .Unavailable }
+            .Snapshot { goal: .Some(Goal { id: id.to_owned(), objective: objective.to_owned(), reason: reason.to_owned(), phase, rounds, max_rounds }) }
+        }
+        _ => .Unavailable
+    }
+}
+
+test "a goal offers only what its state allows, and an odd reply keeps what is shown" {
+    let reply = r#"{"status":"goal","goal":{"id":"g","objective":"o","status":"paused","rounds":3,"maxRounds":9,"updatedAt":1}}"#
+    let .Snapshot { goal } = parse(std.json.Value.parse(reply)?) else { std.test.fail_msg("no snapshot"); return }
+    let s = State { goal }
+    assert allows(s, "resume") && allows(s, "clear") && !allows(s, "pause")
+    for bad in [r#"{"status":"goal"}"#, r#"{}"#, r#"{"status":"goal","goal":{"id":"g","status":"odd"}}"#] {
+        assert parse(std.json.Value.parse(bad)?) is .Unavailable
+    }
+    assert parse(std.json.Value.parse(r#"{"status":"goal","goal":null}"#)?) is .Snapshot { .. }
+}

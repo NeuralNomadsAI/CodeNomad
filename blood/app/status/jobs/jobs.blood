@@ -1,0 +1,334 @@
+/// The session's background jobs that aren't shells: subagents, images, videos and Code Mode.
+namespace cn.app.status.jobs
+
+const PAGE: u64 = 32
+const MAX_JOBS: u64 = 256
+const MAX_BYTES: u64 = 2_097_152
+/// Events closer together than this are answered by one read.
+const COALESCE_MS: i64 = 250
+
+@derive(Copy, Eq, Show)
+pub enum Status { Running, Error, Cancelled, Completed }
+
+pub struct Row {
+    id: str
+    kind: str
+    status: Status
+    title: str = ""
+    started: u64 = 0
+    progress: Option<f64> = .None
+    total: Option<f64> = .None
+    eta: Option<f64> = .None
+    phase: str = ""
+    message: str = ""
+}
+
+/// Why the last read failed, when the rows can't say it.
+@derive(Copy, Eq, Show)
+pub enum Problem { Unauthorized, Forbidden, Unsupported, SessionGone, TooLarge, Failed }
+
+pub struct State {
+    rows: Option<Vec<Row>> = .None
+    problem: Option<Problem> = .None
+    reading: bool = false
+    /// Something changed while the last read was on its way.
+    stale: bool = false
+    can_cancel: bool = false
+    stopping: Vec<str> = []
+    stop_failed: Vec<str> = []
+    page: u64 = 0
+}
+
+pub enum Msg {
+    Read
+    Rows { rows: Vec<Row>, can_cancel: bool }
+    Failed { why: Problem }
+    Page { page: u64 }
+    Stop { id: str }
+    Stopped { id: str, why: Option<Problem> }
+}
+
+pub enum Job {
+    Read { session: str }
+    Stop { session: str, id: str }
+}
+
+pub fn visible(s: State) -> bool { !(s.problem is .Some(.Unsupported)) }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Rows { rows, can_cancel } => {
+            s.reading = false
+            s.problem = .None
+            s.can_cancel = can_cancel
+            s.stop_failed.retain { id => rows.any { r => r.id == id && r.status == .Running } }
+            s.page = std.num.min<u64>(s.page, pages(rows.len()) - 1)
+            s.rows = .Some(rows)
+            again(mut s, mut fx)
+        }
+        .Failed { why } => {
+            s.reading = false
+            s.problem = .Some(why)
+            if why != .Failed { s.rows = .None }
+            again(mut s, mut fx)
+        }
+        .Page { page } => s.page = page
+        .Stop { id } => {
+            if !s.can_cancel || s.stopping.contains(id) { return }
+            s.stop_failed.retain { x => x != id }
+            s.stopping.push(id.clone())
+            fx.run(.Stop { session: t.session.clone(), id })
+        }
+        .Stopped { id, why } => {
+            s.stopping.retain { x => x != id }
+            match why {
+                .Some(.Unauthorized) => {
+                    s.problem = .Some(.Unauthorized)
+                    s.rows = .None
+                    return
+                }
+                .Some(_) => s.stop_failed.push(id)
+                .None => ()
+            }
+            read(mut s, t, mut fx)
+        }
+    }
+}
+
+priv fn again(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.stale { fx.after(COALESCE_MS, .Read) }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if t.session.starts_with("ses_cn_schedule_") { return }
+    if s.reading {
+        s.stale = true
+        return
+    }
+    s.reading = true
+    s.stale = false
+    fx.run(.Read { session: t.session.clone() })
+}
+
+/// Shown, or shown again after a reconnection.
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.problem is .Some(.Unsupported) { s.problem = .None }
+    read(mut s, t, mut fx)
+}
+
+/// A change the server announced. Hidden sections drop what they hold instead of reading.
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if name != "experimental.job.updated" && name != "session.jobsChanged" { return }
+    if !(cn.client.str_at(props, "sessionID") is .Some(id) && id == t.session) { return }
+    if shown { read(mut s, t, mut fx) } else {
+        s.rows = .None
+        s.page = 0
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
+    let .Some(rows) = s.rows else { return .None }
+    if rows.is_empty() { return .None }
+    let running = rows.count { r => r.status == .Running }
+    let total = rows.len()
+    .Some(if running == 0 { "$total" } else if running == total {
+        cx.theme.fill("jobStatus.summary.running", [("count", "$running")])
+    } else {
+        cx.theme.fill("jobStatus.summary.runningOfTotal", [("running", "$running"), ("total", "$total")])
+    })
+}
+
+priv fn pages(n: u64) -> u64 { std.num.max<u64>(1, (n + PAGE - 1) / PAGE) }
+
+priv fn error_key(why: Problem) -> str {
+    match why {
+        .Unauthorized => "jobStatus.error.unauthorized"
+        .Forbidden => "jobStatus.error.forbidden"
+        .SessionGone => "jobStatus.error.sessionUnavailable"
+        .TooLarge => "jobStatus.error.tooLarge"
+        .Unsupported | .Failed => "jobStatus.error.load"
+    }
+}
+
+/// The bar and its label, only when the numbers really say how far the job is.
+pub fn progress(r: Row) -> Option<(f32, str)> {
+    let .Some(current) = r.progress else { return .None }
+    if !(current >= 0.0) { return .None }
+    if r.total is .Some(total) {
+        if !(total > 0.0) { return .None }
+        let ratio = std.num.clamp<f64>(current / total, 0.0, 1.0)
+        let pct = (ratio * 100.0).round().to_u64()
+        let counted = total > 1.0 && total != 100.0 && current == current.floor() && total == total.floor()
+        let label = if counted { "${current.to_u64()}/${total.to_u64()} · $pct%" } else { "$pct%" }
+        return .Some((ratio.to_f32(), label))
+    }
+    if current > 1.0 { return .None }
+    .Some((current.to_f32(), "${(current * 100.0).round().to_u64()}%"))
+}
+
+pub fn eta(r: Row, cx: cn.app.Cx) -> Option<str> {
+    if r.status != .Running { return .None }
+    let .Some(seconds) = r.eta else { return .None }
+    if !(seconds >= 0.0) { return .None }
+    if seconds < 1.0 { return .Some(cx.theme.tr("jobStatus.eta.lessThanSecond").to_owned()) }
+    let n = seconds.round().to_u64()
+    .Some(if n < 60 {
+        cx.theme.fill("jobStatus.eta.seconds", [("seconds", "$n")])
+    } else if n < 3600 {
+        if n % 60 == 0 { cx.theme.fill("jobStatus.eta.minutes", [("minutes", "${n / 60}")]) } else {
+            cx.theme.fill("jobStatus.eta.minutesSeconds", [("minutes", "${n / 60}"), ("seconds", "${n % 60}")])
+        }
+    } else {
+        cx.theme.fill("jobStatus.eta.hoursMinutes", [("hours", "${n / 3600}"), ("minutes", "${n % 3600 / 60}")])
+    })
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    let bad = cn.app.status.warn(cx, mut v)
+    if s.problem is .Some(why) {
+        v.text_box("error", cx.theme.tr(error_key(why)), .Fill, .Hug, bad)
+        cn.app.status.button(cx, mut v, "retry", cx.theme.tr("jobStatus.retry"), !s.reading, .Read)
+    }
+    let .Some(rows) = s.rows else {
+        if s.reading { v.text("loading", cx.theme.tr("jobStatus.loading"), muted) }
+        return
+    }
+    if rows.is_empty() {
+        v.text("empty", cx.theme.tr("jobStatus.empty"), muted)
+        return
+    }
+    let start = s.page * PAGE
+    for i in start..std.num.min<u64>(start + PAGE, rows.len()) {
+        let r: view Row = rows[i]
+        v.col(r.id, ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+            v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                let kind = cx.theme.tr("jobStatus.kind.${r.kind}")
+                let title = if r.title.is_empty() { kind.to_owned() } else { r.title.clone() }
+                v.text_box("title", title, .Fill, .Hug, label)
+                if r.status == .Running && s.can_cancel {
+                    cn.app.status.button(cx, mut v, "stop", cx.theme.tr("messageBlock.tool.stop.label"), !s.stopping.contains(r.id), .Stop { id: r.id.clone() })
+                }
+            }
+            let state = match r.status {
+                .Running => "jobStatus.status.running"
+                .Completed => "jobStatus.status.completed"
+                .Error => "jobStatus.status.error"
+                .Cancelled => "jobStatus.status.cancelled"
+            }
+            let line = "${cx.theme.tr("jobStatus.kind.${r.kind}")} · ${cx.theme.tr(state)}"
+            if eta(r, cx) is .Some(left) {
+                line.push(" · ")
+                line.push(left)
+            }
+            v.text_box("state", line, .Fill, .Hug, muted)
+            if !r.phase.is_empty() || !r.message.is_empty() {
+                let detail = if r.message.is_empty() || std.text.eq_ignore_ascii_case(r.phase, r.message) { r.phase.clone() } else if r.phase.is_empty() { r.message.clone() } else { "${r.phase} · ${r.message}" }
+                v.text_box("detail", detail, .Fill, .Hug, muted)
+            }
+            if progress(r) is .Some(bar) { cn.app.status.meter(cx, mut v, "bar", bar.0, bar.1) }
+            if s.stop_failed.contains(r.id) { v.text("stop-failed", cx.theme.tr("jobStatus.error.stop"), bad) }
+        }
+    }
+    let count = pages(rows.len())
+    if count > 1 {
+        v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.app.status.button(cx, mut v, "previous", "‹", s.page > 0, .Page { page: if s.page > 0 { s.page - 1 } else { 0 } })
+            v.text("page", "${s.page + 1} / $count", muted)
+            cn.app.status.button(cx, mut v, "next", "›", s.page + 1 < count, .Page { page: s.page + 1 })
+        }
+    }
+}
+
+// ---------------------------------------------------------------- requests
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { session } => tell(try {
+            let (rows, can_cancel) = list(b, session)?
+            .Rows { rows, can_cancel }
+        } catch { e => .Failed { why: problem(e) } })
+        .Stop { session, id } => {
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.key("id")
+            w.string(id)
+            w.end_object()
+            let r = cn.client.post(b.api("sessions/${cn.client.seg(session)}/jobs/cancel")).json(w.finish())
+            let why: Option<Problem> = try { let _ = cn.client.ask(b, r)?; .None } catch { e => .Some(problem(e)) }
+            tell(.Stopped { id, why })
+        }
+    }
+}
+
+priv fn problem(e: cn.client.Error) -> Problem {
+    match e.status() {
+        401 => .Unauthorized
+        403 => .Forbidden
+        413 => .TooLarge
+        404 => if e.message() is .Some(m) && m == "Session not found" { .SessionGone } else if e.message() is .Some(m) && m == "Workspace not found" { .Failed } else { .Unsupported }
+        405 | 501 => .Unsupported
+        _ => if e is .TooLarge { .. } { .TooLarge } else { .Failed }
+    }
+}
+
+priv fn list(b: cn.client.Backend, session: str) -> (Vec<Row>, bool) needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get(b.api("sessions/${cn.client.seg(session)}/jobs")).max(MAX_BYTES).timeout(15_000)
+    let v = cn.client.ask_json(b, r)?
+    parse(v, session)?
+}
+
+/// Running first, then the newest. A row of another session spoils the whole answer.
+pub fn parse(v: std.json.Value, session: str) -> (Vec<Row>, bool) fails { cn.client.Error } {
+    let .Some(data) = v.get_view("jobs") else { fail cn.client.invalid("unexpected job list") }
+    if data.len() > MAX_JOBS { fail .TooLarge { max: MAX_JOBS } }
+    let out: Vec<Row> = []
+    for i in 0..data.len() {
+        let .Some(x) = data.at_view(i) else { continue }
+        let id = cn.client.str_at(x, "id") ?? ""
+        let kind = cn.client.str_at(x, "kind") ?? ""
+        let status: Status = match cn.client.str_at(x, "status") ?? "" {
+            "running" => .Running
+            "completed" => .Completed
+            "error" => .Error
+            "cancelled" => .Cancelled
+            _ => fail cn.client.invalid("unexpected job status")
+        }
+        let known = kind == "subagent" || kind == "image" || kind == "video" || kind == "codemode"
+        if !cn.client.apis.valid_id(id) || !known || !cn.client.is_at(x, "sessionId", session) {
+            fail cn.client.invalid("unexpected job")
+        }
+        out.push(Row {
+            id: id.to_owned()
+            kind: kind.to_owned()
+            status
+            title: cn.app.status.one_line(cn.client.str_at(x, "title") ?? "", 96)
+            started: cn.client.u64_at(x, "startedMs") ?? 0
+            progress: number(x, "progress.progress")
+            total: number(x, "progress.total")
+            eta: number(x, "progress.etaSeconds")
+            phase: cn.app.status.one_line(cn.client.str_at(x, "progress.phase") ?? "", 48)
+            message: cn.app.status.one_line(cn.client.str_at(x, "progress.message") ?? "", 140)
+        })
+    }
+    out.sort_by { (a: Row, b: Row) -> Ordering => rank(a.status).cmp(rank(b.status)).then(b.started.cmp(a.started)).then(a.id.cmp(b.id)) }
+    (out, cn.client.bool_at(v, "canCancel") ?? false)
+}
+
+priv fn rank(s: Status) -> u64 {
+    match s {
+        .Running => 0
+        .Error => 1
+        .Cancelled => 2
+        .Completed => 3
+    }
+}
+
+priv fn number(v: std.json.Value, path: str) -> Option<f64> {
+    let .Some(x) = cn.client.at(v, path) else { return .None }
+    x.as_f64()
+}

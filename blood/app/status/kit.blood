@@ -58,3 +58,31 @@ pub fn button<M>(cx: cn.app.Cx, mut v: ui.View<M>, key: str, name: str, enabled:
         }
     }
 }
+
+/// On one line, cut to `max` bytes at a character.
+pub fn one_line(text: str, max: u64) -> str {
+    let out = std.text.join(std.text.split_whitespace(text), " ")
+    if out.len() <= max { return out }
+    "${out[0..std.text.floor_char_boundary(out, max)]}…"
+}
+/// A thin bar filled to `ratio`, with its label when there is one.
+pub fn meter<M>(cx: cn.app.Cx, mut v: ui.View<M>, key: str, ratio: f32, name: str) {
+    let c = cx.theme.c
+    let muted = cn.app.status.muted(cx, mut v)
+    let track = v.style(ui.Style { bg: .Some(c.surface_muted), radius: 2.0, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(c.accent), radius: 2.0 })
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.row("track", ui.Box { h: .Fixed(4.0), w: .Fill, style: track }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed(ratio * 220.0), h: .Fixed(4.0), style: fill })
+        }
+        if !name.is_empty() { v.text("label", name, muted) }
+    }
+}
+
+/// An instant given in milliseconds since 1970, to the minute. Drawing can't ask for the local zone.
+pub fn when(ms: i64) -> str {
+    if ms < 0 || ms > 8_000_000_000_000 { return "" }
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 })
+    if text.len() < 16 { return text }
+    "${text[0..10]} ${text[11..16]} UTC"
+}

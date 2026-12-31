@@ -1,19 +1,52 @@
 /// The Status panel of a project tab, and the session tools behind it. Each section is its own
 /// namespace under this one, with its own state, messages and jobs.
+///
+/// Everything about one conversation carries the number of its opening: an answer or a click meant
+/// for the conversation shown before is dropped here, once, for every section.
 namespace cn.app.status
 
 pub const READY: bool = true
 
+/// The conversation the sections are about, once its record is read.
+pub struct Target {
+    session: str
+    directory: str
+    provider: str = ""
+    model: str = ""
+}
+
+/// Tokens and cost, from the session's record.
+pub struct Totals { input: u64 = 0, output: u64 = 0, reasoning: u64 = 0, cached: u64 = 0, cost: f64 = 0.0 }
+
 pub struct State {
     pub cleanup: cn.app.status.cleanup.State = cn.app.status.cleanup.State {}
+    open: Vec<str> = ["goal"]
+    number: u64 = 0
+    target: Option<Target> = .None
+    totals: Option<Totals> = .None
+    pub goal: cn.app.status.goal.State = cn.app.status.goal.State {}
+    pub usage: cn.app.status.usage.State = cn.app.status.usage.State {}
+    pub shells: cn.app.status.shells.State = cn.app.status.shells.State {}
+    pub jobs: cn.app.status.jobs.State = cn.app.status.jobs.State {}
 }
 
 pub enum Msg {
     Cleanup { msg: cn.app.status.cleanup.Msg }
+    Toggle { id: str }
+    Record { number: u64, target: Target, totals: Totals }
+    Goal { number: u64, msg: cn.app.status.goal.Msg }
+    Usage { number: u64, msg: cn.app.status.usage.Msg }
+    Shells { number: u64, msg: cn.app.status.shells.Msg }
+    Jobs { number: u64, msg: cn.app.status.jobs.Msg }
 }
 
 pub enum Job {
     Cleanup { job: cn.app.status.cleanup.Job }
+    Record { number: u64, session: str, directory: str }
+    Goal { number: u64, job: cn.app.status.goal.Job }
+    Usage { number: u64, job: cn.app.status.usage.Job }
+    Shells { number: u64, job: cn.app.status.shells.Job }
+    Jobs { number: u64, job: cn.app.status.jobs.Job }
 }
 
 /// Moves what a section asked for into the area's own list.
@@ -30,29 +63,251 @@ priv fn cleanup(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app
     forward(mut fx, move f, { move m => .Cleanup { msg: m } }, { move j => .Cleanup { job: j } })
 }
 
+priv fn goal(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.goal.State, Target, mut cn.app.Fx<cn.app.status.goal.Msg, cn.app.status.goal.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.goal.Msg, cn.app.status.goal.Job>()
+    run(mut s.goal, t, mut f)
+    forward(mut fx, move f, { move m => .Goal { number, msg: m } }, { move j => .Goal { number, job: j } })
+}
+
+priv fn usage(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.usage.State, Target, mut cn.app.Fx<cn.app.status.usage.Msg, cn.app.status.usage.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.usage.Msg, cn.app.status.usage.Job>()
+    run(mut s.usage, t, mut f)
+    forward(mut fx, move f, { move m => .Usage { number, msg: m } }, { move j => .Usage { number, job: j } })
+}
+
+priv fn shells(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.shells.State, Target, mut cn.app.Fx<cn.app.status.shells.Msg, cn.app.status.shells.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.shells.Msg, cn.app.status.shells.Job>()
+    run(mut s.shells, t, mut f)
+    forward(mut fx, move f, { move m => .Shells { number, msg: m } }, { move j => .Shells { number, job: j } })
+}
+
+priv fn jobs(mut s: State, cx: cn.app.Cx, run: |mut cn.app.status.jobs.State, Target, mut cn.app.Fx<cn.app.status.jobs.Msg, cn.app.status.jobs.Job>| -> (), mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(t) = s.target else { return }
+    let number = s.number
+    let f = cn.app.Fx.new<cn.app.status.jobs.Msg, cn.app.status.jobs.Job>()
+    run(mut s.jobs, t, mut f)
+    forward(mut fx, move f, { move m => .Jobs { number, msg: m } }, { move j => .Jobs { number, job: j } })
+}
+
+/// A section was shown, or what it holds may be old.
+priv fn shown(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    match id {
+        "goal" => goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.refresh(mut x, cx, t, mut f) }, mut fx)
+        "provider-usage" => usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.refresh(mut x, cx, t, mut f) }, mut fx)
+        "background-processes" => shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.refresh(mut x, cx, t, mut f) }, mut fx)
+        "background-jobs" => jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.refresh(mut x, cx, t, mut f) }, mut fx)
+        _ => ()
+    }
+}
+
+/// Reads the record of the open conversation; the sections follow its folder and model.
+priv fn record(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(id) = p.session else { return }
+    fx.run(.Record { number: s.number, session: id.clone(), directory: p.path.clone() })
+}
+
+/// Forgets everything about the conversation shown before.
+priv fn retarget(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    s.number += 1
+    s.target = .None
+    s.totals = .None
+    s.goal = cn.app.status.goal.State {}
+    s.usage = cn.app.status.usage.State {}
+    s.shells = cn.app.status.shells.State {}
+    s.jobs = cn.app.status.jobs.State {}
+    record(mut s, p, mut fx)
+}
+
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Cleanup { msg } => cleanup(mut s, cx, p, move msg, mut fx)
+        .Toggle { id } => {
+            if s.open.contains(id) {
+                s.open.retain { x => x != id }
+            } else {
+                s.open.push(id.clone())
+                shown(mut s, cx, id, mut fx)
+            }
+        }
+        .Record { number, target, totals } => if number == s.number {
+            let first = s.target is .None
+            s.target = .Some(target)
+            s.totals = .Some(totals)
+            if first {
+                // Goal and shells show themselves only when there is something: read them once.
+                shown(mut s, cx, "goal", mut fx)
+                shown(mut s, cx, "background-processes", mut fx)
+                shown(mut s, cx, "provider-usage", mut fx)
+                if s.open.contains("background-jobs") { shown(mut s, cx, "background-jobs", mut fx) }
+            }
+        }
+        .Goal { number, msg } => if number == s.number {
+            goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Usage { number, msg } => if number == s.number {
+            usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Shells { number, msg } => if number == s.number {
+            shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
+        .Jobs { number, msg } => if number == s.number {
+            jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.update(mut x, cx, t, msg.clone(), mut f) }, mut fx)
+        }
     }
+}
+
+/// A server event is either one of CodeNomad's own or a wrapped OpenCode event.
+priv fn native(mut s: State, cx: cn.app.Cx, p: cn.app.Project, topic: str, data: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    let name = if topic == "instance.event" { (cn.client.str_at(data, "event.type") ?? "").to_owned() } else { topic.clone() }
+    let props: view std.json.Value = if topic == "instance.event" && cn.client.at(data, "event.data") is .Some(d) { d } else { data }
+    if p.session is .Some(id) && cn.client.str_at(props, "sessionID") is .Some(at) && id == at && (name == "session.idle" || name == "session.updated") {
+        record(mut s, p, mut fx)
+    }
+    goal(mut s, cx, { mut x, t, mut f => cn.app.status.goal.native(mut x, cx, t, name, props, true, mut f) }, mut fx)
+    let open = s.open.contains("provider-usage")
+    usage(mut s, cx, { mut x, t, mut f => cn.app.status.usage.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
+    let open = s.open.contains("background-processes")
+    shells(mut s, cx, { mut x, t, mut f => cn.app.status.shells.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
+    let open = s.open.contains("background-jobs")
+    jobs(mut s, cx, { mut x, t, mut f => cn.app.status.jobs.native(mut x, cx, t, name, props, open, mut f) }, mut fx)
 }
 
 pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
-    if e is .Session && p.session is .Some(id) { cleanup(mut s, cx, p, .Spare { id: id.clone() }, mut fx) }
+    match e {
+        .Session => {
+            if p.session is .Some(id) { cleanup(mut s, cx, p, .Spare { id: id.clone() }, mut fx) }
+            retarget(mut s, p, mut fx)
+        }
+        .Online => {
+            if s.target is .None {
+                retarget(mut s, p, mut fx)
+            } else {
+                record(mut s, p, mut fx)
+                shown(mut s, cx, "goal", mut fx)
+                for id in s.open.clone() { if id != "goal" { shown(mut s, cx, id, mut fx) } }
+            }
+        }
+        .Server { topic, data, .. } => native(mut s, cx, p, topic, data, mut fx)
+        .Offline | .Prefs => ()
+    }
 }
 
-pub fn draw(_s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_secondary), pad: ui.Insets.all(12.0) })
-    if cx.link is .Failed { why } { v.text("link", why, st) }
+// ---------------------------------------------------------------- drawing
+
+/// One folding section: its header, and its body while open.
+priv fn section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str, title: str, summary: Option<str>, body: |mut ui.View<Msg>| -> ()) {
+    let c = cx.theme.c
+    let open = s.open.contains(id)
+    let head = v.style(ui.Style { hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(12.0, 0.0) })
+    let name = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
+    let muted = cn.app.status.muted(cx, mut v)
+    v.col(id, ui.Box {}) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(cx.theme.target(cn.theme.CONTROL_H)), align: .Center, gap: 8.0, style: head }) { mut v =>
+            v.on_click(.Toggle { id: id.clone() })
+            v.describe_click_label(title)
+            v.text_box("title", title, .Fill, .Hug, name)
+            if !open && summary is .Some(x) { v.text("summary", x, muted) }
+            v.text("chevron", if open { "▾" } else { "▸" }, muted)
+        }
+        if open {
+            v.col("body", ui.Box { gap: 6.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 4.0, bottom: 10.0 } }) { mut v => body(mut v) }
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(c.border_base) }) })
+    }
+}
+
+priv fn totals_line(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label_key: str, value: str) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    v.row(key, ui.Box { gap: 8.0 }) { mut v =>
+        v.text_box("name", cx.theme.tr(label_key), .Fill, .Hug, muted)
+        v.text("value", value, label)
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_muted), pad: ui.Insets.all(12.0) })
+    if cx.link is .Failed { why } { v.text("link", why, muted) }
+    if p.session is .None {
+        v.text("none", cx.theme.tr("sessionList.empty"), muted)
+        return
+    }
+    if s.target is .None { return }
+    let number = s.number
+    v.scroll("sections", ui.Box { h: .Fill }) { mut v =>
+        if cn.app.status.goal.visible(s.goal) {
+            section(s, cx, mut v, "goal", cx.theme.tr("instanceShell.goal.label"), cn.app.status.goal.summary(s.goal, cx)) { mut v =>
+                v.scope("goal", { (move m: cn.app.status.goal.Msg) -> Msg => .Goal { number, msg: m } }) { mut v => cn.app.status.goal.draw(s.goal, cx, mut v) }
+            }
+        }
+        if s.totals is .Some(totals) {
+            section(s, cx, mut v, "tokens", cx.theme.tr("instanceShell.rightPanel.sections.tokens"), .Some("${totals.input + totals.output}")) { mut v =>
+                totals_line(cx, mut v, "input", "contextUsage.tokens.input", "${totals.input}")
+                totals_line(cx, mut v, "output", "contextUsage.tokens.output", "${totals.output}")
+                totals_line(cx, mut v, "reasoning", "contextUsage.tokens.reasoning", "${totals.reasoning}")
+                totals_line(cx, mut v, "cached", "contextUsage.tokens.cacheRead", "${totals.cached}")
+            }
+        }
+        if cn.app.status.usage.visible(s.usage) {
+            section(s, cx, mut v, "provider-usage", cx.theme.tr("providerUsage.title"), cn.app.status.usage.summary(s.usage, cx)) { mut v =>
+                v.scope("usage", { (move m: cn.app.status.usage.Msg) -> Msg => .Usage { number, msg: m } }) { mut v => cn.app.status.usage.draw(s.usage, cx, mut v) }
+            }
+        }
+        if cn.app.status.shells.visible(s.shells) {
+            section(s, cx, mut v, "background-processes", cx.theme.tr("instanceShell.rightPanel.sections.backgroundProcesses"), cn.app.status.shells.summary(s.shells, cx)) { mut v =>
+                v.scope("shells", { (move m: cn.app.status.shells.Msg) -> Msg => .Shells { number, msg: m } }) { mut v => cn.app.status.shells.draw(s.shells, cx, mut v) }
+            }
+        }
+        if cn.app.status.jobs.visible(s.jobs) {
+            section(s, cx, mut v, "background-jobs", cx.theme.tr("jobStatus.title"), cn.app.status.jobs.summary(s.jobs, cx)) { mut v =>
+                v.scope("jobs", { (move m: cn.app.status.jobs.Msg) -> Msg => .Jobs { number, msg: m } }) { mut v => cn.app.status.jobs.draw(s.jobs, cx, mut v) }
+            }
+        }
+    }
 }
 
 pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
-    if name == "cleanup" {
-        v.scope("cleanup", { (move m: cn.app.status.cleanup.Msg) -> Msg => .Cleanup { msg: m } }) { mut v => cn.app.status.cleanup.popup(s.cleanup, cx, mut v) }
+    let number = s.number
+    match name {
+        "cleanup" => v.scope("cleanup", { (move m: cn.app.status.cleanup.Msg) -> Msg => .Cleanup { msg: m } }) { mut v => cn.app.status.cleanup.popup(s.cleanup, cx, mut v) }
+        "shells" => v.scope("shells", { (move m: cn.app.status.shells.Msg) -> Msg => .Shells { number, msg: m } }) { mut v => cn.app.status.shells.popup(s.shells, cx, mut v) }
+        _ => ()
     }
+}
+
+// ---------------------------------------------------------------- requests
+
+priv fn read_record(b: cn.client.Backend, session: str, fallback: str) -> (Target, Totals) needs { cn.client.Api } {
+    let target = Target { session: session.clone(), directory: fallback.clone() }
+    let totals = Totals {}
+    let .Ok(v) = try cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(session)}"))) else { return (target, totals) }
+    let info: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
+    if cn.client.str_at(info, "location.directory") is .Some(dir) { target.directory = dir.to_owned() }
+    if cn.client.str_at(info, "model.providerID") is .Some(x) { target.provider = x.to_owned() }
+    if cn.client.str_at(info, "model.id") is .Some(x) { target.model = x.to_owned() }
+    totals.input = cn.client.u64_at(info, "tokens.input") ?? 0
+    totals.output = cn.client.u64_at(info, "tokens.output") ?? 0
+    totals.reasoning = cn.client.u64_at(info, "tokens.reasoning") ?? 0
+    totals.cached = cn.client.u64_at(info, "tokens.cache.read") ?? 0
+    (target, totals)
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
         .Cleanup { job } => cn.app.status.cleanup.work(move job, b, { move m => tell(.Cleanup { msg: m }) })
+        .Record { number, session, directory } => {
+            let (target, totals) = read_record(b, session, directory)
+            tell(.Record { number, target, totals })
+        }
+        .Goal { number, job } => cn.app.status.goal.work(move job, b, { move m => tell(.Goal { number, msg: m }) })
+        .Usage { number, job } => cn.app.status.usage.work(move job, b, { move m => tell(.Usage { number, msg: m }) })
+        .Shells { number, job } => cn.app.status.shells.work(move job, b, { move m => tell(.Shells { number, msg: m }) })
+        .Jobs { number, job } => cn.app.status.jobs.work(move job, b, { move m => tell(.Jobs { number, msg: m }) })
     }
 }

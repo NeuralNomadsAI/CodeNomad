@@ -1,0 +1,75 @@
+/// Shell output as text: cut at the end without breaking a character or an escape sequence, and with
+/// the sequences removed.
+namespace cn.app.status.ansi
+
+/// Where the escape sequence starting at `at` ends, or the end of the text when it doesn't.
+priv fn sequence_end(text: str, at: u64) -> u64 {
+    if at + 1 >= text.len() { return text.len() }
+    let kind = text.byte(at + 1)
+    if kind == '[' {
+        for i in at + 2..text.len() {
+            let c = text.byte(i)
+            if c == 0x18 || c == 0x1a || (c >= 0x40 && c <= 0x7e) { return i + 1 }
+        }
+        return text.len()
+    }
+    if kind == ']' || kind == 'P' || kind == 'X' || kind == '^' || kind == '_' {
+        for i in at + 2..text.len() {
+            let c = text.byte(i)
+            if (c == 0x07 && kind == ']') || c == 0x18 || c == 0x1a { return i + 1 }
+            if c == 0x1b && i + 1 < text.len() && text.byte(i + 1) == '\\' { return i + 2 }
+        }
+        return text.len()
+    }
+    std.num.min<u64>(at + 2, text.len())
+}
+
+/// The end of `text` that fits `max` bytes.
+pub fn tail(text: str, max: u64) -> view str {
+    if text.len() <= max { return text[0..] }
+    if max == 0 { return text[text.len()..] }
+    let start = text.len() - max
+    // The last escape before the cut may still be open there.
+    let at = start
+    while at > 0 {
+        at -= 1
+        if text.byte(at) == 0x1b {
+            let end = sequence_end(text, at)
+            if end > start { start = end }
+            break
+        }
+    }
+    while start < text.len() && text.byte(start) >= 0x80 && text.byte(start) < 0xc0 { start += 1 }
+    text[start..]
+}
+
+/// Without escape sequences and carriage returns.
+pub fn strip(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 0x1b || c == '\r' {
+            out.push(text[from..i])
+            i = if c == 0x1b { sequence_end(text, i) } else { i + 1 }
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+test "a cut never leaves half a character or half an escape sequence" {
+    let cases: [(str, u64, str); 5] = [
+        ("abc", 8, "abc")
+        ("ab\u{1b}[31mcd", 4, "cd")
+        ("ab\u{e9}cd", 3, "cd")
+        ("x\u{1b}]0;title\u{07}end", 6, "end")
+        ("abcdef", 3, "def")
+    ]
+    for c in cases { assert tail(c.0, c.1) == c.2 }
+    assert strip("\u{1b}[1;32mok\u{1b}[0m\r\n\u{1b}]0;t\u{07}done") == "ok\ndone"
+}

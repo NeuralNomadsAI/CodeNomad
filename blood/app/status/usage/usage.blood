@@ -1,0 +1,175 @@
+/// The quota of the provider behind the session's model, read again every minute while shown.
+namespace cn.app.status.usage
+
+const REFRESH_MS: i64 = 60_000
+const MAX_BACKOFF_MS: i64 = 900_000
+const MAX_BYTES: u64 = 4_194_304
+
+pub struct Window {
+    name: str
+    used: Option<f64> = .None
+    reset_at: Option<f64> = .None
+    value: str = ""
+}
+
+pub struct Usage {
+    provider: str
+    supported: bool = true
+    configured: bool = true
+    ok: bool = true
+    error_code: str = ""
+    windows: Vec<Window> = []
+}
+
+pub struct State {
+    usage: Option<Usage> = .None
+    reading: bool = false
+    failures: u64 = 0
+    timer: u64 = 0
+}
+
+pub enum Msg {
+    Refresh
+    Tick { timer: u64 }
+    Read { usage: Usage }
+    Failed
+}
+
+pub enum Job { Read { session: str, provider: str, model: str } }
+
+pub fn visible(s: State) -> bool { s.usage is .Some(_) }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => {
+            s.failures = 0
+            read(mut s, t, mut fx)
+        }
+        .Tick { timer } => if timer == s.timer { read(mut s, t, mut fx) }
+        .Read { usage } => {
+            s.reading = false
+            s.failures = 0
+            s.usage = .Some(usage)
+            schedule(mut s, mut fx)
+        }
+        .Failed => {
+            s.reading = false
+            s.failures += 1
+            schedule(mut s, mut fx)
+        }
+    }
+}
+
+/// A minute after an answer, doubling after each failure, up to a quarter of an hour.
+pub fn wait_ms(failures: u64) -> i64 {
+    let ms = REFRESH_MS
+    for _ in 0..std.num.min<u64>(failures, 4) { ms *= 2 }
+    std.num.min<i64>(ms, MAX_BACKOFF_MS)
+}
+
+priv fn schedule(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.timer += 1
+    fx.after(wait_ms(s.failures), .Tick { timer: s.timer })
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading || t.provider.is_empty() { return }
+    s.reading = true
+    s.timer += 1
+    fx.run(.Read { session: t.session.clone(), provider: t.provider.clone(), model: t.model.clone() })
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) { read(mut s, t, mut fx) }
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if shown && (name == "integration.updated" || name == "session.idle") { read(mut s, t, mut fx) }
+}
+
+/// Folded, the fullest window speaks for all.
+pub fn summary(s: State, cx: cn.app.Cx) -> Option<str> {
+    let .Some(u) = s.usage else { return .None }
+    let top: Option<f64> = .None
+    for w in u.windows { if w.used is .Some(x) && x > (top ?? -1.0) { top = .Some(x) } }
+    let .Some(x) = top else { return .None }
+    .Some(percent(cx, x))
+}
+
+priv fn percent(cx: cn.app.Cx, x: f64) -> str { cx.theme.fill("providerUsage.usedPercent", [("percent", "${x.round().to_i64()}")]) }
+
+priv fn window_name(cx: cn.app.Cx, key: str) -> str {
+    let id = "providerUsage.windows.$key"
+    let text = cx.theme.tr(id)
+    if text == id { key.clone() } else { text.to_owned() }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(u) = s.usage else { return }
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    v.text("provider", u.provider, label)
+    let trouble = if !u.supported { "providerUsage.unsupported" } else if !u.configured { "providerUsage.notConfigured" } else if !u.ok { "providerUsage.unavailable" } else { "" }
+    if !trouble.is_empty() {
+        let text = if trouble == "providerUsage.unavailable" && !u.error_code.is_empty() {
+            cx.theme.fill("providerUsage.providerErrorCode", [("code", u.error_code.clone())])
+        } else {
+            cx.theme.tr(trouble).to_owned()
+        }
+        v.text_box("trouble", text, .Fill, .Hug, muted)
+    }
+    for i in 0..u.windows.len() {
+        let w: view Window = u.windows[i]
+        v.col_at("window", i, ui.Box { gap: 2.0 }) { mut v =>
+            let name = window_name(cx, w.name)
+            let amount = if !w.value.is_empty() { w.value.clone() } else if w.used is .Some(x) { percent(cx, x) } else { cx.theme.tr("providerUsage.unavailableValue").to_owned() }
+            v.row("head", ui.Box { gap: 8.0 }) { mut v =>
+                v.text_box("name", name, .Fill, .Hug, label)
+                v.text("amount", amount, muted)
+            }
+            if w.used is .Some(x) { cn.app.status.meter(cx, mut v, "bar", std.num.clamp<f64>(x / 100.0, 0.0, 1.0).to_f32(), "") }
+            if w.reset_at is .Some(ms) && ms > 0.0 {
+                v.text("reset", cx.theme.fill("providerUsage.resets", [("time", cn.app.status.when(ms.to_i64()))]), muted)
+            }
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let .Read { session, provider, model } = move job
+    tell(try {
+        let r = cn.client.get("api/usage/${cn.client.seg(provider)}").query("instanceId", b.workspace).query("sessionId", session)
+        let r = if model.is_empty() { r } else { r.query("modelId", model) }
+        let v = cn.client.ask_json(b, r.max(MAX_BYTES).timeout(35_000))?
+        .Read { usage: parse(v, provider, model)? }
+    } catch { _ => .Failed })
+}
+
+pub fn parse(v: std.json.Value, provider: str, model: str) -> Usage fails { cn.client.Error } {
+    if !cn.client.is_at(v, "requestedProviderId", provider) || (cn.client.str_at(v, "modelId") ?? "") != model {
+        fail cn.client.invalid("another provider's usage")
+    }
+    let u = Usage {
+        provider: (cn.client.str_at(v, "providerName") ?? provider).to_owned()
+        supported: cn.client.bool_at(v, "supported") ?? false
+        configured: cn.client.bool_at(v, "configured") ?? false
+        ok: cn.client.bool_at(v, "ok") ?? false
+        error_code: (cn.client.str_at(v, "providerErrorCode") ?? "").to_owned()
+    }
+    if v.get_view("windows") is .Some(map) && map is .Object { keys, values } {
+        if keys.len() > 128 { fail cn.client.invalid("too many usage windows") }
+        for i in 0..keys.len() {
+            let x: view std.json.Value = values[i]
+            u.windows.push(Window {
+                name: keys[i].clone()
+                used: if x.get_view("usedPercent") is .Some(n) { n.as_f64() } else { .None }
+                reset_at: if x.get_view("resetAt") is .Some(n) { n.as_f64() } else { .None }
+                value: (cn.client.str_at(x, "valueLabel") ?? "").to_owned()
+            })
+        }
+    }
+    u
+}
+
+test "failed reads back off from one minute up to a quarter of an hour" {
+    let cases: [(u64, i64); 4] = [(0, 60_000), (1, 120_000), (3, 480_000), (9, 900_000)]
+    for c in cases { assert wait_ms(c.0) == c.1 }
+}

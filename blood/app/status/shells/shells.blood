@@ -1,0 +1,289 @@
+/// The session's background shells: the running ones, the output of one, and stopping it.
+namespace cn.app.status.shells
+
+const MAX_SHELLS: u64 = 512
+const LIST_BYTES: u64 = 4_194_304
+const OUTPUT_BYTES: u64 = 8_388_608
+const PAGE_BYTES: u64 = 1_048_576
+/// Output kept for one shell; the oldest goes first.
+const KEPT_BYTES: u64 = 4_194_304
+const REFRESH_MS: i64 = 10_000
+const TAIL_MS: i64 = 1_000
+
+pub struct Shell {
+    id: str
+    command: str
+    status: str
+    session: str = ""
+}
+
+/// The shell whose output is open.
+pub struct Output {
+    id: str
+    command: str
+    text: str = ""
+    cursor: u64 = 0
+    reading: bool = false
+    /// The shell left the list: read what is left, then stop.
+    gone: bool = false
+    failed: bool = false
+}
+
+pub struct State {
+    rows: Vec<Shell> = []
+    loaded: bool = false
+    unsupported: bool = false
+    failed: bool = false
+    reading: bool = false
+    stale: bool = false
+    /// Tells the live refresh timer from an older one.
+    timer: u64 = 0
+    open: Option<Output> = .None
+    stopping: Vec<str> = []
+}
+
+pub enum Msg {
+    Read
+    Tick { timer: u64 }
+    Rows { rows: Vec<Shell> }
+    Failed { unsupported: bool }
+    Open { id: str }
+    Close
+    Tail
+    Chunk { id: str, output: str, cursor: u64, size: u64 }
+    ChunkFailed { id: str }
+    Copy
+    Stop { id: str }
+    Stopped { id: str, ok: bool }
+}
+
+pub enum Job {
+    Read { directory: str }
+    Output { directory: str, id: str, cursor: u64 }
+    Stop { directory: str, id: str }
+}
+
+pub fn visible(s: State) -> bool { !s.unsupported }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read => read(mut s, t, mut fx)
+        .Tick { timer } => if timer == s.timer { read(mut s, t, mut fx) }
+        .Rows { rows } => {
+            s.reading = false
+            s.loaded = true
+            s.failed = false
+            s.rows = []
+            for r in move rows {
+                if r.session == t.session && r.status == "running" { s.rows.push(move r) }
+            }
+            if s.open is .Some(o) {
+                let gone = !(s.rows.any { r => r.id == o.id })
+                if gone && !o.gone { tail_after(mut s, t, true, mut fx) }
+            }
+            if s.stale { read(mut s, t, mut fx) } else if !s.rows.is_empty() {
+                s.timer += 1
+                fx.after(REFRESH_MS, .Tick { timer: s.timer })
+            }
+        }
+        .Failed { unsupported } => {
+            s.reading = false
+            s.unsupported = unsupported
+            s.failed = !unsupported
+        }
+        .Open { id } => {
+            let .Some(at) = s.rows.find_index { r => r.id == id } else { return }
+            s.open = .Some(Output { id: id.clone(), command: s.rows[at].command.clone() })
+            tail(mut s, t, mut fx)
+            fx.popup("shells", .Dialog)
+        }
+        .Close => {
+            s.open = .None
+            fx.act(.ClosePopup)
+        }
+        .Tail => tail(mut s, t, mut fx)
+        .Chunk { id, output, cursor, size } => {
+            let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+            if o.id != id {
+                s.open = .Some(o)
+                return
+            }
+            o.reading = false
+            o.failed = false
+            let advanced = cursor > o.cursor
+            o.cursor = cursor
+            o.text.push(output)
+            if o.text.len() > KEPT_BYTES { o.text = cn.app.status.ansi.tail(o.text, KEPT_BYTES).to_owned() }
+            // More is waiting, or the shell still runs.
+            if advanced && cursor < size { fx.after(0, .Tail) } else if !o.gone { fx.after(TAIL_MS, .Tail) }
+            s.open = .Some(o)
+        }
+        .ChunkFailed { id } => {
+            let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+            if o.id == id {
+                o.reading = false
+                o.failed = true
+            }
+            s.open = .Some(o)
+        }
+        .Copy => if s.open is .Some(o) { fx.act(.CopyText { text: cn.app.status.ansi.strip(o.text) }) }
+        .Stop { id } => {
+            if s.stopping.contains(id) { return }
+            s.stopping.push(id.clone())
+            fx.run(.Stop { directory: t.directory.clone(), id })
+        }
+        .Stopped { id, ok } => {
+            s.stopping.retain { x => x != id }
+            if !ok {
+                fx.act(.Notify { text: _cx.theme.tr("instanceShell.backgroundProcesses.error").to_owned() })
+                return
+            }
+            s.rows.retain { r => r.id != id }
+            if s.open is .Some(o) && o.id == id {
+                s.open = .None
+                fx.act(.ClosePopup)
+            }
+            read(mut s, t, mut fx)
+        }
+    }
+}
+
+priv fn read(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.reading {
+        s.stale = true
+        return
+    }
+    s.reading = true
+    s.stale = false
+    s.timer += 1
+    fx.run(.Read { directory: t.directory.clone() })
+}
+
+priv fn tail(mut s: State, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    if !o.reading {
+        o.reading = true
+        fx.run(.Output { directory: t.directory.clone(), id: o.id.clone(), cursor: o.cursor })
+    }
+    s.open = .Some(o)
+}
+
+priv fn tail_after(mut s: State, t: cn.app.status.Target, gone: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    o.gone = gone
+    s.open = .Some(o)
+    tail(mut s, t, mut fx)
+}
+
+pub fn refresh(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, mut fx: cn.app.Fx<Msg, Job>) {
+    s.unsupported = false
+    read(mut s, t, mut fx)
+    if s.open is .Some(o) && !o.gone { tail(mut s, t, mut fx) }
+}
+
+pub fn native(mut s: State, _cx: cn.app.Cx, t: cn.app.status.Target, name: str, _props: std.json.Value, shown: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if name != "shell.exited" && name != "shell.created" && name != "session.idle" { return }
+    // The list is checked on a transition even while the section is folded.
+    if shown || !s.rows.is_empty() { read(mut s, t, mut fx) }
+}
+
+pub fn summary(s: State, _cx: cn.app.Cx) -> Option<str> { if s.rows.is_empty() { .None } else { .Some("${s.rows.len()}") } }
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let muted = cn.app.status.muted(cx, mut v)
+    let label = cn.app.status.label(cx, mut v)
+    if s.failed {
+        v.text("error", cx.theme.tr("instanceShell.backgroundProcesses.error"), cn.app.status.warn(cx, mut v))
+        cn.app.status.button(cx, mut v, "retry", cx.theme.tr("instanceShell.rightPanel.actions.refresh"), !s.reading, .Read)
+    }
+    for i in 0..s.rows.len() {
+        let r: view Shell = s.rows[i]
+        v.row(r.id, ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+            let row = v.style(ui.Style { hover_bg: .Some(cx.theme.c.surface_hover), pad: ui.Insets.xy(4.0, 2.0) })
+            v.row("command", ui.Box { style: row }) { mut v =>
+                v.on_click(.Open { id: r.id.clone() })
+                v.describe_click_label(r.command)
+                v.text_box("text", cn.app.status.one_line(r.command, 80), .Fill, .Hug, label)
+            }
+            v.text("state", cx.theme.tr("instanceShell.backgroundProcesses.status.running"), muted)
+        }
+    }
+    if s.rows.is_empty() && s.loaded && !s.failed {
+        v.text("empty", cx.theme.tr("instanceShell.backgroundProcesses.empty"), muted)
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let .Some(o) = s.open else { return }
+    let c = cx.theme.c
+    let head = cn.app.status.label(cx, mut v)
+    let code = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_primary), pad: ui.Insets.all(8.0) })
+    let w = std.num.min<f32>(720.0, v.width() - 64.0)
+    v.col("output", ui.Box { w: .Fixed(w), h: .Fixed(std.num.min<f32>(480.0, v.height() - 96.0)), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("command", cn.app.status.one_line(o.command, 120), .Fill, .Hug, head)
+            cn.app.status.button(cx, mut v, "copy", cx.theme.tr("markdown.codeblock.copy.label"), !o.text.is_empty(), .Copy)
+            if !o.gone {
+                cn.app.status.button(cx, mut v, "stop", cx.theme.tr("instanceShell.backgroundProcesses.actions.stopRemove"), !s.stopping.contains(o.id), .Stop { id: o.id.clone() })
+            }
+            cn.app.status.button(cx, mut v, "close", cx.theme.tr("dialogs.confirm.cancel"), true, .Close)
+        }
+        if o.failed {
+            v.text("failed", cx.theme.tr("instanceShell.backgroundProcesses.error"), cn.app.status.warn(cx, mut v))
+            cn.app.status.button(cx, mut v, "retry", cx.theme.tr("instanceShell.rightPanel.actions.refresh"), true, .Tail)
+        }
+        let back = v.style(ui.Style { bg: .Some(c.surface_code), clip_children: true })
+        v.col("frame", ui.Box { h: .Fill, style: back }) { mut v =>
+            v.scroll("text", ui.Box { h: .Fill }) { mut v =>
+                // Only the end is laid out: a full buffer would be a very long frame.
+                let shown = cn.app.status.ansi.strip(cn.app.status.ansi.tail(o.text, 65_536))
+                v.text_box("body", shown, .Fill, .Hug, code)
+            }
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { directory } => tell(try { .Rows { rows: list(b, directory)? } } catch { e => .Failed { unsupported: cn.app.status.failure(e) == .Unsupported } })
+        .Output { directory, id, cursor } => tell(try {
+            let r = cn.client.get(b.instance("shell/${cn.client.seg(id)}/output")).query("location[directory]", directory)
+                .query("cursor", "$cursor").query("limit", "$PAGE_BYTES").max(OUTPUT_BYTES).timeout(15_000)
+            let v = cn.client.ask_json(b, r)?
+            let data: view std.json.Value = if v.get_view("data") is .Some(d) && d.is_object() { d } else { v }
+            let .Some(output) = cn.client.str_at(data, "output") else { fail cn.client.invalid("unexpected shell output") }
+            let .Some(next) = cn.client.u64_at(data, "cursor") else { fail cn.client.invalid("unexpected shell cursor") }
+            .Chunk { id: id.clone(), output: output.to_owned(), cursor: next, size: cn.client.u64_at(data, "size") ?? next }
+        } catch { _ => .ChunkFailed { id: id.clone() } })
+        .Stop { directory, id } => {
+            let r = cn.client.delete(b.instance("shell/${cn.client.seg(id)}")).query("location[directory]", directory).timeout(15_000)
+            // Only the empty answer confirms the removal.
+            let ok = try { cn.client.ask(b, r)?.status == 204 } catch { _ => false }
+            tell(.Stopped { id, ok })
+        }
+    }
+}
+
+priv fn list(b: cn.client.Backend, directory: str) -> Vec<Shell> needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get(b.api("background-shells")).query("directory", directory).max(LIST_BYTES).timeout(15_000)
+    let v = cn.client.ask_json(b, r)?
+    parse(v)?
+}
+
+pub fn parse(v: std.json.Value) -> Vec<Shell> fails { cn.client.Error } {
+    let data: view std.json.Value = if v.get_view("data") is .Some(d) { d } else { v }
+    if !data.is_array() || data.len() > MAX_SHELLS { fail cn.client.invalid("unexpected shell list") }
+    let out: Vec<Shell> = []
+    for i in 0..data.len() {
+        let .Some(x) = data.at_view(i) else { continue }
+        let id = (cn.client.str_at(x, "id") ?? "").trim()
+        if !cn.client.apis.valid_id(id) || (out.any { r => r.id == id }) { continue }
+        out.push(Shell {
+            id: id.to_owned()
+            command: (cn.client.str_at(x, "command") ?? "").to_owned()
+            status: (cn.client.str_at(x, "status") ?? "unknown").to_owned()
+            session: (cn.client.str_at(x, "metadata.sessionID") ?? "").trim().to_owned()
+        })
+    }
+    out
+}

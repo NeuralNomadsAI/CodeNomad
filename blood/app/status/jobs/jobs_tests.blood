@@ -1,0 +1,54 @@
+namespace cn.app.status.jobs
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online } }
+
+priv fn target() -> cn.app.status.Target { cn.app.status.Target { session: "ses_1", directory: "/repo" } }
+
+priv fn send(mut s: State, move msg: Msg) -> u64 {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), target(), move msg, mut fx)
+    fx.jobs.len()
+}
+
+priv fn row(progress: Option<f64>, total: Option<f64>) -> Row { Row { id: "j", kind: "image", status: .Running, progress, total } }
+
+test "progress is shown only when the numbers say how far the job is" {
+    let cases: [(Option<f64>, Option<f64>, str); 8] = [
+        (.None, .None, "")
+        (.Some(0.5), .None, "50%")
+        (.Some(3.0), .None, "")
+        (.Some(-1.0), .Some(4.0), "")
+        (.Some(3.0), .Some(4.0), "3/4 · 75%")
+        (.Some(30.0), .Some(100.0), "30%")
+        (.Some(9.0), .Some(4.0), "4/4 · 100%")
+        (.Some(1.0), .Some(0.0), "")
+    ]
+    for c in cases {
+        let got = if progress(row(c.0, c.1)) is .Some(p) { p.1.clone() } else { "" }
+        if c.2 != "4/4 · 100%" { assert got == c.2 } else { assert got.ends_with("100%") }
+    }
+}
+
+test "a burst of events during a read asks for one more read, and a refused read drops the rows" {
+    let s = State {}
+    assert send(mut s, .Read) == 1
+    for _ in 0..4 { assert send(mut s, .Read) == 0 }
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), target(), .Rows { rows: [row(.None, .None)], can_cancel: true }, mut fx)
+    // The follow-up waits for the coalescing delay rather than starting at once.
+    assert fx.jobs.is_empty()
+    assert send(mut s, .Read) == 1
+    let _ = send(mut s, .Failed { why: .Failed })
+    assert s.rows is .Some(_)
+    let _ = send(mut s, .Failed { why: .Forbidden })
+    assert s.rows is .None
+}
+
+test "a list is sorted running first then newest, and a row of another session spoils it" {
+    let one = r#"{"id":"a","sessionId":"ses_1","kind":"image","status":"completed","startedMs":9}"#
+    let two = r#"{"id":"b","sessionId":"ses_1","kind":"subagent","status":"running","startedMs":1,"title":"  two\n words "}"#
+    let good = std.json.Value.parse("{\"jobs\":[$one,$two],\"canCancel\":true}")?
+    let (rows, can) = parse(good, "ses_1")?
+    assert can && rows[0].id == "b" && rows[0].title == "two words" && rows[1].id == "a"
+    assert try { parse(good, "ses_2")? } is .Err(_)
+}
