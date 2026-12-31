@@ -1,0 +1,173 @@
+/// Pairing this device with a server: `https://<origin>/remote-pair#<code>`, and what it gives.
+/// Codes and credentials never appear in an error.
+namespace cn.client.pairing
+
+pub const PAGE: str = "/remote-pair"
+pub const DEVICE_COOKIE: str = "__Host-codenomad_device"
+
+@derive(Eq)
+pub struct Link {
+    /// `https://host[:port]`.
+    pub origin: str
+    pub code: str
+    pub pin: Option<str> = .None
+}
+
+/// What was typed or pasted in a server's field.
+@derive(Eq)
+pub enum Input {
+    Address(str),
+    Pairing(Link),
+    Credentials,
+    Insecure,
+    Invalid,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { Expired, Full, RateLimited, Unavailable, BadAnswer, Unreachable, Insecure, PinMismatch }
+
+pub fn Refusal.message_key(r: Refusal) -> str {
+    match r {
+        .Expired => "remoteBrowse.pairingExpired",
+        .Full => "remoteControl.approval.full",
+        .RateLimited => "remoteBrowse.pairingRateLimited",
+        .Unavailable => "remoteBrowse.pairingUnavailable",
+        .Insecure => "remoteBrowse.pairingLinkInvalid",
+        .PinMismatch => "remoteBrowse.tlsPinMismatch",
+        .BadAnswer | .Unreachable => "remoteBrowse.unreachable",
+    }
+}
+
+/// A server this device is signed in to. Store the origin, the credential and the pin to come back:
+/// `Pins.pin_of` completes the pin once the server showed its key.
+@derive(Eq)
+pub struct Paired {
+    pub backend: cn.client.Backend
+    pub origin: str
+    pub credential: str
+    pub pin: Option<cn.client.ServerPin> = .None
+}
+
+pub fn read_input(raw: str) -> Input {
+    let text = raw.trim().clone()
+    if cn.client.settings.servers.carries_credentials(text) { return .Credentials }
+    let plain = Input.Address(text.clone())
+    if cn.client.apis.has_control(text) || text.contains("\\") { return plain }
+    let .Ok(u) = try std.url.parse(text) else { return plain }
+    if !u.userinfo.is_empty() { return .Credentials }
+    if (u.scheme != "http" && u.scheme != "https") || u.path != PAGE { return plain }
+    if u.scheme != "https" { return .Insecure }
+    let .Ok(at) = try text.find("#") else { return .Invalid }
+    let .Some((code, pin)) = cn.tls.pairing_fragment(text[at + 1..text.len()].trim()) else { return .Invalid }
+    if u.host.is_empty() || !valid_code(code) { return .Invalid }
+    .Pairing(Link { origin: u.origin(), code, pin: if pin is .Some(p) { .Some(p.leaf()) } else { .None } })
+}
+
+priv fn valid_code(code: str) -> bool {
+    if code.is_empty() || code.contains("&") || !cn.client.within_utf16_units(code, 256) || cn.client.apis.has_control(code) { return false }
+    for c in code.chars() { if std.text.is_whitespace(c) { return false } }
+    true
+}
+
+/// Whether this is meant as a pairing link, usable or not.
+pub fn is_link(raw: str) -> bool { read_input(raw) is .Pairing(_) | .Insecure | .Invalid }
+
+pub fn valid_credential(token: str) -> bool {
+    if token.is_empty() || token.len() > 256 { return false }
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+/// The credential a server sets as a cookie.
+pub fn credential_in(headers: http.ClientHeaders) -> Option<str> {
+    for line in headers.get_all("Set-Cookie") {
+        let pair = line.split(";")[0].clone()
+        let .Ok(std.text.Pair { before: name, after: token }) = try pair.split_once("=") else { continue }
+        if name.trim() == DEVICE_COOKIE && valid_credential(token.trim()) { return .Some(token.trim().clone()) }
+    }
+    .None
+}
+
+/// Goes to an `https` server with its pin, or trusted like any site without one.
+pub fn open(origin: str, pin: Option<cn.client.ServerPin>) -> cn.client.Backend needs { cn.client.Api, cn.client.Pins } fails { cn.client.Error } {
+    if !origin.starts_with("https://") { fail cn.client.invalid("HTTPS endpoint required") }
+    if pin is .Some(p) { cn.client.Pins.open_pinned(origin, p)? } else { cn.client.Api.open(origin)? }
+}
+
+/// Comes back to a server this device was paired with.
+pub fn return_to(origin: str, credential: str, pin: Option<cn.client.ServerPin>) -> cn.client.Backend
+    needs { cn.client.Api, cn.client.Pins } fails { cn.client.Error } {
+    if !valid_credential(credential) { fail cn.client.invalid("invalid device credential") }
+    let b = open(origin, pin)?
+    cn.client.Api.set_cookie(b, "$DEVICE_COOKIE=$credential; Path=/; Secure")?
+    b.paired = true
+    b
+}
+
+/// Trades a link, usable once, for this device's own credential. `name` is how the server lists it.
+pub fn pair(link: Link, name: Option<str>) -> Paired needs { cn.client.Api, cn.client.Pins } fails { Refusal } {
+    let pin: Option<cn.client.ServerPin> = if link.pin is .Some(leaf) { .Some(cn.client.ServerPin { leaf: leaf.clone() }) } else { .None }
+    // The answer's cookie signs this connection in.
+    let b = open(link.origin, pin) catch { _ => fail Refusal.Insecure }
+    let body = std.json.object()
+    body.push("code", .Str(link.code.clone()))
+    if name is .Some(n) { body.push("deviceName", .Str(n.clone())) }
+    let answer = cn.client.Api.send(b, cn.client.post("api/remote-control/pair").json(body.finish().encode())) catch {
+        cn.client.Error.PinMismatch => fail Refusal.PinMismatch,
+        _ => fail Refusal.Unreachable,
+    }
+    match answer.status {
+        200 => {},
+        401 => fail .Expired,
+        429 => fail .RateLimited,
+        403 | 404 | 405 | 503 => fail .Unavailable,
+        409 => {
+            let code: Option<std.json.Value> = try answer.json()
+            fail if code is .Some(v) && cn.client.is_at(v, "code", "invitation_full") { Refusal.Full } else { Refusal.Unreachable }
+        },
+        _ => fail .Unreachable,
+    }
+    let .Some(credential) = credential_in(answer.headers) else { fail .BadAnswer }
+    b.paired = true
+    Paired { origin: link.origin.clone(), credential, pin: cn.client.Pins.pin_of(b.conn), backend: b }
+}
+
+/// A device's name as the server accepts it, cut to 80 UTF-16 units. `.None`: nothing usable.
+pub fn device_name(raw: str) -> Option<str> { clean(raw, 80) }
+
+/// The same for a name someone typed: too long is refused rather than cut.
+pub fn typed_name(raw: str) -> Option<str> {
+    let whole = clean(raw, std.u64.MAX)?
+    if cn.client.within_utf16_units(whole, 80) { .Some(whole) } else { .None }
+}
+
+/// `<computer> · CodeNomad`, from the computer's own name.
+pub fn computer_label(host: str) -> Option<str> {
+    let name = clean(host, 80)?
+    if name.len() > 6 && cn.client.lowercase(name).ends_with(".local") { name = name[0..name.len() - 6].trim().clone() }
+    let low = cn.client.lowercase(name)
+    if low.is_empty() || low == "localhost" || low == "localhost.localdomain" || low == "127.0.0.1" || low == "::1" { return .None }
+    let suffix = " · CodeNomad"
+    .Some("${clean(name, 80 - cn.client.utf16_units(suffix))?}$suffix")
+}
+
+/// One space between words, no control character, at most `max` UTF-16 units.
+priv fn clean(raw: str, max: u64) -> Option<str> {
+    if cn.client.apis.has_control(raw.trim()) { return .None }
+    let out = ""
+    let units: u64 = 0
+    let gap = false
+    for c in raw.trim().chars() {
+        if std.text.is_whitespace(c) { gap = true; continue }
+        let code: u32 = c
+        let more: u64 = (if gap { 1 } else { 0 }) + (if code > 0xffff { 2 } else { 1 })
+        if units + more > max { break }
+        if gap { out.push(" "); gap = false }
+        out.push_char(c)
+        units += more
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}

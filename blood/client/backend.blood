@@ -19,6 +19,8 @@ pub struct Backend {
     pub client_id: str
     pub fresh: bool = false
     pub relay: Option<Relay> = .None
+    /// Signed in as a paired device.
+    pub paired: bool = false
 }
 
 /// `api/workspaces/<id>/<rest>`, CodeNomad's own routes.

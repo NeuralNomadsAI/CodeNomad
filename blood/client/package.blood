@@ -3,8 +3,11 @@ Package {
     name: "cn.client"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Env]
+    // To provide `cn.tls.Live`, one for each paired server.
+    ffi: Ffi { symbols: [] }
     deps: [
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

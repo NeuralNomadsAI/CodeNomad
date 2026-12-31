@@ -1,0 +1,60 @@
+/// Servers known by their certificate, over real HTTPS on this computer.
+namespace cn.client
+
+priv layer Hello: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/hello", 1)? }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.text(200, "hello"))
+    }
+}
+
+test "a pin reaches its own server only, and learns its key" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.tls.Live(.None), http.LiteralLookup } {
+        let temp = std.r#test.TempDir.with_prefix("cn-client-pins")?
+        defer temp.close_quiet()
+        let made = cn.tls.material(cn.tls.Settings { dir: temp.path(), ip: "127.0.0.1", name: "127.0.0.1" })?
+        let leaf = (cn.tls.Leaf.read(made.chain) ?? fail Error.Timeout).sha256
+        let (bound, handle) = http.BoundServer.bind(http.ServerConfig { drain_ms: 200 })?
+        defer handle.release()
+        let url = "https://127.0.0.1:${bound.port()}"
+        let server = try { cn.tls.Endpoint.serve(made)? } catch { e => {
+            bound.close()
+            fail e
+        } }
+        let seen = scope {
+            let clients = fork {
+                let stop = handle.share()
+                defer stop.release()
+                defer stop.shutdown()
+                provide { http.Client.Reactor(REACH), Api.Live } { visit(url, leaf) }
+            }
+            provide { Hello, http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+                let _: Option<()> = try bound.run_tls(server)
+                clients.join()?
+            }
+        }
+        assert seen.0 == "hello hello" && seen.1 == .Some(leaf) && seen.2
+        assert seen.3 is .Err(.PinMismatch) && seen.4.is_err() && !(seen.4 is .Err(.PinMismatch))
+    }
+}
+
+priv fn visit(url: str, leaf: str) -> (str, Option<str>, bool, std.Result<Reply, Error>, std.Result<Reply, Error>)
+    needs { Api, Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    scope {
+        let doors = fork { serve_pins() }
+        let said = ""
+        let ours = Pins.open_pinned(url, ServerPin { leaf: leaf.clone() }) catch { _ => Backend { conn: 0, base: "", client_id: "" } }
+        for _ in 0..2 {
+            if (try ask(ours, get("hello"))) is .Ok(r) { said = "$said ${std.text.from_utf8_lossy(r.body)}".trim().clone() }
+        }
+        let pin = Pins.pin_of(ours.conn)
+        let stranger = Pins.open_pinned(url, ServerPin { leaf: "0".repeat(64) }) catch { _ => ours.clone() }
+        let refused = try ask(stranger, get("hello"))
+        // Without a pin the same certificate is nobody's.
+        let plain = Api.open(url) catch { _ => ours.clone() }
+        let unknown = try ask(plain, get("hello"))
+        std.tasks.Task.cancel(move doors)
+        let (known, learned) = if pin is .Some(p) { (Option<str>.Some(p.leaf.clone()), p.key.is_some()) } else { (Option<str>.None, false) }
+        (said, known, learned, refused, unknown)
+    }
+}

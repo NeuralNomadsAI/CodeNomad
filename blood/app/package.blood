@@ -5,7 +5,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi { symbols: ["blood_ui_post_event"] }
     deps: [
-        Dep { name: "cn.client", source: .Path { path: "../client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "cn.client", source: .Path { path: "../client" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "cn.richtext", source: .Path { path: "../richtext" }, allow_ffi: true }
         Dep { name: "cn.theme", source: .Path { path: "../theme" }, allow_ffi: true }
         Dep { name: "cn.host", source: .Path { path: "../host" }, caps: [.Fs], allow_ffi: true }

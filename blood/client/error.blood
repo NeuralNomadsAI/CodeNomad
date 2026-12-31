@@ -48,3 +48,8 @@ priv fn from_http(e: http.ClientError) -> Error {
         },
     }
 }
+
+/// How a connection which knows its server by a pin fails: any other certificate is refused.
+pub fn from_pinned(e: http.ClientError) -> Error {
+    if e is .Request { kind: .Tls { kind: .UnknownCa, .. }, .. } { .PinMismatch } else { from_http(e) }
+}

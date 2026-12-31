@@ -6,18 +6,16 @@ namespace cn.client.stream
 
 priv struct Job { stream: u64, b: cn.client.Backend }
 
-priv linear struct Bell { id: u64, rung: std.sync.Shared<std.sync.Channel<bool>> }
-
 pub struct Live {
     priv hub: std.sync.Mutex<Hub>
-    priv bells: std.sync.Mutex<Vec<Bell>>
+    priv bells: cn.client.Bells
     /// Streams to run, by number: a task can only be handed plain values.
     priv jobs: std.sync.Channel<u64>
     priv targets: std.sync.Mutex<Map<u64, cn.client.Backend>>
 }
 
 pub fn Live.new() -> Live {
-    Live { hub: std.sync.Mutex.new(Hub.new()), bells: std.sync.Mutex.new([]), jobs: std.sync.Channel.unbounded<u64>(), targets: std.sync.Mutex.new(Map.new<u64, cn.client.Backend>()) }
+    Live { hub: std.sync.Mutex.new(Hub.new()), bells: cn.client.Bells.new(), jobs: std.sync.Channel.unbounded<u64>(), targets: std.sync.Mutex.new(Map.new<u64, cn.client.Backend>()) }
 }
 
 /// Reads or changes the hub, then wakes those it concerns.
@@ -28,55 +26,23 @@ pub fn Live.with<R>(l: Live, f: |mut Hub| -> R from { f }) -> R {
     out
 }
 
-pub fn Live.ring(l: Live, id: u64) {
-    l.bells.with { mut all =>
-        for b in all { if b.id == id { std.sync.Shared.with(b.rung) { c => let _ = c.try_send(true) } } }
-    }
-}
+pub fn Live.ring(l: Live, id: u64) { l.bells.ring(id) }
 
 /// The computer woke up or the network changed: streams check at once whether they still live.
-pub fn Live.probe(l: Live) {
-    l.bells.with { mut all =>
-        for b in all { std.sync.Shared.with(b.rung) { c => let _ = c.try_send(true) } }
-    }
-}
+pub fn Live.probe(l: Live) { l.bells.ring_all() }
 
-/// Sleeps until the listener is rung, `ms` passed or the task is cancelled. A ring sent before
-/// counts, and several count as one.
-pub fn Live.wait(l: Live, id: u64, ms: u64) {
-    let found: Option<std.sync.Shared<std.sync.Channel<bool>>> = l.bells.with { mut all =>
-        for b in all { if b.id == id { return .Some(std.sync.Shared.share(b.rung)) } }
-        .None
-    }
-    let .Some(rung) = move found else { return () }
-    std.sync.Shared.with(rung) { c => let _ = c.recv_timeout(ms * 1_000_000) }
-    drop_rung(move rung)
-}
-
-priv fn Bell.drop(move b: Bell) { let Bell { rung, .. } = move b; drop_rung(move rung) }
-
-priv fn drop_rung(move rung: std.sync.Shared<std.sync.Channel<bool>>) {
-    std.sync.Shared.release_with(move rung) { move c => std.sync.Channel.release(move c) }
-}
-
-priv fn Live.drop_bells(l: Live, id: u64) {
-    let gone = l.bells.with { mut all =>
-        let .Some(i) = all.find_index({ b => b.id == id }) else { return Option<Bell>.None }
-        match move (try all.swap_remove(i)) { .Ok(b) => Option.Some(b), .Err(_) => Option<Bell>.None }
-    }
-    match move gone { .Some(b) => Bell.drop(move b), .None => {} }
-}
-
+/// Sleeps until the listener is rung, `ms` passed or the task is cancelled.
+pub fn Live.wait(l: Live, id: u64, ms: u64) { l.bells.wait(id, ms) }
 /// A listener for `scope`, bound to a folder if it follows a conversation.
 pub fn Live.listen(l: Live, scope: Scope, directory: Option<str>) -> u64 {
     let id = l.with { mut h => h.listen(scope, directory) }
-    l.add_bell(id)
+    l.bells.add(id)
     id
 }
 
 pub fn Live.forget(l: Live, id: u64) {
     l.with { mut h => h.forget(id) }
-    l.drop_bells(id)
+    l.bells.forget(id)
 }
 
 /// Gives the listener its next stream. `.None`: the previous one is still ending, ask again once
@@ -86,7 +52,7 @@ pub fn Live.connect(l: Live, id: u64, b: cn.client.Backend) -> Option<bool> {
         .Wait => .None,
         .Joined { seeded, .. } => .Some(seeded),
         .Start { stream } => {
-            l.add_bell(stream)
+            l.bells.add(stream)
             l.targets.with { mut t => t.insert(stream, b.clone()) }
             let _ = l.jobs.try_send(stream)
             .Some(true)
@@ -95,14 +61,13 @@ pub fn Live.connect(l: Live, id: u64, b: cn.client.Backend) -> Option<bool> {
 }
 
 /// Runs the streams until the task is cancelled or `Live.stop`. One task of the application does this.
-pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     scope {
         let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
             let stream = l.jobs.recv() catch { std.sync.ChannelClosed {} => break }
-            while running.find_index({ t => t.is_finished() }) is .Some(i) {
-                match move (try running.swap_remove(i)) { .Ok(t) => std.tasks.Task.join_ok(move t), .Err(_) => {} }
-            }
+            cn.client.join_finished(mut running)
+
             running.push_linear(fork { l.run(stream) })
         }
         running.drain_with { move t => std.tasks.Task.cancel(move t) }
@@ -111,19 +76,19 @@ pub fn Live.serve(l: Live) needs { cn.client.Api, cn.client.Outgoing, http.Tls, 
 
 pub fn Live.stop(l: Live) { std.sync.Channel.close(l.jobs) }
 
-priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+priv fn Live.run(l: Live, stream: u64) needs { cn.client.Api, cn.client.Outgoing, cn.client.Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let .Some(b) = l.targets.with({ mut t => t.remove(stream) }) else { return () }
     let job = Job { stream, b }
     let seen = std.sync.Mutex.new(Stamp.now())
     let pings = std.sync.Channel.new<bool>(1)
     // Whichever ends first ends the others: a stop or a silence interrupts the read.
     race {
-        l.read(job, seen, pings),
+        l.reach(job, seen, pings),
         l.watch(job.stream, seen),
         l.answer(job, seen, pings),
     }
     l.with { mut h => h.finish(job.stream, false) }
-    l.drop_bells(job.stream)
+    l.bells.forget(job.stream)
     std.sync.Channel.release(move pings)
     let _ = std.sync.Mutex.into_inner(move seen)
 }
@@ -158,26 +123,40 @@ priv fn Live.answer(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.s
 /// The server doesn't know this client any more: starting again changes nothing.
 pub fn refuses(e: cn.client.Error) -> bool { e.is_unauthorized() || e is .PinMismatch }
 
-priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
-    needs { cn.client.Api, cn.client.Outgoing, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+/// Reads the stream, in a TLS scope of its own when the server is known by its certificate.
+priv fn Live.reach(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>)
+    needs { cn.client.Outgoing, cn.client.Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let pin = cn.client.Pins.pin_of(job.b.conn)
+    if pin.is_none() { l.read(job, seen, pings, false); return () }
+    provide { cn.tls.Live(cn.client.tls_pin(pin)), std.sys.TlsRoots.Empty, http.Client.Reactor(cn.client.REACH) } {
+        l.read(job, seen, pings, true)
+        if cn.tls.Endpoint.learned_key() is .Some(key) { cn.client.Pins.learned(job.b.conn, key) }
+    }
+}
+
+priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>, pinned: bool)
+    needs { cn.client.Outgoing, http.Client, std.sys.Clock } {
     let r = cn.client.get("api/events").query("clientId", job.b.client_id).query("connectionId", "${job.stream}").query("userFiles", "reference-v1")
-    let q = cn.client.Outgoing.prepare(job.b, r) catch { _ => return () }
+    let q = cn.client.Outgoing.prepare(job.b, r.max(std.u64.MAX)) catch { _ => return () }
     q = q.with_timeout(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 0, idle_ms: 0 })
-    let s = http.HttpStream.open(q, http.StreamConfig { allow_http: true, allow_private_ips: true }) catch { _ => return () }
-    defer http.HttpStream.close(move s)
-    if s.status() == 401 { l.with { mut h => h.abort(job.stream, true) } }
-    if !s.is_ok() || !(s.header("content-type") ?? "").starts_with("text/event-stream") { return () }
+    let answer = http.Client.open(q) catch { e => {
+        if pinned && cn.client.from_pinned(e) == .PinMismatch { l.with { mut h => h.abort(job.stream, true) } }
+        return ()
+    } }
+    let (status, headers, body) = http.OpenedResponse.into_parts(move answer)
+    defer { http.Client.close_body(move body) ?? () }
+    if status == 401 { l.with { mut h => h.abort(job.stream, true) } }
+    if status != 200 || !(headers.get("content-type") ?? "").starts_with("text/event-stream") { return () }
     seen.with { mut x => x = Stamp.now() }
     if !l.with({ mut h => h.opened(job.stream) }) { return () }
     let parser = Parser.new(FRAME_LIMIT)
     loop {
-        let chunk = s.next_chunk() catch { _ => return () }
-        let .Some(bytes) = chunk else { return () }
-        if bytes.is_empty() { continue }
+        let chunk = http.Client.read_body(mut body, 65536) catch { _ => return () }
+        if chunk.data.is_empty() { if chunk.done { return () } else { continue } }
         seen.with { mut x => x = Stamp.now() }
         l.with { mut h => h.begin_chunk(job.stream) }
         let parsed: Vec<Parsed> = []
-        let clean = (try parser.push(bytes, mut parsed)) is .Ok(_)
+        let clean = (try parser.push(chunk.data, mut parsed)) is .Ok(_)
         for p in parsed {
             match p {
                 .Skipped => l.with { mut h => h.skipped(job.stream) },
@@ -193,14 +172,10 @@ priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.syn
     }
 }
 
-priv fn Live.add_bell(l: Live, id: u64) {
-    l.bells.with { mut all => all.push(Bell { id, rung: std.sync.Shared.new(std.sync.Channel.new<bool>(1)) }) }
-}
-
 pub fn Live.close(move l: Live) {
     let Live { hub, bells, jobs, targets } = move l
     let _ = std.sync.Mutex.into_inner(move hub)
     let _ = std.sync.Mutex.into_inner(move targets)
-    std.sync.Mutex.into_inner(move bells).drain_with { move b => Bell.drop(move b) }
+    bells.close()
     std.sync.Channel.release(move jobs)
 }

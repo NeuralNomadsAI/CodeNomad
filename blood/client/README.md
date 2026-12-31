@@ -22,6 +22,20 @@ Calls block their task. Never call from the window's thread: `fork` a task and s
 - An answer with a fixed shape: a type with `@derive(std.Json)`, read by `reply.decode<T>()`.
 - An open or partial one: `str_at(v, "event.data.sessionID")`, `u64_at`, `bool_at`, `len_at` (`json.blood`). A missing key and a wrong type are both `.None`.
 
+## HTTPS and paired servers
+
+`main` provides, once for the application:
+
+```blood
+provide { cn.tls.Native, cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
+    fork { cn.client.serve_pins() }
+```
+
+- Without `serve_pins()`, requests to a server known by its certificate fail with `NotSent`. It runs each of these connections in its own `cn.tls.Live(.Some(pin))`, so that a pin never applies to another server.
+- `pairing.read_input(text)` sorts what was typed or scanned; `pairing.pair(link, name)` trades a link for a `Paired`. Store its origin, credential and pin, and come back with `pairing.return_to`. Read `Pins.pin_of(b.conn)` again after the first answer: it then also holds the server's key, which survives a certificate renewal.
+- `device_approval.ask(...)` gives the code to show, then `wait` blocks until someone answers, 5 minutes at most. `snapshot` and `decide` are the server's side.
+- `PinMismatch` means the server showed another certificate: never retry without the pin.
+
 ## Tests
 
 For many calls on one route, `provide { cn.client.Api.Script([(status, body)]) }` answers in order and `ScriptLog.sent()` lists the requests (`api_script_tests.blood`).

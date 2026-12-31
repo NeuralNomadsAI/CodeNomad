@@ -1,0 +1,129 @@
+/// Pairing links, device names and the two ways of letting a device in.
+namespace cn.client.pairing
+
+const ORIGIN: str = "https://codenomad-unit.opentunnel.xyz"
+const TOKEN: str = "deviceToken_0123456789abcdef_0123456789ABCD"
+
+priv fn said(raw: str) -> str {
+    match read_input(raw) {
+        .Pairing(l) => "${l.origin} ${l.code} ${l.pin ?? "-"}",
+        .Address(_) => "address",
+        .Credentials => "credentials",
+        .Insecure => "insecure",
+        .Invalid => "invalid",
+    }
+}
+
+test "a pasted link is usable, refused with a reason, or an address" {
+    let pin = "ab".repeat(32)
+    let page = "https://[fd00::1]:9898/remote-pair"
+    for (raw, want) in [
+        ("  https://a.opentunnel.xyz/remote-pair#Code_123-x  ", "https://a.opentunnel.xyz Code_123-x -"),
+        ("https://192.168.1.20:9898/remote-pair?ignored=1#AbCdEf_0123-xyz", "https://192.168.1.20:9898 AbCdEf_0123-xyz -"),
+        ("$page#code&tlsPin=$pin", "https://[fd00::1]:9898 code $pin"),
+        ("$page#code&tlsPin=", "invalid"),
+        ("$page#code&tlsPin", "invalid"),
+        ("$page#code&tlsPin=$pin&tlsPin=$pin", "invalid"),
+        ("$page#&tlsPin=$pin", "invalid"),
+        ("$page#code&tlsPin=${"AB".repeat(32)}", "invalid"),
+        ("http://192.168.1.20:9898/remote-pair#secret-code", "insecure"),
+        ("https://host.example/remote-pair", "invalid"),
+        ("https://host.example/remote-pair#", "invalid"),
+        ("https://host.example/remote-pair#bad code", "invalid"),
+        ("https://alice:secret@host.example/remote-pair#code", "credentials"),
+        ("http://user@127.0.0.1:9898/", "credentials"),
+        ("https://host.example/", "address"),
+        ("http://127.0.0.1:3000/", "address"),
+    ] {
+        assert said(raw) == want
+        assert is_link(raw) == (want != "address" && want != "credentials")
+    }
+}
+
+test "a device's name is cleaned, bounded and never a loopback name" {
+    assert device_name("  Xiaomi   14  ") == .Some("Xiaomi 14") && typed_name("  Xiaomi   14  ") == .Some("Xiaomi 14")
+    for bad in ["   ", "bad\nname"] { assert device_name(bad).is_none() && typed_name(bad).is_none() }
+    assert device_name("a".repeat(120)) == .Some("a".repeat(80))
+    assert typed_name("a".repeat(80)).is_some() && typed_name("a".repeat(81)).is_none()
+    assert computer_label("Café12345") == .Some("Café12345 · CodeNomad") && computer_label("Café.LOCAL") == .Some("Café · CodeNomad")
+    assert computer_label("localhost.local").is_none()
+    let long = computer_label("x".repeat(100)) ?? ""
+    assert long.ends_with(" · CodeNomad") && cn.client.utf16_units(long) == 80
+}
+
+priv fn cookie(value: str) -> http.ClientHeaders fails { http.InvalidHeader } {
+    let h = http.ClientHeaders.new()
+    h.set("Set-Cookie", "$DEVICE_COOKIE=$value; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000")?
+    h
+}
+
+test "a link is traded for a credential which signs in the connection" {
+    assert credential_in(cookie(TOKEN)?) == .Some(TOKEN) && credential_in(cookie("bad value")?).is_none()
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Post, .Exact("/api/remote-control/pair"), 200, cookie(TOKEN)?, std.bytes.of_str("{}")))
+        .with_default_reply(.Ok { status: 200, body: b"{\"authenticated\":true}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let paired = pair(Link { origin: ORIGIN, code: "pairCode" }, .Some("My PC"))?
+        assert paired.credential == TOKEN && paired.origin == ORIGIN && paired.pin.is_none() && paired.backend.paired
+        let _ = cn.client.ask(paired.backend, cn.client.get("api/auth/status"))?
+        let back = return_to(ORIGIN, TOKEN, .None)?
+        let _ = cn.client.ask(back, cn.client.get("api/auth/status"))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == .Json("{\"code\":\"pairCode\",\"deviceName\":\"My PC\"}") && sent[0].headers.get("Origin") == .Some(ORIGIN)
+        for i in 1..3 { assert sent[i].headers.get("Cookie") == .Some("$DEVICE_COOKIE=$TOKEN") && sent[i].headers.get("Origin") == .Some(ORIGIN) }
+        // A credential never leaves in clear, and only reaches its own server.
+        assert (try return_to("http://192.168.1.2:9898", TOKEN, .None)).is_err() && (try return_to(ORIGIN, "a b", .None)).is_err()
+        assert cn.client.Api.cookies_for(back, "https://other.example/").is_empty()
+    }
+}
+
+test "each refusal of a link says why" {
+    for (status, body, want) in [
+        (401u16, "{}", Refusal.Expired), (429u16, "{}", Refusal.RateLimited), (403u16, "{}", Refusal.Unavailable),
+        (404u16, "", Refusal.Unavailable), (503u16, "", Refusal.Unavailable), (409u16, "{\"code\":\"invitation_full\"}", Refusal.Full),
+        (409u16, "{}", Refusal.Unreachable), (500u16, "", Refusal.Unreachable), (200u16, "{}", Refusal.BadAnswer),
+    ] {
+        let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post, .Exact("/api/remote-control/pair"), status, body))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let got = (try pair(Link { origin: ORIGIN, code: "secret" }, .None)).err()
+            assert got == .Some(want)
+        }
+    }
+}
+
+test "a device waits for its approval, and is told each way it can end" {
+    let asked = "{\"code\":\"ABC234\",\"proof\":\"${"p".repeat(43)}\",\"expiresIn\":300}"
+    for (status, body, token, want) in [
+        (200u16, "{\"state\":\"approved\"}", TOKEN, ""),
+        (200u16, "{\"state\":\"approved\"}", "bad value", "Refusal.Unavailable"),
+        (200u16, "{\"state\":\"refused\"}", "bad value", "Refusal.Refused"),
+        (200u16, "{\"state\":\"pending\"}", "bad value", "Refusal.Expired"),
+        (200u16, "{\"state\":\"approvedForServer\"}", "bad value", "Refusal.Unavailable"),
+        (409u16, "{\"code\":\"approval_full\"}", "bad value", "Refusal.Full"),
+        (503u16, "", "bad value", "Refusal.Unavailable"),
+        (410u16, "", "bad value", "Refusal.Expired"),
+        (429u16, "", "bad value", "Refusal.Limited"),
+    ] {
+        let fake = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Post, .Exact("/api/remote-control/device-requests"), 200, asked))
+            .with_route(http.StubRoute.ok(.Post, .Exact("/api/remote-control/device-requests/claim"), status, cookie(token)?, std.bytes.of_str(body)))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Test, std.sys.Random.Live, cn.client.Api.Live } {
+            let r = cn.client.device_approval.ask(ORIGIN, .None, .Some("Phone"), false)?
+            assert r.code == "ABC234"
+            let end = try r.wait({ _ => () })
+            assert (if end.err() is .Some(why) { "$why" } else { "" }) == want
+            let sent = http.ClientStubCtrl.requests()
+            assert sent[1].body == .Json("{\"proof\":\"${"p".repeat(43)}\"}")
+            // Every 2 s until the 5 minutes are over.
+            if want == "Refusal.Full" || body.contains("pending") { assert sent.len() > 100 && sent.len() < 153 }
+        }
+    }
+}
+
+test "only another computer's HTTPS server can approve this device" {
+    for (address, want) in [
+        ("https://192.168.1.20:9898", "https://192.168.1.20:9898"), ("https://host.example/", "https://host.example"),
+        ("http://192.168.1.20:9898", ""), ("https://localhost:9898", ""), ("https://a.localhost.", ""),
+        ("https://127.0.0.1:9898", ""), ("https://[::1]:9898", ""), ("https://[::ffff:127.0.0.1]:9898", ""), ("https://0.0.0.0", ""),
+    ] { assert (cn.client.device_approval.https_origin(address) ?? "") == want }
+}

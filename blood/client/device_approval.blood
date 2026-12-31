@@ -1,0 +1,174 @@
+/// Asking a server to let this device in, with a code someone reads there; and answering such requests.
+namespace cn.client.device_approval
+
+pub const CAPABILITY: str = "device-approval"
+const ROOT: str = "api/remote-control/device-requests"
+const BYTES: u64 = 32 * 1024
+const POLL_MS: u64 = 2000
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { Unavailable, Pending, Full, Expired, Incorrect, Limited, Refused, PinMismatch }
+
+pub fn Refusal.message_key(r: Refusal) -> str {
+    match r {
+        .Unavailable => "remoteBrowse.pairingUnavailable",
+        .Pending => "remoteControl.approval.pending",
+        .Full => "remoteControl.approval.full",
+        .Expired => "remoteControl.approval.expired",
+        .Incorrect => "remoteControl.approval.incorrect",
+        .Limited => "remoteBrowse.pairingRateLimited",
+        .Refused => "remoteControl.approval.refused",
+        .PinMismatch => "remoteBrowse.tlsPinMismatch",
+    }
+}
+
+priv fn send(b: cn.client.Backend, move r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { Refusal } {
+    let answer = cn.client.Api.send(b, r.max(BYTES)) catch { cn.client.Error.PinMismatch => fail Refusal.PinMismatch, _ => fail Refusal.Unavailable }
+    if answer.status == 200 || answer.status == 204 { answer } else { fail refusal_of(answer) }
+}
+
+priv fn refusal_of(answer: cn.client.Reply) -> Refusal {
+    match answer.status {
+        410 => .Expired,
+        429 => .Limited,
+        422 => .Incorrect,
+        409 => {
+            let said: Option<std.json.Value> = try answer.json()
+            let code = if said is .Some(v) { (cn.client.str_at(v, "code") ?? "").to_owned() } else { "" }
+            if code == "approval_full" { .Full } else if code == "approval_pending" { .Pending } else { .Unavailable }
+        },
+        _ => .Unavailable,
+    }
+}
+priv fn body_of(r: cn.client.Reply) -> std.json.Value fails { Refusal } { r.json() catch { _ => fail Refusal.Unavailable } }
+
+// On the server someone sits at.
+
+pub struct Waiting { pub id: str, pub device: str, pub created_at: str }
+pub struct Snapshot { pub pending: Option<Waiting>, pub devices: Vec<cn.client.settings.remote.Device> }
+
+pub fn snapshot(b: cn.client.Backend) -> Snapshot needs { cn.client.Api } fails { Refusal } {
+    let v = body_of(send(b, cn.client.get(ROOT))?)?
+    let pending: Option<Waiting> = .None
+    if v.get_view("pending") is .Some(p) && !(p is .Null) {
+        let (.Some(id), .Some(device), .Some(at)) = (cn.client.str_at(p, "id"), cn.client.str_at(p, "device"), cn.client.str_at(p, "createdAt")) else { fail .Unavailable }
+        pending = .Some(Waiting { id: id.to_owned(), device: device.to_owned(), created_at: at.to_owned() })
+    }
+    Snapshot { pending, devices: cn.client.settings.remote.devices_of(v) catch { _ => fail Refusal.Unavailable } }
+}
+
+/// Lets the device in with the code it shows, or turns it away without one.
+pub fn decide(b: cn.client.Backend, id: str, code: Option<str>) needs { cn.client.Api } fails { Refusal } {
+    let body = std.json.object()
+    body.push("action", .Str(if code.is_some() { "approve" } else { "refuse" }))
+    body.push("id", .Str(id.clone()))
+    if code is .Some(c) { body.push("code", .Str(c.clone())) }
+    let _ = send(b, cn.client.post("$ROOT/decision").json(body.finish().encode()))?
+}
+
+// On the device which asks.
+
+pub struct Request {
+    priv backend: cn.client.Backend
+    pub origin: str
+    /// Shown here, typed there.
+    pub code: str
+    priv proof: str
+    priv expires_ms: u64
+    pin: Option<cn.client.ServerPin>
+    /// For the home server's list of saved servers, rather than for this device.
+    saved: bool
+}
+
+/// The origin of a server which can approve devices: `https`, elsewhere than on this computer.
+pub fn https_origin(address: str) -> Option<str> {
+    let .Ok(base) = try cn.client.endpoint(address) else { return .None }
+    let .Ok(u) = try std.url.parse(base) else { return .None }
+    let host = u.host.clone()
+    while host.ends_with(".") { host = host[0..host.len() - 1].clone() }
+    let local = host.ends_with(".localhost") || host == "localhost" || host.starts_with("0.") || host == "[::]"
+        || host.starts_with("[::ffff:7f") || host.starts_with("[::ffff:0:") || cn.client.loopback_origin(base).is_some()
+    if u.scheme != "https" || local { .None } else { .Some(u.origin()) }
+}
+
+pub fn ask(address: str, pin: Option<cn.client.ServerPin>, name: Option<str>, saved: bool) -> Request
+    needs { cn.client.Api, cn.client.Pins, std.sys.Clock } fails { Refusal } {
+    let origin = https_origin(address) ?? fail Refusal.Unavailable
+    let b = cn.client.pairing.open(origin, pin) catch { _ => fail Refusal.Unavailable }
+    let r = cn.client.post(ROOT)
+    if saved { r = r.header("x-codenomad-device-request", "saved-server") }
+    if name is .Some(n) {
+        let body = std.json.object()
+        body.push("deviceName", .Str(n.clone()))
+        r = r.json(body.finish().encode())
+    }
+    let v = body_of(send(b, r)?)?
+    let (.Some(code), .Some(proof), .Some(left)) = (cn.client.apis.text_of(v, "code"), cn.client.apis.text_of(v, "proof"), cn.client.apis.num_of(v, "expiresIn")) else { fail .Unavailable }
+    let shaped = code.len() == 6 && cn.client.pairing.valid_credential(code) && !code.contains("_") && !code.contains("-")
+        && std.text.ascii_upper_str(code) == code
+        && proof.len() == (if saved { 32 } else { 43 }) && cn.client.pairing.valid_credential(proof)
+    if !shaped || left < 1 || left > 300 { fail .Unavailable }
+    Request {
+        backend: b, origin, code, proof, pin: pin.clone(), saved,
+        expires_ms: std.sys.Clock.now() / 1_000_000 + left * 1000,
+    }
+}
+
+priv fn Request.proof_body(r: Request) -> str { "{\"proof\":${std.json.Value.Str(r.proof.clone()).encode()}}" }
+
+pub fn Request.cancel(r: Request) needs { cn.client.Api } fails { Refusal } {
+    let _ = send(r.backend, cn.client.post("$ROOT/cancel").json(r.proof_body()))?
+}
+
+/// Until someone answers, for this device. `full` says whether the server's list of devices is full,
+/// which its owner can fix meanwhile.
+pub fn Request.wait(r: Request, full: |bool| -> ()) -> cn.client.pairing.Paired
+    needs { cn.client.Api, cn.client.Pins, std.sys.Clock } fails { Refusal } {
+    let credential = r.poll(full)?
+    if r.saved || credential.is_empty() { fail .Unavailable }
+    let pin = if cn.client.Pins.pin_of(r.backend.conn) is .Some(p) { Option.Some(p) } else { r.pin.clone() }
+    let backend = cn.client.pairing.return_to(r.origin, credential, pin) catch { _ => fail Refusal.Unavailable }
+    cn.client.Api.forget(r.backend)
+    cn.client.pairing.Paired { backend, origin: r.origin.clone(), credential, pin }
+}
+
+/// Until someone answers, for the home server, which trades the link it gives like any other.
+pub fn Request.wait_saved(r: Request, full: |bool| -> ()) -> str needs { cn.client.Api, std.sys.Clock } fails { Refusal } {
+    if !r.poll(full)?.is_empty() || !r.saved { fail .Unavailable }
+    let link = "${r.origin}${cn.client.pairing.PAGE}#${r.proof}"
+    if r.pin is .Some(p) { "$link${cn.tls.PAIRING_PIN_SEPARATOR}${p.leaf}" } else { link }
+}
+
+/// The credential, or nothing when the approval is for the home server.
+priv fn Request.poll(r: Request, full: |bool| -> ()) -> str needs { cn.client.Api, std.sys.Clock } fails { Refusal } {
+    let last = Refusal.Expired
+    loop {
+        let left = r.expires_ms.saturating_sub(std.sys.Clock.now() / 1_000_000)
+        if left == 0 { fail last }
+        let q = cn.client.post("$ROOT/claim").json(r.proof_body()).max(BYTES).timeout(std.num.min<u64>(left, cn.client.REQUEST_TIMEOUT_MS))
+        let answer = try cn.client.Api.send(r.backend, q)
+        if answer is .Err(.PinMismatch) { fail .PinMismatch }
+        if answer is .Err(.Cancelled) { fail .Unavailable }
+        if answer is .Ok(a) {
+            let refused: Option<Refusal> = if a.status == 200 { .None } else { .Some(refusal_of(a)) }
+            if refused is .Some(why) {
+                if a.status != 503 && why != .Full { fail why }
+                full(why == .Full)
+                last = why
+            } else {
+                full(false)
+                last = .Expired
+                let token = cn.client.pairing.credential_in(a.headers)
+                match cn.client.str_at(body_of(a)?, "state") ?? "" {
+                    "pending" => {},
+                    "refused" => fail .Refused,
+                    "approved" => return token ?? fail Refusal.Unavailable,
+                    "approvedForServer" => { if token.is_some() { fail .Unavailable }; return "" },
+                    _ => fail .Unavailable,
+                }
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS.to_i64()))
+        if std.tasks.scope_cancelled() { fail .Unavailable }
+    }
+}

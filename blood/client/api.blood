@@ -28,17 +28,34 @@ priv struct Conn {
     jar: http.CookieJar
     /// `Origin` and `User-Agent`, for servers other than this computer's.
     remote: bool
+    pin: Option<ServerPin> = .None
 }
 
 priv struct Conns { all: Vec<Conn> = [] }
 
 priv fn Conns.index(c: Conns, id: u64) -> Option<u64> { c.all.find_index { x => x.id == id } }
 
-pub layer Api.Live: Api, Outgoing needs { http.Client, std.sys.Clock, std.sys.Random } {
+pub layer Api.Live: Api, Outgoing, Pins needs { http.Client, std.sys.Clock, std.sys.Random } {
     let conns: std.sync.Mutex<Conns> = std.sync.Mutex.new(Conns {})
+    let doors: Doors = Doors.new()
+    defer close_doors(move doors)
 
-    fn open(address: str) -> Backend fails { Error } { open_conn(conns, address)? }
-    fn send(b: Backend, r: Request) -> Reply fails { Error } { send_live(conns, b, r)? }
+    fn open(address: str) -> Backend fails { Error } { open_conn(conns, address, .None)? }
+    fn open_pinned(address: str, pin: ServerPin) -> Backend fails { Error } { open_conn(conns, address, .Some(pin.clone()))? }
+    fn pin_of(conn: u64) -> Option<ServerPin> { conns.with { mut c => pin_in(c, conn) } }
+    fn learned(conn: u64, key: str) {
+        conns.with { mut c =>
+            if c.index(conn) is .Some(i) && c.all[i].pin is .Some(p) { c.all[i].pin = .Some(ServerPin { leaf: p.leaf.clone(), key: .Some(key.clone()) }) }
+        }
+    }
+    fn knock() -> Option<u64> {
+        let conn: Option<u64> = try doors.knocks.recv()
+        conn
+    }
+    fn next(conn: u64) -> Option<u64> { doors.next(conn) }
+    fn take(errand: u64) -> Option<http.ClientRequest> { doors.take(errand) }
+    fn answer(errand: u64, move answer: std.Result<http.ClientResponse, http.ClientError>) { doors.answer(errand, answer) }
+    fn send(b: Backend, r: Request) -> Reply fails { Error } { send_live(conns, doors, b, r)? }
     fn prepare(b: Backend, r: Request) -> http.ClientRequest fails { Error } { wire(conns, b, r, now_secs())? }
     fn set_cookie(b: Backend, cookie: str) fails { Error } {
         let now = now_secs()
@@ -49,13 +66,18 @@ pub layer Api.Live: Api, Outgoing needs { http.Client, std.sys.Clock, std.sys.Ra
             }
         }
     }
-    fn cookies_for(b: Backend, url: str) -> Vec<(str, str)> { cookies_of(conns, b.conn, url, now_secs()) }
+    // A web page has its own trust store and can't hold a server to our pin.
+    fn cookies_for(b: Backend, url: str) -> Vec<(str, str)> {
+        if conns.with({ mut c => pin_in(c, b.conn) }).is_some() { [] } else { cookies_of(conns, b.conn, url, now_secs()) }
+    }
     fn forget(b: Backend) {
         conns.with { mut c =>
             c.all.retain { x => x.id != b.conn }
         }
     }
 }
+
+priv fn pin_in(c: Conns, conn: u64) -> Option<ServerPin> { if c.index(conn) is .Some(i) { c.all[i].pin.clone() } else { .None } }
 
 priv fn now_secs() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
@@ -88,12 +110,13 @@ priv fn is_ipv4(host: str) -> bool {
     true
 }
 
-priv fn open_conn(conns: std.sync.Mutex<Conns>, address: str) -> Backend needs { std.sys.Random } fails { Error } {
+priv fn open_conn(conns: std.sync.Mutex<Conns>, address: str, move pin: Option<ServerPin>) -> Backend needs { std.sys.Random } fails { Error } {
     let u = root_url(address)?
+    if pin.is_some() && u.scheme != "https" { fail invalid("HTTPS endpoint required") }
     let origin = u.origin()
     let id = std.sync.next_unique_id()
     let jar = http.CookieJar.new() catch { std.sys.IoError { .. } => fail .NotSent("random source unavailable") }
-    let conn = Conn { id, origin: origin.clone(), jar, remote: !(u.scheme == "http" && u.host == "127.0.0.1") }
+    let conn = Conn { id, origin: origin.clone(), jar, remote: !(u.scheme == "http" && u.host == "127.0.0.1"), pin }
     conns.with { mut c => c.all.push(move conn) }
     Backend { conn: id, base: "$origin/", client_id: client_id()? }
 }
@@ -155,13 +178,18 @@ priv fn wire_headers(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: 
     })
 }
 
-priv fn send_live(conns: std.sync.Mutex<Conns>, b: Backend, r: Request) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
+priv fn run(doors: Doors, conn: u64, pinned: bool, q: http.ClientRequest) -> std.Result<http.ClientResponse, http.ClientError> needs { http.Client } {
+    if pinned { doors.send(conn, q) } else { try http.Client.execute(q) }
+}
+
+priv fn send_live(conns: std.sync.Mutex<Conns>, doors: Doors, b: Backend, r: Request) -> Reply needs { http.Client, std.sys.Clock } fails { Error } {
     let now = now_secs()
     let q = wire(conns, b, r, now)?
-    let answer = try http.Client.execute(q)
+    let pinned = conns.with({ mut c => pin_in(c, b.conn) }).is_some()
+    let answer = run(doors, b.conn, pinned, q)
     // A kept connection the server closed meanwhile fails without an answer: reads may go again once.
-    if answer is .Err(.Request { kind: .Transport { .. }, .. }) && (r.method is .Get || r.method is .Head) { answer = try http.Client.execute(q) }
-    let got = match move answer { .Ok(a) => a, .Err(e) => fail from_http(e) }
+    if answer is .Err(.Request { kind: .Transport { .. }, .. }) && (r.method is .Get || r.method is .Head) { answer = run(doors, b.conn, pinned, q) }
+    let got = match move answer { .Ok(a) => a, .Err(e) => fail if pinned { from_pinned(e) } else { from_http(e) } }
     let set = got.headers.get_all("Set-Cookie")
     if !set.is_empty() && (try std.url.parse(q.url)) is .Ok(u) {
         conns.with { mut c =>

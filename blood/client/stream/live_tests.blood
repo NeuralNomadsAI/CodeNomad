@@ -134,7 +134,7 @@ priv fn with_server(move first: Seen, check: |Live, cn.client.Backend, std.sync.
     }
 }
 /// What a client needs of the computer, without any certificate.
-priv layer Machine = { Ahead.Cell, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.tasks.PoolTasks, http.LiteralLookup, http.TlsNone, tls.Disabled, std.sys.TlsRoots.Empty }
+priv layer Machine = { Ahead.Cell, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, tls.Disabled, std.sys.TlsRoots.Empty }
 
 test "every listener shares one stream, which closes with the last" {
     provide { Machine } {

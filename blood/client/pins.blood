@@ -1,0 +1,171 @@
+/// Servers known by their certificate.
+///
+/// A pin replaces every other check of a server, so it must reach no other one. The requests of a
+/// pinned connection run in a TLS scope of its own, its door, which keeps its connections open.
+/// `serve_pins` opens the doors: the application gives it one task.
+namespace cn.client
+
+/// A server's certificate, and its public key once a connection has shown it: later certificates
+/// with the same key are accepted. Store both.
+@derive(Eq)
+pub struct ServerPin { pub leaf: str, pub key: Option<str> = .None }
+
+/// A door closes when its connections would be dead anyway.
+const DOOR_IDLE_MS: u64 = 90_000
+
+pub shareable service Pins {
+    /// Opens a connection to a server which has to show this certificate. Nothing is sent yet.
+    fn open_pinned(address: str, pin: ServerPin) -> Backend fails { Error };
+    /// What to store to find this server again.
+    fn pin_of(conn: u64) -> Option<ServerPin>;
+    fn learned(conn: u64, key: str);
+    /// The next connection which needs a door. `.None`: no more will come.
+    fn knock() -> Option<u64>;
+    /// The next request to run behind this door, by number. `.None`: close it.
+    fn next(conn: u64) -> Option<u64>;
+    fn take(errand: u64) -> Option<http.ClientRequest>;
+    fn answer(errand: u64, move answer: std.Result<http.ClientResponse, http.ClientError>);
+}
+
+priv struct Errand {
+    id: u64
+    conn: u64
+    q: http.ClientRequest
+    /// Told to a door, then taken by its task.
+    told: bool = false
+    taken: bool = false
+    answer: Option<std.Result<http.ClientResponse, http.ClientError>> = .None
+}
+
+priv struct Errands { all: Vec<Errand> = [], doors: Set<u64> = Set.new<u64>() }
+
+priv fn Errands.at(e: Errands, id: u64) -> Option<u64> { e.all.find_index { x => x.id == id } }
+
+pub struct Doors {
+    priv errands: std.sync.Mutex<Errands>
+    priv bells: Bells
+    pub knocks: std.sync.Channel<u64>
+}
+
+pub fn Doors.new() -> Doors {
+    Doors { errands: std.sync.Mutex.new(Errands {}), bells: Bells.new(), knocks: std.sync.Channel.unbounded<u64>() }
+}
+
+pub fn close_doors(move d: Doors) {
+    let Doors { errands, bells, knocks } = move d
+    let _ = std.sync.Mutex.into_inner(move errands)
+    bells.close()
+    std.sync.Channel.release(move knocks)
+}
+
+/// Has the request run behind the connection's door, and waits for its answer.
+pub fn Doors.send(d: Doors, conn: u64, q: http.ClientRequest) -> std.Result<http.ClientResponse, http.ClientError> {
+    let id = std.sync.next_unique_id()
+    d.bells.add(id)
+    defer d.bells.forget(id)
+    let closed = d.errands.with { mut e =>
+        e.all.push(Errand { id, conn, q: q.clone() })
+        let closed = !e.doors.contains(conn)
+        if closed { e.doors.insert(conn); d.bells.add(conn) }
+        closed
+    }
+    if closed { let _ = d.knocks.try_send(conn) }
+    d.bells.ring(conn)
+    let waited: u64 = 0
+    loop {
+        d.bells.wait(id, 1000)
+        let gone = std.tasks.scope_cancelled()
+        let (done, taken) = d.errands.with { mut e =>
+            let .Some(i) = e.at(id) else { return (Option<std.Result<http.ClientResponse, http.ClientError>>.None, false) }
+            let taken = e.all[i].taken
+            // Nobody opened the door: `serve_pins` isn't running.
+            if e.all[i].answer.is_none() && !gone && (taken || waited < 30) { return (.None, taken) }
+            let left = e.all.swap_remove(i) catch { _ => return (.None, taken) }
+            (left.answer, taken)
+        }
+        if done is .Some(answer) { return answer }
+        if gone { return .Err(.Request { method: q.method, url: q.url.clone(), kind: .Cancelled }) }
+        if !taken {
+            waited += 1
+            if waited > 30 { return .Err(.Request { method: q.method, url: q.url.clone(), kind: .Connect("paired servers are not served") }) }
+        }
+    }
+}
+
+pub fn Doors.next(d: Doors, conn: u64) -> Option<u64> needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + DOOR_IDLE_MS * 1_000_000
+    loop {
+        let now = std.sys.Clock.now()
+        let closes = now >= until || std.tasks.scope_cancelled()
+        let found = d.errands.with { mut e =>
+            if e.all.find_index({ x => x.conn == conn && !x.told }) is .Some(i) {
+                e.all[i].told = true
+                return Option<u64>.Some(e.all[i].id)
+            }
+            // Under the lock which adds requests, so none is left behind a closed door.
+            if closes { let _ = e.doors.remove(conn); d.bells.forget(conn) }
+            Option<u64>.None
+        }
+        if found.is_some() || closes { return found }
+        d.bells.wait(conn, (until - now) / 1_000_000 + 1)
+    }
+}
+pub fn Doors.take(d: Doors, id: u64) -> Option<http.ClientRequest> {
+    d.errands.with { mut e =>
+        let .Some(i) = e.at(id) else { return .None }
+        e.all[i].taken = true
+        .Some(e.all[i].q.clone())
+    }
+}
+
+pub fn Doors.answer(d: Doors, id: u64, move answer: std.Result<http.ClientResponse, http.ClientError>) {
+    d.errands.with { mut e => if e.at(id) is .Some(i) { e.all[i].answer = .Some(answer) } }
+    d.bells.ring(id)
+}
+
+pub const REACH: http.ClientReactorConfig = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+
+/// Runs the requests of paired servers until the task is cancelled.
+pub fn serve_pins() needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    scope {
+        let doors: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while Pins.knock() is .Some(conn) {
+            join_finished(mut doors)
+            doors.push_linear(fork { door(conn) })
+        }
+        doors.drain_with { move t => std.tasks.Task.cancel(move t) }
+    }
+}
+
+priv fn door(conn: u64) needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    provide { cn.tls.Live(tls_pin(Pins.pin_of(conn))), std.sys.TlsRoots.Empty, http.Client.Reactor(REACH) } {
+        scope {
+            let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            while Pins.next(conn) is .Some(id) {
+                join_finished(mut running)
+                running.push_linear(fork { errand(conn, id) })
+            }
+            running.drain_with { move t => std.tasks.Task.join_ok(move t) }
+        }
+    }
+}
+
+priv fn errand(conn: u64, id: u64) needs { Pins, cn.tls.Endpoint, http.Client } {
+    let .Some(q) = Pins.take(id) else { return () }
+    let answer = try http.Client.execute(q)
+    if cn.tls.Endpoint.learned_key() is .Some(key) { Pins.learned(conn, key) }
+    Pins.answer(id, answer)
+}
+
+/// Lets go of the tasks which ended.
+pub fn join_finished(mut tasks: Vec<std.tasks.Task<(), std.tasks.NoError>>) needs { std.tasks.Tasks } {
+    while tasks.find_index({ t => t.is_finished() }) is .Some(i) {
+        match move (try tasks.swap_remove(i)) { .Ok(t) => std.tasks.Task.join_ok(move t), .Err(_) => {} }
+    }
+}
+
+/// A pin nobody can match when there is none: a door never opens on an unchecked server.
+pub fn tls_pin(p: Option<ServerPin>) -> Option<cn.tls.Pin> {
+    let pin = if p is .Some(x) { cn.tls.Pin.new(x.leaf, x.key) } else { Option<cn.tls.Pin>.None }
+    if pin.is_some() { pin } else { cn.tls.Pin.new("0".repeat(64), .None) }
+}
