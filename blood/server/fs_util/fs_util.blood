@@ -1,0 +1,96 @@
+/// Leaf filesystem rules shared across server areas.
+namespace cn.server.fs_util
+
+pub const MAX: u64 = 5 * 1024 * 1024
+
+/// A refusal as the wire answers it. `code` is empty when the reply carries only `error`.
+pub struct Refusal { status: u16, message: str, code: str = "" }
+
+pub fn refusal(status: u16, message: str) -> Refusal { Refusal { status, message: message.clone() } }
+pub fn invalid() -> Refusal { refusal(400u16, "Access outside of root is not allowed") }
+pub fn unavailable() -> Refusal { refusal(400u16, "Selected path is unavailable") }
+pub fn not_owned() -> Refusal { refusal(400u16, "Directory is not owned by this workspace") }
+
+pub fn io_refusal(e: std.sys.IoError) -> Refusal {
+    if e.kind is .Denied { invalid() } else { unavailable() }
+}
+
+pub fn is_missing_or_not_dir(e: std.sys.IoError) -> bool { e.kind is .NotFound | .NotDir }
+
+/// Refuses a name that would leave the checkout, reach `.git` or spell a Windows device.
+pub fn check_component(name: str) fails { Refusal } {
+    if name.is_empty() || name == "." || name == ".." || name == ".git" || name.contains("\0") { fail invalid() }
+    // APFS, HFS+ and NTFS are case-insensitive by default.
+    if (std.os.windows() || std.os.target() is .MacOs) && name.eq_ignore_ascii_case(".git") { fail invalid() }
+    if std.os.windows() {
+        let bad = name.ends_with(".") || name.ends_with(" ")
+        for c in name.chars() {
+            let u: u32 = c
+            if u < 32u32 || u >= 127u32 && u <= 159u32 || u == 58u32 || u == 42u32 || u == 63u32 || u == 60u32 || u == 62u32 || u == 124u32 || u == 34u32 {
+                bad = true
+            }
+        }
+        if bad || is_windows_device_stem(name[0u64..name.find(".") ?? name.len()].clone()) { fail invalid() }
+    }
+}
+
+pub fn slash_path(input: str) -> str {
+    if std.os.windows() { input.replace("\\", "/") } else { input.clone() }
+}
+
+fn checked_names(value: str) fails { Refusal } {
+    for name in value.split("/") { check_component(name)? }
+}
+
+fn admitted_form(input: str) -> str fails { Refusal } {
+    if input.len() > 4096u64 || !input.is_empty() && is_sep(input.byte(0u64)) { fail invalid() }
+    slash_path(if input.starts_with("./") { input[2u64..input.len()].clone() } else { input.clone() })
+}
+
+/// A path inside a checkout, `/`-separated.
+pub fn git_relative(input: str) -> str fails { Refusal } {
+    let value = admitted_form(input)?
+    checked_names(value)?
+    value
+}
+
+/// `git_relative`, where `root` also admits the project folder itself as `.`.
+pub fn relative(input: str, root: bool) -> str fails { Refusal } {
+    if root && (input == "" || input == "." || input == "./" || input == "/") { return "." }
+    git_relative(input)?
+}
+
+/// The project folder must still be the same physical folder.
+pub fn check_root(folder: str) needs { std.sys.Fs, Native } fails { Refusal } {
+    let same = try { canonicalize(folder)? == folder } catch { std.sys.IoError { .. } => false }
+    if !same { fail invalid() }
+    if !is_dir(folder) { fail unavailable() }
+}
+
+/// An explicit `directory` parameter must name the workspace's own folder.
+pub fn check_directory(folder: str, value: Option<str>) needs { std.sys.Fs, Native } fails { Refusal } {
+    let .Some(text) = value else { return }
+    let path = text.trim()
+    let lexical = under(folder, path) || unc_share_absolute(folder) && local_absolute(path)
+    let same = lexical && (try { canonicalize(path)? == folder } catch { std.sys.IoError { .. } => false })
+    if !same { fail not_owned() }
+}
+
+/// Identity of what `path` leads to (volume and file number).
+pub fn host_identity(path: str) -> str needs { std.sys.Fs, Native } fails { std.sys.IoError } {
+    identity_of(follow(path)?)
+}
+
+pub fn identity_of(s: std.sys.Stat) -> str {
+    let dev = std.text.fmt_hex_u64_upper(s.dev, 1u64)
+    let high = std.text.fmt_hex_u64_upper(s.inode_hi, 1u64)
+    let low = std.text.fmt_hex_u64_upper(s.inode, 1u64)
+    "$dev:$high:$low"
+}
+
+/// Identity of a live directory, never of a link to one.
+pub fn directory_identity(path: str) -> str needs { std.sys.Fs, Native } fails { std.sys.IoError } {
+    let s = std.sys.Fs.lstat(path)?
+    if s.kind != std.sys.FileKind.Dir { fail std.sys.io(std.sys.IoKind.NotFound, path) }
+    identity_of(s)
+}

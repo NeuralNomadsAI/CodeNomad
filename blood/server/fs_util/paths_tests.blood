@@ -1,0 +1,141 @@
+namespace cn.server.fs_util
+
+test "windows refuses network, device and relative forms" {
+    if std.os.windows() {
+        let root = "C:\\Work\\root"
+        for p in [
+            "\\\\host\\share\\x", "//host/share/x", "\\/host\\share", "/\\host\\share", "\\\\?\\C:\\Work\\root",
+            "\\\\?\\UNC\\host\\share", "\\\\.\\pipe\\probe", "\\??\\C:\\Work\\root", "UNC\\host\\share", "\\Work\\root",
+            "C:Work\\root", "C:\\Work\\root\\..\\other", "C:\\Work\\root\\x:stream", "C:\\Work\\root\\NUL",
+            "C:\\Work\\root\\com1.txt", "C:\\Work\\rootx", "C:\\Work", "D:\\Work\\root", "C:\\Work\\root\0", "",
+        ] {
+            assert !under(root, p)
+        }
+        for p in ["C:\\Work\\root", "c:/work/ROOT/sub", "C:\\Work\\root\\\\a\\.\\b\\"] {
+            assert under(root, p)
+        }
+        for d in ["CON", "con", "CON.txt", "CON .txt", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "com9", "COM¹", "COM²", "COM³", "LPT1", "lpt9", "LPT¹", "LPT²", "LPT³"] {
+            assert is_windows_device(d)
+        }
+        for ok in ["COM0", "COM10", "LPT0", "CON1", "file.txt", ""] {
+            assert !is_windows_device(ok)
+        }
+        assert same_unc_share("\\\\Server\\Share\\a", "\\\\server\\SHARE\\b")
+        assert same_unc_share("\\\\Serveur-été\\Partage", "\\\\serveur-ÉTÉ\\partage")
+        assert !same_unc_share("\\\\Server\\Share\\a", "\\\\Server\\Other\\a")
+    }
+}
+
+test "posix requires the lexical prefix" {
+    if !std.os.windows() {
+        for p in ["work/root", "/work/root/../x", "/work/rootx", "/work", "//work/root/../a"] {
+            assert !under("/work/root", p)
+        }
+        assert under("/work/root", "/work//root/a")
+    }
+}
+
+test "windows UNC admission stays fail-closed and share-anchored" {
+    if std.os.windows() {
+        let local_root = "C:\\Work\\root"
+        let unc_root = "\\\\Truenas02\\2026\\project"
+        let sub = "\\\\Truenas02\\2026\\project\\sub"
+        let sibling = "\\\\Truenas02\\2026\\other"
+        let other_share = "\\\\Truenas02\\2025\\project"
+        let other_host = "\\\\attacker\\share\\probe"
+        assert !local_absolute(sub) && !under("", sub) && !under(local_root, sub)
+        provide { std.sys.Host, Native } {
+            assert resolve_under(local_root, other_host) is .None
+            assert resolve_under("", other_host) is .None
+            assert resolve_workspace_dir(local_root, other_host) is .None
+            assert resolve_workspace_dir(unc_root, other_host) is .None
+            assert resolve_workspace_dir(unc_root, sibling) is .None
+        }
+        assert workspace_absolute(sub) && workspace_absolute("\\\\Truenas02\\2026")
+        for bad in [
+            "//Truenas02/2026/project", "\\/Truenas02\\2026", "/\\Truenas02\\2026", "\\\\?\\UNC\\Truenas02\\2026",
+            "\\\\.\\pipe\\probe", "\\??\\UNC\\Truenas02\\2026", "\\\\Truenas02", "\\\\Truenas02\\", "\\\\.\\share\\x",
+            "\\\\..\\share\\x", "\\\\Truenas02\\.\\x", "\\\\Truenas02\\..\\x", "\\\\Truenas02\\2026\\..\\other",
+            "\\\\Truenas02\\2026\\CON", "\\\\Truenas02\\2026\\a:stream",
+        ] {
+            assert !unc_share_absolute(bad) && !workspace_absolute(bad)
+        }
+        assert under(unc_root, sub) && under(unc_root, "\\\\truenas02\\2026\\PROJECT\\sub")
+        assert !under(unc_root, sibling) && !under(unc_root, other_share) && !under(unc_root, other_host)
+        assert admits_for("", unc_root, sub) && admits_for("", unc_root, sibling)
+        assert !admits_for("", unc_root, other_share) && !admits_for("", unc_root, other_host)
+        assert !admits_for("", local_root, other_host)
+        assert admits_for(unc_root, unc_root, sub) && !admits_for(unc_root, unc_root, sibling)
+        assert admits_scoped_for(unc_root, unc_root, "Q:\\project\\sub")
+        assert !admits_scoped_for(local_root, local_root, "D:\\other")
+        assert !admits_canonical(unc_root, unc_root, "C:\\outside\\dir")
+        assert admits_canonical(unc_root, unc_root, sub)
+        assert !admits_canonical(unc_root, unc_root, sibling)
+        assert !admits_canonical("", local_root, sub)
+        assert simplify("\\\\?\\UNC\\Truenas02\\2026\\project") == "\\\\Truenas02\\2026\\project"
+        let long = "\\\\?\\UNC\\Truenas02\\2026\\"
+        long.push(std.text.repeat("a", 250u64))
+        assert simplify(long) == long
+        assert simplify("\\\\?\\UNC\\Truenas02\\2026\\CON") == "\\\\?\\UNC\\Truenas02\\2026\\CON"
+        assert simplify("\\\\?\\C:\\Work\\a.txt") == "C:\\Work\\a.txt"
+        assert simplify("\\\\?\\C:\\Work\\trailing.\\a") == "\\\\?\\C:\\Work\\trailing.\\a"
+        assert normalize_git_output("//Truenas02/2026/project") == "\\\\Truenas02\\2026\\project"
+        assert normalize_git_output("C:/Work/repo") == "C:/Work/repo"
+        assert normalize_git_output("//host") == "//host"
+    }
+}
+
+fn admitted(path: str) -> bool {
+    try { git_relative(path)?
+        true } catch { Refusal { .. } => false }
+}
+
+test "relative names stay inside the checkout and out of .git" {
+    for good in ["src/main.rs", "./src/main.rs", "a b/c.txt", ".gitignore", "..a"] {
+        assert admitted(good)
+    }
+    for bad in ["", ".", "..", "../x", "a/../b", "/a", ".git", "a/.git/config", "a//b", "a\0b"] {
+        assert !admitted(bad)
+    }
+    if std.os.windows() {
+        assert git_relative("src\\main.rs")? == "src/main.rs"
+        for bad in [".GIT/config", "a.", "a ", "x:y", "a*", "NUL.txt", "sub/con", "\\a"] {
+            assert !admitted(bad)
+        }
+    }
+    assert relative("", true)? == "."
+    assert relative("./", true)? == "."
+    let loose = try { relative("", false)? } catch { Refusal { .. } => "!" }
+    assert loose == "!"
+}
+
+test "resolve_under admits an alias into scope and refuses escapes" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("paths")?
+        defer std.r#test.TempDir.close(move temp)?
+        let base = canonicalize(temp.path())?
+        let scope = join(join(base, "private"), "root")
+        let inside = join(scope, "Long Project Name")
+        let outside = join(base, "outside")
+        let alias = join(base, "var-alias")
+        std.sys.Fs.make_dir_all(inside)?
+        std.sys.Fs.make_dir_all(outside)?
+        std.test.make_dir_link(alias, scope)?
+        assert resolve_under(scope, join(alias, "Long Project Name")) == .Some(inside.clone())
+        assert resolve_under(scope, join(join(join(alias, "Long Project Name"), "future"), "nested")) == .Some(join(join(inside, "future"), "nested"))
+        let escape = join(scope, "escape-link")
+        std.test.make_dir_link(escape, outside)?
+        assert resolve_under(scope, escape) is .None
+        assert resolve_under(scope, join(escape, "child")) is .None
+        let file = join(inside, "plain.txt")
+        std.sys.write_text(file, "data")?
+        assert resolve_under(scope, join(file, "child")) is .None
+        assert resolve_under(scope, outside) is .None
+        assert resolve_under(scope, "$inside/../../outside") is .None
+        if std.os.windows() {
+            // Short names and letter case resolve to the names on disk, so `.git` cannot be spelt `GIT~1`.
+            assert canonicalize(join(scope, "LONGPR~1"))? == inside
+            assert canonicalize(join(scope, "LONG PROJECT NAME"))? == inside
+        }
+    }
+}

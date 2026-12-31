@@ -1,0 +1,349 @@
+/// Lexical admission of client- and native-supplied paths, applied before any filesystem call.
+/// `local_absolute` and `under` stay local-drive-only on Windows unless confined under a UNC root,
+/// so an endpoint cannot start SMB/NTLM traffic by accident.
+namespace cn.server.fs_util
+
+pub fn is_sep(b: u8) -> bool { b == 47u8 || std.os.windows() && b == 92u8 }
+
+/// A path as the checks see it: `.` dropped, `..` kept. `prefix` is `C:` or `\\server\share`;
+/// verbatim and device prefixes stay whole so they never equal an admitted one.
+pub struct Parts { prefix: str, unc: bool, rooted: bool, names: Vec<str> }
+
+fn next_sep(path: str, from: u64) -> u64 {
+    loop (i: u64 = from) {
+        if i >= path.len() || is_sep(path.byte(i)) { break i }
+        continue(i + 1u64)
+    }
+}
+
+pub fn parts(path: str) -> Parts {
+    let n = path.len()
+    let prefix: str = ""
+    let unc = false
+    let at: u64 = 0
+    if std.os.windows() {
+        if n >= 2u64 && is_sep(path.byte(0u64)) && is_sep(path.byte(1u64)) {
+            let server_end = next_sep(path, 2u64)
+            let share_end = if server_end < n { next_sep(path, server_end + 1u64) } else { n }
+            let server: str = path[2u64..server_end].clone()
+            let share: str = if server_end < n { path[server_end + 1u64..share_end].clone() } else { "" }
+            unc = server != "." && server != "?"
+            prefix = "\\\\$server\\$share"
+            at = share_end
+        } else if n >= 2u64 && std.text.is_ascii_alpha(path.byte(0u64)) && path.byte(1u64) == 58u8 {
+            prefix = path[0u64..2u64].clone()
+            at = 2u64
+        }
+    }
+    let rooted = unc || at < n && is_sep(path.byte(at))
+    let names: Vec<str> = Vec.new()
+    loop (start: u64 = at) {
+        if start >= n { break }
+        let end = next_sep(path, start)
+        if end > start && path[start..end] != "." { names.push(path[start..end].clone()) }
+        continue(end + 1u64)
+    }
+    Parts { prefix, unc, rooted, names }
+}
+
+/// `CON`, `NUL`, `COM1`... open a device whatever their directory or extension.
+pub fn is_windows_device(name: str) -> bool {
+    let stem: str = name[0u64..dot_or_end(name)].clone()
+    while stem.ends_with(" ") {
+        let shorter: str = stem[0u64..stem.len() - 1u64].clone()
+        stem = shorter
+    }
+    is_windows_device_stem(stem)
+}
+
+fn dot_or_end(name: str) -> u64 { name.find(".") ?? name.len() }
+
+pub fn is_windows_device_stem(stem: str) -> bool {
+    if stem.len() < 3u64 || stem.len() > 7u64 { return false }
+    let upper = std.text.ascii_upper_str(stem)
+    if upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || upper == "CONIN$" || upper == "CONOUT$" {
+        return true
+    }
+    if !upper.starts_with("COM") && !upper.starts_with("LPT") { return false }
+    let rest: str = upper[3u64..upper.len()].clone()
+    rest.len() == 1u64 && rest.byte(0u64) >= 49u8 && rest.byte(0u64) <= 57u8 || rest == "¹" || rest == "²" || rest == "³"
+}
+
+fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b < 0x80u8 || b >= 0xC0u8 { n = n + 1u64 }
+        if b >= 0xF0u8 { n = n + 1u64 }
+    }
+    n
+}
+
+fn has_byte(s: str, set: str) -> bool {
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b < 0x20u8 { return true }
+        for j in 0u64..set.len() {
+            if set.byte(j) == b { return true }
+        }
+    }
+    false
+}
+
+fn safe_component(seg: str) -> bool {
+    !seg.is_empty() && utf16_len(seg) <= 255u64 && !seg.ends_with(".") && !seg.ends_with(" ")
+        && !has_byte(seg, "<>:\"/\\|?*") && !is_windows_device(seg)
+}
+
+fn valid_unc_segment(seg: str, allow_spaces: bool) -> bool {
+    safe_component(seg) && seg != "." && seg != ".." && !seg.starts_with(" ")
+        && (allow_spaces || !seg.contains(" "))
+}
+
+/// A Windows UNC share path (`\\server\share\...`): no device or verbatim prefix, no forward-slash
+/// form, `..`, NUL, alternate stream or DOS device name. Never true elsewhere.
+pub fn unc_share_absolute(text: str) -> bool {
+    if !std.os.windows() || text.len() < 5u64 || text.len() > 32768u64 { return false }
+    if !text.starts_with("\\\\") || text.byte(2u64) == 92u8 || text[2u64..text.len()].contains(":") || text.contains("\0") {
+        return false
+    }
+    let p = parts(text)
+    if !p.unc { return false }
+    let share_prefix: str = p.prefix[2u64..p.prefix.len()].clone()
+    let cut = share_prefix.find("\\") ?? share_prefix.len()
+    if cut == share_prefix.len() { return false }
+    if !valid_unc_segment(share_prefix[0u64..cut].clone(), false)
+        || !valid_unc_segment(share_prefix[cut + 1u64..share_prefix.len()].clone(), true) {
+        return false
+    }
+    for name in p.names {
+        if name == ".." || is_windows_device(name) { return false }
+    }
+    true
+}
+
+/// An absolute path on a local drive (`X:\...`, never UNC) or under `/`, without `..`, NUL,
+/// alternate data streams or Windows device names.
+pub fn local_absolute(text: str) -> bool {
+    if text.is_empty() || text.len() > 32768u64 || text.contains("\0") { return false }
+    if std.os.windows() {
+        // Only `X:\` or `X:/`: refuses `\\host\share`, `\\?\`, `\\.\`, `\??\`, `\x` and `X:x`.
+        if text.len() < 3u64 || !std.text.is_ascii_alpha(text.byte(0u64)) || text.byte(1u64) != 58u8 || !is_sep(text.byte(2u64)) {
+            return false
+        }
+        if text[2u64..text.len()].contains(":") { return false }
+    } else if !text.starts_with("/") {
+        return false
+    }
+    for name in parts(text).names {
+        if name == ".." || std.os.windows() && is_windows_device(name) { return false }
+    }
+    true
+}
+
+/// Explicit admission for user-chosen folders: `local_absolute` or a UNC share. Never for
+/// unanchored endpoints.
+pub fn workspace_absolute(text: str) -> bool { local_absolute(text) || unc_share_absolute(text) }
+
+/// Path component equality: case-insensitive on Windows.
+pub fn same_name(a: str, b: str) -> bool {
+    a == b || std.os.windows() && std.text.lower(a) == std.text.lower(b)
+}
+
+pub fn same_unc_share(a: str, b: str) -> bool {
+    let (x, y) = (parts(a), parts(b))
+    x.unc && y.unc && same_name(x.prefix, y.prefix)
+}
+
+/// `path` starts with every component of `root`, whatever either one is.
+fn starts_with_path(path: Parts, root: Parts, root_empty: bool) -> bool {
+    if root_empty { return true }
+    if !same_name(path.prefix, root.prefix) || path.rooted != root.rooted && root.rooted || root.names.len() > path.names.len() {
+        return false
+    }
+    for i in 0u64..root.names.len() {
+        if !same_name(root.names[i], path.names[i]) { return false }
+    }
+    true
+}
+
+/// `path` is lexically equal to or below `root`. An empty `root` (`--unrestricted-root`) admits
+/// only `local_absolute` paths; a UNC `root` admits only UNC paths under it.
+pub fn under(root: str, path: str) -> bool {
+    if unc_share_absolute(root) {
+        if !unc_share_absolute(path) { return false }
+    } else if !local_absolute(path) {
+        return false
+    }
+    starts_with_path(parts(path), parts(root), root.is_empty())
+}
+
+/// Workspace-anchored admission: UNC paths pass only on the anchor's share and, when `scope` is
+/// set, under it.
+pub fn admits_for(scope: str, anchor: str, candidate: str) -> bool {
+    local_absolute(candidate)
+        || unc_share_absolute(candidate) && same_unc_share(anchor, candidate) && (scope.is_empty() || under(scope, candidate))
+}
+
+/// `admits_for`, also under a local `scope` (mapped drives `Q:\...` pass when `scope` is UNC).
+pub fn admits_scoped_for(scope: str, anchor: str, candidate: str) -> bool {
+    admits_for(scope, anchor, candidate) && (scope.is_empty() || unc_share_absolute(scope) || under(scope, candidate))
+}
+
+/// Multi-workspace `admits_for`.
+pub fn admits_for_any(scope: str, anchors: [str], candidate: str) -> bool {
+    if local_absolute(candidate) { return true }
+    if !unc_share_absolute(candidate) || !scope.is_empty() && !under(scope, candidate) { return false }
+    for anchor in anchors {
+        if same_unc_share(anchor, candidate) { return true }
+    }
+    false
+}
+
+/// A resolved target stays within `scope` and, when UNC, on the anchor's share.
+pub fn admits_canonical(scope: str, anchor: str, real: str) -> bool {
+    let inside = if scope.is_empty() { workspace_absolute(real) } else { under(scope, real) }
+    inside && (!unc_share_absolute(real) || same_unc_share(anchor, real))
+}
+
+/// The resolved `path`, admitted before and after resolution.
+pub fn canonical_for(scope: str, anchor: str, path: str) -> Option<str> needs { std.sys.Fs, Native } {
+    if !admits_scoped_for(scope, anchor, path) { return .None }
+    let real = try { canonicalize(path)? } catch { std.sys.IoError { .. } => "" }
+    if real.is_empty() || !admits_canonical(scope, anchor, real) { .None } else { .Some(real) }
+}
+
+/// The physical path of a lexically admitted `path`; no filesystem access otherwise.
+pub fn canonical(root: str, path: str) -> Option<str> needs { std.sys.Fs, Native } {
+    if !under(root, path) { return .None }
+    try { .Some(canonicalize(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// (parent, leaf) of a path, `None` when it has no leaf.
+pub fn split_leaf(path: str) -> Option<(str, str)> {
+    let end = path.len()
+    while end > 0u64 && is_sep(path.byte(end - 1u64)) { end = end - 1u64 }
+    let start = end
+    while start > 0u64 && !is_sep(path.byte(start - 1u64)) { start = start - 1u64 }
+    if start == 0u64 { return .None }
+    let leaf: str = path[start..end].clone()
+    if leaf.is_empty() || leaf == "." || leaf == ".." { return .None }
+    // Keep the separator of a root (`/`, `C:\`).
+    let cut = start - 1u64
+    let parent: str = if cut == 0u64 || std.os.windows() && cut == 2u64 && path.byte(1u64) == 58u8 {
+        path[0u64..start].clone()
+    } else {
+        path[0u64..cut].clone()
+    }
+    .Some((parent, leaf))
+}
+
+/// `base` with `name` below it; an absolute `name` replaces `base`.
+pub fn join(base: str, name: str) -> str {
+    if base.is_empty() || !name.is_empty() && is_sep(name.byte(0u64))
+        || std.os.windows() && name.len() >= 2u64 && name.byte(1u64) == 58u8 {
+        return name.clone()
+    }
+    let out: str = base.clone()
+    if !is_sep(base.byte(base.len() - 1u64)) { out.push(if std.os.windows() { "\\" } else { "/" }) }
+    out.push(name)
+    out
+}
+
+/// The canonical form of an admitted path, or of its nearest existing directory followed by the
+/// missing names. `None` for dangling links, loops, non-directory ancestors.
+fn canonical_or_ancestor_inner(path: str) -> Option<str> needs { std.sys.Fs, Native } {
+    loop (current: str = path.clone(), missing: Vec<str> = Vec.new()) {
+        let real = try { canonicalize(current)? } catch { std.sys.IoError { .. } => "" }
+        if !real.is_empty() {
+            if missing.is_empty() { break .Some(real) }
+            if !is_dir(real) { break .None }
+            let resolved = real
+            while missing.len() > 0u64 {
+                let next = join(resolved, missing.pop() ?? "")
+                resolved = next
+            }
+            break .Some(resolved)
+        }
+        // An existing entry that did not resolve is never a missing suffix.
+        let absent = try {
+            let _ = std.sys.Fs.lstat(current)?
+            false
+        } catch {
+            std.sys.IoError { kind, .. } => kind is .NotFound,
+        }
+        if !absent { break .None }
+        let .Some(split) = split_leaf(current) else { break .None }
+        missing.push(split.1.clone())
+        continue(split.0.clone(), missing)
+    }
+}
+
+/// Whether `path` is a directory, following links.
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs, Native } {
+    try { follow(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// Metadata of what `path` leads to.
+pub fn follow(path: str) -> std.sys.Stat needs { std.sys.Fs, Native } fails { std.sys.IoError } {
+    std.sys.Fs.lstat(canonicalize(path)?)?
+}
+
+pub fn canonical_or_ancestor(path: str) -> Option<str> needs { std.sys.Fs, Native } {
+    if !local_absolute(path) { .None } else { canonical_or_ancestor_inner(path) }
+}
+
+/// The resolved location of `path` (existing or not), when it stays under `root`.
+pub fn resolve_under(root: str, path: str) -> Option<str> needs { std.sys.Fs, Native } {
+    let .Some(resolved) = canonical_or_ancestor(path) else { return .None }
+    if under(root, resolved) { .Some(resolved.clone()) } else { .None }
+}
+
+/// An explicit user-chosen workspace folder under `scope`; out-of-scope UNC shares are refused
+/// before any filesystem call.
+pub fn resolve_workspace_dir(scope: str, path: str) -> Option<str> needs { std.sys.Fs, Native } {
+    if !workspace_absolute(path) || !scope.is_empty() && unc_share_absolute(path) && !under(scope, path) { return .None }
+    let .Some(resolved) = canonical_or_ancestor_inner(path) else { return .None }
+    let ok = if scope.is_empty() { workspace_absolute(resolved) } else { under(scope, resolved) }
+    if ok { .Some(resolved.clone()) } else { .None }
+}
+
+/// Drops the verbatim prefix (`\\?\C:\`, `\\?\UNC\server\share\`) when the short spelling means
+/// the same path.
+pub fn simplify(path: str) -> str {
+    if !std.os.windows() || !path.starts_with("\\\\?\\") { return path.clone() }
+    let unc = path.starts_with("\\\\?\\UNC\\")
+    let short: str = path[if unc { 8u64 } else { 4u64 }..path.len()].clone()
+    if unc {
+        let out: str = "\\\\"
+        out.push(short)
+        let p = parts(out)
+        let cut = p.prefix.find_from("\\", 2u64) ?? p.prefix.len()
+        if cut >= p.prefix.len() - 1u64 || !valid_unc_segment(p.prefix[2u64..cut].clone(), false)
+            || !valid_unc_segment(p.prefix[cut + 1u64..p.prefix.len()].clone(), true) {
+            return path.clone()
+        }
+        for name in p.names {
+            if !safe_component(name) { return path.clone() }
+        }
+        if utf16_len(out) >= 260u64 { return path.clone() }
+        out
+    } else {
+        if short.len() < 3u64 || short.byte(1u64) != 58u8 || short.byte(2u64) != 92u8 || utf16_len(short) >= 260u64 {
+            return path.clone()
+        }
+        for name in parts(short).names {
+            if !safe_component(name) { return path.clone() }
+        }
+        short
+    }
+}
+
+/// Git for Windows writes UNC shares with forward slashes (`//server/share/...`).
+pub fn normalize_git_output(text: str) -> str {
+    if std.os.windows() && text.starts_with("//") && !text.starts_with("///") {
+        let candidate = text.replace("/", "\\")
+        if unc_share_absolute(candidate) { return candidate }
+    }
+    text.clone()
+}

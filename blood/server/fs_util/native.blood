@@ -1,0 +1,26 @@
+namespace cn.server.fs_util
+
+shareable extern service Native {
+    fn realpath(path: [u8], mut out: [u8]) -> i64 = "cn_realpath"
+    fn private_dir(path: [u8]) -> i32 = "cn_private_dir"
+}
+
+fn io_of(code: i64, path: str) -> std.sys.IoError {
+    if std.os.windows() {
+        std.sys.win_error_to_io(code.to_u32(), path)
+    } else {
+        std.sys.io_of(code.to_i32(), path)
+    }
+}
+
+/// The physical spelling of an existing path, links resolved. Unlike `std.sys.Fs.resolve` it fails on a
+/// missing path and, on Windows, expands short names and on-disk case (`GIT~1` is `.git`).
+pub fn canonicalize(path: str) -> str needs { Native } fails { std.sys.IoError } {
+    let out: Vec<u8> = Vec.filled(if std.os.windows() { 98304u64 } else { 4097u64 }, 0u8)
+    let n: i64 = Native.realpath(std.bytes.of_str(path), mut out)
+    if n < 0 { fail io_of(0 - n, path) }
+    out.truncate(n.to_u64())
+    let real: str = std.text.from_utf8(out) ?? ""
+    if real.is_empty() { fail std.sys.io(std.sys.IoKind.Invalid, path) }
+    simplify(real)
+}
