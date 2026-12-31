@@ -76,8 +76,7 @@ fn page() -> cn.richtext.Page {
     p
 }
 
-pub fn main() -> u8 {
-    provide { ui.WindowHost } {
+pub fn main() -> u8 needs { ui.WindowHost } {
     let sh = ui.Window.open(560.0, 560.0, "richtext", .Dark, .Headless { scale: .Retina2x })
     defer sh.close()
     let host = sh.host_text().handle
@@ -94,7 +93,6 @@ pub fn main() -> u8 {
         let _ = dbg("handle ${sh.host_handle()} open ${sh.is_open()} kind $kind sent $sent px ${px.w}x${px.h}")
         let ok = sh.screenshot("blocks.png")
         let _ = dbg("picture $ok, height ${app.doc.pages[0].h}")
-    }
     }
     0u8
 }
