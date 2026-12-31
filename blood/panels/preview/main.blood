@@ -2,7 +2,7 @@
 /// (`{ "context": {...}, "calls": { "space.name": answer } }`) and draws it to a picture.
 namespace cn.panels.preview
 
-struct Shown { tree: Vec<cn.panels.Node>, painter: cn.panels.Painter<cn.panels.Fire> }
+struct Shown { live: cn.panels.Live, painter: cn.panels.Painter<cn.panels.Did> }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, cn.panels.QuickJs } {
@@ -52,16 +52,21 @@ priv fn draw(folder: str, out: str, w: f32, h: f32, dark: bool) needs { std.sys.
     if p.error() is .Some(why) { fail cn.panels.Broken { message: why.clone() } }
     let sh = ui.Window.open(w, h, "Panel", theme.mode(), .Headless { scale: .Retina2x })
     defer sh.close()
-    let scene = ui.Scene.open<cn.panels.Fire>(4096, w, h)
-    let shown = Shown { tree: p.tree.clone(), painter: cn.panels.Painter<cn.panels.Fire> { theme, permissions, send: { move f => f } } }
-    // The host's fonts are measured after a first pass.
-    for _ in 0..3 {
+    let scene = ui.Scene.open<cn.panels.Did>(4096, w, h)
+    let shown = Shown { live: cn.panels.Live.new(), painter: cn.panels.Painter<cn.panels.Did> { theme, permissions, send: { move f => f } } }
+    shown.live.show(p.tree, w)
+    // The host's fonts are measured after a first pass, and lists ask for their rows after another.
+    for _ in 0..6 {
         scene.invalidate()
         let kind = scene.step_host_with(shown, mut sh) { s, mut v =>
             let back = v.style(ui.Style { bg: .Some(s.painter.theme.c.surface_secondary) })
-            v.col("panel", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.tree, mut v) }
+            v.col("panel", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.live, mut v) }
         }
         let _ = sh.present_offscreen(mut scene, kind, false)
+        let left = shown.live.arrange(ui.key("panel"), scene, sh.host_text().handle)
+        if left.rows is .Some(rows) { p.show_rows(rows) }
+        for f in left.fires { p.fire(f) }
+        if p.render() { shown.live.show(p.tree, w) }
     }
     if !sh.screenshot(out) { fail cn.panels.Broken { message: "cannot write $out" } }
 }

@@ -4,6 +4,7 @@ Package {
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "cn.richtext", source: .Path { path: "../richtext" }, allow_ffi: true }
         Dep { name: "cn.theme", source: .Path { path: "../theme" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]

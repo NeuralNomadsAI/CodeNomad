@@ -1,42 +1,49 @@
 namespace cn.panels
 
-struct Screen { tree: Vec<Node>, painter: Painter<Fire>, heard: Vec<Fire> = [] }
+struct Screen { live: Live, painter: Painter<Did>, heard: Vec<Did> = [] }
 
-priv fn screen_draw(s: Screen, mut v: ui.View<Fire>) { v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.tree, mut v) } }
-priv fn screen_on(mut s: Screen, move f: Fire, move cmds: ui.Cmds<Fire>) -> ui.Cmds<Fire> { s.heard.push(move f); cmds }
+priv fn screen_draw(s: Screen, mut v: ui.View<Did>) { v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.live, mut v) } }
+priv fn screen_on(mut s: Screen, move d: Did, move cmds: ui.Cmds<Did>) -> ui.Cmds<Did> { s.heard.push(move d); cmds }
 
-priv fn screen(p: Panel, permissions: [Permission]) -> Screen {
+priv fn screen(p: Panel, permissions: [Permission], wide: f32) -> Screen {
     let theme = cn.theme.Theme.built_in("mist", true, false, false, .En)
-    Screen { tree: p.tree.clone(), painter: Painter<Fire> { theme, permissions: permissions.to_vec(), send: { move f => f } } }
+    let live = Live {}
+    live.show(p.tree, wide)
+    Screen { live, painter: Painter<Did> { theme, permissions: permissions.to_vec(), send: { move d => d } } }
 }
 
-priv fn show(s: Screen, mut w: ui.Scene<Fire>, mut sh: ui.FakeShell) {
-    for _ in 0..2 {
+/// Draws until nothing is left to settle.
+priv fn show(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeShell) needs { QuickJs, ui.WindowHost } {
+    for _ in 0..6 {
         w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen_draw)
+        let left = s.live.arrange(ui.key("panel"), w, 0)
+        if left.rows is .Some(rows) { p.show_rows(rows) }
+        for f in left.fires { p.fire(f) }
+        if p.render() { let wide = s.live.wide; s.live.show(p.tree, wide) }
     }
 }
 
 /// Sends one input, runs what it fired in the panel, and draws again.
-priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Fire>, mut sh: ui.FakeShell, e: ui.Input) needs { QuickJs } {
+priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Did>, mut sh: ui.FakeShell, e: ui.Input) needs { QuickJs, ui.WindowHost } {
     w.input_with(mut s, e, screen_draw, screen_on)
-    for f in std.mem.take(mut s.heard) { p.fire(f) }
-    if p.render() { s.tree = p.tree.clone() }
-    show(s, mut w, mut sh)
+    for d in move std.mem.take(mut s.heard) { for f in s.live.hear(move d) { p.fire(f) } }
+    if p.render() { let wide = s.live.wide; s.live.show(p.tree, wide) }
+    show(mut p, mut s, mut w, mut sh)
 }
 
 test "the example panel is drawn inside its width, and its sections fold when pressed" {
-    provide { std.sys.Host, QuickJs } {
+    provide { std.sys.Host, QuickJs, ui.WindowHost } {
         let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
         let held: Vec<Permission> = [.SessionContext, .PanelClipboard, .PanelLinks]
         let p = start(source, held)?
         defer p.close()
         assert p.render()
-        let s = screen(p, held)
+        let s = screen(p, held, 360.0)
         let sh = ui.FakeShell {}
-        let w = ui.Scene.open<Fire>(2048, 360.0, 640.0)
+        let w = ui.Scene.open<Did>(2048, 360.0, 640.0)
         w.prefer(.Instant)
-        show(s, mut w, mut sh)
+        show(mut p, mut s, mut w, mut sh)
         let root = ui.key("panel").child("0")
         let body = root.child("1")
         let (.Some(all), .Some(first), .Some(second)) = (w.rect_of(root), w.rect_of(body.child("0")), w.rect_of(body.child("1"))) else { assert false; return }
@@ -49,7 +56,7 @@ test "the example panel is drawn inside its width, and its sections fold when pr
 }
 
 test "buttons, choices and fields tell the script what the user did" {
-    provide { QuickJs } {
+    provide { QuickJs, ui.WindowHost } {
         let p = start(r#"
             const ui = require("@rune/ui");
             const heard = [];
@@ -66,21 +73,21 @@ test "buttons, choices and fields tell the script what the user did" {
         "#, [.SessionContext])?
         defer p.close()
         assert p.render()
-        let s = screen(p, [.SessionContext])
+        let s = screen(p, [.SessionContext], 360.0)
         let sh = ui.FakeShell {}
-        let w = ui.Scene.open<Fire>(1024, 360.0, 640.0)
+        let w = ui.Scene.open<Did>(1024, 360.0, 640.0)
         w.prefer(.Instant)
-        show(s, mut w, mut sh)
+        show(mut p, mut s, mut w, mut sh)
         let root = ui.key("panel").child("0")
         for id in [root.child("0"), root.child("1"), root.child("2").index(1)] { input(mut p, mut s, mut w, mut sh, .Activate { id }) }
-        input(mut p, mut s, mut w, mut sh, .Focus { id: root.child("f") })
+        input(mut p, mut s, mut w, mut sh, .Focus { id: root.child("f").child("text") })
         for c in ["H", "i"] { input(mut p, mut s, mut w, mut sh, .Commit { text: c.clone() }) }
         assert said(mut p, "heard")? == "go,choice1,H,Hi"
     }
 }
 
 test "a viewport is drawn, dragged and pressed only with its permission" {
-    provide { QuickJs } {
+    provide { QuickJs, ui.WindowHost } {
         let source = r#"
             const ui = require("@rune/ui");
             const heard = [];
@@ -96,12 +103,12 @@ test "a viewport is drawn, dragged and pressed only with its permission" {
         let p = start(source, held)?
         defer p.close()
         assert p.render()
-        let s = screen(p, held)
+        let s = screen(p, held, 360.0)
         s.painter.pictures = [Picture { key: "usd", image: ui.ImageId.none(), w: 4.0, h: 4.0 }]
         let sh = ui.FakeShell {}
-        let w = ui.Scene.open<Fire>(1024, 200.0, 200.0)
+        let w = ui.Scene.open<Did>(1024, 200.0, 200.0)
         w.prefer(.Instant)
-        show(s, mut w, mut sh)
+        show(mut p, mut s, mut w, mut sh)
         let image = ui.key("panel").child("0").child("image")
         assert w.rect_of(image) is .Some(r) && r.w == 200.0 && r.h == 100.0
         for e in [ui.Input.Move { x: 100.0, y: 50.0 }, .Down { x: 100.0, y: 50.0 }, .Up { x: 100.0, y: 50.0 }, .Down { x: 40.0, y: 40.0 }, .Move { x: 60.0, y: 30.0 }, .Up { x: 60.0, y: 30.0 }, .Wheel { x: 100.0, y: 50.0, dy: -40.0 }] {
@@ -111,7 +118,7 @@ test "a viewport is drawn, dragged and pressed only with its permission" {
         assert heard.contains("press:0.50,0.50") && heard.contains("move:20,-10") && heard.contains("in")
         // A tree is data: one that names a viewport without the permission shows nothing.
         s.painter.permissions = [.SessionContext]
-        show(s, mut w, mut sh)
+        show(mut p, mut s, mut w, mut sh)
         assert w.rect_of(image) is .None
     }
 }
@@ -121,4 +128,51 @@ test "colours are the theme's roles or a hexadecimal value" {
     assert color(c, "muted") == .Some(c.text_muted) && color(c, "nope") is .None
     assert color(c, "#f00") == color(c, "#FF0000") && color(c, "#ff000080") != color(c, "#ff0000")
     assert color(c, "#12") is .None && color(c, "#ggg") is .None
+}
+
+test "a list of 100,000 rows asks the script only for those on screen" {
+    provide { QuickJs, ui.WindowHost } {
+        let p = start(r#"
+            const ui = require("@rune/ui");
+            let built = 0, seen = "", to;
+            module.exports = {
+                built: () => built, seen: () => seen,
+                jump() { to = 90000; },
+                render: () => ui.virtualList({ key: "l", count: 100000, h: 200, estimatedRowHeight: 20, scrollToIndex: to,
+                    keyOf: (i) => "r" + i, onVisibleRows(e) { seen = e.first + "-" + e.last; },
+                    renderRow: (i) => { built++; return ui.box({ h: 20 }, [ui.text("row " + i)]); } }),
+            };
+        "#, [.SessionContext])?
+        defer p.close()
+        assert p.render()
+        let s = screen(p, [.SessionContext], 300.0)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Did>(2048, 300.0, 200.0)
+        w.prefer(.Instant)
+        show(mut p, mut s, mut w, mut sh)
+        assert p.error() == .None
+        assert w.rect_of(ui.key("panel").child("l")) is .Some(_)
+        assert s.live.lists.len() == 1 && s.live.lists[0].rows.len() == 100000
+        assert s.live.lists[0].seen == .Some((0u64, 9u64))
+        assert said(mut p, "seen")? == "0-9"
+        for _ in 0..10 { input(mut p, mut s, mut w, mut sh, .Wheel { x: 50.0, y: 50.0, dy: 200.0 }) }
+        assert said(mut p, "seen")? == "100-109"
+        assert s.live.nodes[0].c.len() < 60 && std.num.parse_u64(said(mut p, "built")?)? < 1000
+        p.call("jump", [])
+        assert p.render()
+        s.live.show(p.tree, 300.0)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen_draw)
+        let left = s.live.arrange(ui.key("panel"), w, 0)
+        assert left.scroll.len() == 1 && left.scroll[0].1 == 1800000.0
+    }
+}
+
+test "a row that wraps breaks where its width ends, and shares follow the panel" {
+    let row = std.json.decode<Vec<Node>>(r#"[{"k":"row","p":{"wrap":true,"gap":8},"c":[{"k":"box","p":{"w":100}},{"k":"box","p":{"w":100}},{"k":"box","p":{"w":100}}]}]"#)?
+    assert lay(row, 400.0)[0].c.len() == 3
+    let two = lay(row, 220.0)
+    assert two[0].k == "col" && two[0].c.len() == 2 && two[0].c[0].c.len() == 2
+    let part = lay(std.json.decode<Vec<Node>>(r#"[{"k":"col","p":{"w":"50%"},"c":[{"k":"box","p":{"w":"full","aspect":2}}]}]"#)?, 400.0)
+    assert part[0].num("w") == .Some(200.0) && part[0].c[0].num("h") == .Some(100.0)
 }

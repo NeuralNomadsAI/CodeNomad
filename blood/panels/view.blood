@@ -1,8 +1,8 @@
 /// Draws a panel's tree with the theme's colours and controls.
 namespace cn.panels
 
-/// A handler of the tree to run: `p.event(f.id, f.value)`, then the one in `also`.
-pub struct Fire { id: u64, value: std.json.Value = .Null, also: Option<u64> = .None }
+/// A handler of the tree to run, with what it hears.
+pub struct Fire { id: u64, value: std.json.Value = .Null }
 
 /// An image the application holds for the panel: `key` is an image's digest or a viewport's integration.
 pub struct Picture { key: str, image: ui.ImageId, w: f32, h: f32 }
@@ -11,29 +11,29 @@ pub struct Painter<Msg> {
     theme: cn.theme.Theme
     permissions: Vec<Permission>
     pictures: Vec<Picture> = []
-    send: fn(move Fire) -> Msg
+    send: fn(move Did) -> Msg
 }
 
 /// Where a node lies: a column stretches what it holds, a row does not.
 @derive(Copy, Eq) priv enum Within { Col, Row }
 
-priv fn Node.str(n: Node, key: str) -> Option<str> {
+fn Node.str(n: Node, key: str) -> Option<str> {
     if n.p.get_view(key) is .Some(v) { v.as_str() } else { .None }
 }
-priv fn Node.num(n: Node, key: str) -> Option<f32> {
+fn Node.num(n: Node, key: str) -> Option<f32> {
     let .Some(v) = n.p.get_view(key) else { return .None }
     let .Some(f) = v.as_f64() else { return .None }
     if f.is_finite() && f > -100000.0 && f < 100000.0 { .Some(f.to_f32()) } else { .None }
 }
-priv fn Node.flag(n: Node, key: str) -> bool { n.p.get_view(key) is .Some(.Bool(true)) }
+fn Node.flag(n: Node, key: str) -> bool { n.p.get_view(key) is .Some(.Bool(true)) }
 /// The number of the handler `key`.
-priv fn Node.on(n: Node, key: str) -> Option<u64> {
+fn Node.on(n: Node, key: str) -> Option<u64> {
     let .Some(v) = n.p.get_view(key) else { return .None }
     let .Some(id) = v.get_view("$") else { return .None }
     id.as_u64()
 }
 /// The text given first, or the property `key`.
-priv fn Node.words(n: Node, key: str) -> str { n.t.clone() ?? n.str(key) ?? "" }
+fn Node.words(n: Node, key: str) -> str { n.t.clone() ?? n.str(key) ?? "" }
 
 /// A colour role or `#rgb`, `#rrggbb`, with an optional alpha.
 fn color(c: cn.theme.Colors, name: str) -> Option<ui.Color> {
@@ -71,8 +71,14 @@ priv fn hex(s: str) -> Option<ui.Color> {
 
 priv fn Node.ink(n: Node, c: cn.theme.Colors, key: str) -> Option<ui.Color> { if n.str(key) is .Some(s) { color(c, s) } else { .None } }
 
+/// Whether a box goes around the node for its margins.
+fn Node.margins(n: Node) -> bool {
+    let m = n.insets("m", "m")
+    m.left != 0.0 || m.right != 0.0 || m.top != 0.0 || m.bottom != 0.0
+}
+
 /// `pad`, then `px` and `py`, then each side.
-priv fn Node.insets(n: Node, all: str, letter: str) -> ui.Insets {
+fn Node.insets(n: Node, all: str, letter: str) -> ui.Insets {
     let base = n.num(all) ?? 0.0
     let x = n.num("${letter}x") ?? base
     let y = n.num("${letter}y") ?? base
@@ -97,8 +103,8 @@ priv fn Node.layout<Msg: std.Storable>(n: Node, t: cn.theme.Theme, within: Withi
         bg: n.ink(t.c, "fill")
         hover_bg: n.ink(t.c, "hover")
         pressed_bg: n.ink(t.c, "press")
-        border_w: n.num("borderWidth") ?? if n.str("border") is .Some(_) { 1.0 } else { 0.0 }
-        border: n.ink(t.c, "border")
+        border_w: n.num("borderWidth") ?? n.num("outlineWidth") ?? if n.str("border") is .Some(_) || n.str("outline") is .Some(_) { 1.0 } else { 0.0 }
+        border: n.ink(t.c, if n.str("border") is .Some(_) { "border" } else { "outline" })
         radius: n.num("radius") ?? 0.0
         opacity: (n.num("opacity") ?? 1.0) * (if n.flag("disabled") { cn.theme.DISABLED_OPACITY } else { 1.0 })
         clip_children: n.flag("clip")
@@ -118,67 +124,84 @@ priv fn Node.layout<Msg: std.Storable>(n: Node, t: cn.theme.Theme, within: Withi
     }
 }
 
-/// Draws `nodes` one under the other. A panel's own column goes around it.
-pub fn Painter.draw<Msg: std.Storable>(p: Painter<Msg>, nodes: [Node], mut v: ui.View<Msg>) { p.all(nodes, .Col, mut v) }
+/// Draws what `Live.show` was given. A panel's own column goes around it.
+pub fn Painter.draw<Msg: std.Storable>(p: Painter<Msg>, l: Live, mut v: ui.View<Msg>) { p.all(l, l.nodes, .Col, mut v) }
 
-priv fn Painter.all<Msg: std.Storable>(p: Painter<Msg>, nodes: [Node], within: Within, mut v: ui.View<Msg>) {
+priv fn Painter.all<Msg: std.Storable>(p: Painter<Msg>, l: Live, nodes: [Node], within: Within, mut v: ui.View<Msg>) {
     for i in 0..nodes.len() {
         let n: view Node = nodes[i]
         let key = n.str("key") ?? "$i"
-        let m = n.insets("m", "m")
-        if m.left == 0.0 && m.right == 0.0 && m.top == 0.0 && m.bottom == 0.0 { p.one(n, key, within, mut v); continue }
-        let around = v.style(ui.Style { pad: m })
-        v.col(key, ui.Box { style: around, w: n.width(within), h: n.height(within) }) { mut v => p.one(n, "in", .Col, mut v) }
+        if !n.margins() { p.one(l, n, key, within, mut v); continue }
+        let around = v.style(ui.Style { pad: n.insets("m", "m") })
+        v.col(key, ui.Box { style: around, w: n.width(within), h: n.height(within) }) { mut v => p.one(l, n, "in", .Col, mut v) }
     }
 }
 
+/// What the node just opened or drawn hears, and says to a screen reader.
 priv fn Painter.act<Msg: std.Storable>(p: Painter<Msg>, n: Node, mut v: ui.View<Msg>) {
-    if n.on("onPress") is .Some(id) && !n.flag("disabled") { v.on_click((p.send)(Fire { id })) }
+    if n.str("role") == .Some("status") { v.describe_live_polite() }
     if n.str("label") is .Some(name) { v.describe_label(name) }
+    if n.flag("disabled") { return }
+    if n.on("onDrag") is .None && n.on("onHover") is .None {
+        if n.on("onPress") is .Some(id) { v.on_click((p.send)(.Fire { fire: Fire { id } })) }
+        if n.flag("selected") { v.describe(ui.SELECTED, "") }
+        return
+    }
+    p.follow(n, false, mut v)
 }
 
-priv fn Painter.one<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
+/// Follows the pointer over the node just closed.
+priv fn Painter.follow<Msg: std.Storable>(p: Painter<Msg>, n: Node, port: bool, mut v: ui.View<Msg>) {
+    let wheel = port && n.on("onZoom") is .Some(_)
+    let heard = ui.InputMask.of(.Down).with(.Move).with(.Up).with(.Cancel).with(.Leave)
+    let id = v.last_id()
+    v.on_input_masked(if wheel { heard.with(.Wheel) } else { heard }) { move e =>
+        if e.kind is .Wheel { dx, dy, .. } { return .Send((p.send)(.Fire { fire: Fire { id: n.on("onZoom") ?? 0, value: zoomed(e, dx, dy) } })) }
+        .Send((p.send)(.Point { node: Points { id, key: n.str("key") ?? "", port, press: n.on("onPress"), drag: n.on("onDrag"), hover: n.on("onHover") }, ev: move e }))
+    }
+}
+priv fn Painter.one<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
     if !admits(p.permissions, n.k) { return }
     let t: view cn.theme.Theme = p.theme
     match n.k {
-        "text" | "rich" => p.text(n, key, within, mut v)
+        "text" | "rich" => p.text(l, n, key, within, mut v)
         "spacer" => v.spacer(key, n.side("w", .Fill), n.side("h", if within == .Col { .Fill } else { .Hug }))
         "row" => {
             let b = n.layout(t, within, mut v)
-            v.row(key, b) { mut v => p.act(n, mut v); p.all(n.c, .Row, mut v) }
+            v.row(key, b) { mut v => p.act(n, mut v); p.all(l, n.c, .Row, mut v) }
         }
-        "list" => p.list(n, key, within, mut v)
+        "list" => p.list(l, n, key, within, mut v)
         "button" => {
             // The name can differ from what is shown, such as a glyph.
             let name = n.str("label") ?? n.words("label")
-            let msg = (p.send)(Fire { id: n.on("onPress") ?? 0 })
+            let msg = (p.send)(.Fire { fire: Fire { id: n.on("onPress") ?? 0 } })
             cn.theme.button(mut v, t, key, n.words("label"), cn.theme.ButtonLook { disabled: n.flag("disabled") || n.on("onPress") is .None }, move msg)
             v.describe_label(name)
         }
         "badge" => cn.theme.chip(mut v, t, key, n.words("label"), match n.str("tone") ?? "" {
             "accent" => .Accent, "success" => .Success, "warning" => .Warning, "danger" => .Danger, "muted" => .Metadata, _ => .Neutral
         })
-        "choice" => p.choice(n, key, mut v)
-        "section" => p.section(n, key, mut v)
-        "field" => p.field(n, key, mut v)
-        "image" | "viewport" => p.picture(n, key, within, mut v)
+        "choice" => p.choice(l, n, key, mut v)
+        "section" => p.section(l, n, key, mut v)
+        "field" => p.field(l, n, key, mut v)
+        "image" | "viewport" => p.picture(l, n, key, within, mut v)
         _ => {
             let b = n.layout(t, within, mut v)
             let cols = n.num("cols") ?? 0.0
             if cols >= 1.0 && cols <= 24.0 {
                 let tracks: Vec<ui.GridTrack> = []
                 for _ in 0..cols.to_u64() { tracks.push(.Fr { n: 1.0 }) }
-                v.grid(key, b, tracks) { mut v => p.all(n.c, .Col, mut v) }
+                v.grid(key, b, tracks) { mut v => p.all(l, n.c, .Col, mut v) }
             } else if n.flag("scrollY") {
-                v.scroll(key, b) { mut v => p.act(n, mut v); p.all(n.c, .Col, mut v) }
+                v.scroll(key, b) { mut v => p.act(n, mut v); p.all(l, n.c, .Col, mut v) }
             } else {
-                v.col(key, b) { mut v => p.act(n, mut v); p.all(n.c, .Col, mut v) }
+                v.col(key, b) { mut v => p.act(n, mut v); p.all(l, n.c, .Col, mut v) }
             }
         }
     }
 }
 
-priv fn Painter.text<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
+priv fn Painter.text<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
     let size = std.f32.clamp(n.num("size") ?? 13.0, 6.0, 96.0)
     let weight = n.num("weight") ?? match n.str("weight") ?? "" { "medium" => 500.0, "semibold" => 600.0, "bold" => 700.0, _ => 400.0 }
     let face = if n.flag("mono") { ui.FACE_MONO } else if weight >= 600.0 { ui.FACE_SEMIBOLD } else if weight >= 500.0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
@@ -190,53 +213,83 @@ priv fn Painter.text<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, with
     if n.p.get_view("runs") is .Some(runs) { for i in 0..runs.len() { if runs.at_view(i) is .Some(r) && r.get_view("text") is .Some(s) { words.push(s.as_str() ?? "") } } }
     let line = n.flag("truncate") || n.flag("noWrap")
     let w = n.side("w", if (n.num("grow") ?? 0.0) > 0.0 || (within == .Col && (line || font.align != .Left)) { .Fill } else { .Hug })
+    let most = n.num("maxLines") ?? 0.0
+    if most >= 1.0 && !line {
+        let cut = v.style(ui.Style { clip_children: true })
+        v.col(key, ui.Box { style: cut, w, max_h: most * font.line_height + n.insets("pad", "p").top + n.insets("pad", "p").bottom }) { mut v => v.text_box("text", words, if w is .Hug { .Hug } else { .Fill }, .Hug, style) }
+        p.act(n, mut v)
+        return
+    }
     v.text_box(key, words, w, if line { .Fixed { pt: font.line_height } } else { .Hug }, style)
     p.act(n, mut v)
 }
 
-priv fn Painter.list<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
+/// The rows on screen and those around them, between two blanks as tall as the rows left out.
+priv fn Painter.list<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
     let b = n.layout(p.theme, within, mut v)
-    v.scroll(key, ui.Box { h: n.side("h", .Fill), ..b }) { mut v =>
-        for i in 0..n.c.len() {
-            let row: view Node = n.c[i]
-            v.col(row.str("key") ?? "$i", ui.Box {}) { mut v => p.all(row.c, .Col, mut v) }
+    let own = n.str("key") ?? ""
+    let gap = n.num("gap") ?? 0.0
+    let at = l.lists.find_index { x => x.key == own }
+    let (from, to) = if n.c.is_empty() { (0u64, 0u64) } else { (n.c[0].at_row(), n.c[n.c.len() - 1].at_row() + 1) }
+    let (above, below) = if at is .Some(i) { (l.lists[i].above(from), l.lists[i].above(l.lists[i].rows.len()) - l.lists[i].above(to)) } else { (0.0f32, 0.0f32) }
+    v.scroll(key, ui.Box { h: n.side("h", .Fill), gap: 0.0, ..b }) { mut v =>
+        v.spacer("above", .Fill, .Fixed { pt: above })
+        v.col("rows", ui.Box { gap }) { mut v =>
+            for i in 0..n.c.len() {
+                let row: view Node = n.c[i]
+                v.col(row.str("key") ?? "$i", ui.Box {}) { mut v => p.all(l, row.c, .Col, mut v) }
+            }
         }
+        v.spacer("below", .Fill, .Fixed { pt: std.f32.max(below, 0.0) })
     }
 }
-
-priv fn Painter.choice<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, mut v: ui.View<Msg>) {
+priv fn Painter.choice<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, mut v: ui.View<Msg>) {
     let labels: Vec<str> = []
     if n.p.get_view("options") is .Some(o) { for i in 0..o.len() { if o.at_view(i) is .Some(x) && x.as_str() is .Some(s) { labels.push(s) } } }
     let chosen = if n.num("selected") is .Some(at) && at >= 0.0 { at.to_u64() } else { labels.len() }
-    cn.theme.segmented(mut v, p.theme, key, n.str("label") ?? "", labels, chosen) { i => (p.send)(Fire { id: n.on("onChange") ?? 0, value: one("index", std.json.Value.from_u64(i)) }) }
+    cn.theme.segmented(mut v, p.theme, key, n.str("label") ?? "", labels, chosen) { i => (p.send)(.Fire { fire: Fire { id: n.on("onChange") ?? 0, value: one("index", std.json.Value.from_u64(i)) } }) }
 }
 
-priv fn Painter.section<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, mut v: ui.View<Msg>) {
+priv fn Painter.section<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = p.theme
     let count = (n.str("count") ?? if n.num("count") is .Some(c) && c >= 0.0 { "${c.to_u64()}" } else { "" }).trim().clone()
     let title = n.words("title")
     let toggle = n.on("onToggle")
     v.col(key, ui.Box { gap: cn.theme.SPACE_XS }) { mut v =>
         if toggle is .Some(id) {
-            cn.theme.disclosure(mut v, t, "head", title, n.flag("open"), (p.send)(Fire { id })) { mut v => if !count.is_empty() { cn.theme.chip(mut v, t, "count", count, .Metadata) } }
+            cn.theme.disclosure(mut v, t, "head", title, n.flag("open"), (p.send)(.Fire { fire: Fire { id } })) { mut v => if !count.is_empty() { cn.theme.chip(mut v, t, "count", count, .Metadata) } }
         } else {
             cn.theme.section_header(mut v, t, "head", title, "", cn.theme.HeadingLook { role: .Section }) { mut v => if !count.is_empty() { cn.theme.chip(mut v, t, "count", count, .Metadata) } }
         }
-        if toggle is .None || n.flag("open") { v.col("body", ui.Box { gap: cn.theme.SPACE_XS }) { mut v => p.all(n.c, .Col, mut v) } }
+        if toggle is .None || n.flag("open") { v.col("body", ui.Box { gap: cn.theme.SPACE_XS }) { mut v => p.all(l, n.c, .Col, mut v) } }
     }
 }
 
-priv fn Painter.field<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, mut v: ui.View<Msg>) {
-    cn.theme.text_field(mut v, p.theme, key, n.str("label") ?? "", n.str("placeholder") ?? "", n.str("value") ?? "", cn.theme.FieldLook { disabled: n.flag("disabled") }) { move s => (p.send)(Fire { id: n.on("onChange") ?? 0, value: one("text", .Str(move s)) }) }
+priv fn Painter.field<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, mut v: ui.View<Msg>) {
+    let own = n.str("key") ?? ""
+    let (name, hint) = (n.str("label") ?? "", n.str("placeholder") ?? "")
+    let i = l.fields.find_index { f => f.key == own } ?? return
+    let input: view cn.richtext.Input = l.fields[i].input
+    let look = cn.theme.FieldLook { disabled: n.flag("disabled") }
+    if n.lines() == 1 {
+        cn.theme.text_field(mut v, p.theme, key, name, hint, input.text(), look) { move s => (p.send)(.Text { key: own.clone(), text: s }) }
+        return
+    }
+    let t: view cn.theme.Theme = p.theme
+    let frame = v.style(ui.Style { pad: ui.Insets.all(0.0), border: .Some(if input.focused { t.c.focus_ring } else { t.c.border_base }), ..t.field_style(look) })
+    v.col(key, ui.Box { style: frame, w: .Fill, h: .Fixed { pt: input.max_h + 2.0 } }) { mut v =>
+        if l.fonts is .Some(fonts) {
+            input.draw(mut v, "text", name, hint, fonts, inks(t), t.c.text_primary, true) { move e => (p.send)(.Type { key: own.clone(), ev: e }) }
+        }
+    }
 }
-
-priv fn Painter.picture<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
+priv fn Painter.picture<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, key: str, within: Within, mut v: ui.View<Msg>) {
     let port = n.k == "viewport"
     let name = if port { n.str("integration") ?? "default" } else if n.p.get_view("target") is .Some(t) && t.get_view("digest") is .Some(d) { d.as_str() ?? "" } else { "" }
     let at = p.pictures.len()
     for i in 0..p.pictures.len() { if p.pictures[i].key == name { at = i } }
     if at == p.pictures.len() {
-        v.col(key, ui.Box { w: n.width(within) }) { mut v => p.all(n.c, .Col, mut v) }
+        v.col(key, ui.Box { w: n.width(within) }) { mut v => p.all(l, n.c, .Col, mut v) }
         return
     }
     let pic: view Picture = p.pictures[at]
@@ -248,12 +301,8 @@ priv fn Painter.picture<Msg: std.Storable>(p: Painter<Msg>, n: Node, key: str, w
         let side = if own > 0.0 { ui.Size { w: std.f32.min(own, own * ratio), h: std.f32.min(own, own / ratio) } } else { ui.Size { w: wide, h: wide / ratio } }
         v.image("image", side, pic.image)
         v.describe_image(n.str("label") ?? name)
-        if !port { return }
-        if n.on("onPress") is .Some(_) || n.on("onDrag") is .Some(_) { v.on_drag { e => if dragged(e, n.on("onPress"), n.on("onDrag")) is .Some(f) { .Some((p.send)(f)) } else { .None } } }
-        if n.on("onZoom") is .Some(_) {
-            v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => if e.kind is .Wheel { dx, dy, .. } { .Send((p.send)(Fire { id: n.on("onZoom") ?? 0, value: zoomed(e, dx, dy) })) } else { .Pass } }
-        }
     }
+    if port && !n.flag("disabled") { p.follow(n, true, mut v) }
 }
 
 priv fn one(key: str, move value: std.json.Value) -> std.json.Value {
@@ -266,43 +315,19 @@ priv fn part(at: f32, from: f32, size: f32) -> f64 { std.f32.clamp((at - from) /
 
 priv fn push_num(mut o: std.json.ObjectBuilder, key: str, x: f64) { o.push(key, std.json.Value.from_f64(x)) }
 
-/// What a script hears of a drag: `onDrag` for each phase, and `onPress` once released within 4 points.
-fn dragged(e: ui.DragEvent, press: Option<u64>, drag: Option<u64>) -> Option<Fire> {
-    let (tx, ty) = (e.x - e.start_x, e.y - e.start_y)
-    let done = e.kind == .End || e.kind == .Cancel
-    let short = e.kind == .End && tx * tx + ty * ty <= 16.0
-    let o = std.json.object()
-    o.push("phase", .Str(match e.kind { .Start => "down", .Move => "move", _ => "up" }))
-    o.push("button", .Str("left"))
-    for key in ["shift", "alt", "ctrl"] { o.push(key, .Bool(false)) }
-    if done { o.push("cancelled", .Bool(e.kind == .Cancel)) }
-    push_num(mut o, "x", part(e.x, e.rect.x, e.rect.w))
-    push_num(mut o, "y", part(e.y, e.rect.y, e.rect.h))
-    push_num(mut o, "dx", if e.kind == .Move { e.dx.to_f64() } else { 0.0 })
-    push_num(mut o, "dy", if e.kind == .Move { e.dy.to_f64() } else { 0.0 })
-    push_num(mut o, "totalDx", tx.to_f64())
-    push_num(mut o, "totalDy", ty.to_f64())
-    push_num(mut o, "width", e.rect.w.to_f64())
-    push_num(mut o, "height", e.rect.h.to_f64())
-    let value = o.finish()
-    if drag is .Some(id) { return .Some(Fire { id, value, also: if short { press } else { .None } }) }
-    if short && press is .Some(id) { .Some(Fire { id, value }) } else { .None }
-}
-
 priv fn zoomed(e: ui.InputEvent, dx: f32, dy: f32) -> std.json.Value {
     let o = std.json.object()
     push_num(mut o, "dx", dx.to_f64())
     push_num(mut o, "dy", dy.to_f64())
     push_num(mut o, "factor", std.f64.clamp(std.f64.exp(-dy.to_f64() * 0.0025), 0.5, 2.0))
-    push_num(mut o, "x", (e.x - e.rect.x).to_f64())
-    push_num(mut o, "y", (e.y - e.rect.y).to_f64())
+    push_num(mut o, "x", e.x.to_f64())
+    push_num(mut o, "y", e.y.to_f64())
     o.finish()
 }
 
 /// Runs what the user did in the panel.
 pub fn Panel.fire(mut p: Panel, f: Fire) needs { QuickJs } {
     p.event(f.id, f.value)
-    if f.also is .Some(id) { p.event(id, f.value) }
 }
 /// What `formatTime(ms, "relative")` says in the theme's language.
 pub fn words(t: cn.theme.Theme) -> Words {

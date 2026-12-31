@@ -91,7 +91,7 @@ ui.virtualList = (p) => {
   const count = Number(p.count);
   if (!(count >= 0 && count <= 1e6)) throw new Error("ui.virtualList count must be 0..1000000");
   if (typeof renderRow !== "function") throw new Error("ui.virtualList needs renderRow");
-  const key = String(p.key ?? `list:${lists++}`), [a, b] = ranges[key] ?? [0, 1000], rows = [];
+  const key = String(p.key ?? `list:${lists++}`), [a, b] = ranges[key] ?? [0, 40], rows = [];
   for (let i = Math.max(0, Math.min(a, count - 1)); i < Math.min(b, count); i++) {
     const id = String(rowKey ? rowKey(i) : i);
     rows.push(new Node("item", { key: id, index: i }, rowVersions
@@ -125,7 +125,7 @@ function write(x) {
   return { k: x.k, p, t: x.t, c: flat(x.c, []).map(write) };
 }
 function render(name, m) {
-  look = `${m.dark ? 1 : 0}${m.reduced ? 1 : 0}`; ranges = m.ranges ?? {}; eachSeq = 0; lists = 0; kept = new Map();
+  look = `${m.dark ? 1 : 0}${m.reduced ? 1 : 0}`; eachSeq = 0; lists = 0; kept = new Map();
   const fn = exported(name), made = fn ? fn.call(rt.exports, view) : null;
   // The tree on screen may still send an event while its successor is drawn.
   held = handlers; handlers = []; gen++;
@@ -203,6 +203,8 @@ function boot(m) {
   context = m.context; words = m.words;
   for (const [path, source] of m.modules) modules.set(path, source);
   for (const k of m.nodes) ui[k] = host_node(k);
+  const { field } = ui;
+  ui.field = (...a) => { const n = field(...a); if (typeof n.p.key !== "string") throw new Error("ui.field needs a key"); return n; };
   const api = { context: () => ({ ...context }), contextChanged: signal("context"), formatTime };
   for (const [space, name] of m.methods) {
     (api[space] ??= {})[name] = rt.asyncFn((settle, input) => {
@@ -229,6 +231,8 @@ const ops = {
   query(m) { const f = exported(m.name); return f ? { value: f.apply(rt.exports, m.args) ?? null } : { missing: true }; },
   settle(m) { const f = pending.get(m.id); if (f) { pending.delete(m.id); dirty = true; f(m.ok, m.ok ? m.value : new Error(m.value)); } },
   context(m) { context = m.value; dirty = true; signals.get("context").fire({ ...context }); },
+  // The rows a list shows, by list key: { key: [first, end] }.
+  ranges(m) { Object.assign(ranges, m.value); dirty = true; },
   signal(m) { const s = signals.get(m.name); if (s) { dirty = true; s.fire(...m.args); } },
   tick() {
     for (const [id, t] of [...sched]) if (t.at <= now && sched.delete(id)) { dirty = true; t.wait ? t.fn((now - t.from) / 1000) : t.fn(); }

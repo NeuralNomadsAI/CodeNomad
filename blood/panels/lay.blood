@@ -1,0 +1,111 @@
+/// Settles what depends on the panel's width, which `ui` has no layout for: rows that wrap, percentages, `aspect`.
+namespace cn.panels
+
+/// `v` with `key` set, or taken away.
+priv fn with(v: std.json.Value, key: str, value: Option<std.json.Value>) -> std.json.Value {
+    let o = std.json.object()
+    if v is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != key { o.push(keys[i], values[i].clone()) } } }
+    if value is .Some(x) { o.push(key, x.clone()) }
+    o.finish()
+}
+
+priv fn points(x: f32) -> std.json.Value { std.json.Value.from_f64(std.f32.max(x, 0.0).to_f64()) }
+
+/// `"40%"` as 0.4.
+priv fn Node.share(n: Node, key: str) -> Option<f32> {
+    let .Some(s) = n.str(key) else { return .None }
+    if !s.ends_with("%") { return .None }
+    let f = std.num.parse_f64(s[0..s.len() - 1]) ?? return .None
+    if f >= 0.0 && f <= 10000.0 { .Some(f.to_f32() / 100.0) } else { .None }
+}
+
+/// Text is measured by the window alone: this errs on the wide side, so that a line breaks early rather than overflows.
+priv fn wide_of(s: str, size: f32) -> f32 {
+    let w: f32 = 0.0
+    // The first byte of a character of three bytes or more, Chinese or an emoji, is 0xE0 or above.
+    for i in 0..s.len() { let b = s.byte(i); w += if b >= 0xE0 { size } else if b < 0x80 || b >= 0xC0 { size * 0.56 } else { 0.0 } }
+    w
+}
+
+/// About how wide a node is when nothing stretches it.
+priv fn Node.guess(n: Node, wide: f32) -> f32 {
+    let m = n.insets("m", "m")
+    let around = m.left + m.right
+    if n.num("w") is .Some(w) { return w + around }
+    if n.share("w") is .Some(f) { return f * wide }
+    if n.str("w") is .Some(_) { return wide }
+    let least = n.num("minW") ?? 0.0
+    if (n.num("grow") ?? 0.0) > 0.0 && least > 0.0 { return least + around }
+    let pad = n.insets("pad", "p")
+    let inside: f32 = match n.k {
+        "text" | "rich" => wide_of(n.t ?? "", n.num("size") ?? 13.0)
+        "button" => wide_of(n.words("label"), 12.0) + 26.0
+        "badge" => wide_of(n.words("label"), 10.0) + 18.0
+        "image" | "viewport" => n.num("size") ?? wide
+        "choice" => {
+            let w: f32 = 0.0
+            if n.p.get_view("options") is .Some(o) { for i in 0..o.len() { if o.at_view(i) is .Some(x) { w += wide_of(x.as_str() ?? "", 12.0) + 20.0 } } }
+            w
+        }
+        "field" | "section" | "list" => wide
+        "row" => {
+            let w = (n.num("gap") ?? 0.0) * (std.num.max<u64>(n.c.len(), 1) - 1).to_f32()
+            for c in n.c { w += c.guess(wide) }
+            w
+        }
+        _ => { let w: f32 = 0.0; for c in n.c { w = std.f32.max(w, c.guess(wide)) }; w }
+    }
+    let w = std.f32.max(inside + pad.left + pad.right, least)
+    let most = n.num("maxW") ?? 0.0
+    std.f32.min(if most > 0.0 { std.f32.min(w, most) } else { w }, wide) + around
+}
+
+/// The tree to draw in a panel `wide` points wide.
+fn lay(nodes: [Node], wide: f32) -> Vec<Node> { [n.laid(wide) for n in nodes] }
+
+priv fn Node.laid(n: Node, wide: f32) -> Node {
+    let m = n.insets("m", "m")
+    let w = std.f32.max(wide - m.left - m.right, 0.0)
+    let p = n.p.clone()
+    if n.share("w") is .Some(f) { w = w * f; p = with(p, "w", .Some(points(w))) } else if n.num("w") is .Some(own) { w = own }
+    let most = n.num("maxW") ?? 0.0
+    if most > 0.0 { w = std.f32.min(w, most) }
+    if n.k != "viewport" && n.num("aspect") is .Some(a) && a > 0.0 && n.p.get_view("h") is .None { p = with(p, "h", .Some(points(w / a))) }
+    let pad = n.insets("pad", "p")
+    let inner = std.f32.max(w - pad.left - pad.right, 0.0)
+    let gap = n.num("gap") ?? 0.0
+    if n.k != "row" {
+        let cols = n.num("cols") ?? 0.0
+        let each = if cols >= 1.0 && cols <= 24.0 { (inner - gap * (cols - 1.0)) / cols } else { inner }
+        return Node { k: n.k.clone(), p, t: n.t.clone(), c: [c.laid(each) for c in n.c] }
+    }
+    if n.flag("wrap") {
+        let lines: Vec<Vec<u64>> = []
+        let used: f32 = 0.0
+        for i in 0..n.c.len() {
+            let need = n.c[i].guess(inner)
+            if lines.is_empty() || used + gap + need > inner + 0.5 { lines.push([i]); used = need } else { lines[lines.len() - 1].push(i); used += gap + need }
+        }
+        if lines.len() > 1 {
+            let rows: Vec<Node> = []
+            for line in lines {
+                let row = std.json.object()
+                row.push("w", text("full"))
+                row.push("gap", points(gap))
+                for key in ["align", "justify"] { if n.str(key) is .Some(s) { row.push(key, text(s)) } }
+                rows.push(Node { k: "row", p: row.finish(), c: shares([n.c[i].clone() for i in line], inner, gap) })
+            }
+            for key in ["wrap", "align", "justify"] { p = with(p, key, .None) }
+            return Node { k: "col", p, c: rows }
+        }
+    }
+    Node { k: n.k.clone(), p, t: n.t.clone(), c: shares(n.c, inner, gap) }
+}
+
+/// The children of a row, those that grow sharing the room the others leave.
+priv fn shares(nodes: [Node], wide: f32, gap: f32) -> Vec<Node> {
+    let left = wide - gap * (std.num.max<u64>(nodes.len(), 1) - 1).to_f32()
+    let parts: f32 = 0.0
+    for n in nodes { let g = n.num("grow") ?? 0.0; if g > 0.0 { parts += g } else { left -= n.guess(wide) } }
+    [n.laid(if (n.num("grow") ?? 0.0) > 0.0 { std.f32.max(left, 0.0) * (n.num("grow") ?? 0.0) / parts } else if n.share("w") is .Some(_) { wide } else { n.guess(wide) }) for n in nodes]
+}

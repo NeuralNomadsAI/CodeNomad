@@ -273,3 +273,22 @@ test "the example panel of the repository runs" {
         assert seen.contains("[Copied]")
     }
 }
+
+test "TypeScript that is more than types is refused, as in PsychoScript" {
+    provide { QuickJs } {
+        for (source, why) in [
+            ("enum A { B }", "enums are not supported"), ("namespace A { export const x = 1 }", "namespaces with runtime values")
+            ("class A { constructor(private x: number) {} }", "parameter properties"), ("import a = require('x')", "'import ='")
+            ("const a = <any>1", "Angle-bracket"), ("@dec class A {}", "Decorators")
+        ] {
+            let words = Words { now: "", minutes: "", hours: "", days: "" }
+            let opened = try Panel.open([Module { path: "init.ts", source: source.clone() }], [.SessionContext], Context {}, words)
+            match move opened {
+                .Ok(p) => { p.close(); assert false }
+                .Err(e) => { assert e.message.contains(why) && e.message.contains("init.ts") }
+            }
+        }
+        let p = start("declare enum A { B }\nnamespace N { export type X = 1 }\nexport const f = <T,>(x: T) => x;", [.SessionContext])?
+        p.close()
+    }
+}

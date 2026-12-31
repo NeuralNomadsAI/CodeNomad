@@ -270,6 +270,13 @@ pub fn Panel.changed(mut p: Panel, space: str, args: [std.json.Value]) needs { Q
 /// Draws again next time: an image or a viewport frame arrived.
 pub fn Panel.redraw(mut p: Panel) { p.stale = true }
 
+/// The rows each list shows, from `Settled.rows`.
+pub fn Panel.show_rows(mut p: Panel, value: std.json.Value) needs { QuickJs } {
+    let o = message("ranges")
+    o.push("value", value)
+    p.tell(move o)
+}
+
 /// Runs a handler of the tree on screen, `n` being its `{"$": n}`.
 pub fn Panel.event(mut p: Panel, n: u64, event: std.json.Value) needs { QuickJs } {
     let o = message("event")

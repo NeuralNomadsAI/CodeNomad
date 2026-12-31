@@ -1,0 +1,339 @@
+/// What the window keeps for a panel from one tree to the next: the text being typed, how far lists are scrolled, a
+/// press under way. The script only learns of them through its handlers.
+namespace cn.panels
+
+/// What the user did on a drawn tree. `Live.hear` turns it into the handlers to run.
+pub enum Did {
+    Fire { fire: Fire }
+    /// A field of one line holds a new text.
+    Text { key: str, text: str }
+    /// An event of a field of several lines.
+    Type { key: str, ev: ui.InputEvent }
+    /// The pointer on a node that hears presses, drags or its coming and going.
+    Point { node: Points, ev: ui.InputEvent }
+}
+
+/// The handlers of a node that follows the pointer. `id` names the node.
+pub struct Points { id: ui.Id, key: str, port: bool, press: Option<u64> = .None, drag: Option<u64> = .None, hover: Option<u64> = .None }
+
+pub struct Field {
+    key: str
+    /// The last `value` the script gave: the same one again keeps what was typed since.
+    given: str
+    input: cn.richtext.Input
+    on: Option<u64> = .None
+    typed: Vec<ui.InputEvent> = []
+}
+
+pub struct List {
+    key: str
+    /// Each row's height with its gap, in 64ths of a point: guessed until it is drawn.
+    rows: ui.engine.Fenwick
+    guess: i64
+    /// The rows on screen, and those asked of the script: `[first, last]` and `[first, end]`.
+    seen: Option<(u64, u64)> = .None
+    asked: Option<(u64, u64)> = .None
+    /// The last `scrollToIndex` obeyed.
+    went: Option<u64> = .None
+}
+
+/// A press being held: where it began and was last heard.
+@derive(Copy) priv struct Held { id: ui.Id, button: ui.Button, x: f32, y: f32, last_x: f32, last_y: f32 }
+/// Where a scrolled node was last seen.
+priv struct Slid { id: ui.Id, y: f32, most: f32 }
+
+pub struct Live {
+    /// The tree as drawn, and the width it is laid out for.
+    nodes: Vec<Node> = []
+    wide: f32 = 0.0
+    fields: Vec<Field> = []
+    lists: Vec<List> = []
+    /// None until `arrange` knows the window that draws.
+    fonts: Option<cn.richtext.Fonts> = .None
+    priv host: u64 = 0
+    priv held: Option<Held> = .None
+    priv over: Vec<ui.Id> = []
+    priv slid: Vec<Slid> = []
+}
+
+/// What `Live.arrange` leaves to do.
+pub struct Settled {
+    /// What is drawn has changed.
+    again: bool = false
+    fires: Vec<Fire> = []
+    /// For `Panel.show_rows`.
+    rows: Option<std.json.Value> = .None
+    /// Nodes to scroll, and how far down.
+    scroll: Vec<(ui.Id, f32)> = []
+    copy: Option<str> = .None
+}
+
+priv const LINE_H: f32 = 18.0
+priv const UNIT: f32 = 64.0
+priv const FIELD_PAD: f32 = 6.0
+
+/// How many lines a field shows; one line is the platform's own field.
+fn Node.lines(n: Node) -> u64 {
+    if n.num("rows") is .Some(r) && r >= 1.0 && r <= 40.0 { r.to_u64() } else { 3 }
+}
+priv fn Node.guess_row(n: Node) -> i64 { ((std.f32.max(n.num("estimatedRowHeight") ?? 32.0, 1.0) + (n.num("gap") ?? 0.0)) * UNIT).to_i64() }
+/// A number of rows, or of a row.
+priv fn Node.whole(n: Node, key: str) -> Option<u64> {
+    let .Some(v) = n.p.get_view(key) else { return .None }
+    let .Some(f) = v.as_f64() else { return .None }
+    if f >= 0.0 && f <= 1000000.0 { .Some(f.to_u64()) } else { .None }
+}
+fn Node.at_row(n: Node) -> u64 { n.whole("index") ?? 0 }
+
+/// Visits every node with the id it is drawn under, `at` being the id around `nodes`.
+priv fn walk(nodes: [Node], at: ui.Id, visit: (Node, ui.Id) -> ()) {
+    for i in 0..nodes.len() {
+        let n: view Node = nodes[i]
+        let id = at.child(n.str("key") ?? "$i")
+        if n.margins() { id = id.child("in") }
+        visit(n, id)
+        walk(n.c, if n.k == "section" { id.child("body") } else if n.k == "list" { id.child("rows") } else { id }, visit)
+    }
+}
+/// Shows a tree in a panel `wide` points wide: again when either changes. Fields take the values the script changed,
+/// lists their count, and what is gone is forgotten.
+pub fn Live.show(mut l: Live, tree: [Node], wide: f32) {
+    let nodes = lay(tree, wide)
+    l.wide = wide
+    let keys: Vec<str> = []
+    walk(nodes, ui.Id.root()) { n, _ =>
+        let key = n.str("key") ?? ""
+        if n.k == "field" {
+            keys.push(key.clone())
+            let given = n.str("value") ?? ""
+            let at = l.fields.find_index { f => f.key == key } ?? l.fields.len()
+            if at == l.fields.len() {
+                let input = cn.richtext.Input { pad: ui.Insets.xy(8.0, FIELD_PAD) }
+                input.set(given)
+                l.fields.push(Field { key: key.clone(), given: given.clone(), input })
+            }
+            if l.fields[at].given != given {
+                if l.fields[at].input.text() != given { l.fields[at].input.set(given) }
+                l.fields[at].given = given
+            }
+            l.fields[at].input.max_h = n.lines().to_f32() * LINE_H + 2.0 * FIELD_PAD
+            l.fields[at].input.read_only = n.flag("disabled")
+            l.fields[at].on = n.on("onChange")
+        }
+        if n.k == "list" {
+            keys.push(key.clone())
+            let (count, guess) = (n.whole("count") ?? 0, n.guess_row())
+            let at = l.lists.find_index { x => x.key == key }
+            if at is .Some(i) && l.lists[i].rows.len() == count && l.lists[i].guess == guess { return }
+            let heights: Vec<i64> = Vec.filled<i64>(count, guess)
+            if at is .Some(i) {
+                for r in 0..std.num.min(count, l.lists[i].rows.len()) { let h = l.lists[i].rows.height(r); if l.lists[i].guess == guess { heights[r] = h } }
+                l.lists[i].rows = ui.engine.Fenwick.from(count, 0, heights)
+                l.lists[i].guess = guess
+            } else {
+                l.lists.push(List { key: key.clone(), rows: ui.engine.Fenwick.from(count, 0, heights), guess })
+            }
+        }
+    }
+    l.fields.retain { f => keys.contains(f.key) }
+    l.lists.retain { x => keys.contains(x.key) }
+    l.nodes = nodes
+}
+
+pub fn Live.new() -> Live { Live {} }
+
+/// How much room the rows before `row` take.
+pub fn List.above(x: List, row: u64) -> f32 { x.rows.top(std.num.min(row, x.rows.len())).to_f32() / UNIT }
+
+/// The handlers to run for what the user did, in order.
+pub fn Live.hear(mut l: Live, move did: Did) -> Vec<Fire> {
+    match move did {
+        .Fire { fire } => [fire]
+        .Text { key, text } => {
+            let i = l.fields.find_index { f => f.key == key } ?? return []
+            l.fields[i].input.set(text)
+            l.fields[i].changed()
+        }
+        .Type { key, ev } => {
+            let i = l.fields.find_index { f => f.key == key } ?? return []
+            l.fields[i].typed.push(ev)
+            []
+        }
+        .Point { node, ev } => l.point(node, ev)
+    }
+}
+
+priv fn Field.changed(f: Field) -> Vec<Fire> {
+    if f.on is .Some(id) { [Fire { id, value: one("text", .Str(f.input.text())) }] } else { [] }
+}
+
+priv fn Live.point(mut l: Live, n: Points, ev: ui.InputEvent) -> Vec<Fire> {
+    let out: Vec<Fire> = []
+    if n.hover is .Some(id) {
+        let was = l.over.contains(n.id)
+        let on = !(ev.kind is .Leave)
+        if was != on {
+            if on { l.over.push(n.id) } else { l.over.retain { x => x != n.id } }
+            let o = heard("hover", n.key)
+            o.push("entered", .Bool(on))
+            out.push(Fire { id, value: o.finish() })
+        }
+    }
+    match ev.kind {
+        .Down { button, .. } => {
+            l.held = .Some(Held { id: n.id, button, x: ev.x, y: ev.y, last_x: ev.x, last_y: ev.y })
+            if n.drag is .Some(id) { out.push(Fire { id, value: n.moved(ev, Held { id: n.id, button, x: ev.x, y: ev.y, last_x: ev.x, last_y: ev.y }, "down", false) }) }
+        }
+        .Move => if l.held is .Some(h) && h.id == n.id {
+            if n.drag is .Some(id) && (ev.x != h.last_x || ev.y != h.last_y) { out.push(Fire { id, value: n.moved(ev, h, "move", false) }) }
+            l.held = .Some(Held { last_x: ev.x, last_y: ev.y, ..h })
+        }
+        .Up { .. } | .Cancel => if l.held is .Some(h) && h.id == n.id {
+            let gone = ev.kind is .Cancel
+            l.held = .None
+            if n.drag is .Some(id) { out.push(Fire { id, value: n.moved(ev, h, "up", gone) }) }
+            let (dx, dy) = (ev.x - h.x, ev.y - h.y)
+            if !gone && h.button is .Left && dx * dx + dy * dy <= 16.0 && n.press is .Some(id) { out.push(Fire { id, value: n.moved(ev, h, "press", false) }) }
+        }
+        _ => ()
+    }
+    out
+}
+
+/// What a handler hears of the pointer. A viewport's coordinates are fractions of it, another node's are points.
+priv fn Points.moved(n: Points, ev: ui.InputEvent, h: Held, phase: str, cancelled: bool) -> std.json.Value {
+    let o = heard(if phase == "press" { "press" } else { "drag" }, n.key)
+    let (fx, fy) = (part(ev.x, 0.0, ev.rect.w), part(ev.y, 0.0, ev.rect.h))
+    let going = phase == "move"
+    if phase != "press" { o.push("phase", text(phase)); o.push("cancelled", .Bool(cancelled)) }
+    for (key, on) in [("shift", ev.mods.shift), ("alt", ev.mods.opt), ("ctrl", ev.mods.ctrl || ev.mods.cmd), ("mod", ev.mods.cmd)] { o.push(key, .Bool(on)) }
+    if n.port {
+        o.push("button", text(match h.button { .Right => "right", .Middle => "middle", _ => "left" }))
+        push_num(mut o, "x", fx)
+        push_num(mut o, "y", fy)
+        push_num(mut o, "dx", if going { (ev.x - h.last_x).to_f64() } else { 0.0 })
+        push_num(mut o, "dy", if going { (ev.y - h.last_y).to_f64() } else { 0.0 })
+        push_num(mut o, "totalDx", (ev.x - h.x).to_f64())
+        push_num(mut o, "totalDy", (ev.y - h.y).to_f64())
+        push_num(mut o, "width", ev.rect.w.to_f64())
+        push_num(mut o, "height", ev.rect.h.to_f64())
+    } else {
+        push_num(mut o, "x", ev.x.to_f64())
+        push_num(mut o, "y", ev.y.to_f64())
+        push_num(mut o, "fx", fx)
+        push_num(mut o, "fy", fy)
+        push_num(mut o, "dx", (ev.x - h.x).to_f64())
+        push_num(mut o, "dy", (ev.y - h.y).to_f64())
+    }
+    o.finish()
+}
+
+/// Follows the picture just drawn: applies what was typed, measures the rows on screen and asks for those that come
+/// next. `at` is the id the panel is drawn under, `host` the window's text host (0 without a window).
+pub fn Live.arrange<Msg>(mut l: Live, at: ui.Id, scene: ui.Scene<Msg>, host: u64) -> Settled needs { ui.WindowHost } {
+    let out = Settled {}
+    if l.fonts is .None || l.host != host {
+        l.host = host
+        l.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
+        out.again = !l.fields.is_empty()
+    }
+    let .Some(fonts) = std.mem.take(mut l.fonts) else { return out }
+    let nodes = std.mem.take(mut l.nodes)
+    let asked = std.json.object()
+    let more = false
+    walk(nodes, at) { n, id =>
+        let key = n.str("key") ?? ""
+        let .Some(box) = scene.rect_of(id) else { return }
+        if n.k == "field" && l.fields.find_index({ f => f.key == key }) is .Some(i) {
+            let dirty = l.fields[i].input.width != box.w - 2.0
+            for ev in move std.mem.take(mut l.fields[i].typed) {
+                dirty = true
+                let before = l.fields[i].input.rev
+                match l.fields[i].input.input(fonts, ev) {
+                    .Copy { text, .. } => out.copy = .Some(text)
+                    .Paste => if ui.engine.host_clipboard_read(host) is .Some(s) { l.fields[i].input.insert(fonts, s) }
+                    .Enter { .. } => l.fields[i].input.insert(fonts, "\n")
+                    _ => ()
+                }
+                if l.fields[i].input.rev != before { out.fires.append_move(l.fields[i].changed()) }
+            }
+            if dirty {
+                l.fields[i].input.layout(fonts, box.w - 2.0)
+                // The room under a short text is part of the field.
+                l.fields[i].input.height = l.fields[i].input.max_h
+                out.again = true
+            }
+        }
+        let rowed = if n.k == "list" { l.lists.find_index({ x => x.key == key }) } else { Option<u64>.None }
+        if rowed is .None && !n.flag("scrollY") { return }
+        let y = scene.scroll_of(id)
+        let most: f32 = if scene.scroll_range_of(id) is .Some(r) { r.most } else { 0.0 }
+        if rowed is .Some(i) && l.lists[i].rows.len() > 0 {
+            for row in n.c { if scene.rect_of(id.child("rows").child(row.str("key") ?? "")) is .Some(r) {
+                let h = ((r.h + (n.num("gap") ?? 0.0)) * UNIT).to_i64()
+                if row.at_row() < l.lists[i].rows.len() && l.lists[i].rows.height(row.at_row()) != h { let _ = l.lists[i].rows.set(row.at_row(), h); out.again = true }
+            } }
+            let last = l.lists[i].rows.len() - 1
+            let first_seen = l.lists[i].rows.seek((y * UNIT).to_i64()).row
+            let last_seen = std.num.min(l.lists[i].rows.seek(((y + box.h) * UNIT).to_i64() - 1).row, last)
+            if l.lists[i].seen != .Some((first_seen, last_seen)) {
+                l.lists[i].seen = .Some((first_seen, last_seen))
+                if n.on("onVisibleRows") is .Some(fire) {
+                    let o = heard("visible-rows", key)
+                    o.push("first", std.json.Value.from_u64(first_seen))
+                    o.push("last", std.json.Value.from_u64(last_seen))
+                    out.fires.push(Fire { id: fire, value: o.finish() })
+                }
+            }
+            // Rows are asked for half a screen before they show, a screen at a time.
+            let page = last_seen - first_seen + 1
+            let (from, to) = if n.c.is_empty() { (0u64, 0u64) } else { (n.c[0].at_row(), n.c[n.c.len() - 1].at_row() + 1) }
+            let (a, b) = (first_seen.saturating_sub(page), std.num.min(last_seen + page, last) + 1)
+            if (first_seen.saturating_sub(page / 2) < from || std.num.min(last_seen + page / 2, last) + 1 > to) && l.lists[i].asked != .Some((a, b)) {
+                l.lists[i].asked = .Some((a, b))
+                asked.push(key, list([std.json.Value.from_u64(a), std.json.Value.from_u64(b)]))
+                more = true
+            }
+            let to_row: Option<u64> = if n.whole("scrollToIndex") is .Some(r) { .Some(std.num.min(r, last)) } else { .None }
+            if to_row != l.lists[i].went { l.lists[i].went = to_row; if to_row is .Some(r) { out.scroll.push((id, l.lists[i].above(r))) } }
+        }
+        let slid = l.slid.find_index { s => s.id == id }
+        let (was_y, was_most) = if slid is .Some(i) { (l.slid[i].y, l.slid[i].most) } else { (0.0f32, 0.0f32) }
+        if slid is .Some(i) { l.slid[i].y = y; l.slid[i].most = most } else { l.slid.push(Slid { id, y, most }) }
+        // Content that grows under a reader at its end carries them along.
+        if n.flag("stickBottom") && most > was_most && was_y >= was_most - 1.0 { out.scroll.push((id, most)) }
+        if n.on("onScroll") is .Some(fire) && (y != was_y || most != was_most) {
+            let o = heard("scroll", key)
+            for (name, value) in [("x", 0.0f32), ("y", y), ("maxX", 0.0), ("maxY", most), ("fy", if most > 0.0 { std.f32.clamp(y / most, 0.0, 1.0) } else { 0.0 })] { push_num(mut o, name, value.to_f64()) }
+            out.fires.push(Fire { id: fire, value: o.finish() })
+        }
+    }
+    l.nodes = nodes
+    l.fonts = .Some(fonts)
+    if more { out.rows = .Some(asked.finish()) }
+    out
+}
+
+/// The start of what a handler hears.
+priv fn heard(kind: str, key: str) -> std.json.ObjectBuilder {
+    let o = std.json.object()
+    o.push("kind", text(kind))
+    if !key.is_empty() { o.push("key", text(key)) }
+    o
+}
+
+priv fn faces() -> cn.richtext.Faces {
+    let body = ui.Font { line_height: LINE_H, ..cn.theme.font(.Label) }
+    cn.richtext.Faces { body, strong: body, em: body, strong_em: body, inline: body, small: body, code: body, code_strong: body, h1: body, h2: body, h3: body, h4: body, h5: body, h6: body }
+}
+
+fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
+    let c = t.c
+    cn.richtext.Inks {
+        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
+        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
+        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
+        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
+        table_line: c.border_base, table_head: c.surface_secondary, tints: []
+    }
+}
