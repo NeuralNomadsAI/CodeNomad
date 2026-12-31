@@ -1,0 +1,40 @@
+/// Settings › Advanced.
+namespace cn.app.settings.advanced
+
+pub struct State {}
+
+pub enum Msg {
+    Set { patch: std.json.Value }
+    Help { url: str }
+}
+
+pub enum Job { Nothing }
+
+pub const TOGGLES: [cn.app.settings.Toggle; 7] = [
+    cn.app.settings.Toggle { key: "autoCleanupBlankSessions", title: "settings.behavior.autoCleanup.title", info: "settings.behavior.autoCleanup.subtitle", fallback: true }
+    cn.app.settings.Toggle { key: "keepUnseenSubagentIdleStatus", title: "settings.behavior.keepUnseenSubagentIdle.title", info: "settings.behavior.keepUnseenSubagentIdle.subtitle", fallback: true }
+    cn.app.settings.Toggle { key: "focusExistingWindowOnSecondLaunch", title: "settings.behavior.focusExistingWindowOnSecondLaunch.title", info: "settings.behavior.focusExistingWindowOnSecondLaunch.subtitle" }
+    cn.app.settings.Toggle { key: "showProviderUsageCreditBalance", title: "settings.behavior.providerUsageCreditBalance.title", info: "settings.behavior.providerUsageCreditBalance.subtitle" }
+    cn.app.settings.Toggle { key: "hideDiffWhitespaceChanges", title: "advancedSettings.hideDiffWhitespace.title", info: "advancedSettings.hideDiffWhitespace.subtitle", fallback: true }
+    cn.app.settings.Toggle { key: "respectGitignore", title: "advancedSettings.respectGitignore.title", info: "advancedSettings.respectGitignore.subtitle" }
+    cn.app.settings.Toggle { key: "holdLongAssistantReplies", title: "settings.behavior.holdLongAssistantReplies.title", info: "settings.behavior.holdLongAssistantReplies.subtitle", fallback: true }
+]
+
+pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Set { patch } => fx.act(.PatchPrefs { patch })
+        .Help { url } => fx.act(.OpenUrl { url })
+    }
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+
+pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    cn.app.settings.toggles(mut v, cx, "advanced", TOGGLES, { move patch => .Set { patch } }, { move url => .Help { url } })
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match job { .Nothing => () }
+}

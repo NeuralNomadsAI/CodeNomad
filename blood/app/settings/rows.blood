@@ -67,6 +67,23 @@ pub fn switch<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, on: 
     }
 }
 
+/// A name with its checkbox at the end of the line. `info`, when not empty, is a tooltip; `help` is what pressing it does.
+pub fn check<M: std.Storable>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, info: str, move help: Option<M>, on: bool, enabled: bool, move msg: M) {
+    v.row(key, ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), gap: 8.0, align: .Center }) { mut v =>
+        line(mut v, t, "name", name)
+        if !info.is_empty() {
+            match move help {
+                .Some(open) => cn.theme.icon_button(mut v, t, "info", info, .Info, cn.theme.IconButtonLook { side: 20.0 }, move open)
+                .None => v.stack("info", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0) }) { mut v =>
+                    v.describe_label(info)
+                    cn.theme.tip(mut v, t, info)
+                    v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => cn.theme.icon(mut v, "icon", .Info, cn.theme.ICON, t.c.text_muted) }
+                }
+            }
+        }
+        cn.theme.checkbox(mut v, t, "box", name, on, cn.theme.ChoiceLook { text: false, disabled: !enabled }, move msg)
+    }
+}
 @derive(Copy, Eq)
 pub enum Tone { Plain, Primary, Danger }
 
@@ -84,7 +101,6 @@ pub fn button<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, label: str, ton
 pub fn field<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, enabled: bool, send: |move str| -> M) {
     cn.theme.text_field(mut v, t, key, name, name, value, cn.theme.FieldLook { disabled: !enabled }, { move s => send(move s) })
 }
-
 /// The trigger of a list: shows the current choice. Its message opens the page's popup at the trigger's id.
 pub fn picker<M>(mut v: ui.View<M>, t: cn.theme.Theme, key: str, name: str, value: str, move open: M) {
     let width = if v.width() <= STACKED { 0.0 } else { CONTROL_W }

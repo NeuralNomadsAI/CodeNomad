@@ -1,0 +1,51 @@
+/// Yes/no preferences of `ui.settings`, one line each.
+namespace cn.app.settings
+
+/// Its value when the document says nothing, and the two strings it stores when it is not a boolean.
+pub struct Toggle {
+    key: str
+    title: str
+    /// Explanation behind the info button, or empty.
+    info: str = ""
+    /// The help page its info button opens, or empty.
+    help: str = ""
+    fallback: bool = false
+    on: str = ""
+    off: str = ""
+}
+
+pub fn Toggle.read(t: Toggle, cx: cn.app.Cx) -> bool {
+    if t.on.is_empty() { return cx.pref_bool(t.key, t.fallback) }
+    let .Some(v) = cn.client.str_at(cx.prefs, t.key) else { return t.fallback }
+    if t.fallback { v != t.off } else { v == t.on }
+}
+
+/// The merge patch of `ui.settings` that stores `on`.
+pub fn Toggle.patch(t: Toggle, on: bool) -> std.json.Value {
+    let value: std.json.Value = if t.on.is_empty() { .Bool { value: on } } else { .Str { value: if on { t.on.clone() } else { t.off.clone() } } }
+    let out = std.json.object()
+    out.push(t.key.clone(), value)
+    out.finish()
+}
+
+/// A page of the published help, in the interface's language.
+pub fn help_url(cx: cn.app.Cx, page: str) -> str {
+    let tag = cn.app.settings.appearance.locale(cx.prefs).tag()
+    let language: view str = if tag == "pt-BR" { "en" } else { tag }
+    "https://codenomad.neuralnomadsai.org/$language/$page"
+}
+
+/// The card of a page's toggles; `set` asks to store a patch and `open` a help page.
+pub fn toggles<M: std.Storable>(mut v: ui.View<M>, cx: cn.app.Cx, key: str, list: [Toggle], set: |move std.json.Value| -> M, open: |move str| -> M) {
+    let t: view cn.theme.Theme = cx.theme
+    let known = cx.prefs.is_object()
+    cn.app.settings.card(mut v, t, key, "") { mut v =>
+        for i in 0..list.len() {
+            let on = list[i].read(cx)
+            // An empty message key translates to itself.
+            let info: view str = t.tr(list[i].info)
+            let help: Option<M> = if list[i].help.is_empty() { .None } else { .Some(open(help_url(cx, list[i].help))) }
+            cn.app.settings.check(mut v, t, list[i].key, t.tr(list[i].title), info, move help, on, known, set(list[i].patch(!on)))
+        }
+    }
+}

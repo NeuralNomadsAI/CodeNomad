@@ -326,6 +326,10 @@ priv fn settle(mut a: App, tab: u64, area: Area, move out: Fx<Msg, Work>, mut cm
     for act in move acts { perform(mut a, tab, area, move act, mut cmds) }
 }
 
+priv fn restyle(mut a: App) {
+    a.cx.theme = cn.app.settings.appearance.theme(a.cx.prefs, a.cx.appearance, a.cx.theme.touch)
+}
+
 priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {
     let w = if area == .Settings { a.wins.find_index { w => w.settings } ?? 0 } else { a.win_of(tab) }
     match move act {
@@ -422,9 +426,19 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .Trim => trim(mut a)
         .Announce { event } => tell(mut a, event, mut cmds)
+        .PatchAppearance { patch } => {
+            let body = std.json.object()
+            body.push("appearancePreferences", patch)
+            cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .State, patch: body.finish() } } } })
+        }
         .SetPrefs { prefs } => {
             a.cx.prefs = prefs
+            restyle(mut a)
             tell(mut a, .Prefs, mut cmds)
+        }
+        .SetAppearance { appearance } => {
+            a.cx.appearance = appearance
+            restyle(mut a)
         }
     }
 }

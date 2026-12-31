@@ -1,0 +1,64 @@
+/// Settings › Notifications.
+namespace cn.app.settings.notifications
+
+pub struct State {}
+
+pub enum Msg {
+    Set { patch: std.json.Value }
+}
+
+pub enum Job { Nothing }
+
+const CELL_W: f32 = 72.0
+
+pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Set { patch } => fx.act(.PatchPrefs { patch })
+    }
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+
+pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let known = cx.prefs.is_object()
+    cn.app.settings.card(mut v, t, "routing", t.tr("settings.notifications.routing.caption")) { mut v =>
+        v.row("head", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            v.col("category", ui.Box {}) { mut v => cn.app.settings.note(mut v, t, "text", t.tr("settings.notifications.routing.category")) }
+            for d in DESTINATIONS {
+                let key = d.key()
+                v.row(key, ui.Box { w: .Fixed(CELL_W), align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+                    let st = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+                    v.text("name", t.tr("settings.notifications.routing.$key"), st)
+                }
+            }
+        }
+        for c in CATEGORIES {
+            let name = t.tr("settings.notifications.category.${c.key()}")
+            v.row(c.key(), ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), gap: 4.0, align: .Center }) { mut v =>
+                v.col("category", ui.Box {}) { mut v => cn.app.settings.line(mut v, t, "text", name) }
+                for d in DESTINATIONS {
+                    let on = route(cx.prefs, c, d)
+                    v.row(d.key(), ui.Box { w: .Fixed(CELL_W), align: .Center, justify: .Center }) { mut v =>
+                        let label = "$name: ${t.tr("settings.notifications.routing.${d.key()}")}"
+                        cn.theme.checkbox(mut v, t, "box", label, on, cn.theme.ChoiceLook { text: false, disabled: !known }, .Set { patch: route_patch(cx.prefs, c, d, !on) })
+                    }
+                }
+            }
+        }
+    }
+    cn.app.settings.card(mut v, t, "icon", t.tr("settings.notifications.icon.title")) { mut v =>
+        let on = cx.pref_bool("iconShowsSessionStatus", false)
+        cn.app.settings.check(mut v, t, "status", t.tr("settings.notifications.icon.sessionStatus"), "", .None, on, known, .Set { patch: one("iconShowsSessionStatus", .Bool { value: !on }) })
+    }
+    cn.app.settings.card(mut v, t, "system", t.tr("settings.notifications.system.title")) { mut v =>
+        let on = cx.pref_bool("osNotificationsAllowWhenVisible", false)
+        cn.app.settings.check(mut v, t, "focused", t.tr("settings.notifications.allowVisible.title"), "", .None, on, known, .Set { patch: one("osNotificationsAllowWhenVisible", .Bool { value: !on }) })
+    }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match job { .Nothing => () }
+}

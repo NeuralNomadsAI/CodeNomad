@@ -1,0 +1,227 @@
+/// What the transcript shows of each kind of content, and the presets that set it all at once.
+/// Patches are merge patches of `ui.settings`, for `Act.PatchPrefs`.
+namespace cn.app.settings.transcript
+
+pub const PRESETS: [str; 4] = ["nothing", "minimal", "balanced", "everything"]
+
+pub const TOOLS: [str; 15] = ["bash", "read", "write", "edit", "patch", "webfetch", "websearch", "glob", "grep", "task", "execute", "skill", "question", "invalid", "other"]
+
+pub enum Row { Thinking, Diagnostics, Inputs, Usage, System, Groups, Tool { id: str } }
+
+/// The rows above the tools.
+pub fn details() -> Vec<Row> { [.Thinking, .Diagnostics, .Inputs, .Usage, .System, .Groups] }
+
+/// The tool row a tool name falls under.
+pub fn tool_key(name: str) -> str {
+    let named: view str = if name == "shell" { "bash" } else if name == "subagent" { "task" } else { name }
+    for id in TOOLS { if id == named { return id.clone() } }
+    "other"
+}
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value {
+    let .Some(m) = v.get_view(key) else { return .Null }
+    m.to_owned()
+}
+
+priv fn str_of(v: std.json.Value) -> str {
+    let .Str { value } = v else { return "" }
+    value.clone()
+}
+
+/// `hidden`, `collapsed` or `expanded`, else nothing.
+priv fn visibility(v: std.json.Value) -> Option<str> {
+    let s = str_of(v)
+    if s == "hidden" || s == "collapsed" || s == "expanded" { .Some(s) } else { .None }
+}
+
+priv fn expansion(v: std.json.Value) -> Option<str> {
+    let .Some(s) = visibility(v) else { return .None }
+    if s == "hidden" { .None } else { .Some(s) }
+}
+
+priv fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+priv fn flag(on: bool) -> std.json.Value { .Bool { value: on } }
+
+priv fn thinking(settings: std.json.Value) -> str {
+    let defaults = member(settings, "toolCallExpansionDefaults")
+    expansion(member(defaults, "thinking")) ?? expansion(member(settings, "thinkingBlocksExpansion")) ?? "collapsed"
+}
+
+/// The preset the document names: `balanced` when it names none, `custom` for `custom` and the old `detailed`.
+pub fn saved_preset(settings: std.json.Value) -> str {
+    let name = str_of(member(member(settings, "toolCallExpansionDefaults"), "preset"))
+    if name == "custom" || name == "detailed" { return "custom" }
+    for p in PRESETS { if p == name { return p.clone() } }
+    "balanced"
+}
+
+priv fn groups_default(preset: str) -> str { if preset == "everything" { "expanded" } else { "collapsed" } }
+
+priv fn usage_default(preset: str) -> str {
+    if preset == "everything" || preset == "custom" || preset == "detailed" { "expanded" } else { "collapsed" }
+}
+
+pub fn usage_expansion(settings: std.json.Value) -> str {
+    expansion(member(settings, "usageMetricsExpansion")) ?? usage_default(saved_preset(settings))
+}
+
+priv fn tool_default(preset: str, tool: str) -> str {
+    if preset == "nothing" { return "hidden" }
+    if preset == "everything" { return "expanded" }
+    let open = tool == "bash" || tool == "write" || tool == "edit" || tool == "patch" || tool == "task" || tool == "execute" || tool == "question"
+    if preset == "balanced" && open { "expanded" } else { "collapsed" }
+}
+
+/// What a named preset shows for `row`.
+pub fn preset_mode(row: Row, preset: str) -> str {
+    let all = preset == "everything"
+    match row {
+        .Thinking | .Usage | .System => if all { "expanded" } else { "hidden" }
+        .Diagnostics => if preset == "nothing" { "hidden" } else if preset == "minimal" { "collapsed" } else { "expanded" }
+        .Inputs => if preset == "nothing" || preset == "minimal" { "hidden" } else if preset == "balanced" { "collapsed" } else { "expanded" }
+        .Groups => groups_default(preset)
+        .Tool { id } => tool_default(preset, id)
+    }
+}
+
+priv fn tool_mode(settings: std.json.Value, id: str) -> str {
+    let preset = saved_preset(settings)
+    let defaults = member(settings, "toolCallExpansionDefaults")
+    let tools = member(defaults, "tools")
+    if visibility(member(tools, id)) is .Some(m) { return m }
+    if preset != "custom" { return tool_default(preset, id) }
+    let detailed = str_of(member(defaults, "preset")) == "detailed"
+    if detailed && (id == "read" || id == "skill" || id == "invalid") { return "collapsed" }
+    if visibility(member(tools, "other")) is .Some(m) { return m }
+    if detailed { return "expanded" }
+    expansion(member(settings, "toolOutputExpansion")) ?? "expanded"
+}
+
+/// How `row` shows with these settings.
+pub fn mode(row: Row, settings: std.json.Value) -> str {
+    match row {
+        .Thinking => if member(settings, "showThinkingBlocks") == flag(true) { thinking(settings) } else { "hidden" }
+        .Usage => if member(settings, "showUsageMetrics") == flag(true) { usage_expansion(settings) } else { "hidden" }
+        .Diagnostics => visibility(member(settings, "diagnosticsExpansion")) ?? "expanded"
+        .Inputs => visibility(member(settings, "toolInputsVisibility")) ?? "collapsed"
+        .System => visibility(member(settings, "systemMessagesVisibility")) ?? "hidden"
+        .Groups => visibility(member(settings, "toolGroupVisibility")) ?? groups_default(saved_preset(settings))
+        .Tool { id } => tool_mode(settings, id)
+    }
+}
+
+priv fn one(key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push(key.clone(), value)
+    out.finish()
+}
+
+/// The patch that shows `row` as `to`, which turns the preset into `custom` for thinking and tools.
+pub fn row_patch(row: Row, to: str) -> std.json.Value {
+    match row {
+        .Diagnostics => one("diagnosticsExpansion", text(to))
+        .Inputs => one("toolInputsVisibility", text(to))
+        .System => one("systemMessagesVisibility", text(to))
+        .Groups => one("toolGroupVisibility", text(to))
+        .Usage => {
+            let out = std.json.object()
+            out.push("showUsageMetrics", flag(to != "hidden"))
+            if to != "hidden" { out.push("usageMetricsExpansion", text(to)) }
+            out.finish()
+        }
+        .Thinking => {
+            let defaults = std.json.object()
+            defaults.push("preset", text("custom"))
+            if to != "hidden" { defaults.push("thinking", text(to)) }
+            let out = std.json.object()
+            out.push("showThinkingBlocks", flag(to != "hidden"))
+            out.push("toolCallExpansionDefaults", defaults.finish())
+            if to != "hidden" { out.push("thinkingBlocksExpansion", text(to)) }
+            out.finish()
+        }
+        .Tool { id } => {
+            let defaults = std.json.object()
+            defaults.push("preset", text("custom"))
+            defaults.push("tools", one(id, text(to)))
+            let out = std.json.object()
+            out.push("toolCallExpansionDefaults", defaults.finish())
+            if id == "other" && to != "hidden" { out.push("toolOutputExpansion", text(to)) }
+            out.finish()
+        }
+    }
+}
+
+/// The kinds the timeline can leave out.
+pub fn timeline_keys() -> Vec<str> {
+    let out: Vec<str> = ["thinking", "system"]
+    for id in TOOLS { out.push(id.clone()) }
+    out
+}
+
+pub fn timeline_visible(settings: std.json.Value, key: str) -> bool { member(member(settings, "timelineVisibility"), key) != flag(false) }
+
+priv fn timeline_map(settings: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in timeline_keys() { out.push(key.clone(), flag(timeline_visible(settings, key))) }
+    out.finish()
+}
+
+priv fn document(preset: str, thought: str, tools: std.json.Value, output: str, diagnostics: str, system: str, groups: str, inputs: str, thinking_on: bool, usage_on: bool, usage: str, timeline: std.json.Value) -> std.json.Value {
+    let defaults = std.json.object()
+    defaults.push("preset", text(preset))
+    defaults.push("thinking", text(thought))
+    defaults.push("tools", tools)
+    let out = std.json.object()
+    out.push("showThinkingBlocks", flag(thinking_on))
+    out.push("thinkingBlocksExpansion", text(thought))
+    out.push("toolCallExpansionDefaults", defaults.finish())
+    out.push("toolOutputExpansion", text(output))
+    out.push("diagnosticsExpansion", text(diagnostics))
+    out.push("systemMessagesVisibility", text(system))
+    out.push("toolGroupVisibility", text(groups))
+    out.push("toolInputsVisibility", text(inputs))
+    out.push("showUsageMetrics", flag(usage_on))
+    out.push("usageMetricsExpansion", text(usage))
+    out.push("timelineVisibility", timeline)
+    out.finish()
+}
+
+priv fn named(preset: str) -> std.json.Value {
+    let all = preset == "everything"
+    let open = groups_default(preset)
+    let tools = std.json.object()
+    for id in TOOLS { tools.push(id.clone(), text(tool_default(preset, id))) }
+    document(preset, open, tools.finish(), open, preset_mode(.Diagnostics, preset), preset_mode(.System, preset), open, preset_mode(.Inputs, preset), all, all, open, timeline_map(.Null))
+}
+
+/// `settings` as a `custom` preset that shows the same.
+priv fn custom(settings: std.json.Value) -> std.json.Value {
+    let tools = std.json.object()
+    for id in TOOLS { tools.push(id.clone(), text(tool_mode(settings, id))) }
+    let output = expansion(member(settings, "toolOutputExpansion")) ?? (if tool_mode(settings, "other") == "expanded" { "expanded" } else { "collapsed" })
+    document("custom", thinking(settings), tools.finish(), output, mode(.Diagnostics, settings), mode(.System, settings), mode(.Groups, settings), mode(.Inputs, settings), mode(.Thinking, settings) != "hidden", mode(.Usage, settings) != "hidden", usage_expansion(settings), timeline_map(settings))
+}
+
+/// The preset the transcript shows as: `custom` as soon as one row or timeline kind differs from the named one.
+pub fn selected(settings: std.json.Value) -> str {
+    let preset = saved_preset(settings)
+    if preset == "custom" { return preset }
+    for row in details() { if mode(row, settings) != preset_mode(row, preset) { return "custom" } }
+    for id in TOOLS { if tool_mode(settings, id) != tool_default(preset, id) { return "custom" } }
+    for key in timeline_keys() { if !timeline_visible(settings, key) { return "custom" } }
+    if usage_expansion(settings) != usage_default(preset) { return "custom" }
+    preset
+}
+
+/// The patch that selects `preset`. Leaving a custom one keeps a copy, which `custom` brings back.
+pub fn preset_patch(preset: str, settings: std.json.Value) -> std.json.Value {
+    let was_custom = selected(settings) == "custom"
+    if preset == "custom" {
+        let kept = member(settings, "transcriptCustomPreset")
+        if was_custom || !kept.is_object() { return std.json.object().finish() }
+        return custom(kept)
+    }
+    let out = named(preset)
+    if !was_custom { return out }
+    cn.app.settings.preferences.merge(out, one("transcriptCustomPreset", custom(settings)))
+}

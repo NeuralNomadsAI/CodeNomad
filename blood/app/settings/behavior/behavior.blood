@@ -1,0 +1,42 @@
+/// Settings › General: how conversations behave.
+namespace cn.app.settings.behavior
+
+pub struct State {}
+
+pub enum Msg {
+    Set { patch: std.json.Value }
+    Help { url: str }
+}
+
+pub enum Job { Nothing }
+
+pub const TOGGLES: [cn.app.settings.Toggle; 9] = [
+    cn.app.settings.Toggle { key: "showMessageTimeline", title: "settings.behavior.messageTimeline.title", fallback: true }
+    cn.app.settings.Toggle { key: "scrollControlsInTimelineCorner", title: "settings.behavior.scrollControlsInTimelineCorner.title" }
+    cn.app.settings.Toggle { key: "diffViewMode", title: "settings.behavior.diffView.title", fallback: true, on: "split", off: "unified" }
+    cn.app.settings.Toggle { key: "autoExpandActiveSubsessions", title: "settings.behavior.autoExpandActiveSubsessions.title", info: "settings.behavior.autoExpandActiveSubsessions.info", help: "conversations.html#navigate-conversations", fallback: true }
+    cn.app.settings.Toggle { key: "openLinksExternally", title: "settings.behavior.openLinksExternally.title", info: "settings.behavior.openLinksExternally.info", help: "browser-sidecars.html#links" }
+    cn.app.settings.Toggle { key: "newConversationPermissions", title: "settings.behavior.newConversationPermissions.title", info: "settings.behavior.newConversationPermissions.info", help: "permissions.html#conversation-mode", fallback: true, on: "autonomous", off: "supervised" }
+    cn.app.settings.Toggle { key: "followUpBehavior", title: "settings.behavior.followUpBehavior.title", on: "queue", off: "steer" }
+    cn.app.settings.Toggle { key: "confirmMissionDelete", title: "settings.behavior.confirmMissionDelete.title", fallback: true }
+    cn.app.settings.Toggle { key: "keepComputerAwake", title: "settings.behavior.keepComputerAwake.title", info: "settings.behavior.keepComputerAwake.info", help: "settings.html#keep-computer-awake" }
+]
+
+pub fn update(mut _s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Set { patch } => fx.act(.PatchPrefs { patch })
+        .Help { url } => fx.act(.OpenUrl { url })
+    }
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+
+pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    cn.app.settings.toggles(mut v, cx, "behavior", TOGGLES, { move patch => .Set { patch } }, { move url => .Help { url } })
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match job { .Nothing => () }
+}

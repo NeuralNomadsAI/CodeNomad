@@ -13,7 +13,10 @@ pub struct Doc {
     read: u64 = 0
 }
 
-pub struct State { pub config: Doc = Doc {} }
+pub struct State {
+    pub config: Doc = Doc {}
+    pub state: Doc = Doc {}
+}
 
 pub enum Msg {
     /// A merge patch of the document.
@@ -30,7 +33,7 @@ pub enum Job {
 }
 
 /// Whether a choice could not be saved.
-pub fn State.failed(s: State) -> bool { s.config.failed }
+pub fn State.failed(s: State) -> bool { s.config.failed || s.state.failed }
 
 /// The document as the interface shows it.
 pub fn Doc.shown(d: Doc) -> std.json.Value {
@@ -71,51 +74,65 @@ priv fn send(mut d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg,
 }
 
 /// Shows the documents to the rest of the application.
-priv fn publish(s: State, mut fx: cn.app.Fx<Msg, Job>) {
-    let doc = s.config.shown()
-    let prefs: std.json.Value = if doc.get_view("settings") is .Some(v) { v.to_owned() } else { .Null }
-    fx.act(.SetPrefs { prefs })
+priv fn publish(d: Doc, owner: cn.client.settings.Owner, mut fx: cn.app.Fx<Msg, Job>) {
+    let key = if owner == .State { "appearancePreferences" } else { "settings" }
+    let doc = d.shown()
+    let part: std.json.Value = if doc.get_view(key) is .Some(v) { v.to_owned() } else { .Null }
+    if owner == .State { fx.act(.SetAppearance { appearance: part }) } else { fx.act(.SetPrefs { prefs: part }) }
 }
 
-pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn change(mut d: Doc, owner: cn.client.settings.Owner, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Patch { owner, patch } => {
-            let waiting: std.json.Value = if s.config.next is .Some(p) { p.clone() } else { std.json.object().finish() }
-            s.config.next = .Some(stack(waiting, patch))
+        .Patch { patch, .. } => {
+            let waiting: std.json.Value = if d.next is .Some(p) { p.clone() } else { std.json.object().finish() }
+            d.next = .Some(stack(waiting, patch))
             // A new choice retries the refused one with it.
-            if s.config.failed { requeue(mut s.config) }
-            send(mut s.config, owner, mut fx)
-            publish(s, mut fx)
+            if d.failed { requeue(mut d) }
+            send(mut d, owner, mut fx)
+            publish(d, owner, mut fx)
         }
-        .Loaded { owner, read, doc } => if read == s.config.read {
-            s.config.saved = doc
+        .Loaded { read, doc, .. } => if read == d.read {
+            d.saved = doc
             // The answer of a write may be lost after it was applied.
-            if s.config.failed && s.config.sent is .Some(p) && merge(s.config.saved, p) == s.config.saved {
-                s.config.sent = .None
-                s.config.failed = false
-                send(mut s.config, owner, mut fx)
+            if d.failed && d.sent is .Some(p) && merge(d.saved, p) == d.saved {
+                d.sent = .None
+                d.failed = false
+                send(mut d, owner, mut fx)
             }
-            publish(s, mut fx)
+            publish(d, owner, mut fx)
         }
-        .Saved { owner, doc } => {
-            s.config.saved = doc
-            s.config.sent = .None
-            s.config.failed = false
-            s.config.read += 1
-            send(mut s.config, owner, mut fx)
-            publish(s, mut fx)
+        .Saved { doc, .. } => {
+            d.saved = doc
+            d.sent = .None
+            d.failed = false
+            d.read += 1
+            send(mut d, owner, mut fx)
+            publish(d, owner, mut fx)
         }
-        .Failed { owner } => {
-            s.config.failed = true
-            read(mut s.config, owner, mut fx)
+        .Failed { .. } => {
+            d.failed = true
+            read(mut d, owner, mut fx)
         }
-        .Retry => {
-            requeue(mut s.config)
-            send(mut s.config, .Config, mut fx)
+        .Retry => if d.failed {
+            requeue(mut d)
+            send(mut d, owner, mut fx)
         }
     }
 }
 
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let owner: Option<cn.client.settings.Owner> = match msg {
+        .Patch { owner, .. } | .Loaded { owner, .. } | .Saved { owner, .. } | .Failed { owner } => .Some(owner)
+        .Retry => .None
+    }
+    match owner {
+        .Some(o) => if o == .State { change(mut s.state, o, move msg, mut fx) } else { change(mut s.config, o, move msg, mut fx) }
+        .None => {
+            change(mut s.config, .Config, .Retry, mut fx)
+            change(mut s.state, .State, .Retry, mut fx)
+        }
+    }
+}
 /// `later` over `earlier`, keeping the `null`s that remove.
 priv fn stack(earlier: std.json.Value, later: std.json.Value) -> std.json.Value {
     let .Object { keys, values } = later else { return later.clone() }
@@ -151,8 +168,14 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
             doc.push("settings", cx.prefs.clone())
             s.config.saved = doc.finish()
         }
-        .Online => if s.config.sent is .Some(_) { read(mut s.config, .Config, mut fx) }
-        .Server { topic, .. } => if topic == "storage.configChanged" { read(mut s.config, .Config, mut fx) }
+        .Online => {
+            if s.config.sent is .Some(_) { read(mut s.config, .Config, mut fx) }
+            read(mut s.state, .State, mut fx)
+        }
+        .Server { topic, .. } => {
+            if topic == "storage.configChanged" { read(mut s.config, .Config, mut fx) }
+            if topic == "storage.stateChanged" { read(mut s.state, .State, mut fx) }
+        }
         _ => ()
     }
 }

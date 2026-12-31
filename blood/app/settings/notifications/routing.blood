@@ -1,0 +1,96 @@
+/// Where each kind of notification goes: the saved table, with the flags it replaces when there is none.
+namespace cn.app.settings.notifications
+
+@derive(Copy, Eq, Show)
+pub enum Category { NeedsInput, SessionDone, DirectMessages, Updates, Files, Projects, Sessions, Opencode, Copy, Settings }
+
+pub const CATEGORIES: [Category; 10] = [.NeedsInput, .SessionDone, .DirectMessages, .Updates, .Files, .Projects, .Sessions, .Opencode, .Copy, .Settings]
+
+pub fn Category.key(c: Category) -> str {
+    match c {
+        .NeedsInput => "needsInput"
+        .SessionDone => "sessionDone"
+        .DirectMessages => "directMessages"
+        .Updates => "updates"
+        .Files => "files"
+        .Projects => "projects"
+        .Sessions => "sessions"
+        .Opencode => "opencode"
+        .Copy => "copy"
+        .Settings => "settings"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Destination { Screen, History, System }
+
+pub const DESTINATIONS: [Destination; 3] = [.Screen, .History, .System]
+
+pub fn Destination.key(d: Destination) -> str {
+    match d {
+        .Screen => "screen"
+        .History => "history"
+        .System => "system"
+    }
+}
+
+priv fn flag(settings: std.json.Value, key: str) -> Option<bool> { cn.client.bool_at(settings, key) }
+
+priv fn table(settings: std.json.Value) -> Option<std.json.Value> {
+    let .Some(v) = settings.get_view("notificationRouting") else { return .None }
+    if v.is_object() { .Some(v.to_owned()) } else { .None }
+}
+
+/// Whether `category` is sent to `to`, from `ui.settings`.
+pub fn route(settings: std.json.Value, category: Category, to: Destination) -> bool {
+    let saved = table(settings)
+    if saved is .Some(all) && all.get_view(category.key()) is .Some(row) {
+        if cn.client.bool_at(row.to_owned(), to.key()) is .Some(on) { return on }
+    }
+    match to {
+        .Screen => match category {
+            .NeedsInput | .SessionDone | .DirectMessages => false
+            _ => true
+        }
+        .History => match category {
+            .Updates | .Files | .Projects | .Opencode => true
+            _ => false
+        }
+        .System => {
+            let asks = match category {
+                .NeedsInput | .SessionDone | .DirectMessages | .Updates => true
+                _ => false
+            }
+            if !asks || saved is .Some(_) { return asks }
+            if flag(settings, "osNotificationsEnabled") == .Some(false) { return false }
+            match category {
+                .NeedsInput => flag(settings, "notifyOnNeedsInput") != .Some(false)
+                .SessionDone => flag(settings, "notifyOnIdle") != .Some(false)
+                _ => true
+            }
+        }
+    }
+}
+
+priv fn one(key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push(key.clone(), value)
+    out.finish()
+}
+
+/// The patch that sends `category` to `to`, or stops it. Without a saved table the whole one is written, so the
+/// older flags it replaces keep applying to the other lines.
+pub fn route_patch(settings: std.json.Value, category: Category, to: Destination, on: bool) -> std.json.Value {
+    if table(settings) is .Some(_) {
+        return one("notificationRouting", one(category.key(), one(to.key(), .Bool { value: on })))
+    }
+    let all = std.json.object()
+    for c in CATEGORIES {
+        let row = std.json.object()
+        for d in DESTINATIONS {
+            row.push(d.key().clone(), .Bool { value: if c == category && d == to { on } else { route(settings, c, d) } })
+        }
+        all.push(c.key().clone(), row.finish())
+    }
+    one("notificationRouting", all.finish())
+}

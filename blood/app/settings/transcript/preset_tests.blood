@@ -1,0 +1,20 @@
+namespace cn.app.settings.transcript.tests
+
+priv fn doc(json: str) -> std.json.Value { std.json.Value.parse(json) catch { _ => .Null } }
+
+test "leaving a custom preset keeps it, and choosing custom brings it back" {
+    let mine = doc(r#"{"toolCallExpansionDefaults":{"preset":"custom","tools":{"bash":"hidden"}},"toolInputsVisibility":"expanded"}"#)
+    assert cn.app.settings.transcript.selected(mine) == "custom"
+    let named = cn.app.settings.preferences.merge(mine, cn.app.settings.transcript.preset_patch("minimal", mine))
+    assert cn.app.settings.transcript.selected(named) == "minimal"
+    let back = cn.app.settings.preferences.merge(named, cn.app.settings.transcript.preset_patch("custom", named))
+    assert cn.app.settings.transcript.mode(.Tool { id: "bash" }, back) == "hidden"
+    assert cn.app.settings.transcript.mode(.Inputs, back) == "expanded"
+}
+
+test "one row changed by hand makes the preset custom" {
+    let balanced = cn.app.settings.preferences.merge(.Null, cn.app.settings.transcript.preset_patch("balanced", std.json.object().finish()))
+    assert cn.app.settings.transcript.selected(balanced) == "balanced"
+    let changed = cn.app.settings.preferences.merge(balanced, cn.app.settings.transcript.row_patch(.Tool { id: "read" }, "expanded"))
+    assert cn.app.settings.transcript.selected(changed) == "custom"
+}

@@ -16,6 +16,8 @@ pub struct Cx {
     pub link: Link = .Offline
     /// `ui.settings` as the server stores it.
     pub prefs: std.json.Value = .Null
+    /// `appearancePreferences` of the server's `ui` state.
+    pub appearance: std.json.Value = .Null
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
     /// Unix milliseconds, refreshed by the loop.
@@ -164,9 +166,12 @@ pub enum Act {
     OpenConversation { directory: str, session: str }
     /// Ends the job the area follows under this key.
     Leave { key: str }
+    /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
+    PatchAppearance { patch: std.json.Value }
     // From the areas of the shell only.
     SetLink { link: Link, backend: Option<cn.client.Backend> }
     SetPrefs { prefs: std.json.Value }
+    SetAppearance { appearance: std.json.Value }
     /// A tab keeps one more conversation: the oldest leave when there are too many.
     Trim
     /// Tells every area.
