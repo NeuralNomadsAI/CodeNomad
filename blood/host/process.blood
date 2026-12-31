@@ -1,0 +1,62 @@
+/// Children owned as a whole: a kill-on-close Job Object on Windows, a process group elsewhere.
+/// `std` provides the containment; consume the `IoChild` with `abort`, `stop` or `wait`.
+namespace cn.host
+
+pub shareable extern service ProcessSys {
+    fn signal_group(pid: u32) -> bool = "cnh_signal_group"
+    fn allow_foreground(pid: u32) = "cnh_allow_foreground"
+    fn total_memory() -> u64 = "cnh_total_memory"
+}
+
+/// Starts `cmd` contained, with stdin, stdout and stderr piped. `cmd.env`, when set, is the whole
+/// environment.
+pub fn spawn(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Pipe,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    })?
+}
+
+/// Starts `cmd` outside containment, so that it outlives this process: `detach` it, or wait for it.
+/// Its output goes to a `Stream.File` set on `cmd`, else nowhere. On Windows it gets a hidden
+/// console, which its own console children share instead of opening windows.
+pub fn spawn_detached(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: if cmd.stdout is .File { .. } { cmd.stdout.clone() } else { std.sys.Stream.Null },
+        stderr: if cmd.stderr is .File { .. } { cmd.stderr.clone() } else { std.sys.Stream.Null },
+        own_group: false,
+        reset_sigpipe: true,
+        detached: !(std.os.target() is .Windows),
+    })?
+}
+
+/// Asks a contained family to end: SIGTERM to the group. Windows has no equivalent, so the child is
+/// asked over its own protocol there.
+pub fn request_stop(mut c: std.sys.IoChild) needs { ProcessSys } {
+    if std.os.target() is .Windows { return }
+    let running = try { c.try_wait()? is .None } catch { _ => false }
+    if running { let _ = ProcessSys.signal_group(c.pid()) }
+}
+
+/// Gives `c` `grace_ns` to exit by itself, then ends the whole family, including members left after
+/// its leader exited. `.None` when it had to be forced.
+pub fn stop(move c: std.sys.IoChild, grace_ns: u64) -> Option<std.sys.Exit> needs { std.sys.Process } {
+    let child: std.sys.IoChild = move c
+    let exit: Option<std.sys.Exit> = try { child.wait_within(grace_ns)? } catch { _ => .None }
+    child.abort()
+    exit
+}
+
+/// Lets `pid` bring its window to the front (Windows; a no-op elsewhere).
+pub fn allow_child_foreground(pid: u32) needs { ProcessSys } { ProcessSys.allow_foreground(pid) }
+
+/// Installed physical memory in bytes, for sizing caches.
+pub fn total_physical_memory() -> Option<u64> needs { ProcessSys } {
+    let bytes = ProcessSys.total_memory()
+    if bytes == 0 { .None } else { .Some(bytes) }
+}

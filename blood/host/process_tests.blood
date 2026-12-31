@@ -1,0 +1,77 @@
+namespace cn.host
+
+fn windows() -> bool { std.os.target() is .Windows }
+
+const SECOND: u64 = 1_000_000_000
+
+/// A command whose leader exits at once, leaving a grandchild that writes `marker` two seconds on.
+fn family(dir: str) -> std.sys.Command needs { std.sys.Fs } fails { std.sys.IoError } {
+    if windows() {
+        std.sys.write_text("$dir/grand.cmd", "@ping -n 3 127.0.0.1 >nul\r\n@echo x>\"%~dp0marker\"\r\n")?
+        std.sys.write_text("$dir/parent.cmd", "@start \"\" /b cmd /d /c \"%~dp0grand.cmd\"\r\n")?
+        let cmd = std.sys.command("cmd.exe")
+        cmd.args = ["/d", "/c", "$dir\\parent.cmd"]
+        cmd
+    } else {
+        std.sys.write_text("$dir/parent.sh", "(sleep 2; : > \"$$1/marker\") &\n")?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["$dir/parent.sh", dir.clone()]
+        cmd
+    }
+}
+
+fn sleeper() -> std.sys.Command {
+    let cmd = std.sys.command(if windows() { "ping.exe" } else { "/bin/sleep" })
+    cmd.args = if windows() { ["-n", "30", "127.0.0.1"] } else { ["30"] }
+    cmd
+}
+
+test "stopping a family ends the members its leader left behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let kept = std.r#test.TempDir.with_prefix("cnh-kept")?
+        defer std.r#test.TempDir.close_quiet(move kept)
+        let stopped = std.r#test.TempDir.with_prefix("cnh-stopped")?
+        defer std.r#test.TempDir.close_quiet(move stopped)
+        let control = spawn(family(kept.path())?)?
+        defer control.abort()
+        assert control.wait_within(10 * SECOND)? is .Some(_)
+        let exit = stop(spawn(family(stopped.path())?)?, 10 * SECOND)
+        assert exit is .Some(_)
+        std.tasks.sleep(std.time.seconds(5))?
+        assert std.sys.Fs.exists("${kept.path()}/marker")?
+        assert !std.sys.Fs.exists("${stopped.path()}/marker")?
+    }
+}
+
+test "a child that outlasts its grace is forced" {
+    provide { std.sys.Host, ProcessSys } {
+        let child = spawn(sleeper())?
+        allow_child_foreground(child.pid())
+        assert stop(move child, SECOND / 5) is .None
+    }
+}
+
+test "a detached child outlives the handle" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("cnh-detached")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cmd = family(dir.path())?
+        if !windows() { cmd.args = ["-c", "sleep 1; : > \"$$0/marker\"", dir.path()] }
+        if windows() { cmd.args = ["/d", "/c", "${dir.path()}\\grand.cmd"] }
+        let child = spawn_detached(cmd)?
+        match move child.detach() {
+            .Ok(pid) => { assert pid > 0 },
+            .Err(e) => {
+                let std.sys.IoDetachError { child, error: _ } = move e
+                child.abort()
+                assert false
+            },
+        }
+        std.tasks.sleep(std.time.seconds(5))?
+        assert std.sys.Fs.exists("${dir.path()}/marker")?
+    }
+}
+
+test "the host reports its memory" {
+    provide { ProcessSys } { assert (total_physical_memory() ?? 0) > 1_000_000_000 }
+}

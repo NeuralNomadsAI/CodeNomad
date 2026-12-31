@@ -1,0 +1,21 @@
+/// Native host: owned processes and what the desktop needs from the system.
+/// Ports crates/codenomad-host-process, codenomad-windows-notifications and codenomad-windows-install.
+Package {
+    name: "cn.host"
+    ffi: Ffi {
+        symbols: ["cnh_*"]
+        windows: Link {
+            c_sources: ["native/process.c"]
+            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE"]
+            libs: ["user32"]
+        }
+        linux: Link {
+            c_sources: ["native/process.c"]
+            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-D_DEFAULT_SOURCE"]
+        }
+        macos: Link {
+            c_sources: ["native/process.c"]
+            c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}
