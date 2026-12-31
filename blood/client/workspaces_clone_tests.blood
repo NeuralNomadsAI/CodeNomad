@@ -1,0 +1,93 @@
+namespace cn.client.workspaces_clone
+
+test "the folder name is the one git gives the clone" {
+    let cases: [(str, str); 19] = [
+        ("https://github.com/pascalandr/open-design", "open-design"),
+        (" https://github.com/user/repo.git/ ", "repo"),
+        ("https://github.com/user/repo.GIT///", "repo"),
+        ("git@github.com:user/repo.git", "repo"),
+        ("git@github.com:repo.git", "repo"),
+        ("https://host/user/repo?tab=readme#top", "repo"),
+        ("ssh://git@host:2222/team/app.git#main", "app"),
+        (r"D:\src\repo\.git", "repo"),
+        ("D:\\src\\repo\\.GIT\\", "repo"),
+        (r"D:\src\C#-examples", "C#-examples"),
+        ("/srv/notes?v=1#hash", "notes?v=1#hash"),
+        ("/srv/repo.git/.git/", "repo"),
+        ("   ", ""), (".", ""), ("..", ""), ("/foo/.", ""), ("/foo/..git", ""), (".git", ""), ("/.git", ""),
+    ]
+    for case in cases {
+        assert repository_folder_name(case.0) == case.1
+    }
+}
+
+test "the parent keeps roots and shares" {
+    let cases: [(str, str); 12] = [
+        (r"D:\open-design", "D:\\"),
+        ("D:\\", "D:\\"),
+        ("D:\\repos\\open-design\\", r"D:\repos"),
+        ("/home/me/src/repo///", "/home/me/src"),
+        ("/repo", "/"),
+        ("/", "/"),
+        (r"\\server\share\repo", r"\\server\share"),
+        (r"\\server\share", "\\\\server\\share\\"),
+        ("\\\\server\\share\\", "\\\\server\\share\\"),
+        ("//server/share", "//server/share/"),
+        ("/srv/team:/demo", "/srv/team:"),
+        ("plain", ""),
+    ]
+    for case in cases {
+        assert parent_directory(case.0) == case.1
+    }
+}
+
+test "the suggestion keeps the parent's separator and literal POSIX names" {
+    let cases: [(str, str, str); 8] = [
+        ("D:\\", "https://github.com/pascalandr/open-design", r"D:\open-design"),
+        (r"D:\repos", "https://github.com/user/repo.git", r"D:\repos\repo"),
+        ("/home/me/src", "git@github.com:user/repo.git", "/home/me/src/repo"),
+        ("\\\\server\\share\\", "https://host/user/repo", r"\\server\share\repo"),
+        ("/srv/work\\", "https://example.org/demo.git", r"/srv/work\/demo"),
+        ("/clones", "/srv/team:demo\\/.git/", r"/clones/team:demo\"),
+        ("/home/me", "..", ""),
+        ("", "https://github.com/user/repo", ""),
+    ]
+    for case in cases {
+        assert suggest_clone_destination(.Some(case.0.clone()), case.1) == case.2
+    }
+    assert suggest_clone_destination(.None, "https://github.com/user/repo") == ""
+    assert parent_directory("/srv/team:/") == "/srv"
+}
+
+test "a clone posts three fields and checks the path it gets" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/clone"), 201, r#"{"path":"D:\\repos\\CodeNomad"}"#))
+    let cloning = Cloning { repository_url: "git@github.com:o/CodeNomad.git", destination_path: r"D:\repos\CodeNomad", cleanup: true }
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert clone_repository(b, cloning)? == r"D:\repos\CodeNomad"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "http://127.0.0.1:4000/api/workspaces/clone"
+        assert sent[0].body == .Json(r#"{"repositoryUrl":"git@github.com:o/CodeNomad.git","destinationPath":"D:\\repos\\CodeNomad","cleanup":true}"#)
+    }
+    let long = "a".repeat(4096)
+    for body in ["{}", r#"{"path":""}"#, r#"{"path":"relative/path"}"#, "{\"path\":\"/$long\"}", "not-json"] {
+        let bad = http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/clone"), 201, body.clone()))
+        provide { http.Client.Stub(move bad), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            assert try { clone_repository(b, cloning)? } is .Err(.Invalid { .. })
+        }
+    }
+}
+
+fn refused(status: u16, body: str) -> cn.client.Error { .Status { status, body: body.clone() } }
+
+test "a refusal keeps the server's words" {
+    assert message(refused(400, r#"{"error":"Destination path must be absolute"}"#)) == .Some("Destination path must be absolute")
+    assert message(refused(400, r#"{"error":"Bad Request","message":"Repository URL is required"}"#)) == .Some("Repository URL is required")
+    assert message(refused(400, "not json")) is .None
+    assert message(refused(409, "{\"error\":\"${"x".repeat(600)}\"}")) is .None
+    assert unavailable(refused(404, "")) && unavailable(refused(501, "")) && unavailable(refused(503, ""))
+    assert !unavailable(refused(500, "")) && message(refused(500, r#"{"error":"git clone failed"}"#)) == .Some("git clone failed")
+}

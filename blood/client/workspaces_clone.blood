@@ -1,0 +1,142 @@
+/// `POST /api/workspaces/clone` and where a clone is suggested to go.
+namespace cn.client.workspaces_clone
+
+pub const REPLY_BYTES: u64 = 262144
+pub const TIMEOUT_MS: u64 = 300000
+
+pub struct Cloning { pub repository_url: str, pub destination_path: str, pub cleanup: bool }
+
+/// The server can't clone at all: a missing or disabled route.
+pub fn unavailable(e: cn.client.Error) -> bool {
+    let status = e.status()
+    status == 404 || status == 501 || status == 503
+}
+
+fn words(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(raw) = cn.client.apis.text_of(v, key) else { return .None }
+    for c in raw.chars() {
+        let code: u32 = c
+        if (code < 32 && code != 9 && code != 10 && code != 13) || (code >= 127 && code < 160) { return .None }
+    }
+    let said = raw.trim().clone()
+    if said.is_empty() || !cn.client.temporary_workspaces.within_units(said, 512) { .None } else { .Some(said) }
+}
+
+/// The server's words for a refused clone (`409` destination conflict, `400` invalid request).
+pub fn message(e: cn.client.Error) -> Option<str> {
+    let .Status { status, body } = e else { return .None }
+    if status == 401 || unavailable(e) { return .None }
+    let .Ok(v) = try std.json.Value.parse(body) else { return .None }
+    if words(v, "message") is .Some(said) { .Some(said.clone()) } else { words(v, "error") }
+}
+
+/// The path of the clone.
+pub fn clone_repository(b: cn.client.Backend, ask: Cloning) -> str needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("repositoryUrl", .Str { value: ask.repository_url.clone() })
+    body.push("destinationPath", .Str { value: ask.destination_path.clone() })
+    body.push("cleanup", .Bool { value: ask.cleanup })
+    let request = cn.client.post("api/workspaces/clone").json(body.finish().encode()).timeout(TIMEOUT_MS).max(REPLY_BYTES)
+    let reply = cn.client.ask_json(b, request)?
+    let .Some(path) = cn.client.apis.text_of(reply, "path") else { fail cn.client.invalid("invalid cloned workspace path") }
+    if path.trim().is_empty() || !cn.client.apis.absolute(path) || cn.client.apis.has_control(path)
+        || !cn.client.temporary_workspaces.within_units(path, cn.client.temporary_workspaces.MAX_PATH_UNITS) {
+        fail cn.client.invalid("invalid cloned workspace path")
+    }
+    path
+}
+
+// The server may run another system: a slash-rooted name is literal except for UNC shares.
+fn posix(path: str) -> bool { path.starts_with("/") && !path.starts_with("//") }
+
+fn separator_byte(c: u8, only_slash: bool) -> bool { c == '/' || (!only_slash && c == '\\') }
+
+fn last_separator(path: str, only_slash: bool) -> Option<u64> {
+    let i = path.len()
+    while i > 0 {
+        i = i - 1
+        if separator_byte(path.byte(i), only_slash) { return .Some(i) }
+    }
+    .None
+}
+
+fn trimmed(path: str, only_slash: bool) -> str {
+    let end = path.len()
+    while end > 0 && separator_byte(path.byte(end - 1), only_slash) { end = end - 1 }
+    path[0..end].clone()
+}
+
+fn url_scheme(source: str) -> bool {
+    let .Ok(at) = try source.find("://") else { return false }
+    if at == 0 || !std.text.is_ascii_alpha(source.byte(0)) { return false }
+    for i in 1..at {
+        let c = source.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '+' && c != '.' && c != '-' { return false }
+    }
+    true
+}
+
+/// The folder `git clone` creates for a repository: its last path segment without `.git`.
+pub fn repository_folder_name(repository_url: str) -> str {
+    let source = repository_url.trim().clone()
+    // Only URLs carry a query or fragment; `#` is an ordinary character in a local path.
+    if url_scheme(source) {
+        let end = 0u64
+        while end < source.len() && source.byte(end) != '?' && source.byte(end) != '#' { end = end + 1 }
+        source = source[0..end].clone()
+    }
+    let slash = posix(source)
+    let path = trimmed(source, slash)
+    if last_separator(path, slash) is .Some(at) && std.text.eq_ignore_ascii_case(path[at + 1..path.len()], ".git") {
+        path = trimmed(path[0..at].clone(), slash)
+    }
+    // A colon separates the host in `host:repo`, but is literal after a path separator.
+    let segment: str = if last_separator(path, slash) is .Some(at) {
+        path[at + 1..path.len()].clone()
+    } else if (try path.rfind(":")) is .Ok(at) {
+        path[at + 1..path.len()].clone()
+    } else {
+        path.clone()
+    }
+    if segment.len() >= 4 && std.text.eq_ignore_ascii_case(segment[segment.len() - 4..segment.len()], ".git") {
+        segment = segment[0..segment.len() - 4].clone()
+    }
+    if segment == "." || segment == ".." { "" } else { segment }
+}
+
+/// `\\server\share` or `//server/share`, with or without a final separator.
+fn unc_share_root(path: str) -> bool {
+    if !path.starts_with("\\\\") && !path.starts_with("//") { return false }
+    let rest: str = path[2..path.len()].clone()
+    if rest.ends_with("/") || rest.ends_with("\\") { rest = rest[0..rest.len() - 1].clone() }
+    let parts = rest.replace("\\", "/").split("/")
+    parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty()
+}
+
+fn is_root(prefix: str) -> bool { prefix.is_empty() || (prefix.ends_with(":") && !prefix.contains("/")) }
+
+/// The folder containing `path`, keeping a root's final separator (`D:\`, `/`, `\\server\share\`).
+pub fn parent_directory(path: str) -> str {
+    if unc_share_root(path) {
+        if path.ends_with("/") || path.ends_with("\\") { return path.clone() }
+        let own: str = path[0..1].clone()
+        return "$path$own"
+    }
+    let slash = posix(path)
+    let short = trimmed(path, slash)
+    if short.len() < path.len() && is_root(short) { return path.clone() }
+    let .Some(at) = last_separator(short, slash) else { return "" }
+    let parent: str = short[0..at].clone()
+    if is_root(parent) { short[0..at + 1].clone() } else { parent }
+}
+
+/// The repository's folder inside `parent`, or nothing when either is unknown.
+pub fn suggest_clone_destination(parent: Option<str>, repository_url: str) -> str {
+    let .Some(folder) = parent else { return "" }
+    let name = repository_folder_name(repository_url)
+    if folder.is_empty() || name.is_empty() { return "" }
+    let slash = posix(folder)
+    if separator_byte(folder.byte(folder.len() - 1), slash) { return "$folder$name" }
+    let between: str = if folder.contains("\\") && !folder.contains("/") { "\\" } else { "/" }
+    "$folder$between$name"
+}

@@ -1,0 +1,102 @@
+/// Temporary project folders: `/api/workspaces/temporary`, keeping and discarding them.
+namespace cn.client.temporary_workspaces
+
+pub const MAX_FOLDERS: u64 = 256
+pub const MAX_PATH_UNITS: u64 = 4096
+pub const REPLY_BYTES: u64 = 262144
+
+@derive(Eq, Show)
+pub struct Created { pub path: str, pub supports_cancel_and_abandon: bool }
+
+/// Whether `text` holds at most `max` UTF-16 units, the length JavaScript servers count.
+pub fn within_units(text: str, max: u64) -> bool {
+    let units = 0u64
+    for c in text.chars() {
+        let code: u32 = c
+        units = units + (if code >= 0x10000 { 2 } else { 1 })
+    }
+    units <= max
+}
+
+fn valid_path(path: str) -> bool {
+    cn.client.apis.absolute(path) && within_units(path, MAX_PATH_UNITS)
+}
+
+/// The server's `temporary_*` code of a refusal.
+pub fn code(e: cn.client.Error) -> Option<str> {
+    let .Status { status, body } = e else { return .None }
+    if status == 401 { return .None }
+    let .Ok(v) = try std.json.Value.parse(body) else { return .None }
+    let .Some(code) = cn.client.apis.words_of(v, "error") else { return .None }
+    if code.starts_with("temporary_") && code.len() <= 128 && !cn.client.apis.has_control(code) {
+        .Some(code)
+    } else {
+        .None
+    }
+}
+
+/// The server's words for a refusal.
+pub fn message(e: cn.client.Error) -> Option<str> {
+    let .Status { body, .. } = e else { return .None }
+    let .Ok(v) = try std.json.Value.parse(body) else { return .None }
+    let .Some(said) = cn.client.apis.words_of(v, "message") else { return .None }
+    if within_units(said, 512) && !cn.client.apis.has_control(said) { .Some(said) } else { .None }
+}
+
+/// The server has no temporary workspaces: a missing route, not a refusal of this folder.
+pub fn unavailable(e: cn.client.Error) -> bool {
+    let status = e.status()
+    (status == 404 || status == 501 || status == 503) && code(e) is .None
+}
+
+pub fn parse_folders(reply: std.json.Value) -> Vec<str> fails { cn.client.Error } {
+    let .Some(list) = reply.get_view("folders") else { fail cn.client.invalid("invalid temporary folders payload") }
+    if !list.is_array() || list.len() > MAX_FOLDERS { fail cn.client.invalid("invalid temporary folders payload") }
+    let folders: Vec<str> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { fail cn.client.invalid("invalid temporary folder path") }
+        let .Some(path) = item.as_str() else { fail cn.client.invalid("invalid temporary folder path") }
+        if !valid_path(path) { fail cn.client.invalid("invalid temporary folder path") }
+        folders.push(path)
+    }
+    folders
+}
+
+pub fn folders(b: cn.client.Backend) -> Vec<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("api/workspaces/temporary").max(REPLY_BYTES)
+    parse_folders(cn.client.ask_json(b, request)?)?
+}
+
+pub fn create(b: cn.client.Backend) -> Created needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = cn.client.ask_json(b, cn.client.post("api/workspaces/temporary").max(REPLY_BYTES))?
+    let .Some(path) = cn.client.apis.text_of(reply, "path") else { fail cn.client.invalid("invalid temporary folder path") }
+    if !valid_path(path) { fail cn.client.invalid("invalid temporary folder path") }
+    Created { path, supports_cancel_and_abandon: cn.client.apis.flag_of(reply, "supportsCancelAndAbandon") ?? false }
+}
+
+/// Gives up a folder; `request_id` names the launch it was created for.
+pub fn abandon(b: cn.client.Backend, path: str, request_id: Option<str>) needs { cn.client.Api } fails { cn.client.Error } {
+    if !valid_path(path) { fail cn.client.invalid("invalid temporary folder path") }
+    let body = std.json.object()
+    body.push("path", .Str { value: path.clone() })
+    if request_id is .Some(raw) {
+        let id = raw.trim().clone()
+        if cn.client.apis.has_control(raw) || id.is_empty() || !within_units(id, 128) {
+            fail cn.client.invalid("invalid requestId")
+        }
+        body.push("requestId", .Str { value: id })
+    }
+    let request = cn.client.post("api/workspaces/temporary/abandon").json(body.finish().encode())
+    let _ = cn.client.ask(b, request)?
+}
+
+pub fn keep(b: cn.client.Backend, workspace: str) needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.invalid("invalid workspace id") }
+    let _ = cn.client.ask(b, cn.client.post("api/workspaces/$workspace/keep"))?
+}
+
+pub fn discard(b: cn.client.Backend, workspace: str, only_if_empty: bool) needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.invalid("invalid workspace id") }
+    let body: str = if only_if_empty { r#"{"onlyIfEmpty":true}"# } else { r#"{"onlyIfEmpty":false}"# }
+    let _ = cn.client.ask(b, cn.client.post("api/workspaces/$workspace/discard").json(body))?
+}

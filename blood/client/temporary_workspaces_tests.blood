@@ -1,0 +1,47 @@
+namespace cn.client.temporary_workspaces
+
+fn status(code: u16, body: str) -> cn.client.Error { .Status { status: code, body: body.clone() } }
+
+test "refusals tell a missing route from a refused folder" {
+    let running = status(409, r#"{"error":"temporary_running","message":"A conversation is still running"}"#)
+    assert code(running) == .Some("temporary_running") && !unavailable(running)
+    assert message(running) == .Some("A conversation is still running")
+    let gone = status(404, r#"{"error":"temporary_not_found"}"#)
+    assert code(gone) == .Some("temporary_not_found") && !unavailable(gone)
+    assert unavailable(status(404, r#"{"error":"Not Found"}"#))
+    assert unavailable(status(501, "")) && unavailable(status(503, ""))
+    let signed_out = status(401, r#"{"error":"temporary_running"}"#)
+    assert code(signed_out) is .None && !unavailable(signed_out)
+}
+
+test "the routes carry the folder, the launch and the choice" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/workspaces/temporary"), 200,
+            r#"{"folders":["/tmp/cn-temp-1","D:\\Temp\\cn-temp-2"]}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/temporary"), 201,
+            r#"{"path":"/tmp/cn-temp-3","supportsCancelAndAbandon":true}"#))
+        .with_default_reply(.Ok { status: 204, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert folders(b)? == ["/tmp/cn-temp-1", r"D:\Temp\cn-temp-2"]
+        assert create(b)? == Created { path: "/tmp/cn-temp-3", supports_cancel_and_abandon: true }
+        abandon(b, "/tmp/cn-temp-3", .Some("req-1"))?
+        keep(b, "ws-1")?
+        discard(b, "ws-1", true)?
+        discard(b, "ws-1", false)?
+        // Refused here, so nothing is sent.
+        let long = "x".repeat(129)
+        for id in ["   ", "\treq-1\n", long] {
+            assert try { abandon(b, "/tmp/cn-temp-3", .Some(id.clone()))? } is .Err(_)
+        }
+        assert try { abandon(b, "relative", .None)? } is .Err(_)
+        assert try { keep(b, "../x")? } is .Err(_)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 6
+        assert sent[2].url == "http://127.0.0.1:4000/api/workspaces/temporary/abandon"
+        assert sent[2].body == .Json(r#"{"path":"/tmp/cn-temp-3","requestId":"req-1"}"#)
+        assert sent[3].url == "http://127.0.0.1:4000/api/workspaces/ws-1/keep"
+        assert sent[4].url == "http://127.0.0.1:4000/api/workspaces/ws-1/discard"
+        assert sent[4].body == .Json(r#"{"onlyIfEmpty":true}"#) && sent[5].body == .Json(r#"{"onlyIfEmpty":false}"#)
+    }
+}
