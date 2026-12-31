@@ -748,7 +748,7 @@ fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_w
                 ["Repliées", "Dépliées"],
                 0,
                 "fr",
-                |_, _, _| {},
+                |_: &mut App, _, _| {},
             )],
             [workflow_camera_bar(
                 &cam_labels,
@@ -761,7 +761,7 @@ fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_w
                     s.graph.toggle_box_zoom_mode();
                 },
             )],
-            |_, _, _| {},
+            |_: &mut App, _, _| {},
         );
         rune::col().w(width).full_height().child(header)
     }
@@ -830,7 +830,7 @@ fn workflow_header_wraps_controls_on_narrow_viewport_and_keeps_single_row_when_w
                         s.graph.toggle_box_zoom_mode();
                     },
                 )],
-                |_, _, _| {},
+                |_: &mut App, _, _| {},
             );
             rune::col().w(1100.0).full_height().child(header)
         },
