@@ -1,0 +1,159 @@
+/// The Rust suite's fixtures: every edit must equal the TypeScript reference's byte for byte.
+namespace cn.server.subagent_depth
+
+priv fn golden() -> std.json.Value needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("../packages/server-rs/tests/fixtures/depth-golden.json") ?? ""
+    std.json.Value.parse(text) ?? .Null
+}
+
+priv fn at(v: std.json.Value, key: str) -> std.json.Value { cn.server.settings.at(v, key) }
+priv fn str_of(v: std.json.Value, key: str) -> str { cn.server.settings.text_of(v, key) ?? "" }
+priv fn flag(v: std.json.Value, key: str) -> bool { at(v, key).as_bool() == .Some(true) }
+
+priv fn document_of(spec: std.json.Value, target: str) -> cn.server.subagent_depth.document.Document {
+    cn.server.subagent_depth.document.Document {
+        requested: target.clone(),
+        write: target.clone(),
+        exists: flag(spec, "exists"),
+        mode: (at(spec, "mode").as_u64() ?? 0).to_u32(),
+        text: str_of(spec, "text"),
+        bom: flag(spec, "bom"),
+    }
+}
+
+priv fn failed(e: cn.server.subagent_depth.document.DocError) -> std.json.Value {
+    let body = match e {
+        .Plain => cn.server.settings.json("{\"plain\":true}"),
+        .Invalid(m) => named("invalid", m),
+        .Conflict(m) => named("conflict", m),
+        .Filesystem(m) => named("filesystem", m),
+    }
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "error", move body)
+    out
+}
+
+priv fn named(kind: str, message: str) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "kind", cn.server.settings.jstr(kind))
+    cn.server.settings.put(mut out, "message", cn.server.settings.jstr(message))
+    out
+}
+
+priv fn produced(text: str) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "text", cn.server.settings.jstr(text))
+    out
+}
+
+priv fn outcome(r: Result<str, cn.server.subagent_depth.document.DocError>) -> std.json.Value {
+    match r {
+        .Ok(t) => produced(t),
+        .Err(e) => failed(e),
+    }
+}
+
+priv fn read_outcome(d: cn.server.subagent_depth.document.Document) -> std.json.Value {
+    match try cn.server.subagent_depth.document.read(d, ["experimental", "subagent_depth"]) {
+        .Ok(v) => {
+            let value: std.json.Value = .Null
+            if v is .Some(found) { value = found.clone() }
+            produced(cn.server.subagent_depth.jsonc.stringify(value, ""))
+        }
+        .Err(e) => failed(e),
+    }
+}
+
+priv fn empty_outcome(d: cn.server.subagent_depth.document.Document, inherited: Option<bool>) -> std.json.Value {
+    match try cn.server.subagent_depth.rules.without_redundant(d, inherited, .None) {
+        .Ok(t) => produced(if t.is_some() { "yes" } else { "" }),
+        .Err(e) => failed(e),
+    }
+}
+
+priv fn items(v: std.json.Value) -> Vec<std.json.Value> { cn.server.settings.items_of(v) }
+
+priv fn member(v: std.json.Value, i: u64) -> std.json.Value {
+    let all = items(v)
+    if i < all.len() { all[i].clone() } else { .Null }
+}
+
+test "edits equal the reference byte for byte" {
+    provide { std.sys.Host } {
+        let g = golden()
+        let target = str_of(g, "target")
+        let directory = str_of(g, "directory")
+        let checked: u64 = 0
+        let wrong: Vec<str> = []
+        for case in items(at(g, "cases")) {
+            let name = str_of(case, "name")
+            let d = document_of(at(case, "document"), target)
+            if cn.server.subagent_depth.document.expectation(d) != str_of(case, "expectation") { wrong.push("$name expectation") }
+            if !cn.server.settings.same(read_outcome(d), at(case, "read")) { wrong.push("$name read") }
+            if cn.server.subagent_depth.rules.nesting_rule_skipped(d) != flag(case, "skipped") { wrong.push("$name skipped") }
+            let empty = at(case, "empty")
+            for i in 0..3 {
+                let inherited: Option<bool> = if i == 0 { .None } else { .Some(i == 1) }
+                if !cn.server.settings.same(empty_outcome(d, inherited), member(empty, i)) { wrong.push("$name empty $i") }
+            }
+            for r in items(at(case, "results")) {
+                let entries = items(at(at(g, "entrySets"), str_of(r, "entries")))
+                let value = at(r, "value").as_f64()
+                let path = str_of(r, "path")
+                let exposed = at(r, "exposed").as_bool()
+                let out = try edit_text(d, entries, path, directory, value, exposed)
+                let text: Option<str> = .None
+                if out is .Ok(t) { text = .Some(t.clone()) }
+                if !cn.server.settings.same(outcome(out), at(r, "out")) {
+                    wrong.push("$name ${str_of(r, "entries")} ${at(r, "value").encode()} ${at(r, "exposed").encode()}: ${text ?? ""}")
+                }
+                if cn.server.settings.has(r, "back") && text is .Some(t) {
+                    let edited = cn.server.subagent_depth.document.with_text(d, t)
+                    let again = outcome(try edit_text(edited, entries, path, directory, .None, exposed))
+                    if !cn.server.settings.same(again, at(r, "back")) {
+                        wrong.push("$name ${str_of(r, "entries")} back: ${again.encode()}")
+                    }
+                }
+                checked += 1
+            }
+        }
+        for i in 0..std.num.min(wrong.len(), 8) { let _ = dbg(wrong[i].clone()) }
+        assert wrong.len() == 0
+        assert checked > 500
+    }
+}
+
+test "the formatter matches the reference layouts" {
+    provide { std.sys.Host } {
+        let edits = items(at(golden(), "edits"))
+        assert edits.len() > 0
+        let wrong: Vec<str> = []
+        for e in edits {
+            let d = cn.server.subagent_depth.document.Document {
+                requested: "", write: "", exists: true, mode: 438, text: str_of(e, "text"), bom: false,
+            }
+            let keys: Vec<str> = []
+            for k in items(at(e, "keys")) { keys.push(k.as_str() ?? "") }
+            let value: Option<std.json.Value> = .None
+            if !flag(e, "remove") { value = .Some(at(e, "value")) }
+            let out = outcome(try cn.server.subagent_depth.document.edit_setting(d, keys, move value))
+            if !cn.server.settings.same(out, at(e, "out")) { wrong.push("${d.text}: ${out.encode()}") }
+        }
+        for i in 0..std.num.min(wrong.len(), 8) { let _ = dbg(wrong[i].clone()) }
+        assert wrong.len() == 0
+    }
+}
+
+test "nesting effects match the reference" {
+    provide { std.sys.Host } {
+        let effects = items(at(golden(), "effects"))
+        assert effects.len() > 0
+        for e in effects {
+            let rules = items(at(e, "rules"))
+            let ignore_case = flag(e, "ignoreCase")
+            let effect = cn.server.subagent_depth.rules.nesting_effect(rules, ignore_case)
+            assert effect == at(e, "effect").as_str()
+            assert cn.server.subagent_depth.rules.tool_hidden(rules, ignore_case) == flag(e, "hidden")
+        }
+    }
+}

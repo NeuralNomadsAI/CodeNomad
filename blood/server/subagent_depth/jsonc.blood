@@ -1,0 +1,724 @@
+/// jsonc-parser 3.3.1 (scanner, parseTree, parse, findNodeAtLocation), so every written byte equals the
+/// TypeScript reference's. Offsets are UTF-8 bytes; all of them fall between tokens.
+namespace cn.server.subagent_depth.jsonc
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    OpenBrace
+    CloseBrace
+    OpenBracket
+    CloseBracket
+    Comma
+    Colon
+    Null
+    True
+    False
+    Str
+    Num
+    LineComment
+    BlockComment
+    LineBreak
+    Trivia
+    Unknown
+    Eof
+}
+
+pub fn Kind.trivia(k: Kind) -> bool { k is .Trivia | .LineBreak | .LineComment | .BlockComment }
+
+/// JS `\s` and `String.prototype.trim` whitespace.
+pub fn js_space(c: u32) -> bool {
+    match c {
+        9 | 10 | 11 | 12 | 13 | 32 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff => true,
+        _ => c >= 0x2000 && c <= 0x200a,
+    }
+}
+
+pub fn js_trim(s: str) -> str {
+    let from = s.len()
+    let to: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        let next = at + (if u < 0x80 { 1 } else if u < 0x800 { 2 } else if u < 0x10000 { 3 } else { 4 })
+        if !js_space(u) {
+            if from > at { from = at }
+            to = next
+        }
+        at = next
+    }
+    if from >= to { "" } else { s[from..to].clone() }
+}
+
+/// The slice of a JS `slice`: clamped to the text and to whole characters, never traps.
+pub fn slice(t: str, start: i64, end: i64) -> str {
+    let len = t.len()
+    let a = if start <= 0 { 0 } else { std.num.min(start.to_u64(), len) }
+    let b = if end <= 0 { 0 } else { std.num.min(end.to_u64(), len) }
+    if a >= b { return "" }
+    t[t.floor_char_boundary(a)..t.floor_char_boundary(b)].clone()
+}
+
+/// `text.includes("\r\n") ? "\r\n" : "\n"`.
+pub fn eol_of(t: str) -> str { if t.contains("\r\n") { "\r\n" } else { "\n" } }
+
+/// `/^([ \t]+)\S/m.exec(text)?.[1]`: the blanks of the first indented line.
+pub fn first_indent(t: str) -> Option<str> {
+    let len = t.len()
+    let start: u64 = 0
+    while start <= len {
+        let end = start
+        while end < len && (t.byte(end) == ' ' || t.byte(end) == '\t') { end += 1 }
+        if end > start && end < len && !js_space(std.text.decode_char(t, end).c) { return .Some(t[start..end].clone()) }
+        // A multiline `^` follows \n, \r, U+2028 and U+2029.
+        let at = start
+        loop {
+            if at >= len { return .None }
+            let b = t.byte(at)
+            if b == '\n' || b == '\r' { break }
+            if b == 0xe2 && at + 2 < len && t.byte(at + 1) == 0x80 && (t.byte(at + 2) == 0xa8 || t.byte(at + 2) == 0xa9) {
+                at += 2
+                break
+            }
+            at += 1
+        }
+        start = at + 1
+    }
+    .None
+}
+
+pub struct Scanner {
+    pub pos: u64 = 0
+    pub offset: u64 = 0
+    pub token: Kind = .Unknown
+    /// 0 none, 1 unclosed comment, 2 unclosed string, 3 number, 4 unicode, 5 escape, 6 control character.
+    pub error: u64 = 0
+    pub value: str = ""
+}
+
+pub fn Scanner.set_position(mut s: Scanner, at: u64) {
+    s.pos = at
+    s.offset = 0
+    s.token = .Unknown
+    s.error = 0
+    s.value = ""
+}
+
+pub fn Scanner.length(s: Scanner) -> u64 { s.pos - s.offset }
+
+priv fn digit_at(t: [u8], i: u64) -> bool { i < t.len() && std.text.is_ascii_digit(t[i]) }
+
+priv fn byte_at(t: [u8], i: u64) -> u8 { if i < t.len() { t[i] } else { 0 } }
+
+priv fn delimiter(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '}' || c == ']' || c == '{' || c == '['
+        || c == '"' || c == ':' || c == ',' || c == '/'
+}
+
+priv fn hex4(mut s: Scanner, t: [u8]) -> Option<u32> {
+    let value: u32 = 0
+    for _ in 0..4 {
+        let .Some(v) = std.enc.hex_nibble(byte_at(t, s.pos)) else { return .None }
+        value = value * 16 + v.to_u32()
+        s.pos += 1
+    }
+    .Some(value)
+}
+
+priv fn push_scalar(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xc0 | (c >> 6)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xe0 | (c >> 12)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    } else {
+        out.push_byte((0xf0 | (c >> 18)).to_u8())
+        out.push_byte((0x80 | ((c >> 12) & 63)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    }
+}
+
+/// One `\uXXXX` escape after its `u`, joined with the low surrogate that follows; a lone surrogate
+/// reads as U+FFFD.
+priv fn unicode_escape(mut s: Scanner, t: [u8], mut out: std.bytes.Bytes) {
+    let .Some(unit) = hex4(mut s, t) else {
+        s.error = 4
+        return
+    }
+    if unit < 0xd800 || unit > 0xdfff {
+        push_scalar(mut out, unit)
+        return
+    }
+    if unit < 0xdc00 && byte_at(t, s.pos) == '\\' && byte_at(t, s.pos + 1) == 'u' {
+        let back = s.pos
+        s.pos += 2
+        if hex4(mut s, t) is .Some(low) && low >= 0xdc00 && low <= 0xdfff {
+            push_scalar(mut out, 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00))
+            return
+        }
+        s.pos = back
+    }
+    push_scalar(mut out, 0xfffd)
+}
+
+priv fn string_token(mut s: Scanner, t: [u8]) {
+    let len = t.len()
+    let out = std.bytes.Bytes.new()
+    let start = s.pos
+    loop {
+        if s.pos >= len {
+            out.push_bytes(t[start..s.pos])
+            s.error = 2
+            break
+        }
+        let ch = t[s.pos]
+        if ch == '"' {
+            out.push_bytes(t[start..s.pos])
+            s.pos += 1
+            break
+        }
+        if ch == '\\' {
+            out.push_bytes(t[start..s.pos])
+            s.pos += 1
+            if s.pos >= len {
+                s.error = 2
+                break
+            }
+            let escaped = t[s.pos]
+            s.pos += 1
+            match escaped {
+                34 | 47 | 92 => out.push_byte(escaped),
+                98 => out.push_byte(8),
+                102 => out.push_byte(12),
+                110 => out.push_byte(10),
+                114 => out.push_byte(13),
+                116 => out.push_byte(9),
+                117 => unicode_escape(mut s, t, mut out),
+                _ => {
+                    s.error = 5
+                    while s.pos < len && t[s.pos] >= 0x80 && t[s.pos] < 0xc0 { s.pos += 1 }
+                }
+            }
+            start = s.pos
+            continue
+        }
+        if ch <= 0x1f {
+            if ch == '\n' || ch == '\r' {
+                out.push_bytes(t[start..s.pos])
+                s.error = 2
+                break
+            }
+            s.error = 6
+        }
+        s.pos += 1
+    }
+    s.value = std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn number_token(mut s: Scanner, t: [u8]) -> str {
+    let start = s.pos
+    s.pos += 1
+    if t[start] != '0' { while digit_at(t, s.pos) { s.pos += 1 } }
+    if byte_at(t, s.pos) == '.' {
+        s.pos += 1
+        if !digit_at(t, s.pos) {
+            s.error = 3
+            return std.text.from_utf8_lossy(t[start..s.pos])
+        }
+        while digit_at(t, s.pos) { s.pos += 1 }
+    }
+    let end = s.pos
+    if byte_at(t, s.pos) == 'e' || byte_at(t, s.pos) == 'E' {
+        s.pos += 1
+        if byte_at(t, s.pos) == '+' || byte_at(t, s.pos) == '-' { s.pos += 1 }
+        if digit_at(t, s.pos) {
+            while digit_at(t, s.pos) { s.pos += 1 }
+            end = s.pos
+        } else {
+            s.error = 3
+        }
+    }
+    std.text.from_utf8_lossy(t[start..end])
+}
+
+pub fn Scanner.scan(mut s: Scanner, t: [u8]) -> Kind {
+    s.value = ""
+    s.error = 0
+    s.offset = s.pos
+    let len = t.len()
+    if s.pos >= len {
+        s.offset = len
+        s.token = .Eof
+        return s.token
+    }
+    let code = t[s.pos]
+    if code == ' ' || code == '\t' {
+        while byte_at(t, s.pos) == ' ' || byte_at(t, s.pos) == '\t' { s.pos += 1 }
+        s.token = .Trivia
+        return s.token
+    }
+    if code == '\n' || code == '\r' {
+        s.pos += 1
+        if code == '\r' && byte_at(t, s.pos) == '\n' { s.pos += 1 }
+        s.token = .LineBreak
+        return s.token
+    }
+    let kind: Kind = .Unknown
+    if code == '{' || code == '}' || code == '[' || code == ']' || code == ':' || code == ',' {
+        s.pos += 1
+        kind = if code == '{' { .OpenBrace } else if code == '}' { .CloseBrace } else if code == '[' { .OpenBracket }
+            else if code == ']' { .CloseBracket } else if code == ':' { .Colon } else { .Comma }
+    } else if code == '"' {
+        s.pos += 1
+        string_token(mut s, t)
+        kind = .Str
+    } else if code == '/' {
+        if byte_at(t, s.pos + 1) == '/' {
+            s.pos += 2
+            while s.pos < len && t[s.pos] != '\n' && t[s.pos] != '\r' { s.pos += 1 }
+            kind = .LineComment
+        } else if byte_at(t, s.pos + 1) == '*' {
+            s.pos += 2
+            let safe = len - 1
+            let closed = false
+            while s.pos < safe {
+                let ch = t[s.pos]
+                if ch == '*' && byte_at(t, s.pos + 1) == '/' {
+                    s.pos += 2
+                    closed = true
+                    break
+                }
+                s.pos += 1
+                if ch == '\r' && byte_at(t, s.pos) == '\n' { s.pos += 1 }
+            }
+            if !closed {
+                // The reference steps one unit past the end of an unclosed comment.
+                s.pos += 1
+                s.error = 1
+            }
+            kind = .BlockComment
+        } else {
+            s.pos += 1
+        }
+    } else if code == '-' {
+        s.pos += 1
+        s.value = "-"
+        if digit_at(t, s.pos) {
+            let n = number_token(mut s, t)
+            s.value.push(n)
+            kind = .Num
+        }
+    } else if std.text.is_ascii_digit(code) {
+        s.value = number_token(mut s, t)
+        kind = .Num
+    } else {
+        while s.pos < len && !delimiter(t[s.pos]) { s.pos += 1 }
+        if s.offset != s.pos {
+            s.value = std.text.from_utf8_lossy(t[s.offset..s.pos])
+            kind = if s.value == "true" { .True } else if s.value == "false" { .False }
+                else if s.value == "null" { .Null } else { .Unknown }
+        } else {
+            s.pos += 1
+        }
+    }
+    s.token = kind
+    s.token
+}
+
+/// The first non-trivia token at or after `offset`, with where it starts.
+pub fn next_token(t: str, offset: i64) -> (Kind, i64) {
+    let s = Scanner {}
+    s.set_position(if offset < 0 { 0 } else { offset.to_u64() })
+    let kind = s.scan(t)
+    while kind.trivia() { kind = s.scan(t) }
+    (kind, s.offset.to_i64())
+}
+
+@derive(Copy, Eq, Show)
+pub enum NodeType {
+    Object
+    Array
+    Property
+    Str
+    Number
+    Boolean
+    Null
+}
+
+pub struct Node {
+    pub kind: NodeType
+    pub offset: i64
+    pub length: i64 = -1
+    pub parent: Option<u64> = .None
+    pub children: Vec<u64> = []
+    /// Set on string, number, boolean and null nodes.
+    pub value: Option<std.json.Value> = .None
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>
+    pub root: Option<u64>
+    pub errors: u64
+}
+
+pub enum Seg {
+    Key(str)
+    Index(i64)
+}
+
+pub fn keys(path: [str]) -> Vec<Seg> {
+    let out: Vec<Seg> = []
+    for key in path { out.push(Seg.Key(key.clone())) }
+    out
+}
+
+const MAX_PARSE_DEPTH: u64 = 512
+
+priv struct Parser {
+    scanner: Scanner
+    nodes: Vec<Node>
+    current: u64 = 0
+    errors: u64 = 0
+    trailing: bool
+    depth: u64 = 0
+    overflow: bool = false
+}
+
+priv fn push_node(mut p: Parser, kind: NodeType, offset: i64, move value: Option<std.json.Value>) -> u64 {
+    let parent = p.current
+    let id = p.nodes.len()
+    p.nodes.push(Node { kind, offset, parent: .Some(parent), value })
+    p.nodes[parent].children.push(id)
+    id
+}
+
+priv fn complete_property(mut p: Parser, end: i64) {
+    let at = p.current
+    if p.nodes[at].kind == .Property {
+        p.nodes[at].length = end - p.nodes[at].offset
+        p.current = p.nodes[at].parent ?? 0
+    }
+}
+
+priv fn token_end(p: Parser) -> i64 { p.scanner.pos.to_i64() }
+
+priv fn next(mut p: Parser, t: [u8]) -> Kind {
+    loop {
+        let token = p.scanner.scan(t)
+        if p.scanner.error != 0 { p.errors += 1 }
+        match token {
+            .LineComment | .BlockComment | .Trivia | .LineBreak => {}
+            .Unknown => p.errors += 1,
+            _ => return token,
+        }
+    }
+}
+
+priv fn listed(kinds: [Kind], kind: Kind) -> bool {
+    for k in kinds { if k == kind { return true } }
+    false
+}
+
+/// Skips to a recovery token: past one of `until_after`, or up to one of `until`.
+priv fn recover(mut p: Parser, t: [u8], until_after: [Kind], until: [Kind]) {
+    p.errors += 1
+    if until_after.is_empty() && until.is_empty() { return }
+    let token = p.scanner.token
+    while token != .Eof {
+        if listed(until_after, token) {
+            let _ = next(mut p, t)
+            break
+        } else if listed(until, token) {
+            break
+        }
+        token = next(mut p, t)
+    }
+}
+
+priv fn literal_node(mut p: Parser, kind: NodeType, move value: std.json.Value) {
+    let end = token_end(p)
+    let id = push_node(mut p, kind, p.scanner.offset.to_i64(), .Some(value))
+    p.nodes[id].length = p.scanner.length().to_i64()
+    complete_property(mut p, end)
+}
+
+priv fn string_node(mut p: Parser, t: [u8], is_value: bool) {
+    let value = std.json.Value.Str { value: p.scanner.value.clone() }
+    if is_value {
+        literal_node(mut p, .Str, value)
+    } else {
+        let offset = p.scanner.offset.to_i64()
+        let property = push_node(mut p, .Property, offset, .None)
+        p.current = property
+        let id = push_node(mut p, .Str, offset, .Some(value))
+        p.nodes[id].length = p.scanner.length().to_i64()
+    }
+    let _ = next(mut p, t)
+}
+
+/// A number as JavaScript keeps it: its shortest spelling, `-0` distinct from `0`.
+priv fn number_value(source: str) -> std.json.Value {
+    let n = std.num.parse_f64(source) catch { std.Malformed { .. } => 0.0 }
+    let text = if n == 0.0 {
+        if source.starts_with("-") { "-0" } else { "0" }
+    } else if std.f64.is_finite(n) {
+        let out = std.bytes.Bytes.new()
+        cn.server.sessions.history.push_number(n, mut out)
+        std.text.from_utf8_lossy(out.view_of())
+    } else {
+        source.clone()
+    }
+    .Number { value: std.json.Number { text } }
+}
+
+priv fn literal(mut p: Parser, t: [u8]) -> bool {
+    match p.scanner.token {
+        .Num => {
+            let value = number_value(p.scanner.value)
+            literal_node(mut p, .Number, value)
+        }
+        .Null => literal_node(mut p, .Null, .Null),
+        .True => literal_node(mut p, .Boolean, .Bool { value: true }),
+        .False => literal_node(mut p, .Boolean, .Bool { value: false }),
+        _ => return false,
+    }
+    let _ = next(mut p, t)
+    true
+}
+
+priv fn property(mut p: Parser, t: [u8]) -> bool {
+    if p.scanner.token != .Str {
+        recover(mut p, t, [], [.CloseBrace, .Comma])
+        return false
+    }
+    string_node(mut p, t, false)
+    if p.scanner.token == .Colon {
+        let _ = next(mut p, t)
+        if !value_node(mut p, t) { recover(mut p, t, [], [.CloseBrace, .Comma]) }
+    } else {
+        recover(mut p, t, [], [.CloseBrace, .Comma])
+    }
+    true
+}
+
+priv fn close_container(mut p: Parser) {
+    let at = p.current
+    let end = token_end(p)
+    p.nodes[at].length = end - p.nodes[at].offset
+    p.current = p.nodes[at].parent ?? 0
+    complete_property(mut p, end)
+}
+
+priv fn container(mut p: Parser, t: [u8], kind: NodeType, closer: Kind) -> bool {
+    if p.overflow || p.depth >= MAX_PARSE_DEPTH {
+        p.errors += 1
+        p.overflow = true
+        return false
+    }
+    p.depth += 1
+    let id = push_node(mut p, kind, p.scanner.offset.to_i64(), .None)
+    p.current = id
+    let _ = next(mut p, t)
+    let needs_comma = false
+    while !p.overflow && p.scanner.token != closer && p.scanner.token != .Eof {
+        if p.scanner.token == .Comma {
+            if !needs_comma { recover(mut p, t, [], []) }
+            if p.nodes[p.current].kind == .Property {
+                complete_property(mut p, p.scanner.offset.to_i64())
+            }
+            let _ = next(mut p, t)
+            if p.scanner.token == closer && p.trailing { break }
+        } else if needs_comma {
+            recover(mut p, t, [], [])
+        }
+        let parsed = if kind == .Object { property(mut p, t) } else { value_node(mut p, t) }
+        if !parsed && !p.overflow { recover(mut p, t, [], [closer, .Comma]) }
+        needs_comma = true
+    }
+    // Only an object completes a dangling property before closing.
+    if kind == .Object { complete_property(mut p, token_end(p)) }
+    close_container(mut p)
+    if !p.overflow {
+        if p.scanner.token != closer {
+            recover(mut p, t, [closer], [])
+        } else {
+            let _ = next(mut p, t)
+        }
+    }
+    p.depth -= 1
+    !p.overflow
+}
+
+priv fn value_node(mut p: Parser, t: [u8]) -> bool {
+    if p.overflow { return false }
+    match p.scanner.token {
+        .OpenBracket => container(mut p, t, .Array, .CloseBracket),
+        .OpenBrace => container(mut p, t, .Object, .CloseBrace),
+        .Str => {
+            string_node(mut p, t, true)
+            true
+        }
+        _ => literal(mut p, t),
+    }
+}
+
+/// `parseTree(text, errors, { allowTrailingComma })`, with the error count.
+pub fn parse_tree(text: str, trailing: bool) -> Tree {
+    let t = std.bytes.of_str(text)
+    let p = Parser { scanner: Scanner {}, nodes: [], trailing }
+    // Node 0 collects the root and is not part of the document.
+    p.nodes.push(Node { kind: .Array, offset: -1 })
+    let _ = next(mut p, t)
+    if p.scanner.token == .Eof || !value_node(mut p, t) || p.scanner.token != .Eof { p.errors += 1 }
+    let root: Option<u64> = .None
+    if p.nodes[0].children.len() > 0 {
+        let first = p.nodes[0].children[0]
+        p.nodes[first].parent = .None
+        root = .Some(first)
+    }
+    let errors = p.errors
+    let nodes: Vec<Node> = []
+    std.mem.swap(mut nodes, mut p.nodes)
+    Tree { nodes, root, errors }
+}
+
+pub fn Tree.end(t: Tree, id: u64) -> i64 { t.nodes[id].offset + t.nodes[id].length }
+
+pub fn Tree.key_of(t: Tree, property: u64) -> Option<str> {
+    if t.nodes[property].children.is_empty() { return .None }
+    let first = t.nodes[property].children[0]
+    if t.nodes[first].value is .Some(v) { return v.as_str() }
+    .None
+}
+
+/// `findNodeAtLocation`.
+pub fn Tree.find(t: Tree, from: Option<u64>, path: [Seg]) -> Option<u64> {
+    let .Some(node) = from else { return .None }
+    let at = node
+    for segment in path {
+        match segment {
+            .Key(k) => {
+                if t.nodes[at].kind != .Object { return .None }
+                let found: Option<u64> = .None
+                for p in t.nodes[at].children {
+                    if found.is_none() && t.nodes[p].children.len() == 2 && t.key_of(p) is .Some(name) && name == k {
+                        found = .Some(t.nodes[p].children[1])
+                    }
+                }
+                let .Some(next_node) = found else { return .None }
+                at = next_node
+            }
+            .Index(i) => {
+                if t.nodes[at].kind != .Array || i < 0 || i.to_u64() >= t.nodes[at].children.len() { return .None }
+                let child = t.nodes[at].children[i.to_u64()]
+                at = child
+            }
+        }
+    }
+    .Some(at)
+}
+
+/// The value of a node as `parse` builds it: a repeated key keeps its first place and last value.
+pub fn Tree.value(t: Tree, id: u64) -> std.json.Value {
+    match t.nodes[id].kind {
+        .Array => {
+            let items = std.buf.new<std.json.Value>()
+            for child in t.nodes[id].children { std.buf.push(mut items, t.value(child)) }
+            .List { items }
+        }
+        .Object => {
+            let names: Vec<str> = []
+            let values: Vec<std.json.Value> = []
+            let places: Map<str, u64> = []
+            for p in t.nodes[id].children {
+                if t.nodes[p].children.len() < 2 { continue }
+                let .Some(name) = t.key_of(p) else { continue }
+                if name == "__proto__" { continue }
+                let value = t.value(t.nodes[p].children[1])
+                if places.lookup(name) is .Some(at) {
+                    values[at] = value
+                } else {
+                    places.insert(name.clone(), names.len())
+                    names.push(name.clone())
+                    values.push(value)
+                }
+            }
+            object_of(names, move values)
+        }
+        _ => if t.nodes[id].value is .Some(v) { v.clone() } else { .Null },
+    }
+}
+
+pub fn object_of(names: Vec<str>, move values: Vec<std.json.Value>) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    for name in names { std.buf.push(mut keys, name.clone()) }
+    let out = std.buf.new<std.json.Value>()
+    for value in move values { std.buf.push(mut out, value) }
+    .Object { keys, values: out }
+}
+
+pub struct Parsed {
+    pub value: Option<std.json.Value>
+    pub errors: bool
+}
+
+/// `parse(text, errors, { allowTrailingComma })`.
+pub fn parse(text: str, trailing: bool) -> Parsed {
+    let tree = parse_tree(text, trailing)
+    let value: Option<std.json.Value> = .None
+    if tree.root is .Some(root) { value = .Some(tree.value(root)) }
+    Parsed { value, errors: tree.errors > 0 }
+}
+
+/// `JSON.stringify(value)` or, with a `gap`, `JSON.stringify(value, null, gap)`.
+pub fn stringify(value: std.json.Value, gap: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let used = if gap.len() > 10 { gap[..gap.floor_char_boundary(10)].clone() } else { gap.clone() }
+    write_value(value, used, "", mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn newline(gap: str, indent: str, mut out: std.bytes.Bytes) {
+    if gap.is_empty() { return }
+    out.push_byte('\n')
+    out.push_str(indent)
+}
+
+priv fn write_value(value: std.json.Value, gap: str, indent: str, mut out: std.bytes.Bytes) {
+    let inner = indent.clone()
+    inner.push(gap)
+    match value {
+        .Null => out.push_str("null"),
+        .Bool { value } => out.push_str(if value { "true" } else { "false" }),
+        .Number { value } => cn.server.sessions.history.push_number(
+            std.num.parse_f64(value.text) catch { std.Malformed { .. } => std.f64.INFINITY }, mut out),
+        .Str { value } => std.json.push_str(mut out, value),
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                newline(gap, inner, mut out)
+                write_value(std.buf.get(items, i), gap, inner, mut out)
+            }
+            if items.len() > 0 { newline(gap, indent, mut out) }
+            out.push_byte(']')
+        }
+        .Object { keys, values } => {
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if i > 0 { out.push_byte(',') }
+                newline(gap, inner, mut out)
+                std.json.push_str(mut out, std.buf.get(keys, i))
+                out.push_byte(':')
+                if !gap.is_empty() { out.push_byte(' ') }
+                write_value(std.buf.get(values, i), gap, inner, mut out)
+            }
+            if keys.len() > 0 { newline(gap, indent, mut out) }
+            out.push_byte('}')
+        }
+    }
+}

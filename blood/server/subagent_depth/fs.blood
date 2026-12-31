@@ -1,0 +1,337 @@
+/// The host half of `plugin-control-document.ts`: destination resolution, bounded reads,
+/// and the prepared temporary file, lock directory and verified rename.
+namespace cn.server.subagent_depth.fs
+
+pub const MAX: u64 = 4194304
+const LOCK_WAIT_NS: u64 = 2_000_000_000
+const STALE_NS: i64 = 30_000_000_000
+
+priv fn too_large() -> cn.server.subagent_depth.document.DocError {
+    cn.server.subagent_depth.document.invalid("OpenCode configuration file is too large")
+}
+
+priv fn refused(message: str) -> cn.server.subagent_depth.document.DocError {
+    cn.server.subagent_depth.document.filesystem(message)
+}
+
+priv fn changed() -> cn.server.subagent_depth.document.DocError {
+    cn.server.subagent_depth.document.conflict("OpenCode configuration changed during the update")
+}
+
+priv fn unreplaceable() -> cn.server.subagent_depth.document.DocError {
+    refused("Unable to atomically replace OpenCode configuration")
+}
+
+priv fn held_elsewhere() -> cn.server.subagent_depth.document.DocError {
+    cn.server.subagent_depth.document.conflict("OpenCode configuration is being updated by another process")
+}
+
+priv fn resolve(current: str, depth: u64, mut seen: Vec<str>) -> str needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    if depth >= 16 { fail refused("OpenCode configuration symlink chain is too deep") }
+    let real = ""
+    let missing = false
+    try { real = cn.server.fs_util.canonicalize(current)? } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { missing = true }
+            else { fail refused("Unable to resolve OpenCode configuration") },
+    }
+    if !missing { return real }
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    let link = false
+    let absent = false
+    try { link = std.sys.Fs.lstat(current)?.kind == std.sys.FileKind.Symlink } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { absent = true }
+            else { fail refused("Unable to inspect OpenCode configuration") },
+    }
+    if absent {
+        let parent = style.dirname(current)
+        if parent == current { return current.clone() }
+        return style.join(resolve(parent, depth, mut seen)?, style.basename(current))
+    }
+    if !link { return current.clone() }
+    if seen.contains(current) { fail refused("OpenCode configuration symlink is circular") }
+    seen.push(current.clone())
+    let target = std.sys.Fs.read_link(current) catch {
+        std.sys.IoError { .. } => fail refused("Unable to resolve OpenCode configuration"),
+    }
+    let next = if style.is_absolute(target) { style.normalize(target) } else { style.join(style.dirname(current), target) }
+    resolve(next, depth + 1, mut seen)?
+}
+
+/// `resolveHostWriteDestination`.
+pub fn destination(requested: str) -> str needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    let seen: Vec<str> = []
+    resolve(cn.server.subagent_depth.node_path.Style.host().normalize(requested), 0, mut seen)?
+}
+
+pub struct Inspected {
+    pub write: str
+    pub exists: bool
+}
+
+pub fn inspect(requested: str) -> Inspected needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    let write = destination(requested)?
+    let file = false
+    let absent = false
+    try { file = std.sys.Fs.lstat(write)?.kind == std.sys.FileKind.File } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { absent = true }
+            else { fail refused("Unable to inspect OpenCode configuration") },
+    }
+    if !absent && !file { fail refused("OpenCode configuration target is not a regular file") }
+    Inspected { write, exists: !absent }
+}
+
+priv enum ReadFailed {
+    Io(std.sys.IoKind)
+    Doc(cn.server.subagent_depth.document.DocError)
+}
+
+priv struct Contents {
+    bytes: std.bytes.Bytes
+    mode: u32
+}
+
+/// The permission bits libuv reports: on Windows only the read-only attribute counts.
+priv fn mode_of(st: std.sys.Stat) -> u32 {
+    let bits = st.mode.to_u64().to_u32() & 511
+    if !std.os.windows() { return bits }
+    // 0o444 for read-only files and 0o666 otherwise.
+    if bits & 128 == 0 { 292 } else { 438 }
+}
+
+priv fn read_bounded(path: str) -> Contents needs { std.sys.Fs } fails { ReadFailed } {
+    let meta = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind, .. } => fail ReadFailed.Io(kind),
+    }
+    if meta.kind != std.sys.FileKind.File {
+        fail ReadFailed.Doc(refused("OpenCode configuration target is not a file"))
+    }
+    if meta.len > MAX { fail ReadFailed.Doc(too_large()) }
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX) catch {
+        // `Invalid` is a file that grew past the limit after the size check.
+        std.sys.IoError { kind, .. } => fail (if kind is .Invalid { ReadFailed.Doc(too_large()) } else { ReadFailed.Io(kind) }),
+    }
+    Contents { bytes, mode: mode_of(meta) }
+}
+
+/// `readPluginControlDocument` on the host file system.
+pub fn load(requested: str) -> cn.server.subagent_depth.document.Document needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    let write = destination(requested)?
+    let exists = true
+    let mode: u32 = 384
+    let bytes = std.bytes.Bytes.new()
+    try {
+        let found = read_bounded(write)?
+        mode = found.mode
+        bytes.push_bytes(found.bytes.view_of())
+    } catch {
+        ReadFailed.Io(kind) => {
+            if !(kind is .NotFound) { fail refused("Unable to read OpenCode configuration") }
+            exists = false
+            bytes.push_str("{}\n")
+        }
+        ReadFailed.Doc(e) => fail e,
+    }
+    cn.server.subagent_depth.document.decode(requested, write, exists, mode, bytes.view_of())?
+}
+
+priv fn hex(n: u64) -> str needs { std.sys.Random } fails { cn.server.subagent_depth.document.DocError } {
+    let bytes = std.sys.Random.bytes(n) catch { std.os.Errno { .. } => fail unreplaceable() }
+    std.enc.hex_str(bytes)
+}
+
+priv fn assert_unchanged(d: cn.server.subagent_depth.document.Document)
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.document.DocError } {
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    try {
+        let destination = destination(d.requested)?
+        if !style.relative(destination, d.write).is_empty() {
+            fail cn.server.subagent_depth.document.conflict("OpenCode configuration destination changed during the update")
+        }
+        let current = read_bounded(d.write)?
+        let expected = cn.server.subagent_depth.document.full(d)
+        let text = std.text.from_utf8_lossy(current.bytes.view_of())
+        if !d.exists || text != expected || !std.os.windows() && current.mode != d.mode { fail changed() }
+    } catch {
+        ReadFailed.Io(kind) => {
+            if !(kind is .NotFound && !d.exists) {
+                fail refused("Unable to verify OpenCode configuration before replacement")
+            }
+        }
+        ReadFailed.Doc(e) => {
+            let not_a_file = if e is .Filesystem(m) { m.contains("not a file") || m.contains("not a regular file") } else { false }
+            fail (if d.exists && not_a_file { changed() } else { e.clone() })
+        }
+        cn.server.subagent_depth.document.DocError.Invalid(m) => fail cn.server.subagent_depth.document.invalid(m),
+        cn.server.subagent_depth.document.DocError.Conflict(m) => fail cn.server.subagent_depth.document.conflict(m),
+        cn.server.subagent_depth.document.DocError.Filesystem(m) => fail refused(m),
+        cn.server.subagent_depth.document.DocError.Plain => fail cn.server.subagent_depth.document.DocError.Plain,
+    }
+}
+
+priv fn owner_file(lock: str) -> str { cn.server.subagent_depth.node_path.Style.host().join(lock, "owner") }
+
+/// The owner's 32 hex nonce, never following a link or blocking on a swapped FIFO.
+priv fn owns_lock(lock: str, nonce: str) -> bool needs { std.sys.Fs } {
+    try {
+        let path = owner_file(lock)
+        if std.sys.Fs.lstat(path)?.kind != std.sys.FileKind.File { return false }
+        let found = std.sys.Fs.read_regular_bounded_nofollow(path, 64)?
+        std.text.from_utf8_lossy(found.view_of()) == nonce
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn drop_tree(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Takes the lock directory beside `write`, returning its path.
+priv fn acquire(write: str, nonce: str) -> str needs { std.sys.Fs, std.sys.Clock }
+    fails { cn.server.subagent_depth.document.DocError } {
+    let path = write.clone()
+    path.push(".codenomad-plugin-controls.lock")
+    let deadline = std.sys.Clock.now() + LOCK_WAIT_NS
+    loop {
+        let made = false
+        try {
+            std.sys.Fs.create_dir(path)?
+            made = true
+        } catch {
+            std.sys.IoError { kind, .. } => if !(kind is .Exists) { fail refused("Unable to lock OpenCode configuration") },
+        }
+        if made {
+            try { std.sys.write_text(owner_file(path), nonce)? } catch {
+                std.sys.IoError { .. } => {
+                    drop_tree(path)
+                    fail refused("Unable to lock OpenCode configuration")
+                }
+            }
+            return path
+        }
+        let gone = false
+        let stale = false
+        try {
+            let info = std.sys.Fs.lstat(path)?
+            stale = std.sys.Clock.wall().ns - info.modified.ns > STALE_NS
+        } catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound { gone = true }
+                else { fail refused("Unable to inspect OpenCode configuration lock") },
+        }
+        if stale { drop_tree(path) }
+        if gone || stale { continue }
+        if std.sys.Clock.now() >= deadline { fail held_elsewhere() }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+/// A durable replacement not yet published. `defer p.release()` at once: it drops the lock and
+/// whatever was not published.
+pub linear struct Prepared {
+    source: cn.server.subagent_depth.document.Document
+    /// Empty once renamed over the destination.
+    temporary: str
+    lock: str
+    nonce: str
+}
+
+priv fn discard(path: str) needs { std.sys.Fs } {
+    if path.is_empty() { return }
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn Prepared.release(move p: Prepared) needs { std.sys.Fs } {
+    let Prepared { source, temporary, lock, nonce } = p
+    // Only a lock still owned by this acquisition is removed.
+    if owns_lock(lock, nonce) { drop_tree(lock) }
+    discard(temporary)
+}
+
+/// The source bytes and the lock are still the prepared ones.
+pub fn Prepared.verify(p: Prepared) needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    if p.temporary.is_empty() { fail cn.server.subagent_depth.document.conflict("OpenCode configuration preparation is closed") }
+    assert_unchanged(p.source)?
+    if !owns_lock(p.lock, p.nonce) { fail held_elsewhere() }
+}
+
+/// Verifies, then renames over the destination. The lock stays held until `release`. A caller with
+/// its own guard runs `verify`, the guard, then this.
+pub fn Prepared.publish(mut p: Prepared) needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    p.verify()?
+    std.sys.Fs.rename(p.temporary, p.source.write) catch {
+        std.sys.IoError { kind, .. } => fail (if kind is .IsDir | .NotDir | .Exists | .NotEmpty { changed() } else { unreplaceable() }),
+    }
+    p.temporary = ""
+}
+
+priv fn write_temporary(path: str, contents: str, mode: u32) needs { std.sys.Fs }
+    fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    errdefer discard(path)
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, contents)?
+    std.sys.Fs.sync(fd, .Stable)?
+    // The umask does not narrow the source's mode.
+    std.sys.set_file_mode(fd, mode)?
+}
+
+/// `replaceHostDocument` up to the rename: temporary file, lock, unchanged-source checks.
+pub fn prepare(d: cn.server.subagent_depth.document.Document, updated: str) -> Prepared
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    if updated.len() > MAX { fail too_large() }
+    let temporary = "${d.write}.${std.os.current_pid()}.${hex(8)?}.tmp"
+    let nonce = hex(16)?
+    try { std.sys.Fs.make_dir_all(cn.server.subagent_depth.node_path.Style.host().dirname(d.write))? } catch {
+        std.sys.IoError { .. } => fail unreplaceable(),
+    }
+    if d.exists {
+        // No write bit at all (0o222).
+        if d.mode & 146 == 0 { fail refused("OpenCode configuration is read-only") }
+        if !std.os.windows() {
+            try { std.sys.Fs.close_quiet(std.sys.Fs.open(d.write, .WriteOnly)?) } catch {
+                std.sys.IoError { .. } => fail unreplaceable(),
+            }
+        }
+    }
+    try { write_temporary(temporary, updated, d.mode & 511)? } catch {
+        std.sys.IoError { .. } => fail unreplaceable(),
+    }
+    errdefer discard(temporary)
+    let lock = acquire(d.write, nonce)?
+    let prepared = Prepared { source: d.clone(), temporary: temporary.clone(), lock, nonce }
+    try { prepared.verify()? } catch {
+        cn.server.subagent_depth.document.DocError.Invalid(m) => {
+            prepared.release()
+            fail cn.server.subagent_depth.document.invalid(m)
+        }
+        cn.server.subagent_depth.document.DocError.Conflict(m) => {
+            prepared.release()
+            fail cn.server.subagent_depth.document.conflict(m)
+        }
+        cn.server.subagent_depth.document.DocError.Filesystem(m) => {
+            prepared.release()
+            fail refused(m)
+        }
+        cn.server.subagent_depth.document.DocError.Plain => {
+            prepared.release()
+            fail cn.server.subagent_depth.document.DocError.Plain
+        }
+    }
+    prepared
+}
+
+/// Temporary file, lock, unchanged-source checks, then one rename.
+pub fn replace(d: cn.server.subagent_depth.document.Document, updated: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.document.DocError } {
+    let prepared = prepare(d, updated)?
+    defer prepared.release()
+    prepared.publish()?
+}

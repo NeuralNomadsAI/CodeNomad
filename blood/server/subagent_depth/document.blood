@@ -1,0 +1,542 @@
+/// `native-setting-document.ts` and the document half of `plugin-control-document.ts`: one known
+/// setting path edited in place, comments and foreign properties kept, results parse-checked.
+namespace cn.server.subagent_depth.document
+
+const BOM: str = "\u{feff}"
+
+pub struct Document {
+    pub requested: str
+    pub write: str
+    pub exists: bool
+    pub mode: u32
+    /// Without the byte order mark.
+    pub text: str
+    pub bom: bool
+}
+
+/// `PluginControlDocumentError` kinds; `Plain` is any other thrown `Error` (route: generic 503).
+@derive(Eq, Show)
+pub enum DocError {
+    Invalid(str)
+    Conflict(str)
+    Filesystem(str)
+    Plain
+}
+
+pub fn invalid(message: str) -> DocError { .Invalid(message.clone()) }
+pub fn conflict(message: str) -> DocError { .Conflict(message.clone()) }
+pub fn filesystem(message: str) -> DocError { .Filesystem(message.clone()) }
+
+/// `readPluginControlDocument` after loading: UTF-8, BOM, JSONC object, `plugins` shape.
+pub fn decode(requested: str, write: str, exists: bool, mode: u32, contents: [u8]) -> Document fails { DocError } {
+    let text = std.text.from_utf8_slice(contents) catch {
+        std.Malformed { .. } => fail invalid("OpenCode configuration is not valid UTF-8"),
+    }
+    let bom = text.starts_with(BOM)
+    if bom { text = text[BOM.len()..].clone() }
+    let tree = cn.server.subagent_depth.jsonc.parse_tree(text, true)
+    let .Some(root) = tree.root else { fail invalid("OpenCode configuration is malformed") }
+    if tree.errors > 0 || !(tree.nodes[root].kind is .Object) { fail invalid("OpenCode configuration is malformed") }
+    let plugins: u64 = 0
+    for p in tree.nodes[root].children {
+        if tree.key_of(p) is .Some(name) && name == "plugins" { plugins += 1 }
+    }
+    if plugins > 1 { fail invalid("OpenCode configuration has duplicate plugins keys") }
+    let value = tree.value(root)
+    if value.get_view("plugins") is .Some(entries) {
+        if !entries.is_array() { fail invalid("OpenCode plugins must be an array") }
+        for i in 0..entries.len() {
+            let .Some(entry) = entries.at_view(i) else { continue }
+            if entry.is_str() {
+                let source = entry.as_str() ?? ""
+                if source.is_empty() || source == "-" { fail invalid("OpenCode plugin entry is invalid") }
+            } else if entry.is_object() {
+                let named = if entry.get_view("package") is .Some(p) { (p.as_str() ?? "") != "" } else { false }
+                if !named { fail invalid("OpenCode plugin source is invalid") }
+                if entry.get_view("options") is .Some(options) && !options.is_object() {
+                    fail invalid("OpenCode plugin options must be an object")
+                }
+            } else {
+                fail invalid("OpenCode plugin source is invalid")
+            }
+        }
+    }
+    Document { requested: requested.clone(), write: write.clone(), exists, mode, text, bom }
+}
+
+/// `nativeSettingExpectation`: SHA-256 of the reference's JSON tuple.
+pub fn expectation(d: Document) -> str {
+    let tuple = std.bytes.Bytes.new()
+    tuple.push_byte('[')
+    std.json.push_str(mut tuple, d.requested)
+    tuple.push_byte(',')
+    std.json.push_str(mut tuple, d.write)
+    tuple.push_str(if d.exists { ",true," } else { ",false," })
+    tuple.push_u64(d.mode.to_u64())
+    tuple.push_str(if d.bom { ",true," } else { ",false," })
+    std.json.push_str(mut tuple, d.text)
+    tuple.push_byte(']')
+    std.enc.hex_str(std.crypto.sha256(tuple.view_of()))
+}
+
+/// The bytes of the file.
+pub fn full(d: Document) -> str {
+    let out = if d.bom { BOM.clone() } else { "" }
+    out.push(d.text)
+    out
+}
+
+/// `${BOM}${updated}${updated.endsWith("\n") ? "" : eol}` with the document's own line ending.
+priv fn finish(d: Document, move updated: str) -> str {
+    if !updated.ends_with("\n") { updated.push(cn.server.subagent_depth.jsonc.eol_of(d.text)) }
+    if !d.bom { return updated }
+    let out = BOM.clone()
+    out.push(updated)
+    out
+}
+
+/// `withEditedText`: the document holding a full edit result.
+pub fn with_text(d: Document, text: str) -> Document {
+    let next = d.clone()
+    next.text = if d.bom && text.starts_with(BOM) { text[BOM.len()..].clone() } else { text.clone() }
+    next
+}
+
+priv fn tree_of(d: Document) -> cn.server.subagent_depth.jsonc.Tree {
+    cn.server.subagent_depth.jsonc.parse_tree(d.text, true)
+}
+
+priv fn members(tree: cn.server.subagent_depth.jsonc.Tree, node: u64, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in tree.nodes[node].children {
+        if tree.key_of(p) is .Some(name) && name == key { out.push(p) }
+    }
+    out
+}
+
+priv fn node_text(d: Document, tree: cn.server.subagent_depth.jsonc.Tree, node: u64) -> str {
+    cn.server.subagent_depth.jsonc.slice(d.text, tree.nodes[node].offset, tree.end(node))
+}
+
+/// The value at `keys`, `.None` when absent.
+pub fn read(d: Document, keys: [str]) -> Option<std.json.Value> fails { DocError } {
+    let tree = tree_of(d)
+    let node = tree.root
+    for key in keys {
+        let .Some(n) = node else { return .None }
+        if !(tree.nodes[n].kind is .Object) { fail invalid("OpenCode setting parent must be an object") }
+        let found = members(tree, n, key)
+        if found.len() > 1 { fail invalid("OpenCode setting has duplicate keys") }
+        node = .None
+        if found.len() == 1 && tree.nodes[found[0]].children.len() > 1 {
+            node = .Some(tree.nodes[found[0]].children[1])
+        }
+    }
+    let .Some(n) = node else { return .None }
+    let parsed = cn.server.subagent_depth.jsonc.parse(node_text(d, tree, n), false)
+    parsed.value.clone()
+}
+
+priv fn inherited_marker(field: str) -> str { "/* CodeNomad: inherited $field */ " }
+
+pub fn mark_inherited(mut d: Document, field: str) fails { DocError } {
+    let tree = tree_of(d)
+    let .Some(node) = tree.find(tree.root, cn.server.subagent_depth.jsonc.keys(["experimental", field.clone()])) else {
+        fail DocError.Plain
+    }
+    let at = tree.nodes[node].offset.to_u64()
+    let text = d.text[..at].clone()
+    text.push(inherited_marker(field))
+    text.push(d.text[at..])
+    d.text = text
+}
+
+/// Where the marker before `experimental.field` starts and ends.
+priv fn marker_range(text: str, field: str) -> Option<(u64, u64)> {
+    let marker = inherited_marker(field)
+    if !text.contains(marker) { return .None }
+    let tree = cn.server.subagent_depth.jsonc.parse_tree(text, true)
+    let .Some(node) = tree.find(tree.root, cn.server.subagent_depth.jsonc.keys(["experimental", field.clone()])) else {
+        return .None
+    }
+    let at = tree.nodes[node].offset.to_u64()
+    if !text[..at].ends_with(marker) { return .None }
+    .Some((at - marker.len(), at))
+}
+
+/// The document without a marked copy of an inherited `true`.
+pub fn remove_inherited(d: Document, field: str) -> Option<Document> fails { DocError } {
+    if marker_range(d.text, field).is_none() { return .None }
+    let .Some(value) = read(d, ["experimental", field.clone()])? else { return .None }
+    if value.as_bool() != .Some(true) { return .None }
+    let .Some(text) = remove_property(d, ["experimental", field.clone()])? else { return .None }
+    .Some(with_text(d, text))
+}
+
+/// The full text with `keys` set to `value` (`.None` removes it).
+pub fn edit_setting(d: Document, keys: [str], move value: Option<std.json.Value>) -> str fails { DocError } {
+    let existing = read(d, keys)?
+    let indent = cn.server.subagent_depth.jsonc.first_indent(d.text) ?? "  "
+    let options = cn.server.subagent_depth.jsonc.Formatting {
+        eol: cn.server.subagent_depth.jsonc.eol_of(d.text),
+        insert_spaces: !indent.contains("\t"),
+        tab_size: indent.len(),
+    }
+    let edits = cn.server.subagent_depth.jsonc.modify(d.text, cn.server.subagent_depth.jsonc.keys(keys), value, options) catch {
+        cn.server.subagent_depth.jsonc.Unmodifiable {} => fail DocError.Plain,
+    }
+    let .Some(updated) = cn.server.subagent_depth.jsonc.apply_edits(d.text, edits) else { fail DocError.Plain }
+    // An explicit write (including Images) takes ownership even when the value is unchanged.
+    if existing.is_some() && keys.len() == 2 && keys[0] == "experimental" && (keys[1] == "media_blob" || keys[1] == "automations") {
+        if marker_range(updated, keys[1]) is .Some(range) {
+            let (from, to) = range
+            let cut = updated[..from].clone()
+            cut.push(updated[to..])
+            updated = cut
+        }
+    }
+    finish(d, move updated)
+}
+
+/// The line break ending the line at `offset` when only whitespace and comments precede it.
+priv fn line_break(text: str, offset: i64) -> Option<i64> {
+    let s = cn.server.subagent_depth.jsonc.Scanner {}
+    s.set_position(if offset < 0 { 0 } else { offset.to_u64() })
+    let kind = s.scan(text)
+    while kind != .Eof && kind.trivia() {
+        if kind is .LineBreak { return .Some(s.offset.to_i64()) }
+        kind = s.scan(text)
+    }
+    .None
+}
+
+priv fn line_start(text: str, offset: i64) -> i64 {
+    // `text.lastIndexOf("\n", offset - 1) + 1`; a negative position searches index 0 only.
+    if text.is_empty() { return 0 }
+    let i = std.num.min(if offset > 1 { (offset - 1).to_u64() } else { 0 }, text.len() - 1)
+    loop {
+        if text.byte(i) == '\n' { return i.to_i64() + 1 }
+        if i == 0 { return 0 }
+        i -= 1
+    }
+}
+
+priv fn indentation(text: str, offset: i64) -> str {
+    let from = line_start(text, offset).to_u64()
+    let to = from
+    while to < text.len() && (text.byte(to) == ' ' || text.byte(to) == '\t') { to += 1 }
+    text[from..to].clone()
+}
+
+priv fn child(value: std.json.Value, key: str) -> std.json.Value {
+    if value.get_view(key) is .Some(found) { return found.to_owned() }
+    .Null
+}
+
+priv fn element(value: std.json.Value, i: u64) -> std.json.Value {
+    if value.at_view(i) is .Some(found) { return found.to_owned() }
+    .Null
+}
+
+priv fn listed(items: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for i in 0..items.len() { out.push(element(items, i)) }
+    out
+}
+
+priv fn list_of(move items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for item in move items { std.buf.push(mut out, item) }
+    .List { items: out }
+}
+
+/// `value` with `item` appended to the list at `path`, or set as `name` of the object there.
+priv fn appended(value: std.json.Value, path: [str], name: Option<str>, item: std.json.Value) -> std.json.Value fails { DocError } {
+    if path.is_empty() {
+        if name is .Some(member) {
+            if !value.is_object() { fail DocError.Plain }
+            let next = value.clone()
+            cn.server.settings.put(mut next, member, item.clone())
+            return next
+        }
+        if !value.is_array() { fail DocError.Plain }
+        let items = listed(value)
+        items.push(item.clone())
+        return list_of(move items)
+    }
+    if !value.is_object() || !cn.server.settings.has(value, path[0]) { fail DocError.Plain }
+    let next = value.clone()
+    cn.server.settings.put(mut next, path[0], appended(child(value, path[0]), path[1..], name, item)?)
+    next
+}
+
+priv fn rendered(value: std.json.Value, comment: Option<str>, name: Option<str>, unit: str, eol: str, base: str) -> str {
+    let text = cn.server.subagent_depth.jsonc.stringify(value, unit)
+    let lines: Vec<str> = []
+    for line in text.split("\n") { lines.push(line.clone()) }
+    if comment is .Some(c) && lines.len() > 2 && lines[0] == "{" {
+        let note = unit.clone()
+        note.push("// ")
+        note.push(c)
+        lines.insert(1, note) ?? ()
+    }
+    let out = ""
+    if name is .Some(n) {
+        out = cn.server.subagent_depth.jsonc.stringify(.Str { value: n.clone() }, "")
+        out.push(": ")
+    }
+    for i in 0..lines.len() {
+        if i > 0 {
+            out.push(eol)
+            out.push(base)
+        }
+        out.push(lines[i])
+    }
+    out
+}
+
+/// `appendNativeSetting` (no `name`) and `appendNativeProperty`.
+pub fn append(d: Document, keys: [str], value: std.json.Value, comment: Option<str>, name: Option<str>) -> str fails { DocError } {
+    let .Some(container) = read(d, keys)? else {
+        let empty: std.json.Value = if name.is_none() { .List { items: std.buf.new<std.json.Value>() } }
+            else { .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() } }
+        let created = edit_setting(d, keys, .Some(move empty))?
+        return append(with_text(d, created), keys, value, comment, name)?
+    }
+    if name.is_none() && !container.is_array() { fail invalid("OpenCode setting must be a list") }
+    if name.is_some() && !container.is_object() { fail invalid("OpenCode setting must be an object") }
+    if name is .Some(n) && cn.server.settings.has(container, n) { fail invalid("OpenCode setting already exists") }
+    let eol = cn.server.subagent_depth.jsonc.eol_of(d.text)
+    let unit = cn.server.subagent_depth.jsonc.first_indent(d.text) ?? "  "
+    let tree = tree_of(d)
+    let .Some(node) = tree.find(tree.root, cn.server.subagent_depth.jsonc.keys(keys)) else { fail DocError.Plain }
+    let edits: Vec<cn.server.subagent_depth.jsonc.Edit> = []
+    let count = tree.nodes[node].children.len()
+    if count > 0 {
+        let last = tree.nodes[node].children[count - 1]
+        let last_offset = tree.nodes[last].offset
+        let base = indentation(d.text, last_offset)
+        let end = tree.end(last)
+        let (following, comma) = cn.server.subagent_depth.jsonc.next_token(d.text, end)
+        let trailing = following == .Comma
+        let after = if trailing { comma + 1 } else { end }
+        let alone = cn.server.subagent_depth.jsonc.slice(d.text, line_start(d.text, last_offset), last_offset) == base
+        let at: Option<i64> = .None
+        if alone { at = line_break(d.text, after) }
+        let item = rendered(value, comment, name, unit, eol, base)
+        if trailing { item.push(",") }
+        if at is .Some(line) {
+            if !trailing { edits.push(cn.server.subagent_depth.jsonc.edit(end, 0, ",")) }
+            let added = eol.clone()
+            added.push(base)
+            added.push(item)
+            edits.push(cn.server.subagent_depth.jsonc.edit(line, 0, added))
+        } else {
+            let added = if trailing { " " } else { ", " }
+            added.push(item)
+            edits.push(cn.server.subagent_depth.jsonc.edit(after, 0, added))
+        }
+    } else {
+        let base = indentation(d.text, tree.nodes[node].offset)
+        let inner = base.clone()
+        inner.push(unit)
+        let added = eol.clone()
+        added.push(inner)
+        added.push(rendered(value, comment, name, unit, eol, inner))
+        added.push(eol)
+        added.push(base)
+        edits.push(cn.server.subagent_depth.jsonc.edit(tree.nodes[node].offset + 1, 0, added))
+    }
+    let .Some(updated) = cn.server.subagent_depth.jsonc.apply_edits(d.text, edits) else { fail DocError.Plain }
+    let before = cn.server.subagent_depth.jsonc.parse(d.text, true)
+    let .Some(original) = before.value else { fail DocError.Plain }
+    let expected = appended(original, keys, name, value)?
+    let result = cn.server.subagent_depth.jsonc.parse(updated, true)
+    let same = if result.value is .Some(actual) { cn.server.settings.same(actual, expected) } else { false }
+    if result.errors || !same { fail invalid("OpenCode setting could not be appended") }
+    finish(d, move updated)
+}
+
+/// `value` without the member at `path`; where the reference would throw, fails.
+priv fn without(value: std.json.Value, path: [cn.server.subagent_depth.jsonc.Seg]) -> std.json.Value fails { DocError } {
+    if path.len() == 1 {
+        match path[0] {
+            .Index(i) => {
+                if !value.is_array() { fail DocError.Plain }
+                let items = listed(value)
+                if i >= 0 && i.to_u64() < items.len() { let _ = try items.remove(i.to_u64()) }
+                return list_of(move items)
+            }
+            .Key(k) => {
+                let next = value.clone()
+                if value.is_object() { cn.server.settings.remove(mut next, k) }
+                return next
+            }
+        }
+    }
+    match path[0] {
+        .Key(k) => {
+            if !value.is_object() || !cn.server.settings.has(value, k) { fail DocError.Plain }
+            let next = value.clone()
+            cn.server.settings.put(mut next, k, without(child(value, k), path[1..])?)
+            next
+        }
+        .Index(i) => {
+            if !value.is_array() || i < 0 || i.to_u64() >= value.len() { fail DocError.Plain }
+            let items = listed(value)
+            let replaced = without(element(value, i.to_u64()), path[1..])?
+            items[i.to_u64()] = replaced
+            list_of(move items)
+        }
+    }
+}
+
+/// The edited text when it parses without errors to the original value minus `path`.
+priv fn removal(d: Document, edits: [cn.server.subagent_depth.jsonc.Edit], path: [cn.server.subagent_depth.jsonc.Seg])
+    -> Option<str> fails { DocError } {
+    let .Some(updated) = cn.server.subagent_depth.jsonc.apply_edits(d.text, edits) else { fail DocError.Plain }
+    let result = cn.server.subagent_depth.jsonc.parse(updated, true)
+    let before = cn.server.subagent_depth.jsonc.parse(d.text, true)
+    let .Some(original) = before.value else { fail DocError.Plain }
+    let expected = without(original, path)?
+    let same = if result.value is .Some(actual) { cn.server.settings.same(actual, expected) } else { false }
+    if result.errors || !same { return .None }
+    .Some(finish(d, move updated))
+}
+
+priv fn comma_near(text: str, tree: cn.server.subagent_depth.jsonc.Tree, items: [u64], index: u64) -> Option<i64> {
+    let (following, at) = cn.server.subagent_depth.jsonc.next_token(text, tree.end(items[index]))
+    if following == .Comma { return .Some(at) }
+    if index == 0 { return .None }
+    let (previous, before) = cn.server.subagent_depth.jsonc.next_token(text, tree.end(items[index - 1]))
+    if previous == .Comma { .Some(before) } else { .None }
+}
+
+priv fn blank_at(text: str, i: i64) -> bool {
+    i >= 0 && i.to_u64() < text.len() && (text.byte(i.to_u64()) == ' ' || text.byte(i.to_u64()) == '\t')
+}
+
+priv fn byte_is(text: str, i: i64, c: u8) -> bool { i >= 0 && i.to_u64() < text.len() && text.byte(i.to_u64()) == c }
+
+priv fn remove_line(d: Document, start: i64, end: i64, content: str, comma: Option<i64>,
+    path: [cn.server.subagent_depth.jsonc.Seg]) -> Option<str> fails { DocError } {
+    let ls = start
+    while ls > 0 && blank_at(d.text, ls - 1) { ls -= 1 }
+    let starts: Vec<i64> = []
+    if content.is_empty() && byte_is(d.text, ls - 1, '\n') {
+        starts.push(ls - (if byte_is(d.text, ls - 2, '\r') { 2 } else { 1 }))
+    }
+    starts.push(start)
+    for offset in starts {
+        let edits: Vec<cn.server.subagent_depth.jsonc.Edit> = [cn.server.subagent_depth.jsonc.edit(offset, end - offset, content.clone())]
+        if comma is .Some(c) { edits.push(cn.server.subagent_depth.jsonc.edit(c, 1, "")) }
+        if removal(d, edits, path)? is .Some(updated) { return .Some(updated.clone()) }
+    }
+    .None
+}
+
+priv fn only_blanks(s: str) -> bool {
+    for c in s.chars() {
+        let u: u32 = c
+        if !cn.server.subagent_depth.jsonc.js_space(u) && u != ',' { return false }
+    }
+    true
+}
+
+priv fn remove_member(d: Document, tree: cn.server.subagent_depth.jsonc.Tree, items: [u64], index: u64,
+    path: [cn.server.subagent_depth.jsonc.Seg]) -> Option<str> fails { DocError } {
+    if index >= items.len() { fail DocError.Plain }
+    let member = items[index]
+    let offset = tree.nodes[member].offset
+    let end = tree.end(member)
+    if items.len() == 1 && tree.nodes[member].parent is .Some(container) {
+        let from = tree.nodes[container].offset + 1
+        let to = tree.nodes[container].offset + tree.nodes[container].length - 1
+        if only_blanks(cn.server.subagent_depth.jsonc.slice(d.text, from, offset))
+            && only_blanks(cn.server.subagent_depth.jsonc.slice(d.text, end, to)) {
+            let whole = cn.server.subagent_depth.jsonc.edit(from, tree.nodes[container].length - 2, "")
+            if removal(d, [whole], path)? is .Some(collapsed) { return .Some(collapsed.clone()) }
+        }
+    }
+    remove_line(d, offset, end, "", comma_near(d.text, tree, items, index), path)?
+}
+
+pub fn remove_list_element(d: Document, keys: [str], index: u64) -> Option<str> fails { DocError } {
+    let .Some(list) = read(d, keys)? else { return .None }
+    if !list.is_array() || index >= list.len() { return .None }
+    let tree = tree_of(d)
+    let path = cn.server.subagent_depth.jsonc.keys(keys)
+    let .Some(node) = tree.find(tree.root, path) else { fail DocError.Plain }
+    path.push(cn.server.subagent_depth.jsonc.Seg.Index(index.to_i64()))
+    let items: Vec<u64> = tree.nodes[node].children.clone()
+    remove_member(d, tree, items, index, path)?
+}
+
+/// The members of the parent of `keys` and the index of its last key.
+priv fn member_of(tree: cn.server.subagent_depth.jsonc.Tree, keys: [str]) -> (Vec<u64>, u64) fails { DocError } {
+    if keys.is_empty() { fail DocError.Plain }
+    let last = keys.len() - 1
+    let parent = tree.root
+    if last > 0 { parent = tree.find(tree.root, cn.server.subagent_depth.jsonc.keys(keys[..last])) }
+    let .Some(node) = parent else { fail DocError.Plain }
+    let items: Vec<u64> = tree.nodes[node].children.clone()
+    for i in 0..items.len() {
+        if tree.key_of(items[i]) is .Some(name) && name == keys[last] { return (move items, i) }
+    }
+    fail DocError.Plain
+}
+
+pub fn remove_property(d: Document, keys: [str]) -> Option<str> fails { DocError } {
+    if read(d, keys)?.is_none() { return .None }
+    let tree = tree_of(d)
+    let (items, index) = member_of(tree, keys)?
+    remove_member(d, tree, items, index, cn.server.subagent_depth.jsonc.keys(keys))?
+}
+
+/// Removes an emptied container, keeping the comments it held.
+priv fn remove_container(d: Document, keys: [str]) -> Option<str> fails { DocError } {
+    let tree = tree_of(d)
+    let (items, index) = member_of(tree, keys)?
+    let property = items[index]
+    if tree.nodes[property].children.len() < 2 { fail DocError.Plain }
+    let node = tree.nodes[property].children[1]
+    let start = tree.nodes[node].offset
+    let stop = tree.end(node)
+    let s = cn.server.subagent_depth.jsonc.Scanner {}
+    s.set_position(if start < 0 { 0 } else { start.to_u64() })
+    let comments = ""
+    let kind = s.scan(d.text)
+    while kind != .Eof && s.offset.to_i64() < stop {
+        if kind is .LineComment | .BlockComment {
+            let source = cn.server.subagent_depth.jsonc.slice(d.text, s.offset.to_i64(), s.pos.to_i64())
+            if !comments.is_empty() { comments.push(" ") }
+            if kind is .LineComment {
+                comments.push("/*")
+                let body: str = source[std.num.min(2, source.len())..].clone()
+                let safe = body.replace("*/", "* /")
+                comments.push(safe)
+                comments.push(" */")
+            } else {
+                comments.push(source)
+            }
+        }
+        kind = s.scan(d.text)
+    }
+    remove_line(d, tree.nodes[property].offset, tree.end(property), comments, comma_near(d.text, tree, items, index),
+        cn.server.subagent_depth.jsonc.keys(keys))?
+}
+
+pub fn no_properties(v: std.json.Value) -> bool { v.is_object() && v.len() == 0 }
+
+/// `removeEmptyNativeObject`: `removable` decides on the object's value.
+pub fn remove_empty_object(d: Document, keys: [str], removable: std.json.Value -> bool) -> Option<str> fails { DocError } {
+    let .Some(value) = read(d, keys)? else { return .None }
+    if !value.is_object() || !removable(value) { return .None }
+    remove_container(d, keys)?
+}
+
+pub fn remove_empty_list(d: Document, keys: [str]) -> Option<str> fails { DocError } {
+    let .Some(value) = read(d, keys)? else { return .None }
+    if !value.is_array() || value.len() != 0 { return .None }
+    remove_container(d, keys)?
+}

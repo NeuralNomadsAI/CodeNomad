@@ -1,0 +1,326 @@
+/// jsonc-parser 3.3.1 `modify` (`setProperty` with formatting), `format` and `applyEdits`.
+namespace cn.server.subagent_depth.jsonc
+
+pub struct Edit {
+    pub offset: i64
+    pub length: i64
+    pub content: str
+}
+
+pub fn edit(offset: i64, length: i64, move content: str) -> Edit { Edit { offset, length, content } }
+
+priv fn apply_one(text: str, e: Edit) -> str {
+    let out = slice(text, 0, e.offset)
+    out.push(e.content)
+    out.push(slice(text, e.offset + e.length, text.len().to_i64()))
+    out
+}
+
+/// `applyEdits`; `.None` for overlapping edits (the reference throws).
+pub fn apply_edits(text: str, edits: [Edit]) -> Option<str> {
+    let order: Vec<u64> = [i for i in 0..edits.len()]
+    order.sort_by { a, b =>
+        match edits[a].offset.cmp(edits[b].offset) {
+            Ordering.Equal => match edits[a].length.cmp(edits[b].length) {
+                Ordering.Equal => a.cmp(b),
+                o => o,
+            },
+            o => o,
+        }
+    }
+    let out = text.clone()
+    let last = text.len().to_i64()
+    let i = order.len()
+    while i > 0 {
+        i -= 1
+        let at = order[i]
+        if edits[at].offset + edits[at].length > last { return .None }
+        out = apply_one(out, edits[at])
+        last = edits[at].offset
+    }
+    .Some(out)
+}
+
+pub struct Formatting {
+    pub eol: str
+    pub insert_spaces: bool
+    pub tab_size: u64
+}
+
+/// `'\r\n'.indexOf(text.charAt(offset))`: out of range reads "" and matches.
+priv fn is_eol(text: str, offset: i64) -> bool {
+    offset < 0 || offset.to_u64() >= text.len() || text.byte(offset.to_u64()) == '\n' || text.byte(offset.to_u64()) == '\r'
+}
+
+priv struct Window {
+    start: i64
+    end: i64
+}
+
+priv fn add(mut edits: Vec<Edit>, document: str, range: Window, has_error: bool, move content: str, start: i64, end: i64) {
+    if !has_error && start < range.end && end > range.start && slice(document, start, end) != content {
+        edits.push(Edit { offset: start, length: end - start, content })
+    }
+}
+
+priv struct Gap {
+    breaks: bool = false
+    has_error: bool = false
+}
+
+priv fn format_scan(mut s: Scanner, t: [u8], mut gap: Gap) -> Kind {
+    let token = s.scan(t)
+    gap.breaks = false
+    while token is .Trivia | .LineBreak {
+        if token is .LineBreak { gap.breaks = true }
+        token = s.scan(t)
+    }
+    gap.has_error = token is .Unknown || s.error != 0
+    token
+}
+
+priv fn new_lines(eol: str, indent: str, levels: i64) -> str {
+    // jsonc-parser's line cache holds 200 entries: index 200 reads `undefined`.
+    if indent.len().to_i64() * levels == 200 { return "undefined" }
+    let out = eol.clone()
+    for _ in 0..(if levels > 0 { levels.to_u64() } else { 0 }) { out.push(indent) }
+    out
+}
+
+priv fn format(document: str, offset: i64, length: i64, options: Formatting) -> Vec<Edit> {
+    let range = Window { start: offset, end: offset + length }
+    let start = range.start
+    while start > 0 && !is_eol(document, start - 1) { start -= 1 }
+    let end_offset = range.end
+    while end_offset < document.len().to_i64() && !is_eol(document, end_offset) { end_offset += 1 }
+    let text = slice(document, start, end_offset)
+    let tab = if options.tab_size == 0 { 4 } else { options.tab_size }
+    let chars: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == ' ' { chars += 1 } else if c == '\t' { chars += tab } else { break }
+    }
+    let initial = (chars / tab).to_i64()
+    let eol = options.eol.clone()
+    for i in 0..document.len() {
+        let c = document.byte(i)
+        if c == '\n' || c == '\r' {
+            eol = if c == '\n' { "\n" } else if i + 1 < document.len() && document.byte(i + 1) == '\n' { "\r\n" } else { "\r" }
+            break
+        }
+    }
+    let indent = if options.insert_spaces { " ".repeat(tab) } else { "\t" }
+    let level: i64 = 0
+    let gap = Gap {}
+    let t = std.bytes.of_str(text)
+    let scanner = Scanner {}
+    let edits: Vec<Edit> = []
+    let base = start
+    let first = format_scan(mut scanner, t, mut gap)
+    if first != .Eof {
+        let token_start = scanner.offset.to_i64() + base
+        add(mut edits, document, range, gap.has_error, indent.repeat(initial.to_u64()), base, token_start)
+    }
+    while first != .Eof {
+        let first_end = scanner.pos.to_i64() + base
+        let second = format_scan(mut scanner, t, mut gap)
+        let replace = ""
+        let needs_break = false
+        while !gap.breaks && second is .LineComment | .BlockComment {
+            let comment_start = scanner.offset.to_i64() + base
+            add(mut edits, document, range, gap.has_error, " ", first_end, comment_start)
+            first_end = scanner.pos.to_i64() + base
+            needs_break = second is .LineComment
+            replace = if needs_break { new_lines(eol, indent, initial + level) } else { "" }
+            second = format_scan(mut scanner, t, mut gap)
+        }
+        if second is .CloseBrace {
+            if !(first is .OpenBrace) {
+                level -= 1
+                replace = new_lines(eol, indent, initial + level)
+            }
+        } else if second is .CloseBracket {
+            if !(first is .OpenBracket) {
+                level -= 1
+                replace = new_lines(eol, indent, initial + level)
+            }
+        } else {
+            match first {
+                .OpenBracket | .OpenBrace => {
+                    level += 1
+                    replace = new_lines(eol, indent, initial + level)
+                }
+                .Comma | .LineComment => replace = new_lines(eol, indent, initial + level),
+                .BlockComment => {
+                    if gap.breaks {
+                        replace = new_lines(eol, indent, initial + level)
+                    } else if !needs_break {
+                        replace = " "
+                    }
+                }
+                .Colon => if !needs_break { replace = " " }
+                .Str => if second is .Colon && !needs_break { replace = "" }
+                .Null | .True | .False | .Num | .CloseBrace | .CloseBracket => {
+                    if second is .LineComment | .BlockComment && !needs_break {
+                        replace = " "
+                    } else if !(second is .Comma | .Eof) {
+                        gap.has_error = true
+                    }
+                }
+                .Unknown => gap.has_error = true,
+                _ => {}
+            }
+            if gap.breaks && second is .LineComment | .BlockComment { replace = new_lines(eol, indent, initial + level) }
+        }
+        if second is .Eof { replace = "" }
+        let second_start = scanner.offset.to_i64() + base
+        add(mut edits, document, range, gap.has_error, move replace, first_end, second_start)
+        first = second
+    }
+    edits
+}
+
+priv fn with_formatting(text: str, e: Edit, options: Formatting) -> Vec<Edit> {
+    let new_text = apply_one(text, e)
+    let begin = e.offset
+    let end = e.offset + e.content.len().to_i64()
+    if e.length == 0 || e.content.is_empty() {
+        while begin > 0 && !is_eol(new_text, begin - 1) { begin -= 1 }
+        while end < new_text.len().to_i64() && !is_eol(new_text, end) { end += 1 }
+    }
+    let edits = format(new_text, begin, end - begin, options)
+    let i = edits.len()
+    while i > 0 {
+        i -= 1
+        new_text = apply_one(new_text, edits[i])
+        begin = std.num.min(begin, edits[i].offset)
+        end = std.num.max(end, edits[i].offset + edits[i].length)
+        end += edits[i].content.len().to_i64() - edits[i].length
+    }
+    let length = text.len().to_i64() - (new_text.len().to_i64() - end) - begin
+    [edit(begin, length, slice(new_text, begin, end))]
+}
+
+/// Where the reference's `modify` throws.
+pub struct Unmodifiable {}
+
+priv fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn joined(move a: str, b: str) -> str {
+    a.push(b)
+    a
+}
+
+/// `modify(text, path, value, { formattingOptions })`.
+pub fn modify(text: str, path: [Seg], move value: Option<std.json.Value>, options: Formatting) -> Vec<Edit> fails { Unmodifiable } {
+    let tree = parse_tree(text, false)
+    let depth = path.len()
+    let parent: Option<u64> = .None
+    let last: Option<u64> = .None
+    while depth > 0 {
+        depth -= 1
+        parent = tree.find(tree.root, path[..depth])
+        last = .Some(depth)
+        if parent.is_some() || value.is_none() { break }
+        let inner = value.take() ?? .Null
+        value = .Some(match path[depth] {
+            .Key(k) => object_of([k.clone()], [move inner]),
+            .Index(_) => {
+                let items = std.buf.new<std.json.Value>()
+                std.buf.push(mut items, inner)
+                std.json.Value.List { items }
+            }
+        })
+    }
+    let .Some(container) = parent else {
+        let .Some(v) = value else { fail Unmodifiable {} }
+        let offset: i64 = 0
+        let length: i64 = 0
+        if tree.root is .Some(root) {
+            offset = tree.nodes[root].offset
+            length = tree.nodes[root].length
+        }
+        return with_formatting(text, edit(offset, length, stringify(v, "")), options)
+    }
+    let .Some(at) = last else { fail Unmodifiable {} }
+    let kind = tree.nodes[container].kind
+    let children: Vec<u64> = tree.nodes[container].children.clone()
+    let p_offset = tree.nodes[container].offset
+    let p_length = tree.nodes[container].length
+    match path[at] {
+        .Key(k) => {
+            if kind != .Object { fail Unmodifiable {} }
+            let existing = tree.find(parent, [Seg.Key(k.clone())])
+            if existing is .Some(node) {
+                let .Some(v) = value else {
+                    let .Some(property) = tree.nodes[node].parent else { fail Unmodifiable {} }
+                    let index = children.len()
+                    for i in 0..children.len() { if children[i] == property { index = i } }
+                    if index == children.len() { fail Unmodifiable {} }
+                    let end = tree.end(property)
+                    let begin = p_offset + 1
+                    if index > 0 {
+                        begin = tree.end(children[index - 1])
+                    } else if children.len() > 1 {
+                        // Comments after the separator belong to the next property.
+                        let (following, comma) = next_token(text, end)
+                        if following != .Comma { fail Unmodifiable {} }
+                        end = comma + 1
+                    }
+                    return with_formatting(text, edit(begin, end - begin, ""), options)
+                }
+                return with_formatting(text, edit(tree.nodes[node].offset, tree.nodes[node].length, stringify(v, "")), options)
+            }
+            let .Some(v) = value else { return [] }
+            let property = joined(joined(quoted(k), ": "), stringify(v, ""))
+            let e = if children.len() > 0 {
+                edit(tree.end(children[children.len() - 1]), 0, joined(",", property))
+            } else {
+                edit(p_offset + 1, 0, property)
+            }
+            with_formatting(text, e, options)
+        }
+        .Index(insert) => {
+            if kind != .Array { fail Unmodifiable {} }
+            let count = children.len()
+            let e = if insert == -1 {
+                let .Some(v) = value else { fail Unmodifiable {} }
+                let item = stringify(v, "")
+                if count > 0 { edit(tree.end(children[count - 1]), 0, joined(",", item)) } else { edit(p_offset + 1, 0, item) }
+            } else if value.is_none() {
+                if insert < 0 || insert.to_u64() >= count { fail Unmodifiable {} }
+                let removed = insert.to_u64()
+                if count == 1 {
+                    edit(p_offset + 1, p_length - 2, "")
+                } else if count - 1 == removed {
+                    let offset = tree.end(children[removed - 1])
+                    // Keeps the one character before `]`.
+                    let kept = text.floor_char_boundary((p_offset + p_length - 2).to_u64()).to_i64()
+                    edit(offset, kept - offset, "")
+                } else {
+                    let from = tree.nodes[children[removed]].offset
+                    edit(from, tree.nodes[children[removed + 1]].offset - from, "")
+                }
+            } else {
+                if insert < 0 { fail Unmodifiable {} }
+                let .Some(v) = value else { fail Unmodifiable {} }
+                let item = stringify(v, "")
+                let index = insert.to_u64()
+                if index < count {
+                    edit(tree.nodes[children[index]].offset, tree.nodes[children[index]].length, item)
+                } else if count == 0 {
+                    edit(p_offset + 1, 0, item)
+                } else if index == 0 {
+                    edit(p_offset + 1, 0, joined(item, ","))
+                } else {
+                    edit(tree.end(children[count - 1]), 0, joined(",", item))
+                }
+            }
+            with_formatting(text, e, options)
+        }
+    }
+}

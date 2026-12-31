@@ -1,0 +1,522 @@
+/// `native-experimental-settings.ts`, `experimental-layers.ts` and `subagent-nesting.ts`.
+/// Entries are the elements of OpenCode's `/api/config` answer.
+namespace cn.server.subagent_depth.rules
+
+pub const MAX_SAFE: f64 = 9007199254740991.0
+
+/// `samePath` of `experimental-layers.ts`.
+pub fn same_layer(a: str, b: str) -> bool { cn.server.subagent_depth.node_path.Style.of(a).same(a, b) }
+
+pub fn path_of(entry: std.json.Value) -> Option<str> { cn.server.settings.text_of(entry, "path") }
+
+pub fn is_type(entry: std.json.Value, kind: str) -> bool { cn.server.settings.text_of(entry, "type") == .Some(kind.clone()) }
+
+/// `entry.type === "document" && entry.info.experimental !== undefined` (a missing `info` throws).
+pub fn experimental_of(entry: std.json.Value) -> Option<std.json.Value> fails { cn.server.subagent_depth.document.DocError } {
+    if !is_type(entry, "document") { return .None }
+    let .Some(info) = entry.get_view("info") else { fail cn.server.subagent_depth.document.DocError.Plain }
+    if info.is_null() { fail cn.server.subagent_depth.document.DocError.Plain }
+    if info.get_view("experimental") is .Some(block) { return .Some(block.to_owned()) }
+    .None
+}
+
+/// A safe integer (`Number.isSafeInteger`).
+pub fn safe_integer(v: std.json.Value) -> Option<f64> {
+    if !v.is_number() { return .None }
+    let .Some(n) = v.as_f64() else { return .None }
+    if std.f64.is_finite(n) && std.f64.trunc(n) == n && n <= MAX_SAFE && n >= 0.0 - MAX_SAFE { .Some(n) } else { .None }
+}
+
+/// The Missions keys of an `experimental` block, validated; `{}` without one.
+pub fn settings(move value: Option<std.json.Value>) -> std.json.Value fails { cn.server.subagent_depth.document.DocError } {
+    let .Some(block) = value else { return cn.server.settings.obj() }
+    if !block.is_object() {
+        fail cn.server.subagent_depth.document.invalid("OpenCode experimental setting must be an object")
+    }
+    let bad = false
+    for key in ["automations", "schedules"] {
+        if block.get_view(key) is .Some(v) && !v.is_bool() { bad = true }
+    }
+    if block.get_view("subagent_depth") is .Some(v) {
+        let whole = if safe_integer(v) is .Some(n) { n >= 0.0 } else { false }
+        if !whole { bad = true }
+    }
+    if bad { fail cn.server.subagent_depth.document.invalid("Invalid Missions experimental setting") }
+    block
+}
+
+/// `block.automations ?? block.schedules`.
+pub fn automation(block: std.json.Value) -> Option<bool> {
+    for key in ["automations", "schedules"] {
+        if block.get_view(key) is .Some(v) && v.as_bool() is .Some(on) { return .Some(on) }
+    }
+    .None
+}
+
+priv fn read_mission(d: cn.server.subagent_depth.document.Document) -> std.json.Value
+    fails { cn.server.subagent_depth.document.DocError } {
+    let block = cn.server.settings.obj()
+    for key in ["automations", "schedules", "subagent_depth"] {
+        if cn.server.subagent_depth.document.read(d, ["experimental", key.clone()])? is .Some(v) {
+            cn.server.settings.put(mut block, key, v.clone())
+        }
+    }
+    settings(.Some(move block))?
+}
+
+/// `nativeExperimentalTargetPosition(...).before`.
+priv fn position(entries: [std.json.Value], target: str, directory: str) -> u64
+    fails { cn.server.subagent_depth.document.DocError } {
+    let p = cn.server.subagent_depth.node_path.Style.of(target)
+    let normal = p.fold(p.normalize(target))
+    let pos: Option<u64> = .None
+    for i in 0..entries.len() {
+        if !is_type(entries[i], "document") { continue }
+        if path_of(entries[i]) is .Some(x) && !x.is_empty() && p.fold(p.normalize(x)) == normal {
+            pos = .Some(i)
+            break
+        }
+    }
+    let parent = p.dirname(target)
+    if pos.is_none() {
+        let wanted = p.fold(p.normalize(parent))
+        for i in 0..entries.len() {
+            if !is_type(entries[i], "directory") { continue }
+            // Node's `path.normalize` throws on a non-string path.
+            let .Some(x) = path_of(entries[i]) else { fail cn.server.subagent_depth.document.DocError.Plain }
+            if p.fold(p.normalize(x)) == wanted {
+                pos = .Some(i)
+                break
+            }
+        }
+    }
+    if pos.is_none() && p.basename(parent) == ".opencode"
+        && p.fold(p.normalize(p.dirname(parent))) == p.fold(p.normalize(directory)) {
+        for i in 0..entries.len() {
+            let .Some(x) = path_of(entries[i]) else { continue }
+            if x.is_empty() { continue }
+            let dir = if is_type(entries[i], "directory") { x.clone() } else { p.dirname(x) }
+            let root = if p.basename(dir) == ".opencode" { p.dirname(dir) } else { dir.clone() }
+            if p.contains(root, directory) { pos = .Some(i + 1) }
+        }
+        if pos.is_none() {
+            for i in 0..entries.len() {
+                if is_type(entries[i], "directory") {
+                    pos = .Some(i + 1)
+                    break
+                }
+            }
+        }
+    }
+    let .Some(found) = pos else {
+        fail cn.server.subagent_depth.document.invalid("OpenCode configuration precedence is unknown")
+    }
+    found
+}
+
+/// `inheritedMissionExperimental`: the validated block OpenCode reads below `target`.
+pub fn inherited(entries: [std.json.Value], target: str, directory: str) -> std.json.Value
+    fails { cn.server.subagent_depth.document.DocError } {
+    let i = std.num.min(position(entries, target, directory)?, entries.len())
+    while i > 0 {
+        i -= 1
+        if experimental_of(entries[i])? is .Some(block) { return settings(.Some(block.clone()))? }
+    }
+    cn.server.settings.obj()
+}
+
+priv fn apply(mut current: cn.server.subagent_depth.document.Document, field: str, move next: Option<std.json.Value>)
+    fails { cn.server.subagent_depth.document.DocError } {
+    let updated = cn.server.subagent_depth.document.edit_setting(current, ["experimental", field.clone()], next)?
+    current = cn.server.subagent_depth.document.with_text(current, updated)
+}
+
+/// The block has a key other than `subagent_depth`.
+priv fn holds_others(block: Option<std.json.Value>) -> bool {
+    let .Some(value) = block else { return false }
+    for key in cn.server.settings.keys_of(value) {
+        if key != "subagent_depth" { return true }
+    }
+    false
+}
+
+priv fn media_on(block: std.json.Value) -> bool {
+    if block.get_view("media_blob") is .Some(v) { return v.as_bool() == .Some(true) }
+    false
+}
+
+/// OpenCode replaces `experimental` as a whole, including on a depth-only edit.
+pub fn edit_depth(d: cn.server.subagent_depth.document.Document, value: Option<f64>, inherited: std.json.Value,
+    exposed: Option<bool>) -> str fails { cn.server.subagent_depth.document.DocError } {
+    let local = read_mission(d)?
+    let current = d.clone()
+    let block = cn.server.subagent_depth.document.read(d, ["experimental"])?
+    if value.is_some() && block.is_none() && exposed == .Some(true) && media_on(inherited) {
+        apply(mut current, "media_blob", .Some(std.json.Value.Bool { value: true }))?
+        cn.server.subagent_depth.document.mark_inherited(mut current, "media_blob")?
+    }
+    let inherit_automations = automation(inherited) == .Some(true)
+    if inherit_automations && automation(local).is_none() && (value.is_some() || holds_others(block)) {
+        apply(mut current, "automations", .Some(std.json.Value.Bool { value: true }))?
+        if value.is_some() && cn.server.settings.has(inherited, "subagent_depth") {
+            cn.server.subagent_depth.document.mark_inherited(mut current, "automations")?
+        }
+    } else if value.is_none() {
+        if cn.server.subagent_depth.document.remove_inherited(d, "automations")? is .Some(stripped) {
+            if without_redundant(stripped, exposed, .Some("subagent_depth"))? is .Some(cleaned) { return cleaned.clone() }
+            if !inherit_automations { current = stripped.clone() }
+        }
+    }
+    if value.is_none() && exposed == .Some(false) {
+        if cn.server.subagent_depth.document.remove_inherited(current, "media_blob")? is .Some(stripped) {
+            current = stripped.clone()
+        }
+    }
+    let next: Option<std.json.Value> = .None
+    if value is .Some(depth) { next = .Some(std.json.Value.from_f64(depth)) }
+    apply(mut current, "subagent_depth", move next)?
+    let emptied = cn.server.subagent_depth.document.remove_empty_object(
+        current, ["experimental"], cn.server.subagent_depth.document.no_properties)?
+    if emptied is .Some(text) { return text.clone() }
+    cn.server.subagent_depth.document.full(current)
+}
+
+/// `withoutRedundantExperimental`.
+pub fn without_redundant(d: cn.server.subagent_depth.document.Document, inherited: Option<bool>, removing: Option<str>)
+    -> Option<str> fails { cn.server.subagent_depth.document.DocError } {
+    let current = d.clone()
+    if inherited.is_some() {
+        if cn.server.subagent_depth.document.remove_inherited(d, "media_blob")? is .Some(stripped) {
+            current = stripped.clone()
+        }
+    }
+    cn.server.subagent_depth.document.remove_empty_object(current, ["experimental"], { value =>
+        let others: Vec<str> = []
+        for key in cn.server.settings.keys_of(value) {
+            if removing != .Some(key.clone()) { others.push(key.clone()) }
+        }
+        let same = if inherited is .Some(on) {
+            if value.get_view("media_blob") is .Some(v) { v.as_bool() == .Some(on) } else { false }
+        } else { false }
+        others.is_empty() || same && others.len() == 1 && others[0] == "media_blob"
+    })?
+}
+
+/// `maskedBy(entries, target, false)`: the lower document whose `experimental` a new one in `target` hides.
+pub fn masked_by(entries: [std.json.Value], target: str) -> Option<u64> {
+    let p = cn.server.subagent_depth.node_path.Style.of(target)
+    let parent = p.dirname(target)
+    let own: Option<u64> = .None
+    let directory: Option<u64> = .None
+    for i in 0..entries.len() {
+        let .Some(x) = path_of(entries[i]) else { continue }
+        if own.is_none() && is_type(entries[i], "document") && same_layer(x, target) { own = .Some(i) }
+        if directory.is_none() && is_type(entries[i], "directory") && same_layer(x, parent) { directory = .Some(i) }
+    }
+    // Entries below `end` are lower than the target.
+    let end = own ?? directory ?? entries.len()
+    let found: Option<u64> = .None
+    for i in 0..end {
+        if !is_type(entries[i], "document") { continue }
+        if entries[i].get_view("info") is .Some(info) && cn.server.settings.has(info, "experimental") { found = .Some(i) }
+    }
+    found
+}
+
+// ---- subagent-nesting.ts ----
+
+pub const AGENT: str = "general"
+const MARKER: str = "Added by CodeNomad with the project subagent depth; Inherit removes it"
+const NAMED: str = "removes it with `"
+
+priv fn block_of(location: u64) -> str { if location == 0 { "agents" } else if location == 1 { "mode" } else { "agent" } }
+
+/// The General blocks OpenCode reads, in precedence order; all but the first are legacy.
+priv fn legacy(location: u64) -> bool { location > 0 }
+
+priv fn permission_key(location: u64) -> str { if legacy(location) { "permission" } else { "permissions" } }
+
+priv fn rule() -> std.json.Value {
+    cn.server.settings.json("{\"action\":\"subagent\",\"resource\":\"*\",\"effect\":\"allow\"}")
+}
+
+priv fn legacy_rule() -> std.json.Value { cn.server.settings.json("{\"*\":\"allow\"}") }
+
+/// JS non-Unicode case-insensitive canonicalization of one code unit.
+priv fn canon(u: u32) -> u32 {
+    if u >= 0xd800 && u <= 0xdfff { return u }
+    let c = std.text.Char(u)
+    let up: u32 = std.text.upper_char(c)
+    if up <= 0xffff && !(u >= 128 && up < 128) { up } else { u }
+}
+
+priv fn units(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 0x10000 {
+            out.push(u)
+        } else {
+            out.push(0xd800 + ((u - 0x10000) >> 10))
+            out.push(0xdc00 + ((u - 0x10000) & 0x3ff))
+        }
+    }
+    out
+}
+
+priv fn glob(value: [u32], pattern: [u32], ignore_case: bool) -> bool {
+    // dp[j]: pattern[..j] matches value[..i]
+    let dp: Vec<bool> = [false for _ in 0..pattern.len() + 1]
+    dp[0] = true
+    for j in 1..pattern.len() + 1 { dp[j] = dp[j - 1] && pattern[j - 1] == '*' }
+    for v in value {
+        let next: Vec<bool> = [false for _ in 0..pattern.len() + 1]
+        for j in 1..pattern.len() + 1 {
+            let p = pattern[j - 1]
+            next[j] = if p == '*' { next[j - 1] || dp[j] } else if p == '?' { dp[j - 1] }
+                else { dp[j - 1] && (v == p || ignore_case && canon(v) == canon(p)) }
+        }
+        dp = next
+    }
+    dp[pattern.len()]
+}
+
+/// OpenCode's whole-value wildcard as the reference reproduces it for display.
+priv fn wildcard(value: str, pattern: str, ignore_case: bool) -> bool {
+    let v = units(value.replace("\\", "/"))
+    let normal = pattern.replace("\\", "/")
+    if normal.ends_with(" *") && glob(v, units(normal[..normal.len() - 2].clone()), ignore_case) { return true }
+    glob(v, units(normal), ignore_case)
+}
+
+priv fn about_subagents(rule: std.json.Value, ignore_case: bool) -> bool {
+    if cn.server.settings.text_of(rule, "action") is .Some(action) { return wildcard("subagent", action, ignore_case) }
+    false
+}
+
+/// The effect of the last rule that applies to General.
+pub fn nesting_effect(rules: [std.json.Value], ignore_case: bool) -> Option<str> {
+    let i = rules.len()
+    while i > 0 {
+        i -= 1
+        if !about_subagents(rules[i], ignore_case) { continue }
+        let .Some(resource) = cn.server.settings.text_of(rules[i], "resource") else { continue }
+        if !wildcard(AGENT, resource, ignore_case) { continue }
+        let effect = cn.server.settings.text_of(rules[i], "effect") ?? ""
+        return if effect == "allow" || effect == "ask" || effect == "deny" { .Some(effect.clone()) } else { .None }
+    }
+    .None
+}
+
+pub fn tool_hidden(rules: [std.json.Value], ignore_case: bool) -> bool {
+    let i = rules.len()
+    while i > 0 {
+        i -= 1
+        if about_subagents(rules[i], ignore_case) {
+            return cn.server.settings.text_of(rules[i], "resource") == .Some("*")
+                && cn.server.settings.text_of(rules[i], "effect") == .Some("deny")
+        }
+    }
+    false
+}
+
+/// One rule CodeNomad added: its block, the member of the permission list or object, and the
+/// outermost container created for it.
+priv struct Owned {
+    location: u64
+    key: str
+    index: u64 = 0
+    created: Option<str>
+}
+
+/// The word of the marker's ``removes it with `name` ``.
+priv fn created_name(source: str) -> Option<str> {
+    let from: u64 = 0
+    while from < source.len() {
+        let .Some(at) = (try source.find_from(NAMED, from)).ok() else { return .None }
+        let start = at + NAMED.len()
+        let end = start
+        while end < source.len() && (std.text.is_ascii_alpha(source.byte(end)) || std.text.is_ascii_digit(source.byte(end)) || source.byte(end) == '_') { end += 1 }
+        if end > start && end < source.len() && source.byte(end) == '`' { return .Some(source[start..end].clone()) }
+        from = at + 1
+    }
+    .None
+}
+
+/// The source of the marked rule at `path`, when it is still exactly CodeNomad's.
+priv fn marked(tree: cn.server.subagent_depth.jsonc.Tree, text: str, path: [cn.server.subagent_depth.jsonc.Seg],
+    expected: std.json.Value) -> Option<str> {
+    let .Some(node) = tree.find(tree.root, path) else { return .None }
+    let source = cn.server.subagent_depth.jsonc.slice(text, tree.nodes[node].offset, tree.end(node))
+    if !source.contains(MARKER) { return .None }
+    let parsed = cn.server.subagent_depth.jsonc.parse(source, true)
+    let same = if parsed.value is .Some(v) { cn.server.settings.same(v, expected) } else { false }
+    if same { .Some(source.clone()) } else { .None }
+}
+
+priv fn owned_rules(d: cn.server.subagent_depth.document.Document) -> Vec<Owned> {
+    let out: Vec<Owned> = []
+    let tree = cn.server.subagent_depth.jsonc.parse_tree(d.text, true)
+    for location in 0..3 {
+        let keys: [str; 3] = [block_of(location), "general", permission_key(location)]
+        let value = cn.server.subagent_depth.document.read(d, keys) catch {
+            cn.server.subagent_depth.document.DocError.Invalid(_) => .None,
+            cn.server.subagent_depth.document.DocError.Conflict(_) => .None,
+            cn.server.subagent_depth.document.DocError.Filesystem(_) => .None,
+            cn.server.subagent_depth.document.DocError.Plain => .None,
+        }
+        let .Some(found) = value else { continue }
+        if legacy(location) {
+            if !found.is_object() { continue }
+            for key in ["subagent", "task"] {
+                let path = cn.server.subagent_depth.jsonc.keys(keys)
+                path.push(cn.server.subagent_depth.jsonc.Seg.Key(key.clone()))
+                if marked(tree, d.text, path, legacy_rule()) is .Some(source) {
+                    out.push(Owned { location, key: key.clone(), created: created_name(source) })
+                }
+            }
+        } else if found.is_array() {
+            for index in 0..found.len() {
+                let path = cn.server.subagent_depth.jsonc.keys(keys)
+                path.push(cn.server.subagent_depth.jsonc.Seg.Index(index.to_i64()))
+                if marked(tree, d.text, path, rule()) is .Some(source) {
+                    out.push(Owned { location, key: "", index, created: created_name(source) })
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The General block OpenCode reads in this document.
+priv fn winning(d: cn.server.subagent_depth.document.Document) -> u64 fails { cn.server.subagent_depth.document.DocError } {
+    for location in 0..3 {
+        if cn.server.subagent_depth.document.read(d, [block_of(location), "general"])?.is_some() { return location }
+    }
+    0
+}
+
+/// The first `length` of the rule's containers, pruned while the outermost created one is not passed.
+priv fn prune(d: cn.server.subagent_depth.document.Document, owned: Owned, move text: str) -> str
+    fails { cn.server.subagent_depth.document.DocError } {
+    let .Some(created) = owned.created else { return text }
+    let containers: [str; 3] = [block_of(owned.location), "general", permission_key(owned.location)]
+    let length: u64 = 3
+    while length > 0 {
+        let current = cn.server.subagent_depth.document.with_text(d, text)
+        let pruned = cn.server.subagent_depth.document.remove_empty_list(current, containers[..length])?
+        if pruned.is_none() {
+            pruned = cn.server.subagent_depth.document.remove_empty_object(
+                current, containers[..length], cn.server.subagent_depth.document.no_properties)?
+        }
+        let .Some(next) = pruned else { break }
+        text = next.clone()
+        if containers[length - 1] == created { break }
+        length -= 1
+    }
+    text
+}
+
+priv fn remove_owned(d: cn.server.subagent_depth.document.Document, owned: Owned) -> Option<str>
+    fails { cn.server.subagent_depth.document.DocError } {
+    let block = block_of(owned.location)
+    let permission = permission_key(owned.location)
+    let removed = if legacy(owned.location) {
+        cn.server.subagent_depth.document.remove_property(d, [move block, "general", move permission, owned.key.clone()])?
+    } else {
+        cn.server.subagent_depth.document.remove_list_element(d, [move block, "general", move permission], owned.index)?
+    }
+    let .Some(text) = removed else { return .None }
+    .Some(prune(d, owned, text.clone())?)
+}
+
+priv fn add_rule(d: cn.server.subagent_depth.document.Document, location: u64) -> Option<str>
+    fails { cn.server.subagent_depth.document.DocError } {
+    let keys: [str; 3] = [block_of(location), "general", permission_key(location)]
+    let marker = MARKER.clone()
+    let created = false
+    for i in 0..3 {
+        if cn.server.subagent_depth.document.read(d, keys[..i + 1])?.is_none() {
+            marker.push(" with `")
+            marker.push(keys[i])
+            marker.push("`")
+            created = true
+            break
+        }
+    }
+    marker.push(".")
+    if !legacy(location) {
+        return .Some(cn.server.subagent_depth.document.append(d, keys, rule(), .Some(marker.clone()), .None)?)
+    }
+    let permission = cn.server.subagent_depth.document.read(d, keys)?
+    let tools = cn.server.subagent_depth.document.read(d, [block_of(location), "general", "tools"])?
+    let taken: Vec<str> = []
+    if permission is .Some(p) {
+        if !p.is_object() { return .None }
+        for key in cn.server.settings.keys_of(p) { taken.push(key.clone()) }
+    }
+    if tools is .Some(t) && t.is_object() {
+        for key in cn.server.settings.keys_of(t) { taken.push(key.clone()) }
+    }
+    for name in ["subagent", "task"] {
+        if !taken.contains(name) {
+            return .Some(cn.server.subagent_depth.document.append(d, keys, legacy_rule(), .Some(marker.clone()), .Some(name.clone()))?)
+        }
+    }
+    .None
+}
+
+priv fn stale_rule(d: cn.server.subagent_depth.document.Document, winner: Option<u64>) -> Option<Owned> {
+    let found = owned_rules(d)
+    for owned in found {
+        if winner != .Some(owned.location) {
+            return .Some(Owned { location: owned.location, key: owned.key.clone(), index: owned.index, created: owned.created.clone() })
+        }
+    }
+    .None
+}
+
+/// `withNestingRule`: CodeNomad's rule in the General block the document uses.
+pub fn with_nesting_rule(d: cn.server.subagent_depth.document.Document) -> Option<str>
+    fails { cn.server.subagent_depth.document.DocError } {
+    let winner = winning(d)?
+    let current = d.clone()
+    while stale_rule(current, .Some(winner)) is .Some(stale) {
+        let .Some(removed) = remove_owned(current, stale)? else { break }
+        current = cn.server.subagent_depth.document.with_text(d, removed)
+    }
+    for owned in owned_rules(current) {
+        if owned.location == winner { return .Some(cn.server.subagent_depth.document.full(current)) }
+    }
+    add_rule(current, winner)?
+}
+
+priv fn skipped(d: cn.server.subagent_depth.document.Document) -> bool fails { cn.server.subagent_depth.document.DocError } {
+    let winner = winning(d)?
+    for owned in owned_rules(d) {
+        if owned.location == winner { return false }
+    }
+    add_rule(d, winner)?.is_none()
+}
+
+pub fn nesting_rule_skipped(d: cn.server.subagent_depth.document.Document) -> bool {
+    skipped(d) catch {
+        cn.server.subagent_depth.document.DocError.Invalid(_) => false,
+        cn.server.subagent_depth.document.DocError.Conflict(_) => false,
+        cn.server.subagent_depth.document.DocError.Filesystem(_) => false,
+        cn.server.subagent_depth.document.DocError.Plain => false,
+    }
+}
+
+/// `withoutNestingRule`: no CodeNomad rule and none of the containers they created.
+pub fn without_nesting_rule(d: cn.server.subagent_depth.document.Document) -> Option<str>
+    fails { cn.server.subagent_depth.document.DocError } {
+    let current = d.clone()
+    let changed = false
+    while stale_rule(current, .None) is .Some(owned) {
+        let .Some(removed) = remove_owned(current, owned)? else { break }
+        current = cn.server.subagent_depth.document.with_text(d, removed)
+        changed = true
+    }
+    if changed { .Some(cn.server.subagent_depth.document.full(current)) } else { .None }
+}

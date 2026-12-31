@@ -1,0 +1,25 @@
+/// The depth editor's edit of one document, shared by the route and its tests.
+namespace cn.server.subagent_depth
+
+/// Cleanup or depth edit, then the marked General rule.
+pub fn edit_text(document: cn.server.subagent_depth.document.Document, entries: [std.json.Value], path: str, location: str,
+    value: Option<f64>, exposed: Option<bool>) -> str fails { cn.server.subagent_depth.document.DocError } {
+    // An emptied project `experimental` object would still hide every inherited setting.
+    let cleaned: Option<str> = .None
+    if value.is_none() {
+        cleaned = cn.server.subagent_depth.rules.without_redundant(document, exposed, .Some("subagent_depth"))?
+    }
+    let text = ""
+    if cleaned is .Some(t) {
+        text = t.clone()
+    } else {
+        let below = cn.server.subagent_depth.rules.inherited(entries, path, location)?
+        text = cn.server.subagent_depth.rules.edit_depth(document, value, below, exposed)?
+    }
+    let edited = cn.server.subagent_depth.document.with_text(document, text)
+    // A project override consents to nesting up to it: the marked rule follows it, Inherit removes it.
+    let nested = if value.is_none() { cn.server.subagent_depth.rules.without_nesting_rule(edited)? }
+        else { cn.server.subagent_depth.rules.with_nesting_rule(edited)? }
+    if nested is .Some(t) { return t.clone() }
+    text
+}
