@@ -1,0 +1,146 @@
+namespace cn.server.sessions.history
+
+/// The text and the tools of one message, as `text | tools`.
+priv fn shown(db: cn.sqlite.Db, id: str, boundary: Option<str>, split: bool) -> str
+    needs { cn.sqlite.Sqlite, Cancel } fails { Stop, std.json.Bad } {
+    let reply = read_previews(db, PreviewRequest { session: "s1", ids: [id.clone()] }, boundary, split)?
+    let doc = parse_doc(reply)?
+    let root = doc.root()
+    if str_at(root, "reason") is .Some(reason) { return reason }
+    let entry = (root.get("entries") ?? return "no entries").at(0) ?? return "nothing"
+    "${str_at(entry, "text") ?? "?"} | ${str_at(entry, "tools") ?? "?"}"
+}
+
+/// A reply made of `parts`, split when `split`.
+priv fn reply(db: cn.sqlite.Db, id: str, seq: i64, time: str, parts: [str], split: bool)
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, std.json.Bad } {
+    let tail = if split { "{}" } else { std.text.join(parts.to_vec(), ",") }
+    insert_message(db, "s1", id, "assistant", seq, seq, "{\"time\":{$time},\"content\":[$tail]}")?
+    if split { for i in 0..parts.len() { insert_part(db, "s1", id, i.to_i64(), seq, parts[i])? } }
+}
+
+priv fn launch(id: str, name: str, ran: u64, prompt: str, child: str) -> str {
+    "{\"type\":\"tool\",\"id\":\"$id\",\"name\":\"$name\",\"time\":{\"ran\":$ran},\"state\":{\"status\":\"completed\",\"input\":{\"prompt\":\"$prompt\"},\"metadata\":{$child,\"status\":\"running\"},\"content\":[{\"type\":\"text\",\"text\":\"Launch acknowledgement\"}]}}"
+}
+
+priv fn report(db: cn.sqlite.Db, seq: i64, at: u64, child: str, body: str)
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    insert_message(db, "s1", "r$seq", "synthetic", seq, seq, "{\"text\":\"<background-result kind=\\\"subagent\\\" sessionID=\\\"$child\\\" state=\\\"completed\\\" description=\\\"d\\\">\\n$body\\n</background-result>\\n\",\"time\":{\"created\":$at}}")?
+}
+
+priv fn ran(prompt: str, output: str) -> str { "**Prompt**\n\n$prompt\n\n**Output**\n\n$output" }
+
+test "a background subagent shows its own report" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        for split in [false, true] {
+            let db = memory_store(split)?
+            defer db.close()
+            reply(db, "m1", 1, "\"created\":10", [
+                launch("c1", "subagent", 10, "Audit", "\"sessionID\":\"child_a\""), launch("c2", "opencode_task", 15, "Check", "\"sessionId\":\"child_b\"")
+            ], split)?
+            std.test.assert_eq("pending", shown(db, "m1", .None, split)?, " | **Prompt**\n\nAudit\n\n**Prompt**\n\nCheck")
+            report(db, 2, 20, "child_a", "Found 2 bugs")?
+            insert_message(db, "s1", "r3", "synthetic", 3, 3, r#"{"time":{"created":25},"content":[{"type":"text","text":"<subagent sessionID=\"child_b\" state=\"completed\">\nAll green\n</subagent>"}]}"#)?
+            std.test.assert_eq("delivered", shown(db, "m1", .None, split)?, " | ${ran("Audit", "Found 2 bugs")}\n\n${ran("Check", "All green")}")
+            std.test.assert_eq("undone", shown(db, "m1", .Some("r3"), split)?, " | ${ran("Audit", "Found 2 bugs")}\n\n**Prompt**\n\nCheck")
+        }
+    }
+}
+
+test "a session launched again keeps each report with its launch" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        for split in [false, true] {
+            let db = memory_store(split)?
+            defer db.close()
+            let child = "\"sessionID\":\"child\""
+            reply(db, "m1", 1, "\"created\":10", [launch("l1", "subagent", 10, "First", child)], split)?
+            report(db, 2, 20, "child", "One")?
+            reply(db, "m2", 3, "\"created\":30", [launch("l2", "subagent", 30, "Second", child)], split)?
+            report(db, 4, 40, "child", "Two")?
+            std.test.assert_eq("first", shown(db, "m1", .None, split)?, " | ${ran("First", "One")}")
+            std.test.assert_eq("second", shown(db, "m2", .None, split)?, " | ${ran("Second", "Two")}")
+        }
+    }
+}
+
+priv fn subagent(state: str) -> str { "{\"type\":\"tool\",\"id\":\"t\",\"name\":\"task\",\"state\":{$state}}" }
+
+test "what a subagent shows without a usable report" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = memory_store(false)?
+        defer db.close()
+        report(db, 50, 20, "child_f", "Fallback")?
+        insert_message(db, "s1", "big", "synthetic", 51, 51, "{\"time\":{\"created\":25},\"text\":\"<subagent sessionID=\\\"child_f\\\" state=\\\"completed\\\">\\n${"x".repeat(MESSAGE_LIMIT.to_u64())}\\n</subagent>\"}")?
+        let cases = [
+            ("no time", "", launch("a", "subagent", 0, "Lost", "\"sessionID\":\"child_f\""), "**Prompt**\n\nLost")
+            ("bad id", "", launch("a", "subagent", 10, "Bad", "\"sessionId\":\"${"c".repeat(300)}\",\"sessionID\":\"child_f\""), "**Prompt**\n\nBad")
+            ("empty id", "", launch("a", "subagent", 10, "Ok", "\"sessionId\":\"\",\"sessionID\":\"child_f\""), ran("Ok", "Fallback"))
+            ("foreground", "", subagent(r#""status":"completed","input":{"prompt":"Sum"},"output":"Short""#), ran("Sum", "Short"))
+            ("error object", "", subagent(r#""status":"error","input":{"prompt":"Run"},"error":{"message":"Timed out"}"#), ran("Run", "Timed out"))
+            ("error text", "", subagent(r#""status":"error","input":{"prompt":"Run"},"error":"Boom""#), ran("Run", "Boom"))
+            ("state replaced", "", r#"{"type":"tool","name":"task","state":{"input":{"prompt":"Old"}},"state":null}"#, "")
+        ]
+        let seq: i64 = 1
+        for (label, time, part, want) in cases {
+            reply(db, "m$seq", seq, time, [part.clone()], false)?
+            std.test.assert_eq(label, shown(db, "m$seq", .None, false)?, " | $want")
+            seq += 1
+        }
+    }
+}
+
+test "excerpts stop at 4096 UTF-16 units without splitting a character" {
+    let a = "a".repeat(4095)
+    assert cut_units("${a}aaa", 4096) == "${a}a"
+    assert cut_units("${a}\u{1f9ea}", 4096) == a
+    let e = Excerpt {}
+    e.add("${a}\u{1f9ea}")
+    e.add("x")
+    e.add("y")
+    assert e.text == "$a\n"
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = memory_store(false)?
+        defer db.close()
+        let head = "a".repeat(4093)
+        let texts = "{\"type\":\"text\",\"text\":\"\"},{\"type\":\"text\",\"text\":\"$head\"},{\"type\":\"text\",\"text\":\"\u{1f9ea}\"},{\"type\":\"text\",\"text\":\"z\"}"
+        let long = "p".repeat(4096)
+        let cases = [
+            (texts.clone(), "$head\n\n\n | ")
+            ("{\"type\":\"tool\",\"state\":{\"content\":[$texts]}}", " | $head\n\n\n")
+            ("{\"type\":\"tool\",\"name\":\"\\\\*`_$head\u{1f9ea}\",\"state\":{\"title\":\"next\"}}", " | **$head\n")
+            (r#"{"type":"text","text":"no","synthetic":1},{"type":"text","text":"no","ignored":"yes"},{"type":"tool","name":"ba*sh_","state":{"title":"Run","output":{"output":"ok"},"content":[{"type":"text","text":"blk"}]}}"#, " | **bash**\n\nRun\n\nok\n\nblk")
+            ("{\"type\":\"tool\",\"name\":\"task\",\"state\":{\"input\":{\"prompt\":\"$long\"},\"output\":\"Short\"}},{\"type\":\"tool\",\"name\":\"bash\"}",
+                " | **Prompt**\n\n${"p".repeat(2036)}\n\n**Output**\n\nShort\n\n**bash**")
+            ("{\"type\":\"tool\",\"name\":\"task\",\"state\":{\"input\":{\"prompt\":\"\"},\"output\":\"$long\"}}", " | **Output**\n\n${"p".repeat(4084)}")
+        ]
+        let seq: i64 = 1
+        for (content, want) in cases {
+            reply(db, "m$seq", seq, "", [content.clone()], false)?
+            std.test.assert_eq("case $seq", shown(db, "m$seq", .None, false)?, want)
+            seq += 1
+        }
+    }
+}
+
+test "previews are given once for each message found, or refused together" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        for split in [false, true] {
+            let db = memory_store(split)?
+            defer db.close()
+            insert_message(db, "s1", "m1", "user", 1, 1, r#"{"text":"q","summary":"s"}"#)?
+            insert_message(db, "s1", "m2", "assistant", 2, 2, "{\"text\":\"${"x".repeat(MESSAGE_LIMIT.to_u64())}\"}")?
+            insert_message(db, "s1", "m3", "user", 3, 3, r#"{"text":"undone"}"#)?
+            let ids: Vec<str> = ["m2", "missing", "m1", "m2", "m3"]
+            let got = read_previews(db, PreviewRequest { session: "s1", ids }, .Some("m3"), split)?
+            std.test.assert_eq("split=$split", got.into_str_lossy(),
+                r#"{"status":"previews","entries":[{"id":"m2","text":"","tools":""},{"id":"m1","text":"q\n\ns","tools":""}]}"#)
+            insert_message(db, "s1", "bad", "assistant", 4, 4, "{not valid json")?
+            assert (try read_previews(db, PreviewRequest { session: "s1", ids: ["bad"] }, .None, split)) is .Err(Stop.Fallback(_))
+        }
+        let db = memory_store(true)?
+        defer db.close()
+        reply(db, "m1", 1, "\"created\":1", [r#"{"type":"text","text":"a"}"#], true)?
+        db.exec("UPDATE session_part SET session_id='foreign'")?
+        std.test.assert_eq("foreign part", shown(db, "m1", .None, true)?, UNSUPPORTED)
+    }
+}

@@ -1,0 +1,381 @@
+/// Excerpts the timeline shows for a few messages (`outline-preview.ts`): their prose, and what
+/// their tools did. A background subagent shows the report it delivered later.
+namespace cn.server.sessions.history
+
+/// UTF-16 units of each excerpt.
+const PREVIEW_UNITS: u64 = 4096
+const PREVIEW_IDS: u64 = 12
+
+priv fn cut_units(s: str, max: u64) -> str { utf16_prefix(s, max).clone() }
+
+struct Excerpt { text: str = "", units: u64 = 0 }
+
+/// Mirrors `append`: joins with a blank line, up to the limit.
+pub fn Excerpt.add(mut e: Excerpt, value: str) {
+    if e.units >= PREVIEW_UNITS { return }
+    if !e.text.is_empty() {
+        let gap = std.num.min(PREVIEW_UNITS - e.units, 2)
+        e.text.push("\n\n"[..gap])
+        e.units += gap
+    }
+    let kept = cut_units(value, PREVIEW_UNITS - e.units)
+    e.units += utf16_len(kept)
+    e.text.push(kept)
+}
+
+priv fn trimmed(s: str) -> str {
+    let (from, to): (u64, u64) = (s.len(), 0)
+    for (at, c) in s.char_indices() {
+        if is_outline_space(c) { continue }
+        from = std.num.min(from, at)
+        to = at + if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    }
+    if to == 0 { "" } else { s[from..to].clone() }
+}
+
+/// A subagent's prompt and result; the result keeps half of the room when there is one.
+priv fn subagent_text(prompt: str, result: str) -> str {
+    let out = ""
+    let left = PREVIEW_UNITS
+    for (label, value, shares) in [("Prompt", prompt.clone(), is_non_blank(result)), ("Output", result.clone(), false)] {
+        let heading = if out.is_empty() { "**$label**\n\n" } else { "\n\n**$label**\n\n" }
+        let room = if shares { left / 2 } else { left }
+        let kept = trimmed(cut_units(value, room.saturating_sub(heading.len())))
+        if kept.is_empty() || heading.len() > left { continue }
+        out.push(heading)
+        out.push(kept)
+        left = left.saturating_sub(heading.len() + utf16_len(kept))
+    }
+    out
+}
+
+priv fn is_subagent_tool(name: str) -> bool {
+    let name = std.text.ascii_lower_str(trimmed(name))
+    let name = if name.starts_with("opencode_") { name[9..].clone() } else { name.clone() }
+    name == "task" || name == "subagent"
+}
+
+priv fn is_child_id(id: str) -> bool {
+    !id.is_empty() && id.len() <= 256
+        && std.bytes.of_str(id).all({ b => std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '_' || b == '-' })
+}
+
+priv fn time_at(n: std.json.DocNode, key: str) -> Option<u64> {
+    let time = n.get("time") ?? return .None
+    let at = (time.get(key) ?? return .None).as_u64() ?? return .None
+    if at > 0 { .Some(at) } else { .None }
+}
+
+priv fn launched_at(part: std.json.DocNode, created: Option<u64>) -> Option<u64> {
+    for key in ["ran", "created"] { if time_at(part, key) is .Some(at) { return .Some(at) } }
+    created
+}
+
+/// One thing a message's tools show, in order.
+enum Piece {
+    Shown { text: str }
+    /// A background subagent: the report of the session it launched is read apart.
+    Launched { prompt: str, child: str, at: Option<u64> }
+}
+
+/// A launch in the background: the session it runs in, empty when it isn't a valid ID.
+priv fn background_child(part: std.json.DocNode) -> Option<str> {
+    if str_at(part, "type") != .Some("tool") || !is_subagent_tool(str_at(part, "name") ?? "") { return .None }
+    let state = part.get("state") ?? return .None
+    let meta = state.get("metadata") ?? return .None
+    if str_at(state, "status") != .Some("completed") || str_at(meta, "status") != .Some("running") { return .None }
+    let id = str_at(meta, "sessionId") ?? ""
+    if id.is_empty() { id = str_at(meta, "sessionID") ?? "" }
+    .Some(if is_child_id(id) { id } else { "" })
+}
+
+/// The texts of a tool's result blocks.
+priv fn block_texts(state: std.json.DocNode) -> Vec<str> fails { Stop } {
+    let out: Vec<str> = []
+    let list = state.get("content") ?? return out
+    if !list.is_array() { return out }
+    let it = list.elems()
+    while it.next(list) is .Some(block) {
+        if !block.is_object() { fail Stop.Fallback("preview_non_object_block") }
+        if out.len() < PREVIEW_UNITS && str_at(block, "type") == .Some("text") && str_at(block, "text") is .Some(text) {
+            out.push(cut_units(text, PREVIEW_UNITS))
+        }
+    }
+    out
+}
+
+/// The string at `key`, or the one at `inner` of an object there.
+priv fn str_or_inner(n: std.json.DocNode, key: str, inner: str) -> Option<str> {
+    let v = n.get(key) ?? return .None
+    if v.is_object() { str_at(v, inner) } else { v.as_str() }
+}
+
+/// What a subagent that ran in the foreground returned.
+priv fn result_text(state: std.json.DocNode) -> str fails { Stop } {
+    if str_or_inner(state, "output", "output") is .Some(out) && is_non_blank(out) { return out }
+    let texts: Vec<str> = [t.clone() for t in block_texts(state)? if is_non_blank(t)]
+    if !texts.is_empty() { return std.text.join(texts, "\n\n") }
+    if str_at(state, "status") == .Some("error") { str_or_inner(state, "error", "message") ?? "" } else { "" }
+}
+
+struct Message {
+    id: str
+    text: Excerpt = Excerpt {}
+    pieces: Vec<Piece> = []
+    /// What the pieces hold for certain, so that a long reply isn't held whole.
+    units: u64 = 0
+    full: bool = false
+}
+
+priv fn Message.show(mut m: Message, text: str) {
+    if m.full || (m.pieces.is_empty() && text.is_empty()) { return }
+    // Past the limit only that something follows matters: it can still add the last line break.
+    m.full = m.units > PREVIEW_UNITS || m.pieces.len() > 2 * PREVIEW_UNITS
+    let text = if m.full { "" } else { cut_units(text, PREVIEW_UNITS) }
+    m.units += utf16_len(text)
+    m.pieces.push(.Shown(text))
+}
+
+priv fn add_tool(mut m: Message, part: std.json.DocNode, created: Option<u64>) fails { Stop } {
+    let name = str_at(part, "name")
+    let state = part.get("state")
+    if is_subagent_tool(name ?? "") {
+        let prompt = if state is .Some(s) && s.get("input") is .Some(input) { str_at(input, "prompt") ?? "" } else { "" }
+        if state is .Some(s) && s.is_object() { let _ = block_texts(s)? }
+        if background_child(part) is .Some(child) {
+            if m.full { return }
+            let prompt = cut_units(prompt, PREVIEW_UNITS)
+            m.units += std.num.min(utf16_len(prompt), PREVIEW_UNITS / 2)
+            m.pieces.push(.Launched { prompt, child, at: launched_at(part, created) })
+            return
+        }
+        let shown = subagent_text(prompt, if state is .Some(s) { result_text(s)? } else { "" })
+        if !shown.is_empty() { m.show(shown) }
+        return
+    }
+    if name is .Some(name) {
+        let plain = name.replace("\\", "").replace("*", "").replace("`", "").replace("_", "")
+        let shown = "**${cut_units(plain, PREVIEW_UNITS - 2)}"
+        // A name cut short isn't closed.
+        if shown.len() == plain.len() + 2 { shown.push("**") }
+        m.show(shown)
+    } else { m.show("") }
+    let .Some(state) = state else { return }
+    if str_at(state, "title") is .Some(title) { m.show(title) }
+    if str_or_inner(state, "output", "output") is .Some(output) { m.show(output) }
+    for text in block_texts(state)? { m.show(text) }
+}
+
+priv fn read_message(id: str, root: std.json.DocNode) -> Message fails { Stop } {
+    if !root.is_object() { fail Stop.Fallback("preview_non_object_envelope") }
+    let m = Message { id: id.clone() }
+    for key in ["text", "summary", "command"] { if str_at(root, key) is .Some(text) { m.text.add(text) } }
+    let list = root.get("content") ?? return m
+    if !list.is_array() { return m }
+    let created = time_at(root, "created")
+    let it = list.elems()
+    while it.next(list) is .Some(part) {
+        if !part.is_object() { fail Stop.Fallback("preview_non_object_part") }
+        let kind = str_at(part, "type") ?? ""
+        if kind == "text" && !hidden_text(part) && str_at(part, "text") is .Some(text) { m.text.add(text) }
+        if kind == "tool" { add_tool(mut m, part, created)? }
+    }
+    m
+}
+
+struct Report { created: u64, id: str, body: str }
+
+/// The report in a synthetic text for one of `wanted`: the session it comes from and its body.
+priv fn report_of(raw: str, wanted: Set<str>) -> Option<(str, str)> {
+    let at = raw.find("\n") ?? return .None
+    let header = raw[..at]
+    let (tag, rest) = if header.starts_with("<subagent sessionID=\"") { ("subagent", header[21..].clone()) }
+        else if header.starts_with("<background-result kind=\"subagent\" sessionID=\"") { ("background-result", header[46..].clone()) }
+        else { return .None }
+    let end = rest.find("\"") ?? return .None
+    let child = rest[..end].clone()
+    let tail = rest[end + 1..].clone()
+    if !wanted.contains(child) || !tail.starts_with(" state=\"") || !tail.ends_with(">") { return .None }
+    let state = tail[8..].clone()
+    let state = state[..state.find("\"") ?? return .None].clone()
+    if !(["running", "completed", "error", "cancelled"].any({ s => s == state })) { return .None }
+    let body = raw[at + 1..].clone()
+    let close = body.rfind("\n</$tag>") ?? return .None
+    if is_non_blank(body[close + tag.len() + 4..]) { return .None }
+    .Some((child, cut_units(body[..close], PREVIEW_UNITS)))
+}
+
+/// The reports delivered to the session for the `wanted` children.
+priv fn read_reports(db: cn.sqlite.Db, scope: Scope, wanted: Set<str>) -> Map<str, Vec<Report>>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let out: Map<str, Vec<Report>> = Map.new()
+    let s = db.prepare("SELECT id, CASE WHEN octet_length(data)<=$MESSAGE_LIMIT THEN data END FROM session_message WHERE ${scope.where_sql()} AND type='synthetic' ORDER BY seq")?
+    defer s.finalize()
+    s.bind(scope.args([]))?
+    while s.step()? {
+        stop_if_cancelled()?
+        if s.kind(1) != .Text { continue }
+        let raw = s.text(1)?
+        let doc = parse_doc(raw) catch { _ => continue }
+        let root = doc.root()
+        let created: Option<u64> = if root.get("time") is .Some(t) && t.get("created") is .Some(at) { at.as_u64() } else { .None }
+        let .Some(created) = created else { continue }
+        let texts: Vec<str> = []
+        if str_at(root, "text") is .Some(text) { texts.push(text) }
+        if root.get("content") is .Some(list) && list.is_array() {
+            let it = list.elems()
+            while it.next(list) is .Some(part) {
+                if str_at(part, "type") == .Some("text") && str_at(part, "text") is .Some(text) { texts.push(text) }
+            }
+        }
+        let bodies: Map<str, str> = Map.new()
+        for text in texts { if report_of(text, wanted) is .Some((child, body)) { let _ = bodies.insert(child, body) } }
+        for (child, body) in bodies.entries() {
+            let list = out.get_cloned(child) ?? []
+            list.push(Report { created, id: s.text(0)?, body: body.clone() })
+            let _ = out.insert(child.clone(), list)
+        }
+    }
+    out
+}
+
+priv fn note_launch(mut out: Map<str, Vec<u64>>, child: str, at: Option<u64>) {
+    let .Some(at) = at else { return }
+    let list = out.get_cloned(child) ?? []
+    list.push(at)
+    let _ = out.insert(child.clone(), list)
+}
+
+/// When the whole session launched each of `children`.
+priv fn read_launches(db: cn.sqlite.Db, scope: Scope, children: Set<str>) -> Map<str, Vec<u64>>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let out: Map<str, Vec<u64>> = Map.new()
+    let replies = "SELECT id,session_id,CASE WHEN octet_length(data)<=$MESSAGE_LIMIT THEN data END AS data FROM session_message WHERE ${scope.where_sql()} AND type='assistant'"
+    let sql = if scope.split {
+        // A part comes as a reply of its own, with the time of the reply it belongs to.
+        "WITH raw AS MATERIALIZED ($replies) SELECT data FROM raw UNION ALL SELECT '{\"time\":{\"created\":'||coalesce(CASE WHEN json_valid(raw.data) THEN json_extract(raw.data,'$$.time.created') END,'null')||'},\"content\":['||p.data||']}' FROM raw JOIN session_part p ON p.message_id=raw.id AND p.session_id=raw.session_id AND p.type='tool'"
+    } else { "SELECT data FROM ($replies)" }
+    let s = db.prepare(sql)?
+    defer s.finalize()
+    s.bind(scope.args([]))?
+    while s.step()? {
+        stop_if_cancelled()?
+        if s.kind(0) != .Text { continue }
+        let raw = s.text(0)?
+        if !children.items_view().any({ c => raw.contains(c) }) { continue }
+        let doc = parse_doc(raw) catch { _ => continue }
+        let root = doc.root()
+        let list = root.get("content") ?? continue
+        if !list.is_array() { continue }
+        let it = list.elems()
+        while it.next(list) is .Some(part) {
+            let .Some(child) = background_child(part) else { continue }
+            if children.contains(child) { note_launch(mut out, child, launched_at(part, time_at(root, "created"))) }
+        }
+    }
+    out
+}
+
+/// The report of the launch at `from`: the last one before the child's next launch that follows
+/// its first report.
+priv fn report_for(from: u64, launches: Vec<u64>, reports: Vec<Report>) -> str {
+    let first: Option<u64> = .None
+    for r in reports { if r.created >= from && r.created < (first ?? std.u64.MAX) { first = .Some(r.created) } }
+    let .Some(first) = first else { return "" }
+    let end = std.u64.MAX
+    for at in launches { if at > from && at > first && at < end { end = at } }
+    let best: Option<Report> = .None
+    for r in reports {
+        if r.created < from || r.created >= end { continue }
+        if best is .Some(b) && (b.created > r.created || (b.created == r.created && b.id > r.id)) { continue }
+        best = .Some(r.clone())
+    }
+    if best is .Some(b) { b.body.clone() } else { "" }
+}
+
+pub struct PreviewRequest { pub session: str, pub ids: Vec<str> }
+
+/// Answers a request inside a read transaction whose session row and undo `boundary` are verified.
+pub fn read_previews(db: cn.sqlite.Db, req: PreviewRequest, boundary: Option<str>, split: bool) -> std.bytes.Bytes
+    needs { cn.sqlite.Sqlite, Cancel } fails { Stop } {
+    previews(db, req.ids, Scope { session: req.session.clone(), boundary: boundary.clone(), split }) catch {
+        // A message that window reads call a conflict is storage this reply has no answer for.
+        Stop.Blocked { .. } => blocked_reply(UNSUPPORTED)
+        Stop.Cancelled => fail Stop.Cancelled
+        Stop.Fallback { cause } => fail Stop.Fallback(cause)
+        e => fail sql_stop(e)
+    }
+}
+
+priv fn read_messages(db: cn.sqlite.Db, ids: Vec<str>, scope: Scope) -> Vec<Message>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let out: Vec<Message> = []
+    let wanted: Vec<str> = []
+    for id in ids { if wanted.len() < PREVIEW_IDS && !wanted.contains(id) { wanted.push(id.clone()) } }
+    let r = Reader.open(db, scope.split)?
+    defer r.close()
+    let s = db.prepare("SELECT raw.id,raw.type,raw.seq,${bytes_sql(scope.split)},CASE WHEN octet_length(raw.data)<=$MESSAGE_LIMIT THEN raw.data END FROM session_message raw WHERE ${scope.where_sql()} AND raw.id=?")?
+    defer s.finalize()
+    for id in wanted {
+        stop_if_cancelled()?
+        s.bind(scope.args([.Text(id.clone())]))?
+        if !s.step()? { continue }
+        // Too large to read: nothing to preview, and the other messages keep theirs.
+        if (s.opt_int(3)? ?? 0) > MESSAGE_LIMIT {
+            out.push(Message { id: id.clone() })
+            continue
+        }
+        let text = merged(db, r, scope.session, s.text(1)?, id, s.opt_text(4)?)?
+        let doc = parse_doc(text) catch { _ => fail Stop.Fallback("preview_json_parse") }
+        out.push(read_message(id, doc.root())?)
+    }
+    out
+}
+
+priv fn previews(db: cn.sqlite.Db, ids: Vec<str>, scope: Scope) -> std.bytes.Bytes
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    stop_if_cancelled()?
+    let messages = read_messages(db, ids, scope)?
+    let launches: Map<str, Vec<u64>> = Map.new()
+    for m in messages { for p in m.pieces {
+        if p is .Launched { child, at, .. } && !child.is_empty() { note_launch(mut launches, child, at) }
+    } }
+    let children: Set<str> = Set.new()
+    for child in launches.keys() { let _ = children.insert(child.clone()) }
+    let reports: Map<str, Vec<Report>> = if children.is_empty() { Map.new() } else { read_reports(db, scope, children)? }
+    // A child that reported at several times may have been launched again by another message.
+    let again: Set<str> = Set.new()
+    for (child, times) in launches.entries() {
+        let from = std.u64.MAX
+        for at in times { from = std.num.min(from, at) }
+        let seen: Set<u64> = Set.new()
+        for r in reports.get_cloned(child) ?? [] { if r.created >= from { let _ = seen.insert(r.created) } }
+        if seen.len() > 1 { let _ = again.insert(child.clone()) }
+    }
+    if !again.is_empty() {
+        for (child, times) in read_launches(db, scope, again)?.entries() { let _ = launches.insert(child.clone(), times.clone()) }
+    }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"status\":\"previews\",\"entries\":[")
+    for i in 0..messages.len() {
+        let m = messages[i]
+        let tools = Excerpt {}
+        for p in m.pieces {
+            match p {
+                .Shown { text } => tools.add(text)
+                .Launched { prompt, child, at } => {
+                    let report = if at is .Some(from) {
+                        report_for(from, launches.get_cloned(child) ?? [], reports.get_cloned(child) ?? [])
+                    } else { "" }
+                    let shown = subagent_text(prompt, report)
+                    if !shown.is_empty() { tools.add(shown) }
+                }
+            }
+        }
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"id\":${json_str(m.id)},\"text\":${json_str(m.text.text)},\"tools\":${json_str(tools.text)}}")
+    }
+    out.push_str("]}")
+    out
+}
