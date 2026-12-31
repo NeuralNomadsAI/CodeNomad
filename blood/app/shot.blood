@@ -16,6 +16,7 @@ pub fn main() -> u8 {
             if "$s" == section || "$s".ends_with(".$section") {
                 r.send(.ClosePopup { win: r.app.wins[0].id })
                 r.settings(s)
+                if s == .Chat { bridges(mut r) }
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
@@ -91,4 +92,24 @@ priv fn conversation() -> cn.app.timeline.Outline {
     }
     entries.push(cn.app.timeline.Entry { id: "msg_c", seq: 20, kind: .Compaction })
     cn.app.timeline.Outline { entries }
+}
+
+/// Settings > Chat: a linked Telegram bot, a Discord one still to set up, no Slack route.
+priv fn bridges(mut r: cn.app.testing.Rig) {
+    let telegram = cn.app.settings.bridges.Status {
+        configured: true, enabled: true, running: true, auto_mirror: false, bot_id: "1", bot: "sample_direct_bot", mask: "123456:***"
+        default_place: "99001"
+        chats: [cn.app.settings.bridges.Chat { id: "99001", title: "Sam", form: "private", by: "99001" }]
+        bindings: [cn.app.settings.bridges.Binding { thread: "dth_1", place: "99001", sub: "101", label: "Orion" }]
+    }
+    let discord = cn.app.settings.bridges.Status { configured: false, enabled: false, running: false, auto_mirror: false }
+    let threads = [cn.app.settings.bridges.Thread { id: "dth_1", title: "Orion" }, cn.app.settings.bridges.Thread { id: "dth_2", title: "Release notes" }]
+    bridge(mut r, .Read { k: .Telegram, n: 1, status: .Ok(move telegram), threads: .Some(threads.to_vec()) })
+    bridge(mut r, .Read { k: .Discord, n: 2, status: .Ok(move discord), threads: .Some([]) })
+    bridge(mut r, .Read { k: .Slack, n: 3, status: .Err(.Refused), threads: .None })
+    bridge(mut r, .Card { k: .Discord, msg: .Toggle })
+}
+
+priv fn bridge(mut r: cn.app.testing.Rig, move msg: cn.app.settings.bridges.Msg) {
+    r.tell(0, .Settings { msg: .Page { msg: .Bridges { msg } } })
 }
