@@ -6,7 +6,8 @@ priv fn logged(path: str) -> str needs { std.sys.Fs } {
 
 priv fn note(path: str, line: str) needs { std.sys.Fs } {
     let old = logged(path)
-    try { std.sys.Fs.write(path, std.bytes.of_str("$old$line\n"))? } catch { _ => {} }
+    let flat = line.replace("\n", "\\n")
+    try { std.sys.Fs.write(path, std.bytes.of_str("$old$flat\n"))? } catch { _ => {} }
 }
 
 priv fn count(path: str, what: str) -> u64 needs { std.sys.Fs } {
@@ -17,7 +18,7 @@ priv fn count(path: str, what: str) -> u64 needs { std.sys.Fs } {
     n
 }
 
-/// Records what the bridge posts; message ids count up from 101.
+/// Records what the bridge posts; message ids count up.
 layer Messenger.Logged(log: str): Messenger needs { std.sys.Fs } {
     fn post(token: str, place: str, sub: str, reply_to: str, text: str, buttons: Vec<Button>) -> str
         fails { ApiError }
@@ -25,8 +26,7 @@ layer Messenger.Logged(log: str): Messenger needs { std.sys.Fs } {
         let labels = ""
         for b in buttons { labels = "$labels[${b.label}=${b.data}]" }
         let id = 101 + logged(log).lines().len()
-        let flat = text.replace("\n", "\\n")
-        note(log, "post $place/$sub <$reply_to> $flat $labels")
+        note(log, "post $place/$sub <$reply_to> $text $labels")
         "$id"
     }
 
@@ -39,57 +39,95 @@ layer Messenger.Logged(log: str): Messenger needs { std.sys.Fs } {
     }
 }
 
-priv fn message(id: str, agent: bool, text: str, device: str, delivered: bool) -> Message {
-    Message {
-        id: id.clone(), agent, speaker: "", expects_reply: false, text: text.clone(), device: device.clone(), delivered,
-        in_reply_to: "", client_id: "", source: "", form: false, pending_form: false, choices: Vec.new(),
-    }
+priv fn served(status: u64, body: str) -> Option<cn.server.direct.Answer> {
+    .Some(cn.server.direct.Answer { status, body: body.clone() })
 }
 
-priv fn thread_t() -> Thread {
-    let messages: Vec<Message> = Vec.new()
-    let question = message("q", true, "Ship it?", "", false)
-    question.expects_reply = true
-    question.choices.push(("y", "Yes"))
-    messages.push(question)
-    messages.push(message("echo", false, "from a phone", "discord:5", true))
-    messages.push(message("unsent", false, "queued", "desk", false))
-    messages.push(message("typed", false, "from the desk", "desk", true))
-    Thread { id: "t", title: "Build", messages }
-}
+/// A server around `direct` whose OpenCode refuses any prompt saying "lost".
+layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { std.sys.Fs } {
+    fn emit(event: str) { note(log, "event $event") }
+    fn caller_live(caller: cn.server.direct.Caller) -> bool { true }
+    fn endpoint() -> Option<u64> { .Some(1) }
+    fn current(endpoint: u64) -> bool { true }
 
-/// One thread; replies are recorded, and one saying "lost" is not delivered.
-layer Direct.Logged(log: str): Direct needs { std.sys.Fs } {
-    fn thread(id: str) -> Option<Thread> { if id == "t" { .Some(thread_t()) } else { .None } }
-
-    fn summaries() -> Option<Vec<Summary>> {
-        let all: Vec<Summary> = Vec.new()
-        all.push(Summary { id: "t", title: "Build", needs_reply: true, unread: false })
-        .Some(all)
+    fn opencode(endpoint: u64, call: cn.server.direct.Call) -> Option<cn.server.direct.Answer> {
+        let parts = call.path.split("/")
+        if parts.len() == 4 {
+            return served(200, "{\"data\":{\"id\":\"ses_a\",\"time\":{\"created\":1},\"location\":{\"directory\":\"/work/a\"}}}")
+        }
+        let route = if parts.len() > 4 { parts[4].clone() } else { "" }
+        if route == "prompt" {
+            note(log, "prompt ${call.body}")
+            return served(if call.body.contains("lost") { 502 } else { 200 }, "{}")
+        }
+        if route == "background" { return served(204, "") }
+        if route == "permission" || route == "form" { return served(200, "{\"data\":[]}") }
+        if route == "message" { return served(404, "{}") }
+        served(200, "{}")
     }
 
-    fn reply(who: Principal, reply: Reply) -> Delivery {
-        note(log, "reply ${reply.thread}|${reply.text}|${reply.in_reply_to}|${reply.choice}|${reply.client_id}|${reply.device}")
-        if reply.text == "lost" { .NotDelivered } else { .Delivered }
+    fn resolve(directory: str) -> Option<cn.server.direct.Target> {
+        .Some(cn.server.direct.Target { directory: directory.clone(), checkout: directory.clone(), identity: directory.clone() })
     }
 
+    fn admit(session_id: str, checkout: str) -> Result<u64, str> { Result<u64, str>.Ok(1) }
+    fn release(guard: u64) {}
+    fn changed(target: cn.server.direct.Target) -> Option<str> { .None }
+    fn environment() -> Option<cn.server.direct.Environment> {
+        .Some(cn.server.direct.Environment { variables: "{}", memory_enabled: false })
+    }
+    fn await_tools(directory: str) {}
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) {}
+    fn permissions_stale(record: std.json.Value) -> bool { false }
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "" }
+    fn push(thread_id: str, session_id: str, message_id: str) {}
+    fn mirror(thread_id: str, message_id: str) {}
     fn text(key: str) -> str { key.clone() }
+    fn queue_follow_ups() -> bool { false }
+}
 
-    fn screen(chat: str, limit: u64, thread: str, message: str) -> Screen { Screen { text: "", buttons: Vec.new() } }
-
-    fn press(who: Principal, chat: str, limit: u64, thread: str, message: str, action: str) -> Turn {
-        Turn { screen: .None, notice: "", before: "" }
+priv fn agent_says(d: cn.server.direct.Direct, text: str, kind: cn.server.direct.MessageKind,
+    choices: Vec<cn.server.direct.Choice>) -> (str, str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { cn.server.direct.Failure }
+{
+    let input = cn.server.direct.PublishInput {
+        target: cn.server.direct.ThreadTarget { session_id: "ses_a", directory: "/work/a" }, title: .Some("Build"), kind,
+        text: text.clone(), choices: choices.clone(),
     }
+    let done = d.store.with { mut s => s.publish_agent_message(input, 1000)? }
+    (done.thread.id.clone(), done.message.id.clone())
+}
 
-    fn awaiting_text(chat: str, limit: u64, thread: str, in_reply_to: str, shown: Vec<str>) -> str { "" }
-
-    fn type_text(who: Principal, chat: str, limit: u64, thread: str, message: str, text: str) -> Turn {
-        Turn { screen: .None, notice: "", before: "" }
+/// A human reply written from a device, delivered or still waiting.
+priv fn human(d: cn.server.direct.Direct, thread: str, text: str, device: str, delivered: bool) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { cn.server.direct.Failure }
+{
+    let input = cn.server.direct.ReplyInput {
+        thread_id: thread.clone(), text: text.clone(), client_message_id: text.clone(), device_id: .Some(device.clone()),
     }
+    let prepared = d.store.with { mut s => s.prepare_user_reply(input, [], 1001)? }
+    if delivered {
+        let _ = d.store.with { mut s => s.finish_delivery(thread, prepared.message.id, 1002, "")? }
+    }
+    prepared.message.id.clone()
+}
 
-    fn undo(chat: str, thread: str, message: str, before: str) {}
-
-    fn emit(event: std.json.Value) { note(log, "event ${event.encode()}") }
+/// The replies a messenger wrote: `text|client id|device`.
+priv fn replies(d: cn.server.direct.Direct, thread: str) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { cn.server.direct.Failure }
+{
+    let stored = d.store.with { mut s => s.get_thread(thread)? }
+    let out: Vec<str> = Vec.new()
+    for m in stored.messages {
+        let device = m.device_id ?? ""
+        if m.sender is .User && !(m.client_message_id ?? "").contains(" ") && device.contains(":") {
+            out.push("${m.text}|${m.client_message_id ?? ""}|$device")
+        }
+    }
+    out
 }
 
 priv fn incoming(kind: Kind, place: str, sender: str, id: str, text: str, reply_to: str) -> Incoming {
@@ -107,11 +145,13 @@ priv fn first_callback(mut s: Store) -> str {
 }
 
 test "a thread mirrors once, a pairing user alone answers it, and unpairing ends both" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         for kind in [Kind.Telegram, Kind.Discord, Kind.Slack] {
             std.test.with_temp_dir("cn-bridge", |dir| {
                 let log = "$dir/log"
-                provide { Vault.Fake(false), Messenger.Logged(log), Direct.Logged(log) } {
+                provide { Vault.Fake(false), Messenger.Logged(log), cn.server.direct.Host.Logged(log) } {
+                    let d = cn.server.direct.Direct.new(dir)
+                    defer cn.server.direct.Direct.close(move d)
                     let st = std.sync.Mutex.new(open_store(kind, dir))
                     defer release(move st)
                     let u = setup(kind)
@@ -120,44 +160,60 @@ test "a thread mirrors once, a pairing user alone answers it, and unpairing ends
                     let (code, _) = st.with(|mut s| issue_code(mut s, 0)?)
                     let pairing = incoming(kind, "1", "7", "1", "pair", "")
                     pairing.code = normalize_code(code)
-                    receive(st, st.with(|mut s| s.epoch), "tok", pairing, 1)
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", pairing, 1)
                     assert count(log, "bridges.paired") == 1 && count(log, "\"pairedCount\":1") == 1
 
+                    let choices: Vec<cn.server.direct.Choice> = Vec.new()
+                    choices.push(cn.server.direct.Choice { id: "y", label: "Yes" })
+                    let (thread, question) = agent_says(d, "Ship it?", .Question, choices)?
+                    let echo = human(d, thread, "from a phone", "discord:5", true)?
+                    let unsent = human(d, thread, "queued", "desk", false)?
+                    let typed = human(d, thread, "from the desk", "desk", true)?
+
                     // Messenger echoes and undelivered messages stay out; the rest goes once.
-                    for id in ["q", "q", "echo", "unsent", "typed"] { mirror(st, "t", id) }
-                    assert count(log, "Ship it?") == 1 && count(log, "from the desk") == 1
+                    for id in [question.clone(), question.clone(), echo, unsent, typed] { mirror(st, d, thread, id) }
+                    assert count(log, "[Build \u{b7} direct.badge.question]\\nShip it? [Yes=") == 1
+                    assert count(log, "Ship it?") == 1 && count(log, "from the desk") == 1 && count(log, "[Yes=") == 1
                     assert count(log, "from a phone") == 0 && count(log, "queued") == 0
-                    assert count(log, "[Build]\\nShip it? [Yes=") == 1
 
                     let data = st.with(|mut s| first_callback(mut s))
                     assert data.len() == 22
-                    assert click(st, data, "2", "") is .Elsewhere
-                    assert click(st, "nope", "1", "") is .Expired
+                    assert click(st, d, data, "2", "") is .Elsewhere
+                    assert click(st, d, "nope", "1", "") is .Expired
 
                     // Anyone but the pairing user is ignored.
-                    receive(st, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "8", "2", "delete everything", ""), 1)
-                    receive(st, st.with(|mut s| s.epoch), "tok", incoming(kind, "2", "7", "3", "delete everything", ""), 1)
-                    assert count(log, "reply t") == 0
-
-                    receive(st, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "4", "go", ""), 1)
-                    assert count(log, "reply t|go|q||") == 1
-                    receive(st, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "5", "lost", ""), 1)
-                    assert count(log, "bridges.notDelivered") == 1
-                    receive(st, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "6", "a\u{7}b", ""), 1)
-                    assert count(log, "bridges.badLength") == 1
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "8", "2", "delete all", ""), 1)
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", incoming(kind, "2", "7", "3", "delete all", ""), 1)
+                    assert count(log, "prompt ") == 0
 
                     let .Some(holder) = st.with(|mut s| principal(mut s, "1", "7")) else { assert false; return }
-                    let found = match click(st, data, "1", "") { Click.Choice { callback } => callback.clone(), _ => { assert false; return } }
-                    assert choose(st, holder, found, "7") is .Delivered
-                    assert count(log, "reply t|Yes|q|y|") == 1
+                    let found = match click(st, d, data, "1", "") {
+                        Click.Choice { callback } => callback.clone(),
+                        _ => { assert false; return }
+                    }
+                    assert choose(st, d, holder, found, "7") is .Delivered
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "4", "go", ""), 1)
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "5", "lost", ""), 1)
+                    assert count(log, "bridges.notDelivered") == 1
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "6", "a\u{7}b", ""), 1)
+                    assert count(log, "bridges.badLength") == 1
+
+                    let p = match kind { Kind.Telegram => "tg", Kind.Discord => "dc", Kind.Slack => "sl" }
+                    let name = keys(kind).name
+                    let user = if kind == Kind.Telegram { "1" } else { "7" }
+                    let got = replies(d, thread)?
+                    assert got.contains("Yes|${p}_choice_$data|$name:$user")
+                    assert got.contains("go|${p}_msg_1_4|$name:$user")
+                    assert !std.text.join(got, "\n").contains("delete all")
 
                     let leave = incoming(kind, "1", "7", "9", "unpair", "")
                     leave.command = .Unpair
-                    receive(st, st.with(|mut s| s.epoch), "tok", leave, 1)
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", leave, 1)
                     assert !st.with(|mut s| live(s, holder)) && count(log, "bridges.unpaired") == 1
-                    receive(st, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "10", "still there?", ""), 1)
-                    assert count(log, "still there?") == 0
-                    assert click(st, data, "1", "") is .Expired
+                    assert caller_live(st, caller(st, holder)) == .Some(false)
+                    receive(st, d, st.with(|mut s| s.epoch), "tok", incoming(kind, "1", "7", "10", "still there?", ""), 1)
+                    assert !std.text.join(replies(d, thread)?, "\n").contains("still there?")
+                    assert click(st, d, data, "1", "") is .Expired
                 }
             })?
         }
@@ -165,32 +221,36 @@ test "a thread mirrors once, a pairing user alone answers it, and unpairing ends
 }
 
 test "a message two threads could claim is refused, and a wrong code pairs nobody" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         std.test.with_temp_dir("cn-bridge", |dir| {
             let log = "$dir/log"
-            provide { Vault.Fake(false), Messenger.Logged(log), Direct.Logged(log) } {
+            provide { Vault.Fake(false), Messenger.Logged(log), cn.server.direct.Host.Logged(log) } {
+                let d = cn.server.direct.Direct.new(dir)
+                defer cn.server.direct.Direct.close(move d)
                 let st = std.sync.Mutex.new(open_store(.Telegram, dir))
                 defer release(move st)
                 let _ = st.with(|mut s| update(mut s, setup(.Telegram), 0)?)
                 let _ = st.with(|mut s| issue_code(mut s, 0)?)
                 let wrong = incoming(.Telegram, "1", "7", "1", "pair", "")
                 wrong.code = .Some("CNWRONG2345")
-                receive(st, st.with(|mut s| s.epoch), "tok", wrong, 1)
+                receive(st, d, st.with(|mut s| s.epoch), "tok", wrong, 1)
                 assert count(log, "post") == 0 && st.with(|mut s| principal(mut s, "1", "7")) is .None
 
                 st.with(|mut s| paired(mut s, "1", "7")?)
+                let (thread, question) = agent_says(d, "Which?", .Question, Vec.new())?
                 let epoch = st.with(|mut s| s.epoch)
-                for thread in ["t", "u"] {
-                    st.with(|mut s| record(mut s, epoch, Mirrored {
-                        place: "1", message: thread.clone(), sub: "", thread: thread.clone(), direct: "m", agent: true,
-                        source: "",
-                    })?)
+                for seen in [thread.clone(), "dth_other"] {
+                    let entry = Mirrored {
+                        place: "1", message: seen.clone(), sub: "", thread: seen.clone(), direct: question.clone(),
+                        agent: true, source: "",
+                    }
+                    st.with(|mut s| record(mut s, epoch, entry)?)
                 }
-                receive(st, st.with(|mut s| s.epoch), "tok", incoming(.Telegram, "1", "7", "2", "go", ""), 1)
-                assert count(log, "bridges.replyDirectly") == 1 && count(log, "reply t") == 0
+                receive(st, d, epoch, "tok", incoming(.Telegram, "1", "7", "2", "go", ""), 1)
+                assert count(log, "bridges.replyDirectly") == 1 && replies(d, thread)?.len() == 0
                 // A reply to a message says which thread.
-                receive(st, st.with(|mut s| s.epoch), "tok", incoming(.Telegram, "1", "7", "3", "go", "t"), 1)
-                assert count(log, "reply t|go|m||tg_msg_1_3|telegram:1") == 1
+                receive(st, d, epoch, "tok", incoming(.Telegram, "1", "7", "3", "go", thread), 1)
+                assert replies(d, thread)?.contains("go|tg_msg_1_3|telegram:1")
             }
         })?
     }

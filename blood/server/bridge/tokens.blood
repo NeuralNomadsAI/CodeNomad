@@ -86,11 +86,11 @@ pub fn mask(kind: Kind, app: bool, token: str) -> str {
         Kind.Discord => {
             let t = token.trim()
             if cut(t, '.') is .Some(prefix) && prefix.len() >= 4 {
-                let short = take_chars(prefix, 6)
+                let short = cn.server.direct.take_chars(prefix, 6)
                 return "$short:***"
             }
             if t.len() < 8 { return "***" }
-            let short = take_chars(t, 4)
+            let short = cn.server.direct.take_chars(t, 4)
             "$short:***"
         }
         Kind.Slack => {

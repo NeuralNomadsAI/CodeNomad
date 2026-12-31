@@ -24,6 +24,15 @@ pub fn live(s: Store, p: Principal) -> bool {
     !s.stopped && match s.principals.get_view_str(p.place) { .Some(grant) => grant == p.grant, .None => false }
 }
 
+/// Whether a permission is still held.
+pub fn granted(s: Store, grant: u64) -> bool {
+    if s.stopped { return false }
+    for held in s.principals.values_view() {
+        if held == grant { return true }
+    }
+    false
+}
+
 pub fn open_store(kind: Kind, data_dir: str) -> Store {
     let name = keys(kind).name
     Store {

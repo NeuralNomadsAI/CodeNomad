@@ -62,43 +62,15 @@ pub fn label(raw: str, max: u64) -> Option<str> {
     }
     let joined = std.text.join(std.text.split_whitespace(kept.into_str_lossy()), " ")
     if joined.len() == 0 { return .None }
-    .Some(take_chars(joined, max))
-}
-
-pub fn take_chars(text: str, max: u64) -> str {
-    let out = std.bytes.Bytes.new()
-    let n: u64 = 0
-    for c in text.chars() {
-        if n == max { break }
-        out.push_scalar(c)
-        n += 1
-    }
-    out.into_str_lossy()
+    .Some(cn.server.direct.take_chars(joined, max))
 }
 
 /// At most `max` characters, the last one a "." when something was cut.
 pub fn truncate_chars(text: str, max: u64) -> str {
-    let head = take_chars(text, max)
+    let head = cn.server.direct.take_chars(text, max)
     if head.len() == text.len() || max == 0 { return head }
-    let cut = take_chars(text, max - 1)
-    "$cut."
-}
-
-/// As `truncate_chars`, counting UTF-16 units as Telegram does.
-pub fn truncate_utf16(text: str, max: u64) -> str {
-    let units: u64 = 0
-    for c in text.chars() { units += utf16_len(c) }
-    if units <= max { return text.clone() }
-    if max == 0 { return "" }
-    let out = std.bytes.Bytes.new()
-    let used: u64 = 0
-    for c in text.chars() {
-        if used + utf16_len(c) > max - 1 { break }
-        used += utf16_len(c)
-        out.push_scalar(c)
-    }
-    out.push_str(".")
-    out.into_str_lossy()
+    let cut = cn.server.direct.take_chars(text, max - 1)
+    "$cut\u{2026}"
 }
 
 priv fn is_control(c: std.text.Char) -> bool {
@@ -106,5 +78,3 @@ priv fn is_control(c: std.text.Char) -> bool {
     n < 0x20 || n >= 0x7F && n <= 0x9F
 }
 
-priv fn utf16_len(c: std.text.Char) -> u64 { let n: u32 = c
-    if n > 0xFFFF { 2 } else { 1 } }

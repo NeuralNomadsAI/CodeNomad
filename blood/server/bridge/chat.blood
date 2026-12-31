@@ -2,64 +2,25 @@
 /// and button presses come back.
 namespace cn.server.bridge
 
-/// A Direct message as the bridges read it. `speaker` is the catalogue key of the label above it,
-/// or empty; `text` falls back to the file names; `source` is its source reference as JSON.
-pub struct Message {
-    id: str,
-    agent: bool,
-    speaker: str,
-    expects_reply: bool,
-    text: str,
-    device: str,
-    delivered: bool,
-    in_reply_to: str,
-    client_id: str,
-    source: str,
-    form: bool,
-    pending_form: bool,
-    choices: Vec<(str, str)>,
-}
-
-pub struct Thread { id: str, title: str, messages: Vec<Message> }
-
-pub struct Summary { id: str, title: str, needs_reply: bool, unread: bool }
-
-pub struct Reply {
-    thread: str,
-    text: str,
-    in_reply_to: str,
-    choice: str,
-    source: str,
-    client_id: str,
-    device: str,
-}
-
 pub enum Delivery { Delivered, NotDelivered, Refused }
 
-pub struct FormButton { label: str, action: str }
+/// Bridge callers in the ids `direct` checks through `Host.caller_live`: the integration answers
+/// for these with `caller_live`.
+const BRIDGE_CALLER: u64 = 4611686018427387904
 
-pub struct Screen { text: str, buttons: Vec<FormButton> }
+priv fn caller_base(kind: Kind) -> u64 {
+    BRIDGE_CALLER + 72057594037927936 * match kind { Kind.Telegram => 0, Kind.Discord => 1, Kind.Slack => 2 }
+}
 
-/// One step of a question form. `screen` is absent once the form is settled; `before` restores the
-/// draft when the step could not be shown.
-pub struct Turn { screen: Option<Screen>, notice: str, before: str }
+pub fn caller(st: std.sync.Mutex<Store>, who: Principal) -> cn.server.direct.Caller {
+    cn.server.direct.Caller { id: caller_base(kind_of(st)) + who.grant }
+}
 
-/// What the bridges need from the `direct` area. `chat` names the messenger and `limit` bounds a
-/// question in UTF-16 units; `who` must still be `live` when a reply is accepted.
-pub shareable service Direct {
-    fn thread(id: str) -> Option<Thread>
-    fn summaries() -> Option<Vec<Summary>>
-    fn reply(who: Principal, reply: Reply) -> Delivery
-    /// A catalogue text in the language saved in the app.
-    fn text(key: str) -> str
-    fn screen(chat: str, limit: u64, thread: str, message: str) -> Screen
-    fn press(who: Principal, chat: str, limit: u64, thread: str, message: str, action: str) -> Turn
-    /// The question a typed text answers, among those `shown` in the chat, or empty.
-    fn awaiting_text(chat: str, limit: u64, thread: str, in_reply_to: str, shown: Vec<str>) -> str
-    fn type_text(who: Principal, chat: str, limit: u64, thread: str, message: str, text: str) -> Turn
-    fn undo(chat: str, thread: str, message: str, before: str)
-    /// Publishes an event to the application's readers.
-    fn emit(event: std.json.Value)
+/// Whether a caller of this bridge is still paired, or `.None` when it is not one of its callers.
+pub fn caller_live(st: std.sync.Mutex<Store>, c: cn.server.direct.Caller) -> Option<bool> {
+    let base = caller_base(kind_of(st))
+    if c.id < base || c.id - base >= 72057594037927936 { return .None }
+    .Some(st.with(|mut s| granted(s, c.id - base)))
 }
 
 /// A button of a posted message. `data` is `<token>` or `<token>:<action>`.
@@ -81,14 +42,13 @@ pub shareable service Messenger {
 priv fn kind_of(st: std.sync.Mutex<Store>) -> Kind { st.with(|mut s| s.kind) }
 
 const CHOICE_LIMIT: u64 = 25
-const MAX_TEXT_CHARS: u64 = 4000
 
 priv fn message_limit(kind: Kind) -> u64 {
     match kind { Kind.Telegram => 4000, Kind.Discord => 2000, Kind.Slack => 3900 }
 }
 
 priv fn clipped(kind: Kind, text: str) -> str {
-    if kind == Kind.Telegram { truncate_utf16(text, 4000) } else { truncate_chars(text, message_limit(kind)) }
+    if kind == Kind.Telegram { cn.server.direct.clip(text, 4000) } else { truncate_chars(text, message_limit(kind)) }
 }
 
 priv fn prefix(kind: Kind) -> str {
@@ -96,18 +56,18 @@ priv fn prefix(kind: Kind) -> str {
 }
 
 /// Tells the application the bridge's status changed.
-pub fn publish(st: std.sync.Mutex<Store>, now: u64) needs { Direct, Vault, std.sys.Fs } {
+pub fn publish(st: std.sync.Mutex<Store>, now: u64) needs { cn.server.direct.Host, Vault, std.sys.Fs } {
     let shown = try { st.with(|mut s| status(mut s, now)?) } catch { _ => return }
-    let name = keys(kind_of(st)).name
-    let paired = keys(kind_of(st)).paired
+    let k = st.with(|mut s| keys(s.kind))
+    let name = k.name
     let o = std.json.object()
     o.push("type", .Str { value: "$name.statusUpdated" })
     for key in ["configured", "enabled", "running"] {
         if shown.get_view(key) is .Some(v) { o.push(key, v.to_owned()) }
     }
-    let count = match shown.get_view(paired) { .Some(v) => v.len(), .None => 0 }
+    let count = match shown.get_view(k.paired) { .Some(v) => v.len(), .None => 0 }
     o.push("pairedCount", std.json.Value.from_u64(count))
-    Direct.emit(o.finish())
+    cn.server.direct.Host.emit(o.finish().encode())
 }
 
 /// Posts a text of the bridge itself; a failure changes nothing.
@@ -115,66 +75,31 @@ pub fn say(token: str, place: str, sub: str, reply_to: str, text: str) needs { M
     try { let _ = Messenger.post(token, place, sub, reply_to, text, Vec.new())? } catch { _ => {} }
 }
 
-/// A mirrored message under its thread's header.
-pub fn mirrored_text(thread: Thread, message: Message) -> str needs { Direct } {
-    let label = if message.speaker == "" { "" } else { " \u{b7} ${Direct.text(message.speaker)}" }
-    "[${thread.title}$label]\n${message.text}"
+priv fn thread_of(d: cn.server.direct.Direct, id: str) -> Option<cn.server.direct.DirectThread>
+    needs { std.sys.Fs, std.sys.Stdio }
+{
+    try { .Some(d.store.with { mut store => store.get_thread(id)? }) } catch { _ => .None }
 }
 
-/// The answer to the `threads` command.
-pub fn thread_list() -> str needs { Direct } {
-    let .Some(threads) = Direct.summaries() else { return Direct.text("bridges.threads.unavailable") }
-    if threads.len() == 0 { return Direct.text("bridges.threads.none") }
-    let lines: Vec<str> = Vec.new()
-    lines.push(Direct.text("bridges.threads.title"))
-    for i in 0..std.num.min(threads.len(), 20) {
-        let t = threads[i]
-        let marker = if t.needs_reply {
-            " [${Direct.text("bridges.threads.needsReply")}]"
-        } else if t.unread {
-            " [${Direct.text("bridges.threads.unread")}]"
-        } else {
-            ""
-        }
-        lines.push("- ${t.title}$marker")
-    }
-    std.text.join(lines, "\n")
+priv fn said(key: str) -> str needs { cn.server.direct.Host } { cn.server.direct.Host.text(key) }
+
+priv fn failed(st: std.sync.Mutex<Store>, epoch: u64, error: str) {
+    let _ = st.with(|mut s| set_error(mut s, epoch, error))
 }
 
-priv fn find(thread: Thread, id: str) -> Option<Message> {
-    for m in thread.messages {
-        if m.id == id { return .Some(m.clone()) }
-    }
-    .None
+priv fn screen_buttons(token: str, screen: cn.server.direct.Screen) -> Vec<Button> {
+    let out: Vec<Button> = Vec.new()
+    for b in screen.buttons { out.push(Button { label: b.label.clone(), data: "$token:${b.action}" }) }
+    out
 }
 
-/// A reply written by a messenger is never mirrored again, to the same one or another.
-priv fn from_messenger(device: str) -> bool {
-    device.starts_with("telegram:") || device.starts_with("discord:") || device.starts_with("slack:")
-}
-
-/// The latest question a plain message answers; a form waits for its own answer instead.
-priv fn unanswered(thread: Thread) -> Option<Message> {
-    for i in 0..thread.messages.len() {
-        let m = thread.messages[thread.messages.len() - 1 - i]
-        if !m.agent || !m.expects_reply || m.form { continue }
-        let answered = false
-        for r in thread.messages {
-            if !r.agent && r.in_reply_to == m.id && r.delivered { answered = true }
-        }
-        if !answered { return .Some(m.clone()) }
-    }
-    .None
-}
-
-priv fn failed(st: std.sync.Mutex<Store>, epoch: u64, error: str) { let _ = st.with(|mut s| set_error(mut s, epoch, error)) }
-
-priv fn screen_buttons(token: str, screen: Screen) -> Vec<Button> {
-    screen.buttons.map(|b| Button { label: b.label.clone(), data: "$token:${b.action}" })
+priv fn chat_of(st: std.sync.Mutex<Store>) -> cn.server.direct.Chat {
+    let kind = kind_of(st)
+    cn.server.direct.Chat { name: keys(kind).name, text_limit: message_limit(kind) }
 }
 
 /// Posts a question of a form with buttons bound to a fresh token.
-priv fn post_screen(st: std.sync.Mutex<Store>, target: Target, thread: str, message: str, screen: Screen) -> bool
+priv fn post_screen(st: std.sync.Mutex<Store>, target: Target, thread: str, message: str, screen: cn.server.direct.Screen) -> bool
     needs { Messenger, Vault, std.sys.Fs, std.sys.Random }
 {
     let token = try { callback_token()? } catch { _ => return false }
@@ -208,16 +133,16 @@ priv fn post_screen(st: std.sync.Mutex<Store>, target: Target, thread: str, mess
 }
 
 /// Sends a Direct message to the chat it belongs to, once.
-pub fn mirror(st: std.sync.Mutex<Store>, thread_id: str, message_id: str)
-    needs { Direct, Messenger, Vault, std.sys.Fs, std.sys.Random }
+pub fn mirror(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, thread_id: str, message_id: str)
+    needs { cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio }
 {
     let .Some(target) = st.with(|mut s| outbound_target(mut s, thread_id)) else { return }
-    let .Some(thread) = Direct.thread(thread_id) else { return }
-    let .Some(message) = find(thread, message_id) else { return }
-    let name = keys(kind_of(st)).name
-    if message.form {
-        let screen = Direct.screen(name, message_limit(kind_of(st)), thread_id, message_id)
-        if message.pending_form {
+    let .Some(thread) = thread_of(d, thread_id) else { return }
+    let .Some(at) = thread.position(message_id) else { return }
+    let message = thread.messages[at].clone()
+    if message.form is .Some(form) {
+        let screen = cn.server.direct.screen(d, chat_of(st), thread, form)
+        if form.status is .Pending {
             if !st.with(|mut s| was_mirrored(mut s, thread_id, message_id)) {
                 let _ = post_screen(st, target, thread_id, message_id, screen)
             }
@@ -226,22 +151,27 @@ pub fn mirror(st: std.sync.Mutex<Store>, thread_id: str, message_id: str)
         }
         return
     }
-    if st.with(|mut s| was_mirrored(mut s, thread_id, message_id)) || from_messenger(message.device) { return }
-    if !message.agent && !message.delivered { return }
-
-    let text = clipped(kind_of(st), mirrored_text(thread, message))
+    if st.with(|mut s| was_mirrored(mut s, thread_id, message_id))
+        || cn.server.direct.is_external_bridge_device(message.device_id)
+    {
+        return
+    }
+    let agent = message.sender is .Agent
+    if !agent && !message.delivered() { return }
+    let source = match message.source_ref { .Some(r) => std.json.encode(r), .None => "" }
+    let shown = clipped(kind_of(st), cn.server.direct.mirrored(thread, message))
     let buttons: Vec<Button> = Vec.new()
     let items: Vec<Callback> = Vec.new()
-    if message.agent && message.expects_reply {
+    if agent && message.kind.expects_reply() {
         // Telegram takes any number of rows; the others stop at 25 buttons.
         for choice in message.choices {
             if kind_of(st) != Kind.Telegram && buttons.len() == CHOICE_LIMIT { break }
             let token = try { callback_token()? } catch { _ => continue }
-            buttons.push(Button { label: choice.1.clone(), data: token.clone() })
+            buttons.push(Button { label: choice.label.clone(), data: token.clone() })
             items.push(Callback {
                 token, place: target.place.clone(), sub: target.sub.clone(), thread: thread.id.clone(),
-                direct: message.id.clone(), choice: choice.0.clone(), choice_label: choice.1.clone(),
-                source: message.source.clone(),
+                direct: message.id.clone(), choice: choice.id.clone(), choice_label: choice.label.clone(),
+                source: source.clone(),
             })
         }
     }
@@ -251,7 +181,7 @@ pub fn mirror(st: std.sync.Mutex<Store>, thread_id: str, message_id: str)
         if !kept { return }
     }
     let posted = try {
-        Messenger.post(target.token, target.place, target.sub, "", text, buttons)?
+        Messenger.post(target.token, target.place, target.sub, "", shown, buttons)?
     } catch {
         ApiError { message: reason, .. } => {
             st.with(|mut s| forget(mut s, tokens))
@@ -261,7 +191,7 @@ pub fn mirror(st: std.sync.Mutex<Store>, thread_id: str, message_id: str)
     }
     let entry = Mirrored {
         place: target.place.clone(), message: posted, sub: target.sub.clone(), thread: thread.id.clone(),
-        direct: message.id.clone(), agent: message.agent, source: message.source.clone(),
+        direct: message.id.clone(), agent, source,
     }
     try { st.with(|mut s| record(mut s, target.epoch, entry)?) } catch { _ => {} }
 }
@@ -296,14 +226,16 @@ pub struct Incoming {
 }
 
 /// Where a reply in an unrouted place goes, when the place's single conversation says so.
-priv fn unique(st: std.sync.Mutex<Store>, place: str, sub: str, route: Route) -> Route needs { Direct, Vault, std.sys.Fs } {
+priv fn unique(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, place: str, sub: str, route: Route) -> Route
+    needs { Vault, std.sys.Fs, std.sys.Stdio }
+{
     let candidate = match route {
         Route.Sole { thread } => thread.clone(),
         Route.Dedicated { thread } => if sub == "" { thread.clone() } else { "" },
         _ => "",
     }
     if candidate == "" { return route.clone() }
-    let .Some(all) = Direct.summaries() else { return .Ambiguous }
+    let all = try { d.store.with { mut store => store.list_summaries()? } } catch { _ => return .Ambiguous }
     let matching: Vec<str> = Vec.new()
     for t in all {
         if st.with(|mut s| outbound_target(mut s, t.id)) is .Some(target) && target.place == place && target.sub == sub {
@@ -313,26 +245,43 @@ priv fn unique(st: std.sync.Mutex<Store>, place: str, sub: str, route: Route) ->
     if matching.len() == 1 && matching[0] == candidate { route.clone() } else { .Ambiguous }
 }
 
-/// The answer to a form typed as text; false leaves the message to the conversation.
-priv fn typed(st: std.sync.Mutex<Store>, who: Principal, thread: str, in_reply_to: str, m: Incoming) -> bool
-    needs { Direct, Messenger, Vault, std.sys.Fs, std.sys.Random }
+/// Records a reply from a paired sender and delivers it to its session.
+priv fn submit(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, who: Principal,
+    move input: cn.server.direct.ReplyInput) -> Delivery
+    needs { cn.server.direct.Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
 {
-    let name = keys(kind_of(st)).name
-    let limit = message_limit(kind_of(st))
-    let shown = st.with(|mut s| mirrored_ids_of(mut s, thread))
-    let question = Direct.awaiting_text(name, limit, thread, in_reply_to, shown)
-    if question == "" { return false }
-    let .Some(target) = st.with(|mut s| outbound_target(mut s, thread)) else { return false }
-    let before = Direct.screen(name, limit, thread, question)
-    let turn = Direct.type_text(who, name, limit, thread, question, m.text)
-    if turn.notice != "" {
+    let by = caller(st, who)
+    try {
+        let done = cn.server.direct.submit_reply(d, by, move input, Vec.new(), false)?
+        if done.message.delivered() { Delivery.Delivered } else { Delivery.NotDelivered }
+    } catch { _ => Delivery.Refused }
+}
+
+/// The answer to a form typed as text; false leaves the message to the conversation.
+priv fn typed(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, who: Principal, thread_id: str,
+    in_reply_to: str, m: Incoming) -> bool
+    needs { cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio }
+{
+    let chat = chat_of(st)
+    let .Some(thread) = thread_of(d, thread_id) else { return false }
+    let shown = st.with(|mut s| mirrored_ids_of(mut s, thread_id))
+    let answered: Option<str> = if in_reply_to == "" { .None } else { .Some(in_reply_to.clone()) }
+    let .Some(at) = cn.server.direct.awaiting_text(d, chat, thread, answered, |id| shown.contains(id)) else {
+        return false
+    }
+    let message_id = thread.messages[at].id.clone()
+    let .Some(form) = thread.messages[at].form else { return false }
+    let .Some(target) = st.with(|mut s| outbound_target(mut s, thread_id)) else { return false }
+    let before = cn.server.direct.screen(d, chat, thread, form)
+    let turn = cn.server.direct.type_text(d, caller(st, who), chat, thread, form, m.text)
+    if turn.notice is .Some(notice) {
         let sub = if kind_of(st) == Kind.Slack { m.sub.clone() } else { target.sub.clone() }
-        say(target.token, target.place, sub, m.id, turn.notice)
+        say(target.token, target.place, sub, m.id, notice)
     } else if turn.screen is .Some(screen) {
         // The next question goes below the answer instead of changing a message above it.
-        let old = st.with(|mut s| mirrored(mut s, thread, question))
-        if !post_screen(st, target, thread, question, screen) {
-            Direct.undo(name, thread, question, turn.before)
+        let old = st.with(|mut s| mirrored(mut s, thread_id, message_id))
+        if !post_screen(st, target, thread_id, message_id, screen.clone()) {
+            cn.server.direct.undo(d, chat, form, move turn)
         } else if old is .Some(sent) {
             try { Messenger.clear_buttons(target.token, sent.place, sent.message, before.text)? } catch { _ => {} }
         }
@@ -340,34 +289,21 @@ priv fn typed(st: std.sync.Mutex<Store>, who: Principal, thread: str, in_reply_t
     true
 }
 
-/// Valid text of a message: bounded, and no control characters but line breaks and tabs.
-pub fn clean(raw: str) -> Option<str> {
-    let t = raw.trim()
-    let n: u64 = 0
-    for c in t.chars() {
-        let u: u32 = c
-        if (u < 0x20 && u != 10 && u != 13 && u != 9) || (u >= 0x7F && u <= 0x9F) { return .None }
-        n += 1
-    }
-    if n == 0 || n > MAX_TEXT_CHARS { return .None }
-    .Some(t)
-}
-
 /// Handles one message of the connection opened with `token` in `epoch`. Only a paired place's
 /// pairing user gets past the pairing step.
-pub fn receive(st: std.sync.Mutex<Store>, epoch: u64, token: str, m: Incoming, now: u64)
-    needs { Direct, Messenger, Vault, std.sys.Fs, std.sys.Random }
+pub fn receive(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, epoch: u64, token: str, m: Incoming, now: u64)
+    needs { cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
 {
     if m.code is .Some(code) {
         let outcome: Option<PairingOutcome> = try { Option.Some(st.with(|mut s| pair(mut s, .Some(epoch), code, m.paired.clone(), now)?)) } catch { _ => Option.None }
         match outcome {
             .Some(PairingOutcome.Done) => {
                 publish(st, now)
-                say(token, m.place, m.sub, m.id, Direct.text("bridges.paired"))
+                say(token, m.place, m.sub, m.id, said("bridges.paired"))
                 return
             }
             .Some(PairingOutcome.TooMany) => {
-                say(token, m.place, m.sub, m.id, Direct.text("bridges.pairingLimit"))
+                say(token, m.place, m.sub, m.id, said("bridges.pairingLimit"))
                 return
             }
             _ => if m.code_only { return },
@@ -376,14 +312,14 @@ pub fn receive(st: std.sync.Mutex<Store>, epoch: u64, token: str, m: Incoming, n
     let .Some(who) = st.with(|mut s| principal(mut s, m.place, m.sender)) else { return }
     match m.command {
         Command.Threads => {
-            say(token, m.place, m.sub, m.id, clipped(kind_of(st), thread_list()))
+            say(token, m.place, m.sub, m.id, clipped(kind_of(st), cn.server.direct.thread_list(d)))
             return
         }
         Command.Unpair => {
             let done = try { let _ = st.with(|mut s| unpair(mut s, m.place, now)?); true } catch { _ => false }
             if done {
                 publish(st, now)
-                say(token, m.place, m.sub, m.id, Direct.text("bridges.unpaired"))
+                say(token, m.place, m.sub, m.id, said("bridges.unpaired"))
             }
             return
         }
@@ -392,36 +328,47 @@ pub fn receive(st: std.sync.Mutex<Store>, epoch: u64, token: str, m: Incoming, n
     }
 
     let found = st.with(|mut s| route(mut s, m.place, m.sub, m.reply_to, m.reply_place))
-    let (thread, in_reply_to, source) = match unique(st, m.place, m.sub, found) {
+    let (thread, in_reply_to, source) = match unique(st, d, m.place, m.sub, found) {
         Route.Exact { thread, in_reply_to, source } => (thread.clone(), in_reply_to.clone(), source.clone()),
         Route.Dedicated { thread } | Route.Sole { thread } => (thread.clone(), "", ""),
         Route.Ambiguous => {
             let key = if kind_of(st) == Kind.Slack { "bridges.replyInSlackThread" } else { "bridges.replyDirectly" }
-            say(token, m.place, m.sub, m.id, Direct.text(key))
+            say(token, m.place, m.sub, m.id, said(key))
             return
         }
     }
-    if typed(st, who.clone(), thread, in_reply_to, m) { return }
-    if in_reply_to == "" && Direct.thread(thread) is .Some(t) && unanswered(t) is .Some(question) {
-        in_reply_to = question.id.clone()
-        source = question.source.clone()
+    if typed(st, d, who.clone(), thread, in_reply_to, m) { return }
+    if in_reply_to == "" && thread_of(d, thread) is .Some(t)
+        && cn.server.direct.latest_unanswered_question(t) is .Some(at)
+    {
+        in_reply_to = t.messages[at].id.clone()
+        source = match t.messages[at].source_ref { .Some(r) => std.json.encode(r), .None => "" }
     }
-    let .Some(text) = clean(m.text) else {
-        say(token, m.place, m.sub, m.id, Direct.text("bridges.badLength"))
-        return
+    let cleaned = try { cn.server.direct.sanitize_text(m.text, 4000)? } catch {
+        _ => {
+            say(token, m.place, m.sub, m.id, said("bridges.badLength"))
+            return
+        }
     }
     let p = prefix(kind_of(st))
     let name = keys(kind_of(st)).name
     let device = if kind_of(st) == Kind.Telegram { m.place.clone() } else { m.sender.clone() }
-    let reply = Reply {
-        thread, text, in_reply_to, choice: "", source, client_id: "${p}_msg_${m.place}_${m.id}",
-        device: "$name:$device",
+    let input = cn.server.direct.ReplyInput {
+        thread_id: thread, text: cleaned, in_reply_to: some(in_reply_to), source_ref: source_ref(source),
+        client_message_id: "${p}_msg_${m.place}_${m.id}", device_id: .Some("$name:$device"),
     }
-    match Direct.reply(who, reply) {
+    match submit(st, d, who, move input) {
         Delivery.Delivered => {}
-        Delivery.NotDelivered => say(token, m.place, m.sub, m.id, Direct.text("bridges.notDelivered")),
-        Delivery.Refused => say(token, m.place, m.sub, m.id, Direct.text("bridges.notAccepted")),
+        Delivery.NotDelivered => say(token, m.place, m.sub, m.id, said("bridges.notDelivered")),
+        Delivery.Refused => say(token, m.place, m.sub, m.id, said("bridges.notAccepted")),
     }
+}
+
+priv fn some(value: str) -> Option<str> { if value == "" { .None } else { .Some(value.clone()) } }
+
+priv fn source_ref(json: str) -> Option<cn.server.direct.SourceRef> {
+    if json == "" { return .None }
+    try { .Some(std.json.decode<cn.server.direct.SourceRef>(json)?) } catch { _ => .None }
 }
 
 /// What a pressed button stands for.
@@ -437,7 +384,9 @@ pub enum Click {
 }
 
 /// Reads a button's `<token>[:<action>]` pressed in `place`. Slack also checks the thread.
-pub fn click(st: std.sync.Mutex<Store>, data: str, place: str, sub: str) -> Click needs { Direct, Vault, std.sys.Fs } {
+pub fn click(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, data: str, place: str, sub: str) -> Click
+    needs { Vault, std.sys.Fs, std.sys.Stdio }
+{
     let parts = data.split(":")
     let .Some(found) = st.with(|mut s| callback(mut s, if parts.len() == 0 { "" } else { parts[0].clone() })) else {
         return .Expired
@@ -449,40 +398,49 @@ pub fn click(st: std.sync.Mutex<Store>, data: str, place: str, sub: str) -> Clic
     }
     let p = prefix(kind_of(st))
     let own = "${p}_choice_${found.token}"
-    if Direct.thread(found.thread) is .Some(t) {
+    if thread_of(d, found.thread) is .Some(t) {
         for m in t.messages {
-            if !m.agent && m.in_reply_to == found.direct && m.client_id != own && m.delivered { return .Answered }
+            if m.sender is .User && (m.in_reply_to ?? "") == found.direct && (m.client_message_id ?? "") != own
+                && m.delivered()
+            {
+                return .Answered
+            }
         }
     }
     .Choice { callback: found }
 }
 
 /// Sends the choice a button stands for. `user` is who pressed it.
-pub fn choose(st: std.sync.Mutex<Store>, who: Principal, found: Callback, user: str) -> Delivery needs { Direct } {
+pub fn choose(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, who: Principal, found: Callback, user: str)
+    -> Delivery
+    needs { cn.server.direct.Host, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
+{
     let p = prefix(kind_of(st))
-    let name = keys(kind_of(st)).name
+    let name = st.with(|mut s| keys(s.kind).name)
     let device = if kind_of(st) == Kind.Telegram { found.place.clone() } else { user.clone() }
-    Direct.reply(who, Reply {
-        thread: found.thread.clone(), text: found.choice_label.clone(), in_reply_to: found.direct.clone(),
-        choice: found.choice.clone(), source: found.source.clone(), client_id: "${p}_choice_${found.token}",
-        device: "$name:$device",
+    submit(st, d, who, cn.server.direct.ReplyInput {
+        thread_id: found.thread.clone(), text: found.choice_label.clone(), in_reply_to: .Some(found.direct.clone()),
+        choice_id: .Some(found.choice.clone()), source_ref: source_ref(found.source),
+        client_message_id: "${p}_choice_${found.token}", device_id: .Some("$name:$device"),
     })
 }
 
-/// A press on a form's button: moves the dialogue and redraws `message`. Returns the notice to show
-/// and the turn's screen could not be shown, in which case the draft is restored.
-pub fn press_form(st: std.sync.Mutex<Store>, who: Principal, token: str, found: Callback, action: str, message: str) -> str
-    needs { Direct, Messenger }
+/// A press on a form's button: moves the dialogue and redraws `message`. Returns the notice to
+/// show. A screen that cannot be shown leaves the draft as it was.
+pub fn press_form(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, who: Principal, token: str,
+    found: Callback, action: str, message: str) -> str
+    needs { cn.server.direct.Host, Messenger, std.sys.Fs, std.sys.Stdio }
 {
-    let name = keys(kind_of(st)).name
-    let .Some(thread) = Direct.thread(found.thread) else { return "" }
-    let .Some(card) = find(thread, found.direct) else { return "" }
-    if !card.form { return "" }
-    let turn = Direct.press(who, name, message_limit(kind_of(st)), found.thread, found.direct, action)
+    let chat = chat_of(st)
+    let .Some(thread) = thread_of(d, found.thread) else { return "" }
+    let .Some(at) = thread.position(found.direct) else { return "" }
+    let .Some(form) = thread.messages[at].form else { return "" }
+    let turn = cn.server.direct.press(d, caller(st, who), chat, thread, form, action)
+    let notice = match turn.notice { .Some(n) => n.clone(), .None => "" }
     if turn.screen is .Some(screen) && message != "" {
         try {
             Messenger.edit(token, found.place, message, screen.text, screen_buttons(found.token, screen))?
-        } catch { _ => Direct.undo(name, found.thread, found.direct, turn.before) }
+        } catch { _ => cn.server.direct.undo(d, chat, form, move turn) }
     }
-    turn.notice.clone()
+    notice
 }

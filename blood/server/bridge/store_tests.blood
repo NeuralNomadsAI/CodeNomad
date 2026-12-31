@@ -308,7 +308,7 @@ test "tokens are checked and masked, codes normalised, text bounded" {
     assert mask(.Slack, true, SLAPP) == "xapp-***"
     assert normalize_code(" cn-abcde fghjk ") == .Some("CNABCDEFGHJK")
     assert normalize_code("abc") == .None && normalize_code("abc_def") == .None
-    assert truncate_utf16("ab\u{1F600}cd", 4) == "ab."
-    assert truncate_chars("abcd", 3) == "ab."
+    assert cn.server.direct.clip("ab\u{1F600}cd", 4) == "ab\u{2026}"
+    assert truncate_chars("abcd", 3) == "ab\u{2026}"
     assert label("  a\u{7}  b\t c ", 3) == .Some("a b")
 }
