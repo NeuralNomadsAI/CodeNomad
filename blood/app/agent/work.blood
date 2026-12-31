@@ -1,167 +1,32 @@
-/// The reads and writes of pending requests. A write is checked against a fresh read and sent once.
+/// The reads and writes of pending requests, through the client's checked sequences.
 namespace cn.app.agent
 
-const WRITE_MS: u64 = 30_000
-const READ_MS: u64 = 15_000
-const PERMISSIONS_BYTES: u64 = 134_217_728
-
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
     match move job {
-        .Read { read, session, directory } => tell(.Loaded { read, loaded: load(b, session, directory) })
+        .Read { read, session, scan } => tell(.Loaded { read, loaded: load(b.in_session(session, .None), move scan) })
         .Reply { key, reply } => {
-            let sent: Option<()> = try send_reply(b, move reply)
+            let sent: Option<()> = try cn.client.agent_api.reply_permission(b.in_session(reply.session, .None), reply)
             tell(.Replied { key, outcome: if sent.is_some() { .Done } else { .Failed } })
         }
-        .Answer { key, session, id, answer, fields, owner, kind } => {
-            let sent: Option<Outcome> = try send_answer(b, session, id, answer, fields.view_of(), owner, kind)
-            let outcome: Outcome = sent ?? .Failed
+        .Answer { key, session, action } => {
+            let outcome: Outcome = match cn.client.agent_api.agent_form_action(b.in_session(session, .None), action, { _ => .None }) {
+                .Ok => .Done
+                .ValidationRejected(why) => .Rejected { why: why ?? "" }
+                .Failed => .Failed
+            }
             tell(.Replied { key, outcome })
         }
-        .Cancel { key, session, id, owner } => {
-            let sent: Option<()> = try send_cancel(b, session, id, owner)
-            tell(.Replied { key, outcome: if sent.is_some() { .Done } else { .Failed } })
-        }
-        .Detail { key, session, id } => tell(.Detail { key, permission: try detail(b, session, id) })
+        .Detail { key, session, id } => tell(.Detail { key, permission: try cn.client.agent_api.permission_detail(b, session, id) })
     }
 }
 
-priv fn load(b: cn.client.Backend, session: str, directory: str) -> Loaded needs { cn.client.Api } {
-    let out = Loaded {}
-    out.permissions = try permissions(b, session)
-    out.forms = try forms(b, session)
-    let elsewhere: Option<(Vec<cn.client.agent_api.Permission>, Vec<cn.client.agent_api.Form>)> = try others(b, session, directory)
-    if elsewhere is .Some((permissions, forms)) {
-        out.other_permissions = .Some(permissions)
-        out.other_forms = .Some(forms)
+/// The session's queues, then what the rest of the workspace is waiting for.
+priv fn load(b: cn.client.Backend, move scan: cn.client.agent_api.ScanState) -> Loaded needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let permissions = cn.client.agent_api.permissions_snapshot(b)
+    let forms = cn.client.agent_api.forms_snapshot(b, mut scan)
+    Loaded {
+        permissions: if permissions is .Some(list) { .Some(list.rows) } else { .None },
+        forms,
+        scan,
     }
-    out
-}
-
-/// `{base}workspaces/{workspace}/instance/api/{path}`.
-priv fn instance(b: cn.client.Backend, path: str) -> str { cn.client.agent_api.control_url(b.base, b.workspace, path) }
-
-priv fn get(b: cn.client.Backend, path: str) -> cn.client.Request { cn.client.get(instance(b, path)).timeout(READ_MS) }
-
-/// The session's queue, and whether this relay speaks the current review proof.
-priv fn permissions(b: cn.client.Backend, session: str) -> Vec<cn.client.agent_api.Permission> needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_permissions.PermissionsError } {
-    let r = get(b, "session/$session/permission").header("x-codenomad-permission-diff", "summary-v1").max(PERMISSIONS_BYTES)
-    let reply = cn.client.ask(b, r)?
-    let v2 = speaks_v2(reply)
-    let list = cn.client.agent_permissions.parse_page(reply.text()?, session)?
-    let out = list.rows
-    for i in 0..out.len() { out[i].review_v2 = v2 }
-    out
-}
-
-priv fn speaks_v2(reply: cn.client.Reply) -> bool {
-    cn.client.agent_api.speaks_review_v2(reply.headers.get_all("x-codenomad-permission-review").view_of())
-}
-
-priv fn forms(b: cn.client.Backend, session: str) -> Vec<cn.client.agent_api.Form> needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_api.ControlError } {
-    let value = cn.client.ask_json(b, get(b, "session/$session/form"))?
-    cn.client.agent_api.forms(value, session)?
-}
-
-/// What other sessions of the project's directory are waiting for.
-priv fn others(b: cn.client.Backend, session: str, directory: str) -> (Vec<cn.client.agent_api.Permission>, Vec<cn.client.agent_api.Form>) needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_permissions.PermissionsError } {
-    let r = cn.client.get("${b.base}${b.api("pending-requests")}").query("directories", directory).timeout(READ_MS).max(4_194_304)
-    let value = cn.client.ask_json(b, r)?
-    let permissions: Vec<cn.client.agent_api.Permission> = []
-    let forms: Vec<cn.client.agent_api.Form> = []
-    let seen: Set<str> = Set.new<str>()
-    if !(value.get_view("supported") is .Some(.Bool(true))) { fail cn.client.invalid("pending requests unsupported") }
-    let .Some(entries) = value.get_view("directories") else { fail cn.client.invalid("pending requests") }
-    for i in 0..entries.len() {
-        let .Some(entry) = entries.at_view(i) else { continue }
-        if cn.client.str_at(entry, "status") != .Some("ok") { fail cn.client.invalid("pending requests incomplete") }
-        let .Some(locations) = entry.get_view("locations") else { continue }
-        for j in 0..locations.len() {
-            let .Some(location) = locations.at_view(j) else { continue }
-            let at = cn.client.agent_api.form_location(location.get_view("location").map({ move v => v.to_owned() }), .Some(directory.clone()))
-            if location.get_view("permissions") is .Some(rows) {
-                let list = cn.client.agent_permissions.parse_external(rows.encode(), session)?
-                for row in move list.rows { permissions.push(move row) }
-            }
-            if location.get_view("forms") is .Some(rows) {
-                cn.client.agent_api.workspace_form_rows(rows.to_owned(), session, true, at, mut seen, mut forms)
-            }
-        }
-    }
-    // The session's own queue has its own read, which carries the review protocol.
-    forms.retain { f => !(f.owner is .Session) }
-    (permissions, forms)
-}
-
-priv fn detail(b: cn.client.Backend, session: str, id: str) -> cn.client.agent_api.Permission needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_permissions.PermissionsError } {
-    let r = get(b, "session/$session/permission/$id").max(PERMISSIONS_BYTES)
-    let reply = cn.client.ask(b, r)?
-    let v2 = speaks_v2(reply)
-    let out = cn.client.agent_permissions.parse_detail(reply.text()?, session, id)?
-    out.review_v2 = v2
-    out
-}
-
-priv fn write(move r: cn.client.Request, call: cn.client.agent_api.Call) -> cn.client.Request {
-    let r = r.timeout(WRITE_MS)
-    for h in call.headers { r = r.header(h.0, h.1) }
-    if !call.body.is_empty() { r = r.json(call.body) }
-    r
-}
-
-priv fn send_reply(b: cn.client.Backend, move reply: cn.client.agent_api.Reply) needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_api.ControlError, cn.client.agent_permissions.PermissionsError } {
-    cn.client.agent_api.check_reply(reply)?
-    let v2 = false
-    // A denial only needs the relay's own check that the request is still pending.
-    if reply.decision != "reject" {
-        let pending = permissions(b, reply.session)?
-        let current = if cn.client.agent_api.check_pending(reply, pending.view_of())? {
-            detail(b, reply.session, reply.id)?
-        } else {
-            let found: Option<cn.client.agent_api.Permission> = .None
-            for row in move pending { if row.id == reply.id { found = .Some(move row) } }
-            let .Some(row) = found else { fail cn.client.invalid("permission is no longer pending") }
-            row
-        }
-        cn.client.agent_api.check_current(reply, current)?
-        v2 = current.review_v2
-    }
-    let call = cn.client.agent_api.reply_call(b.base, b.workspace, reply, v2)?
-    cn.client.agent_api.confirm_control(cn.client.Api.send(b, write(cn.client.post(call.url), call))?.status)?
-}
-
-/// The forms the owner of `owner` lists now, for the check before a write.
-priv fn pending_of(b: cn.client.Backend, session: str, owner: cn.client.agent_api.FormOwner) -> Vec<cn.client.agent_api.Form> needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_api.ControlError } {
-    match owner {
-        .Session => forms(b, session)?
-        .OtherSession(other) => forms(b, other)?
-        .Global(location) => {
-            let r = get(b, "session/global/form")
-            if location is .Some(l) { for h in l.request_headers() { r = r.header(h.0, h.1) } }
-            let value = cn.client.ask_json(b, r)?
-            let .Some(rows) = value.get_view("data") else { fail .InvalidForms }
-            let out: Vec<cn.client.agent_api.Form> = []
-            let seen: Set<str> = Set.new<str>()
-            cn.client.agent_api.workspace_form_rows(rows.to_owned(), session, true, location, mut seen, mut out)
-            out
-        }
-    }
-}
-
-priv fn send_answer(b: cn.client.Backend, session: str, id: str, answer: std.json.Value, fields: [std.json.Value], owner: cn.client.agent_api.FormOwner, kind: Option<cn.client.agent_api.FormKind>) -> Outcome needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_api.ControlError } {
-    let pending = pending_of(b, session, owner)?
-    cn.client.agent_api.check_answer(pending.view_of(), id, fields, kind)?
-    let call = cn.client.agent_api.answer_call(b.base, b.workspace, session, id, answer, owner)?
-    let reply = cn.client.Api.send(b, write(cn.client.post(call.url), call))?
-    match cn.client.agent_api.form_reply_outcome(reply.status, reply.body.view_of()) {
-        .Ok => .Done
-        .ValidationRejected(why) => .Rejected { why: why ?? "" }
-        .Failed => .Failed
-    }
-}
-
-priv fn send_cancel(b: cn.client.Backend, session: str, id: str, owner: cn.client.agent_api.FormOwner) needs { cn.client.Api } fails { cn.client.Error, cn.client.agent_api.ControlError } {
-    let pending = pending_of(b, session, owner)?
-    cn.client.agent_api.check_cancel(pending.view_of(), id)?
-    let call = cn.client.agent_api.cancel_call(b.base, b.workspace, session, id, owner)?
-    cn.client.agent_api.confirm_control(cn.client.Api.send(b, write(cn.client.delete(call.url), call))?.status)?
 }

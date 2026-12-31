@@ -7,5 +7,5 @@ pub fn sample() -> Loaded {
     let rows = cn.client.agent_permissions.parse_page(permission, "ses_1") catch { _ => cn.client.agent_permissions.PermissionList {} }
     let forms: Vec<cn.client.agent_api.Form> = []
     if (try std.json.Value.parse(question)) is .Ok(value) { forms = cn.client.agent_api.forms(value, "ses_1") catch { _ => [] } }
-    Loaded { permissions: .Some(rows.rows), forms: .Some(forms), other_permissions: .Some([]), other_forms: .Some([]) }
+    Loaded { permissions: .Some(rows.rows), forms: .Some(cn.client.agent_api.FormsSnapshot { forms: forms, external_permissions_known: true, external_permissions_complete: true }) }
 }

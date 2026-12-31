@@ -174,7 +174,8 @@ fn State.submit(mut s: State, by_key: bool, mut fx: cn.app.Fx<Msg, Job>) {
     if by_key && is_question(f) && !s.all_filled(f, checked) { return }
     let .Some(answer) = checked.answer else { return }
     let key = s.selected.clone()
-    let job: Job = .Answer { key: key.clone(), session: s.session.clone(), id: f.id.clone(), answer: answer.clone(), fields: f.fields.clone(), owner: f.owner.clone(), kind: f.kind }
+    let action: cn.client.agent_api.Action = .Answer { id: f.id.clone(), answer: answer.clone(), fields: f.fields.clone(), owner: f.owner.clone(), kind: f.kind }
+    let job: Job = .Answer { key: key.clone(), session: s.session.clone(), action: move action }
     s.form_sent = .Some(Sent { key })
     s.form_error = .None
     fx.run(job)
@@ -184,7 +185,8 @@ fn State.cancel(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(i) = s.editable() else { return }
     if !s.online || !s.form_known { return }
     let f: view cn.client.agent_api.Form = s.forms[i]
-    let job: Job = .Cancel { key: s.selected.clone(), session: s.session.clone(), id: f.id.clone(), owner: f.owner.clone() }
+    let action: cn.client.agent_api.Action = .Cancel { id: f.id.clone(), owner: f.owner.clone() }
+    let job: Job = .Answer { key: s.selected.clone(), session: s.session.clone(), action: move action }
     s.form_sent = .Some(Sent { key: s.selected.clone() })
     s.form_error = .None
     fx.run(job)

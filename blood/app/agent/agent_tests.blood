@@ -24,7 +24,7 @@ priv fn tell(mut r: cn.app.testing.Rig, move msg: cn.app.agent.Msg) { r.tell(tab
 /// The answer to the last read.
 priv fn loaded(mut r: cn.app.testing.Rig, permissions_json: str, forms_json: str) {
     let read = r.tab().agent.read
-    tell(mut r, .Loaded { read, loaded: cn.app.agent.Loaded { permissions: .Some(permissions(permissions_json)), forms: .Some(questions(forms_json)), other_permissions: .Some([]), other_forms: .Some([]) } })
+    tell(mut r, .Loaded { read, loaded: cn.app.agent.Loaded { permissions: .Some(permissions(permissions_json)), forms: .Some(cn.client.agent_api.FormsSnapshot { forms: questions(forms_json), external_permissions_known: true, external_permissions_complete: true }) } })
 }
 
 priv fn open(permissions_json: str, forms_json: str) -> cn.app.testing.Rig {
@@ -42,8 +42,7 @@ priv fn sent(r: cn.app.testing.Rig) -> Vec<str> {
         if w.job is .Agent { job } {
             match job {
                 .Reply { reply, .. } => out.push("${reply.decision} ${reply.id} ${reply.session}")
-                .Answer { answer, .. } => out.push("answer ${answer.encode()}")
-                .Cancel { id, .. } => out.push("cancel $id")
+                .Answer { action, .. } => if action is .Answer { answer, .. } { out.push("answer ${answer.encode()}") }
                 _ => ()
             }
         }
