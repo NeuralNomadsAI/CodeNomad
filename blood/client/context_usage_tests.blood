@@ -1,0 +1,104 @@
+namespace cn.client.context_usage
+
+const ROUTE: str = "/api/workspaces/ws1/sessions/ses_1/context/usage"
+
+priv fn projected(session: str) -> str {
+    let out = "{\"sessionId\":\"$session\",\"throughSeq\":9,\"compacted\":true,\"compactionCount\":1,\"estimatedTotal\":31000,"
+    out.push(r#""window":{"measured":30250,"limit":0,"lastOutput":900,"lastReasoning":150},"#)
+    out.push(r#""cache":{"last":{"input":500,"cacheRead":29000,"cacheWrite":750},"session":{"input":2000,"cacheRead":90000,"cacheWrite":3000},"misses":2},"#)
+    out.push(r#""buckets":[{"id":"files","tokens":12000,"count":3},{"id":"unknown_bucket","tokens":400,"count":1}],"#)
+    out.push(r#""steps":[{"seq":8,"prompt":35000,"delta":5000},{"seq":9,"prompt":30250,"delta":-4750}]}"#)
+    out
+}
+priv fn backend(workspace: str, session: str) -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    b.in_workspace(workspace).in_session(session, .None)
+}
+
+priv fn answered(status: u16, body: str) -> Result<Usage, ContextError> {
+    provide { cn.client.Api.Script([(status, body.clone())]) } {
+        let b: Option<cn.client.Backend> = try backend("ws1", "ses_1")
+        let .Some(b) = b else { return .Err(.UnexpectedResponse) }
+        try read(b)
+    }
+}
+
+test "the summary keeps unknown buckets, a zero limit and a negative delta" {
+    provide { cn.client.Api.Script([(200, projected("ses_1"))]) } {
+        let b = backend("ws1", "ses_1")?
+        let got = try read(b)
+        let .Ok(usage) = got else {
+            assert false
+            return
+        }
+        assert usage == Usage {
+            session: "ses_1",
+            through_seq: 9,
+            compacted: true,
+            compaction_count: 1,
+            estimated_total: 31000,
+            window: Window { measured: 30250, limit: 0, last_output: 900, last_reasoning: 150 },
+            cache: Cache {
+                last: CacheTokens { input: 500, cache_read: 29000, cache_write: 750 },
+                session: CacheTokens { input: 2000, cache_read: 90000, cache_write: 3000 },
+                misses: 2,
+            },
+            buckets: [Bucket { id: "files", tokens: 12000, count: 3 }, Bucket { id: "unknown_bucket", tokens: 400, count: 1 }],
+            steps: [Step { seq: 8, prompt: 35000, delta: 5000 }, Step { seq: 9, prompt: 30250, delta: -4750 }],
+        }
+        assert cn.client.ScriptLog.sent()[0].path == "api/workspaces/ws1/sessions/ses_1/context/usage"
+    }
+}
+
+test "invalid ids and schedule carriers never reach the network" {
+    provide { cn.client.Api.Script([]) } {
+        let empty = backend("ws1", "")?
+        let got = try read(empty)
+        assert got is .Err(.InvalidRequest(_))
+        let carrier = backend("ws1", "ses_cn_schedule_abc")?
+        let refused = try read(carrier)
+        assert refused is .Err(.Forbidden(_))
+        assert cn.client.ScriptLog.sent().is_empty()
+    }
+}
+
+test "each HTTP refusal has its own kind" {
+    let cases: Vec<(u16, str, ContextError)> = [
+        (404, r#"{"message":"Not Found"}"#, .Unavailable),
+        (404, r#"{"error":"Workspace not found"}"#, .WorkspaceUnavailable),
+        (404, r#"{"error":"Session not found"}"#, .SessionUnavailable),
+        (405, "{}", .Unavailable),
+        (501, r#"{"error":"Unsupported","code":"unsupported"}"#, .Unavailable),
+        (401, r#"{"error":"Unauthorized"}"#, .Unauthorized),
+        (403, r#"{"error":"Session does not belong to workspace"}"#, .Forbidden("Session does not belong to workspace")),
+        (413, r#"{"error":"Too large"}"#, .TooLarge),
+        (400, r#"{"error":"Invalid query"}"#, .InvalidRequest("Invalid query")),
+        (503, r#"{"error":"Unavailable"}"#, .TemporaryUnavailable("Unavailable")),
+        (507, r#"{"error":"Full"}"#, .TemporaryUnavailable("Full")),
+    ]
+    for (status, body, want) in cases {
+        let got = answered(status, body)
+        assert got == .Err(want.clone())
+    }
+}
+
+test "another session, a malformed body and every ceiling are refused" {
+    let other = answered(200, projected("ses_other"))
+    assert other == .Err(.UnexpectedResponse)
+    let buckets = std.text.join(["{\"id\":\"b_$i\",\"tokens\":1,\"count\":1}" for i in 0..=MAX_BUCKETS], ",")
+    let many = answered(200, projected("ses_1").replace("\"buckets\":[", "\"buckets\":[$buckets,"))
+    assert many == .Err(.TooLarge)
+    let steps = std.text.join(["{\"seq\":$i,\"prompt\":10,\"delta\":1}" for i in 0..=MAX_STEPS], ",")
+    let long = answered(200, projected("ses_1").replace("\"steps\":[", "\"steps\":[$steps,"))
+    assert long == .Err(.TooLarge)
+    let fractional = answered(200, projected("ses_1").replace("\"throughSeq\":9", "\"throughSeq\":9.5"))
+    assert fractional == .Err(.UnexpectedResponse)
+    // The byte ceiling is the transport's.
+    let huge = "{\"pad\":\"${"a".repeat(RESPONSE_BYTES + 32)}\"}"
+    let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get, .Exact(ROUTE), 200, huge))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = backend("ws1", "ses_1")?
+        let got = try read(b)
+        assert got is .Err(.TooLarge)
+    }
+}

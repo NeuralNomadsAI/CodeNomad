@@ -1,0 +1,226 @@
+/// The server's projected summary of a session's context. It holds no prompts, tool bodies or
+/// paths, and nothing here reads the transcript instead.
+namespace cn.client.context_usage
+
+pub const MAX_BUCKETS: u64 = 64
+pub const MAX_STEPS: u64 = 256
+const MAX_BUCKET_ID_CHARS: u64 = 64
+const RESPONSE_BYTES: u64 = 1024 * 1024
+const READ_TIMEOUT_MS: u64 = 15000
+const MAX_SAFE: u64 = 9_007_199_254_740_991
+
+@derive(Eq, Show)
+pub struct Window {
+    pub measured: u64
+    /// 0 when the model's context limit is unknown.
+    pub limit: u64
+    pub compaction_trigger: Option<u64> = .None
+    pub reserve: Option<u64> = .None
+    pub last_output: u64
+    pub last_reasoning: u64
+}
+
+@derive(Eq, Show)
+pub struct CacheTokens {
+    pub input: u64
+    pub cache_read: u64
+    pub cache_write: u64
+}
+
+@derive(Eq, Show)
+pub struct Cache {
+    pub last: CacheTokens
+    pub session: CacheTokens
+    pub misses: u64
+}
+
+@derive(Eq, Show)
+pub struct Bucket {
+    pub id: str
+    pub tokens: u64
+    pub count: u64
+}
+
+@derive(Eq, Show)
+pub struct Step {
+    pub seq: u64
+    pub prompt: u64
+    /// Against the previous step: negative after compaction or trimming.
+    pub delta: i64
+}
+
+@derive(Eq, Show)
+pub struct Usage {
+    pub session: str
+    pub through_seq: u64
+    pub compacted: bool
+    pub compaction_count: u64
+    pub estimated_total: u64
+    pub window: Window
+    pub cache: Cache
+    pub buckets: Vec<Bucket>
+    /// In native order.
+    pub steps: Vec<Step>
+}
+
+@derive(Eq, Show)
+pub enum ContextError {
+    /// The server or OpenCode lacks it (another 404, 405 or 501).
+    Unavailable,
+    Unauthorized,
+    WorkspaceUnavailable,
+    SessionUnavailable,
+    Forbidden(str),
+    /// Over a byte, bucket or step ceiling: never partial.
+    TooLarge,
+    InvalidRequest(str),
+    TemporaryUnavailable(str),
+    UnexpectedResponse,
+    Transport(str),
+}
+
+pub fn ContextError.text(e: ContextError) -> str {
+    match e {
+        .Unavailable => "context_usage_unavailable",
+        .Unauthorized => "context_usage_unauthorized",
+        .WorkspaceUnavailable => "context_usage_workspace_unavailable",
+        .SessionUnavailable => "context_usage_session_unavailable",
+        .Forbidden(why) => "context_usage_forbidden: $why",
+        .TooLarge => "context_usage_too_large",
+        .InvalidRequest(why) => "context_usage_invalid_request: $why",
+        .TemporaryUnavailable(why) => "context_usage_temporary_unavailable: $why",
+        .UnexpectedResponse => "context_usage_unexpected_response",
+        .Transport(why) => "context_usage_transport: $why",
+    }
+}
+
+fn whole(v: std.json.Value, path: str) -> u64 fails { ContextError } {
+    let .Some(found) = cn.client.at(v, path) else { fail .UnexpectedResponse }
+    let .Some(n) = safe(found) else { fail .UnexpectedResponse }
+    n
+}
+
+/// A non-negative integer JavaScript holds exactly, however it is written.
+fn safe(v: std.json.Value) -> Option<u64> {
+    if v.as_u64() is .Some(n) { return if n <= MAX_SAFE { .Some(n) } else { .None } }
+    let .Some(f) = v.as_f64() else { return .None }
+    if !(f >= 0.0 && f <= MAX_SAFE.to_f64()) || f.to_u64().to_f64() != f { return .None }
+    .Some(f.to_u64())
+}
+
+fn optional(v: std.json.Value, path: str) -> Option<u64> fails { ContextError } {
+    if !cn.client.value.present(v, path) { return .None }
+    .Some(whole(v, path)?)
+}
+
+fn signed(v: std.json.Value, path: str) -> i64 fails { ContextError } {
+    let .Some(found) = cn.client.at(v, path) else { fail .UnexpectedResponse }
+    let max = MAX_SAFE.to_i64()
+    if found.as_i64() is .Some(n) {
+        if n < -max || n > max { fail .UnexpectedResponse }
+        return n
+    }
+    let .Some(f) = found.as_f64() else { fail .UnexpectedResponse }
+    if !(f >= -MAX_SAFE.to_f64() && f <= MAX_SAFE.to_f64()) || f.to_i64().to_f64() != f { fail .UnexpectedResponse }
+    f.to_i64()
+}
+
+fn object(v: std.json.Value, path: str) -> view std.json.Value from { v } fails { ContextError } {
+    let .Some(found) = cn.client.at(v, path) else { fail .UnexpectedResponse }
+    if !found.is_object() { fail .UnexpectedResponse }
+    found
+}
+
+fn tokens(v: std.json.Value) -> CacheTokens fails { ContextError } {
+    CacheTokens { input: whole(v, "input")?, cache_read: whole(v, "cacheRead")?, cache_write: whole(v, "cacheWrite")? }
+}
+
+fn bucket_id(v: std.json.Value) -> str fails { ContextError } {
+    let .Some(found) = cn.client.str_at(v, "id") else { fail .UnexpectedResponse }
+    let id = found.to_owned()
+    let chars: u64 = 0
+    for _ in id.chars() { chars += 1 }
+    if id.is_empty() || id.trim() != id || chars > MAX_BUCKET_ID_CHARS || cn.client.apis.has_control(id) { fail .UnexpectedResponse }
+    id
+}
+
+pub fn decode(data: std.json.Value, session: str) -> Usage fails { ContextError } {
+    if !data.is_object() || !cn.client.is_at(data, "sessionId", session) { fail .UnexpectedResponse }
+    let .Some(compacted) = cn.client.bool_at(data, "compacted") else { fail .UnexpectedResponse }
+    let w = object(data, "window")?
+    let window = Window {
+        measured: whole(w, "measured")?,
+        limit: whole(w, "limit")?,
+        compaction_trigger: optional(w, "compactionTrigger")?,
+        reserve: optional(w, "reserve")?,
+        last_output: whole(w, "lastOutput")?,
+        last_reasoning: whole(w, "lastReasoning")?,
+    }
+    let c = object(data, "cache")?
+    let cache = Cache { last: tokens(object(c, "last")?)?, session: tokens(object(c, "session")?)?, misses: whole(c, "misses")? }
+    let .Some(.List { items: tallies }) = data.get_view("buckets") else { fail .UnexpectedResponse }
+    if tallies.len() > MAX_BUCKETS { fail .TooLarge }
+    let buckets: Vec<Bucket> = []
+    for i in 0..tallies.len() {
+        let row: view std.json.Value = tallies[i]
+        buckets.push(Bucket { id: bucket_id(row)?, tokens: whole(row, "tokens")?, count: whole(row, "count")? })
+    }
+    let .Some(.List { items: recent }) = data.get_view("steps") else { fail .UnexpectedResponse }
+    if recent.len() > MAX_STEPS { fail .TooLarge }
+    let steps: Vec<Step> = []
+    for i in 0..recent.len() {
+        let row: view std.json.Value = recent[i]
+        steps.push(Step { seq: whole(row, "seq")?, prompt: whole(row, "prompt")?, delta: signed(row, "delta")? })
+    }
+    Usage {
+        session: session.clone(),
+        through_seq: whole(data, "throughSeq")?,
+        compacted,
+        compaction_count: whole(data, "compactionCount")?,
+        estimated_total: whole(data, "estimatedTotal")?,
+        window,
+        cache,
+        buckets,
+        steps,
+    }
+}
+
+fn refusal(status: u16, body: [u8]) -> ContextError {
+    let said: Option<str> = .None
+    if body.len() <= 4096 && (try std.json.Value.parse_bytes(body)) is .Ok(v) {
+        let found = cn.client.str_at(v, "error") ?? cn.client.str_at(v, "message") ?? ""
+        let text = found.to_owned().trim().clone()
+        if !text.is_empty() { said = .Some(text) }
+    }
+    match status {
+        401 => .Unauthorized,
+        403 => .Forbidden(said ?? "Session context usage access denied"),
+        404 => if said == .Some("Workspace not found") {
+            .WorkspaceUnavailable
+        } else if said == .Some("Session not found") {
+            .SessionUnavailable
+        } else {
+            .Unavailable
+        },
+        405 | 501 => .Unavailable,
+        413 => .TooLarge,
+        400 | 422 => .InvalidRequest(said ?? "Invalid session context usage request"),
+        _ => if status >= 500 { .TemporaryUnavailable(said ?? "Session context usage unavailable") } else { .Transport("HTTP $status") },
+    }
+}
+
+/// The summary for the backend's workspace and session.
+pub fn read(b: cn.client.Backend) -> Usage needs { cn.client.Api } fails { ContextError } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) { fail .InvalidRequest("invalid workspace or session id") }
+    if b.session.starts_with("ses_cn_schedule_") { fail .Forbidden("Session does not belong to workspace") }
+    let request = cn.client.get(b.api("sessions/${b.session}/context/usage")).timeout(READ_TIMEOUT_MS).max(RESPONSE_BYTES)
+    let sent = try cn.client.Api.send(b, request)
+    let reply = match move sent {
+        .Ok(reply) => reply,
+        .Err(e) => if e is .TooLarge { .. } { fail .TooLarge } else { fail .Transport("$e") },
+    }
+    if !reply.is_ok() { fail refusal(reply.status, reply.body[0..reply.body.len()]) }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let .Ok(value) = parsed else { fail .UnexpectedResponse }
+    decode(value, b.session)?
+}
