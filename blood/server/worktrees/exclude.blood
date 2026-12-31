@@ -1,0 +1,124 @@
+// `worktrees/exclude.rs`: keeps a folder CodeNomad fills out of Git through the repository's
+// effective `info/exclude`; `.gitignore` is never touched. Every step is anchored to the verified
+// Git common directory, so a link at `info` or `exclude` leads no write outside it.
+namespace cn.server.worktrees
+
+const EXCLUDE_MAX: u64 = 65_536
+
+@derive(Eq, Show)
+pub enum Exclusion {
+    Listed
+    NotRepository
+    /// The file could not be found or read safely.
+    Unavailable
+}
+
+/// The rule could not be appended.
+pub struct NotAppended {}
+
+pub struct GitAnswer {
+    pub code: i32
+    pub stdout: Vec<u8>
+    pub stderr: str
+}
+
+/// One bounded, read-only Git command in `dir`; `.None` when it could not run.
+pub service GitRead {
+    fn run(dir: str, args: Vec<str>, max: u64) -> Option<GitAnswer>;
+}
+
+/// Lists `folder` (`a/b/`, relative to `directory`) once. A UNC exclude file must share
+/// `anchor`'s server. The caller serializes on `exclude_key` of the common directory.
+pub fn exclude(directory: str, anchor: str, folder: str, state: std.sync.Shared<std.sync.Mutex<FenceState>>)
+    -> Exclusion needs { std.sys.Fs, std.sys.Clock, std.os.Libc, cn.server.fs_util.Native, GitRead }
+    fails { NotAppended } {
+    let args: Vec<str> = []
+    for a in ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-path", "info/exclude", "--show-prefix"] {
+        args.push(a.clone())
+    }
+    let .Some(found) = GitRead.run(directory, args, 131_072) else { return .Unavailable }
+    if found.code == 128 && found.stderr.starts_with("fatal: not a git repository (or any ") { return .NotRepository }
+    // A lossy path would list a folder which does not exist.
+    let text = std.text.from_utf8(found.stdout.clone()) catch { _ => return .Unavailable }
+    // The prefix is an empty line at the top of a checkout.
+    let lines = text.lines()
+    if lines.len() != 3 || found.code != 0 { return .Unavailable }
+    let common = cn.server.fs_util.normalize_git_output(lines[0].trim().clone())
+    let file = cn.server.fs_util.normalize_git_output(lines[1].trim().clone())
+    // Git anchors a pattern containing a slash at the checkout top: a folder below it names its way.
+    let rule = "".clone()
+    if !lines[2].is_empty() {
+        rule.push("/")
+        for c in lines[2].chars() {
+            let u: u32 = c
+            if u == '\\' || u == '*' || u == '?' || u == '[' { rule.push("\\") }
+            std.text.push_char(mut rule, c)
+        }
+    }
+    rule.push(folder)
+    let key = "git-exclude\n${worktree_identity(common)}"
+    while !std.sync.Shared.with_mutex(state, { mut f => f.try_lock(key) }) {
+        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+    let listed = try append(anchor, common, file, rule)
+    std.sync.Shared.with_mutex(state, { mut f => f.unlock(key) })
+    if listed? { .Listed } else { .Unavailable }
+}
+
+/// The verified `info` directory's parent: `common` resolved, when the file is exactly
+/// `common/info/exclude`.
+priv fn safe_common(anchor: str, common: str, file: str) -> Option<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    if !cn.server.fs_util.admits_for("", anchor, common) || !cn.server.fs_util.admits_for("", anchor, file) {
+        return .None
+    }
+    let .Ok(real) = try cn.server.fs_util.canonicalize(common) else { return .None }
+    if !cn.server.fs_util.admits_canonical("", anchor, real) { return .None }
+    // Had `info` been a link, Git's absolute path would not end in `info/exclude` below `common`.
+    let flavor = std.path.host_flavor()
+    for base in [common.clone(), real.clone()] {
+        let want = std.path.join_in(flavor, std.path.join_in(flavor, base, "info"), "exclude")
+        if std.path.normalize_in(flavor, file) == std.path.normalize_in(flavor, want) { return .Some(real) }
+    }
+    .None
+}
+
+/// False: nothing safe to write to.
+priv fn append(anchor: str, common: str, file: str, rule: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, cn.server.fs_util.Native } fails { NotAppended } {
+    let .Some(real) = safe_common(anchor, common, file) else { return false }
+    let flavor = std.path.host_flavor()
+    let info = std.path.join_in(flavor, real, "info")
+    let _ = try std.sys.Fs.create_dir(info)
+    // A link or junction at `info` is never followed, and the opened folder is the one looked at.
+    let .Ok(seen) = try std.sys.Fs.lstat(info) else { return false }
+    if !(seen.kind is .Dir) { return false }
+    let .Ok(resolved) = try cn.server.fs_util.canonicalize(info) else { return false }
+    if resolved != info { return false }
+    let path = std.path.join_in(flavor, info, "exclude")
+    let contents = "".clone()
+    match try std.sys.Fs.lstat(path) {
+        .Err(e) => if !(e.kind is .NotFound) { return false },
+        .Ok(st) => {
+            if !(st.kind is .File) || st.len > EXCLUDE_MAX { return false }
+            let .Ok(bytes) = try std.sys.Fs.read(path) else { return false }
+            if bytes.len() > EXCLUDE_MAX { return false }
+            contents = std.text.from_utf8_lossy(bytes)
+        }
+    }
+    for line in contents.split("\n") {
+        let end = line.len()
+        while end > 0 && line.byte(end - 1) == '\r' { end -= 1 }
+        if line[..end] == rule { return true }
+    }
+    write_rule(info, "\n# codenomad\n$rule\n") catch { _ => fail NotAppended {} }
+    true
+}
+
+priv fn write_rule(info: str, text: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let dir: std.os.DirFd = std.os.DirFd.open_dir_nofollow(info)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let flags = std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CREAT | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let fd: std.os.Fd = std.os.DirFd.open_at_bytes(dir, std.bytes.of_str("exclude"), flags, 0o644)?
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, std.bytes.of_str(text))?
+}

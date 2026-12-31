@@ -1,0 +1,1 @@
+- `POST /api/workspaces/clone` is not served: the HTTP core must reject queries and bodies over 1 MiB, run `clone_repository` detached from the client and implement `Git` (environment cleanup, 64 KiB output cap, kill on shutdown).

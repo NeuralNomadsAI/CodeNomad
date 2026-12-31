@@ -1,0 +1,489 @@
+// `workspace_clone.rs`: `POST /api/workspaces/clone`. With `cleanup`, the destination is replaced
+// only once the clone beside it succeeded, and only the directory seen before Git ran is deleted.
+namespace cn.server.workspace_clone
+
+const MAX_URL: u64 = 8192
+
+pub struct Request {
+    pub repository_url: str
+    pub destination_path: str
+    pub cleanup: bool
+}
+
+/// Git as the server runs it: `-C cwd`, hooks, monitors and submodule recursion off, no prompt, no
+/// inherited `GIT_*` location variables, contained so that shutdown ends it.
+pub service Git {
+    /// `.None` when the clone succeeded, else what Git said (at most 64 KiB).
+    fn clone(cwd: str, args: Vec<str>) -> Option<str>;
+}
+
+/// The arguments of `git clone` for `url`; `hooks` is the `core.hooksPath=…` setting of the server.
+pub fn clone_args(hooks: str, url: str, destination: str) -> Vec<str> {
+    let args: Vec<str> = []
+    for a in [
+        "-c", hooks.clone(), "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never",
+        "clone", "--", url.clone(), destination.clone(),
+    ] {
+        args.push(a.clone())
+    }
+    args
+}
+
+priv fn bad(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, message) }
+priv fn conflict(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, message) }
+priv fn internal(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(500, message) }
+priv fn outside() -> cn.server.fs_util.Refusal { bad("Destination path is outside the authorized workspace root") }
+priv fn changed() -> cn.server.fs_util.Refusal { conflict("Destination directory changed") }
+
+pub fn parse_request(body: std.json.Value) -> Request fails { cn.server.fs_util.Refusal } {
+    let .Object { keys, .. } = body else { fail bad("Invalid clone request body") }
+    // The retired selector is refused before any other field is read.
+    if body.get_view("serverId").is_some() { fail bad("Unsupported workspace selector") }
+    for i in 0..keys.len() {
+        let key = std.buf.get(keys, i).clone()
+        if key != "repositoryUrl" && key != "destinationPath" && key != "cleanup" {
+            fail bad("Unrecognized key in clone request: $key")
+        }
+    }
+    let url = cn.server.workspaces.js_trim(cn.server.settings.text_of(body, "repositoryUrl") ?? "".clone())
+    if url.is_empty() { fail bad("Repository URL is required") }
+    let destination = cn.server.settings.text_of(body, "destinationPath") ?? "".clone()
+    if cn.server.workspaces.js_trim(destination).is_empty() { fail bad("Destination path is required") }
+    let cleanup = match cn.server.settings.field(body, "cleanup") {
+        .None => false,
+        .Some(value) => match value {
+            .Bool { value } => value,
+            _ => fail bad("Invalid cleanup option"),
+        },
+    }
+    Request { repository_url: url, destination_path: destination, cleanup }
+}
+
+priv fn network_or_device(raw: str) -> bool {
+    std.os.windows()
+        && (raw.starts_with("\\\\") || raw.starts_with("//") || raw.starts_with("\\/") || raw.starts_with("/\\")
+            || raw.starts_with("\\??\\"))
+}
+
+/// Node `path.normalize` of the host without trailing separators, the filesystem root kept.
+priv fn normalize_local(raw: str) -> str {
+    let flavor = std.path.host_flavor()
+    let normal = std.path.normalize_in(flavor, raw)
+    let floor = root_of(normal).len()
+    let end = normal.len()
+    while end > floor && std.path.is_sep_in(flavor, normal.byte(end - 1)) { end -= 1 }
+    normal[..end].clone()
+}
+
+/// `C:\`, `/` or nothing.
+priv fn root_of(path: str) -> str {
+    if std.os.windows() {
+        if drive_absolute(path) { return "${path[..2]}\\" }
+        "".clone()
+    } else if path.starts_with("/") {
+        "/".clone()
+    } else {
+        "".clone()
+    }
+}
+
+priv fn drive_absolute(raw: str) -> bool {
+    raw.len() >= 3 && std.text.is_ascii_alpha(raw.byte(0)) && raw.byte(1) == ':'
+        && (raw.byte(2) == '\\' || raw.byte(2) == '/')
+}
+
+/// The scope check of a local repository, links resolved when restricted.
+priv fn local_repository(scope: str, raw: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let refused = "Repository path is outside the authorized workspace root"
+    let path = normalize_local(raw)
+    if !cn.server.fs_util.under(scope, path) { fail bad(refused) }
+    if !scope.is_empty() {
+        if (try cn.server.fs_util.canonicalize(path)).ok() is .Some(real) {
+            if !cn.server.fs_util.under(scope, real) { fail bad(refused) }
+        }
+    }
+}
+
+priv fn has_control(text: str) -> bool {
+    for c in text.chars() {
+        let u: u32 = c
+        if u < 32 || (u >= 127 && u < 160) { return true }
+    }
+    false
+}
+
+priv fn has_space(text: str) -> bool {
+    for c in text.chars() {
+        let u: u32 = c
+        if u == 32 || (u >= 9 && u <= 13) || u == 0x85 || u == 0xA0 || u == 0x1680 || (u >= 0x2000 && u <= 0x200A)
+            || u == 0x2028 || u == 0x2029 || u == 0x202F || u == 0x205F || u == 0x3000 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn plain(text: str) -> bool { !text.contains("/") && !text.contains("\\") }
+
+priv fn host_of(authority: str) -> (str, str) {
+    let at = authority.len()
+    for i in 0..authority.len() {
+        if authority.byte(i) == '@' { at = i }
+    }
+    let user = if at == authority.len() { "".clone() } else { authority[..at].clone() }
+    let host = if at == authority.len() { authority.clone() } else { authority[at + 1..].clone() }
+    (user, host)
+}
+
+/// `scope` empty means unrestricted.
+pub fn validate_repository_url(scope: str, url: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let invalid = "Invalid repository URL"
+    let unsupported = "Unsupported repository URL protocol"
+    if url.is_empty() { fail bad("Repository URL is required") }
+    // A leading `-` would be read as a Git option even though `--` is also passed.
+    if url.len() > MAX_URL || has_control(url) || url.starts_with("-") { fail bad(invalid) }
+    // Remote helpers such as `ext::sh -c …` or `fd::…`.
+    if (try url.find("::")).ok() is .Some(at) {
+        if plain(url[..at].clone()) { fail bad(unsupported) }
+    }
+    if (try url.find("://")).ok() is .Some(at) {
+        let scheme = url[..at].clone()
+        if plain(scheme) {
+            let lower = std.text.ascii_lower_str(scheme)
+            if lower != "https" && lower != "http" && lower != "ssh" && lower != "git" && lower != "file" {
+                fail bad(unsupported)
+            }
+            let rest = url[at + 3..].clone()
+            let end = rest.len()
+            for i in 0..rest.len() {
+                let b = rest.byte(i)
+                if b == '/' || b == '?' || b == '#' {
+                    end = i
+                    break
+                }
+            }
+            if lower == "file" {
+                local_repository(scope, file_path(rest[..end].clone(), rest[end..].clone())?)?
+                return
+            }
+            let (user, host) = host_of(rest[..end].clone())
+            let name = if host.starts_with("[") {
+                host.clone()
+            } else {
+                match try host.find(":") {
+                    .Ok(colon) => host[..colon].clone(),
+                    .Err(_) => host.clone(),
+                }
+            }
+            if name.is_empty() || has_space(name) { fail bad(invalid) }
+            if (lower == "ssh" || lower == "git") && (user.starts_with("-") || name.starts_with("-")) { fail bad(invalid) }
+            return
+        }
+    }
+    // SCP-style `[user@]host:path`, which a Windows drive letter is not.
+    if (try url.find(":")).ok() is .Some(at) {
+        let left = url[..at].clone()
+        let drive = std.os.windows() && left.len() == 1 && std.text.is_ascii_alpha(left.byte(0))
+        if !drive && plain(left) {
+            let right = url[at + 1..].clone()
+            if right.is_empty() || right.starts_with(":") || has_space(left) { fail bad(invalid) }
+            let lower = std.text.ascii_lower_str(left)
+            for other in ["ext", "fd", "javascript", "data", "vbscript", "blob", "about", "ftp", "ftps"] {
+                if lower == other { fail bad(unsupported) }
+            }
+            match try left.find("@") {
+                .Ok(cut) => {
+                    let user = left[..cut].clone()
+                    let host = left[cut + 1..].clone()
+                    if user.is_empty() || user.starts_with("-") || host.is_empty() || host.starts_with("-") {
+                        fail bad(invalid)
+                    }
+                }
+                .Err(_) => if left.is_empty() || left.starts_with("-") { fail bad(invalid) },
+            }
+            return
+        }
+    }
+    if network_or_device(url) { fail bad(invalid) }
+    local_repository(scope, url)?
+}
+
+/// The local path of a `file://` URL: no remote host, percent escapes decoded.
+priv fn file_path(authority: str, rest: str) -> str fails { cn.server.fs_util.Refusal } {
+    let invalid = bad("Invalid repository URL")
+    if !authority.is_empty() && std.text.ascii_lower_str(authority) != "localhost" { fail invalid }
+    let end = rest.len()
+    for i in 0..rest.len() {
+        if rest.byte(i) == '?' || rest.byte(i) == '#' {
+            end = i
+            break
+        }
+    }
+    let path = "".clone()
+    std.url.decode_component(rest[..end].clone(), mut path) catch { _ => fail invalid }
+    if path.is_empty() { fail invalid }
+    if !std.os.windows() { return path }
+    if path.len() < 3 || !drive_absolute("${path[1..3]}/") { fail invalid }
+    let local = path[1..].clone()
+    local.replace("/", "\\")
+}
+
+priv fn comparable(path: str) -> str {
+    let text = normalize_local(path)
+    if std.os.windows() { std.text.lower(text) } else { text }
+}
+
+priv fn parent_of(path: str) -> str fails { cn.server.fs_util.Refusal } {
+    std.path.parent_in(std.path.host_flavor(), path) catch {
+        _ => fail bad("Destination path cannot be a filesystem root")
+    }
+}
+
+/// The absolute, normalized destination: never a filesystem root, the home folder or outside `scope`.
+pub fn resolve_destination(scope: str, home: str, requested: str) -> str
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let invalid = "Invalid destination path"
+    if requested.is_empty() { fail bad("Destination path is required") }
+    if requested.contains("\0") || network_or_device(requested) { fail bad(invalid) }
+    let absolute = if std.os.windows() { drive_absolute(requested) } else { requested.starts_with("/") }
+    if !absolute { fail bad("Destination path must be absolute") }
+    let destination = normalize_local(requested)
+    if !cn.server.fs_util.local_absolute(destination) { fail bad(invalid) }
+    // Win32 silently redirects such names to the sibling without the suffix.
+    if std.os.windows() {
+        for part in destination.replace("/", "\\").split("\\") {
+            if part.ends_with(" ") || part.ends_with(".") { fail bad(invalid) }
+        }
+    }
+    if comparable(destination) == comparable(root_of(destination)) {
+        fail bad("Destination path cannot be a filesystem root")
+    }
+    if !home.is_empty() && comparable(destination) == comparable(home) {
+        fail bad("Destination path cannot be the home folder")
+    }
+    let parent = parent_of(destination)?
+    if !cn.server.fs_util.under(scope, destination) || (!scope.is_empty() && !cn.server.fs_util.under(scope, parent)) {
+        fail outside()
+    }
+    if !scope.is_empty() { existing_in_scope(scope, destination)? }
+    destination
+}
+
+priv fn resolves_inside(scope: str, path: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let real = cn.server.fs_util.canonicalize(path) catch { _ => fail outside() }
+    if !cn.server.fs_util.under(scope, real) { fail outside() }
+}
+
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(st) => .Some(st.kind),
+        .Err(_) => .None,
+    }
+}
+
+/// The destination itself when it is a link, then its closest existing ancestor, stays inside.
+priv fn existing_in_scope(scope: str, target: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    if kind_of(target) is .Some(kind) {
+        if kind is .Symlink { resolves_inside(scope, target)? }
+    }
+    let cursor = target.clone()
+    loop {
+        if kind_of(cursor).is_some() {
+            resolves_inside(scope, cursor)?
+            return
+        }
+        cursor = std.path.parent_in(std.path.host_flavor(), cursor) catch { _ => fail outside() }
+    }
+}
+
+/// Creates the parent and tells whether the destination already is a folder (or a link to one).
+priv fn prepare(destination: str, cleanup: bool, scope: str) -> bool needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    if !scope.is_empty() { existing_in_scope(scope, destination)? }
+    let parent = parent_of(destination)?
+    std.sys.Fs.make_dir_all(parent) catch { _ => fail bad("Failed to create destination parent folder") }
+    if !scope.is_empty() { resolves_inside(scope, parent)? }
+    let inspect = "Failed to inspect clone destination"
+    let found = std.sys.Fs.lstat(destination) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return false,
+        _ => fail bad(inspect),
+    }
+    let kind = found.kind
+    let not_folder = "Destination path exists and is not a folder"
+    if kind is .Symlink {
+        if !cn.server.fs_util.is_dir(destination) { fail conflict(not_folder) }
+        if !scope.is_empty() { resolves_inside(scope, destination)? }
+    } else if !(kind is .Dir) {
+        fail conflict(not_folder)
+    }
+    if !cleanup {
+        let entries = std.sys.Fs.list(destination) catch { _ => fail bad("Failed to inspect destination folder") }
+        if !entries.is_empty() { fail conflict("Destination folder is not empty") }
+    }
+    true
+}
+
+/// A directory entry as seen before Git ran: the entry itself, which for a link or junction is the
+/// link, and the directory it leads to.
+pub struct CloneEntry {
+    dev: u64
+    ino: u64
+    target_dev: u64
+    target_ino: u64
+}
+
+pub fn CloneEntry.open(path: str) -> CloneEntry needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let entry = std.sys.Fs.lstat(path) catch { _ => fail changed() }
+    let target = cn.server.fs_util.follow(path) catch { _ => fail changed() }
+    if !(target.kind is .Dir) { fail changed() }
+    CloneEntry { dev: entry.dev, ino: entry.inode, target_dev: target.dev, target_ino: target.inode }
+}
+
+priv fn CloneEntry.verify(e: CloneEntry, path: str) needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let now = CloneEntry.open(path)?
+    if now.dev != e.dev || now.ino != e.ino || now.target_dev != e.target_dev || now.target_ino != e.target_ino {
+        fail changed()
+    }
+}
+
+/// Deletes the verified entry: a link alone, else the tree, links below it never followed.
+pub fn CloneEntry.remove_tree(e: CloneEntry, path: str) needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    e.verify(path)?
+    if kind_of(path) == .Some(std.sys.FileKind.Symlink) {
+        let _ = try std.sys.Fs.remove(path)
+    } else {
+        let _ = try std.sys.Fs.remove_tree(path)
+    }
+}
+
+priv fn sibling(destination: str, label: str) -> str needs { std.sys.Random } fails { cn.server.fs_util.Refusal } {
+    let id = std.Uuid.v4() catch { _ => fail internal("Secure random source unavailable") }
+    "$destination.$label-${id.text().replace("-", "")}"
+}
+
+priv fn run_git(hooks: str, url: str, destination: str) needs { Git } fails { cn.server.fs_util.Refusal } {
+    let parent = parent_of(destination)?
+    if Git.clone(parent, clone_args(hooks, url, destination)) is .Some(said) {
+        let said = said.trim().clone()
+        fail conflict(if said.is_empty() { "git clone failed" } else { said })
+    }
+}
+
+/// Clones beside the destination, swaps the two, then deletes the previous one. A swap made by
+/// someone else in between never authorizes a deletion.
+priv fn replace(hooks: str, url: str, destination: str, original: CloneEntry)
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native, Git } fails { cn.server.fs_util.Refusal } {
+    let temp = sibling(destination, "clone")?
+    let backup = sibling(destination, "backup")?
+    std.sys.Fs.create_dir(temp) catch { _ => fail internal("Failed to prepare clone destination") }
+    let staged = CloneEntry.open(temp)?
+    swap(hooks, url, destination, temp, backup, original, staged) catch {
+        e => {
+            let _ = try staged.remove_tree(temp)
+            fail e
+        }
+    }
+}
+
+priv fn swap(hooks: str, url: str, destination: str, temp: str, backup: str, original: CloneEntry, staged: CloneEntry)
+    needs { std.sys.Fs, cn.server.fs_util.Native, Git } fails { cn.server.fs_util.Refusal } {
+    run_git(hooks, url, temp)?
+    staged.verify(temp)?
+    original.verify(destination)?
+    std.sys.Fs.rename(destination, backup) catch { _ => fail internal("Failed to prepare clone destination") }
+    original.verify(backup)?
+    let moved = try std.sys.Fs.rename(temp, destination)
+    if moved.is_err() {
+        original.verify(backup)?
+        std.sys.Fs.rename(backup, destination) catch {
+            _ => fail internal("Failed to replace clone destination and restore previous contents")
+        }
+        fail internal("Failed to replace clone destination")
+    }
+    staged.verify(destination)?
+    original.remove_tree(backup)?
+}
+
+/// The fence held around a clone; hand it back to `release`.
+pub struct Fenced {
+    priv blocked: cn.server.worktrees.Blocked
+    priv reserved: str
+    priv keys: Vec<str>
+}
+
+/// The fence keys of the destination: as written, as an entry of its real parent, and as resolved.
+priv fn identities(scope: str, destination: str) -> Vec<str> needs { std.sys.Fs, cn.server.fs_util.Native }
+    fails { cn.server.fs_util.Refusal } {
+    let flavor = std.path.host_flavor()
+    let parent = parent_of(destination)?
+    let .Some(parent) = cn.server.fs_util.resolve_under(scope, parent) else { fail outside() }
+    let name = std.path.file_name_in(flavor, destination) catch { _ => fail outside() }
+    let entry = std.path.join_in(flavor, parent, name)
+    let .Some(target) = cn.server.fs_util.resolve_under(scope, destination) else { fail outside() }
+    let keys: Vec<str> = [
+        cn.server.worktrees.worktree_identity(destination),
+        cn.server.worktrees.worktree_identity(entry),
+        cn.server.worktrees.worktree_identity(target),
+    ]
+    keys
+}
+
+/// Refuses a busy or removed destination, then blocks writes there for the whole clone.
+pub fn fence(state: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, scope: str, destination: str,
+    cleanup: bool) -> Fenced needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.fs_util.Refusal } {
+    let keys = identities(scope, destination)?
+    let claimed: Result<(cn.server.worktrees.Blocked, str), cn.server.fs_util.Refusal> = std.sync.Shared.with_mutex(state, { mut f =>
+        try claim(mut f, keys, cleanup)
+    })
+    let (blocked, reserved) = claimed?
+    Fenced { blocked, reserved, keys }
+}
+
+priv fn claim(mut f: cn.server.worktrees.FenceState, keys: Vec<str>, cleanup: bool)
+    -> (cn.server.worktrees.Blocked, str) fails { cn.server.fs_util.Refusal } {
+    for key in keys {
+        if f.is_deleting_root(key) { fail conflict("Destination directory is being removed") }
+    }
+    // Git removes a destination it created when it fails, so the folder is reserved either way.
+    let .Some(blocked) = f.try_block(keys.clone()) else { fail conflict("Destination directory is busy") }
+    let .Some(reserved) = f.reserve_deletion_root(keys[if cleanup { 1 } else { 2 }]) else {
+        f.unblock(move blocked)
+        fail conflict("Worktree deletion is already in progress")
+    }
+    (blocked, reserved)
+}
+
+pub fn release(state: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, move held: Fenced) {
+    let Fenced { blocked, reserved, .. } = held
+    std.sync.Shared.with_mutex(state, { mut f =>
+        f.release_deletion_root(reserved)
+        f.unblock(move blocked)
+    })
+}
+
+priv fn cloned(held: Fenced, hooks: str, scope: str, request: Request, destination: str)
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native, Git } fails { cn.server.fs_util.Refusal } {
+    let exists = prepare(destination, request.cleanup, scope)?
+    let original: Option<CloneEntry> = .None
+    if exists && request.cleanup { original = .Some(CloneEntry.open(destination)?) }
+    if identities(scope, destination)? != held.keys { fail changed() }
+    match original {
+        .Some(entry) => replace(hooks, request.repository_url, destination, entry)?,
+        .None => run_git(hooks, request.repository_url, destination)?,
+    }
+}
+
+/// The whole request after its body was read; returns the cloned folder. The caller runs it
+/// detached from the client, so a disconnect never leaves a swap half done.
+pub fn clone_repository(state: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, scope: str,
+    home: str, hooks: str, request: Request) -> str
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native, Git } fails { cn.server.fs_util.Refusal } {
+    validate_repository_url(scope, request.repository_url)?
+    let destination = resolve_destination(scope, home, request.destination_path)?
+    let held = fence(state, scope, destination, request.cleanup)?
+    let outcome = try cloned(held, hooks, scope, request, destination)
+    release(state, move held)
+    outcome?
+    destination
+}

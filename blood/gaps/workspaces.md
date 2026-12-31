@@ -1,0 +1,1 @@
+- Routes are not served, and OpenCode's `/api/location` check before registering a workspace (retry, version refusal, cancellation while it runs) is not ported: both need the HTTP core and the OpenCode client.

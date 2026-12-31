@@ -1,0 +1,182 @@
+namespace cn.server.workspace_clone
+
+priv fn join(base: str, name: str) -> str { std.path.join_in(std.path.host_flavor(), base, name) }
+
+priv fn git(dir: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for a in ["-C", dir.clone(), "-c", "user.name=CodeNomad Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"] {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    try { std.sys.Process.run(cmd)?; true } catch { std.sys.Nonzero { .. } => false, std.sys.IoError { .. } => false }
+}
+
+/// What the fake does while "Git" runs: `swap` replaces the destination under the clone.
+priv struct World {
+    swap: str = ""
+}
+
+priv layer RealGit(move cell: std.sync.Shared<std.sync.Mutex<World>>): Git needs { std.sys.Process, std.sys.Fs } {
+    fn clone(cwd: str, args: Vec<str>) -> Option<str> {
+        let swap = std.sync.Shared.with_mutex(cell, { mut w => w.swap.clone() })
+        if !swap.is_empty() {
+            let _ = try std.sys.Fs.rename(swap, "$swap-original")
+            let _ = try std.sys.Fs.create_dir(swap)
+            let _ = try std.sys.write_text(join(swap, "keep.txt"), "replacement")
+        }
+        let cmd = std.sys.command("git")
+        std.sys.arg(mut cmd, "-C".clone())
+        std.sys.arg(mut cmd, cwd.clone())
+        for a in args { std.sys.arg(mut cmd, a.clone()) }
+        try {
+            let _ = std.sys.Process.run(cmd)?
+            .None
+        } catch {
+            std.sys.Nonzero { output } => .Some(output.stderr.clone()),
+            std.sys.IoError { .. } => .Some("Failed to start git clone".clone()),
+        }
+    }
+}
+
+priv fn status_of(outcome: Result<str, cn.server.fs_util.Refusal>) -> (u64, str) {
+    match outcome {
+        .Ok(path) => (201, path.clone()),
+        .Err(e) => (e.status.to_u64(), e.message.clone()),
+    }
+}
+
+priv fn body(text: str) -> str fails { std.json.Bad } {
+    let value = std.json.Value.parse(text)?
+    match try parse_request(value) {
+        .Ok(r) => "${r.repository_url}|${r.destination_path}|${r.cleanup}",
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "the body is strict and the retired selector refused first" {
+    for (text, want) in [
+        (r#"{"repositoryUrl":" u ","destinationPath":"d","cleanup":true}"#, "u|d|true"),
+        (r#"{"serverId":null,"extra":1}"#, "Unsupported workspace selector"),
+        (r#"{"repositoryUrl":"u","destinationPath":"d","extra":1}"#, "Unrecognized key in clone request: extra"),
+        (r#"{"repositoryUrl":"   ","destinationPath":"d"}"#, "Repository URL is required"),
+        (r#"{"repositoryUrl":"u","destinationPath":"   "}"#, "Destination path is required"),
+        (r#"{"repositoryUrl":"u","destinationPath":"d","cleanup":null}"#, "Invalid cleanup option"),
+        ("[]", "Invalid clone request body"),
+    ] {
+        std.test.assert_eq(text, body(text)?, want)
+    }
+}
+
+priv fn url_ok(scope: str, url: str) -> bool needs { std.sys.Fs, cn.server.fs_util.Native } {
+    (try validate_repository_url(scope, url)).is_ok()
+}
+
+priv fn destination_of(scope: str, home: str, requested: str) -> str needs { std.sys.Fs, cn.server.fs_util.Native } {
+    status_of(try resolve_destination(scope, home, requested)).1.clone()
+}
+
+test "URLs and destinations are refused before any host work" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let t = std.r#test.TempDir.with_prefix("cn-clone")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let scope = join(base, "scope")
+        let foreign = join(base, "foreign")
+        std.sys.Fs.make_dir_all(scope)?
+        std.sys.Fs.make_dir_all(foreign)?
+        for url in [
+            "https://github.com/NeuralNomadsAI/CodeNomad.git", "http://127.0.0.1:8080/repo.git",
+            "ssh://git@github.com/org/repo.git", "git://example.com/repo.git",
+            "git@github.com:NeuralNomadsAI/CodeNomad.git", join(scope, "source.git"),
+        ] {
+            std.test.assert_eq(url, url_ok(scope, url), true)
+        }
+        for url in [
+            "", "--upload-pack=evil", "-u", "ext::sh -c id", "EXT::calc.exe", "fd::17/foo", "ftp://example.com/repo.git",
+            "javascript:alert(1)", "ssh://-oProxyCommand=evil/repo.git", "ssh://-user@github.com/org/repo.git",
+            "git@-oProxyCommand=evil:org/repo.git", "https://github.com/org/repo.git\n--upload-pack=x",
+            "https:///repo.git", "file://server/share/repo.git", join(foreign, "secret.git"),
+        ] {
+            std.test.assert_eq(url, url_ok(scope, url), false)
+        }
+        let outside = "Destination path is outside the authorized workspace root"
+        std.test.assert_eq("relative", destination_of("", "", "relative/path"), "Destination path must be absolute")
+        std.test.assert_eq("sub", destination_of(scope, "", "$scope/sub/"), join(scope, "sub"))
+        std.test.assert_eq("scope itself", destination_of(scope, "", scope), outside)
+        std.test.assert_eq("foreign", destination_of(scope, "", join(foreign, "out")), outside)
+        std.test.assert_eq("home", destination_of("", foreign, foreign), "Destination path cannot be the home folder")
+        let root = if std.os.windows() { "${base[..2]}\\" } else { "/".clone() }
+        std.test.assert_eq("root", destination_of("", "", root), "Destination path cannot be a filesystem root")
+        if std.os.windows() {
+            for url in ["\\\\evil\\share\\repo.git", "//evil/share/repo.git", "\\\\.\\pipe\\git"] {
+                std.test.assert_eq(url, url_ok("", url), false)
+                std.test.assert_eq(url, destination_of("", "", url), "Invalid destination path")
+            }
+            for name in ["C:\\work\\repo ", "C:\\work\\repo.", "C:\\work \\repo"] {
+                std.test.assert_eq(name, destination_of("", "", name), "Invalid destination path")
+            }
+        }
+    }
+}
+
+priv fn run(fences: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, root: str, url: str, to: str, cleanup: bool)
+    -> (u64, str) needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native, Git } {
+    let request = Request { repository_url: url.clone(), destination_path: to.clone(), cleanup }
+    status_of(try clone_repository(fences, root, "", "core.hooksPath=/dev/null", request))
+}
+
+test "cloning creates parents, refuses what is there and replaces only the directory it saw" {
+    let world = std.sync.Shared.new_mutex(World {})
+    defer std.sync.Shared.release_mutex(move world)
+    let fences = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+    defer std.sync.Shared.release_mutex(move fences)
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        provide { RealGit(world.share()) } {
+            let t = std.r#test.TempDir.with_prefix("cn-clone")?
+            defer std.r#test.TempDir.close_quiet(move t)
+            let root = cn.server.fs_util.canonicalize(t.path())?
+            let bare = join(root, "source.git")
+            let seed = join(root, "seed")
+            std.sys.Fs.create_dir(bare)?
+            std.sys.Fs.create_dir(seed)?
+            assert git(bare.clone(), ["init", "--bare", "-q"])
+            assert git(seed, ["init", "-q"])
+            std.sys.write_text(join(seed, "hello.txt"), "cloned-content\n")?
+            assert git(seed, ["add", "hello.txt"]) && git(seed, ["commit", "-q", "-m", "initial"])
+            assert git(seed, ["push", "-q", bare.clone(), "HEAD"])
+            let nested = join(root, "nested")
+            let dest = join(nested, "cloned-repo")
+            std.test.assert_eq("clone", run(fences, root, bare, dest, false), (201, dest.clone()))
+            assert std.sys.Fs.read_text(join(dest, "hello.txt"))?.trim() == "cloned-content"
+            let sentinel = join(dest, "keep.txt")
+            std.sys.write_text(sentinel, "retained")?
+            std.test.assert_eq("not empty", run(fences, root, bare, dest, false), (409, "Destination folder is not empty".clone()))
+            let file = join(root, "not-a-dir.txt")
+            std.sys.write_text(file, "file-data")?
+            std.test.assert_eq("file", run(fences, root, bare, file, true), (409, "Destination path exists and is not a folder".clone()))
+            std.test.assert_eq("missing source", run(fences, root, join(root, "missing.git"), dest, true).0, 409)
+            std.test.assert_eq("kept", std.sys.Fs.read_text(sentinel)?, "retained")
+
+            std.sync.Shared.with_mutex(world, { mut w => w.swap = dest.clone() })
+            std.test.assert_eq("swapped", run(fences, root, bare, dest, true), (409, "Destination directory changed".clone()))
+            std.test.assert_eq("replacement", std.sys.Fs.read_text(sentinel)?, "replacement")
+            std.sync.Shared.with_mutex(world, { mut w => w.swap = "" })
+            std.sys.Fs.remove_tree(dest)?
+            std.sys.Fs.rename("$dest-original", dest)?
+
+            // Git's objects are read-only: the previous clone still goes entirely, with no leftovers.
+            std.test.assert_eq("replace", run(fences, root, bare, dest, true).0, 201)
+            assert (try std.sys.Fs.lstat(sentinel)).is_err()
+            std.test.assert_eq("leftovers", std.sys.Fs.list(nested)?.len(), 1)
+
+            // An admitted write refuses the replacement; a removed checkout refuses the clone.
+            let write = std.sync.Shared.with_mutex(fences, { mut f =>
+                f.enter([cn.server.worktrees.worktree_identity(join(dest, "w.txt"))])
+            })
+            std.test.assert_eq("busy", run(fences, root, bare, dest, true), (409, "Destination directory is busy".clone()))
+            if write is .Ok(entered) {
+                std.sync.Shared.with_mutex(fences, { mut f => f.leave(move entered) })
+            }
+        }
+    }
+}
