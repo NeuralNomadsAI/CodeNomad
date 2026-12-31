@@ -1,0 +1,240 @@
+namespace cn.server.integrations
+
+const SECRET: str = "SECRET_SENTINEL_TOKEN_SCRIPT_BINDING_PORT"
+
+priv fn parsed(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+}
+
+priv fn sample_entry(id: str, family: str) -> Entry {
+    Entry {
+        id: id.clone(), family: family.clone(), package: "@neuralnomads/opencode-$id", range: "^0.1".clone(),
+        plugin: "neuralnomads.$id", rpc: "neuralnomads.$id",
+        git: ["github:NeuralNomadsAI/opencode-integrations#".clone()],
+        docs: "https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/$id"
+    }
+}
+
+priv fn source(package: str, index: u64) -> Source {
+    Source {
+        target: package.clone(), package: .Some(package.clone()), scope: .Global,
+        path: .Some("/cfg/opencode.jsonc".clone()), entry_index: index
+    }
+}
+
+priv fn loaded(id: str, target: str) -> Runtime {
+    Runtime { id: .Some(id.clone()), target: .Some(target.clone()), version: .Some("0.1.0".clone()), rpc: true }
+}
+
+priv fn global_target() -> Target {
+    Target { scope: "global".clone(), path: "/cfg/opencode.jsonc".clone(), expected_revision: .Some("r1".clone()) }
+}
+
+priv fn code_of<T>(r: Result<T, AttachmentError>) -> str {
+    match r { .Ok(_) => "ok".clone(), .Err(e) => e.code() }
+}
+
+priv fn install_code(entries: [Entry], inventory: Inventory, id: str, global: bool) -> str {
+    let spec = install_spec(true, entries, inventory, id, global) catch { e => return e.code() }
+    spec
+}
+
+priv fn state_of(r: Read) -> str { match r { .State { state } => state.clone(), .Answer { .. } => "ok".clone() } }
+
+priv fn read_session(code: u64, body: str) -> str {
+    code_of(try session_record(code, "application/json", .Some(parsed(body)), "ses_1", "/work"))
+}
+
+priv fn written(r: Result<Option<std.json.Value>, AttachmentError>) -> str {
+    match r { .Ok(.Some(v)) => v.encode(), .Ok(.None) => "unchanged".clone(), .Err(e) => e.code() }
+}
+
+priv fn outcome(o: Offered) -> str { match o { .Answer { outcome } => outcome.clone(), .Proceed { label } => label.clone() } }
+
+test "paths are recognised wherever a host label could show one" {
+    for bad in ["/etc/passwd", "C:\\secret", "C:secret", "~private", "in ~home"] { assert looks_like_path(bad) }
+    assert !looks_like_path("Blender 5.2 (scene.blend)")
+    assert !looks_like_path("foo:bar")
+}
+
+test "only the two canonical documentation links of the integration are kept" {
+    let base = "https://github.com/NeuralNomadsAI/opencode-integrations"
+    assert is_docs_url("$base/tree/main/integrations/blender", "blender")
+    assert is_docs_url("$base/blob/main/integrations/blender/plugin/README.md", "blender")
+    assert !is_docs_url("$base/tree/main/integrations/blender", "other")
+    assert !is_docs_url("$base/tree/main/integrations/blender?x=1", "blender")
+    assert !is_docs_url("http://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/blender", "blender")
+    assert !is_docs_url("https://u@github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/blender", "blender")
+    assert !is_docs_url("$base/tree/main/integrations/blender/plugin/README.md", "blender")
+}
+
+test "host offers drop secrets and refuse a short offer id" {
+    let offers = parse_hosts(parsed(
+        "{\"offers\":[{\"offerID\":\"offer_fixture\",\"label\":\"Blender window\",\"appVersion\":\"5.2.0\",\"protocol\":\"ok\",\"token\":\"$SECRET\"}],\"secret\":\"$SECRET\"}"
+    )) ?? []
+    assert offers.len() == 1
+    assert !std.json.encode(offers[0].clone()).contains(SECRET)
+    assert parse_hosts(parsed("{\"offers\":[{\"offerID\":\"short\",\"label\":\"ok\",\"protocol\":\"ok\"}]}")) is .None
+}
+
+test "a status refuses duplicate notices and null members" {
+    let head = "{\"contract\":1,\"integration\":{\"id\":\"blender\",\"version\":\"0.1.0\",\"family\":\"native\",\"spec\":0}"
+    assert parse_status(parsed("$head,\"extra\":true}")) is .Some(_)
+    assert parse_status(parsed("$head,\"notices\":[\"dup_notice\",\"dup_notice\"]}")) is .None
+    assert parse_status(parsed("$head,\"host\":null}")) is .None
+}
+
+test "installHost details and bindings are validated, bindings closed at every level" {
+    assert parse_install_host(parsed("{\"outcome\":\"installed\",\"detail\":\"ok\"}")) is .Some(_)
+    assert parse_install_host(parsed("{\"outcome\":\"installed\",\"detail\":\"bad\\nline\"}")) is .None
+    let authority = "{\"serviceGeneration\":\"service_gen_1\",\"registryGeneration\":\"registry_gen_1\",\"revision\":1}"
+    let scene = "{\"offerID\":\"offer_123456\",\"label\":\"Scene\"}"
+    let attached = parse_binding(parsed("{\"state\":\"attached\",\"authority\":$authority,\"binding\":$scene}"))
+    assert attached is .Some(b) && b == .Attached { label: "Scene".clone() }
+    assert parse_binding(parsed("{\"state\":\"none\",\"authority\":$authority,\"extra\":true}")) is .None
+    let control = "{\"serviceGeneration\":\"g1\\n\",\"registryGeneration\":\"g2\",\"revision\":1}"
+    assert parse_binding(parsed("{\"state\":\"attached\",\"authority\":$control,\"binding\":$scene}")) is .None
+}
+
+test "a source two integrations claim is attributed to neither" {
+    let entries = [sample_entry("fixture", "native"), sample_entry("mail", "api")]
+    // The snapshot names the plugin the shared source loads.
+    let claimed = source("@neuralnomads/opencode-mail", 0)
+    claimed.plugin_id = .Some("neuralnomads.fixture".clone())
+    let inventory = Inventory {
+        sources: [move claimed],
+        runtime: [loaded("neuralnomads.fixture", "@neuralnomads/opencode-mail")],
+        targets: [global_target()]
+    }
+    let found = recognize(entries, inventory)
+    assert found[0].ambiguous && found[1].ambiguous
+    assert found[0].sources.is_empty() && found[1].sources.is_empty()
+    assert local_state(found[0]) is .Some(state) && state == "non-conforming"
+    let reads = [Read.State { state: "non-conforming".clone() }, Read.State { state: "non-conforming".clone() }]
+    let view = view_json(std.json.Value.Null, "fresh", .None, entries, found, reads, inventory).encode()
+    assert view.contains("\"ambiguousSources\":[{\"scope\":\"global\",\"entryIndex\":0}]")
+    assert view.contains("\"plugin\":{\"declared\":false}")
+}
+
+test "the view projects a native and an API connection and hides secrets" {
+    let entries = [sample_entry("fixture", "native"), sample_entry("mail", "api"), sample_entry("other", "api")]
+    let old = loaded("neuralnomads.fixture", "@neuralnomads/opencode-fixture")
+    old.outdated = true
+    let inventory = Inventory {
+        sources: [source("@neuralnomads/opencode-fixture", 0), source("@neuralnomads/opencode-mail", 1)],
+        runtime: [move old, loaded("neuralnomads.mail", "@neuralnomads/opencode-mail")],
+        targets: [global_target()]
+    }
+    let found = recognize(entries, inventory)
+    let native = read_status(200, "application/json; charset=utf-8", .Some(parsed(
+        "{\"output\":{\"contract\":1,\"integration\":{\"id\":\"fixture\",\"version\":\"0.1.0\",\"family\":\"native\",\"spec\":0},\"connection\":{\"state\":\"available\",\"offers\":1,\"attachedSessions\":2},\"extraSecret\":\"$SECRET\"}}"
+    )), entries[0])
+    let api = read_status(200, "application/problem+json", .Some(parsed(
+        "{\"output\":{\"contract\":1,\"integration\":{\"id\":\"mail\",\"version\":\"0.2.0\",\"family\":\"api\",\"spec\":0},\"connection\":{\"state\":\"connected\",\"offers\":2}}}"
+    )), entries[1])
+    assert local_state(found[2]) is .Some(state) && state == "absent"
+    let view = view_json(std.json.Value.Null, "fresh", .Some("2026-10-31T00:00:00.000Z".clone()), entries, found,
+        [move native, move api, Read.State { state: "absent".clone() }], inventory).encode()
+    assert view.contains("\"connection\":{\"offers\":1}")
+    assert view.contains("\"connection\":{\"state\":\"connected\"}")
+    assert view.contains("\"outdated\":true")
+    assert view.contains("\"expectedRevision\":\"r1\"")
+    assert !view.contains(SECRET) && !view.contains("attachedSessions")
+    let panels = active_panel_ids(inventory)
+    assert panels.len() == 2
+}
+
+test "status answers that are not the entry's are refused" {
+    let entry = sample_entry("fixture", "native")
+    assert state_of(read_status(200, "text/plain", .None, entry)) == "unknown"
+    assert state_of(read_status(500, "application/json", .None, entry)) == "unknown"
+    assert state_of(read_status(200, "application/json", .Some(parsed("{}")), entry)) == "non-conforming"
+    let missing = parsed("{\"_tag\":\"RpcError\",\"type\":\"rpc.method_not_found\"}")
+    assert state_of(read_status(400, "application/json", .Some(missing), entry)) == "unsupported"
+}
+
+test "configuration paths match across Windows casing and separators only" {
+    assert same_config_path("C:\\Users\\Admin\\.config\\opencode\\opencode.jsonc", "c:/users/admin/.config/opencode/opencode.jsonc")
+    assert same_config_path("\\\\Server\\Share\\opencode\\opencode.jsonc", "\\\\server/SHARE/opencode/opencode.jsonc")
+    assert !same_config_path("/Home/admin/opencode.jsonc", "/home/admin/opencode.jsonc")
+}
+
+test "installing writes the catalog's spec once, and only where the family allows" {
+    let entries = [sample_entry("fixture", "native")]
+    assert install_code(entries, Inventory {}, "fixture", true) == "@neuralnomads/opencode-fixture@^0.1"
+    assert install_code(entries, Inventory {}, "fixture", false) == "global-only"
+    assert install_code(entries, Inventory {}, "absent", true) == "not-found"
+    let declared = Inventory { sources: [source("@neuralnomads/opencode-fixture", 0)] }
+    assert install_code(entries, declared, "fixture", true) == "duplicate"
+    // The `-id` rule an earlier removal left does not block.
+    let removed = Inventory { rules: [Rule { selector: "neuralnomads.fixture".clone(), enabled: false, scope: .Global, entry_index: 0 }] }
+    assert install_code(entries, removed, "fixture", true) == "@neuralnomads/opencode-fixture@^0.1"
+    assert install_refusal(.Some("duplicate".clone()), 409).code() == "duplicate"
+    assert install_refusal(.None, 409).code() == "stale"
+}
+
+test "hosts are reached only for a loaded native integration outside WSL" {
+    let entries = [sample_entry("fixture", "native"), sample_entry("mail", "api")]
+    let inventory = Inventory {
+        sources: [source("@neuralnomads/opencode-fixture", 0)],
+        runtime: [loaded("neuralnomads.fixture", "@neuralnomads/opencode-fixture")]
+    }
+    assert code_of(try attachment_entry(entries, inventory, "fixture")) == "ok"
+    assert code_of(try attachment_entry(entries, inventory, "mail")) == "unsupported"
+    assert code_of(try attachment_entry(entries, Inventory {}, "fixture")) == "inactive"
+    assert code_of(try check_wsl(true, true, .None)) == "unsupported"
+    assert code_of(try check_wsl(true, false, .None)) == "unavailable"
+    assert code_of(try check_wsl(true, false, .Some("6.6-Microsoft-standard-WSL2".clone()))) == "unsupported"
+    assert code_of(try check_wsl(true, false, .Some("6.8.0-generic".clone()))) == "ok"
+}
+
+test "a session in another Location or workspace never reaches the host" {
+    assert read_session(200, "{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":\"/work\"}}}") == "ok"
+    assert read_session(200, "{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":\"/elsewhere\"}}}") == "forbidden"
+    assert read_session(200, "{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":\"/work\",\"workspaceID\":\"w\"}}}") == "forbidden"
+    assert read_session(200, "{\"id\":\"ses_1\",\"location\":{\"directory\":\"/work\"}}") == "unavailable"
+    assert read_session(404, "{\"_tag\":\"SessionNotFoundError\"}") == "not-found"
+    assert read_session(404, "{}") == "unavailable"
+}
+
+test "host answers that show paths are refused and a failed binding read is unknown" {
+    let shown = parsed("{\"offers\":[{\"offerID\":\"offer_fixture\",\"label\":\"/home/me/a.blend\",\"protocol\":\"ok\"}]}")
+    assert code_of(try checked_hosts(shown)) == "non-conforming"
+    assert code_of(try checked_install_host(parsed("{\"outcome\":\"failed\",\"detail\":\"in /private/path\"}"))) == "non-conforming"
+    let unavailable = parsed("{\"_tag\":\"RpcError\",\"type\":\"rpc.unavailable\"}")
+    assert code_of(try rpc_output(400, "application/json", .Some(unavailable))) == "unsupported"
+    assert code_of(try rpc_output(200, "application/json", .Some(parsed("{}")))) == "non-conforming"
+    assert code_of(try binding_failure(.Forbidden)) == "forbidden"
+    assert code_of(try binding_failure(.NotFound)) == "ok"
+}
+
+test "detaching keeps other metadata and another integration's hint" {
+    let record = parsed("{\"metadata\":{\"keep\":1,\"codenomad.integrationAttachment\":{\"integration\":\"fixture\"}}}")
+    assert written(try hint_metadata(record, "fixture", .None)) == "{\"keep\":1}"
+    assert written(try hint_metadata(record, "other", .None)) == "unchanged"
+    let hint = attachment_hint("fixture", "Scene", 7)
+    assert written(try hint_metadata(parsed("{}"), "fixture", .Some(hint))).contains("\"attachedAt\":7")
+    assert written(try hint_metadata(parsed("{\"metadata\":[]}"), "fixture", .None)) == "unavailable"
+}
+
+test "offers that left or speak another protocol are not attached" {
+    let offers = parse_hosts(parsed("{\"offers\":[{\"offerID\":\"offer_fixture\",\"label\":\"Old\",\"protocol\":\"incompatible\"}]}")) ?? []
+    assert outcome(offered(offers, "offer_missing")) == "gone"
+    assert outcome(offered(offers, "offer_fixture")) == "refused"
+}
+
+test "queries and bodies refuse unknown, repeated and malformed members" {
+    assert directory_query("directory=%2Fwork") is .Some(d) && d == "/work"
+    for bad in ["", "directory=%20x", "directory=a&directory=b", "directory=a&extra=1", "directory=%FF", "directory=a%00"] {
+        assert directory_query(bad) is .None
+    }
+    assert binding_query("directory=%2Fwork&sessionID=ses_1") is .Some(_)
+    assert binding_query("directory=%2Fwork&sessionID=bad_1") is .None
+    assert read_query("directory=+%2Fwork+&workspaceID=w") is .Some(_)
+    assert read_query("directory=a&other=1") is .None
+    assert install_body(parsed("{\"scope\":\"global\"}")) is .Some(true)
+    assert install_body(parsed("{\"scope\":\"global\",\"spec\":\"x\"}")) is .None
+    assert attach_body(parsed("{\"offerID\":\"offer_fixture\",\"sessionID\":\"ses_1\"}")) is .Some(_)
+    assert detach_body(parsed("{\"sessionID\":\"nope\"}")) is .None
+    assert empty_body(parsed("{}")) && !empty_body(parsed("{\"target\":\"default\"}"))
+}

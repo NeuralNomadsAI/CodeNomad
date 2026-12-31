@@ -1,0 +1,239 @@
+/// The catalog reader's judgement: which entries need a `status` call, what an answer means and the view sent to the
+/// client. The calls themselves belong to the host.
+namespace cn.server.integrations
+
+pub const STATUS_RPC_MAX_BYTES: u64 = 256 * 1024
+pub const RPC_ERROR_MAX_BYTES: u64 = 64 * 1024
+
+/// `application/json` or `application/*+json`.
+pub fn is_json_content_type(value: str) -> bool {
+    let end = value.find(";") ?? value.len()
+    let essence: str = std.text.lower(value[..end].clone().trim())
+    essence == "application/json" || (essence.starts_with("application/") && essence.ends_with("+json"))
+}
+
+/// What is known without a call. `.None`: the integration is loaded, ask it.
+pub fn local_state(recognition: Recognition) -> Option<str> {
+    if !recognition.configured { return .Some("absent") }
+    if recognition.ambiguous { return .Some("non-conforming") }
+    if recognition.runtime is .None { return .Some("inactive") }
+    .None
+}
+
+pub enum Read { State { state: str }, Answer { status: Status } }
+
+priv fn settled(state: str) -> Read { Read.State { state: state.clone() } }
+
+/// The state an `RpcError` answered with status 400 stands for.
+pub fn classify_rpc_error(body: std.json.Value) -> str {
+    if text_of(body, "_tag") != "RpcError" { return "unknown" }
+    match text_of(body, "type") {
+        "rpc.unavailable" | "rpc.method_not_found" => "unsupported",
+        "rpc.invalid_output" => "non-conforming",
+        _ => "unknown",
+    }
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> str {
+    let found = v.get_view(key) ?? return ""
+    found.as_str() ?? ""
+}
+
+/// The entry's state from the answer to its `status` call. `body` is `.None` when it was not JSON within the limit.
+pub fn read_status(code: u64, content_type: str, body: Option<std.json.Value>, entry: Entry) -> Read {
+    if !is_json_content_type(content_type) { return settled("unknown") }
+    if code != 200 && code != 400 { return settled("unknown") }
+    let json = body ?? return settled("unknown")
+    if code == 400 { return settled(classify_rpc_error(json)) }
+    let output = member_of(json, "output") ?? return settled("non-conforming")
+    let status = parse_status(output) ?? return settled("non-conforming")
+    if status.id != entry.id || status.family != entry.family { return settled("non-conforming") }
+    if status.host is .Some(host) && host.app_version is .Some(v) && looks_like_path(v) { return settled("non-conforming") }
+    Read.Answer { status: move status }
+}
+
+priv fn member_of(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = v.get_view(key) ?? return .None
+    .Some(found.to_owned())
+}
+
+pub struct ConfiguredRef {
+    pub scope: str
+    pub entry_index: u64
+    pub expected_revision: Option<str>
+}
+
+priv fn writable_scope(scope: ConfigScope) -> Option<str> {
+    match scope {
+        .Global => .Some("global"),
+        .Project => .Some("project"),
+        .Other | .Virtual => .None,
+    }
+}
+
+pub fn same_config_path(left: str, right: str) -> bool {
+    let style = cn.server.fs_util.node_path.Style.of(left)
+    style == cn.server.fs_util.node_path.Style.of(right) && style.same(left, right)
+}
+
+/// The writable document holding an entry at `path`, if the configuration offers it.
+priv fn find_target(inventory: Inventory, scope: ConfigScope, path: Option<str>, index: u64) -> Option<ConfiguredRef> {
+    let name = writable_scope(scope) ?? return .None
+    let .Some(file) = path else { return .None }
+    for t in inventory.targets {
+        if t.scope == name && same_config_path(t.path, file) {
+            return .Some(ConfiguredRef { scope: move name, entry_index: index, expected_revision: t.expected_revision.clone() })
+        }
+    }
+    .None
+}
+
+priv fn s(value: str) -> std.json.Value { std.json.Value.Str(value.clone()) }
+priv fn n(value: u64) -> std.json.Value { std.json.Value.from_u64(value) }
+priv fn b(value: bool) -> std.json.Value { std.json.Value.Bool(value) }
+priv fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: move items.items } }
+
+priv fn maybe(mut out: std.json.ObjectBuilder, key: str, value: Option<str>) {
+    if value is .Some(v) { out.push(key, s(v)) }
+}
+
+priv fn ref_json(r: ConfiguredRef) -> std.json.Value {
+    let out = std.json.object()
+    out.push("scope", s(r.scope))
+    out.push("entryIndex", n(r.entry_index))
+    maybe(mut out, "expectedRevision", r.expected_revision)
+    out.finish()
+}
+
+priv fn host_json(host: StatusHost) -> std.json.Value {
+    let out = std.json.object()
+    out.push("state", s(host.state))
+    maybe(mut out, "partVersion", host.part_version)
+    maybe(mut out, "expectedRange", host.expected_range)
+    maybe(mut out, "appVersion", host.app_version)
+    maybe(mut out, "action", host.action)
+    out.finish()
+}
+
+/// A native integration shows its offers; another family shows a state only when the user has something to do.
+priv fn connection_json(family: str, connection: Connection) -> std.json.Value {
+    let out = std.json.object()
+    if family == "native" {
+        if connection.offers is .Some(count) { out.push("offers", n(count)) }
+    } else if connection.state != "attached" && connection.state != "available" {
+        out.push("state", s(connection.state))
+    }
+    out.finish()
+}
+
+priv fn status_json(family: str, status: Status) -> std.json.Value {
+    let out = std.json.object()
+    out.push("version", s(status.version))
+    if status.host is .Some(host) { out.push("host", host_json(host)) }
+    if status.connection is .Some(connection) { out.push("connection", connection_json(family, connection)) }
+    if status.notices is .Some(notices) { out.push("notices", list([s(note) for note in notices])) }
+    out.finish()
+}
+
+priv fn integration_json(entry: Entry, found: Recognition, read: Read, inventory: Inventory) -> std.json.Value {
+    let sources: Vec<std.json.Value> = []
+    for i in found.sources {
+        let source = inventory.sources[i].clone()
+        if find_target(inventory, source.scope, source.path, source.entry_index) is .Some(r) { sources.push(ref_json(r)) }
+    }
+    let rules: Vec<std.json.Value> = []
+    if !found.ambiguous {
+        for rule in inventory.rules {
+            if rule.selector != entry.plugin { continue }
+            if find_target(inventory, rule.scope, rule.path, rule.entry_index) is .Some(r) { rules.push(ref_json(r)) }
+        }
+    }
+    let scopes: Vec<std.json.Value> = []
+    for scope in found.scopes { if writable_scope(scope) is .Some(name) { scopes.push(s(name)) } }
+    let plugin = std.json.object()
+    plugin.push("declared", b(!found.sources.is_empty()))
+    let version: Option<str> = .None
+    let outdated = false
+    if found.runtime is .Some(at) {
+        let runtime = inventory.runtime[at].clone()
+        plugin.push("runtime", s(if runtime.failed { "failed" } else { "loaded" }))
+        if !found.ambiguous { maybe(mut plugin, "runtimeId", runtime.id) }
+        if runtime.target is .Some(_) {
+            version = runtime.version.clone()
+            outdated = runtime.outdated
+        }
+    }
+    let out = std.json.object()
+    out.push("id", s(entry.id))
+    out.push("displayName", s(entry.display_name))
+    out.push("family", s(entry.family))
+    out.push("summary", entry.summary.clone())
+    out.push("app", entry.app.clone())
+    if is_docs_url(entry.docs, entry.id) { out.push("docs", s(entry.docs)) }
+    out.push("catalogStatus", s(entry.status))
+    out.push("configured", b(found.configured))
+    out.push("plugin", plugin.finish())
+    if found.ambiguous { out.push("ambiguous", b(true)) }
+    out.push("scopes", list(move scopes))
+    out.push("configuredSources", list(move sources))
+    out.push("configuredRules", list(move rules))
+    maybe(mut out, "version", version)
+    if outdated { out.push("outdated", b(true)) }
+    match read {
+        .State { state } => out.push("state", s(state)),
+        .Answer { status } => {
+            out.push("state", s("ok"))
+            out.push("status", status_json(entry.family, status))
+        }
+    }
+    out.finish()
+}
+
+/// The answer of `GET /api/workspaces/:id/integrations`. `reads` holds one read per recognition, in the same order.
+pub fn view_json(location: std.json.Value, catalog_state: str, fetched_at: Option<str>, entries: [Entry],
+    recognitions: [Recognition], reads: [Read], inventory: Inventory) -> std.json.Value {
+    let ambiguous: Vec<std.json.Value> = []
+    let seen: Set<str> = Set.new()
+    for at in 0..recognitions.len() {
+        for i in recognitions[at].candidates {
+            let source = inventory.sources[i].clone()
+            if find_target(inventory, source.scope, source.path, source.entry_index) is .Some(r)
+                && seen.insert("${r.scope}:${r.entry_index}") {
+                let out = std.json.object()
+                out.push("scope", s(r.scope))
+                out.push("entryIndex", n(r.entry_index))
+                ambiguous.push(out.finish())
+            }
+        }
+    }
+    let integrations: Vec<std.json.Value> = []
+    for at in 0..recognitions.len() {
+        integrations.push(integration_json(entries[recognitions[at].entry], recognitions[at], reads[at], inventory))
+    }
+    let catalog = std.json.object()
+    catalog.push("state", s(catalog_state))
+    maybe(mut catalog, "fetchedAt", fetched_at)
+    let out = std.json.object()
+    out.push("location", location.clone())
+    out.push("catalog", catalog.finish())
+    out.push("ambiguousSources", list(move ambiguous))
+    out.push("integrations", list(move integrations))
+    out.finish()
+}
+
+/// The loaded plugins whose installed panels follow this read.
+pub fn active_panel_ids(inventory: Inventory) -> Vec<str> {
+    let ids: Vec<str> = []
+    for entry in inventory.runtime {
+        if entry.failed { continue }
+        if entry.id is .Some(id) {
+            let follows = if id.starts_with("neuralnomads.") {
+                cn.server.extensions.valid_integration_id(id["neuralnomads.".len()..].clone())
+            } else {
+                entry.rpc && cn.server.extensions.valid_plugin_id(id)
+            }
+            if follows { ids.push(id.clone()) }
+        }
+    }
+    ids
+}

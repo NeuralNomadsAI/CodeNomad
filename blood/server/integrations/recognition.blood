@@ -1,0 +1,170 @@
+/// Recognition of the catalog's integrations from the configuration and runtime inventory, before any RPC, by package,
+/// plugin id or git source.
+///
+/// The catalog and the inventory belong to `plugin_controls`; these are the parts of them read here.
+namespace cn.server.integrations
+
+pub struct Entry {
+    pub id: str
+    /// `native`, `vendor-mcp` or `api`.
+    pub family: str
+    pub package: str
+    pub range: str
+    pub plugin: str
+    /// The RPC namespace of its `status` and host methods.
+    pub rpc: str
+    /// Target prefixes of its git sources.
+    pub git: Vec<str> = []
+    pub display_name: str = ""
+    pub summary: std.json.Value = std.json.Value.Null
+    pub app: std.json.Value = std.json.Value.Null
+    pub docs: str = ""
+    pub status: str = ""
+}
+
+@derive(Eq, Copy, Show)
+pub enum ConfigScope { Global, Project, Other, Virtual }
+
+/// A plugin entry of a configuration document.
+pub struct Source {
+    pub target: str
+    /// The npm package a registry spec or alias designates, lowercased.
+    pub package: Option<str> = .None
+    pub plugin_id: Option<str> = .None
+    pub scope: ConfigScope
+    pub path: Option<str> = .None
+    pub entry_index: u64
+}
+
+/// An `id` or `-id` rule.
+pub struct Rule {
+    pub selector: str
+    pub enabled: bool
+    pub scope: ConfigScope
+    pub path: Option<str> = .None
+    pub entry_index: u64
+}
+
+pub struct Runtime {
+    pub id: Option<str> = .None
+    /// The configured target, for a plugin loaded from a package.
+    pub target: Option<str> = .None
+    pub version: Option<str> = .None
+    pub outdated: bool = false
+    pub failed: bool = false
+    /// Whether it serves RPCs.
+    pub rpc: bool = false
+}
+
+/// A writable configuration document.
+pub struct Target {
+    pub scope: str
+    pub path: str
+    pub expected_revision: Option<str> = .None
+}
+
+pub struct Inventory {
+    pub sources: Vec<Source> = []
+    pub rules: Vec<Rule> = []
+    pub runtime: Vec<Runtime> = []
+    pub targets: Vec<Target> = []
+}
+
+pub struct Recognition {
+    pub entry: u64
+    /// Whether a source, a rule or a loaded plugin designates it.
+    pub configured: bool
+    /// Indices into the inventory's sources.
+    pub sources: Vec<u64>
+    pub scopes: Vec<ConfigScope>
+    /// Index of the one runtime entry that is it.
+    pub runtime: Option<u64>
+    pub ambiguous: bool
+    /// Whether the plugin's id designates it too, so that its rules apply.
+    pub by_plugin: bool
+    /// The sources that designated an ambiguous integration.
+    pub candidates: Vec<u64>
+}
+
+priv fn add_scope(mut list: Vec<ConfigScope>, scope: ConfigScope) {
+    for held in list { if held == scope { return } }
+    list.push(scope)
+}
+
+priv fn designates(entry: Entry, source: Source) -> (bool, bool) {
+    let by_package = match source.package { .Some(p) => p == entry.package, .None => false }
+    let by_plugin = match source.plugin_id { .Some(p) => p == entry.plugin, .None => false }
+    let by_git = false
+    for prefix in entry.git { by_git = by_git || source.target.starts_with(prefix) }
+    (by_package || by_plugin || by_git, by_plugin)
+}
+
+priv fn recognize_one(entries: [Entry], at: u64, inventory: Inventory) -> Recognition {
+    let sources: Vec<u64> = []
+    let ambiguous = false
+    let by_plugin = false
+    for i in 0..inventory.sources.len() {
+        let (matched, plugin) = designates(entries[at], inventory.sources[i])
+        if !matched { continue }
+        by_plugin = by_plugin || plugin
+        if inventory.sources[i].plugin_id is .Some(pid) && pid != entries[at].plugin { ambiguous = true }
+        sources.push(i)
+    }
+    let candidates: Vec<u64> = []
+    for i in 0..inventory.runtime.len() {
+        let matching: u64 = 0
+        if inventory.runtime[i].target is .Some(target) {
+            for s in sources { if inventory.sources[s].target == target { matching += 1 } }
+        }
+        let unnamed = inventory.runtime[i].id is .None
+        if unnamed && matching > 1 { ambiguous = true }
+        let named = match inventory.runtime[i].id { .Some(id) => id == entries[at].plugin, .None => false }
+        if named || (unnamed && inventory.runtime[i].failed && matching == 1) { candidates.push(i) }
+    }
+    if candidates.len() > 1 { ambiguous = true }
+    let runtime: Option<u64> = if candidates.len() == 1 { .Some(candidates[0]) } else { .None }
+    let disabled = false
+    for rule in inventory.rules { disabled = disabled || (rule.selector == entries[at].plugin && !rule.enabled) }
+    let plugin_way = by_plugin || !candidates.is_empty() || disabled
+    let scopes: Vec<ConfigScope> = []
+    for i in sources { add_scope(mut scopes, inventory.sources[i].scope) }
+    if plugin_way {
+        for rule in inventory.rules { if rule.selector == entries[at].plugin { add_scope(mut scopes, rule.scope) } }
+    }
+    let configured = !sources.is_empty() || plugin_way
+    Recognition { entry: at, configured, sources, scopes, runtime, ambiguous, by_plugin: plugin_way, candidates: [] }
+}
+
+pub fn recognize(entries: [Entry], inventory: Inventory) -> Vec<Recognition> {
+    let found: Vec<Recognition> = []
+    // How many integrations each source designates.
+    let shared: Vec<u64> = Vec.filled(inventory.sources.len(), 0u64)
+    for at in 0..entries.len() {
+        let one = recognize_one(entries, at, inventory)
+        for s in one.sources { shared[s] += 1 }
+        found.push(move one)
+    }
+    for i in 0..found.len() {
+        for s in found[i].sources { if shared[s] > 1 { found[i].ambiguous = true } }
+        if !found[i].ambiguous { continue }
+        let plugin = entries[found[i].entry].plugin.clone()
+        let candidates = found[i].sources.clone()
+        let kept: Vec<u64> = []
+        let scopes: Vec<ConfigScope> = []
+        for s in candidates {
+            let own = match inventory.sources[s].plugin_id { .Some(pid) => pid == plugin, .None => true }
+            if shared[s] <= 1 && own {
+                kept.push(s)
+                add_scope(mut scopes, inventory.sources[s].scope)
+            }
+        }
+        if found[i].by_plugin {
+            for rule in inventory.rules { if rule.selector == plugin { add_scope(mut scopes, rule.scope) } }
+        }
+        found[i].candidates = move candidates
+        found[i].sources = move kept
+        found[i].scopes = move scopes
+        found[i].runtime = .None
+    }
+    found
+}

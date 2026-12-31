@@ -1,0 +1,267 @@
+/// What installing an integration and attaching a native host allow, and how OpenCode's answers are read. The host does
+/// the calls and re-checks Location ownership and the daemon around each one.
+namespace cn.server.integrations
+
+pub const RPC_OUTPUT_MAX_BYTES: u64 = 256 * 1024
+pub const SESSION_RECORD_MAX_BYTES: u64 = 2 * 1024 * 1024
+
+@derive(Copy, Eq, Show)
+pub enum InstallError {
+    Unauthorized, Invalid, NotFound, Forbidden, GlobalOnly, Refused, Duplicate, Ambiguous, Stale, Unavailable, Timeout,
+    Uncertain
+}
+
+pub fn InstallError.status(e: InstallError) -> u64 {
+    match e {
+        .Unauthorized => 401,
+        .Invalid => 400,
+        .NotFound => 404,
+        .Forbidden => 403,
+        .GlobalOnly | .Refused => 422,
+        .Duplicate | .Ambiguous | .Stale => 409,
+        .Unavailable | .Timeout | .Uncertain => 503,
+    }
+}
+
+pub fn InstallError.code(e: InstallError) -> str {
+    let code = match e {
+        .Unauthorized => "unauthorized",
+        .Invalid => "invalid",
+        .NotFound => "not-found",
+        .Forbidden => "forbidden",
+        .GlobalOnly => "global-only",
+        .Refused => "refused",
+        .Duplicate => "duplicate",
+        .Ambiguous => "ambiguous",
+        .Stale => "stale",
+        .Unavailable => "unavailable",
+        .Timeout => "timeout",
+        .Uncertain => "uncertain",
+    }
+    code.clone()
+}
+
+/// A refused configuration write, from its code then its status. Once something was written, the host answers
+/// `Uncertain` instead.
+pub fn install_refusal(code: Option<str>, status: u64) -> InstallError {
+    if code is .Some(c) {
+        if c == "duplicate" { return InstallError.Duplicate }
+        if c == "global-only" { return InstallError.GlobalOnly }
+        if c == "stale" { return InstallError.Stale }
+        if c == "timeout" { return InstallError.Timeout }
+    }
+    match status {
+        401 => InstallError.Unauthorized,
+        403 => InstallError.Forbidden,
+        404 => InstallError.NotFound,
+        409 => InstallError.Stale,
+        422 => InstallError.Refused,
+        _ => InstallError.Unavailable,
+    }
+}
+
+priv fn entry_of(entries: [Entry], id: str) -> Option<u64> {
+    for i in 0..entries.len() { if entries[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The package spec to write. It always comes from the reviewed catalog (`available`: fresh or stale), never from the
+/// client. Declared or loaded blocks; the rules an earlier removal left never do.
+pub fn install_spec(available: bool, entries: [Entry], inventory: Inventory, id: str, global: bool) -> str
+    fails { InstallError } {
+    if !available { fail InstallError.Unavailable }
+    let at = entry_of(entries, id) ?? fail InstallError.NotFound
+    if entries[at].family == "native" && !global { fail InstallError.GlobalOnly }
+    let found = recognize(entries, inventory)
+    if found[at].ambiguous { fail InstallError.Ambiguous }
+    if !found[at].sources.is_empty() || found[at].runtime is .Some(_) { fail InstallError.Duplicate }
+    "${entries[at].package}@${entries[at].range}"
+}
+
+@derive(Copy, Eq, Show)
+pub enum AttachmentError { Unauthorized, Invalid, NotFound, Forbidden, Inactive, Unsupported, NonConforming, Unavailable }
+
+pub fn AttachmentError.status(e: AttachmentError) -> u64 {
+    match e {
+        .Unauthorized => 401,
+        .Invalid => 400,
+        .NotFound => 404,
+        .Forbidden => 403,
+        .Inactive | .Unsupported => 409,
+        .NonConforming => 502,
+        .Unavailable => 503,
+    }
+}
+
+pub fn AttachmentError.code(e: AttachmentError) -> str {
+    let code = match e {
+        .Unauthorized => "unauthorized",
+        .Invalid => "invalid",
+        .NotFound => "not-found",
+        .Forbidden => "forbidden",
+        .Inactive => "inactive",
+        .Unsupported => "unsupported",
+        .NonConforming => "non-conforming",
+        .Unavailable => "unavailable",
+    }
+    code.clone()
+}
+
+/// Hosts are out of reach from WSL. `kernel` is `/proc/version`, `.None` when it could not be read.
+pub fn check_wsl(linux: bool, distro_set: bool, kernel: Option<str>) fails { AttachmentError } {
+    if !linux { return }
+    if distro_set { fail AttachmentError.Unsupported }
+    let version = kernel ?? fail AttachmentError.Unavailable
+    if std.text.lower(version).contains("microsoft") { fail AttachmentError.Unsupported }
+}
+
+/// The entry whose hosts may be reached: a native integration, loaded and unambiguous.
+pub fn attachment_entry(entries: [Entry], inventory: Inventory, id: str) -> u64 fails { AttachmentError } {
+    let at = entry_of(entries, id) ?? fail AttachmentError.NotFound
+    if entries[at].family != "native" { fail AttachmentError.Unsupported }
+    let found = recognize(entries, inventory)
+    if found[at].ambiguous { fail AttachmentError.NonConforming }
+    let running = match found[at].runtime { .Some(i) => !inventory.runtime[i].failed, .None => false }
+    if !running { fail AttachmentError.Inactive }
+    at
+}
+
+priv fn parse_body(content_type: str, body: Option<std.json.Value>) -> std.json.Value fails { AttachmentError } {
+    if !is_json_content_type(content_type) { fail AttachmentError.Unavailable }
+    let json = body ?? fail AttachmentError.Unavailable
+    json.clone()
+}
+
+/// The `output` of a host method's answer. `body` is `.None` when it was not JSON within the limit.
+pub fn rpc_output(code: u64, content_type: str, body: Option<std.json.Value>) -> std.json.Value fails { AttachmentError } {
+    if code != 200 && code != 400 { fail AttachmentError.Unavailable }
+    let json = parse_body(content_type, body)?
+    if code == 400 {
+        let error = match classify_rpc_error(json) {
+            "non-conforming" => AttachmentError.NonConforming,
+            "unsupported" => AttachmentError.Unsupported,
+            _ => AttachmentError.Unavailable,
+        }
+        fail error
+    }
+    let output = json.get_view("output") ?? fail AttachmentError.NonConforming
+    output.to_owned()
+}
+
+priv fn string_at(v: std.json.Value, key: str) -> Option<str> {
+    let found = v.get_view(key) ?? return .None
+    found.as_str()
+}
+
+/// The session record of `GET /api/session/:id`, only when it is this session in this local Location.
+pub fn session_record(code: u64, content_type: str, body: Option<std.json.Value>, session_id: str, directory: str)
+    -> std.json.Value fails { AttachmentError } {
+    if code != 200 && code != 404 { fail AttachmentError.Unavailable }
+    let json = parse_body(content_type, body)?
+    if code == 404 {
+        if string_at(json, "_tag") is .Some(tag) && tag == "SessionNotFoundError" { fail AttachmentError.NotFound }
+        fail AttachmentError.Unavailable
+    }
+    // Native answers always wrap the record in `data`.
+    let data = json.get_view("data") ?? fail AttachmentError.Unavailable
+    let record = data.to_owned()
+    if !record.is_object() { fail AttachmentError.Unavailable }
+    let id = string_at(record, "id") ?? fail AttachmentError.Forbidden
+    let location_view = record.get_view("location") ?? fail AttachmentError.Forbidden
+    let location = location_view.to_owned()
+    if location.get_view("workspaceID") is .Some(_) { fail AttachmentError.Forbidden }
+    let at = string_at(location, "directory") ?? fail AttachmentError.Forbidden
+    if cn.server.extensions.js_trim(at).is_empty() || at.contains("\0") { fail AttachmentError.Forbidden }
+    if id != session_id || at != directory { fail AttachmentError.Forbidden }
+    record
+}
+
+/// Refuses a status that does not speak for this entry, or whose host is unsupported.
+pub fn check_status(output: std.json.Value, entry: Entry) fails { AttachmentError } {
+    let status = parse_status(output) ?? fail AttachmentError.NonConforming
+    if status.id != entry.id || status.family != entry.family { fail AttachmentError.NonConforming }
+    if status.host is .Some(host) {
+        if host.app_version is .Some(v) && looks_like_path(v) { fail AttachmentError.NonConforming }
+        if host.state == "unsupported" { fail AttachmentError.Unsupported }
+    }
+}
+
+priv fn path_in(value: Option<str>) -> bool {
+    if value is .Some(v) { looks_like_path(v) } else { false }
+}
+
+/// The offers, refused as a whole when one of them shows a path.
+pub fn checked_hosts(output: std.json.Value) -> Vec<HostOffer> fails { AttachmentError } {
+    let offers = parse_hosts(output) ?? fail AttachmentError.NonConforming
+    for i in 0..offers.len() {
+        if looks_like_path(offers[i].label) || path_in(offers[i].document) || path_in(offers[i].app_version) {
+            fail AttachmentError.NonConforming
+        }
+    }
+    offers
+}
+
+/// `installHost`'s outcome; a detail that shows a path refuses the answer.
+pub fn checked_install_host(output: std.json.Value) -> str fails { AttachmentError } {
+    let parsed = parse_install_host(output) ?? fail AttachmentError.NonConforming
+    if path_in(parsed.detail) { fail AttachmentError.NonConforming }
+    parsed.outcome.clone()
+}
+
+/// `bindingRead`'s answer.
+pub fn checked_binding(output: std.json.Value) -> Binding fails { AttachmentError } {
+    let binding = parse_binding(output) ?? fail AttachmentError.NonConforming
+    if binding is .Attached { label } && looks_like_path(label) { fail AttachmentError.NonConforming }
+    binding
+}
+
+/// A binding that could not be read is unknown, unless the request itself was refused.
+pub fn binding_failure(error: AttachmentError) -> Binding fails { AttachmentError } {
+    if error == .Invalid || error == .Forbidden || error == .Unauthorized { fail error }
+    Binding.Unknown
+}
+
+pub enum Offered { Proceed { label: str }, Answer { outcome: str } }
+
+/// What an offer still allows just before attaching it.
+pub fn offered(offers: [HostOffer], offer_id: str) -> Offered {
+    for i in 0..offers.len() {
+        if offers[i].offer_id == offer_id {
+            if offers[i].protocol != "ok" { return Offered.Answer { outcome: "refused".clone() } }
+            return Offered.Proceed { label: offers[i].label.clone() }
+        }
+    }
+    Offered.Answer { outcome: "gone".clone() }
+}
+
+pub fn attachment_hint(integration: str, label: str, at_ms: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("integration", std.json.Value.Str(integration.clone()))
+    out.push("label", std.json.Value.Str(label.clone()))
+    out.push("attachedAt", std.json.Value.from_u64(at_ms))
+    out.finish()
+}
+
+/// The `metadata` to write back to the session, `.None` when nothing changes. Native `session.update` replaces it as a
+/// whole, so `record` is the one just verified. Without a `hint`, only the integration's own hint is removed.
+pub fn hint_metadata(record: std.json.Value, integration: str, hint: Option<std.json.Value>) -> Option<std.json.Value>
+    fails { AttachmentError } {
+    let held = std.json.Value.Null
+    if record.get_view("metadata") is .Some(found) { held = found.to_owned() }
+    if !held.is_null() && !held.is_object() { fail AttachmentError.Unavailable }
+    let out = std.json.object()
+    let owner: Option<str> = .None
+    if held is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == ATTACHMENT_METADATA_KEY { owner = string_at(values[i].clone(), "integration") }
+            else { out.push(keys[i].clone(), values[i].clone()) }
+        }
+    }
+    if hint is .Some(value) {
+        out.push(ATTACHMENT_METADATA_KEY, value.clone())
+    } else {
+        let ours = match owner { .Some(name) => name == integration, .None => false }
+        if !ours { return .None }
+    }
+    .Some(out.finish())
+}

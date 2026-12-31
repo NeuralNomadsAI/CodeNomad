@@ -1,0 +1,123 @@
+/// The strict queries and bodies of the integration routes: an unknown or repeated member refuses the request.
+namespace cn.server.integrations
+
+/// The longest decoded route parameter that still matches a route, in UTF-16 units.
+pub const MAX_PARAM: u64 = 100
+
+pub fn valid_params(workspace_id: str, integration_id: str) -> bool {
+    !workspace_id.is_empty() && cn.server.extensions.utf16_len(workspace_id) <= 512
+        && cn.server.extensions.valid_integration_id(integration_id)
+}
+
+/// A query decoded pair by pair, `.None` when a part is not UTF-8.
+priv fn pairs(query: str) -> Option<Vec<(str, str)>> {
+    let out: Vec<(str, str)> = []
+    for part in query.split("&") {
+        if part.is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let key = decoded(part[0..at]) ?? return .None
+        let value = if at < part.len() { decoded(part[at + 1..part.len()]) ?? return .None } else { "".clone() }
+        out.push((move key, move value))
+    }
+    .Some(move out)
+}
+
+priv fn decoded(text: str) -> Option<str> {
+    let out = ""
+    std.enc.push_percent_decode_form(mut out, text) catch { _ => return .None }
+    .Some(move out)
+}
+
+priv fn has_control(value: str) -> bool {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 0x20 || b == 0x7f { return true }
+        if b == 0xc2 && i + 1 < value.len() && value.byte(i + 1) < 0xa0 { return true }
+    }
+    false
+}
+
+/// A directory the host sends on as is: trimmed already, without control characters.
+pub fn strict_directory(value: str) -> bool {
+    let length = cn.server.extensions.utf16_len(value)
+    length >= 1 && length <= 32_768 && cn.server.extensions.js_trim(value) == value && !has_control(value)
+}
+
+/// Exactly one `directory`, for installing, hosts and attaching.
+pub fn directory_query(query: str) -> Option<str> {
+    let list = pairs(query) ?? return .None
+    if list.len() != 1 { return .None }
+    let (key, value) = list[0].clone()
+    if key != "directory" || !strict_directory(value) { return .None }
+    .Some(move value)
+}
+
+/// `directory` and `sessionID`, for reading a binding.
+pub fn binding_query(query: str) -> Option<(str, str)> {
+    let list = pairs(query) ?? return .None
+    let directory: Option<str> = .None
+    let session: Option<str> = .None
+    for i in 0..list.len() {
+        let (key, value) = list[i].clone()
+        if key == "directory" && directory is .None && strict_directory(value) { directory = .Some(move value) }
+        else if key == "sessionID" && session is .None && valid_native_session_id(value) { session = .Some(move value) }
+        else { return .None }
+    }
+    let d = directory ?? return .None
+    let s = session ?? return .None
+    .Some((move d, move s))
+}
+
+/// The catalog read's `directory` (trimmed) and optional `workspaceID`.
+pub fn read_query(query: str) -> Option<(str, Option<str>)> {
+    let list = pairs(query) ?? return .None
+    let directory: Option<str> = .None
+    let workspace: Option<str> = .None
+    for i in 0..list.len() {
+        let (key, value) = list[i].clone()
+        let trimmed = cn.server.extensions.js_trim(value)
+        let length = cn.server.extensions.utf16_len(trimmed)
+        if key == "directory" && directory is .None && length >= 1 && length <= 32_768 { directory = .Some(move trimmed) }
+        else if key == "workspaceID" && workspace is .None && length >= 1 && length <= 1_024 { workspace = .Some(move trimmed) }
+        else { return .None }
+    }
+    let d = directory ?? return .None
+    .Some((move d, workspace))
+}
+
+priv fn size(v: std.json.Value) -> u64 {
+    match v { .Object { keys, .. } => keys.len(), _ => 0 }
+}
+
+priv fn member_string(v: std.json.Value, key: str) -> Option<str> {
+    let found = v.get_view(key) ?? return .None
+    found.as_str()
+}
+
+/// `{scope}`: whether it is global.
+pub fn install_body(body: std.json.Value) -> Option<bool> {
+    if size(body) != 1 { return .None }
+    let scope = member_string(body, "scope") ?? return .None
+    if scope != "global" && scope != "project" { return .None }
+    .Some(scope == "global")
+}
+
+/// `{offerID, sessionID}`.
+pub fn attach_body(body: std.json.Value) -> Option<(str, str)> {
+    if size(body) != 2 { return .None }
+    let offer = member_string(body, "offerID") ?? return .None
+    let session = member_string(body, "sessionID") ?? return .None
+    if !valid_offer_id(offer) || !valid_native_session_id(session) { return .None }
+    .Some((move offer, move session))
+}
+
+/// `{sessionID}`.
+pub fn detach_body(body: std.json.Value) -> Option<str> {
+    if size(body) != 1 { return .None }
+    let session = member_string(body, "sessionID") ?? return .None
+    if !valid_native_session_id(session) { return .None }
+    .Some(move session)
+}
+
+/// `installHost` takes `{}`.
+pub fn empty_body(body: std.json.Value) -> bool { body.is_object() && size(body) == 0 }

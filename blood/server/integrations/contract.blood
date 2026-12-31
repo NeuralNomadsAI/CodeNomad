@@ -1,0 +1,320 @@
+/// Strict validators of the OpenCode integration RPC outputs. Every output is read through these before any value is
+/// used: unknown fields are dropped on open outputs, so host secrets never cross HTTP, and `bindingRead` is closed at
+/// every level.
+namespace cn.server.integrations
+
+pub const SPEC_VERSION: u64 = 0
+pub const CONTRACT_VERSION: u64 = 1
+pub const MAX_OFFERS: u64 = 16
+pub const ATTACHMENT_METADATA_KEY: str = "codenomad.integrationAttachment"
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991
+
+priv fn char_at(value: str, at: u64) -> std.text.Char { std.text.decode_char(value, at).c }
+
+priv fn next_char(value: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < value.len() && !value.is_char_boundary(i) { i += 1 }
+    i
+}
+
+/// A separator, a drive letter or a home `~`.
+pub fn looks_like_path(value: str) -> bool {
+    if value.contains("/") || value.contains("\\") { return true }
+    let at: u64 = 0
+    let word = false
+    let space = true
+    while at < value.len() {
+        let c = char_at(value, at)
+        let next = next_char(value, at)
+        // `X:` not preceded by a letter or digit.
+        if !word && std.text.is_alphabetic(c) && next < value.len() && value.byte(next) == ':' { return true }
+        if c == '~' && space { return true }
+        word = std.text.is_alphanumeric(c)
+        space = std.text.is_whitespace(c) || c == 0xfeff
+        at = next
+    }
+    false
+}
+
+priv fn all_of(s: str, extra: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && std.bytes.find_byte(extra, 0, extra.len(), b) == extra.len() { return false }
+    }
+    true
+}
+
+priv fn semver_number(part: str) -> bool {
+    if part == "0" { return true }
+    if part.is_empty() || part.byte(0) == '0' { return false }
+    for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return false } }
+    true
+}
+
+priv fn is_semver(value: str) -> bool {
+    let plus = value.find("+") ?? value.len()
+    if plus < value.len() && !all_of(value[plus + 1..].clone(), ".-") { return false }
+    let head: str = value[..plus].clone()
+    let dash = head.find("-") ?? head.len()
+    if dash < head.len() && !all_of(head[dash + 1..].clone(), ".-") { return false }
+    let core: str = head[..dash].clone()
+    let parts = core.split(".")
+    parts.len() == 3 && semver_number(parts[0]) && semver_number(parts[1]) && semver_number(parts[2])
+}
+
+priv fn valid_semver(value: str) -> bool { value.len() <= 64 && is_semver(value) }
+
+priv fn valid_range(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    let allowed = "0123456789xX*^~<>=|. -"
+    for i in 0..s.len() {
+        if std.bytes.find_byte(allowed, 0, allowed.len(), s.byte(i)) == allowed.len() { return false }
+    }
+    true
+}
+
+/// Non-empty, at most `max` characters, without separators or control characters.
+priv fn valid_display(value: str, max: u64) -> bool {
+    if value.is_empty() { return false }
+    let chars: u64 = 0
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == '/' || b == '\\' || b < 0x20 || b == 0x7f { return false }
+        if b == 0xc2 && i + 1 < value.len() && value.byte(i + 1) < 0xa0 { return false }
+        if b & 0xc0 != 0x80 { chars += 1 }
+    }
+    chars <= max
+}
+
+priv fn valid_notice(value: str) -> bool {
+    if value.len() < 1 || value.len() > 32 || !std.text.is_ascii_lower(value.byte(0)) { return false }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '_') { return false }
+    }
+    true
+}
+
+pub fn valid_offer_id(value: str) -> bool { value.len() >= 8 && value.len() <= 64 && all_of(value, "_-") }
+
+priv fn valid_session_token(value: str) -> bool { value.len() <= 128 && all_of(value, "_-") }
+
+pub fn valid_native_session_id(value: str) -> bool { value.starts_with("ses") && valid_session_token(value) }
+
+priv fn member(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = v.get_view(key) ?? return .None
+    .Some(found.to_owned())
+}
+
+priv fn text_member(v: std.json.Value, key: str) -> Option<str> {
+    let found = v.get_view(key) ?? return .None
+    found.as_str()
+}
+
+/// An integral number in `min..=max`, however it is spelled.
+priv fn integer(v: std.json.Value, min: u64, max: u64) -> Option<u64> {
+    let x = v.as_f64() ?? return .None
+    if x < min.to_f64() || x > max.to_f64() { return .None }
+    let n = x.to_u64()
+    if n.to_f64() != x { return .None }
+    .Some(n)
+}
+
+priv fn int_member(v: std.json.Value, key: str, min: u64, max: u64) -> Option<u64> {
+    let found = v.get_view(key) ?? return .None
+    integer(found.to_owned(), min, max)
+}
+
+priv fn one_of(value: str, allowed: [str]) -> bool {
+    for a in allowed { if a == value { return true } }
+    false
+}
+
+/// A member that may be absent but not malformed: `.None` refuses the output.
+priv fn optional(v: std.json.Value, key: str, ok: (str) -> bool) -> Option<Option<str>> {
+    let found = v.get_view(key) ?? return .Some(.None)
+    let text = found.as_str() ?? return .None
+    if !ok(text) { return .None }
+    .Some(.Some(move text))
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct StatusHost {
+    pub state: str
+    @std.Json(omit_empty: true)
+    pub part_version: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub expected_range: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub app_version: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub action: Option<str> = .None
+}
+
+pub struct Connection { pub state: str, pub offers: Option<u64> }
+
+pub struct Status {
+    pub id: str
+    pub version: str
+    pub family: str
+    pub host: Option<StatusHost>
+    pub connection: Option<Connection>
+    pub notices: Option<Vec<str>>
+}
+
+priv fn parse_status_host(raw: std.json.Value) -> Option<StatusHost> {
+    if !raw.is_object() { return .None }
+    let state = text_member(raw, "state") ?? return .None
+    let states: [str; 6] = ["absent", "incompatible", "outdated", "ok", "unknown", "unsupported"]
+    if !one_of(state, states) { return .None }
+    let part_version = optional(raw, "partVersion", { s => valid_semver(s) }) ?? return .None
+    let expected_range = optional(raw, "expectedRange", { s => valid_range(s) }) ?? return .None
+    let app_version = optional(raw, "appVersion", { s => valid_display(s, 64) }) ?? return .None
+    let action = optional(raw, "action", { s => s == "install" || s == "update" }) ?? return .None
+    .Some(StatusHost { state, part_version, expected_range, app_version, action })
+}
+
+priv fn parse_connection(raw: std.json.Value) -> Option<Connection> {
+    if !raw.is_object() { return .None }
+    let state = text_member(raw, "state") ?? return .None
+    let states: [str; 6] = ["none", "available", "attached", "connected", "signed_out", "error"]
+    if !one_of(state, states) { return .None }
+    let offers: Option<u64> = .None
+    if member(raw, "offers") is .Some(v) { offers = .Some(integer(v, 0, MAX_OFFERS) ?? return .None) }
+    if member(raw, "attachedSessions") is .Some(v) { let _ = integer(v, 0, 10_000) ?? return .None }
+    .Some(Connection { state, offers })
+}
+
+priv fn parse_notices(raw: std.json.Value) -> Option<Vec<str>> {
+    let .List { items } = raw else { return .None }
+    if items.len() > 8 { return .None }
+    let seen: Set<str> = Set.new()
+    let list: Vec<str> = []
+    for i in 0..items.len() {
+        let s = items[i].as_str() ?? return .None
+        if !valid_notice(s) || !seen.insert(s.clone()) { return .None }
+        list.push(move s)
+    }
+    .Some(move list)
+}
+
+pub fn parse_status(value: std.json.Value) -> Option<Status> {
+    let _ = int_member(value, "contract", CONTRACT_VERSION, CONTRACT_VERSION) ?? return .None
+    let integration = member(value, "integration") ?? return .None
+    let id = text_member(integration, "id") ?? return .None
+    let version = text_member(integration, "version") ?? return .None
+    let family = text_member(integration, "family") ?? return .None
+    if !cn.server.extensions.valid_integration_id(id) || !valid_semver(version)
+        || (family != "native" && family != "vendor-mcp" && family != "api") { return .None }
+    let _ = int_member(integration, "spec", SPEC_VERSION, SPEC_VERSION) ?? return .None
+    let host: Option<StatusHost> = .None
+    if member(value, "host") is .Some(raw) { host = .Some(parse_status_host(raw) ?? return .None) }
+    let connection: Option<Connection> = .None
+    if member(value, "connection") is .Some(raw) { connection = .Some(parse_connection(raw) ?? return .None) }
+    let notices: Option<Vec<str>> = .None
+    if member(value, "notices") is .Some(raw) { notices = .Some(parse_notices(raw) ?? return .None) }
+    .Some(Status { id, version, family, host, connection, notices })
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct HostOffer {
+    @std.Json(rename: "offerID")
+    pub offer_id: str
+    pub label: str
+    @std.Json(omit_empty: true)
+    pub document: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub app_version: Option<str> = .None
+    pub protocol: str
+}
+
+pub fn parse_hosts(value: std.json.Value) -> Option<Vec<HostOffer>> {
+    let .Some(.List { items }) = value.get_view("offers") else { return .None }
+    if items.len() > MAX_OFFERS { return .None }
+    let offers: Vec<HostOffer> = []
+    for i in 0..items.len() {
+        let item = items[i].clone()
+        let offer_id = text_member(item, "offerID") ?? return .None
+        let label = text_member(item, "label") ?? return .None
+        let protocol = text_member(item, "protocol") ?? return .None
+        if !valid_offer_id(offer_id) || !valid_display(label, 120) || (protocol != "ok" && protocol != "incompatible") {
+            return .None
+        }
+        let document = optional(item, "document", { s => valid_display(s, 120) }) ?? return .None
+        let app_version = optional(item, "appVersion", { s => valid_display(s, 64) }) ?? return .None
+        offers.push(HostOffer { offer_id, label, document, app_version, protocol })
+    }
+    .Some(move offers)
+}
+
+pub struct InstalledHost { pub outcome: str, pub detail: Option<str> }
+
+pub fn parse_install_host(value: std.json.Value) -> Option<InstalledHost> {
+    let outcome = text_member(value, "outcome") ?? return .None
+    let outcomes: [str; 5] = ["installed", "updated", "unchanged", "refused", "failed"]
+    if !one_of(outcome, outcomes) { return .None }
+    let detail = optional(value, "detail", { s => valid_display(s, 300) }) ?? return .None
+    .Some(InstalledHost { outcome, detail })
+}
+
+/// `attachHost`'s outcome.
+pub fn parse_attach_outcome(value: std.json.Value) -> Option<str> {
+    let outcome = text_member(value, "outcome") ?? return .None
+    let outcomes: [str; 4] = ["attached", "busy", "gone", "refused"]
+    if !one_of(outcome, outcomes) { return .None }
+    .Some(move outcome)
+}
+
+pub fn parse_detach_outcome(value: std.json.Value) -> Option<str> {
+    let outcome = text_member(value, "outcome") ?? return .None
+    if outcome != "detached" && outcome != "none" { return .None }
+    .Some(move outcome)
+}
+
+@derive(Eq, Show)
+pub enum Binding { Attached { label: str }, Unbound, Unknown }
+
+priv fn size_of(v: std.json.Value) -> u64 {
+    match v { .Object { keys, .. } => keys.len(), _ => 0 }
+}
+
+priv fn valid_authority(value: Option<std.json.Value>) -> bool {
+    let v = value ?? return false
+    if size_of(v) != 3 { return false }
+    let service = text_member(v, "serviceGeneration") ?? return false
+    let registry = text_member(v, "registryGeneration") ?? return false
+    let _ = int_member(v, "revision", 0, MAX_SAFE_INTEGER) ?? return false
+    valid_session_token(service) && valid_session_token(registry)
+}
+
+pub fn parse_binding(value: std.json.Value) -> Option<Binding> {
+    let state = text_member(value, "state") ?? return .None
+    let size = size_of(value)
+    if state == "attached" {
+        if size != 3 || !valid_authority(member(value, "authority")) { return .None }
+        let binding = member(value, "binding") ?? return .None
+        if size_of(binding) != 2 { return .None }
+        let offer = text_member(binding, "offerID") ?? return .None
+        let label = text_member(binding, "label") ?? return .None
+        if !valid_offer_id(offer) || !valid_display(label, 120) { return .None }
+        return .Some(Binding.Attached { label })
+    }
+    if state == "none" {
+        if size != 2 || !valid_authority(member(value, "authority")) { return .None }
+        return .Some(Binding.Unbound)
+    }
+    if state == "unknown" && (size == 1 || (size == 2 && valid_authority(member(value, "authority")))) {
+        return .Some(Binding.Unknown)
+    }
+    .None
+}
+
+/// A reviewed documentation link of the integration `id`, in its one canonical spelling.
+pub fn is_docs_url(value: str, id: str) -> bool {
+    let tree = "https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/$id"
+    let readme = "https://github.com/NeuralNomadsAI/opencode-integrations/blob/main/integrations/$id/plugin/README.md"
+    cn.server.extensions.valid_integration_id(id) && (value == tree || value == readme)
+}
