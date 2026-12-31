@@ -1,0 +1,54 @@
+namespace cn.client.settings.memory
+
+priv const DATE: str = "2026-01-01T00:00:00.000Z"
+
+priv fn row(id: str, title: str, created: str) -> str {
+    let revision = "a".repeat(64)
+    "{\"id\":\"$id\",\"title\":\"$title\",\"type\":\"fact\",\"text\":\"note\",\"createdAt\":\"$created\",\"updatedAt\":\"$DATE\",\"revision\":\"$revision\",\"flagged\":false}"
+}
+
+priv fn review(scope: Scope, key: str, rows: Vec<str>) -> u64 fails { cn.client.Error } {
+    let body = "{\"scopeKey\":\"$key\",\"observedAt\":\"$DATE\",\"entries\":[${std.text.join(rows, ",")}]}"
+    let v = std.json.Value.parse(body) catch { _ => fail cn.client.invalid("fixture") }
+    decode_list(scope, v)?.entries.len()
+}
+
+test "memory titles follow the server's control and whitespace contract" {
+    assert valid_title("Before\u{85}after") && valid_title("\u{85}")
+    assert !valid_title("\u{feff}\u{a0}") && !valid_title("Before\nafter") && !valid_title("x".repeat(61))
+}
+
+test "a review keeps scopes over capacity and refuses what is not this scope's" {
+    let rows: Vec<str> = []
+    for i in 0u64..61 { rows.push(row("entry-$i", "Before\u{85}after", "2026-01-01T00:00:00.1234567890123456+00:00")) }
+    assert review(.Global, "global", rows)? == 61
+    let twice: Vec<str> = [row("dup", "A", DATE), row("dup", "B", DATE)]
+    assert try { let _ = review(.Global, "global", twice)? } is .Err(_)
+    let keys: [(Scope, str); 4] = [
+        (.Global, "a".repeat(64)), (.Project, "global"), (.Project, "not-a-hex-namespace"), (.Project, "A".repeat(64)),
+    ]
+    for case in keys {
+        assert try { let _ = review(case.0, case.1, [])? } is .Err(_)
+    }
+    assert review(.Project, "a".repeat(64), [])? == 0
+}
+
+test "a refused operation names its sentence, a large list is read, and the preference is a boolean" {
+    let titles = "x".repeat(8192)
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/memory/settings"), 200, "{\"enabled\":\"true\"}"))
+        .with_route(http.StubRoute.text(.Put, .Exact("/api/memory/settings"), 200, "{\"enabled\":false}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/memory"), 409, "{\"code\":\"full\",\"titles\":\"$titles\"}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert try { let _ = enabled(b)? } is .Err(_)
+        assert !set_enabled(b, false)?
+        let said = try { let _ = operation(b, .Global, .None, cn.client.value.object())? ; "" } catch {
+            Refused { label } => label,
+            _ => "other",
+        }
+        assert said == "settings.memory.error.full"
+        assert try { let _ = operation(b, .Project, .None, cn.client.value.object())?; false } catch { _ => true }
+        assert http.ClientStubCtrl.requests().len() == 3
+    }
+}

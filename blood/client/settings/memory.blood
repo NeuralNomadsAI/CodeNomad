@@ -1,0 +1,254 @@
+/// Agent memory: the preference, the entries of a scope and the cleanup session.
+namespace cn.client.settings.memory
+
+pub const LIST_BYTES: u64 = 8388608
+pub const ERROR_BYTES: u64 = 131072
+const SETTING_BYTES: u64 = 4096
+
+/// Milliseconds since the epoch of an RFC 3339 date.
+pub fn timestamp(value: str) -> Option<i64> {
+    // Fractional seconds can extend up to the memory file's size limit.
+    if value.len() > 16384 { return .None }
+    let parsed = try std.time.parse_rfc3339(value)
+    let .Ok(t) = parsed else { return .None }
+    .Some(t.ns / 1_000_000)
+}
+
+/// At most 60 characters, not blank, without ASCII control characters.
+pub fn valid_title(title: str) -> bool {
+    let count = 0u64
+    let filled = false
+    for c in title.chars() {
+        let code: u32 = c
+        if code < 32 || code == 127 { return false }
+        count += 1
+        let blank = code == 32 || code == 160 || code == 5760 || (code >= 8192 && code <= 8202)
+            || code == 8232 || code == 8233 || code == 8239 || code == 8287 || code == 12288 || code == 65279
+        filled = filled || !blank
+    }
+    filled && count <= 60
+}
+
+@derive(Copy, Eq, Show)
+pub enum Scope { Global, Project }
+
+pub fn Scope.key(s: Scope) -> str {
+    match s { .Global => "global", .Project => "project" }
+}
+
+pub fn Scope.limit(s: Scope) -> u64 {
+    match s { .Global => 60, .Project => 200 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Fact, Preference, Reference }
+
+pub fn Kind.key(k: Kind) -> str {
+    match k { .Fact => "fact", .Preference => "preference", .Reference => "reference" }
+}
+
+pub struct Entry {
+    pub id: str
+    pub title: str
+    pub kind: Kind
+    pub text: str
+    pub created: str
+    pub updated: str
+    pub revision: str
+    pub flagged: bool
+}
+
+pub struct Listing {
+    pub entries: Vec<Entry>
+    pub scope_key: str
+    pub observed_at: str
+    pub cleanup_writable: bool
+    pub cleanup_directory: Option<str>
+}
+
+/// The server's refusal of an operation, as the key of its sentence.
+@derive(Eq, Show)
+pub struct Refused { pub label: str }
+
+/// The project a scope is read in; `session` names the folder.
+pub struct Project { pub workspace: str, pub session: Option<str> = .None }
+
+/// What `operation` sends along: the workspace and, when known, the folder in it.
+pub struct Context { pub workspace: str, pub directory: Option<str> = .None }
+
+pub fn enabled(b: cn.client.Backend) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get("api/memory/settings").timeout(10000).max(SETTING_BYTES)
+    preference(cn.client.ask_json(b, r)?)?
+}
+
+pub fn set_enabled(b: cn.client.Backend, on: bool) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("enabled", .Bool { value: on })
+    let r = cn.client.put("api/memory/settings").timeout(40000).max(SETTING_BYTES).json(body.finish().encode())
+    preference(cn.client.ask_json(b, r)?)?
+}
+
+fn preference(v: std.json.Value) -> bool fails { cn.client.Error } {
+    let .Some(on) = cn.client.apis.flag_of(v, "enabled") else { fail cn.client.invalid("Invalid memory preference") }
+    on
+}
+
+/// The entries of a scope. The global scope stays readable when the session's folder is not.
+pub fn list(b: cn.client.Backend, scope: Scope, project: Option<Project>) -> Listing
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError, Refused }
+{
+    let .Some(p) = project else { return list_at(b, scope, .None)? }
+    let directory: Option<str> = .None
+    if p.session is .Some(session) {
+        directory = .Some(folder(b, p.workspace, session) catch {
+            e => {
+                if scope != .Global { fail e }
+                return list_at(b, scope, .None)?
+            },
+        })
+    }
+    list_at(b, scope, .Some(Context { workspace: p.workspace.clone(), directory }))?
+}
+
+fn folder(b: cn.client.Backend, workspace: str, session: str) -> str
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.settings.SettingsError }
+{
+    if !cn.client.apis.valid_id(workspace) || !cn.client.apis.valid_id(session) { fail .InvalidLocation }
+    let reply = cn.client.ask_json(b, cn.client.get("workspaces/$workspace/instance/api/session/$session"))?
+    cn.client.settings.session_directory(reply, session)?
+}
+
+pub fn list_at(b: cn.client.Backend, scope: Scope, context: Option<Context>) -> Listing
+    needs { cn.client.Api }
+    fails { cn.client.Error, Refused }
+{
+    let bare = context.is_none()
+    let input = std.json.object()
+    input.push("action", .Str { value: "list" })
+    let listing = decode_list(scope, operation(b, scope, context, input.finish())?)?
+    if bare { listing.cleanup_directory = .None }
+    listing
+}
+
+fn valid_scope_key(scope: Scope, key: str) -> bool {
+    match scope {
+        .Global => key == "global",
+        .Project => key.len() == 64 && std.enc.is_lower_hex(key),
+    }
+}
+
+fn entry(row: std.json.Value) -> Option<Entry> {
+    let kind: Kind = match cn.client.apis.text_of(row, "type") ?? "" {
+        "fact" => .Fact,
+        "preference" => .Preference,
+        "reference" => .Reference,
+        _ => return .None,
+    }
+    let found = Entry {
+        id: cn.client.apis.text_of(row, "id")?,
+        title: cn.client.apis.text_of(row, "title")?,
+        kind,
+        text: cn.client.apis.text_of(row, "text")?,
+        created: cn.client.apis.text_of(row, "createdAt")?,
+        updated: cn.client.apis.text_of(row, "updatedAt")?,
+        revision: cn.client.apis.text_of(row, "revision")?,
+        flagged: cn.client.apis.flag_of(row, "flagged")?,
+    }
+    let letters = 0u64
+    for _ in found.text.chars() { letters += 1 }
+    let ok = !found.id.is_empty() && found.id.len() <= 128 && valid_title(found.title) && letters <= 2000
+        && found.revision.len() == 64 && hexadecimal(found.revision)
+        && timestamp(found.created).is_some() && timestamp(found.updated).is_some()
+    if ok { .Some(found) } else { .None }
+}
+
+fn hexadecimal(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_hexdigit(text.byte(i)) { return false } }
+    true
+}
+
+/// The review of a scope, over capacity included, so it can still be pruned.
+fn decode_list(scope: Scope, v: std.json.Value) -> Listing fails { cn.client.Error } {
+    let why = "Invalid memory review"
+    let key = cn.client.apis.text_of(v, "scopeKey") ?? ""
+    let observed = cn.client.apis.text_of(v, "observedAt") ?? ""
+    let directory = cn.client.apis.text_of(v, "cleanupDirectory")
+    if !valid_scope_key(scope, key) || timestamp(observed).is_none() { fail cn.client.invalid(why) }
+    if directory is .Some(d) && !cn.client.apis.absolute(d) { fail cn.client.invalid(why) }
+    let .Some(rows) = v.get_view("entries") else { fail cn.client.invalid(why) }
+    if !rows.is_array() { fail cn.client.invalid(why) }
+    let ids: Set<str> = Set.new<str>()
+    let entries: Vec<Entry> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { fail cn.client.invalid(why) }
+        let .Some(found) = entry(row) else { fail cn.client.invalid(why) }
+        if !ids.insert(found.id.clone()) { fail cn.client.invalid(why) }
+        entries.push(found)
+    }
+    Listing {
+        entries,
+        scope_key: key,
+        observed_at: observed,
+        cleanup_writable: cn.client.apis.flag_of(v, "cleanupWritable") ?? false,
+        cleanup_directory: directory,
+    }
+}
+
+fn refusal(code: str) -> str {
+    let known = match code {
+        "conflict" | "disabled" | "full" | "invalid" | "unreadable" | "git_unavailable" | "malformed" => code,
+        _ => "unavailable",
+    }
+    "settings.memory.error.$known"
+}
+
+/// One memory operation; `input` is the object the server takes, without its scope.
+pub fn operation(b: cn.client.Backend, scope: Scope, context: Option<Context>, move input: std.json.Value) -> std.json.Value
+    needs { cn.client.Api }
+    fails { cn.client.Error, Refused }
+{
+    let op = input
+    cn.client.value.set(mut op, "scope", cn.client.value.string(scope.key()))
+    let request = cn.client.value.with(cn.client.value.object(), "operation", op)
+    if context is .Some(c) {
+        if !cn.client.apis.valid_id(c.workspace) || c.directory is .Some(d) && !cn.client.apis.absolute(d) {
+            fail cn.client.invalid("Invalid memory Location")
+        }
+        let at = cn.client.value.with(cn.client.value.object(), "workspaceId", cn.client.value.string(c.workspace))
+        if c.directory is .Some(d) { cn.client.value.set(mut at, "directory", cn.client.value.string(d)) }
+        cn.client.value.set(mut request, "context", at)
+    } else {
+        if scope == .Project { fail cn.client.invalid("Missing project memory context") }
+    }
+    let r = cn.client.post("api/memory").timeout(40000).max(LIST_BYTES).json(request.encode())
+    let reply = cn.client.Api.send(b, r)?
+    if !reply.is_ok() {
+        if reply.body.len() > ERROR_BYTES { fail cn.client.Error.TooLarge { max: ERROR_BYTES } }
+        fail Refused { label: refusal(cn.client.apis.text_of(reply.json()?, "code") ?? "") }
+    }
+    reply.json()?
+}
+
+/// A new session in `directory` for reviewing the memory, as a backend pointed at it.
+pub fn create_cleanup_session(b: cn.client.Backend, workspace: str, directory: str, title: str) -> cn.client.Backend
+    needs { cn.client.Api }
+    fails { cn.client.Error }
+{
+    if !cn.client.apis.valid_id(workspace) || !cn.client.apis.absolute(directory) {
+        fail cn.client.invalid("Invalid cleanup Location")
+    }
+    let at = cn.client.value.with(cn.client.value.object(), "directory", cn.client.value.string(directory))
+    let body = cn.client.value.with(cn.client.value.object(), "title", cn.client.value.string(title))
+    cn.client.value.set(mut body, "location", at)
+    let r = cn.client.post("workspaces/$workspace/instance/api/session").json(body.encode()).max(65536)
+    let reply = cn.client.ask_json(b, r)?
+    let id = cn.client.value.text(reply, "data.id")
+    if !cn.client.apis.valid_id(id) { fail cn.client.invalid("Invalid cleanup session identity") }
+    if cn.client.at(reply, "data.location.workspaceID").is_some()
+        || !cn.client.apis.same_path(cn.client.value.text(reply, "data.location.directory"), directory) {
+        fail cn.client.invalid("Cleanup Location changed")
+    }
+    cn.client.Backend { workspace: workspace.clone(), session: id, fresh: false, ..b.clone() }
+}
