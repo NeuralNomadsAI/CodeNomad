@@ -39,6 +39,23 @@ pub struct Project {
     pub backend: Option<cn.client.Backend> = .None
 }
 
+/// The block kinds of a transcript, as the timeline marks them.
+@derive(Copy, Eq, Show)
+pub enum Block { User, Assistant, Reasoning, Tool, Compaction, System }
+
+/// What the transcript is asked to show: `.Tell { msg: .Chat { msg: .Show { target } } }`.
+@derive(Eq)
+pub struct Target {
+    pub message: str
+    /// The `ordinal`th block of that kind in the message, counted as the timeline's markers are.
+    pub block: Block
+    pub ordinal: u64 = 0
+    /// A search match: its part index, which wins over `block`, and what to highlight. It is centred;
+    /// otherwise the block's top goes to the top of the transcript.
+    pub part: Option<u64> = .None
+    pub terms: Vec<str> = []
+}
+
 /// What happened outside an area. Each area is told and keeps only what concerns it.
 pub enum Event {
     /// The connection is up, for the first time or again: read again what may have changed.
