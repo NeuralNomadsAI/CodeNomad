@@ -1,0 +1,112 @@
+namespace cn.server.opencode_wire
+
+layer Real = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks }
+
+fn told(status: u16, body: str) -> Told { Told { status, body: body.clone() } }
+fn denied(id: str, dir: str, ws: Option<str>, record: str) -> bool {
+    check_ordinary(id, dir, ws, record) catch { r => return r.status == 403 }
+    false
+}
+fn lookup(e: Endpoint, id: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    e.record(id, Budget.new()) catch {
+        Lookup.Missing => return "missing",
+        Lookup.Unattempted => return "unattempted",
+        Lookup.Refused { refusal } => return "${refusal.status}",
+    }
+}
+
+test "an ordinary session is itself, in its place and no carrier" {
+    let here = "\"location\":{\"directory\":\"/repo\"}"
+    assert !denied("ses_1", "/repo", .None, "{\"id\":\"ses_1\",$here}")
+    assert denied("ses_1", "/repo", .None, "{\"id\":\"ses_1\",$here,\"metadata\":{\"codenomad.schedule-carrier\":true}}")
+    assert denied("ses_cn_schedule_1", "/repo", .None, "{\"id\":\"ses_cn_schedule_1\",$here}")
+    assert denied("ses_1", "/other", .None, "{\"id\":\"ses_1\",$here}")
+    let placed = "{\"id\":\"ses_1\",\"location\":{\"directory\":\"/repo\",\"workspaceID\":\"ws_1\"}}"
+    assert denied("ses_1", "/repo", .None, placed) && !denied("ses_1", "/repo", .Some("ws_1"), placed)
+    assert is_schedule_input("{\"metadata\":{\"schedule\":null}}") && !is_schedule_input("{\"metadata\":{\"other\":1}}")
+}
+
+fn got(e: Endpoint, b: Budget) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let r = b.get(e, "/", 100) catch { x => return "${x.why}" }
+    "${r.status}"
+}
+fn read(e: Endpoint, max: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    (e.fetch(call("/").within(5000), max) catch { x => return "${x.why}" }).text()
+}
+fn config(e: Endpoint) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } { e.config_folder() catch { x => return x.reason } }
+
+fn faked(rules: Vec<(str, Told)>, body: Endpoint -> Vec<str>) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+    let f = Fake.new(rules)
+    let out = f.run(body)
+    f.close()
+    out
+}
+
+test "a session is read in every shape OpenCode answers" {
+    provide { Real } {
+        let ids: Vec<str> = ["ses_ok", "ses_bare", "ses_gone", "ses_other", "ses_cut", "ses_lost", "ses_500", "../x"]
+        assert faked([
+            ("/api/session/ses_ok", told(200, " {\"data\": {\"id\":\"ses_ok\",\"location\":{\"directory\":\"/repo\"}}}"))
+            ("/api/session/ses_bare", told(200, "{\"id\":\"ses_bare\"}"))
+            ("/api/session/ses_other", told(200, "{\"id\":\"ses_x\"}"))
+            ("/api/session/ses_cut", told(200, "{\"id\":\"ses_cut\""))
+            ("/api/session/ses_gone", told(404, "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_gone\"}"))
+            ("/api/session/ses_500", told(500, ""))
+        ], { e =>
+            let out: Vec<str> = []
+            for id in ids { out.push(lookup(e, id)) }
+            out
+        }) == ["{\"id\":\"ses_ok\",\"location\":{\"directory\":\"/repo\"}}", "{\"id\":\"ses_bare\"}", "missing", "502", "502", "502", "502", "400"]
+    }
+}
+
+test "a session is read again before it is written to" {
+    provide { Real } {
+        assert faked([("/api/session/ses_1", told(200, "{\"id\":\"ses_1\",\"location\":{\"directory\":\"/repo\"},\"title\":\"Mission schedule carrier\"}"))], { e =>
+            let row = "{\"id\":\"ses_1\",\"location\":{\"directory\":\"/repo\"}}"
+            e.verify_ordinary("ses_1", "/repo", .None, row, Budget.new()) catch { x => return [if x is .Refused { refusal } { "${refusal.status}" } else { "other" }] }
+            ["verified"]
+        }) == ["403"]
+    }
+}
+
+test "a transient answer is read once more across the whole action" {
+    provide { Real } {
+        let f = Fake.new([("/", told(503, "{}")), ("/", told(200, "{}")), ("/", told(503, "{}"))])
+        assert f.run({ e =>
+            let budget = Budget.new()
+            [got(e, budget), got(e, budget)]
+        }) == ["200", "503"]
+        let asked = f.asked()
+        assert asked.len() == 3 && asked[0].header("authorization") == "Basic b3BlbmNvZGU6cHc="
+        f.close()
+    }
+}
+
+test "a silent read is tried again inside its deadline, never after" {
+    provide { Real } {
+        let f = Fake.new([("/", told(0, ""))])
+        std.test.assert_eq_str("silent", std.text.join(f.run({ e =>
+            let budget = Budget { deadline: std.sys.Clock.now() + 600_000_000, first_ms: .Some(300), retry: std.sync.Atomic.new(true) }
+            let first = got(e, budget)
+            [first, "${f.asked().len()}", got(e, budget)]
+        }), " "), "Why.Timeout 2 Why.Timeout")
+        assert f.asked().len() == 2
+        f.close()
+    }
+}
+
+test "a body past its limit, a hang-up and an absent OpenCode are told apart" {
+    provide { Real } {
+        assert faked([("/", told(200, "0123456789"))], { e => [read(e, 9), read(e, 10)] }) == ["Why.TooLarge", "0123456789"]
+        std.test.assert_eq_str("hang-up", std.text.join(faked([("/", told(1, ""))], { e => [read(e, 9)] }), " "), "Why.Broken")
+        assert read(Endpoint { url: "http://127.0.0.1:1", password: "" }, 9) == "Why.Connect"
+    }
+}
+
+test "the configuration folder is the first directory of the catalogue" {
+    provide { Real } {
+        let entries = "[{\"type\":\"document\"},{\"type\":\"directory\",\"path\":\"/c\"},{\"type\":\"directory\",\"path\":\"/d\"}]"
+        assert faked([("/api/config", told(200, entries)), ("/api/config", told(401, "")), ("/api/config", told(200, "[]"))], { e => [config(e), config(e), config(e)] }) == ["/c", "refused", "no directory"]
+    }
+}

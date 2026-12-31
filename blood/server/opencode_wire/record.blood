@@ -1,0 +1,116 @@
+/// What OpenCode says of a session, read as JSON text.
+namespace cn.server.opencode_wire
+
+pub const RECORD_BYTES: u64 = 2_097_152
+/// What reads of history and media accept.
+pub const LONG_RECORD_BYTES: u64 = 16_777_216
+
+pub fn upstream_error() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "Workspace instance proxy failed") }
+pub fn unavailable_before_send() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "opencode_unavailable_before_send") }
+pub fn carrier_denied() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, "Mission schedule carriers and metadata require owned schedule controls") }
+
+pub enum Lookup {
+    /// OpenCode knows no such session: `not_found(id)` is the answer.
+    Missing
+    /// The budget ran out before anything was sent.
+    Unattempted
+    Refused { refusal: cn.server.fs_util.Refusal }
+}
+
+/// The body of the 404 for a session OpenCode does not know.
+pub fn not_found(id: str) -> str { "{\"_tag\":\"SessionNotFoundError\",\"message\":\"Session not found\",\"sessionID\":${cn.server.opencode_wire.json.quoted(id)}}" }
+
+/// An ID passed on as is, to OpenCode versions with other shapes of them.
+pub fn opaque_id(id: str) -> bool {
+    if id.is_empty() || id == "." || id == ".." { return false }
+    let units = 0u64
+    for c in id.chars() {
+        let u: u32 = c
+        if u < 32 || u == 127 { return false }
+        units += if u > 65_535 { 2 } else { 1 }
+    }
+    units <= 256
+}
+
+fn segment(id: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, id, .Component)
+    out
+}
+
+/// The record of session `id`, checked to be one JSON object, and to be that session's when `strict`.
+pub fn Endpoint.session(e: Endpoint, id: str, budget: Budget, strict: bool, max: u64) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lookup } {
+    if budget.spent() { fail Lookup.Unattempted }
+    let r = budget.get(e, "/api/session/${segment(id)}", max) catch { Unanswered { .. } => fail refused(upstream_error()) }
+    if r.status == 400 { fail refused(cn.server.fs_util.refusal(400, "Invalid session ID")) }
+    let text = std.text.from_utf8(r.body) ?? fail refused(upstream_error())
+    if r.status == 404 && cn.server.opencode_wire.json.str_or(text, ["_tag"], "") == "SessionNotFoundError" && cn.server.opencode_wire.json.str_or(text, ["sessionID"], "") == id { fail Lookup.Missing }
+    if r.status != 200 || !cn.server.opencode_wire.json.valid(text) { fail refused(upstream_error()) }
+    let record = if cn.server.opencode_wire.json.has(text, ["data"]) { cn.server.opencode_wire.json.raw_at(text, ["data"]) } else { text.trim() }
+    if !record.starts_with("{") || (strict && cn.server.opencode_wire.json.str_or(record, ["id"], "") != id) { fail refused(upstream_error()) }
+    record
+}
+
+fn refused(move refusal: cn.server.fs_util.Refusal) -> Lookup { .Refused { refusal } }
+
+/// The record of `id` for an action on it.
+pub fn Endpoint.record(e: Endpoint, id: str, budget: Budget) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lookup } {
+    if !valid_id(id) { fail refused(cn.server.fs_util.refusal(400, "Invalid session ID")) }
+    e.session(id, budget, true, RECORD_BYTES)?
+}
+
+/// Its folder; absent when it belongs to an OpenCode workspace.
+pub fn folder(record: str) -> Option<str> fails { Lookup } {
+    if cn.server.opencode_wire.json.has(record, ["location", "workspaceID"]) { return .None }
+    match cn.server.opencode_wire.json.text_at(record, ["location", "directory"]) { .Some(d) => .Some(d), .None => fail refused(upstream_error()) }
+}
+
+/// The hidden session a mission's schedule runs in.
+pub fn is_carrier(id: str, record: str) -> bool {
+    id.starts_with("ses_cn_schedule_") || cn.server.opencode_wire.json.has(record, ["metadata", "codenomad.schedule-carrier"])
+        || cn.server.opencode_wire.json.str_or(record, ["model", "providerID"], "") == "codenomad-missions-local"
+        || cn.server.opencode_wire.json.str_or(record, ["title"], "") == "Mission schedule carrier"
+}
+
+/// Whether a request tries to write what only schedules may.
+pub fn is_schedule_input(body: str) -> bool {
+    ["schedule", "automation", "codenomad.schedule-carrier"].any({ k => cn.server.opencode_wire.json.has(body, ["metadata", k.clone()]) })
+}
+
+/// `fresh` is still session `id`, in the same place, and no carrier.
+pub fn check_ordinary(id: str, directory: str, workspace: Option<str>, fresh: str) fails { cn.server.fs_util.Refusal } {
+    let same = match workspace {
+        .None => !cn.server.opencode_wire.json.has(fresh, ["location", "workspaceID"]),
+        .Some(w) => cn.server.opencode_wire.json.str_or(fresh, ["location", "workspaceID"], "") == w && !w.is_empty(),
+    }
+    if !same || cn.server.opencode_wire.json.str_or(fresh, ["id"], "") != id || cn.server.opencode_wire.json.str_or(fresh, ["location", "directory"], "") != directory || is_carrier(id, fresh) {
+        fail carrier_denied()
+    }
+}
+
+/// Reads the session again and checks it.
+pub fn Endpoint.verify_ordinary(e: Endpoint, id: str, directory: str, workspace: Option<str>, record: str, budget: Budget) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Lookup } {
+    if is_carrier(id, record) { fail refused(carrier_denied()) }
+    let fresh = e.record(id, budget)?
+    check_ordinary(id, directory, workspace, fresh) catch { r => fail refused(r) }
+}
+
+/// Why the configuration cannot be read, as `reason` says it in a log or an answer.
+pub struct NoConfig { pub reason: str }
+
+/// The configuration OpenCode reads, lowest rank first: its documents and folders, as JSON texts.
+pub fn Endpoint.config_entries(e: Endpoint) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { NoConfig } {
+    let r = e.fetch(call("/api/config").within(15_000), RECORD_BYTES) catch {
+        Unanswered { why } => fail NoConfig { reason: if why is .TooLarge | .Broken { "unreadable" } else { "unreachable" } }
+    }
+    if !r.ok() { fail NoConfig { reason: "refused" } }
+    cn.server.opencode_wire.json.elements(r.body, []) ?? fail NoConfig { reason: "unreadable" }
+}
+
+/// Where OpenCode looks for its own configuration.
+pub fn Endpoint.config_folder(e: Endpoint) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { NoConfig } {
+    for x in e.config_entries()? {
+        if cn.server.opencode_wire.json.str_or(x, ["type"], "") == "directory" { return cn.server.opencode_wire.json.text_at(x, ["path"]) ?? fail NoConfig { reason: "no directory" } }
+    }
+    fail NoConfig { reason: "no directory" }
+}

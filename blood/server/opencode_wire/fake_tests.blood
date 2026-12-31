@@ -1,0 +1,103 @@
+/// An OpenCode for tests, on a free loopback port.
+namespace cn.server.opencode_wire
+
+@derive(Eq, Show)
+pub struct Asked { pub method: str, pub path: str, pub headers: Vec<(str, str)>, pub body: str }
+/// `status` 0 never answers, 1 hangs up.
+pub struct Told { pub status: u16 = 200, pub kind: str = "application/json", pub body: str = "" }
+
+pub fn Asked.header(a: Asked, name: str) -> str {
+    for h in a.headers { if h.0 == name { return h.1.clone() } }
+    ""
+}
+
+/// `rules` are paths and their answers: a path named several times gives them in turn, then keeps
+/// the last. An unknown path answers 404.
+pub struct Fake { rules: Vec<(str, Told)>, seen: std.sync.Mutex<Vec<Asked>>, over: std.sync.WaitFlag }
+
+pub fn Fake.new(rules: Vec<(str, Told)>) -> Fake { Fake { rules: rules.clone(), seen: std.sync.Mutex.new([]), over: std.sync.WaitFlag.new() } }
+pub fn Fake.close(move f: Fake) {
+    let Fake { seen, over, .. } = move f
+    let _ = seen.into_inner()
+    over.close()
+}
+/// What was asked so far, in order.
+pub fn Fake.asked(f: Fake) -> Vec<Asked> { f.seen.with({ mut s => s.clone() }) }
+
+fn Fake.answer(f: Fake, move a: Asked) -> Told {
+    let path = a.path[0..a.path.find("?") ?? a.path.len()].clone()
+    let turn = f.seen.with({ mut s =>
+        let n = 0u64
+        for x in s { if x.path[0..x.path.find("?") ?? x.path.len()] == path { n += 1 } }
+        s.push(a)
+        n
+    })
+    let last = Told { status: 404, body: "{}" }
+    let n = 0u64
+    for r in f.rules { if r.0 == path && n <= turn { last = r.1.clone(); n += 1 } }
+    last
+}
+
+/// Runs `body` while `f` answers at the endpoint it receives, and returns what it noted: a test
+/// cannot assert in `body`, which counts as another task.
+pub fn Fake.run(f: Fake, body: Endpoint -> Vec<str>) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) ?? return ["no port"]
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let noted = scope {
+        let server = fork { serve(listener, f) }
+        let out = body(Endpoint { url: "http://127.0.0.1:$port", password: "pw" })
+        f.over.notify_all()
+        // The accept that ends the loop.
+        let last = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)
+        match move last { .Ok(fd) => std.sys.Net.close_quiet(move fd), .Err(_) => () }
+        server.join_ok()
+        out
+    }
+    std.sys.Net.close_quiet(move listener)
+    noted
+}
+fn serve(listener: std.os.Fd, f: Fake) needs { std.sys.Net, std.tasks.Tasks } {
+    let fds = std.sync.Channel.unbounded<std.os.Fd>()
+    scope {
+        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while !f.over.is_set() {
+            let got = try std.sys.Net.accept(listener)
+            match move got {
+                .Err(_) => break,
+                .Ok(fd) => match move fds.send(move fd) {
+                    .Ok(_) => crew.push_linear(fork { one(fds, f) }),
+                    .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+                    .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
+                },
+            }
+        }
+        for t in move crew { t.join_ok() }
+    }
+    fds.close_drain({ move fd => std.sys.Net.close_quiet(move fd) })
+}
+
+fn one(fds: std.sync.Channel<std.os.Fd>, f: Fake) needs { std.sys.Net } {
+    let fd = fds.recv() ?? return
+    defer std.sys.Net.close_quiet(move fd)
+    let rx = std.bytes.Bytes.new()
+    let cut = 0u64
+    while cut == 0 {
+        if (std.sys.Net.recv(fd, mut rx) ?? 0u64) == 0 { return }
+        let at = std.bytes.find(rx.view_of(), 0, rx.len(), "\r\n\r\n")
+        if at < rx.len() { cut = at + 4 }
+    }
+    let lines = std.text.from_utf8_lossy(rx.view_range(0, cut - 4)).split("\r\n")
+    let first = lines[0].split(" ")
+    let asked = Asked { method: first[0].clone(), path: first[1].clone(), headers: [], body: "" }
+    for i in 1..lines.len() {
+        let at = lines[i].find(":") ?? continue
+        asked.headers.push((lines[i][0..at].lower(), lines[i][at + 1..lines[i].len()].trim()))
+    }
+    let size = std.num.parse_u64(asked.header("content-length")) ?? 0
+    while rx.len() < cut + size { if (std.sys.Net.recv(fd, mut rx) ?? 0u64) == 0 { return } }
+    asked.body = std.text.from_utf8_lossy(rx.view_range(cut, cut + size))
+    let told = f.answer(move asked)
+    if told.status == 0 { let _ = f.over.wait_timeout(20_000_000_000); return }
+    if told.status == 1 { return }
+    std.sys.Net.send(fd, "HTTP/1.1 ${told.status} X\r\ncontent-type: ${told.kind}\r\ncontent-length: ${told.body.len()}\r\nconnection: close\r\n\r\n${told.body}") ?? ()
+}

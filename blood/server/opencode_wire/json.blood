@@ -62,3 +62,9 @@ pub fn push_escaped(mut out: std.bytes.Bytes, s: str) {
     let q = std.json.encode(s)
     out.push_str_range(q, 1, q.len() - 2)
 }
+/// Whether `text` is one JSON value and nothing else.
+pub fn valid(text: [u8]) -> bool {
+    let c = std.json.Cursor.new(text)
+    c.skip_value() catch { std.json.Bad { .. } => return false }
+    std.json.skip_ws(text, c.offset()) == text.len
+}

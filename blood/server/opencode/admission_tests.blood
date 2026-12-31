@@ -1,0 +1,61 @@
+namespace cn.server.opencode
+
+fn query(scoped: str) -> Vec<(str, str)> {
+    [("cursor", std.enc.base64_str(scoped, .UrlNoPad)), ("directory", "/other"), ("location[directory]", "/bracket"), ("project", "foreign"), ("subpath", "nested")]
+}
+fn cursor(rest: str) -> str {
+    let q = query("{$rest,\"anchor\":{\"id\":\"ses_x\",\"time\":15,\"direction\":\"next\"}}")
+    let found: Option<CursorScope> = take_cursor(mut q) catch { r => return "${r.status}" }
+    if q.len() != 1 || q[0].0 != "cursor" { return "widened" }
+    match found { .Some(.Directory { directory, global }) => "$directory $global", .Some(.Project { id }) => "project $id", .None => "none" }
+}
+
+test "versions below the minimum are plain releases and V2 betas" {
+    for v in ["0.0.0-beta-12", "2.6.6", "2.6.6+build.1_a-b"] { assert below_minimum(v) }
+    for v in ["0.0.0-beta-", "0.0.0-beta-12+foo", "2.6.7", "2.6.6+", "2.6.6+a+b", "2.6.6-rc.1", "2.6.6\n", "999999999999999999999999999999.0.0"] { assert !below_minimum(v) }
+    for v in ["0.0.0-beta-12", "2.6.7", "2.6.8+b1"] { assert !per_key_experimental_flags(v) }
+    for v in ["2.7.0", "2.7.1", "2.8.0", "dev", ""] { assert per_key_experimental_flags(v) }
+}
+
+test "a continuation keeps only the scope OpenCode gave it" {
+    assert cursor("\"directory\":\"/owned\"") == "/owned false"
+    assert cursor("\"project\":\"global\",\"directory\":\"/owned/wt\"") == "/owned/wt true"
+    // A trailing space is another folder, never the root.
+    assert cursor("\"project\":\"global\",\"directory\":\"/owned \"") == "/owned  true"
+    assert cursor("\"project\":\"proj_1\"") == "project proj_1"
+    for r in ["\"project\":\"global\"", "\"project\":\"global\",\"subpath\":\"repo\"", "\"project\":\"global\",\"subpath\":\".\"", "\"project\":\"p\",\"subpath\":\"in\""] { assert cursor(r) == "403" }
+    for r in [
+        "\"project\":\"global\",\"subpath\":\"../escape\"", "\"project\":\"proj_1\",\"directory\":\"/owned\"", "\"project\":\"global\",\"directory\":\"/owned\",\"subpath\":\"sub\""
+        "\"directory\":\"/owned\",\"workspaceID\":\"w\"", "\"directory\":\"/owned\",\"order\":\"up\"", "\"directory\":\"/owned\",\"search\":1", "\"directory\":\"/owned\",\"parentID\":1", "\"x\":1"
+    ] { assert cursor(r) == "400" }
+    for raw in ["{\"directory\":\"/o\",\"anchor\":{\"id\":\"s\",\"time\":1,\"direction\":\"foreign\"}}", "{\"directory\":\"/o\",\"anchor\":{\"id\":\"\",\"time\":1,\"direction\":\"next\"}}", "{\"directory\":\"/o\"}", "[]"] {
+        let q = query(raw)
+        assert (try take_cursor(mut q)) is .Err(_)
+    }
+    assert (try decode_cursor("cn_global_eyJ9")) is .Err(_)
+    assert !(CursorScope.Directory { directory: "/a", global: true }).requires_git("/a") && (CursorScope.Directory { directory: "/a ", global: true }).requires_git("/a")
+}
+
+fn takes(schema: str) -> str { "{\"requestBody\":{\"content\":{\"application/json\":{\"schema\":$schema}}}}" }
+fn field(name: str) -> str { takes("{\"properties\":{\"$name\":{}}}") }
+
+/// A contract that passes, with `old` replaced by `new`.
+fn declared(old: str, new: str) -> str {
+    let doc = "{\"paths\":{\"/api/session/{sessionID}\":{\"patch\":{}},\"/api/form\":{\"get\":{}},\"/api/session/{sessionID}/form/{formID}\":{\"delete\":{}},\"/api/experimental/session/{sessionID}/wait\":{\"post\":{}},\"/api/session/{sessionID}/fork\":{\"post\":${field("before")}},\"/api/session/{sessionID}/command\":{\"post\":${takes("{\"$$ref\":\"#/components/schemas/Command\"}")}},\"/api/session/{sessionID}/permission/{requestID}/reply\":{\"post\":${field("decision")}},\"/api/session/{sessionID}/environment\":{\"put\":${field("variables")}},\"/api/location/reload\":{\"post\":{}}},\"components\":{\"schemas\":{\"Command\":{\"properties\":{\"name\":{}}},\"Session.Inbox.User\":{\"properties\":{\"time\":{}}},\"Session.Message.Assistant.Text\":{\"properties\":{\"native\":{}}},\"Session.Message.Compaction.Completed\":{\"properties\":{\"metadata\":{}}}}}}"
+    if old.is_empty() { doc } else { doc.replace(old, new) }
+}
+fn lacks(old: str, new: str) -> str {
+    let _ = contract(declared(old, new)) catch { x => return x.why }
+    "nothing"
+}
+
+test "an OpenCode is admitted on what it declares" {
+    let found: Capabilities = contract(declared("", "")) ?? Capabilities {}
+    assert found == Capabilities { reload: true }
+    assert lacks("\"patch\"", "\"put\"") == "canonical_api"
+    assert lacks("schemas/Command\"", "schemas/Gone\"") == "canonical_api"
+    assert lacks("{\"time\":{}}", "{\"time\":{},\"timeCreated\":{}}") == "canonical_api"
+    assert lacks("\"variables\"", "\"values\"") == "session_environment"
+    assert lacks("{\"native\":{}}", "{\"native\":{},\"state\":{}}") == "native_contract"
+    assert lacks("{\"metadata\":{}}", "{\"metadata\":{},\"recent\":{}}") == "native_contract"
+}

@@ -1,0 +1,59 @@
+/// Session-list cursors: a continuation keeps the scope OpenCode issued it for.
+namespace cn.server.opencode
+
+@derive(Eq)
+pub enum CursorScope {
+    Directory { directory: str, global: bool }
+    Project { id: str }
+}
+
+/// Whether the scope must be checked against Git as it is now, so that a cached worktree does not outlive it.
+pub fn CursorScope.requires_git(s: CursorScope, root: str) -> bool {
+    match s { .Directory { directory, .. } => directory != root, .Project { .. } => true }
+}
+
+/// What one of OpenCode's cursors covers; refused when malformed or covering more than a folder or a project.
+pub fn decode_cursor(cursor: str) -> CursorScope fails { cn.server.fs_util.Refusal } {
+    let why = "Session list does not belong to workspace"
+    let bad = cn.server.fs_util.refusal(400, why)
+    if cursor.is_empty() || cursor.len() > 65_536 { fail bad }
+    let raw = std.enc.base64_decode_vec(cursor, .UrlNoPad) catch { _ => fail bad }
+    let v = std.json.Value.parse_bytes(raw) catch { _ => fail bad }
+    let anchor = cn.server.settings.at(v, "anchor")
+    let direction = cn.server.settings.text_of(anchor, "direction") ?? ""
+    let order = cn.server.settings.text_of(v, "order") ?? ""
+    let parent = cn.server.settings.at(v, "parentID")
+    if !v.is_object() || cn.server.settings.has(v, "workspaceID") || cn.server.settings.has(v, "workspace") || (cn.server.settings.text_of(anchor, "id") ?? "").is_empty()
+        || !cn.server.settings.at(anchor, "time").is_number() || (direction != "next" && direction != "previous")
+        || (cn.server.settings.has(v, "search") && cn.server.settings.text_of(v, "search").is_none())
+        || (cn.server.settings.has(v, "order") && order != "asc" && order != "desc") || !(parent.is_null() || parent.is_str()) { fail bad }
+    let directory = cn.server.settings.text_of(v, "directory") ?? ""
+    let project = cn.server.settings.text_of(v, "project") ?? ""
+    if !directory.trim().is_empty() {
+        if (cn.server.settings.has(v, "project") && project != "global") || cn.server.settings.has(v, "subpath") { fail bad }
+        return .Directory { directory, global: project == "global" }
+    }
+    if project.trim().is_empty() || cn.server.settings.has(v, "directory") || (cn.server.settings.has(v, "subpath") && cn.server.settings.text_of(v, "subpath").is_none()) { fail bad }
+    let path = cn.server.settings.text_of(v, "subpath") ?? ""
+    if !safe_subpath(path) { fail bad }
+    if (path != "" && path != ".") || project == "global" { fail cn.server.fs_util.refusal(403, why) }
+    .Project { id: project }
+}
+
+/// Takes the cursor out of a list query and drops every other selector of place from it: the cursor
+/// alone says where, and nothing the caller adds widens it.
+pub fn take_cursor(mut query: Vec<(str, str)>) -> Option<CursorScope> fails { cn.server.fs_util.Refusal } {
+    let cursors: Vec<str> = []
+    for q in query { if q.0 == "cursor" { cursors.push(q.1.clone()) } }
+    if cursors.is_empty() { return .None }
+    if cursors.len() > 1 { fail cn.server.fs_util.refusal(400, "Session list does not belong to workspace") }
+    let found = decode_cursor(cursors[0])?
+    query.retain({ q => q.0 != "directory" && q.0 != "location[directory]" && q.0 != "project" && q.0 != "subpath" })
+    .Some(found)
+}
+
+/// Relative, without a drive nor `..`.
+pub fn safe_subpath(path: str) -> bool {
+    let p = path.replace("\\", "/")
+    !p.starts_with("/") && !p.contains(":") && !p.split("/").any({ x => x == ".." })
+}

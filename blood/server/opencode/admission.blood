@@ -1,0 +1,125 @@
+/// Whether the OpenCode found can serve CodeNomad: a minimum release, then the HTTP API it declares.
+namespace cn.server.opencode
+
+pub const MINIMUM_VERSION: str = "2.6.7"
+
+/// Why there is no connection. The first two answer 426 when a workspace is created.
+@derive(Eq)
+pub enum Refusal {
+    Unsupported { actual: str, reason: str }
+    /// The OpenCode to run is not on this host.
+    Missing { message: str }
+    Failed { message: str }
+}
+
+pub fn Refusal.text(r: Refusal) -> str {
+    match r {
+        .Failed { message } | .Missing { message } => message,
+        .Unsupported { actual, reason } => {
+            let why = match reason {
+                "native_contract" => "requires OpenCode $MINIMUM_VERSION or later",
+                "session_environment" => "requires PUT /api/session/{sessionID}/environment with variables",
+                _ => "does not expose the canonical session, permission, Form and inbox API contract",
+            }
+            "opencode_update_required: OpenCode $actual; $why"
+        }
+    }
+}
+
+fn failed(message: str) -> Refusal { .Failed { message: message.clone() } }
+
+/// `major.minor.patch`, an optional build ignored; absent for any other label.
+fn release(version: str) -> Option<Vec<u64>> {
+    let plus = version.find("+") ?? version.len()
+    if plus < version.len() {
+        let build = version[plus + 1..version.len()]
+        if build.is_empty() || !all_bytes(build, { b => std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '-' }) { return .None }
+    }
+    let parts: Vec<u64> = []
+    for p in version[0..plus].clone().split(".") {
+        if p.is_empty() || !all_bytes(p, { b => b >= '0' && b <= '9' }) { return .None }
+        parts.push(std.num.parse_u64(p) ?? std.u64.MAX)
+    }
+    if parts.len() == 3 { .Some(parts) } else { .None }
+}
+
+fn all_bytes(s: str, ok: u8 -> bool) -> bool {
+    for i in 0..s.len() { if !ok(s.byte(i)) { return false } }
+    true
+}
+
+fn below(version: str, floor: str) -> bool {
+    if version.starts_with("0.0.0-beta-") {
+        let n = version["0.0.0-beta-".len()..version.len()]
+        return !n.is_empty() && all_bytes(n, { b => b >= '0' && b <= '9' })
+    }
+    let v: Vec<u64> = release(version) ?? return false
+    let f: Vec<u64> = release(floor) ?? return false
+    for i in 0..3 { if v[i] != f[i] { return v[i] < f[i] } }
+    false
+}
+
+/// A V2 beta or a plain release below the minimum; any other label passes.
+pub fn below_minimum(version: str) -> bool { below(version, MINIMUM_VERSION) }
+
+/// Since 2.7.0 each `experimental.<flag>` is resolved by itself; before, the highest document with
+/// any `experimental` object decides them all.
+pub fn per_key_experimental_flags(version: str) -> bool { !below(version, "2.7.0") }
+
+@derive(Copy, Eq)
+pub struct Capabilities {
+    pub reload: bool = false
+    pub automation_run: bool = false
+    pub job_cancel: bool = false
+    pub automation_update: bool = false
+    pub session_import: bool = false
+}
+
+/// Reads what `e` declares; never a trial write.
+pub fn inspect(e: cn.server.opencode_wire.Endpoint) -> Capabilities needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    if below_minimum(e.version) { fail Refusal.Unsupported { actual: e.version.clone(), reason: "native_contract" } }
+    let r = e.fetch(cn.server.opencode_wire.call("/openapi.json").within(5000), 8_388_608) catch {
+        cn.server.opencode_wire.Unanswered { why } => fail failed(if why is .TooLarge | .Broken { "OpenCode contract exceeds limit" } else { "Cannot negotiate OpenCode contract" })
+    }
+    if !r.ok() { fail failed("Cannot negotiate OpenCode contract (HTTP ${r.status})") }
+    if !cn.server.opencode_wire.json.valid(r.body) { fail failed("OpenCode contract exceeds limit") }
+    contract(r.text()) catch { reason => fail Refusal.Unsupported { actual: e.version.clone(), reason: reason.why } }
+}
+
+pub struct Lacks { why: str }
+
+/// The schema at `at`, followed through one `$ref`.
+fn schema(doc: str, at: [str]) -> str {
+    let s = cn.server.opencode_wire.json.raw_at(doc, at)
+    let name = cn.server.opencode_wire.json.str_or(s, ["$$ref"], "")
+    let prefix = "#/components/schemas/"
+    if name.starts_with(prefix) { cn.server.opencode_wire.json.raw_at(doc, ["components", "schemas", name[prefix.len()..name.len()].clone()]) } else { s }
+}
+
+fn has(paths: str, path: str, method: str) -> bool { cn.server.opencode_wire.json.raw_at(paths, [path.clone(), method.clone()]).starts_with("{") }
+fn body(doc: str, path: str, field: str, method: str) -> bool {
+    cn.server.opencode_wire.json.has(schema(doc, ["paths", path.clone(), method.clone(), "requestBody", "content", "application/json", "schema"]), ["properties", field.clone()])
+}
+fn property(doc: str, of: str, name: str) -> bool { cn.server.opencode_wire.json.has(doc, ["components", "schemas", of.clone(), "properties", name.clone()]) }
+
+pub fn contract(doc: str) -> Capabilities fails { Lacks } {
+    let paths = cn.server.opencode_wire.json.raw_at(doc, ["paths"])
+    let inbox = schema(doc, ["components", "schemas", "Session.Inbox.User"])
+    let modern = has(paths, "/api/session/{sessionID}", "patch") && has(paths, "/api/form", "get")
+        && has(paths, "/api/session/{sessionID}/form/{formID}", "delete") && has(paths, "/api/experimental/session/{sessionID}/wait", "post")
+        && body(doc, "/api/session/{sessionID}/fork", "before", "post") && body(doc, "/api/session/{sessionID}/command", "name", "post")
+        && body(doc, "/api/session/{sessionID}/permission/{requestID}/reply", "decision", "post")
+        && cn.server.opencode_wire.json.has(inbox, ["properties", "time"]) && !cn.server.opencode_wire.json.has(inbox, ["properties", "timeCreated"])
+    if !modern { fail Lacks { why: "canonical_api" } }
+    if !body(doc, "/api/session/{sessionID}/environment", "variables", "put") { fail Lacks { why: "session_environment" } }
+    let text = "Session.Message.Assistant.Text"
+    let compaction = "Session.Message.Compaction.Completed"
+    if !property(doc, text, "native") || property(doc, text, "state") || !property(doc, compaction, "metadata") || property(doc, compaction, "recent") { fail Lacks { why: "native_contract" } }
+    Capabilities {
+        reload: has(paths, "/api/location/reload", "post"),
+        automation_run: has(paths, "/api/experimental/automation/{automationID}/run", "post"),
+        job_cancel: has(paths, "/api/experimental/job/{id}/cancel", "post"),
+        automation_update: has(paths, "/api/experimental/automation/{automationID}", "patch"),
+        session_import: has(paths, "/api/experimental/session/import", "post"),
+    }
+}

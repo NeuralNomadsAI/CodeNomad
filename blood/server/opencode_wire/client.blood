@@ -1,0 +1,148 @@
+/// Requests to OpenCode over loopback. Each opens its own connection: nothing idle to outlive the
+/// daemon's keep-alive, and a replaced daemon never answers for the previous one.
+namespace cn.server.opencode_wire
+
+const CONNECT_MS: u64 = 10_000
+const LOOPBACK: http.StreamConfig = http.StreamConfig { allow_http: true, allow_private_ips: true }
+
+/// One running OpenCode. `url` has no trailing slash.
+@derive(Eq)
+pub struct Endpoint { pub url: str, pub password: str, pub version: str = "", pub pid: u64 = 0 }
+
+pub struct Call {
+    pub method: http.Method = .Get
+    /// With its query, already encoded.
+    pub path: str
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    /// For the whole exchange; 0 has no end.
+    pub total_ms: u64 = 0
+    /// Without a byte received.
+    pub idle_ms: u64 = 300_000
+}
+
+pub struct Reply { pub status: u16, pub headers: http.ClientHeaders, pub body: Vec<u8> }
+
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// Nothing was sent.
+    Connect
+    Timeout
+    /// The connection broke after the request left.
+    Broken
+    TooLarge
+    Cancelled
+}
+pub struct Unanswered { pub why: Why }
+
+/// An answer whose body is still arriving.
+pub linear struct Stream { priv s: http.HttpStream }
+
+pub fn call(path: str) -> Call { Call { path: path.clone() } }
+
+/// `body` as the text of a request, `{}` when there is nothing to say.
+pub fn json_call(method: http.Method, path: str, body: str) -> Call {
+    Call { method, path: path.clone(), headers: [("content-type", "application/json")], body: std.slice.to_vec(body) }
+}
+
+pub fn Call.within(move c: Call, ms: u64) -> Call { c.total_ms = ms; c.idle_ms = ms; c }
+
+/// Sends `c` and waits for the head of the answer.
+pub fn Endpoint.open(e: Endpoint, c: Call) -> Stream needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+    let req = http.ClientRequest.new(c.method, "${e.url}${c.path}")
+    req.headers.set("authorization", "Basic ${std.enc.base64_str("opencode:${e.password}", .Standard)}") ?? fail Unanswered { why: .Connect }
+    for h in c.headers { req.headers.append(h.0, h.1) ?? fail Unanswered { why: .Connect } }
+    if !c.body.is_empty() { req.body = .Bytes { data: c.body.clone() } }
+    req.timeout = http.ClientTimeout { connect_ms: CONNECT_MS, headers_ms: c.idle_ms, total_ms: c.total_ms, idle_ms: c.idle_ms }
+    let s = provide { http.TlsNone, http.LiteralLookup } {
+        http.HttpStream.open(req, LOOPBACK) catch { x => fail unanswered(x) }
+    }
+    Stream { s }
+}
+
+fn unanswered(e: http.ClientError) -> Unanswered {
+    let why: Why = match e {
+        .Response { .. } => .Broken,
+        .Request { kind, .. } => match kind {
+            .Timeout { phase } => if phase is .Connect { .Connect } else { .Timeout },
+            .Cancelled => .Cancelled,
+            .Transport { .. } | .BodyRead { .. } => .Broken,
+            _ => .Connect,
+        },
+    }
+    Unanswered { why }
+}
+
+pub fn Stream.status(s: Stream) -> u16 { s.s.status() }
+pub fn Stream.header(s: Stream, name: str) -> str { s.s.header(name) ?? "" }
+pub fn Stream.headers(s: Stream) -> http.ClientHeaders { s.s.headers() }
+
+/// The next bytes of the body, absent at its end.
+pub fn Stream.next(mut s: Stream) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+    provide { http.TlsNone } { s.s.next_chunk() catch { x => fail unanswered(x) } }
+}
+
+pub fn Stream.close(move s: Stream) needs { std.sys.Net, std.sys.Poll } {
+    let Stream { s: inner } = move s
+    provide { http.TlsNone } { inner.close() }
+}
+
+/// The rest of the body, refused past `max` bytes.
+pub fn Stream.rest(mut s: Stream, max: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+    let out: Vec<u8> = []
+    while s.next()? is .Some(chunk) {
+        if out.len() + chunk.len() > max { fail Unanswered { why: .TooLarge } }
+        out.push_bytes(chunk)
+    }
+    out
+}
+
+/// Sends `c` and reads the whole answer, at most `max` bytes.
+pub fn Endpoint.fetch(e: Endpoint, c: Call, max: u64) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+    let s = e.open(c)?
+    defer s.close()
+    let body = s.rest(max)?
+    Reply { status: s.status(), headers: s.headers(), body }
+}
+
+pub fn Reply.text(r: Reply) -> str { std.text.from_utf8_lossy(r.body) }
+pub fn Reply.ok(r: Reply) -> bool { r.status >= 200 && r.status < 300 }
+
+// ---- Reads that prove who owns what
+
+const FIRST_MS: u64 = 10_000
+const READ_MS: u64 = 20_000
+
+/// One deadline and one more try for the reads that prove an action's ownership.
+pub struct Budget {
+    pub deadline: u64
+    priv first_ms: Option<u64>
+    priv retry: std.sync.Atomic<bool>
+}
+
+pub fn Budget.new() -> Budget needs { std.sys.Clock } { Budget.until(std.sys.Clock.now() + READ_MS * 1_000_000) }
+pub fn Budget.until(deadline: u64) -> Budget { Budget { deadline, first_ms: .Some(FIRST_MS), retry: std.sync.Atomic.new(true) } }
+pub fn Budget.single(ms: u64) -> Budget needs { std.sys.Clock } {
+    Budget { deadline: std.sys.Clock.now() + ms * 1_000_000, first_ms: .None, retry: std.sync.Atomic.new(false) }
+}
+/// Nothing was sent: the time was already used up.
+pub fn Budget.spent(b: Budget) -> bool needs { std.sys.Clock } { std.sys.Clock.now() >= b.deadline }
+
+/// Reads `path`, once more after a silence, a broken connection or a 502 or 503 when the budget still allows it.
+pub fn Budget.get(b: Budget, e: Endpoint, path: str, max: u64) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+    let start = std.sys.Clock.now()
+    let deadline = if b.first_ms.is_some() { std.num.min(b.deadline, start + READ_MS * 1_000_000) } else { b.deadline }
+    if start >= deadline { fail Unanswered { why: .Timeout } }
+    let all_ms = left_ms(start, deadline)
+    let limit = match b.first_ms { .Some(ms) => if b.retry.load(.Acquire) { std.num.min(ms, all_ms) } else { all_ms }, .None => all_ms }
+    let first = try e.fetch(call(path).within(limit), max)
+    let again = match first {
+        .Ok(r) => r.status == 502 || r.status == 503,
+        .Err(x) => x.why is .Timeout | .Broken,
+    }
+    let now = std.sys.Clock.now()
+    if again && now < deadline && b.retry.swap(false, .AcqRel) { return e.fetch(call(path).within(left_ms(now, deadline)), max)? }
+    first?
+}
+
+fn left_ms(now: u64, deadline: u64) -> u64 { std.num.max((deadline - now) / 1_000_000, 1) }
