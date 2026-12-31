@@ -99,8 +99,9 @@ pub fn is_retired(binary: str) -> bool needs { std.sys.Fs } {
     names_retired(binary) || (!binary.replace("\\", "/").starts_with("//") && names_retired(std.sys.Fs.resolve(binary) ?? ""))
 }
 
+/// Through links: npm's commands are links outside of Windows.
 fn is_file(path: str) -> bool needs { std.sys.Fs } {
-    let s = std.sys.Fs.stat(path) ?? return false
+    let s = std.sys.Fs.stat(std.sys.Fs.resolve(path) ?? return false) ?? return false
     s.kind is .File && (std.os.windows() || s.mode & 73u16 != 0u16)
 }
 
@@ -150,39 +151,46 @@ pub fn Host.locate(h: Host, name: str) -> str needs { std.sys.Fs } {
     name.clone()
 }
 
-/// The OpenCode to run: the one chosen in the settings, else the first of PATH.
-pub fn Host.selected(h: Host) -> str needs { std.sys.Fs } {
+/// The command chosen in the settings; absent for the default one.
+pub fn Host.chosen(h: Host) -> Option<str> needs { std.sys.Fs } {
     let doc = cn.server.settings.parse_yaml(std.sys.Fs.read_text(h.config) ?? "", false) ?? cn.server.settings.obj()
     let server = cn.server.settings.field(doc, "server") ?? cn.server.settings.obj()
     let chosen = (cn.server.settings.text_of(server, "opencodeBinary") ?? "").trim()
-    if !["", "opencode", "opencode2"].any({ n => n == chosen }) && !is_retired(chosen) { return h.locate(chosen) }
-    h.find_opencode() ?? "opencode2"
+    if ["", "opencode", "opencode2"].any({ n => n == chosen }) || is_retired(chosen) { .None } else { .Some(h.locate(chosen)) }
 }
 
-/// The program an npm script only forwards to, `"%~dp0\…\x.exe" %*`: run directly, it needs no shell.
+/// The paths beside itself that an npm script runs with all of its arguments, `"%dp0%\x" %*`, in
+/// order, each with whether a quote opens before it.
+fn forwarded(text: str) -> Vec<(bool, str)> {
+    let out: Vec<(bool, str)> = []
+    let low = text.lower()
+    let i = 0u64
+    while i < low.len() {
+        let mark = if low.byte(i) != '%' { 0u64 } else if low[i..low.len()].starts_with("%~dp0") { 5 } else if low[i..low.len()].starts_with("%dp0%") { 5 } else { 0 }
+        if mark == 0 { i += 1; continue }
+        let from = i + mark
+        let end = from
+        while end < text.len() && text.byte(end) != '"' && text.byte(end) != '\'' && text.byte(end) != '\n' && text.byte(end) != '\r' { end += 1 }
+        let quoted = i > 0 && (text.byte(i - 1) == '"' || text.byte(i - 1) == '\'')
+        let closed = end < text.len() && (text.byte(end) == '"' || text.byte(end) == '\'')
+        let slashed = from + 1 < end && (text.byte(from) == '\\' || text.byte(from) == '/')
+        let rest = if closed { text[end + 1..text.len()].clone() } else { "" }
+        if slashed && rest.trim_start() != rest && rest.trim_start().starts_with("%*") { out.push((quoted, text[from + 1..end].clone())) }
+        i = from
+    }
+    out
+}
+
+/// The program an npm script only forwards to: run directly, it needs no shell.
 pub fn shim_target(script: str) -> Option<str> needs { std.sys.Fs } {
     if ending(script) != ".cmd" && ending(script) != ".bat" { return .None }
     let text = (std.sys.Fs.read_regular_bounded(script, 65_536) ?? return .None).into_str_lossy()
-    let low = text.lower()
-    for mark in ["%~dp0", "%dp0%"] {
-        let from = 0u64
-        while std.text.find_sub_in(low, from, low.len(), mark) is .Some(at) {
-            from = at + mark.len()
-            let end = from
-            while end < text.len() && text.byte(end) != '"' && text.byte(end) != '\'' && text.byte(end) != '\n' && text.byte(end) != '\r' { end += 1 }
-            let after = text[end..text.len()].clone()
-            let rest = if after.len() > 1 { after[1..after.len()].clone() } else { "" }
-            let quoted = at > 0 && (text.byte(at - 1) == '"' || text.byte(at - 1) == '\'') && (after.starts_with("\"") || after.starts_with("'"))
-            let slashed = from < end && (text.byte(from) == '\\' || text.byte(from) == '/')
-            if quoted && slashed && low[from..end].ends_with(".exe") && rest != rest.trim_start() && rest.trim_start().starts_with("%*") {
-                let target = std.path.normalize_in(std.path.host_flavor(), cn.server.settings.host_join(cn.server.settings.parent_of(script), text[from + 1..end].clone().replace("/", "\\")))
-                return if is_file(target) { .Some(target) } else { .None }
-            }
-        }
-    }
+    for f in forwarded(text) { if f.0 && f.1.lower().ends_with(".exe") {
+        let target = std.path.normalize_in(std.path.host_flavor(), cn.server.settings.host_join(cn.server.settings.parent_of(script), f.1.replace("/", "\\")))
+        return if is_file(target) { .Some(target) } else { .None }
+    } }
     .None
 }
-
 /// `binary` with `args`, in the form the system runs it.
 pub fn Host.command(h: Host, binary: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Fs } fails { Refusal } {
     let windows = std.os.windows()

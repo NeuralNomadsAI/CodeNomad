@@ -1,0 +1,59 @@
+/// The end of the log OpenCode writes on this host.
+namespace cn.server.opencode
+
+const LOG_BYTES: u64 = 131_072
+const LOG_NS: u64 = 10_000_000_000
+
+/// Why there is no log to show: the error's code and its status.
+struct NoLog { status: u16, error: str }
+fn log_missing() -> NoLog { NoLog { status: 404, error: "opencode_logs_missing" } }
+fn log_failed() -> NoLog { NoLog { status: 502, error: "opencode_logs_failed" } }
+
+fn no_log(e: std.sys.IoError) -> NoLog { if e.kind is .NotFound { log_missing() } else { log_failed() } }
+
+/// The folder `binary` says it writes its log to.
+fn Host.log_folder(h: Host, binary: str) -> str needs { std.sys.Process, std.sys.Fs } fails { NoLog } {
+    if is_wsl(binary) { fail log_failed() }
+    let r = h.short(binary, ["debug", "paths", "log"], LOG_NS)
+    if r.missing { fail log_missing() }
+    if r.code != Option.Some(0u8) { fail log_failed() }
+    r.stdout.trim()
+}
+
+/// The last `LOG_BYTES` of the log, from the start of a line when one starts there.
+fn read_log(folder: str) -> str needs { std.sys.Fs } fails { NoLog } {
+    if !cn.server.settings.is_absolute(folder) || !all_bytes(folder, { b => b >= 32 && b != 127 }) { fail log_failed() }
+    let path = cn.server.settings.host_join(folder, "opencode.log")
+    let real = std.sys.Fs.resolve(path) catch { e => fail no_log(e) }
+    // Never opens a pipe or a terminal, which could hold this task.
+    let s = std.sys.Fs.stat(real) catch { e => fail no_log(e) }
+    if !(s.kind is .File) { fail log_failed() }
+    let fd = std.sys.Fs.open(real, .Read) catch { e => fail no_log(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) catch { _ => fail log_failed() }
+    let start = if size > LOG_BYTES { size - LOG_BYTES } else { 0 }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < LOG_BYTES {
+        let n = std.sys.Fs.read_at(fd, start + bytes.len(), LOG_BYTES - bytes.len(), mut bytes) catch { _ => fail log_failed() }
+        if n == 0 { break }
+    }
+    let from = 0u64
+    if start > 0 {
+        let line = std.bytes.find(bytes.view_of(), 0, bytes.len(), "\n")
+        if line + 1 < bytes.len() { from = line + 1 } else { while from < bytes.len() && bytes.view_of()[from] >= 128 && bytes.view_of()[from] < 192 { from += 1 } }
+    }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("path", path)
+        w.field_str("text", std.text.from_utf8_lossy(bytes.view_range(from, bytes.len())))
+        w.field_bool("truncated", start > 0)
+    }
+    w.finish()
+}
+
+fn Connection.logs(c: Connection) -> str needs { cn.server.Machine } fails { NoLog } {
+    let binary = c.selected().path
+    let text = read_log(c.host.log_folder(binary)?)?
+    if c.selected().path != binary { fail NoLog { status: 409, error: "logs_source_changed" } }
+    text
+}

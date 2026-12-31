@@ -40,11 +40,19 @@ priv struct State {
     closed: bool
 }
 
-pub struct Connection { pub host: Host, priv state: std.sync.Mutex<State>, priv work: std.sync.Channel<Work> }
+pub struct Connection { pub host: Host, priv state: std.sync.Mutex<State>, priv work: std.sync.Channel<Work>
+    /// What foreign commands answered.
+    priv probes: std.sync.Mutex<Vec<Known>>
+    priv activation: std.sync.Mutex<Activation>
+    /// This process put npm's folder in the user's PATH.
+    priv registered: std.sync.Atomic<bool>
+}
+
 
 pub fn Connection.new(move host: Host, binary: str, pinned: bool) -> Connection {
     Connection {
-        host, work: std.sync.Channel.unbounded<Work>()
+        host, work: std.sync.Channel.unbounded<Work>(), probes: std.sync.Mutex.new([]), registered: std.sync.Atomic.new(false)
+        activation: std.sync.Mutex.new(Activation { ids: 0, running: .None, ended: [] })
         state: std.sync.Mutex.new(State {
             binary: binary.clone(), pinned, link: .None, confirmed: .None, generation: 0, ids: 0, flight: 0, failure: .None, probing: 0, watches: Vec.new_linear<Watch>(), closed: false
         })
@@ -52,7 +60,10 @@ pub fn Connection.new(move host: Host, binary: str, pinned: bool) -> Connection 
 }
 
 pub fn Connection.close(move c: Connection) {
-    let Connection { state, work, .. } = move c
+    let Connection { host: _, state, work, probes, activation, registered } = move c
+    let _ = probes.into_inner()
+    let _ = activation.into_inner()
+    let _ = registered.into_inner()
     let s = state.into_inner()
     let State { watches, .. } = move s
     watches.drain_with({ move w => drop_watch(move w) })
@@ -114,6 +125,9 @@ pub fn Connection.stop(c: Connection) {
 
 pub fn Connection.binary(c: Connection) -> str { c.state.with({ mut s => s.binary.clone() }) }
 pub fn Connection.is_pinned(c: Connection) -> bool { c.state.with({ mut s => s.pinned }) }
+/// Keeps its command whatever the settings say.
+fn Connection.pin(c: Connection) { c.state.with({ mut s => s.pinned = true }) }
+pub fn Connection.is_path_registered(c: Connection) -> bool { c.registered.load(.Relaxed) }
 pub fn Connection.generation(c: Connection) -> u64 { c.state.with({ mut s => s.generation }) }
 
 /// The OpenCode attached last, even when lost since.
@@ -244,7 +258,7 @@ priv fn Connection.search(c: Connection, flight: u64, deadline: u64) needs { cn.
         if at.fresh { return }
         let cli = Cli { binary: at.binary.clone() }
         if cli.binary.is_empty() {
-            cli.binary = c.host.selected()
+            cli.binary = c.selected().path
             c.state.with({ mut s => if s.binary.is_empty() { s.binary = cli.binary.clone() } })
         }
         let found: Option<cn.server.opencode_wire.Endpoint> = .None
@@ -296,7 +310,7 @@ priv fn Connection.search(c: Connection, flight: u64, deadline: u64) needs { cn.
 }
 
 /// Attaches `e` unless something was lost meanwhile. `flight` is 0 outside of a search.
-priv fn Connection.attach(c: Connection, generation: u64, flight: u64, e: cn.server.opencode_wire.Endpoint, can: Capabilities) -> bool needs { std.sys.Clock } {
+fn Connection.attach(c: Connection, generation: u64, flight: u64, e: cn.server.opencode_wire.Endpoint, can: Capabilities) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     c.state.with({ mut s =>
         let ok = s.generation == generation && (flight == 0 || s.flight == flight)

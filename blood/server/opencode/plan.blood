@@ -1,0 +1,200 @@
+/// Which OpenCode runs, and where a newer one may go. An `@opencode/cli` of npm is updated in place.
+/// An OpenCode 1 of npm is replaced only with consent. Any other command is never touched: when it
+/// cannot run or is too old, OpenCode 2 goes beside it in the user's npm prefix, and is preferred.
+namespace cn.server.opencode
+
+const RETRY_NS: u64 = 60_000_000_000
+
+/// A command of PATH that cannot serve and is not ours to change.
+@derive(Eq)
+pub struct Foreign {
+    pub command: str
+    pub version: Option<str> = .None
+    /// `winget` or `other`.
+    pub source: str = "other"
+    pub package_id: Option<str> = .None
+    /// Why OpenCode 2 cannot go beside it, `occupied` or `unwritable`, and the path.
+    pub blocked: Option<(str, str)> = .None
+}
+
+@derive(Eq)
+pub struct Plan { pub prefix: Option<Prefix> = .None, pub legacy: Option<Legacy> = .None, pub foreign: Option<Foreign> = .None }
+
+/// What a foreign command answered, for as long as its files do not change; `until` ends an unknown answer.
+struct Known { command: str, key: str, answer: Option<Probe>, until: u64 }
+
+enum Target { Writable { prefix: Prefix, legacy: Option<Legacy> }, Unwritable }
+
+/// `absent`: whether a missing folder will do.
+fn is_writable(path: str, absent: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let s = std.sys.Fs.stat(path) catch { e => return absent && e.kind is .NotFound }
+    if std.os.windows() { return s.mode & 128u16 != 0u16 }
+    let r = std.sys.Process.run_status(std.sys.Command { program: "/bin/sh", args: ["-c", "test -w \"$$1\"", "sh", path.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 5_000_000_000 }) catch { _ => return false }
+    match r.status { .Code { code } => code == 0, _ => false }
+}
+
+/// What npm may do with `command`: absent when it is not npm's.
+fn target_of(command: str, p: Prefix, user: Prefix) -> Option<Target> needs { std.sys.Fs, std.sys.Process } {
+    if is_launcher(command, p) || is_orphan(command, user) {
+        return .Some(if is_writable(p.root, false) { Target.Writable { prefix: p.clone(), legacy: .None } } else { Target.Unwritable })
+    }
+    let .Some(old) = legacy_at(command, p) else { return .None }
+    if is_writable(p.root, false) { .Some(Target.Writable { prefix: p.clone(), legacy: .Some(old) }) } else { .None }
+}
+fn planned(t: Option<Target>) -> Plan {
+    match t { .Some(.Writable { prefix, legacy }) => Plan { prefix: .Some(prefix.clone()), legacy: legacy.clone() }, _ => Plan {} }
+}
+
+/// The files behind `command`, as they are now.
+fn files_key(command: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for f in [command.clone(), shim_target(command) ?? command.clone()] {
+        let real = std.sys.Fs.resolve(f) ?? return ""
+        let s = std.sys.Fs.stat(real) ?? return ""
+        out.push("$real:${s.modified.ns}:${s.len}|")
+    }
+    out
+}
+
+/// The version of a foreign command; absent when it is unknown.
+fn Connection.probe_foreign(c: Connection, command: str, force: bool) -> Option<Probe> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let key = files_key(command)
+    if key.is_empty() { return .None }
+    let now = std.sys.Clock.now()
+    if !force {
+        let known: Option<Option<Probe>> = c.probes.with({ mut all =>
+            for k in all { if k.command == command && k.key == key && now < k.until { return .Some(k.answer.clone()) } }
+            .None
+        })
+        if known is .Some(answer) { return answer }
+    }
+    let p = c.host.probe(command)
+    // A command that did not end in time says nothing about itself.
+    let answer: Option<Probe> = if p.error.starts_with("Command failed: ") { .None } else { .Some(p) }
+    if files_key(command) == key {
+        let until = if answer.is_some() { std.u64.MAX } else { now + RETRY_NS }
+        c.probes.with({ mut all =>
+            all.retain({ k => k.command != command })
+            all.push(Known { command: command.clone(), key: key.clone(), answer: answer.clone(), until })
+        })
+    }
+    answer
+}
+
+/// `command` cannot run, or reports a release below the minimum. Unknown and custom ones keep PATH's order.
+fn Connection.superseded(c: Connection, command: str, force: bool) -> Option<Foreign> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(p) = c.probe_foreign(command, force) else { return .None }
+    let version = p.version ?? ""
+    if p.valid && !(is_comparable(version) && below_minimum(version)) { return .None }
+    let package = c.host.winget(command)
+    let id: Option<str> = match package { .Some(x) if !x.is_empty() => .Some(x.clone()), _ => .None }
+    .Some(Foreign { command: command.clone(), version: if p.valid { p.version.clone() } else { .None }, source: if package.is_some() { "winget" } else { "other" }, package_id: id })
+}
+
+/// The winget package `command` comes from, empty when only its place shows it.
+fn Host.winget(h: Host, command: str) -> Option<str> needs { std.sys.Fs } {
+    if !std.os.windows() { return .None }
+    let links: Vec<str> = []
+    let roots: Vec<str> = []
+    if h.var("LOCALAPPDATA") is .Some(l) { links.push(within(l, ["Microsoft", "WinGet", "Links"])); roots.push(within(l, ["Microsoft", "WinGet", "Packages"])) }
+    if h.var("ProgramFiles") is .Some(p) { links.push(within(p, ["WinGet", "Links"])); roots.push(within(p, ["WinGet", "Packages"])) }
+    if h.var("ProgramFiles(x86)") is .Some(p) { roots.push(within(p, ["WinGet", "Packages"])) }
+    let target = std.sys.Fs.resolve(command) ?? command.clone()
+    for r in roots { if target.lower().starts_with("${r.lower()}\\") {
+        let rest = target[r.len() + 1..target.len()].clone()
+        let folder = rest[0..rest.find("\\") ?? rest.len()].clone()
+        let end = "_Microsoft.Winget.Source_8wekyb3d8bbwe"
+        if !folder.ends_with(end) { return .Some("") }
+        let id = folder[0..folder.len() - end.len()].clone()
+        let sound = !id.is_empty() && std.text.is_ascii_alnum(id.byte(0)) && all_bytes(id, { b => std.text.is_ascii_alnum(b) || b == '.' || b == '-' })
+        return .Some(if sound { id } else { "" })
+    } }
+    let place = cn.server.settings.parent_of(command).lower()
+    if links.any({ l => l.lower() == place }) { .Some("") } else { .None }
+}
+
+/// Where OpenCode 2 would be installed or updated. `force` asks foreign commands again.
+pub fn Connection.plan(c: Connection, force: bool) -> Plan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let plan = c.choose(force)
+    let .Some(prefix) = plan.prefix.clone() else { return plan }
+    for name in ["opencode2", "opencode"] {
+        let .Some(command) = prefix.occupied(name) else { continue }
+        if legacy_at(command, prefix) is .Some(old) { plan.legacy = .Some(old); continue }
+        if plan.foreign is .Some(f) { plan.foreign = .Some(Foreign { blocked: .Some(("occupied", command)), ..f.clone() }) }
+        plan.prefix = .None
+        break
+    }
+    plan
+}
+
+fn Connection.choose(c: Connection, force: bool) -> Plan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(user) = c.host.npm_prefix() else { return Plan {} }
+    if is_retired(user.root) { return Plan {} }
+    let own = user.any_command()
+    let .Some(command) = c.host.find_opencode() else {
+        return match own { .Some(x) => planned(target_of(x, user, user)), .None => Plan { prefix: .Some(user) } }
+    }
+    let found = target_of(command, prefix_of(command), user)
+    if found.is_some() { return planned(found) }
+    let .Some(foreign) = c.superseded(command, force) else { return Plan {} }
+    let unwritable: Option<(str, str)> = .Some(("unwritable", user.root.clone()))
+    let .Some(mine) = own else {
+        if is_writable(user.root, true) { return Plan { prefix: .Some(user), foreign: .Some(foreign) } }
+        return Plan { foreign: .Some(Foreign { blocked: unwritable, ..foreign }) }
+    }
+    match target_of(mine, user, user) {
+        .Some(.Writable { prefix, legacy }) => Plan { prefix: .Some(prefix.clone()), legacy: legacy.clone(), foreign: .Some(foreign) }
+        // npm's own there only lacks write access; anything else holds the name.
+        .Some(.Unwritable) => Plan { foreign: .Some(Foreign { blocked: unwritable, ..foreign }) }
+        .None => {
+            let blocked: Option<(str, str)> = if legacy_at(mine, user).is_some() { unwritable } else { .Some(("occupied", mine.clone())) }
+            Plan { foreign: .Some(Foreign { blocked, ..foreign }) }
+        }
+    }
+}
+
+/// The OpenCode in use. `source` is `path`, `managed` (ours beside a superseded one), `user`, or empty
+/// when none is installed or the settings name it; `default` when they do not.
+@derive(Eq)
+pub struct Selected { pub path: str, pub source: str = "", pub default: bool = false }
+
+pub fn Connection.default(c: Connection) -> Selected needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let user = c.host.npm_prefix()
+    if c.host.find_opencode() is .Some(command) {
+        if user is .Some(u) {
+            if is_orphan(command, u) { return Selected { path: u.binary(), source: "user", default: true } }
+            let p = prefix_of(command)
+            if u.launcher().is_some() && !is_launcher(command, p) && (legacy_at(command, p).is_some() || c.superseded(command, false).is_some()) {
+                return Selected { path: u.binary(), source: "managed", default: true }
+            }
+        }
+        return Selected { path: command, source: "path", default: true }
+    }
+    if user is .Some(u) { if is_file(u.binary()) && !is_retired(u.binary()) { return Selected { path: u.binary(), source: "user", default: true } } }
+    Selected { path: "opencode2", default: true }
+}
+
+/// The OpenCode given at start-up, else the settings', else the default one.
+pub fn Connection.selected(c: Connection) -> Selected needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if c.is_pinned() { return Selected { path: c.binary() } }
+    if c.host.chosen() is .Some(path) { return Selected { path } }
+    let s = c.default()
+    s.path = c.host.locate(s.path)
+    // Changed while the default one was looked for.
+    if c.host.chosen() is .Some(path) { return Selected { path } }
+    s
+}
+
+/// The `legacyReplacement` and `foreignInstallation` of the status.
+fn Plan.notices(p: Plan, mut w: std.json.Writer) {
+    if p.foreign is .Some(f) {
+        w.field_object("foreignInstallation") { mut w =>
+            if f.blocked is .Some(b) { w.field_object("blocked") { mut w => w.field_str("path", b.1); w.field_str("reason", b.0) } }
+            if f.package_id is .Some(id) { w.field_str("packageId", id) }
+            w.field_str("path", f.command)
+            w.field_str("source", f.source)
+            if f.version is .Some(v) { w.field_str("version", v) }
+        }
+    }
+    if p.prefix.is_some() { if p.legacy is .Some(l) { w.field_object("legacyReplacement") { mut w => w.field_str("path", l.command); w.field_str("version", l.version) } } }
+}

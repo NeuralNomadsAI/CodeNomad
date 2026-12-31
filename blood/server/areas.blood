@@ -133,6 +133,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
     if events.route(app, mut ex)? { return true }
+    if opencode.route(app, mut ex)? { return true }
     false
 }
 

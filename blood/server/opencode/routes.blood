@@ -1,0 +1,51 @@
+/// `/api/opencode/*`, and the check of a chosen OpenCode.
+namespace cn.server.opencode
+
+const SMALL: u64 = 1_048_576
+
+/// The body as Rust's server takes it: `null` when there is none, a string when it is plain text.
+fn asked(mut ex: cn.server.Ex) -> std.json.Value needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let kind = ex.header("content-type") ?? ""
+    let media = kind[0..kind.find(";") ?? kind.len()].clone().trim().lower()
+    let raw = ex.body(SMALL)?
+    if kind.is_empty() && raw.is_empty() { return .Null }
+    if media == "text/plain" { return cn.server.settings.jstr("text") }
+    if media != "application/json" { fail cn.server.fs_util.refusal(415, "Unsupported Media Type") }
+    std.json.Value.parse_bytes(raw.view_of()) catch { std.json.Bad { .. } => fail cn.server.fs_util.refusal(400, "Body is not valid JSON but content-type is set to 'application/json'") }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/opencode/logs") {
+        ex.set("cache-control", "no-store")
+        if !ex.query.is_empty() { ex.json(400, "{\"error\":\"invalid_logs_request\"}"); return true }
+        match try app.opencode.logs() {
+            .Ok(text) => ex.json(200, text)
+            .Err(NoLog { status, error }) => ex.json(status, "{\"error\":\"$error\"}")
+        }
+        return true
+    }
+    if ex.on(.Get, "/api/opencode/update") {
+        // `local` leaves the registry alone, for a client that only waits for the service to change.
+        let local = ex.field("local") == Option.Some("1")
+        ex.json(200, app.opencode.status(app.opencode.plan(!local && ex.field("recheck") == Option.Some("1")), .None, !local))
+        return true
+    }
+    if ex.on(.Post, "/api/opencode/service") {
+        let .Some(action) = action_of(asked(mut ex)?) else { ex.json(400, "{\"error\":\"invalid_service_action\"}"); return true }
+        match app.opencode.act(action) {
+            .Ok(status) => ex.json(200, status)
+            .Err(why) => {
+                std.sys.Stdio.eprintln("Failed to activate OpenCode: $why")
+                ex.json(502, "{\"error\":\"service_activation_failed\"}")
+            }
+        }
+        return true
+    }
+    if ex.on(.Post, "/api/storage/binaries/validate") {
+        let .Some(path) = cn.server.settings.text_of(asked(mut ex)?, "path") else { ex.json(400, "{\"error\":\"Invalid request\",\"valid\":false}"); return true }
+        let binary = if path == "opencode" || path == "opencode2" { app.opencode.default().path } else { path }
+        ex.json(200, app.opencode.host.validate(binary))
+        return true
+    }
+    false
+}

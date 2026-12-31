@@ -1,0 +1,67 @@
+/// What Settings shows of OpenCode: the installed command, the running service, and what may be done.
+namespace cn.server.opencode
+
+/// What the running service said; `state` is empty when it was not looked for.
+struct Service { state: str = "", failed: bool = false, version: str = "", refused: str = "", reload: bool = false }
+
+fn Connection.service(c: Connection, binary: str, current: str) -> Service needs { cn.server.Machine } {
+    let broken = Service { state: "error", failed: true }
+    let found: Result<Option<cn.server.opencode_wire.Endpoint>, Refusal> = try c.host.discover(Cli { binary: binary.clone() }, std.sys.Clock.now() + TIMEOUT_NS)
+    let e = match found { .Err(_) => return broken, .Ok(.None) => return Service { state: "stopped" }, .Ok(.Some(e)) => e.clone() }
+    let older = is_comparable(current) && is_comparable(e.version) && is_newer(current, e.version)
+    match try inspect(e) {
+        .Ok(can) => Service { state: if older { "restart_available" } else { "ready" }, version: e.version.clone(), reload: can.reload }
+        .Err(.Unsupported { reason, .. }) => Service { state: if older { "restart_required" } else { "incompatible" }, version: e.version.clone(), refused: reason.clone() }
+        .Err(_) => Service { version: e.version.clone(), ..broken }
+    }
+}
+
+/// `latest`: the newest release, absent when the registry did not say. `asked`: whether it was asked.
+pub fn Connection.status(c: Connection, plan: Plan, latest: Option<str>, asked: bool) -> str needs { cn.server.Machine } {
+    let s = c.selected()
+    let binary = s.path.clone()
+    let probe = c.host.probe(binary)
+    let current: Option<str> = if probe.valid { .Some(probe.version ?? "unknown") } else { .None }
+    let version = current ?? ""
+    let service = if probe.valid { c.service(binary, version) } else { Service {} }
+    let state = if !probe.valid { if probe.missing { "missing" } else { "error" } } else if below_minimum(version) { "update_required" } else { "ready" }
+    let restart = state == "ready" && ["ready", "restart_required", "restart_available"].any({ s => s == service.state }) && can_replace(version, service.version)
+    if service.state == "ready" || service.state == "restart_available" { state = "ready" }
+
+    let update: Option<bool> = match latest {
+        .Some(l) => if current.is_none() { .Some(true) } else if is_comparable(version) { .Some(is_newer(l, version)) } else { .None }
+        .None => .None
+    }
+    // This process keeps the PATH it started with.
+    let shared = s.source == "user" && !c.is_path_registered()
+    let named = (match plan.foreign { .Some(f) => f.command == binary, .None => false }) || (match plan.legacy { .Some(l) => l.command == binary && plan.prefix.is_some(), .None => false })
+    let upgrade = s.default && !is_wsl(binary) && (probe.valid || probe.missing || named) && plan.prefix.is_some()
+        && (update == Option.Some(true) || shared) && (match latest { .Some(l) => !below_minimum(l), .None => false })
+    let effective = if service.version.is_empty() { version } else { service.version.clone() }
+    let refused = if service.refused.is_empty() && !effective.is_empty() && below_minimum(effective) { "native_contract" } else { service.refused.clone() }
+
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("binaryPath", binary)
+        if service.state == "ready" || service.state == "restart_available" { w.field_bool("canReload", service.reload) }
+        w.field_bool("canRestart", restart)
+        w.field_bool("canUpgrade", upgrade)
+        if asked && latest.is_none() { w.field_str("checkError", "update_check_failed") }
+        w.field("currentVersion", current)
+        if !service.version.is_empty() { w.field_str("daemonVersion", service.version) }
+        if s.default { plan.notices(mut w) }
+        if !refused.is_empty() { w.field_str("incompatibilityReason", refused) }
+        if !s.source.is_empty() { w.field_str("installationSource", s.source) }
+        w.field("latestVersion", latest)
+        w.field_str("minimumVersion", MINIMUM_VERSION)
+        w.field_bool("needsSharedInstallation", shared)
+        w.field_str("recommendedVersion", RECOMMENDED_VERSION)
+        if service.failed { w.field_str("serviceError", "service_check_failed") }
+        if !service.state.is_empty() { w.field_str("serviceState", service.state) }
+        w.field_str("state", state)
+        w.field_str("target", if is_wsl(binary) { "wsl" } else { "host" })
+        w.field("updateAvailable", update)
+        w.field_str("versionAssessment", if !refused.is_empty() { "incompatible" } else if effective == RECOMMENDED_VERSION { "tested" } else { "untested" })
+    }
+    w.finish()
+}

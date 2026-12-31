@@ -1,0 +1,110 @@
+namespace cn.server.opencode
+
+fn file(path: str, text: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(cn.server.settings.parent_of(path)) ?? ()
+    std.sys.Fs.write(path, std.slice.to_vec(text)) ?? ()
+}
+fn link(command: str, target: str) needs { std.sys.Process } {
+    let _ = try std.sys.Process.run_status(std.sys.Command { program: "ln", args: ["-s", target.clone(), command.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })
+}
+
+/// An OpenCode 2 in `p`, whose program is not one.
+fn install(p: Prefix) needs { std.sys.Fs, std.sys.Process } {
+    file(within(p.package(), ["package.json"]), "{\"name\":\"@opencode/cli\",\"version\":\"2.7.1\",\"bin\":{\"opencode2\":\"./bin/opencode.exe\",\"opencode\":\"./bin/opencode.exe\"}}")
+    file(p.binary(), "broken")
+    std.sys.Fs.make_dir_all(p.commands()) ?? ()
+    if std.os.windows() { file(p.command("opencode2"), cmd_script(WINDOWS_TARGET)) } else { link(p.command("opencode2"), LINK) }
+}
+/// An OpenCode 1 in `p`.
+fn install_old(p: Prefix, version: str) needs { std.sys.Fs, std.sys.Process } {
+    file(within(p.modules(), [LEGACY, "package.json"]), "{\"name\":\"opencode-ai\",\"version\":\"$version\",\"bin\":{\"opencode\":\"./bin/opencode.exe\"}}")
+    file(within(p.modules(), [LEGACY, "bin", "opencode.exe"]), "old")
+    std.sys.Fs.make_dir_all(p.commands()) ?? ()
+    if std.os.windows() { file(p.command("opencode"), "@ECHO off\r\n\"%dp0%\\node_modules\\opencode-ai\\bin\\opencode.exe\" %*\r\n") } else { link(p.command("opencode"), "../lib/node_modules/opencode-ai/bin/opencode.exe") }
+}
+/// A connection of its own, whose npm prefix is `dir` and whose PATH is `path`.
+fn placed(dir: str, path: str) -> Connection {
+    Connection.new(Host { env: [("npm_config_prefix", dir.clone()), ("PATH", path.clone())], cwd: dir.clone(), temp: dir.clone() }, "", false)
+}
+fn notices(p: Plan) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w => p.notices(mut w) }
+    w.finish()
+}
+
+test "npm's command is recognised by its text, the blanks before its arguments aside" {
+    assert is_npm_script(cmd_script(WINDOWS_TARGET)) && is_npm_script(cmd_script(WINDOWS_TARGET).replace("   %*", " %*"))
+    assert !is_npm_script("@echo off\r\nother.exe %*\r\n")
+}
+
+test "an OpenCode 2 of npm is updated in place, unless something else holds its second command" {
+    provide { Real } {
+        let dir = scratch("managed")
+        let p = Prefix { root: cn.server.settings.host_join(dir, "prefix") }
+        install(p)
+        let c = placed(p.root, p.commands())
+        assert p.launcher() == Option.Some(p.command("opencode2"))
+        assert c.plan(true).prefix == Option.Some(p.clone())
+        assert c.default().source == "path"
+        file(p.command("opencode"), "local wrapper")
+        assert c.plan(true).prefix.is_none() && read(p.commands(), if std.os.windows() { "opencode.cmd" } else { "opencode" }) == "local wrapper"
+        c.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "an OpenCode 1 of npm is found by its manifest and its command" {
+    provide { Real } {
+        let dir = scratch("legacy")
+        let p = Prefix { root: cn.server.settings.host_join(dir, "prefix") }
+        install_old(p, "1.15.1")
+        let command = p.command("opencode")
+        let found = legacy_at(command, p)
+        assert (match found { .Some(l) => l.version, .None => "" }) == "1.15.1"
+        let c = placed(p.root, p.commands())
+        let plan = c.plan(true)
+        assert plan.prefix == Option.Some(p.clone()) && plan.legacy == found
+        std.test.assert_eq_str("notice", notices(plan), "{\"legacyReplacement\":{\"path\":${std.json.encode(command)},\"version\":\"1.15.1\"}}")
+        // A release 2 there is not an OpenCode 1.
+        install_old(p, "2.4.0")
+        assert legacy_at(command, p).is_none()
+        c.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a command that is too old is left alone: OpenCode 2 goes beside it, and is preferred" {
+    provide { Real } {
+        let dir = scratch("foreign")
+        let p = Prefix { root: cn.server.settings.host_join(dir, "prefix") }
+        let other = cn.server.settings.host_join(dir, "other")
+        let command = cn.server.settings.host_join(other, if std.os.windows() { "opencode.cmd" } else { "opencode" })
+        file(command, if std.os.windows() { "@echo off\r\necho 1.5.0\r\n" } else { "#!/bin/sh\necho 1.5.0\n" })
+        if !std.os.windows() { let _ = try std.sys.Process.run_status(std.sys.Command { program: "chmod", args: ["755", command.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 }) }
+        let c = placed(p.root, other)
+        let plan = c.plan(false)
+        assert plan.prefix == Option.Some(p.clone())
+        std.test.assert_eq_str("notice", notices(plan), "{\"foreignInstallation\":{\"path\":${std.json.encode(command)},\"source\":\"other\",\"version\":\"1.5.0\"}}")
+        assert c.default().path == command
+        install(p)
+        assert c.default() == Selected { path: p.binary(), source: "managed", default: true }
+        // Something else has the name OpenCode 2 needs.
+        std.sys.Fs.remove(p.command("opencode2")) ?? ()
+        file(p.command("opencode2"), "mine")
+        let blocked = c.plan(false)
+        assert blocked.prefix.is_none() && (match blocked.foreign { .Some(f) => f.blocked == Option.Some(("occupied", p.command("opencode2"))), .None => false })
+        c.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "without any OpenCode it goes in the user's prefix" {
+    provide { Real } {
+        let dir = scratch("none")
+        let c = placed(cn.server.settings.host_join(dir, "prefix"), "")
+        assert c.plan(false) == Plan { prefix: .Some(Prefix { root: cn.server.settings.host_join(dir, "prefix") }) }
+        assert c.default() == Selected { path: "opencode2", default: true }
+        c.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

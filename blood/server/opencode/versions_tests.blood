@@ -1,0 +1,27 @@
+namespace cn.server.opencode
+
+fn said(code: u8, stdout: str, stderr: str) -> Probe { parse_version(Short { code: .Some(code), stdout: stdout.clone(), stderr: stderr.clone() }) }
+
+test "a reported version loses the program's name" {
+    for (out, err, want) in [
+        ("\n opencode 2.4.2\n", "", "2.4.2"), ("OpenCode2  V2.7.0", "", "2.7.0"), ("opencode2.7.0", "", "opencode2.7.0"), ("v12", "", "v12")
+        ("version 1.0", "", "version 1.0"), ("v.1", "", "v.1"), ("", "v2.5.0+build.1", "2.5.0+build.1"), ("custom-label", "", "custom-label")
+    ] { std.test.assert_eq_str(out, said(0, out, err).version ?? "", want) }
+    assert said(0, "", "").valid && said(0, "", "").version.is_none()
+    assert said(2, "", " boom ").error == "Exited with code 2: boom" && said(1, "", "").error == "Exited with code 1"
+}
+
+test "only releases and betas are ordered" {
+    assert is_newer("2.10.0", "2.9.9") && !is_newer("2.4.2", "2.4.2") && !is_newer("2.4.1", "2.4.2")
+    assert is_newer("0.0.0-beta-10", "0.0.0-beta-9") && is_newer("2.0.0", "0.0.0-beta-9") && !is_newer("0.0.0-beta-9", "2.0.0")
+    for ok in ["0.0.0-beta-3", "2.4.2"] { assert is_comparable(ok) }
+    for bad in ["2.4.2+x", "unknown", "0.0.0-beta-", "2.4.2\n", "2.4", "2.4.2.1", "2..2"] { assert !is_comparable(bad) }
+    assert can_replace("2.7.0", "2.7.0") && can_replace("2.7.1", "2.7.0") && !can_replace("2.6.9", "2.7.0") && !can_replace("2.7.0", "custom")
+}
+
+test "the service help names its commands" {
+    assert is_service_help("opencode service\n\nCommands:\n  opencode service start  Start\n  opencode service status\n  get   password\n", "")
+    assert !is_service_help("opencode service\n\nCommands:\n  start\n  status\n", "")
+    assert !is_service_help("Commands:\n  start\n  status\n  get\n", "")
+    assert is_service_help("", "\u{1b}[1mopencode2 service\u{1b}[0m\r\nSUBCOMMANDS\r\n start\r\n status\r\n get\r\n")
+}

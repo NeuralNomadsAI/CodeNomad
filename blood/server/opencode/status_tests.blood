@@ -1,0 +1,137 @@
+namespace cn.server.opencode
+
+/// What `c`, whose command is the one of `dir`, answers of its status when `latest` is the newest release.
+fn shown(h: Host, dir: str, latest: Option<str>) -> str needs { cn.server.Machine } {
+    let c = Connection.new(h.clone(), fake_cli(dir).binary, true)
+    let out = c.status(Plan {}, latest, true)
+    c.close()
+    out
+}
+fn at(status: str, name: str) -> str { cn.server.opencode_wire.json.raw_at(status, [name.clone()]) }
+
+test "the status joins the installed command, the running service and the registry" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("status")
+        let h = Host.read("")
+        let fake = daemon(3)
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            put(dir, "status.txt", "${e.url}\n")
+            put(dir, "version.txt", "2.7.0\n")
+            let ready = shown(h, dir, .Some("2.8.0"))
+            put(dir, "version.txt", "2.6.0\n")
+            let older = shown(h, dir, .None)
+            put(dir, "status.txt", "http://127.0.0.1:9\n")
+            let dead = shown(h, dir, .Some("2.8.0"))
+            [ready, older, dead]
+        })
+        for (i, name, want) in [
+            (0u64, "currentVersion", "\"2.7.0\""), (0, "latestVersion", "\"2.8.0\""), (0, "daemonVersion", "\"2.6.7\""), (0, "serviceState", "\"restart_available\"")
+            (0, "state", "\"ready\""), (0, "updateAvailable", "true"), (0, "canRestart", "true"), (0, "canUpgrade", "false"), (0, "versionAssessment", "\"untested\"")
+            (1, "checkError", "\"update_check_failed\""), (1, "canRestart", "false"), (1, "serviceState", "\"ready\"")
+            (2, "serviceState", "\"error\""), (2, "serviceError", "\"service_check_failed\""), (2, "state", "\"update_required\""), (2, "latestVersion", "\"2.8.0\"")
+        ] { std.test.assert_eq_str(name, at(seen[i], name), want) }
+        fake.close()
+        let c = Connection.new(h.clone(), cn.server.settings.host_join(dir, "absent-opencode"), true)
+        let missing = c.status(Plan {}, .Some("2.8.0"), true)
+        assert at(missing, "state") == "\"missing\"" && at(missing, "latestVersion") == "\"2.8.0\"" && !missing.contains("serviceState")
+        c.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "an OpenCode that is too old can be started again by a newer command" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("too-old")
+        let h = Host.read("")
+        let fake = cn.server.opencode_wire.Fake.new([("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.4.1\",\"pid\":7,\"urls\":[]}" })])
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            put(dir, "status.txt", "${e.url}\n")
+            put(dir, "version.txt", "2.7.0\n")
+            [shown(h, dir, .None)]
+        })
+        assert at(seen[0], "serviceState") == "\"restart_required\"" && at(seen[0], "incompatibilityReason") == "\"native_contract\"" && at(seen[0], "canRestart") == "true"
+        assert at(seen[0], "versionAssessment") == "\"incompatible\""
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "the log is read from its end, at the start of a line" {
+    provide { Real } {
+        let dir = scratch("log")
+        assert (try read_log(dir)) is .Err(NoLog { status: 404, .. })
+        for bad in ["relative/path", "$dir\n"] { assert (try read_log(bad)) is .Err(NoLog { status: 502, .. }) }
+        let long = std.bytes.Bytes.new()
+        long.push_str_range("head-line\n", 0, 10)
+        while long.len() <= LOG_BYTES + 256 { long.push_str_range("0123456789abcdef\n", 0, 17) }
+        long.push_str_range("last-line\n", 0, 10)
+        put(dir, "opencode.log", long.into_str_lossy())
+        let said = read_log(dir) ?? ""
+        let text = cn.server.opencode_wire.json.str_or(said, ["text"], "")
+        assert at(said, "truncated") == "true" && text.len() <= LOG_BYTES && text.starts_with("0123456789abcdef\n") && text.ends_with("last-line\n") && !text.contains("head-line")
+        // One endless line keeps its end.
+        let one = std.bytes.Bytes.new()
+        while one.len() <= LOG_BYTES + 64 { one.push_str_range("�", 0, 2) }
+        put(dir, "opencode.log", "${one.into_str_lossy()}tail\n")
+        let tail = cn.server.opencode_wire.json.str_or(read_log(dir) ?? "", ["text"], "")
+        assert tail.len() >= LOG_BYTES - 1 && tail.ends_with("tail\n") && tail.starts_with("�")
+        std.sys.Fs.remove(cn.server.settings.host_join(dir, "opencode.log"))?
+        std.sys.Fs.make_dir_all(cn.server.settings.host_join(dir, "opencode.log"))?
+        assert (try read_log(dir)) is .Err(NoLog { status: 502, .. })
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "OpenCode's routes answer as Rust's" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("routes")
+        let h = Host.read("")
+        put(dir, "version.txt", "2.7.0\n")
+        put(dir, "opencode.log", "hello log\n")
+        let binary = fake_cli(dir).binary
+        let app = cn.server.App.new(cn.server.Launch { env: h.env.clone(), root: h.cwd.clone(), temp: h.temp.clone(), opencode: binary.clone() })
+        let json: Vec<(str, str)> = [("content-type", "application/json")]
+        let log = cn.server.call(app, "GET", "/api/opencode/logs", [], "")
+        assert log.status == 200 && log.header("cache-control") == "no-store" && log.body.contains("\"text\":\"hello log\\n\",\"truncated\":false")
+        assert cn.server.call(app, "GET", "/api/opencode/logs?file=foo", [], "").status == 400
+        for bad in ["{\"restart\":true,\"reload\":true}", "{\"other\":true}", "{\"restart\":1}", "[]"] { assert cn.server.call(app, "POST", "/api/opencode/service", json, bad).status == 400 }
+        assert cn.server.call(app, "POST", "/api/opencode/service", [("content-type", "text/html")], "x").status == 415
+        let checked = cn.server.call(app, "POST", "/api/storage/binaries/validate", json, "{\"path\":${std.json.encode(binary)}}")
+        std.test.assert_eq_str("checked", checked.body, "{\"valid\":true,\"version\":\"2.7.0\"}")
+        assert cn.server.call(app, "POST", "/api/storage/binaries/validate", json, "{}").status == 400
+        app.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "starting, starting again and reloading answer with the new status" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("service")
+        let h = Host.read("")
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":12,\"urls\":[]}" })
+            ("/openapi.json", cn.server.opencode_wire.Told { body: declared("", "") })
+            ("/api/location/reload", cn.server.opencode_wire.Told { status: 204 })
+        ])
+        put(dir, "version.txt", "2.7.0\n")
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            connected(h, dir, { c =>
+                c.pin()
+                let out: Vec<str> = []
+                out.push(match c.act(.Reload) { .Ok(_) => "reloaded", .Err(x) => x.clone() })
+                out.push(match c.act(.Start) { .Ok(s) => at(s, "state"), .Err(x) => x.clone() })
+                out.push("${starts(dir)} ${c.link().is_some()}")
+                out.push(match c.act(.Restart) { .Ok(s) => at(s, "serviceState"), .Err(x) => x.clone() })
+                out.push("${starts(dir)} ${read(dir, "stopped.log").trim()}")
+                out.push(match c.act(.Reload) { .Ok(_) => "reloaded", .Err(x) => x.clone() })
+                out
+            })
+        })
+        std.test.assert_eq_str("service", std.text.join(seen, "|"), "OpenCode configuration reload unavailable|\"ready\"|1 true|\"restart_available\"|2 stop|reloaded")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

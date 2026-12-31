@@ -1,0 +1,143 @@
+/// OpenCode as npm installs it, in the user's prefix, and OpenCode 1 beside it.
+namespace cn.server.opencode
+
+pub const CLI: str = "@opencode/cli"
+/// OpenCode 1. It declares an `opencode` command too, which OpenCode 2 takes over only with consent.
+pub const LEGACY: str = "opencode-ai"
+const DECLARED: str = "./bin/opencode.exe"
+const WINDOWS_TARGET: str = "node_modules\\@opencode\\cli\\bin\\opencode.exe"
+const LINK: str = "../lib/node_modules/@opencode/cli/bin/opencode.exe"
+
+/// A global npm prefix.
+@derive(Eq)
+pub struct Prefix { pub root: str }
+
+fn within(root: str, parts: [str]) -> str {
+    let out = root.clone()
+    for p in parts { out = cn.server.settings.host_join(out, p) }
+    out
+}
+fn Prefix.modules(p: Prefix) -> str { if std.os.windows() { within(p.root, ["node_modules"]) } else { within(p.root, ["lib", "node_modules"]) } }
+pub fn Prefix.package(p: Prefix) -> str { within(p.modules(), ["@opencode", "cli"]) }
+/// Named so on every system.
+pub fn Prefix.binary(p: Prefix) -> str { within(p.package(), ["bin", "opencode.exe"]) }
+/// Where npm publishes the terminal commands.
+pub fn Prefix.commands(p: Prefix) -> str { if std.os.windows() { p.root.clone() } else { within(p.root, ["bin"]) } }
+fn Prefix.command(p: Prefix, name: str) -> str { within(p.commands(), [if std.os.windows() { "$name.cmd" } else { name.clone() }]) }
+
+/// `npm_config_prefix`, else npm's own on Windows and `~/.local` elsewhere.
+pub fn Host.npm_prefix(h: Host) -> Option<Prefix> {
+    for v in h.env { if v.0.eq_ignore_ascii_case("npm_config_prefix") && cn.server.settings.is_absolute(v.1) { return .Some(Prefix { root: v.1.clone() }) } }
+    if !std.os.windows() { return match h.var("HOME") { .Some(home) => .Some(Prefix { root: within(home, [".local"]) }), .None => .None } }
+    if h.var("APPDATA") is .Some(a) { return .Some(Prefix { root: within(a, ["npm"]) }) }
+    match h.var("USERPROFILE") { .Some(home) => .Some(Prefix { root: within(home, ["AppData", "Roaming", "npm"]) }), .None => .None }
+}
+
+/// The prefix of a command in its npm folder.
+fn prefix_of(command: str) -> Prefix {
+    let folder = cn.server.settings.parent_of(command)
+    Prefix { root: if std.os.windows() { folder } else { cn.server.settings.parent_of(folder) } }
+}
+
+fn name_of(path: str) -> str { std.path.file_name_in(std.path.host_flavor(), path) ?? "" }
+fn key_of_path(path: str) -> str {
+    let p = std.path.normalize_in(std.path.host_flavor(), path)
+    if std.os.windows() { p.replace("/", "\\").lower() } else { p }
+}
+/// The same file, through links.
+fn is_same_file(a: str, b: str) -> bool needs { std.sys.Fs } {
+    let x = std.sys.Fs.resolve(a) ?? return false
+    let y = std.sys.Fs.resolve(b) ?? return false
+    x == y
+}
+/// Something has this name, a dangling link included.
+fn is_taken(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.lstat(path) catch { e => return !(e.kind is .NotFound) }
+    true
+}
+fn manifest(package: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(within(package, ["package.json"])) ?? "" }
+
+/// npm's command for the OpenCode 2 of `p`, running its program.
+fn is_launcher(command: str, p: Prefix) -> bool needs { std.sys.Fs } {
+    let said = manifest(p.package())
+    let name = name_of(command)
+    if std.os.windows() && name.lower().ends_with(".cmd") { name = name[0..name.len() - 4].clone() }
+    if cn.server.opencode_wire.json.str_or(said, ["name"], "") != CLI || cn.server.opencode_wire.json.str_or(said, ["bin", name], "") != DECLARED { return false }
+    let target = if std.os.windows() { shim_target(command) ?? return false } else { command.clone() }
+    is_file(p.binary()) && is_same_file(target, p.binary())
+}
+
+/// npm's exact script left in the user's prefix without its package.
+fn is_orphan(command: str, user: Prefix) -> bool needs { std.sys.Fs } {
+    let name = name_of(command).lower()
+    if !std.os.windows() || (name != "opencode.cmd" && name != "opencode2.cmd") { return false }
+    is_same_file(cn.server.settings.parent_of(command), user.root) && !is_taken(user.binary()) && is_npm_script(std.sys.Fs.read_text(command) ?? "")
+}
+
+/// npm's Windows command for `target`.
+pub fn cmd_script(target: str) -> str {
+    "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\$target\"   %*\r\n"
+}
+/// The lines of a script, the blanks before its arguments aside.
+fn flat(text: str) -> str {
+    let out = ""
+    for l in text.trim().split("\n") {
+        let line = l.trim()
+        out.push(if line.ends_with("%*") { "${line[0..line.len() - 2].clone().trim_end()} %*\n" } else { "$line\n" })
+    }
+    out
+}
+pub fn is_npm_script(text: str) -> bool {
+    text.len() <= 4096 && flat(text) == flat(cmd_script(WINDOWS_TARGET))
+}
+
+/// What holds the place of the command `name`, unless it is OpenCode 2's own.
+pub fn Prefix.occupied(p: Prefix, name: str) -> Option<str> needs { std.sys.Fs } {
+    let command = p.command(name)
+    if !is_taken(command) || is_launcher(command, p) || is_orphan(command, p) { return .None }
+    if !std.os.windows() && !is_taken(p.binary()) && (std.sys.Fs.read_link(command) ?? "") == LINK { return .None }
+    .Some(command)
+}
+
+/// The command of the OpenCode 2 installed in `p`.
+pub fn Prefix.launcher(p: Prefix) -> Option<str> needs { std.sys.Fs } {
+    for name in ["opencode2", "opencode"] { if is_launcher(p.command(name), p) { return .Some(p.command(name)) } }
+    .None
+}
+
+/// Any OpenCode command among those of `p`.
+fn Prefix.any_command(p: Prefix) -> Option<str> needs { std.sys.Fs } {
+    let endings: Vec<str> = if std.os.windows() { [".exe", ".cmd", ".bat"] } else { [""] }
+    for name in ["opencode2", "opencode"] { for e in endings {
+        let c = within(p.commands(), ["$name$e"])
+        if is_file(c) { return .Some(c) }
+    } }
+    .None
+}
+
+/// An OpenCode 1 installed by npm: its command, its program and its version.
+@derive(Eq)
+pub struct Legacy { pub command: str, pub binary: str, pub version: str }
+
+/// Only the command npm made for the `opencode` of `opencode-ai`, proved by its manifest and its target.
+pub fn legacy_at(command: str, p: Prefix) -> Option<Legacy> needs { std.sys.Fs } {
+    if key_of_path(cn.server.settings.parent_of(command)) != key_of_path(p.commands()) { return .None }
+    let name = name_of(command)
+    if std.os.windows() && name.lower().ends_with(".cmd") { name = name[0..name.len() - 4].clone() }
+    if name != "opencode" { return .None }
+    let root = within(p.modules(), [LEGACY])
+    let said = manifest(root)
+    let version = cn.server.opencode_wire.json.str_or(said, ["version"], "")
+    let relative = cn.server.opencode_wire.json.str_or(said, ["bin", "opencode"], "")
+    let old = is_exact(version) && (version.starts_with("0.") || version.starts_with("1."))
+    if cn.server.opencode_wire.json.str_or(said, ["name"], "") != LEGACY || !old || relative.is_empty() { return .None }
+    let binary = std.path.normalize_in(std.path.host_flavor(), std.path.anchor_in(std.path.host_flavor(), root, relative))
+    let slash = if std.os.windows() { "\\" } else { "/" }
+    if !key_of_path(binary).starts_with("${key_of_path(root)}$slash") || !is_file(binary) { return .None }
+    if std.os.windows() {
+        let script = (std.sys.Fs.read_regular_bounded(command, 65_536) ?? return .None).into_str_lossy()
+        let all = forwarded(script)
+        if all.is_empty() || key_of_path(within(cn.server.settings.parent_of(command), [all[0].1.replace("/", "\\")])) != key_of_path(binary) { return .None }
+    } else if !is_same_file(command, binary) { return .None }
+    .Some(Legacy { command: command.clone(), binary, version })
+}

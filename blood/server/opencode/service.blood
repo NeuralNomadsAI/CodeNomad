@@ -1,0 +1,104 @@
+/// What the user asks of the shared OpenCode: start it, start it again, or read its configuration again.
+namespace cn.server.opencode
+
+const RELOAD_MS: u64 = 30_000
+const MOVED: str = "OpenCode connection changed during reload"
+
+@derive(Copy, Eq)
+pub enum Action { Start, Restart, Reload }
+
+/// The action under way, and how the last ones ended, for the requests that wait with it.
+struct Activation { ids: u64, running: Option<(u64, str, Action)>, ended: Vec<(u64, Result<str, str>)> }
+
+/// Absent when `body` is not one: nothing or `null` starts OpenCode.
+fn action_of(body: std.json.Value) -> Option<Action> {
+    if body.is_null() { return .Some(.Start) }
+    if !body.is_object() { return .None }
+    let restart = false
+    let reload = false
+    for k in cn.server.settings.keys_of(body) {
+        let on: bool = cn.server.settings.at(body, k).as_bool() ?? return .None
+        if k == "restart" { restart = on } else if k == "reload" { reload = on } else { return .None }
+    }
+    if restart && reload { return .None }
+    .Some(if reload { Action.Reload } else if restart { Action.Restart } else { Action.Start })
+}
+
+/// One action at a time. The same one asked twice runs once, for both.
+pub fn Connection.act(c: Connection, action: Action) -> Result<str, str> needs { cn.server.Machine } {
+    let binary = c.selected().path
+    let (id, mine) = c.activation.with({ mut a => match a.running {
+        .Some(r) => if r.1 == binary && r.2 == action { (r.0, false) } else { (0u64, false) }
+        .None => {
+            a.ids += 1
+            a.running = .Some((a.ids, binary.clone(), action))
+            (a.ids, true)
+        }
+    } })
+    if id == 0 { return .Err("Another OpenCode service action is in progress") }
+    if mine {
+        let done: Result<str, str> = match try c.activate(binary, action) { .Ok(s) => .Ok(s.clone()), .Err(x) => .Err(x.text()) }
+        c.activation.with({ mut a =>
+            a.running = .None
+            a.ended.push((id, done.clone()))
+            if a.ended.len() > 8 { let _ = try a.ended.remove(0) }
+        })
+        return done
+    }
+    loop {
+        std.sys.Clock.sleep(std.time.millis(20))
+        let done: Option<Result<str, str>> = c.activation.with({ mut a =>
+            for e in a.ended { if e.0 == id { return .Some(e.1.clone()) } }
+            .None
+        })
+        if done is .Some(d) { return d }
+    }
+}
+
+fn Connection.must_still_name(c: Connection, binary: str) needs { cn.server.Machine } fails { Refusal } {
+    if c.selected().path != binary { fail failed("OpenCode selection changed during activation") }
+    if is_wsl(binary) { fail failed("WSL OpenCode is not supported by this backend") }
+}
+
+fn in_time() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + TIMEOUT_NS }
+
+fn Connection.activate(c: Connection, binary: str, action: Action) -> str needs { cn.server.Machine } fails { Refusal } {
+    let cli = Cli { binary: binary.clone() }
+    let probe = c.host.probe(binary)
+    if !probe.valid { fail failed(if probe.error.is_empty() { "Unable to read OpenCode version" } else { probe.error }) }
+    let version = probe.version ?? "unknown"
+    let generation = c.generation()
+    let before: Option<cn.server.opencode_wire.Endpoint> = c.host.discover(cli, in_time())?
+    let restart = action is .Restart
+    if (before.is_none() || restart) && below_minimum(version) { fail Refusal.Unsupported { actual: version, reason: "native_contract" } }
+    if restart { if before is .Some(e) { if !can_replace(version, e.version) { fail failed("The selected OpenCode executable cannot safely replace the running daemon") } } }
+    c.must_still_name(binary)?
+
+    if action is .Reload {
+        let .Some(e) = before else { fail failed("OpenCode configuration reload unavailable") }
+        let can = inspect(e)?
+        if !can.reload { fail failed("OpenCode does not expose configuration reload") }
+        // Found again, without losing the connection nor allowing a start.
+        let again: Option<cn.server.opencode_wire.Endpoint> = c.host.discover(cli, in_time())?
+        c.must_still_name(binary)?
+        if c.binary() != binary || again != Option.Some(e.clone()) { fail failed(MOVED) }
+        let current = c.link()
+        let attached = match current { .Some(l) => l.e == e, .None => false }
+        if !attached && !c.attach(generation, 0, e, can) { fail failed(MOVED) }
+        let .Some(link) = c.link() else { fail failed(MOVED) }
+        if link.e != e { fail failed(MOVED) }
+        // For all of OpenCode: it cancels the Forms and permissions that wait.
+        let r = e.fetch(cn.server.opencode_wire.json_call(.Post, "/api/location/reload", "").within(RELOAD_MS), OUTPUT) catch { _ => fail failed("OpenCode configuration reload failed") }
+        if !r.ok() { fail failed("OpenCode configuration reload failed (HTTP ${r.status})") }
+        if !c.is_current(link.id) { fail failed(MOVED) }
+        c.must_still_name(binary)?
+        return c.status(c.plan(false), .None, false)
+    }
+    // Read before anything stops.
+    let env = c.host.daemon_environment()?
+    let e = if restart && before.is_some() { c.host.restart(cli, env, in_time())? } else { c.host.ensure(cli, env, in_time())? }
+    let _ = inspect(e)?
+    c.must_still_name(binary)?
+    let _ = c.reconnect(binary, in_time())?
+    c.status(c.plan(false), .None, false)
+}

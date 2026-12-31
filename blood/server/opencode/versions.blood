@@ -1,0 +1,128 @@
+/// What an OpenCode command is: the version it reports, and whether it has the service this server needs.
+namespace cn.server.opencode
+
+pub const RECOMMENDED_VERSION: str = "2.7.0"
+const PROBE_NS: u64 = 5_000_000_000
+
+/// How a short command ended: its exit code, or the `error` that kept it from one.
+struct Short { code: Option<u8> = .None, error: str = "", missing: bool = false, stdout: str = "", stderr: str = "" }
+
+fn Host.short(h: Host, binary: str, args: Vec<str>, timeout: u64) -> Short needs { std.sys.Process, std.sys.Fs } {
+    let cmd = h.command(binary, args) catch { r => return Short { error: r.text() } }
+    let r = h.execute(move cmd, timeout, false)
+    if r.code.is_some() { return Short { code: r.code, stdout: r.stdout, stderr: r.stderr } }
+    let at = if r.why.starts_with("code ") { (r.why.find(": ") ?? 0) + 2 } else { 0 }
+    Short { error: r.why[at..r.why.len()].clone(), missing: r.why.starts_with("code ENOENT") }
+}
+
+/// The answer of a `--version`; without a version when it printed nothing.
+pub struct Probe { pub valid: bool = false, pub version: Option<str> = .None, pub error: str = "", pub missing: bool = false }
+
+pub fn Host.probe(h: Host, binary: str) -> Probe needs { std.sys.Process, std.sys.Fs } {
+    if std.os.windows() && (binary.contains("\"") || binary.contains("\r") || binary.contains("\n")) {
+        return Probe { error: "The configured OpenCode binary path is invalid" }
+    }
+    parse_version(h.short(binary, ["--version"], PROBE_NS))
+}
+
+fn first_line(text: str) -> str {
+    for l in text.split("\n") { if !l.trim().is_empty() { return l.trim() } }
+    ""
+}
+
+fn parse_version(s: Short) -> Probe {
+    if !s.error.is_empty() { return Probe { error: s.error.clone(), missing: s.missing } }
+    if s.code != Option.Some(0u8) {
+        let code = match s.code { .Some(c) => "$c", .None => "null" }
+        let said = if s.stderr.trim().is_empty() { s.stdout.trim() } else { s.stderr.trim() }
+        return Probe { error: if said.is_empty() { "Exited with code $code" } else { "Exited with code $code: $said" } }
+    }
+    let line = first_line(s.stdout)
+    if line.is_empty() { line = first_line(s.stderr) }
+    Probe { valid: true, version: if line.is_empty() { .None } else { .Some(bare_version(line)) } }
+}
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Without the program's name nor the `v` of a number.
+fn bare_version(line: str) -> str {
+    let rest = line.clone()
+    if line.lower().starts_with("opencode") {
+        let after = line[8..line.len()].clone()
+        if after.starts_with("2") { after = after[1..after.len()].clone() }
+        if after.trim_start() != after { rest = after.trim_start() }
+    }
+    if rest.starts_with("v") || rest.starts_with("V") {
+        let i = 1u64
+        while i < rest.len() && is_digit(rest.byte(i)) { i += 1 }
+        if i > 1 && i < rest.len() && rest.byte(i) == '.' { return rest[1..rest.len()].clone() }
+    }
+    rest
+}
+
+const BETA: str = "0.0.0-beta-"
+
+/// A plain release or a V2 beta: the versions this server can order.
+pub fn is_comparable(version: str) -> bool {
+    if version.starts_with(BETA) { return version.len() > BETA.len() && all_bytes(version[BETA.len()..version.len()], { b => is_digit(b) }) }
+    is_exact(version)
+}
+
+/// `major.minor.patch` and nothing else.
+pub fn is_exact(version: str) -> bool { !version.contains("+") && release(version).is_some() }
+
+/// Whether `a` comes after `b`, for comparable versions.
+pub fn is_newer(a: str, b: str) -> bool {
+    if a.starts_with(BETA) && b.starts_with(BETA) {
+        return (std.num.parse_u64(a[BETA.len()..a.len()]) ?? 0) > (std.num.parse_u64(b[BETA.len()..b.len()]) ?? 0)
+    }
+    let x: Vec<u64> = release(if a.starts_with(BETA) { "0.0.0" } else { a.clone() }) ?? return false
+    let y: Vec<u64> = release(if b.starts_with(BETA) { "0.0.0" } else { b.clone() }) ?? return false
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    !a.starts_with(BETA) && b.starts_with(BETA)
+}
+
+/// Troubleshooting may start the same release again; never an older or unknown one.
+pub fn can_replace(installed: str, running: str) -> bool { is_comparable(installed) && is_comparable(running) && !is_newer(running, installed) }
+
+/// The help of the `service` commands, with `start`, `status` and `get`.
+fn is_service_help(stdout: str, stderr: str) -> bool {
+    let named = false
+    let section = 0u64
+    let listed: Vec<str> = []
+    for line in plain(stdout, stderr).split("\n") {
+        let w = words(line)
+        let ours = w.len() > 1 && (w[0] == "opencode" || w[0] == "opencode2") && w[1] == "service"
+        if ours { named = true }
+        if w == ["subcommands"] || w == ["commands:"] { section += 1; continue }
+        if section != 1 || w.is_empty() { continue }
+        if !ours { listed.push(w[0].clone()) } else if w.len() > 2 { listed.push(w[2].clone()) }
+    }
+    named && ["start", "status", "get"].all({ c => listed.contains(c) })
+}
+
+/// Whether `binary` is an OpenCode 2, as `POST /api/storage/binaries/validate` answers. Starts nothing.
+pub fn Host.validate(h: Host, binary: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let out = cn.server.settings.obj()
+    let no = cn.server.settings.jbool(false)
+    if binary.is_empty() { return "{\"error\":\"Missing binary path\",\"valid\":false}" }
+    let probe = h.probe(binary)
+    if !probe.valid { return "{\"error\":${std.json.encode(probe.error)},\"valid\":false}" }
+    let help = h.short(binary, ["service", "--help"], PROBE_NS)
+    let valid = false
+    if !help.error.is_empty() {
+        cn.server.settings.put(mut out, "error", cn.server.settings.jstr(help.error))
+    } else if lacks_service(help.stdout, help.stderr) {
+        cn.server.settings.put(mut out, "errorCode", cn.server.settings.jstr("opencode_v2_required"))
+    } else if help.code == Option.Some(0u8) {
+        valid = is_service_help(help.stdout, help.stderr)
+    } else {
+        let said = if help.stderr.trim().is_empty() { help.stdout.trim() } else { help.stderr.trim() }
+        let code = match help.code { .Some(c) => "$c", .None => "null" }
+        let detail = if said.is_empty() { "" } else { ": ${clip(said)}" }
+        cn.server.settings.put(mut out, "error", cn.server.settings.jstr("OpenCode service probe exited with code $code$detail"))
+    }
+    cn.server.settings.put(mut out, "valid", if valid { cn.server.settings.jbool(true) } else { no })
+    if probe.version is .Some(v) { cn.server.settings.put(mut out, "version", cn.server.settings.jstr(v)) }
+    out.encode()
+}
