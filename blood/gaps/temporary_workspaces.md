@@ -1,0 +1,2 @@
+- Routes are not served: the HTTP core must parse the bodies, implement `Sessions`, run `discard` detached from its caller, keep one `State` and broadcast `State.changed`.
+- Linux bind mounts below a folder are only detected through `/proc/self/mountinfo` and device numbers; macOS through device numbers only.

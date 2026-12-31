@@ -1,0 +1,517 @@
+// `temporary_workspaces/handlers.rs` and `sessions.rs`: create, abandon, keep and discard.
+// Nothing is deleted before every refusal has been checked. The HTTP core maps the routes,
+// implements `Sessions`, runs a discard detached from its caller and drains the outbox.
+namespace cn.server.temporary_workspaces
+
+const MAX_SESSION_PAGES: u64 = 1000
+const REMOVE_RETRIES: u64 = 5
+const REMOVE_RETRY_NS: i64 = 200_000_000
+const DRAIN_STEP_NS: i64 = 10_000_000
+const DRAIN_STEPS: u64 = 3000
+
+/// What the flows share, under one lock: the folders, the tabs and the deletion fence.
+pub struct State {
+    pub registry: Registry
+    pub tabs: cn.server.workspaces.Store
+    pub fence: cn.server.worktrees.FenceState
+    /// Folder lists to broadcast as `workspace.temporaryChanged`.
+    pub changed: Vec<Vec<str>> = []
+}
+
+/// A refusal as the wire answers it: `{"error": code, "message"}`, or `{"error": message}`.
+pub struct Denied {
+    pub status: u64
+    pub code: str
+    pub message: str
+}
+
+priv fn denied(status: u64, code: str, message: str) -> Denied {
+    Denied { status, code: code.clone(), message: message.clone() }
+}
+priv fn server_error(status: u64, message: str) -> Denied { denied(status, "", message) }
+priv fn upstream() -> Denied { server_error(502, "OpenCode request failed") }
+priv fn not_temporary(what: str) -> Denied {
+    denied(400, "temporary_not_temporary", "This $what is not temporary")
+}
+priv fn open_elsewhere(message: str) -> Denied { denied(409, "temporary_open_elsewhere", message) }
+priv fn not_empty() -> Denied { denied(409, "temporary_not_empty", "This temporary folder is not empty") }
+priv fn swapped() -> Denied { server_error(409, "Temporary workspace folder identity changed") }
+
+/// What discarding a folder asks of OpenCode.
+pub service Sessions {
+    /// `GET /api/session` with `query`; `.None` on a failed or non-success answer.
+    fn page(query: Vec<(str, str)>) -> Option<std.json.Value>;
+    /// `GET /api/session/active`, same contract.
+    fn active() -> Option<std.json.Value>;
+    /// The session is an ordinary conversation at its location; else the status and message.
+    fn refusal(session: std.json.Value) -> Option<(u64, str)>;
+    /// `DELETE /api/session/{id}`: true once removed, or reported already gone for that ID.
+    fn remove(id: str) -> bool;
+}
+
+/// `POST /api/workspaces/temporary`: a new empty folder, registered before it is returned.
+pub fn create(state: std.sync.Shared<std.sync.Mutex<State>>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Denied } {
+    let (root, verified) = std.sync.Shared.with_mutex(state, { mut s =>
+        (s.registry.root.clone(), (try s.registry.verify_root()).is_ok())
+    })
+    if !verified { fail server_error(500, "Temporary workspaces root handle resolved outside expected directory") }
+    let name = create_unique_folder(root)?
+    let folder = join(root, name)
+    let found = (try entry(folder)).ok() ?? .Missing
+    let .Directory(id) = found else { fail server_error(500, "Failed to verify created folder") }
+    let added = std.sync.Shared.with_mutex(state, { mut s =>
+        if (try s.registry.add(folder, id)).is_ok() {
+            s.changed.push(s.registry.list())
+            true
+        } else {
+            false
+        }
+    })
+    if !added {
+        // Only if still empty.
+        let _ = try std.sys.Fs.remove(folder)
+        fail server_error(500, "Failed to persist temporary registry")
+    }
+    folder
+}
+
+pub fn create_unique_folder(root: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Denied } {
+    let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S")
+    for _ in 0..16 {
+        let bytes = std.sys.Random.bytes(4) catch { _ => fail server_error(500, "Secure random source unavailable") }
+        let name = "$stamp-${std.enc.hex_str(bytes)}"
+        let made = try std.sys.Fs.create_dir(join(root, name))
+        match made {
+            .Ok(_) => return name,
+            .Err(e) => if !(e.kind is .Exists) { fail server_error(500, "Failed to create temporary folder") },
+        }
+    }
+    fail server_error(500, "Failed to allocate unique temporary workspace folder")
+}
+
+priv struct Held {
+    folder: str
+    name: str
+    key: str
+}
+
+/// Takes the folder's write queue; `.None` while another change of it is running.
+priv fn try_hold(mut s: State, folder: str, what: str) -> Option<Held> fails { Denied } {
+    let .Some(folder) = s.registry.lookup(folder) else { fail not_temporary(what) }
+    let .Some(name) = s.registry.child_name(folder) else { fail not_temporary(what) }
+    let key = folder_lock_key(folder)
+    if !s.fence.try_lock(key) { return .None }
+    .Some(Held { folder, name, key })
+}
+
+priv fn wait() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: DRAIN_STEP_NS }) }
+
+/// The temporary workspace `id` and the location OpenCode knows it by.
+priv fn temporary_tab(s: State, id: str) -> (str, str) fails { Denied } {
+    let .Some(at) = s.tabs.index(id) else { fail denied(404, "temporary_not_found", "Workspace not found") }
+    let path = s.tabs.workspaces[at].path.clone()
+    let .Some(folder) = s.registry.lookup(path) else { fail not_temporary("workspace") }
+    if !s.tabs.workspaces[at].temporary { fail not_temporary("workspace") }
+    let service = folder.clone()
+    if s.tabs.workspaces[at].location.get_view("directory") is .Some(directory) {
+        if directory.as_str() is .Some(text) { service = text }
+    }
+    (folder, service)
+}
+
+priv fn open_in_other_tab(s: State, id: str, folder: str) -> bool {
+    s.tabs.workspaces.any({ w => w.id != id && within(folder, w.path) })
+}
+
+/// `POST /api/workspaces/{id}/keep`: the folder stays, it only stops being temporary.
+pub fn keep(state: std.sync.Shared<std.sync.Mutex<State>>, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Denied } {
+    loop {
+        let outcome: Result<bool, Denied> = std.sync.Shared.with_mutex(state, { mut s => try keep_locked(mut s, id) })
+        if outcome? { break }
+        wait()
+    }
+}
+
+priv fn keep_locked(mut s: State, id: str) -> bool needs { std.sys.Fs } fails { Denied } {
+    let (folder, _) = temporary_tab(s, id)?
+    let .Some(held) = try_hold(mut s, folder, "workspace")? else { return false }
+    defer s.fence.unlock(held.key)
+    s.registry.delete(held.folder) catch {
+        _ => fail server_error(500, "Failed to save temporary workspaces")
+    }
+    let folder_id = host_identity(held.folder)
+    for i in 0..s.tabs.workspaces.len() {
+        if host_identity(s.tabs.workspaces[i].path) == folder_id { s.tabs.workspaces[i].temporary = false }
+    }
+    s.changed.push(s.registry.list())
+    true
+}
+
+/// Blocks writes under `folders` and waits for the admitted ones, 30 s at most.
+priv fn block(state: std.sync.Shared<std.sync.Mutex<State>>, folders: Vec<str>) -> cn.server.worktrees.Blocked needs { std.sys.Clock } fails { Denied } {
+    let blocked = std.sync.Shared.with_mutex(state, { mut s => s.fence.block(folders.clone()) })
+    for _ in 0..DRAIN_STEPS {
+        if std.sync.Shared.with_mutex(state, { mut s => s.fence.drained(blocked) }) { return blocked }
+        std.sys.Clock.sleep(std.time.Duration { ns: DRAIN_STEP_NS })
+    }
+    std.sync.Shared.with_mutex(state, { mut s => s.fence.unblock(move blocked) })
+    fail server_error(502, "Timed out waiting for worktree mutations to finish")
+}
+
+/// The registered folder, only if it is empty.
+priv fn remove_empty(mut s: State, held: Held) needs { std.sys.Fs, std.os.Libc } fails { Denied } {
+    s.registry.verify_root() catch {
+        _ => fail server_error(500, "Temporary workspaces root handle resolved outside expected directory")
+    }
+    let expected = s.registry.identity_of(held.folder)
+    try { remove_dir(s.registry.root, held.name, expected, s.registry.scope, false)? } catch {
+        Changed {} => fail swapped(),
+        std.sys.IoError { kind: .NotFound, .. } => {}
+        std.sys.IoError { kind: .NotEmpty, .. } => fail not_empty(),
+        std.sys.IoError { .. } => fail server_error(500, "Failed to remove temporary folder"),
+    }
+}
+
+priv fn forget(mut s: State, folder: str) needs { std.sys.Fs } fails { Denied } {
+    s.registry.delete(folder) catch {
+        _ => fail denied(500, "temporary_not_found", "Failed to persist temporary registry")
+    }
+    s.changed.push(s.registry.list())
+}
+
+/// `POST /api/workspaces/temporary/abandon`: an unused, empty folder nobody has open.
+pub fn abandon(state: std.sync.Shared<std.sync.Mutex<State>>, path: str, request_id: Option<str>, now_ms: u64)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { Denied } {
+    let held = loop {
+        let attempt: Result<Option<Held>, Denied> = std.sync.Shared.with_mutex(state, { mut s =>
+            try try_hold(mut s, path, "folder")
+        })
+        if attempt? is .Some(held) { break held }
+        wait()
+    }
+    defer std.sync.Shared.with_mutex(state, { mut s => s.fence.unlock(held.key) })
+    if request_id is .Some(key) { std.sync.Shared.with_mutex(state, { mut s => s.tabs.cancel(key, now_ms) }) }
+    let fenced = cn.server.worktrees.worktree_identity(held.folder)
+    let blocked = block(state, [fenced.clone()])?
+    let outcome: Result<(), Denied> = std.sync.Shared.with_mutex(state, { mut s =>
+        try abandon_locked(mut s, held, fenced)
+    })
+    std.sync.Shared.with_mutex(state, { mut s => s.fence.unblock(move blocked) })
+    outcome?
+}
+
+priv fn abandon_locked(mut s: State, held: Held, fenced: str) needs { std.sys.Fs, std.os.Libc } fails { Denied } {
+    let busy = "This temporary folder is open in a tab"
+    if s.tabs.workspaces.any({ w => within(held.folder, w.path) }) { fail open_elsewhere(busy) }
+    let .Some(reserved) = s.fence.reserve_deletion_root(fenced) else { fail open_elsewhere(busy) }
+    defer s.fence.release_deletion_root(reserved)
+    remove_empty(mut s, held)?
+    forget(mut s, held.folder)?
+}
+
+/// `DiscardSchema`: close the tab, delete its conversations and the folder. `only_if_empty`
+/// refuses both files and conversations.
+pub fn discard(state: std.sync.Shared<std.sync.Mutex<State>>, id: str, only_if_empty: bool)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, Sessions } fails { Denied } {
+    let (held, service) = loop {
+        let attempt: Result<Option<(Held, str)>, Denied> = std.sync.Shared.with_mutex(state, { mut s =>
+            try claim(mut s, id)
+        })
+        if attempt? is .Some(found) { break found }
+        wait()
+    }
+    defer std.sync.Shared.with_mutex(state, { mut s => s.fence.unlock(held.key) })
+    let fenced = cn.server.worktrees.worktree_identity(held.folder)
+    let paths: Vec<str> = [fenced.clone()]
+    let service_fence = cn.server.worktrees.worktree_identity(service)
+    if service_fence != fenced { paths.push(service_fence) }
+    let blocked = block(state, paths)?
+    let outcome = try discard_blocked(state, id, held, service, fenced, only_if_empty)
+    std.sync.Shared.with_mutex(state, { mut s => s.fence.unblock(move blocked) })
+    outcome?
+}
+
+priv fn claim(mut s: State, id: str) -> Option<(Held, str)> fails { Denied } {
+    let (folder, service) = temporary_tab(s, id)?
+    let .Some(held) = try_hold(mut s, folder, "workspace")? else { return .None }
+    if open_in_other_tab(s, id, held.folder) {
+        s.fence.unlock(held.key)
+        fail open_elsewhere("This temporary folder is open in another tab")
+    }
+    .Some((held, service))
+}
+
+priv fn discard_blocked(state: std.sync.Shared<std.sync.Mutex<State>>, id: str, held: Held, service: str, fenced: str, only_if_empty: bool)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, Sessions } fails { Denied } {
+    // Under the fence, before OpenCode is asked anything.
+    let checked: Result<bool, Denied> = std.sync.Shared.with_mutex(state, { mut s =>
+        try inspect(mut s, id, held, only_if_empty)
+    })
+    checked?
+
+    let inventory = list_sessions(service)?
+    if only_if_empty && !inventory.inside.is_empty() {
+        fail denied(409, "temporary_has_conversations", "This temporary instance has conversations")
+    }
+    let active = active_sessions()?
+    for session in inventory.inside { check_idle(session, active)? }
+    for session in inventory.outside { check_idle(session, active)? }
+    for session in inventory.inside { check_ordinary(session)? }
+    for session in inventory.outside { check_ordinary(session)? }
+    if !inventory.outside.is_empty() {
+        fail open_elsewhere("A conversation in this temporary instance has linked conversations in another folder")
+    }
+
+    // The root is reserved before anything irreversible, so no new tab opens under it.
+    let reserved: Result<str, Denied> = std.sync.Shared.with_mutex(state, { mut s => try reserve(mut s, id, held, fenced) })
+    let reserved = reserved?
+    defer std.sync.Shared.with_mutex(state, { mut s => s.fence.release_deletion_root(reserved) })
+
+    if only_if_empty {
+        let closed: Result<(), Denied> = std.sync.Shared.with_mutex(state, { mut s =>
+            try discard_empty(mut s, id, held)
+        })
+        closed?
+        return
+    }
+    // A replaced or mounted folder fails before a conversation or the tab is lost.
+    let verified: Result<(), Denied> = std.sync.Shared.with_mutex(state, { mut s => try verify_folder(s, held) })
+    verified?
+    for session in deepest_first(inventory.inside) {
+        if !Sessions.remove(text(session, "id")) { fail upstream() }
+    }
+    let (root, scope, expected) = std.sync.Shared.with_mutex(state, { mut s =>
+        (s.registry.root.clone(), s.registry.scope.clone(), s.registry.identity_of(held.folder))
+    })
+    remove_contents(root, held.name, expected, scope)?
+    let done: Result<(), Denied> = std.sync.Shared.with_mutex(state, { mut s => try close_tab(mut s, id, held) })
+    done?
+}
+
+/// True when the folder holds nothing or need not.
+priv fn inspect(mut s: State, id: str, held: Held, only_if_empty: bool) -> bool needs { std.sys.Fs }
+    fails { Denied } {
+    let _ = temporary_tab(s, id)?
+    if open_in_other_tab(s, id, held.folder) { fail open_elsewhere("This temporary folder is open in another tab") }
+    if only_if_empty {
+        let present: Option<Option<DirIdentity>> = try verified(held.folder, s.registry.identity_of(held.folder), s.registry.scope)
+        let .Some(present) = present else { fail swapped() }
+        if present.is_some() {
+            let .Ok(empty) = try is_empty(held.folder) else {
+                fail server_error(500, "Failed to inspect temporary folder")
+            }
+            if !empty { fail not_empty() }
+        }
+    }
+    true
+}
+
+priv fn reserve(mut s: State, id: str, held: Held, fenced: str) -> str fails { Denied } {
+    if s.tabs.index(id).is_none() { fail denied(404, "temporary_not_found", "Workspace not found") }
+    let busy = "This temporary folder is open in another tab"
+    if open_in_other_tab(s, id, held.folder) { fail open_elsewhere(busy) }
+    let .Some(reserved) = s.fence.reserve_deletion_root(fenced) else { fail open_elsewhere(busy) }
+    reserved
+}
+
+priv fn discard_empty(mut s: State, id: str, held: Held) needs { std.sys.Fs, std.os.Libc } fails { Denied } {
+    remove_empty(mut s, held)?
+    if s.tabs.index(id) is .Some(at) { s.tabs.remove(at, false) }
+    forget(mut s, held.folder)?
+}
+
+priv fn verify_folder(s: State, held: Held) needs { std.sys.Fs } fails { Denied } {
+    let expected = s.registry.identity_of(held.folder)
+    let present: Option<Option<DirIdentity>> = try verified(held.folder, expected, s.registry.scope)
+    let .Some(present) = present else { fail swapped() }
+    let .Some(found) = present else { return }
+    let .Ok(same) = try same_mount_tree(held.folder, found) else {
+        fail server_error(500, "Failed to inspect temporary folder")
+    }
+    if !same { fail swapped() }
+}
+
+/// A failed removal leaves the tab and the registration in place for a retry.
+priv fn remove_contents(root: str, name: str, expected: Option<DirIdentity>, scope: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { Denied } {
+    for attempt in 0..=REMOVE_RETRIES {
+        try {
+            remove_dir(root, name, expected, scope, true)?
+            return
+        } catch {
+            Changed {} => fail swapped(),
+            std.sys.IoError { kind: .NotFound, .. } => return,
+            std.sys.IoError { .. } => {
+                if attempt < REMOVE_RETRIES { std.sys.Clock.sleep(std.time.Duration { ns: REMOVE_RETRY_NS }) }
+            }
+        }
+    }
+    fail server_error(500, "Failed to remove temporary folder")
+}
+
+priv fn close_tab(mut s: State, id: str, held: Held) needs { std.sys.Fs } fails { Denied } {
+    if s.tabs.index(id) is .Some(at) { s.tabs.remove(at, false) }
+    forget(mut s, held.folder)?
+}
+
+pub struct Found {
+    pub inside: Vec<std.json.Value>
+    pub outside: Vec<std.json.Value>
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(found) { return found.as_str() ?? "".clone() }
+    "".clone()
+}
+
+priv fn directory_of(session: std.json.Value) -> Option<str> {
+    let .Some(location) = session.get_view("location") else { return .None }
+    let .Some(directory) = location.get_view("directory") else { return .None }
+    directory.as_str()
+}
+
+priv fn inside(folder: str, session: std.json.Value) -> bool {
+    match directory_of(session) {
+        .Some(directory) => within(folder, directory),
+        .None => false,
+    }
+}
+
+/// `^ses[A-Za-z0-9_-]{0,253}$`, the session IDs OpenCode issues.
+priv fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 256 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+/// Every page of `GET /api/session`, oldest first so a concurrent update cannot skip a row.
+priv fn pages(parent: Option<str>) -> Vec<std.json.Value> needs { Sessions } fails { Denied } {
+    let rows: Vec<std.json.Value> = []
+    let ids = std.Set.new<str>()
+    let cursors = std.Set.new<str>()
+    let cursor: Option<str> = .None
+    for _ in 0..MAX_SESSION_PAGES {
+        let query: Vec<(str, str)> = []
+        match cursor {
+            .Some(next) => query.push(("cursor".clone(), next.clone())),
+            .None => {
+                if parent is .Some(id) { query.push(("parentID".clone(), id.clone())) }
+                query.push(("order".clone(), "asc".clone()))
+            }
+        }
+        query.push(("limit".clone(), "200".clone()))
+        let .Some(page) = Sessions.page(query) else { fail upstream() }
+        let .Some(data) = page.get_view("data") else { fail upstream() }
+        let .Some(links) = page.get_view("cursor") else { fail upstream() }
+        if !data.is_array() || !links.is_object() { fail upstream() }
+        for i in 0..data.len() {
+            let .Some(row) = data.at_view(i) else { fail upstream() }
+            let row = row.to_owned()
+            let id = text(row, "id")
+            if !valid_id(id) || directory_of(row).is_none() { fail upstream() }
+            if ids.insert(id) { rows.push(row) }
+        }
+        let next = links.get_view("next")
+        let .Some(next) = next else { return rows }
+        if next.is_null() { return rows }
+        let next = next.as_str() ?? "".clone()
+        if data.len() == 0 || next.is_empty() || next.len() > 8192 || !cursors.insert(next.clone()) {
+            fail upstream()
+        }
+        cursor = .Some(next)
+    }
+    fail server_error(500, "Session listing exceeded pagination limit")
+}
+
+/// The conversations under `folder`, and their descendants elsewhere. Children are also asked by
+/// parent: one moved out whose update shifted across page boundaries is still found.
+pub fn list_sessions(folder: str) -> Found needs { Sessions } fails { Denied } {
+    let all = pages(.None)?
+    let seen = std.Set.new<str>()
+    let expanded = std.Set.new<str>()
+    let queue: Vec<str> = []
+    for row in all {
+        let _ = seen.insert(text(row, "id"))
+        if inside(folder, row) {
+            let id = text(row, "id")
+            if expanded.insert(id.clone()) { queue.push(id) }
+        }
+    }
+    while (try queue.pop()).ok() is .Some(parent) {
+        for child in pages(.Some(parent))? {
+            let id = text(child, "id")
+            if seen.insert(id.clone()) { all.push(child.clone()) }
+            if expanded.insert(id.clone()) { queue.push(id) }
+        }
+    }
+    partition(all, folder)
+}
+
+priv fn partition(all: Vec<std.json.Value>, folder: str) -> Found {
+    let within_folder = std.Set.new<str>()
+    let linked = std.Set.new<str>()
+    for row in all {
+        if inside(folder, row) {
+            let _ = within_folder.insert(text(row, "id"))
+            let _ = linked.insert(text(row, "id"))
+        }
+    }
+    // Descendants of an inside conversation, whatever the listing order.
+    let grew = true
+    while grew {
+        grew = false
+        for row in all {
+            if linked.contains(text(row, "parentID")) && linked.insert(text(row, "id")) { grew = true }
+        }
+    }
+    let found = Found { inside: [], outside: [] }
+    for row in all {
+        let id = text(row, "id")
+        if within_folder.contains(id) {
+            found.inside.push(row.clone())
+        } else if linked.contains(id) {
+            found.outside.push(row.clone())
+        }
+    }
+    found
+}
+
+priv fn active_sessions() -> std.json.Value needs { Sessions } fails { Denied } {
+    let .Some(body) = Sessions.active() else { fail upstream() }
+    let .Some(data) = body.get_view("data") else { fail upstream() }
+    if !data.is_object() { fail upstream() }
+    data.to_owned()
+}
+
+priv fn check_idle(session: std.json.Value, active: std.json.Value) fails { Denied } {
+    if active.get_view(text(session, "id")).is_some() {
+        fail denied(409, "temporary_running", "A conversation is still running in this temporary instance")
+    }
+}
+
+priv fn check_ordinary(session: std.json.Value) needs { Sessions } fails { Denied } {
+    if Sessions.refusal(session) is .Some(refused) { fail server_error(refused.0, refused.1) }
+}
+
+/// Children before their parents.
+pub fn deepest_first(sessions: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let parents = Map.new<str, str>()
+    for s in sessions { parents.insert(text(s, "id"), text(s, "parentID")) }
+    let ranked: Vec<(u64, std.json.Value)> = []
+    for s in sessions {
+        let depth: u64 = 0
+        let parent = text(s, "parentID")
+        while depth < sessions.len() && parents.contains(parent) {
+            depth += 1
+            parent = parents.lookup(parent) ?? "".clone()
+        }
+        ranked.push((depth, s.clone()))
+    }
+    ranked.sort_by({ a, b => b.0.cmp(a.0) })
+    let out: Vec<std.json.Value> = []
+    for pair in ranked { out.push(pair.1.clone()) }
+    out
+}
