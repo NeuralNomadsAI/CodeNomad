@@ -1,0 +1,76 @@
+namespace cn.server.remote_control
+
+/// A relay that never leaves this process: `mode` 0 issues, 1 is unreachable, 2 holds a failed
+/// certificate until a new request is bound.
+priv layer FakeRelay(mode: u64, move bound: std.sync.Shared<std.sync.Mutex<u64>>): Relay {
+    fn create() -> CreatedTunnel fails { RelayError } {
+        if mode == 1 { fail RelayError { status: 0, tag: "Http", message: "down" } }
+        CreatedTunnel { id: "demo", hostname: "demo.test", token: "token" }
+    }
+    fn bind_certificate(_token: str, _id: str, _csr: str) fails { RelayError } {
+        bound.with_mutex { mut n => { n += 1 } }
+    }
+    fn certificate(_token: str, _id: str) -> CertificateState fails { RelayError } {
+        if mode == 1 { fail RelayError { status: 525, tag: "HttpError", message: "down" } }
+        if mode == 2 && (bound.with_mutex { mut n => n }) == 0 { return .Failed { reason: "expired order" } }
+        .Ready { certificate: "NEW", chain: "CHAIN", expiry: "2099-01-01T00:00:00Z" }
+    }
+}
+
+layer FakeRequests: CertificateRequests {
+    fn generate(hostname: str) -> KeyAndCsr fails { RelayError } {
+        KeyAndCsr { private_key: "KEY $hostname", csr: "CSR" }
+    }
+}
+
+fn old(expiry: str) -> Identity {
+    Identity {
+        id: "demo", hostname: "demo.test", token: "token", private_key: "key",
+        certificate: "OLD", chain: "", certificate_expiry: expiry.clone(),
+    }
+}
+
+test "a tunnel is created, renewed, issued again, or kept while the relay is down" {
+    let now = std.time.parse_rfc3339("2030-01-01T00:00:00Z")?
+    // (relay mode, saved expiry or none, certificate obtained or none, requests bound)
+    for (mode, saved, certificate, requests) in [
+        (0u64, "", "NEW", 1u64),
+        (0, "2099-01-01T00:00:00Z", "NEW", 0),
+        (2, "2099-01-01T00:00:00Z", "NEW", 1),
+        (1, "2099-01-01T00:00:00Z", "OLD", 0),
+        (1, "2020-01-01T00:00:00Z", "", 0),
+        (1, "", "", 0),
+    ] {
+        let bound = std.sync.Shared.new_mutex(0u64)
+        defer std.sync.Shared.release_mutex(move bound)
+        provide { std.sys.Host, cn.server.fs_util.Native, FakeRequests, FakeRelay(mode, bound.share()) } {
+            let dir = std.r#test.TempDir.new()?
+            let root = dir.path().clone()
+            defer std.r#test.TempDir.close(move dir)?
+            let storage = Storage { root: root.clone() }
+            if !saved.is_empty() { storage.save("default", old(saved))? }
+            let got = match move (try ensure(storage, "default", now)) {
+                .Ok(identity) => identity.certificate.clone(),
+                .Err(_) => "",
+            }
+            assert got == certificate
+            assert bound.with_mutex { mut n => n } == requests
+        }
+    }
+}
+
+test "the HTTP relay sends the token and reads each certificate state" {
+    let config = http.ClientStubConfig.empty().with_route(
+        http.StubRoute.text(.Get, .Any, 200, r#"{"id":"c","state":{"type":"ready","certificate":"C","chain":"H","expiry":"E"}}"#),
+    ).with_route(http.StubRoute.text(.Post, .Any, 400, r#"{"_tag":"CertificateInProgressError"}"#))
+    provide { std.sys.Host, http.Client.Stub(move config), HttpRelay("https://relay.test") } {
+        let state = Relay.certificate("secret", "abc")?
+        assert state is .Ready { .. }
+        let bound = try Relay.bind_certificate("secret", "abc", "CSR")
+        assert bound.is_err()
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2
+        assert requests[0].url == "https://relay.test/api/tunnel/abc/certificate"
+        assert requests[0].headers.get("Authorization") == .Some("Bearer secret")
+    }
+}

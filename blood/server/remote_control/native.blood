@@ -1,0 +1,12 @@
+/// The process questions the launch lease asks of the operating system.
+namespace cn.server.remote_control
+
+shareable extern service ProcessNative {
+    fn pid() -> u32 = "cn_pid"
+    fn pid_alive(pid: u32) -> i32 = "cn_pid_alive"
+}
+
+pub layer NativeProcesses: Processes needs { ProcessNative } {
+    fn own() -> u32 { ProcessNative.pid() }
+    fn alive(pid: u32) -> bool { ProcessNative.pid_alive(pid) != 0 }
+}

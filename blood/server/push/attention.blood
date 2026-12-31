@@ -1,0 +1,245 @@
+/// "Needs input" and "Session done" alerts from OpenCode events, with or without an open window.
+/// Only live events ring, so a restart or a reconnection never rings twice.
+///
+/// The server's event bridge calls `observe` (memory only), then a worker takes what is `due`,
+/// turns it into a `Notice` and rings.
+namespace cn.server.push
+
+/// The time an automatic answer or a queued message has to arrive before a phone rings.
+pub const GRACE_MS: u64 = 3000
+
+pub struct Place {
+    /// The open project that owns the folder.
+    pub workspace_id: Option<str>
+    /// That project's folder, or the conversation's own.
+    pub directory: str
+}
+
+/// What attention reads of the rest of the server.
+pub shareable service Conversations {
+    /// `data` of an OpenCode GET answered 200, bounded to 2 MiB and 10 s.
+    fn data(path: str) -> Option<std.json.Value>
+    /// `.None` when no open project owns `directory` and the server's scope does not hold it.
+    fn place(directory: str) -> Option<Place>
+}
+
+pub struct Pending {
+    pub kind: AlertKind
+    /// The permission request, or the session whose turn ended.
+    pub key: str
+    /// The asking session, or the event that ended the turn.
+    pub value: str
+    pub due_ms: u64
+}
+
+pub struct Waiting {
+    /// Unanswered permission requests: request ID to session ID.
+    priv permissions: Map<str, str>
+    /// Ended turns that no new turn replaced: session ID to event ID.
+    priv turns: Map<str, str>
+    priv queue: Vec<Pending>
+}
+
+pub fn Waiting.new() -> Waiting {
+    Waiting { permissions: Map.new<str, str>(), turns: Map.new<str, str>(), queue: [] }
+}
+
+pub fn Waiting.held(w: Waiting) -> u64 { w.permissions.len() + w.turns.len() }
+
+pub fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 514 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' { return false }
+    }
+    true
+}
+
+priv fn text(value: std.json.Value, key: str) -> Option<str> {
+    cn.server.direct.json_str(value, key)
+}
+
+priv fn forget(mut permissions: Map<str, str>, session: str) {
+    permissions.retain { _, asking => asking != session }
+}
+
+pub fn Waiting.observe(mut w: Waiting, event: std.json.Value, now_ms: u64) {
+    let data = cn.server.direct.json_at(event, "data")
+    let .Some(kind) = text(event, "type") else { return }
+    if kind == "server.connected" {
+        // Whatever ended while the connection was down went unseen.
+        w.permissions = Map.new<str, str>()
+        w.turns = Map.new<str, str>()
+        w.queue = []
+        return
+    }
+    if kind == "permission.replied" {
+        let _ = w.permissions.remove(text(data, "requestID") ?? (text(data, "id") ?? ""))
+        return
+    }
+    let .Some(session) = text(data, "sessionID") else { return }
+    if !valid_id(session) { return }
+    let due_ms = now_ms + GRACE_MS
+    match kind {
+        "permission.asked" => {
+            let id = text(data, "id") ?? (text(data, "permissionID") ?? "")
+            if !valid_id(id) { return }
+            // One pending entry per request.
+            if !w.permissions.contains(id) {
+                w.queue.push(Pending { kind: .NeedsInput, key: id.clone(), value: session.clone(), due_ms })
+            }
+            w.permissions.insert(move id, move session)
+        }
+        // The same ends of a turn as the desktop "session done" notification.
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            forget(mut w.permissions, session)
+            let done = kind != "session.execution.interrupted" || text(data, "reason") == .Some("inactivity")
+            match text(event, "id") {
+                .Some(turn) if done => {
+                    if (w.turns.get(session) ?? "") != turn {
+                        w.queue.push(Pending { kind: .SessionDone, key: session.clone(), value: turn.clone(), due_ms })
+                    }
+                    w.turns.insert(session.clone(), turn.clone())
+                }
+                _ => { let _ = w.turns.remove(session) }
+            }
+        }
+        "session.execution.started" | "session.step.started" | "session.retry.scheduled" | "session.compaction.started" => {
+            let _ = w.turns.remove(session)
+        }
+        "session.deleted" => {
+            forget(mut w.permissions, session)
+            let _ = w.turns.remove(session)
+        }
+        _ => {}
+    }
+}
+
+pub fn Waiting.waits(w: Waiting, pending: Pending) -> bool {
+    let found: str = if pending.kind == .SessionDone {
+        w.turns.get(pending.key) ?? ""
+    } else {
+        w.permissions.get(pending.key) ?? ""
+    }
+    found == pending.value
+}
+
+/// Forgets an alert once it is over, unless a newer one took its place.
+pub fn Waiting.release(mut w: Waiting, pending: Pending) {
+    if !w.waits(pending) { return }
+    if pending.kind == .SessionDone {
+        let _ = w.turns.remove(pending.key)
+    } else {
+        let _ = w.permissions.remove(pending.key)
+    }
+}
+
+pub fn Waiting.next_due(w: Waiting) -> Option<u64> {
+    if w.queue.is_empty() { .None } else { .Some(w.queue[0].due_ms) }
+}
+
+/// Takes the entries whose grace period elapsed and that still wait.
+pub fn Waiting.due(mut w: Waiting, now_ms: u64) -> Vec<Pending> {
+    let out: Vec<Pending> = []
+    while !w.queue.is_empty() && w.queue[0].due_ms <= now_ms {
+        let .Some(pending) = std.Vec.try_remove(mut w.queue, 0) else { break }
+        if w.waits(pending) { out.push(move pending) }
+    }
+    out
+}
+
+/// An alert ready to ring: the alert names nothing, its route names the conversation.
+pub struct Notice {
+    pub kind: AlertKind
+    /// What rings once.
+    pub event: str
+    /// The push service's `Topic`: one notification per conversation and kind.
+    pub tag: str
+    pub target: RouteTarget
+}
+
+priv fn record_of(session: str) -> Option<std.json.Value> needs { Conversations } {
+    let .Some(record) = Conversations.data("/api/session/$session") else { return .None }
+    if text(record, "id") != .Some(session.clone()) || cn.server.direct.is_carrier_session(session, record) {
+        return .None
+    }
+    .Some(move record)
+}
+
+/// The conversation a request belongs to: a subagent's is the one that started it, whose dock
+/// offers the approval.
+priv fn conversation(session: str) -> Option<std.json.Value> needs { Conversations } {
+    let id = session.clone()
+    for _ in 0..16u64 {
+        let .Some(record) = record_of(id) else { return .None }
+        match text(record, "parentID") {
+            .Some(parent) if valid_id(parent) => id = move parent,
+            _ => return .Some(move record),
+        }
+    }
+    .None
+}
+
+priv fn lists(rows: std.json.Value, id: str) -> bool {
+    if rows is .List { items } {
+        for item in items.view_of() {
+            if cn.server.direct.json_is(item, "id", id) { return true }
+        }
+    }
+    false
+}
+
+/// Checks with OpenCode, which owns the request and the turn, that the alert is still true.
+pub fn notice(pending: Pending) -> Option<Notice> needs { Conversations, Crypto } {
+    let (record, event) = if pending.kind == .SessionDone {
+        let .Some(active) = Conversations.data("/api/session/active") else { return .None }
+        if !active.is_object() || active.get_view(pending.key) is .Some(_) { return .None }
+        // A conversation, never a subagent, that OpenCode reports at rest.
+        let .Some(record) = record_of(pending.key) else { return .None }
+        if !cn.server.direct.json_at(record, "parentID").is_null() { return .None }
+        let time = cn.server.direct.json_at(record, "time")
+        let .Some(busy) = cn.server.direct.json_at(time, "busy").as_u64() else { return .None }
+        let .Some(idle) = cn.server.direct.json_at(time, "idle").as_u64() else { return .None }
+        if busy > idle { return .None }
+        (move record, "done:${pending.value}")
+    } else {
+        let .Some(record) = conversation(pending.value) else { return .None }
+        let .Some(rows) = Conversations.data("/api/session/${pending.value}/permission") else { return .None }
+        if !lists(rows, pending.key) { return .None }
+        (move record, "permission:${pending.key}")
+    }
+    let .Some(session) = text(record, "id") else { return .None }
+    let location = cn.server.direct.json_at(record, "location")
+    if location.get_view("workspaceID") is .Some(_) { return .None }
+    let .Some(directory) = text(location, "directory") else { return .None }
+    let .Some(place) = Conversations.place(directory) else { return .None }
+    let name = if pending.kind == .SessionDone { "SessionDone" } else { "NeedsInput" }
+    .Some(Notice {
+        kind: pending.kind,
+        event: move event,
+        tag: topic("$name:$session"),
+        target: RouteTarget {
+            kind: pending.kind,
+            thread_id: .None,
+            workspace_id: place.workspace_id.clone(),
+            session_id: .Some(move session),
+            directory: .Some(place.directory.clone()),
+        },
+    })
+}
+
+/// The alert of a newly published Direct message.
+pub fn direct_notice(thread_id: str, session_id: str, message_id: str) -> Notice needs { Crypto } {
+    Notice {
+        kind: .DirectMessage,
+        event: "direct:$thread_id:$message_id",
+        tag: topic("direct:$thread_id"),
+        target: RouteTarget {
+            kind: .DirectMessage,
+            thread_id: .Some(thread_id.clone()),
+            workspace_id: .None,
+            session_id: .Some(session_id.clone()),
+            directory: .None,
+        },
+    }
+}

@@ -1,0 +1,66 @@
+namespace cn.server.remote_control
+
+fn up(mut m: Manager, request: Option<str>) -> u64 {
+    let generation: u64 = 0
+    try {
+        if m.begin(request, false, 0)? is .Open { generation: g } { generation = g }
+    } catch {
+        _ => {}
+    }
+    let _ = m.opened(generation, "h.example", "https://h.example", "now")
+    generation
+}
+
+test "one start opens the tunnel and others wait or join it" {
+    let m = Manager.new()
+    assert m.snapshot(.None).state == "stopped"
+    assert m.begin(.Some("a"), false, 0)? == .Open { generation: 1 }
+    assert m.begin(.Some("b"), false, 0)? == .Wait { generation: 1 }
+    assert m.snapshot(.None).state == "connecting"
+    assert m.opened(1, "h.example", "https://h.example", "now")
+    assert m.begin(.None, false, 0)? == .Ready
+    assert m.connected_url(.Connected) == .Some("https://h.example")
+    assert m.connected_url(.Reconnecting) == .None
+    assert m.snapshot(.Some(.Reconnecting)).state == "reconnecting"
+    let fresh = Manager.new()
+    assert (try fresh.begin(.None, true, 0)) == .Err(.Disabled)
+}
+
+test "a stop fences the start in flight, and a late tunnel is closed" {
+    let m = Manager.new()
+    assert m.begin(.Some("a"), false, 0)? == .Open { generation: 1 }
+    // Cancelling someone else's start changes nothing.
+    assert m.stop(.Some("other"), 0)? is .Nothing
+    assert m.stop(.Some("a"), 0)? is .Close { .. }
+    assert !m.opened(1, "h.example", "https://h.example", "now")
+    assert m.snapshot(.None).state == "stopped"
+    // The cancelled request stays refused until the start timeout has passed.
+    assert (try m.begin(.Some("a"), false, START_TIMEOUT_MS - 1)).is_err()
+    assert (try m.begin(.Some("a"), false, START_TIMEOUT_MS)).is_ok()
+    // A late failure of the stopped start does not mark the new one.
+    m.failed(1, "late")
+    assert m.snapshot(.None).error == .None
+}
+
+test "failures and drops are reported, and shutdown admits nothing more" {
+    let m = Manager.new()
+    assert m.begin(.None, false, 0)? == .Open { generation: 1 }
+    m.failed(1, "relay refused")
+    assert m.snapshot(.None).state == "error"
+    let generation = up(mut m, .None)
+    assert !m.stopped_itself(generation - 1, .None)
+    assert m.stopped_itself(generation, .None)
+    assert m.snapshot(.None).error == .Some("Remote Control tunnel stopped")
+    let _ = up(mut m, .None)
+    assert m.shutdown() is .Some(_)
+    assert (try m.begin(.None, false, 0)).is_err()
+}
+
+test "pending cancellations are bounded" {
+    let m = Manager.new()
+    for i in 0..128u64 {
+        assert (try m.stop(.Some("$i"), 0)).is_ok()
+    }
+    assert (try m.stop(.Some("one-more"), 0)).is_err()
+    assert (try m.stop(.Some("0"), 0)).is_ok()
+}

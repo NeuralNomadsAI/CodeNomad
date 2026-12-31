@@ -1,0 +1,111 @@
+/// `Relay` over HTTP: bearer token, JSON bodies, capped exponential retries.
+namespace cn.server.remote_control
+
+priv struct Request {
+    method: str
+    path: str
+    token: str
+    body: str
+}
+
+priv fn send(base: str, request: Request, repeat: Repeat) -> str
+    needs { http.Client, std.sys.Clock, std.sys.Random }
+    fails { RelayError }
+{
+    let attempt: u32 = 0
+    loop {
+        let retry_after: Option<str> = .None
+        match move exchange(base, request) {
+            .Ok(reply) => {
+                let (status, body, after) = move reply
+                if status >= 200 && status < 300 { return body }
+                if attempt >= RETRIES || !retryable_status(status, repeat) {
+                    let (tag, message) = api_error(status, body)
+                    fail RelayError { status, tag: move tag, message: move message }
+                }
+                retry_after = move after
+            }
+            .Err(reason) => {
+                // A request sent once is not repeated: whether it arrived is unknown.
+                if attempt >= RETRIES || repeat == .Once { fail RelayError { status: 0, tag: "Http", message: move reason } }
+            }
+        }
+        let (low, high) = retry_delay_ms(attempt, retry_after)
+        let draw = std.sys.Random.bytes(2) ?? [0, 0]
+        let spread = ((draw[0].to_u64() << 8) | draw[1].to_u64()) % (high - low + 1)
+        std.time.sleep(std.time.millis((low + spread).to_i64()))
+        attempt += 1
+    }
+}
+
+priv fn exchange(base: str, request: Request) -> Result<(u16, str, Option<str>), str>
+    needs { http.Client }
+{
+    try {
+        let url = "$base${request.path}"
+        let call = match request.method {
+            "POST" => http.ClientRequest.post(url),
+            "DELETE" => http.ClientRequest.delete(url),
+            _ => http.ClientRequest.get(url),
+        }
+        let call = (move call).with_header("User-Agent", "opentunnel/$CLIENT_VERSION")?
+        if !request.token.is_empty() { call = (move call).with_header("Authorization", "Bearer ${request.token}")? }
+        if !request.body.is_empty() {
+            call = (move call).with_header("Content-Type", "application/json")?
+            call = (move call).with_bytes_body(std.bytes.of_str(request.body))
+        }
+        let response = http.Client.execute(call)?
+        let body = std.text.from_utf8_lossy(response.body)
+        .Ok((response.status, body, response.headers.get("retry-after")))
+    } catch {
+        _ => .Err("could not reach the relay")
+    }
+}
+
+priv fn parsed(body: str) -> std.json.Value fails { RelayError } {
+    let .Some(value) = cn.server.direct.parse_json(body) else {
+        fail RelayError { status: 0, tag: "Decode", message: "invalid relay response" }
+    }
+    value
+}
+
+priv fn member(value: std.json.Value, key: str) -> str fails { RelayError } {
+    let .Some(found) = cn.server.direct.json_str(value, key) else {
+        fail RelayError { status: 0, tag: "Decode", message: "invalid relay response" }
+    }
+    found
+}
+
+/// `base` is a bare origin (`api_base`).
+pub layer HttpRelay(base: str): Relay needs { http.Client, std.sys.Clock, std.sys.Random } {
+    fn create() -> CreatedTunnel fails { RelayError } {
+        let value = parsed(send(base, Request { method: "POST", path: "/api/tunnel", token: "", body: "{}" }, .Once)?)?
+        let tunnel = cn.server.direct.json_at(value, "tunnel")
+        CreatedTunnel { id: member(tunnel, "id")?, hostname: member(tunnel, "hostname")?, token: member(value, "token")? }
+    }
+
+    fn bind_certificate(token: str, id: str, csr: str) fails { RelayError } {
+        let request = Request {
+            method: "POST",
+            path: "/api/tunnel/$id/certificate",
+            token: token.clone(),
+            body: "{\"csr\":${std.json.encode(csr)}}",
+        }
+        let _ = send(base, request, .Idempotent)?
+    }
+
+    fn certificate(token: str, id: str) -> CertificateState fails { RelayError } {
+        let request = Request { method: "GET", path: "/api/tunnel/$id/certificate", token: token.clone(), body: "" }
+        let state = cn.server.direct.json_at(parsed(send(base, request, .Idempotent)?)?, "state")
+        match member(state, "type")? {
+            "challenge" | "issuing" => .Pending,
+            "ready" => .Ready {
+                certificate: member(state, "certificate")?,
+                chain: member(state, "chain")?,
+                expiry: member(state, "expiry")?,
+            },
+            "failed" => .Failed { reason: member(state, "reason")? },
+            _ => fail RelayError { status: 0, tag: "Decode", message: "invalid certificate state" },
+        }
+    }
+}

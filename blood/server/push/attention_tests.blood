@@ -1,0 +1,179 @@
+namespace cn.server.push
+
+const CONVERSATION_DIR: str = "/home/me/secret-project"
+
+/// What OpenCode answers, by path; `ses_child` is a subagent of `ses_root`.
+layer FakeConversations: Conversations {
+    fn data(path: str) -> Option<std.json.Value> {
+        let text = match path {
+            "/api/session/ses_root" => r#"{"id":"ses_root","title":"Confidential","location":{"directory":"/home/me/secret-project"},"time":{"busy":2,"idle":3}}"#,
+            "/api/session/ses_child" => r#"{"id":"ses_child","parentID":"ses_root","location":{"directory":"/home/me/secret-project"},"time":{"busy":2,"idle":3}}"#,
+            "/api/session/ses_busy" => r#"{"id":"ses_busy","location":{"directory":"/home/me/secret-project"},"time":{"busy":2,"idle":3}}"#,
+            "/api/session/ses_away" => r#"{"id":"ses_away","location":{"directory":"/elsewhere"},"time":{"busy":2,"idle":3}}"#,
+            "/api/session/ses_root/permission" => r#"[{"id":"per_root"}]"#,
+            "/api/session/ses_child/permission" => r#"[{"id":"per_child"}]"#,
+            "/api/session/active" => r#"{"ses_busy":{}}"#,
+            _ => return .None,
+        }
+        cn.server.direct.parse_json(text)
+    }
+    fn place(directory: str) -> Option<Place> {
+        if directory != CONVERSATION_DIR { return .None }
+        .Some(Place { workspace_id: .Some("ws"), directory: directory.clone() })
+    }
+}
+
+fn event(kind: str, data: str) -> std.json.Value {
+    cn.server.direct.parse_json("{\"id\":\"evt_$kind\",\"type\":\"$kind\",\"data\":$data}") ?? .Null
+}
+
+fn asked(mut w: Waiting, session: str, request: str) {
+    w.observe(event("permission.asked", "{\"id\":\"$request\",\"sessionID\":\"$session\",\"resources\":[\"rm -rf x\"]}"), 0)
+}
+
+fn ended(mut w: Waiting, kind: str, session: str) {
+    w.observe(event("session.execution.$kind", "{\"sessionID\":\"$session\"}"), 0)
+}
+
+fn notices(mut w: Waiting) -> Vec<Notice> needs { Conversations, Crypto } {
+    let out: Vec<Notice> = []
+    for pending in w.due(GRACE_MS) {
+        if notice(pending) is .Some(found) { out.push(move found) }
+    }
+    out
+}
+
+test "a subagent's approval opens the conversation that started it, once per request" {
+    provide { FakeCrypto, FakeConversations } {
+        let w = Waiting.new()
+        asked(mut w, "ses_child", "per_child")
+        asked(mut w, "ses_child", "per_child")
+        assert w.due(GRACE_MS - 1).is_empty()
+        let out = notices(mut w)
+        assert out.len() == 1
+        assert out[0].event == "permission:per_child"
+        assert out[0].target == RouteTarget {
+            kind: .NeedsInput,
+            thread_id: .None,
+            workspace_id: .Some("ws"),
+            session_id: .Some("ses_root"),
+            directory: .Some(CONVERSATION_DIR),
+        }
+    }
+}
+
+test "what no longer waits stays silent" {
+    provide { FakeCrypto, FakeConversations } {
+        let w = Waiting.new()
+        // Answered at once.
+        asked(mut w, "ses_root", "per_root")
+        w.observe(event("permission.replied", "{\"sessionID\":\"ses_root\",\"requestID\":\"per_root\"}"), 0)
+        // Withdrawn without an event: OpenCode no longer lists it.
+        asked(mut w, "ses_root", "per_gone")
+        // Stopped by the user, or replaced by the next turn.
+        asked(mut w, "ses_child", "per_child")
+        w.observe(event("session.execution.interrupted", "{\"sessionID\":\"ses_child\",\"reason\":\"manual\"}"), 0)
+        ended(mut w, "succeeded", "ses_root")
+        ended(mut w, "started", "ses_root")
+        // A subagent's turn, a conversation still running, and one this server does not show.
+        ended(mut w, "succeeded", "ses_child")
+        ended(mut w, "succeeded", "ses_busy")
+        ended(mut w, "failed", "ses_away")
+        assert notices(mut w).is_empty()
+
+        // A reconnection forgets what it may have missed the end of.
+        asked(mut w, "ses_child", "per_child")
+        w.observe(event("server.connected", "{}"), 0)
+        assert w.held() == 0 && notices(mut w).is_empty()
+    }
+}
+
+test "a finished turn rings once, and nothing is kept after release" {
+    provide { FakeCrypto, FakeConversations } {
+        let w = Waiting.new()
+        ended(mut w, "succeeded", "ses_root")
+        ended(mut w, "succeeded", "ses_root")
+        let pending = w.due(GRACE_MS)
+        assert pending.len() == 1
+        assert notice(pending[0]).map { move n => n.event.clone() } == .Some("done:evt_session.execution.succeeded")
+        w.release(pending[0])
+        assert w.held() == 0
+    }
+}
+
+test "only a secure origin subscribes, and each device as itself" {
+    provide { FakeCrypto } {
+        let local = Requester {
+            device: .None, human: true, username: "me", channel_origin: .None, server_request: false,
+            origin: [], referer: .None, host: ["LocalHost:9898"], port: 9898,
+        }
+        assert (try caller(local, true)).is_ok()
+        // Writes need an Origin or a Referer.
+        assert (try caller(local, false)).is_err()
+        for (origin, allowed) in [
+            ("https://nas.example/ui", true), ("http://127.0.0.1:9898", true), ("http://[::1]:9898", true),
+            ("http://nas.example", false), ("not a url", false),
+        ] {
+            let request = Requester {
+                device: .None, human: true, username: "me", channel_origin: .None, server_request: false,
+                origin: [origin.clone()], referer: .None, host: [], port: 9898,
+            }
+            std.test.assert_eq(origin, (try caller(request, false)).is_ok(), allowed)
+        }
+        for (session_live, server_device, paired, channel, status) in [
+            (false, false, true, true, 401u16), (true, true, true, true, 404), (true, false, false, true, 401),
+            (true, false, true, false, 403), (true, false, true, true, 200),
+        ] {
+            let request = Requester {
+                device: .Some(Admission { device_id: "d", server_device, paired, session_live }),
+                human: false, username: "me",
+                channel_origin: if channel { .Some("https://remote.example") } else { .None },
+                server_request: false, origin: [], referer: .None, host: [], port: 9898,
+            }
+            let got: u16 = match move (try caller(request, true)) {
+                .Ok(_) => 200,
+                .Err(refusal) => refusal.status,
+            }
+            assert got == status
+        }
+    }
+}
+
+layer NoDevicePaired: PairedDevices {
+    fn paired(_device_id: str) -> bool { false }
+}
+
+test "a dead subscription and an unpaired device are forgotten" {
+    let config = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post, .Any, 410, ""))
+    provide { std.sys.Host, FakeCrypto, cn.server.fs_util.Native, NoDevicePaired, http.Client.Stub(move config) } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let state = PushState.new(root)
+        let local = local_caller("me", "http://localhost:9898")
+        let device = device_caller("a", "https://remote.example")
+        subscribe(mut state, local, "https://fcm.googleapis.com/fcm/send/local", default_preferences(), 1)
+        subscribe(mut state, device, "https://fcm.googleapis.com/fcm/send/a", default_preferences(), 2)
+        let notice = direct_notice("dth_1", "ses_1", "msg_1")
+        for item in state.prepare(notice.kind, notice.event, notice.target.clone(), 10)? {
+            state.send(item, notice.kind, notice.tag, 10)
+        }
+        assert !state.status(local)?.subscribed && !state.status(device)?.subscribed
+        // Nothing left for the unpaired device's endpoint.
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "a subscription body is strict and bounded" {
+    let body = r#"{"subscription":{"endpoint":"e","expirationTime":null,"keys":{"p256dh":"p","auth":"a"}}}"#
+    let parsed = subscription_body(std.bytes.of_str(body))?
+    assert parsed.preferences == default_preferences()
+    for bad in [
+        r#"{"subscription":{"endpoint":"e","keys":{"p256dh":"p","auth":"a","extra":1}}}"#,
+        r#"{"subscription":{"endpoint":"e","keys":{"p256dh":"p","auth":"a"}},"extra":1}"#,
+        r#"{"subscription":{"endpoint":"e"}}"#,
+        "not json",
+    ] {
+        std.test.assert_eq(bad, (try subscription_body(std.bytes.of_str(bad))).is_err(), true)
+    }
+}

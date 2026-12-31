@@ -1,0 +1,115 @@
+namespace cn.server.remote_control
+
+test "route names and SNI" {
+    for (value, ok) in [("a", true), ("codenomad-7", true), ("-a", false), ("a-", false), ("A", false), ("", false), ("a.b", false)] {
+        std.test.assert_eq(value, is_label(value), ok)
+    }
+    let host = "abc.opentunnel.xyz"
+    assert route_for_sni("ABC.opentunnel.xyz", host) == .Some("@")
+    assert route_for_sni("web.abc.opentunnel.xyz", host) == .Some("web")
+    for other in ["a.web.abc.opentunnel.xyz", "webabc.opentunnel.xyz", "evil.example", ".abc.opentunnel.xyz"] {
+        std.test.assert_eq(other, route_for_sni(other, host) == .None, true)
+    }
+}
+
+test "bridge messages and frames" {
+    assert attach_message("tok", ["web"]) == r#"{"type":"attach","token":"tok","transport":"ws","routes":["web"],"client":{"version":"0.7.0","max_conns":256}}"#
+    assert reset_message(7, "upstream_io_error") == r#"{"type":"reset","conn":7,"code":"upstream_io_error"}"#
+    let open = decode_message(r#"{"type":"open","conn":3,"peer":"1.2.3.4:5","sni":"web.abc","alpn":"h2","extra":1}"#)?
+    assert open == .Some(.Open { conn: 3, peer: "1.2.3.4:5", sni: "web.abc", alpn: "h2" })
+    assert decode_message(r#"{"type":"from_the_future","x":1}"#)? == .None
+    for bad in ["{", r#"{"conn":1}"#, r#"{"type":"open","conn":1}"#, r#"{"type":"end","conn":4294967296}"#] {
+        std.test.assert_eq(bad, (try decode_message(bad)).is_err(), true)
+    }
+    let frame = data_frame(0x01020304, [9, 8])
+    assert frame == [1, 2, 3, 4, 9, 8]
+    assert frame_conn(frame) == .Some(0x01020304)
+    assert frame_conn([1, 2, 3]) == .None
+}
+
+test "API retries and messages" {
+    for (status, idempotent, once) in [(429u16, true, true), (500u16, true, false), (503u16, true, true), (525u16, true, true), (520u16, true, false), (404u16, false, false)] {
+        assert retryable_status(status, .Idempotent) == idempotent
+        assert retryable_status(status, .Once) == once
+    }
+    assert retry_delay_ms(0, .None) == (125, 250)
+    assert retry_delay_ms(9, .None) == (4000, 8000)
+    assert retry_delay_ms(0, .Some("2")) == (2000, 2000)
+    assert retry_delay_ms(0, .Some("999999")) == (8000, 8000)
+    assert api_error(525, "<html>") == ("HttpError", "Cloudflare 525: the SSL handshake with the server failed")
+    assert api_error(400, r#"{"_tag":"Invalid","message":"bad csr"}"#) == ("Invalid", "bad csr")
+    assert status_message(500, "  ") == "HTTP 500"
+    assert api_base("https://relay.example") == .Some("https://relay.example")
+    for bad in ["ftp://relay.example", "https://u:p@relay.example", "https://relay.example/path", "https://relay.example?x=1", "nope"] {
+        std.test.assert_eq(bad, api_base(bad) == .None, true)
+    }
+}
+
+fn join(a: str, b: str) -> str { std.path.join(a, b) }
+
+test "the identity folder is the one the other OpenTunnel clients use" {
+    assert shared_root(true, .Some("/xdg"), .Some("/h"), .Some("/u"), "/tmp") == join("/xdg", "opentunnel")
+    let tail = join(join(".local", "share"), "opentunnel")
+    assert shared_root(true, .Some(""), .Some("/h"), .Some("/u"), "/tmp") == join("/u", tail)
+    assert shared_root(false, .None, .Some("/h"), .Some("/u"), "/tmp") == join("/h", tail)
+    assert shared_root(true, .None, .Some("/h"), .Some(""), "/tmp") == join("/h", tail)
+}
+
+test "a pending identity becomes a complete one, in the shared layout" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.new()?
+        let root = dir.path().clone()
+        defer std.r#test.TempDir.close(move dir)?
+        let storage = Storage { root: root.clone() }
+        let pending = PendingIdentity { id: "demo", hostname: "demo.opentunnel.xyz", token: "token", private_key: "KEY", csr: "CSR" }
+        storage.save_pending("default", pending)?
+        assert storage.load_pending("default")? == .Some(pending)
+        assert storage.load("default")? == .None
+
+        let identity = Identity {
+            id: "demo", hostname: "demo.opentunnel.xyz", token: "token", private_key: "KEY",
+            certificate: "CERT", chain: "CHAIN", certificate_expiry: "2099-01-01T00:00:00.000Z",
+        }
+        storage.save("default", identity)?
+        assert storage.load("default")? == .Some(identity)
+        assert storage.load_pending("default")? == .None
+        let folder = std.path.join(root, "default")
+        assert std.sys.Fs.read_text(std.path.join(folder, "token"))? == "token\n"
+        assert std.sys.Fs.read_text(std.path.join(folder, "tunnel.json"))?
+            == "{\n  \"id\": \"demo\",\n  \"hostname\": \"demo.opentunnel.xyz\",\n  \"certificateExpiry\": \"2099-01-01T00:00:00.000Z\"\n}\n"
+        assert (try storage.load("../etc")).is_err()
+        std.sys.Fs.remove(std.path.join(folder, "chain.pem"))?
+        assert (try storage.load("default")).is_err()
+    }
+}
+
+/// This backend is process 4242; `alive` lists the others still running.
+layer FakeProcesses(alive: Vec<u32>): Processes {
+    fn own() -> u32 { 4242 }
+    fn alive(pid: u32) -> bool { alive.contains(pid) }
+}
+
+test "one live backend holds the lease; stale and corrupt ones are replaced" {
+    for (held, others, acquired) in [("", [1u32], true), ("7", [7u32], false), ("7", [1u32], true), ("junk", [1u32], true), ("4242", [1u32], true)] {
+        provide { std.sys.Host, FakeProcesses(others.to_vec()) } {
+            let dir = std.r#test.TempDir.new()?
+            let root = dir.path().clone()
+            defer std.r#test.TempDir.close(move dir)?
+            let lease = Lease.new(root)
+            if !held.is_empty() { std.sys.write_text(lease.file, held)? }
+            std.test.assert_eq(held, lease.try_acquire(), acquired)
+            std.test.assert_eq(held, lease.is_owner(), acquired)
+            lease.release()
+            // Only its own lease is removed.
+            assert std.sys.Fs.exists(lease.file)? == !acquired
+        }
+    }
+}
+
+test "the system knows this process runs" {
+    provide { NativeProcesses } {
+        assert Processes.own() > 0
+        assert Processes.alive(Processes.own())
+        assert !Processes.alive(0)
+    }
+}

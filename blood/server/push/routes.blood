@@ -1,0 +1,175 @@
+/// `/api/push/*` without the transport: who calls, what a subscription body may hold, and the
+/// send that follows an alert.
+namespace cn.server.push
+
+pub const MAX_BODY_BYTES: u64 = 16_384
+
+pub shareable service PairedDevices {
+    /// Whether the device is still paired.
+    fn paired(device_id: str) -> bool
+}
+
+/// The paired device behind a request.
+pub struct Admission {
+    pub device_id: str
+    /// Another server, which never subscribes end users.
+    pub server_device: bool
+    pub paired: bool
+    /// Its session has not ended since the request was admitted.
+    pub session_live: bool
+}
+
+/// What the server knows of one request.
+pub struct Requester {
+    pub device: Option<Admission>
+    /// Authenticated as a person, not as a server credential.
+    pub human: bool
+    pub username: str
+    /// The HTTPS or Remote Control origin the device came through.
+    pub channel_origin: Option<str>
+    /// `x-codenomad-server-request` is present.
+    pub server_request: bool
+    pub origin: Vec<str>
+    pub referer: Option<str>
+    pub host: Vec<str>
+    pub port: u16
+}
+
+priv fn deny(status: u16, message: str) -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.refusal(status, message)
+}
+
+/// The secure origin of a local window: HTTPS, or HTTP on the loopback.
+priv fn local_origin(request: Requester, host_fallback: bool) -> Option<str> {
+    if request.origin.len() > 1 { return .None }
+    let named: Option<str> = if request.origin.len() == 1 {
+        Option.Some(request.origin[0].clone())
+    } else {
+        request.referer.clone()
+    }
+    if named is .Some(raw) {
+        let url = std.url.parse(raw) catch { std.Malformed { .. } => return .None }
+        let loopback = url.host == "localhost" || url.host == "127.0.0.1" || url.host == "[::1]"
+        if url.host.is_empty() || !(url.scheme == "https" || (url.scheme == "http" && loopback)) { return .None }
+        return match url.port {
+            .Some(port) => .Some("${url.scheme}://${url.host}:$port"),
+            .None => .Some("${url.scheme}://${url.host}"),
+        }
+    }
+    if !host_fallback || request.host.len() != 1 { return .None }
+    let host = std.text.ascii_lower_str(request.host[0])
+    if host != "localhost:${request.port}" && host != "127.0.0.1:${request.port}" { return .None }
+    .Some("http://$host")
+}
+
+/// Who owns what this request reads or writes.
+pub fn caller(request: Requester, host_fallback: bool) -> Caller needs { Crypto } fails { cn.server.fs_util.Refusal } {
+    if request.server_request { fail deny(404, "Not found") }
+    if request.device is .Some(device) {
+        if !device.session_live { fail deny(401, "This device session has ended") }
+        if device.server_device { fail deny(404, "Not found") }
+        if !device.paired { fail deny(401, "This device is not paired") }
+        let .Some(origin) = request.channel_origin else { fail deny(403, "Web Push requires HTTPS or Remote Control") }
+        return device_caller(device.device_id, origin)
+    }
+    if !request.human { fail deny(403, "Web Push requires authentication") }
+    let .Some(origin) = local_origin(request, host_fallback) else { fail deny(403, "Web Push requires a secure origin") }
+    local_caller(request.username, origin)
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct KeysBody {
+    p256dh: str
+    auth: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct InfoBody {
+    endpoint: str
+    @std.Json(omit_empty)
+    expiration_time: Option<f64>
+    keys: KeysBody
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase", deny_unknown_fields)
+priv struct PutBody {
+    subscription: InfoBody
+    @std.Json(omit_empty)
+    preferences: Option<Preferences>
+}
+
+pub struct NewSubscription {
+    pub endpoint: str
+    pub p256dh: str
+    pub auth: str
+    pub preferences: Preferences
+}
+
+/// The body of `PUT /api/push/subscription`, already known to be JSON.
+pub fn subscription_body(body: [u8]) -> NewSubscription fails { cn.server.fs_util.Refusal } {
+    if body.len() > MAX_BODY_BYTES { fail deny(413, "Request body is too large") }
+    let parsed = try {
+        std.json.decode_bytes<PutBody>(body)?
+    } catch {
+        std.json.Bad { .. } => fail deny(400, "Invalid push subscription")
+    }
+    NewSubscription {
+        endpoint: parsed.subscription.endpoint.clone(),
+        p256dh: parsed.subscription.keys.p256dh.clone(),
+        auth: parsed.subscription.keys.auth.clone(),
+        preferences: match parsed.preferences { .Some(p) => p, .None => default_preferences() },
+    }
+}
+
+pub fn store_refusal(error: PushError) -> cn.server.fs_util.Refusal needs { std.sys.Stdio } {
+    match error {
+        .Invalid { message } => deny(400, message),
+        .Io { message } => {
+            std.sys.Stdio.eprintln("web push storage failed: $message")
+            deny(503, "Web Push storage unavailable")
+        }
+    }
+}
+
+/// Sends one prepared alert, unless its subscription or pairing ended since. The caller first
+/// checks that the event still deserves it.
+pub fn PushState.send(mut state: PushState, item: Dispatch, kind: AlertKind, tag: str, now_ms: u64)
+    needs { Crypto, PairedDevices, http.Client, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
+{
+    let subscription = item.subscription.clone()
+    if !state.still_subscribed(subscription.owner_key, subscription.endpoint_hash) { return }
+    if subscription.device_id is .Some(id) && !PairedDevices.paired(id) {
+        state.revoke(.Device { id: id.clone() })
+        return
+    }
+    match deliver(item, kind, tag, now_ms) {
+        .Delivered => {}
+        .Gone => state.revoke(.Endpoint { hash: subscription.endpoint_hash.clone() }),
+        .Transient { reason } => std.sys.Stdio.eprintln("web push delivery transient failure: $reason"),
+    }
+}
+
+/// Prepares and sends one notice while `still` holds.
+// ponytail: sends one after another (the Rust server runs four at once); fan out when the server's
+// worker exists and a slow push service is seen delaying the others.
+pub fn PushState.ring(mut state: PushState, notice: Notice, now_ms: u64)
+    needs { Crypto, PairedDevices, Relevance, http.Client, std.sys.Fs, std.sys.Random, std.sys.Stdio, cn.server.fs_util.Native }
+{
+    let dispatches = try {
+        state.prepare(notice.kind, notice.event, notice.target.clone(), now_ms)?
+    } catch {
+        _ => return
+    }
+    for item in move dispatches {
+        if !Relevance.still(notice.event) { return }
+        state.send(item, notice.kind, notice.tag, now_ms)
+    }
+}
+
+/// Whether an event still deserves its alert: not answered or read elsewhere.
+pub shareable service Relevance {
+    fn still(event: str) -> bool
+}

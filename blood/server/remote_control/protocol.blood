@@ -1,0 +1,207 @@
+/// OpenTunnel 0.7.0 wire protocol: names, bridge messages, data frames and the API's retry rules.
+/// Ported from the MIT crate `opentunnel` rather than linked: a C library would need `cargo`
+/// and would bring its own TLS and cryptography.
+namespace cn.server.remote_control
+
+pub const DEFAULT_API: str = "https://opentunnel.xyz"
+pub const WEBSOCKET_SUBPROTOCOL: str = "opentunnel"
+pub const HEARTBEAT_MS: u64 = 15_000
+pub const IDLE_TIMEOUT_MS: u64 = 45_000
+pub const CONNECT_TIMEOUT_MS: u64 = 10_000
+pub const RECONNECT_BACKOFF_MIN_MS: u64 = 250
+pub const RECONNECT_BACKOFF_MAX_MS: u64 = 30_000
+pub const MAX_PAYLOAD_SIZE: u64 = 32_768
+pub const MAX_CONNS: u32 = 256
+pub const RETRY_BASE_MS: u64 = 250
+pub const RETRY_MAX_MS: u64 = 8_000
+pub const RETRIES: u32 = 6
+/// The route name for the tunnel hostname itself.
+pub const ROOT_ROUTE: str = "@"
+pub const CLIENT_VERSION: str = "0.7.0"
+
+/// A lowercase DNS label: route and profile names.
+pub fn is_label(value: str) -> bool {
+    let n = value.len()
+    if n == 0 || n > 63 { return false }
+    for i in 0..n {
+        let b = value.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+        if !letter && !(b == '-' && i > 0 && i + 1 < n) { return false }
+    }
+    true
+}
+
+pub fn is_valid_route(value: str) -> bool { value == ROOT_ROUTE || is_label(value) }
+
+/// The route a public connection's SNI names on the tunnel hostname.
+pub fn route_for_sni(sni: str, hostname: str) -> Option<str> {
+    let sni = std.text.ascii_lower_str(sni)
+    let hostname = std.text.ascii_lower_str(hostname)
+    if sni == hostname { return .Some(ROOT_ROUTE.clone()) }
+    let suffix = ".$hostname"
+    if !sni.ends_with(suffix) { return .None }
+    let label = sni[0..sni.len() - suffix.len()].clone()
+    if is_label(label) { .Some(label) } else { .None }
+}
+
+/// The bridge's messages to the client.
+@derive(std.Eq, Show)
+pub enum ServerMessage {
+    Attached { session: str },
+    AttachError { code: str },
+    Open { conn: u32, peer: str, sni: str, alpn: str },
+    Ping { time_sent: u64 },
+    Pong { time_sent: u64 },
+    Drain { reason: str },
+    End { conn: u32 },
+    Reset { conn: u32, code: str },
+}
+
+pub struct BadMessage {}
+
+/// `.None` for a message type this client does not know, which the protocol says to ignore.
+pub fn decode_message(text: str) -> Option<ServerMessage> fails { BadMessage } {
+    let .Some(value) = cn.server.direct.parse_json(text) else { fail BadMessage {} }
+    let .Some(kind) = cn.server.direct.json_str(value, "type") else { fail BadMessage {} }
+    let message: ServerMessage = match kind {
+        "attached" => .Attached { session: field(value, "session")? },
+        "attach_error" => .AttachError { code: field(value, "code")? },
+        "open" => .Open {
+            conn: conn_of(value)?,
+            peer: field(value, "peer")?,
+            sni: field(value, "sni")?,
+            alpn: field(value, "alpn")?,
+        },
+        "ping" => .Ping { time_sent: number(value, "time_sent")? },
+        "pong" => .Pong { time_sent: number(value, "time_sent")? },
+        "drain" => .Drain { reason: field(value, "reason")? },
+        "end" => .End { conn: conn_of(value)? },
+        "reset" => .Reset { conn: conn_of(value)?, code: field(value, "code")? },
+        _ => return .None,
+    }
+    .Some(move message)
+}
+
+priv fn field(value: std.json.Value, key: str) -> str fails { BadMessage } {
+    let .Some(found) = cn.server.direct.json_str(value, key) else { fail BadMessage {} }
+    found
+}
+
+priv fn number(value: std.json.Value, key: str) -> u64 fails { BadMessage } {
+    let .Some(found) = cn.server.direct.json_at(value, key).as_u64() else { fail BadMessage {} }
+    found
+}
+
+priv fn conn_of(value: std.json.Value) -> u32 fails { BadMessage } {
+    let conn = number(value, "conn")?
+    if conn > 0xffff_ffff { fail BadMessage {} }
+    conn.to_u32()
+}
+
+pub fn attach_message(token: str, routes: [str]) -> str {
+    let names = std.json.encode(routes.to_vec())
+    "{\"type\":\"attach\",\"token\":${std.json.encode(token)},\"transport\":\"ws\",\"routes\":$names,\"client\":{\"version\":\"$CLIENT_VERSION\",\"max_conns\":$MAX_CONNS}}"
+}
+
+pub fn ping_message(time_sent: u64) -> str { "{\"type\":\"ping\",\"time_sent\":$time_sent}" }
+pub fn pong_message(time_sent: u64) -> str { "{\"type\":\"pong\",\"time_sent\":$time_sent}" }
+pub fn end_message(conn: u32) -> str { "{\"type\":\"end\",\"conn\":$conn}" }
+pub fn reset_message(conn: u32, code: str) -> str {
+    "{\"type\":\"reset\",\"conn\":$conn,\"code\":${std.json.encode(code)}}"
+}
+
+/// Attach errors that no retry fixes.
+pub fn is_fatal_attach_error(code: str) -> bool { code == "bad_token" || code == "cert_not_ready" }
+
+/// A binary frame: the connection ID, big-endian, then its bytes.
+pub fn data_frame(conn: u32, payload: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(conn)
+    out.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The connection of a data frame; its bytes are `frame[4..]`.
+pub fn frame_conn(frame: [u8]) -> Option<u32> {
+    if frame.len() < 4 { return .None }
+    .Some((frame[0].to_u32() << 24) | (frame[1].to_u32() << 16) | (frame[2].to_u32() << 8) | frame[3].to_u32())
+}
+
+/// How safely an API request may be sent again.
+@derive(Copy, std.Eq)
+pub enum Repeat {
+    /// Reads and binding the same CSR: retried on any transient failure.
+    Idempotent,
+    /// Creating or deleting a tunnel: retried only when it cannot have reached the API.
+    Once,
+}
+
+pub fn retryable_status(status: u16, repeat: Repeat) -> bool {
+    match repeat {
+        .Idempotent => status == 429 || (status >= 500 && status <= 599),
+        .Once => status == 429 || status == 503 || status == 521 || status == 522 || status == 523 || status == 525,
+    }
+}
+
+/// The delay range in milliseconds before retry `attempt` (from 0).
+pub fn retry_delay_ms(attempt: u32, retry_after: Option<str>) -> (u64, u64) {
+    if retry_after is .Some(value) {
+        let parsed: Option<u64> = try std.num.parse_u64(value.trim())
+        if parsed is .Some(seconds) {
+            let delay = std.num.min(seconds, RETRY_MAX_MS / 1000) * 1000
+            return (delay, delay)
+        }
+    }
+    let delay = std.num.min(RETRY_BASE_MS << std.num.min(attempt, 16).to_u64(), RETRY_MAX_MS)
+    (delay / 2, delay)
+}
+
+/// The message for an error response: the API's own body, else the status.
+pub fn api_error(status: u16, body: str) -> (str, str) {
+    if cn.server.direct.parse_json(body) is .Some(value) {
+        if cn.server.direct.json_str(value, "_tag") is .Some(tag) {
+            return (move tag, cn.server.direct.json_str(value, "message") ?? "")
+        }
+    }
+    ("HttpError", status_message(status, body))
+}
+
+pub fn status_message(status: u16, body: str) -> str {
+    // Cloudflare proxies the hosted API and has its own 52x statuses.
+    let reason = match status {
+        520 => "the server returned an unknown error",
+        521 => "the server refused the connection",
+        522 => "the connection to the server timed out",
+        523 => "the server is unreachable",
+        524 => "the server did not answer in time",
+        525 => "the SSL handshake with the server failed",
+        526 => "the server's certificate is invalid",
+        527 => "the connection to the server failed",
+        _ => "",
+    }
+    if !reason.is_empty() { return "Cloudflare $status: $reason" }
+    let body = body.trim()
+    if body.is_empty() { return "HTTP $status" }
+    let out = ""
+    let count: u64 = 0
+    for c in body.chars() {
+        if count == 200 { break }
+        std.text.push_char(mut out, c)
+        count += 1
+    }
+    out
+}
+
+/// `CODENOMAD_REMOTE_CONTROL_API` must be a bare http or https origin.
+pub fn api_base(raw: str) -> Option<str> {
+    let url = std.url.parse(raw) catch { std.Malformed { .. } => return .None }
+    if !(url.scheme == "http" || url.scheme == "https") || url.host.is_empty() || !url.userinfo.is_empty()
+        || !(url.path == "/" || url.path.is_empty()) || url.query is .Some(_) || url.fragment is .Some(_)
+    {
+        return .None
+    }
+    match url.port {
+        .Some(port) => .Some("${url.scheme}://${url.host}:$port"),
+        .None => .Some("${url.scheme}://${url.host}"),
+    }
+}

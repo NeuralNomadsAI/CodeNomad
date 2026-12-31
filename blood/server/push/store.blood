@@ -15,7 +15,7 @@ pub enum PushError {
 }
 
 @derive(std.Json, std.Eq, Show)
-@std.Json(rename_all: "camelCase", deny_unknown_fields)
+@std.Json(rename_all: "camelCase")
 pub struct Preferences {
     pub direct_messages: bool
     pub needs_input: bool

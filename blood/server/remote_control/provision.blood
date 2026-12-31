@@ -1,0 +1,170 @@
+/// The tunnel identity of a profile: created, resumed or renewed with the relay.
+namespace cn.server.remote_control
+
+const CERTIFICATE_POLL_MS: u64 = 2_000
+
+/// The key and certificate request of a tunnel hostname (P-256, names `host` and `*.host`, CN
+/// `host`), in PEM. `cn.tls` provides it on AWS-LC.
+pub shareable service CertificateRequests {
+    fn generate(hostname: str) -> KeyAndCsr fails { RelayError }
+}
+
+pub struct KeyAndCsr {
+    pub private_key: str
+    pub csr: str
+}
+
+pub enum CertificateState {
+    /// A challenge is pending or the certificate is being issued.
+    Pending,
+    Ready { certificate: str, chain: str, expiry: str },
+    Failed { reason: str },
+}
+
+pub struct CreatedTunnel {
+    pub id: str
+    pub hostname: str
+    pub token: str
+}
+
+/// `status` 0: the relay was not reached.
+@derive(Show)
+pub struct RelayError {
+    pub status: u16
+    pub tag: str
+    pub message: str
+}
+
+pub fn RelayError.transient(e: RelayError) -> bool { e.status == 0 || retryable_status(e.status, .Idempotent) }
+
+/// The relay's HTTP API, retries included.
+pub shareable service Relay {
+    fn create() -> CreatedTunnel fails { RelayError }
+    fn bind_certificate(token: str, id: str, csr: str) fails { RelayError }
+    fn certificate(token: str, id: str) -> CertificateState fails { RelayError }
+}
+
+priv fn stored(error: StorageError) -> RelayError {
+    RelayError { status: 0, tag: "Storage", message: error.message.clone() }
+}
+
+/// An unreadable date counts as expired.
+pub fn expired(expiry: str, now: std.time.Timestamp) -> bool {
+    let parsed = std.time.parse_rfc3339(expiry) catch { std.Malformed { .. } => return true }
+    parsed <= now
+}
+
+/// Returns the profile's tunnel, creating it or issuing a failed certificate again as needed.
+pub fn ensure(storage: Storage, profile: str, now: std.time.Timestamp) -> Identity
+    needs { Relay, CertificateRequests, std.sys.Clock, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { RelayError }
+{
+    let loaded = try { storage.load(profile)? } catch { StorageError { message } => fail stored(StorageError { message: message.clone() }) }
+    let .Some(existing) = move loaded else { return create(storage, profile)? }
+    let state = try {
+        Relay.certificate(existing.token, existing.id)?
+    } catch {
+        // The relay is unreachable even after retries: an unexpired certificate still serves.
+        RelayError { status, tag, message } => {
+            let error = RelayError { status, tag: tag.clone(), message: message.clone() }
+            if error.transient() && !expired(existing.certificate_expiry, now) { return existing }
+            fail error
+        }
+    }
+    match move state {
+        // Renewed while this machine was offline.
+        .Ready { certificate, chain, expiry } if certificate != existing.certificate => {
+            let renewed = Identity {
+                id: existing.id.clone(),
+                hostname: existing.hostname.clone(),
+                token: existing.token.clone(),
+                private_key: existing.private_key.clone(),
+                certificate: certificate.clone(),
+                chain: chain.clone(),
+                certificate_expiry: expiry.clone(),
+            }
+            save(storage, profile, renewed)?
+            renewed
+        }
+        .Failed { .. } => provision(storage, profile, existing.id, existing.hostname, existing.token)?,
+        _ => existing,
+    }
+}
+
+priv fn save(storage: Storage, profile: str, identity: Identity)
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { RelayError }
+{
+    try {
+        storage.save(profile, identity)?
+    } catch {
+        StorageError { message } => fail stored(StorageError { message: message.clone() })
+    }
+}
+
+/// A new tunnel, or the interrupted provision of one.
+priv fn create(storage: Storage, profile: str) -> Identity
+    needs { Relay, CertificateRequests, std.sys.Clock, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { RelayError }
+{
+    let pending = try { storage.load_pending(profile)? } catch { StorageError { message } => fail stored(StorageError { message: message.clone() }) }
+    if pending is .Some(found) { return complete(storage, profile, found)? }
+    let created = Relay.create()?
+    provision(storage, profile, created.id, created.hostname, created.token)?
+}
+
+priv fn provision(storage: Storage, profile: str, id: str, hostname: str, token: str) -> Identity
+    needs { Relay, CertificateRequests, std.sys.Clock, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { RelayError }
+{
+    let generated = CertificateRequests.generate(hostname)?
+    let pending = PendingIdentity {
+        id: id.clone(),
+        hostname: hostname.clone(),
+        token: token.clone(),
+        private_key: generated.private_key.clone(),
+        csr: generated.csr.clone(),
+    }
+    try {
+        storage.save_pending(profile, pending)?
+    } catch {
+        StorageError { message } => fail stored(StorageError { message: message.clone() })
+    }
+    complete(storage, profile, pending)?
+}
+
+/// The caller's deadline bounds the wait for issuance.
+priv fn complete(storage: Storage, profile: str, pending: PendingIdentity) -> Identity
+    needs { Relay, std.sys.Clock, std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { RelayError }
+{
+    try {
+        Relay.bind_certificate(pending.token, pending.id, pending.csr)?
+    } catch {
+        // A resumed provision may already have an issuance in flight.
+        RelayError { status, tag, message } => {
+            if tag != "CertificateInProgressError" { fail RelayError { status, tag: tag.clone(), message: message.clone() } }
+        }
+    }
+    let polls = START_TIMEOUT_MS / CERTIFICATE_POLL_MS
+    for _ in 0..polls {
+        match Relay.certificate(pending.token, pending.id)? {
+            .Ready { certificate, chain, expiry } => {
+                let identity = Identity {
+                    id: pending.id.clone(),
+                    hostname: pending.hostname.clone(),
+                    token: pending.token.clone(),
+                    private_key: pending.private_key.clone(),
+                    certificate: certificate.clone(),
+                    chain: chain.clone(),
+                    certificate_expiry: expiry.clone(),
+                }
+                save(storage, profile, identity)?
+                return identity
+            }
+            .Failed { reason } => fail RelayError { status: 0, tag: "CertificateFailed", message: reason.clone() },
+            .Pending => std.time.sleep(std.time.millis(CERTIFICATE_POLL_MS.to_i64())),
+        }
+    }
+    fail RelayError { status: 0, tag: "Timeout", message: "Remote Control timed out while connecting" }
+}

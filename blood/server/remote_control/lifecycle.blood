@@ -1,0 +1,189 @@
+/// Which tunnel is wanted, live or being opened, without doing any I/O. The server holds one
+/// `Manager` behind a mutex and performs what each step returns; a generation number fences
+/// every late answer of a start that was stopped or replaced.
+namespace cn.server.remote_control
+
+/// Initial certificate provisioning and first bridge attachment.
+pub const START_TIMEOUT_MS: u64 = 300_000
+const MAX_CANCELLED_STARTS: u64 = 128
+
+@derive(Copy, std.Eq, Show)
+pub enum TunnelState {
+    Connecting,
+    Connected,
+    Reconnecting,
+    Stopped,
+}
+
+/// The tunnel installed for the current generation.
+@derive(std.Eq, Show)
+pub struct Active {
+    pub generation: u64
+    pub hostname: str
+    pub url: str
+}
+
+@derive(std.Eq, Show)
+pub enum StartError {
+    /// The administrator turned Remote Control off (403 `remote_control_disabled`).
+    Disabled,
+    Failed { message: str },
+}
+
+/// What a start must do after admission.
+@derive(std.Eq, Show)
+pub enum Begin {
+    /// Open a tunnel, then report it with `opened` or `failed`.
+    Open { generation: u64 },
+    /// Another start of this generation is opening it.
+    Wait { generation: u64 },
+    /// It is already up.
+    Ready,
+}
+
+pub struct Manager {
+    priv generation: u64
+    priv enabled: bool
+    priv shutting_down: bool
+    priv error: Option<str>
+    priv last_connected_at: Option<str>
+    priv tunnel: Option<Active>
+    /// The generation being opened.
+    priv starting: Option<u64>
+    priv start_request: Option<str>
+    /// Cancelled start requests to the time they were cancelled.
+    priv cancelled: Map<str, u64>
+}
+
+pub fn Manager.new() -> Manager {
+    Manager {
+        generation: 0, enabled: false, shutting_down: false, error: .None, last_connected_at: .None,
+        tunnel: .None, starting: .None, start_request: .None, cancelled: Map.new<str, u64>(),
+    }
+}
+
+priv fn failed_start(message: str) -> StartError { .Failed { message: message.clone() } }
+
+priv fn Manager.prune(mut m: Manager, now_ms: u64) {
+    m.cancelled.retain { _, at => now_ms < at + START_TIMEOUT_MS }
+}
+
+/// Admits an explicit or launch start. The caller has persisted `startsOnLaunch` for an explicit
+/// one, and holds the launch lease for a launch one.
+pub fn Manager.begin(mut m: Manager, request: Option<str>, disabled: bool, now_ms: u64) -> Begin fails { StartError } {
+    if m.shutting_down { fail failed_start("Remote Control is shutting down") }
+    m.prune(now_ms)
+    if request is .Some(id) && m.cancelled.contains(id) { fail failed_start("Remote Control was stopped") }
+    if disabled { fail .Disabled }
+    if !m.enabled {
+        m.generation += 1
+        m.enabled = true
+        m.start_request = request.clone()
+    }
+    m.error = .None
+    if m.tunnel is .Some(_) { return .Ready }
+    if m.starting == .Some(m.generation) { return .Wait { generation: m.generation } }
+    m.starting = .Some(m.generation)
+    .Open { generation: m.generation }
+}
+
+/// Installs a tunnel that reached the relay. `false`: it was stopped meanwhile, close it.
+pub fn Manager.opened(mut m: Manager, generation: u64, hostname: str, url: str, at: str) -> bool {
+    if m.starting == .Some(generation) { m.starting = .None }
+    if m.shutting_down || !m.enabled || m.generation != generation { return false }
+    m.tunnel = .Some(Active { generation, hostname: hostname.clone(), url: url.clone() })
+    m.last_connected_at = .Some(at.clone())
+    true
+}
+
+/// A start that failed. `startsOnLaunch` stays set: only an explicit Stop clears it.
+pub fn Manager.failed(mut m: Manager, generation: u64, message: str) {
+    if m.starting == .Some(generation) { m.starting = .None }
+    if m.generation == generation && m.enabled {
+        m.enabled = false
+        m.error = .Some(message.clone())
+    }
+}
+
+/// The live tunnel stopped on its own.
+pub fn Manager.stopped_itself(mut m: Manager, generation: u64, message: Option<str>) -> bool {
+    let .Some(active) = m.tunnel else { return false }
+    if active.generation != generation { return false }
+    m.tunnel = .None
+    m.enabled = false
+    m.error = .Some(message.clone() ?? "Remote Control tunnel stopped")
+    true
+}
+
+pub enum Stop {
+    /// Nothing of this request runs.
+    Nothing,
+    /// Close `tunnel` if any, cancel the start in flight, clear `startsOnLaunch`.
+    Close { tunnel: Option<Active> },
+}
+
+priv fn Manager.halt(mut m: Manager) -> Option<Active> {
+    m.enabled = false
+    m.start_request = .None
+    m.error = .None
+    m.generation += 1
+    std.mem.replace(mut m.tunnel, .None)
+}
+
+/// Stops Remote Control, or only cancels the start `request` made.
+pub fn Manager.stop(mut m: Manager, request: Option<str>, now_ms: u64) -> Stop fails { StartError } {
+    if request is .Some(id) {
+        m.prune(now_ms)
+        if !m.cancelled.contains(id) && m.cancelled.len() >= MAX_CANCELLED_STARTS {
+            fail failed_start("remote_control_cancel_limit")
+        }
+        m.cancelled.insert(id.clone(), now_ms)
+        if m.start_request != request { return .Nothing }
+    }
+    .Close { tunnel: m.halt() }
+}
+
+/// Server exit: closes without clearing `startsOnLaunch`, and admits nothing more.
+pub fn Manager.shutdown(mut m: Manager) -> Option<Active> {
+    m.shutting_down = true
+    m.halt()
+}
+
+/// The URL a pairing code may be issued for.
+pub fn Manager.connected_url(m: Manager, tunnel_state: TunnelState) -> Option<str> {
+    if !m.enabled || m.shutting_down || tunnel_state != .Connected { return .None }
+    let .Some(active) = m.tunnel else { return .None }
+    .Some(active.url.clone())
+}
+
+/// What `GET /api/remote-control` says of the manager; devices and origins come from the registry.
+pub struct Snapshot {
+    pub enabled: bool
+    /// `stopped`, `connecting`, `connected`, `reconnecting` or `error`.
+    pub state: str
+    pub remote_url: Option<str>
+    pub last_connected_at: Option<str>
+    pub error: Option<str>
+}
+
+/// `tunnel_state` is the live session's, `.None` without one.
+pub fn Manager.snapshot(m: Manager, tunnel_state: Option<TunnelState>) -> Snapshot {
+    let state = if !m.enabled {
+        if m.error is .Some(_) { "error" } else { "stopped" }
+    } else {
+        match tunnel_state {
+            .Some(.Connected) => "connected",
+            .Some(.Reconnecting) => "reconnecting",
+            .Some(.Stopped) => "error",
+            _ => "connecting",
+        }
+    }
+    let url: Option<str> = if m.tunnel is .Some(active) { .Some(active.url.clone()) } else { .None }
+    Snapshot {
+        enabled: m.enabled,
+        state: state.clone(),
+        remote_url: move url,
+        last_connected_at: m.last_connected_at.clone(),
+        error: m.error.clone(),
+    }
+}

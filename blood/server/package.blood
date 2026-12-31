@@ -16,8 +16,8 @@ Package {
         Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["cn_realpath", "cn_private_dir", "cn_directory_entry"]
-        common: Link { c_sources: ["fs_util/native/fs.c"] }
+        symbols: ["cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_pid", "cn_pid_alive"]
+        common: Link { c_sources: ["fs_util/native/fs.c", "remote_control/native/process.c"] }
         windows: Link { libs: ["advapi32"] }
     }
 }

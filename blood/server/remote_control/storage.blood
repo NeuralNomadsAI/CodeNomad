@@ -1,0 +1,189 @@
+/// Tunnel identities on disk, in the layout shared with OpenCode, the OpenTunnel CLI and the
+/// Rust server: `<root>/<profile>/{tunnel.json,pending.json,token,*.pem}`.
+namespace cn.server.remote_control
+
+pub const PROFILE: str = "default"
+
+/// A provisioned tunnel: its credentials and the certificate of its hostname.
+@derive(std.Eq, Show)
+pub struct Identity {
+    pub id: str
+    pub hostname: str
+    pub token: str
+    pub private_key: str
+    pub certificate: str
+    pub chain: str
+    /// ISO 8601.
+    pub certificate_expiry: str
+}
+
+/// A tunnel whose certificate is requested but not issued yet.
+@derive(std.Eq, Show)
+pub struct PendingIdentity {
+    pub id: str
+    pub hostname: str
+    pub token: str
+    pub private_key: str
+    pub csr: str
+}
+
+pub struct StorageError { pub message: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct TunnelFile {
+    id: str
+    hostname: str
+    certificate_expiry: str
+}
+
+@derive(std.Json)
+priv struct PendingFile {
+    id: str
+    hostname: str
+    csr: str
+}
+
+pub struct Storage { pub root: str }
+
+priv fn set(value: Option<str>) -> Option<str> {
+    if value is .Some(v) && !v.is_empty() { .Some(v.clone()) } else { .None }
+}
+
+/// The same folder as `@opentunnel/client`, whose home is `USERPROFILE` on Windows.
+pub fn shared_root(
+    windows: bool,
+    xdg_data_home: Option<str>,
+    home: Option<str>,
+    userprofile: Option<str>,
+    temporary: str,
+) -> str {
+    if set(xdg_data_home) is .Some(xdg) { return std.path.join(xdg, "opentunnel") }
+    let chosen: Option<str> = if windows && set(userprofile) is .Some(profile) {
+        Option.Some(profile.clone())
+    } else {
+        set(home)
+    }
+    let base = chosen ?? temporary.clone()
+    std.path.join(std.path.join(std.path.join(base, ".local"), "share"), "opentunnel")
+}
+
+priv fn broken(message: str) -> StorageError { StorageError { message: message.clone() } }
+
+priv fn Storage.dir(s: Storage, profile: str) -> str fails { StorageError } {
+    if !is_label(profile) {
+        fail broken("invalid profile name '$profile': use lowercase letters, numbers, and hyphens")
+    }
+    std.path.join(s.root, profile)
+}
+
+priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { StorageError } {
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail broken("reading $path failed")
+        }
+        _ => fail broken("reading $path failed")
+    }
+}
+
+priv fn read_required(dir: str, name: str, what: str) -> str needs { std.sys.Fs } fails { StorageError } {
+    let .Some(text) = read_optional(std.path.join(dir, name))? else { fail broken(what) }
+    text
+}
+
+pub fn Storage.load(s: Storage, profile: str) -> Option<Identity> needs { std.sys.Fs } fails { StorageError } {
+    let dir = s.dir(profile)?
+    let .Some(text) = read_optional(std.path.join(dir, "tunnel.json"))? else { return .None }
+    let file = try {
+        std.json.decode<TunnelFile>(text)?
+    } catch {
+        std.json.Bad { .. } => fail broken("invalid tunnel.json of '$profile'")
+    }
+    let incomplete = "incomplete tunnel identity for '$profile'"
+    .Some(Identity {
+        id: file.id.clone(),
+        hostname: file.hostname.clone(),
+        token: read_required(dir, "token", incomplete)?.trim(),
+        private_key: read_required(dir, "private-key.pem", incomplete)?,
+        certificate: read_required(dir, "certificate.pem", incomplete)?,
+        chain: read_required(dir, "chain.pem", incomplete)?,
+        certificate_expiry: file.certificate_expiry.clone(),
+    })
+}
+
+pub fn Storage.load_pending(s: Storage, profile: str) -> Option<PendingIdentity>
+    needs { std.sys.Fs }
+    fails { StorageError }
+{
+    let dir = s.dir(profile)?
+    let .Some(text) = read_optional(std.path.join(dir, "pending.json"))? else { return .None }
+    let file = try {
+        std.json.decode<PendingFile>(text)?
+    } catch {
+        std.json.Bad { .. } => fail broken("invalid pending.json of '$profile'")
+    }
+    let incomplete = "incomplete pending tunnel identity for '$profile'"
+    .Some(PendingIdentity {
+        id: file.id.clone(),
+        hostname: file.hostname.clone(),
+        token: read_required(dir, "token", incomplete)?.trim(),
+        private_key: read_required(dir, "private-key.pem", incomplete)?,
+        csr: file.csr.clone(),
+    })
+}
+
+priv fn write_all(dir: str, files: [(str, str)])
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { StorageError }
+{
+    try {
+        cn.server.push.private_directory(dir)?
+        for (name, text) in files {
+            cn.server.push.write_private(std.path.join(dir, name), std.bytes.of_str(text))?
+        }
+    } catch {
+        std.sys.IoError { .. } => fail broken("writing $dir failed")
+    }
+}
+
+pub fn Storage.save_pending(s: Storage, profile: str, pending: PendingIdentity)
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { StorageError }
+{
+    let dir = s.dir(profile)?
+    let file = PendingFile { id: pending.id.clone(), hostname: pending.hostname.clone(), csr: pending.csr.clone() }
+    write_all(dir, [
+        ("token", "${pending.token}\n"),
+        ("private-key.pem", pending.private_key.clone()),
+        ("pending.json", "${std.json.encode_pretty(file)}\n"),
+    ])?
+}
+
+pub fn Storage.save(s: Storage, profile: str, identity: Identity)
+    needs { std.sys.Fs, std.sys.Random, cn.server.fs_util.Native }
+    fails { StorageError }
+{
+    let dir = s.dir(profile)?
+    let file = TunnelFile {
+        id: identity.id.clone(),
+        hostname: identity.hostname.clone(),
+        certificate_expiry: identity.certificate_expiry.clone(),
+    }
+    write_all(dir, [
+        ("token", "${identity.token}\n"),
+        ("private-key.pem", identity.private_key.clone()),
+        ("certificate.pem", identity.certificate.clone()),
+        ("chain.pem", identity.chain.clone()),
+        ("tunnel.json", "${std.json.encode_pretty(file)}\n"),
+    ])?
+    try {
+        std.sys.Fs.remove(std.path.join(dir, "pending.json"))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail broken("removing pending.json failed") }
+        }
+    }
+}
