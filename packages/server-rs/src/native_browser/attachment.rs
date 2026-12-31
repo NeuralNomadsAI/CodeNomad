@@ -250,7 +250,7 @@ impl Connection<'_> {
         let mut late = "reading the conversation's directory timed out";
         let read = tokio::time::timeout(Duration::from_secs(5), async {
             match directory(self.app, self.source, self.session).await {
-                None => return Err("the conversation's directory was unreadable"),
+                None => return Err("the conversation's directory was unreadable or remote"),
                 Some(directory) if directory != self.directory => return Err("the conversation moved"),
                 Some(_) => late = "checking the open projects timed out",
             }
