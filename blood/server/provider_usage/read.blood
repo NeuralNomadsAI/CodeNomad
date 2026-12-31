@@ -1,0 +1,572 @@
+// One quota request: the session it names is owned and stays owned, the credentials it reads with do not move
+// under the reading, and a recent reading of the same credential is reused.
+namespace cn.server.provider_usage
+
+/// Why a request gets no snapshot.
+pub enum Refusal {
+    Unavailable
+    Session
+    Workspace
+    Foreign
+    Invalid
+}
+
+pub struct Refused {
+    pub refusal: Refusal
+}
+
+pub fn refuse(move refusal: Refusal) -> Refused { Refused { refusal: move refusal } }
+
+/// The HTTP status and message of a refusal.
+pub fn refusal_answer(refusal: Refusal) -> (u64, str) {
+    match refusal {
+        .Unavailable => (503, "Provider usage unavailable"),
+        .Session => (404, "Session not found"),
+        .Workspace => (404, "Workspace not found"),
+        .Foreign => (403, "Session does not belong to workspace"),
+        .Invalid => (400, "Invalid usage request"),
+    }
+}
+
+/// The workspace a request names, and the facts that tell it was not replaced.
+pub struct Opened {
+    pub id: str
+    pub path: str
+    pub created: str
+}
+
+/// What OpenCode and the workspaces answer. `key` names one OpenCode server process: `current` is false once it
+/// was replaced.
+pub service Source {
+    fn workspace(id: str) -> Option<Opened>;
+    fn acquire() -> Option<u64>;
+    fn current(key: u64) -> bool;
+    /// `GET path`, with `location[directory]` when one is given: the status and JSON body, up to 8 MB.
+    fn native(key: u64, path: str, directory: Option<str>) -> Option<(u64, std.json.Value)>;
+    fn owns(workspace: str, directory: str) -> bool;
+    /// `POST /api/rpc/provider-usage.<id>/read`; `None` when the exchange failed.
+    fn rpc(key: u64, id: str, directory: str, input: std.json.Value) -> Option<PluginReply>;
+    /// The account state a reading starts from, then whether it and the credentials still stand.
+    fn fence(key: u64, aliases: Vec<str>, auth: std.json.Value) -> u64;
+    fn fence_holds(fence: u64, key: u64, directory: str, integration: str) -> bool;
+}
+
+priv struct Cached {
+    slot: str
+    identity: str
+    expires: u64
+    stamp: u64
+    reading: Result<Usage, Failed>
+}
+
+priv struct Selected {
+    slot: str
+    identity: str
+    generation: u64
+}
+
+/// The recent readings, the Codex account each scope last selected, and the readers' own memory.
+pub struct Readings {
+    cache: Vec<Cached>
+    codex: Vec<Cached>
+    selected: Vec<Selected>
+}
+
+pub struct Memory {
+    pub readings: std.sync.Shared<std.sync.Mutex<Readings>>
+    pub google: std.sync.Shared<std.sync.Mutex<GoogleTokens>>
+    pub claude: std.sync.Shared<std.sync.Mutex<ClaudeReads>>
+}
+
+pub fn Memory.new() -> Memory {
+    Memory {
+        readings: std.sync.Shared.new(std.sync.Mutex.new(Readings { cache: [], codex: [], selected: [] })),
+        google: std.sync.Shared.new(std.sync.Mutex.new(GoogleTokens.new())),
+        claude: std.sync.Shared.new(std.sync.Mutex.new(ClaudeReads.new())),
+    }
+}
+
+/// Releases the memory when the server stops.
+pub fn Memory.close(move memory: Memory) {
+    match move memory {
+        Memory { readings, google, claude } => {
+            std.sync.Shared.release_mutex(move readings)
+            std.sync.Shared.release_mutex(move google)
+            std.sync.Shared.release_mutex(move claude)
+        },
+    }
+}
+
+priv fn kept(rows: Vec<Cached>, slot: str, identity: str, now: u64) -> Option<(Result<Usage, Failed>, u64)> {
+    for row in rows {
+        if row.slot == slot && row.identity == identity && row.expires > now {
+            return .Some((row.reading.clone(), row.stamp))
+        }
+    }
+    .None
+}
+
+priv fn saved(rows: Vec<Cached>, move fresh: Cached, limit: u64) -> Vec<Cached> {
+    let out: Vec<Cached> = []
+    for row in rows {
+        if row.slot != fresh.slot { out.push(row.clone()) }
+    }
+    if out.len() >= limit { let _ = try out.remove(0) }
+    out.push(move fresh)
+    out
+}
+
+priv fn dropped(rows: Vec<Cached>, slot: str, but: str) -> Vec<Cached> {
+    let out: Vec<Cached> = []
+    for row in rows {
+        if row.slot != slot || (!but.is_empty() && row.identity == but) { out.push(row.clone()) }
+    }
+    out
+}
+
+priv fn generation_of(r: Readings, slot: str) -> u64 {
+    for row in r.selected {
+        if row.slot == slot { return row.generation }
+    }
+    0
+}
+
+priv fn identity_of(r: Readings, slot: str) -> str {
+    for row in r.selected {
+        if row.slot == slot { return row.identity.clone() }
+    }
+    ""
+}
+
+/// Records `identity` as the slot's account under a new generation, and returns it.
+priv fn reselect(mut r: Readings, slot: str, identity: str) -> u64 {
+    let next = generation_of(r, slot) + 1
+    let out: Vec<Selected> = []
+    for row in r.selected {
+        if row.slot != slot { out.push(row.clone()) }
+    }
+    if out.len() >= 128 { let _ = try out.remove(0) }
+    out.push(Selected { slot: slot.clone(), identity: identity.clone(), generation: next })
+    r.selected = move out
+    r.codex = dropped(r.codex, slot, identity)
+    next
+}
+
+priv struct Owned {
+    key: u64
+    session: str
+    instance: str
+    workspace: Opened
+    directory: str
+}
+
+priv fn current(owned: Owned) needs { Source } fails { Refused } {
+    if !Source.current(owned.key) { fail refuse(.Unavailable) }
+    let same = if Source.workspace(owned.instance) is .Some(now) {
+        now.id == owned.workspace.id && now.path == owned.workspace.path && now.created == owned.workspace.created
+    } else {
+        false
+    }
+    if !same { fail refuse(.Foreign) }
+}
+
+priv fn native(owned: Owned, path: str, location: bool) -> std.json.Value needs { Source } fails { Refused } {
+    current(owned)?
+    let directory: Option<str> = if location { .Some(owned.directory.clone()) } else { .None }
+    let .Some(answer) = Source.native(owned.key, path, directory) else { fail refuse(.Unavailable) }
+    current(owned)?
+    let session_gone = member(answer.1, "_tag").as_str() == .Some("SessionNotFoundError")
+    if answer.0 == 404 && session_gone && path.starts_with("/api/session/") { fail refuse(.Session) }
+    if answer.0 != 200 { fail refuse(.Unavailable) }
+    answer.1.clone()
+}
+
+priv fn segment(prefix: str, id: str) -> str {
+    let out = prefix.clone()
+    std.url.encode_component(mut out, id)
+    out
+}
+
+/// The directory of the request's session, when the workspace owns it.
+priv fn session_directory(owned: Owned) -> str needs { Source } fails { Refused } {
+    if owned.session == "." || owned.session == ".." { fail refuse(.Unavailable) }
+    let answer = native(owned, segment("/api/session/", owned.session), false)?
+    let data = member(answer, "data")
+    let .Some(directory) = path(data, "location.directory").as_str() else { fail refuse(.Unavailable) }
+    let found = "$directory"
+    if member(data, "id").as_str() != .Some(owned.session.clone())
+        || cn.server.settings.has(member(data, "location"), "workspaceID")
+        || !Source.owns(owned.workspace.id, found)
+    {
+        fail refuse(.Foreign)
+    }
+    current(owned)?
+    found
+}
+
+priv fn still_owned(owned: Owned) needs { Source } fails { Refused } {
+    if session_directory(owned)? != owned.directory { fail refuse(.Foreign) }
+}
+
+priv fn credentials(owned: Owned) -> std.json.Value needs { Source } fails { Refused } {
+    let answer = native(owned, "/api/credential", false)?
+    if !(member(answer, "data") is .List { .. }) { fail refuse(.Unavailable) }
+    project(member(answer, "data"))
+}
+
+/// The `provider` or `integration` document of `id` at the session's location.
+priv fn binding(owned: Owned, kind: str, id: str) -> std.json.Value needs { Source } fails { Refused } {
+    if id.is_empty() || id == "." || id == ".." { fail refuse(.Unavailable) }
+    let doc = native(owned, segment("/api/$kind/", id), true)?
+    if path(doc, "location.directory").as_str() != .Some(owned.directory.clone())
+        || cn.server.settings.has(member(doc, "location"), "workspaceID")
+        || path(doc, "data.id").as_str() != .Some(id.clone())
+    {
+        fail refuse(.Unavailable)
+    }
+    member(doc, "data")
+}
+
+priv struct Account {
+    identity: str
+    token: str
+    account: str
+}
+
+/// What OpenCode currently binds to a Codex request.
+priv enum Bound {
+    /// Not an OpenAI route: the display registry answers.
+    Other
+    Account(Account)
+    /// OpenCode could not say.
+    Unknown
+    Unusable(Failed)
+}
+
+priv fn codex_bound(owned: Owned, requested: str, mut recognized: bool) -> Bound needs { Source, Net } {
+    let found = try binding(owned, "provider", requested)
+    let .Ok(provider) = found else { return .Unknown }
+    if (cn.server.settings.text_of(provider, "integrationID") ?? "$requested") != "openai" { return .Other }
+    recognized = true
+    let integration = try binding(owned, "integration", "openai")
+    let .Ok(document) = integration else { return .Unknown }
+    if !(member(document, "connections") is .List { .. }) { return .Unknown }
+    let connections = items(member(document, "connections"))
+    if connections.is_empty() { return .Unusable(failed()) }
+    let first = connections[0].clone()
+    if member(first, "type").as_str() != .Some("credential") || member(first, "method").as_str() != .Some("oauth")
+        || path(first, "status.status").as_str() == .Some("needs_auth")
+    {
+        return .Unusable(failed())
+    }
+    let listed = try native(owned, "/api/credential", false)
+    let .Ok(entries) = listed else { return .Unknown }
+    if !(member(entries, "data") is .List { .. }) { return .Unknown }
+    let chosen: std.json.Value = .Null
+    for entry in items(member(entries, "data")) {
+        if chosen.is_null() && member(entry, "active") == std.json.Value.Bool(true)
+            && member(entry, "id") == member(first, "id") && member(entry, "integrationID").as_str() == .Some("openai")
+        {
+            chosen = entry.clone()
+        }
+    }
+    let value = member(chosen, "value")
+    if member(value, "type").as_str() != .Some("oauth") { return .Unusable(failed()) }
+    let method = cn.server.settings.text_of(value, "methodID") ?? ""
+    if method == "chatgpt-token-sharing" { return .Unusable(reason("openai-token-sharing-unsupported")) }
+    let limit = (Net.now_ms() + 120_000).to_f64()
+    let expires = member(value, "expires").as_f64() ?? 0.0
+    if (method != "chatgpt-browser" && method != "chatgpt-headless") || expires <= limit
+        || text(member(value, "access")).is_none()
+    {
+        return .Unusable(failed())
+    }
+    let token = cn.server.settings.text_of(value, "access") ?? ""
+    let claims = jwt(token)
+    if num(member(claims, "exp")) is .Some(n) && n * 1000.0 <= limit { return .Unusable(failed()) }
+    let account = text(path(value, "metadata.accountID"))
+    if account.is_none() {
+        account = text(member(member(claims, "https://api.openai.com/auth"), "chatgpt_account_id"))
+    }
+    let .Some(name) = account else { return .Unusable(failed()) }
+    let parts: Vec<std.json.Value> = []
+    parts.push(member(chosen, "integrationID"))
+    parts.push(member(chosen, "id"))
+    parts.push(cn.server.settings.jstr(method))
+    parts.push(cn.server.settings.jstr(name))
+    parts.push(member(value, "expires"))
+    parts.push(cn.server.settings.jstr(token))
+    .Account(Account { identity: hash(cn.server.settings.jlist(move parts)), token: move token, account: name.clone() })
+}
+
+priv struct Read {
+    reading: Result<Usage, Failed>
+    stamp: u64
+}
+
+priv fn unread(move error: Failed) -> Read needs { Net } {
+    Read { reading: .Err(move error), stamp: Net.now_ms() }
+}
+
+/// Whether OpenCode still binds `identity`; a changed binding drops what was read for the slot.
+priv fn still_bound(memory: Memory, owned: Owned, requested: str, slot: str, identity: str, generation: u64) -> bool needs { Source, Net } {
+    let ignored = false
+    match codex_bound(owned, requested, mut ignored) {
+        .Account(now) if now.identity == identity => true,
+        .Unknown => false,
+        _ => {
+            std.sync.Shared.with_mutex(memory.readings, { mut r =>
+                if generation_of(r, slot) == generation { let _ = reselect(mut r, slot, "") }
+            })
+            false
+        },
+    }
+}
+
+/// The ChatGPT account OpenCode routes this request to, `None` when it is not a Codex route.
+priv fn codex_read(memory: Memory, owned: Owned, requested: str) -> Option<Read> needs { Source, Net } {
+    let lowered = std.text.ascii_lower_str(requested)
+    let recognized = lowered == "openai" || lowered == "codex" || lowered == "chatgpt"
+    let parts: Vec<std.json.Value> = []
+    parts.push(cn.server.settings.jint(owned.key))
+    parts.push(cn.server.settings.jstr(owned.directory))
+    parts.push(cn.server.settings.jstr(requested))
+    let slot = hash(cn.server.settings.jlist(move parts))
+    let before = std.sync.Shared.with_mutex(memory.readings, { mut r => generation_of(r, slot) })
+    let selected = match codex_bound(owned, requested, mut recognized) {
+        .Account(account) => account.clone(),
+        .Unknown => return if recognized { .Some(unread(failed())) } else { .None },
+        .Unusable(error) => {
+            // A missing binding races a positive selection just like two different credentials.
+            std.sync.Shared.with_mutex(memory.readings, { mut r => let _ = reselect(mut r, slot, "") })
+            return .Some(unread(error.clone()))
+        },
+        .Other => {
+            std.sync.Shared.with_mutex(memory.readings, { mut r => let _ = reselect(mut r, slot, "") })
+            return .None
+        },
+    }
+    // Account changes are observed before any read, fencing an older one in flight.
+    let generation = std.sync.Shared.with_mutex(memory.readings, { mut r =>
+        if identity_of(r, slot) == selected.identity {
+            generation_of(r, slot)
+        } else if generation_of(r, slot) != before {
+            // Overlapping reads disagree: neither can confirm the cached quota.
+            let _ = reselect(mut r, slot, "")
+            0
+        } else {
+            reselect(mut r, slot, selected.identity)
+        }
+    })
+    if generation == 0 { return .Some(unread(failed())) }
+    let now = Net.now_ms()
+    let cached = std.sync.Shared.with_mutex(memory.readings, { mut r => kept(r.codex, slot, selected.identity, now) })
+    if cached is .Some(found) {
+        if !still_bound(memory, owned, requested, slot, selected.identity, generation) {
+            return .Some(unread(failed()))
+        }
+        if std.sync.Shared.with_mutex(memory.readings, { mut r => generation_of(r, slot) }) != generation {
+            return .Some(unread(failed()))
+        }
+        return .Some(Read { reading: found.0.clone(), stamp: found.1 })
+    }
+    let reading = try codex_quota(selected.token, selected.account)
+    let stamp = Net.now_ms()
+    if !still_bound(memory, owned, requested, slot, selected.identity, generation) { return .Some(unread(failed())) }
+    let ttl: u64 = 5_000
+    match reading {
+        .Ok(_) => ttl = 60_000,
+        .Err(_) => {},
+    }
+    let fenced = std.sync.Shared.with_mutex(memory.readings, { mut r =>
+        if generation_of(r, slot) != generation {
+            true
+        } else {
+            r.codex = saved(r.codex, Cached {
+                slot: slot.clone(), identity: selected.identity.clone(), expires: stamp + ttl, stamp, reading: reading.clone(),
+            }, 128)
+            false
+        }
+    })
+    if fenced { return .Some(unread(failed())) }
+    .Some(Read { reading: move reading, stamp })
+}
+
+priv fn run_reader(
+    memory: Memory,
+    provider: Provider,
+    context: Context,
+    auth: std.json.Value,
+) -> Usage needs { Net } fails { Failed } {
+    match provider.id {
+        "codex" => fail missing(),
+        "github-copilot" => copilot(["github-copilot", "copilot"], auth)?,
+        "claude" | "claude-code" => claude_shown(memory.claude, provider.id, auth)?,
+        "google" => google_read(memory.google, auth)?,
+        "xai" => xai(auth)?,
+        "opencode-free" => console(auth, true)?,
+        "opencode-console" => console(auth, false)?,
+        "cursor" => cursor()?,
+        "ollama-cloud" => ollama()?,
+        "opencode-go" => go(context, auth)?,
+        _ => plan_read(provider.id, provider.aliases.view_of(), context, auth)?,
+    }
+}
+
+/// A recent reading of the same credentials and settings, else a fresh one.
+priv fn reading_of(memory: Memory, provider: Provider, context: Context, auth: std.json.Value) -> Read needs { Net } {
+    let parts: Vec<std.json.Value> = []
+    for alias in provider.aliases { parts.push(member(auth, alias)) }
+    parts.push(cn.server.settings.jstr(context.integration))
+    parts.push(cn.server.settings.jstr(context.status))
+    parts.push(cn.server.settings.jstr(context.base_url ?? ""))
+    parts.push(cn.server.settings.jstr(context.api_key))
+    let identity = hash(cn.server.settings.jlist(move parts))
+    let slot = "${provider.id}:$identity"
+    let before = Net.now_ms()
+    let cached = std.sync.Shared.with_mutex(memory.readings, { mut r => kept(r.cache, slot, identity, before) })
+    if cached is .Some(found) { return Read { reading: found.0.clone(), stamp: found.1 } }
+    let value = try run_reader(memory, provider, context, auth)
+    let now = Net.now_ms()
+    let ttl: u64 = 5_000
+    let estimated = false
+    match value {
+        .Ok(found) => {
+            ttl = 60_000
+            estimated = member(found.extra, "ok") == std.json.Value.Bool(true)
+        },
+        .Err(_) => {},
+    }
+    let expires = now + ttl
+    let console = provider.id == "opencode-console" || provider.id == "opencode-free"
+    if console && path(auth, "opencode.type").as_str() == .Some("oauth") {
+        if path(auth, "opencode.expires").as_f64() is .Some(deadline) && deadline.to_u64() < expires {
+            expires = deadline.to_u64()
+        }
+    }
+    if provider.id != "opencode-free" || estimated {
+        std.sync.Shared.with_mutex(memory.readings, { mut r =>
+            r.cache = saved(r.cache, Cached {
+                slot: slot.clone(), identity: identity.clone(), expires, stamp: now, reading: value.clone(),
+            }, 60)
+        })
+    }
+    Read { reading: move value, stamp: now }
+}
+
+priv fn without(auth: std.json.Value, id: str) -> std.json.Value {
+    let out = auth.clone()
+    cn.server.settings.remove(mut out, id)
+    out
+}
+
+/// The snapshot of `requested` for the session `q` names. `retain_scope` keeps a model meter distinct from the
+/// account-wide window of the same length, which a retry decision needs.
+pub fn owned_read(
+    memory: Memory,
+    q: Query,
+    requested: str,
+    retain_scope: bool,
+) -> std.json.Value needs { Source, Net, Machine } fails { Refused } {
+    let .Some(workspace) = Source.workspace(q.instance) else { fail refuse(.Workspace) }
+    let .Some(key) = Source.acquire() else { fail refuse(.Unavailable) }
+    let owned = Owned { key, session: q.session.clone(), instance: q.instance.clone(), workspace: move workspace, directory: "" }
+    owned.directory = session_directory(owned)?
+    let free = free_model(requested, q.model)
+    let provider: Option<Provider> = if free { .Some(free_provider()) } else { resolve(requested) }
+    if provider.is_none() && plugin_id(requested) {
+        current(owned)?
+        let input = cn.server.settings.obj()
+        let model = q.model ?? ""
+        if !model.is_empty() { cn.server.settings.put(mut input, "modelId", cn.server.settings.jstr(model)) }
+        let answer: Plugin = if Source.rpc(owned.key, requested, owned.directory, input) is .Some(reply) {
+            current(owned)?
+            plugin_reply(reply.clone(), requested, q.model, Net.now_ms())
+        } else {
+            .Refused
+        }
+        match answer {
+            .Snapshot(found) => {
+                still_owned(owned)?
+                return found.clone()
+            },
+            .Refused => fail refuse(.Unavailable),
+            .Absent => still_owned(owned)?,
+        }
+    }
+    let codex_route = if provider is .Some(row) { row.id == "codex" } else { true }
+    if !free && codex_route {
+        if codex_read(memory, owned, requested) is .Some(found) {
+            still_owned(owned)?
+            return public(requested, q.model, resolve("codex"), "Codex", found.reading.clone(), found.stamp)
+        }
+    }
+    let .Some(row) = provider else {
+        still_owned(owned)?
+        return public(requested, q.model, .None, requested, .Err(missing()), Net.now_ms())
+    }
+    let auth = cn.server.settings.obj()
+    if row.id == "opencode-free" {
+        let listed = try credentials(owned)
+        match listed {
+            .Ok(found) => auth = found.clone(),
+            .Err(_) => {
+                still_owned(owned)?
+                return public(requested, q.model, .Some(row.clone()), row.name, .Ok(free_unavailable()), Net.now_ms())
+            },
+        }
+    } else if row.id != "codex" {
+        auth = credentials(owned)?
+    }
+    let fenced = row.id != "codex" && row.id != "claude-code"
+    let fence = if fenced { Source.fence(owned.key, row.aliases.clone(), auth) } else { 0 }
+    let info: Option<std.json.Value> = .None
+    if row.id != "google" && row.id != "opencode-console" && row.id != "opencode-free" && row.id != "codex" {
+        let found = try binding(owned, "provider", requested)
+        match found {
+            .Ok(document) => info = .Some(document.clone()),
+            .Err(_) => {},
+        }
+    }
+    if row.id == "claude-code" {
+        let held = try claude_host()
+        let .Ok(entry) = held else { fail refuse(.Unavailable) }
+        cn.server.settings.put(mut auth, "claude-code", entry.clone())
+    }
+    if row.id == "opencode-go" {
+        let alias = ""
+        if info is .Some(p) && (member(p, "id").as_str() == .Some("opencode-go")
+            || member(p, "canonical").as_str() == .Some("opencode-go"))
+        {
+            alias = cn.server.settings.text_of(p, "integrationID") ?? "$requested"
+        }
+        if alias != "opencode-go" { auth = without(auth, "opencode-go") }
+        if alias != "opencode" { auth = without(auth, "opencode") }
+    }
+    let context = settings(info, requested, row.id)
+    let antigravity = row.id == "google" && path(auth, "google.methodID").as_str() == .Some("antigravity")
+    let name = if antigravity { "Antigravity" } else { row.name.clone() }
+    let read = reading_of(memory, row, context, auth)
+    let reading = read.reading.clone()
+    let stamp = read.stamp
+    if fenced && !Source.fence_holds(fence, owned.key, owned.directory, context.integration) {
+        reading = if free { .Ok(free_unavailable()) } else { .Err(failed()) }
+        stamp = Net.now_ms()
+    }
+    still_owned(owned)?
+    if retain_scope && (row.id == "claude" || row.id == "claude-code") {
+        match reading {
+            .Ok(found) => reading = .Ok(merge_model_windows(found.clone(), q.model, true)),
+            .Err(_) => {},
+        }
+    }
+    public(requested, q.model, .Some(row.clone()), name, reading, stamp)
+}
+
+/// `GET /api/usage/{provider}?instanceId=&sessionId=&modelId=`, before the route is plugged in.
+pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value needs { Source, Net, Machine } fails { Refused } {
+    let requested: str = "${provider.trim()}"
+    let .Some(q) = query(raw_query) else { fail refuse(.Invalid) }
+    if requested.is_empty() { fail refuse(.Invalid) }
+    owned_read(memory, q, requested, false)?
+}

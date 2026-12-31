@@ -1,0 +1,87 @@
+// The Claude Code credential of the host itself, read where Claude Code keeps it.
+namespace cn.server.provider_usage
+
+/// What only the host can answer about Claude Code.
+pub service Machine {
+    /// The `environmentVariables` of the server settings, `null` without any.
+    fn configured_environment() -> std.json.Value;
+    fn environment(name: str) -> Option<str>;
+    fn read_file(path: str) -> Option<str>;
+    /// The macOS keychain item of that service, within ten seconds; `None` elsewhere.
+    fn keychain(service: str) -> Option<str>;
+    fn windows() -> bool;
+}
+
+priv fn configured_valid(configured: std.json.Value) -> bool {
+    if configured.is_null() { return true }
+    if !configured.is_object() { return false }
+    for name in cn.server.settings.keys_of(configured) {
+        let .Some(value) = member(configured, name).as_str() else { return false }
+        let held = "$value"
+        if name.is_empty() || name.contains("=") || name.contains("\0") || held.contains("\0") { return false }
+    }
+    true
+}
+
+priv fn host_var(configured: std.json.Value, name: str) -> Option<str> needs { Machine } {
+    let windows = Machine.windows()
+    for key in cn.server.settings.keys_of(configured) {
+        let matched = if windows { std.text.ascii_lower_str(key) == std.text.ascii_lower_str(name) } else { key == name }
+        if matched { return cn.server.settings.text_of(configured, key) }
+    }
+    Machine.environment(name)
+}
+
+priv fn claude_entry(data: str) -> Option<std.json.Value> {
+    let parsed = std.json.Value.parse(data) ?? std.json.Value.Null
+    let item = member(parsed, "claudeAiOauth")
+    let .Some(token) = text(member(item, "accessToken")) else { return .None }
+    let refresh: std.json.Value = .Null
+    if text(member(item, "refreshToken")) is .Some(found) { refresh = cn.server.settings.jstr(found) }
+    let expires: std.json.Value = .Null
+    if timestamp(member(item, "expiresAt")) is .Some(at) { expires = jnum(at) }
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "type", cn.server.settings.jstr("oauth"))
+    cn.server.settings.put(mut out, "access", cn.server.settings.jstr(token))
+    cn.server.settings.put(mut out, "refresh", move refresh)
+    cn.server.settings.put(mut out, "expires", move expires)
+    .Some(move out)
+}
+
+/// The entry `claude-code` reads with, `null` when the host has none; fails on a malformed configuration.
+pub fn claude_host() -> std.json.Value needs { Machine } fails { Failed } {
+    let configured = Machine.configured_environment()
+    if !configured_valid(configured) { fail failed() }
+    if host_var(configured, "CLAUDE_CODE_OAUTH_TOKEN") is .Some(raw) {
+        let token: str = "${raw.trim()}"
+        if !token.is_empty() {
+            let out = cn.server.settings.obj()
+            cn.server.settings.put(mut out, "type", cn.server.settings.jstr("oauth"))
+            cn.server.settings.put(mut out, "access", cn.server.settings.jstr(token))
+            cn.server.settings.put(mut out, "refresh", .Null)
+            cn.server.settings.put(mut out, "expires", .Null)
+            return out
+        }
+    }
+    let home = host_var(configured, if Machine.windows() { "USERPROFILE" } else { "HOME" })
+    if home.is_none() && Machine.windows() { home = host_var(configured, "HOME") }
+    let setting = host_var(configured, "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+    if setting.is_none() { setting = host_var(configured, "CLAUDE_CONFIG_DIR") }
+    let chosen = setting ?? ""
+    let from_default = chosen.is_empty()
+    let dir = chosen.clone()
+    if from_default {
+        let root: str = "${(home ?? "").trim()}"
+        if root.is_empty() { return .Null }
+        dir = "$root/.claude"
+    }
+    let service = "Claude Code-credentials"
+    if !from_default {
+        let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(dir).view_of()))
+        service = "Claude Code-credentials-${digest[0..8]}"
+    }
+    if Machine.keychain(service) is .Some(data) && claude_entry(data) is .Some(entry) { return entry.clone() }
+    if !std.path.OsPath.from_str(dir).is_absolute() { return .Null }
+    let .Some(data) = Machine.read_file("$dir/.credentials.json") else { return .Null }
+    claude_entry(data) ?? std.json.Value.Null
+}

@@ -1,0 +1,168 @@
+namespace cn.server.provider_usage
+
+const HERE: str = "/work/quota"
+
+priv struct Server {
+    directory: str
+    auth: str
+    method: str = "chatgpt-browser"
+    quota_reads: u64 = 0
+}
+
+priv fn server(directory: str) -> std.sync.Shared<std.sync.Mutex<Server>> {
+    std.sync.Shared.new(std.sync.Mutex.new(Server { directory: directory.clone(), auth: "synthetic-access" }))
+}
+
+priv layer FakeSource(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Source {
+    fn workspace(id: str) -> Option<Opened> {
+        if id != "w" { return .None }
+        .Some(Opened { id: "w", path: HERE.clone(), created: "2026-12-21" })
+    }
+    fn acquire() -> Option<u64> { .Some(1) }
+    fn current(key: u64) -> bool { key == 1 }
+    fn native(key: u64, path: str, directory: Option<str>) -> Option<(u64, std.json.Value)> {
+        std.sync.Shared.with_mutex(cell, { mut s =>
+            let at = "{\"directory\":\"$HERE\"}"
+            let body = if path == "/api/session/ses_1" {
+                "{\"data\":{\"id\":\"ses_1\",\"location\":{\"directory\":\"${s.directory}\"}}}"
+            } else if path == "/api/provider/openai" {
+                "{\"location\":$at,\"data\":{\"id\":\"openai\",\"integrationID\":\"openai\"}}"
+            } else if path == "/api/integration/openai" {
+                "{\"location\":$at,\"data\":{\"id\":\"openai\",\"connections\":[{\"id\":\"cred_1\",\"type\":\"credential\",\"method\":\"oauth\"}]}}"
+            } else if path == "/api/credential" {
+                "{\"data\":[{\"id\":\"cred_1\",\"active\":true,\"integrationID\":\"openai\",\"value\":{\"type\":\"oauth\",\"methodID\":\"${s.method}\",\"access\":\"${s.auth}\",\"expires\":1800000000000,\"metadata\":{\"accountID\":\"acct\"}}},{\"id\":\"cred_2\",\"active\":true,\"integrationID\":\"github-copilot\",\"value\":{\"type\":\"oauth\",\"access\":\"synthetic-copilot\"}}]}"
+            } else {
+                "{}"
+            }
+            .Some((200, std.json.Value.parse(body) ?? std.json.Value.Null))
+        })
+    }
+    fn owns(workspace: str, directory: str) -> bool { directory == HERE }
+    fn rpc(key: u64, id: str, directory: str, input: std.json.Value) -> Option<PluginReply> {
+        .Some(PluginReply { status: 404, content_type: "text/plain", body: .None })
+    }
+    fn fence(key: u64, aliases: Vec<str>, auth: std.json.Value) -> u64 { 7 }
+    fn fence_holds(fence: u64, key: u64, directory: str, integration: str) -> bool { fence == 7 }
+}
+
+priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net {
+    fn exchange(request: Request) -> Wire {
+        std.sync.Shared.with_mutex(cell, { mut s =>
+            s.quota_reads += 1
+            let body = if request.url == "https://chatgpt.com/backend-api/wham/usage" {
+                "{\"rate_limit\":{\"primary_window\":{\"used_percent\":25,\"limit_window_seconds\":18000}}}"
+            } else {
+                "{\"quota_snapshots\":{\"chat\":{\"percent_remaining\":40}}}"
+            }
+            Wire.Answer(Response {
+                status: 200, retry_after: "", grpc_status: .None, redirected: false, body: std.bytes.of_str(body),
+            })
+        })
+    }
+    fn env(name: str) -> Option<str> { .None }
+    fn now_ms() -> u64 { 1_780_000_000_000 }
+}
+
+priv layer NoClaude: Machine {
+    fn configured_environment() -> std.json.Value { .Null }
+    fn environment(name: str) -> Option<str> { if name == "HOME" { .Some("/home/quota") } else { .None } }
+    fn read_file(path: str) -> Option<str> {
+        if path != "/home/quota/.claude/.credentials.json" { return .None }
+        .Some("{\"claudeAiOauth\":{\"accessToken\":\"synthetic-claude\",\"expiresAt\":1800000000000}}")
+    }
+    fn keychain(service: str) -> Option<str> { .None }
+    fn windows() -> bool { false }
+}
+
+priv fn status_of(error: Refused) -> u64 { refusal_answer(error.refusal).0 }
+
+test "a query names its session once, and only the model may be empty" {
+    assert query("instanceId=w&sessionId=s&modelId=&modelId=x").is_none()
+    assert query("instanceId=w&sessionId=&modelId=x").is_none()
+    assert query("instanceId=w&sessionId=s&other=1").is_none()
+    match query("instanceId=w&sessionId=a+b%21") {
+        .Some(q) => assert q.session == "a b!",
+        .None => assert false,
+    }
+}
+
+test "projection uses only active credentials and keeps Console OAuth" {
+    let entries = std.json.Value.parse("[{\"active\":false,\"integrationID\":\"xai\",\"value\":{\"type\":\"key\",\"key\":\"inactive\"}},{\"active\":true,\"integrationID\":\"opencode\",\"value\":{\"type\":\"oauth\",\"access\":\"synthetic\",\"metadata\":{\"server\":false}}},{\"active\":true,\"integrationID\":\"opencode\",\"value\":{\"type\":\"key\",\"key\":\"unused\"}},{\"active\":true,\"integrationID\":\"github-copilot\",\"value\":{\"type\":\"oauth\",\"access\":\"synthetic\",\"metadata\":{\"enterpriseUrl\":\"example.test\"}}}]") ?? std.json.Value.Null
+    let auth = project(entries)
+    assert !cn.server.settings.has(auth, "xai")
+    assert path(auth, "opencode.type").encode() == "\"oauth\""
+    assert path(auth, "opencode.server").encode() == "false"
+    assert path(auth, "github-copilot.enterpriseUrl").encode() == "\"example.test\""
+    assert resolve("opencode") is .Some(row) && row.id == "opencode-console"
+}
+
+test "a session of another directory is refused before any credential is read" {
+    let world = server("/elsewhere")
+    defer std.sync.Shared.release_mutex(move world)
+    let memory = Memory.new()
+    defer Memory.close(move memory)
+    provide { FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+        let answer = try route(memory, "github-copilot", "instanceId=w&sessionId=ses_1")
+        match answer {
+            .Ok(_) => assert false,
+            .Err(error) => assert status_of(error) == 403,
+        }
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.quota_reads }) == 0
+}
+
+test "a recent reading of the same credential is reused" {
+    let world = server(HERE)
+    defer std.sync.Shared.release_mutex(move world)
+    let memory = Memory.new()
+    defer Memory.close(move memory)
+    provide { FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+        for _ in 0..2 {
+            let answer = try route(memory, "copilot", "instanceId=w&sessionId=ses_1")
+            match answer {
+                .Ok(found) => {
+                    assert path(found, "ok").encode() == "true"
+                    assert path(found, "windows.chat.usedPercent").encode() == "60"
+                    assert !found.encode().contains("synthetic")
+                },
+                .Err(_) => assert false,
+            }
+        }
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.quota_reads }) == 1
+}
+
+test "Codex reads the account OpenCode routes to, and says why it cannot" {
+    let world = server(HERE)
+    defer std.sync.Shared.release_mutex(move world)
+    let memory = Memory.new()
+    defer Memory.close(move memory)
+    provide { FakeSource(world.share()), Quotas(world.share()), NoClaude } {
+        let answer = try route(memory, "openai", "instanceId=w&sessionId=ses_1")
+        match answer {
+            .Ok(found) => {
+                assert path(found, "providerId").encode() == "\"codex\""
+                assert path(found, "windows.5h.usedPercent").encode() == "25"
+                assert !found.encode().contains("synthetic")
+            },
+            .Err(_) => assert false,
+        }
+        std.sync.Shared.with_mutex(world, { mut s => s.method = "chatgpt-token-sharing" })
+        let refused = try route(memory, "openai", "instanceId=w&sessionId=ses_1")
+        match refused {
+            .Ok(found) => assert path(found, "unavailableAction").encode() == "\"chatgpt-usage\"",
+            .Err(_) => assert false,
+        }
+    }
+    assert std.sync.Shared.with_mutex(world, { mut s => s.quota_reads }) == 1
+}
+
+test "the host's Claude Code file is the claude-code credential" {
+    provide { NoClaude } {
+        let held = try claude_host()
+        match held {
+            .Ok(found) => assert path(found, "access").encode() == "\"synthetic-claude\"",
+            .Err(_) => assert false,
+        }
+    }
+}

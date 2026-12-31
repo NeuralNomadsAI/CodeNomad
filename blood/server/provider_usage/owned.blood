@@ -1,0 +1,117 @@
+// The session a quota request names, the credentials projected for its readers and the provider's effective settings.
+namespace cn.server.provider_usage
+
+pub struct Query {
+    pub instance: str
+    pub session: str
+    pub model: Option<str> = .None
+}
+
+priv fn form_decoded(raw: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_form_lossy(mut out, raw)
+    let trimmed: str = "${out.trim()}"
+    trimmed
+}
+
+/// `instanceId`, `sessionId` and optionally `modelId`, each once; only the model may be empty.
+pub fn query(raw: str) -> Option<Query> {
+    let fields = cn.server.settings.obj()
+    for entry in raw.split("&") {
+        if entry.is_empty() { continue }
+        let parts = entry.split("=")
+        let name: str = "${parts[0]}"
+        let rest: str = if parts.len() > 1 { "${entry[name.len() + 1..]}" } else { "" }
+        let key = form_decoded(name)
+        if key.is_empty() { continue }
+        if key != "instanceId" && key != "sessionId" && key != "modelId" { return .None }
+        let value = form_decoded(rest)
+        if cn.server.usage.char_count(value) > 256 || (value.is_empty() && key != "modelId")
+            || cn.server.settings.has(fields, key)
+        {
+            return .None
+        }
+        cn.server.settings.put(mut fields, key, cn.server.settings.jstr(value))
+    }
+    let .Some(instance) = cn.server.settings.text_of(fields, "instanceId") else { return .None }
+    let .Some(session) = cn.server.settings.text_of(fields, "sessionId") else { return .None }
+    .Some(Query { instance: move instance, session: move session, model: cn.server.settings.text_of(fields, "modelId") })
+}
+
+/// The active credentials by integration, in the shape the readers take.
+pub fn project(entries: std.json.Value) -> std.json.Value {
+    let auth = cn.server.settings.obj()
+    for entry in items(entries) {
+        let value = member(entry, "value")
+        let .Some(id) = cn.server.settings.text_of(entry, "integrationID") else { continue }
+        let kind = cn.server.settings.text_of(value, "type") ?? ""
+        if member(entry, "active") != std.json.Value.Bool(true) || (kind != "key" && kind != "oauth") { continue }
+        let metadata = member(value, "metadata")
+        let out = cn.server.settings.obj()
+        if kind == "key" {
+            if id == "opencode" && cn.server.settings.text_of(member(auth, id), "type") == .Some("oauth") { continue }
+            cn.server.settings.put(mut out, "type", cn.server.settings.jstr("api"))
+            cn.server.settings.put(mut out, "key", member(value, "key"))
+        } else {
+            cn.server.settings.put(mut out, "type", cn.server.settings.jstr("oauth"))
+            for field in ["methodID", "access", "refresh", "expires"] {
+                if cn.server.settings.field(value, field) is .Some(found) {
+                    cn.server.settings.put(mut out, field, found.clone())
+                }
+            }
+            if cn.server.settings.text_of(metadata, "accountID") is .Some(account) {
+                cn.server.settings.put(mut out, "accountId", cn.server.settings.jstr(account))
+            }
+            if id == "google" {
+                if cn.server.settings.field(entry, "id") is .Some(found) {
+                    cn.server.settings.put(mut out, "credentialID", found.clone())
+                }
+                if cn.server.settings.field(value, "metadata") is .Some(found) {
+                    cn.server.settings.put(mut out, "metadata", found.clone())
+                }
+            }
+            if id == "github-copilot" && cn.server.settings.field(metadata, "enterpriseUrl") is .Some(url) {
+                cn.server.settings.put(mut out, "enterpriseUrl", url.clone())
+            }
+        }
+        if cn.server.settings.text_of(metadata, "orgID") is .Some(org) {
+            cn.server.settings.put(mut out, "orgId", cn.server.settings.jstr(org))
+        }
+        if cn.server.settings.field(metadata, "server") is .Some(server) && (id == "opencode" || server.is_str()) {
+            cn.server.settings.put(mut out, "server", server.clone())
+        }
+        cn.server.settings.put(mut auth, id, out)
+    }
+    auth
+}
+
+/// The effective settings of `provider` from OpenCode's provider document.
+pub fn settings(document: Option<std.json.Value>, requested: str, provider_id: str) -> Context {
+    let integration = ""
+    let base: Option<str> = .None
+    let api_key = ""
+    let status = if document.is_some() { "available" } else { "unavailable" }
+    if document is .Some(p) {
+        let go_route = member(p, "id").as_str() == .Some("opencode-go")
+            || member(p, "canonical").as_str() == .Some("opencode-go")
+        if provider_id != "opencode-go" || go_route {
+            integration = cn.server.settings.text_of(p, "integrationID") ?? "$requested"
+        }
+        let configured = member(p, "settings")
+        if cn.server.settings.field(configured, "baseURL") is .Some(raw) {
+            let url: str = if raw.as_str() is .Some(found) { "$found" } else { "" }
+            base = .Some("${url.trim()}")
+        }
+        for field in ["baseURL", "apiKey"] {
+            let .Some(raw) = cn.server.settings.text_of(configured, field) else { continue }
+            let lowered = std.text.ascii_lower_str(raw)
+            if lowered.contains("{env:") || lowered.contains("{file:") {
+                status = "unresolved"
+            } else if field == "apiKey" {
+                api_key = text(member(configured, field)) ?? ""
+            }
+        }
+    }
+    if provider_id == "kimi-for-coding" && integration.is_empty() { integration = std.text.ascii_lower_str(requested) }
+    Context { integration: move integration, base_url: move base, api_key: move api_key, status: "$status" }
+}
