@@ -284,6 +284,11 @@ pub fn is_dir(path: str) -> bool needs { std.sys.Fs, Native } {
     try { follow(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
 }
 
+/// Whether `path` is a regular file, following links.
+pub fn is_file(path: str) -> bool needs { std.sys.Fs, Native } {
+    try { follow(path)?.kind == std.sys.FileKind.File } catch { std.sys.IoError { .. } => false }
+}
+
 /// Metadata of what `path` leads to.
 pub fn follow(path: str) -> std.sys.Stat needs { std.sys.Fs, Native } fails { std.sys.IoError } {
     std.sys.Fs.lstat(canonicalize(path)?)?

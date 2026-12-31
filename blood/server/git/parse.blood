@@ -1,0 +1,299 @@
+/// Git `--raw` / `--numstat` / NUL-prefix parsing, whitespace scope and status assembly.
+namespace cn.server.git
+
+const MAX_WHITESPACE_PATHSPECS: u64 = 64
+const MAX_WHITESPACE_PATHSPEC_BYTES: u64 = 8192
+
+pub const TWO_MIB: u64 = 2 * 1024 * 1024
+
+pub fn path_text(move bytes: Vec<u8>) -> str fails { cn.server.fs_util.Refusal } {
+    try {
+        std.text.from_utf8(bytes)?
+    } catch {
+        std.Malformed { .. } => fail cn.server.git_exec.bad("Git returned a filename that cannot be represented as UTF-8"),
+    }
+}
+
+/// The `-z` fields of an output.
+fn nul_fields(text: str) -> Vec<str> {
+    let out = std.text.split(text, "\0")
+    if out.len() > 0u64 && out[out.len() - 1u64].is_empty() { out.truncate(out.len() - 1u64) }
+    out
+}
+
+/// One `:old new oid oid status` record: each side by mode and object.
+struct RawChange { old_mode: str, new_mode: str, old_oid: str, new_oid: str, status: str, path: str, old_path: Option<str> }
+
+fn RawChange.to_copy(c: RawChange) -> RawChange {
+    RawChange {
+        old_mode: c.old_mode.clone(), new_mode: c.new_mode.clone(), old_oid: c.old_oid.clone(), new_oid: c.new_oid.clone(),
+        status: c.status.clone(), path: c.path.clone(), old_path: c.old_path.clone(),
+    }
+}
+
+/// Parses the record whose header is `fields[at]`; returns it with the index after it.
+fn raw_change(fields: [str], at: u64) -> Option<(RawChange, u64)> {
+    if !fields[at].starts_with(":") || at + 1u64 >= fields.len() { return .None }
+    let head: str = fields[at][1u64..fields[at].len()].clone()
+    let parts = std.text.split(head, " ")
+    if parts.len() < 5u64 { return .None }
+    let renamed = parts[4u64].starts_with("R") || parts[4u64].starts_with("C")
+    if renamed && at + 2u64 >= fields.len() { return .None }
+    let change = RawChange {
+        old_mode: parts[0u64].clone(), new_mode: parts[1u64].clone(), old_oid: parts[2u64].clone(),
+        new_oid: parts[3u64].clone(), status: parts[4u64].clone(),
+        path: fields[if renamed { at + 2u64 } else { at + 1u64 }].clone(),
+        old_path: if renamed { .Some(fields[at + 1u64].clone()) } else { .None },
+    }
+    .Some((move change, at + if renamed { 3u64 } else { 2u64 }))
+}
+
+@derive(Copy, Eq, Show)
+struct Counts { added: u64 = 0, deleted: u64 = 0, binary: bool = false }
+
+fn count(a: str, d: str) -> Counts {
+    Counts { added: std.num.parse_u64(a) ?? 0u64, deleted: std.num.parse_u64(d) ?? 0u64, binary: a == "-" || d == "-" }
+}
+
+struct Stat { path: str, old: Option<str>, counts: Counts }
+
+/// The numstat row at `fields[at]` (a rename spends two more fields) and the index after it.
+fn stat_row(fields: [str], at: u64) -> Option<(Stat, u64)> {
+    let row = std.text.splitn(fields[at], "\t", 3u64)
+    if row.len() < 3u64 { return .None }
+    let counts = count(row[0u64], row[1u64])
+    if !row[2u64].is_empty() {
+        return .Some((Stat { path: row[2u64].clone(), old: .None, counts }, at + 1u64))
+    }
+    if at + 2u64 >= fields.len() { return .None }
+    .Some((Stat { path: fields[at + 2u64].clone(), old: .Some(fields[at + 1u64].clone()), counts }, at + 3u64))
+}
+
+fn numstats(text: str) -> Vec<Stat> {
+    let fields = nul_fields(text)
+    let out: Vec<Stat> = Vec.new()
+    loop (at: u64 = 0) {
+        if at >= fields.len() { break }
+        match stat_row(fields.view_of(), at) {
+            .Some((stat, next)) => {
+                out.push(move stat)
+                continue(next)
+            },
+            .None => break,
+        }
+    }
+    out
+}
+
+/// The first line of a plain `--numstat` output.
+fn simple(text: str) -> Option<Counts> {
+    let line: str = text[0u64..text.find("\n") ?? text.len()].clone()
+    let parts = std.text.splitn(line, "\t", 3u64)
+    if parts.len() < 2u64 { .None } else { .Some(count(parts[0u64], parts[1u64])) }
+}
+
+/// A `--raw --numstat -z` output: raw records, then numstat rows.
+struct Sections {
+    raw: Vec<RawChange> = Vec.new(),
+    stats: Vec<Stat> = Vec.new(),
+    reached_numstat: bool = false,
+    /// What `--name-status -z` would have printed for the raw records.
+    name_status_bytes: u64 = 0,
+}
+
+fn sections(text: str) -> Sections {
+    let fields = nul_fields(text)
+    let out = Sections {}
+    loop (at: u64 = 0) {
+        if at >= fields.len() { break }
+        if fields[at].is_empty() { continue(at + 1u64) }
+        if !out.reached_numstat && fields[at].starts_with(":") {
+            match raw_change(fields.view_of(), at) {
+                .Some((change, next)) => {
+                    let old: u64 = if change.old_path is .Some(p) { p.len() + 1u64 } else { 0u64 }
+                    out.name_status_bytes += change.status.len() + change.path.len() + 2u64 + old
+                    out.raw.push(move change)
+                    continue(next)
+                },
+                .None => break,
+            }
+        }
+        out.reached_numstat = true
+        match stat_row(fields.view_of(), at) {
+            .Some((stat, next)) => {
+                out.stats.push(move stat)
+                continue(next)
+            },
+            // A header without three columns is skipped; a cut rename ends the list.
+            .None => {
+                if std.text.splitn(fields[at], "\t", 3u64).len() == 3u64 { break }
+                continue(at + 1u64)
+            },
+        }
+    }
+    out
+}
+
+fn status_kind(code: str) -> Option<str> {
+    if code.is_empty() { return .None }
+    let c = code.byte(0u64)
+    if c == 65u8 { return .Some("added") }
+    if c == 77u8 || c == 84u8 { return .Some("modified") }
+    if c == 68u8 { return .Some("deleted") }
+    if c == 82u8 { return .Some("renamed") }
+    if c == 67u8 { return .Some("copied") }
+    if c == 85u8 { return .Some("unmerged") }
+    .None
+}
+
+/// One row of `git-status`; `""` status means that side is unchanged.
+pub struct Entry {
+    pub path: str,
+    pub original_path: Option<str> = .None,
+    pub staged_status: str = "",
+    pub unstaged_status: str = "",
+    pub staged_additions: u64 = 0,
+    pub staged_deletions: u64 = 0,
+    pub unstaged_additions: u64 = 0,
+    pub unstaged_deletions: u64 = 0,
+    unstaged_regular: bool = false,
+    pub unstaged_whitespace_only: Option<bool> = .None,
+}
+
+struct Table {
+    rows: Vec<Entry> = Vec.new(),
+    at: Map<str, u64> = Map.new(),
+    max: u64,
+    truncated: bool = false,
+}
+
+fn admitted_path(path: str) -> Option<str> {
+    try { .Some(cn.server.fs_util.git_relative(path)?) } catch { cn.server.fs_util.Refusal { .. } => .None }
+}
+
+/// The row of `path`, created while the list has room.
+fn Table.row(mut t: Table, path: str) -> Option<u64> {
+    let .Some(key) = admitted_path(path) else { return .None }
+    if t.at.lookup(key) is .Some(i) { return .Some(i) }
+    if t.rows.len() >= t.max {
+        t.truncated = true
+        return .None
+    }
+    let i = t.rows.len()
+    t.at.insert(key.clone(), i)
+    t.rows.push(Entry { path: key.clone() })
+    .Some(i)
+}
+
+fn Table.raw(mut t: Table, change: RawChange, staged: bool) {
+    let .Some(kind) = status_kind(change.status) else { return }
+    let .Some(i) = t.row(change.path) else { return }
+    if staged {
+        t.rows[i].staged_status = kind.clone()
+    } else {
+        t.rows[i].unstaged_status = kind.clone()
+        t.rows[i].unstaged_regular = change.old_mode.starts_with("100") && change.new_mode.starts_with("100")
+    }
+    if change.old_path is .Some(old) { t.rows[i].original_path = admitted_path(old) }
+}
+
+fn Table.stat(mut t: Table, stat: Stat, staged: bool) {
+    let .Some(key) = admitted_path(stat.path) else { return }
+    let .Some(i) = t.at.lookup(key) else { return }
+    if staged {
+        if t.rows[i].staged_status.is_empty() { return }
+        t.rows[i].staged_additions = stat.counts.added
+        t.rows[i].staged_deletions = stat.counts.deleted
+    } else {
+        if t.rows[i].unstaged_status.is_empty() { return }
+        t.rows[i].unstaged_additions = stat.counts.added
+        t.rows[i].unstaged_deletions = stat.counts.deleted
+    }
+    if stat.old is .Some(old) { t.rows[i].original_path = admitted_path(old) }
+}
+
+struct PrefixText { text: str, truncated: bool }
+
+/// A truncated `-z` output ends at its last complete field.
+fn decode_nul_prefix(move bytes: Vec<u8>, truncated: bool) -> PrefixText fails { cn.server.fs_util.Refusal } {
+    if truncated {
+        let end = bytes.len()
+        while end > 0u64 && bytes[end - 1u64] != 0u8 { end = end - 1u64 }
+        bytes.truncate(end)
+    }
+    PrefixText { text: path_text(move bytes)?, truncated }
+}
+
+/// One side of the status: one combined output, or its raw part and a separate numstat.
+enum DiffSide {
+    Combined { text: PrefixText },
+    RawAndStats { raw: str, raw_truncated: bool, stats: PrefixText },
+}
+
+fn DiffSide.truncated(s: DiffSide) -> bool {
+    match s {
+        .Combined { text } => text.truncated,
+        .RawAndStats { raw_truncated, stats, .. } => raw_truncated || stats.truncated,
+    }
+}
+
+fn DiffSide.apply(s: DiffSide, mut t: Table, staged: bool) {
+    match s {
+        .Combined { text } => {
+            let found = sections(text.text)
+            for change in found.raw { t.raw(change, staged) }
+            for stat in found.stats { t.stat(stat, staged) }
+        },
+        .RawAndStats { raw, stats, .. } => {
+            for change in sections(raw).raw { t.raw(change, staged) }
+            for stat in numstats(stats.text) { t.stat(stat, staged) }
+        },
+    }
+}
+
+/// Which paths the `--ignore-all-space` query looks at.
+enum Scope { Skip, Scoped { paths: Vec<str> }, Unscoped }
+
+fn whitespace_scope(unstaged: DiffSide, max: u64) -> Scope {
+    if unstaged.truncated() { return .Unscoped }
+    let t = Table { max }
+    unstaged.apply(mut t, false)
+    if t.truncated { return .Unscoped }
+    let paths: Vec<str> = Vec.new()
+    for e in t.rows {
+        if e.unstaged_status == "modified" && e.unstaged_additions + e.unstaged_deletions > 0u64 { paths.push(e.path.clone()) }
+    }
+    paths.sort()
+    let bytes: u64 = 0
+    for p in paths { bytes += p.len() }
+    if paths.is_empty() {
+        .Skip
+    } else if paths.len() <= MAX_WHITESPACE_PATHSPECS && bytes <= MAX_WHITESPACE_PATHSPEC_BYTES {
+        .Scoped { paths }
+    } else {
+        .Unscoped
+    }
+}
+
+/// The rows of a status, unsorted, and whether a bound cut them.
+fn assemble_status(staged: DiffSide, unstaged: DiffSide, untracked: PrefixText, whitespace: Option<PrefixText>, max: u64) -> Table {
+    let t = Table { max, truncated: staged.truncated() || unstaged.truncated() || untracked.truncated }
+    staged.apply(mut t, true)
+    unstaged.apply(mut t, false)
+    for path in nul_fields(untracked.text) {
+        if path.is_empty() { continue }
+        if t.row(path) is .Some(i) { t.rows[i].unstaged_status = "untracked" }
+    }
+    // Detection is a display aid: fail open on error or truncation so real changes stay visible.
+    if whitespace is .Some(found) && !found.truncated {
+        let listed: std.Set<str> = std.Set.new()
+        for stat in numstats(found.text) { let _ = listed.insert(stat.path.clone()) }
+        for i in 0u64..t.rows.len() {
+            if t.rows[i].unstaged_regular && t.rows[i].unstaged_status == "modified" && t.rows[i].staged_status != "unmerged"
+                && t.rows[i].unstaged_additions + t.rows[i].unstaged_deletions > 0u64 {
+                t.rows[i].unstaged_whitespace_only = .Some(!listed.contains(t.rows[i].path))
+            }
+        }
+    }
+    t
+}

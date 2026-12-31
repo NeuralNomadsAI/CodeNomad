@@ -1,0 +1,166 @@
+/// `git-status`: the working tree of one checkout.
+namespace cn.server.git
+
+pub const MAX_STATUS_ENTRIES: u64 = 8192
+pub const TRUNCATED_HEADER: str = "x-codenomad-git-status-truncated"
+pub const LIMIT_HEADER: str = "x-codenomad-git-status-limit"
+const MAX_UNTRACKED_COUNT_BYTES: u64 = TWO_MIB
+const MAX_UNTRACKED_COUNTED: u64 = 128
+const BINARY_SNIFF_BYTES: u64 = 8 * 1024
+
+/// Every diff read: the filter guards, no external diff or text conversion, submodule commits only.
+fn diff_args(filters: [str], flags: [str], tail: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for a in filters { out.push(a.clone()) }
+    out.push("diff")
+    for a in flags { out.push(a.clone()) }
+    for a in ["--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"] { out.push(a.clone()) }
+    for a in tail { out.push(a.clone()) }
+    out
+}
+
+fn status_metadata(g: cn.server.git_exec.Git, dir: str, args: [str], max: u64) -> PrefixText needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let cn.server.git_exec.Prefix { code, bytes, truncated } = cn.server.git_exec.run_prefix(g, dir, args, max)?
+    if !truncated && code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    decode_nul_prefix(move bytes, truncated)?
+}
+
+/// One side (staged or not) from one `--raw --numstat -z` pass of at most `2 * max` bytes; when it
+/// truncates, its raw records are kept and only `--numstat` runs again.
+fn read_diff_side(g: cn.server.git_exec.Git, dir: str, filters: [str], cached: bool, max: u64) -> DiffSide needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let flags: Vec<str> = if cached {
+        ["--raw", "--numstat", "-z", "--cached", "--find-renames", "--find-copies"]
+    } else {
+        ["--raw", "--numstat", "-z", "--find-renames", "--find-copies"]
+    }
+    let relative = ["--relative"]
+    let combined = status_metadata(g, dir, diff_args(filters, flags.view_of(), relative).view_of(), max * 2u64)?
+    if !combined.truncated { return .Combined { text: combined } }
+    let scan = sections(combined.text)
+    let raw_truncated = !scan.reached_numstat || scan.name_status_bytes > max
+    let rest: Vec<str> = []
+    for i in 1u64..flags.len() { rest.push(flags[i].clone()) }
+    let stats = status_metadata(g, dir, diff_args(filters, rest.view_of(), relative).view_of(), max)?
+    .RawAndStats { raw: combined.text.clone(), raw_truncated, stats }
+}
+
+/// `git diff --numstat --no-index -- /dev/null <file>` for an untracked file, without a process:
+/// no component may be a link, the file is at most `max` bytes, a NUL in the first 8 KiB is binary.
+fn count_untracked_file(base: str, relative: str, max: u64) -> Option<Counts> needs { cn.server.git_exec.Machine } {
+    let .Some(rel) = admitted_path(relative) else { return .None }
+    let path = base.clone()
+    let parts = std.text.split(rel, "/")
+    try {
+        for i in 0u64..parts.len() {
+            let next = cn.server.fs_util.join(path, parts[i])
+            path = next
+            if i + 1u64 < parts.len() && std.sys.Fs.lstat(path)?.kind != std.sys.FileKind.Dir { return .None }
+        }
+        let named = std.sys.Fs.lstat(path)?
+        if named.kind != std.sys.FileKind.File || named.len > max { return .None }
+        try { cn.server.fs_util.links.guard(base, rel)? } catch { cn.server.fs_util.Refusal { .. } => return .None }
+        let real = cn.server.fs_util.canonicalize(path)?
+        if real == base || !cn.server.fs_util.under(base, real) { return .None }
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let held = std.sys.Fs.stat_fd(fd)?
+        if held.kind != std.sys.FileKind.File || held.len > max || held.dev != named.dev || held.inode != named.inode
+            || held.inode_hi != named.inode_hi {
+            return .None
+        }
+        let bytes = std.bytes.Bytes.new()
+        while bytes.len() <= max && std.sys.Fs.read_some(fd, mut bytes)? > 0u64 {}
+        if bytes.len() > max { return .None }
+        .Some(count_lines(bytes.view_of()))
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+fn count_lines(bytes: [u8]) -> Counts {
+    let sniff = std.num.min(bytes.len(), BINARY_SNIFF_BYTES)
+    for i in 0u64..sniff {
+        if bytes[i] == 0u8 { return Counts { binary: true } }
+    }
+    let lines: u64 = 0
+    for b in bytes {
+        if b == 10u8 { lines += 1u64 }
+    }
+    if bytes.len() > 0u64 && bytes[bytes.len() - 1u64] != 10u8 { lines += 1u64 }
+    Counts { added: lines }
+}
+
+/// The reply of `git-status`; `truncated` sends the two limit headers.
+pub struct Status { pub entries: Vec<Entry>, pub truncated: bool }
+
+pub fn status(g: cn.server.git_exec.Git, folder: str, hide_whitespace: bool) -> Status needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    status_with_limits(g, folder, hide_whitespace, TWO_MIB, MAX_STATUS_ENTRIES)?
+}
+
+fn status_with_limits(g: cn.server.git_exec.Git, folder: str, hide_whitespace: bool, max_bytes: u64, max_entries: u64) -> Status needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    cn.server.fs_util.check_root(folder)?
+    let filters = cn.server.git_exec.filter_disables(g, folder)?
+    let staged = read_diff_side(g, folder, filters.view_of(), true, max_bytes)?
+    let untracked = status_metadata(g, folder, ["ls-files", "--others", "--exclude-standard", "-z"], max_bytes)?
+    let unstaged = read_diff_side(g, folder, filters.view_of(), false, max_bytes)?
+    // The whitespace query follows the unstaged pass, only over its modified text files.
+    let whitespace: Option<PrefixText> = if hide_whitespace {
+        let tail: Vec<str> = ["--relative"]
+        let wanted = match whitespace_scope(unstaged, max_entries) {
+            .Skip => false,
+            .Unscoped => true,
+            .Scoped { paths } => {
+                tail.push("--")
+                for p in paths { tail.push(p.clone()) }
+                true
+            },
+        }
+        if wanted {
+            let args = diff_args(filters.view_of(), ["--numstat", "-z", "--ignore-all-space"], tail.view_of())
+            try { .Some(status_metadata(g, folder, args.view_of(), max_bytes)?) } catch { cn.server.fs_util.Refusal { .. } => .None }
+        } else {
+            .None
+        }
+    } else {
+        .None
+    }
+    let Table { rows, at, max, truncated } = assemble_status(staged, unstaged, untracked, whitespace, max_entries)
+    // Keep large untracked inventories usable without a Git process per row.
+    rows.sort_by_key({ e => e.path.clone() })
+    let counted: u64 = 0
+    for i in 0u64..rows.len() {
+        if rows[i].unstaged_status != "untracked" { continue }
+        if counted == MAX_UNTRACKED_COUNTED { break }
+        counted += 1u64
+        if count_untracked_file(folder, rows[i].path, MAX_UNTRACKED_COUNT_BYTES) is .Some(found) {
+            rows[i].unstaged_additions = found.added
+            rows[i].unstaged_deletions = found.deleted
+        }
+    }
+    rows.sort_by_key({ e => std.text.lower(e.path) })
+    Status { entries: rows, truncated }
+}
+
+fn optional(mut w: std.json.Writer, name: str, value: str) {
+    if value.is_empty() { w.field_null(name) } else { w.field_str(name, value) }
+}
+
+pub fn Status.json(s: Status) -> str {
+    let w = std.json.Writer.new()
+    w.array { mut w =>
+        for e in s.entries {
+            w.object { mut w =>
+                w.field_str("path", e.path)
+                if e.original_path is .Some(old) { w.field_str("originalPath", old) } else { w.field_null("originalPath") }
+                optional(mut w, "stagedStatus", e.staged_status)
+                optional(mut w, "unstagedStatus", e.unstaged_status)
+                w.field_u64("stagedAdditions", e.staged_additions)
+                w.field_u64("stagedDeletions", e.staged_deletions)
+                w.field_u64("unstagedAdditions", e.unstaged_additions)
+                w.field_u64("unstagedDeletions", e.unstaged_deletions)
+                if e.unstaged_whitespace_only is .Some(only) { w.field_bool("unstagedWhitespaceOnly", only) }
+            }
+        }
+    }
+    w.finish()
+}

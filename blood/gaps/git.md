@@ -1,0 +1,4 @@
+- Status runs its Git reads in sequence and the diff reads blobs one by one; the Rust server overlaps them (`cat-file --batch`). Forked tasks in `cn.server.git` would restore it.
+- The ownership probe queue shared by requests (`git_exec/checkout_probe.rs`) is left to the worktrees area, its only caller.
+- Per-request Git timing and debug logs are not ported: the server has no diagnostics service yet.
+- `git --version` availability is cached but concurrent callers each probe (`std.sync.SingleFlight` would share it).

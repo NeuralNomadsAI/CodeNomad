@@ -1,0 +1,1 @@
+- `.gitignore`/`.ignore` rules are parsed again for each listing or search; the Rust server caches them by file stamp.

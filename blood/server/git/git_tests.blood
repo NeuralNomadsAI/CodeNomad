@@ -1,0 +1,192 @@
+namespace cn.server.git
+
+fn combined(text: str, truncated: bool) -> DiffSide { .Combined { text: PrefixText { text: text.clone(), truncated } } }
+
+fn prefix(text: str, truncated: bool) -> PrefixText { PrefixText { text: text.clone(), truncated } }
+
+fn row(t: Table, path: str) -> Option<u64> { t.at.lookup(path.clone()) }
+
+/// Staged status, unstaged status and the four counts of one path.
+fn seen(t: Table, path: str) -> str {
+    let .Some(i) = row(t, path) else { return "absent" }
+    "${t.rows[i].staged_status}/${t.rows[i].unstaged_status} ${t.rows[i].staged_additions},${t.rows[i].staged_deletions},${t.rows[i].unstaged_additions},${t.rows[i].unstaged_deletions}"
+}
+
+test "a cut -z output ends at its last complete field and names must be UTF-8" {
+    let cut = std.bytes.of_str("a.txt\0b.txt\0partial")
+    cut.push(0xC3u8)
+    assert decode_nul_prefix(move cut, true)?.text == "a.txt\0b.txt\0"
+    assert decode_nul_prefix(std.bytes.of_str("partial"), true)?.text.is_empty()
+    let bad = std.bytes.of_str("bad-")
+    bad.push(0xFFu8)
+    let refused = try {
+        let _ = decode_nul_prefix(move bad, false)?
+        false
+    } catch {
+        cn.server.fs_util.Refusal { .. } => true,
+    }
+    assert refused
+}
+
+test "raw and numstat records of every kind, cut records and odd names" {
+    let full = ":000000 100644 0 1 A\0added.rs\0:100644 100644 1 2 M\0mod.rs\0:100644 120000 1 2 T\0type.rs\0:100644 000000 1 0 D\0del.rs\0:100644 100644 1 2 R095\0old.rs\0new.rs\0:100644 100644 1 2 C100\0src.rs\0copy.rs\0:000000 000000 0 0 U\0conflict.rs\0:100644 100644 1 2 M\0bin.dat\03\t0\tadded.rs\02\t1\tmod.rs\01\t1\ttype.rs\00\t4\tdel.rs\04\t2\t\0old.rs\0new.rs\01\t0\t\0src.rs\0copy.rs\0-\t-\tbin.dat\0"
+    let t = Table { max: 32u64 }
+    combined(full, false).apply(mut t, true)
+    assert !t.truncated && t.rows.len() == 8u64
+    for case in [
+        ("added.rs", "added/ 3,0,0,0"), ("mod.rs", "modified/ 2,1,0,0"), ("type.rs", "modified/ 1,1,0,0"), ("del.rs", "deleted/ 0,4,0,0"),
+        ("new.rs", "renamed/ 4,2,0,0"), ("copy.rs", "copied/ 1,0,0,0"), ("conflict.rs", "unmerged/ 0,0,0,0"), ("bin.dat", "modified/ 0,0,0,0"),
+    ] {
+        assert seen(t, case.0) == case.1
+    }
+    assert t.rows[row(t, "new.rs") ?? 0u64].original_path == .Some("old.rs")
+    for case in [
+        (":100644 100644 1 2 M\0ok.rs\0:100644 100644 1 2 M\0", false),
+        (":100644 100644 1 2 M\0ok.rs\0:100644 100644 1 2 R100\0orphan.rs\0", false),
+        (":100644 100644 1 2 M\0ok.rs\01\t0\tok.rs\09\t1\t\0orphan.rs\0", true),
+    ] {
+        let found = sections(case.0)
+        assert found.raw.len() == 1u64 && found.reached_numstat == case.1 && found.name_status_bytes == 8u64
+        assert found.stats.len() == (if case.1 { 1u64 } else { 0u64 })
+    }
+    assert numstats("3\t1\ta.rs\04\t0\t\0old.rs\0new.rs\05\t2\t\0orphan.rs\0").len() == 2u64
+    let odd = sections(":100644 100644 1 2 R100\0:old\tname\0:new\nname\05\t3\t\0:old\tname\0:new\nname\0")
+    assert odd.raw[0u64].path == ":new\nname" && odd.raw[0u64].old_path == .Some(":old\tname")
+    assert odd.stats[0u64].path == ":new\nname" && odd.stats[0u64].counts == Counts { added: 5u64, deleted: 3u64 }
+}
+
+fn only(t: Table, path: str) -> Option<bool> { t.rows[row(t, path) ?? 0u64].unstaged_whitespace_only.clone() }
+
+fn scoped(side: DiffSide, max: u64) -> str {
+    match whitespace_scope(side, max) {
+        .Skip => "skip",
+        .Unscoped => "all",
+        .Scoped { paths } => std.text.join(paths, ","),
+    }
+}
+
+test "the whitespace query is scoped to modified text files, else unscoped" {
+    let text = ":100644 100644 a b M\0a.rs\01\t1\ta.rs\0"
+    assert scoped(combined(":100644 000000 a 0 D\0gone\0:100644 100644 a b M\0img\00\t5\tgone\0-\t-\timg\0", false), 16u64) == "skip"
+    assert scoped(combined(text, false), 16u64) == "a.rs"
+    assert scoped(combined(text, true), 16u64) == "all"
+    let raw: str = ":100644 100644 a b M\0a.rs\0"
+    for case in [(false, false, "a.rs"), (false, true, "all"), (true, false, "all")] {
+        let side = DiffSide.RawAndStats { raw: raw.clone(), raw_truncated: case.0, stats: prefix("1\t1\ta.rs\0", case.1) }
+        assert scoped(side, 16u64) == case.2
+    }
+    assert scoped(combined(":100644 100644 a b M\0a\0:100644 100644 c d M\0b\01\t1\ta\02\t0\tb\0", false), 1u64) == "all"
+    let many: str = ""
+    for i in 0u64..65u64 { many.push(":100644 100644 a b M\0f$i\0") }
+    for i in 0u64..65u64 { many.push("1\t0\tf$i\0") }
+    assert scoped(combined(many, false), 256u64) == "all"
+    let long = std.text.repeat("d/", 1000u64)
+    let wide: str = ""
+    for i in 0u64..5u64 { wide.push(":100644 100644 a b M\0${long}f$i\0") }
+    for i in 0u64..5u64 { wide.push("1\t0\t${long}f$i\0") }
+    assert scoped(combined(wide, false), 16u64) == "all"
+}
+
+test "a status keeps its bound and fails open on a cut whitespace query" {
+    let staged = ":100644 100644 a b M\0staged.rs\02\t1\tstaged.rs\0"
+    let unstaged = ":100644 100644 a b M\0staged.rs\0:100644 100644 c d M\0dirty.rs\03\t0\tstaged.rs\05\t2\tdirty.rs\0"
+    let capped = assemble_status(combined(staged, false), combined(unstaged, false), prefix("u1\0u2\0u3\0", false), .None, 3u64)
+    assert capped.truncated && capped.rows.len() == 3u64
+    assert seen(capped, "staged.rs") == "modified/modified 2,1,3,0"
+    assert seen(capped, "u1") == "/untracked 0,0,0,0"
+    let open = assemble_status(combined(staged, false), combined(unstaged, false), prefix("", false), .Some(prefix("", true)), 16u64)
+    assert only(open, "dirty.rs") is .None
+    let seen_ws = assemble_status(combined(staged, false), combined(unstaged, false), prefix("", false), .Some(prefix("3\t0\tstaged.rs\0", false)), 16u64)
+    assert only(seen_ws, "staged.rs") == .Some(false) && only(seen_ws, "dirty.rs") == .Some(true)
+    // A cut raw list with a longer numstat never invents rows or counts for the other side.
+    let cut = DiffSide.RawAndStats { raw: ":100644 100644 a b M\0staged.rs\0", raw_truncated: true, stats: prefix("2\t1\tstaged.rs\04\t0\tphantom\03\t2\tdirty.rs\0", false) }
+    let t = assemble_status(cut, combined(unstaged, false), prefix("", false), .None, 16u64)
+    assert t.truncated && seen(t, "phantom") == "absent" && seen(t, "dirty.rs") == "/modified 0,0,5,2"
+}
+
+fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(cn.server.fs_util.join(dir, name), text)?
+}
+
+fn commit_all(dir: str) needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = cn.server.git_exec.fixture_git(dir, ["add", "-A"])?
+    let _ = cn.server.git_exec.fixture_git(dir, ["commit", "-q", "-m", "base"])?
+}
+
+test "status reads staged, unstaged, renamed, untracked and whitespace-only changes" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("status")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        write(repo, "space.txt", "one\ntwo\n")?
+        write(repo, "kept.txt", "a\n")?
+        write(repo, "moved.txt", "a long enough line to be found again\n")?
+        commit_all(repo)?
+        write(repo, "space.txt", "one  \n two\n")?
+        write(repo, "kept.txt", "a\nb\n")?
+        let _ = cn.server.git_exec.fixture_git(repo, ["mv", "moved.txt", "renamed.txt"])?
+        write(repo, "New.txt", "x\ny")?
+        let found = status(g, repo, true)?
+        assert !found.truncated
+        let text = found.json()
+        let names: Vec<str> = []
+        for e in found.entries { names.push(e.path.clone()) }
+        assert std.text.join(names, " ") == "kept.txt New.txt renamed.txt space.txt"
+        assert found.entries[0u64].unstaged_status == "modified" && found.entries[0u64].unstaged_additions == 1u64
+        assert found.entries[0u64].unstaged_whitespace_only == .Some(false)
+        assert found.entries[1u64].unstaged_status == "untracked" && found.entries[1u64].unstaged_additions == 2u64
+        assert found.entries[2u64].staged_status == "renamed" && found.entries[2u64].original_path == .Some("moved.txt")
+        assert found.entries[3u64].unstaged_whitespace_only == .Some(true)
+        assert text.contains("\"originalPath\":\"moved.txt\"") && text.contains("\"stagedStatus\":null")
+        let cut = status_with_limits(g, repo, false, TWO_MIB, 2u64)?
+        assert cut.truncated && cut.entries.len() == 2u64
+    }
+}
+
+fn shown(g: cn.server.git_exec.Git, repo: str, path: str, scope: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    diff(g, repo, DiffQuery { path: path.clone(), scope: scope.clone() })?
+}
+
+test "diff reads both sides of text, binary, image, new and linked files" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("diff")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        write(repo, "a.txt", "one\n")?
+        write(repo, "b.bin", "\0one")?
+        write(repo, "c.png", "png-1")?
+        commit_all(repo)?
+        write(repo, "a.txt", "staged\n")?
+        let _ = cn.server.git_exec.fixture_git(repo, ["add", "a.txt"])?
+        write(repo, "a.txt", "worktree\n")?
+        write(repo, "b.bin", "\0two")?
+        write(repo, "c.png", "png-2")?
+        write(repo, "new.txt", "fresh\n")?
+        let staged = shown(g, repo, "a.txt", "staged")?
+        assert staged.contains("\"before\":\"one\\n\"") && staged.contains("\"after\":\"staged\\n\"") && staged.contains("\"isBinary\":false")
+        let unstaged = shown(g, repo, "a.txt", "unstaged")?
+        assert unstaged.contains("\"before\":\"staged\\n\"") && unstaged.contains("\"after\":\"worktree\\n\"")
+        assert shown(g, repo, "b.bin", "unstaged")?.contains("\"isBinary\":true")
+        let image = shown(g, repo, "c.png", "unstaged")?
+        assert image.contains("\"mime\":\"image/png\"") && image.contains(std.enc.base64_str(std.bytes.of_str("png-1").view_of(), .Standard))
+        assert image.contains(std.enc.base64_str(std.bytes.of_str("png-2").view_of(), .Standard))
+        let fresh = shown(g, repo, "new.txt", "unstaged")?
+        assert fresh.contains("\"before\":\"\"") && fresh.contains("\"after\":\"fresh\\n\"")
+        if std.test.try_make_file_link(cn.server.fs_util.join(repo, "link"), "a.txt")? {
+            assert shown(g, repo, "link", "unstaged")?.contains("\"after\":\"a.txt\"")
+        }
+        for bad in [("a.txt", "both"), ("../a.txt", "staged"), (".git/config", "unstaged")] {
+            let refused = try {
+                let _ = shown(g, repo, bad.0, bad.1)?
+                false
+            } catch {
+                cn.server.fs_util.Refusal { .. } => true,
+            }
+            assert refused
+        }
+    }
+}

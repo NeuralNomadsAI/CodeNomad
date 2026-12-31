@@ -1,0 +1,204 @@
+/// `git-diff`: one file, staged or not; each side identified by mode and object, non-files included.
+namespace cn.server.git
+
+const INVALID_OBJECT: str = "Commit file is unavailable"
+
+/// `special` marks a link target or submodule revision.
+struct Side { bytes: Vec<u8>, special: bool }
+
+fn read_object(g: cn.server.git_exec.Git, dir: str, mode: str, oid: str, image: bool) -> Side needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.git_exec.sha(oid) { fail cn.server.git_exec.bad(INVALID_OBJECT) }
+    if mode == "160000" {
+        let line: str = "Subproject commit $oid\n"
+        return Side { bytes: std.bytes.of_str(line), special: true }
+    }
+    if mode != "100644" && mode != "100755" && mode != "120000" { fail cn.server.git_exec.bad(INVALID_OBJECT) }
+    let special = mode == "120000"
+    let max = if image && !special { cn.server.fs_util.MAX } else { TWO_MIB }
+    let cn.server.git_exec.Output { code, bytes, err } = cn.server.git_exec.run(g, dir, ["cat-file", "blob", oid.clone()], max)?
+    if code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    Side { bytes, special }
+}
+
+/// The `blob` a revision names, `None` when it names nothing.
+fn blob(g: cn.server.git_exec.Git, dir: str, revision: str, max: u64) -> Option<Side> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let cn.server.git_exec.Output { code, bytes, err } = cn.server.git_exec.run(g, dir, ["cat-file", "blob", revision.clone()], max)?
+    if code == 0i32 { .Some(Side { bytes, special: false }) } else { .None }
+}
+
+fn before_side(g: cn.server.git_exec.Git, dir: str, change: RawChange, image: bool) -> Option<Side> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if change.old_mode == "000000" { return .None }
+    .Some(read_object(g, dir, change.old_mode, change.old_oid, image)?)
+}
+
+fn new_side(g: cn.server.git_exec.Git, dir: str, change: RawChange, image: bool) -> Option<Side> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if change.new_mode == "000000" { return .None }
+    .Some(read_object(g, dir, change.new_mode, change.new_oid, image)?)
+}
+
+/// The working-tree side: a link is its target text; anything unreadable is absent.
+fn working_tree_side(dir: str, path: str, max: u64) -> Option<Vec<u8>> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let link: Option<str> = try {
+        .Some(std.sys.Fs.read_link(cn.server.fs_util.links.target(dir, path))?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    if link is .Some(target) {
+        if target.len() > max { fail cn.server.git_exec.bad("Selected file is too large to attach") }
+        return .Some(std.bytes.of_str(target))
+    }
+    cn.server.fs_util.links.read_lenient(dir, path, max)?
+}
+
+pub fn mime(path: str) -> Option<str> {
+    let parts = std.text.split(path, ".")
+    let ext = std.text.ascii_lower_str(parts[parts.len() - 1u64])
+    for row in [
+        ("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("gif", "image/gif"), ("webp", "image/webp"),
+        ("avif", "image/avif"), ("bmp", "image/bmp"), ("ico", "image/x-icon"), ("svg", "image/svg+xml"),
+    ] {
+        if ext == row.0 { return .Some(row.1.clone()) }
+    }
+    .None
+}
+
+fn text_bytes(side: Option<Side>, special: bool) -> Vec<u8> {
+    let .Some(s) = side else { return Vec.new() }
+    // Keep a link target or submodule revision visible opposite a binary file.
+    let readable = !special || s.special || !s.bytes.contains(0u8) && valid_utf8(s.bytes.view_of())
+    if readable { s.bytes.clone() } else { Vec.new() }
+}
+
+fn valid_utf8(bytes: [u8]) -> bool {
+    let copy: Vec<u8> = bytes.to_vec()
+    try {
+        let _ = std.text.from_utf8(copy)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+fn base64_field(mut w: std.json.Writer, name: str, side: Option<Side>) {
+    match side {
+        .Some(s) => w.field_str(name, std.enc.base64_str(s.bytes.view_of(), .Standard)),
+        .None => w.field_null(name),
+    }
+}
+
+pub struct DiffQuery { pub path: str, pub original_path: Option<str> = .None, pub scope: str }
+
+struct Reply { path: str, original: Option<str>, scope: str }
+
+fn Reply.json(r: Reply, binary: bool, image: Option<str>, before: Option<Side>, after: Option<Side>) -> str {
+    let special = before is .Some(b) && b.special || after is .Some(a) && a.special
+    let shown: str = if special { "" } else { image ?? "" }
+    let old: Vec<u8> = if shown.is_empty() { text_bytes(before, special) } else { Vec.new() }
+    let new: Vec<u8> = if shown.is_empty() { text_bytes(after, special) } else { Vec.new() }
+    let opaque = binary || !shown.is_empty() || old.contains(0u8) || new.contains(0u8)
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("path", r.path)
+        if r.original is .Some(o) { w.field_str("originalPath", o) } else { w.field_null("originalPath") }
+        w.field_str("scope", r.scope)
+        w.field_str("before", if opaque { "" } else { std.text.from_utf8_lossy(old.view_of()) })
+        w.field_str("after", if opaque { "" } else { std.text.from_utf8_lossy(new.view_of()) })
+        w.field_bool("isBinary", opaque)
+        if !shown.is_empty() {
+            w.field_object("image") { mut w =>
+                w.field_str("mime", shown)
+                base64_field(mut w, "before", before)
+                base64_field(mut w, "after", after)
+            }
+        }
+    }
+    w.finish()
+}
+
+pub fn diff(g: cn.server.git_exec.Git, folder: str, q: DiffQuery) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let p = cn.server.fs_util.git_relative(q.path)?
+    let old: Option<str> = match q.original_path {
+        .Some(o) if !o.is_empty() => .Some(cn.server.fs_util.git_relative(o)?),
+        _ => .None,
+    }
+    let staged = match q.scope {
+        "staged" => true,
+        "unstaged" => false,
+        _ => fail cn.server.git_exec.bad("Invalid diff scope"),
+    }
+    cn.server.fs_util.check_root(folder)?
+    cn.server.fs_util.links.guard(folder, p)?
+    if old is .Some(o) { cn.server.fs_util.links.guard(folder, o)? }
+    let file = cn.server.fs_util.join(folder, p)
+    let working_link = !staged && (try { std.sys.Fs.lstat(file)?.kind == std.sys.FileKind.Symlink } catch { std.sys.IoError { .. } => false })
+    let filters = cn.server.git_exec.filter_disables(g, folder)?
+    let args = diff_args(filters.view_of(), ["--raw", "--no-abbrev", "--numstat", "-z", "--relative", "--find-renames", "--find-copies"], [])
+    if staged { args.push("--cached") }
+    args.push("--")
+    args.push(p.clone())
+    // Both pathspecs are needed for rename detection. A copy's source can also have a separate
+    // change, so the destination is matched in both sections.
+    if old is .Some(o) && o != p { args.push(o.clone()) }
+    let cn.server.git_exec.Output { code, bytes, err } = cn.server.git_exec.run(g, folder, args.view_of(), TWO_MIB)?
+    if code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    let found = sections(path_text(move bytes)?)
+    let change: Option<RawChange> = .None
+    for raw in found.raw {
+        if raw.path == p && raw.status != "U" { change = .Some(raw.to_copy()) }
+    }
+    let binary: Option<bool> = .None
+    for stat in found.stats {
+        if stat.path == p { binary = .Some(stat.counts.binary) }
+    }
+    if binary is .None && !staged && !working_link && cn.server.fs_util.is_file(cn.server.fs_util.links.target(folder, p)) {
+        binary = .Some(new_file_is_binary(g, folder, filters.view_of(), p)?)
+    }
+    let reply = Reply { path: p.clone(), original: old.clone(), scope: q.scope.clone() }
+    let image = mime(p)
+    let bound = if image is .Some(_) { cn.server.fs_util.MAX } else { TWO_MIB }
+    if !working_link && image is .None && binary == .Some(true) { return reply.json(true, .None, .None, .None) }
+    let pictured = image is .Some(_)
+    let before: Option<Side> = .None
+    let after: Option<Side> = .None
+    if staged {
+        match change {
+            .Some(raw) => {
+                before = before_side(g, folder, raw, pictured)?
+                after = new_side(g, folder, raw, pictured)?
+            },
+            .None => {
+                before = blob(g, folder, "HEAD:./$p", bound)?
+                after = blob(g, folder, ":./$p", bound)?
+            },
+        }
+    } else {
+        before = match change {
+            .Some(raw) => before_side(g, folder, raw, pictured)?,
+            .None => blob(g, folder, ":./$p", bound)?,
+        }
+        let mode: str = match change { .Some(raw) => raw.new_mode.clone(), .None => "" }
+        if mode == "160000" {
+            // Unstaged raw diffs report zero for the new object. Pin discovery to this submodule
+            // so that a missing `.git` cannot resolve the parent's HEAD.
+            let head = cn.server.git_exec.run(g, file, ["--git-dir=.git", "rev-parse", "--verify", "HEAD"], 1024u64)?.ok()?.text().trim()
+            after = .Some(read_object(g, folder, "160000", head, false)?)
+        } else {
+            let special = working_link || mode == "120000"
+            let max = if special { TWO_MIB } else { bound }
+            after = match working_tree_side(folder, p, max)? {
+                .Some(found) => .Some(Side { bytes: found.clone(), special }),
+                .None => .None,
+            }
+        }
+    }
+    reply.json(false, image, before, after)
+}
+
+/// Whether Git sees an untracked file as binary.
+fn new_file_is_binary(g: cn.server.git_exec.Git, dir: str, filters: [str], path: str) -> bool needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let full = cn.server.fs_util.join(dir, path)
+    let args = diff_args(filters, ["--numstat"], ["--no-index", "--", "/dev/null", full.clone()])
+    let out = cn.server.git_exec.run(g, dir, args.view_of(), 4096u64)?
+    if out.code != 0i32 && out.code != 1i32 { fail cn.server.git_exec.bad("Unable to read untracked file") }
+    if simple(out.text()) is .Some(found) { found.binary } else { false }
+}
