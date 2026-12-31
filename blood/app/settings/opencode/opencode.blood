@@ -1,0 +1,505 @@
+/// Settings > OpenCode: the host's installation and shared service, its log level, log and login start.
+namespace cn.app.settings.opencode
+
+const STACKED: f32 = 560.0
+const NAME_W: f32 = 220.0
+/// The log's end that is drawn.
+const LOG_SHOWN: u64 = 16384
+pub const LEVELS: [str; 4] = ["DEBUG", "INFO", "WARN", "ERROR"]
+
+/// What the status says beyond the client's reading of it.
+pub struct Extras {
+    pub host: str = ""
+    pub service: str = ""
+    pub can_restart: bool = false
+    pub can_reload: bool = false
+    pub incompatibility: str = ""
+    /// Why another installation cannot be replaced, as a message key, and its path.
+    pub blocked: Option<(str, str)> = .None
+}
+
+priv fn text_at(data: std.json.Value, path: str) -> str {
+    if cn.client.str_at(data, path) is .Some(found) { found.to_owned() } else { "" }
+}
+
+pub fn extras(data: std.json.Value) -> Extras {
+    let reason = text_at(data, "foreignInstallation.blocked.reason")
+    let blocked: Option<(str, str)> = if reason == "occupied" || reason == "unwritable" {
+        .Some(("settings.opencode.setup.foreign.blocked.$reason", text_at(data, "foreignInstallation.blocked.path")))
+    } else { .None }
+    Extras {
+        host: text_at(data, "state"), service: text_at(data, "serviceState"),
+        can_restart: cn.client.bool_at(data, "canRestart") == .Some(true),
+        can_reload: cn.client.bool_at(data, "canReload") == .Some(true),
+        incompatibility: text_at(data, "incompatibilityReason"),
+        blocked,
+    }
+}
+
+pub fn Extras.can_connect(e: Extras) -> bool {
+    e.host == "ready" && e.service != "ready" && e.service != "restart_available"
+        && e.service != "restart_required" && e.service != "incompatible"
+}
+
+pub fn Extras.prominent_restart(e: Extras) -> bool {
+    e.can_restart && (e.service == "restart_required" || e.service == "restart_available")
+}
+
+pub struct Reply { pub status: cn.client.settings.opencode_status.OpenCodeStatus, pub extras: Extras }
+
+@derive(Copy, Eq, Show)
+pub enum Action { Connect, Restart, Reload }
+
+pub struct State {
+    pub status: Option<cn.client.settings.opencode_status.OpenCodeStatus> = .None
+    pub extras: Extras = Extras {}
+    pub failed: bool = false
+    pub checking: bool = false
+    pub action: Option<Action> = .None
+    pub installing: bool = false
+    /// A message key.
+    pub error: Option<str> = .None
+    pub feedback: Option<str> = .None
+    pub details: bool = false
+    pub troubleshooting: bool = false
+    pub confirm_legacy: bool = false
+    pub log_level_failed: bool = false
+    pub login: Option<cn.client.settings.opencode_actions.LoginStartState> = .None
+    pub login_busy: bool = false
+    pub login_error: Option<str> = .None
+    pub logs: Option<cn.client.settings.opencode_actions.OpenCodeLogs> = .None
+    pub logs_loading: bool = false
+    pub logs_failed: bool = false
+    pub level: str = ""
+}
+
+pub enum Msg {
+    Read { reply: Option<Reply>, recheck: bool }
+    Server { level: str, login: Option<cn.client.settings.opencode_actions.LoginStartState> }
+    Check
+    Install
+    ConfirmInstall { accept: bool }
+    Installed { error: Option<str> }
+    Service { action: Action }
+    Served { action: Action, reply: Option<Reply> }
+    Details
+    Troubleshooting
+    Levels { at: ui.Id }
+    Level { level: str }
+    LevelSaved { level: str, saved: bool }
+    Login
+    LoginSaved { state: Option<cn.client.settings.opencode_actions.LoginStartState>, error: Option<str> }
+    Logs
+    RefreshLogs
+    LogsRead { logs: Option<cn.client.settings.opencode_actions.OpenCodeLogs> }
+}
+
+pub enum Job {
+    Read { recheck: bool }
+    Server
+    Install { legacy: Option<cn.client.settings.opencode_status.LegacyReplacement> }
+    Service { action: Action }
+    Level { level: str }
+    Login { on: bool }
+    Logs
+}
+
+pub fn State.busy(s: State) -> bool { s.installing || s.action is .Some(_) }
+
+/// Whether an install or an update is on offer.
+pub fn offered(status: cn.client.settings.opencode_status.OpenCodeStatus) -> bool {
+    status.can_upgrade && (status.update_available || status.state == .Missing || status.state == .UpdateRequired
+        || status.needs_shared_installation || status.foreign_installation || status.legacy_replacement is .Some(_))
+}
+
+priv fn check(mut s: State, recheck: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.checking { return }
+    s.checking = true
+    s.feedback = .None
+    fx.run(.Read { recheck })
+}
+
+priv fn keep(mut s: State, move reply: Reply) {
+    let Reply { status, extras } = move reply
+    s.status = .Some(status)
+    s.extras = extras
+    s.failed = false
+}
+
+priv fn install(mut s: State, move legacy: Option<cn.client.settings.opencode_status.LegacyReplacement>, mut fx: cn.app.Fx<Msg, Job>) {
+    s.installing = true
+    s.error = .None
+    s.feedback = .None
+    fx.run(.Install { legacy })
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Read { reply, recheck } => {
+            s.checking = false
+            match move reply {
+                .Some(found) => {
+                    keep(mut s, move found)
+                    if recheck { s.feedback = .Some("settings.opencode.setup.checked") }
+                }
+                .None => s.failed = true
+            }
+        }
+        .Server { level, login } => {
+            s.level = level
+            s.login = login
+        }
+        .Check => if !s.busy() {
+            s.error = .None
+            check(mut s, true, mut fx)
+        }
+        .Install => if !s.busy() && !s.checking && s.status is .Some(status) && offered(status) {
+            // Removing an old installation is asked first.
+            if status.legacy_replacement is .Some(_) { s.confirm_legacy = true } else { install(mut s, .None, mut fx) }
+        }
+        .ConfirmInstall { accept } => {
+            let asked = s.confirm_legacy
+            s.confirm_legacy = false
+            if accept && asked && !s.busy() && s.status is .Some(status) && status.legacy_replacement is .Some(legacy) {
+                install(mut s, .Some(cn.client.settings.opencode_status.LegacyReplacement {
+                    path: legacy.path.clone(), version: legacy.version.clone(),
+                }), mut fx)
+            }
+        }
+        .Installed { error } => {
+            s.installing = false
+            s.error = error
+            check(mut s, false, mut fx)
+        }
+        .Service { action } => if !s.busy() && !s.failed {
+            s.action = .Some(action)
+            s.error = .None
+            s.feedback = .None
+            fx.run(.Service { action })
+        }
+        .Served { action, reply } => {
+            s.action = .None
+            match move reply {
+                .Some(found) => {
+                    keep(mut s, move found)
+                    if action == .Reload { s.feedback = .Some("settings.opencode.setup.reloaded") }
+                }
+                .None => {
+                    s.error = .Some("settings.opencode.setup.actionFailed")
+                    check(mut s, false, mut fx)
+                }
+            }
+        }
+        .Details => s.details = !s.details
+        .Troubleshooting => s.troubleshooting = !s.troubleshooting
+        .Levels { at } => fx.popup("levels", .At { id: at })
+        .Level { level } => {
+            fx.act(.ClosePopup)
+            if level != s.level {
+                s.log_level_failed = false
+                fx.run(.Level { level })
+            }
+        }
+        .LevelSaved { level, saved } => {
+            s.log_level_failed = !saved
+            if saved { s.level = level }
+        }
+        .Login => if !s.login_busy && s.login is .Some(state) && state != .Unavailable {
+            s.login_busy = true
+            s.login_error = .None
+            fx.run(.Login { on: state == .Off })
+        }
+        .LoginSaved { state, error } => {
+            s.login_busy = false
+            s.login_error = error
+            if state is .Some(_) { s.login = state }
+        }
+        .Logs => {
+            fx.popup("logs", .Dialog)
+            s.logs_loading = true
+            s.logs_failed = false
+            fx.run(.Logs)
+        }
+        .RefreshLogs => if !s.logs_loading {
+            s.logs_loading = true
+            s.logs_failed = false
+            fx.run(.Logs)
+        }
+        .LogsRead { logs } => {
+            s.logs_loading = false
+            s.logs_failed = logs is .None
+            if logs is .Some(_) { s.logs = logs }
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.checking = false
+            check(mut s, false, mut fx)
+            fx.run(.Server)
+        }
+        .Offline => s.checking = false
+        _ => ()
+    }
+}
+
+priv fn state_key(state: cn.client.settings.opencode_status.State) -> str {
+    match state {
+        .Connected => "settings.opencode.setup.connected"
+        .ServiceError => "settings.opencode.setup.serviceError"
+        .UpdateRequired => "settings.opencode.setup.update_required"
+        .Disconnected => "settings.opencode.setup.disconnected"
+        .Missing => "settings.opencode.setup.missing"
+        .Error => "settings.opencode.setup.error"
+    }
+}
+
+priv fn row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, found: Option<str>) {
+    let name = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_secondary) })
+    let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_primary) })
+    let shown: str = found ?? "-"
+    if v.width() <= STACKED {
+        v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+            v.text_box("name", t.tr(key), .Fill, .Hug, name)
+            v.text_box("value", shown, .Fill, .Hug, ink)
+        }
+        return
+    }
+    v.row(key, ui.Box { gap: 12.0 }) { mut v =>
+        v.text_box("name", t.tr(key), .Fixed(NAME_W), .Hug, name)
+        v.text_box("value", shown, .Fill, .Hug, ink)
+    }
+}
+
+priv fn filled(t: cn.theme.Theme, key: str, slot: str, value: str) -> str { t.tr(key).to_owned().replace(slot, value) }
+
+priv fn setup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    cn.app.settings.card(mut v, t, "setup", t.tr("settings.opencode.update.title")) { mut v =>
+        if s.failed { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.opencode.setup.serviceError")) }
+        if s.error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
+        let idle = !s.busy() && !s.checking
+        if s.status is .Some(status) {
+            if !s.failed { cn.app.settings.line(mut v, t, "state", t.tr(state_key(status.state))) }
+            row(mut v, t, "settings.opencode.update.installed", if status.current is .Some(c) { .Some(c.clone()) } else { .None })
+            if status.running is .None || status.running != status.current {
+                row(mut v, t, "settings.opencode.setup.daemon", if status.running is .Some(r) { .Some(r.clone()) } else { .None })
+            }
+            if !s.failed {
+                if status.update_available && status.latest is .Some(latest) {
+                    cn.app.settings.note(mut v, t, "available", filled(t, "settings.opencode.update.available", "{version}", latest))
+                }
+                if status.restart is .Some(restart) { cn.app.settings.note(mut v, t, "restart-needed", t.tr(restart.message())) }
+                if status.check_failed { cn.app.settings.problem(mut v, t, "check-failed", t.tr("settings.opencode.update.checkFailed")) }
+                if status.foreign_installation && !status.can_upgrade && s.extras.blocked is .Some((key, path)) {
+                    cn.app.settings.problem(mut v, t, "blocked", filled(t, key, "{path}", path))
+                } else if !status.check_failed && !status.can_upgrade
+                    && (status.update_available || status.state == .Missing || s.extras.host == "update_required" || s.extras.service == "incompatible") {
+                    cn.app.settings.note(mut v, t, "manual", t.tr("settings.opencode.setup.manual"))
+                }
+            }
+        }
+        if s.action is .Some(action) {
+            cn.app.settings.note(mut v, t, "progress", t.tr(match action {
+                .Connect => "settings.opencode.setup.progress.start"
+                .Restart => "settings.opencode.setup.progress.restart"
+                .Reload => "settings.opencode.setup.progress.reload"
+            }))
+        } else if s.installing {
+            cn.app.settings.note(mut v, t, "progress", t.tr("settings.opencode.setup.progress.install"))
+        } else if s.checking {
+            cn.app.settings.note(mut v, t, "progress", t.tr("settings.opencode.update.checking"))
+        } else if s.feedback is .Some(key) {
+            cn.app.settings.note(mut v, t, "progress", t.tr(key))
+        }
+        if s.status is .Some(status) && !s.failed {
+            v.row("primary", ui.Box { gap: 8.0 }) { mut v =>
+                if offered(status) {
+                    let label: str = if status.legacy_replacement is .Some(legacy) {
+                        filled(t, "settings.opencode.setup.legacy.action", "{version}", legacy.version)
+                    } else if status.foreign_installation {
+                        t.tr("settings.opencode.setup.foreign.install").to_owned()
+                    } else if status.needs_shared_installation {
+                        t.tr("settings.opencode.setup.sharedInstall").to_owned()
+                    } else if status.state == .Missing {
+                        t.tr("settings.opencode.setup.install").to_owned()
+                    } else {
+                        filled(t, "settings.opencode.update.action", "{version}", status.latest ?? "")
+                    }
+                    cn.app.settings.button(mut v, t, "install", label, .Primary, idle, .Install)
+                }
+                if s.extras.can_connect() {
+                    cn.app.settings.button(mut v, t, "connect", t.tr("settings.opencode.setup.connect"), .Primary, idle, .Service { action: .Connect })
+                }
+                if s.extras.prominent_restart() {
+                    cn.app.settings.button(mut v, t, "restart", t.tr("settings.opencode.setup.restart"), .Primary, !s.busy(), .Service { action: .Restart })
+                }
+            }
+            if s.confirm_legacy && status.legacy_replacement is .Some(legacy) {
+                let title = filled(t, "settings.opencode.setup.legacy.title", "{version}", legacy.version)
+                cn.app.settings.heading(mut v, t, "legacy-title", title)
+                let text = filled(t, "settings.opencode.setup.legacy.confirm", "{version}", legacy.version).replace("{path}", legacy.path)
+                cn.app.settings.line(mut v, t, "legacy-text", text)
+                v.row("legacy", ui.Box { gap: 8.0 }) { mut v =>
+                    cn.app.settings.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, true, .ConfirmInstall { accept: false })
+                    cn.app.settings.button(mut v, t, "proceed", filled(t, "settings.opencode.setup.legacy.action", "{version}", legacy.version), .Primary, idle, .ConfirmInstall { accept: true })
+                }
+            }
+        }
+        v.row("check", ui.Box { gap: 8.0 }) { mut v =>
+            let again = if s.failed { "sessionList.loadError.retry" } else { "settings.opencode.setup.check" }
+            cn.app.settings.button(mut v, t, "check", t.tr(again), .Plain, idle, .Check)
+            cn.app.settings.button(mut v, t, "details", t.tr("settings.opencode.setup.diagnostics"), .Plain, true, .Details)
+            cn.app.settings.button(mut v, t, "troubleshooting", t.tr("settings.opencode.setup.troubleshooting"), .Plain, true, .Troubleshooting)
+        }
+        if s.details && s.status is .Some(status) {
+            row(mut v, t, "settings.opencode.setup.minimum", if status.minimum is .Some(m) { .Some(m.clone()) } else { .None })
+            if status.recommended != status.minimum {
+                row(mut v, t, "settings.opencode.setup.recommended", if status.recommended is .Some(r) { .Some(r.clone()) } else { .None })
+            }
+            let reason: str = s.extras.incompatibility.clone()
+            if reason == "canonical_api" || reason == "session_environment" {
+                cn.app.settings.problem(mut v, t, "incompatible", t.tr("settings.opencode.setup.$reason"))
+            }
+        }
+        if s.troubleshooting && s.status is .Some(_) {
+            v.row("service", ui.Box { gap: 8.0 }) { mut v =>
+                let ready = !s.failed && !s.busy()
+                cn.app.settings.button(mut v, t, "restart", t.tr("settings.opencode.setup.restartTroubleshooting"), .Plain,
+                    ready && s.extras.can_restart, .Service { action: .Restart })
+                if s.extras.can_reload {
+                    cn.app.settings.button(mut v, t, "reload", t.tr("settings.opencode.setup.reload"), .Plain, idle && !s.failed, .Service { action: .Reload })
+                }
+            }
+        }
+    }
+}
+
+priv fn level_key(level: str) -> str { "settings.opencode.logLevel.option.${std.text.ascii_lower_str(level)}" }
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    setup(s, t, mut v)
+    cn.app.settings.card(mut v, t, "logging", "") { mut v =>
+        cn.app.settings.setting(mut v, t, "level", t.tr("settings.opencode.logLevel.title")) { mut v =>
+            let at = v.scope_id().child("choice")
+            let shown: str = if s.level.is_empty() { "-" } else { t.tr(level_key(s.level)).to_owned() }
+            cn.app.settings.picker(mut v, t, "choice", t.tr("settings.opencode.logLevel.title"), shown, .Levels { at })
+        }
+        if s.log_level_failed { cn.app.settings.problem(mut v, t, "level-failed", t.tr("settings.startup.saveError")) }
+        cn.app.settings.button(mut v, t, "logs", t.tr("settings.opencode.logs.open"), .Plain, true, .Logs)
+    }
+    if s.login is .Some(state) {
+        cn.app.settings.card(mut v, t, "login", "") { mut v =>
+            cn.app.settings.switch(mut v, t, "start", t.tr("settings.loginStart.title"), state == .On, state != .Unavailable && !s.login_busy, .Login)
+            cn.app.settings.note(mut v, t, "info", t.tr(if state == .Unavailable { "settings.loginStart.unavailable" } else { "settings.loginStart.info" }))
+            if s.login_error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
+        }
+    }
+}
+
+/// The end of the log, from a line break when there is one.
+pub fn tail(text: str) -> str {
+    if text.len() <= LOG_SHOWN { return text.clone() }
+    let from = text.len() - LOG_SHOWN
+    while from < text.len() && (text.byte(from) & 0xC0) == 0x80 { from += 1 }
+    for i in from..text.len() {
+        if text.byte(i) == '\n' && i + 1 < text.len() { return text[i + 1..text.len()].clone() }
+    }
+    text[from..text.len()].clone()
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name == "levels" {
+        cn.app.settings.options(mut v, "levels") { mut v =>
+            for i in 0..LEVELS.len() {
+                let level: str = LEVELS[i].clone()
+                cn.app.settings.option(mut v, t, level, t.tr(level_key(level)), level == s.level, .Level { level: level.clone() })
+            }
+        }
+    } else if name == "logs" {
+        v.col("logs", ui.Box { w: .Fixed(std.num.min(v.width() - 32.0, 720.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            cn.app.settings.heading(mut v, t, "title", t.tr("settings.opencode.logs.title"))
+            cn.app.settings.note(mut v, t, "info", t.tr("settings.opencode.logs.info"))
+            if s.logs_loading { cn.app.settings.note(mut v, t, "loading", t.tr("instanceInfo.loading")) }
+            if s.logs_failed { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.opencode.logs.failed")) }
+            if s.logs is .Some(logs) {
+                cn.app.settings.note(mut v, t, "path", logs.path.clone())
+                let shown = tail(logs.text)
+                if logs.truncated || shown.len() < logs.text.len() { cn.app.settings.note(mut v, t, "truncated", t.tr("settings.opencode.logs.truncated")) }
+                v.scroll("content", ui.Box { h: .Fixed(360.0) }) { mut v =>
+                    let body = if shown.is_empty() { t.tr("settings.opencode.logs.empty").to_owned() } else { shown.clone() }
+                    cn.app.settings.line(mut v, t, "text", body)
+                }
+            }
+            v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                cn.app.settings.button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .Plain, !s.logs_loading, .RefreshLogs)
+            }
+        }
+    }
+}
+
+/// The status and what surrounds it, from one answer of the host.
+priv fn reply_of(data: std.json.Value) -> Option<Reply> {
+    let status: Option<cn.client.settings.opencode_status.OpenCodeStatus> = try cn.client.settings.opencode_status.parse(data)
+    if status is .Some(found) { .Some(Reply { status: found, extras: extras(data) }) } else { .None }
+}
+
+priv fn read(b: cn.client.Backend, recheck: bool) -> Option<Reply> needs { cn.client.Api } {
+    let request = cn.client.get(cn.client.settings.opencode_status.url(b.base, recheck))
+        .timeout(cn.client.settings.opencode_status.TIMEOUT_MS)
+    let data: Option<std.json.Value> = try cn.client.ask_json(b, request)
+    if data is .Some(found) { reply_of(found) } else { .None }
+}
+
+priv fn serve(b: cn.client.Backend, action: Action) -> Option<Reply> needs { cn.client.Api } {
+    let body = std.json.object()
+    match action {
+        .Connect => body.push("restart", .Bool { value: false })
+        .Restart => body.push("restart", .Bool { value: true })
+        .Reload => body.push("reload", .Bool { value: true })
+    }
+    let url = cn.client.apis.url(b.base, ["api", "opencode", "service"], [])
+    let request = cn.client.post(url).json(body.finish().encode()).timeout(cn.client.settings.opencode_status.TIMEOUT_MS)
+    let data: Option<std.json.Value> = try cn.client.ask_json(b, request)
+    if data is .Some(found) { reply_of(found) } else { .None }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { recheck } => tell(.Read { reply: read(b, recheck), recheck })
+        .Server => {
+            let doc: Option<std.json.Value> = try cn.client.settings.Owner.Server.read(b)
+            let level: str = if doc is .Some(d) && cn.client.str_at(d, "logLevel") is .Some(l) { l.to_owned() } else { "" }
+            let login: Option<cn.client.settings.opencode_actions.LoginStartState> = try cn.client.settings.opencode_actions.login_start(b)
+            tell(.Server { level, login })
+        }
+        .Install { legacy } => try {
+            cn.client.settings.opencode_actions.install(b, legacy)?
+            tell(.Installed { error: .None })
+        } catch {
+            e => tell(.Installed { error: .Some(e.message.clone()) })
+        }
+        .Service { action } => tell(.Served { action, reply: serve(b, action) })
+        .Level { level } => {
+            let patch = std.json.object()
+            patch.push("logLevel", .Str { value: level.clone() })
+            let saved = cn.client.settings.Owner.Server.patch(b, patch.finish(), false) is .Applied(_)
+            tell(.LevelSaved { level, saved })
+        }
+        .Login { on } => try {
+            let state = cn.client.settings.opencode_actions.set_login_start(b, on)?
+            tell(.LoginSaved { state: .Some(state), error: .None })
+        } catch {
+            cn.client.settings.opencode_actions.LoginStartError.UnsupportedBinary =>
+                tell(.LoginSaved { state: .None, error: .Some("settings.loginStart.error.unsupported-binary") })
+            _ => tell(.LoginSaved { state: .None, error: .Some("settings.loginStart.error.failed") })
+        }
+        .Logs => {
+            let logs: Option<cn.client.settings.opencode_actions.OpenCodeLogs> = try cn.client.settings.opencode_actions.logs(b)
+            tell(.LogsRead { logs })
+        }
+    }
+}

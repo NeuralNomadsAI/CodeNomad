@@ -1,0 +1,50 @@
+namespace cn.app.settings.opencode.page_tests
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online } }
+
+priv fn send(mut s: cn.app.settings.opencode.State, move msg: cn.app.settings.opencode.Msg) -> Vec<cn.app.settings.opencode.Job> {
+    let fx = cn.app.Fx.new<cn.app.settings.opencode.Msg, cn.app.settings.opencode.Job>()
+    cn.app.settings.opencode.update(mut s, cx(), move msg, mut fx)
+    std.mem.take(mut fx.jobs)
+}
+
+priv fn read(mut s: cn.app.settings.opencode.State, json: str) {
+    let parsed = try std.json.Value.parse(json)
+    let .Ok(data) = parsed else { return }
+    let status: Option<cn.client.settings.opencode_status.OpenCodeStatus> = try cn.client.settings.opencode_status.parse(data)
+    if status is .Some(found) {
+        let _ = send(mut s, .Read { reply: .Some(cn.app.settings.opencode.Reply { status: found, extras: cn.app.settings.opencode.extras(data) }), recheck: false })
+    }
+}
+
+test "removing a legacy installation is asked first, and only once" {
+    let s = cn.app.settings.opencode.State {}
+    read(mut s, r#"{"state":"ready","serviceState":"ready","canUpgrade":true,"legacyReplacement":{"path":"/usr/bin/opencode","version":"1.0.0"}}"#)
+    assert send(mut s, .Install).is_empty() && s.confirm_legacy
+    assert send(mut s, .ConfirmInstall { accept: false }).is_empty()
+    assert send(mut s, .ConfirmInstall { accept: true }).is_empty()
+    let _ = send(mut s, .Install)
+    let jobs = send(mut s, .ConfirmInstall { accept: true })
+    assert jobs.len() == 1 && jobs[0] is .Install { legacy: .Some(_) }
+    assert send(mut s, .Install).is_empty()
+}
+
+test "the service buttons follow what the host says" {
+    for (json, connect, restart) in [
+        (r#"{"state":"ready","serviceState":"stopped","canRestart":true}"#, true, false),
+        (r#"{"state":"ready","serviceState":"ready","canRestart":true}"#, false, false),
+        (r#"{"state":"ready","serviceState":"restart_required","canRestart":true}"#, false, true),
+        (r#"{"state":"missing"}"#, false, false),
+    ] {
+        let s = cn.app.settings.opencode.State {}
+        read(mut s, json)
+        assert s.status is .Some(_)
+        assert s.extras.can_connect() == connect && s.extras.prominent_restart() == restart
+    }
+}
+
+test "the drawn log ends on whole lines" {
+    let long = "${"x".repeat(20000)}\nlast\n"
+    assert cn.app.settings.opencode.tail(long) == "last\n"
+    assert cn.app.settings.opencode.tail("short") == "short"
+}
