@@ -135,3 +135,15 @@ test "a password signs in here; without one the connection opens the server" {
     r.tell(0, .Launcher { msg: .Connect })
     assert r.app.work.any { w => w.job is .Launcher { job: .SignIn { .. } } }
 }
+
+test "the arrows walk the folders and Enter opens the focused one" {
+    let r = started()
+    r.tell(0, .Launcher { msg: .Browse })
+    r.tell(0, .Launcher { msg: .Browser { msg: .Listed { read: 1, listing: cn.app.launcher.Listing {
+        current: ".", absolute: "/repo", parent: .None, home: .None
+        folders: [cn.client.folders.Folder { name: "a", path: "a" }, cn.client.folders.Folder { name: "b", path: "b" }]
+    } } } })
+    r.app.work.clear()
+    for key in [ui.KeyIn.Down, ui.KeyIn.Down, ui.KeyIn.Enter] { r.key(key, ui.Mods {}) }
+    assert r.app.work.any { w => w.job is .Launcher { job: .List { path: .Some(p), .. } } && p == "b" }
+}

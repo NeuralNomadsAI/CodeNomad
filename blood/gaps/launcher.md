@@ -11,5 +11,5 @@
 - Updating the application from the notice (download, install) is not wired to `cn.host`/`cn.updater`.
 - `ui` has no password field: the text is drawn transparent under bullets, so copying from it copies the password. Unblocked by a secure `FieldSpec`.
 - No native folder picker: every host browses through the server's listing.
-- The folder browser has no arrow-key selection, the start screen no logo.
+- The start screen has no logo.
 - A clone is given 5 minutes (`cn.client.workspaces_clone.TIMEOUT_MS`), Rune 30.

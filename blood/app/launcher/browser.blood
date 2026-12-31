@@ -49,6 +49,8 @@ pub enum BrowserMsg {
     Created { read: u64, path: str }
     Refused { read: u64, why: str }
     Choose
+    /// The arrows walk the rows; Enter opens the focused one.
+    Focus { id: ui.Id }
 }
 
 pub fn Browser.list(mut b: Browser, path: Option<str>, mut fx: cn.app.Fx<Msg, Job>) {
@@ -128,6 +130,7 @@ pub fn Browser.update(mut b: Browser, t: cn.theme.Theme, move msg: BrowserMsg, m
             b.refused = if why.trim().is_empty() { t.tr("directoryBrowser.createFolder.errorFallback").to_owned() } else { why }
         }
         .Choose => ()
+        .Focus { id } => fx.focus(id)
     }
 }
 
@@ -184,6 +187,16 @@ pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
                 }
             }
         }
+        // Rows by position: the parent first, then the folders.
+        let list_id = v.scope_id().child("list")
+        let rows: Vec<str> = []
+        if !b.failed && b.parent is .Some(_) { rows.push("up") }
+        if !b.failed { for f in b.folders { rows.push(f.path.clone()) } }
+        let ids: Vec<ui.Id> = [list_id.child(key) for key in rows]
+        if !ids.is_empty() {
+            v.key(.Down, ui.Mods {}, .Browser { msg: .Focus { id: ids[0] } })
+            v.key(.Up, ui.Mods {}, .Browser { msg: .Focus { id: ids[ids.len() - 1] } })
+        }
         let list = v.style(ui.Style { border: .Some(c.border_base), border_w: 1.0, clip_children: true })
         let h = std.num.clamp<f32>(v.vp().h - 340.0, 120.0, 360.0)
         v.scroll("list", ui.Box { h: .Fixed(h), style: list }) { mut v =>
@@ -194,13 +207,14 @@ pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             } else if b.loading && b.folders.is_empty() && b.parent is .None {
                 v.text("loading", t.tr("directoryBrowser.loadingFolders"), note)
             } else {
+                let first: u64 = if b.parent is .Some(_) { 1 } else { 0 }
                 if b.parent is .Some(parent) {
-                    folder_row(mut v, t, "up", "..", t.tr("directoryBrowser.upOneLevel"), .Browser { msg: .Visit { path: parent.clone() } })
+                    folder_row(mut v, t, "up", "..", t.tr("directoryBrowser.upOneLevel"), ids, 0, .Browser { msg: .Visit { path: parent.clone() } })
                 }
                 if b.folders.is_empty() { v.text("none", t.tr("directoryBrowser.noFolders"), note) }
                 for i in 0..b.folders.len() {
                     let f: view cn.client.folders.Folder = b.folders[i]
-                    folder_row(mut v, t, f.path, f.name, "", .Browser { msg: .Visit { path: f.path.clone() } })
+                    folder_row(mut v, t, f.path, f.name, "", ids, first + i, .Browser { msg: .Visit { path: f.path.clone() } })
                 }
             }
         }
@@ -212,7 +226,7 @@ pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn folder_row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, hint: str, move msg: Msg) {
+priv fn folder_row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, hint: str, ids: [ui.Id], at: u64, move msg: Msg) {
     let c = t.c
     let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.surface_hover) })
     let ink = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
@@ -220,6 +234,10 @@ priv fn folder_row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, 
     v.row(key, ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
         v.on_click(move msg)
         v.describe_click_label(name)
+        let n = ids.len()
+        for (k, to) in [(ui.KeyIn.Down, (at + 1) % n), (ui.KeyIn.Up, (at + n - 1) % n), (ui.KeyIn.Home, 0), (ui.KeyIn.End, n - 1)] {
+            v.on_key(k, ui.Mods {}, .Browser { msg: .Focus { id: ids[to] } })
+        }
         v.text_box("name", name, .Fill, .Hug, ink)
         if !hint.is_empty() { v.text("hint", hint, muted) }
     }
