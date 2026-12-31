@@ -1,0 +1,139 @@
+/// The project's recalled prompts and agent model choices: the shared instance document.
+namespace cn.client.prompt_history
+
+pub const MAX_ENTRIES: u64 = 100
+/// Fastify's default body limit, used by the shared instance `PUT`.
+pub const MAX_WRITE_BYTES: u64 = 1024 * 1024
+const MAX_READ_BYTES: u64 = 8 * 1024 * 1024 + 128
+
+pub struct Document {
+    /// Newest first.
+    pub entries: Vec<str> = []
+    /// `agentModelSelections` as stored: an object of `{providerId, modelId}`.
+    pub selections: std.json.Value = .Null
+}
+
+pub struct AgentModel { pub agent: str, pub provider: str, pub model: str }
+
+priv fn encoded_len(text: str) -> u64 { std.json.Value.Str(text.clone()).encode().len() }
+
+priv fn filled(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = cn.client.str_at(v, key) else { return .None }
+    let text: str = found.trim().clone()
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+pub fn Document.history(d: Document) -> [str] from { d } {
+    d.entries[0..std.num.min<u64>(d.entries.len(), MAX_ENTRIES)]
+}
+
+/// The well-formed choices; the rest is dropped at the next write.
+pub fn Document.agent_models(d: Document) -> Vec<AgentModel> {
+    let out: Vec<AgentModel> = []
+    let .Object { keys, values } = d.selections else { return out }
+    for i in 0..keys.len() {
+        if keys[i].trim().is_empty() { continue }
+        let .Some(provider) = filled(values[i], "providerId") else { continue }
+        let .Some(model) = filled(values[i], "modelId") else { continue }
+        out.push(AgentModel { agent: keys[i].clone(), provider, model })
+    }
+    out
+}
+
+priv fn choice(provider: str, model: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("providerId", .Str(provider.clone()))
+    o.push("modelId", .Str(model.clone()))
+    o.finish()
+}
+
+/// Whether the choice changed something.
+pub fn Document.set_agent_model(mut d: Document, agent: str, provider: str, model: str) -> bool {
+    let provider_id: str = provider.trim().clone()
+    let model_id: str = model.trim().clone()
+    if agent.trim().is_empty() || provider_id.is_empty() || model_id.is_empty() { return false }
+    let next = choice(provider_id, model_id)
+    if !d.selections.is_object() { d.selections = cn.client.value.object() }
+    if d.selections.get_view(agent) is .Some(held) && held == next { return false }
+    cn.client.value.set(mut d.selections, agent, move next)
+    true
+}
+
+priv fn payload(history: [str], d: Document) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    for text in history { std.buf.push(mut rows, .Str(text.clone())) }
+    let models = std.json.object()
+    for m in d.agent_models() { models.push(m.agent.clone(), choice(m.provider, m.model)) }
+    let o = std.json.object()
+    o.push("messageHistory", .List(rows))
+    o.push("agentModelSelections", models.finish())
+    o.finish()
+}
+
+/// The newest entries that fit one write beside the choices. An entry too large on its own is
+/// skipped, so that it never takes older history with it.
+priv fn kept(history: [str], d: Document) -> Vec<str> {
+    let out: Vec<str> = []
+    let base = payload([], d).encode().len()
+    if base > MAX_WRITE_BYTES { return out }
+    let total = base
+    for i in 0..std.num.min<u64>(history.len(), MAX_ENTRIES) {
+        let size = encoded_len(history[i])
+        if base + size > MAX_WRITE_BYTES { continue }
+        let comma: u64 = if out.is_empty() { 0 } else { 1 }
+        if total + size + comma > MAX_WRITE_BYTES { break }
+        total += size + comma
+        out.push(history[i].clone())
+    }
+    out
+}
+
+/// Adds the newest entry, unless it cannot be written at all.
+pub fn Document.prepend(mut d: Document, text: str) -> bool {
+    if payload([], d).encode().len() + encoded_len(text) > MAX_WRITE_BYTES { return false }
+    let _ = try d.entries.insert(0, text.clone())
+    d.entries = kept(d.entries.view_of(), d)
+    true
+}
+
+/// The body of a write, `.None` when the choices alone exceed it.
+pub fn Document.encode(d: Document) -> Option<str> {
+    let history = kept(d.history(), d)
+    let body = payload(history.view_of(), d).encode()
+    if body.len() > MAX_WRITE_BYTES { .None } else { .Some(body) }
+}
+
+pub fn parse(value: std.json.Value) -> Document fails { cn.client.Error } {
+    if !value.is_object() { fail cn.client.invalid("invalid instance document") }
+    let d = Document {}
+    if value.get_view("messageHistory") is .Some(rows) {
+        let .List { items } = rows else { fail cn.client.invalid("invalid prompt history") }
+        for i in 0..items.len() {
+            let .Str { value: text } = items[i] else { fail cn.client.invalid("invalid prompt history") }
+            d.entries.push(text.clone())
+        }
+    }
+    if value.get_view("agentModelSelections") is .Some(map) {
+        if !map.is_object() { fail cn.client.invalid("invalid agent model selections") }
+        d.selections = map.to_owned()
+    }
+    d
+}
+
+priv fn route(b: cn.client.Backend) -> str fails { cn.client.Error } {
+    let .Some(directory) = b.directory else { fail cn.client.invalid("prompt history requires a session directory") }
+    "api/storage/instances/${cn.client.seg(directory)}"
+}
+
+pub fn read(b: cn.client.Backend) -> Document needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get(route(b)?).header("cache-control", "no-cache").max(MAX_READ_BYTES)
+    parse(cn.client.ask_json(b, request)?)?
+}
+
+/// One whole-document `PUT`, never replayed. `false` when it is too large to send.
+pub fn write(b: cn.client.Backend, d: Document) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    let .Some(body) = d.encode() else { return false }
+    let reply = cn.client.Api.send(b, cn.client.put(route(b)?).json(body))?
+    if reply.status != 204 { fail .Status { status: reply.status, body: "" } }
+    true
+}

@@ -1,0 +1,174 @@
+/// What the prompt's pickers offer in the session's checkout: agents, skills, commands and files.
+namespace cn.client.prompt_catalogue
+
+const MAX_ROWS: u64 = 4096
+const MAX_MATCHES: u64 = 100
+
+@derive(Copy, Eq, Show)
+pub enum Catalogue { Agents, Skills, Commands }
+
+@derive(Eq)
+pub struct Model { pub provider: str, pub id: str }
+
+@derive(Eq)
+pub struct Named {
+    pub id: str
+    pub name: str
+    pub description: str = ""
+    /// An agent a root session offers.
+    pub primary: bool = false
+    pub model: Option<Model> = .None
+}
+
+@derive(Eq)
+pub struct ProjectMatch { pub path: str, pub kind: cn.client.files.EntryKind }
+
+/// An ID is exact; a display name only counts when one agent has it.
+pub fn resolve_agent_id(agents: [Named], value: str) -> str {
+    for a in agents { if a.id == value { return a.id.clone() } }
+    let found: Option<str> = .None
+    for a in agents {
+        if a.name != value { continue }
+        if found.is_some() { return value.clone() }
+        found = .Some(a.id.clone())
+    }
+    found ?? value.clone()
+}
+
+priv fn text_within(v: std.json.Value, key: str, limit: u64) -> str fails { cn.client.Error } {
+    let .Some(found) = cn.client.str_at(v, key) else { fail cn.client.invalid("invalid prompt catalogue field") }
+    let text: str = found.to_owned()
+    if text.is_empty() || !cn.client.within_utf16_units(text, limit) { fail cn.client.invalid("invalid prompt catalogue field") }
+    text
+}
+
+priv fn model_part(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = cn.client.str_at(v, key) else { return .None }
+    let text: str = found.trim().clone()
+    if text.is_empty() || text.len() > 512 { .None } else { .Some(text) }
+}
+
+priv fn model_of(item: std.json.Value) -> Option<Model> {
+    let .Some(model) = item.get_view("model") else { return .None }
+    let .Some(provider) = model_part(model, "providerID") else { return .None }
+    let key = if cn.client.str_at(model, "id").is_some() { "id" } else { "modelID" }
+    let .Some(id) = model_part(model, key) else { return .None }
+    .Some(Model { provider, id })
+}
+
+/// Names and descriptions only: nothing else a catalogue holds is kept.
+pub fn decode(rows: std.json.Value, kind: Catalogue) -> Vec<Named> fails { cn.client.Error } {
+    let .List { items } = rows else { fail cn.client.invalid("invalid prompt catalogue") }
+    if items.len() > MAX_ROWS { fail cn.client.invalid("invalid prompt catalogue") }
+    let seen: Set<str> = []
+    let out: Vec<Named> = []
+    for i in 0..items.len() {
+        let item: view std.json.Value = items[i]
+        if kind == .Agents && cn.client.bool_at(item, "hidden") == .Some(true) { continue }
+        let id = ""
+        let name = ""
+        match kind {
+            .Commands => {
+                name = text_within(item, "name", 1024)?
+                id = name.clone()
+            }
+            .Skills => {
+                name = text_within(item, "name", 1024)?
+                id = text_within(item, "id", 512)?
+            }
+            .Agents => {
+                if !cn.client.value.present(item, "id") {
+                    name = text_within(item, "name", 1024)?
+                    id = name.clone()
+                } else {
+                    id = text_within(item, "id", 512)?
+                    if id.trim().is_empty() { fail cn.client.invalid("invalid prompt catalogue field") }
+                    let unnamed = !cn.client.value.present(item, "name")
+                        || (cn.client.str_at(item, "name") is .Some(n) && n.trim().is_empty())
+                    name = if unnamed { id.clone() } else { text_within(item, "name", 1024)? }
+                }
+            }
+        }
+        if !seen.insert(id.clone()) { continue }
+        let description: str = cn.client.value.text(item, "description")
+        if description.len() > 4096 { description = "" }
+        let mode = cn.client.str_at(item, "mode") ?? ""
+        out.push(Named {
+            id,
+            name,
+            description,
+            primary: kind == .Agents && (mode == "primary" || mode == "all"),
+            model: if kind == .Agents { model_of(item) } else { Option<Model>.None },
+        })
+    }
+    out
+}
+
+priv fn safe_path(path: str, directory: str) -> bool {
+    if path.contains("\u{0}") { return false }
+    for segment in path.split("/") { if segment == "" || segment == "." || segment == ".." { return false } }
+    directory.starts_with("/") || (!path.contains("\\") && !cn.client.apis.absolute(path))
+}
+
+pub fn decode_files(rows: std.json.Value, directory: str) -> Vec<ProjectMatch> fails { cn.client.Error } {
+    let .List { items } = rows else { fail cn.client.invalid("invalid prompt file results") }
+    if items.len() > MAX_MATCHES { fail cn.client.invalid("invalid prompt file results") }
+    let seen: Set<str> = []
+    let out: Vec<ProjectMatch> = []
+    for i in 0..items.len() {
+        let path = text_within(items[i], "path", 4096)?
+        if !safe_path(path, directory) || !seen.insert(path.clone()) { fail cn.client.invalid("invalid prompt file path") }
+        let kind: cn.client.files.EntryKind = match cn.client.str_at(items[i], "type") ?? "" {
+            "file" => .File,
+            "directory" => .Directory,
+            _ => fail cn.client.invalid("invalid prompt file kind"),
+        }
+        out.push(ProjectMatch { path, kind })
+    }
+    out
+}
+
+/// The session's checkout, as OpenCode names it.
+pub fn directory(b: cn.client.Backend) -> str needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session) {
+        fail cn.client.invalid("invalid prompt catalogue session")
+    }
+    let answer = cn.client.ask_json(b, cn.client.get(b.instance("session/${b.session}")))?
+    if !cn.client.is_at(answer, "data.id", b.session) || cn.client.at(answer, "data.location.workspaceID").is_some() {
+        fail cn.client.invalid("foreign prompt catalogue session")
+    }
+    let found: str = cn.client.value.text(answer, "data.location.directory")
+    if !cn.client.apis.absolute(found) { fail cn.client.invalid("invalid prompt catalogue directory") }
+    found
+}
+
+priv fn scoped(b: cn.client.Backend, directory: str) -> bool {
+    cn.client.apis.valid_id(b.workspace) && cn.client.apis.absolute(directory)
+}
+
+pub fn list(b: cn.client.Backend, directory: str, kind: Catalogue) -> Vec<Named> needs { cn.client.Api } fails { cn.client.Error } {
+    if !scoped(b, directory) { fail cn.client.invalid("invalid prompt catalogue scope") }
+    let route = match kind { .Agents => "agent", .Skills => "skill", .Commands => "command" }
+    let answer = cn.client.ask_json(b, cn.client.get(b.instance(route)).query("location[directory]", directory))?
+    let named: str = cn.client.value.text(answer, "location.directory")
+    if cn.client.at(answer, "location.workspaceID").is_some() || !cn.client.apis.same_path(named, directory) {
+        fail cn.client.invalid("foreign prompt catalogue")
+    }
+    let .Some(rows) = answer.get_view("data") else { fail cn.client.invalid("invalid prompt catalogue") }
+    decode(rows, kind)?
+}
+
+/// A folder (`""` or `dir/`) lists it; anything else searches the project.
+pub fn files(b: cn.client.Backend, directory: str, query: str) -> Vec<ProjectMatch> needs { cn.client.Api } fails { cn.client.Error } {
+    if !scoped(b, directory) || query.len() > 4096 { fail cn.client.invalid("invalid prompt file scope") }
+    let wanted: str = query.trim().clone()
+    if wanted.is_empty() || wanted.ends_with("/") {
+        let folder = wanted.clone()
+        while folder.ends_with("/") { folder = folder[0..folder.len() - 1].clone() }
+        if folder.is_empty() { folder = "." }
+        let entries = cn.client.files.list(b, directory, folder) catch { e => fail cn.client.invalid(e.code()) }
+        return [ProjectMatch { path: e.path.clone(), kind: e.kind } for e in entries]
+    }
+    let request = cn.client.get(b.api("files/search")).query("directory", directory).query("q", wanted).query("limit", "100")
+    decode_files(cn.client.ask_json(b, request)?, directory)?
+}

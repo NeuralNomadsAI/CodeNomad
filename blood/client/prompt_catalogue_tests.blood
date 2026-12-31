@@ -1,0 +1,65 @@
+namespace cn.client.prompt_catalogue
+
+priv fn parsed(text: str) -> std.json.Value {
+    let value = try std.json.Value.parse(text)
+    assert value.is_ok()
+    value.ok() ?? .Null
+}
+
+test "catalogues keep names, without hidden agents or anything private" {
+    let agents = decode(parsed(r#"[
+        {"name":"build","mode":"primary","request":{"key":"private"},"model":{"providerID":"anthropic","id":"claude-opus"}},
+        {"name":"hidden","mode":"all","hidden":true},
+        {"name":"review","mode":"subagent","description":"Review changes"}]"#), .Agents)?
+    let names: Vec<str> = [a.name.clone() for a in agents]
+    assert names == ["build", "review"] && agents[0].primary && !agents[1].primary
+    assert agents[0].model == .Some(Model { provider: "anthropic", id: "claude-opus" }) && agents[1].model.is_none()
+    let skills = decode(parsed(r#"[{"id":"some/id","name":"visible","content":"private"}]"#), .Skills)?
+    assert skills.len() == 1 && skills[0].id == "some/id" && skills[0].name == "visible" && skills[0].description == ""
+}
+
+test "an agent's native ID is not its display name" {
+    let agents = decode(parsed(r#"[
+        {"id":"build","name":"Build","mode":"primary"},{"id":"my-Custom_Agent","name":"My Custom Agent","mode":"primary"},
+        {"id":"review-a","name":"Review","mode":"subagent"},{"id":"review-b","name":"Review","mode":"subagent"},
+        {"id":"nameless","mode":"all"},{"id":"hidden","name":"Hidden","mode":"primary","hidden":true}]"#), .Agents)?
+    let ids: Vec<str> = [a.id.clone() for a in agents]
+    assert ids == ["build", "my-Custom_Agent", "review-a", "review-b", "nameless"]
+    let names: Vec<str> = [a.name.clone() for a in agents]
+    assert names == ["Build", "My Custom Agent", "Review", "Review", "nameless"]
+    for (value, id) in [("build", "build"), ("Build", "build"), ("My Custom Agent", "my-Custom_Agent"), ("Review", "Review")] {
+        assert resolve_agent_id(agents.view_of(), value) == id
+    }
+    for bad in [r#"[{"id":"","name":"Build"}]"#, r#"[{"id":"   ","name":"Build"}]"#, r#"[{"id":42,"name":"Build"}]"#] {
+        assert (try decode(parsed(bad), .Agents)) is .Err(_)
+    }
+}
+
+test "a file search refuses a path outside the project" {
+    let found: fn(str) -> str = { path => "[{\"path\":\"$path\",\"type\":\"file\"}]" }
+    for path in ["../escaped", "/rooted", "D:/rooted", "a//b", "a\\\\b"] {
+        assert (try decode_files(parsed(found(path)), "D:/project")) is .Err(_)
+    }
+    let literal = decode_files(parsed(found("folder/\u{1F980} #%.txt")), "D:/project")?
+    assert literal[0].path == "folder/\u{1F980} #%.txt"
+}
+
+test "the pickers read the session's own checkout" {
+    let instance = "/workspaces/ws/instance/api"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("$instance/session/ses"), 200, r#"{"data":{"id":"ses","location":{"directory":"D:/project"}}}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$instance/skill"), 200, r#"{"location":{"directory":"d:\\project\\"},"data":[{"id":"s","name":"Skill"}]}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("$instance/command"), 200, r#"{"location":{"directory":"D:/other"},"data":[]}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/workspaces/ws/files/search"), 200, r#"[{"path":"src","type":"directory"}]"#))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws").in_session("ses", .None)
+        let checkout = directory(b)?
+        assert checkout == "D:/project"
+        let skills = list(b, checkout, .Skills)?
+        assert skills.len() == 1
+        assert (try list(b, checkout, .Commands)) is .Err(_)
+        let matches = files(b, checkout, " src ")?
+        assert matches.len() == 1 && matches[0].kind == .Directory
+        assert http.ClientStubCtrl.requests()[3].url == "http://127.0.0.1:4000/api/workspaces/ws/files/search?directory=D%3A%2Fproject&q=src&limit=100"
+    }
+}

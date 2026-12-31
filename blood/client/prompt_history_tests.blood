@@ -1,0 +1,97 @@
+namespace cn.client.prompt_history
+
+priv fn repeated(text: str, times: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for _ in 0u64..times { out.push_str(text) }
+    let made = try out.to_str()
+    made.ok() ?? ""
+}
+
+priv fn loaded(text: str) -> Document fails { cn.client.Error } {
+    let value = try std.json.Value.parse(text)
+    assert value.is_ok()
+    parse(value.ok() ?? .Null)?
+}
+
+priv fn written(d: Document) -> std.json.Value {
+    let .Some(body) = d.encode() else { return .Null }
+    assert body.len() <= MAX_WRITE_BYTES
+    let value = try std.json.Value.parse(body)
+    value.ok() ?? .Null
+}
+
+test "the oldest entries leave when a write would exceed its bound" {
+    let d = Document {}
+    let chunk = repeated("a", 250 * 1024)
+    for i in 0u64..6 { assert d.prepend("$i:$chunk") }
+    assert d.history().len() == 4 && d.history()[0].starts_with("5:")
+    assert d.encode().is_some()
+    // An entry that only escaping makes too large changes nothing.
+    assert !d.prepend(repeated("\"", 600 * 1024)) && d.history()[0].starts_with("5:")
+}
+
+test "the bound counts escaped UTF-8 bytes, to the byte" {
+    let base: u64 = r#"{"messageHistory":[],"agentModelSelections":{}}"#.len()
+    let exact = Document { entries: [repeated("a", MAX_WRITE_BYTES - base - 2)] }
+    assert (exact.encode() ?? "").len() == MAX_WRITE_BYTES
+    let half = (MAX_WRITE_BYTES - base - 5) / 2
+    let first = repeated("a", half)
+    let second = repeated("b", MAX_WRITE_BYTES - base - 5 - half)
+    let two = Document { entries: [first.clone(), second.clone()] }
+    assert (two.encode() ?? "").len() == MAX_WRITE_BYTES
+    let over = Document { entries: [first, "${second}c"] }
+    assert cn.client.len_at(written(over), "messageHistory") == 1
+    let d = Document {}
+    assert d.prepend("kept") && !d.prepend(repeated("\u{1F980}", 300_000))
+    assert d.history().len() == 1
+}
+
+test "a loaded document is cleaned and trimmed without losing older entries" {
+    let big = repeated("x", 300 * 1024)
+    let d = loaded("{\"messageHistory\":[\"new:$big\",\"mid:$big\",\"old1:$big\",\"old2:$big\"],\"agentModelSelections\":{\"build\":{\"providerId\":\"openai\",\"modelId\":\"gpt-5\"},\"brokenNull\":null,\"missingModel\":{\"providerId\":\"openai\"},\"emptyProvider\":{\"providerId\":\"   \",\"modelId\":\"gpt-5\"},\"   \":{\"providerId\":\"openai\",\"modelId\":\"gpt-5\"},\"wrongType\":\"openai/gpt-5\"}}")?
+    assert d.set_agent_model("plan", "anthropic", "claude")
+    let body = written(d)
+    assert cn.client.len_at(body, "messageHistory") == 3
+    assert cn.client.value.text(body, "agentModelSelections.build.modelId") == "gpt-5"
+    let .Some(models) = body.get_view("agentModelSelections") else { assert false; return }
+    assert models.len() == 2
+
+    let oversized = repeated("z", MAX_WRITE_BYTES + 128)
+    let skipped = Document { entries: [oversized.clone(), "recent-valid", oversized, "older-valid"] }
+    let kept_rows = written(skipped)
+    assert cn.client.len_at(kept_rows, "messageHistory") == 2
+    let .Some(rows) = kept_rows.get_view("messageHistory") else { assert false; return }
+    assert rows.encode() == r#"["recent-valid","older-valid"]"#
+}
+
+test "a choice needs every field, and an unchanged one is no change" {
+    let d = Document {}
+    for (agent, provider, model) in [("   ", "openai", "gpt-5"), ("build", " \t ", "gpt-5"), ("build", "openai", "\n ")] {
+        assert !d.set_agent_model(agent, provider, model)
+    }
+    assert d.set_agent_model("build", " openai ", " gpt-5 ") && !d.set_agent_model("build", "openai", "gpt-5")
+    let other = loaded(r#"{"agentModelSelections":{"plan ":{"providerId":"legacy","modelId":"old-model"}}}"#)?
+    assert other.set_agent_model("plan", "anthropic", "claude-sonnet")
+    let agents: Vec<str> = [m.agent.clone() for m in other.agent_models()]
+    assert agents == ["plan ", "plan"]
+}
+
+test "the document is kept per session folder, and only 204 confirms a write" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/storage/instances/%2Frepo%2Fwt"), 200, r#"{"messageHistory":["one"]}"#))
+        .with_route(http.StubRoute.text(.Put, .Exact("/api/storage/instances/%2Frepo%2Fwt"), 204, ""))
+        .with_route(http.StubRoute.text(.Put, .Exact("/api/storage/instances/%2Fother"), 200, "<html>"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let here = b.in_session("ses", .Some("/repo/wt"))
+        let d = read(here)?
+        assert d.history().len() == 1 && d.history()[0] == "one"
+        assert write(here, d)?
+        assert http.ClientStubCtrl.requests()[1].body == .Json(r#"{"messageHistory":["one"],"agentModelSelections":{}}"#)
+        assert (try write(b.in_session("ses", .Some("/other")), d)) is .Err(_)
+        let huge = Document {}
+        let pad = repeated("m", 4000)
+        for i in 0u64..300 { assert huge.set_agent_model("agent-$i", "provider", pad) }
+        assert !write(here, huge)? && http.ClientStubCtrl.requests().len() == 3
+    }
+}
