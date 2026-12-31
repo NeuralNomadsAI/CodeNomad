@@ -1,0 +1,330 @@
+/// Reading a session's whole outline, page by page, apart from the resident transcript.
+namespace cn.client.timeline
+
+pub const PAGE_BYTES: u64 = 24 * 1024 * 1024
+pub const CACHE_BYTES: u64 = 16 * 1024 * 1024
+pub const INDEX_BYTES: u64 = 128 * 1024 * 1024
+const PLACEMENT_HEADER: str = "x-codenomad-history-placement"
+
+@derive(Eq, Show)
+pub struct Outline {
+    pub entries: Vec<Entry> = []
+    /// Count at the last page's read transaction, not a guarantee against concurrent deletion.
+    pub total: u64 = 0
+    /// Larger indexes stay in the active view, outside the reusable cache.
+    pub cacheable: bool = false
+    pub saved: Option<Metadata> = .None
+}
+
+pub enum OutlineError {
+    Blocked(cn.client.search.Blocked),
+    /// The session moved, or its undo changed, while it was read.
+    IdentityChanged,
+    Call(cn.client.Error),
+}
+
+@derive(Copy, Eq, Show)
+pub struct Cursor { pub after: u64, pub through: u64 }
+
+@derive(Eq, Show)
+pub struct Checkpoint {
+    pub after: i64
+    pub through: u64
+    pub digest: str
+}
+
+pub struct Scan {
+    pub cursor: Option<Cursor> = .None
+    pub entries: Vec<Entry> = []
+    pub bytes: u64 = 0
+    pub cacheable: bool = false
+    priv ids: Set<str> = Set.new<str>()
+    priv pages: u64 = 0
+    priv checkpoints: Vec<Checkpoint> = []
+    priv source: u64 = 0
+}
+
+priv struct Range { check: Checkpoint, changed: bool }
+
+priv struct Page {
+    entries: Vec<Entry>
+    total: u64
+    next: Option<Cursor>
+    ranges: Vec<Range>
+}
+
+fn invalid(why: str) -> OutlineError { .Call(cn.client.invalid(why)) }
+
+pub fn valid_digest(s: str) -> bool {
+    if s.len() != 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+pub fn checkpoint_of(v: std.json.Value) -> Checkpoint fails { Malformed } {
+    let .Some(after) = cn.client.value.int(v, "after") else { fail Malformed {} }
+    Checkpoint { after, through: number(v, "through")?, digest: string(v, "digest")? }
+}
+
+fn parse_page(v: std.json.Value) -> Page fails { Malformed } {
+    only(v, ["status", "entries", "total", "cursor", "checkpoints"])?
+    let .Some(.List { items: rows }) = v.get_view("entries") else { fail Malformed {} }
+    let entries: Vec<Entry> = []
+    for i in 0..rows.len() { entries.push(Entry.of(rows[i])?) }
+    let .Some(cursor) = v.get_view("cursor") else { fail Malformed {} }
+    let next: Option<Cursor> = .None
+    if !cursor.is_null() {
+        only(cursor, ["after", "through"])?
+        next = .Some(Cursor { after: number(cursor, "after")?, through: number(cursor, "through")? })
+    }
+    let .Some(.List { items: checked }) = v.get_view("checkpoints") else { fail Malformed {} }
+    let ranges: Vec<Range> = []
+    for i in 0..checked.len() {
+        let item: view std.json.Value = checked[i]
+        only(item, ["after", "through", "digest", "changed"])?
+        let .Some(changed) = cn.client.bool_at(item, "changed") else { fail Malformed {} }
+        ranges.push(Range { check: checkpoint_of(item)?, changed })
+    }
+    Page { entries, total: number(v, "total")?, next, ranges }
+}
+
+fn blocked_reason(v: std.json.Value) -> Option<cn.client.search.Blocked> {
+    match cn.client.str_at(v, "reason") ?? "" {
+        "unavailable" => .Some(.Unavailable),
+        "maintenance_required" => .Some(.MaintenanceRequired),
+        "conflict" => .Some(.Conflict),
+        "not_deletable" => .Some(.NotDeletable),
+        "unsupported_storage" => .Some(.UnsupportedStorage),
+        _ => .None,
+    }
+}
+
+fn Scan.admit(mut s: Scan, move entry: Entry, mut seq: i64, through: u64) fails { OutlineError } {
+    if entry.seq > through || entry.seq.to_i64() <= seq || !entry.valid() || !s.ids.insert(entry.id.clone()) {
+        fail invalid("invalid or duplicate outline entry")
+    }
+    // The scan also keeps a copy of the id for duplicate detection.
+    s.bytes += entry.weight() + entry.id.len()
+    if s.bytes > INDEX_BYTES { fail invalid("outline memory budget reached") }
+    seq = entry.seq.to_i64()
+    s.entries.push(entry)
+}
+
+fn covers(seed: Outline, check: Checkpoint) -> bool {
+    let .Some(meta) = seed.saved else { return false }
+    meta.checkpoints.view_of().any({ known => known == check })
+}
+
+/// Takes one answer. `.None` leaves `s.cursor` for the next page; `.Some` is the outline's total.
+/// `seed` supplies the ranges the server says are unchanged.
+pub fn Scan.accept(mut s: Scan, v: std.json.Value, seed: Option<Outline>) -> Option<u64> fails { OutlineError } {
+    if cn.client.is_at(v, "status", "blocked") {
+        let .Some(reason) = blocked_reason(v) else { fail invalid("invalid outline answer") }
+        fail .Blocked(reason)
+    }
+    if !cn.client.is_at(v, "status", "outline") { fail invalid("invalid outline answer") }
+    let parsed = try parse_page(v)
+    let .Ok(page) = parsed else { fail invalid("invalid outline answer") }
+    if s.pages == 0 {
+        if page.total > INDEX_BYTES / std.mem.size_of<Entry>() { fail invalid("outline cannot fit in its active index budget") }
+        s.cacheable = page.total <= CACHE_ENTRIES
+    }
+    s.pages += 1
+    if s.pages > 512 || page.entries.len() > PAGE_ENTRIES || page.total > MAX_SEQ || page.ranges.len() == 0 || page.ranges.len() > 512 {
+        fail invalid("outline exceeds its bounds")
+    }
+    let start: i64 = if s.cursor is .Some(c) { c.after.to_i64() } else { -1 }
+    let after = start
+    let seq = start
+    let delta: u64 = 0
+    for range in page.ranges {
+        let check = range.check.clone()
+        if check.after != after || check.through > MAX_SEQ || check.through.to_i64() <= after || !valid_digest(check.digest) {
+            fail invalid("invalid outline checkpoint")
+        }
+        let unchanged = if seed is .Some(known) { covers(known, check) } else { false }
+        if !range.changed && !unchanged { fail invalid("unrecognized outline checkpoint") }
+        if seed is .Some(known) {
+            while s.source < known.entries.len() && known.entries[s.source].seq <= check.through {
+                let entry = known.entries[s.source].clone()
+                s.source += 1
+                if !range.changed && entry.seq.to_i64() > check.after { s.admit(entry, mut seq, check.through)? }
+            }
+        }
+        while delta < page.entries.len() && page.entries[delta].seq <= check.through {
+            if !range.changed { fail invalid("outline returned entries in an unchanged range") }
+            s.admit(page.entries[delta].clone(), mut seq, check.through)?
+            delta += 1
+        }
+        after = check.through.to_i64()
+        if s.checkpoints.len() <= 512 { s.checkpoints.push(check) }
+    }
+    let moved = false
+    if page.next is .Some(n) && (n.after.to_i64() != after || n.after >= n.through || n.through > MAX_SEQ) { moved = true }
+    if s.cursor is .Some(c) {
+        moved = moved || (if page.next is .Some(n) { n.through != c.through } else { after != c.through.to_i64() })
+    }
+    if moved { fail invalid("outline cursor changed or did not advance") }
+    if delta < page.entries.len() { fail invalid("outline entry outside checkpoint coverage") }
+    s.cursor = page.next
+    s.cacheable = s.cacheable && s.entries.len() <= CACHE_ENTRIES && s.bytes <= CACHE_BYTES
+    if page.next.is_some() { .None } else { .Some(page.total) }
+}
+
+fn canonical(v: std.json.Value, mut out: str) {
+    match v {
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                canonical(items[i], mut out)
+            }
+            out.push("]")
+        }
+        .Object { keys, .. } => {
+            let names: Vec<str> = []
+            for i in 0..keys.len() { names.push(keys[i].clone()) }
+            names.sort()
+            out.push("{")
+            for i in 0..names.len() {
+                if i > 0 { out.push(",") }
+                out.push(std.json.Value.Str(names[i].clone()).encode())
+                out.push(":")
+                if v.get_view(names[i]) is .Some(item) { canonical(item, mut out) }
+            }
+            out.push("}")
+        }
+        _ => out.push(v.encode()),
+    }
+}
+
+/// The session's placement, as the history broker stamps it.
+pub fn placement_stamp(record: std.json.Value) -> str {
+    let out = "["
+    let first = true
+    for path in ["id", "projectID", "location.directory", "revert"] {
+        if !first { out.push(",") }
+        first = false
+        canonical(cn.client.value.copy_of(record, path), mut out)
+    }
+    out.push("]")
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(out)))
+}
+
+/// What a scan starts from. `seed` is the saved outline of the same session, ready to be shown.
+pub struct Start {
+    pub seed: Option<Outline>
+    priv placement: str
+    priv identity: Option<Identity>
+    priv project: Option<str>
+    priv server: Option<str>
+}
+
+priv fn session_of(b: cn.client.Backend, project: Option<str>, server: Option<str>) -> (str, Option<Identity>) needs { cn.client.Api } fails { OutlineError } {
+    let sent = try cn.client.ask_json(b, cn.client.get(b.instance("session/${b.session}")))
+    let value = match move sent { .Ok(v) => v, .Err(e) => fail .Call(e) }
+    let record: view std.json.Value = value.get_view("data") ?? value
+    if !cn.client.is_at(record, "id", b.session) { fail .IdentityChanged }
+    let identity: Option<Identity> = .None
+    if project is .Some(root) { identity = Identity.of(b, server, root, record) }
+    (placement_stamp(record), identity)
+}
+
+/// Attests the session before a scan. `project` and `server` (the server's identity) allow a
+/// reusable cache; without them nothing saved is used or kept.
+pub fn prepare(b: cn.client.Backend, project: Option<str>, server: Option<str>, move saved: Option<Outline>) -> Start needs { cn.client.Api } fails { OutlineError } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) { fail invalid("invalid outline scope") }
+    let (placement, identity) = session_of(b, project, server)?
+    let seed: Option<Outline> = .None
+    if saved is .Some(outline) && outline.saved is .Some(meta) && identity == .Some(meta.identity.clone()) { seed = .Some(outline.clone()) }
+    Start { seed, placement, identity, project: project.clone(), server: server.clone() }
+}
+
+/// Every page's answer, published only after the last one. `current` turns false on an undo or when
+/// the history read is revoked, which ends the scan.
+pub fn scan(b: cn.client.Backend, start: Start, current: () -> bool) -> Outline needs { cn.client.Api } fails { OutlineError } {
+    let use_known = if start.seed is .Some(seed) { seed.saved.is_some() && seed.has_complete_metadata() } else { false }
+    let state = Scan {}
+    while true {
+        if !current() { break }
+        let body = std.json.object()
+        body.push("sessionID", .Str(b.session.clone()))
+        if state.cursor is .Some(c) { body.push("cursor", cursor_value(c)) }
+        if use_known && start.seed is .Some(seed) && seed.saved is .Some(meta) && meta.checkpoints.len() > 0 {
+            body.push("known", checkpoints_value(meta.checkpoints.view_of()))
+        }
+        match step(b, start, body.finish().encode(), mut state, mut use_known)? {
+            .Next => {}
+            .Done(total) => {
+                if !current() { break }
+                return finish(start, move state, total)
+            }
+        }
+    }
+    fail .Blocked(.Conflict)
+}
+
+priv enum Step { Next, Done(u64) }
+
+priv fn step(b: cn.client.Backend, start: Start, body: str, mut state: Scan, mut use_known: bool) -> Step needs { cn.client.Api } fails { OutlineError } {
+    let request = cn.client.post("api/workspaces/${b.workspace}/session-history/outline")
+        .header(PLACEMENT_HEADER, "1").header("x-codenomad-outline-tools", "1").json(body).max(PAGE_BYTES)
+    let sent = try cn.client.Api.send(b, request)
+    let reply = match move sent { .Ok(r) => r, .Err(e) => fail .Call(e) }
+    if reply.status == 400 && use_known {
+        use_known = false
+        state = Scan {}
+        return .Next
+    }
+    let attested = false
+    if reply.headers.get(PLACEMENT_HEADER) is .Some(returned) {
+        if returned != start.placement { fail .IdentityChanged }
+        attested = true
+    }
+    let parsed = try parse_reply(move reply)
+    let page = match move parsed { .Ok(v) => v, .Err(e) => fail .Call(e) }
+    let total: Option<u64> = .None
+    if use_known { total = state.accept(page, start.seed)? } else { total = state.accept(page, .None)? }
+    // Attested broker pages already recheck placement and undo at the end of their read.
+    if !attested || total.is_some() {
+        let (placement, identity) = session_of(b, start.project, start.server)?
+        if placement != start.placement || identity != start.identity { fail .IdentityChanged }
+    }
+    match total {
+        .Some(n) => .Done(n),
+        .None => .Next,
+    }
+}
+
+priv fn parse_reply(move reply: cn.client.Reply) -> std.json.Value fails { cn.client.Error } { reply.ok()?.json()? }
+
+priv fn finish(start: Start, move state: Scan, total: u64) -> Outline {
+    let Scan { entries, checkpoints, cacheable, .. } = move state
+    let saved: Option<Metadata> = .None
+    if start.identity is .Some(identity) && cacheable && entries.len() == total && checkpoints.len() <= 512 {
+        saved = .Some(Metadata { identity: identity.clone(), checkpoints })
+    }
+    Outline { entries, total, cacheable, saved }
+}
+
+fn cursor_value(c: Cursor) -> std.json.Value {
+    let v = std.json.object()
+    v.push("after", std.json.Value.from_u64(c.after))
+    v.push("through", std.json.Value.from_u64(c.through))
+    v.finish()
+}
+
+fn checkpoints_value(checkpoints: [Checkpoint]) -> std.json.Value {
+    let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for c in checkpoints {
+        let v = std.json.object()
+        v.push("after", std.json.Value.from_i64(c.after))
+        v.push("through", std.json.Value.from_u64(c.through))
+        v.push("digest", .Str(c.digest.clone()))
+        out.push(v.finish())
+    }
+    .List { items: out }
+}

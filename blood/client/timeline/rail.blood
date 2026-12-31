@@ -1,0 +1,158 @@
+/// The rail projects native structure; resident markers come from the rendered transcript.
+namespace cn.client.timeline
+
+const MAX_MARKERS: u64 = 500_000
+const PART_LIMIT: u64 = 1000
+
+@derive(Copy, Eq, Show)
+pub enum MarkerKind { User, Assistant, Reasoning, Tool, Compaction, System }
+
+@derive(Eq, Show)
+pub struct Marker {
+    pub message: str
+    pub kind: MarkerKind
+    pub ordinal: u64 = 0
+    pub continued: bool = false
+    pub omitted_before: bool = false
+    pub tool_name: Option<str> = .None
+}
+
+/// Even a resident row with no visible markers shadows its indexed projection.
+@derive(Eq, Show)
+pub struct Resident {
+    pub message: str
+    pub markers: Vec<Marker> = []
+}
+
+/// Where the window stands, from its navigation state.
+@derive(Copy, Eq, Show)
+pub enum WindowPosition { Latest, Historical }
+
+@derive(Copy, Eq, Show)
+pub enum RailError {
+    /// Refresh the timeline to place a disjoint historical window.
+    Unplaced,
+    Budget,
+    InvalidMarker,
+}
+
+/// Indexed rows follow native sequence; resident markers use transcript order.
+pub fn project(index: [Entry], resident: [Resident], window: WindowPosition) -> Vec<Marker> fails { RailError } {
+    let positions = Map.new<str, u64>()
+    for i in 0..index.len() { positions.insert(index[i].id.clone(), i) }
+    let owned = Set.new<str>()
+    let placed = false
+    for row in resident {
+        owned.insert(row.message.clone())
+        if positions.contains(row.message) { placed = true }
+    }
+    let out: Vec<Marker> = []
+    let next: u64 = 0
+    if index.len() > 0 && resident.len() > 0 && !placed {
+        if window != .Latest { fail .Unplaced }
+        // The latest window has rolled entirely past the index's sequence horizon.
+        append_indexed(index, owned, mut out)?
+        next = index.len()
+    }
+    for row in resident {
+        if positions.lookup(row.message) is .Some(at) && at >= next {
+            append_indexed(index[next..at], owned, mut out)?
+            next = at + 1
+        }
+        if row.markers.len() > MAX_MARKERS.saturating_sub(out.len()) { fail .Budget }
+        for marker in row.markers { out.push(marker.clone()) }
+    }
+    append_indexed(index[next..index.len()], owned, mut out)?
+    out
+}
+
+fn append_indexed(rows: [Entry], owned: Set<str>, mut out: Vec<Marker>) fails { RailError } {
+    for row in rows {
+        if !owned.contains(row.id) { markers(row, mut out)? }
+    }
+}
+
+fn push(mut out: Vec<Marker>, move marker: Marker) fails { RailError } {
+    if out.len() >= MAX_MARKERS { fail .Budget }
+    out.push(marker)
+}
+
+/// Omitted tools advance native ordinals, but consume no displayed name.
+fn tool_name(entry: Entry, mut named: u64, ordinal: u64) -> Option<str> {
+    let name: Option<str> = .None
+    if entry.tool_names is .Some(names) {
+        if named < names.len() { name = .Some(names[named].clone()) }
+        named += 1
+    } else if ordinal == 0 {
+        name = entry.tool_name.clone()
+    }
+    if name == .Some("") { .None } else { name }
+}
+
+fn plain(entry: Entry, kind: MarkerKind, ordinal: u64, mut named: u64) -> Marker {
+    let name: Option<str> = .None
+    if kind == .Tool { name = tool_name(entry, mut named, ordinal) }
+    Marker { message: entry.id.clone(), kind, ordinal, tool_name: name }
+}
+
+fn part_of(byte: u8) -> Option<(MarkerKind, u64)> {
+    if byte == 'T' { return .Some((.Assistant, 0)) }
+    if byte == 'R' { return .Some((.Reasoning, 1)) }
+    if byte == 'X' { return .Some((.Tool, 2)) }
+    .None
+}
+
+fn markers(entry: Entry, mut out: Vec<Marker>) fails { RailError } {
+    let named: u64 = 0
+    match entry.kind {
+        .User => push(mut out, plain(entry, .User, 0, mut named))?
+        .Compaction => push(mut out, plain(entry, .Compaction, 0, mut named))?
+        .System => push(mut out, plain(entry, .System, 0, mut named))?
+        .Shell => push(mut out, Marker { message: entry.id.clone(), kind: .Tool, tool_name: .Some("shell") })?
+        .Assistant => assistant_markers(entry, mut out)?
+        _ => {}
+    }
+}
+
+fn assistant_markers(entry: Entry, mut out: Vec<Marker>) fails { RailError } {
+    let named: u64 = 0
+    let .Some(layout) = entry.layout else {
+        if entry.reasoning != 0 { push(mut out, plain(entry, .Reasoning, 0, mut named))? }
+        if entry.text != .Some(0) { push(mut out, plain(entry, .Assistant, 0, mut named))? }
+        // Counts-only indexes lack the order of parts beyond the initial display bound.
+        for ordinal in 0..std.num.min<u64>(entry.tools, PART_LIMIT) { push(mut out, plain(entry, .Tool, ordinal, mut named))? }
+        return
+    }
+    let gap: u64 = layout.len()
+    if (try layout.find("-")).ok() is .Some(at) { gap = at }
+    let ordinals: [u64; 3] = [0, 0, 0]
+    for i in 0..gap {
+        let .Some((kind, index)) = part_of(layout.byte(i)) else { fail .InvalidMarker }
+        push(mut out, plain(entry, kind, ordinals[index], mut named))?
+        ordinals[index] += 1
+    }
+    let .Some(omitted) = entry.omitted else { return }
+    let tail_start = std.num.min<u64>(gap + 1, layout.len())
+    let tail_tools: u64 = 0
+    for i in tail_start..layout.len() {
+        if layout.byte(i) == 'X' { tail_tools += 1 }
+    }
+    let skipped: [u64; 3] = [omitted.text, omitted.reasoning, entry.tools.saturating_sub(ordinals[2] + tail_tools)]
+    for i in 0u64..3 { ordinals[i] += skipped[i] }
+    for i in tail_start..layout.len() {
+        let .Some((kind, index)) = part_of(layout.byte(i)) else { fail .InvalidMarker }
+        let first = i == tail_start
+        if first && omitted.continues && kind != .Tool {
+            if ordinals[index] == 0 { fail .InvalidMarker }
+            let marker = plain(entry, kind, ordinals[index] - 1, mut named)
+            marker.continued = skipped[index] == 0
+            marker.omitted_before = true
+            push(mut out, marker)?
+        } else {
+            let marker = plain(entry, kind, ordinals[index], mut named)
+            marker.omitted_before = first
+            push(mut out, marker)?
+            ordinals[index] += 1
+        }
+    }
+}

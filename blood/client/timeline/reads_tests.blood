@@ -1,0 +1,32 @@
+namespace cn.client.timeline
+
+test "only the requested excerpts are accepted, within their size" {
+    for (id, size, accepted) in [("marked", 4096u64, true), ("other", 4u64, false), ("marked", 4097u64, false)] {
+        let body = "{\"status\":\"previews\",\"entries\":[{\"id\":\"$id\",\"text\":\"${"x".repeat(size)}\",\"tools\":\"\"}]}"
+        let replies: Vec<(u16, str)> = [(200, body)]
+        provide { cn.client.Api.Script(replies) } {
+            let read = try previews(open_session()?, ["marked"])
+            assert read.is_ok() == accepted
+            assert cn.client.ScriptLog.sent()[0].body == r#"{"sessionID":"session","messageIDs":["marked"]}"#
+        }
+    }
+}
+
+test "a distant marker takes one window around it, a resident one none" {
+    provide { cn.client.Api.Script([]) } {
+        let b = open_session()?
+        let target = anchor_target(b, "target", [])?
+        let .Some(value) = target else {
+            assert false
+            return
+        }
+        assert value.encode() == r#"{"kind":"around","messageID":"target"}"#
+        let row = cn.client.Message { id: "target", role: "user", completed: true, body: "History", usage: .None, parts: [] }
+        let resident: Vec<cn.client.Message> = [row]
+        assert anchor_target(b, "target", resident.view_of())? is .None
+        let page = cn.client.history.Page { rows: resident }
+        anchor_holds(page, "target")?
+        let gone = try anchor_holds(page, "gone")
+        assert gone is .Err(_)
+    }
+}

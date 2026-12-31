@@ -1,0 +1,43 @@
+/// An `Api` for tests of many calls on one route: it answers in order and keeps what was sent.
+namespace cn.client
+
+pub struct Sent {
+    pub method: http.Method
+    pub path: str
+    pub headers: Vec<(str, str)>
+    pub body: str
+}
+
+priv struct Script { replies: Vec<(u16, str)>, sent: Vec<Sent> = [] }
+
+priv fn script_state(move replies: Vec<(u16, str)>) -> std.sync.Mutex<Script> { std.sync.Mutex.new(Script { replies }) }
+
+pub shareable service ScriptLog {
+    fn sent() -> Vec<Sent>;
+}
+
+pub layer Api.Script(move replies: Vec<(u16, str)>): Api, ScriptLog {
+    let state: std.sync.Mutex<Script> = script_state(move replies)
+
+    fn open(address: str) -> Backend fails { Error } { Backend { conn: 1, base: "$address/", client_id: "test" } }
+
+    fn send(b: Backend, r: Request) -> Reply fails { Error } {
+        let body = match r.body {
+            .Json(text) => text.clone(),
+            _ => "",
+        }
+        let call = Sent { method: r.method, path: r.path.clone(), headers: r.headers.clone(), body }
+        let next: Option<(u16, str)> = state.with { mut s =>
+            s.sent.push(move call)
+            (try std.Vec.remove(mut s.replies, 0)).ok()
+        }
+        let .Some((status, text)) = next else { fail .Offline("no reply left") }
+        Reply { status, headers: http.ClientHeaders.new(), body: std.bytes.of_str(text) }
+    }
+
+    fn set_cookie(b: Backend, cookie: str) fails { Error } {}
+    fn cookies_for(b: Backend, url: str) -> Vec<(str, str)> { [] }
+    fn forget(b: Backend) {}
+
+    fn sent() -> Vec<Sent> { state.with { mut s => s.sent.clone() } }
+}

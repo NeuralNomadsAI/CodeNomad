@@ -1,0 +1,23 @@
+/// Going to a marker: at most one bounded window read, never a search of the neighbours.
+namespace cn.client.timeline
+
+/// The window to read so as to show `message`, or `.None` when the resident rows hold it.
+pub fn anchor_target(b: cn.client.Backend, message: str, resident: [cn.client.Message]) -> Option<std.json.Value> fails { cn.client.Error } {
+    if !cn.client.history.valid_id(message) || !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) {
+        fail cn.client.invalid("invalid history anchor scope")
+    }
+    for row in resident {
+        if row.id == message { return .None }
+    }
+    let target = std.json.object()
+    target.push("kind", .Str("around"))
+    target.push("messageID", .Str(message.clone()))
+    .Some(target.finish())
+}
+
+/// The window read for `anchor_target` must hold the message.
+pub fn anchor_holds(page: cn.client.history.Page, message: str) fails { cn.client.Error } {
+    if !page.rows.view_of().any({ row => row.id == message }) {
+        fail cn.client.invalid("requested history anchor is missing from its window")
+    }
+}

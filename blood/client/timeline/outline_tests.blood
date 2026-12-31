@@ -1,0 +1,312 @@
+namespace cn.client.timeline
+
+priv fn entry_json(id: str, seq: u64) -> str {
+    "{\"id\":\"$id\",\"seq\":$seq,\"type\":\"assistant\",\"tools\":2,\"reasoning\":1,\"text\":1,\"toolName\":\"read\",\"toolNames\":[\"grep\"],\"layout\":\"TR-X\",\"omitted\":{\"reasoning\":0,\"text\":0,\"continues\":false}}"
+}
+
+priv fn page_json(after: i64, through: u64, next: Option<u64>, total: u64, entries: [str]) -> str {
+    let cursor = "null"
+    if next is .Some(end) { cursor = "{\"after\":$through,\"through\":$end}" }
+    let digest = "a".repeat(64)
+    "{\"status\":\"outline\",\"entries\":[${std.text.join([e.clone() for e in entries], ",")}],\"total\":$total,\"cursor\":$cursor,\"checkpoints\":[{\"after\":$after,\"through\":$through,\"digest\":\"$digest\",\"changed\":true}]}"
+}
+
+priv fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+priv fn accept(mut scan: Scan, text: str) -> Option<u64> fails { OutlineError } { scan.accept(value(text), .None)? }
+
+priv fn refused(mut scan: Scan, text: str) -> bool {
+    let read = try accept(mut scan, text)
+    read is .Err(_)
+}
+
+test "an outline keeps sequence order across sparse pages" {
+    let scan = Scan {}
+    assert accept(mut scan, page_json(-1, 40, .Some(2000), 2, [entry_json("z", 0)]))? is .None
+    assert accept(mut scan, page_json(40, 2000, .None, 2, [entry_json("a", 1801)]))? == .Some(2)
+    assert [e.id.clone() for e in scan.entries] == ["z", "a"]
+    assert scan.entries[0].layout == .Some("TR-X") && scan.entries[0].kind == .Assistant
+    let empty = Scan {}
+    assert accept(mut empty, page_json(-1, 0, .None, 0, []))? == .Some(0)
+    assert empty.entries.is_empty()
+}
+
+test "a repeated identity or a broken horizon is refused" {
+    for bad in [
+        page_json(40, 2000, .None, 2, [entry_json("z", 1801)]),
+        page_json(40, 1900, .None, 2, []),
+        page_json(39, 2000, .None, 2, []),
+        page_json(40, 500, .Some(2001), 2, []),
+        page_json(40, 2000, .None, 2, [entry_json("a", 2001)]),
+    ] {
+        let scan = Scan {}
+        assert !refused(mut scan, page_json(-1, 40, .Some(2000), 2, [entry_json("z", 0)]))
+        assert refused(mut scan, bad)
+    }
+}
+
+test "bodies, wrong layouts, unnegotiated deltas and a missing end are refused" {
+    let good = page_json(-1, 1, .None, 2, [entry_json("z", 1)])
+    for bad in [
+        page_json(-1, 1, .None, 2, [entry_json("z", 1).replace("{\"id\"", "{\"body\":\"text\",\"id\"")]),
+        page_json(-1, 1, .None, 2, [entry_json("z", 1).replace("TR-X", "RRX")]),
+        page_json(-1, 1, .None, 2, []).replace("\"changed\":true", "\"changed\":false"),
+        good.replace("\"cursor\":null,", ""),
+    ] {
+        let scan = Scan {}
+        assert refused(mut scan, bad)
+    }
+    let full = Scan { bytes: INDEX_BYTES }
+    assert refused(mut full, good)
+    let blocked = Scan {}
+    let read = try accept(mut blocked, r#"{"status":"blocked","reason":"conflict"}"#)
+    assert read is .Err(.Blocked(.Conflict))
+}
+
+test "each displayed tool has one bounded name" {
+    for names in ["null", "[]", "[\"read\",\"grep\"]", "[\"${"é".repeat(257)}\"]"] {
+        let scan = Scan {}
+        assert refused(mut scan, page_json(-1, 1, .None, 2, [entry_json("z", 1).replace("[\"grep\"]", names)]))
+    }
+    let long = entry_json("z", 1).replace("grep", "é".repeat(256))
+    let scan = Scan {}
+    assert !refused(mut scan, page_json(-1, 1, .None, 2, [long]))
+    assert scan.bytes >= std.mem.size_of<Entry>() + std.mem.size_of<str>() + 512
+    let complete = entry_json("z", 1).replace(",\"omitted\":{\"reasoning\":0,\"text\":0,\"continues\":false}", "").replace("TR-X", "TRX")
+    let other = Scan {}
+    assert refused(mut other, page_json(-1, 1, .None, 2, [complete]))
+}
+
+test "a large index leaves the cache from the first page, an impossible one stops there" {
+    let scan = Scan {}
+    assert accept(mut scan, page_json(-1, 10, .Some(250_000), 250_001, [entry_json("first", 1)]))? is .None
+    assert !scan.cacheable
+    let impossible = Scan {}
+    assert refused(mut impossible, page_json(-1, 10, .Some(250_000), MAX_SEQ, [entry_json("first", 1)]))
+    assert impossible.entries.is_empty() && impossible.cursor.is_none()
+}
+
+test "two pages over the page bound are accepted and projected" {
+    let total: u64 = 19069
+    let first = [entry_json("m-$seq", seq) for seq in 1..=PAGE_ENTRIES]
+    let second = [entry_json("m-$seq", seq) for seq in PAGE_ENTRIES + 1..=total]
+    let scan = Scan {}
+    assert accept(mut scan, page_json(-1, PAGE_ENTRIES, .Some(total), total, first.view_of()))? is .None
+    assert accept(mut scan, page_json(PAGE_ENTRIES.to_i64(), total, .None, total, second.view_of()))? == .Some(total)
+    assert scan.entries.len() == total
+    let tail = "m-$total"
+    let resident: Vec<Resident> = [Resident { message: tail.clone(), markers: [Marker { message: tail.clone(), kind: .User }] }]
+    let found = try project(scan.entries.view_of(), resident.view_of(), .Latest)
+    let .Ok(markers) = found else {
+        assert false
+        return
+    }
+    assert markers.len() == (total - 1) * 3 + 1
+    assert markers[markers.len() - 1].message == tail
+}
+
+priv fn record_json(revert: str) -> str {
+    "{\"data\":{\"id\":\"session\",\"projectID\":\"project\",\"location\":{\"directory\":\"/owned/project\"}$revert}}"
+}
+
+priv fn open_session() -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    b.in_workspace("workspace").in_session("session", .Some("/owned/project"))
+}
+
+priv fn outline_of(b: cn.client.Backend, move saved: Option<Outline>) -> Outline needs { cn.client.Api } fails { OutlineError } {
+    let start = prepare(b, .Some("/owned/project"), .Some("installation"), saved)?
+    scan(b, start) { true }?
+}
+
+test "the outline is read by the returned cursor, between attestations" {
+    let replies: Vec<(u16, str)> = [
+        (200, record_json("")),
+        (200, page_json(-1, 40, .Some(2000), 2, [entry_json("z", 0)])),
+        (200, record_json("")),
+        (200, page_json(40, 2000, .None, 2, [entry_json("a", 1801)])),
+        (200, record_json("")),
+    ]
+    provide { cn.client.Api.Script(replies) } {
+        let read = try outline_of(open_session()?, .None)
+        let .Ok(outline) = read else {
+            assert false
+            return
+        }
+        assert outline.entries[1].seq == 1801 && outline.total == 2
+        let sent = cn.client.ScriptLog.sent()
+        assert sent[0].path == "workspaces/workspace/instance/api/session/session"
+        assert sent[1].path == "api/workspaces/workspace/session-history/outline"
+        assert sent[1].headers.view_of().any({ h => h.0 == "x-codenomad-outline-tools" && h.1 == "1" })
+        assert sent[1].body == r#"{"sessionID":"session"}"#
+        assert sent[3].body == r#"{"sessionID":"session","cursor":{"after":40,"through":2000}}"#
+    }
+}
+
+test "an undo or a revocation between pages discards the whole outline" {
+    let first = page_json(-1, 40, .Some(2000), 2, [entry_json("z", 0)])
+    let replies: Vec<(u16, str)> = [(200, record_json("")), (200, first.clone()), (200, record_json(",\"revert\":{\"messageID\":\"z\"}"))]
+    provide { cn.client.Api.Script(replies) } {
+        let read = try outline_of(open_session()?, .None)
+        assert read is .Err(.IdentityChanged)
+    }
+    let revoked: Vec<(u16, str)> = [(200, record_json("")), (200, first), (200, record_json(""))]
+    provide { cn.client.Api.Script(revoked) } {
+        let b = open_session()?
+        let checks: u64 = 0
+        let read = try {
+            let start = prepare(b, .None, .None, .None)?
+            scan(b, start) {
+                checks += 1
+                checks == 1
+            }?
+        }
+        assert read is .Err(.Blocked(.Conflict))
+    }
+}
+
+test "a saved outline revalidates sparse ranges and is not shown across an undo" {
+    let digest = "a".repeat(64)
+    let known = "[{\"after\":-1,\"through\":40,\"digest\":\"$digest\"},{\"after\":40,\"through\":2000,\"digest\":\"$digest\"}]"
+    let first = page_json(-1, 40, .Some(2000), 2, [entry_json("old", 1)])
+    let tail = page_json(40, 2000, .None, 2, [entry_json("gone", 1801)])
+    let unchanged = page_json(-1, 40, .Some(2000), 2, []).replace("\"changed\":true", "\"changed\":false")
+    let changed = page_json(40, 2000, .None, 2, [entry_json("new", 1802)]).replace(digest, "b".repeat(64))
+    let after_undo = page_json(-1, 40, .None, 1, [entry_json("old", 1)])
+    let undone = record_json(",\"revert\":{\"messageID\":\"new\"}")
+    let record = record_json("")
+    let replies: Vec<(u16, str)> = [
+        (200, record.clone()), (200, first), (200, record.clone()), (200, tail), (200, record.clone()),
+        (200, record.clone()), (200, unchanged), (200, record.clone()), (200, changed), (200, record),
+        (200, undone.clone()), (200, after_undo.clone()), (200, undone.clone()),
+        (200, undone.clone()), (200, after_undo), (200, undone),
+    ]
+    provide { cn.client.Api.Script(replies) } {
+        let b = open_session()?
+        let done = try {
+            let cold = outline_of(b, .None)?
+            let text = encode_saved([cold])
+            assert decode_saved(text.replace(text[2..66].clone(), "0".repeat(64))).is_empty()
+            let restored = decode_saved(text)
+            let start = prepare(b, .Some("/owned/project"), .Some("installation"), .Some(restored[0].clone()))?
+            assert start.seed == .Some(restored[0].clone()) && restored[0].entries[1].id == "gone"
+            let current = scan(b, start) { true }?
+            assert [e.id.clone() for e in current.entries] == ["old", "new"]
+            let sent = cn.client.ScriptLog.sent()
+            assert sent[6].body == "{\"sessionID\":\"session\",\"known\":$known}"
+
+            let reverted = prepare(b, .Some("/owned/project"), .Some("installation"), .Some(current))?
+            assert reverted.seed.is_none()
+            let outline = scan(b, reverted) { true }?
+            assert outline.entries.len() == 1
+
+            let legacy = outline.clone()
+            legacy.entries[0].layout = .None
+            legacy.entries[0].omitted = .None
+            legacy.entries[0].tool_names = .None
+            let upgraded = prepare(b, .Some("/owned/project"), .Some("installation"), .Some(legacy))?
+            assert upgraded.seed.is_some()
+            let fresh = scan(b, upgraded) { true }?
+            assert fresh.entries[0].layout.is_some() && fresh.entries[0].tool_names.is_some()
+            assert cn.client.ScriptLog.sent()[14].body == r#"{"sessionID":"session"}"#
+        }
+        assert done is .Ok(_)
+    }
+}
+
+priv fn saved_outline(count: u64) -> Outline {
+    let letters: [str; 3] = ["R", "T", "X"]
+    let entries: Vec<Entry> = []
+    for seq in 1..=count {
+        let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$seq")))
+        let layout = ""
+        for i in 0..hash.len() { layout.push(letters[hash.byte(i).to_u64() % 3]) }
+        entries.push(Entry {
+            id: "msg_${hash[0..26]}",
+            seq,
+            kind: if seq % 17 == 0 { Kind.Compaction } else { Kind.Assistant },
+            tools: 1,
+            reasoning: 1,
+            text: .Some(1),
+            tool_name: .Some("read"),
+            layout: .Some(layout),
+        })
+    }
+    let checkpoints: Vec<Checkpoint> = []
+    for n in 0..(count + 511) / 512 {
+        checkpoints.push(Checkpoint {
+            after: if n == 0 { -1i64 } else { (n * 512).to_i64() },
+            through: std.num.min<u64>((n + 1) * 512, count),
+            digest: "a".repeat(64),
+        })
+    }
+    Outline {
+        entries,
+        total: count,
+        cacheable: true,
+        saved: .Some(Metadata {
+            identity: Identity { server: "server", project: "project", root: "/project", directory: "/project", session: "session" },
+            checkpoints,
+        }),
+    }
+}
+
+test "a single name for two tools asks for a fresh projection" {
+    let saved = saved_outline(1)
+    saved.entries[0].tools = 2
+    saved.entries[0].text = .Some(0)
+    saved.entries[0].layout = .Some("XXR")
+    let restored = decode_saved(encode_saved([saved]))[0].clone()
+    assert !restored.has_complete_metadata()
+    let before = restored.weight()
+    restored.entries[0].tool_names = .Some(["read", "custom.é"])
+    let named = decode_saved(encode_saved([restored.clone()]))[0].clone()
+    assert named.has_complete_metadata() && named.same_saved_outline(restored)
+    assert named.weight() - before == 2 * std.mem.size_of<str>() + "readcustom.é".len()
+}
+
+test "a fifty thousand row outline fits Web Storage" {
+    let outline = saved_outline(50_000)
+    let text = encode_saved([outline.clone()])
+    assert text.len() < 4 * 1024 * 1024
+    let restored = decode_saved(text)
+    assert restored.len() == 1 && restored[0].same_saved_outline(outline)
+}
+
+test "a corrupt compressed record does not hide an uncompressed one" {
+    let outline = saved_outline(4)
+    let text = encode_saved([outline.clone()])
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(.List { items }) = parsed else {
+        assert false
+        return
+    }
+    let first: view std.json.Value = items[0]
+    let .List { items: pair } = first else {
+        assert false
+        return
+    }
+    let broken: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    broken.push(pair[0].clone())
+    broken.push(.Str("zlib:???"))
+    // The record a build without compression kept: the JSON itself.
+    let w = try std.compress.deflate.inflate_zlib(
+        std.enc.base64_decode_vec(std.bytes.of_str((pair[1].as_str() ?? "")[5..].clone()), .Standard)?,
+        std.compress.deflate.Options { max_out: 1_000_000 })
+    let .Ok(raw) = w else {
+        assert false
+        return
+    }
+    let plain: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    plain.push(pair[0].clone())
+    plain.push(.Str(std.text.from_utf8_lossy(raw)))
+    let rows: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    rows.push(.List { items: broken })
+    rows.push(.List { items: plain })
+    let restored = decode_saved(std.json.Value.List { items: rows }.encode())
+    assert restored.len() == 1 && restored[0].same_saved_outline(outline)
+}

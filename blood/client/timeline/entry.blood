@@ -1,0 +1,231 @@
+/// One message of a session's structural outline: what it holds, never its text.
+namespace cn.client.timeline
+
+pub const PAGE_ENTRIES: u64 = 16384
+pub const CACHE_ENTRIES: u64 = 200_000
+pub const MAX_SEQ: u64 = 9_007_199_254_740_991
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    User,
+    Assistant,
+    System,
+    Synthetic,
+    Skill,
+    Shell,
+    Compaction,
+    Idle,
+    AgentSwitched,
+    ModelSwitched,
+    LocationSwitched,
+}
+
+pub fn Kind.wire(k: Kind) -> str {
+    match k {
+        .User => "user",
+        .Assistant => "assistant",
+        .System => "system",
+        .Synthetic => "synthetic",
+        .Skill => "skill",
+        .Shell => "shell",
+        .Compaction => "compaction",
+        .Idle => "idle",
+        .AgentSwitched => "agent-switched",
+        .ModelSwitched => "model-switched",
+        .LocationSwitched => "location-switched",
+    }
+}
+
+fn kind_of(name: str) -> Option<Kind> {
+    for k in [Kind.User, .Assistant, .System, .Synthetic, .Skill, .Shell, .Compaction, .Idle, .AgentSwitched, .ModelSwitched, .LocationSwitched] {
+        if k.wire() == name { return .Some(k) }
+    }
+    .None
+}
+
+/// What a long step leaves out between its head and tail markers.
+@derive(Eq, Show)
+pub struct Omitted {
+    pub reasoning: u64
+    pub text: u64
+    pub continues: bool
+}
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub id: str
+    pub seq: u64
+    pub kind: Kind
+    pub tools: u64 = 0
+    pub reasoning: u64 = 0
+    pub text: Option<u64> = .None
+    pub tool_name: Option<str> = .None
+    /// One slot per displayed X, excluding tools in the gap.
+    pub tool_names: Option<Vec<str>> = .None
+    pub layout: Option<str> = .None
+    pub omitted: Option<Omitted> = .None
+}
+
+pub struct Malformed {}
+
+/// Refuses a member outside `allowed`.
+pub fn only(v: std.json.Value, allowed: [str]) fails { Malformed } {
+    let .Object { keys, .. } = v else { fail Malformed {} }
+    for i in 0..keys.len() {
+        let known = false
+        for name in allowed {
+            if keys[i] == name { known = true }
+        }
+        if !known { fail Malformed {} }
+    }
+}
+
+pub fn number(v: std.json.Value, key: str) -> u64 fails { Malformed } {
+    let .Some(n) = cn.client.u64_at(v, key) else { fail Malformed {} }
+    n
+}
+
+pub fn string(v: std.json.Value, key: str) -> str fails { Malformed } {
+    let .Some(s) = cn.client.str_at(v, key) else { fail Malformed {} }
+    s.to_owned()
+}
+
+fn optional_number(v: std.json.Value, key: str) -> Option<u64> fails { Malformed } {
+    if !cn.client.value.present(v, key) { return .None }
+    .Some(number(v, key)?)
+}
+
+fn optional_string(v: std.json.Value, key: str) -> Option<str> fails { Malformed } {
+    if !cn.client.value.present(v, key) { return .None }
+    .Some(string(v, key)?)
+}
+
+pub fn Entry.of(v: std.json.Value) -> Entry fails { Malformed } {
+    only(v, ["id", "seq", "type", "tools", "reasoning", "text", "toolName", "toolNames", "layout", "omitted"])?
+    let .Some(kind) = kind_of(string(v, "type")?) else { fail Malformed {} }
+    let tool_names: Option<Vec<str>> = .None
+    if v.get_view("toolNames") is .Some(raw) {
+        let .List { items } = raw else { fail Malformed {} }
+        let names: Vec<str> = []
+        for i in 0..items.len() {
+            let .Some(name) = items[i].as_str_view() else { fail Malformed {} }
+            names.push(name.to_owned())
+        }
+        tool_names = .Some(names)
+    }
+    let omitted: Option<Omitted> = .None
+    if cn.client.value.present(v, "omitted") {
+        let .Some(raw) = v.get_view("omitted") else { fail Malformed {} }
+        only(raw, ["reasoning", "text", "continues"])?
+        let .Some(continues) = cn.client.bool_at(raw, "continues") else { fail Malformed {} }
+        omitted = .Some(Omitted { reasoning: number(raw, "reasoning")?, text: number(raw, "text")?, continues })
+    }
+    Entry {
+        id: string(v, "id")?,
+        seq: number(v, "seq")?,
+        kind,
+        tools: number(v, "tools")?,
+        reasoning: number(v, "reasoning")?,
+        text: optional_number(v, "text")?,
+        tool_name: optional_string(v, "toolName")?,
+        tool_names,
+        layout: optional_string(v, "layout")?,
+        omitted,
+    }
+}
+
+/// The record form, as the server sends it and the saved cache keeps it.
+pub fn Entry.write(e: Entry, mut w: std.json.Writer) {
+    w.begin_object()
+    w.key("id")
+    w.str(e.id)
+    w.key("seq")
+    w.u64(e.seq)
+    w.key("type")
+    w.str(e.kind.wire())
+    w.key("tools")
+    w.u64(e.tools)
+    w.key("reasoning")
+    w.u64(e.reasoning)
+    w.key("text")
+    if e.text is .Some(n) { w.u64(n) } else { w.null() }
+    w.key("toolName")
+    if e.tool_name is .Some(name) { w.str(name) } else { w.null() }
+    if e.tool_names is .Some(names) {
+        w.key("toolNames")
+        w.begin_array()
+        for name in names { w.str(name) }
+        w.end_array()
+    }
+    w.key("layout")
+    if e.layout is .Some(layout) { w.str(layout) } else { w.null() }
+    w.key("omitted")
+    if e.omitted is .Some(o) {
+        w.begin_object()
+        w.key("reasoning")
+        w.u64(o.reasoning)
+        w.key("text")
+        w.u64(o.text)
+        w.key("continues")
+        w.bool(o.continues)
+        w.end_object()
+    } else {
+        w.null()
+    }
+    w.end_object()
+}
+
+/// What the entry holds in memory, for the index budgets.
+pub fn Entry.weight(e: Entry) -> u64 {
+    let n = std.mem.size_of<Entry>() + e.id.len()
+    if e.layout is .Some(layout) { n += layout.len() }
+    if e.tool_name is .Some(name) { n += name.len() }
+    if e.tool_names is .Some(names) {
+        n += names.len() * std.mem.size_of<str>()
+        for name in names { n += name.len() }
+    }
+    n
+}
+
+fn markers_within(s: str, limit: u64) -> bool {
+    if s.len() > limit { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != 'R' && c != 'T' && c != 'X' { return false }
+    }
+    true
+}
+
+pub fn marker_count(s: str, wanted: u8) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == wanted { n += 1 }
+    }
+    n
+}
+
+fn layout_valid(e: Entry) -> bool {
+    let .Some(layout) = e.layout else { return e.omitted.is_none() }
+    let gap = (try layout.find("-")).ok()
+    let .Some(at) = gap else { return e.omitted.is_none() && markers_within(layout, 1000) }
+    let .Some(o) = e.omitted else { return false }
+    o.reasoning <= MAX_SEQ && o.text <= MAX_SEQ && markers_within(layout[0..at].clone(), 500) && markers_within(layout[at + 1..layout.len()].clone(), 500)
+}
+
+fn names_valid(e: Entry) -> bool {
+    let .Some(names) = e.tool_names else { return true }
+    let .Some(layout) = e.layout else { return false }
+    if e.kind != .Assistant || e.tools <= 1 || names.len() != marker_count(layout, 'X') { return false }
+    if names.len() > e.tools || (e.omitted.is_none() && names.len() != e.tools) { return false }
+    for name in names {
+        if !cn.client.within_utf16_units(name, 256) { return false }
+    }
+    true
+}
+
+pub fn Entry.valid(e: Entry) -> bool {
+    let name_fits = if e.tool_name is .Some(name) { cn.client.within_utf16_units(name, 256) } else { true }
+    let text_fits = if e.text is .Some(n) { n <= MAX_SEQ } else { true }
+    cn.client.history.valid_id(e.id) && layout_valid(e) && e.tools <= MAX_SEQ && e.reasoning <= MAX_SEQ
+        && text_fits && name_fits && names_valid(e)
+}

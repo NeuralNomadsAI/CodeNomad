@@ -1,0 +1,3 @@
+- Jumping to a message (`timeline/jump.rs`): the offer and admission of the window to the reader is not ported; only its target and check are (`client/timeline/anchor.blood`). It needs the history window read (`backend/window.rs`) and the stream's reader events.
+- The server identity a saved outline is keyed on is passed in by the caller (`timeline.prepare`): the client does not attest it yet.
+- Blood 0.0.28: a loop whose body awaits a call and also calls a closure parameter can be refused at lowering (`UseUninit`, `client/search.blood`, `literal_search`); the body is its own function. Not reproduced in a smaller program.

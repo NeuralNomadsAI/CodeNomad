@@ -1,0 +1,113 @@
+namespace cn.client.timeline
+
+priv fn row(id: str, seq: u64, kind: Kind) -> Entry { Entry { id: id.clone(), seq, kind, text: .Some(0) } }
+
+priv fn mark(message: str, kind: MarkerKind, ordinal: u64) -> Marker { Marker { message: message.clone(), kind, ordinal } }
+
+priv fn rail(index: [Entry], resident: [Resident], window: WindowPosition) -> Vec<Marker> {
+    let found = try project(index, resident, window)
+    assert found.is_ok()
+    found.ok() ?? []
+}
+
+priv fn parsed(text: str) -> Entry {
+    let value = try std.json.Value.parse(text)
+    assert value.is_ok()
+    let read = try Entry.of(value.ok() ?? .Null)
+    assert read.is_ok()
+    read.ok() ?? Entry { id: "", seq: 0, kind: .Idle }
+}
+
+test "the rail keeps resident order and never brings back a hidden row" {
+    let index: Vec<Entry> = [
+        row("z", 0, .User), row("hidden", 2, .System), row("a", 8, .Assistant),
+        row("middle", 14, .User), row("b", 16, .Assistant), row("tail", 18, .Compaction),
+    ]
+    let resident: Vec<Resident> = [
+        Resident { message: "hidden" },
+        Resident { message: "a", markers: [mark("a", .Assistant, 9), mark("a", .Assistant, 11)] },
+        Resident { message: "b", markers: [mark("b", .Assistant, 7)] },
+    ]
+    let found = rail(index.view_of(), resident.view_of(), .Historical)
+    assert [(x.message.clone(), x.ordinal) for x in found] == [("z", 0), ("a", 9), ("a", 11), ("middle", 0), ("b", 7), ("tail", 0)]
+}
+
+test "indexed tools keep the resident names and ordinals" {
+    let index: Vec<Entry> = [parsed(r#"{"id":"tools","seq":1,"type":"assistant","tools":2,"reasoning":1,"text":0,"toolName":"read","toolNames":["read","grep"],"layout":"XXR"}"#)]
+    let read = Marker { message: "tools", kind: .Tool, tool_name: .Some("read") }
+    let grep = Marker { message: "tools", kind: .Tool, ordinal: 1, tool_name: .Some("grep") }
+    let resident: Vec<Resident> = [Resident { message: "tools", markers: [read.clone(), grep.clone()] }]
+    let before = rail(index.view_of(), resident.view_of(), .Latest)
+    let after = rail(index.view_of(), [], .Latest)
+    assert after[0] == before[0] && after[1] == before[1] && before.len() == 2
+}
+
+test "only visible names are consumed across the gap" {
+    let cases: Vec<(str, Option<str>, Option<str>)> = [
+        (r#"["read","grep"]"#, .Some("read"), .Some("grep")),
+        (r#"["","custom.é"]"#, .None, .Some("custom.é")),
+        (r#"["custom.é",""]"#, .Some("custom.é"), .None),
+    ]
+    for (names, first, second) in cases {
+        let index: Vec<Entry> = [parsed("{\"id\":\"gap\",\"seq\":1,\"type\":\"assistant\",\"tools\":3,\"reasoning\":0,\"layout\":\"X-X\",\"toolName\":\"read\",\"toolNames\":$names,\"omitted\":{\"reasoning\":0,\"text\":0,\"continues\":false}}")]
+        let found = rail(index.view_of(), [], .Latest)
+        assert found.len() == 2 && found[0].ordinal == 0 && found[0].tool_name == first
+        assert found[1].ordinal == 2 && found[1].tool_name == second
+    }
+}
+
+test "a legacy name does not leak into later markers" {
+    for layout in [Option<str>.None, .Some("XX")] {
+        for name in [Option<str>.None, .Some("read"), .Some(" grep ")] {
+            let legacy = row("old", 0, .Assistant)
+            legacy.tools = 2
+            legacy.layout = layout.clone()
+            legacy.tool_name = name.clone()
+            let found = rail([legacy], [], .Latest)
+            assert found[0].tool_name == name && found[1].tool_name.is_none()
+        }
+    }
+}
+
+test "omitted runs keep the native anchor ordinals" {
+    for (skipped, ordinal, continued) in [(0u64, 0u64, true), (3u64, 3u64, false)] {
+        let index: Vec<Entry> = [parsed("{\"id\":\"step\",\"seq\":33,\"type\":\"assistant\",\"tools\":5,\"reasoning\":0,\"toolName\":\" read \",\"toolNames\":[\" read \",\"grep\"],\"layout\":\"XT-TX\",\"omitted\":{\"text\":$skipped,\"reasoning\":0,\"continues\":true}}")]
+        let found = rail(index.view_of(), [], .Latest)
+        let shape = [(x.kind, x.ordinal, x.continued, x.omitted_before) for x in found]
+        assert shape == [
+            (MarkerKind.Tool, 0, false, false),
+            (.Assistant, 0, false, false),
+            (.Assistant, ordinal, continued, true),
+            (.Tool, 4, false, false),
+        ]
+        assert found[0].tool_name == .Some(" read ") && found[3].tool_name == .Some("grep")
+    }
+}
+
+test "counts alone keep unknown text and bound the tools" {
+    let index: Vec<Entry> = [Entry { id: "old", seq: 1, kind: .Assistant, tools: std.u64.MAX, reasoning: 15 }]
+    let found = rail(index.view_of(), [], .Latest)
+    assert found.len() == 1002 && found[0].kind == .Reasoning && found[1].kind == .Assistant
+    assert found[1001].ordinal == 999
+}
+
+test "a latest window rolled past the index keeps the old outline before it" {
+    let index: Vec<Entry> = [row("z2", 20, .User), row("z1", 30, .User)]
+    let resident: Vec<Resident> = []
+    for i in 0..200u64 {
+        let id = "a${199 - i}"
+        resident.push(Resident { message: id.clone(), markers: [mark(id, .User, 0)] })
+    }
+    let found = rail(index.view_of(), resident.view_of(), .Latest)
+    assert found.len() == 202 && found[0].message == "z2" && found[1].message == "z1" && found[2].message == "a199"
+    let placed = try project(index.view_of(), resident.view_of(), .Historical)
+    assert placed is .Err(.Unplaced)
+}
+
+test "shell entries project tool markers while hidden controls stay out" {
+    let index: Vec<Entry> = [
+        row("u1", 1, .User), row("sh1", 2, .Shell), row("syn", 3, .Synthetic), row("idl", 4, .Idle),
+        row("skl", 5, .Skill), row("ag", 6, .AgentSwitched), row("md", 7, .ModelSwitched), row("loc", 8, .LocationSwitched),
+    ]
+    assert rail(index.view_of(), [], .Latest) == [mark("u1", .User, 0), Marker { message: "sh1", kind: .Tool, tool_name: .Some("shell") }]
+}

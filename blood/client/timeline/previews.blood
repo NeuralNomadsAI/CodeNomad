@@ -1,0 +1,49 @@
+/// Excerpts are a separate bounded read, independent of the transcript and the outline.
+namespace cn.client.timeline
+
+pub const PREVIEW_BATCH: u64 = 12
+const PREVIEW_UNITS: u64 = 4096
+const PREVIEW_REPLY: u64 = PREVIEW_BATCH * PREVIEW_UNITS * 2 * 6 + 32 * 1024
+
+@derive(Eq, Show)
+pub struct Excerpt {
+    pub id: str
+    pub text: str
+    pub tools: str
+}
+
+fn excerpt_of(v: std.json.Value) -> Excerpt fails { Malformed } {
+    only(v, ["id", "text", "tools"])?
+    Excerpt { id: string(v, "id")?, text: string(v, "text")?, tools: string(v, "tools")? }
+}
+
+pub fn previews(b: cn.client.Backend, ids: [str]) -> Vec<Excerpt> needs { cn.client.Api } fails { cn.client.Error } {
+    let expected = Set.new<str>()
+    let distinct = true
+    for id in ids {
+        if !expected.insert(id.clone()) || !cn.client.history.valid_id(id) { distinct = false }
+    }
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) || ids.len() == 0 || ids.len() > PREVIEW_BATCH || !distinct {
+        fail cn.client.invalid("invalid excerpt scope")
+    }
+    let wanted: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for id in ids { wanted.push(.Str(id.clone())) }
+    let body = std.json.object()
+    body.push("sessionID", .Str(b.session.clone()))
+    body.push("messageIDs", .List { items: wanted })
+    let request = cn.client.post("api/workspaces/${b.workspace}/session-history/outlinePreview").json(body.finish().encode()).max(PREVIEW_REPLY)
+    let value = cn.client.ask_json(b, request)?
+    if !cn.client.is_at(value, "status", "previews") { fail cn.client.invalid("outline excerpts unavailable") }
+    let .Some(.List { items }) = value.get_view("entries") else { fail cn.client.invalid("invalid outline excerpts") }
+    if items.len() > ids.len() { fail cn.client.invalid("invalid outline excerpts") }
+    let out: Vec<Excerpt> = []
+    for i in 0..items.len() {
+        let read = try excerpt_of(items[i])
+        let .Ok(entry) = read else { fail cn.client.invalid("invalid outline excerpts") }
+        if !expected.remove(entry.id) || !cn.client.within_utf16_units(entry.text, PREVIEW_UNITS) || !cn.client.within_utf16_units(entry.tools, PREVIEW_UNITS) {
+            fail cn.client.invalid("invalid outline excerpts")
+        }
+        out.push(entry)
+    }
+    out
+}

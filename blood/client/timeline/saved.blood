@@ -1,0 +1,251 @@
+/// The optional structural cache; its identity is attested again before use.
+namespace cn.client.timeline
+
+pub const SAVED_MEMORY_BYTES: u64 = 16 * 1024 * 1024
+const MAX_RECORD_BYTES: u64 = 24 * 1024 * 1024
+const SAVED_OUTLINES: u64 = 16
+const FORMAT: u64 = 1
+const COMPRESSED: str = "zlib:"
+
+/// The largest envelope: Web Storage holds less than a file does.
+pub fn saved_bytes() -> u64 {
+    if std.os.target() is .Wasm { 4 * 1024 * 1024 } else { 8 * 1024 * 1024 }
+}
+
+@derive(Eq, Show)
+pub struct Identity {
+    pub server: str
+    pub project: str
+    pub root: str
+    pub directory: str
+    pub session: str
+    pub undo: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct Metadata {
+    pub identity: Identity
+    pub checkpoints: Vec<Checkpoint>
+}
+
+pub fn Identity.of(b: cn.client.Backend, server: Option<str>, root: str, row: std.json.Value) -> Option<Identity> {
+    let .Some(server) = server else { return .None }
+    let .Some(project) = cn.client.str_at(row, "projectID") else { return .None }
+    let .Some(directory) = cn.client.str_at(row, "location.directory") else { return .None }
+    let undo: Option<str> = .None
+    if cn.client.value.present(row, "revert") {
+        let .Some(message) = cn.client.str_at(row, "revert.messageID") else { return .None }
+        undo = .Some(message.to_owned())
+    }
+    let identity = Identity {
+        server: server.clone(),
+        project: project.to_owned(),
+        root: root.clone(),
+        directory: directory.to_owned(),
+        session: b.session.clone(),
+        undo,
+    }
+    if identity.valid() && identity.matches(b, .Some(server.clone()), root) { .Some(identity) } else { .None }
+}
+
+fn path_fits(path: str) -> bool { path.len() <= 16 * 1024 && cn.client.apis.absolute(path) }
+
+fn Identity.valid(i: Identity) -> bool {
+    let undo = if i.undo is .Some(id) { cn.client.history.valid_id(id) } else { true }
+    cn.client.history.valid_id(i.server) && cn.client.history.valid_id(i.project) && cn.client.history.valid_id(i.session)
+        && undo && path_fits(i.root) && path_fits(i.directory)
+}
+
+fn Identity.matches(i: Identity, b: cn.client.Backend, server: Option<str>, root: str) -> bool {
+    let .Some(directory) = b.directory else { return false }
+    server == .Some(i.server.clone()) && b.session == i.session && cn.client.server_path.same(root, i.root)
+        && cn.client.server_path.same(directory, i.directory)
+}
+
+pub fn Outline.belongs_to_session(o: Outline, server: str, session: str) -> bool {
+    o.saved is .Some(m) && m.identity.server == server && m.identity.session == session
+}
+
+pub fn Outline.has_complete_metadata(o: Outline) -> bool {
+    for entry in o.entries {
+        if entry.tools != 0 && entry.tool_name.is_none() { return false }
+        if entry.tools > 1 && entry.tool_names.is_none() { return false }
+        if entry.kind == .Assistant && (entry.text.is_none() || entry.layout.is_none()) { return false }
+    }
+    true
+}
+
+pub fn Outline.weight(o: Outline) -> u64 {
+    let n: u64 = 0
+    for entry in o.entries { n += entry.weight() }
+    if o.saved is .Some(meta) { n += meta.checkpoints.len() * 112 }
+    n
+}
+
+pub fn Outline.saved_weight(o: Outline) -> Option<u64> {
+    if o.saved.is_none() { .None } else { .Some(o.weight()) }
+}
+
+pub fn Outline.saved_for(o: Outline, b: cn.client.Backend, server: Option<str>, project: str) -> bool {
+    o.saved is .Some(m) && m.identity.matches(b, server, project)
+}
+
+pub fn Outline.same_saved_slot(a: Outline, b: Outline) -> bool {
+    let (.Some(x), .Some(y)) = (a.saved.clone(), b.saved.clone()) else { return false }
+    let left = x.identity.clone()
+    left.undo = y.identity.undo.clone()
+    left == y.identity
+}
+
+pub fn Outline.same_saved_outline(a: Outline, b: Outline) -> bool {
+    a.saved.is_some() && a.saved == b.saved && a.entries == b.entries
+}
+
+fn record(o: Outline, meta: Metadata) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("format")
+    w.u64(FORMAT)
+    w.key("metadata")
+    w.begin_object()
+    w.key("identity")
+    w.begin_object()
+    for pair in [("server", meta.identity.server.clone()), ("project", meta.identity.project.clone()),
+        ("root", meta.identity.root.clone()), ("directory", meta.identity.directory.clone()), ("session", meta.identity.session.clone())] {
+        w.key(pair.0)
+        w.str(pair.1)
+    }
+    w.key("undo")
+    if meta.identity.undo is .Some(undo) { w.str(undo) } else { w.null() }
+    w.end_object()
+    w.key("checkpoints")
+    w.value(checkpoints_value(meta.checkpoints.view_of()))
+    w.end_object()
+    w.key("total")
+    w.u64(o.total)
+    w.key("entries")
+    w.begin_array()
+    for entry in o.entries { entry.write(mut w) }
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+fn digest_of(raw: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(raw)) }
+
+/// The newest outlines that fit, each compressed and checked on its own.
+pub fn encode_saved(outlines: [Outline]) -> str {
+    let out = "["
+    let rows: u64 = 0
+    let entries: u64 = 0
+    let weight: u64 = 0
+    for o in outlines {
+        if rows == SAVED_OUTLINES { break }
+        let .Some(meta) = o.saved else { continue }
+        let extra = o.weight()
+        if entries + o.entries.len() > CACHE_ENTRIES || weight + extra > SAVED_MEMORY_BYTES { continue }
+        let raw = record(o, meta)
+        if raw.len() > MAX_RECORD_BYTES { continue }
+        let bytes = std.bytes.of_str(raw)
+        let packed = std.compress.deflate.deflate_zlib_level(bytes, 1)
+        let row: Vec<std.json.Value> = [.Str(digest_of(bytes)), .Str("$COMPRESSED${std.enc.base64_str(packed, .Standard)}")]
+        let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        for item in row { items.push(item.clone()) }
+        let line = std.json.Value.List { items }.encode()
+        if out.len() + line.len() + 2 > saved_bytes() { continue }
+        if rows != 0 { out.push(",") }
+        out.push(line)
+        rows += 1
+        entries += o.entries.len()
+        weight += extra
+    }
+    out.push("]")
+    out
+}
+
+fn payload_bytes(payload: str) -> Option<Vec<u8>> {
+    if !payload.starts_with(COMPRESSED) { return .Some(std.bytes.of_str(payload)) }
+    let encoded = payload[COMPRESSED.len()..payload.len()].clone()
+    let decoded = try std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard)
+    let .Ok(packed) = decoded else { return .None }
+    let inflated = try std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: MAX_RECORD_BYTES + 1 })
+    let .Ok(raw) = inflated else { return .None }
+    .Some(raw)
+}
+
+fn decode_record(v: std.json.Value) -> Outline fails { Malformed } {
+    only(v, ["format", "metadata", "total", "entries"])?
+    let .Some(meta) = v.get_view("metadata") else { fail Malformed {} }
+    only(meta, ["identity", "checkpoints"])?
+    let .Some(id) = meta.get_view("identity") else { fail Malformed {} }
+    only(id, ["server", "project", "root", "directory", "session", "undo"])?
+    let undo: Option<str> = .None
+    if cn.client.value.present(id, "undo") { undo = .Some(string(id, "undo")?) }
+    let identity = Identity {
+        server: string(id, "server")?,
+        project: string(id, "project")?,
+        root: string(id, "root")?,
+        directory: string(id, "directory")?,
+        session: string(id, "session")?,
+        undo,
+    }
+    let .Some(.List { items: checks }) = meta.get_view("checkpoints") else { fail Malformed {} }
+    if number(v, "format")? != FORMAT || !identity.valid() || checks.len() == 0 || checks.len() > 512 { fail Malformed {} }
+    let checkpoints: Vec<Checkpoint> = []
+    let after: i64 = -1
+    for i in 0..checks.len() {
+        only(checks[i], ["after", "through", "digest"])?
+        let c = checkpoint_of(checks[i])?
+        if c.after != after || c.through > MAX_SEQ || c.through.to_i64() <= after || !valid_digest(c.digest) { fail Malformed {} }
+        after = c.through.to_i64()
+        checkpoints.push(c)
+    }
+    let .Some(.List { items: rows }) = v.get_view("entries") else { fail Malformed {} }
+    let total = number(v, "total")?
+    if total != rows.len() || rows.len() > CACHE_ENTRIES { fail Malformed {} }
+    let entries: Vec<Entry> = []
+    let ids = Set.new<str>()
+    let last: i64 = -1
+    for i in 0..rows.len() {
+        let entry = Entry.of(rows[i])?
+        if entry.seq.to_i64() > after || entry.seq.to_i64() <= last || !entry.valid() || !ids.insert(entry.id.clone()) { fail Malformed {} }
+        last = entry.seq.to_i64()
+        entries.push(entry)
+    }
+    Outline { entries, total, cacheable: true, saved: .Some(Metadata { identity, checkpoints }) }
+}
+
+fn decode_row(row: std.json.Value) -> Option<Outline> {
+    let .List { items } = row else { return .None }
+    if items.len() != 2 { return .None }
+    let .Some(digest) = items[0].as_str_view() else { return .None }
+    let .Some(payload) = items[1].as_str_view() else { return .None }
+    let digest = digest.to_owned()
+    if !valid_digest(digest) { return .None }
+    let .Some(raw) = payload_bytes(payload.to_owned()) else { return .None }
+    if raw.len() > MAX_RECORD_BYTES || digest_of(raw) != digest { return .None }
+    let parsed = try std.json.Value.parse_bytes(raw)
+    let .Ok(value) = parsed else { return .None }
+    let read = try decode_record(value)
+    let .Ok(outline) = read else { return .None }
+    .Some(outline)
+}
+
+pub fn decode_saved(text: str) -> Vec<Outline> {
+    let out: Vec<Outline> = []
+    if text.len() > saved_bytes() { return out }
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(value) = parsed else { return out }
+    let .List { items } = value else { return out }
+    let entries: u64 = 0
+    let weight: u64 = 0
+    for i in 0..std.num.min<u64>(items.len(), SAVED_OUTLINES) {
+        let .Some(outline) = decode_row(items[i]) else { continue }
+        let extra = outline.weight()
+        if entries + outline.entries.len() > CACHE_ENTRIES || weight + extra > SAVED_MEMORY_BYTES { continue }
+        entries += outline.entries.len()
+        weight += extra
+        out.push(outline.clone())
+    }
+    out
+}
