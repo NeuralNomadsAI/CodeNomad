@@ -161,18 +161,19 @@ pub fn Fonts.line(f: Fonts, role: Role) -> f32 { f.cut(role, 0u8).line }
 
 const TAB: f32 = 4.0
 
-/// The x of each byte from the start of its hard line.
-fn Block.measure(mut b: Block, f: Fonts) needs { ui.WindowHost } {
+/// Appends the x of each byte of `from..to` from the start of its hard line, and returns where
+/// the next one would be. `from` starts a hard line.
+fn Block.measure(b: Block, f: Fonts, from: u64, to: u64, mut stops: Vec<f32>) -> f32 needs { ui.WindowHost } {
     let n = b.text.len()
-    let stops: Vec<f32> = Vec.with_capacity(n + 1u64)
     let bytes: Vec<u8> = []
     let at: Vec<u64> = []
     let xs: Vec<f32> = []
     let x: f32 = 0.0
-    let i = 0u64
-    for r in 0u64..b.runs.len() {
+    let i = from
+    for r in b.run_at(from)..b.runs.len() {
+        if i >= to { break }
         let run = b.runs[r]
-        let end = std.num.min(run.end.to_u64(), n)
+        let end = std.num.min(run.end.to_u64(), to)
         if run.flags & ATOM != 0u8 {
             while i < end { stops.push(x); i += 1u64 }
             x += b.atoms[run.tint.to_u64()].w
@@ -213,7 +214,40 @@ fn Block.measure(mut b: Block, f: Fonts) needs { ui.WindowHost } {
             if xs.len() > 0u64 { x += xs[xs.len() - 1u64] }
         }
     }
-    while i <= n { stops.push(x); i += 1u64 }
+    while i < to { stops.push(x); i += 1u64 }
+    x
+}
+
+/// Replaces `cut` bytes at `at` by `text`, measuring only the hard lines it touches. The new text
+/// takes the style of what is before it. `layout` must follow.
+pub fn Block.splice(mut b: Block, f: Fonts, at: u64, cut: u64, text: str) needs { ui.WindowHost } {
+    let old = b.text.len()
+    let measured = b.stops.len() == old + 1u64
+    let next = std.text.with_capacity(old + text.len())
+    next.push(b.text[0u64..at])
+    next.push(text)
+    next.push(b.text[at + cut..old])
+    b.text = next
+    let n = b.text.len()
+    if b.runs.len() == 0u64 { b.runs.push(Run { end: 0u32 }) }
+    for i in 0u64..b.runs.len() {
+        let end = b.runs[i].end.to_u64()
+        let last = i + 1u64 == b.runs.len()
+        // Runs end inside what goes away at its start; the one before the text grows over it.
+        let kept = if end >= at + cut { end - cut + text.len() } else if end >= at { at + text.len() } else { end }
+        b.runs[i].end = (if last { n } else { kept }).to_u32()
+    }
+    b.at_w = -1.0
+    if !measured { b.stops.clear(); return }
+    let from = at
+    while from > 0u64 && b.text.byte(from - 1u64) != 10u8 { from -= 1u64 }
+    let to = at + text.len()
+    while to < n && b.text.byte(to) != 10u8 { to += 1u64 }
+    let stops: Vec<f32> = Vec.with_capacity(n + 1u64)
+    for i in 0u64..from { stops.push(b.stops[i]) }
+    let x = b.measure(f, from, to, mut stops)
+    stops.push(x)
+    for i in to + 1u64..n + 1u64 { stops.push(b.stops[i + cut - text.len()]) }
     b.stops = stops
 }
 
@@ -244,7 +278,12 @@ fn can_break(s: str, i: u64) -> bool {
 pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } {
     let width = if b.wrap { std.f32.max(width, 24.0) } else { 0.0 }
     let n = b.text.len()
-    if b.stops.len() != n + 1u64 { b.measure(f) } else if b.at_w == width { return }
+    if b.stops.len() != n + 1u64 {
+        let stops: Vec<f32> = Vec.with_capacity(n + 1u64)
+        let x = b.measure(f, 0u64, n, mut stops)
+        stops.push(x)
+        b.stops = stops
+    } else if b.at_w == width { return }
     b.at_w = width
     b.lines.clear()
     b.wide = 0.0
@@ -361,10 +400,12 @@ fn Block.byte_at(b: Block, k: u64, x: f32) -> u64 {
 /// The byte under a point given from the top left of the text.
 pub fn Block.hit(b: Block, x: f32, y: f32) -> u64 { b.byte_at(b.line_at_y(y), x) }
 
-/// Where a caret before byte `at` stands: its x, and its line.
-pub fn Block.caret(b: Block, at: u64) -> (f32, u64) {
+/// Where a caret before byte `at` stands: its x, and its line. Between two wrapped lines, `upper`
+/// puts it at the end of the first.
+pub fn Block.caret(b: Block, at: u64, upper: bool = false) -> (f32, u64) {
     if b.lines.len() == 0u64 { return (0.0, 0u64) }
     let k = b.line_of(at)
+    if upper && k > 0u64 && b.lines[k].start.to_u64() == at && b.lines[k - 1u64].end.to_u64() == at { k -= 1u64 }
     let l = b.lines[k]
     let at = std.num.min(at, l.end.to_u64())
     (b.lead(l) + b.stops[at] - b.stops[l.start.to_u64()], k)

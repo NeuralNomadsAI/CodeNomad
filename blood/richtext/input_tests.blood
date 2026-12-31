@@ -1,0 +1,196 @@
+namespace cn.richtext
+
+fn typed(mut t: Input, f: Fonts, text: str, now_ns: u64 = 0u64) needs { ui.WindowHost } {
+    for c in text.chars() {
+        let one = ""
+        std.text.push_char(mut one, c)
+        let kind: ui.InputKind = if one == " " { .Key { key: .Space, repeat: false } } else { .Text { text: one } }
+        let _ = t.input(f, ui.InputEvent { time_ns: now_ns, ..event(move kind, 0.0, 0.0) })
+    }
+}
+
+fn hit_key(mut t: Input, f: Fonts, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) -> Typed needs { ui.WindowHost } {
+    let act = t.input(f, event(.Key { key, repeat: false }, 0.0, 0.0, mods))
+    t.layout(f, 120.0)
+    act
+}
+
+fn char_key(c: u8) -> ui.KeyIn { .Char { ch: c.to_u32() } }
+
+/// 10 characters of 10 points a line, lines of 20 points, 10 points of margin around.
+fn fresh(f: Fonts, text: str) -> Input needs { ui.WindowHost } {
+    let t = Input { pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 10.0 }, max_h: 80.0 }
+    t.set(text)
+    t.layout(f, 120.0)
+    t
+}
+
+test "an edit measures its own line and leaves the same layout as measuring everything" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let b = Block.plain(.Body, "one\ntwo words\n\nlast")
+        b.layout(f, 200.0)
+        let edits: Vec<(u64, u64, str)> = [(4u64, 3u64, "2\n2"), (0u64, 0u64, "zero "), (3u64, 7u64, ""), (8u64, 0u64, "\n"), (0u64, 4u64, "é\t漢")]
+        for e in edits {
+            b.splice(f, e.0, e.1, e.2)
+            b.layout(f, 200.0)
+            let whole = Block.plain(.Body, b.text.clone())
+            whole.layout(f, 200.0)
+            assert b.stops == whole.stops && lines_of(b) == lines_of(whole)
+            assert b.runs[b.runs.len() - 1u64].end.to_u64() == b.text.len()
+        }
+    }
+}
+
+test "the box grows with its text up to its limit, then follows the caret" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = fresh(f, "")
+        assert t.height == 40.0
+        typed(mut t, f, "one two three")
+        t.layout(f, 120.0)
+        assert t.height == 60.0 && t.scroll == 0.0
+        t.insert(f, "\r\n1\n2\n3")
+        t.layout(f, 120.0)
+        assert t.text() == "one two three\n1\n2\n3" && t.height == 80.0 && t.scroll == 40.0
+        let _ = hit_key(mut t, f, .Home, ui.Mods { cmd: true })
+        assert t.scroll == 0.0 && t.sel.caret == 0u64
+    }
+}
+
+test "undo takes back a word of typing at a time, and a paste whole" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = fresh(f, "")
+        typed(mut t, f, "hello big world")
+        t.insert(f, " pasted")
+        let z = ui.Mods { cmd: true }
+        let _ = hit_key(mut t, f, char_key('z'), z)
+        assert t.text() == "hello big world"
+        let _ = hit_key(mut t, f, char_key('z'), z)
+        assert t.text() == "hello big "
+        let _ = hit_key(mut t, f, char_key('z'), z)
+        let _ = hit_key(mut t, f, char_key('z'), z)
+        assert t.is_empty() && hit_key(mut t, f, char_key('z'), z) is .None
+        for _ in 0u64..4u64 { let _ = t.step_back(f, true) }
+        assert t.text() == "hello big world pasted"
+        // Deleting backwards is one step, and undoing it puts the selection back.
+        t.set("abcdef")
+        t.layout(f, 120.0)
+        for _ in 0u64..3u64 { let _ = hit_key(mut t, f, .Backspace) }
+        assert t.text() == "abc"
+        let _ = t.step_back(f, false)
+        assert t.text() == "abcdef" && t.sel == one(6u64)
+    }
+}
+
+test "composed text shows at the caret but is not in the text until committed" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = fresh(f, "ab")
+        let _ = hit_key(mut t, f, .Left)
+        let _ = t.input(f, event(.Composing { text: "に", caret: 3u64 }, 0.0, 0.0))
+        let _ = t.input(f, event(.Composing { text: "にほん", caret: 9u64 }, 0.0, 0.0))
+        t.layout(f, 120.0)
+        assert t.block.text == "aにほんb" && t.text() == "ab"
+        assert t.caret_rect().x == 50.0
+        assert t.input(f, event(.Text { text: "日本" }, 0.0, 0.0)) is .Changed
+        assert t.text() == "a日本b" && t.block.text == t.text()
+        let _ = t.input(f, event(.Composing { text: "x", caret: 1u64 }, 0.0, 0.0))
+        let _ = t.input(f, event(.Blur, 0.0, 0.0))
+        assert t.block.text == "a日本b"
+        let _ = t.step_back(f, false)
+        assert t.text() == "ab"
+    }
+}
+
+test "the arrows cross wrapped lines, keep their column and hand over at the edges" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        // Lines: "one two " / "three four" / "five".
+        let t = fresh(f, "one two three four\nfive")
+        t.sel = one(17u64)
+        let _ = hit_key(mut t, f, .Down)
+        assert t.sel == one(23u64)
+        let _ = hit_key(mut t, f, .Up)
+        assert t.sel == one(17u64)
+        let _ = hit_key(mut t, f, .Home)
+        assert t.sel == one(8u64)
+        let _ = hit_key(mut t, f, .Up)
+        let _ = hit_key(mut t, f, .End)
+        // The end of a wrapped line is the start of the next, drawn on the line it was reached from.
+        assert t.sel == one(8u64) && t.caret_rect().y == 10.0
+        assert hit_key(mut t, f, .Up) == .Edge { down: false }
+        assert hit_key(mut t, f, .Up, ui.Mods { shift: true }) is .None && t.selected() == "one two "
+        assert hit_key(mut t, f, .Enter, ui.Mods { shift: true }) == .Enter { mods: ui.Mods { shift: true } }
+        t.grab = true
+        assert hit_key(mut t, f, .Down) == .Key { key: .Down, mods: ui.Mods {} }
+    }
+}
+
+test "the keyboard edits by character and by word, and cuts, copies and pastes" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = fresh(f, "one two")
+        let ctrl = ui.Mods { cmd: true }
+        if !std.os.macos() {
+            let _ = hit_key(mut t, f, .Backspace, ctrl)
+            assert t.text() == "one "
+            let _ = hit_key(mut t, f, .Left, ui.Mods { cmd: true, shift: true })
+        } else { t.set("one "); t.sel = Caret { anchor: 4u64, caret: 0u64 } }
+        assert t.selected() == "one "
+        assert hit_key(mut t, f, char_key('c'), ctrl) == .Copy { text: "one ", cut: false }
+        assert hit_key(mut t, f, char_key('x'), ctrl) == .Copy { text: "one ", cut: true }
+        assert t.is_empty() && hit_key(mut t, f, char_key('v'), ctrl) is .Paste
+        t.read_only = true
+        typed(mut t, f, "no")
+        assert t.is_empty()
+    }
+}
+
+test "the pointer places the caret, selects words and drags" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = fresh(f, "one two three four")
+        let _ = t.input(f, event(.Down { button: .Left, clicks: 1u32 }, 52.0, 15.0))
+        assert t.sel == one(4u64)
+        let _ = t.input(f, event(.Move, 42.0, 35.0))
+        let _ = t.input(f, event(.Up { button: .Left }, 42.0, 35.0))
+        assert t.selected() == "two thr"
+        let _ = t.input(f, event(.Down { button: .Left, clicks: 2u32 }, 52.0, 15.0))
+        assert t.selected() == "two"
+    }
+}
+
+struct Desk { t: Input, fonts: Fonts, inks: Inks, sent: u64 = 0u64 }
+
+fn desk_draw(a: Desk, mut v: ui.View<Heard>) {
+    a.t.draw(mut v, "in", "Message", "Write…", a.fonts, a.inks, a.inks.text, true, |move ev| Heard.Text { ev })
+}
+
+fn desk_on(mut a: Desk, move msg: Heard, move cmds: ui.Cmds<Heard>) -> ui.Cmds<Heard> needs { ui.WindowHost } {
+    if msg is .Text { ev } {
+        if a.t.input(a.fonts, ev) is .Enter { .. } { a.sent += 1u64 }
+        a.t.layout(a.fonts, 120.0)
+    }
+    cmds
+}
+
+test "a click gives the input the window's keyboard, composition included" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let a = Desk { t: fresh(f, ""), fonts: test_fonts(), inks: cn.richtext.gallery.inks() }
+        let w = ui.Scene.open<Heard>(64, 200.0, 200.0)
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        w.prefer(.Instant)
+        let _ = w.step_outline_with(a, mut sh, text, desk_draw)
+        let send: Vec<ui.Input> = [
+            .Down { x: 20.0, y: 20.0 }, .Up { x: 20.0, y: 20.0 }, .Commit { text: "a" }, .Key { key: .Space },
+            .Preedit { text: "に", cursor_start: 1u32, cursor_end: 1u32 }, .Commit { text: "日", composed: true }, .Key { key: .Enter },
+            .Key { key: .Backspace },
+        ]
+        for ev in send { w.input_with(mut a, ev, desk_draw, desk_on); let _ = w.step_outline_with(a, mut sh, text, desk_draw) }
+        assert a.t.focused && a.t.text() == "a " && a.sent == 1u64
+    }
+}

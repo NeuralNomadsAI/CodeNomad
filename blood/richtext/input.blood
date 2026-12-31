@@ -1,0 +1,425 @@
+/// A text input of several lines that grows with its text: the composer.
+///
+/// Each frame: `layout`, then `draw`. Each event `draw` sends: `input`, and act on what it answers.
+/// Enter, the arrows at an edge and the clipboard are the caller's to decide.
+namespace cn.richtext
+
+/// What the caller has left to do after an event.
+@derive(Eq, Show)
+pub enum Typed {
+    None
+    /// The text changed.
+    Changed
+    /// Put this text on the clipboard.
+    Copy { text: str, cut: bool }
+    /// Read the clipboard, then `insert` its text.
+    Paste
+    Enter { mods: ui.Mods }
+    /// Up on the first line or Down on the last.
+    Edge { down: bool }
+    /// Tab, Escape and the like, while `grab` is set.
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Menu { x: f32, y: f32 }
+}
+
+/// A selection of bytes: the caret is the end that moves.
+@derive(Copy, Eq, Show)
+pub struct Caret { anchor: u64 = 0u64, caret: u64 = 0u64 }
+
+pub fn Caret.start(c: Caret) -> u64 { std.num.min(c.anchor, c.caret) }
+pub fn Caret.end(c: Caret) -> u64 { std.num.max(c.anchor, c.caret) }
+pub fn Caret.is_empty(c: Caret) -> bool { c.anchor == c.caret }
+
+struct Change { at: u64, removed: str, added: str, before: Caret, typed: bool, time_ns: u64 }
+
+pub struct Input {
+    block: Block = Block { role: .Body, runs: [Run { end: 0u32 }] }
+    sel: Caret = Caret {}
+    /// Text being composed by an input method, shown at the caret and not yet in `text()`.
+    composing: u64 = 0u64
+    focused: bool = false
+    /// Also send Tab, Escape, Enter and the arrows as `Typed.Key`: a menu over the input is open.
+    grab: bool = false
+    read_only: bool = false
+    pad: ui.Insets = ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 8.0 }
+    max_h: f32 = 240.0
+    /// Set by layout: the box, `pad` included.
+    width: f32 = 0.0
+    height: f32 = 0.0
+    scroll: f32 = 0.0
+    /// Rises with every change of the text.
+    rev: u64 = 0u64
+    upper: bool = false
+    goal: Option<f32> = .None
+    dragging: bool = false
+    unit: Unit = .Char
+    grip: Caret = Caret {}
+    undo: Vec<Change> = []
+    redo: Vec<Change> = []
+    /// Where the caret was last moved to, to bring it into view once.
+    seen: Option<u64> = .None
+    active_ns: u64 = 0u64
+}
+
+const UNDO_MAX: u64 = 400u64
+/// Typing pauses longer than this start a new undo step.
+const PAUSE_NS: u64 = 1_000_000_000u64
+
+fn one(at: u64) -> Caret { Caret { anchor: at, caret: at } }
+
+/// The text without what an input method is still composing.
+pub fn Input.text(t: Input) -> str {
+    if t.composing == 0u64 { return t.block.text.clone() }
+    let at = t.sel.caret
+    let out = ""
+    out.push(t.block.text[0u64..at])
+    out.push(t.block.text[at + t.composing..t.block.text.len()])
+    out
+}
+
+pub fn Input.is_empty(t: Input) -> bool { t.block.text.len() == 0u64 }
+pub fn Input.selected(t: Input) -> str { t.block.text[t.sel.start()..t.sel.end()].clone() }
+
+/// Replaces everything, forgets the undo steps and puts the caret at the end.
+pub fn Input.set(mut t: Input, text: str) {
+    let end = text.len()
+    t.block = Block.plain(t.block.role, text.clone())
+    t.block.wrap = true
+    t.sel = one(end)
+    t.composing = 0u64
+    t.undo.clear()
+    t.redo.clear()
+    t.rev += 1u64
+    t.seen = .None
+}
+
+/// Colours the text: a run per stretch, ending at its length. It lasts until the next edit moves
+/// the runs' ends, so set it again after `Changed` when it depends on the text.
+pub fn Input.style(mut t: Input, move runs: Vec<Run>) {
+    if t.composing > 0u64 { return }
+    t.block.runs = runs
+}
+
+fn Input.replace(mut t: Input, f: Fonts, at: u64, cut: u64, text: str, before: Caret, typed: bool, now_ns: u64) needs { ui.WindowHost } {
+    if cut == 0u64 && text.len() == 0u64 { return }
+    let removed = t.block.text[at..at + cut].clone()
+    t.redo.clear()
+    let joined = false
+    if typed && t.undo.len() > 0u64 {
+        let k = t.undo.len() - 1u64
+        let near = t.undo[k].typed && now_ns - std.num.min(now_ns, t.undo[k].time_ns) < PAUSE_NS
+        let old_end = t.undo[k].at + t.undo[k].added.len()
+        if near && cut == 0u64 && at == old_end && t.undo[k].added.len() > 0u64 && !(is_word_end(t.undo[k].added) && !text.starts_with(" ")) {
+            t.undo[k].added.push(text)
+            joined = true
+        } else if near && text.len() == 0u64 && t.undo[k].added.len() == 0u64 && at + cut == t.undo[k].at {
+            removed.push(t.undo[k].removed)
+            t.undo[k].removed = removed.clone()
+            t.undo[k].at = at
+            joined = true
+        }
+        if joined { t.undo[k].time_ns = now_ns }
+    }
+    if !joined {
+        if t.undo.len() >= UNDO_MAX { t.undo.drop_front(1u64) }
+        t.undo.push(Change { at, removed, added: text.clone(), before, typed, time_ns: now_ns })
+    }
+    t.block.splice(f, at, cut, text)
+    t.sel = one(at + text.len())
+    t.moved(now_ns)
+    t.rev += 1u64
+}
+
+fn is_word_end(s: str) -> bool { s.len() > 0u64 && is_space(s.byte(s.len() - 1u64)) }
+
+fn Input.moved(mut t: Input, now_ns: u64) {
+    t.upper = false
+    t.goal = .None
+    t.seen = .None
+    t.active_ns = now_ns
+}
+
+/// Puts `text` in place of the selection: a paste, a picked suggestion, a line break.
+pub fn Input.insert(mut t: Input, f: Fonts, text: str) needs { ui.WindowHost } {
+    if t.read_only { return }
+    t.compose(f, "")
+    let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    let s = t.sel
+    t.replace(f, s.start(), s.end() - s.start(), clean, s, false, 0u64)
+}
+
+/// Replaces the bytes `from..to`, as one undo step.
+pub fn Input.replace_range(mut t: Input, f: Fonts, from: u64, to: u64, text: str) needs { ui.WindowHost } {
+    t.compose(f, "")
+    let n = t.block.text.len()
+    let from = ui.edit_snap(t.block.text, 0u64, n, from)
+    let to = std.num.max(ui.edit_snap(t.block.text, 0u64, n, to), from)
+    let s = t.sel
+    t.replace(f, from, to - from, text, s, false, 0u64)
+}
+
+/// Undoes or redoes one step; false when there is none.
+pub fn Input.step_back(mut t: Input, f: Fonts, again: bool) -> bool needs { ui.WindowHost } {
+    t.compose(f, "")
+    let last = if again { t.redo.try_pop() } else { t.undo.try_pop() }
+    let .Some(c) = last else { return false }
+    if again {
+        t.block.splice(f, c.at, c.removed.len(), c.added)
+        t.sel = one(c.at + c.added.len())
+    } else {
+        t.block.splice(f, c.at, c.added.len(), c.removed)
+        t.sel = c.before
+    }
+    t.moved(t.active_ns)
+    t.rev += 1u64
+    let c = Change { typed: false, ..c }
+    if again { t.undo.push(c) } else { t.redo.push(c) }
+    true
+}
+
+/// Shows `text` at the caret as being composed; empty takes it away.
+fn Input.compose(mut t: Input, f: Fonts, text: str) needs { ui.WindowHost } {
+    let at = t.sel.start()
+    if text.len() == 0u64 && t.composing == 0u64 { return }
+    if t.composing == 0u64 && !t.sel.is_empty() {
+        let s = t.sel
+        t.replace(f, at, s.end() - at, "", s, false, 0u64)
+    }
+    t.block.splice(f, at, t.composing, text)
+    t.composing = text.len()
+    t.sel = one(at)
+    // The composed text is underlined between two plain runs.
+    let n = t.block.text.len().to_u32()
+    t.block.runs = [Run { end: at.to_u32() }, Run { end: (at + t.composing).to_u32(), flags: UNDER }, Run { end: n }]
+    if t.composing == 0u64 { t.block.runs = [Run { end: n }] }
+    t.seen = .None
+}
+
+/// Breaks the lines for a box `width` wide and sets `height`, up to `max_h`.
+pub fn Input.layout(mut t: Input, f: Fonts, width: f32) needs { ui.WindowHost } {
+    t.width = width
+    let inner = std.f32.max(width - t.pad.left - t.pad.right, 24.0)
+    t.block.layout(f, inner)
+    t.block.w = inner
+    let full = t.block.h + t.pad.top + t.pad.bottom
+    t.height = std.f32.min(full, std.f32.max(t.max_h, f.line(t.block.role) + t.pad.top + t.pad.bottom))
+    let at = t.sel.caret + t.composing
+    if t.seen != .Some(at) {
+        t.seen = .Some(at)
+        let l = t.block.lines[t.block.caret(at, t.upper).1]
+        let room = t.height - t.pad.top - t.pad.bottom
+        if l.y < t.scroll { t.scroll = l.y }
+        if l.y + l.h > t.scroll + room { t.scroll = l.y + l.h - room }
+    }
+    t.scroll = std.f32.clamp(t.scroll, 0.0, std.f32.max(full - t.height, 0.0))
+}
+
+/// The caret in the box: where an input method opens its list, and a menu its corner.
+pub fn Input.caret_rect(t: Input) -> ui.Rect {
+    let (x, k) = t.block.caret(t.sel.caret + t.composing, t.upper)
+    if k >= t.block.lines.len() { return ui.Rect.new(t.pad.left, t.pad.top, 1.0, 16.0) }
+    let l = t.block.lines[k]
+    ui.Rect.new(t.pad.left + x, t.pad.top + l.y - t.scroll, 1.5, l.h)
+}
+
+/// The byte under a point of the box, and whether it ends a wrapped line.
+fn Input.hit(t: Input, x: f32, y: f32) -> (u64, bool) {
+    let k = t.block.line_at_y(y - t.pad.top + t.scroll)
+    let at = t.block.byte_at(k, x - t.pad.left)
+    (at, k + 1u64 < t.block.lines.len() && at == t.block.lines[k].end.to_u64())
+}
+
+fn Input.around(t: Input, at: u64) -> (u64, u64) {
+    let n = t.block.text.len()
+    match t.unit {
+        .Char => (at, at),
+        .Word => ui.edit_run(t.block.text, 0u64, n, at),
+        .Line => {
+            let a = at
+            while a > 0u64 && t.block.text.byte(a - 1u64) != 10u8 { a -= 1u64 }
+            let z = at
+            while z < n && t.block.text.byte(z) != 10u8 { z += 1u64 }
+            (a, z)
+        }
+    }
+}
+
+pub fn Input.wants(t: Input, ev: ui.InputEvent) -> bool {
+    match ev.kind {
+        .Down { .. } | .Up { .. } | .Cancel | .Focus | .Blur | .Text { .. } | .Composing { .. } => true,
+        .Move => t.dragging,
+        .Wheel { dy, .. } => {
+            let most = t.block.h + t.pad.top + t.pad.bottom - t.height
+            (dy < 0.0 && t.scroll > 0.0) || (dy > 0.0 && t.scroll < most)
+        }
+        .Key { key, .. } => match key {
+            .Enter | .Up | .Down | .Space | .PageUp | .PageDown => !ev.mods.opt || t.grab,
+            .Tab | .Escape => t.grab,
+            _ => !(ui.edit_key(key, ev.mods) is .Pass),
+        },
+        _ => false,
+    }
+}
+
+pub fn Input.input(mut t: Input, f: Fonts, ev: ui.InputEvent) -> Typed needs { ui.WindowHost } {
+    match ev.kind {
+        .Focus => { t.focused = true; t.active_ns = ev.time_ns; .None }
+        .Blur => {
+            t.focused = false
+            t.dragging = false
+            t.compose(f, "")
+            .None
+        }
+        .Text { text } => {
+            if t.read_only || text.len() == 0u64 { return .None }
+            let composed = t.composing > 0u64
+            t.compose(f, "")
+            let s = t.sel
+            t.replace(f, s.start(), s.end() - s.start(), text, s, !composed && s.is_empty(), ev.time_ns)
+            .Changed
+        }
+        .Composing { text, .. } => {
+            if !t.read_only { t.compose(f, text) }
+            .None
+        }
+        .Wheel { dy, .. } => { t.scroll += dy; .None }
+        .Down { button, clicks } => {
+            if button is .Right { return .Menu { x: ev.x, y: ev.y } }
+            if !(button is .Left) { return .None }
+            t.compose(f, "")
+            let (at, upper) = t.hit(ev.x, ev.y)
+            t.unit = match (clicks - 1u32) % 3u32 { 0u32 => .Char, 1u32 => .Word, _ => .Line }
+            let (a, z) = t.around(at)
+            t.moved(ev.time_ns)
+            t.upper = upper && t.unit == .Char
+            t.dragging = true
+            t.sel = if ev.mods.shift { Caret { anchor: t.sel.anchor, caret: at } } else { Caret { anchor: a, caret: z } }
+            t.grip = if ev.mods.shift { one(t.sel.anchor) } else { t.sel }
+            .None
+        }
+        .Move => {
+            if !t.dragging { return .None }
+            let (at, upper) = t.hit(ev.x, ev.y)
+            let (a, z) = t.around(at)
+            t.moved(ev.time_ns)
+            t.upper = upper && t.unit == .Char
+            t.sel = if at < t.grip.anchor { Caret { anchor: t.grip.caret, caret: a } }
+                else { Caret { anchor: t.grip.anchor, caret: std.num.max(z, t.grip.caret) } }
+            .None
+        }
+        .Up { .. } | .Cancel => { t.dragging = false; .None }
+        .Key { key, .. } => t.key(f, key, ev.mods, ev.time_ns),
+        _ => .None,
+    }
+}
+
+fn Input.go(mut t: Input, to: u64, extend: bool, now_ns: u64) {
+    t.moved(now_ns)
+    t.sel = Caret { anchor: if extend { t.sel.anchor } else { to }, caret: to }
+}
+
+fn Input.key(mut t: Input, f: Fonts, key: ui.KeyIn, mods: ui.Mods, now: u64) -> Typed needs { ui.WindowHost } {
+    // The input method has the keys while it composes.
+    if t.composing > 0u64 { return .None }
+    let n = t.block.text.len()
+    let caret = t.sel.caret
+    if t.grab && !mods.shift && (key is .Tab || key is .Escape || key is .Enter || key is .Up || key is .Down) { return .Key { key, mods } }
+    match key {
+        .Tab | .Escape => return .Key { key, mods },
+        .Enter => return .Enter { mods },
+        .Space => {
+            if t.read_only { return .None }
+            let s = t.sel
+            t.replace(f, s.start(), s.end() - s.start(), " ", s, s.is_empty(), now)
+            return .Changed
+        }
+        .Up | .Down | .PageUp | .PageDown => {
+            let down = key is .Down || key is .PageDown
+            let (x, k) = t.block.caret(caret, t.upper)
+            let goal = t.goal ?? x
+            let page = std.num.max(((t.height - t.pad.top - t.pad.bottom) / f.line(t.block.role)).to_u64(), 1u64)
+            let by = if key is .PageUp || key is .PageDown { page } else { 1u64 }
+            let last = t.block.lines.len() - 1u64
+            if (down && k == last) || (!down && k == 0u64) {
+                let edge = if down { n } else { 0u64 }
+                if by == 1u64 && !mods.shift && t.sel.is_empty() { return .Edge { down } }
+                t.go(edge, mods.shift, now)
+                return .None
+            }
+            let to = if down { std.num.min(k + by, last) } else { k - std.num.min(by, k) }
+            let at = t.block.byte_at(to, goal)
+            t.go(at, mods.shift, now)
+            t.goal = .Some(goal)
+            t.upper = to < last && at == t.block.lines[to].end.to_u64()
+            return .None
+        }
+        .Home | .End if mods.cmd => { t.go(if key is .Home { 0u64 } else { n }, mods.shift, now); return .None }
+        _ => (),
+    }
+    match ui.edit_key(key, mods) {
+        .SelectAll => { t.moved(now); t.sel = Caret { anchor: 0u64, caret: n }; .None }
+        .Copy => if t.sel.is_empty() { .None } else { .Copy { text: t.selected(), cut: false } },
+        .Cut => {
+            if t.sel.is_empty() { return .None }
+            let text = t.selected()
+            if t.read_only { return .Copy { text, cut: false } }
+            let s = t.sel
+            t.replace(f, s.start(), text.len(), "", s, false, now)
+            .Copy { text, cut: true }
+        }
+        .Paste => if t.read_only { .None } else { .Paste },
+        .Undo => if !t.read_only && t.step_back(f, false) { .Changed } else { .None },
+        .Redo => if !t.read_only && t.step_back(f, true) { .Changed } else { .None },
+        .Move { unit, right, extend } => {
+            if unit is .Line {
+                let (_, k) = t.block.caret(caret, t.upper)
+                let l = t.block.lines[k]
+                t.go(if right { l.end } else { l.start }.to_u64(), extend, now)
+                t.upper = right && k + 1u64 < t.block.lines.len()
+            } else if !extend && !t.sel.is_empty() && unit is .Grapheme {
+                t.go(if right { t.sel.end() } else { t.sel.start() }, false, now)
+            } else {
+                t.go(ui.edit_step(t.block.text, 0u64, n, caret, right, unit), extend, now)
+            }
+            .None
+        }
+        .Delete { unit, right } => {
+            if t.read_only { return .None }
+            let s = t.sel
+            let to = if !s.is_empty() { caret } else if unit is .Line {
+                let l = t.block.lines[t.block.caret(caret, t.upper).1]
+                (if right { l.end } else { l.start }).to_u64()
+            } else { ui.edit_step(t.block.text, 0u64, n, caret, right, unit) }
+            let (a, z) = if !s.is_empty() { (s.start(), s.end()) } else { (std.num.min(caret, to), std.num.max(caret, to)) }
+            if a == z { return .None }
+            t.replace(f, a, z - a, "", s, s.is_empty() && !right, now)
+            .Changed
+        }
+        .Pass => .None,
+    }
+}
+
+/// Whether the caret shows at `now_ns`; it blinks twice a second and stays on while typing.
+pub fn Input.caret_on(t: Input, now_ns: u64) -> bool {
+    ((now_ns - std.num.min(now_ns, t.active_ns)) / 530_000_000u64) % 2u64 == 0u64
+}
+
+/// Draws the text, the selection and the caret, `hint` when empty, and sends the events `input`
+/// takes. The caller draws the frame around it. `label` names it for a screen reader.
+pub fn Input.draw<Msg>(t: Input, mut v: ui.View<Msg>, key: str, label: str, hint: str, f: Fonts, k: Inks, caret: ui.Color, caret_on: bool, send: (move ui.InputEvent) -> Msg) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { w: fixed(t.width), h: fixed(t.height), style: clip }, |mut v| {
+        let y = t.pad.top - t.scroll
+        let view = Clip { x0: 0.0, x1: t.block.w, y0: t.scroll - t.pad.top, y1: t.scroll + t.height }
+        let part: Option<(u64, u64)> = if t.sel.is_empty() { .None } else { .Some((t.sel.start(), t.sel.end())) }
+        if t.block.text.len() == 0u64 {
+            let cut = f.cut(t.block.role, 0u8)
+            let _ = v.paint_text(hint, ui.PaintText { at: ui.Rect.new(t.pad.left, y, t.block.w, cut.line), color: k.text.scale_alpha(0.5), font: cut.font })
+        }
+        t.block.paint(mut v, f, k, t.pad.left, y, view, part)
+        if t.focused && caret_on && t.sel.is_empty() { let _ = v.paint_rect(ui.PaintRect { at: t.caret_rect(), fill: caret }) }
+    })
+    v.on_input(|move e| if t.wants(e) { .Send(send(move e)) } else { .Pass })
+    v.describe_label(label)
+    v.describe(0u8, t.block.text)
+}
