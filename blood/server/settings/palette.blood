@@ -1,0 +1,71 @@
+/// Palette presets: what may be created and selected.
+namespace cn.server.settings
+
+priv const MAX_PRESETS: u64 = 50
+
+priv fn color_text(v: std.json.Value) -> bool {
+    let hex = v.as_str() ?? ""
+    if hex.len() != 7 || !hex.starts_with("#") { return false }
+    for i in 1..7u64 {
+        let b = hex.byte(i)
+        if !(std.text.is_ascii_digit(b) || (b >= 'A' && b <= 'F')) { return false }
+    }
+    true
+}
+
+priv fn appearance(preset: std.json.Value) -> str {
+    let mode = text_of(preset, "appearance") ?? ""
+    if mode == "light" || mode == "dark" { mode } else { "" }
+}
+
+/// What the client's preset list shows; unreadable entries stay as they are.
+priv fn visible(id: str, preset: std.json.Value) -> bool {
+    if id.is_empty() || id.len() > 128 || js_trim(text_of(preset, "name") ?? "").is_empty() || appearance(preset).is_empty() {
+        return false
+    }
+    let colors = at(preset, "colors")
+    for key in ["surfaceBase", "surfaceSecondary", "surfaceMuted", "borderBase", "textPrimary", "textMuted", "accentPrimary",
+        "statusSuccess", "statusWarning", "statusError", "userAccent", "agentAccent", "compactionAccent"] {
+        if !color_text(at(colors, key)) { return false }
+    }
+    true
+}
+
+priv fn complete(preset: std.json.Value) -> bool {
+    at(preset, "name").is_str() && !appearance(preset).is_empty() && at(preset, "colors").is_object()
+}
+
+pub fn check_palette_patch(before: std.json.Value, after: std.json.Value, patch: std.json.Value) fails { Failure } {
+    let existing = at(before, "colorSchemePresets")
+    let presets = at(after, "colorSchemePresets")
+    let changes = at(patch, "colorSchemePresets")
+    if changes.is_object() && presets.is_object() {
+        let created = false
+        for id in keys_of(changes) {
+            let .Some(preset) = field(presets, id) else { continue }
+            let previous = field(existing, id)
+            if previous is .None && !complete(preset) { fail .PaletteConflict }
+            let was = if previous is .Some(old) { visible(id, old) } else { false }
+            created = created || (visible(id, preset) && !was)
+        }
+        if created {
+            let shown: u64 = 0
+            for id in keys_of(presets) {
+                if visible(id, at(presets, id)) { shown += 1 }
+            }
+            if shown > MAX_PRESETS { fail .PaletteConflict }
+        }
+    }
+    // Deletion keeps the inline colors. Only explicit selections need a live preset.
+    let preferences = at(patch, "appearancePreferences")
+    for (selection, mode) in [
+        (at(patch, "activeColorSchemePresetId"), ""),
+        (at(at(preferences, "light"), "presetId"), "light"),
+        (at(at(preferences, "dark"), "presetId"), "dark"),
+    ] {
+        if selection.is_null() { continue }
+        let .Some(id) = selection.as_str() else { fail .PaletteConflict }
+        let .Some(preset) = field(presets, id) else { fail .PaletteConflict }
+        if !complete(preset) || (!mode.is_empty() && appearance(preset) != mode) { fail .PaletteConflict }
+    }
+}

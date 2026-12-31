@@ -1,0 +1,120 @@
+namespace cn.server.settings
+
+priv fn slurp(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "<missing>" }
+}
+
+priv fn migrate(base: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try {
+        migrate_layout(Location.resolve(std.path.join(base, name), base, base))?
+        true
+    } catch { _ => false }
+}
+
+priv fn parsed(path: str) -> std.json.Value needs { std.sys.Fs } {
+    try { read_document(path)? } catch { _ => .Null }
+}
+
+priv fn backups(base: str) -> u64 needs { std.sys.Fs } {
+    let count: u64 = 0
+    try {
+        for entry in std.sys.Fs.list(base)? {
+            if entry.name.contains(".bak") { count += 1 }
+        }
+    } catch { _ => () }
+    count
+}
+
+test "legacy YAML keys move to their owners without replacing existing ones" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("migrate")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let config_path = std.path.join(base, "config.yaml")
+        let state_path = std.path.join(base, "state.yaml")
+        let config = "preferences:\n  environmentVariables: {MIGRATION_VARIABLE: '0123', SHARED_KEY: legacy}\n  lastUsedBinary: custom-opencode\n  logLevel: WARN\n  locale: fr\n  showThinkingBlocks: false\n  modelRecents: [{providerId: test, modelId: recent}]\n  modelThinkingSelections: {test: high}\ntheme: dark\nrecentFolders: [{path: older}]\nserver:\n  logLevel: INFO\n  environmentVariables: {SHARED_KEY: canonical}\nui:\n  theme: light\n  settings: {locale: en, existingNull: null}\nfeature: {keep: true}\n"
+        let state = "recentFolders: [{path: newer}]\nui:\n  models:\n    thinkingSelections: {existing: low}\n  remoteProjectHistory: {z: {}, a: {}}\nsessionFavorites: {keep: true}\n"
+        put_file(config_path, config)
+        put_file(state_path, state)
+        put_file("$config_path.bak", "prior backup")
+        assert migrate(base, "config.yaml")
+        assert same(parsed(config_path), json(r#"{"server":{"environmentVariables":{"MIGRATION_VARIABLE":"0123",
+            "SHARED_KEY":"canonical"},"logLevel":"INFO","opencodeBinary":"custom-opencode"},
+            "ui":{"theme":"light","settings":{"locale":"en","existingNull":null,"showThinkingBlocks":false}},
+            "feature":{"keep":true}}"#))
+        let migrated = parsed(state_path)
+        assert same(migrated, json(r#"{"ui":{"models":{"recents":[{"providerId":"test","modelId":"recent"}],
+            "thinkingSelections":{"existing":"low","test":"high"}},"recentFolders":[{"path":"newer"}],
+            "remoteProjectHistory":{"a":{},"z":{}}},"sessionFavorites":{"keep":true}}"#))
+        assert keys_of(at(at(migrated, "ui"), "remoteProjectHistory")) == ["z", "a"]
+        assert slurp("$config_path.bak") == "prior backup"
+        assert slurp("$state_path.bak") == state
+        let kept = backups(base)
+        assert kept == 3
+        let written = slurp(config_path)
+        assert migrate(base, "config.yaml")
+        assert slurp(config_path) == written && backups(base) == kept
+    }
+}
+
+test "a legacy JSON profile becomes YAML once" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("migrate")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let legacy_path = std.path.join(base, "old-profile.JSON")
+        let legacy = r#"{"preferences":{"locale":"fr"},"recentFolders":[{"path":"json"}],"opencodeBinaries":[{"path":"b","lastUsed":1}]}"#
+        put_file(legacy_path, legacy)
+        put_file(std.path.join(base, "state.yaml"), "ui:\n  recentFolders: [{path: canonical}]\n")
+        assert migrate(base, "old-profile.JSON")
+        assert same(parsed(std.path.join(base, "config.yaml")), json(r#"{"ui":{"settings":{"locale":"fr"}}}"#))
+        assert same(parsed(std.path.join(base, "state.yaml")),
+            json(r#"{"ui":{"recentFolders":[{"path":"canonical"}],"opencodeBinaries":[{"path":"b","lastUsed":1}]}}"#))
+        assert slurp(legacy_path) == "<missing>"
+        assert slurp("$legacy_path.bak") == legacy
+        put_file(legacy_path, "ignored even if invalid")
+        assert migrate(base, "old-profile.JSON")
+        assert slurp(legacy_path) == "ignored even if invalid"
+    }
+}
+
+test "a restart retires the JSON file whose YAML was published" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("migrate")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let location = Location.resolve(std.path.join(base, "config.json"), base, base)
+        let legacy = r#"{"preferences":{"locale":"fr"}}"#
+        let yaml = "ui:\n  settings:\n    locale: fr\n"
+        put_file(location.legacy_json, legacy)
+        put_file(location.config, yaml)
+        // Another profile's YAML must not authorize the removal.
+        assert migrate(base, "config.json")
+        assert slurp(location.legacy_json) == legacy
+        try {
+            backup(location.legacy_json, legacy)?
+            record_archive(location, legacy, yaml)?
+        } catch { _ => assert false }
+        assert migrate(base, "config.json")
+        assert slurp(location.legacy_json) == "<missing>"
+        assert slurp(archive_receipt(location)) == "<missing>"
+        assert slurp(location.config) == yaml
+    }
+}
+
+test "an unreadable or misshapen state leaves the legacy config in place" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("migrate")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let config_path = std.path.join(base, "config.yaml")
+        let state_path = std.path.join(base, "state.yaml")
+        let config = "preferences: {modelFavorites: [{providerId: test, modelId: favorite}]}\n"
+        for state in ["ui: [", "ui: {models: []}\n"] {
+            put_file(config_path, config)
+            put_file(state_path, state)
+            assert !migrate(base, "config.yaml")
+            assert slurp(config_path) == config && slurp(state_path) == state
+        }
+    }
+}

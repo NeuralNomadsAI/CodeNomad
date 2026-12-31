@@ -1,0 +1,242 @@
+/// Owner normalization, validation and the public (secret-free) form of the server owner.
+namespace cn.server.settings
+
+/// JavaScript's `String.prototype.trim`.
+pub fn js_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028
+        || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+pub fn js_trim(s: str) -> str {
+    let start: u64 = 0
+    let end: u64 = 0
+    let at: u64 = 0
+    let seen = false
+    for c in s.chars() {
+        let u: u32 = c
+        let width: u64 = if u < 0x80 { 1 } else if u < 0x800 { 2 } else if u < 0x10000 { 3 } else { 4 }
+        if !js_space(u) {
+            if !seen { start = at }
+            seen = true
+            end = at + width
+        }
+        at += width
+    }
+    "${s[start..end]}"
+}
+
+/// `.None` when unset; unknown levels read as `DEBUG`.
+pub fn server_log_level(value: Option<std.json.Value>) -> Option<str> {
+    let .Some(value) = value else { return .None }
+    let text = std.text.ascii_upper_str(js_trim(value.as_str() ?? ""))
+    for level in ["DEBUG", "INFO", "WARN", "ERROR"] {
+        if level == text { return .Some(text) }
+    }
+    .Some("DEBUG")
+}
+
+/// `normalizeServerConfigOwner`.
+pub fn normalize_server(server: std.json.Value) -> std.json.Value {
+    let out = owner(server)
+    if server_log_level(field(out, "logLevel")) is .Some(level) { put(mut out, "logLevel", jstr(level)) }
+    if field(out, "updateFeed") is .Some(feed) {
+        let text = feed.as_str() ?? ""
+        if text != "stable" && text != "preview" && text != "alpha" { remove(mut out, "updateFeed") }
+    }
+    if text_of(out, "opencodeBinary") is .Some(binary) && binary == "opencode" {
+        put(mut out, "opencodeBinary", jstr("opencode2"))
+    }
+    out
+}
+
+pub fn normalize_config(doc: std.json.Value) -> std.json.Value {
+    let out = doc.clone()
+    if at(out, "server").is_object() { put(mut out, "server", normalize_server(at(out, "server"))) }
+    out
+}
+
+// Voice conversation.
+
+priv fn trimmed(v: std.json.Value) -> Option<str> {
+    if v.as_str() is .Some(s) { return .Some(js_trim(s)) }
+    .None
+}
+
+priv fn valid_api_key(v: std.json.Value) -> bool {
+    let .Some(s) = trimmed(v) else { return false }
+    if s.is_empty() || s.len() > 4096 { return false }
+    for i in 0..s.len() {
+        if s.byte(i) < 0x21 || s.byte(i) > 0x7e { return false }
+    }
+    true
+}
+
+priv fn name_text(s: str, max: u64, extra: str) -> bool {
+    if s.is_empty() || s.len() > max || !std.text.is_ascii_alnum(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && !extra.contains("${s[i..i + 1]}") { return false }
+    }
+    true
+}
+
+pub fn valid_model(v: std.json.Value) -> Option<str> {
+    let .Some(s) = trimmed(v) else { return .None }
+    if name_text(s, 256, "._:/-") { return .Some(s) }
+    .None
+}
+
+pub fn valid_voice(v: std.json.Value) -> Option<str> {
+    let .Some(s) = trimmed(v) else { return .None }
+    if name_text(s, 128, "._-") { return .Some(s) }
+    .None
+}
+
+priv fn valid_provider_patch(raw: std.json.Value) -> bool {
+    for key in keys_of(raw) {
+        if key != "apiKey" && key != "model" && key != "voice" { return false }
+    }
+    if field(raw, "apiKey") is .Some(v) && !v.is_null() && !valid_api_key(v) { return false }
+    if field(raw, "model") is .Some(v) && !v.is_null() && valid_model(v) is .None { return false }
+    if field(raw, "voice") is .Some(v) && !v.is_null() && valid_voice(v) is .None { return false }
+    true
+}
+
+/// `assertVoiceConversationPatch`.
+pub fn check_voice_conversation_patch(patch: std.json.Value) fails { Failure } {
+    let .Some(vc) = field(patch, "voiceConversation") else { return }
+    if vc.is_null() { return }
+    let valid = vc.is_object()
+    for key in keys_of(vc) {
+        let entry = at(vc, key)
+        if (key != "geminiLive" && key != "openaiRealtime") || (!entry.is_null() && !(entry.is_object() && valid_provider_patch(entry))) {
+            valid = false
+        }
+    }
+    if !valid { fail .Invalid("Invalid voice conversation settings patch") }
+}
+
+priv fn conversation_mode(doc: std.json.Value) -> Option<std.json.Value> {
+    field(at(at(doc, "ui"), "settings"), "newConversationPermissions")
+}
+
+/// `checkConversationDefault`.
+pub fn check_conversation_default(before: std.json.Value, after: std.json.Value) fails { Failure } {
+    let next = conversation_mode(after)
+    if same_opt(next, conversation_mode(before)) { return }
+    let .Some(mode) = next else { return }
+    let text = mode.as_str() ?? ""
+    if text != "autonomous" && text != "supervised" { fail .Invalid("Invalid new conversation permissions") }
+}
+
+priv fn public_provider(vc: std.json.Value, name: str, secrets: Vec<str>) -> std.json.Value {
+    let out = obj()
+    let raw = at(vc, name)
+    if !raw.is_object() {
+        put(mut out, "hasApiKey", jbool(false))
+        return out
+    }
+    put(mut out, "hasApiKey", jbool(!(trimmed(at(raw, "apiKey")) ?? "").is_empty()))
+    if valid_model(at(raw, "model")) is .Some(model) && !secrets.contains(model) { put(mut out, "model", jstr(model)) }
+    if valid_voice(at(raw, "voice")) is .Some(voice) && valid_provider_patch(raw) && !secrets.contains(voice) {
+        put(mut out, "voice", jstr(voice))
+    }
+    out
+}
+
+priv fn hide_key(mut owner: std.json.Value) {
+    let key = text_of(owner, "apiKey") ?? ""
+    remove(mut owner, "apiKey")
+    put(mut owner, "hasApiKey", jbool(!js_trim(key).is_empty()))
+}
+
+/// `sanitizeServerOwner`: speech, voiceConversation and soundProviders keys become `hasApiKey`.
+pub fn sanitize_server(server: std.json.Value) -> std.json.Value {
+    let out = owner(server)
+    let vc = at(out, "voiceConversation")
+    if vc.is_object() {
+        let secrets: Vec<str> = []
+        for name in ["geminiLive", "openaiRealtime"] {
+            if trimmed(at(at(vc, name), "apiKey")) is .Some(key) { secrets.push(key) }
+        }
+        let public = obj()
+        put(mut public, "geminiLive", public_provider(vc, "geminiLive", secrets))
+        put(mut public, "openaiRealtime", public_provider(vc, "openaiRealtime", secrets))
+        put(mut out, "voiceConversation", public)
+    } else {
+        remove(mut out, "voiceConversation")
+    }
+    let providers = at(out, "soundProviders")
+    if providers.is_object() {
+        let public = obj()
+        for id in keys_of(providers) {
+            let entry = at(providers, id)
+            if entry.is_object() {
+                hide_key(mut entry)
+                put(mut public, id, entry)
+            }
+        }
+        put(mut out, "soundProviders", public)
+    } else {
+        remove(mut out, "soundProviders")
+    }
+    let speech = at(out, "speech")
+    if !speech.is_object() {
+        remove(mut out, "speech")
+        return out
+    }
+    hide_key(mut speech)
+    for direction in ["stt", "tts"] {
+        let sub = at(speech, direction)
+        if sub.is_object() {
+            hide_key(mut sub)
+            put(mut speech, direction, sub)
+        } else {
+            remove(mut speech, direction)
+        }
+    }
+    put(mut out, "speech", speech)
+    out
+}
+
+/// The public form of a saved owner.
+pub fn sanitized(name: str, value: std.json.Value) -> std.json.Value {
+    if name == "server" && value.is_object() { sanitize_server(value) } else { value.clone() }
+}
+
+/// `server.serverId` is the installation's identity, checked against the whole document for remote
+/// writes.
+pub fn check_host_only(before: std.json.Value, after: std.json.Value) fails { Failure } {
+    if !same_opt(field(at(before, "server"), "serverId"), field(at(after, "server"), "serverId")) { fail .HostOnly }
+}
+
+priv fn url_of(o: std.json.Value) -> std.json.Value {
+    let v = at(o, "baseUrl")
+    if v.is_null() { jstr("") } else { v }
+}
+
+priv fn unpaired(patch: std.json.Value, current: std.json.Value) -> bool {
+    let next = url_of(patch)
+    let before = url_of(current)
+    let moved = !same(next, before)
+        && !(next.as_str() is .Some(a) && before.as_str() is .Some(b) && same_url(a, b))
+    has(patch, "baseUrl") && !has(patch, "apiKey") && moved
+}
+
+/// `enforceSpeechCredentialPairing`: a changed base URL saved without its key clears the stored key.
+pub fn speech_pairing(patch: std.json.Value, current: std.json.Value) -> std.json.Value {
+    let out = patch.clone()
+    let speech = at(out, "speech")
+    if !speech.is_object() { return out }
+    let saved = at(current, "speech")
+    if unpaired(speech, saved) { put(mut speech, "apiKey", .Null) }
+    for direction in ["stt", "tts"] {
+        let fields = at(speech, direction)
+        if fields.is_object() && has(fields, "baseUrl") && !has(fields, "apiKey") && unpaired(fields, at(saved, direction)) {
+            put(mut fields, "apiKey", .Null)
+            put(mut speech, direction, fields)
+        }
+    }
+    put(mut out, "speech", speech)
+    out
+}

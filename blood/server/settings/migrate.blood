@@ -1,0 +1,338 @@
+/// Startup migration of the settings files shared with the Rust server: the legacy JSON file and the
+/// pre-owner YAML layout become the current owners. Every replaced file is backed up first.
+namespace cn.server.settings
+
+priv struct Source {
+    text: Option<str>,
+    doc: std.json.Value,
+}
+
+priv struct Plan {
+    config: Option<(Source, std.json.Value)>,
+    state: Option<(Source, std.json.Value)>,
+    json: Option<str>,
+}
+
+pub fn migrate_layout(location: Location) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    if read_plan(location)? is .None { return }
+    ensure_parent(host_join(location.base, "settings-layout.lock"))?
+    let fd = try {
+        open_private(host_join(location.base, "settings-layout.lock"), .ReadWriteCreate)?
+    } catch { e => fail io_failure(e) }
+    let locked: Option<std.sys.IoError> = try {
+        std.sys.Fs.lock(fd, .Exclusive)?
+        .None
+    } catch {
+        e => .Some(e)
+    }
+    let lock = WriteLock { fd }
+    defer lock.release()
+    if locked is .Some(e) { fail io_failure(e) }
+    if read_plan(location)? is .Some(plan) { commit(move plan, location)? }
+}
+
+priv fn read_source_file(path: str) -> Option<str> needs { std.sys.Fs } fails { Failure } {
+    let kind: Option<std.sys.FileKind> = try {
+        .Some(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind)
+    } catch {
+        _ => .None
+    }
+    if kind is .Some(found) && found != .File { fail .Invalid("Expected a regular settings file") }
+    read_source(path)?
+}
+
+priv fn read_yaml_source(path: str) -> Source needs { std.sys.Fs } fails { Failure } {
+    let text = read_source_file(path)?
+    let doc = if text is .Some(found) {
+        try { parse_yaml(found, true)? } catch { BadYaml {} => fail .Invalid("Invalid YAML settings") }
+    } else {
+        obj()
+    }
+    Source { text, doc }
+}
+
+priv fn has_legacy_config(config: std.json.Value) -> bool {
+    has(config, "preferences") || has(config, "theme") || has(config, "recentFolders") || has(config, "opencodeBinaries")
+}
+
+priv fn legacy_document(text: str) -> std.json.Value fails { Failure } {
+    let doc = std.json.Value.parse(text) ?? .Null
+    if !doc.is_object() { fail .Invalid("Invalid legacy JSON settings") }
+    doc
+}
+
+/// A previous launch may have published YAML before it could retire the JSON input.
+priv fn published_json(location: Location, yaml: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let .Some(yaml) = yaml else { return .None }
+    let receipt = try { read_source_file(archive_receipt(location))? } catch { _ => .None }
+    let .Some(receipt) = receipt else { return .None }
+    let path = location.legacy_json.clone()
+    let text = try { read_source_file(path)? } catch { _ => .None }
+    let .Some(text) = text else { return .None }
+    if receipt != archive_key(location, text, yaml) { return .None }
+    for file in backup_paths(path, text) {
+        if backup_matches(file, text) { return .Some(text.clone()) }
+    }
+    .None
+}
+
+priv fn read_plan(location: Location) -> Option<Plan> needs { std.sys.Fs } fails { Failure } {
+    let config: Option<Source> = try read_yaml_source(location.config)
+    let json: Option<str> = .None
+    if config is .Some(found) && found.text is .None { json = read_source_file(location.legacy_json)? }
+    let legacy_config: Option<std.json.Value> = .None
+    if json is .Some(text) {
+        legacy_config = .Some(legacy_document(text)?)
+    } else if config is .Some(found) && has_legacy_config(found.doc) {
+        legacy_config = .Some(found.doc.clone())
+    }
+    if json is .None {
+        let yaml: Option<str> = if config is .Some(found) { found.text.clone() } else { .None }
+        json = published_json(location, yaml)
+    }
+    let state: Option<Source> = try read_yaml_source(location.state)
+    let legacy_state = state is .Some(found) && has(found.doc, "recentFolders")
+    if legacy_config is .None && !legacy_state {
+        if json is .None { return .None }
+        return .Some(Plan { config: .None, state: .None, json })
+    }
+    // Refused here, with the reading error, rather than above: a JSON cleanup needs neither file.
+    let state: Source = if move state is .Some(found) { found } else { read_yaml_source(location.state)? }
+    let next_state = state.doc.clone()
+    let recent = field(next_state, "recentFolders")
+    remove(mut next_state, "recentFolders")
+    if legacy_state { archive_unknown(mut next_state) }
+    let next_config: Option<(Source, std.json.Value)> = .None
+    if move legacy_config is .Some(legacy) {
+        let source: Source = if move config is .Some(found) { found } else { read_yaml_source(location.config)? }
+        let converted = convert_config(move legacy, mut next_state, move recent)?
+        next_config = .Some((source, converted))
+    } else if move recent is .Some(value) && value.is_array() {
+        let values = obj()
+        put(mut values, "recentFolders", move value)
+        fill_section(mut next_state, ["ui"], move values)?
+    }
+    let changed_state: Option<(Source, std.json.Value)> = .None
+    if !same(next_state, state.doc) { changed_state = .Some((move state, move next_state)) }
+    .Some(Plan { config: move next_config, state: move changed_state, json: move json })
+}
+
+priv fn commit(move plan: Plan, location: Location) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let Plan { config, state, json } = plan
+    if json is .Some(text) {
+        check_source(location.legacy_json, .Some(text.clone()))?
+        backup(location.legacy_json, text)?
+    }
+    if config is .Some(planned) { check_source(location.config, planned.0.text.clone())? }
+    // Keep the legacy config available for a retry until the state it supplies is on disk.
+    if state is .Some(planned) { replace_source(planned.0, location.state, planned.1, .None, location)? }
+    if config is .Some(planned) { replace_source(planned.0, location.config, planned.1, json.clone(), location)? }
+    if json is .Some(text) {
+        check_source(location.legacy_json, .Some(text.clone()))?
+        let .Some(yaml) = read_source_file(location.config)? else {
+            fail .Invalid("Migrated YAML settings disappeared")
+        }
+        check_source(archive_receipt(location), .Some(archive_key(location, text, yaml)))?
+        try { std.sys.Fs.remove(location.legacy_json)? } catch { e => fail io_failure(e) }
+        try { std.sys.Fs.remove(archive_receipt(location))? } catch { _ => () }
+    }
+}
+
+/// Publishes `doc` over the file `source` was read from, after backing it up. With `json`, the
+/// receipt that lets a later launch retire that legacy file is recorded first.
+priv fn replace_source(source: Source, path: str, doc: std.json.Value, json: Option<str>, location: Location)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let lock = lock_for_write(path)?
+    defer lock.release()
+    check_source(path, source.text.clone())?
+    if source.text is .Some(text) { backup(path, text)? }
+    let target = destination(path)?
+    let text = render(target, doc)
+    if json is .Some(found) {
+        check_source(location.legacy_json, .Some(found.clone()))?
+        publish_file(archive_receipt(location), archive_key(location, found, text))?
+    }
+    check_source(path, source.text.clone())?
+    publish_file(target, text)?
+}
+
+priv fn check_source(path: str, expected: Option<str>) needs { std.sys.Fs } fails { Failure } {
+    if read_source_file(path)? != expected { fail .Invalid("Settings changed during startup migration") }
+}
+
+pub fn archive_receipt(location: Location) -> str { "${location.config}.legacy-json-archive" }
+
+priv fn digest(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) }
+
+priv fn archive_key(location: Location, json: str, yaml: str) -> str {
+    "${digest(location.legacy_json)}\n${digest(json)}\n${digest(yaml)}\n"
+}
+
+pub fn record_archive(location: Location, json: str, yaml: str) needs { std.sys.Fs } fails { Failure } {
+    publish_file(archive_receipt(location), archive_key(location, json, yaml))?
+}
+
+pub fn backup_paths(path: str, text: str) -> Vec<str> { ["$path.bak", "$path.bak.${digest(text)}"] }
+
+priv fn backup_matches(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.stat(path)?.kind is .File && std.sys.Fs.read_text(path)? == text
+    } catch {
+        _ => false
+    }
+}
+
+/// `<path>.bak`, else `<path>.bak.<sha256>`: an existing different backup is never replaced.
+pub fn backup(path: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { Failure } {
+    let paths = backup_paths(path, text)
+    for file in paths {
+        if backup_matches(file, text) { return }
+    }
+    let staged = "$path.${uuid4()?}.migration-backup.tmp"
+    let written: Option<std.sys.IoError> = try {
+        let fd = open_private(staged, .CreateNew)?
+        let failed: Option<std.sys.IoError> = try {
+            std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+            std.sys.Fs.sync(fd, .Stable)?
+            .None
+        } catch {
+            e => .Some(e)
+        }
+        std.sys.Fs.close_quiet(move fd)
+        failed
+    } catch {
+        e => .Some(e)
+    }
+    if written is .Some(e) {
+        try { std.sys.Fs.remove(staged)? } catch { _ => () }
+        fail io_failure(e)
+    }
+    let kept = false
+    let failed: Option<std.sys.IoError> = .None
+    for file in paths {
+        try {
+            std.sys.Fs.link_os(std.path.OsPath.from_str(staged), std.path.OsPath.from_str(file))?
+            kept = true
+        } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .Exists) { failed = .Some(std.sys.io(kind, path)) }
+                else if backup_matches(file, text) { kept = true }
+            }
+        }
+        if kept || failed is .Some(_) { break }
+    }
+    try { std.sys.Fs.remove(staged)? } catch { _ => () }
+    if failed is .Some(e) { fail io_failure(e) }
+    if !kept { fail .Invalid("Conflicting settings backups") }
+}
+
+priv fn convert_config(move config: std.json.Value, mut state: std.json.Value, move recent: Option<std.json.Value>)
+    -> std.json.Value fails { Failure } {
+    let preferences: std.json.Value = obj()
+    if field(config, "preferences") is .Some(found) {
+        if !found.is_object() { fail .Invalid("Invalid legacy preferences") }
+        preferences = found
+    }
+    let theme: Option<std.json.Value> = .None
+    if field(config, "theme") is .Some(v) && v.is_str() { theme = .Some(v.clone()) }
+    let folders: Option<std.json.Value> = if move recent is .Some(v) && !v.is_null() { .Some(v) }
+        else { field(config, "recentFolders") }
+    let binaries = field(config, "opencodeBinaries")
+    for key in ["preferences", "theme", "recentFolders", "opencodeBinaries"] { remove(mut config, key) }
+    archive_unknown(mut config)
+
+    let server = obj()
+    if field(preferences, "environmentVariables") is .Some(legacy_env) {
+        remove(mut preferences, "environmentVariables")
+        let modern = at(at(config, "server"), "environmentVariables")
+        if modern.is_object() && legacy_env.is_object() {
+            let names: Set<str> = Set.new()
+            for name in keys_of(modern) { let _ = names.insert(env_name(name)) }
+            for name in keys_of(legacy_env) {
+                if !names.contains(env_name(name)) { put(mut modern, name, at(legacy_env, name)) }
+            }
+            let owner_server = at(config, "server")
+            put(mut owner_server, "environmentVariables", move modern)
+            put(mut config, "server", move owner_server)
+        } else {
+            // The admission reader remains responsible for validating the migrated value.
+            put(mut server, "environmentVariables", move legacy_env)
+        }
+    }
+    for (old, new) in [("listeningMode", "listeningMode"), ("logLevel", "logLevel"), ("lastUsedBinary", "opencodeBinary")] {
+        if field(preferences, old) is .Some(value) {
+            remove(mut preferences, old)
+            if value.is_str() { put(mut server, new, move value) }
+        }
+    }
+    fill_section(mut config, ["server"], move server)?
+    let looks = obj()
+    if move theme is .Some(v) { put(mut looks, "theme", move v) }
+    fill_section(mut config, ["ui"], move looks)?
+
+    let models = obj()
+    for (old, new, is_map) in [
+        ("modelRecents", "recents", false),
+        ("modelFavorites", "favorites", false),
+        ("modelThinkingSelections", "thinkingSelections", true),
+    ] {
+        if field(preferences, old) is .Some(value) {
+            remove(mut preferences, old)
+            if (is_map && value.is_object()) || (!is_map && value.is_array()) { put(mut models, new, move value) }
+        }
+    }
+    fill_section(mut state, ["ui", "models"], move models)?
+    fill_section(mut config, ["ui", "settings"], move preferences)?
+    let kept = obj()
+    if move folders is .Some(v) && v.is_array() { put(mut kept, "recentFolders", move v) }
+    if move binaries is .Some(v) && v.is_array() { put(mut kept, "opencodeBinaries", move v) }
+    fill_section(mut state, ["ui"], move kept)?
+    move config
+}
+
+/// Environment names compare without case on Windows.
+priv fn env_name(name: str) -> str {
+    if std.path.host_flavor() is .Windows { std.text.ascii_upper_str(name) } else { name.clone() }
+}
+
+/// A document without any known owner moves whole under `legacy.unknown`; in a mixed layout the
+/// existing owners (including feature-specific ones) stay in place.
+priv fn archive_unknown(mut doc: std.json.Value) {
+    for key in ["ui", "server", "app", "legacy", "sessionFavorites", "sessionPermissionBlocks"] {
+        if has(doc, key) { return }
+    }
+    if doc.len() == 0 { return }
+    let legacy = obj()
+    put(mut legacy, "unknown", doc.clone())
+    let out = obj()
+    put(mut out, "legacy", move legacy)
+    doc = move out
+}
+
+/// Adds `values` under `path`, keeping every value already there.
+priv fn fill_section(mut doc: std.json.Value, path: Vec<str>, move values: std.json.Value) fails { Failure } {
+    if values.len() == 0 { return }
+    doc = filled(doc, path, 0, values)?
+}
+
+priv fn filled(doc: std.json.Value, path: Vec<str>, depth: u64, values: std.json.Value) -> std.json.Value
+    fails { Failure } {
+    if !doc.is_object() { fail .Invalid("Cannot migrate into a non-mapping settings owner") }
+    if depth == path.len() { return fill_missing(doc, values) }
+    let child = field(doc, path[depth]) ?? obj()
+    let out = doc.clone()
+    put(mut out, path[depth], filled(child, path, depth + 1, values)?)
+    out
+}
+
+priv fn fill_missing(doc: std.json.Value, values: std.json.Value) -> std.json.Value {
+    let out = doc.clone()
+    for key in keys_of(values) {
+        if !has(out, key) {
+            put(mut out, key, at(values, key))
+        } else if at(out, key).is_object() && at(values, key).is_object() {
+            put(mut out, key, fill_missing(at(out, key), at(values, key)))
+        }
+    }
+    out
+}

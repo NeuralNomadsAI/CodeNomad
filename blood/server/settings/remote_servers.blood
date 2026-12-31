@@ -1,0 +1,49 @@
+/// Multi-backend settings predicates and server-profile TLS pin preservation checks.
+namespace cn.server.settings
+
+/// The canonical `scheme://host[:port]/` of a bare HTTP(S) origin, without credentials or wildcards.
+pub fn normalize_origin(raw: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(raw)
+    let skip: u64 = if lower.starts_with("http://") { 7 } else if lower.starts_with("https://") { 8 } else { return .None }
+    let rest = "${raw[skip..raw.len()]}"
+    let authority: str = if rest.ends_with("/") { "${rest[0..rest.len() - 1]}" } else { rest.clone() }
+    if authority.is_empty() { return .None }
+    for c in authority.chars() {
+        let u: u32 = c
+        if u == '/' || u == '?' || u == '#' || u == '\\' || u == '@' || std.text.is_whitespace(c) { return .None }
+    }
+    let url = try { std.url.parse(raw)? } catch { _ => return .None }
+    if url.host.is_empty() || url.host.contains("*") { return .None }
+    .Some(url.text.clone())
+}
+
+pub fn multi_backend_enabled(s: Settings) -> bool needs { std.sys.Fs } {
+    let ui = try { s.raw_config_owner("ui")? } catch { _ => return false }
+    let .Some(value) = field(at(ui, "settings"), "multiBackend") else { return true }
+    value.as_bool() ?? false
+}
+
+/// Profile declarations may keep a pin at its origin, or remove the declaration. Only a verified
+/// pairing may install a pin or change one at the same origin.
+pub fn profile_pins_preserved(before: std.json.Value, after: std.json.Value) -> bool {
+    let old: Map<str, std.json.Value> = Map.new()
+    for row in items_of(before) {
+        if text_of(row, "id") is .Some(id) { old.insert(id, row.clone()) }
+    }
+    for row in items_of(after) {
+        let prior: Option<std.json.Value> = if text_of(row, "id") is .Some(id) { old.lookup(id) } else { .None }
+        let same_origin = prior is .Some(p)
+            && origin_of(p) == origin_of(row)
+        if same_origin {
+            if !same(at(prior ?? .Null, "tlsPin"), at(row, "tlsPin")) { return false }
+        } else if !at(row, "tlsPin").is_null() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn origin_of(row: std.json.Value) -> str {
+    if text_of(row, "baseUrl") is .Some(url) { return normalize_origin(url) ?? "" }
+    ""
+}

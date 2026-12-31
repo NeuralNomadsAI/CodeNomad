@@ -1,0 +1,260 @@
+/// Patch shaping: legacy transcript and notification defaults, the secure environment mask and the
+/// `null`s of new objects.
+namespace cn.server.settings
+
+priv fn configurable_tools() -> Vec<str> {
+    ["bash", "read", "write", "edit", "patch", "webfetch", "websearch", "glob", "grep", "task", "execute", "skill",
+        "question", "invalid", "other"]
+}
+
+priv fn one_of(v: std.json.Value, a: str, b: str, c: str) -> bool {
+    let s = v.as_str() ?? ""
+    !s.is_empty() && (s == a || s == b || s == c)
+}
+priv fn expansion(v: std.json.Value) -> bool { one_of(v, "collapsed", "expanded", "expanded") }
+priv fn visibility(v: std.json.Value) -> bool { one_of(v, "hidden", "collapsed", "expanded") }
+
+priv fn tool_default(preset: str, tool: str, base_tools: std.json.Value, base_output: str) -> str {
+    let other: str = if visibility(at(base_tools, "other")) { text_of(base_tools, "other") ?? "" } else { "" }
+    match preset {
+        "nothing" => "hidden",
+        "everything" => "expanded",
+        "minimal" => "collapsed",
+        "detailed" => {
+            if tool == "read" || tool == "skill" || tool == "invalid" { "collapsed" }
+            else if other.is_empty() { "expanded" }
+            else { other }
+        }
+        "custom" => {
+            if !other.is_empty() { other } else if base_output == "collapsed" { "collapsed" } else { "expanded" }
+        }
+        _ => {
+            if tool == "bash" || tool == "write" || tool == "edit" || tool == "patch" || tool == "task" || tool == "execute"
+                || tool == "question" {
+                "expanded"
+            } else {
+                "collapsed"
+            }
+        }
+    }
+}
+
+/// (tool groups, usage metrics) of a preset that never wrote them.
+priv fn preset_fallbacks(preset: str) -> (str, str) {
+    let groups: str = if preset == "everything" { "expanded" } else { "collapsed" }
+    let usage: str = if preset == "everything" || preset == "custom" || preset == "detailed" { "expanded" } else { "collapsed" }
+    (groups, usage)
+}
+
+/// Drops `null` members of objects the document does not have yet, at every depth.
+priv fn strip_nulls(base: Option<std.json.Value>, patch: std.json.Value) -> std.json.Value {
+    let out = obj()
+    let existing = base is .Some(_)
+    let before: std.json.Value = base ?? .Null
+    for key in keys_of(patch) {
+        let value = at(patch, key)
+        if !existing && value.is_null() { continue }
+        if value.is_object() {
+            let child = at(before, key)
+            put(mut out, key, strip_nulls(if child.is_object() { .Some(child) } else { .None }, value))
+        } else {
+            put(mut out, key, value)
+        }
+    }
+    out
+}
+
+priv fn base_of(before: std.json.Value) -> Option<std.json.Value> {
+    if before.is_object() { .Some(before.clone()) } else { .None }
+}
+
+pub fn strip_new_object_nulls(before: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    if !patch.is_object() { return patch.clone() }
+    strip_nulls(base_of(before), patch)
+}
+
+priv fn env_key_eq(a: str, b: str) -> bool { std.text.eq_fold(a, b) }
+
+/// UTF-16 code unit order, as JavaScript sorts.
+priv fn utf16_key(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        let u: u32 = c
+        // Surrogate pairs sort below U+E000..U+FFFF.
+        let rank = if u >= 0x10000 { "1" } else if u >= 0xE000 { "2" } else { "0" }
+        out.push(rank)
+        out.push_scalar(u)
+    }
+    out
+}
+
+pub fn apply_secure_env_vars_mask(before: std.json.Value, patch: std.json.Value) -> std.json.Value fails { Failure } {
+    if !patch.is_object() { return patch.clone() }
+    let next = patch.clone()
+    if field(patch, "secureEnvVarsMask") is .Some(mask) {
+        if !mask.is_object() { fail .Invalid("Invalid secureEnvVarsMask") }
+        for name in keys_of(mask) {
+            if !at(mask, name).is_bool() { fail .Invalid("Invalid secureEnvVarsMask") }
+        }
+        remove(mut next, "secureEnvVarsMask")
+        let surviving: Set<str> = Set.new()
+        let saved_env = at(before, "environmentVariables")
+        for key in keys_of(saved_env) {
+            if !at(saved_env, key).is_null() { let _ = surviving.insert(key.clone()) }
+        }
+        let deleted: Set<str> = Set.new()
+        if field(patch, "environmentVariables") is .Some(env) {
+            if env.is_null() {
+                for key in surviving.items_view() { let _ = deleted.insert(key.clone()) }
+                surviving = Set.new()
+            } else {
+                for key in keys_of(env) {
+                    if at(env, key).is_null() {
+                        let _ = surviving.remove(key)
+                        let _ = deleted.insert(key.clone())
+                    } else {
+                        let _ = surviving.insert(key.clone())
+                    }
+                }
+            }
+        }
+        let masked: Vec<str> = []
+        let requested = field(patch, "secureEnvVars")
+        if !(requested is .Some(v) && v.is_null()) {
+            let source = if requested is .Some(v) && v.is_array() { v } else { at(before, "secureEnvVars") }
+            for item in items_of(source) {
+                if item.as_str() is .Some(s) { masked.push(s) }
+            }
+        }
+        let names = keys_of(mask)
+        names.sort_by { a, b => std.text.cmp(utf16_key(a), utf16_key(b)) }
+        for name in names {
+            if at(mask, name).as_bool() ?? false { continue }
+            // Deleting one POSIX case-variant must not unmask a surviving sibling with another casing.
+            if deleted.contains(name) {
+                let sibling = false
+                for key in surviving.items_view() {
+                    if key != name && env_key_eq(key, name) { sibling = true }
+                }
+                if sibling { continue }
+            }
+            masked.retain { existing => !env_key_eq(existing, name) }
+        }
+        for name in names {
+            if !(at(mask, name).as_bool() ?? false) { continue }
+            masked.retain { existing => !env_key_eq(existing, name) }
+            masked.push(name.clone())
+        }
+        put(mut next, "secureEnvVars", jstrs(masked))
+    }
+    strip_nulls(base_of(before), next)
+}
+
+priv fn seed_notification_routing(base: std.json.Value, routing: std.json.Value) -> std.json.Value {
+    let off = json("false")
+    let os_enabled = !same(at(base, "osNotificationsEnabled"), off)
+    let notify_input = !same(at(base, "notifyOnNeedsInput"), off)
+    let notify_idle = !same(at(base, "notifyOnIdle"), off)
+    let seeded = obj()
+    for category in ["needsInput", "sessionDone", "directMessages", "updates", "files", "projects", "sessions", "opencode",
+        "copy", "settings"] {
+        let requested = field(routing, category)
+        if requested is .Some(v) && v.is_null() { continue }
+        let row = owner(requested ?? .Null)
+        let screen = category != "needsInput" && category != "sessionDone" && category != "directMessages"
+        let history = category == "updates" || category == "files" || category == "projects" || category == "opencode"
+        let system = (category == "needsInput" || category == "sessionDone" || category == "directMessages" || category == "updates")
+            && os_enabled
+            && (category != "needsInput" || notify_input)
+            && (category != "sessionDone" || notify_idle)
+        if !has(row, "screen") { put(mut row, "screen", jbool(screen)) }
+        if !has(row, "history") { put(mut row, "history", jbool(history)) }
+        if !has(row, "system") { put(mut row, "system", jbool(system)) }
+        put(mut seeded, category, row)
+    }
+    for key in keys_of(routing) {
+        if !has(seeded, key) { put(mut seeded, key, at(routing, key)) }
+    }
+    seeded
+}
+
+/// `preserveLegacyTranscriptDefaults`: a partial patch keeps what the old preset displayed.
+pub fn preserve_legacy_transcript_defaults(before: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    if !patch.is_object() { return patch.clone() }
+    let changes = at(patch, "settings")
+    if !changes.is_object() { return strip_nulls(base_of(before), patch) }
+    let base = at(before, "settings")
+    let base_defaults = at(base, "toolCallExpansionDefaults")
+    let base_tools = at(base_defaults, "tools")
+    let preset = text_of(base_defaults, "preset") ?? ""
+    let (inherited_groups, inherited_usage) = preset_fallbacks(preset)
+    let (custom_groups, custom_usage) = preset_fallbacks("custom")
+    let next = changes.clone()
+
+    if (field(changes, "showUsageMetrics") is .Some(v) && !(v.as_bool() ?? true)) && !has(changes, "usageMetricsExpansion")
+        && !expansion(at(base, "usageMetricsExpansion")) {
+        put(mut next, "usageMetricsExpansion", jstr(inherited_usage))
+    }
+
+    let patch_defaults = at(changes, "toolCallExpansionDefaults")
+    if patch_defaults.is_object() && (text_of(patch_defaults, "preset") ?? "") == "custom" {
+        let defaults = patch_defaults.clone()
+        let defaults_modified = false
+        for (key, inherited, custom, allow_hidden) in [
+            ("toolGroupVisibility", inherited_groups, custom_groups, true),
+            ("usageMetricsExpansion", inherited_usage, custom_usage, false),
+        ] {
+            if inherited == custom || has(changes, key) || has(next, key) { continue }
+            let saved = at(base, key)
+            if expansion(saved) || (allow_hidden && (saved.as_str() ?? "") == "hidden") { continue }
+            put(mut next, key, jstr(inherited))
+        }
+        let patch_tools = at(patch_defaults, "tools")
+        let explicit_non_object_tools = has(patch_defaults, "tools") && !patch_tools.is_object()
+        let touches_custom = patch_tools.is_object() || has(changes, "showThinkingBlocks")
+            || has(changes, "thinkingBlocksExpansion") || has(patch_defaults, "thinking")
+        if touches_custom && !has(patch_defaults, "thinking") && !expansion(at(base_defaults, "thinking")) {
+            let source = if has(changes, "thinkingBlocksExpansion") { at(changes, "thinkingBlocksExpansion") }
+                else { at(base, "thinkingBlocksExpansion") }
+            let legacy: str = if expansion(source) { source.as_str() ?? "collapsed" } else { "collapsed" }
+            put(mut defaults, "thinking", jstr(legacy))
+            defaults_modified = true
+        }
+        let base_output = text_of(base, "toolOutputExpansion") ?? ""
+        let other_source = if has(patch_tools, "other") { at(patch_tools, "other") } else { at(base_tools, "other") }
+        let next_other: str = if visibility(other_source) { other_source.as_str() ?? "" } else { "" }
+        let output_source = field(changes, "toolOutputExpansion") ?? at(base, "toolOutputExpansion")
+        let next_output: str = if expansion(output_source) { output_source.as_str() ?? "" } else { "" }
+        let fallback: str = if !next_other.is_empty() { next_other }
+            else if !next_output.is_empty() { next_output }
+            else { "expanded" }
+        let changes_any_tool = false
+        for tool in configurable_tools() {
+            if !has(patch_tools, tool) && !visibility(at(base_tools, tool))
+                && tool_default(preset, tool, base_tools, base_output) != fallback {
+                changes_any_tool = true
+            }
+        }
+        if !explicit_non_object_tools && ((preset != "custom" && touches_custom) || changes_any_tool) {
+            let tools = owner(patch_tools)
+            let added = false
+            for tool in configurable_tools() {
+                if has(patch_tools, tool) || visibility(at(base_tools, tool)) { continue }
+                put(mut tools, tool, jstr(tool_default(preset, tool, base_tools, base_output)))
+                added = true
+            }
+            if added {
+                put(mut defaults, "tools", tools)
+                defaults_modified = true
+            }
+        }
+        if defaults_modified { put(mut next, "toolCallExpansionDefaults", defaults) }
+    }
+    let routing = at(changes, "notificationRouting")
+    if routing.is_object() && !at(base, "notificationRouting").is_object() {
+        put(mut next, "notificationRouting", seed_notification_routing(base, routing))
+    }
+    let out = patch.clone()
+    put(mut out, "settings", next)
+    strip_nulls(base_of(before), out)
+}

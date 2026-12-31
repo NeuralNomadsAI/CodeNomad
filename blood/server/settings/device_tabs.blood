@@ -1,0 +1,99 @@
+/// Each browser document updates one slot in the pairing's atomic UI-state merge.
+namespace cn.server.settings
+
+/// Browser documents may outnumber simultaneous SSE connections: as many nonempty publishers as
+/// tabs in a CodeNomad window.
+priv const MAX_WINDOWS: u64 = 32
+
+priv fn page_id(id: str) -> bool {
+    if id.len() != 37 || !id.starts_with("rune-") { return false }
+    for i in 5..37u64 {
+        if std.enc.hex_nibble(id.byte(i)) is .None { return false }
+    }
+    true
+}
+
+priv fn closed(window: std.json.Value) -> bool {
+    if field(window, "closed") is .Some(v) { return v.as_bool() ?? false }
+    false
+}
+
+/// Checks a browser's `windows` patch and stamps each row with `now_ms`.
+pub fn admit_window(mut snapshot: std.json.Value, now_ms: u64) -> bool {
+    let .Some(windows) = field(snapshot, "windows") else { return true }
+    if !windows.is_object() || windows.len() < 1 || windows.len() > MAX_WINDOWS + 1 { return false }
+    let open_rows: u64 = 0
+    for id in keys_of(windows) {
+        if !closed(at(windows, id)) { open_rows += 1 }
+    }
+    if open_rows > 1 { return false }
+    for id in keys_of(windows) {
+        let window = at(windows, id)
+        if !page_id(id) || !at(window, "open").is_array() { return false }
+        if field(window, "partition") is .Some(v) && !page_id(v.as_str() ?? "") { return false }
+        if has(window, "closed") && !closed(window) { return false }
+        put(mut window, "time", jint(now_ms))
+        put(mut windows, id, window)
+    }
+    put(mut snapshot, "windows", windows)
+    true
+}
+
+/// Rows newest first, ties by key descending.
+priv fn newest_first(rows: std.json.Value, marker: bool) -> Vec<str> {
+    let order: Vec<(f64, str)> = []
+    for key in keys_of(rows) {
+        let row = at(rows, key)
+        if closed(row) == marker { order.push((at(row, "time").as_f64() ?? 0.0, key.clone())) }
+    }
+    order.sort_by { a, b =>
+        if a.0 > b.0 { std.Ordering.Less } else if a.0 < b.0 { std.Ordering.Greater } else { std.text.cmp(b.1, a.1) }
+    }
+    let out: Vec<str> = []
+    for row in order { out.push(row.1.clone()) }
+    out
+}
+
+pub fn compact_windows(mut snapshot: std.json.Value) {
+    let windows = at(snapshot, "windows")
+    if !windows.is_object() { return }
+    for key in keys_of(windows) {
+        let row = at(windows, key)
+        if !closed(row) && at(row, "open").len() == 0 { remove(mut windows, key) }
+    }
+    // Keep a bounded set of departure markers: a PATCH still in flight at pagehide merges into the
+    // marker and cannot reopen the departed page.
+    for marker in [true, false] {
+        let keys = newest_first(windows, marker)
+        for i in MAX_WINDOWS..keys.len() { remove(mut windows, keys[i]) }
+    }
+    put(mut snapshot, "windows", windows)
+}
+
+/// The rows the caller reads: every open page's entries, plus its own capacity.
+pub fn combine_windows(mut snapshot: std.json.Value, own: bool) {
+    remove(mut snapshot, "trackedPages")
+    remove(mut snapshot, "windowCapacityAvailable")
+    let windows = at(snapshot, "windows")
+    remove(mut snapshot, "windows")
+    if !windows.is_object() { return }
+    let entries = obj()
+    let tracked = obj()
+    for id in keys_of(windows) {
+        let window = at(windows, id)
+        if closed(window) { continue }
+        if own { put(mut tracked, id, at(window, "partition")) }
+        for row in items_of(at(window, "open")) {
+            if text_of(row, "key") is .Some(key) { put(mut entries, key, row.clone()) }
+        }
+    }
+    if own {
+        put(mut snapshot, "windowCapacityAvailable", jbool(tracked.len() < MAX_WINDOWS))
+        put(mut snapshot, "trackedPages", tracked)
+    }
+    let keys = keys_of(entries)
+    keys.sort()
+    let open: Vec<std.json.Value> = []
+    for key in keys { open.push(at(entries, key)) }
+    put(mut snapshot, "open", jlist(open))
+}

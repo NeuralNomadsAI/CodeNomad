@@ -1,0 +1,29 @@
+/// Lexical desktop profile identity shared with the TypeScript host and native Mission proofs.
+namespace cn.server.settings
+
+/// The profile key of `config` (an absolute path), for the update `channel` (empty: `default`).
+/// `expected` is the identity the desktop host issued, which must name the same file.
+pub fn profile_key(windows: bool, config: str, channel: str, default: str, expected: Option<str>) -> Option<str> {
+    let flavor: std.path.PathFlavor = if windows { .Windows } else { .Posix }
+    let channel = std.text.ascii_lower_str(js_trim(channel))
+    if channel.is_empty() { channel = default.clone() }
+    if !std.text.is_ascii_alnum(channel.byte(0)) { return .None }
+    for i in 0..channel.len() {
+        let b = channel.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '.' || b == '_' || b == '-') { return .None }
+    }
+    if !std.path.is_abs_in(flavor, config) || config.contains("\0") { return .None }
+    let path = std.path.normalize_in(flavor, config)
+    let folded: str = path.clone()
+    if windows {
+        folded = ""
+        for c in path.replace("/", "\\").chars() { folded.push_char(std.text.lower_char(c)) }
+        path = path.replace("/", "\\")
+    }
+    let identity = folded.clone()
+    if expected is .Some(provided) {
+        if provided != folded && !(windows && provided == std.text.ascii_lower_str(path)) { return .None }
+        identity = provided.clone()
+    }
+    .Some(std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("$channel\0$identity"))))
+}

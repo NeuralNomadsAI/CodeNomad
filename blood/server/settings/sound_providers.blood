@@ -1,0 +1,402 @@
+/// Sound providers: `server.soundProviders`, chosen by `speech.sttProvider` and `ttsProvider`. The
+/// older `speech` and `voiceConversation` provider fields are converted into them: on each read
+/// while `soundProviders` is absent, then once and for all by the first save of a provider or a
+/// selection. A key only goes to the base URL it was saved with; the environment key only to the
+/// host-configured URL.
+namespace cn.server.settings
+
+pub const OPENAI: str = "openai"
+pub const GEMINI: str = "gemini"
+pub const OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+pub const DEFAULT_STT_MODEL: str = "gpt-transcribe"
+pub const DEFAULT_TTS_MODEL: str = "gpt-realtime-2.1-mini"
+pub const DEFAULT_TTS_VOICE: str = "alloy"
+/// A selection left by a removed provider: nothing is used until another is chosen.
+priv const NONE: str = "none"
+priv const INVALID: str = "Invalid sound provider settings patch"
+priv const OUTDATED: str = "These voice settings come from an older CodeNomad version. Update this app to change them."
+
+/// `OPENAI_API_KEY` and `OPENAI_BASE_URL`, empty read as unset.
+pub struct SpeechEnv {
+    pub api_key: Option<str> = .None,
+    pub base_url: Option<str> = .None,
+}
+
+@derive(Copy, Eq)
+pub enum KeyState {
+    Saved,
+    Environment,
+    Missing,
+}
+
+pub struct Provider {
+    pub id: str,
+    pub name: str,
+    /// Where the key goes; empty when the entry has no usable URL.
+    pub base_url: str,
+    pub key: Option<str>,
+    pub state: KeyState,
+    /// Absent: the provider does not offer that ability.
+    pub stt_model: Option<str>,
+    pub tts_model: Option<str>,
+    pub live_model: Option<str>,
+    /// The saved voices; absent, the service's default speaks.
+    pub tts_voice: Option<str>,
+    pub live_voice: Option<str>,
+}
+
+pub struct Registry {
+    pub providers: Vec<Provider>,
+    /// The selected ids.
+    pub stt: str,
+    pub tts: str,
+}
+
+pub fn Registry.load(env: SpeechEnv, server: std.json.Value) -> Registry {
+    let doc = converted(server, env.base_url)
+    let entries = at(doc, "soundProviders")
+    let ids: Vec<str> = [OPENAI.clone(), GEMINI.clone()]
+    for id in keys_of(entries) {
+        if at(entries, id).is_object() && valid_provider_id(id) && !builtin(id) { ids.push(id.clone()) }
+    }
+    let providers: Vec<Provider> = []
+    for id in ids { providers.push(provider(env, id, at(entries, id))) }
+    let speech = at(doc, "speech")
+    Registry {
+        providers,
+        stt: trimmed_text(at(speech, "sttProvider")) ?? OPENAI.clone(),
+        tts: trimmed_text(at(speech, "ttsProvider")) ?? OPENAI.clone(),
+    }
+}
+
+pub fn Registry.get(r: Registry, id: str) -> Option<view Provider> {
+    for i in 0..r.providers.len() {
+        if r.providers[i].id == id { return r.providers.get_view(i) }
+    }
+    .None
+}
+
+priv fn builtin(id: str) -> bool { id == OPENAI || id == GEMINI }
+
+priv fn or_model(value: Option<str>, id: str, default: str) -> Option<str> {
+    if id == GEMINI { return .None }
+    if value is .Some(v) { return .Some(v.clone()) }
+    if id == OPENAI { return .Some(default.clone()) }
+    .None
+}
+
+priv fn provider(env: SpeechEnv, id: str, entry: std.json.Value) -> Provider {
+    let base_url: str = if id == OPENAI {
+        OPENAI_BASE_URL.clone()
+    } else if id == GEMINI {
+        ""
+    } else {
+        let url = trimmed_text(at(entry, "baseUrl")) ?? ""
+        if canonical_base_url(url) is .Some(_) { url } else { "" }
+    }
+    let name: str = if id == OPENAI { "OpenAI" } else if id == GEMINI { "Gemini" }
+        else { trimmed_text(at(entry, "name")) ?? host_name(base_url) }
+    let saved = trimmed_text(at(entry, "apiKey"))
+    let environment: Option<str> = if saved is .None { env_key_for(env, base_url) } else { .None }
+    let state: KeyState = if saved is .Some(_) { .Saved } else if environment is .Some(_) { .Environment } else { .Missing }
+    // A compatible entry without a usable URL never gets a key anywhere.
+    let usable = builtin(id) || !base_url.is_empty()
+    let key: Option<str> = if !usable { .None } else if saved is .Some(k) { .Some(k.clone()) } else { environment }
+    let compatible = !builtin(id)
+    Provider {
+        id: id.clone(),
+        name,
+        key,
+        base_url,
+        state,
+        stt_model: or_model(trimmed_text(at(entry, "sttModel")), id, DEFAULT_STT_MODEL),
+        tts_model: or_model(trimmed_text(at(entry, "ttsModel")), id, DEFAULT_TTS_MODEL),
+        live_model: if compatible { .None } else { trimmed_text(at(entry, "liveModel")) },
+        tts_voice: trimmed_text(at(entry, "ttsVoice")),
+        live_voice: if compatible { .None } else { trimmed_text(at(entry, "liveVoice")) },
+    }
+}
+
+/// The member as an object, created when it is absent or something else.
+priv fn section(v: std.json.Value, key: str) -> std.json.Value { owner(at(v, key)) }
+
+/// `server` with its providers in the current form and no older provider field. `host_url` is the
+/// environment's base URL.
+pub fn converted(server: std.json.Value, host_url: Option<str>) -> std.json.Value {
+    let out = owner(server)
+    if !has(out, "soundProviders") {
+        let (providers, stt, tts) = from_older(server, host_url)
+        put(mut out, "soundProviders", providers)
+        let speech = section(out, "speech")
+        if !has(speech, "sttProvider") { put(mut speech, "sttProvider", jstr(stt)) }
+        if !has(speech, "ttsProvider") { put(mut speech, "ttsProvider", jstr(tts)) }
+        put(mut out, "speech", speech)
+    }
+    remove(mut out, "voiceConversation")
+    let speech = at(out, "speech")
+    if speech.is_object() {
+        for field in ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice", "stt", "tts", "separateProviders"] {
+            remove(mut speech, field)
+        }
+        put(mut out, "speech", speech)
+    }
+    out
+}
+
+/// The providers the older fields describe, and which of them transcribes and reads aloud.
+priv fn from_older(server: std.json.Value, host_url: Option<str>) -> (std.json.Value, str, str) {
+    let entries = obj()
+    let conversations = at(server, "voiceConversation")
+    for (name, id) in [("geminiLive", GEMINI), ("openaiRealtime", OPENAI)] {
+        let conversation = at(conversations, name)
+        for (from, to) in [("apiKey", "apiKey"), ("model", "liveModel"), ("voice", "liveVoice")] {
+            if trimmed_text(at(conversation, from)) is .Some(value) {
+                let entry = section(entries, id)
+                put(mut entry, to, jstr(value))
+                put(mut entries, id, entry)
+            }
+        }
+    }
+    let speech = at(server, "speech")
+    let separate = if field(speech, "separateProviders") is .Some(v) { v.as_bool() ?? false } else { false }
+    let shared_url = trimmed_text(at(speech, "baseUrl"))
+    let selected: Vec<str> = []
+    for (own_id, direction, model_field, default) in [
+        ("speech-input", "stt", "sttModel", DEFAULT_STT_MODEL),
+        ("speech-output", "tts", "ttsModel", DEFAULT_TTS_MODEL),
+    ] {
+        let own: std.json.Value = if separate { at(speech, direction) } else { .Null }
+        let own_key = trimmed_text(at(own, "apiKey"))
+        // The shared address repeated without a key is the shared service.
+        let own_url = trimmed_text(at(own, "baseUrl"))
+        if own_url is .Some(u) && own_key is .None && shared_url is .Some(s) && same_url(s, u) { own_url = .None }
+        let new_id = own_id.clone()
+        let url_choice: Option<str>
+            = .None
+        let key_choice: Option<str> = .None
+        if own_key is .None && own_url is .None {
+            new_id = "speech"
+            url_choice = if shared_url is .Some(s) { .Some(s.clone()) } else { host_url.clone() }
+            key_choice = trimmed_text(at(speech, "apiKey"))
+        } else if own_url is .None {
+            // A key without its URL is never sent: this direction has no provider.
+            selected.push(own_id.clone())
+            continue
+        } else {
+            url_choice = own_url
+            key_choice = own_key
+        }
+        let url = url_choice ?? OPENAI_BASE_URL.clone()
+        let openai = same_url(url, OPENAI_BASE_URL)
+        let same_as: Option<str> = .None
+        for id in keys_of(entries) {
+            let entry = at(entries, id)
+            let other = trimmed_text(at(entry, "apiKey"))
+            let matches = if id == OPENAI {
+                openai && (key_choice is .None || other is .None || other == key_choice)
+            } else if id == GEMINI {
+                false
+            } else {
+                other == key_choice && (trimmed_text(at(entry, "baseUrl")) is .Some(b) && same_url(b, url))
+            }
+            if matches {
+                same_as = .Some(id.clone())
+                break
+            }
+        }
+        let id = if same_as is .Some(found) { found.clone() }
+            else if openai && !has(entries, OPENAI) { OPENAI.clone() }
+            else { new_id }
+        let model = trimmed_text(at(own, "model")) ?? (trimmed_text(at(speech, model_field)) ?? "")
+        let entry = section(entries, id)
+        if key_choice is .Some(k) { put(mut entry, "apiKey", jstr(k)) }
+        if id != OPENAI {
+            put(mut entry, "name", jstr(host_name(url)))
+            put(mut entry, "baseUrl", jstr(url))
+            // A compatible service only does what it names a model for.
+            put(mut entry, model_field, jstr(if model.is_empty() { default } else { model }))
+        } else if !model.is_empty() && model != default {
+            put(mut entry, model_field, jstr(model))
+        }
+        if direction == "tts" && trimmed_text(at(speech, "ttsVoice")) is .Some(voice) { put(mut entry, "ttsVoice", jstr(voice)) }
+        put(mut entries, id, entry)
+        selected.push(id)
+    }
+    for id in keys_of(entries) {
+        if at(entries, id).len() == 0 { remove(mut entries, id) }
+    }
+    (entries, selected[0].clone(), selected[1].clone())
+}
+
+priv fn any_of(v: std.json.Value, names: Vec<str>) -> bool {
+    for name in names {
+        if has(v, name) { return true }
+    }
+    false
+}
+
+/// `server` after `patch`. Unconverted settings take older fields as they are stored; the first
+/// provider or selection converts them for good, and older fields are then refused.
+priv fn patched(current: std.json.Value, patch: std.json.Value, host_url: Option<str>) -> std.json.Value fails { Failure } {
+    let speech = field(patch, "speech")
+    let older = has(patch, "voiceConversation")
+        || (speech is .Some(s) && (s.is_null()
+            || any_of(s, ["apiKey", "baseUrl", "sttModel", "ttsModel", "ttsVoice", "stt", "tts", "separateProviders"])))
+    let new = has(patch, "soundProviders") || (speech is .Some(s) && any_of(s, ["sttProvider", "ttsProvider"]))
+    let done = has(current, "soundProviders")
+    if older && (new || done) { fail .Invalid(OUTDATED.clone()) }
+    if !new && !done { return owner(merge(current, speech_pairing(patch, current))) }
+    let doc = converted(current, host_url)
+    apply_change(mut doc, patch)?
+    doc
+}
+
+/// One change in the current form. A moved base URL drops the key saved for the previous one, and a
+/// removed provider leaves no selection behind.
+priv fn apply_change(mut doc: std.json.Value, change: std.json.Value) fails { Failure } {
+    if field(change, "speech") is .Some(speech) {
+        let next = merge(section(doc, "speech"), speech)
+        if next.is_null() { remove(mut doc, "speech") } else { put(mut doc, "speech", next) }
+    }
+    let changes = at(change, "soundProviders")
+    if !changes.is_object() { return }
+    let removed: Vec<str> = []
+    let all = section(doc, "soundProviders")
+    for id in keys_of(changes) {
+        let fields = at(changes, id)
+        let before = field(all, id) ?? obj()
+        let next = if fields.is_object() { owner(merge(before, fields)) } else { obj() }
+        if !fields.is_object() && !builtin(id) { removed.push(id.clone()) }
+        let moved = trimmed_text(at(fields, "baseUrl")) is .Some(after)
+            && !(trimmed_text(at(before, "baseUrl")) is .Some(prior) && same_url(prior, after))
+        if moved && !has(fields, "apiKey") { remove(mut next, "apiKey") }
+        if next.len() == 0 {
+            remove(mut all, id)
+        } else if !builtin(id) && (trimmed_text(at(next, "name")) is .None || trimmed_text(at(next, "baseUrl")) is .None) {
+            fail .Invalid(INVALID.clone())
+        } else {
+            put(mut all, id, next)
+        }
+    }
+    put(mut doc, "soundProviders", all)
+    let speech = at(doc, "speech")
+    if speech.is_object() {
+        for field_name in ["sttProvider", "ttsProvider"] {
+            if text_of(speech, field_name) is .Some(id) && removed.contains(id) { put(mut speech, field_name, jstr(NONE)) }
+        }
+        put(mut doc, "speech", speech)
+    }
+}
+
+/// For a speech or sound `patch`: replaces those parts of `merged`.
+pub fn settle(env: SpeechEnv, mut merged: std.json.Value, current: std.json.Value, patch: std.json.Value) fails { Failure } {
+    if !any_of(patch, ["speech", "voiceConversation", "soundProviders"]) { return }
+    if !valid_patch(patch) { fail .Invalid(INVALID.clone()) }
+    let doc = patched(current, patch, env.base_url)?
+    for part in ["speech", "voiceConversation", "soundProviders"] {
+        if field(doc, part) is .Some(value) { put(mut merged, part, value) } else { remove(mut merged, part) }
+    }
+}
+
+pub fn trimmed_text(value: std.json.Value) -> Option<str> {
+    let .Some(raw) = value.as_str() else { return .None }
+    let text = js_trim(raw)
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+/// An entry id; `system` and `hex` name the device's own engines, `none` no choice.
+pub fn valid_provider_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 || id == "system" || id == "hex" || id == NONE { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+/// An HTTP(S) base without credentials, query or fragment, ending in `/`.
+pub fn canonical_base_url(raw: str) -> Option<str> {
+    let with_slash = if raw.ends_with("/") { raw.clone() } else { "$raw/" }
+    let url = try { std.url.parse(with_slash)? } catch { _ => return .None }
+    if (url.scheme != "http" && url.scheme != "https") || !url.userinfo.is_empty() || url.query is .Some(_)
+        || url.fragment is .Some(_) || url.host.is_empty() {
+        return .None
+    }
+    .Some(url.text.clone())
+}
+
+pub fn same_url(left: str, right: str) -> bool {
+    if left == right { return true }
+    let .Some(a) = canonical_base_url(left) else { return false }
+    canonical_base_url(right) is .Some(b) && a == b
+}
+
+priv fn host_name(raw: str) -> str {
+    if canonical_base_url(raw) is .None { return "OpenAI-compatible" }
+    let url = try { std.url.parse(raw)? } catch { _ => return "OpenAI-compatible" }
+    if url.port is .Some(port) { "${url.host}:$port" } else { url.host.clone() }
+}
+
+/// `OPENAI_API_KEY`, only for the host's `OPENAI_BASE_URL` (OpenAI's when unset).
+priv fn env_key_for(env: SpeechEnv, url: str) -> Option<str> {
+    let .Some(key) = env.api_key else { return .None }
+    let trusted = canonical_base_url(env.base_url ?? OPENAI_BASE_URL.clone())
+    let .Some(trusted) = trusted else { return .None }
+    if canonical_base_url(url) is .Some(mine) && mine == trusted { return .Some(key.clone()) }
+    .None
+}
+
+priv fn short_text(value: std.json.Value, max: u64) -> bool {
+    let .Some(s) = value.as_str() else { return false }
+    s.len() <= max && !has_control(s)
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 0x20 || (u >= 0x7f && u <= 0x9f) { return true }
+    }
+    false
+}
+
+priv fn valid_entry_patch(id: str, entry: std.json.Value) -> bool {
+    if entry.is_null() { return true }
+    if !entry.is_object() { return false }
+    let openai = id == OPENAI
+    let gemini = id == GEMINI
+    let compatible = !openai && !gemini
+    for name in keys_of(entry) {
+        let value = at(entry, name)
+        let valid = match name.clone() {
+            "apiKey" => value.is_null() || (trimmed_text(value) is .Some(k) && !has_control(k)),
+            "name" => compatible && trimmed_text(value) is .Some(_) && short_text(value, 128),
+            "baseUrl" => compatible && short_text(value, 2048)
+                && (trimmed_text(value) is .Some(u) && canonical_base_url(u) is .Some(_)),
+            "sttModel" | "ttsModel" => !gemini && (value.is_null() || short_text(value, 256)),
+            "liveModel" => !compatible && (value.is_null() || valid_model(value) is .Some(_)),
+            "ttsVoice" => !gemini && (value.is_null() || short_text(value, 128)),
+            "liveVoice" => !compatible && (value.is_null() || valid_voice(value) is .Some(_)),
+            _ => false,
+        }
+        if !valid { return false }
+    }
+    true
+}
+
+priv fn valid_patch(patch: std.json.Value) -> bool {
+    if field(patch, "soundProviders") is .Some(providers) {
+        if !providers.is_object() { return false }
+        for id in keys_of(providers) {
+            if !valid_provider_id(id) || !valid_entry_patch(id, at(providers, id)) { return false }
+        }
+    }
+    if field(patch, "speech") is .Some(speech) {
+        if !speech.is_null() && !speech.is_object() { return false }
+        for name in ["sttProvider", "ttsProvider"] {
+            if field(speech, name) is .Some(v) && !v.is_null() && !(v.as_str() is .Some(id) && valid_provider_id(id)) {
+                return false
+            }
+        }
+    }
+    true
+}

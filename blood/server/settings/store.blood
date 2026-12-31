@@ -1,0 +1,222 @@
+/// The `config.yaml` owners and `state.yaml` owners shared with the Rust server. Every write merges
+/// into the document on disk under its file lock, so concurrent writers keep each other's keys.
+namespace cn.server.settings
+
+pub struct Settings {
+    pub location: Location,
+    pub env: SpeechEnv,
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Config,
+    State,
+}
+
+pub fn Settings.new(move location: Location, move env: SpeechEnv = SpeechEnv {}) -> Settings { Settings { location, env } }
+
+/// Migrates an older layout, then answers for `location`.
+pub fn Settings.open(move location: Location, move env: SpeechEnv = SpeechEnv {}) -> Settings
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    migrate_layout(location)?
+    Settings.new(move location, move env)
+}
+
+pub fn Settings.file(s: Settings, kind: Kind) -> str {
+    if kind == .Config { s.location.config.clone() } else { s.location.state.clone() }
+}
+
+/// `getAuthoritativeOwner`: a present owner that is not a mapping is unreadable.
+priv fn owner_strict(doc: std.json.Value, kind: Kind, name: str) -> std.json.Value fails { Failure } {
+    let .Some(value) = field(doc, name) else { return obj() }
+    if !value.is_object() { fail .Unreadable }
+    if kind == .Config && name == "ui" && has(value, "settings") && !at(value, "settings").is_object() { fail .Unreadable }
+    value
+}
+
+priv fn compacted(move doc: std.json.Value) -> std.json.Value {
+    let out = doc
+    let _ = compact_history(mut out, .Null)
+    out
+}
+
+/// `getServerId`: the persisted `server.serverId`, else a claimed identity saved there.
+pub fn Settings.server_id(s: Settings) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    if stored_id(read_document(s.location.config)?)? is .Some(id) { return id }
+    let lock = lock_for_write(s.location.config)?
+    defer lock.release()
+    let id = claim_identity(s.location.config)?
+    let doc = read_document(s.location.config)?
+    if stored_id(doc)? is .Some(current) {
+        if current != id { fail .Invalid("Conflicting persisted server identity") }
+        return id
+    }
+    let server = owner(at(doc, "server"))
+    put(mut server, "serverId", jstr(id))
+    put(mut doc, "server", server)
+    write_document(s.location.config, doc)?
+    id
+}
+
+priv fn stored_id(doc: std.json.Value) -> Option<str> fails { Failure } {
+    let server = try { owner_strict(doc, .Config, "server")? } catch { _ => fail .Invalid("Invalid server settings") }
+    let .Some(id) = field(server, "serverId") else { return .None }
+    let .Some(found) = parse_uuid(id.as_str() ?? "") else { fail .Invalid("Invalid server identity") }
+    .Some(found)
+}
+
+/// The display document (an unreadable one is empty); config is normalized, and repaired on disk.
+pub fn Settings.document(s: Settings, kind: Kind) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } {
+    let file = s.file(kind)
+    let current = try { read_document(file)? } catch { _ => obj() }
+    if kind == .State { return compacted(move current) }
+    let normalized = normalize_config(current)
+    if same(normalized, current) { return normalized }
+    try {
+        let lock = lock_for_write(file)?
+        defer lock.release()
+        let fresh = read_document(file)?
+        let repaired = normalize_config(fresh)
+        if !same(repaired, fresh) { write_document(file, repaired)? }
+        repaired
+    } catch {
+        _ => normalized
+    }
+}
+
+/// `getOwner`: a display owner (`server` normalized, anything else an empty mapping).
+pub fn Settings.owner(s: Settings, kind: Kind, name: str) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } {
+    let value = owner(at(s.document(kind), name))
+    if kind == .Config && name == "server" { normalize_server(value) } else { value }
+}
+
+/// Runs `f` on the normalized `server` owner while no other write can commit, so derived state (such
+/// as the release feed monitor) follows commit order.
+pub fn Settings.with_server_owner_locked(s: Settings, f: (std.json.Value) -> ()) needs { std.sys.Fs, std.sys.Clock } {
+    let lock: Option<WriteLock> = try lock_for_write(s.location.config)
+    let current = try { read_document(s.location.config)? } catch { _ => obj() }
+    let normalized = normalize_config(current)
+    if lock is .Some(_) && !same(normalized, current) {
+        try { write_document(s.location.config, normalized)? } catch { _ => () }
+    }
+    f(normalize_server(owner(at(normalized, "server"))))
+    if move lock is .Some(held) { held.release() }
+}
+
+/// `getRawConfigOwner`: fresh authority, without normalization or fallbacks.
+pub fn Settings.raw_config_owner(s: Settings, name: str) -> std.json.Value needs { std.sys.Fs } fails { Failure } {
+    owner_strict(read_document(s.location.config)?, .Config, name)?
+}
+
+pub fn Settings.private_state_owner(s: Settings, name: str) -> std.json.Value needs { std.sys.Fs } fails { Failure } {
+    owner_strict(compacted(read_document(s.location.state)?), .State, name)?
+}
+
+/// Writes `state.<name>.<key>` only while it still holds `expected`.
+pub fn Settings.replace_private_state(s: Settings, name: str, key: str, expected: Option<std.json.Value>,
+    value: Option<std.json.Value>) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let lock = try { lock_for_write(s.location.state)? } catch { _ => fail .Unreadable }
+    defer lock.release()
+    let doc = compacted(read_document(s.location.state)?)
+    let current = owner_strict(doc, .State, name)?
+    if !same_opt(field(current, key), expected) { return false }
+    if value is .Some(v) { put(mut current, key, v.clone()) } else { remove(mut current, key) }
+    put(mut doc, name, current)
+    try { write_document(s.location.state, doc)? } catch { _ => fail .Unreadable }
+    true
+}
+
+/// A committed merge patch: the saved owner and the document it replaced.
+pub struct Saved {
+    pub value: std.json.Value,
+    pub before: std.json.Value,
+}
+
+priv const ENVIRONMENT_LIMIT: u64 = 1_048_576
+
+priv fn trim_tab_rows(mut merged: std.json.Value) {
+    let tabs = at(merged, "deviceTabs")
+    if !tabs.is_object() { return }
+    for id in keys_of(tabs) {
+        let snapshot = at(tabs, id)
+        compact_windows(mut snapshot)
+        let rows = at(snapshot, "rows")
+        if rows.is_object() && rows.len() > 200 {
+            let times: Vec<(u64, str)> = []
+            for key in keys_of(rows) { times.push((at(at(rows, key), "time").as_u64() ?? 0, key.clone())) }
+            times.sort_by { a, b => if a.0 < b.0 { std.Ordering.Less } else if a.0 > b.0 { std.Ordering.Greater }
+                else { std.text.cmp(a.1, b.1) } }
+            for i in 0..rows.len() - 200 { remove(mut rows, times[i].1) }
+            put(mut snapshot, "rows", rows)
+        }
+        put(mut tabs, id, snapshot)
+    }
+    put(mut merged, "deviceTabs", tabs)
+}
+
+/// `mergePatchOwner`: the merge starts from the document on disk now; an unreadable document is
+/// refused rather than overwritten. `check` sees the document before and after, and `committed`
+/// runs on the saved owner before another write can commit.
+pub fn Settings.patch_checked(s: Settings, kind: Kind, name: str, patch: std.json.Value,
+    check: (std.json.Value, std.json.Value) -> Option<Failure>, committed: (std.json.Value) -> ()) -> Saved
+    needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    if !patch.is_object() { fail .Invalid("Patch must be a JSON object") }
+    let file = s.file(kind)
+    let lock = try { lock_for_write(file)? } catch { _ => fail .Unreadable }
+    defer lock.release()
+    let before = read_document(file)?
+    if kind == .State { before = compacted(move before) }
+    let current = owner_strict(before, kind, name)?
+    let server = kind == .Config && name == "server"
+    let effective = if kind == .Config && name == "ui" {
+        preserve_legacy_transcript_defaults(at(before, "ui"), patch)
+    } else if server {
+        apply_secure_env_vars_mask(at(before, "server"), patch)?
+    } else if kind == .State && name != "sessionPermissionBlocks" {
+        strip_new_object_nulls(at(before, name), patch)
+    } else {
+        patch.clone()
+    }
+    let merged = owner(merge(current, effective))
+    if server {
+        settle(s.env, mut merged, current, patch)?
+        merged = normalize_server(merged)
+    }
+    let state_ui = kind == .State && name == "ui"
+    if state_ui {
+        check_palette_patch(at(before, name), merged, patch)?
+        trim_tab_rows(mut merged)
+    }
+    let doc = before.clone()
+    put(mut doc, name, merged)
+    if kind == .State { let _ = compact_history(mut doc, before) }
+    if check(before, doc) is .Some(refused) { fail refused }
+    let target = destination(file)?
+    let text = render(target, doc)
+    // Match opencode/session_environment on environment edits. Large Missions libraries remain
+    // editable, and oversized profiles can be repaired one deletion at a time.
+    if server && text.len() > ENVIRONMENT_LIMIT && (has(effective, "environmentVariables") || has(effective, "secureEnvVars")) {
+        let previous = try { std.sys.Fs.stat(file)?.len } catch { _ => 0 }
+        if previous <= text.len() { fail .Invalid("Environment settings exceed the session configuration limit") }
+    }
+    publish_file(target, text)?
+    let value = owner(at(doc, name))
+    committed(value)
+    Saved { value, before }
+}
+
+pub fn Settings.patch(s: Settings, kind: Kind, name: str, patch: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    s.patch_checked(kind, name, patch, { _, _ => .None }, { _ => () })?.value
+}
+
+priv fn ui_setting(s: Settings, key: str) -> bool needs { std.sys.Fs } {
+    let ui = try { s.raw_config_owner("ui")? } catch { _ => return false }
+    at(at(ui, "settings"), key).as_bool() ?? false
+}
+
+/// `ui.settings.respectGitignore`, off by default.
+pub fn Settings.respect_gitignore(s: Settings) -> bool needs { std.sys.Fs } { ui_setting(s, "respectGitignore") }
+
+/// `ui.settings.keepComputerAwake`, off by default.
+pub fn Settings.keep_computer_awake(s: Settings) -> bool needs { std.sys.Fs } { ui_setting(s, "keepComputerAwake") }

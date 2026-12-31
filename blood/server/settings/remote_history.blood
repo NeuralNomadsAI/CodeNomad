@@ -1,0 +1,287 @@
+/// `compactRemoteProjectHistory`: `ui.remoteProjectHistory` holds keyed edits, newest first, bounded
+/// per saved server. Object order is the recency order.
+namespace cn.server.settings
+
+pub const RECENT_PROJECT_LIMIT: u64 = 20
+
+struct Selection {
+    id: str,
+    base_url: str,
+    skip_tls_verify: bool,
+    ssh_host: Option<str>,
+}
+
+struct Recent {
+    policy: Selection,
+    path: str,
+    last_accessed: f64,
+    project_name: Option<str>,
+}
+
+priv fn policy_fields(p: Selection) -> Vec<std.json.Value> {
+    let ssh: std.json.Value = if p.ssh_host is .Some(h) { jstr(h) } else { .Null }
+    [jstr(p.id), jstr(p.base_url), jbool(p.skip_tls_verify), ssh]
+}
+
+priv fn policy_key(p: Selection) -> str { jlist(policy_fields(p)).encode() }
+
+priv fn policy_json(p: Selection) -> std.json.Value {
+    let out = obj()
+    put(mut out, "id", jstr(p.id))
+    put(mut out, "baseUrl", jstr(p.base_url))
+    put(mut out, "skipTlsVerify", jbool(p.skip_tls_verify))
+    if p.ssh_host is .Some(host) {
+        let ssh = obj()
+        put(mut ssh, "host", jstr(host))
+        put(mut out, "ssh", ssh)
+    }
+    out
+}
+
+/// Windows-like paths compare with `/` and lowercase; trailing separators are dropped.
+priv fn normalize_workspace_path(path: str) -> str {
+    let drive = path.len() >= 3 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':'
+        && (path.byte(2) == '/' || path.byte(2) == '\\')
+    let unc = path.len() >= 2 && (path.byte(0) == '/' || path.byte(0) == '\\') && (path.byte(1) == '/' || path.byte(1) == '\\')
+    let out = path.clone()
+    if drive || unc {
+        out = ""
+        for c in path.replace("\\", "/").chars() { out.push_char(std.text.lower_char(c)) }
+    }
+    let drive_root = out.len() == 3 && std.text.is_ascii_lower(out.byte(0)) && out.ends_with(":/")
+    if out == "/" || drive_root { return out }
+    let end = out.len()
+    while end > 0 && out.byte(end - 1) == '/' { end -= 1 }
+    "${out[0..end]}"
+}
+
+priv fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        n += if u >= 0x10000 { 2 } else { 1 }
+    }
+    n
+}
+
+/// Trimmed and capped like JavaScript's `.slice(0, 256)`.
+priv fn project_name(value: std.json.Value) -> Option<str> {
+    let .Some(raw) = value.as_str() else { return .None }
+    let out = ""
+    let units: u64 = 0
+    for c in js_trim(raw).chars() {
+        let u: u32 = c
+        units += if u >= 0x10000 { 2 } else { 1 }
+        if units > 256 { break }
+        out.push_char(c)
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+priv fn only_keys(v: std.json.Value, allowed: Vec<str>) -> bool {
+    for key in keys_of(v) {
+        if !allowed.contains(key) { return false }
+    }
+    true
+}
+
+priv fn selection(value: std.json.Value) -> Option<Selection> {
+    if !value.is_object() || !only_keys(value, ["id", "baseUrl", "skipTlsVerify", "ssh"]) { return .None }
+    let .Some(id) = text_of(value, "id") else { return .None }
+    if id.is_empty() || id.len() > 64 || id == "local" { return .None }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '-') { return .None }
+    }
+    let .Some(base_url) = text_of(value, "baseUrl") else { return .None }
+    if utf16_len(base_url) > 4096 { return .None }
+    let .Some(skip_tls_verify) = at(value, "skipTlsVerify").as_bool() else { return .None }
+    let url = try { std.url.parse(base_url)? } catch { _ => return .None }
+    if (url.scheme != "http" && url.scheme != "https") || !url.userinfo.is_empty() || url.host.is_empty() { return .None }
+    if url.query is .Some(q) && !q.is_empty() { return .None }
+    if url.fragment is .Some(f) && !f.is_empty() { return .None }
+    let ssh_host: Option<str> = .None
+    if field(value, "ssh") is .Some(ssh) {
+        if !ssh.is_object() || !only_keys(ssh, ["host"]) { return .None }
+        let .Some(host) = text_of(ssh, "host") else { return .None }
+        if host.is_empty() || utf16_len(host) > 256 { return .None }
+        for c in host.chars() {
+            let u: u32 = c
+            if js_space(u) || u <= 0x1f { return .None }
+        }
+        ssh_host = .Some(host)
+    }
+    .Some(Selection { id, base_url, skip_tls_verify, ssh_host })
+}
+
+priv fn recent_key(p: Selection, path: str) -> str {
+    let parts = policy_fields(p)
+    parts.push(jstr(normalize_workspace_path(path)))
+    jlist(parts).encode()
+}
+
+priv fn recent_record(v: std.json.Value) -> Option<Recent> {
+    let .Some(policy) = selection(at(v, "policy")) else { return .None }
+    let .Some(path) = text_of(v, "path") else { return .None }
+    if js_trim(path).is_empty() || utf16_len(path) > 4096 || path.contains("\0") || normalize_workspace_path(path).is_empty() {
+        return .None
+    }
+    let .Some(last_accessed) = at(v, "lastAccessed").as_f64() else { return .None }
+    if !std.f64.is_finite(last_accessed) || last_accessed < 0.0 { return .None }
+    .Some(Recent {
+        policy, path, last_accessed: if last_accessed == 0.0 { 0.0 } else { last_accessed },
+        project_name: project_name(at(v, "projectName")),
+    })
+}
+
+priv fn number_value(v: f64) -> std.json.Value {
+    if std.f64.floor(v) == v && v >= 0.0 && v <= 9007199254740991.0 { jint(v.to_u64()) } else { std.json.Value.from_f64(v) }
+}
+
+priv fn record_json(r: Recent) -> std.json.Value {
+    let out = obj()
+    put(mut out, "policy", policy_json(r.policy))
+    put(mut out, "path", jstr(r.path))
+    put(mut out, "lastAccessed", number_value(r.last_accessed))
+    if r.project_name is .Some(name) { put(mut out, "projectName", jstr(name)) }
+    out
+}
+
+priv fn truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { .. } => (v.as_f64() ?? 1.0) != 0.0,
+        .Str { value } => !value.is_empty(),
+        _ => true,
+    }
+}
+
+struct Edit {
+    named: bool,
+    opened_name: Option<str>,
+}
+
+/// Rewrites `doc.ui`; `before` is the document the patch was merged into. False when `ui` holds no
+/// history.
+pub fn compact_history(mut doc: std.json.Value, before: std.json.Value) -> bool {
+    let ui = at(doc, "ui")
+    if !ui.is_object() || (!has(ui, "remoteProjectHistory") && !has(ui, "remoteProjectRecents")) { return false }
+    let previous = at(at(before, "ui"), "remoteProjectHistory")
+
+    let records: Vec<Recent> = []
+    let keys: Vec<str> = []
+    let alive: Vec<bool> = []
+    let slot: Map<str, u64> = Map.new()
+    let legacy = items_of(at(ui, "remoteProjectRecents"))
+    for i in 0..legacy.len() {
+        if i >= RECENT_PROJECT_LIMIT { break }
+        let .Some(record) = recent_record(legacy[i]) else { continue }
+        let key = recent_key(record.policy, record.path)
+        if slot.contains(key) { continue }
+        slot.insert(key.clone(), records.len())
+        keys.push(key)
+        records.push(record)
+        alive.push(true)
+    }
+
+    let edits: Map<str, Edit> = Map.new()
+    let keyed = at(ui, "remoteProjectHistory")
+    for key in keys_of(keyed) {
+        let edit = at(keyed, key)
+        if !edit.is_object() { continue }
+        if at(edit, "removed").as_bool() ?? false {
+            if slot.lookup(key) is .Some(i) {
+                alive[i] = false
+                let _ = slot.remove(key)
+            }
+            continue
+        }
+        let merged: std.json.Value = if slot.lookup(key) is .Some(i) { record_json(records[i]) } else { obj() }
+        for name in keys_of(edit) { put(mut merged, name, at(edit, name)) }
+        let .Some(record) = recent_record(merged) else { continue }
+        if recent_key(record.policy, record.path) != key { continue }
+        if at(at(previous, key), "lastAccessed").as_f64() is .Some(last) && std.f64.is_finite(last) && last > record.last_accessed {
+            record.last_accessed = last
+        }
+        let named = record.project_name is .Some(_)
+        let opened_name = text_of(edit, "openedName")
+        if !named { record.project_name = project_name(at(edit, "openedName")) }
+        if slot.lookup(key) is .Some(i) {
+            records[i] = record
+        } else {
+            slot.insert(key.clone(), records.len())
+            keys.push(key.clone())
+            records.push(record)
+            alive.push(true)
+        }
+        edits.insert(key.clone(), Edit { named, opened_name })
+    }
+
+    let order: Vec<u64> = []
+    for i in 0..records.len() {
+        if alive[i] { order.push(i) }
+    }
+    order.sort_by { a, b =>
+        let x = records[a].last_accessed
+        let y = records[b].last_accessed
+        if x > y { std.Ordering.Less } else if x < y { std.Ordering.Greater }
+        else if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal }
+    }
+
+    let active: Set<str> = Set.new()
+    for profile in items_of(at(ui, "remoteServers")) {
+        let .Some(name) = text_of(profile, "name") else { continue }
+        if js_trim(name).is_empty() { continue }
+        let candidate = obj()
+        if text_of(profile, "id") is .Some(id) { put(mut candidate, "id", jstr(js_trim(id))) }
+        if text_of(profile, "baseUrl") is .Some(url) { put(mut candidate, "baseUrl", jstr(js_trim(url))) }
+        put(mut candidate, "skipTlsVerify", jbool(truthy(at(profile, "skipTlsVerify"))))
+        if field(profile, "ssh") is .Some(ssh) {
+            if ssh.is_object() && text_of(ssh, "host") is .Some(host) {
+                let trimmed = obj()
+                put(mut trimmed, "host", jstr(js_trim(host)))
+                put(mut candidate, "ssh", trimmed)
+            } else {
+                put(mut candidate, "ssh", ssh)
+            }
+        }
+        if selection(candidate) is .Some(policy) { let _ = active.insert(policy_key(policy)) }
+    }
+
+    let pinned: Set<str> = Set.new()
+    let history_keys = std.buf.new<str>()
+    let history_values = std.buf.new<std.json.Value>()
+    let count: u64 = 0
+    for i in order {
+        let policy = policy_key(records[i].policy)
+        if !active.contains(policy) || (count >= RECENT_PROJECT_LIMIT && pinned.contains(policy)) { continue }
+        let key = keys[i].clone()
+        let named = false
+        let opened_name: Option<str> = .None
+        let edited = false
+        if edits.get_view(key) is .Some(edit) {
+            edited = true
+            named = edit.named
+            let raw = jstr(edit.opened_name.clone() ?? "")
+            opened_name = project_name(raw)
+        }
+        let entry = obj()
+        put(mut entry, "policy", policy_json(records[i].policy))
+        put(mut entry, "path", jstr(records[i].path))
+        put(mut entry, "lastAccessed", number_value(records[i].last_accessed))
+        if records[i].project_name is .Some(name) && ((edited && named) || opened_name is .None) {
+            put(mut entry, "projectName", jstr(name))
+        }
+        if opened_name is .Some(name) { put(mut entry, "openedName", jstr(name)) }
+        std.buf.push(mut history_keys, key)
+        std.buf.push(mut history_values, entry)
+        count += 1
+        let _ = pinned.insert(policy)
+    }
+
+    put(mut ui, "remoteProjectHistory", .Object { keys: history_keys, values: history_values })
+    remove(mut ui, "remoteProjectRecents")
+    put(mut doc, "ui", ui)
+    true
+}

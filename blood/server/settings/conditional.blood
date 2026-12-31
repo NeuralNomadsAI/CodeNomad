@@ -1,0 +1,74 @@
+/// The Missions preferences under `ui.settings`, written only while each patched key still has the
+/// value (or absence) its caller read, checked again under the write lock.
+namespace cn.server.settings
+
+priv struct Expected {
+    key: str,
+    value: Option<std.json.Value>,
+}
+
+priv fn mission_key(key: str) -> bool { key == "missionModels" || key == "missionProfileDefaults" || key == "missionDeleteSessions" }
+
+priv fn exact(v: std.json.Value, allowed: Vec<str>) -> bool {
+    if !v.is_object() { return false }
+    for key in keys_of(v) {
+        if !allowed.contains(key) { return false }
+    }
+    true
+}
+
+/// Strict objects; the expected keys exactly match the distinct patched keys.
+priv fn parse_condition(body: std.json.Value) -> Option<(std.json.Value, Vec<Expected>)> {
+    if !exact(body, ["patch", "expected"]) { return .None }
+    let patch = at(body, "patch")
+    if !exact(patch, ["settings"]) { return .None }
+    let settings = at(patch, "settings")
+    if !exact(settings, ["missionModels", "missionProfileDefaults", "missionDeleteSessions"]) { return .None }
+    let list = at(body, "expected")
+    if !list.is_array() || list.len() < 1 || list.len() > 3 { return .None }
+    let expected: Vec<Expected> = []
+    for item in items_of(list) {
+        if !exact(item, ["key", "present", "value"]) { return .None }
+        let .Some(key) = text_of(item, "key") else { return .None }
+        if !mission_key(key) { return .None }
+        let .Some(present) = at(item, "present").as_bool() else { return .None }
+        if present != has(item, "value") { return .None }
+        for other in expected {
+            if other.key == key { return .None }
+        }
+        expected.push(Expected { key, value: field(item, "value") })
+    }
+    if settings.len() != expected.len() { return .None }
+    for e in expected {
+        if !has(settings, e.key) { return .None }
+    }
+    let out = obj()
+    put(mut out, "settings", settings)
+    .Some((out, expected))
+}
+
+priv fn holds(settings: std.json.Value, expected: Vec<Expected>) -> bool {
+    for e in expected {
+        if !same_opt(field(settings, e.key), e.value) { return false }
+    }
+    true
+}
+
+/// `applyConditionalMissionPreferences`; `check` runs with the document before and after.
+pub fn Settings.apply_conditional(s: Settings, name: str, body: std.json.Value,
+    check: (std.json.Value, std.json.Value) -> Option<Failure>, committed: (std.json.Value) -> ()) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    if name != "ui" { fail .Invalid("Conditional mission preferences require the ui owner") }
+    let .Some((patch, expected)) = parse_condition(body) else { fail .Invalid("Invalid conditional mission preferences") }
+    let current = s.raw_config_owner("ui")?
+    if !holds(owner(at(current, "settings")), expected) { fail .Conflict }
+    let saved = s.patch_checked(.Config, "ui", patch, { before, after =>
+        if check(before, after) is .Some(refused) { return .Some(refused) }
+        let ui = field(before, "ui")
+        if ui is .Some(u) && (!u.is_object() || (has(u, "settings") && !at(u, "settings").is_object())) {
+            return .Some(Failure.Conflict)
+        }
+        if holds(owner(at(at(before, "ui"), "settings")), expected) { .None } else { .Some(Failure.Conflict) }
+    }, committed)?
+    saved.value
+}

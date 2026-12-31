@@ -1,0 +1,211 @@
+namespace cn.server.settings
+
+priv fn at_folder(base: str, name: str) -> Settings {
+    Settings.new(Location.resolve(std.path.join(base, name), base, base))
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+}
+
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { _ => () }
+}
+
+priv fn save(s: Settings, kind: Kind, name: str, patch: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try { s.patch(kind, name, json(patch))?.encode() } catch { f => "${f.status()}" }
+}
+
+priv fn secure(s: Settings, patch: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try { at(s.patch(.Config, "server", json(patch))?, "secureEnvVars").encode() } catch { f => "${f.status()}" }
+}
+
+priv fn apply(s: Settings, body: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        s.apply_conditional("ui", json(body), { _, _ => .None }, { _ => () })?.encode()
+    } catch { f => "${f.status()}" }
+}
+
+priv fn allowed(before: str, after: str) -> bool {
+    try {
+        check_host_only(json(before), json(after))?
+        true
+    } catch { _ => false }
+}
+
+priv fn identity(s: Settings) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try { s.server_id()? } catch { _ => "refused" }
+}
+
+test "owners patch, normalize and keep one identity" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        let id = identity(s)
+        assert parse_uuid(id) is .Some(_)
+        assert identity(s) == id
+        assert identity(at_folder(base, "config.yaml")) == id
+        assert save(s, .Config, "server", r#"{"logLevel":"warn","x":null}"#) == "{\"serverId\":\"$id\",\"logLevel\":\"WARN\"}"
+        assert save(s, .Config, "ui", "[1]") == "400"
+        let _ = save(s, .State, "ui", r#"{"recentFolders":[{"path":"p"}]}"#)
+        assert s.owner(.State, "ui").encode() == r#"{"recentFolders":[{"path":"p"}]}"#
+    }
+}
+
+test "an unreadable document is shown empty and never overwritten" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        put_file(s.location.state, "a: [\n")
+        assert s.owner(.State, "ui").encode() == "{}"
+        assert save(s, .State, "ui", r#"{"a":1}"#) == "503"
+        assert read(s.location.state) == "a: [\n"
+        put_file(s.location.config, "server: [\n")
+        assert identity(s) == "refused"
+        assert read(s.location.config) == "server: [\n"
+        assert read("${s.location.config}.server-id") == ""
+        for (kind, yaml, patch) in [
+            (Kind.State, "ui: [saved]\n", r#"{"serviceUsage":{"version":1}}"#),
+            (Kind.Config, "ui: [saved]\n", r#"{"settings":{"locale":"fr"}}"#),
+            (Kind.Config, "ui: {settings: [saved]}\n", r#"{"settings":{"locale":"fr"}}"#),
+        ] {
+            put_file(s.file(kind), yaml)
+            assert save(s, kind, "ui", patch) == "503"
+            assert read(s.file(kind)) == yaml
+        }
+        // A legacy binary name is repaired on read.
+        put_file(s.location.config, "server:\n  opencodeBinary: opencode\n")
+        assert s.owner(.Config, "server").encode() == r#"{"opencodeBinary":"opencode2"}"#
+        assert read(s.location.config) == "server:\n  opencodeBinary: opencode2\n"
+    }
+}
+
+test "a write keeps unknown keys, their order and another writer's edits" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        put_file(s.location.config, "zz:\n  kept: 1\nui:\n  other: x\n  settings:\n    locale: en\n")
+        let _ = save(at_folder(base, "config.yaml"), .Config, "server", r#"{"logLevel":"INFO"}"#)
+        let _ = save(s, .Config, "ui", r#"{"settings":{"locale":"fr"}}"#)
+        assert read(s.location.config)
+            == "zz:\n  kept: 1\nui:\n  other: x\n  settings:\n    locale: fr\nserver:\n  logLevel: INFO\n"
+    }
+}
+
+test "a writer that keeps the lock refuses the save instead of blocking it" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        let original = "server: {logLevel: INFO}\n"
+        put_file(s.location.config, original)
+        let held: Option<WriteLock> = try lock_for_write(s.location.config)
+        assert save(s, .Config, "ui", r#"{"settings":{"locale":"fr"}}"#) == "503"
+        assert read(s.location.config) == original
+        if move held is .Some(lock) { lock.release() }
+        assert save(s, .Config, "ui", r#"{"settings":{"locale":"fr"}}"#) == r#"{"settings":{"locale":"fr"}}"#
+    }
+}
+
+test "environment edits stay within the session admission limit" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        let value = ""
+        for _ in 0..65536u64 { value.push("x") }
+        let vars = obj()
+        for i in 0..15u64 { put(mut vars, "VAR_$i", jstr(value)) }
+        let patch = obj()
+        put(mut patch, "environmentVariables", vars)
+        assert save(s, .Config, "server", patch.encode()) != "400"
+        let before = read(s.location.config)
+        assert before.len() < 1_048_576 && before.len() > 900_000
+        assert save(s, .Config, "server", "{\"environmentVariables\":{\"LAST\":\"$value\"}}") == "400"
+        assert read(s.location.config) == before
+    }
+}
+
+test "the secure environment mask follows the variables" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+        assert secure(s, r#"{"environmentVariables":{"SECRET_A":"1"},"secureEnvVarsMask":{"SECRET_A":true}}"#) == r#"["SECRET_A"]"#
+        assert secure(s, r#"{"environmentVariables":{"SECRET_B":"2"},"secureEnvVarsMask":{"SECRET_B":true}}"#)
+            == r#"["SECRET_A","SECRET_B"]"#
+        assert secure(s, r#"{"environmentVariables":{"SECRET_A":null},"secureEnvVarsMask":{"SECRET_A":false}}"#)
+            == r#"["SECRET_B"]"#
+        let _ = secure(s, r#"{"environmentVariables":{"é_TOKEN":"1"},"secureEnvVarsMask":{"é_TOKEN":true}}"#)
+        assert secure(s, r#"{"environmentVariables":{"É_TOKEN":"2"},"secureEnvVarsMask":{"É_TOKEN":true}}"#)
+            == r#"["SECRET_B","É_TOKEN"]"#
+        assert secure(s, r#"{"environmentVariables":{"TOKEN":"3","token":"low"},"secureEnvVarsMask":{"token":false,"TOKEN":true}}"#)
+            == r#"["SECRET_B","É_TOKEN","TOKEN"]"#
+        // Deleting one case variant keeps the mask its sibling still needs.
+        assert secure(s, r#"{"environmentVariables":{"token":null},"secureEnvVarsMask":{"token":false}}"#)
+            == r#"["SECRET_B","É_TOKEN","TOKEN"]"#
+        assert secure(s, r#"{"secureEnvVars":null,"secureEnvVarsMask":{"NEW":true}}"#) == r#"["NEW"]"#
+        assert secure(s, r#"{"secureEnvVarsMask":{"NEW":1}}"#) == "400"
+    }
+}
+
+test "the server owner is normalized and sanitized" {
+    let normalized = normalize_server(json(r#"{"logLevel":" info ","updateFeed":"dev","opencodeBinary":"opencode",
+        "speech":{"apiKey":" k ","stt":{"apiKey":""},"tts":{"hasApiKey":true}}}"#))
+    assert same(normalized, json(r#"{"logLevel":"INFO","opencodeBinary":"opencode2",
+        "speech":{"apiKey":" k ","stt":{"apiKey":""},"tts":{"hasApiKey":true}}}"#))
+    assert at(normalize_server(json(r#"{"logLevel":3}"#)), "logLevel").encode() == "\"DEBUG\""
+    assert same(at(sanitize_server(normalized), "speech"),
+        json(r#"{"hasApiKey":true,"stt":{"hasApiKey":false},"tts":{"hasApiKey":false}}"#))
+    let clean = sanitize_server(json("{\"voiceConversation\":{\"geminiLive\":{\"apiKey\":\"\u{feff}gem-secret\",\"model\":\"gem-secret\",\"voice\":\"Puck\"},\"openaiRealtime\":{\"apiKey\":\"oa-secret\",\"model\":\"gpt-realtime\",\"voice\":\"Alloy\"}},\"speech\":{\"apiKey\":\"\u{feff}\"}}"))
+    assert same(at(clean, "speech"), json(r#"{"hasApiKey":false}"#))
+    assert same(at(clean, "voiceConversation"), json(r#"{"geminiLive":{"hasApiKey":true,"voice":"Puck"},
+        "openaiRealtime":{"hasApiKey":true,"model":"gpt-realtime","voice":"Alloy"}}"#))
+    assert !has(sanitize_server(json(r#"{"speech":"not-an-object"}"#)), "speech")
+}
+
+test "speech keys follow their base URL" {
+    let current = json(r#"{"speech":{"baseUrl":"a","stt":{"baseUrl":"s"}}}"#)
+    let patch = json(r#"{"speech":{"baseUrl":"b","stt":{"baseUrl":"s"},"tts":{"baseUrl":"t"}}}"#)
+    assert same(speech_pairing(patch, current),
+        json(r#"{"speech":{"baseUrl":"b","apiKey":null,"stt":{"baseUrl":"s"},"tts":{"baseUrl":"t","apiKey":null}}}"#))
+    let kept = json(r#"{"speech":{"baseUrl":"a","apiKey":"new"}}"#)
+    assert same(speech_pairing(kept, current), kept)
+    let cleared = json(r#"{"speech":{"stt":null}}"#)
+    assert same(speech_pairing(cleared, current), cleared)
+}
+
+test "remote writes cannot change the installation identity" {
+        let a = r#"{"server":{"serverId":"srv-a"}}"#
+    assert !allowed(r#"{"server":{}}"#, a)
+    assert !allowed(a, r#"{"server":{"serverId":"srv-b"}}"#)
+    assert !allowed(a, r#"{"server":{"logLevel":"WARN"}}"#)
+    assert !allowed(a, "{}")
+    assert allowed(a, r#"{"server":{"serverId":"srv-a","logLevel":"WARN"}}"#)
+    assert allowed(r#"{"server":{}}"#, r#"{"server":{"listeningMode":"all","httpsPort":10443}}"#)
+}
+
+test "mission preferences save only over the value the caller read" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let s = at_folder(base, "config.yaml")
+
+        let first = r#"{"patch":{"settings":{"missionDeleteSessions":true}},"expected":[{"key":"missionDeleteSessions","present":false}]}"#
+        assert apply(s, first) == r#"{"settings":{"missionDeleteSessions":true}}"#
+        assert apply(s, first) == "409"
+        let next = r#"{"patch":{"settings":{"missionDeleteSessions":false}},"expected":[{"key":"missionDeleteSessions","present":true,"value":true}]}"#
+        assert apply(s, next) == r#"{"settings":{"missionDeleteSessions":false}}"#
+        assert apply(s, r#"{"patch":{"settings":{"locale":"fr"}},"expected":[]}"#) == "400"
+    }
+}
