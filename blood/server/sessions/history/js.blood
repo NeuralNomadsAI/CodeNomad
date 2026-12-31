@@ -55,13 +55,56 @@ pub fn admit(n: std.json.DocNode, mut budget: u64) -> bool {
     true
 }
 
+@derive(Copy, Eq)
+enum KeyOrder { Js, Sorted, Kept }
+
 /// Appends what `JSON.stringify` writes for this value.
-pub fn stringify(n: std.json.DocNode, mut out: std.bytes.Bytes) { write_js(n, false, mut out) }
+pub fn stringify(n: std.json.DocNode, mut out: std.bytes.Bytes) { write_js(n, .Js, mut out) }
 
 /// Appends what `canonicalContent` (`revision.ts`) writes: `stringify` with sorted keys.
-pub fn canonical(n: std.json.DocNode, mut out: std.bytes.Bytes) { write_js(n, true, mut out) }
+pub fn canonical(n: std.json.DocNode, mut out: std.bytes.Bytes) { write_js(n, .Sorted, mut out) }
 
-priv fn write_js(n: std.json.DocNode, sorted: bool, mut out: std.bytes.Bytes) {
+/// Appends the value for a client: `stringify`, with keys in their stored order.
+pub fn wire(n: std.json.DocNode, mut out: std.bytes.Bytes) { write_js(n, .Kept, mut out) }
+
+/// Gives `visit` each member once: the first place of a repeated key, with its last value.
+pub fn each_member(n: std.json.DocNode, visit: (str, std.json.DocNode) -> ()) {
+    let seen: Set<str> = Set.new()
+    let repeated = false
+    let it = n.fields()
+    while it.next(n) is .Some(f) { if !seen.insert(f.key_str()) { repeated = true } }
+    if repeated {
+        for key in seen.items_view() { if n.get(key) is .Some(value) { visit(key, value) } }
+        return
+    }
+    let it = n.fields()
+    while it.next(n) is .Some(f) { visit(f.key_str(), f.value) }
+}
+
+/// Writes an object without the members in `omit`, and with `extra`, which replace its own.
+pub fn write_object(n: std.json.DocNode, omit: Vec<str>, extra: Vec<Field>, mut out: std.bytes.Bytes) {
+    out.push_byte('{')
+    let comma = false
+    for f in extra {
+        if comma { out.push_byte(',') }
+        std.json.push_str(mut out, f.key)
+        out.push_byte(':')
+        out.push_str(f.json)
+        comma = true
+    }
+    each_member(n) { key, value =>
+        if !omit.contains(key) && !extra.any({ f => f.key == key }) {
+            if comma { out.push_byte(',') }
+            std.json.push_str(mut out, key)
+            out.push_byte(':')
+            wire(value, mut out)
+            comma = true
+        }
+    }
+    out.push_byte('}')
+}
+
+priv fn write_js(n: std.json.DocNode, order: KeyOrder, mut out: std.bytes.Bytes) {
     if n.as_str_bytes() is .Some(s) {
         std.json.push_str_bytes(mut out, s)
     } else if n.is_number() {
@@ -72,21 +115,23 @@ priv fn write_js(n: std.json.DocNode, sorted: bool, mut out: std.bytes.Bytes) {
         let at: u64 = 0
         while it.next(n) is .Some(item) {
             if at > 0 { out.push_byte(',') }
-            write_js(item, sorted, mut out)
+            write_js(item, order, mut out)
             at += 1
         }
         out.push_byte(']')
+    } else if n.is_object() && order == .Kept {
+        write_object(n, [], [], mut out)
     } else if n.is_object() {
         let keys: Vec<str> = []
         let it = n.fields()
         while it.next(n) is .Some(f) { keys.push(f.key_str()) }
-        let order = key_order(keys, sorted)
+        let places = key_order(keys, order == .Sorted)
         out.push_byte('{')
-        for i in 0..order.len() {
+        for i in 0..places.len() {
             if i > 0 { out.push_byte(',') }
-            std.json.push_str(mut out, keys[order[i]])
+            std.json.push_str(mut out, keys[places[i]])
             out.push_byte(':')
-            if nth_value(n, order[i]) is .Some(value) { write_js(value, sorted, mut out) }
+            if nth_value(n, places[i]) is .Some(value) { write_js(value, order, mut out) }
         }
         out.push_byte('}')
     } else {

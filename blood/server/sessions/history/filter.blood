@@ -1,0 +1,256 @@
+/// The window filter: which rows stay visible and which parts of a reply are removed. Mirrors
+/// `navigation-store/filter.ts`; an unfiltered window only drops `synthetic` and `ignored` text.
+namespace cn.server.sessions.history
+
+const FILTER_TOOLS: [str; 15] = ["bash", "read", "write", "edit", "patch", "webfetch", "websearch", "glob", "grep",
+    "task", "execute", "skill", "question", "invalid", "other"]
+
+/// The white space of `is_outline_space`, for SQLite's `trim`.
+const SPACES_SQL: str = "char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)"
+
+@derive(Copy, Eq, Show)
+pub struct WindowFilter {
+    hide_all_tools: bool = false
+    /// One bit per `FILTER_TOOLS` entry.
+    hidden: u32 = 0
+    hide_reasoning: bool = false
+    hide_system: bool = false
+}
+
+priv fn tool_index(name: str) -> Option<u32> {
+    let at: u32 = 0
+    for tool in FILTER_TOOLS {
+        if tool == name { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+/// Reads the `x-codenomad-window-filter` header: `tools=all;reasoning=1;system=1` or
+/// `tools=read,grep`. `.None` for anything else.
+pub fn WindowFilter.from_header(raw: str) -> Option<WindowFilter> {
+    if raw.is_empty() || raw.len() > 256 { return .None }
+    let filter = WindowFilter {}
+    let seen: Set<str> = Set.new()
+    for part in raw.split(";") {
+        let at = part.find("=") ?? return .None
+        let (key, value) = (part[..at].clone(), part[at + 1..].clone())
+        if key == "tools" && value == "all" {
+            filter.hide_all_tools = true
+        } else if key == "tools" {
+            for name in value.split(",") {
+                let .Some(i) = tool_index(name) else { return .None }
+                if filter.hidden & (1 << i) != 0 { return .None }
+                filter.hidden |= 1 << i
+            }
+        } else if key == "reasoning" && value == "1" {
+            filter.hide_reasoning = true
+        } else if key == "system" && value == "1" {
+            filter.hide_system = true
+        } else { return .None }
+        if !seen.insert(key) { return .None }
+    }
+    .Some(filter)
+}
+
+priv fn hides(f: WindowFilter, tool: str) -> bool {
+    if tool_index(tool) is .Some(i) { f.hidden & (1 << i) != 0 } else { false }
+}
+
+priv fn hides_tool(f: WindowFilter, name: str) -> bool {
+    f.hide_all_tools || hides(f, match name {
+        "shell" => "bash",
+        "subagent" => "task",
+        _ => if tool_index(name).is_some() { name.clone() } else { "other" },
+    })
+}
+
+pub fn non_blank_text_sql(col: str, usage: bool) -> str {
+    let bom = if usage { "||char(65279)" } else { "" }
+    "(json_type($col,'$$.text')='text' AND trim(json_extract($col,'$$.text'),$SPACES_SQL$bom)<>'')"
+}
+
+pub fn ordinary_text_sql(col: str) -> str {
+    "(coalesce(json_extract($col,'$$.synthetic'),0)=0 AND coalesce(json_extract($col,'$$.ignored'),0)=0)"
+}
+
+priv fn visible_parts_sql(f: WindowFilter, col: str, kind: str) -> str {
+    let text = non_blank_text_sql(col, false)
+    let sql = "($kind='text' AND ${ordinary_text_sql(col)} AND $text) OR $kind IN ('file','skill','shell'"
+    sql.push(if f.hide_all_tools || hides(f, "task") { ")" } else { ",'subagent_report')" })
+    if !f.hide_reasoning { sql.push(" OR ($kind='reasoning' AND $text)") }
+    sql.push(" OR ($kind='tool' AND (json_extract($col,'$$.state.status') IS NULL OR json_extract($col,'$$.state.status') IN ('pending','running','streaming')))")
+    if f.hide_all_tools { return sql }
+    if f.hidden == 0 {
+        sql.push(" OR $kind='tool'")
+        return sql
+    }
+    // With `other` hidden only the named tools left visible pass; otherwise all but the hidden.
+    let other = hides(f, "other")
+    let names: Vec<str> = []
+    for tool in FILTER_TOOLS {
+        if tool == "other" || hides(f, tool) == other { continue }
+        names.push("'$tool'")
+        if tool == "bash" { names.push("'shell'") }
+        if tool == "task" { names.push("'subagent'") }
+    }
+    if !names.is_empty() {
+        let op = if other { "IN" } else { "NOT IN" }
+        sql.push(" OR ($kind='tool' AND coalesce(json_extract($col,'$$.name'),json_extract($col,'$$.tool'),'') $op (${std.text.join(names, ",")}))")
+    }
+    sql
+}
+
+/// The `CASE` that is 1 for a `session_message` row the filtered window shows.
+pub fn WindowFilter.keep_sql(f: WindowFilter, split: bool) -> str {
+    let content = "EXISTS (SELECT 1 FROM json_each(data,'$$.content') WHERE type='object' AND (${visible_parts_sql(f, "value", "json_extract(value,'$$.type')")}))"
+    if split {
+        content = "EXISTS (SELECT 1 FROM session_part p WHERE p.message_id=session_message.id AND p.session_id=session_message.session_id AND (${visible_parts_sql(f, "p.data", "p.type")})) OR (coalesce(json_array_length(data,'$$.content'),0)>0 AND $content)"
+    }
+    let system = if f.hide_system { "0" } else { "1" }
+    let synthetic = if f.hide_all_tools || hides(f, "task") { "0" } else { "1" }
+    let failed = "coalesce(json_type(data,'$$.error'),'null')<>'null'"
+    "CASE WHEN type IN ('user','compaction','shell') THEN 1 WHEN type='system' THEN $system WHEN type='synthetic' THEN $synthetic WHEN type='idle' THEN CASE WHEN $failed THEN 1 ELSE 0 END WHEN type='assistant' THEN CASE WHEN json_extract(data,'$$.time.completed') IS NULL OR $failed OR $content THEN 1 ELSE 0 END ELSE 0 END"
+}
+
+pub struct Field { pub key: str, pub json: str }
+
+/// The value of `key`, the last one when it is repeated, as `JSON.parse` keeps it.
+priv fn str_at(n: std.json.DocNode, key: str) -> Option<str> {
+    if n.get(key) is .Some(v) { v.as_str() } else { .None }
+}
+
+priv fn truthy_at(n: std.json.DocNode, key: str) -> bool {
+    if n.get(key) is .Some(v) { truthy(v) } else { false }
+}
+
+pub fn hidden_text(part: std.json.DocNode) -> bool { truthy_at(part, "synthetic") || truthy_at(part, "ignored") }
+
+/// Where the transcript's displayed tail starts in a part list too long to show whole.
+priv fn outline_tail(content: std.json.DocNode) -> Option<u64> {
+    if content.len() <= DISPLAY_LIMIT { return .None }
+    let shown: Vec<u64> = []
+    let it = content.elems()
+    let i: u64 = 0
+    while it.next(content) is .Some(part) {
+        let displayed = match str_at(part, "type") ?? "" {
+            "tool" | "reasoning" => true,
+            "text" => str_at(part, "text").is_some() && !hidden_text(part),
+            _ => false,
+        }
+        if displayed { shown.push(i) }
+        i += 1
+    }
+    if shown.len() > DISPLAY_LIMIT { .Some(shown[shown.len() - DISPLAY_EDGE]) } else { .None }
+}
+
+struct Runs { text: u64 = 0, reasoning: u64 = 0, tools: u64 = 0, previous: u8 = 0 }
+
+/// Whether this part starts a run of its kind, and that run's ordinal.
+priv fn advance(mut r: Runs, kind: u8) -> (bool, u64) {
+    let starts = kind == 'X' || kind != r.previous
+    r.previous = kind
+    let step: u64 = if starts { 1 } else { 0 }
+    let count = match kind {
+        'T' => { r.text += step; r.text }
+        'R' => { r.reasoning += step; r.reasoning }
+        _ => { r.tools += step; r.tools }
+    }
+    (starts, count - 1)
+}
+
+/// What a reply's content becomes: its JSON, whether it lost a part and the fields that says so.
+pub struct Stripped { pub json: std.bytes.Bytes, pub lost: bool, pub fields: Vec<Field> }
+
+priv fn number_field(key: str, n: u64) -> Field { Field { key: key.clone(), json: "$n" } }
+
+/// Mirrors `stripHiddenAssistantParts` on a completed reply: removes the parts nothing shows and
+/// numbers those that follow a removed one.
+pub fn strip_content(content: std.json.DocNode, filter: Option<WindowFilter>) -> Stripped fails { Stop } {
+    let f = filter ?? WindowFilter {}
+    let tail: Option<u64> = if filter.is_some() { outline_tail(content) } else { .None }
+    let runs = Runs {}
+    let out = Stripped { json: std.bytes.Bytes.new(), lost: false, fields: [] }
+    let (answered, separated, separated_answer) = (false, false, false)
+    let continuation: Option<u64> = .None
+    let hidden_after: Option<u64> = .None
+    let shown: u64 = 0
+    let i: u64 = 0
+    let it = content.elems()
+    out.json.push_byte('[')
+    while it.next(content) is .Some(part) {
+        let at = i
+        i += 1
+        let kind = str_at(part, "type") ?? ""
+        let extra: Vec<Field> = []
+        if part.is_array() {
+            // JavaScript would spread an array into an object here.
+            if out.lost { fail Stop.Fallback("window_array_part") }
+        } else if part.is_object() && (kind == "text" || kind == "reasoning") {
+            let is_text = kind == "text"
+            if is_text && hidden_text(part) {
+                out.lost = true
+                continue
+            }
+            let text = str_at(part, "text")
+            let visible = is_non_blank(text ?? "")
+            let ordinal: u64 = 0
+            if visible {
+                let (starts, n) = advance(mut runs, if is_text { 'T' } else { 'R' })
+                ordinal = n
+                if tail is .Some(start) && at >= start {
+                    if !starts && (is_text || !f.hide_reasoning) { continuation = .Some(at) }
+                    tail = .None
+                }
+            }
+            // U+FEFF has a visual marker but doesn't end a response for usage.
+            if is_text && visible && is_non_blank((text ?? "").replace("\u{feff}", "")) {
+                separated_answer = separated_answer || separated
+                answered = true
+                hidden_after = .None
+            }
+            if !is_text && f.hide_reasoning {
+                if visible {
+                    separated = separated || answered
+                    hidden_after = .Some(shown)
+                } else if !answered && hidden_after.is_none() { hidden_after = .Some(0) }
+                out.lost = true
+                continue
+            }
+            if !is_text || text.is_some() { shown += 1 }
+            if visible { extra.push(number_field(if is_text { "textRunOrdinal" } else { "reasoningRunOrdinal" }, ordinal)) }
+        } else if part.is_object() && kind == "tool" {
+            if tail is .Some(start) && at >= start { tail = .None }
+            let (_, ordinal) = advance(mut runs, 'X')
+            let active = true
+            if part.get("state") is .Some(state) && state.get("status") is .Some(status) && !status.is_null() {
+                active = match status.as_str() ?? "" { "pending" | "running" | "streaming" => true, _ => false }
+            }
+            let name = str_at(part, "tool")
+            if part.get("name") is .Some(own) && !own.is_null() { name = own.as_str() }
+            if !active && filter.is_some() && hides_tool(f, name ?? "") {
+                separated = separated || answered
+                hidden_after = .Some(shown)
+                out.lost = true
+                continue
+            }
+            shown += 1
+            extra.push(number_field("toolOrdinal", ordinal))
+        } else if kind == "file" && !(str_at(part, "name") ?? "").is_empty() {
+            answered = true
+            hidden_after = .None
+        }
+        if out.json.len() > 1 { out.json.push_byte(',') }
+        if out.lost && part.is_object() {
+            extra.push(number_field("partIndex", at))
+            write_object(part, [], extra, mut out.json)
+        } else { wire(part, mut out.json) }
+    }
+    out.json.push_byte(']')
+    if out.lost {
+        if separated_answer { out.fields.push(Field { key: "separatedAnswer", json: "true" }) }
+        if continuation is .Some(n) { out.fields.push(number_field("continuationPartIndex", n)) }
+        if hidden_after is .Some(n) { out.fields.push(number_field("hiddenTechnicalAfter", n)) }
+    }
+    out
+}

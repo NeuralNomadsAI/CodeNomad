@@ -1,0 +1,74 @@
+namespace cn.server.sessions.history
+
+priv fn stripped(content: str, filter: str) -> str {
+    let doc = parse_doc(content) catch { _ => return "bad json" }
+    let out = strip_content(doc.root(), WindowFilter.from_header(filter)) catch {
+        Stop.Fallback { cause } => return cause
+        _ => return "stopped"
+    }
+    let said = if out.lost { "lost" } else { "whole" }
+    for f in out.fields { said.push(" ${f.key}=${f.json}") }
+    "$said ${out.json.into_str_lossy()}"
+}
+
+test "the filter header is read whole or not at all" {
+    let all = WindowFilter.from_header("tools=all;reasoning=1;system=1")
+    assert all == .Some(WindowFilter { hide_all_tools: true, hide_reasoning: true, hide_system: true })
+    assert WindowFilter.from_header("tools=read,grep;reasoning=1")
+        == .Some(WindowFilter { hidden: 1 << 1 | 1 << 8, hide_reasoning: true })
+    for bad in ["", "tools=read,read", "tools=bogus", "tools=", "reasoning=0", "tools=all;tools=read",
+        "tools=all; reasoning=1", "tools", "system=1;", "other=1"] {
+        assert WindowFilter.from_header(bad) == .None
+    }
+    assert WindowFilter.from_header("tools=${std.text.repeat("read,", 60)}read") == .None
+}
+
+test "hidden parts leave their ordinals behind" {
+    let think = r#"{"type":"reasoning","text":"think"}"#
+    let shell = r#"{"type":"tool","name":"shell","state":{"status":"completed"}}"#
+    let text = r#"{"type":"text","text":"answer"}"#
+    let numbered = r#"{"textRunOrdinal":0,"partIndex":2,"type":"text","text":"answer"}"#
+    let later = r#"{"type":"text","text":"b"}"#
+    let later_numbered = r#"{"textRunOrdinal":1,"partIndex":2,"type":"text","text":"b"}"#
+    let file = r#"{"type":"file","name":"a.png"}"#
+    let file_numbered = r#"{"partIndex":1,"type":"file","name":"a.png"}"#
+    let cases: Vec<(str, str, str)> = [
+        ("[$think,$shell,$text]", "", "whole [$think,$shell,$text]"),
+        ("[$think,$shell,$text]", "tools=all;reasoning=1", "lost [$numbered]"),
+        ("[$think,$shell,$text]", "tools=read", "whole [$think,$shell,$text]"),
+        ("[$shell]", "tools=bash", "lost hiddenTechnicalAfter=0 []"),
+        // Work after the answer is named; an answer on both sides of it is told apart.
+        ("[$text,$shell]", "tools=bash", "lost hiddenTechnicalAfter=1 [$text]"),
+        ("[$text,$shell,$later]", "tools=bash", "lost separatedAnswer=true [$text,$later_numbered]"),
+        // A tool still running, or whose status is unknown, stays.
+        (r#"[{"type":"tool","name":"shell","state":{"status":"running"}},{"type":"tool","name":"shell"}]"#,
+            "tools=all", r#"whole [{"type":"tool","name":"shell","state":{"status":"running"}},{"type":"tool","name":"shell"}]"#),
+        (r#"[{"type":"text","text":"x","synthetic":true},{"type":"tool","tool":"mcp","state":{"status":"error"}}]"#,
+            "tools=other", "lost hiddenTechnicalAfter=0 []"),
+        (r#"[{"type":"text","text":"x","ignored":1},{"type":"tool","partIndex":9},null]"#, "",
+            r#"lost [{"toolOrdinal":0,"partIndex":1,"type":"tool"},null]"#),
+        (r#"[[],{"type":"text","text":"x","ignored":"y"}]"#, "", "lost [[]]"),
+        (r#"[{"type":"text","text":"x","ignored":"y"},[]]"#, "", "window_array_part"),
+        ("[$think,$file]", "reasoning=1", "lost [$file_numbered]"),
+    ]
+    for (content, filter, want) in cases { std.test.assert_eq("$filter $content", stripped(content, filter), want) }
+}
+
+test "the shown tail of a long reply that starts inside a run says where" {
+    let parts: Vec<str> = []
+    for _ in 0..1001 { parts.push(r#"{"type":"text","text":"a"}"#) }
+    parts.push(r#"{"type":"reasoning","text":"b"}"#)
+    let got = stripped("[${std.text.join(parts, ",")}]", "reasoning=1")
+    assert got.starts_with("lost continuationPartIndex=502 hiddenTechnicalAfter=1001 [")
+}
+
+test "a row is kept by what the filter leaves of it" {
+    let named = WindowFilter.from_header("tools=read,task") ?? WindowFilter {}
+    let sql = named.keep_sql(false)
+    assert sql.contains("NOT IN ('read','task','subagent'))") && sql.contains("type='synthetic' THEN 0")
+    assert sql.contains("json_each(data,'$.content')") && !sql.contains("session_part")
+    let other = WindowFilter.from_header("tools=other,bash;system=1") ?? WindowFilter {}
+    let sql = other.keep_sql(true)
+    assert sql.contains(",'') IN ('read',") && !sql.contains("'bash'") && sql.contains("type='system' THEN 0")
+    assert sql.contains("FROM session_part p WHERE p.message_id=session_message.id")
+}
