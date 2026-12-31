@@ -32,8 +32,9 @@ pub struct Profile {
 
 pub fn flavor(os: std.os.Os) -> std.path.PathFlavor { if os is .Windows { .Windows } else { .Posix } }
 
+fn var(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
 pub fn Launch.read(home: str, cwd: str) -> Launch needs { std.sys.Env } {
-    let var = { name: str => std.sys.Env.var(name) ?? "" }
     Launch {
         home: home.clone()
         cwd: cwd.clone()
