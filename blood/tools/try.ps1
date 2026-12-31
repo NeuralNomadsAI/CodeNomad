@@ -1,0 +1,130 @@
+# Tries the Blood application against reality: a private OpenCode and an existing Rust server in a throwaway
+# profile, with a test repository that already has two sessions. Nothing of the user's own CodeNomad or
+# OpenCode is read or written; ports are free ones. Closing the application stops everything and removes
+# the profile. All children are in one Job Object, so nothing outlives this script.
+# Usage: pwsh -NoProfile -File blood\tools\try.ps1 [-Visible] [-Build] [-Keep]
+#   -Visible  the window opens on the user's desktop instead of the hidden one (only with their consent)
+#   -Build    rebuilds the application (it is built once when missing)
+#   -Keep     keeps the profile and the logs
+param(
+    [switch] $Visible, [switch] $Build, [switch] $Keep,
+    [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
+    [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
+    [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
+    [string] $Root, [switch] $Inner
+)
+$ErrorActionPreference = 'Stop'
+
+if (!$Inner) {
+    foreach ($file in $Server, $OpenCode) { if (!(Test-Path $file)) { "Missing: $file"; exit 2 } }
+    if ($Build -or !(Test-Path $App)) {
+        & (Get-Process -Id $PID).Path -NoProfile -File "$PSScriptRoot\bl.ps1" build cn.app.main.main -o $App
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
+    if (!$Root) { $Root = Join-Path ((Test-Path R:\cn-tmp) ? 'R:\cn-tmp' : [IO.Path]::GetTempPath()) ('cn-try-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)) }
+    New-Item -ItemType Directory $Root -Force | Out-Null
+    $pass = @('-NoProfile', '-File', $PSCommandPath, '-Inner', '-Root', $Root, '-App', $App, '-Server', $Server, '-OpenCode', $OpenCode)
+    if ($Visible) { $pass += '-Visible' }
+    try { & (Get-Process -Id $PID).Path @pass; $code = $LASTEXITCODE }
+    finally {
+        if (!$Keep) {
+            for ($i = 0; $i -lt 20 -and (Test-Path $Root); $i++) { Remove-Item $Root -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
+        }
+        if (Test-Path $Root) { "Profile and logs: $Root" }
+    }
+    exit $code
+}
+
+# This process and every child join one job that dies with this process.
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class TryJob {
+    [StructLayout(LayoutKind.Sequential)] struct Basic { public long a, b; public uint Flags; public UIntPtr c, d; public uint e; public UIntPtr f; public uint g, h; }
+    [StructLayout(LayoutKind.Sequential)] struct Extended { public Basic Basic; public ulong a, b, c, d, e, f; public UIntPtr g, h, i, j; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr a, string name);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref Extended info, int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    static IntPtr job;
+    public static void Enter() {
+        job = CreateJobObject(IntPtr.Zero, null);
+        var info = new Extended(); info.Basic.Flags = 0x2000; // KILL_ON_JOB_CLOSE
+        if (!SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(info)) || !AssignProcessToJobObject(job, GetCurrentProcess()))
+            throw new System.ComponentModel.Win32Exception();
+    }
+}
+'@
+[TryJob]::Enter()
+
+function Free-Port { $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); $p }
+function Secret { [Guid]::NewGuid().ToString('N').Substring(0, 12) }
+function Wait-For($what, [scriptblock] $check) {
+    for ($i = 0; $i -lt 600; $i++) { $v = & $check; if ($v) { return $v }; Start-Sleep -Milliseconds 100 }
+    throw "Timed out waiting for $what (logs in $Root, rerun with -Keep)"
+}
+function Start-Quiet($file, [string[]] $arguments, $log) {
+    Start-Process -FilePath $file -ArgumentList $arguments -WorkingDirectory $Root -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput "$Root\$log.log" -RedirectStandardError "$Root\$log.err"
+}
+
+# A private profile: nothing inherited that names a store, a credential or an installation.
+$git = Split-Path (Get-Command git.exe).Source
+$pwshHome = Split-Path (Get-Process -Id $PID).Path
+foreach ($name in @(Get-ChildItem env: | ForEach-Object Name)) {
+    if ($name -match '^(OPENCODE_|CNRS_|CODENOMAD_|CLI_|XDG_|GIT_|AWS_|AZURE_|GOOGLE_|CLOUDSDK_|npm_)|(_API_KEY|_TOKEN|_PASSWORD)$') { Remove-Item "env:$name" }
+}
+$home_ = "$Root\home"
+$dirs = @{
+    HOME = $home_; USERPROFILE = $home_; APPDATA = "$home_\AppData\Roaming"; LOCALAPPDATA = "$home_\AppData\Local"
+    TEMP = "$Root\tmp"; TMP = "$Root\tmp"; XDG_CONFIG_HOME = "$home_\.config"; XDG_DATA_HOME = "$home_\.local\share"
+    XDG_STATE_HOME = "$home_\.local\state"; XDG_CACHE_HOME = "$home_\.cache"; OPENCODE_CONFIG_DIR = "$Root\opencode-config"
+}
+foreach ($d in $dirs.GetEnumerator()) { New-Item -ItemType Directory $d.Value -Force | Out-Null; Set-Item "env:$($d.Key)" $d.Value }
+$env:HOMEDRIVE = Split-Path $home_ -Qualifier; $env:HOMEPATH = $home_.Substring($env:HOMEDRIVE.Length)
+$env:PATH = @((Split-Path $OpenCode), $git, "$env:SystemRoot\System32", $env:SystemRoot, $pwshHome) -join ';'
+$env:OPENCODE_DB = "$Root\opencode.db"
+$env:OPENCODE_DISABLE_MODELS_FETCH = '1'; $env:OPENCODE_DISABLE_AUTOUPDATE = '1'
+$env:OPENCODE_DISABLE_PROJECT_CONFIG = '1'; $env:OPENCODE_CONFIG_PROJECT_DISABLE = '1'
+# The only provider answers on a closed port: no model can be called.
+$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"none/none","enabled_providers":["none"],"providers":{"none":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"none"},"models":{"none":{}}}}}'
+$env:CODENOMAD_REMOTE_CONTROL = 'disabled'
+
+$repo = "$Root\trial-repository"
+New-Item -ItemType Directory $repo | Out-Null
+Set-Content "$repo\README.md" '# Trial repository'
+git -C $repo init -q
+git -C $repo add README.md
+git -C $repo -c user.name=Trial -c user.email=trial@example.invalid commit -q -m 'first commit'
+
+$daemon = Start-Quiet $OpenCode 'serve', '--service', '--hostname', '127.0.0.1', '--port', '0', '--print-logs' 'opencode'
+$service = Wait-For 'OpenCode' {
+    if ($daemon.HasExited) { throw "OpenCode stopped: $(Get-Content "$Root\opencode.err" -Tail 20)" }
+    Get-Content "$($env:XDG_STATE_HOME)\opencode\service.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+}
+$auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("opencode:$($service.password)")) }
+foreach ($title in 'First trial session', 'Second trial session') {
+    $body = @{ location = @{ directory = $repo }; title = $title } | ConvertTo-Json -Compress
+    Invoke-RestMethod "$($service.url.TrimEnd('/'))/api/session" -Method Post -Headers $auth -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null
+}
+
+$port = Free-Port
+$password = Secret
+$env:CODENOMAD_SERVER_PASSWORD = $password
+$web = Start-Quiet $Server 'serve', '--config', "`"$Root\server\config.json`"", '--https=false', '--http=true', '--http-port', "$port", '--workspace-root', "`"$Root`"" 'server'
+Remove-Item env:CODENOMAD_SERVER_PASSWORD
+$url = "http://127.0.0.1:$port"
+Wait-For 'the server' {
+    if ($web.HasExited) { throw "The server stopped: $(Get-Content "$Root\server.err" -Tail 20)" }
+    try { Invoke-WebRequest "$url/api/meta" -SkipHttpErrorCheck -TimeoutSec 2 } catch {}
+} | Out-Null
+
+$command = "cmd.exe /s /c `"`"$App`" $url > `"$Root\app.log`" 2>&1`""
+$appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop cn-try -Visible:$Visible
+@{ root = $Root; url = $url; password = $password; repository = $repo; desktop = $(if ($Visible) { '' } else { 'cn-try' }); pid = $appPid } |
+    ConvertTo-Json | Set-Content "$Root\try.json"
+"Server     $url"
+"Password   $password"
+"Repository $repo"
+"Close the application window to stop everything."
+Wait-Process -Id $appPid -ErrorAction SilentlyContinue
+"The application closed."
