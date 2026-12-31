@@ -1,0 +1,140 @@
+namespace cn.client.content
+
+priv fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+priv fn children(rows: str, cursor: str) -> str { "{\"data\":[$rows],\"cursor\":$cursor}" }
+
+priv fn child(id: str, parent: str, project: str, input: u64) -> str {
+    "{\"id\":\"$id\",\"parentID\":\"$parent\",\"projectID\":\"$project\",\"tokens\":{\"input\":$input,\"reasoning\":7}}"
+}
+
+priv fn added(page: str, mut members: Map<str, FamilyMember>, mut found: Vec<str>) -> bool fails { cn.client.Error } {
+    add_children(value(page), "root", "project", "root", mut members, mut found)?
+}
+
+priv fn session(id: str) -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    b.in_workspace("ws1").in_session(id, .None)
+}
+
+priv fn input_total(members: Map<str, FamilyMember>) -> u64 {
+    let total: u64 = 0
+    for member in members.values_view() { total += member.usage.input }
+    total
+}
+
+priv fn sorted(members: Map<str, FamilyMember>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in members.keys_view() { ids.push(id.clone()) }
+    ids.sort()
+    ids
+}
+
+test "a large family keeps its bounded prefix as partial" {
+    let members = Map.new<str, FamilyMember>()
+    let found: Vec<str> = []
+    for start in 0..11u64 {
+        let count: u64 = if start == 10 { 30 } else { 100 }
+        let rows = std.text.join([child("child-${start * 100 + i}", "root", "project", 1) for i in 0..count], ",")
+        assert added(children(rows, "{}"), mut members, mut found)? == (start < 10)
+    }
+    assert members.len() == FAMILY_LIMIT && input_total(members) == FAMILY_LIMIT
+}
+
+test "other projects and schedule carriers are skipped, a bad project refused" {
+    let members = Map.new<str, FamilyMember>()
+    let found: Vec<str> = []
+    let rows = "${child("same", "root", "project", 10)},${child("other", "root", "other-project", 999)},${child("ses_cn_schedule_carrier", "root", "project", 500)},${child("archived", "root", "project", 25)}"
+    assert added(children(rows, "{}"), mut members, mut found)?
+    assert sorted(members) == ["archived", "same"] && found.len() == 2 && input_total(members) == 35
+    for bad in ["null", "\"\"", "\"bad project/id\""] {
+        let row = child("bad-child", "root", "project", 1).replace("\"project\"", bad)
+        let other = Map.new<str, FamilyMember>()
+        let queue: Vec<str> = []
+        let read = try added(children(row, "{}"), mut other, mut queue)
+        assert read is .Err(_)
+    }
+}
+
+test "only family events are tracked" {
+    let usage = value(r#"{"type":"session.usage.updated","data":{"sessionID":"ses_1","tokens":{"input":2}}}"#)
+    assert FamilyChange.tracks(usage)
+    assert FamilyChange.decode(usage) == .Some(.Usage { id: "ses_1", usage: Usage { input: 2 } })
+    let moved = value(r#"{"type":"session.moved","data":{"sessionID":"ses_1","parentID":"bad id"}}"#)
+    assert FamilyChange.decode(moved) == .Some(.Membership { id: "ses_1", parent: .None })
+    assert !FamilyChange.tracks(value(r#"{"type":"session.status","data":{"sessionID":"ses_1"}}"#))
+    assert !FamilyChange.tracks(value(r#"{"type":"session.moved","data":{"sessionID":"../x"}}"#))
+}
+
+priv const LIST: str = "/workspaces/ws1/instance/api/session"
+
+priv fn route(target: str, body: str) -> http.StubRoute { http.StubRoute.text(.Get, .Target(target.clone()), 200, body) }
+
+priv fn urls() -> Vec<str> needs { http.ClientStubCtrl } { [r.url.clone() for r in http.ClientStubCtrl.requests()] }
+
+test "a plain folder is scoped to its exact service directory, across cursors" {
+    let trees = r#"{"isGitRepo":false,"worktrees":[{"slug":"root","directory":"C:\\plain-dir","serviceDirectory":"C:/plain-dir"}]}"#
+    let empty = children("", "{}")
+    let scoped = "&limit=100&directory=C%3A%2Fplain-dir"
+    let first = children("${child("c1", "ses_short", "synthetic", 12)},${child("foreign", "ses_short", "other", 999)}", "{\"next\":\"page-2\"}")
+    let fake = http.ClientStubConfig.empty()
+        .with_route(route("$LIST/ses_short", r#"{"data":{"id":"ses_short","projectID":"synthetic"}}"#))
+        .with_route(route("/api/workspaces/ws1/worktrees?fresh=false", trees))
+        .with_route(route("$LIST?parentID=ses_short$scoped", first))
+        .with_route(route("$LIST?cursor=page-2", children(child("c2", "ses_short", "synthetic", 8), "{}")))
+        .with_route(route("$LIST?parentID=c1$scoped", empty.clone()))
+        .with_route(route("$LIST?parentID=c2$scoped", empty))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live, std.tasks.Tasks.Deterministic } {
+        let b = session("ses_short")?
+        let read: Option<FamilySnapshot> = try family_usage(b)
+        let .Some(found) = read else {
+            assert false
+            return
+        }
+        assert found.complete && sorted(found.members) == ["c1", "c2"] && input_total(found.members) == 20
+        assert !urls().view_of().any({ u => u.contains("project=") })
+    }
+}
+
+test "a repository keeps the project scope and never falls back on a refusal" {
+    let trees = r#"{"isGitRepo":true,"worktrees":[{"slug":"root","directory":"/repo"},{"slug":"wt-1","directory":"/repo/.wt/1"}]}"#
+    for refused in [false, true] {
+        let status: u16 = if refused { 403 } else { 200 }
+        let body = if refused { r#"{"error":"Session list does not belong to workspace"}"#.clone() } else { children(child("wt_child", "ses_git", "proj_git", 33), "{}") }
+        let fake = http.ClientStubConfig.empty()
+            .with_route(route("$LIST/ses_git", r#"{"data":{"id":"ses_git","projectID":"proj_git"}}"#))
+            .with_route(route("/api/workspaces/ws1/worktrees?fresh=false", trees))
+            .with_route(http.StubRoute.text(.Get, .Target("$LIST?parentID=ses_git&limit=100&project=proj_git"), status, body))
+            .with_route(route("$LIST?parentID=wt_child&limit=100&project=proj_git", children("", "{}")))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live, std.tasks.Tasks.Deterministic } {
+            let b = session("ses_git")?
+            let read: Option<FamilySnapshot> = try family_usage(b)
+            assert read.is_some() != refused
+            if read is .Some(found) { assert input_total(found.members) == 33 }
+            let lists = [u.clone() for u in urls() if u.contains("/instance/api/session?")]
+            assert lists.len() == (if refused { 1u64 } else { 2 })
+            assert lists.view_of().all({ u => u.contains("project=proj_git") && !u.contains("directory=") })
+        }
+    }
+}
+
+test "an inconclusive inventory fails closed, and a global project reads none" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(route("$LIST/ses_unknown", r#"{"data":{"id":"ses_unknown","projectID":"proj_x"}}"#))
+        .with_route(route("/api/workspaces/ws1/worktrees?fresh=false", r#"{"worktrees":[{"slug":"root","directory":"/plain"}]}"#))
+        .with_route(route("$LIST/ses_global", r#"{"data":{"id":"ses_global","projectID":"global"}}"#))
+        .with_route(route("$LIST?parentID=ses_global&limit=100", children("", "{}")))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live, std.tasks.Tasks.Deterministic } {
+        let b = session("ses_unknown")?
+        let unknown: Option<FamilySnapshot> = try family_usage(b)
+        assert unknown.is_none() && !urls().view_of().any({ u => u.contains("/instance/api/session?") })
+        http.ClientStubCtrl.clear_requests()
+        let other = session("ses_global")?
+        let global: Option<FamilySnapshot> = try family_usage(other)
+        assert global.is_some() && !urls().view_of().any({ u => u.contains("/worktrees") })
+    }
+}

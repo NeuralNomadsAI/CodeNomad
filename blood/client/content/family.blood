@@ -1,0 +1,202 @@
+/// Usage of a session's native descendants. Totals only: OpenCode pages children per parent.
+namespace cn.client.content
+
+pub const FAMILY_LIMIT: u64 = 1024
+const FAMILY_CONCURRENCY: u64 = 8
+
+@derive(Eq, Show)
+pub struct FamilyMember {
+    pub usage: Usage
+    /// `(provider, model)`.
+    pub model: Option<(str, str)> = .None
+}
+
+pub struct FamilySnapshot {
+    pub members: Map<str, FamilyMember>
+    /// False when the family is larger than the bounds: the members are a prefix of it.
+    pub complete: bool
+}
+
+/// What a live event says of a family.
+@derive(Eq, Show)
+pub enum FamilyChange {
+    Usage { id: str, usage: Usage },
+    Membership { id: str, parent: Option<str> },
+}
+
+fn membership_event(kind: str) -> bool {
+    kind == "session.created" || kind == "session.forked" || kind == "session.deleted" || kind == "session.moved" || kind == "session.model.selected"
+}
+
+fn event_session(event: std.json.Value) -> Option<str> {
+    let .Some(id) = cn.client.str_at(event, "data.sessionID") else { return .None }
+    if !cn.client.history.valid_id(id) { return .None }
+    .Some(id.to_owned())
+}
+
+pub fn FamilyChange.tracks(event: std.json.Value) -> bool {
+    let kind = cn.client.str_at(event, "type") ?? ""
+    (kind == "session.usage.updated" || membership_event(kind.to_owned())) && event_session(event).is_some()
+}
+
+pub fn FamilyChange.decode(event: std.json.Value) -> Option<FamilyChange> {
+    let .Some(id) = event_session(event) else { return .None }
+    let .Some(data) = event.get_view("data") else { return .None }
+    let kind = (cn.client.str_at(event, "type") ?? "").to_owned()
+    if kind == "session.usage.updated" {
+        let .Some(usage) = Usage.decode(data) else { return .None }
+        return .Some(.Usage { id, usage })
+    }
+    if !membership_event(kind) { return .None }
+    let parent: Option<str> = .None
+    if cn.client.str_at(data, "parentID") is .Some(found) && cn.client.history.valid_id(found) { parent = .Some(found.to_owned()) }
+    .Some(.Membership { id, parent })
+}
+
+priv enum FamilyScope {
+    Project(str),
+    Directory(str),
+    Default,
+}
+
+/// A parent whose children are being read, with the cursors already followed.
+priv struct Walk {
+    parent: str
+    cursor: Option<str> = .None
+    seen: Set<str> = Set.new<str>()
+}
+
+priv fn refuse(why: str) -> cn.client.Error { cn.client.invalid(why) }
+
+priv fn family_scope(b: cn.client.Backend, project: str) -> FamilyScope
+    needs { cn.client.Api }
+    fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal }
+{
+    if project == "global" { return .Default }
+    let found = cn.client.git.worktrees_of(b, false)?
+    match found.repository {
+        .Git => .Project(project.clone()),
+        .Uninitialized | .NoGit => {
+            let directory: Option<str> = .None
+            for tree in found.trees {
+                if tree.slug == "root" { directory = .Some(tree.service_directory.clone() ?? tree.directory.clone()) }
+            }
+            let .Some(root) = directory else { fail refuse("missing workspace root directory") }
+            .Directory(root.clone())
+        }
+        .Unknown => fail refuse("inconclusive worktree inventory"),
+    }
+}
+
+priv fn page_request(b: cn.client.Backend, scope_of: FamilyScope, walk: Walk, timeout_ms: u64) -> cn.client.Request {
+    let r = cn.client.get(b.instance("session")).timeout(timeout_ms)
+    if walk.cursor is .Some(cursor) { return r.query("cursor", cursor) }
+    let r = r.query("parentID", walk.parent).query("limit", "100")
+    match scope_of {
+        .Project(project) => r.query("project", project),
+        .Directory(directory) => r.query("directory", directory),
+        .Default => r,
+    }
+}
+
+priv fn read_pages(b: cn.client.Backend, requests: Vec<cn.client.Request>) -> Vec<Result<std.json.Value, cn.client.Error>>
+    needs { cn.client.Api, std.tasks.Tasks }
+{
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<std.json.Value, cn.client.Error>>()
+        for i in 0..requests.len() {
+            tasks.push_linear(fork { cn.client.ask_json(b, requests[i].clone())? })
+        }
+        let out: Vec<Result<std.json.Value, cn.client.Error>> = []
+        tasks.drain_with { move t => out.push(t.join()) }
+        out
+    }
+}
+
+/// Adds the children on one page. False when the family is already at its bound.
+priv fn add_children(
+    page: std.json.Value,
+    parent: str,
+    project: str,
+    root: str,
+    mut members: Map<str, FamilyMember>,
+    mut found: Vec<str>,
+) -> bool fails { cn.client.Error } {
+    let .Some(.List { items }) = page.get_view("data") else { fail refuse("invalid session family page") }
+    if items.len() > 100 { fail refuse("invalid session family page") }
+    for i in 0..items.len() {
+        let child: view std.json.Value = items[i]
+        let .Some(id) = cn.client.str_at(child, "id") else { fail refuse("invalid descendant id") }
+        if !cn.client.history.valid_id(id) { fail refuse("invalid descendant id") }
+        if id == root || !cn.client.is_at(child, "parentID", parent) { fail refuse("invalid session family relationship") }
+        let .Some(owner) = cn.client.str_at(child, "projectID") else { fail refuse("invalid session family relationship") }
+        if !cn.client.history.valid_id(owner) { fail refuse("invalid session family relationship") }
+        if owner != project || id.starts_with("ses_cn_schedule_") { continue }
+        let id = id.to_owned()
+        if members.contains(id) { fail refuse("session family continuity lost") }
+        if members.len() >= FAMILY_LIMIT { return false }
+        let model: Option<(str, str)> = .None
+        if cn.client.str_at(child, "model.providerID") is .Some(provider) && cn.client.str_at(child, "model.id") is .Some(name)
+            && provider.len() <= 256 && name.len() <= 512 {
+            model = .Some((provider.to_owned(), name.to_owned()))
+        }
+        members.insert(id.clone(), FamilyMember { usage: Usage.decode(child) ?? Usage {}, model })
+        found.push(id)
+    }
+    true
+}
+
+/// The whole family of the backend's session, or a partial prefix at the bounds.
+pub fn family_usage(b: cn.client.Backend) -> FamilySnapshot
+    needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks }
+    fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal }
+{
+    if !cn.client.history.valid_id(b.session) { fail refuse("invalid session family root") }
+    let started = std.sys.Clock.now()
+    let reply = cn.client.ask_json(b, cn.client.get(b.instance("session/${b.session}")))?
+    let record: view std.json.Value = reply.get_view("data") ?? reply
+    let .Some(project) = cn.client.str_at(record, "projectID") else { fail refuse("invalid session family project") }
+    if !cn.client.history.valid_id(project) { fail refuse("invalid session family project") }
+    if !cn.client.is_at(record, "id", b.session) { fail refuse("session family root mismatch") }
+    let project = project.to_owned()
+    let scope_of = family_scope(b, project)?
+    let next = std.VecDeque.new<Walk>()
+    next.push_back(Walk { parent: b.session.clone() })
+    let members = Map.new<str, FamilyMember>()
+    let requests: u64 = 0
+    while !next.is_empty() {
+        // One deadline for the whole walk, not one per page.
+        let spent = (std.sys.Clock.now() - started) / 1_000_000
+        if spent >= cn.client.REQUEST_TIMEOUT_MS { fail cn.client.Error.Timeout }
+        let batch: Vec<Walk> = []
+        let asks: Vec<cn.client.Request> = []
+        while batch.len() < FAMILY_CONCURRENCY {
+            let .Some(walk) = next.pop_front() else { break }
+            requests += 1
+            if requests > 2 * FAMILY_LIMIT { return FamilySnapshot { members, complete: false } }
+            asks.push(page_request(b, scope_of, walk, cn.client.REQUEST_TIMEOUT_MS - spent))
+            batch.push(walk)
+        }
+        let pages = read_pages(b, asks)
+        let at: u64 = 0
+        for walk in move batch {
+            let page = match pages[at] {
+                .Ok(v) => v.clone(),
+                .Err(e) => fail e.clone(),
+            }
+            at += 1
+            let children: Vec<str> = []
+            if !add_children(page, walk.parent, project, b.session, mut members, mut children)? {
+                return FamilySnapshot { members, complete: false }
+            }
+            for child in move children { next.push_back(Walk { parent: child }) }
+            if cn.client.value.present(page, "cursor.next") {
+                let Walk { parent, seen, .. } = move walk
+                let .Some(cursor) = cn.client.str_at(page, "cursor.next") else { fail refuse("invalid session family cursor") }
+                if cursor.is_empty() || cursor.len() > 65536 || !seen.insert(cursor.to_owned()) { fail refuse("invalid session family cursor") }
+                next.push_front(Walk { parent, cursor: .Some(cursor.to_owned()), seen })
+            }
+        }
+    }
+    FamilySnapshot { members, complete: true }
+}
