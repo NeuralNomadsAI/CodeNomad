@@ -1,0 +1,143 @@
+/// Ordered JSON object helpers over `std.json.Value`, as settings owners are edited.
+namespace cn.server.settings
+
+pub fn obj() -> std.json.Value { .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() } }
+pub fn jstr(s: str) -> std.json.Value { .Str { value: s.clone() } }
+pub fn jbool(b: bool) -> std.json.Value { .Bool { value: b } }
+pub fn jint(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+pub fn jlist(move items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for item in move items { std.buf.push(mut out, item) }
+    .List { items: out }
+}
+pub fn jstrs(items: Vec<str>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for item in items { std.buf.push(mut out, jstr(item)) }
+    .List { items: out }
+}
+
+/// A fixture or literal; invalid text is a programming error.
+pub fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+/// The member `key`, copied; `.None` when absent or `v` is not an object.
+pub fn field(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v.get_view(key) is .Some(found) { return .Some(found.to_owned()) }
+    .None
+}
+pub fn has(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(_) }
+/// The member `key`, or `null`.
+pub fn at(v: std.json.Value, key: str) -> std.json.Value { field(v, key) ?? .Null }
+pub fn text_of(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(found) { return found.as_str() }
+    .None
+}
+
+pub fn keys_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() { out.push(std.buf.get(keys, i).clone()) }
+    }
+    out
+}
+
+pub fn items_of(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .List { items } {
+        for i in 0..items.len() { out.push(std.buf.get(items, i).clone()) }
+    }
+    out
+}
+
+/// Sets `key`, keeping its position; a non-object `o` becomes an object.
+pub fn put(mut o: std.json.Value, key: str, move val: std.json.Value) {
+    let names = keys_of(o)
+    let next = obj()
+    let placed = false
+    if next is .Object { .. } {
+        let keys = std.buf.new<str>()
+        let values = std.buf.new<std.json.Value>()
+        for name in names {
+            std.buf.push(mut keys, name.clone())
+            if name == key {
+                std.buf.push(mut values, val.clone())
+                placed = true
+            } else {
+                std.buf.push(mut values, at(o, name))
+            }
+        }
+        if !placed {
+            std.buf.push(mut keys, key.clone())
+            std.buf.push(mut values, val)
+        }
+        o = .Object { keys, values }
+    }
+}
+
+pub fn remove(mut o: std.json.Value, key: str) {
+    if !has(o, key) { return }
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for name in keys_of(o) {
+        if name != key {
+            std.buf.push(mut values, at(o, name))
+            std.buf.push(mut keys, name.clone())
+        }
+    }
+    o = .Object { keys, values }
+}
+
+/// `applyMergePatch`: objects merge recursively, `null` deletes, anything else replaces
+/// (an object replacing a non-object is kept as sent, nested `null`s included).
+pub fn merge(current: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    if !patch.is_object() { return patch.clone() }
+    let base = owner(current)
+    for key in keys_of(patch) {
+        let value = at(patch, key)
+        if value.is_null() {
+            remove(mut base, key)
+        } else if value.is_object() && at(base, key).is_object() {
+            put(mut base, key, merge(at(base, key), value))
+        } else {
+            put(mut base, key, value)
+        }
+    }
+    base
+}
+
+/// `normalizeDoc`: anything but an object is an empty owner.
+pub fn owner(v: std.json.Value) -> std.json.Value { if v.is_object() { v.clone() } else { obj() } }
+
+/// Equal as JSON: object order and number spelling are ignored.
+pub fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.is_object() && b.is_object() {
+        if a.len() != b.len() { return false }
+        for key in keys_of(a) {
+            if !has(b, key) || !same(at(a, key), at(b, key)) { return false }
+        }
+        return true
+    }
+    if a.is_array() && b.is_array() {
+        if a.len() != b.len() { return false }
+        for i in 0..a.len() {
+            if !same(item(a, i), item(b, i)) {
+                return false
+            }
+        }
+        return true
+    }
+    if a.is_number() && b.is_number() { return (a.as_f64() ?? 0.0) == (b.as_f64() ?? 1.0) }
+    a.encode() == b.encode()
+}
+
+priv fn item(v: std.json.Value, i: u64) -> std.json.Value {
+    if v.at_view(i) is .Some(found) { return found.to_owned() }
+    .Null
+}
+
+pub fn same_opt(a: Option<std.json.Value>, b: Option<std.json.Value>) -> bool {
+    if a is .Some(x) {
+        if b is .Some(y) { return same(x, y) }
+        return false
+    }
+    b.is_none()
+}

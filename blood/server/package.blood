@@ -1,5 +1,8 @@
 Package {
     name: "cn.server"
+    deps: [
+        Dep { name: "yaml", source: .Blood }
+    ]
     ffi: Ffi {
         symbols: ["cn_realpath", "cn_private_dir"]
         common: Link { c_sources: ["fs_util/native/fs.c"] }

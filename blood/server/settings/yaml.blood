@@ -1,0 +1,483 @@
+/// Settings YAML: reads as YAML 1.2 (a leading-zero integer stays text) and writes the block style
+/// the Rust server writes (libyaml), keeping the key order already on disk.
+namespace cn.server.settings
+
+pub struct BadYaml {}
+
+const STR_TAG: str = "tag:yaml.org,2002:str"
+const INT_TAG: str = "tag:yaml.org,2002:int"
+const BINARY_TAG: str = "tag:yaml.org,2002:binary"
+
+/// A document whose root is a mapping. `migrating` reads leading-zero numbers and `!!binary` as the
+/// TypeScript startup migration did.
+pub fn parse_yaml(text: str, migrating: bool) -> std.json.Value fails { BadYaml } {
+    let doc = try { yaml.parse_with(text, yaml.Options { max_alias_expansions: 100 })? } catch { _ => fail BadYaml {} }
+    let .Some(root) = doc.root_id() else { fail BadYaml {} }
+    if !(doc.kind(root) is .Map) { fail BadYaml {} }
+    let budget: u64 = 100_000
+    yaml_node(doc, root, migrating, 0, mut budget)?
+}
+
+priv fn yaml_node(doc: yaml.Doc, id: yaml.NodeId, migrating: bool, depth: u64, mut budget: u64) -> std.json.Value
+    fails { BadYaml } {
+    if depth > 128 || budget == 0 { fail BadYaml {} }
+    budget -= 1
+    match doc.kind(id) {
+        .Scalar => yaml_scalar(doc, id, migrating),
+        .Seq => {
+            let out = std.buf.new<std.json.Value>()
+            let next = doc.first_child(id)
+            while next is .Some(child) {
+                std.buf.push(mut out, yaml_node(doc, child, migrating, depth + 1, mut budget)?)
+                next = doc.next_child(id, child)
+            }
+            .List { items: out }
+        }
+        .Map => {
+            let out = obj()
+            let seen: Set<str> = Set.new()
+            let keys = std.buf.new<str>()
+            let values = std.buf.new<std.json.Value>()
+            let at_index: Map<str, u64> = Map.new()
+            let next = doc.first_child(id)
+            while next is .Some(key_id) {
+                let target = doc.resolve(key_id) ?? key_id
+                if !(doc.kind(target) is .Scalar) { fail BadYaml {} }
+                let key_value = yaml_scalar(doc, target, migrating)
+                let (kind, key) = key_text(key_value)
+                if !seen.insert("$kind$key") { fail BadYaml {} }
+                let .Some(value_id) = doc.next_child(id, key_id) else { fail BadYaml {} }
+                let value = yaml_node(doc, value_id, migrating, depth + 1, mut budget)?
+                if at_index.lookup(key) is .Some(i) {
+                    std.buf.set(mut values, i, value)
+                } else {
+                    at_index.insert(key.clone(), keys.len())
+                    std.buf.push(mut keys, key)
+                    std.buf.push(mut values, value)
+                }
+                next = doc.next_child(id, value_id)
+            }
+            out = .Object { keys, values }
+            out
+        }
+        .Alias => {
+            let .Some(target) = doc.resolve(id) else { fail BadYaml {} }
+            yaml_node(doc, target, migrating, depth + 1, mut budget)?
+        }
+        .Doc => fail BadYaml {},
+    }
+}
+
+/// A mapping key's kind and text: `1` and `"1"` are different keys of one JSON name.
+priv fn key_text(value: std.json.Value) -> (str, str) {
+    match value {
+        .Str { value } => ("s", value.clone()),
+        .Bool { value } => ("b", if value { "true" } else { "false" }),
+        .Number { value } => {
+            let out = std.bytes.Bytes.new()
+            cn.server.sessions.history.push_number(std.num.parse_f64(value.text) ?? 0.0, mut out)
+            ("n", out.to_str() ?? "")
+        }
+        _ => ("z", "null"),
+    }
+}
+
+priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId, migrating: bool) -> std.json.Value {
+    let text = std.text.from_utf8_lossy(doc.as_bytes(id))
+    let tag: str = if doc.tag(id) is .Some(t) { std.text.from_utf8_lossy(t) } else { "" }
+    if tag == STR_TAG || tag == "!" { return jstr(text) }
+    if tag == BINARY_TAG {
+        if !migrating { return jstr(text) }
+        return binary_buffer(text)
+    }
+    if tag != INT_TAG && !(doc.scalar_style(id) is .Plain) { return jstr(text) }
+    match resolve_plain(text) {
+        .Null => .Null,
+        .Bool(b) => jbool(b),
+        .Int(n) => .Number { value: std.json.Number { text: n } },
+        .Float(f) => float_value(f),
+        .LeadingZero => if migrating || tag == INT_TAG { float_value(std.num.parse_f64(text) ?? 0.0) } else { jstr(text) },
+        .Text => jstr(text),
+    }
+}
+
+priv fn binary_buffer(text: str) -> std.json.Value {
+    let packed = ""
+    for part in text.split(" ") {
+        for piece in part.split("\n") { packed.push(piece.trim()) }
+    }
+    while packed.len() % 4 != 0 { packed.push("=") }
+    let data: Vec<std.json.Value> = []
+    let bytes: Vec<u8> = try { std.enc.base64_decode_vec(packed, .Standard)? } catch { _ => Vec.new<u8>() }
+    for b in bytes { data.push(jint(b.to_u64())) }
+    let out = obj()
+    put(mut out, "type", jstr("Buffer"))
+    put(mut out, "data", jlist(data))
+    out
+}
+
+priv fn float_value(f: f64) -> std.json.Value { std.json.Value.from_f64(f) }
+
+enum Plain {
+    Null,
+    Bool(bool),
+    Int(str),
+    Float(f64),
+    LeadingZero,
+    Text,
+}
+
+/// What an unquoted scalar means.
+priv fn resolve_plain(s: str) -> Plain {
+    if s == "" || s == "~" || s == "null" || s == "Null" || s == "NULL" { return .Null }
+    if s == "true" || s == "True" || s == "TRUE" { return .Bool(true) }
+    if s == "false" || s == "False" || s == "FALSE" { return .Bool(false) }
+    let n = s.len()
+    let sign: u64 = if s.byte(0) == '+' || s.byte(0) == '-' { 1 } else { 0 }
+    if sign >= n { return .Text }
+    let negative = s.byte(0) == '-'
+    let body: str = s[sign..n]
+    if body == ".inf" || body == ".Inf" || body == ".INF" || body == ".nan" || body == ".NaN" || body == ".NAN" { return .Null }
+    if body.len() > 2 && body.byte(0) == '0' {
+        let mark = body.byte(1)
+        let radix: u64 = if mark == 'x' { 16 } else if mark == 'o' { 8 } else if mark == 'b' { 2 } else { 0 }
+        if radix != 0 {
+            let value: f64 = 0.0
+            for i in 2..body.len() {
+                let digit = if std.enc.hex_nibble(body.byte(i)) is .Some(d) { d.to_u64() } else { 99 }
+                if digit >= radix { return .Text }
+                value = value * radix.to_f64() + digit.to_f64()
+            }
+            // Binary spellings are text in settings files.
+            if radix == 2 { return .Text }
+            return .Int(integer_text(if negative { -value } else { value }))
+        }
+    }
+    if all_digits(body) {
+        if body.len() > 1 && body.byte(0) == '0' { return .LeadingZero }
+        let text = if negative && body != "0" { "-$body" } else { body.clone() }
+        let fits: Option<f64> = try std.num.parse_f64(text)
+        let exact = (fits ?? std.f64.INFINITY).abs() < 9.2e18
+        if exact { return .Int(text) }
+        return .Float(std.num.parse_f64(text) ?? 0.0)
+    }
+    if float_syntax(body) {
+        let f = std.num.parse_f64(if negative { "-$body" } else { body }) ?? std.f64.INFINITY
+        if std.f64.is_finite(f) { return .Float(f) }
+    }
+    .Text
+}
+
+priv fn integer_text(f: f64) -> str {
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.push_number(f, mut out)
+    out.to_str() ?? "0"
+}
+
+priv fn all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+/// `(digits(.digits?)? | .digits)([eE][+-]?digits)?`
+priv fn float_syntax(s: str) -> bool {
+    let n = s.len()
+    let i: u64 = 0
+    let digits: u64 = 0
+    while i < n && std.text.is_ascii_digit(s.byte(i)) {
+        i += 1
+        digits += 1
+    }
+    if i < n && s.byte(i) == '.' {
+        i += 1
+        while i < n && std.text.is_ascii_digit(s.byte(i)) {
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 { return false }
+    if i < n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        i += 1
+        if i < n && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+        let exponent = i
+        while i < n && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+        if i == exponent { return false }
+    }
+    i == n
+}
+
+// Writing.
+
+/// `value` as YAML. Mappings keep the key order of `template` (the document on disk) with new keys
+/// sorted after the known ones; `ui.remoteProjectHistory` keeps its own order.
+pub fn emit_yaml(value: std.json.Value, template: std.json.Value) -> str {
+    let out = std.bytes.Bytes.new()
+    if value.is_object() && value.len() > 0 {
+        emit_map(value, template, 0, 0, false, mut out)
+    } else if value.is_object() {
+        out.push_str("{}\n")
+    }
+    out.to_str() ?? ""
+}
+
+priv fn indent(mut out: std.bytes.Bytes, n: u64) {
+    for _ in 0..n { out.push_byte(' ') }
+}
+
+/// `path` is 1 at `ui` and 2 at `ui.remoteProjectHistory`, 3 elsewhere.
+priv fn emit_map(value: std.json.Value, template: std.json.Value, col: u64, path: u64, inline_first: bool,
+    mut out: std.bytes.Bytes) {
+    let order: Vec<str> = []
+    if path == 2 {
+        order = keys_of(value)
+    } else {
+        for key in keys_of(template) {
+            if has(value, key) { order.push(key.clone()) }
+        }
+        let added: Vec<str> = []
+        for key in keys_of(value) {
+            if !has(template, key) { added.push(key.clone()) }
+        }
+        added.sort()
+        for key in added { order.push(key.clone()) }
+    }
+    let first = true
+    for key in order {
+        if !(first && inline_first) { indent(mut out, col) }
+        first = false
+        let child = at(value, key)
+        let old = at(template, key)
+        let next_path: u64 = if path == 0 && key == "ui" { 1 } else if path == 1 && key == "remoteProjectHistory" { 2 } else { 3 }
+        let form = string_form(key)
+        if key.len() <= 128 && !key.contains("\n") {
+            emit_string(key, form, true, col, mut out)
+            out.push_byte(':')
+            if child.is_object() && child.len() > 0 {
+                out.push_byte('\n')
+                emit_map(child, old, col + 2, next_path, false, mut out)
+            } else if child.is_array() && child.len() > 0 {
+                out.push_byte('\n')
+                emit_list(child, old, col, false, mut out)
+            } else {
+                out.push_byte(' ')
+                emit_leaf(child, col, mut out)
+            }
+        } else {
+            out.push_str("? ")
+            emit_string(key, form, false, col, mut out)
+            out.push_byte('\n')
+            indent(mut out, col)
+            out.push_str(": ")
+            if child.is_object() && child.len() > 0 {
+                emit_map(child, old, col + 2, next_path, true, mut out)
+            } else if child.is_array() && child.len() > 0 {
+                emit_list(child, old, col + 2, true, mut out)
+            } else {
+                emit_leaf(child, col, mut out)
+            }
+        }
+    }
+}
+
+priv fn emit_list(value: std.json.Value, template: std.json.Value, col: u64, inline_first: bool, mut out: std.bytes.Bytes) {
+    let old = items_of(template)
+    let i: u64 = 0
+    for item in items_of(value) {
+        if !(i == 0 && inline_first) { indent(mut out, col) }
+        out.push_str("- ")
+        let before: std.json.Value = if i < old.len() { old[i].clone() } else { .Null }
+        if item.is_object() && item.len() > 0 {
+            emit_map(item, before, col + 2, 3, true, mut out)
+        } else if item.is_array() && item.len() > 0 {
+            emit_list(item, before, col + 2, true, mut out)
+        } else {
+            emit_leaf(item, col, mut out)
+        }
+        i += 1
+    }
+}
+
+/// A scalar or an empty collection, ending its line.
+priv fn emit_leaf(value: std.json.Value, col: u64, mut out: std.bytes.Bytes) {
+    match value {
+        .Null => out.push_str("null\n"),
+        .Bool { value } => out.push_str(if value { "true\n" } else { "false\n" }),
+        .Number { value } => {
+            out.push_str(value.text)
+            out.push_byte('\n')
+        }
+        .Str { value } => {
+            let form = string_form(value)
+            if form is .Literal && block_allowed(value) {
+                emit_literal(value, col + 2, mut out)
+            } else {
+                emit_string(value, form, false, col, mut out)
+                out.push_byte('\n')
+            }
+        }
+        .List { .. } => out.push_str("[]\n"),
+        .Object { .. } => out.push_str("{}\n"),
+    }
+}
+
+@derive(Copy, Eq)
+enum Form {
+    Any,
+    Quoted,
+    Literal,
+}
+
+/// The style asked for: text that would read back as something else is quoted.
+priv fn string_form(s: str) -> Form {
+    if s.contains("\n") { return .Literal }
+    if resolve_plain(s) is .Text && !binary_spelling(s) { .Any } else { .Quoted }
+}
+
+priv fn binary_spelling(s: str) -> bool {
+    let start: u64 = if s.starts_with("+") || s.starts_with("-") { 1 } else { 0 }
+    let body: view str = s[start..]
+    if body.len() < 3 || !body.starts_with("0b") { return false }
+    for i in 2..body.len() {
+        if body.byte(i) != '0' && body.byte(i) != '1' { return false }
+    }
+    true
+}
+
+priv fn printable(c: u32) -> bool {
+    c == 0x0A || (c >= 0x20 && c <= 0x7E) || (c >= 0xA0 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD && c != 0xFEFF)
+}
+priv fn line_break(c: u32) -> bool { c == 0x0A || c == 0x0D || c == 0x85 || c == 0x2028 || c == 0x2029 }
+priv fn blank_or_break(c: u32) -> bool { c == 0x20 || c == 0x09 || c == 0 || line_break(c) }
+
+priv fn scalars_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}
+
+/// libyaml's scalar analysis, for block context: (plain, single quoted, literal) allowed.
+priv fn analyze(s: str) -> (bool, bool, bool) {
+    let cs = scalars_of(s)
+    let n = cs.len()
+    if n == 0 { return (false, true, false) }
+    let indicators = s.starts_with("---") || s.starts_with("...")
+    let special = false
+    let breaks = false
+    let edge_space = cs[0] == 0x20 || line_break(cs[0]) || cs[n - 1] == 0x20 || line_break(cs[n - 1])
+    let trailing_space = cs[n - 1] == 0x20
+    let break_space = false
+    let space_break = false
+    for i in 0..n {
+        let c = cs[i]
+        let spaced_after = i + 1 >= n || blank_or_break(cs[i + 1])
+        let spaced_before = i == 0 || blank_or_break(cs[i - 1])
+        if i == 0 {
+            if c == '#' || c == ',' || c == '[' || c == ']' || c == '{' || c == '}' || c == '&' || c == '*' || c == '!' || c == '|'
+                || c == '>' || c == '\'' || c == '"' || c == '%' || c == '@' || c == '`' {
+                indicators = true
+            }
+            if (c == '?' || c == ':' || c == '-') && spaced_after { indicators = true }
+        } else {
+            if c == ':' && spaced_after { indicators = true }
+            if c == '#' && spaced_before { indicators = true }
+        }
+        if !printable(c) { special = true }
+        if line_break(c) {
+            breaks = true
+            if i > 0 && cs[i - 1] == 0x20 { space_break = true }
+        }
+        if c == 0x20 && i > 0 && line_break(cs[i - 1]) { break_space = true }
+    }
+    let quoted_only = break_space || space_break || special
+    let plain = !indicators && !breaks && !edge_space && !quoted_only
+    let single = !quoted_only
+    let block = !trailing_space && !space_break && !special
+    (plain, single, block)
+}
+
+priv fn block_allowed(s: str) -> bool {
+    let (_, _, block) = analyze(s)
+    block
+}
+
+priv fn emit_string(s: str, form: Form, key: bool, col: u64, mut out: std.bytes.Bytes) {
+    let (plain, single, block) = analyze(s)
+    if form == .Literal && !key && block {
+        emit_literal(s, col + 2, mut out)
+        return
+    }
+    if form == .Any && plain {
+        out.push_str(s)
+    } else if (form == .Any || form == .Quoted) && single {
+        out.push_byte('\'')
+        out.push_str(s.replace("'", "''"))
+        out.push_byte('\'')
+    } else {
+        emit_double(s, mut out)
+    }
+}
+
+priv fn emit_double(s: str, mut out: std.bytes.Bytes) {
+    out.push_byte('"')
+    for c in scalars_of(s) {
+        if c == '"' {
+            out.push_str("\\\"")
+        } else if c == '\\' {
+            out.push_str("\\\\")
+        } else if printable(c) && !line_break(c) {
+            let piece = ""
+            piece.push_scalar(c)
+            out.push_str(piece)
+        } else {
+            let short: str = if c == 0x00 { "\\0" } else if c == 0x07 { "\\a" } else if c == 0x08 { "\\b" } else if c == 0x09 {
+                "\\t"
+            } else if c == 0x0A { "\\n" } else if c == 0x0B { "\\v" } else if c == 0x0C { "\\f" } else if c == 0x0D { "\\r" } else if c == 0x1B {
+                "\\e"
+            } else if c == 0x85 { "\\N" } else if c == 0x2028 { "\\L" } else if c == 0x2029 { "\\P" } else { "" }
+            if !short.is_empty() {
+                out.push_str(short)
+            } else if c <= 0xFF {
+                push_hex_escape(mut out, "\\x", c, 2)
+            } else if c <= 0xFFFF {
+                push_hex_escape(mut out, "\\u", c, 4)
+            } else {
+                push_hex_escape(mut out, "\\U", c, 8)
+            }
+        }
+    }
+    out.push_byte('"')
+}
+
+priv fn push_hex_escape(mut out: std.bytes.Bytes, lead: str, c: u32, digits: u32) {
+    out.push_str(lead)
+    for i in 0..digits {
+        let shift = (digits - 1 - i) * 4
+        out.push_byte(std.enc.hex_digit_upper(((c >> shift) & 15).to_u64()))
+    }
+}
+
+priv fn emit_literal(s: str, col: u64, mut out: std.bytes.Bytes) {
+    out.push_byte('|')
+    if s.starts_with(" ") || s.starts_with("\n") { out.push_byte('2') }
+    if !s.ends_with("\n") {
+        out.push_byte('-')
+    } else if s == "\n" || s.ends_with("\n\n") {
+        out.push_byte('+')
+    }
+    out.push_byte('\n')
+    let lines = s.split("\n")
+    let count = if s.ends_with("\n") { lines.len() - 1 } else { lines.len() }
+    for i in 0..count {
+        if !lines[i].is_empty() {
+            indent(mut out, col)
+            out.push_str(lines[i])
+        }
+        out.push_byte('\n')
+    }
+}

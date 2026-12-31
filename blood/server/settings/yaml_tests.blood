@@ -1,0 +1,44 @@
+namespace cn.server.settings
+
+priv fn doc(text: str) -> std.json.Value {
+    try { parse_yaml(text, false)? } catch { _ => jstr("unreadable") }
+}
+
+priv fn written(value: std.json.Value, template: str) -> str { emit_yaml(value, doc(template)) }
+
+test "settings YAML reads as the TypeScript server did" {
+    let read = doc("ui:\n  settings:\n    locale: en\n    count: 3\n    empty: null\n    note: |-\n      a\n      b\n")
+    assert read.encode() == r#"{"ui":{"settings":{"locale":"en","count":3,"empty":null,"note":"a\nb"}}}"#
+    let scalars = doc("a: 0b101\nb: 007\nc: 0x1F\nd: '1'\ne: 1.5\nf: True\ng: prefix[0b101]\nh: !!str 3\ni: 1.0\n")
+    assert scalars.encode() == r#"{"a":"0b101","b":"007","c":31,"d":"1","e":1.5,"f":true,"g":"prefix[0b101]","h":"3","i":1.0}"#
+    for broken in ["", "- a\n", "a: [\n", "a: 1\na: 2\n", "a: 1\n---\nb: 2\n", "just text"] {
+        assert doc(broken).encode() == "\"unreadable\""
+    }
+    let migrated = try { parse_yaml("a: 007\nb: !!binary aGk=\n", true)? } catch { _ => .Null }
+    assert migrated.encode() == r#"{"a":7.0,"b":{"type":"Buffer","data":[104,105]}}"#
+}
+
+test "writes keep the order on disk, new keys sorted after" {
+    let before = "ui:\n  zeta: 1\n  alpha: 2\nserver:\n  sidecars:\n    - port: 1\n      id: a\n  b: x\n"
+    let patch = json(r#"{"server":{"memoryEnabled":true,"sidecars":[{"port":2,"id":"a","name":"n"}]},"ui":{"alpha":3},"added":{}}"#)
+    assert written(merge(doc(before), patch), before)
+        == "ui:\n  zeta: 1\n  alpha: 3\nserver:\n  sidecars:\n  - port: 2\n    id: a\n    name: n\n  b: x\n  memoryEnabled: true\nadded: {}\n"
+}
+
+test "strings are quoted as the Rust server quotes them" {
+    let value = json(r##"{"a":"","b":"true","c":"1","d":"007","e":"0b11","f":"- x","g":"a: b","h":"it's","i":"#x","j":"x #y",
+        "k":" lead","l":"two\nlines","m":"tab\there","n":"emoji 😀","o":"é","p":"ends\n","q":[[],{}],"r":null}"##)
+    let out = written(value, "{}")
+    assert out == "a: ''\nb: 'true'\nc: '1'\nd: '007'\ne: '0b11'\nf: '- x'\ng: 'a: b'\nh: it's\ni: '#x'\nj: 'x #y'\nk: ' lead'\nl: |-\n  two\n  lines\nm: \"tab\\there\"\nn: \"emoji \\U0001F600\"\no: é\np: |\n  ends\nq:\n- []\n- {}\nr: null\n"
+    assert same(doc(out), value)
+}
+
+test "long keys use the explicit form and read back" {
+    let key = "[\"server-profile-identifier\",\"https://a-rather-long-host-name-for-the-build-machine.example.invalid:8443\",false,null,\"c:/users/x/work/project\"]"
+    let value = obj()
+    put(mut value, key, json(r#"{"path":"p","list":["a"]}"#))
+    let out = written(value, "{}")
+    assert out.starts_with("? '[\"server-profile-identifier\"")
+    assert out.contains("\n: list:\n  - a\n  path: p\n")
+    assert same(doc(out), value)
+}
