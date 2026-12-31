@@ -195,3 +195,13 @@ test "a key never sends a Question left blank; the button does" {
     r.click(request(r).child("answers").child("submit"))
     assert sent(r) == ["answer {}"]
 }
+test "permission and form events read the queues again, one read at a time" {
+    let r = open("", "")
+    for (kind, reads) in [("session.idle", 0u64), ("permission.asked", 1), ("form.created", 1)] {
+        let .Ok(data) = try std.json.Value.parse("{\"event\":{\"type\":\"$kind\"}}") else { continue }
+        r.send(.Event { event: .Server { topic: "instance.event", workspace: "ws1", data } })
+        assert r.app.work.len() == reads
+    }
+    loaded(mut r, "", "")
+    assert r.app.work.len() == 2
+}

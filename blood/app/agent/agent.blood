@@ -36,6 +36,9 @@ pub struct State {
     session: str = ""
     online: bool = true
     read: u64 = 0
+    /// One read at a time; what arrives meanwhile asks for one more.
+    reading: bool = false
+    again: bool = false
     perm_known: bool = false
     form_known: bool = false
     perm_sent: Option<Sent> = .None
@@ -113,7 +116,11 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
     s.follow(p)
     match move msg {
         .Refresh => s.refresh(p, mut fx)
-        .Loaded { read, loaded } => if read == s.read { s.apply(read, move loaded) }
+        .Loaded { read, loaded } => if read == s.read {
+            s.reading = false
+            s.apply(read, move loaded)
+            if s.again { s.refresh(p, mut fx) }
+        }
         .Replied { key, outcome } => s.replied(p, key, move outcome, mut fx)
         .Detail { key, permission } => s.detailed(key, move permission)
         .Armed { serial } => if serial == s.serial { s.armed = true }
@@ -146,7 +153,11 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             s.form_known = false
         }
         .Session => s.refresh(p, mut fx)
-        .Server { topic, .. } => if topic.contains("permission") || topic.contains("form") { s.refresh(p, mut fx) }
+        .Server { topic, data, .. } => {
+            // OpenCode's own events arrive wrapped.
+            let name: str = if topic == "instance.event" { (cn.client.str_at(data, "event.type") ?? "").to_owned() } else { topic.clone() }
+            if name.starts_with("permission.") || name.starts_with("form.") { s.refresh(p, mut fx) }
+        }
         _ => ()
     }
     s.present(mut fx)
@@ -159,6 +170,8 @@ fn State.follow(mut s: State, p: cn.app.Project) {
     let session: str = if p.session is .Some(open) { open.clone() } else { "" }
     if session == s.session { return }
     s.session = session
+    s.reading = false
+    s.again = false
     // The other conversation's queues: what was read of this one says nothing about it.
     s.perm_known = false
     s.form_known = false
@@ -169,6 +182,11 @@ fn State.follow(mut s: State, p: cn.app.Project) {
 
 fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     s.follow(p)
+    if s.reading {
+        s.again = true
+        return
+    }
+    s.again = false
     s.read += 1
     // The dock belongs to an open conversation.
     if s.session.is_empty() {
@@ -176,6 +194,7 @@ fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
         s.forms.clear()
         return
     }
+    s.reading = true
     fx.run(.Read { read: s.read, session: s.session.clone(), scan: std.mem.replace(mut s.scan, cn.client.agent_api.ScanState {}) })
 }
 
