@@ -139,7 +139,8 @@ priv fn wire(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: i64) -> 
     if !jar.is_empty() { q = q.with_header("Cookie", std.text.join(["${x.0}=${x.1}" for x in jar], "; "))? }
     q.body = r.body.clone()
     q.with_max_response_bytes(r.limit).with_timeout(http.ClientTimeout {
-        connect_ms: r.timeout_ms, headers_ms: r.timeout_ms, total_ms: r.timeout_ms, idle_ms: r.timeout_ms,
+        connect_ms: std.num.min<u64>(r.timeout_ms, REQUEST_TIMEOUT_MS), headers_ms: r.timeout_ms,
+        total_ms: if r.untotalled { 0 } else { r.timeout_ms }, idle_ms: r.timeout_ms,
     })
 }
 

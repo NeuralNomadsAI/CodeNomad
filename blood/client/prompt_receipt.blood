@@ -1,0 +1,56 @@
+/// The server's acknowledgement of a prompt: identity fields around a payload that repeats the
+/// prompt, attachments included.
+namespace cn.client.prompt_receipt
+
+const MAX_METADATA_BYTES: u64 = 64 * 1024
+
+priv fn payload(body: [u8]) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(body)
+    if root.get_field("payload")? is .Some(found) { return .Some(found) }
+    if root.get_field("data")? is .Some(data) && data.kind()? is .Object { return data.get_field("payload")? }
+    .None
+}
+
+/// The answer with its payload read as `null`, so that it is never copied. `.None` when the answer
+/// is incomplete or says more about itself than a receipt can.
+pub fn project(body: [u8]) -> Option<std.json.Value> {
+    let at: u64 = 0
+    let length: u64 = 0
+    let found = try {
+        if payload(body)? is .Some(c) {
+            if !(c.kind()? is .Object) { return .None }
+            length = c.raw()?.len()
+            at = c.offset()
+        }
+    }
+    if found is .Err(_) { return .None }
+    while at < body.len() && std.text.is_ascii_space(body[at]) { at += 1 }
+    if body.len() - length > MAX_METADATA_BYTES { return .None }
+    let kept = std.bytes.Bytes.new()
+    if length == 0 {
+        kept.push_bytes(body)
+    } else {
+        kept.push_bytes(body[0..at])
+        kept.push_str("null")
+        kept.push_bytes(body[at + length..body.len()])
+    }
+    let .Ok(value) = try std.json.Value.parse_bytes(kept) else { return .None }
+    .Some(value.clone())
+}
+
+/// The message the answer names for `session`: its own ID, else the attempted one when it confirms
+/// the session without naming another.
+pub fn acknowledgement(answer: std.json.Value, session: str, attempted: Option<str>) -> Option<cn.client.prompt.Acknowledgement> {
+    let native: view std.json.Value = if answer.get_view("data") is .Some(data) { data } else { answer }
+    if !native.is_object() { return .None }
+    let named: bool = cn.client.str_at(native, "sessionID") == .Some(session)
+    if native.get_view("sessionID").is_some() && !named { return .None }
+    let id: str = match native.get_view("id") {
+        .Some(.Str { value }) if !value.is_empty() => value.clone(),
+        .None | .Some(.Null) | .Some(.Str { .. }) if named => attempted.clone() ?? "",
+        _ => "",
+    }
+    if !cn.client.apis.valid_id(id) { return .None }
+    let created = cn.client.u64_at(native, "time.created") ?? (cn.client.u64_at(native, "created") ?? 0)
+    .Some(cn.client.prompt.Acknowledgement { id, created: if created > 0 { .Some(created) } else { .None } })
+}

@@ -1,0 +1,198 @@
+/// Prompts, commands and shell lines against a fake server.
+namespace cn.client.prompt
+
+priv fn parsed(text: str) -> std.json.Value {
+    let value = try std.json.Value.parse(text)
+    assert value.is_ok()
+    value.ok() ?? .Null
+}
+
+priv fn session(address: str, id: str) -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.Api.open(address)?.in_workspace("workspace").in_session(id, .None)
+}
+
+priv fn route(action: str, id: str) -> str { "/workspaces/workspace/instance/api/session/$id/$action" }
+
+priv fn sent_body(at: u64) -> std.json.Value needs { http.ClientStubCtrl } {
+    let requests = http.ClientStubCtrl.requests()
+    let .Json(text) = requests[at].body else { return .Null }
+    parsed(text)
+}
+
+priv fn refusal(b: cn.client.Backend, p: Prompt) -> Option<PromptError> needs { cn.client.Api } {
+    let got = try { let _ = send(b, p)? }
+    got.err()
+}
+
+test "a prompt keeps the native fields and is acknowledged by identity" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact(route("prompt", "session")), 200, r#"{"data":{"id":"confirmed-first","sessionID":"session","time":{"created":7}}}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact(route("prompt", "own")), 200, r#"{"sessionID":"own"}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact(route("prompt", "foreign")), 200, r#"{"id":"x","sessionID":"another"}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact(route("prompt", "invalid")), 200, r#"{"id":"invalid/id","sessionID":"invalid"}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact(route("prompt", "nameless")), 200, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let mention = Mention { start: 3, end: 12, text: "@reviewer" }
+        let src = "file:///project/a%20b%23%25.txt"
+        let first = Prompt {
+            id: .Some("first"),
+            text: "\u{1F980} @reviewer",
+            files: [
+                File { uri: "data:text/plain;base64,w6nwn6aA", source: .Some(.Inline), name: .Some("device.txt") },
+                File { uri: src.clone(), source: .Some(.Uri(src.clone())), name: .Some("project.txt"), description: .Some("Notes"), mention: .Some(mention.clone()) },
+            ],
+            agents: [Agent { name: "reviewer", mention: .Some(mention) }],
+            skills: [Skill { id: "opaque/skill" }],
+            metadata: .Some(parsed("{\"displayText\":\"\u{1F980} @reviewer\",\"custom\":[true,null]}")),
+            delivery: .Some(.Queue),
+            resume: .Some(false),
+        }
+        let ack = send(session("http://127.0.0.1:4000", "session")?, first)?
+        assert ack.id == "confirmed-first" && ack.created == .Some(7)
+        assert sent_body(0) == parsed("{\"id\":\"first\",\"text\":\"\u{1F980} @reviewer\",\"files\":[{\"uri\":\"data:text/plain;base64,w6nwn6aA\",\"source\":{\"type\":\"inline\"},\"name\":\"device.txt\"},{\"uri\":\"$src\",\"source\":{\"type\":\"uri\",\"uri\":\"$src\"},\"name\":\"project.txt\",\"description\":\"Notes\",\"mention\":{\"start\":3,\"end\":12,\"text\":\"@reviewer\"}}],\"agents\":[{\"name\":\"reviewer\",\"mention\":{\"start\":3,\"end\":12,\"text\":\"@reviewer\"}}],\"skills\":[{\"id\":\"opaque/skill\"}],\"metadata\":{\"displayText\":\"\u{1F980} @reviewer\",\"custom\":[true,null]},\"delivery\":\"queue\",\"resume\":false}")
+
+        let second = Prompt { id: .Some("second"), text: "again", delivery: .Some(.Steer) }
+        assert send(session("http://127.0.0.1:4000", "own")?, second)?.id == "second"
+        assert sent_body(1) == parsed(r#"{"id":"second","text":"again","delivery":"steer"}"#)
+        for id in ["foreign", "invalid", "nameless"] {
+            assert refusal(session("http://127.0.0.1:4000", id)?, second) == .Some(.Unconfirmed)
+        }
+        assert refusal(session("http://127.0.0.1:4000", "own")?, Prompt {}) == .Some(.Unconfirmed)
+    }
+}
+
+test "only a dispatch that provably did not happen is rejected" {
+    let marked = http.ClientHeaders.new()
+    marked.set("x-codenomad-before-dispatch", "1")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.err(.Post, .Exact(route("prompt", "refused")), .Connect("refused")))
+        .with_route(http.StubRoute.err(.Post, .Exact(route("prompt", "stalled")), .Timeout(.Idle)))
+        .with_route(http.StubRoute.text(.Post, .Exact(route("prompt", "unmarked")), 401, ""))
+        .with_route(http.StubRoute.ok(.Post, .Exact(route("prompt", "marked")), 502, move marked, []))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let p = Prompt { id: .Some("msg_1"), text: "hello" }
+        for (id, how) in [
+            ("refused", PromptError.Rejected), ("stalled", .Unconfirmed),
+            ("unmarked", .AuthenticationRequired { before_dispatch: false }), ("marked", .Rejected),
+        ] {
+            assert refusal(session("http://127.0.0.1:4000", id)?, p) == .Some(how)
+        }
+    }
+}
+
+test "the upload has an idle limit and no total one" {
+    let fake = http.ClientStubConfig.empty()
+        .with_default_reply(.Ok { status: 200, body: b"{\"id\":\"a\",\"sessionID\":\"s\"}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let _ = send(session("http://127.0.0.1:4000", "s")?, Prompt { text: "x" })?
+        let timeout = http.ClientStubCtrl.requests()[0].timeout
+        assert timeout.total_ms == 0 && timeout.idle_ms >= IDLE_TIMEOUT_MS && timeout.connect_ms == 30_000
+    }
+}
+
+test "text counts as it is escaped, and an oversized prompt never leaves" {
+    let text = ""
+    for _ in 0u64..12 { text.push("\u{0}") }
+    let p = Prompt { text }
+    let length = encode(p).len()
+    assert length > 12 * 6
+    assert fits_body(p, MAX_BODY_BYTES - length) && !fits_body(p, MAX_BODY_BYTES - length + 1)
+    let fake = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let huge = std.bytes.Bytes.new()
+        for _ in 0u64..MAX_BODY_BYTES / 16 { huge.push_str("xxxxxxxxxxxxxxxx") }
+        let oversized = Prompt { text: huge.to_str()? }
+        assert refusal(session("http://127.0.0.1:4000", "s")?, oversized) == .Some(.Rejected)
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+}
+
+test "a payload repeated in the acknowledgement does not hide the identity" {
+    let data = std.bytes.Bytes.new()
+    data.push_str(r#"{"data":{"payload":{"files":[{"data":""#)
+    for _ in 0u64..8540 * 256 { data.push_str("AAAAAAAAAAAAAAAA") }
+    data.push_str(r#"\\"}],"text":"\uabcd\"}]","id":"not-the-receipt"},"id":"right","sessionID":"session"}}"#)
+    let body = data.to_str()?
+    let answer = cn.client.prompt_receipt.project(std.bytes.of_str(body))
+    assert answer == .Some(parsed(r#"{"data":{"payload":null,"id":"right","sessionID":"session"}}"#))
+    for cut in [r#"{"id":"attempt","payload":{"files":["cut"#, r#"{"id":"attempt","payload":{}"#, r#"{"payload":"text"}"#] {
+        assert cn.client.prompt_receipt.project(std.bytes.of_str(cut)).is_none()
+    }
+    let chatty = std.bytes.Bytes.new()
+    chatty.push_str("{\"id\":\"a\"")
+    for _ in 0u64..5000 { chatty.push_str("                ") }
+    chatty.push_str("}")
+    assert cn.client.prompt_receipt.project(chatty).is_none()
+}
+
+test "prompt IDs sort after every earlier message's" {
+    // A native message ID of the past.
+    let native = "msg_23c696b27001ykuJXJ0WoiGWlP"
+    provide { std.sys.Clock.Live, std.sys.Random.Live } {
+        let ids = Ids {}
+        let last = ids.next()?
+        assert last.len() == native.len() && last.starts_with("msg_") && last > native
+        for _ in 0u64..2000 {
+            let id = ids.next()?
+            assert id > last
+            last = id
+        }
+        // A clock that stepped back.
+        ids.last += 1 << 30
+        let ahead = ids.next()?
+        assert ids.next()? > ahead
+    }
+}
+
+test "a command uses its own route and keeps the server's refusal" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact(route("command", "session")), 200, ""))
+        .with_route(http.StubRoute.text(.Post, .Exact(route("command", "paused")), 409, r#"{"data":{"message":" No active goal to pause. "},"message":"Command failed"}"#))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        cn.client.prompt_command.run(session("http://127.0.0.1:4000", "session")?, "review", "Hello \u{1F980}")?
+        assert sent_body(0) == parsed("{\"name\":\"review\",\"text\":\"Hello \u{1F980}\",\"delivery\":\"steer\"}")
+        let paused = session("http://127.0.0.1:4000", "paused")?
+        let said = try {
+            cn.client.prompt_command.run(paused, "goal", "pause")?
+            ""
+        } catch {
+            cn.client.prompt_command.Refusal { message, .. } => message ?? "",
+        }
+        assert said == "No active goal to pause."
+        let spaced = try { cn.client.prompt_command.run(paused, "two words", "")? }
+        assert spaced is .Err(_) && http.ClientStubCtrl.requests().len() == 2
+    }
+    assert cn.client.prompt_command.refusal_message(parsed(r#"{"data":{"stack":"details"}}"#)).is_none()
+}
+
+test "a shell line goes to the session's checkout, and only 204 confirms it" {
+    let marked = http.ClientHeaders.new()
+    marked.set("x-codenomad-before-dispatch", "1")?
+    let zero = http.ClientHeaders.new()
+    zero.set("x-codenomad-before-dispatch", "0")?
+    let at: fn(str) -> str = { id => "${route("shell", id)}?directory=%2Frepo%2Fmy+wt%2Fcaf%C3%A9" }
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Target(at("done")), 204, ""))
+        .with_route(http.StubRoute.text(.Post, .Target(at("page")), 200, "<html>"))
+        .with_route(http.StubRoute.ok(.Post, .Target(at("refused")), 501, move marked, []))
+        .with_route(http.StubRoute.ok(.Post, .Target(at("zero")), 401, move zero, []))
+        .with_route(http.StubRoute.err(.Post, .Target(at("offline")), .Connect("refused")))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        for (id, how) in [
+            ("done", Option<PromptError>.None), ("page", .Some(.Unconfirmed)), ("refused", .Some(.Rejected)),
+            ("zero", .Some(.AuthenticationRequired { before_dispatch: false })), ("offline", .Some(.Unconfirmed)),
+        ] {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("workspace").in_session(id, .Some("/repo/my wt/caf\u{E9}"))
+            let got = try { cn.client.prompt_shell.run(b, "msg_1", "git status")? }
+            assert got.err() == how
+        }
+        assert sent_body(0) == parsed(r#"{"id":"msg_1","command":"git status"}"#)
+        assert http.ClientStubCtrl.requests()[0].headers.get("x-codenomad-session-directory") == .Some("%2Frepo%2Fmy%20wt%2Fcaf%C3%A9")
+        let b = session("http://127.0.0.1:4000", "done")?
+        for (id, command) in [("msg_1", "   "), ("../bad", "ls")] {
+            let got = try { cn.client.prompt_shell.run(b, id, command)? }
+            assert got.err() == .Some(.Rejected)
+        }
+        assert http.ClientStubCtrl.requests().len() == 5
+    }
+}

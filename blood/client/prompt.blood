@@ -1,0 +1,211 @@
+/// A prompt as OpenCode takes it, its message ID and how its sending ends. Mention offsets count
+/// UTF-16 units.
+namespace cn.client.prompt
+
+pub const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024
+/// A stalled upload or acknowledgement ends after this long.
+pub const IDLE_TIMEOUT_MS: u64 = 330_000
+/// The acknowledgement may repeat the whole prompt.
+pub const MAX_ACK_BYTES: u64 = 64 * 1024 * 1024
+
+@derive(Copy, Eq, Show)
+pub enum Delivery { Queue, Steer }
+
+pub fn Delivery.name(d: Delivery) -> str { if d is .Queue { "queue" } else { "steer" } }
+
+pub fn Delivery.parse(name: str) -> Option<Delivery> {
+    match name {
+        "queue" => .Some(.Queue),
+        "steer" => .Some(.Steer),
+        _ => .None,
+    }
+}
+
+@derive(Eq)
+pub struct Mention { pub start: u64, pub end: u64, pub text: str }
+
+@derive(Eq)
+pub enum FileSource { Inline, Uri { uri: str } }
+
+@derive(Eq)
+pub struct File {
+    pub uri: str
+    pub source: Option<FileSource> = .None
+    pub name: Option<str> = .None
+    pub description: Option<str> = .None
+    pub mention: Option<Mention> = .None
+}
+
+@derive(Eq)
+pub struct Agent { pub name: str, pub mention: Option<Mention> = .None }
+
+@derive(Eq)
+pub struct Skill { pub id: str, pub mention: Option<Mention> = .None }
+
+pub struct Prompt {
+    pub id: Option<str> = .None
+    pub text: str = ""
+    pub files: Vec<File> = []
+    pub agents: Vec<Agent> = []
+    pub skills: Vec<Skill> = []
+    /// An object.
+    pub metadata: Option<std.json.Value> = .None
+    pub delivery: Option<Delivery> = .None
+    pub resume: Option<bool> = .None
+}
+
+@derive(Eq)
+pub struct Acknowledgement {
+    pub id: str
+    /// When the server dates the message, in milliseconds.
+    pub created: Option<u64> = .None
+}
+
+/// How a send ends when it isn't acknowledged. Only `Rejected` says the server can't have it.
+@derive(Copy, Eq, Show)
+pub enum PromptError {
+    Rejected,
+    Unconfirmed,
+    AuthenticationRequired { before_dispatch: bool },
+}
+
+pub fn inline_uri(mime: str, bytes: [u8]) -> str {
+    let encoded: Vec<u8> = []
+    for _ in 0..std.enc.base64_encoded_len(bytes.len(), .Standard) { encoded.push(0) }
+    let _ = std.enc.base64_encode_into(bytes, .Standard, mut encoded.slice_mut(0, encoded.len()))
+    "data:$mime;base64,${std.text.from_utf8_lossy(encoded.view_of())}"
+}
+
+priv fn put_text(mut o: std.json.ObjectBuilder, key: str, value: Option<str>) {
+    if value is .Some(v) { o.push(key, .Str(v.clone())) }
+}
+
+priv fn put_mention(mut o: std.json.ObjectBuilder, mention: Option<Mention>) {
+    if mention is .Some(m) {
+        let out = std.json.object()
+        out.push("start", cn.client.value.number(m.start))
+        out.push("end", cn.client.value.number(m.end))
+        out.push("text", .Str(m.text.clone()))
+        o.push("mention", out.finish())
+    }
+}
+
+priv fn file_json(f: File) -> std.json.Value {
+    let o = std.json.object()
+    o.push("uri", .Str(f.uri.clone()))
+    if f.source is .Some(source) {
+        let s = std.json.object()
+        match source {
+            .Inline => s.push("type", .Str("inline"))
+            .Uri(uri) => {
+                s.push("type", .Str("uri"))
+                s.push("uri", .Str(uri.clone()))
+            }
+        }
+        o.push("source", s.finish())
+    }
+    put_text(mut o, "name", f.name)
+    put_text(mut o, "description", f.description)
+    put_mention(mut o, f.mention)
+    o.finish()
+}
+
+/// The request body. Absent and empty members are left out.
+pub fn encode(p: Prompt) -> str {
+    let o = std.json.object()
+    put_text(mut o, "id", p.id)
+    o.push("text", .Str(p.text.clone()))
+    if !p.files.is_empty() {
+        let rows = std.buf.new<std.json.Value>()
+        for f in p.files { std.buf.push(mut rows, file_json(f)) }
+        o.push("files", .List(rows))
+    }
+    if !p.agents.is_empty() {
+        let rows = std.buf.new<std.json.Value>()
+        for a in p.agents {
+            let row = std.json.object()
+            row.push("name", .Str(a.name.clone()))
+            put_mention(mut row, a.mention)
+            std.buf.push(mut rows, row.finish())
+        }
+        o.push("agents", .List(rows))
+    }
+    if !p.skills.is_empty() {
+        let rows = std.buf.new<std.json.Value>()
+        for s in p.skills {
+            let row = std.json.object()
+            row.push("id", .Str(s.id.clone()))
+            put_mention(mut row, s.mention)
+            std.buf.push(mut rows, row.finish())
+        }
+        o.push("skills", .List(rows))
+    }
+    if p.metadata is .Some(metadata) { o.push("metadata", metadata.clone()) }
+    if p.delivery is .Some(delivery) { o.push("delivery", .Str(delivery.name())) }
+    if p.resume is .Some(resume) { o.push("resume", .Bool(resume)) }
+    o.finish().encode()
+}
+
+/// Whether the body stays within its bound. `inline_bytes` is the base64 left out of this
+/// projection's data URIs.
+pub fn fits_body(p: Prompt, inline_bytes: u64) -> bool {
+    inline_bytes <= MAX_BODY_BYTES && encode(p).len() <= MAX_BODY_BYTES - inline_bytes
+}
+
+/// Keeps this run's message IDs ascending, even when the clock steps back.
+pub struct Ids { pub last: u64 = 0 }
+
+const BASE62: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+/// A new message ID in OpenCode's ascending form: the creation time in milliseconds shifted by a
+/// 12-bit counter, as 12 hex digits, then 14 random characters. A staged undo hides every message
+/// whose ID sorts at or after its boundary, so a prompt's ID must sort after every earlier one.
+pub fn Ids.next(mut ids: Ids) -> str needs { std.sys.Clock, std.sys.Random } fails { cn.client.Error } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    ids.last = std.num.max<u64>((now << 12) + 1, ids.last + 1)
+    let stamp: Vec<u8> = []
+    for i in 0u64..6 { stamp.push((ids.last >> (40 - 8 * i)).to_u8()) }
+    let id = "msg_${std.text.to_hex(stamp)}"
+    let random = std.sys.Random.bytes(14) catch { std.os.Errno { .. } => fail .NotSent("random source unavailable") }
+    for i in 0..random.len() {
+        let at = random[i].to_u64() % 62
+        id.push(BASE62[at..at + 1])
+    }
+    id
+}
+
+/// A route that only proves the dispatch never happened when CodeNomad says so.
+pub fn classify(status: u16, before_dispatch: bool) -> PromptError {
+    if status == 401 { return .AuthenticationRequired { before_dispatch } }
+    if before_dispatch && status >= 400 && status < 600 { return .Rejected }
+    .Unconfirmed
+}
+
+pub fn before_dispatch(reply: cn.client.Reply) -> bool {
+    let values = reply.headers.get_all("x-codenomad-before-dispatch")
+    values.len() == 1 && values[0] == "1"
+}
+
+/// A session input route, in the session's checkout.
+pub fn session_post(b: cn.client.Backend, action: str, body: str) -> cn.client.Request {
+    let r = cn.client.post(b.instance("session/${cn.client.seg(b.session)}/$action")).json(body)
+    let .Some(directory) = b.directory else { return r }
+    r.query("directory", directory).header("x-codenomad-session-directory", cn.client.seg(directory))
+}
+
+/// Sends one prompt to the backend's session, once.
+pub fn send(b: cn.client.Backend, p: Prompt) -> Acknowledgement needs { cn.client.Api } fails { PromptError } {
+    let body = encode(p)
+    if body.len() > MAX_BODY_BYTES { fail .Rejected }
+    // A slow upload keeps going: the response head gets one more second for each 32 KB sent.
+    let request = session_post(b, "prompt", body).max(MAX_ACK_BYTES).untotalled(IDLE_TIMEOUT_MS + body.len() / 32)
+    let reply = cn.client.Api.send(b, request) catch {
+        cn.client.Error.NotSent { .. } | cn.client.Error.PinMismatch => fail PromptError.Rejected,
+        _ => fail PromptError.Unconfirmed,
+    }
+    if !reply.is_ok() { fail classify(reply.status, before_dispatch(reply)) }
+    let .Some(answer) = cn.client.prompt_receipt.project(reply.body) else { fail .Unconfirmed }
+    let attempted: Option<str> = p.id.clone()
+    let .Some(ack) = cn.client.prompt_receipt.acknowledgement(answer, b.session, attempted) else { fail .Unconfirmed }
+    ack
+}

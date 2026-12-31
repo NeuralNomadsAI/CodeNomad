@@ -1,0 +1,57 @@
+/// Slash commands, through OpenCode's own route.
+namespace cn.client.prompt_command
+
+const MAX_NAME_BYTES: u64 = 1024
+const MAX_TEXT_BYTES: u64 = 128 * 1024
+const MAX_REFUSAL_BYTES: u64 = 16 * 1024
+
+pub struct Refusal {
+    pub kind: cn.client.prompt.PromptError
+    /// What the server said, unless it asks to sign in.
+    pub message: Option<str> = .None
+}
+
+pub fn refusal_message(body: std.json.Value) -> Option<str> {
+    for path in ["data.message", "body.message", "error.message", "error", "message"] {
+        if cn.client.str_at(body, path) is .Some(text) && !text.trim().is_empty() { return .Some(short(text.trim())) }
+    }
+    let .Str { value } = body else { return .None }
+    if value.trim().is_empty() { .None } else { .Some(short(value.trim())) }
+}
+
+priv fn short(text: str) -> str {
+    let out = ""
+    let left: u64 = 4096
+    for c in text.chars() {
+        if left == 0 { break }
+        std.text.push_char(mut out, c)
+        left -= 1
+    }
+    out
+}
+
+priv fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES { return false }
+    for c in name.chars() { if std.text.is_whitespace(c) { return false } }
+    true
+}
+
+pub fn run(b: cn.client.Backend, name: str, text: str) needs { cn.client.Api } fails { Refusal } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session) || !valid_name(name) || text.len() > MAX_TEXT_BYTES {
+        fail Refusal { kind: .Rejected }
+    }
+    let body = std.json.object()
+    body.push("name", .Str(name.clone()))
+    body.push("text", .Str(text.clone()))
+    body.push("delivery", .Str("steer"))
+    let reply = cn.client.Api.send(b, cn.client.prompt.session_post(b, "command", body.finish().encode())) catch {
+        _ => fail Refusal { kind: .Unconfirmed },
+    }
+    if reply.is_ok() { return }
+    let kind = cn.client.prompt.classify(reply.status, cn.client.prompt.before_dispatch(reply))
+    let message: Option<str> = .None
+    if reply.status != 401 && reply.body.len() <= MAX_REFUSAL_BYTES && (try std.json.Value.parse_bytes(reply.body)) is .Ok(said) {
+        message = refusal_message(said)
+    }
+    fail Refusal { kind, message }
+}

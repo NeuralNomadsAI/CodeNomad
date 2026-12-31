@@ -1,0 +1,19 @@
+/// A command typed after `!`, run by the session's shell.
+namespace cn.client.prompt_shell
+
+pub const MAX_COMMAND_BYTES: u64 = 128 * 1024
+
+/// Only `204` confirms: any other 2xx may be a login page.
+pub fn run(b: cn.client.Backend, id: str, command: str) needs { cn.client.Api } fails { cn.client.prompt.PromptError } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session) || !cn.client.apis.valid_id(id)
+        || command.trim().is_empty() || command.len() > MAX_COMMAND_BYTES {
+        fail .Rejected
+    }
+    let body = std.json.object()
+    body.push("id", .Str(id.clone()))
+    body.push("command", .Str(command.clone()))
+    let reply = cn.client.Api.send(b, cn.client.prompt.session_post(b, "shell", body.finish().encode())) catch {
+        _ => fail cn.client.prompt.PromptError.Unconfirmed,
+    }
+    if reply.status != 204 { fail cn.client.prompt.classify(reply.status, cn.client.prompt.before_dispatch(reply)) }
+}

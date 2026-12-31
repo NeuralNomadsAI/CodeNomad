@@ -13,6 +13,8 @@ pub struct Request {
     pub timeout_ms: u64 = REQUEST_TIMEOUT_MS
     /// Largest answer to accept.
     pub limit: u64 = REPLY_BYTES
+    /// `timeout_ms` bounds each wait, not the whole exchange.
+    pub untotalled: bool = false
 }
 
 pub struct Reply {
@@ -53,6 +55,13 @@ pub fn Request.bytes(move r: Request, move data: Vec<u8>) -> Request {
 
 pub fn Request.timeout(move r: Request, ms: u64) -> Request {
     r.timeout_ms = ms
+    r
+}
+
+/// For a transfer that may last: `idle_ms` for each wait and no total.
+pub fn Request.untotalled(move r: Request, idle_ms: u64) -> Request {
+    r.timeout_ms = idle_ms
+    r.untotalled = true
     r
 }
 
