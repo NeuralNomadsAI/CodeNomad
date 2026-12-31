@@ -8,6 +8,26 @@ $env:BLOOD_CACHE_DIR = 'R:\cn-blood\cache\' + (Split-Path (Split-Path $root) -Le
 Set-Location $root
 # Children inherit it: the user's own programs come first.
 (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
-while ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt 17) { Start-Sleep -Seconds (Get-Random -Minimum 2 -Maximum 8) }
-& blood @args
-exit $LASTEXITCODE
+
+# One start at a time, so that each sees the memory the previous one took. A landing does not queue.
+$admit = [Threading.Mutex]::new($false, 'Local\cn-blood-admit')
+if (!$env:CN_LANDING) {
+    try { [void]$admit.WaitOne() } catch [Threading.AbandonedMutexException] {}
+    while ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt 17) { Start-Sleep 2 }
+}
+$info = [Diagnostics.ProcessStartInfo]::new('blood'); $info.UseShellExecute = $false; $info.WorkingDirectory = $root
+$args | ForEach-Object { $info.ArgumentList.Add([string]$_) }
+$run = [Diagnostics.Process]::Start($info)
+if (!$env:CN_LANDING) { [void]$run.WaitForExit(700); $admit.ReleaseMutex() }
+
+# A normal check stays under 3 GB. A runaway one starves every other task.
+$cap = $(if ($args[0] -in 'build', 'run', 'profile', 'bench') { 14GB } else { 8GB })
+while (!$run.WaitForExit(500)) {
+    $run.Refresh()
+    if ($run.PrivateMemorySize64 -gt $cap) {
+        $run.Kill($true)
+        "bl.ps1 stopped blood above $($cap / 1GB) GB. A definition of yours makes the compiler blow up: find it with 'check <file>' on your last changes, write it differently, and note it in gaps/."
+        exit 97
+    }
+}
+exit $run.ExitCode
