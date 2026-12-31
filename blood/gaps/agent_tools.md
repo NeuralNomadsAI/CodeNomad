@@ -1,0 +1,2 @@
+- Nothing serves it yet: `cn.server.agent_tools.Tools` and `Links` need the tool link, direct, sessions, help, memory, automation, native_browser and missions areas.
+- A wake during the folder reads is only seen at the next tick: the loop reads and links in turn, without a task beside the read.

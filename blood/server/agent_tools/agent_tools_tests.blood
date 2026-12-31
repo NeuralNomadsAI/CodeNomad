@@ -1,0 +1,89 @@
+namespace cn.server.agent_tools
+
+priv struct World {
+    memory: bool = false
+    preview: bool = false
+    missions: bool = false
+    ticks: u64 = 0
+    log: Vec<str>
+}
+
+priv layer FakeTools(move cell: std.sync.Shared<std.sync.Mutex<World>>): Tools {
+    fn definitions(area: Area) -> Vec<std.json.Value> {
+        let out: Vec<std.json.Value> = []
+        out.push(std.json.Value.Str("$area"))
+        out
+    }
+    fn run(name: str, session: str, folder: str, input: std.json.Value) -> Outcome {
+        match name {
+            "act" => Outcome.Content(input.clone()),
+            "direct" => Outcome.Refused("no"),
+            _ => Outcome.Done("{\"ok\":1}"),
+        }
+    }
+    fn memory_enabled() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.memory }) }
+    fn preview_available() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.preview }) }
+    fn missions_on() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.missions }) }
+    fn alone() -> bool { true }
+}
+
+priv layer FakeLinks(move cell: std.sync.Shared<std.sync.Mutex<World>>): Links {
+    fn publish(tools: Vec<std.json.Value>) {
+        std.sync.Shared.with_mutex(cell, { mut w => w.log.push("publish ${tools.len()}") })
+    }
+    fn set_shared(shared: bool) {}
+    fn set_served(served: bool) {}
+    fn missions_built() -> bool { false }
+    fn forget_callers() {}
+    fn endpoint() -> Option<u64> { .Some(1) }
+    fn lately() -> Vec<str> { ["noted"] }
+    fn recent(endpoint: u64) -> Vec<str> { ["recent"] }
+    fn places(endpoint: u64) -> Vec<str> { ["mission"] }
+    fn add(folders: Vec<str>) {}
+    fn keep(folders: Vec<str>) {
+        std.sync.Shared.with_mutex(cell, { mut w => w.log.push("keep ${std.text.join(folders, "+")}") })
+    }
+    fn wait() -> bool {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            w.ticks += 1
+            // The settings change between the ticks.
+            w.preview = w.ticks == 2
+            w.missions = w.ticks == 2
+            w.ticks < 3
+        })
+    }
+}
+
+priv fn params(name: str) -> std.json.Value {
+    std.json.Value.parse("{\"name\":\"$name\",\"arguments\":{\"a\":1}}") ?? std.json.Value.Null
+}
+
+test "a call is answered for its caller, JSON kept as text" {
+    let cell = std.sync.Shared.new_mutex(World { log: [] })
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { FakeTools(cell.share()) } {
+        for row in [
+            ("memory", "{\"content\":[{\"type\":\"text\",\"text\":\" {\\\"ok\\\":1}\"}]}"),
+            ("help", "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":1}\"}]}"),
+            ("act", "{\"content\":{\"a\":1}}"),
+            ("direct", "{\"content\":[{\"type\":\"text\",\"text\":\"no\"}],\"isError\":true}"),
+            ("rm", "{\"content\":[{\"type\":\"text\",\"text\":\"Unknown tool\"}],\"isError\":true}"),
+        ] {
+            assert call(params(row.0), "ses_1", "/work").encode() == row.1
+        }
+        for caller in ["", "a/b", "x".repeat(201)] {
+            assert call(params("help"), caller, "/work").encode().contains("did not say which conversation")
+        }
+    }
+}
+
+test "folders are linked while tools are offered, with Missions' folders when on" {
+    let cell = std.sync.Shared.new_mutex(World { memory: true, log: [] })
+    defer std.sync.Shared.release_mutex(move cell)
+    provide { FakeTools(cell.share()), FakeLinks(cell.share()) } {
+        assert wanted().tools.len() == 4
+        serve()
+    }
+    let log = std.sync.Shared.with_mutex(cell, { mut w => std.text.join(w.log, ", ") })
+    assert log == "publish 0, publish 4, keep recent+noted, keep recent+noted, publish 5, keep recent+mission+noted"
+}

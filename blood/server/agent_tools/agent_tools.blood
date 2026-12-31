@@ -1,0 +1,174 @@
+// The `codenomad` tools that OpenCode's models get from this server: which are offered, how a call is answered,
+// and the loop that keeps the folders linked while there is something to offer.
+namespace cn.server.agent_tools
+
+pub const SERVER_NAME: str = "codenomad"
+/// Calls of one folder that run together.
+pub const AT_ONCE: u64 = 4
+pub const TICK_MS: u64 = 3000
+
+/// The areas that define and run the tools.
+@derive(Copy, Eq, Show)
+pub enum Area {
+    Direct
+    SessionSearch
+    Help
+    Memory
+    /// The preview's tools, offered while a preview can be driven.
+    Preview
+}
+
+/// What an area answered.
+pub enum Outcome {
+    /// Its own content parts, image included.
+    Content(std.json.Value)
+    Done(str)
+    Refused(str)
+    Unknown
+}
+
+pub service Tools {
+    fn definitions(area: Area) -> Vec<std.json.Value>;
+    /// `name` is `memory`, `direct`, `session_search`, `help`, `preview`, `inspect`, `act` or `screenshot`.
+    fn run(name: str, session: str, folder: str, input: std.json.Value) -> Outcome;
+    fn memory_enabled() -> bool;
+    fn preview_available() -> bool;
+    fn missions_on() -> bool;
+    /// Whether no other server runs.
+    fn alone() -> bool;
+}
+
+pub struct Wanted {
+    pub tools: Vec<std.json.Value>
+    /// Missions link their folders too.
+    pub missions: bool
+    /// Another server runs.
+    pub shared: bool
+}
+
+/// The tools the settings have this server give.
+pub fn wanted() -> Wanted needs { Tools } {
+    let areas: Vec<Area> = [Area.Direct, Area.SessionSearch, Area.Help]
+    if Tools.memory_enabled() { areas.push(Area.Memory) }
+    if Tools.preview_available() { areas.push(Area.Preview) }
+    let tools: Vec<std.json.Value> = []
+    for area in areas {
+        for tool in Tools.definitions(area) { tools.push(tool.clone()) }
+    }
+    Wanted { tools: move tools, missions: Tools.missions_on(), shared: !Tools.alone() }
+}
+
+priv fn part(text: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str("text"))
+    out.push("text", std.json.Value.Str(text.clone()))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn result(content: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("content", content)
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn one(text: str) -> std.json.Value {
+    let parts: Vec<std.json.Value> = []
+    parts.push(part(text))
+    result(cn.server.usage.list(move parts))
+}
+
+/// An MCP tool result that reports `message` as the call's failure.
+pub fn refusal(message: str) -> std.json.Value {
+    let out = std.json.object()
+    let parts: Vec<std.json.Value> = []
+    parts.push(part(message))
+    out.push("content", cn.server.usage.list(move parts))
+    out.push("isError", std.json.Value.Bool(true))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(found) = v.get_view(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+/// `tools/call`: the result for OpenCode. `session` and `folder` are what the link's metadata says of the caller.
+pub fn call(params: std.json.Value, session: str, folder: str) -> std.json.Value needs { Tools } {
+    if !valid_caller(session) { return refusal("OpenCode did not say which conversation calls") }
+    let input = std.json.Value.Null
+    if params.get_view("arguments") is .Some(found) { input = found.to_owned() }
+    let name = text_at(params, "name")
+    let known = name == "memory" || name == "direct" || name == "session_search" || name == "help"
+        || name == "preview" || name == "inspect" || name == "act" || name == "screenshot"
+    if !known { return refusal("Unknown tool") }
+    match Tools.run(name, session, folder, input) {
+        .Content(content) => result(content),
+        // The space keeps JSON a text for a script: OpenCode parses one that starts with `{`.
+        // A search and the help answer prose.
+        .Done(text) => one(if name == "session_search" || name == "help" { "$text" } else { " $text" }),
+        .Refused(message) => refusal(message),
+        .Unknown => refusal("Unknown tool"),
+    }
+}
+
+priv fn valid_caller(id: str) -> bool {
+    if id.is_empty() || id.len() > 200 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// The links between OpenCode's folders and this server (`tool_link`).
+pub service Links {
+    fn publish(tools: Vec<std.json.Value>);
+    fn set_shared(shared: bool);
+    fn set_served(served: bool);
+    fn missions_built() -> bool;
+    fn forget_callers();
+    /// The current OpenCode connection.
+    fn endpoint() -> Option<u64>;
+    /// Folders noted since they were last taken.
+    fn lately() -> Vec<str>;
+    /// Folders with a conversation at work lately, then those Missions hold.
+    fn recent(endpoint: u64) -> Vec<str>;
+    fn places(endpoint: u64) -> Vec<str>;
+    fn add(folders: Vec<str>);
+    /// Links these folders and drops the others.
+    fn keep(folders: Vec<str>);
+    /// Waits for a wake or `TICK_MS`; `false` once stopping.
+    fn wait() -> bool;
+}
+
+/// Keeps the folders linked until `Links.wait` says to stop.
+pub fn serve() needs { Tools, Links } {
+    let served = ""
+    Links.publish([])
+    while true {
+        let now = wanted()
+        Links.set_shared(now.shared)
+        let listed = cn.server.usage.list(now.tools.clone()).encode()
+        if (served.is_empty() && !now.tools.is_empty()) || (!served.is_empty() && listed != served) {
+            Links.publish(now.tools.clone())
+        }
+        served = if now.tools.is_empty() { "" } else { listed }
+        Links.set_served(!served.is_empty())
+        if served.is_empty() {
+            if !Links.missions_built() { Links.forget_callers() }
+        } else if Links.endpoint() is .Some(endpoint) {
+            // What is noted is linked first: a send waits for its folder, not for the conversations read below.
+            Links.add(Links.lately())
+            // A linked folder stays loaded in OpenCode: without Missions, only those at work lately are held.
+            let places = Links.recent(endpoint)
+            if now.missions {
+                for folder in Links.places(endpoint) { places.push(folder.clone()) }
+            }
+            // Noted while the others were read.
+            for folder in Links.lately() { places.push(folder.clone()) }
+            Links.keep(places)
+        }
+        if !Links.wait() { return }
+    }
+}
