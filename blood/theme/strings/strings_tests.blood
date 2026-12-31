@@ -1,0 +1,49 @@
+namespace cn.theme.strings
+
+test "languages from system and saved tags" {
+    let rows: [(str, str); 9] = [
+        (" zh_HaNS ", "zh-Hans"), (" HE_il ", "he"), ("fr-CA", "fr"), (" PT_br ", "pt-BR"), ("pt", "pt-BR"),
+        ("zh-TW", "zh-Hans"), ("en_US", "en"), ("de", "de"), ("NE", "ne"),
+    ]
+    for r in rows { assert Locale.find(r.0) is .Some(l) && l.tag() == r.1 }
+    assert Locale.find("xx_YY") is .None
+    assert Locale.find("   ") is .None
+}
+
+test "messages in every language, with English behind" {
+    let fr = Catalogue.new(.Fr)
+    assert fr.get("interruption.previous") == "Demande précédente"
+    assert Catalogue.new(.PtBr).get("settings.title") == "Configurações"
+    assert Catalogue.new(.Ja).get("settings.servers.remove.tabs.one") == "closing {count} open tab"
+    assert fr.get("not-a-real-key") == "not-a-real-key"
+    assert !fr.has("not-a-real-key")
+    for l in LOCALES {
+        let c = Catalogue.new(l)
+        assert !c.get("filesPanel.fold.line").is_empty() && c.get("filesPanel.fold.line").contains("{line}")
+        assert l == .En || c.get("settings.info.updates.feed.alpha") != "Alpha releases (Rune)"
+    }
+}
+
+test "the first, the last and every key between are found" {
+    let en = Catalogue.new(.En)
+    for i in 0..len() {
+        let key = key_at(i)
+        assert index(key) is .Some(at) && at == i
+        assert i == 0 || key_at(i - 1) < key
+    }
+    assert en.has(key_at(len() - 1))
+}
+
+test "placeholders" {
+    let rows: [(str, str); 6] = [
+        ("not {a-b} {value}", "not {a-b} yes"), ("{value}{value}", "yesyes"), ("{gone}.", "."), ("open {", "open {")
+        ("{} {value", "{} {value"), ("é{value}é", "éyesé"),
+    ]
+    for r in rows { assert fill(r.0, [("value", "yes")]) == r.1 }
+}
+
+test "counts choose their message" {
+    let t = cn.theme.Theme.built_in("mist", true, false, false, .En)
+    assert t.count("settings.servers.remove.tabs", 1) == "closing 1 open tab"
+    assert t.count("settings.servers.remove.tabs", 3) == "closing 3 open tabs"
+}

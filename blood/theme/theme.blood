@@ -1,0 +1,117 @@
+/// The look every control is given: colours, sizes, fonts and the language, in one value.
+namespace cn.theme
+
+/// Built by the application when the palette, the contrast, the input or the language changes, then lent to every draw.
+pub struct Theme {
+    id: str
+    dark: bool
+    high_contrast: bool
+    /// Controls take their finger size.
+    touch: bool
+    c: Colors
+    catalogue: cn.theme.strings.Catalogue
+}
+
+pub fn Theme.new(id: str, dark: bool, high_contrast: bool, touch: bool, inputs: Inputs, locale: cn.theme.strings.Locale) -> Theme {
+    Theme { id: id.clone(), dark, high_contrast, touch, c: derive(id, dark, high_contrast, inputs), catalogue: cn.theme.strings.Catalogue.new(locale) }
+}
+
+/// A built-in palette, or the product's own when `id` is not one of this appearance.
+pub fn Theme.built_in(id: str, dark: bool, high_contrast: bool, touch: bool, locale: cn.theme.strings.Locale) -> Theme {
+    if built_in(id, dark) is .Some(inputs) { return Theme.new(id, dark, high_contrast, touch, inputs, locale) }
+    let own = default_palette(dark)
+    Theme.new(own, dark, high_contrast, touch, built_in(own, dark) ?? CUSTOM_INPUTS, locale)
+}
+
+/// The message for `key` in the current language, in English when it is not translated, or the key itself when unknown.
+pub fn Theme.tr(t: Theme, key: str) -> view str from { t, key } { t.catalogue.get(key) }
+
+/// The message for `key` with its `{name}` placeholders replaced.
+pub fn Theme.fill(t: Theme, key: str, args: [(str, str)]) -> str { cn.theme.strings.fill(t.catalogue.get(key), args) }
+
+/// `key.one` or `key.other`, with `{count}` replaced.
+pub fn Theme.count(t: Theme, key: str, n: u64) -> str {
+    t.fill(if n == 1 { "$key.one" } else { "$key.other" }, [("count", "$n")])
+}
+
+/// Right to left.
+pub fn Theme.rtl(t: Theme) -> bool { t.catalogue.locale.rtl() }
+
+/// The closest theme `ui.kit` and the window know: dark or light.
+pub fn Theme.mode(t: Theme) -> ui.tokens.Theme { if t.dark { .Dark } else { .Light } }
+
+/// A translucent colour laid over an opaque one.
+pub fn over(surface: ui.Color, tint: ui.Color) -> ui.Color { ui.Color.over_srgb(surface, tint.with_alpha(1.0), tint.a) }
+
+/// The fills of an icon toggle that is on: at rest and under the pointer.
+pub fn Theme.toggle_fills(t: Theme) -> (ui.Color, ui.Color) { (t.c.accent.with_alpha(0.80), t.c.accent_hover.with_alpha(0.90)) }
+
+// ---------------------------------------------------------------- sizes, in points
+
+pub const SPACE_2XS: f32 = 2.0
+pub const SPACE_XS: f32 = 4.0
+pub const SPACE_SM: f32 = 8.0
+pub const SPACE_MD: f32 = 12.0
+pub const SPACE_LG: f32 = 16.0
+pub const SPACE_XL: f32 = 24.0
+
+pub const CHROME_H: f32 = 36.0
+pub const PANEL_HEADER_H: f32 = 60.0
+pub const CONTROL_MINI_H: f32 = 20.0
+pub const CONTROL_SMALL_H: f32 = 24.0
+pub const CONTROL_H: f32 = 28.0
+pub const SELECTOR_H: f32 = 36.0
+pub const TOUCH_COMPACT: f32 = 32.0
+pub const TOUCH_TARGET: f32 = 40.0
+pub const ICON_BUTTON: f32 = 26.0
+pub const ICON: f32 = 14.0
+pub const SCROLLBAR: f32 = 8.0
+/// Tags, counters and token labels are pills; every other surface has square corners.
+pub const CHIP_RADIUS: f32 = 999.0
+pub const DISABLED_OPACITY: f32 = 0.5
+
+/// `pointer`, or the finger size on a touch layout.
+pub fn Theme.target(t: Theme, pointer: f32) -> f32 { if t.touch { TOUCH_TARGET } else { pointer } }
+
+// ---------------------------------------------------------------- fonts
+
+@derive(Copy, Eq)
+pub enum Role {
+    /// 13, reading text.
+    Body
+    BodyMedium
+    /// 12, medium: buttons and titles.
+    Button
+    /// 11, medium: secondary buttons.
+    SecondaryButton
+    /// 12: labels, fields and compact rows.
+    Label
+    /// 11: captions and metadata.
+    Small
+    SmallMedium
+    /// 11, semibold: section titles.
+    Section
+    /// 16, semibold.
+    Heading
+    /// 13, fixed width.
+    Mono
+    /// 12, fixed width.
+    MonoSmall
+}
+
+pub fn font(r: Role) -> ui.Font {
+    let (size, face): (f32, u8) = match r {
+        .Body => (13.0, ui.FACE_REGULAR)
+        .BodyMedium => (13.0, ui.FACE_MEDIUM)
+        .Button => (12.0, ui.FACE_MEDIUM)
+        .SecondaryButton => (11.0, ui.FACE_MEDIUM)
+        .Label => (12.0, ui.FACE_REGULAR)
+        .Small => (11.0, ui.FACE_REGULAR)
+        .SmallMedium => (11.0, ui.FACE_MEDIUM)
+        .Section => (11.0, ui.FACE_SEMIBOLD)
+        .Heading => (16.0, ui.FACE_SEMIBOLD)
+        .Mono => (13.0, ui.FACE_MONO)
+        .MonoSmall => (12.0, ui.FACE_MONO)
+    }
+    ui.Font { size_pt: size, face, explicit_face: true, line_height: size * (if r == .Heading { 1.25 } else { 1.5 }) }
+}

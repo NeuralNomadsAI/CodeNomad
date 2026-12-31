@@ -1,0 +1,419 @@
+/// The 14 colours a palette declares, and every colour the interface derives from them.
+/// The formulas are the web client's: `theme-scheme.ts`, `high-contrast.ts` and the OKLab roles of `tokens.css`.
+namespace cn.theme
+
+@derive(Copy, Eq, Show)
+pub enum ColorField {
+    SurfaceBase, SurfaceSecondary, SurfaceMuted, BorderBase, TextPrimary, TextMuted, AccentPrimary
+    StatusSuccess, StatusWarning, StatusError, UserAccent, AgentAccent, CompactionAccent, StatusWorking
+}
+
+pub const FIELDS: [ColorField; 14] = [
+    .SurfaceBase, .SurfaceSecondary, .SurfaceMuted, .BorderBase, .TextPrimary, .TextMuted, .AccentPrimary
+    .StatusSuccess, .StatusWarning, .StatusError, .UserAccent, .AgentAccent, .CompactionAccent, .StatusWorking
+]
+
+/// Its name in saved palettes.
+pub fn ColorField.key(f: ColorField) -> str {
+    match f {
+        .SurfaceBase => "surfaceBase"
+        .SurfaceSecondary => "surfaceSecondary"
+        .SurfaceMuted => "surfaceMuted"
+        .BorderBase => "borderBase"
+        .TextPrimary => "textPrimary"
+        .TextMuted => "textMuted"
+        .AccentPrimary => "accentPrimary"
+        .StatusSuccess => "statusSuccess"
+        .StatusWarning => "statusWarning"
+        .StatusError => "statusError"
+        .UserAccent => "userAccent"
+        .AgentAccent => "agentAccent"
+        .CompactionAccent => "compactionAccent"
+        .StatusWorking => "statusWorking"
+    }
+}
+
+/// The message that names it in Settings.
+pub fn ColorField.label_key(f: ColorField) -> str {
+    if f == .StatusWorking { return "sessionList.status.working" }
+    "settings.appearance.colorScheme.custom.field.${f.key()}"
+}
+
+/// A palette's 14 colours as `0xRRGGBB`, in `FIELDS` order.
+@derive(Copy, Eq)
+pub struct Inputs { raw: [u32; 14] }
+
+/// What a new custom palette starts from.
+pub const CUSTOM_INPUTS: Inputs = Inputs { raw: [
+    0x17181A, 0x202226, 0x292C31, 0x3B3F46, 0xF0F1F3, 0xB2B6BE, 0x8FA8FF, 0x72C497, 0xD8B36A, 0xE28181, 0x42A5F5, 0xD97706, 0xC084FC, 0xFACC15
+] }
+
+priv fn slot(f: ColorField) -> u64 {
+    for i in 0..14 { if FIELDS[i] == f { return i } }
+    0
+}
+
+pub fn Inputs.get(c: Inputs, f: ColorField) -> u32 { c.raw[slot(f)] }
+
+pub fn Inputs.with(c: Inputs, f: ColorField, rgb: u32) -> Inputs {
+    let next = c
+    next.raw[slot(f)] = rgb & 0xFFFFFF
+    next
+}
+
+/// Reads a saved palette: every colour written `#RRGGBB` in capitals. `statusWorking` may be missing, since
+/// palettes saved before it existed lack it. `legacy` also accepts a palette without its last four colours.
+pub fn Inputs.from_json(v: std.json.Value, legacy: bool) -> Option<Inputs> {
+    if !v.is_object() { return .None }
+    let out = CUSTOM_INPUTS
+    for i in 0..14 {
+        let found: Option<u32> = if v.get_view(FIELDS[i].key()) is .Some(x) && x.as_str_view() is .Some(s) { canonical_hex(s) } else { .None }
+        if found is .Some(rgb) {
+            out.raw[i] = rgb
+        } else if i == 13 {
+            out.raw[i] = if luminance(out.raw[0]) <= 0.4 { 0xFACC15 } else { 0xB45309 }
+        } else if !legacy || i < 10 {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+pub fn Inputs.to_json(c: Inputs) -> std.json.Value {
+    let text = "{"
+    for i in 0..14 {
+        if i > 0 { text.push(",") }
+        text.push("\"${FIELDS[i].key()}\":\"${format_hex(c.raw[i])}\"")
+    }
+    text.push("}")
+    std.json.Value.parse(text) ?? .Null
+}
+
+/// `#RRGGBB`.
+pub fn format_hex(rgb: u32) -> str {
+    let s = "#"
+    s.push_hex_u64_upper(rgb.to_u64(), 6)
+    s
+}
+
+/// Reads what a user typed: with or without `#`, in any case.
+pub fn parse_hex(s: str) -> Option<u32> {
+    let t = s.trim()
+    let digits: view str = if t.starts_with("#") { t[1..] } else { t[0..] }
+    if digits.len() != 6 { return .None }
+    let rgb: u32 = 0
+    for i in 0..6 {
+        if std.enc.hex_nibble(digits.byte(i)) is .Some(n) { rgb = rgb * 16 + n.to_u32() } else { return .None }
+    }
+    .Some(rgb)
+}
+
+priv fn canonical_hex(s: str) -> Option<u32> {
+    if parse_hex(s) is .Some(rgb) && format_hex(rgb) == s { .Some(rgb) } else { .None }
+}
+
+// ---------------------------------------------------------------- colour arithmetic
+
+priv fn channel(rgb: u32, i: u32) -> f64 { ((rgb >> (16 - i * 8)) & 255).to_f64() }
+priv fn byte(x: f64) -> u32 { std.f64.clamp(std.f64.round(x), 0.0, 255.0).to_u32() }
+priv fn pack(r: f64, g: f64, b: f64) -> u32 { (byte(r) << 16) | (byte(g) << 8) | byte(b) }
+
+priv fn to_linear(c: f64) -> f64 {
+    let n = c / 255.0
+    if n <= 0.04045 { n / 12.92 } else { std.f64.pow((n + 0.055) / 1.055, 2.4) }
+}
+
+priv fn to_encoded(x: f64) -> f64 {
+    let c = std.f64.clamp(x, 0.0, 1.0)
+    (if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f64.pow(c, 1.0 / 2.4) - 0.055 }) * 255.0
+}
+
+pub fn luminance(rgb: u32) -> f64 {
+    0.2126 * to_linear(channel(rgb, 0)) + 0.7152 * to_linear(channel(rgb, 1)) + 0.0722 * to_linear(channel(rgb, 2))
+}
+
+/// The contrast ratio between two colours, from 1 to 21.
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let x = luminance(a) + 0.05
+    let y = luminance(b) + 0.05
+    if x > y { x / y } else { y / x }
+}
+
+priv fn oklab(rgb: u32) -> (f64, f64, f64) {
+    let r = to_linear(channel(rgb, 0))
+    let g = to_linear(channel(rgb, 1))
+    let b = to_linear(channel(rgb, 2))
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    )
+}
+
+/// `a` with weight `w` over `b`, in OKLab.
+pub fn mix_oklab(a: u32, w: f64, b: u32) -> u32 {
+    let x = oklab(a)
+    let y = oklab(b)
+    let cl = x.0 * w + y.0 * (1.0 - w)
+    let ca = x.1 * w + y.1 * (1.0 - w)
+    let cb = x.2 * w + y.2 * (1.0 - w)
+    let l = cl + 0.3963377774 * ca + 0.2158037573 * cb
+    let m = cl - 0.1055613458 * ca - 0.0638541728 * cb
+    let s = cl - 0.0894841775 * ca - 1.2914855480 * cb
+    let l3 = l * l * l
+    let m3 = m * m * m
+    let s3 = s * s * s
+    pack(
+        to_encoded(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3),
+        to_encoded(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3),
+        to_encoded(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3)
+    )
+}
+
+/// `a` with weight `w` over `b`, in sRGB.
+pub fn mix_srgb(a: u32, w: f64, b: u32) -> u32 {
+    pack(
+        channel(a, 0) * w + channel(b, 0) * (1.0 - w),
+        channel(a, 1) * w + channel(b, 1) * (1.0 - w),
+        channel(a, 2) * w + channel(b, 2) * (1.0 - w)
+    )
+}
+
+/// White or black, whichever reads on a fill of this colour.
+pub fn ink_on(rgb: u32) -> u32 { if oklab(rgb).0 < 0.70 { 0xFFFFFF } else { 0x000000 } }
+
+/// High contrast stretches every input away from a pivot, before anything is derived from it.
+priv fn stretched(c: Inputs, dark: bool) -> Inputs {
+    let pivot: f64 = if dark { 0.2 } else { 0.8 }
+    let out = c
+    for i in 0..14 {
+        let x = c.raw[i]
+        out.raw[i] = pack(
+            (pivot + (channel(x, 0) / 255.0 - pivot) * 1.3) * 255.0,
+            (pivot + (channel(x, 1) / 255.0 - pivot) * 1.3) * 255.0,
+            (pivot + (channel(x, 2) / 255.0 - pivot) * 1.3) * 255.0
+        )
+    }
+    out
+}
+
+// ---------------------------------------------------------------- derived colours
+
+/// Every colour of the interface, by role. Pick one by what the surface or the text is for, never because it
+/// looks close: `surface_field` is what the user types into, `surface_canvas` what they read, `surface_overlay`
+/// what floats, `surface_inset` code and logs, `surface_control` buttons and select triggers.
+@derive(Copy)
+pub struct Colors {
+    surface_field: ui.Color
+    surface_canvas: ui.Color
+    surface_overlay: ui.Color
+    surface_inset: ui.Color
+    surface_code: ui.Color
+    surface_chrome: ui.Color
+    surface_secondary: ui.Color
+    surface_muted: ui.Color
+    surface_subtle: ui.Color
+    surface_control: ui.Color
+    surface_hover: ui.Color
+    surface_interactive_hover: ui.Color
+    /// Translucent: lay it over the surface with `over`.
+    surface_hover_overlay: ui.Color
+    selection_neutral: ui.Color
+    selection_neutral_strong: ui.Color
+    menu_item_hover: ui.Color
+    menu_item_selected: ui.Color
+    scrollbar_thumb: ui.Color
+    scrollbar_thumb_hover: ui.Color
+    scrim: ui.Color
+
+    border_base: ui.Color
+    border_muted: ui.Color
+    border_strong: ui.Color
+    border_divider: ui.Color
+    border_row: ui.Color
+    focus_ring: ui.Color
+
+    text_primary: ui.Color
+    text_secondary: ui.Color
+    text_muted: ui.Color
+    text_on_accent: ui.Color
+    text_on_success: ui.Color
+    text_on_error: ui.Color
+
+    accent: ui.Color
+    accent_hover: ui.Color
+    list_highlight: ui.Color
+    list_highlight_border: ui.Color
+    session_active: ui.Color
+    attachment_chip: ui.Color
+    attachment_chip_ring: ui.Color
+    badge_neutral: ui.Color
+
+    success: ui.Color
+    success_bg: ui.Color
+    success_ring: ui.Color
+    warning: ui.Color
+    warning_bg: ui.Color
+    error: ui.Color
+    error_bg: ui.Color
+    compacting: ui.Color
+    compacting_bg: ui.Color
+    working: ui.Color
+    working_bg: ui.Color
+
+    message_user_bg: ui.Color
+    message_user_border: ui.Color
+    message_assistant_bg: ui.Color
+    message_assistant_border: ui.Color
+    message_tool_border: ui.Color
+    message_part_type: ui.Color
+
+    tab_active_text: ui.Color
+    tab_inactive_text: ui.Color
+    tab_inactive_hover: ui.Color
+    tab_border: ui.Color
+    new_tab: ui.Color
+    tab_focus_ring: ui.Color
+
+    /// The rail of a switch that is off.
+    switch_off: ui.Color
+    /// The outline of an empty checkbox or radio button.
+    unchecked_border: ui.Color
+}
+
+priv fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+priv fn tint(rgb: u32, alpha: f64) -> ui.Color { ui.Color.from_rgb(rgb, (std.f64.round(alpha * 255.0) / 255.0).to_f32()) }
+
+/// `id` only matters for the two Classic palettes, which keep a few hand-picked shades while their inputs are untouched.
+pub fn derive(id: str, dark: bool, high_contrast: bool, source: Inputs) -> Colors {
+    let c = if high_contrast { stretched(source, dark) } else { source }
+    let base = c.get(.SurfaceBase)
+    let secondary = c.get(.SurfaceSecondary)
+    let muted = c.get(.SurfaceMuted)
+    let border = c.get(.BorderBase)
+    let text = c.get(.TextPrimary)
+    let quiet = c.get(.TextMuted)
+    let accent = c.get(.AccentPrimary)
+    let success = c.get(.StatusSuccess)
+    let warning = c.get(.StatusWarning)
+    let error = c.get(.StatusError)
+    let user = c.get(.UserAccent)
+    let compacting = c.get(.CompactionAccent)
+    let working = c.get(.StatusWorking)
+
+    let border_muted = mix_srgb(border, 0.5, secondary)
+    let border_strong = mix_srgb(text, 0.3, border)
+    let text_secondary = quiet
+    let accent_hover = if dark { mix_srgb(0xFFFFFF, 0.14, accent) } else { mix_srgb(0x000000, 0.18, accent) }
+    let user_bg = mix_srgb(user, if dark { 0.05 } else { 0.06 }, secondary)
+    let assistant_bg = muted
+    let tool_border = mix_srgb(quiet, 0.28, border)
+    let canvas = mix_oklab(secondary, 0.25, base)
+    let code = canvas
+    if id == "light" {
+        if muted == 0xF8FAFC {
+            assistant_bg = 0xF8F8F8
+            if base == 0xFFFFFF { code = 0xF1F5F9 }
+        }
+        if quiet == 0x475569 { text_secondary = 0x334155 }
+        if accent == 0x0066FF { accent_hover = 0x0052CC }
+    } else if id == "classic" {
+        if user == 0x2196F3 && base == 0x1A1A1A && secondary == 0x2A2A2A { user_bg = 0x202734 }
+        if accent == 0x0080FF { accent_hover = 0x0066CC }
+        if border == 0x3A3A3A && quiet == 0x999999 {
+            tool_border = 0xADB5BD
+            border_muted = 0x3A3A3A
+            border_strong = 0x3A3A3A
+        }
+    }
+    Colors {
+        surface_field: solid(base)
+        surface_canvas: solid(canvas)
+        surface_overlay: solid(canvas)
+        surface_inset: solid(canvas)
+        surface_code: solid(code)
+        surface_chrome: solid(mix_oklab(secondary, 0.75, base))
+        surface_secondary: solid(secondary)
+        surface_muted: solid(muted)
+        surface_subtle: solid(mix_oklab(secondary, 0.36, base))
+        surface_control: solid(mix_oklab(secondary, 0.72, base))
+        surface_hover: solid(mix_srgb(text, 0.04, secondary))
+        surface_interactive_hover: solid(mix_oklab(text, 0.04, secondary))
+        surface_hover_overlay: tint(text, 0.04)
+        selection_neutral: tint(text, 0.07)
+        selection_neutral_strong: tint(text, 0.10)
+        menu_item_hover: tint(text, 0.07)
+        menu_item_selected: tint(quiet, if dark { 0.22 } else { 0.16 })
+        scrollbar_thumb: tint(quiet, 0.18)
+        scrollbar_thumb_hover: tint(quiet, 0.42)
+        scrim: ui.Color.from_rgb(0x000000, if dark { 0.6 } else { 0.5019608 })
+        border_base: solid(border)
+        border_muted: solid(border_muted)
+        border_strong: solid(border_strong)
+        border_divider: solid(mix_oklab(border, 0.82, text))
+        border_row: tint(border, 0.78)
+        focus_ring: solid(accent)
+        text_primary: solid(text)
+        text_secondary: solid(text_secondary)
+        text_muted: solid(quiet)
+        // The palette's own accent decides, so high contrast never flips the ink.
+        text_on_accent: solid(ink_on(source.get(.AccentPrimary)))
+        text_on_success: solid(ink_on(success))
+        text_on_error: solid(ink_on(error))
+        accent: solid(accent)
+        accent_hover: solid(accent_hover)
+        list_highlight: tint(quiet, if dark { 0.2 } else { 0.12 })
+        list_highlight_border: tint(quiet, if dark { 0.4 } else { 0.25 })
+        session_active: solid(mix_srgb(quiet, if dark { 0.22 } else { 0.12 }, secondary))
+        attachment_chip: tint(accent, 0.1)
+        attachment_chip_ring: tint(accent, if dark { 0.2 } else { 0.1 })
+        badge_neutral: tint(accent, if dark { 0.15 } else { 0.05 })
+        success: solid(success)
+        success_bg: tint(success, 0.16)
+        success_ring: tint(success, 0.42)
+        warning: solid(warning)
+        warning_bg: tint(warning, 0.16)
+        error: solid(error)
+        error_bg: tint(error, 0.16)
+        compacting: solid(compacting)
+        compacting_bg: tint(compacting, if dark { 0.28 } else { 0.18 })
+        working: solid(working)
+        working_bg: tint(working, if dark { 0.25 } else { 0.16 })
+        message_user_bg: solid(user_bg)
+        message_user_border: solid(user)
+        message_assistant_bg: solid(assistant_bg)
+        message_assistant_border: solid(c.get(.AgentAccent))
+        message_tool_border: solid(tool_border)
+        message_part_type: solid(if dark { quiet } else { 0x64748B })
+        tab_active_text: solid(text)
+        tab_inactive_text: solid(quiet)
+        tab_inactive_hover: solid(mix_srgb(text, 0.04, secondary))
+        tab_border: solid(border)
+        new_tab: solid(secondary)
+        tab_focus_ring: tint(accent, 0.5)
+        switch_off: solid(mix_oklab(quiet, if dark { 0.34 } else { 0.28 }, secondary))
+        unchecked_border: solid(mix_oklab(text_secondary, if dark { 0.62 } else { 0.50 }, border_strong))
+    }
+}
+
+// ---------------------------------------------------------------- built-in palettes
+
+pub struct Palette {
+    id: str
+    /// The message that names it.
+    label: str
+    dark: bool
+    inputs: Inputs
+}
+
+/// The palette the product starts with.
+pub fn default_palette(dark: bool) -> str { if dark { "mist" } else { "porcelain" } }
+
+/// The inputs of a built-in palette of this appearance.
+pub fn built_in(id: str, dark: bool) -> Option<Inputs> {
+    for p in PALETTES { if p.dark == dark && p.id == id { return .Some(p.inputs) } }
+    .None
+}

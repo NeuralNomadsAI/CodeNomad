@@ -1,0 +1,101 @@
+namespace cn.theme
+
+struct Row { id: str, dark: bool, high: bool, canvas: u32, control: u32, divider: u32, light_ink: bool }
+
+/// Computed apart from this package, with JavaScript's own arithmetic.
+const EXPECTED: [Row; 34] = [
+    Row { id: "light", dark: false, high: false, canvas: 0xFCFCFC, control: 0xF8F8F8, divider: 0xB6B8BB, light_ink: true }
+    Row { id: "light", dark: false, high: true, canvas: 0xFFFFFF, control: 0xFFFFFF, divider: 0xB0B0B0, light_ink: true }
+    Row { id: "classic", dark: true, high: false, canvas: 0x1E1E1E, control: 0x252525, divider: 0x525354, light_ink: true }
+    Row { id: "classic", dark: true, high: true, canvas: 0x171717, control: 0x212121, divider: 0x5B5B5B, light_ink: true }
+    Row { id: "porcelain", dark: false, high: false, canvas: 0xDCDEE1, control: 0xD4D6D9, divider: 0x9499A1, light_ink: true }
+    Row { id: "porcelain", dark: false, high: true, canvas: 0xE1E4E7, control: 0xD6D9DC, divider: 0x838993, light_ink: true }
+    Row { id: "mist", dark: true, high: false, canvas: 0x2B2F37, control: 0x31363F, divider: 0x676F7C, light_ink: false }
+    Row { id: "mist", dark: true, high: true, canvas: 0x292E38, control: 0x303743, divider: 0x768190, light_ink: false }
+    Row { id: "dawn", dark: false, high: false, canvas: 0xCADEEE, control: 0xC1D6E8, divider: 0x8099AD, light_ink: true }
+    Row { id: "dawn", dark: false, high: true, canvas: 0xCAE4F8, control: 0xBEDAF1, divider: 0x6989A3, light_ink: true }
+    Row { id: "slate", dark: true, high: false, canvas: 0x2A3344, control: 0x303A4D, divider: 0x67778D, light_ink: false }
+    Row { id: "slate", dark: true, high: true, canvas: 0x27334A, control: 0x2E3C54, divider: 0x778BA5, light_ink: false }
+    Row { id: "parchment", dark: false, high: false, canvas: 0xDFCAAB, control: 0xD9C4A3, divider: 0x977F5E, light_ink: false }
+    Row { id: "parchment", dark: false, high: true, canvas: 0xE5CAA2, control: 0xDDC197, divider: 0x85663C, light_ink: false }
+    Row { id: "clay", dark: true, high: false, canvas: 0x363433, control: 0x3D3B3A, divider: 0x786F61, light_ink: false }
+    Row { id: "clay", dark: true, high: true, canvas: 0x373433, control: 0x403E3C, divider: 0x8B806E, light_ink: false }
+    Row { id: "linen", dark: false, high: false, canvas: 0xEDE7D6, control: 0xE9E3D1, divider: 0xA4A192, light_ink: true }
+    Row { id: "linen", dark: false, high: true, canvas: 0xF8F0D9, control: 0xF2EAD3, divider: 0x989380, light_ink: true }
+    Row { id: "iris", dark: false, high: false, canvas: 0xEADCEC, control: 0xE4D7E8, divider: 0x9D8AAA, light_ink: true }
+    Row { id: "iris", dark: false, high: true, canvas: 0xF3E1F7, control: 0xEBDAF1, divider: 0x8E759E, light_ink: true }
+    Row { id: "sage-light", dark: false, high: false, canvas: 0xD8E2CE, control: 0xD0DCC6, divider: 0x889B7C, light_ink: true }
+    Row { id: "sage-light", dark: false, high: true, canvas: 0xDBE9CE, control: 0xD1E1C4, divider: 0x728B62, light_ink: true }
+    Row { id: "sage", dark: true, high: false, canvas: 0x303933, control: 0x364139, divider: 0x6E7C6D, light_ink: false }
+    Row { id: "sage", dark: true, high: true, canvas: 0x2F3B33, control: 0x36463B, divider: 0x80917E, light_ink: false }
+    Row { id: "basalt", dark: true, high: false, canvas: 0x191A1D, control: 0x1D1F23, divider: 0x585C62, light_ink: false }
+    Row { id: "basalt", dark: true, high: true, canvas: 0x121316, control: 0x17191D, divider: 0x5C6169, light_ink: false }
+    Row { id: "fjord", dark: true, high: false, canvas: 0x151D22, control: 0x192228, divider: 0x52616B, light_ink: false }
+    Row { id: "fjord", dark: true, high: true, canvas: 0x0C161D, control: 0x111D25, divider: 0x576975, light_ink: false }
+    Row { id: "lichen", dark: true, high: false, canvas: 0x1A1D17, control: 0x1F221B, divider: 0x5D6256, light_ink: false }
+    Row { id: "lichen", dark: true, high: true, canvas: 0x13160E, control: 0x191D13, divider: 0x636A5C, light_ink: false }
+    Row { id: "velvet", dark: true, high: false, canvas: 0x191119, control: 0x1E151E, divider: 0x604E60, light_ink: false }
+    Row { id: "velvet", dark: true, high: true, canvas: 0x110611, control: 0x180B18, divider: 0x675067, light_ink: false }
+    Row { id: "ember", dark: true, high: false, canvas: 0x1E1916, control: 0x241E1A, divider: 0x655951, light_ink: false }
+    Row { id: "ember", dark: true, high: true, canvas: 0x18120E, control: 0x1F1813, divider: 0x6D5F55, light_ink: false }
+]
+
+priv fn same(c: ui.Color, rgb: u32) -> bool { c == ui.Color.from_rgb(rgb, 1.0) }
+
+test "every built-in palette derives its surfaces in both contrasts" {
+    assert PALETTES.len() * 2 == EXPECTED.len()
+    for r in EXPECTED {
+        let t = Theme.built_in(r.id, r.dark, r.high, false, .En)
+        assert t.id == r.id
+        assert same(t.c.surface_canvas, r.canvas)
+        assert same(t.c.surface_control, r.control)
+        assert same(t.c.border_divider, r.divider)
+        // High contrast keeps the ink of the palette's own accent.
+        assert same(t.c.text_on_accent, if r.light_ink { 0xFFFFFF } else { 0x000000 })
+    }
+}
+
+test "an unknown palette, or one of the other appearance, gives the product's own" {
+    assert Theme.built_in("gone", true, false, false, .En).id == "mist"
+    assert Theme.built_in("mist", false, false, false, .En).id == "porcelain"
+}
+
+test "Classic keeps its hand-picked shades only while its inputs are untouched" {
+    let light = built_in("light", false) ?? CUSTOM_INPUTS
+    assert same(derive("light", false, false, light).surface_code, 0xF1F5F9)
+    assert same(derive("light", false, false, light).accent_hover, 0x0052CC)
+    assert !same(derive("light", false, false, light.with(.SurfaceBase, 0xFEFEFE)).surface_code, 0xF1F5F9)
+    assert !same(derive("custom", false, false, light).surface_code, 0xF1F5F9)
+}
+
+test "a saved palette reads back, and a damaged one is refused" {
+    for p in PALETTES {
+        let saved = p.inputs.to_json()
+        assert Inputs.from_json(saved, false) is .Some(back) && back == p.inputs
+        // Palettes saved before the working colour existed.
+        let old = std.json.Value.parse(saved.encode().replace(",\"statusWorking\":\"${format_hex(p.inputs.get(.StatusWorking))}\"", ""))?
+        assert old.len() == 13
+        assert Inputs.from_json(old, false) is .Some(back) && back == p.inputs
+        assert Inputs.from_json(old, true) is .Some(back) && back == p.inputs
+    }
+    let short = std.json.Value.parse(CUSTOM_INPUTS.to_json().encode().replace(",\"userAccent\":\"#42A5F5\"", ""))?
+    assert Inputs.from_json(short, false) is .None
+    assert Inputs.from_json(short, true) is .Some(_)
+    let lower = std.json.Value.parse(CUSTOM_INPUTS.to_json().encode().replace("#17181A", "#17181a"))?
+    assert Inputs.from_json(lower, true) is .None
+}
+
+test "typed colours" {
+    assert parse_hex(" 8fa8ff ") is .Some(c) && c == 0x8FA8FF
+    assert parse_hex("#00000A") is .Some(c) && format_hex(c) == "#00000A"
+    assert parse_hex("#12345") is .None
+    assert parse_hex("#12345G") is .None
+    assert parse_hex("") is .None
+}
+
+test "body text reads on the surfaces it is drawn on" {
+    for p in PALETTES {
+        assert contrast(p.inputs.get(.TextPrimary), p.inputs.get(.SurfaceBase)) >= 4.5
+        assert contrast(p.inputs.get(.TextMuted), p.inputs.get(.SurfaceBase)) >= 4.5
+    }
+}
