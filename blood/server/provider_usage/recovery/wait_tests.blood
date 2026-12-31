@@ -1,0 +1,374 @@
+// Turns stopped on quota: the restart, the wait for a reset, and what ends it.
+namespace cn.server.provider_usage.recovery
+
+priv const SESSION: str = "ses_1"
+priv const FAILED: str = "{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.quota\",\"status\":429}}"
+
+priv fn waiting(r: Recovery) -> Option<Wait> {
+    std.sync.Shared.with_mutex(r.waits, { mut w => w.get(SESSION) })
+}
+
+priv fn at(r: Recovery) -> u64 {
+    if waiting(r) is .Some(wait) { wait.at } else { 0 }
+}
+
+/// A turn refused with all three accounts full, each announcing a reset in an hour.
+priv fn refuse_full(
+    s: cn.server.provider_usage.selection.Service,
+    r: Recovery,
+    w: std.sync.Shared<std.sync.Mutex<World>>,
+) needs { cn.server.provider_usage.selection.Native, cn.server.provider_usage.selection.Host, cn.server.provider_usage.Net, Turns } {
+    event(s, r, w, "evt_full", "session.execution.failed", FAILED)
+    assert waiting(r).is_some()
+}
+
+test "a pause on quota changes the account" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        event(s, r, w, "evt_pause", "session.retry.scheduled", FAILED)
+        assert active(w) == "two"
+        assert sends(w) == 0
+    }
+}
+
+test "a root turn failed on quota is restarted under one message ID" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        // Two reports the event dedupe cannot tell apart: both ask, with the one ID OpenCode accepts once.
+        event(s, r, w, "evt_failed", "session.execution.failed", FAILED)
+        event(s, r, w, "evt_again", "session.execution.failed", FAILED)
+        let sent = std.sync.Shared.with_mutex(w, { mut w => std.text.join(w.sent, "\n") })
+        assert sends(w) == 2
+        assert sent.split("\n").all { line => line.contains("\"msg_2_quota\"") && line.contains("\"waited\":false") }
+    }
+}
+
+test "every account full restarts once at the reset and not before, on the first account free" {
+    for free in ["one", "two"] {
+        let w = codex(100, 100, 100)
+        defer std.sync.Shared.release_mutex(move w)
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            let before = now(w)
+            refuse_full(s, r, w)
+            // The announced reset, fifteen seconds and a stagger of under thirty.
+            let due = at(r)
+            assert due > before + HOUR && due < now(w) + HOUR + 45_000
+            assert sends(w) == 0
+            meter(w, free, 5)
+            wake(s, r, due - 1)
+            assert sends(w) == 0
+            wake(s, r, due)
+            assert sends(w) == 1 && active(w) == free
+            assert std.sync.Shared.with_mutex(w, { mut w => w.sent[0].contains("\"waited\":true") })
+            wake(s, r, due + 60_000)
+            assert sends(w) == 1
+        }
+    }
+}
+
+test "accounts still full at the reset wait for the next one" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+        let due = at(r)
+        let later = now(w) + 2 * HOUR
+        for id in ["one", "two", "three"] { reply(w, id, 200, codex_body(100, (now(w) + 3 * HOUR) / 1000)) }
+        wake(s, r, due)
+        assert sends(w) == 0 && at(r) > later
+    }
+}
+
+test "a conversation that moves or an account the user picks ends the wait" {
+    for row in [
+        ("session.execution.started", "{\"sessionID\":\"ses_1\"}"),
+        ("session.deleted", "{\"sessionID\":\"ses_1\"}"),
+        ("session.archived", "{\"sessionID\":\"ses_1\"}"),
+        ("credential.switched", "{\"integrationID\":\"openai\",\"credentialID\":\"two\"}"),
+    ] {
+        let w = codex(100, 100, 100)
+        defer std.sync.Shared.release_mutex(move w)
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            refuse_full(s, r, w)
+            event(s, r, w, "evt_next", row.0, row.1)
+            assert waiting(r).is_none()
+        }
+    }
+}
+
+test "at the hour a busy choice is tried again and auto-select off gives up" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+        let due = at(r)
+        meter(w, "one", 5)
+        // The user is choosing an account.
+        s.manual_begin(ENDPOINT)
+        wake(s, r, due)
+        assert at(r) == due + 60_000 && sends(w) == 0
+        s.manual_end(ENDPOINT)
+        wake(s, r, due + 60_000)
+        assert sends(w) == 1
+        for id in ["one", "two", "three"] { meter(w, id, 100) }
+        advance(w, 61_000)
+        event(s, r, w, "evt_full_again", "session.execution.failed", FAILED)
+        let next = at(r)
+        assert next > 0
+        std.sync.Shared.with_mutex(w, { mut w => w.policy = "{}" })
+        wake(s, r, next)
+        assert waiting(r).is_none() && sends(w) == 1
+    }
+}
+
+test "a reset already passed is tried less and less often" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+        let due = at(r)
+        // Still ahead for the reading, behind the hour the server woke at.
+        for id in ["one", "two", "three"] { reply(w, id, 200, codex_body(100, (now(w) + HOUR / 2) / 1000)) }
+        for minutes in [1u64, 2, 4, 8, 16, 30, 30] {
+            wake(s, r, due)
+            assert at(r) == due + minutes * 60_000
+            due = at(r)
+        }
+        assert sends(w) == 0
+    }
+}
+
+test "an unreachable OpenCode is tried again for 26 hours" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        refuse_full(s, r, w)
+        let due = at(r)
+        std.sync.Shared.with_mutex(w, { mut w => w.down = true })
+        wake(s, r, due)
+        assert at(r) == due + 60_000
+        wake(s, r, due + 26 * HOUR + 1)
+        assert waiting(r).is_none() && sends(w) == 0
+    }
+}
+
+priv struct Meanwhile {
+    used: (u64, u64, u64)
+    kind: str
+    data: str
+}
+
+test "what arrives while the refusal is handled cancels the restart" {
+    let interrupted = "{\"sessionID\":\"ses_1\"}"
+    let picked = "{\"integrationID\":\"openai\",\"credentialID\":\"two\"}"
+    for row in [
+        Meanwhile { used: (100, 100, 100), kind: "session.execution.interrupted", data: interrupted.clone() },
+        Meanwhile { used: (100, 100, 100), kind: "session.archived", data: interrupted.clone() },
+        Meanwhile { used: (100, 100, 100), kind: "credential.switched", data: picked.clone() },
+        // Another account takes over at once: the restart is stopped on its way out.
+        Meanwhile { used: (100, 20, 20), kind: "session.execution.interrupted", data: interrupted.clone() },
+        Meanwhile { used: (100, 20, 20), kind: "credential.switched", data: picked.clone() },
+    ] {
+        let w = codex(row.used.0, row.used.1, row.used.2)
+        defer std.sync.Shared.release_mutex(move w)
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            let refusal = seen(s, r, w, "evt_refused", "session.execution.failed", FAILED)
+            event(s, r, w, "evt_then", row.kind, row.data)
+            for job in refusal { run(s, r, job.copied()) }
+            assert waiting(r).is_none() && sends(w) == 0
+        }
+    }
+}
+
+test "a model picked while the refusal is handled gets no restart and no wait" {
+    for used in [(100u64, 20u64, 20u64), (100, 100, 100)] {
+        let w = codex(used.0, used.1, used.2)
+        defer std.sync.Shared.release_mutex(move w)
+        std.sync.Shared.with_mutex(w, { mut w => w.hook = .ModelPicked("model-2") })
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        let r = Recovery.new()
+        defer Recovery.close(move r)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            event(s, r, w, "evt_refused", "session.execution.failed", FAILED)
+            assert waiting(r).is_none() && sends(w) == 0
+        }
+    }
+}
+
+test "a second refusal sent before the change does not leave the new account" {
+    let w = codex(100, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        let first = seen(s, r, w, "evt_first", "session.execution.failed", FAILED)
+        // The same conversation sends again and is refused before the first refusal is dealt with.
+        let step = "{\"sessionID\":\"ses_1\",\"started\":${now(w)},\"model\":{\"providerID\":\"openai\",\"id\":\"model-1\"}}"
+        event(s, r, w, "evt_step", "session.step.started", step)
+        advance(w, 10)
+        let second = seen(s, r, w, "evt_second", "session.execution.failed", FAILED)
+        for job in first { run(s, r, job.copied()) }
+        for job in second { run(s, r, job.copied()) }
+        assert active(w) == "two"
+    }
+}
+
+/// The Usage reading an extension gives.
+priv fn five_hours(w: std.sync.Shared<std.sync.Mutex<World>>, used: u64, reset: u64) {
+    std.sync.Shared.with_mutex(w, { mut w =>
+        w.usage = "{\"providerId\":\"agy-agent\",\"ok\":true,\"windows\":{\"5h\":{\"usedPercent\":$used,\"resetAt\":$reset}}}"
+    })
+}
+
+test "a provider without accounts waits for its reset and restarts once" {
+    let w = accounts("agy-agent", [])
+    defer std.sync.Shared.release_mutex(move w)
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        let first = now(w) + HOUR
+        five_hours(w, 100, first)
+        event(s, r, w, "evt_usage", "session.execution.failed", FAILED)
+        if waiting(r) is .Some(wait) {
+            assert wait.integration == "agy-agent" && wait.usage_only
+        }
+        let due = at(r)
+        assert due > first && due < first + 45_000
+        // Still spent at that hour: the next reset.
+        five_hours(w, 100, first + HOUR)
+        wake(s, r, due)
+        let next = at(r)
+        assert sends(w) == 0 && next > first + HOUR
+        five_hours(w, 5, first + 2 * HOUR)
+        wake(s, r, next)
+        assert waiting(r).is_none() && sends(w) == 1
+    }
+}
+
+test "an unreadable quota at the hour restarts the turn" {
+    let w = codex(100, 100, 100)
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w => w.replies = [] })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    let r = Recovery.new()
+    defer Recovery.close(move r)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        let due = now(w)
+        let wait = Wait { at: due, due, tries: 0, integration: "openai", usage_only: false, provider: "openai", model: "model-1" }
+        std.sync.Shared.with_mutex(r.waits, { mut waits => waits.set(SESSION, move wait, waits.mark()) })
+        wake(s, r, due)
+        assert sends(w) == 1
+    }
+}
+
+test "waits survive a restart of the server, and clients learn them once per change" {
+    let waits = Waits.new()
+    let wait = Wait { at: 10, due: 10, tries: 1, integration: "openai", usage_only: false, provider: "openai", model: "m" }
+    waits.set(SESSION, move wait, waits.mark())
+    let text = waits.unsaved() ?? ""
+    waits.kept(text)
+    assert waits.unsaved().is_none()
+    let loaded = Waits.new()
+    loaded.load(text)
+    assert loaded.get(SESSION) == waits.get(SESSION)
+    // Cancelled before the file is read: not taken in.
+    let cancelled = Waits.new()
+    cancelled.forget(SESSION)
+    cancelled.load(text)
+    assert cancelled.get(SESSION).is_none()
+    let first = waits.announcement() ?? std.json.Value.Null
+    assert first.encode().contains("\"owner\":\"quotaWaits\"")
+    assert waits.announcement().is_none()
+    waits.forget(SESSION)
+    let then = waits.announcement() ?? std.json.Value.Null
+    assert then.encode().contains("\"value\":{}")
+}
+
+priv struct Restart {
+    session: str
+    driven: Option<bool> = .None
+    inbox: str = "[]"
+    newest: str
+    waited: bool = false
+    failed: str
+}
+
+/// An assistant message that ended on quota.
+priv fn refusal(id: str) -> str { "{\"id\":\"$id\",\"type\":\"assistant\",\"error\":{\"type\":\"provider.quota\"}}" }
+
+priv fn rows(text: str) -> Vec<std.json.Value> { cn.server.settings.items_of(parsed(text)) }
+
+test "only a root conversation left on its refusal is restarted, and only once" {
+    let prompt = "{\"id\":\"msg_1\",\"type\":\"user\"}"
+    let idle = "{\"id\":\"msg_3\",\"type\":\"idle\"}"
+    let source = "{\"id\":\"msg_4\",\"type\":\"synthetic\",\"metadata\":{\"source\":\"codenomad.quota-restart\"}}"
+    let at_reset = "{\"id\":\"msg_4\",\"type\":\"synthetic\",\"metadata\":{\"source\":\"codenomad.quota-restart\",\"waited\":true}}"
+    let worked = "{\"id\":\"msg_5\",\"type\":\"assistant\"}"
+    let root = "{\"id\":\"ses_1\"}"
+    let stopped = "[$idle,${refusal("msg_2")},$prompt]"
+    let again = "[${refusal("msg_5")},$source,$idle,${refusal("msg_2")},$prompt]"
+    for row in [
+        Restart { session: root.clone(), newest: stopped.clone(), failed: "msg_2" },
+        // A Mission conversation: known by this server's record, else by its mark.
+        Restart { session: "{\"id\":\"ses_1\",\"metadata\":{\"codenomad.mission\":{}}}", newest: stopped.clone(), failed: "" },
+        Restart { session: root.clone(), driven: .Some(true), newest: stopped.clone(), failed: "" },
+        Restart { session: "{\"id\":\"ses_2\",\"parentID\":\"ses_1\"}", newest: stopped.clone(), failed: "" },
+        Restart { session: "{\"id\":\"ses_1\",\"time\":{\"archived\":1}}", newest: stopped.clone(), failed: "" },
+        // Something was sent meanwhile, still waiting or already in the conversation.
+        Restart { session: root.clone(), inbox: "[$prompt]", newest: stopped.clone(), failed: "" },
+        Restart { session: root.clone(), newest: "[$prompt,${refusal("msg_2")}]", failed: "" },
+        // The restart was refused in its turn: nothing more, but a restart at the reset may follow it, once.
+        Restart { session: root.clone(), newest: again.clone(), failed: "" },
+        Restart { session: root.clone(), newest: again.clone(), waited: true, failed: "msg_5" },
+        Restart { session: root.clone(), newest: "[${refusal("msg_5")},$at_reset,${refusal("msg_2")}]", waited: true, failed: "" },
+        // A restart that worked leaves the next exhaustion to be handled.
+        Restart { session: root.clone(), newest: "[${refusal("msg_6")},$worked,$source,${refusal("msg_2")}]", failed: "msg_6" },
+    ] {
+        let found = restart_point(parsed(row.session), row.driven, rows(row.inbox), rows(row.newest), row.waited)
+        assert (found ?? "") == row.failed
+    }
+}
