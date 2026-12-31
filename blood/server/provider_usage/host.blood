@@ -2,7 +2,7 @@
 namespace cn.server.provider_usage
 
 /// What only the host can answer about Claude Code.
-pub service Machine {
+pub service ClaudeHost {
     /// The `environmentVariables` of the server settings, `null` without any.
     fn configured_environment() -> std.json.Value;
     fn environment(name: str) -> Option<str>;
@@ -23,13 +23,13 @@ priv fn configured_valid(configured: std.json.Value) -> bool {
     true
 }
 
-priv fn host_var(configured: std.json.Value, name: str) -> Option<str> needs { Machine } {
-    let windows = Machine.windows()
+priv fn host_var(configured: std.json.Value, name: str) -> Option<str> needs { ClaudeHost } {
+    let windows = ClaudeHost.windows()
     for key in cn.server.settings.keys_of(configured) {
         let matched = if windows { std.text.ascii_lower_str(key) == std.text.ascii_lower_str(name) } else { key == name }
         if matched { return cn.server.settings.text_of(configured, key) }
     }
-    Machine.environment(name)
+    ClaudeHost.environment(name)
 }
 
 priv fn claude_entry(data: str) -> Option<std.json.Value> {
@@ -49,8 +49,8 @@ priv fn claude_entry(data: str) -> Option<std.json.Value> {
 }
 
 /// The entry `claude-code` reads with, `null` when the host has none; fails on a malformed configuration.
-pub fn claude_host() -> std.json.Value needs { Machine } fails { Failed } {
-    let configured = Machine.configured_environment()
+pub fn claude_host() -> std.json.Value needs { ClaudeHost } fails { Failed } {
+    let configured = ClaudeHost.configured_environment()
     if !configured_valid(configured) { fail failed() }
     if host_var(configured, "CLAUDE_CODE_OAUTH_TOKEN") is .Some(raw) {
         let token: str = "${raw.trim()}"
@@ -63,8 +63,8 @@ pub fn claude_host() -> std.json.Value needs { Machine } fails { Failed } {
             return out
         }
     }
-    let home = host_var(configured, if Machine.windows() { "USERPROFILE" } else { "HOME" })
-    if home.is_none() && Machine.windows() { home = host_var(configured, "HOME") }
+    let home = host_var(configured, if ClaudeHost.windows() { "USERPROFILE" } else { "HOME" })
+    if home.is_none() && ClaudeHost.windows() { home = host_var(configured, "HOME") }
     let setting = host_var(configured, "CLAUDE_SECURESTORAGE_CONFIG_DIR")
     if setting.is_none() { setting = host_var(configured, "CLAUDE_CONFIG_DIR") }
     let chosen = setting ?? ""
@@ -80,8 +80,8 @@ pub fn claude_host() -> std.json.Value needs { Machine } fails { Failed } {
         let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(dir).view_of()))
         service = "Claude Code-credentials-${digest[0..8]}"
     }
-    if Machine.keychain(service) is .Some(data) && claude_entry(data) is .Some(entry) { return entry.clone() }
+    if ClaudeHost.keychain(service) is .Some(data) && claude_entry(data) is .Some(entry) { return entry.clone() }
     if !std.path.OsPath.from_str(dir).is_absolute() { return .Null }
-    let .Some(data) = Machine.read_file("$dir/.credentials.json") else { return .Null }
+    let .Some(data) = ClaudeHost.read_file("$dir/.credentials.json") else { return .Null }
     claude_entry(data) ?? std.json.Value.Null
 }

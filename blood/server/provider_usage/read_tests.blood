@@ -63,7 +63,7 @@ priv layer Quotas(move cell: std.sync.Shared<std.sync.Mutex<Server>>): Net {
     fn now_ms() -> u64 { 1_780_000_000_000 }
 }
 
-priv layer NoClaude: Machine {
+priv layer NoClaude: ClaudeHost {
     fn configured_environment() -> std.json.Value { .Null }
     fn environment(name: str) -> Option<str> { if name == "HOME" { .Some("/home/quota") } else { .None } }
     fn read_file(path: str) -> Option<str> {

@@ -1,0 +1,28 @@
+namespace cn.server.provider_usage
+
+test "the live transport identifies itself, keeps its bounds and follows no redirect off origin" {
+    let away = http.ClientHeaders.new()
+    away.set("location", "https://elsewhere.example.test/")?
+    let config = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Url { url: "https://a.example.test/away" }, 302, move away, []))
+        .with_route(http.StubRoute.text(.Get, .Any, 200, "{\"ok\":true}"))
+    provide { std.sys.Clock.Fixed, http.Client.Stub(move config), LiveNet([("NAME", "value")]) } {
+        assert Net.env("NAME") == .Some("value") && Net.env("OTHER").is_none()
+        match Net.exchange(request("https://a.example.test/usage", [], true)) {
+            .Answer(found) => assert found.status == 200 && !found.redirected,
+            _ => assert false,
+        }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("user-agent") == .Some("node")
+        assert sent[0].headers.get("accept") == .Some("*/*")
+        match Net.exchange(request("https://a.example.test/away", [], false)) {
+            .Broken { status } => assert status == 302,
+            _ => assert false,
+        }
+        assert http.ClientStubCtrl.request_count() == 2
+        match Net.exchange(request("https://a.example.test/away", [], true)) {
+            .Answer(found) => assert found.redirected,
+            _ => assert false,
+        }
+    }
+}

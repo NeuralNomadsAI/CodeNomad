@@ -467,7 +467,7 @@ pub fn owned_read(
     q: Query,
     requested: str,
     retain_scope: bool,
-) -> std.json.Value needs { Source, Net, Machine } fails { Refused } {
+) -> std.json.Value needs { Source, Net, ClaudeHost } fails { Refused } {
     let .Some(workspace) = Source.workspace(q.instance) else { fail refuse(.Workspace) }
     let .Some(key) = Source.acquire() else { fail refuse(.Unavailable) }
     let owned = Owned { key, session: q.session.clone(), instance: q.instance.clone(), workspace: move workspace, directory: "" }
@@ -564,7 +564,7 @@ pub fn owned_read(
 }
 
 /// `GET /api/usage/{provider}?instanceId=&sessionId=&modelId=`, before the route is plugged in.
-pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value needs { Source, Net, Machine } fails { Refused } {
+pub fn route(memory: Memory, provider: str, raw_query: str) -> std.json.Value needs { Source, Net, ClaudeHost } fails { Refused } {
     let requested: str = "${provider.trim()}"
     let .Some(q) = query(raw_query) else { fail refuse(.Invalid) }
     if requested.is_empty() { fail refuse(.Invalid) }

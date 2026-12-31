@@ -1,0 +1,91 @@
+// The real transport of the quota readers: HTTPS through `http.Client`.
+namespace cn.server.provider_usage
+
+const MAX_REDIRECTS: u64 = 10
+
+/// `vars` is the environment `main` read: `std.sys.Env` cannot be used from a task.
+pub layer LiveNet(move vars: Vec<(str, str)>): Net needs { http.Client, std.sys.Clock } {
+    fn exchange(request: Request) -> Wire { transfer(request) }
+    fn env(name: str) -> Option<str> {
+        let found: Option<str> = .None
+        for row in vars {
+            if row.0 == name { found = .Some(row.1.clone()) }
+        }
+        found
+    }
+    fn now_ms() -> u64 {
+        let ms = std.sys.Clock.wall().ns / 1_000_000
+        if ms < 0 { 0 } else { ms.to_u64() }
+    }
+}
+
+priv fn outgoing(request: Request, url: str, cap: u64) -> http.ClientRequest fails { http.InvalidHeader } {
+    let out = if request.body is .Some(bytes) {
+        http.ClientRequest.post(url.clone()).with_bytes_body(bytes.clone())
+    } else {
+        http.ClientRequest.get(url.clone())
+    }
+    let agent = false
+    let accept = false
+    for row in request.headers {
+        let name = std.text.ascii_lower_str(row.name)
+        if name == "user-agent" { agent = true }
+        if name == "accept" { accept = true }
+        out = out.with_header(row.name, row.value)?
+    }
+    if !agent { out = out.with_header("User-Agent", "node")? }
+    if !accept { out = out.with_header("Accept", "*/*")? }
+    let budget = request.timeout_ms
+    out.with_max_response_bytes(cap)
+        .with_timeout(http.ClientTimeout { connect_ms: budget, headers_ms: budget, total_ms: budget, idle_ms: budget })
+}
+
+/// Where a redirect may go: the same scheme, host and port only.
+priv fn same_origin(from: str, location: str) -> Option<str> {
+    let parsed = try std.url.parse(from)
+    let .Ok(base) = parsed else { return .None }
+    let joined = try std.url.Url.resolve(base, location)
+    let .Ok(next) = joined else { return .None }
+    if next.scheme != base.scheme || next.host != base.host || next.port != base.port { return .None }
+    .Some(std.url.Url.href(next))
+}
+
+priv fn transfer(request: Request) -> Wire needs { http.Client } {
+    let cap = if request.strict { STRICT_BYTES } else { PLAIN_BYTES }
+    let url = request.url.clone()
+    let body = request.body.clone()
+    for _ in 0..=MAX_REDIRECTS {
+        let built = try outgoing(request, url, cap)
+        let .Ok(wire) = built else { return .Broken { status: 0 } }
+        if body.is_none() { wire.method = .Get }
+        let sent = try http.Client.execute(wire)
+        match sent {
+            .Err(error) => return match error {
+                .Response { status, kind, .. } => match kind {
+                    .BodyTooLarge { .. } => Wire.Oversized { status: status.to_u64() },
+                    _ => Wire.Broken { status: status.to_u64() },
+                },
+                .Request { .. } => Wire.Broken { status: 0 },
+            },
+            .Ok(response) => {
+                let status = response.status.to_u64()
+                let redirected = status >= 300 && status < 400
+                if redirected && !request.strict && response.headers.get("location") is .Some(location) {
+                    let .Some(next) = same_origin(url, location) else { return .Broken { status } }
+                    url = move next
+                    // 301, 302 and 303 turn a POST into a GET.
+                    if status == 301 || status == 302 || status == 303 { body = .None }
+                    continue
+                }
+                return .Answer(Response {
+                    status,
+                    retry_after: response.headers.get("retry-after") ?? "",
+                    grpc_status: response.headers.get("grpc-status"),
+                    redirected,
+                    body: response.body.clone(),
+                })
+            },
+        }
+    }
+    .Broken { status: 0 }
+}
