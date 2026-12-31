@@ -279,9 +279,16 @@ to the [server](../packages/server-rs/src/host/upgrade/api.rs):
    it holds `server.lock`), ignores it after five minutes, and keeps a bound
    port when the requested one is unchanged.
    Servers with `CODENOMAD_NATIVE_PARENT=1` omit `server-restart`. Info waits
-   three seconds after acknowledgement before requesting fresh metadata. The
-   [read](../packages/rune-app/src/settings/info.rs) retries after 2, 4, 8 and then
-   every 16 seconds while the computer is unavailable and Info stays open.
+   three seconds after acknowledgement before requesting fresh metadata. After
+   **Restart server**, `wait_for_restart` in
+   [server_admin.rs](../crates/codenomad-client/src/settings/server_admin.rs)
+   then polls `/api/meta` every two seconds until its `startId` changes, for at
+   most two minutes. After an installation, or when the old server reported no
+   `startId`, the [read](../packages/rune-app/src/settings/info.rs) retries after
+   2, 4, 8 and then every 16 seconds while the computer is unavailable and Info
+   stays open. On Web, a 401 during either wait means the password session ended
+   with the old server: `metadata_across_restart` reloads the page once to reach
+   sign-in.
    After an installation the requested version ends the wait. While the host
    holds the update lock, `updateInProgress` in `/api/meta` resets the retry
    timer. If the idle host keeps answering with the old version for three

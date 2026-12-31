@@ -211,7 +211,9 @@ two incomplete assistant messages:
 | `msg_live` | Text 0 is empty | Text 0 adds `Chunk0 ` | Emit the text delta after the page. |
 | `msg_live` | Reasoning absent | Start reasoning 0 and add `Reason0` | Emit both the start and the delta. |
 
-[History sync](../crates/codenomad-client/src/recovery/reader/sync.rs)
+Once caught up, [history sync](../crates/codenomad-client/src/recovery/reader/sync.rs)
+reads in the background so live deltas keep flowing. A page or anchor load cancels
+that read, then marks the reader dirty so it runs again. The sync
 merges resident content into the page, then compares it with the previous
 resident rows. For each unfinished assistant message,
 [`OverlapSnapshot::renewed`](../crates/codenomad-client/src/recovery/reader/dedup.rs)

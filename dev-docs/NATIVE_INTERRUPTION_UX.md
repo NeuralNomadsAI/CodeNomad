@@ -68,7 +68,9 @@ dock's controls reachable.
   (`packages/server-rs/src/opencode_proxy/dispatch.rs`,
   `packages/server-rs/src/previews/backend/relay.rs`). The server strips
   unqualified metadata keys (including `metadata.input` and raw MCP arguments)
-  from permission details and emits typed, bounded projections for two guarded
+  from permission details. Only `opencode_api` and `opencode_session_*` requests
+  show what the agent sends: `opencode_request_message` adds it to `message`,
+  up to 4 KiB. The server also emits typed, bounded projections for two guarded
   categories (`crates/codenomad-client/src/agent_permissions/review_projection.rs`,
   `packages/server-rs/src/opencode/controls/review.rs`):
   - **Unattended automations** (`metadata.automation` + `metadata.unattended: true`):
