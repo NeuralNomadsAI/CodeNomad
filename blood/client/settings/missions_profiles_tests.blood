@@ -5,14 +5,14 @@ priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null 
 priv fn defaults_of(text: str) -> Vec<ProfileDefault> { normalize_mission_defaults(.Some(json(text))) }
 
 /// The model and variant `role` runs, as `model/variant`; `-` for what stays OpenCode's default.
-priv fn runs(profiles: Option<Profiles>, role: str) -> str {
-    let found = (profiles ?? Profiles {}).role(role) ?? Execution {}
+priv fn runs(profiles: Option<cn.client.missions.Profiles>, role: str) -> str {
+    let found = (profiles ?? cn.client.missions.Profiles {}).role(role) ?? cn.client.missions.Execution {}
     let .Some(m) = found.model else { return "-" }
     "${m.id}/${m.variant ?? "-"}"
 }
 
-priv fn agent_of(profiles: Option<Profiles>, role: str) -> str {
-    ((profiles ?? Profiles {}).role(role) ?? Execution {}).agent ?? "-"
+priv fn agent_of(profiles: Option<cn.client.missions.Profiles>, role: str) -> str {
+    ((profiles ?? cn.client.missions.Profiles {}).role(role) ?? cn.client.missions.Execution {}).agent ?? "-"
 }
 
 priv const SAMPLE: str = r#"[
@@ -59,7 +59,7 @@ test "Compare's arms ignore the global model and the judge follows the coordinat
 }
 
 test "a playbook's page inherits a judge's variant only with a model, and a null model stays the default" {
-    let compare: Option<Template> = .Some(.Compare)
+    let compare: Option<cn.client.missions.Template> = .Some(.Compare)
     let no_model = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"variant":"high"}}}]"#)
     assert inherited_variant_for(no_model.view_of(), compare, "comparator") == .None
     let with_model = defaults_of(r#"[{"template":"all","profiles":{"coordinator":{"model":{"providerID":"p","id":"s"},"variant":"high"}}}]"#)
@@ -110,7 +110,7 @@ test "only sound defaults are kept, and the older custom entry stands for every 
     let custom: Vec<ProfileDefault> = [ProfileDefault { scope: .Some(.Custom) }]
     let written = encode_mission_defaults(custom.view_of())
     assert written.encode() == r#"[{"template":"all","profiles":{}},{"template":"custom","profiles":{}}]"#
-    assert !valid_execution_id("\u{feff}") && !valid_execution_id("a".repeat(241))
+    assert !cn.client.missions.execution_id("\u{feff}") && !cn.client.missions.execution_id("a".repeat(241))
     let refused: [str; 3] = [
         r#"[{"template":"unknown","profiles":{}}]"#,
         r#"[{"template":"custom","profiles":{"roles":{"validator":{"agent":"a"}}}}]"#,
@@ -122,8 +122,8 @@ test "only sound defaults are kept, and the older custom entry stands for every 
 }
 
 test "applied profiles of the older format become explicit choices that read back" {
-    let profiles = Profiles {
-        coordinator: .Some(Execution { agent: .Some("plan"), model: .Some(ModelRef { provider_id: "p", id: "m" }) }),
+    let profiles = cn.client.missions.Profiles {
+        coordinator: .Some(cn.client.missions.Execution { agent: .Some("plan"), model: .Some(cn.client.missions.Model { provider: "p", id: "m" }) }),
     }
     let legacy = profile_choices_from_legacy(.Custom, .Some(profiles))
     assert !legacy.has_inheriting_field(.Custom)
@@ -140,6 +140,6 @@ test "roles that run alike are summed up together, and a label names what was ch
     let got = mission_defaults_for(defaults.view_of(), .Compare, true)
     let groups = summary_groups(got, .Compare)
     assert groups.len() == 2 && groups[0].roles.len() == 1 && groups[1].execution == .None
-    let label = execution_label(groups[0].execution, { m: ModelRef => .None })
+    let label = execution_label(groups[0].execution, { m: cn.client.missions.Model => .None })
     assert label == .Some("p/s / high")
 }

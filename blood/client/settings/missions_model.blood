@@ -40,75 +40,38 @@ pub fn js_trim(text: str) -> str {
     out
 }
 
-pub fn valid_execution_id(value: str) -> bool {
-    !js_trim(value).is_empty() && cn.client.within_utf16_units(value, 240)
-}
+pub const TEMPLATES: [cn.client.missions.Template; 5] = [.Custom, .Debug, .Wayfinder, .Delivery, .Compare]
 
-@derive(Copy, Eq, Show)
-pub enum Template { Custom, Debug, Wayfinder, Delivery, Compare }
-
-pub const TEMPLATES: [Template; 5] = [.Custom, .Debug, .Wayfinder, .Delivery, .Compare]
-
-pub fn Template.key(t: Template) -> str {
-    match t {
-        .Custom => "custom",
-        .Debug => "debug",
-        .Wayfinder => "wayfinder",
-        .Delivery => "delivery",
-        .Compare => "compare",
-    }
-}
-
-pub fn parse_template(value: str) -> Option<Template> {
+pub fn parse_template(value: str) -> Option<cn.client.missions.Template> {
     for t in TEMPLATES {
         if t.key() == value { return .Some(t) }
     }
     .None
 }
 
-pub fn Template.label_key(t: Template) -> str { "missions.control.template.${t.key()}" }
+// Saved defaults are scoped by `Option<cn.client.missions.Template>`: `.None` stands for every playbook.
 
-pub fn Template.roles(t: Template) -> Vec<str> {
-    match t {
-        .Custom => ["specialist"],
-        .Debug => ["review-standards", "review-spec", "validator", "diagnostician", "implementer", "resolver"],
-        .Wayfinder => ["cartographer", "research", "prototype", "grilling", "decision"],
-        .Delivery => ["business-analyst", "technical-architect", "tech-lead", "developer", "qa-engineer",
-            "ui-ux-designer"],
-        .Compare => ["model-a", "model-b", "comparator"],
-    }
-}
-
-// Saved defaults are scoped by `Option<Template>`: `.None` stands for every playbook.
-
-pub fn scope_key(scope: Option<Template>) -> str {
+pub fn scope_key(scope: Option<cn.client.missions.Template>) -> str {
     if scope is .Some(t) { t.key() } else { "all" }
 }
 
-pub fn parse_scope(value: str) -> Option<Option<Template>> {
+pub fn parse_scope(value: str) -> Option<Option<cn.client.missions.Template>> {
     if value == "all" { return .Some(.None) }
     let t = parse_template(value)?
     .Some(.Some(t))
 }
 
-pub fn scope_label_key(scope: Option<Template>) -> str {
+pub fn scope_label_key(scope: Option<cn.client.missions.Template>) -> str {
     if scope is .Some(t) { t.label_key() } else { "missions.defaults.allPlaybooks" }
 }
 
 /// The roles a scope configures: the global one has the specialist of the free playbook.
-pub fn scope_roles(scope: Option<Template>) -> Vec<str> {
-    let template: Template = scope ?? .Custom
+pub fn scope_roles(scope: Option<cn.client.missions.Template>) -> Vec<str> {
+    let template: cn.client.missions.Template = scope ?? .Custom
     template.roles()
 }
 
-@derive(Copy, Eq, Show)
-pub enum TaskMode { Native, Independent }
-
-pub fn TaskMode.key(m: TaskMode) -> str {
-    match m { .Native => "native", .Independent => "independent" }
-}
-
-pub fn parse_task_mode(value: str) -> Option<TaskMode> {
+pub fn parse_task_mode(value: str) -> Option<cn.client.missions.TaskMode> {
     match value {
         "native" => .Some(.Native),
         "independent" => .Some(.Independent),
@@ -117,54 +80,11 @@ pub fn parse_task_mode(value: str) -> Option<TaskMode> {
 }
 
 @derive(Eq, Show)
-pub struct ModelRef { pub provider_id: str, pub id: str, pub variant: Option<str> = .None }
-
-pub fn ModelRef.to_json(m: ModelRef) -> std.json.Value {
-    let out = std.json.object()
-    out.push("providerID", cn.client.value.string(m.provider_id))
-    out.push("id", cn.client.value.string(m.id))
-    if m.variant is .Some(v) { out.push("variant", cn.client.value.string(v)) }
-    out.finish()
-}
-
-@derive(Eq, Show)
-pub struct Execution { pub agent: Option<str> = .None, pub model: Option<ModelRef> = .None }
-
-pub fn Execution.is_empty(e: Execution) -> bool { e.agent.is_none() && e.model.is_none() }
-
-pub fn Execution.to_json(e: Execution) -> std.json.Value {
-    let out = std.json.object()
-    if e.agent is .Some(a) { out.push("agent", cn.client.value.string(a)) }
-    if e.model is .Some(m) { out.push("model", m.to_json()) }
-    out.finish()
-}
-
-@derive(Eq, Show)
-pub struct Profiles { pub coordinator: Option<Execution> = .None, pub roles: Map<str, Execution> = Map.new() }
-
-pub fn Profiles.has_any(p: Profiles) -> bool { p.coordinator.is_some() || p.roles.len() > 0 }
-
-pub fn Profiles.role(p: Profiles, role: str) -> Option<Execution> {
-    if role == "coordinator" { p.coordinator.clone() } else { p.roles.lookup(role) }
-}
-
-pub fn Profiles.to_json(p: Profiles) -> std.json.Value {
-    let out = std.json.object()
-    if p.coordinator is .Some(c) { out.push("coordinator", c.to_json()) }
-    if p.roles.len() > 0 {
-        let roles = std.json.object()
-        p.roles.for_each { role, e => roles.push(role.clone(), e.to_json()) }
-        out.push("roles", roles.finish())
-    }
-    out.finish()
-}
-
-@derive(Eq, Show)
 pub struct ProfileDefault {
     /// `.None` is the default of every playbook.
-    pub scope: Option<Template> = .None
+    pub scope: Option<cn.client.missions.Template> = .None
     pub profiles: ProfileChoices = ProfileChoices {}
-    pub task_mode: Option<TaskMode> = .None
+    pub task_mode: Option<cn.client.missions.TaskMode> = .None
 }
 
 pub fn ProfileDefault.to_json(d: ProfileDefault) -> std.json.Value {
@@ -187,16 +107,16 @@ fn only(v: std.json.Value, names: [str]) -> bool {
 /// A member holding a valid identifier.
 fn id_of(v: std.json.Value, key: str) -> Option<str> {
     let text = cn.client.apis.text_of(v, key)?
-    if valid_execution_id(text) { .Some(text) } else { .None }
+    if cn.client.missions.execution_id(text) { .Some(text) } else { .None }
 }
 
-fn parse_execution(v: std.json.Value) -> Option<Execution> {
+fn parse_execution(v: std.json.Value) -> Option<cn.client.missions.Execution> {
     if !only(v, ["agent", "model"]) { return .None }
-    let out = Execution {}
+    let out = cn.client.missions.Execution {}
     if v.get_view("agent").is_some() { out.agent = .Some(id_of(v, "agent")?) }
     if v.get_view("model") is .Some(m) {
         if !only(m, ["providerID", "id", "variant"]) { return .None }
-        let model = ModelRef { provider_id: id_of(m, "providerID")?, id: id_of(m, "id")? }
+        let model = cn.client.missions.Model { provider: id_of(m, "providerID")?, id: id_of(m, "id")? }
         if m.get_view("variant").is_some() { model.variant = .Some(id_of(m, "variant")?) }
         out.model = .Some(model)
     }
@@ -204,9 +124,9 @@ fn parse_execution(v: std.json.Value) -> Option<Execution> {
 }
 
 /// The profiles of a saved configuration: every field it names must be sound.
-pub fn parse_profiles(v: std.json.Value, allowed: [str]) -> Option<Profiles> {
+pub fn parse_profiles(v: std.json.Value, allowed: [str]) -> Option<cn.client.missions.Profiles> {
     if !only(v, ["coordinator", "roles"]) { return .None }
-    let out = Profiles {}
+    let out = cn.client.missions.Profiles {}
     if v.get_view("coordinator") is .Some(c) { out.coordinator = .Some(parse_execution(c)?) }
     if v.get_view("roles") is .Some(r) {
         let .Object { keys, values } = r else { return .None }
@@ -226,7 +146,7 @@ fn parse_defaults_strict(v: std.json.Value) -> Option<Vec<ProfileDefault>> {
         if !only(entry, ["template", "profiles", "taskMode"]) { return .None }
         let scope = parse_scope(cn.client.apis.text_of(entry, "template")?)?
         if out.any({ d => d.scope == scope }) { return .None }
-        let task_mode: Option<TaskMode> = .None
+        let task_mode: Option<cn.client.missions.TaskMode> = .None
         if entry.get_view("taskMode").is_some() {
             task_mode = .Some(parse_task_mode(cn.client.apis.text_of(entry, "taskMode")?)?)
         }
@@ -236,7 +156,7 @@ fn parse_defaults_strict(v: std.json.Value) -> Option<Vec<ProfileDefault>> {
     }
     // The older `custom` stands for every playbook when `all` is absent.
     if !out.any({ d => d.scope.is_none() }) {
-        let custom: Option<Template> = .Some(.Custom)
+        let custom: Option<cn.client.missions.Template> = .Some(.Custom)
         if out.find_index({ d => d.scope == custom }) is .Some(i) { out[i].scope = .None }
     }
     .Some(out)
@@ -254,7 +174,7 @@ pub fn normalize_mission_defaults(v: Option<std.json.Value>) -> Vec<ProfileDefau
 
 /// A `custom` entry is saved beside an `all` one, so that reading it back doesn't take it for `all`.
 pub fn encode_mission_defaults(defaults: [ProfileDefault]) -> std.json.Value {
-    let custom: Option<Template> = .Some(.Custom)
+    let custom: Option<cn.client.missions.Template> = .Some(.Custom)
     let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
     if defaults.any({ d => d.scope == custom }) && !defaults.any({ d => d.scope.is_none() }) {
         items.push(ProfileDefault {}.to_json())
@@ -263,7 +183,7 @@ pub fn encode_mission_defaults(defaults: [ProfileDefault]) -> std.json.Value {
     .List { items }
 }
 
-pub fn global_task_mode(defaults: [ProfileDefault]) -> TaskMode {
+pub fn global_task_mode(defaults: [ProfileDefault]) -> cn.client.missions.TaskMode {
     for d in defaults {
         if d.scope.is_none() && d.task_mode is .Some(m) { return m }
     }

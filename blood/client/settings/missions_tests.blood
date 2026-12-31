@@ -10,7 +10,7 @@ priv fn route(kind: str, body: str) -> http.StubRoute {
     http.StubRoute.text(.Get, .Exact("/workspaces/w/instance/api/$kind"), 200, body.clone())
 }
 
-priv fn ids(agents: [ProfileAgent], coordinator: bool, mode: TaskMode) -> str {
+priv fn ids(agents: [ProfileAgent], coordinator: bool, mode: cn.client.missions.TaskMode) -> str {
     std.text.join(legal_profile_agents(agents, coordinator, mode).map({ a => a.id.clone() }), ",")
 }
 
@@ -74,14 +74,14 @@ test "saving a configuration keeps its siblings and the choices it doesn't name"
     assert library.len() == 1 && library[0].name == "Old" && library[0].brief.start_on_creation == .None
     let id = "114633fb-53c4-477c-8b01-4cc5c177724b"
     let brief = Brief {
-        objective: "  Objective ", notes: "\n ", template: .Custom, profiles: .Some(Profiles {}),
+        objective: "  Objective ", notes: "\n ", template: .Custom, profiles: .Some(cn.client.missions.Profiles {}),
         start_on_creation: .Some(true),
     }
     let next = upsert_mission_model_value(library.view_of(), id, " New\n   name ", brief) ?? .Null
     let saved = normalize_mission_models(.Some(next.clone()))
     assert saved.len() == 2 && saved[0].raw.encode() == record
     assert saved[1].configuration_title() == "New name" && saved[1].brief.objective == "Objective"
-    assert saved[1].brief.notes == "\n " && saved[1].brief.task_mode == .None && saved[1].brief.profiles == .Some(Profiles {})
+    assert saved[1].brief.notes == "\n " && saved[1].brief.task_mode == .None && saved[1].brief.profiles == .Some(cn.client.missions.Profiles {})
     let again = Brief { start_on_creation: .None, ..brief.clone() }
     let replaced = upsert_mission_model_value(saved.view_of(), id, "Updated", again) ?? .Null
     let read = normalize_mission_models(.Some(replaced))

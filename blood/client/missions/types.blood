@@ -52,6 +52,14 @@ pub struct Model {
     @std.Json(omit_empty) pub variant: Option<str> = .None
 }
 
+pub fn Model.to_json(m: Model) -> std.json.Value {
+    let out = std.json.object()
+    out.push("providerID", cn.client.value.string(m.provider))
+    out.push("id", cn.client.value.string(m.id))
+    if m.variant is .Some(v) { out.push("variant", cn.client.value.string(v)) }
+    out.finish()
+}
+
 pub fn Model.same_model(m: Model, other: Model) -> bool { m.provider == other.provider && m.id == other.id }
 
 /// `provider/id`, with the variant in brackets.
@@ -74,7 +82,36 @@ pub struct Profiles {
     @std.Json(omit_empty) pub roles: Map<str, Execution> = Map.new()
 }
 
-pub fn execution_id(value: str) -> bool { !value.trim().is_empty() && cn.client.within_utf16_units(value, 240) }
+/// Blank as JavaScript trims, byte order marks included, or too long is no id.
+pub fn execution_id(value: str) -> bool {
+    !cn.client.settings.missions.js_trim(value).is_empty() && cn.client.within_utf16_units(value, 240)
+}
+
+pub fn Execution.is_empty(e: Execution) -> bool { e.agent.is_none() && e.model.is_none() }
+
+pub fn Execution.to_json(e: Execution) -> std.json.Value {
+    let out = std.json.object()
+    if e.agent is .Some(a) { out.push("agent", cn.client.value.string(a)) }
+    if e.model is .Some(m) { out.push("model", m.to_json()) }
+    out.finish()
+}
+
+pub fn Profiles.has_any(p: Profiles) -> bool { p.coordinator.is_some() || p.roles.len() > 0 }
+
+pub fn Profiles.role(p: Profiles, role: str) -> Option<Execution> {
+    if role == "coordinator" { p.coordinator.clone() } else { p.roles.lookup(role) }
+}
+
+pub fn Profiles.to_json(p: Profiles) -> std.json.Value {
+    let out = std.json.object()
+    if p.coordinator is .Some(c) { out.push("coordinator", c.to_json()) }
+    if p.roles.len() > 0 {
+        let roles = std.json.object()
+        p.roles.for_each { role, e => roles.push(role.clone(), e.to_json()) }
+        out.push("roles", roles.finish())
+    }
+    out.finish()
+}
 
 pub fn Execution.valid(e: Execution) -> bool {
     if e.agent is .Some(a) && !execution_id(a) { return false }

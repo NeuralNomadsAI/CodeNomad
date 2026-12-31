@@ -105,7 +105,7 @@ pub struct Catalog {
 }
 
 /// The agents a role may take: a native subagent task takes a subagent, the rest a primary agent.
-pub fn legal_profile_agents(agents: [ProfileAgent], coordinator: bool, task_mode: TaskMode) -> Vec<ProfileAgent> {
+pub fn legal_profile_agents(agents: [ProfileAgent], coordinator: bool, task_mode: cn.client.missions.TaskMode) -> Vec<ProfileAgent> {
     let wanted = if !coordinator && task_mode == .Native { "subagent" } else { "primary" }
     let out: Vec<ProfileAgent> = []
     for a in agents {

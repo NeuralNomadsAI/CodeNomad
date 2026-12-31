@@ -2,16 +2,15 @@
 namespace cn.client.settings.missions
 
 pub const MAX_MISSION_MODELS: u64 = 20
-pub const MISSION_TITLE_MAX: u64 = 60
 
 /// Instructions and optional selectors, independent of any execution or source.
 @derive(Eq, Show)
 pub struct Brief {
     pub objective: str
     pub notes: str
-    pub template: Template
-    pub profiles: Option<Profiles> = .None
-    pub task_mode: Option<TaskMode> = .None
+    pub template: cn.client.missions.Template
+    pub profiles: Option<cn.client.missions.Profiles> = .None
+    pub task_mode: Option<cn.client.missions.TaskMode> = .None
     pub start_on_creation: Option<bool> = .None
 }
 
@@ -30,7 +29,7 @@ pub fn UserModel.configuration_title(m: UserModel) -> str {
     for c in std.text.join(js_words(m.name), " ").chars() {
         let code: u32 = c
         units += if code >= 65536 { 2 } else { 1 }
-        if units > MISSION_TITLE_MAX { break }
+        if units > cn.client.missions.TITLE_MAX { break }
         std.text.push_char(mut title, c)
     }
     std.text.trim_end(title)

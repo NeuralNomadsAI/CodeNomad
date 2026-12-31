@@ -22,7 +22,7 @@ pub fn Choice.normalize_global<T: std.Clone>(c: Choice<T>) -> Choice<T> {
 @derive(Eq, Show)
 pub struct ModelId { pub provider_id: str, pub id: str }
 
-pub fn ModelId.to_json(m: ModelId) -> std.json.Value { ModelRef { provider_id: m.provider_id.clone(), id: m.id.clone() }.to_json() }
+pub fn ModelId.to_json(m: ModelId) -> std.json.Value { cn.client.missions.Model { provider: m.provider_id.clone(), id: m.id.clone() }.to_json() }
 
 @derive(Eq, Show)
 pub struct ExecutionChoice {
@@ -89,7 +89,7 @@ pub fn ProfileChoices.with_role(p: ProfileChoices, role: str, choice: ExecutionC
     if next.is_empty() { .None } else { .Some(next) }
 }
 
-pub fn ProfileChoices.has_inheriting_field(p: ProfileChoices, template: Template) -> bool {
+pub fn ProfileChoices.has_inheriting_field(p: ProfileChoices, template: cn.client.missions.Template) -> bool {
     p.coordinator.inherits() || template.roles().any({ role => (p.roles.lookup(role) ?? ExecutionChoice {}).inherits() })
 }
 
@@ -111,8 +111,8 @@ pub fn set_profile_choice_role(profiles: Option<ProfileChoices>, role: str, choi
 
 /// Applied profiles of an older format as explicit choices: what they don't name is the default,
 /// not inherited.
-pub fn profile_choices_from_legacy(template: Template, profiles: Option<Profiles>) -> ProfileChoices {
-    let applied = profiles ?? Profiles {}
+pub fn profile_choices_from_legacy(template: cn.client.missions.Template, profiles: Option<cn.client.missions.Profiles>) -> ProfileChoices {
+    let applied = profiles ?? cn.client.missions.Profiles {}
     let out = ProfileChoices { coordinator: explicit(applied.coordinator) }
     for role in template.roles() {
         out.roles.insert(role.clone(), explicit(applied.roles.lookup(role)))
@@ -120,12 +120,12 @@ pub fn profile_choices_from_legacy(template: Template, profiles: Option<Profiles
     out
 }
 
-fn explicit(execution: Option<Execution>) -> ExecutionChoice {
+fn explicit(execution: Option<cn.client.missions.Execution>) -> ExecutionChoice {
     let out = ExecutionChoice { agent: .Default, model: .Default, variant: .Default }
     let .Some(e) = execution else { return out }
     if e.agent is .Some(a) { out.agent = .Value(a.clone()) }
     if e.model is .Some(m) {
-        out.model = .Value(ModelId { provider_id: m.provider_id.clone(), id: m.id.clone() })
+        out.model = .Value(ModelId { provider_id: m.provider.clone(), id: m.id.clone() })
         if m.variant is .Some(v) { out.variant = .Value(v.clone()) }
     }
     out
@@ -164,7 +164,7 @@ pub fn parse_profile_choices(v: std.json.Value) -> Option<ProfileChoices> {
     if v.get_view("roles") is .Some(r) && !r.is_null() {
         let .Object { keys, values } = r else { return .None }
         for i in 0..keys.len() {
-            if !valid_execution_id(keys[i]) { return .None }
+            if !cn.client.missions.execution_id(keys[i]) { return .None }
             if values[i].is_null() { continue }
             let choice = parse_execution_choice(values[i])?
             if !choice.is_empty() { out.roles.insert(keys[i].clone(), move choice) }
