@@ -1,0 +1,101 @@
+namespace cn.server.previews
+
+priv const TOKEN: str = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+priv fn headers(pairs: [(str, str)]) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    for pair in pairs { cn.server.sidecars.keep_header(mut out, pair.0, pair.1) }
+    out
+}
+
+priv fn href(input: str) -> str {
+    try { target(input)?.href() } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+}
+
+test "preview targets are HTTP and free of credentials" {
+    let cases = [
+        ("localhost:3000/app?q=yes", "http://localhost:3000/app?q=yes"),
+        ("127.0.0.1:8080/x", "http://127.0.0.1:8080/x"),
+        ("HTTP://localhost:3000", "http://localhost:3000/"),
+        ("HTTPS://example.test/path", "https://example.test/path"),
+        ("example.test/game", "https://example.test/game"),
+        ("https://user:pass@example.test", "Preview URL cannot include credentials"),
+        ("file:///C:/foo", "Preview URL must use HTTP or HTTPS"),
+        ("javascript:alert(1)", "Preview URL must use HTTP or HTTPS"),
+        ("custom+v1.0-x:foo", "Preview URL must use HTTP or HTTPS"),
+    ]
+    for case in cases { assert href(case.0) == case.1 }
+}
+
+priv fn refused(body: str) -> str {
+    let value = try { std.json.Value.parse(body)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+    try {
+        let create = parse_create(value)?
+        "${create.session} ${create.url}"
+    } catch {
+        cn.server.fs_util.Refusal { message, .. } => message.replace("\n", "").replace(" ", ""),
+    }
+}
+
+test "creation bodies are trimmed or refused as zod does" {
+    assert refused(r#"{"sessionId": " s ", "url": "u "}"#) == "s u"
+    assert refused("null") == r#"[{"expected":"object","code":"invalid_type","path":[],"message":"Invalidinput:expectedobject,receivednull"}]"#
+    assert refused(r#"{"sessionId": " ", "url": []}"#) == r#"[{"origin":"string","code":"too_small","minimum":1,"inclusive":true,"path":["sessionId"],"message":"Toosmall:expectedstringtohave>=1characters"},{"expected":"string","code":"invalid_type","path":["url"],"message":"Invalidinput:expectedstring,receivedarray"},{"origin":"array","code":"too_small","minimum":1,"inclusive":true,"path":["url"],"message":"Toosmall:expectedarraytohave>=1items"}]"#
+}
+
+test "content admission has no general origin or worker exception" {
+    let own: Option<str> = .Some("http://localhost:3000")
+    let cases = [
+        ("accept", "*/*", true),
+        ("origin", "null", true),
+        ("origin", "http://localhost:3000", true),
+        ("origin", "http://localhost:3001", false),
+        ("service-worker", "script", false),
+        ("x-forwarded-for", "1.2.3.4", false),
+        ("host", "localhost:3000", false),
+    ]
+    for case in cases {
+        assert safe_request("/previews/test", headers([("host", "localhost:3000"), (case.0.clone(), case.1.clone())]), own) == case.2
+    }
+    for path in ["//host/x", "/a#b", "/a\\b", "x"] { assert !safe_request(path, headers([("host", "a")]), own) }
+}
+
+priv fn admitted(path: str, pairs: [(str, str)]) -> str {
+    match admit_local(path, headers(pairs), 9000, { p => p.starts_with("/api/push") }, { t => t == TOKEN }) {
+        .Pass => "pass",
+        .NotFound => "not found",
+        .Control => "control",
+        .Host { .. } => "host",
+        .Path { .. } => "path",
+    }
+}
+
+test "capabilities admit their own content only" {
+    let origin = "$TOKEN.preview.localhost:9000"
+    let cases = [
+        ("/previews/$TOKEN/a", "127.0.0.1:9000", "path"),
+        ("/previews/$TOKEN", "localhost:9000", "path"),
+        ("/previews/$TOKEN/a", "example.test", "not found"),
+        ("/previews/11111111-1111-1111-1111-111111111111/a", "127.0.0.1:9000", "pass"),
+        ("/previews/${TOKEN.upper()}/a", "127.0.0.1:9000", "pass"),
+        ("/api/sessions", "127.0.0.1:9000", "pass"),
+        ("/app.js", origin.clone(), "host"),
+        ("/api/sessions", origin.clone(), "not found"),
+        ("/previews/$TOKEN", origin.clone(), "not found"),
+        ("/api/push/x", origin.clone(), "control"),
+        ("/app.js", "11111111-1111-1111-1111-111111111111.preview.localhost:9000", "not found"),
+        ("/app.js", "$TOKEN.preview.localhost:9001", "pass"),
+    ]
+    for case in cases { assert admitted(case.0, [("host", case.1.clone())]) == case.2 }
+}
+
+test "only a same-origin referer lends a preview" {
+    let from = "http://localhost:9000/previews/$TOKEN/page"
+    let lent = headers([("host", "localhost:9000"), ("referer", from.clone())])
+    assert referred("/app.js", lent) == .Some(TOKEN)
+    assert referred("/api/x", lent).is_none()
+    assert referred("/", lent).is_none()
+    assert referred("/app.js", headers([("host", "other:9000"), ("referer", from)])).is_none()
+    assert content_path("/previews/$TOKEN/a/b") == "/a/b"
+    assert content_path("/previews/$TOKEN") == "/"
+}

@@ -159,12 +159,12 @@ pub struct Input {
 const SAFE: f64 = 9007199254740991.0
 
 /// `{key: value}` of one zod issue; values are already JSON text, a list is printed one item per line.
-priv enum Json {
+pub enum Json {
     Raw(str)
     List(Vec<str>)
 }
 
-priv struct Field {
+pub struct Field {
     key: str
     value: Json
 }
@@ -179,7 +179,7 @@ priv fn list(key: str, items: Vec<str>) -> Field { Field { key: key.clone(), val
 
 priv fn path(key: str) -> Field { list("path", [key.clone()]) }
 
-priv fn render(issues: Vec<Vec<Field>>) -> str {
+pub fn render(issues: Vec<Vec<Field>>) -> str {
     let rows: Vec<str> = []
     for issue in issues {
         let fields: Vec<str> = []
@@ -210,20 +210,23 @@ priv fn kind_name(v: Option<view std.json.Value>) -> str {
     }
 }
 
-priv fn expected(key: str, want: str, got: Option<view std.json.Value>) -> Vec<Field> {
+pub fn expected(key: str, want: str, got: Option<view std.json.Value>) -> Vec<Field> {
     [string("expected", want), string("code", "invalid_type"), path(key), string("message", "Invalid input: expected $want, received ${kind_name(got)}")]
 }
 
-priv fn bound(key: str, code: str, origin: str, limit: i64, message: str) -> Vec<Field> {
+pub fn bound(key: str, code: str, origin: str, limit: i64, message: str) -> Vec<Field> {
     let name = if code == "too_big" { "maximum" } else { "minimum" }
     [string("origin", origin), string("code", code), raw(name, "$limit"), raw("inclusive", "true"), path(key), string("message", message)]
+}
+
+pub fn not_object(body: std.json.Value) -> Vec<Field> {
+    [string("expected", "object"), string("code", "invalid_type"), list("path", []), string("message", "Invalid input: expected object, received ${kind_name(.Some(body))}")]
 }
 
 /// The create schema and its partial update form; a refusal carries the reference's `ZodError` message.
 pub fn parse_input(body: std.json.Value, create: bool) -> Input fails { cn.server.fs_util.Refusal } {
     if !body.is_object() {
-        let issue: Vec<Field> = [string("expected", "object"), string("code", "invalid_type"), list("path", []), string("message", "Invalid input: expected object, received ${kind_name(.Some(body))}")]
-        let all: Vec<Vec<Field>> = [move issue]
+        let all: Vec<Vec<Field>> = [not_object(body)]
         fail cn.server.fs_util.refusal(400, render(all))
     }
     let issues: Vec<Vec<Field>> = []

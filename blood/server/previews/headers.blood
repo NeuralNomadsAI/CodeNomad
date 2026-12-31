@@ -1,0 +1,163 @@
+/// What a preview relay sends upstream and returns: no credential crosses in either direction, and
+/// a redirect stays under its capability.
+namespace cn.server.previews
+
+pub const SANDBOX: str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+
+priv fn hop_name(name: str) -> bool {
+    match name {
+        "connection" | "keep-alive" | "transfer-encoding" | "te" | "trailer" | "upgrade" | "proxy-authenticate" | "proxy-authorization" => true,
+        _ => false,
+    }
+}
+
+priv fn kept(source: http.ClientHeaders, dropped: str -> bool) -> http.ClientHeaders {
+    let listed = cn.server.sidecars.header_tokens(source, "connection")
+    let out = http.ClientHeaders.new()
+    for entry in source.entries() {
+        let name = std.text.ascii_lower_str(entry.name)
+        if hop_name(name) || dropped(name) || listed.any({ t => std.text.eq_ignore_ascii_case(t, name) }) { continue }
+        cn.server.sidecars.keep_header(mut out, entry.name, entry.value)
+    }
+    out
+}
+
+/// Removes hop-by-hop headers, those `Connection` names included.
+pub fn without_hop(source: http.ClientHeaders) -> http.ClientHeaders { kept(source, { _ => false }) }
+
+pub fn websocket_requested(headers: http.ClientHeaders) -> bool {
+    let .Some(upgrade) = headers.get_bytes("upgrade") else { return false }
+    let text = cn.server.sidecars.header_text(upgrade) ?? ""
+    std.text.eq_ignore_ascii_case(text, "websocket")
+        && cn.server.sidecars.header_tokens(headers, "connection").any({ t => std.text.eq_ignore_ascii_case(t, "upgrade") })
+}
+
+priv fn private_name(name: str, websocket: bool) -> bool {
+    match name {
+        "host" | "expect" | "authorization" | "cookie" | "cookie2" | "forwarded" | "x-forwarded-for" | "x-forwarded-host"
+            | "x-forwarded-port" | "x-forwarded-proto" | "x-real-ip" | "referer" | "content-length" => true,
+        _ => name.starts_with("x-codenomad-") || name.starts_with("x-opencode-") || (!websocket && name.starts_with("sec-websocket-")),
+    }
+}
+
+/// The headers the previewed site receives; the client adds its `Host`.
+pub fn upstream_headers(source: http.ClientHeaders, target: std.url.Url, websocket: bool) -> http.ClientHeaders {
+    let out = kept(source, { name => private_name(name, websocket) })
+    cn.server.sidecars.set_header(mut out, "origin", target.origin())
+    if websocket {
+        cn.server.sidecars.set_header(mut out, "connection", "Upgrade")
+        cn.server.sidecars.set_header(mut out, "upgrade", "websocket")
+    } else {
+        cn.server.sidecars.set_header(mut out, "accept-encoding", "identity")
+    }
+    out
+}
+
+priv fn resolved(url: std.url.Url, location: str) -> Option<std.url.Url> {
+    try { .Some(std.url.resolve(url.href(), location)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn parse_absolute(location: str) -> Option<std.url.Url> {
+    try { .Some(std.url.parse(location)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn public_location(url: std.url.Url, base: str, location: str) -> Option<str> {
+    let origin = url.origin()
+    if !base.is_empty() {
+        // `frame-src` path matching only applies before the first redirect.
+        let to = resolved(url, location)?
+        if to.origin() != origin || !to.userinfo.is_empty() { return .None }
+        return .Some("$base${to.path}${cn.server.sidecars.url_suffix(to)}")
+    }
+    if location.starts_with("/") && !location.starts_with("//") { return .Some(location.clone()) }
+    let absolute = if location.starts_with("//") {
+        resolved(url, location)
+    } else {
+        parse_absolute(location)
+    }
+    let to = absolute?
+    if to.origin() == origin { return .Some("${to.path}${cn.server.sidecars.url_suffix(to)}") }
+    if location.starts_with("//") { .Some(to.href()) } else { .Some(location.clone()) }
+}
+
+/// The answer's headers. `base` is empty on a `preview.localhost` origin; `opaque` marks a request
+/// from the sandboxed document, whose origin is `null`.
+pub fn answer_headers(source: http.ClientHeaders, url: std.url.Url, base: str, websocket: bool, opaque: bool) -> http.ClientHeaders {
+    if websocket {
+        let out = http.ClientHeaders.new()
+        for entry in source.entries() {
+            let name = std.text.ascii_lower_str(entry.name)
+            if name != "set-cookie" && name != "set-cookie2" && name != "service-worker-allowed" {
+                cn.server.sidecars.keep_header(mut out, entry.name, entry.value)
+            }
+        }
+        return out
+    }
+    let out = kept(source, { name => match name {
+        "set-cookie" | "set-cookie2" | "service-worker-allowed" | "x-frame-options" | "content-security-policy"
+            | "content-security-policy-report-only" | "access-control-allow-credentials" => true,
+        _ => false,
+    } })
+    if !base.is_empty() {
+        cn.server.sidecars.set_header(mut out, "content-security-policy", SANDBOX)
+        cn.server.sidecars.set_header(mut out, "referrer-policy", "same-origin")
+    }
+    if opaque {
+        cn.server.sidecars.set_header(mut out, "access-control-allow-origin", "null")
+        // Fastify's CORS hook applies to the proxy response. Neither direction carries cookies.
+        cn.server.sidecars.set_header(mut out, "access-control-allow-credentials", "true")
+    }
+    if cn.server.sidecars.header(out, "location") is .Some(location) {
+        out.remove("location")
+        if public_location(url, base, location) is .Some(rewritten) { cn.server.sidecars.set_header(mut out, "location", rewritten) }
+    }
+    out
+}
+
+pub enum Preflight {
+    /// Not a preflight: relay it.
+    Relay
+    Refuse { status: u16 }
+    Allow { headers: http.ClientHeaders }
+}
+
+/// Preflights of the sandboxed document are answered here; no other origin is allowed any.
+pub fn preflight(method: str, headers: http.ClientHeaders, opaque: bool) -> Preflight {
+    if method != "OPTIONS" { return .Relay }
+    let .Some(wanted) = headers.get_bytes("access-control-request-method") else { return .Relay }
+    if !opaque { return .Refuse { status: 403 } }
+    if wanted.is_empty() { return .Refuse { status: 400 } }
+    let out = http.ClientHeaders.new()
+    cn.server.sidecars.set_header(mut out, "access-control-allow-origin", "null")
+    cn.server.sidecars.set_header(mut out, "access-control-allow-methods", "GET,HEAD,PUT,PATCH,POST,DELETE")
+    if headers.get_bytes("access-control-request-headers") is .Some(asked) {
+        cn.server.sidecars.keep_header(mut out, "access-control-allow-headers", asked)
+    }
+    .Allow { headers: out }
+}
+
+/// The URL relayed upstream: the preview's site with the request's path and query.
+pub fn upstream_url(preview: std.url.Url, path: str, query: Option<str>) -> std.url.Url fails { cn.server.fs_util.Refusal } {
+    let suffix = if query is .Some(q) { "?$q" } else { "" }
+    try { std.url.parse("${preview.origin()}$path$suffix")? } catch {
+        std.Malformed { .. } => fail cn.server.fs_util.refusal(502, "Preview proxy failed"),
+    }
+}
+
+/// A document decoded for rewriting, within `REWRITE_LIMIT`. `.None` refuses it.
+// Brotli has no Blood decoder; upstream is asked for `identity`.
+pub fn decoded_document(bytes: [u8], encoding: str) -> Option<Vec<u8>> {
+    let name = cn.server.sidecars.js_trim(encoding.clone()).lower()
+    let out: Vec<u8> = []
+    if name == "" || name == "identity" {
+        if bytes.len() > REWRITE_LIMIT { return .None }
+        for b in bytes { out.push(b) }
+    } else if name == "gzip" || name == "x-gzip" {
+        try { out = std.compress.gzip.decompress(bytes, REWRITE_LIMIT)? } catch { _ => return .None }
+    } else if name == "deflate" {
+        try { let _ = std.compress.deflate.inflate_zlib_into(bytes, std.compress.deflate.Options { max_out: REWRITE_LIMIT }, mut out)? } catch { _ => return .None }
+    } else {
+        return .None
+    }
+    .Some(out)
+}

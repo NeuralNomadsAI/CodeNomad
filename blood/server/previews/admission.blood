@@ -1,0 +1,185 @@
+/// Preview targets and capability admission (`previews/manager.ts`): which URLs may be previewed and
+/// which requests reach a preview without opening the application.
+namespace cn.server.previews
+
+priv fn bad(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, message) }
+
+pub struct Create {
+    session: str
+    url: str
+}
+
+/// The creation body; a refusal carries the reference's `ZodError` message.
+pub fn parse_create(body: std.json.Value) -> Create fails { cn.server.fs_util.Refusal } {
+    let issues: Vec<Vec<cn.server.sidecars.Field>> = []
+    let session = ""
+    let url = ""
+    if !body.is_object() {
+        issues.push(cn.server.sidecars.not_object(body))
+    } else {
+        for key in ["sessionId", "url"] {
+            let given = body.get_view(key)
+            if given is .Some(v) && v.as_str_view() is .Some(text) {
+                let trimmed = cn.server.sidecars.js_trim(text)
+                if trimmed.is_empty() { issues.push(cn.server.sidecars.bound(key, "too_small", "string", 1, "Too small: expected string to have >=1 characters")) }
+                if key == "url" { url = trimmed } else { session = trimmed }
+            } else {
+                issues.push(cn.server.sidecars.expected(key, "string", given))
+                if given is .Some(v) && v.is_array() && v.len() == 0 {
+                    issues.push(cn.server.sidecars.bound(key, "too_small", "array", 1, "Too small: expected array to have >=1 items"))
+                }
+            }
+        }
+    }
+    if !issues.is_empty() { fail bad(cn.server.sidecars.render(issues)) }
+    Create { session, url }
+}
+
+priv fn has_uri_scheme(input: str) -> bool {
+    let colon = try { input.find(":")? } catch { std.NotFound { .. } => 0 }
+    let bytes: [u8] = input
+    for i in 0..colon {
+        let b = bytes[i]
+        if !std.text.is_ascii_alpha(b) && (i == 0 || !(std.text.is_ascii_alnum(b) || b == '+' || b == '.' || b == '-')) { return false }
+    }
+    colon > 0
+}
+
+priv fn parsed(input: str) -> Option<std.url.Url> {
+    try { .Some(std.url.parse(input)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn required(input: str) -> std.url.Url fails { cn.server.fs_util.Refusal } {
+    let .Some(url) = parsed(input) else { fail bad("Invalid URL") }
+    url
+}
+
+priv fn loopback_target(url: std.url.Url) -> bool {
+    let host = url.host.clone()
+    host == "localhost" || host == "0.0.0.0" || host == "::1" || host == "[::1]" || host == "127" || host.starts_with("127.")
+}
+
+/// The URL a typed address means: a bare loopback address is HTTP, any other bare one HTTPS.
+pub fn target(input: str) -> std.url.Url fails { cn.server.fs_util.Refusal } {
+    let lower = input.lower()
+    let url = if lower.starts_with("http://") || lower.starts_with("https://") {
+        required(input)?
+    } else {
+        let implicit = parsed("http://$input")
+        let loopback = if implicit is .Some(u) { loopback_target(u) } else { false }
+        if has_uri_scheme(input) && !loopback { fail bad("Preview URL must use HTTP or HTTPS") }
+        if loopback { required("http://$input")? } else { required("https://$input")? }
+    }
+    if url.scheme != "http" && url.scheme != "https" { fail bad("Preview URL must use HTTP or HTTPS") }
+    if !url.userinfo.is_empty() { fail bad("Preview URL cannot include credentials") }
+    url
+}
+
+/// A preview capability: only the canonical hyphenated lowercase UUID names one.
+pub fn is_token(value: str) -> bool {
+    let bytes: [u8] = value
+    if bytes.len() != 36 { return false }
+    for i in 0..36 {
+        let b = bytes[i]
+        let ok = if i == 8 || i == 13 || i == 18 || i == 23 { b == '-' } else { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn base(token: str) -> str { "/previews/$token" }
+
+/// The token a `/previews/<token>/...` path names.
+pub fn path_token(path: str) -> Option<str> {
+    if !path.starts_with("/previews/") { return .None }
+    let rest = path[10..].clone()
+    let end = try { rest.find("/")? } catch { std.NotFound { .. } => rest.len() }
+    let token = cn.server.sidecars.decode_component(rest[0..end].clone())?
+    if is_token(token) { .Some(token) } else { .None }
+}
+
+/// The token of a `<token>.preview.localhost:<port>` authority on this server's port.
+pub fn host_token(host: str, port: u16) -> Option<str> {
+    let suffix = ".preview.localhost:$port"
+    if !host.ends_with(suffix) { return .None }
+    let token = host[0..host.len() - suffix.len()].clone()
+    if is_token(token) { .Some(token) } else { .None }
+}
+
+/// The path below the token, as relayed upstream.
+pub fn content_path(path: str) -> str {
+    let rest = path[10..].clone()
+    try { rest[rest.find("/")?..].clone() } catch { std.NotFound { .. } => "/" }
+}
+
+/// The application's own routes, which neither a preview origin nor a referred asset may reach.
+pub fn application_path(path: str) -> bool {
+    for prefix in ["/api", "/workspaces", "/sidecars", "/auth", "/login", "/previews"] {
+        if path == prefix || path.starts_with("$prefix/") { return true }
+    }
+    false
+}
+
+priv const AUTHORITY_HEADERS: [str; 7] = [
+    "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip",
+    "x-codenomad-remote-control", "x-codenomad-backend-authority",
+]
+
+priv fn count(headers: http.ClientHeaders, name: str) -> u64 {
+    let n: u64 = 0
+    for entry in headers.entries() {
+        if std.text.eq_ignore_ascii_case(entry.name, name) { n += 1 }
+    }
+    n
+}
+
+/// Content requests carry no forwarded authority, no service worker and no foreign origin.
+pub fn safe_request(path: str, headers: http.ClientHeaders, own: Option<str>) -> bool {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("#") || path.contains("\\") { return false }
+    if count(headers, "host") != 1 || count(headers, "origin") > 1 || count(headers, "service-worker") > 0 { return false }
+    for name in AUTHORITY_HEADERS {
+        if count(headers, name) > 0 { return false }
+    }
+    let .Some(origin) = headers.get_bytes("origin") else { return true }
+    let text = cn.server.sidecars.header_text(origin) ?? ""
+    text == "null" || own == .Some(text.clone())
+}
+
+pub enum Admission {
+    /// Not preview content: the application's own routes answer.
+    Pass
+    NotFound
+    /// An application control asked on a preview origin: 404 with `Cache-Control: no-store`.
+    Control
+    /// A `preview.localhost` origin, relayed without a public prefix.
+    Host { token: str }
+    /// A path capability, relayed under `base(token)`.
+    Path { token: str }
+}
+
+/// Chooses content before the application's source policy. `control` names the integration, direct,
+/// push and bridge routes; `live` names the current previews.
+pub fn admit_local(path: str, headers: http.ClientHeaders, port: u16, control: str -> bool, live: str -> bool) -> Admission {
+    let host = cn.server.sidecars.header(headers, "host") ?? ""
+    let own: Option<str> = .Some("http://$host")
+    if count(headers, "host") == 1 && host_token(host, port) is .Some(token) {
+        if control(path) { return .Control }
+        if !safe_request(path, headers, own) || application_path(path) || !live(token) { return .NotFound }
+        return .Host { token: token.clone() }
+    }
+    if path_token(path) is .Some(token) && live(token) {
+        if (host != "127.0.0.1:$port" && host != "localhost:$port") || !safe_request(path, headers, own) { return .NotFound }
+        return .Path { token: token.clone() }
+    }
+    .Pass
+}
+
+/// The preview an authenticated UI fallback request borrows through its same-origin `Referer`.
+pub fn referred(path: str, headers: http.ClientHeaders) -> Option<str> {
+    if path == "/" || application_path(path) { return .None }
+    let own = "http://${cn.server.sidecars.header(headers, "host")?}"
+    let referer = parsed(cn.server.sidecars.header(headers, "referer")?)?
+    let token = path_token(referer.path)?
+    if referer.origin() != own || !safe_request(path, headers, .Some(own.clone())) { return .None }
+    .Some(token)
+}

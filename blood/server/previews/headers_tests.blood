@@ -1,0 +1,77 @@
+namespace cn.server.previews
+
+priv fn url(text: str) -> std.url.Url {
+    try { std.url.parse(text)? } catch {
+        std.Malformed { .. } => {
+            assert false
+            url("http://invalid.test/")
+        },
+    }
+}
+
+priv fn names(headers: http.ClientHeaders) -> Vec<str> {
+    let out = [entry.name.clone() for entry in headers.entries()]
+    out.sort()
+    out
+}
+
+test "navigation redirects stay under the issued capability" {
+    let cases = [
+        ("/previews/token", "../../settings#search", "/previews/token/settings#search"),
+        ("/previews/token", "http://backend.test/elsewhere", ""),
+        ("/previews/token", "//backend.test/previews/other/", ""),
+        ("/previews/token", "http://u@site.test/x", ""),
+        ("", "/login", "/login"),
+        ("", "http://site.test/a?b", "/a?b"),
+        ("", "//other.test/a", "http://other.test/a"),
+        ("", "https://other.test/a", "https://other.test/a"),
+        ("", "relative", ""),
+    ]
+    for case in cases {
+        let source = headers([("location", case.1.clone())])
+        let out = answer_headers(source, url("http://site.test/a/b"), case.0, false, true)
+        assert (cn.server.sidecars.header(out, "location") ?? "") == case.2
+    }
+}
+
+test "neither direction carries credentials or hop headers" {
+    let source = headers([
+        ("host", "a"), ("authorization", "x"), ("cookie", "s=1"), ("referer", "r"), ("x-codenomad-backend-authority", "1"),
+        ("x-opencode-ticket", "1"), ("connection", "x-drop"), ("x-drop", "1"), ("sec-websocket-key", "k"), ("accept", "*/*"),
+    ])
+    let out = upstream_headers(source, url("http://site.test:81/x"), false)
+    assert names(out) == ["accept", "accept-encoding", "origin"]
+    assert out.get("origin") == .Some("http://site.test:81")
+    let socket = upstream_headers(source, url("http://site.test/x"), true)
+    assert names(socket) == ["accept", "connection", "origin", "sec-websocket-key", "upgrade"]
+    let answer = headers([
+        ("set-cookie", "a=b"), ("service-worker-allowed", "/"), ("x-frame-options", "DENY"), ("content-security-policy", "default-src *"),
+        ("access-control-allow-credentials", "false"), ("transfer-encoding", "chunked"), ("content-type", "text/plain"),
+    ])
+    let scoped = answer_headers(answer, url("http://site.test/"), "/previews/token", false, true)
+    assert names(scoped) == ["access-control-allow-credentials", "access-control-allow-origin", "content-security-policy", "content-type", "referrer-policy"]
+    assert scoped.get("content-security-policy") == .Some(SANDBOX)
+    assert names(answer_headers(answer, url("http://site.test/"), "", false, false)) == ["content-type"]
+    assert !answer_headers(answer, url("http://site.test/"), "/p", true, false).contains("set-cookie")
+}
+
+test "only the sandboxed document may preflight" {
+    let asked = headers([("access-control-request-method", "PUT"), ("access-control-request-headers", "x-a")])
+    assert preflight("GET", asked, true) is .Relay
+    assert preflight("OPTIONS", http.ClientHeaders.new(), true) is .Relay
+    assert preflight("OPTIONS", asked, false) is .Refuse { status: 403 }
+    let .Allow { headers: allowed } = preflight("OPTIONS", asked, true) else {
+        assert false
+        return
+    }
+    assert allowed.get("access-control-allow-origin") == .Some("null") && allowed.get("access-control-allow-headers") == .Some("x-a")
+    assert websocket_requested(headers([("upgrade", "WebSocket"), ("connection", "keep-alive, Upgrade")]))
+    assert !websocket_requested(headers([("upgrade", "h2c"), ("connection", "upgrade")]))
+}
+
+test "documents are decoded within bounds or refused" {
+    let text: [u8] = "hello"
+    assert decoded_document(text, " IDENTITY ").is_some()
+    assert decoded_document(text, "br").is_none()
+    assert decoded_document(text, "gzip").is_none()
+}
