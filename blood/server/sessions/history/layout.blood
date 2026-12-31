@@ -1,0 +1,146 @@
+/// Outline entries: what the timeline knows of a message without its content, and the display
+/// layout (`MESSAGE_DISPLAY_*`) of its parts.
+namespace cn.server.sessions.history
+
+const DISPLAY_LIMIT: u64 = 1000
+const DISPLAY_EDGE: u64 = 500
+
+/// Why a history read stops without its answer.
+@derive(Eq, Show)
+pub enum Stop {
+    Cancelled
+    /// The reader cannot tell what OpenCode would answer.
+    Fallback { cause: str }
+    /// A `blocked` reply.
+    Blocked { reason: str }
+}
+
+/// `outlineLayout`, or `outlineLayoutToolsV1` which also names each displayed tool.
+@derive(Copy, Eq, Hash, Show)
+pub enum LayoutMode { Layout, Tools }
+
+pub fn LayoutMode.digest_tag(m: LayoutMode) -> str { if m == .Tools { "tools" } else { "true" } }
+
+/// What the outline keeps of one part of a reply.
+@derive(Eq, Show)
+pub enum RawPart {
+    Tool { name: Option<str> }
+    Reasoning { non_blank: bool }
+    Text { non_blank: bool, ordinary: bool }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Omitted { pub reasoning: u64, pub text: u64, pub continues: bool }
+
+@derive(Eq, Show, std.Json)
+pub struct OutlineEntry {
+    pub id: str
+    pub seq: i64
+    @std.Json(rename: "type") pub kind: str
+    pub tools: u64 = 0
+    pub reasoning: u64 = 0
+    pub text: u64 = 0
+    @std.Json(rename: "toolName", omit_empty) pub tool_name: Option<str> = .None
+    @std.Json(omit_empty) pub layout: Option<str> = .None
+    @std.Json(omit_empty) pub omitted: Option<Omitted> = .None
+    @std.Json(rename: "toolNames", omit_empty) pub tool_names: Option<Vec<str>> = .None
+}
+
+const MESSAGE_TYPES: [str; 11] = ["user", "assistant", "system", "synthetic", "skill", "shell", "compaction",
+    "idle", "agent-switched", "model-switched", "location-switched"]
+
+pub fn valid_message_type(kind: str) -> bool {
+    for known in MESSAGE_TYPES { if known == kind { return true } }
+    false
+}
+
+pub fn utf16_len(s: str) -> u64 {
+    if std.bytes.is_ascii(s) { return s.len() }
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xc0 { n += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    n
+}
+
+/// The longest prefix of `s` within `max` UTF-16 units that splits no character.
+pub fn utf16_prefix(s: str, max: u64) -> view str from { s } {
+    let units: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let width: u64 = if b < 0x80 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
+        units += if width == 4 { 2 } else { 1 }
+        if units > max { break }
+        i += width
+    }
+    s[..i]
+}
+
+pub fn bounded_tool_name(name: Option<str>) -> str {
+    if name is .Some(s) { utf16_prefix(s, 256).to_owned() } else { "" }
+}
+
+/// Compresses runs of one kind and, past 1,000 parts, keeps the first and last 500. `kinds` has one
+/// letter per part, lower case when it has nothing to show; `names` gives the name of the tool at
+/// each `X`, and only the displayed ones are returned.
+pub fn display_layout(kinds: [u8], names: Vec<str>) -> (str, Option<Omitted>, Vec<str>) {
+    let count = kinds.len()
+    let omitting = count > DISPLAY_LIMIT
+    let (head, tail) = ("", "")
+    let omitted = Omitted { reasoning: 0, text: 0, continues: false }
+    let shown: Vec<str> = []
+    let previous: u8 = 0
+    let tool: u64 = 0
+    for i in 0..count {
+        let k = kinds[i]
+        if k != 'T' && k != 'R' && k != 'X' { continue }
+        let starts = k == 'X' || k != previous
+        previous = k
+        if k == 'X' { tool += 1 }
+        if !omitting || i < DISPLAY_EDGE {
+            if starts { head.push_byte(k) }
+        } else if i < count - DISPLAY_EDGE {
+            if starts && k == 'R' { omitted.reasoning += 1 }
+            if starts && k == 'T' { omitted.text += 1 }
+            continue
+        } else {
+            if tail.is_empty() && !starts { omitted.continues = true }
+            if starts || tail.is_empty() { tail.push_byte(k) }
+        }
+        if k == 'X' && tool <= names.len() { shown.push(names[tool - 1].clone()) }
+    }
+    if omitting { ("$head-$tail", .Some(omitted), shown) } else { (head, .None, shown) }
+}
+
+pub fn assistant_entry(id: str, seq: i64, active: bool, mode: LayoutMode, parts: Vec<RawPart>) -> OutlineEntry {
+    let kinds = std.bytes.Bytes.with_capacity(parts.len())
+    let names: Vec<str> = []
+    let entry = OutlineEntry { id: id.clone(), seq, kind: "assistant" }
+    let first: Option<str> = .None
+    for part in parts {
+        match part {
+            .Tool { name } => {
+                kinds.push_byte('X')
+                if first.is_none() { first = name.clone() }
+                if mode == .Tools { names.push(bounded_tool_name(name)) }
+                entry.tools += 1
+            }
+            .Reasoning { non_blank } => {
+                kinds.push_byte(if non_blank { 'R' } else { 'r' })
+                entry.reasoning += 1
+            }
+            .Text { non_blank, ordinary } => if active || ordinary {
+                kinds.push_byte(if non_blank { 'T' } else { 't' })
+                if non_blank { entry.text += 1 }
+            }
+        }
+    }
+    if entry.tools > 0 { entry.tool_name = .Some(bounded_tool_name(first)) }
+    let (layout, omitted, shown) = display_layout(kinds, names)
+    entry.layout = .Some(layout)
+    entry.omitted = omitted
+    if mode == .Tools && entry.tools > 1 { entry.tool_names = .Some(shown) }
+    entry
+}

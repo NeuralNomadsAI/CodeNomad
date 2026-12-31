@@ -1,0 +1,81 @@
+/// The outline's reading of a stored message and of its `session_part` rows: which parts it has,
+/// not their content. A repeated key counts once, for its first value.
+namespace cn.server.sessions.history
+
+pub struct Envelope {
+    pub active: bool
+    pub content_is_array: bool = false
+    pub content_is_object: bool = false
+    /// Every element of `content` is an object.
+    pub all_objects: bool = false
+    pub parts: Vec<RawPart> = []
+}
+
+/// The 25 `White_Space` characters of `outline-layout.ts`: U+0085 included, U+FEFF not.
+pub fn is_outline_space(c: u32) -> bool {
+    match c {
+        9 | 10 | 11 | 12 | 13 | 32 | 133 | 160 | 5760 | 8232 | 8233 | 8239 | 8287 | 12288 => true,
+        _ => c >= 8192 && c <= 8202,
+    }
+}
+
+pub fn is_non_blank(s: str) -> bool {
+    for c in s.chars() { if !is_outline_space(c) { return true } }
+    false
+}
+
+/// `coalesce(json_extract(value), 0) = 0`: a missing, null, false or zero flag.
+priv fn unset(flag: Option<std.json.DocNode>) -> bool {
+    let .Some(n) = flag else { return true }
+    if n.is_null() { return true }
+    if n.as_bool() is .Some(b) { return !b }
+    if n.as_f64() is .Some(x) { x == 0.0 } else { false }
+}
+
+priv fn text_at(n: std.json.DocNode, key: str) -> Option<str> {
+    if first(n, key) is .Some(v) { v.as_str() } else { .None }
+}
+
+/// The part an object of type `kind` is. A text part without text is none.
+priv fn raw_part(n: std.json.DocNode, kind: str) -> Option<RawPart> {
+    match kind {
+        "tool" => {
+            let name = text_at(n, "name")
+            .Some(.Tool { name: if name.is_some() { name } else { text_at(n, "tool") } })
+        }
+        "reasoning" => .Some(.Reasoning { non_blank: is_non_blank(text_at(n, "text") ?? "") }),
+        "text" => if text_at(n, "text") is .Some(text) {
+            let ordinary = unset(first(n, "synthetic")) && unset(first(n, "ignored"))
+            .Some(.Text { non_blank: is_non_blank(text), ordinary })
+        } else { .None }
+        _ => .None,
+    }
+}
+
+pub fn parse_envelope(raw: [u8]) -> Envelope fails { std.json.Bad } {
+    let doc = parse_doc(raw)?
+    let root = doc.root()
+    let out = Envelope { active: true }
+    if first(root, "time") is .Some(time) && first(time, "completed") is .Some(done) { out.active = done.is_null() }
+    let .Some(content) = first(root, "content") else { return out }
+    out.content_is_object = content.is_object()
+    out.content_is_array = content.is_array()
+    out.all_objects = content.is_array()
+    let it = content.elems()
+    while content.is_array() && it.next(content) is .Some(item) {
+        if !item.is_object() { out.all_objects = false }
+        if raw_part(item, text_at(item, "type") ?? "") is .Some(part) { out.parts.push(part) }
+    }
+    out
+}
+
+/// One `session_part` row: `.Err` when its columns and its JSON disagree, else the part, if the
+/// outline shows its type.
+pub fn parse_split_part(raw: [u8], kind: str, call_id: Option<str>) -> Result<Option<RawPart>, ()>
+    fails { std.json.Bad } {
+    let doc = parse_doc(raw)?
+    let root = doc.root()
+    if text_at(root, "type") != .Some(kind.clone()) { return .Err(()) }
+    let consistent = if kind == "tool" { call_id.is_some() && text_at(root, "id") == call_id } else { call_id.is_none() }
+    if consistent { .Ok(raw_part(root, kind)) } else { .Err(()) }
+}

@@ -1,0 +1,68 @@
+namespace cn.server.sessions.history
+
+priv fn layout_of(raw: str, mode: LayoutMode) -> str {
+    let e = parse_envelope(raw) catch { _ => return "refused" }
+    std.json.encode(assistant_entry("m", 1, e.active, mode, e.parts))
+}
+
+test "tool names are bounded to 256 UTF-16 units without splitting a character" {
+    let a: fn(u64) -> str = { n => std.text.repeat("a", n) }
+    assert bounded_tool_name(.None) == ""
+    assert bounded_tool_name(.Some(a(300))) == a(256)
+    assert bounded_tool_name(.Some("${a(254)}\u{1f600}x")) == "${a(254)}\u{1f600}"
+    assert bounded_tool_name(.Some("${a(255)}\u{1f600}")) == a(255)
+    assert utf16_len("a\u{e9}\u{1f600}") == 4
+}
+
+test "blank text follows the 25 outline spaces" {
+    let space = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+    assert !is_non_blank(space) && !is_non_blank("")
+    assert is_non_blank("\u{feff}") && is_non_blank("${space}a")
+}
+
+test "a reply's parts give its layout" {
+    let head = r#"{"id":"m","seq":1,"type":"assistant","tools":"#
+    let cases: Vec<(str, LayoutMode, str)> = [
+        (r#"{"time":{"created":2,"completed":3},"content":[{"type":"text","text":""},{"type":"text","text":"x"},{"type":"reasoning","text":" "},{"type":"reasoning","text":"y"},{"type":"text","text":"hidden","synthetic":true},{"type":"text","text":"no","ignored":1}]}"#,
+            .Tools, r#"0,"reasoning":2,"text":1,"layout":"TR"}"#),
+        // A reply still being written shows its synthetic text.
+        (r#"{"time":{"created":3,"completed":null},"content":[{"type":"text","text":"a","synthetic":true},{"type":"text","text":"b","ignored":true}]}"#,
+            .Layout, r#"0,"reasoning":0,"text":2,"layout":"T"}"#),
+        (r#"{"content":[{"type":"tool"},{"type":"tool","name":7,"tool":"fb"},{"type":"file"},3]}"#,
+            .Tools, r#"2,"reasoning":0,"text":0,"toolName":"fb","layout":"XX","toolNames":["","fb"]}"#),
+        (r#"{"content":[{"type":"tool","name":""},{"type":"tool","name":"grep"}]}"#,
+            .Layout, r#"2,"reasoning":0,"text":0,"toolName":"","layout":"XX"}"#),
+        (r#"{"content":[{"type":"text","text":"\uD800"}],"content":[]}"#, .Layout,
+            r#"0,"reasoning":0,"text":1,"layout":"T"}"#),
+        ("[]", .Layout, r#"0,"reasoning":0,"text":0,"layout":""}"#),
+    ]
+    for (raw, mode, want) in cases { std.test.assert_eq(raw, layout_of(raw, mode), "$head$want") }
+    assert layout_of("{bad", .Tools) == "refused"
+}
+
+test "a reply over 1,000 parts keeps its first and last 500" {
+    let names: Vec<str> = ["read", "edit", "grep"]
+    let k = "X${std.text.repeat("t", 499)}XR${std.text.repeat("t", 499)}X"
+    let (layout, omitted, shown) = display_layout(k, names)
+    assert layout == "X-X" && omitted == .Some(Omitted { reasoning: 1, text: 0, continues: false })
+    assert shown == ["read", "grep"]
+    let (layout, omitted, _) = display_layout("${std.text.repeat("T", 1002)}X", [])
+    assert layout == "T-TX" && omitted == .Some(Omitted { reasoning: 0, text: 0, continues: true })
+}
+
+test "a split part must agree with its columns" {
+    let tool = r#"{"type":"tool","id":"c1","name":"read"}"#
+    assert parse_split_part(tool, "tool", .Some("c1"))? == .Ok(.Some(.Tool { name: .Some("read") }))
+    assert parse_split_part(tool, "tool", .Some("c2"))? == .Err(())
+    assert parse_split_part(tool, "tool", .None)? == .Err(())
+    assert parse_split_part(tool, "text", .None)? == .Err(())
+    let text = r#"{"type":"text","text":"x"}"#
+    assert parse_split_part(text, "text", .None)? == .Ok(.Some(.Text { non_blank: true, ordinary: true }))
+    assert parse_split_part(text, "text", .Some("c1"))? == .Err(())
+    assert parse_split_part(r#"{"type":"text"}"#, "text", .None)? == .Ok(.None)
+    assert parse_split_part(r#"{"type":"file"}"#, "file", .None)? == .Ok(.None)
+    assert parse_split_part("[]", "file", .None)? == .Err(())
+    let content = parse_envelope(r#"{"content":[1]}"#)?
+    assert content.content_is_array && !content.all_objects
+    assert parse_envelope(r#"{"content":{"a":1}}"#)?.content_is_object
+}
