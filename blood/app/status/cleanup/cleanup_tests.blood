@@ -94,7 +94,7 @@ test "a failing server stops the sweep and leaves the remaining sessions alone" 
         assert asked(send(mut s, c, p, answer("ses_b", false, why))) == ""
         // What was already sent still settles; nothing new starts.
         assert asked(send(mut s, c, p, answer("ses_c", false, .Yes))) == ""
-        assert asked(send(mut s, c, p, answer("ses_d", false, .Yes))) == "verify:ses_e"
+        assert asked(send(mut s, c, p, answer("ses_d", false, .Yes))) == ""
         assert asked(send(mut s, c, p, answer("ses_a", true, .Yes))) == "" && !s.sweeping()
     }
 }
