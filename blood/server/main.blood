@@ -21,6 +21,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         repository: std.sys.Env.var("CODENOMAD_GITHUB_REPO") ?? cn.updater.REPOSITORY.clone(),
         curl: cn.updater.curl_program(),
         scratch: cn.updater.temp_root(),
+        env: cn.server.git_exec.environment_snapshot(),
     }
     provide { Machine } { start(port, hostname, releases) }
 }
@@ -31,7 +32,7 @@ fn start(port: u16, hostname: str, releases: Launch) -> u8 needs { Machine } {
         port: std.sys.Net.local_port(listener) ?? 0, hostname: hostname.clone(),
         root: std.sys.Fs.resolve(".") ?? "", start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
-        curl: releases.curl.clone(), scratch: releases.scratch.clone(),
+        curl: releases.curl.clone(), scratch: releases.scratch.clone(), env: releases.env.clone(),
     }
     std.sys.Stdio.eprintln("Server ready local=http://127.0.0.1:${launch.port}")
     let app = App.new(launch)

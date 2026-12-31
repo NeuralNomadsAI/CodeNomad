@@ -1,0 +1,165 @@
+// `inventory/cache`: one catalogue per workspace, good for ten seconds. A display takes the last
+// one at once and has it read again behind; whoever must know an owner waits for a current one.
+// Callers of the same scan share it, and a scan overtaken by a change is not published.
+namespace cn.server.worktrees
+
+const MAX_AGE_NS: u64 = 10_000_000_000
+const MAX_ENTRIES: u64 = 64
+const RESTARTS: u64 = 3
+
+priv struct Entry {
+    value: Snapshot
+    at: u64
+    /// Out of date: still shown, read again.
+    expired: bool = false
+    /// A change of CodeNomad's own: never shown before it is read again.
+    required: bool = false
+    /// Queued for a background read, or not before then after a failure.
+    queued: bool = false
+    retry_at: u64 = 0
+}
+
+priv struct Cache {
+    /// Grows with every invalidation.
+    serial: u64 = 0
+    entries: Map<str, Entry> = Map.new()
+}
+
+pub struct Inventory {
+    priv cache: std.sync.Mutex<Cache>
+    priv flights: std.sync.SingleFlight<str, Snapshot, cn.server.fs_util.Refusal>
+    /// Workspaces whose shown catalogue is out of date.
+    pub due: std.sync.Channel<str>
+}
+
+pub fn Inventory.new() -> Inventory {
+    Inventory {
+        cache: std.sync.Mutex.new(Cache {}),
+        flights: std.sync.SingleFlight.new<str, Snapshot, cn.server.fs_util.Refusal>(),
+        due: std.sync.Channel.unbounded<str>(),
+    }
+}
+
+pub fn Inventory.close(move i: Inventory) {
+    let Inventory { cache, flights, due } = move i
+    let _ = cache.into_inner()
+    flights.release()
+    due.release()
+}
+
+/// Every catalogue is read again before it authorizes anything; after a change of CodeNomad's
+/// own (`required`), before it is shown too.
+pub fn Inventory.invalidate(i: Inventory, required: bool) {
+    i.cache.with({ mut c =>
+        c.serial += 1
+        let ids: Vec<str> = [id.clone() for id in c.entries.keys_view()]
+        for id in ids {
+            if c.entries.lookup(id) is .Some(entry) {
+                let next = entry.clone()
+                next.expired = true
+                next.required = next.required || required
+                c.entries.insert(id.clone(), move next)
+            }
+        }
+    })
+}
+
+/// The catalogue a display shows at once, queuing its refresh when out of date.
+pub fn Inventory.shown(i: Inventory, id: str) -> Option<Snapshot> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let due = false
+    let value = i.cache.with({ mut c =>
+        let found: Option<Snapshot> = .None
+        if c.entries.lookup(id) is .Some(entry) {
+            if !entry.required {
+                found = .Some(entry.value.clone())
+                if (entry.expired || now - entry.at >= MAX_AGE_NS) && !entry.queued && now >= entry.retry_at {
+                    let next = entry.clone()
+                    next.queued = true
+                    c.entries.insert(id.clone(), move next)
+                    due = true
+                }
+            }
+        }
+        found
+    })
+    if due { let _ = i.due.send(id.clone()) }
+    value
+}
+
+/// A catalogue good enough to authorize: at most ten seconds old, its opened checkout still there.
+pub fn Inventory.current(i: Inventory, id: str) -> Option<Snapshot> needs { cn.server.git_exec.Machine, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let found = i.cache.with({ mut c =>
+        let found: Option<Snapshot> = .None
+        if c.entries.lookup(id) is .Some(entry) {
+            if !entry.expired && !entry.required && now - entry.at < MAX_AGE_NS { found = .Some(entry.value.clone()) }
+        }
+        found
+    })
+    let .Some(snapshot) = found else { return .None }
+    if snapshot is .Git(catalogue) && !catalogue.root_live() { return .None }
+    .Some(snapshot.clone())
+}
+
+priv fn Inventory.publish(i: Inventory, id: str, serial: u64, value: Snapshot, at: u64) -> bool {
+    i.cache.with({ mut c =>
+        if c.serial != serial {
+            false
+        } else {
+            if !c.entries.contains(id) && c.entries.len() >= MAX_ENTRIES {
+                let oldest: str = "".clone()
+                let since = at
+                for key in c.entries.keys_view() {
+                    if c.entries.lookup(key) is .Some(entry) && entry.at <= since {
+                        oldest = key.clone()
+                        since = entry.at
+                    }
+                }
+                let _ = c.entries.shift_remove(oldest)
+            }
+            c.entries.insert(id.clone(), Entry { value: value.clone(), at })
+            true
+        }
+    })
+}
+
+/// The kept catalogue stays on screen; it is not read again in the background for ten seconds.
+priv fn Inventory.failed(i: Inventory, id: str, at: u64) {
+    i.cache.with({ mut c =>
+        if c.entries.lookup(id) is .Some(entry) {
+            let next = entry.clone()
+            next.queued = false
+            next.retry_at = at + MAX_AGE_NS
+            c.entries.insert(id.clone(), move next)
+        }
+    })
+}
+
+/// Scans, sharing the scan under way for the same state of the repository.
+pub fn Inventory.read(i: Inventory, git: cn.server.git_exec.Git, scope: str, id: str, opened: Opened) -> Snapshot
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    for _ in 0..RESTARTS {
+        let serial = i.cache.with({ mut c => c.serial })
+        let ran = try i.flights.run_cloned("$id\0$serial", { => try scan(git, scope, opened) })
+        let found = match ran {
+            .Ok(found) => found,
+            .Err(_) => fail native_error(),
+        }
+        match found {
+            .Err(e) => {
+                i.failed(id, std.sys.Clock.now())
+                fail e
+            }
+            .Ok(snapshot) => if i.publish(id, serial, snapshot, std.sys.Clock.now()) { return snapshot.clone() },
+        }
+    }
+    fail native_error()
+}
+
+/// The current catalogue, scanned when there is none.
+pub fn Inventory.validated(i: Inventory, git: cn.server.git_exec.Git, scope: str, id: str, opened: Opened) -> Snapshot
+    needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
+    if i.current(id) is .Some(snapshot) { return snapshot.clone() }
+    i.read(git, scope, id, opened)?
+}

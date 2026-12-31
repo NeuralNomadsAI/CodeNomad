@@ -1,0 +1,85 @@
+// `GET /api/workspaces/{id}/worktrees`, and the background refresh of shown catalogues.
+namespace cn.server.worktrees
+
+/// The folder of a workspace, as the disk and OpenCode name it.
+priv fn opened(app: cn.server.App, id: str) -> Opened fails { cn.server.fs_util.Refusal } {
+    let found: Option<Opened> = app.open.state.with({ mut tabs =>
+        let found: Option<Opened> = .None
+        if tabs.store.index(id) is .Some(at) {
+            let service: str = cn.server.settings.text_of(tabs.store.workspaces[at].location, "directory") ?? "".clone()
+            found = .Some(Opened { path: tabs.store.workspaces[at].path.clone(), service })
+        }
+        found
+    })
+    let .Some(found) = found else { fail cn.server.fs_util.refusal(404, "Workspace not found") }
+    found
+}
+
+/// `?fresh=true|false` and nothing else.
+priv fn wants_fresh(mut ex: cn.server.Ex) -> bool fails { cn.server.fs_util.Refusal } {
+    let invalid = cn.server.fs_util.refusal(400, "Invalid worktree query")
+    for pair in ex.query.split("&") {
+        if !pair.is_empty() && !pair.starts_with("fresh=") { fail invalid }
+    }
+    match ex.field("fresh") {
+        .None => false,
+        .Some(value) => {
+            if value != "true" && value != "false" { fail invalid }
+            value == "true"
+        }
+    }
+}
+
+priv fn folder_only(opened: Opened, missing_git: bool) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        if missing_git { w.field_bool("gitAvailable", false) } else { w.field_bool("isGitRepo", false) }
+        w.key("worktrees")
+        w.array { mut w =>
+            w.object { mut w =>
+                w.field_str("slug", "root")
+                w.field_str("kind", "root")
+                w.field_str("directory", opened.path)
+                w.field_str("serviceDirectory", opened.service)
+                if missing_git { w.field_bool("directoryOnly", true) }
+            }
+        }
+    }
+    w.finish()
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/worktrees") { return false }
+    let fresh = wants_fresh(mut ex)?
+    let id = ex.params[0].clone()
+    let folder = opened(app, id)?
+    let known = app.worktrees.shown(id).filter({ _ => !fresh })
+    let snapshot = match known {
+        .Some(snapshot) => snapshot.clone(),
+        // No OpenCode connection in `App` yet: a repository answers 502.
+        .None => provide { NoNative } { app.worktrees.read(app.git, app.launch.root, id, folder)? },
+    }
+    let _ = opened(app, id)?
+    match snapshot {
+        .Git(catalogue) => ex.json(200, catalogue.json()),
+        .MissingGit => ex.json(200, folder_only(folder, true)),
+        _ => ex.json(200, folder_only(folder, false)),
+    }
+    true
+}
+
+/// Reads again what a display showed out of date, until the server stops.
+pub fn refresh(app: cn.server.App) needs { cn.server.Machine } {
+    while !app.stops() {
+        let next = app.worktrees.due.recv_timeout(500_000_000)
+        if next is .Ok(id) {
+            let folder = try opened(app, id)
+            if folder is .Ok(folder) {
+                provide { NoNative } {
+                    let _ = try app.worktrees.read(app.git, app.launch.root, id.clone(), folder.clone())
+                }
+            }
+        }
+    }
+}

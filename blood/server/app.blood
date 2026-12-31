@@ -18,6 +18,8 @@ pub struct Launch {
     pub root: str = ""
     pub hostname: str = ""
     pub start_id: str = ""
+    /// The environment, for the programs this server starts.
+    pub env: Vec<(str, str)> = []
     /// Where releases are looked up (empty: never), and what the lookup needs from the environment.
     pub releases_api: str = ""
     pub repository: str = ""

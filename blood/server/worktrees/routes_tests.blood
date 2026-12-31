@@ -1,0 +1,26 @@
+namespace cn.server.worktrees
+
+test "the worktrees route answers a plain folder and refuses a foreign query" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-routes")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let opening = cn.server.workspaces.Opening {
+            id: "w".clone(), path: base.clone(), binary: "opencode".clone(),
+            location: std.json.Value.parse("{\"directory\":\"native\"}")?,
+        }
+        let registered = app.open.state.with({ mut tabs => (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok() })
+        assert registered
+        let got = cn.server.call(app, "GET", "/api/workspaces/w/worktrees", [], "")
+        std.test.assert_eq("plain", got.status, 200)
+        let body = std.json.Value.parse(got.body)?
+        assert body.get("isGitRepo")?.as_bool() == .Some(false)
+        assert body.get("worktrees")?.at(0)?.get("serviceDirectory")?.as_str() == .Some("native".clone())
+        assert cn.server.call(app, "GET", "/api/workspaces/w/worktrees?fresh=true", [], "").status == 200
+        assert cn.server.call(app, "GET", "/api/workspaces/w/worktrees?fresh=1", [], "").status == 400
+        assert cn.server.call(app, "GET", "/api/workspaces/w/worktrees?x=1", [], "").status == 400
+        assert cn.server.call(app, "GET", "/api/workspaces/none/worktrees", [], "").status == 404
+    }
+}

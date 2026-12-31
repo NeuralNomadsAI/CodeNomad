@@ -10,6 +10,8 @@ pub struct App {
     pub open: cn.server.workspaces.Open
     pub temporary: cn.server.temporary_workspaces.Temporary
     pub releases: meta.Releases
+    pub git: cn.server.git_exec.Git
+    pub worktrees: cn.server.worktrees.Inventory
 }
 
 pub fn App.new(launch: Launch) -> App {
@@ -21,6 +23,8 @@ pub fn App.new(launch: Launch) -> App {
         open: cn.server.workspaces.Open.new(),
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.root),
         releases: meta.Releases.new(),
+        git: cn.server.git_exec.Git.new(launch.env.clone()),
+        worktrees: cn.server.worktrees.Inventory.new(),
     }
 }
 
@@ -33,7 +37,11 @@ pub fn App.close(move app: App) {
         open,
         temporary,
         releases,
+        git,
+        worktrees,
     } = move app
+    cn.server.git_exec.Git.close(move git)
+    cn.server.worktrees.Inventory.close(move worktrees)
     cn.server.workspaces.Open.close(move open)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
@@ -50,6 +58,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if service.route(app, mut ex)? { return true }
     if temporary_workspaces.route(app, mut ex)? { return true }
     if workspaces.route(app, mut ex)? { return true }
+    if worktrees.route(app, mut ex)? { return true }
     false
 }
 
@@ -66,6 +75,7 @@ pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         tasks.push_linear(fork { listen(app, listener) })
         tasks.push_linear(fork { meta.watch(app) })
+        tasks.push_linear(fork { worktrees.refresh(app) })
         for t in move tasks { t.join_ok() }
     }
 }

@@ -1,0 +1,113 @@
+namespace cn.server.worktrees
+
+/// OpenCode's side: the project of the opened folder and its worktree registrations.
+priv layer Fake(here: str, rows: str): Native {
+    fn location(directory: str) -> Option<std.json.Value> {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(here)
+        parsed
+    }
+    fn refresh(project: str) -> bool { true }
+    fn registered(project: str) -> Option<std.json.Value> {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(rows)
+        parsed
+    }
+}
+
+priv fn quoted(s: str) -> str { std.json.Value.Str { value: s.clone() }.encode() }
+
+pub fn here_json(opened: str, root: str, main: str) -> str {
+    "{\"directory\":${quoted(opened)},\"project\":{\"id\":\"prj_1\",\"canonical\":${quoted(main)},\"directory\":${quoted(root)}}}"
+}
+
+pub fn rows_json(folders: [str]) -> str {
+    let rows: Vec<str> = ["{\"directory\":${quoted(f)}}" for f in folders]
+    "[${std.text.join(rows, ",")}]"
+}
+
+/// A repository with one commit, a worktree below `.codenomad/worktrees` on a branch and a
+/// detached, locked one beside the repository.
+pub struct Scene {
+    pub main: str
+    pub nested: str
+    pub external: str
+}
+
+pub fn scene(base: str) -> Scene needs { cn.server.git_exec.Machine, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let main = cn.server.git_exec.repository(base, "repo")?
+    std.sys.Fs.make_dir_all(join(main, "app"))?
+    std.sys.write_text(join(join(main, "app"), "a.txt"), "a\n")?
+    let _ = cn.server.git_exec.fixture_git(main, ["add", "."])?
+    let _ = cn.server.git_exec.fixture_git(main, ["commit", "-qm", "one"])?
+    let nested = join(join(join(main, ".codenomad"), "worktrees"), "feat")
+    let external = join(cn.server.fs_util.canonicalize(base)?, "aside")
+    let _ = cn.server.git_exec.fixture_git(main, ["worktree", "add", "-q", "-b", "feat", nested.clone()])?
+    let _ = cn.server.git_exec.fixture_git(main, ["worktree", "add", "-q", "--detach", external.clone()])?
+    let _ = cn.server.git_exec.fixture_git(main, ["worktree", "lock", external.clone()])?
+    Scene { main, nested, external }
+}
+
+/// `slug branch removable missing directory` of each row, relative to `base`.
+priv fn rows_of(git: cn.server.git_exec.Git, base: str, scope: str, opened: str, here: str, rows: str) -> Vec<str>
+    needs { cn.server.git_exec.Machine } {
+    let found = provide { Fake(here, rows) } {
+        try scan(git, scope, Opened { path: opened.clone(), service: opened.clone() })
+    }
+    match found {
+        .Err(e) => ["${e.status} ${e.message}"],
+        .Ok(.NotGit) => ["not git"],
+        .Ok(.Unreadable) => ["unreadable"],
+        .Ok(.MissingGit) => ["missing git"],
+        .Ok(.Git(c)) => [
+            "${if t.slug == "root" { "root" } else { "tree" }} ${t.branch ?? "-"} ${t.removable} ${t.nested_missing} ${t.path.replace(base, "").replace("\\", "/")[1..]}"
+            for t in c.trees
+        ],
+    }
+}
+
+test "the catalogue joins Git's worktrees to the native registrations, proved on disk" {
+    provide { cn.server.git_exec.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-scan")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let git = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer cn.server.git_exec.Git.close(move git)
+        let s = scene(base)?
+        let main = s.main.clone()
+        let nested = s.nested.clone()
+        let external = s.external.clone()
+        let here = here_json(main, main, main)
+        let rows = rows_json([external.clone(), main.clone(), nested.clone(), nested.clone(), join(base, "unknown")])
+        std.test.assert_eq("all", rows_of(git, base, base, main, here, rows), [
+            "root main false false repo",
+            "tree - false false aside",
+            "tree feat true false repo/.codenomad/worktrees/feat",
+        ])
+        std.test.assert_eq("out of scope", rows_of(git, base, main, main, here, rows), [
+            "root main false false repo",
+            "tree feat true false repo/.codenomad/worktrees/feat",
+        ])
+        std.test.assert_eq("unregistered", rows_of(git, base, base, main, here, rows_json([main.clone()])), ["root main false false repo"])
+
+        // A project subfolder shows its place in each checkout, missing or not.
+        let app = join(main, "app")
+        std.sys.Fs.remove_tree(join(nested, "app"))?
+        std.test.assert_eq("subfolder", rows_of(git, base, base, app, here_json(app, main, main), rows), [
+            "root main false false repo/app",
+            "tree - false false aside/app",
+            "tree feat true true repo/.codenomad/worktrees/feat/app",
+        ])
+
+        // A registration whose layout is gone is left out; a foreign project is refused.
+        std.sys.Fs.remove_tree(nested)?
+        std.test.assert_eq("gone", rows_of(git, base, base, main, here, rows), [
+            "root main false false repo",
+            "tree - false false aside",
+        ])
+        let other = cn.server.git_exec.repository(base, "other")?
+        std.test.assert_eq("foreign", rows_of(git, base, base, main, here_json(main, main, other), rows),
+            ["409 Workspace and native project do not share a checkout"])
+        std.test.assert_eq("not listed", rows_of(git, base, base, main, here, rows_json([external.clone()])),
+            ["502 Native worktree operation could not be verified"])
+        std.test.assert_eq("plain", rows_of(git, base, base, base, here, rows), ["not git"])
+    }
+}

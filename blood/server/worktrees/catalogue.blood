@@ -1,0 +1,153 @@
+// `inventory/tree.rs`: the checkouts of one repository as a workspace sees them, each with the
+// project folder (the opened folder's place in its checkout).
+namespace cn.server.worktrees
+
+/// A sibling whose project folder is a link into another verified checkout of the repository:
+/// its path stays the link, while ownership checks the target.
+pub struct Projected {
+    pub at: str
+    pub target: str
+    pub layout: Physical
+    pub id: str
+}
+
+pub struct Tree {
+    /// The project folder in this checkout.
+    pub path: str
+    /// The folder as OpenCode names it.
+    pub service: str
+    pub slug: str
+    pub branch: Option<str> = .None
+    pub head: Option<str> = .None
+    pub service_root: str
+    pub nested_missing: bool = false
+    pub removable: bool = false
+    pub layout: Physical
+    /// Of the project folder; absent when it is missing or not a plain folder.
+    pub identity: Option<str> = .None
+    pub projected: Option<Projected> = .None
+}
+
+pub struct Catalogue {
+    pub project: str
+    /// The opened checkout (`root`) first.
+    pub trees: Vec<Tree>
+    /// Where new worktrees go.
+    pub parent: str
+    pub main: str
+}
+
+/// An opaque name of the physical checkout: it follows commits, never a replacement.
+pub fn checkout_slug(p: Physical) -> str {
+    let hash = std.crypto.Sha256.new()
+    let parts: Vec<str> = [p.root.clone(), p.root_id.clone(), p.admin.clone(), p.admin_id.clone(), p.common.clone(), p.common_id.clone()]
+    for part in parts {
+        hash.update(std.bytes.of_str(part))
+        hash.update([0u8])
+    }
+    "worktree-${std.enc.hex_32(hash.finish())[..20]}"
+}
+
+priv fn Tree.layouts_live(t: Tree) -> bool needs { cn.server.git_exec.Machine } {
+    if !t.layout.live() { return false }
+    match t.projected { .Some(link) => link.layout.live(), .None => true }
+}
+
+priv fn Tree.same_folder(t: Tree) -> bool needs { cn.server.git_exec.Machine } {
+    t.identity.is_some() && identity(t.path) == t.identity
+}
+
+/// The project folder itself, still the one proved.
+pub fn Tree.owns(t: Tree, dir: str) -> bool needs { cn.server.git_exec.Machine } {
+    t.path == dir && !t.nested_missing && t.projected.is_none() && t.layout.live() && t.same_folder()
+}
+
+/// `dir` (physical) lies in this live checkout's plain project folder.
+pub fn Tree.contains(t: Tree, dir: str) -> bool needs { cn.server.git_exec.Machine } {
+    inside(t.path, dir) && !t.nested_missing && t.projected.is_none() && t.layout.live() && t.same_folder()
+}
+
+/// Reading media and history also follows a verified project link, and a project folder which
+/// does not exist yet under its live checkout.
+pub fn Tree.contains_media(t: Tree, dir: str) -> bool needs { cn.server.git_exec.Machine } {
+    if t.projected is .Some(link) {
+        return inside(link.target, dir) && t.layouts_live()
+            && (try { cn.server.fs_util.canonicalize(link.at)? == link.target } catch { std.sys.IoError { .. } => false })
+            && identity(link.target) == .Some(link.id.clone())
+    }
+    let missing = t.nested_missing || absent(t.path)
+    if !inside(t.path, dir) || missing && !inside(t.layout.root, dir) || !t.layout.live() { return false }
+    if missing { absent(t.path) } else { t.same_folder() }
+}
+
+pub fn Catalogue.index(c: Catalogue, slug: str) -> Option<u64> {
+    for i in 0..c.trees.len() {
+        if c.trees[i].slug == slug { return .Some(i) }
+    }
+    .None
+}
+
+/// The checkout whose project folder is `dir` (physical).
+pub fn Catalogue.exact(c: Catalogue, dir: str) -> Option<u64> needs { cn.server.git_exec.Machine } {
+    for i in 0..c.trees.len() {
+        if c.trees[i].path == dir { return if c.trees[i].owns(dir) { .Some(i) } else { .None } }
+    }
+    .None
+}
+
+/// The deepest live checkout whose project folder holds `dir` (physical).
+pub fn Catalogue.deepest(c: Catalogue, dir: str) -> Option<u64> needs { cn.server.git_exec.Machine } {
+    let best: Option<u64> = .None
+    let length: u64 = 0
+    for i in 0..c.trees.len() {
+        if c.trees[i].path.len() > length && c.trees[i].contains(dir) {
+            best = .Some(i)
+            length = c.trees[i].path.len()
+        }
+    }
+    best
+}
+
+/// The opened checkout still stands where it was proved.
+pub fn Catalogue.root_live(c: Catalogue) -> bool needs { cn.server.git_exec.Machine } {
+    let .Some(at) = c.index("root") else { return false }
+    c.trees[at].layout.live_opened()
+}
+
+priv fn label(t: Tree) -> str {
+    if t.branch is .Some(branch) { return branch.clone() }
+    let head = match t.head {
+        .Some(h) => if h.len() >= 7 { h[..7].clone() } else { "HEAD".clone() },
+        .None => "HEAD".clone(),
+    }
+    let name = try { std.path.file_name_in(std.path.host_flavor(), t.layout.root)? } catch { _ => "".clone() }
+    "$name @ $head"
+}
+
+priv fn row(mut w: std.json.Writer, t: Tree) {
+    w.object { mut w =>
+        w.field_str("slug", t.slug)
+        w.field_str("label", label(t))
+        w.field_str("kind", if t.slug == "root" { "root" } else { "worktree" })
+        w.field_str("directory", t.path)
+        w.field_str("registeredDirectory", t.layout.root)
+        w.field_str("serviceDirectory", t.service)
+        w.field_str("serviceRoot", t.service_root)
+        w.field_bool("removable", t.removable)
+        if t.branch is .Some(branch) { w.field_str("branch", branch) }
+        if t.head is .Some(head) { w.field_str("head", head) }
+        if t.nested_missing { w.field_bool("nestedFolderMissing", true) }
+    }
+}
+
+/// The body of `GET /api/workspaces/{id}/worktrees` for a repository.
+pub fn Catalogue.json(c: Catalogue) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_bool("isGitRepo", true)
+        w.field_str("defaultDirectory", c.parent)
+        w.key("worktrees")
+        w.array { mut w => for t in c.trees { row(mut w, t) } }
+    }
+    w.finish()
+}

@@ -1,0 +1,290 @@
+// `inventory/layout.rs`: the physical identity of one checkout (root, administration and common
+// directory, their markers and configuration files), read from disk and re-read before trusting it.
+namespace cn.server.worktrees
+
+pub const CONFIG_CHANGED: str = "Git configuration changed during worktree validation"
+
+pub fn native_error() -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.refusal(502, "Native worktree operation could not be verified")
+}
+
+priv fn conflict(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, message) }
+
+pub fn join(base: str, name: str) -> str { std.path.join_in(std.path.host_flavor(), base, name) }
+
+/// `path` is `root` or below it, both physical.
+pub fn inside(root: str, path: str) -> bool { path == root || std.path.is_under_in(std.path.host_flavor(), path, root) }
+
+/// `physical_git`: the canonical directory Git or OpenCode named, admitted before and after
+/// resolution. An empty `scope` leaves only the path form of `anchor` to check.
+pub fn physical_dir(scope: str, anchor: str, raw: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let text = cn.server.fs_util.normalize_git_output(raw)
+    if !cn.server.fs_util.admits_for(scope, anchor, text) { return .None }
+    let real = try { cn.server.fs_util.canonicalize(text)? } catch { std.sys.IoError { .. } => return .None }
+    if !cn.server.fs_util.is_dir(real) || !cn.server.fs_util.admits_canonical(scope, anchor, real) { return .None }
+    .Some(real)
+}
+
+priv fn canonical(path: str) -> bool needs { cn.server.git_exec.Machine } {
+    try { cn.server.fs_util.canonicalize(path)? == path } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn resolves_to(path: str, target: str) -> bool needs { cn.server.git_exec.Machine } {
+    try { cn.server.fs_util.canonicalize(path)? == target } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn identity(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    try { .Some(cn.server.fs_util.directory_identity(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Nothing is at `path` (not even a dangling link).
+pub fn absent(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(_) => false,
+        .Err(e) => e.kind is .NotFound,
+    }
+}
+
+priv fn trimmed_end(s: str) -> str {
+    let end = s.len()
+    while end > 0 && std.text.is_ascii_space(s.byte(end - 1)) { end -= 1 }
+    s[..end].clone()
+}
+
+/// `HEAD` is a link into `refs/`, a `ref: refs/` line or an object ID.
+pub fn valid_head(admin: str) -> bool needs { cn.server.git_exec.Machine } {
+    let head = join(admin, "HEAD")
+    let .Ok(found) = try std.sys.Fs.lstat(head) else { return false }
+    if found.kind is .Symlink {
+        let .Ok(target) = try std.sys.Fs.read_link(head) else { return false }
+        return target.starts_with("refs/") && !target.contains("\\")
+    }
+    let .Some(text) = cn.server.git_exec.small(head) else { return false }
+    let line = text.clone()
+    if line.ends_with("\n") { line = line[..line.len() - 1].clone() }
+    if line.ends_with("\r") { line = line[..line.len() - 1].clone() }
+    if line.starts_with("ref:") { return line[4..].trim_start().starts_with("refs/") }
+    cn.server.git_exec.sha(line)
+}
+
+priv struct Markers {
+    marker: Option<str> = .None
+    backlink: Option<str> = .None
+    common: Option<str> = .None
+}
+
+priv fn pointer(anchor: str, text: str, message: str) -> str fails { cn.server.fs_util.Refusal } {
+    let .Some(path) = cn.server.git_exec.resolve_git_pointer(anchor, text) else { fail conflict(message) }
+    path
+}
+
+priv fn gitdir_line(marker: str) -> str fails { cn.server.fs_util.Refusal } {
+    let line = trimmed_end(marker)
+    if !line.starts_with("gitdir: ") || line.len() == 8 { fail native_error() }
+    line[8..].clone()
+}
+
+priv fn small(path: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let .Some(text) = cn.server.git_exec.small(path) else { fail native_error() }
+    text
+}
+
+/// A linked worktree names its administration, which names both back.
+priv fn linked_markers(root: str, admin: str, common: str) -> Markers needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let flavor = std.path.host_flavor()
+    let parent = try { std.path.parent_in(flavor, admin)? } catch { _ => "".clone() }
+    if parent != join(common, "worktrees") { fail conflict("Foreign worktree administration") }
+    let marker = small(join(root, ".git"))?
+    if !resolves_to(pointer(root, gitdir_line(marker)?, "Git worktree marker changed")?, admin) {
+        fail conflict("Git worktree marker changed")
+    }
+    let backlink = small(join(admin, "gitdir"))?
+    if !resolves_to(pointer(admin, trimmed_end(backlink), "Foreign Git backlink")?, join(root, ".git")) {
+        fail conflict("Foreign Git backlink")
+    }
+    let commondir = small(join(admin, "commondir"))?
+    if !resolves_to(pointer(admin, trimmed_end(commondir), "Foreign Git common directory")?, common) {
+        fail conflict("Foreign Git common directory")
+    }
+    Markers { marker: .Some(marker), backlink: .Some(backlink), common: .Some(commondir) }
+}
+
+/// A main checkout whose Git directory lives elsewhere (`git init --separate-git-dir`).
+priv fn separate_marker(root: str, common: str) -> Markers needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let dot_git = join(root, ".git")
+    let linked = match try std.sys.Fs.lstat(dot_git) { .Ok(s) => s.kind is .Symlink, .Err(_) => false }
+    if linked && cn.server.fs_util.is_dir(dot_git) && resolves_to(dot_git, common) {
+        return Markers { marker: .Some("".clone()) }
+    }
+    let marker = small(dot_git)?
+    let message = "External Git directory is unavailable"
+    if !resolves_to(pointer(root, gitdir_line(marker)?, message)?, common) { fail conflict(message) }
+    Markers { marker: .Some(marker) }
+}
+
+/// The discovery markers of the folders between the opened one and its checkout.
+priv fn ancestor_markers(opened: str, root: str) -> Option<Vec<Option<cn.server.git_exec.Meta>>>
+    needs { std.sys.Fs } {
+    let out: Vec<Option<cn.server.git_exec.Meta>> = []
+    let flavor = std.path.host_flavor()
+    let current = opened.clone()
+    while current != root {
+        for name in [".git", "HEAD", "commondir"] {
+            match try std.sys.Fs.lstat(join(current, name)) {
+                .Ok(s) => out.push(.Some(cn.server.git_exec.meta_stamp(s))),
+                .Err(_) => out.push(.None),
+            }
+        }
+        let up = try { std.path.parent_in(flavor, current)? } catch { _ => return .None }
+        if up == current || up.is_empty() { return .None }
+        current = up
+    }
+    .Some(out)
+}
+
+pub struct Physical {
+    pub root: str
+    pub common: str
+    pub admin: str
+    pub root_id: str
+    pub common_id: str
+    pub admin_id: str
+    priv markers: Markers
+    priv config: Option<cn.server.git_exec.Stamp>
+    priv worktree_config: Option<cn.server.git_exec.Stamp>
+    priv opened: str
+    priv ancestors: Vec<Option<cn.server.git_exec.Meta>>
+}
+
+priv fn stamp(path: str) -> Option<cn.server.git_exec.Stamp> needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let .Some(found) = cn.server.git_exec.config_stamp(path) else { fail native_error() }
+    found
+}
+
+/// The proof of the checkout at `root` seen from `opened`, a folder of it.
+pub fn physical_checkout(opened: str, root: str, admin: str, common: str) -> Physical
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let markers = if admin != common {
+        linked_markers(root, admin, common)?
+    } else if common != join(root, ".git") {
+        separate_marker(root, common)?
+    } else {
+        Markers {}
+    }
+    let config = stamp(join(common, "config"))?
+    let worktree_config = stamp(join(admin, "config.worktree"))?
+    if absent(join(admin, "HEAD")) { fail native_error() }
+    let seen = try { cn.server.fs_util.canonicalize(opened)? } catch { std.sys.IoError { .. } => fail native_error() }
+    let .Some(ancestors) = ancestor_markers(seen, root) else { fail native_error() }
+    let .Some(root_id) = identity(root) else { fail native_error() }
+    let .Some(admin_id) = identity(admin) else { fail native_error() }
+    let .Some(common_id) = identity(common) else { fail native_error() }
+    Physical {
+        root: root.clone(), common: common.clone(), admin: admin.clone(), root_id, common_id, admin_id, markers, config,
+        worktree_config, opened: seen, ancestors,
+    }
+}
+
+pub fn Physical.shares_common(p: Physical, other: Physical) -> bool {
+    p.common == other.common && p.common_id == other.common_id && p.config == other.config
+}
+
+pub fn Physical.live(p: Physical) -> bool needs { cn.server.git_exec.Machine } {
+    let now = try stamp(join(p.common, "config"))
+    let same_config = match now { .Ok(found) => found == p.config, .Err(_) => false }
+    let worktree = try stamp(join(p.admin, "config.worktree"))
+    let same_worktree = match worktree { .Ok(found) => found == p.worktree_config, .Err(_) => false }
+    if !same_config || !same_worktree { return false }
+    if !canonical(p.common) || identity(p.common) != .Some(p.common_id.clone()) { return false }
+    if !cn.server.fs_util.is_dir(join(p.common, "objects")) || !cn.server.fs_util.is_dir(join(p.common, "refs")) {
+        return false
+    }
+    if !canonical(p.root) || !canonical(p.admin) { return false }
+    if identity(p.root) != .Some(p.root_id.clone()) || identity(p.admin) != .Some(p.admin_id.clone()) { return false }
+    if !valid_head(p.admin) { return false }
+    let again = try { physical_markers(p)? } catch { cn.server.fs_util.Refusal { .. } => return false }
+    again.marker == p.markers.marker && again.backlink == p.markers.backlink && again.common == p.markers.common
+}
+
+priv fn physical_markers(p: Physical) -> Markers needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    if p.admin != p.common { return linked_markers(p.root, p.admin, p.common)? }
+    if !absent(join(p.admin, "commondir")) { fail native_error() }
+    if p.markers.marker.is_some() { return separate_marker(p.root, p.common)? }
+    Markers {}
+}
+
+/// Also: the folder it was proved from still is where it was, with no new repository above it.
+pub fn Physical.live_opened(p: Physical) -> bool needs { cn.server.git_exec.Machine } {
+    if !p.live() || !canonical(p.opened) { return false }
+    let .Some(now) = ancestor_markers(p.opened, p.root) else { return false }
+    now == p.ancestors
+}
+
+/// The checkout's `.git`, its administration directory or one of its backlinks is missing:
+/// the registration is gone rather than broken.
+pub fn layout_gone(root: str) -> bool needs { cn.server.git_exec.Machine } {
+    let marker = join(root, ".git")
+    let found = try std.sys.Fs.lstat(marker)
+    match found {
+        .Err(e) => e.kind is .NotFound,
+        .Ok(seen) => {
+            if !(seen.kind is .File) { return false }
+            let .Some(text) = cn.server.git_exec.small(marker) else { return false }
+            for line in text.lines() {
+                if !line.starts_with("gitdir:") { continue }
+                let .Some(dir) = cn.server.git_exec.resolve_git_pointer(root, line[7..].trim().clone()) else {
+                    return false
+                }
+                if absent(dir) { return true }
+                let flavor = std.path.host_flavor()
+                let parent = try { std.path.parent_in(flavor, dir)? } catch { _ => "".clone() }
+                let name = try { std.path.file_name_in(flavor, parent)? } catch { _ => "".clone() }
+                return name == "worktrees" && (absent(join(dir, "gitdir")) || absent(join(dir, "commondir")))
+            }
+            false
+        }
+    }
+}
+
+/// What `git rev-parse` says of a folder.
+pub enum Probe {
+    Git(Physical)
+    /// Git says this is not a repository.
+    NotGit
+    /// Git failed otherwise: a display shows a plain folder, an authorization refuses.
+    Unknown
+    MissingGit
+}
+
+priv const REV_PARSE: [str; 5] = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]
+
+/// One `rev-parse` answers whether `dir` is a checkout, and proves it.
+pub fn probe(git: cn.server.git_exec.Git, dir: str) -> Probe needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let ran = try cn.server.git_exec.run_probe(git, dir, REV_PARSE, 131_072)
+    let found = match ran {
+        .Ok(found) => found,
+        .Err(e) => return if cn.server.git_exec.is_missing_git(e) { .MissingGit } else { .Unknown },
+    }
+    if found.not_a_repository() { return .NotGit }
+    if found.code != 0 { return .Unknown }
+    let lines = found.text().lines()
+    if lines.len() != 3 { fail native_error() }
+    let .Some(root) = physical_dir("", dir, lines[0]) else { fail native_error() }
+    let .Some(admin) = physical_dir("", dir, lines[1]) else { fail native_error() }
+    let .Some(common) = physical_dir("", dir, lines[2]) else { fail native_error() }
+    .Git(physical_checkout(dir, root, admin, common)?)
+}
+
+/// The checkout at `dir`, or why there is none.
+pub fn checkout(git: cn.server.git_exec.Git, dir: str) -> Physical needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    match probe(git, dir)? {
+        .Git(found) => found,
+        _ => fail native_error(),
+    }
+}

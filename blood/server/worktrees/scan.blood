@@ -1,0 +1,290 @@
+// `inventory/{discovery,root,verify,scan,config}.rs`: the catalogue of the opened repository, from
+// `git worktree list` joined to the registrations of OpenCode's native project. Every checkout is
+// proved on disk before and after, and nothing is published if Git's configuration moved.
+namespace cn.server.worktrees
+
+const CONFIG_BYTES: u64 = 4 << 20
+const LIST_BYTES: u64 = 4 << 20
+
+/// What the catalogue asks of OpenCode.
+pub service Native {
+    /// `GET /api/location?location[directory]=…`; `.None` on a failed or non-success answer.
+    fn location(directory: str) -> Option<std.json.Value>;
+    /// `POST /api/worktree/refresh`: OpenCode looks for worktrees made outside of it.
+    fn refresh(project: str) -> bool;
+    /// `GET /api/worktree?projectID=…`, same contract as `location`.
+    fn registered(project: str) -> Option<std.json.Value>;
+}
+
+/// No OpenCode connection: a repository cannot be listed.
+pub layer NoNative: Native {
+    fn location(directory: str) -> Option<std.json.Value> { .None }
+    fn refresh(project: str) -> bool { false }
+    fn registered(project: str) -> Option<std.json.Value> { .None }
+}
+
+pub struct Opened {
+    /// The workspace folder, canonical.
+    pub path: str
+    /// The same folder as OpenCode names it.
+    pub service: str
+}
+
+pub enum Snapshot {
+    Git(Catalogue)
+    NotGit
+    /// Git failed: shown as a plain folder, refused to whoever must know the owner.
+    Unreadable
+    MissingGit
+}
+
+priv fn config_changed() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, CONFIG_CHANGED) }
+
+priv fn text_at(v: std.json.Value, keys: [str]) -> Option<str> {
+    let at = v.clone()
+    for key in keys {
+        let .Some(next) = cn.server.settings.field(at, key) else { return .None }
+        at = next
+    }
+    at.as_str()
+}
+
+priv fn config_of(git: cn.server.git_exec.Git, root: str) -> str needs { cn.server.git_exec.Machine }
+    fails { cn.server.fs_util.Refusal } {
+    let args: Vec<str> = []
+    for a in ["config", "--show-origin", "--show-scope", "--null", "--list", "--includes"] { args.push(a.clone()) }
+    let found = cn.server.git_exec.run_probe(git, root, args.view_of(), CONFIG_BYTES) catch {
+        e => fail if cn.server.git_exec.is_missing_git(e) { e } else { native_error() }
+    }
+    if found.code != 0 { fail native_error() }
+    found.text()
+}
+
+priv struct Listed { root: str, fields: Vec<str> }
+
+priv fn worktree_list(git: cn.server.git_exec.Git, scope: str, anchor: str, main: str) -> Vec<Listed>
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let args: Vec<str> = []
+    for a in ["worktree", "list", "--porcelain", "-z"] { args.push(a.clone()) }
+    let found = cn.server.git_exec.run_probe(git, main, args.view_of(), LIST_BYTES)?
+    if found.code != 0 { fail cn.server.fs_util.refusal(400, "Git read failed") }
+    let out: Vec<Listed> = []
+    for entry in found.text().split("\0\0") {
+        let fields: Vec<str> = [f.clone() for f in entry.split("\0")]
+        if fields.is_empty() || !fields[0].starts_with("worktree ") { continue }
+        let .Some(root) = physical_dir(scope, anchor, fields[0][9..].clone()) else { continue }
+        out.push(Listed { root, fields })
+    }
+    out
+}
+
+priv struct Candidate { service_root: str, root: str, fields: Vec<str> }
+
+priv struct Resolved { found: Vec<Candidate>, unlisted: bool }
+
+/// The native registrations which Git also lists, in the native order.
+priv fn candidates(scope: str, local: str, registered: [str], listed: [Listed]) -> Resolved
+    needs { cn.server.git_exec.Machine } {
+    let seen: Vec<str> = []
+    let found: Vec<Candidate> = []
+    let unlisted = false
+    for service_root in registered {
+        let .Some(root) = physical_dir(scope, local, service_root) else { continue }
+        if !scope.is_empty() && !cn.server.fs_util.under(scope, root) || seen.contains(root) { continue }
+        seen.push(root.clone())
+        let entry: Option<u64> = position(listed, root)
+        if entry is .Some(i) {
+            found.push(Candidate { service_root: service_root.clone(), root, fields: listed[i].fields.clone() })
+        } else {
+            unlisted = true
+        }
+    }
+    Resolved { found, unlisted }
+}
+
+priv fn position(listed: [Listed], root: str) -> Option<u64> {
+    for i in 0..listed.len() {
+        if listed[i].root == root { return .Some(i) }
+    }
+    .None
+}
+
+priv struct Verified { candidate: Candidate, check: Physical }
+
+/// Keeps the candidates which are checkouts of this very repository. A registration whose layout
+/// vanished is left out; an unreadable one inside the scope fails the whole listing.
+priv fn verify(git: cn.server.git_exec.Git, scope: str, local: Physical, main: Physical, move found: Vec<Candidate>)
+    -> Vec<Verified> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out: Vec<Verified> = []
+    for candidate in found {
+        let root = candidate.root.clone()
+        let check = if root == local.root {
+            local.clone()
+        } else if root == main.root {
+            main.clone()
+        } else {
+            match try checkout(git, root) {
+                .Ok(check) => check,
+                .Err(e) => {
+                    if !layout_gone(root) && (scope.is_empty() || cn.server.fs_util.under(scope, root)) { fail e }
+                    continue
+                }
+            }
+        }
+        if check.root == root && check.common == local.common && check.common_id == local.common_id {
+            out.push(Verified { candidate: candidate.clone(), check })
+        }
+    }
+    out
+}
+
+priv fn field(fields: [str], prefix: str) -> Option<str> {
+    for f in fields {
+        if f.starts_with(prefix) { return .Some(f[prefix.len()..].clone()) }
+    }
+    .None
+}
+
+priv struct Folder {
+    path: str
+    identity: Option<str> = .None
+    projected: Option<Projected> = .None
+    missing: bool = false
+}
+
+priv fn is_file(path: str) -> bool needs { cn.server.git_exec.Machine } { cn.server.fs_util.is_file(path) }
+
+/// The project folder of one checkout; `.None` leaves it out of the list.
+priv fn project(scope: str, tail: str, root: str, check: Physical, opened: bool, layouts: [Physical])
+    -> Option<Folder> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if tail.is_empty() { return .Some(Folder { path: root.clone(), identity: .Some(check.root_id.clone()) }) }
+    let path = join(root, tail)
+    let outside = !scope.is_empty() && !cn.server.fs_util.under(scope, root)
+    let real = try { cn.server.fs_util.canonicalize(path)? } catch {
+        std.sys.IoError { .. } => return .Some(Folder { path, missing: true })
+    }
+    if real == path && cn.server.fs_util.is_dir(real) {
+        if identity(path) is .Some(id) { return .Some(Folder { path, identity: .Some(id.clone()) }) }
+        if !opened && outside { return .Some(Folder { path, missing: true }) }
+        fail native_error()
+    }
+    if opened { fail cn.server.fs_util.refusal(409, "Projected worktree directory is not physically owned") }
+    if cn.server.fs_util.is_dir(real) {
+        // A link into another verified checkout is followed for reading only; elsewhere the
+        // checkout stays listed and owns nothing.
+        let best: Option<u64> = .None
+        for i in 0..layouts.len() {
+            if inside(layouts[i].root, real) && (best is .None || layouts[i].root.len() > layouts[best ?? 0].root.len()) {
+                best = .Some(i)
+            }
+        }
+        let allowed = scope.is_empty() || cn.server.fs_util.under(scope, real)
+        if allowed && best is .Some(i) {
+            let .Some(id) = identity(real) else { return .None }
+            let link = Projected { at: path.clone(), target: real.clone(), layout: layouts[i].clone(), id }
+            return .Some(Folder { path, projected: .Some(link) })
+        }
+        return .Some(Folder { path })
+    }
+    if is_file(real) || outside { return .Some(Folder { path, missing: true }) }
+    .None
+}
+
+/// OpenCode refreshes its registrations first: a worktree made outside of it shows up.
+pub fn scan(git: cn.server.git_exec.Git, scope: str, opened: Opened) -> Snapshot
+    needs { cn.server.git_exec.Machine, Native } fails { cn.server.fs_util.Refusal } {
+    let same = try { cn.server.fs_util.canonicalize(opened.path)? == opened.path } catch { std.sys.IoError { .. } => false }
+    if !same { fail cn.server.fs_util.refusal(503, "Git ownership could not be verified") }
+    let local = match probe(git, opened.path)? {
+        .Git(local) => local,
+        .NotGit => return .NotGit,
+        .Unknown => return .Unreadable,
+        .MissingGit => return .MissingGit,
+    }
+
+    let .Some(here) = Native.location(opened.service) else { fail native_error() }
+    let .Some(project_id) = text_at(here, ["project", "id"]) else { fail native_error() }
+    if !cn.server.opencode_wire.valid_id(project_id) { fail native_error() }
+    let .Some(canonical) = text_at(here, ["project", "canonical"]) else { fail native_error() }
+    let .Some(main_path) = physical_dir(scope, opened.path, canonical) else { fail native_error() }
+    let main = if main_path == local.root { local.clone() } else { checkout(git, main_path)? }
+    let here_dir = physical_dir(scope, opened.path, text_at(here, ["directory"]) ?? "".clone())
+    let project_dir = physical_dir(scope, opened.path, text_at(here, ["project", "directory"]) ?? "".clone())
+    let allowed = scope.is_empty() || cn.server.fs_util.under(scope, main_path) && cn.server.fs_util.under(scope, local.root)
+    if here_dir != .Some(opened.path.clone()) || project_dir != .Some(local.root.clone()) || main.root != main_path
+        || main.admin != main.common || main.common != local.common || main.common_id != local.common_id || !allowed {
+        fail cn.server.fs_util.refusal(409, "Workspace and native project do not share a checkout")
+    }
+    if !local.live_opened() || !main.live() { fail native_error() }
+
+    let config = config_of(git, local.root)?
+    if !Native.refresh(project_id) { fail native_error() }
+    let .Some(entries) = Native.registered(project_id) else { fail native_error() }
+    if !entries.is_array() { fail native_error() }
+    let registered: Vec<str> = []
+    for i in 0..entries.len() {
+        let entry = try { entries.at(i)? } catch { _ => fail native_error() }
+        let .Some(directory) = text_at(entry, ["directory"]) else { fail native_error() }
+        registered.push(directory)
+    }
+    let listed = worktree_list(git, scope, local.root, main.root)?
+    let resolved = candidates(scope, local.root, registered.view_of(), listed.view_of())
+    if resolved.unlisted {
+        // Registered after Git listed: list once more.
+        listed = worktree_list(git, scope, local.root, main.root)?
+        resolved = candidates(scope, local.root, registered.view_of(), listed.view_of())
+    }
+    let Resolved { found, unlisted: _ } = move resolved
+    let verified = verify(git, scope, local, main, move found)?
+
+    let tail = if opened.path == local.root { "".clone() } else { opened.path[local.root.len() + 1..].clone() }
+    let layouts: Vec<Physical> = [v.check.clone() for v in verified]
+    let trees: Vec<Tree> = []
+    for v in verified {
+        let root = v.candidate.root.clone()
+        let is_opened = root == local.root
+        if !v.check.live() {
+            if layout_gone(root) { continue }
+            fail config_changed()
+        }
+        let .Some(folder) = project(scope, tail, root, v.check, is_opened, layouts.view_of())? else { continue }
+        let service = if is_opened {
+            opened.service.clone()
+        } else if tail.is_empty() {
+            v.candidate.service_root.clone()
+        } else {
+            join(v.candidate.service_root, tail)
+        }
+        let locked = v.candidate.fields.any({ f => f == "locked" || f.starts_with("locked ") })
+        let head: Option<str> = .None
+        if field(v.candidate.fields.view_of(), "HEAD ") is .Some(sha) {
+            if sha.replace("0", "") != "" { head = .Some(sha.clone()) }
+        }
+        let Folder { path, identity: proved, projected, missing } = move folder
+        trees.push(Tree {
+            path,
+            service,
+            slug: if is_opened { "root".clone() } else { checkout_slug(v.check) },
+            branch: field(v.candidate.fields.view_of(), "branch refs/heads/"),
+            head,
+            service_root: v.candidate.service_root.clone(),
+            nested_missing: missing,
+            removable: !is_opened && !locked && v.check.admin != v.check.common,
+            layout: v.check.clone(),
+            identity: proved,
+            projected,
+        })
+    }
+    if !trees.any({ t => t.slug == "root" && !t.nested_missing }) { fail native_error() }
+
+    if config_of(git, local.root)? != config { fail config_changed() }
+    if !local.live() || !main.live() { fail config_changed() }
+    for tree in trees { if !tree.layout.live() { fail config_changed() } }
+    trees.sort_by_key({ t => "${t.slug != "root"}\0${t.branch.is_some()}\0${t.branch ?? "".clone()}\0${t.slug}" })
+    .Git(Catalogue {
+        project: project_id,
+        trees,
+        parent: join(join(main.root, ".codenomad"), "worktrees"),
+        main: main.root.clone(),
+    })
+}
