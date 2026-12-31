@@ -66,6 +66,7 @@ pub(super) fn mode_switch<S: 'static>(
                             panel.sync_workflow_now();
                             panel.wake();
                             tx.instant();
+                            tx.focus("mission-reader-mode-1", tx.focus_visible());
                         }
                     },
                 )
@@ -209,8 +210,8 @@ pub(super) fn graph_body<S: 'static>(
                 p.detail.snapshot = Some(snap);
                 if changed {
                     p.reader.clear_disclosures();
+                    p.acknowledge_workflow_selection();
                 }
-                p.sync_workflow_now();
                 p.wake();
                 tx.instant();
             }
@@ -254,8 +255,8 @@ pub(super) fn graph_body<S: 'static>(
                 p.detail.snapshot = Some(snap);
                 if changed {
                     p.reader.clear_disclosures();
+                    p.acknowledge_workflow_selection();
                 }
-                p.sync_workflow_now();
                 p.wake();
                 tx.instant();
             }

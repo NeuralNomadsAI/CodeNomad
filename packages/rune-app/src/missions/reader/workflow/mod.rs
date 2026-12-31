@@ -80,11 +80,14 @@ pub(crate) struct WorkflowState {
     pub(super) expanded_subs: HashSet<String>,
     sub_missions: HashMap<String, SubMissionEntry>,
     project_id: Option<String>,
+    root_id: Option<String>,
     pub(super) cached_scene: WorkflowScene,
     pub(super) synced_sig: Option<u64>,
     pub(super) pending_fit: bool,
     sub_generation: u64,
     clock: u64,
+    #[cfg(test)]
+    pub(crate) scene_rebuilds: usize,
 }
 
 impl Default for WorkflowState {
@@ -97,11 +100,14 @@ impl Default for WorkflowState {
             expanded_subs: HashSet::new(),
             sub_missions: HashMap::new(),
             project_id: None,
+            root_id: None,
             cached_scene: WorkflowScene::default(),
             synced_sig: None,
             pending_fit: true,
             sub_generation: 0,
             clock: 0,
+            #[cfg(test)]
+            scene_rebuilds: 0,
         }
     }
 }
@@ -111,10 +117,45 @@ impl WorkflowState {
         &mut self.graph
     }
 
-    pub(super) fn sub_snapshot(&self, mission_id: &str) -> Option<&Snapshot> {
+    pub(in crate::missions) fn sub_snapshot(&self, mission_id: &str) -> Option<&Snapshot> {
         self.sub_missions
             .get(mission_id)
             .and_then(|entry| entry.snapshot.as_ref())
+    }
+
+    pub(in crate::missions) fn selected_task(&self) -> Option<(&str, &str)> {
+        match self.selection.as_ref()? {
+            WorkflowSelection::Task {
+                mission_id,
+                task_key,
+            } => Some((mission_id.as_str(), task_key.as_str())),
+            WorkflowSelection::SubMission {
+                mission_id,
+                step_key,
+                ..
+            } => Some((mission_id.as_str(), step_key.as_str())),
+            WorkflowSelection::Root | WorkflowSelection::Loop { .. } => None,
+        }
+    }
+
+    fn selected_step_id(&self) -> Option<String> {
+        let (mission_id, key) = self.selected_task()?;
+        if self.root_id.as_deref() == Some(mission_id) {
+            Some(scene::step_node_id("", key))
+        } else {
+            Some(format!("sub:{mission_id}:step:{key}"))
+        }
+    }
+
+    fn update_loop_row_selection(&mut self) {
+        let target = self.selected_step_id();
+        for node in &mut self.cached_scene.nodes {
+            if let WorkflowNodeKind::CollapsedLoop { rows, .. } = &mut node.kind {
+                for row in rows {
+                    row.selected = target.as_deref() == Some(row.step_id.as_str());
+                }
+            }
+        }
     }
 
     pub(super) fn set_mode(&mut self, mode: WorkflowViewMode) {
@@ -132,7 +173,7 @@ impl WorkflowState {
 
     pub(super) fn set_selection(&mut self, selection: Option<WorkflowSelection>) {
         self.selection = selection;
-        self.synced_sig = None;
+        self.update_loop_row_selection();
     }
 
     fn expand_child(&mut self, child_id: &str, root_id: &str) {
@@ -200,13 +241,14 @@ impl WorkflowState {
     pub(super) fn close_drawer(&mut self) {
         self.selection = None;
         self.graph.select_node(None);
-        self.synced_sig = None;
+        self.update_loop_row_selection();
     }
 
     pub(super) fn reset_for_mission(&mut self) {
         self.cancel_flights();
         self.selection = None;
         self.expanded_subs.clear();
+        self.root_id = None;
         self.graph.select_node(None);
         self.synced_sig = None;
         self.pending_fit = true;
@@ -292,7 +334,7 @@ impl WorkflowState {
         self.graph.select_node(None);
         let changed = self.selection != next;
         self.selection = next;
-        self.synced_sig = None;
+        self.update_loop_row_selection();
         changed
     }
 
@@ -300,13 +342,13 @@ impl WorkflowState {
         let Some(node_id) = id else {
             let changed = self.selection.is_some();
             self.selection = None;
-            self.synced_sig = None;
+            self.update_loop_row_selection();
             return changed;
         };
         let prev = self.selection.clone();
         if node_id == "root" {
             self.selection = Some(WorkflowSelection::Root);
-            self.synced_sig = None;
+            self.update_loop_row_selection();
             return self.selection != prev;
         }
         let (mid, rest) = self.resolve_scope(&node_id, root_snapshot);
@@ -318,7 +360,7 @@ impl WorkflowState {
                 mission_id: mid.to_owned(),
                 stage: stage.to_owned(),
             });
-            self.synced_sig = None;
+            self.update_loop_row_selection();
         } else if let Some(key) = rest.strip_prefix("step:")
             && let Some(task) = snap.tasks.find_by_key(key)
         {
@@ -334,7 +376,7 @@ impl WorkflowState {
                     task_key: task.key.clone(),
                 })
             };
-            self.synced_sig = None;
+            self.update_loop_row_selection();
         }
         self.selection != prev
     }
@@ -553,6 +595,11 @@ impl WorkflowState {
             root_status,
             lang,
         );
+        self.root_id = Some(snapshot.header.root.id.clone());
+        #[cfg(test)]
+        {
+            self.scene_rebuilds += 1;
+        }
         self.graph.sync_scene(&self.cached_scene);
         self.synced_sig = Some(sig);
     }
@@ -579,7 +626,6 @@ impl WorkflowState {
             .hash(&mut h);
         snapshot.through.to_bits().hash(&mut h);
         self.mode.hash(&mut h);
-        self.selection.hash(&mut h);
         self.sub_generation.hash(&mut h);
         lang.hash(&mut h);
         root_status.0.hash(&mut h);
