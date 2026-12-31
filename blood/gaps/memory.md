@@ -1,0 +1,3 @@
+- Project memory is refused over `/api/memory` (`NoProjects`): workspace and worktree ownership are not ported, so no folder is authorized. `Projects` is the seam.
+- `memory.changed` is not broadcast: `App` has no event hub.
+- The `memory` tool (`tool_call`) and the `codenomad.memory` entry (`session_titles`, `session_context`) are not plugged: `agent_tools.Tools` and `session_instructions.Host` need the OpenCode client. The OpenCode capability probe (`/openapi.json`) is not ported.

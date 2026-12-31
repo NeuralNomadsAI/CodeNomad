@@ -1,0 +1,385 @@
+/// The preference, authorized targets and the operations the Preferences and the agent tool share.
+/// Nothing broadcasts `memory.changed` yet: `App` has no event hub.
+namespace cn.server.memory
+
+/// Who asks: the Preferences, with the project they have open, or a conversation's `memory` tool.
+pub enum Target {
+    Ui(Option<std.json.Value>)
+    Session(str)
+}
+
+/// The folders a target is authorized for, as the workspaces and OpenCode areas know them.
+pub service Projects {
+    fn ui_folder(context: std.json.Value) -> Result<str, MemoryError>;
+    fn session_folder(session: str) -> Result<str, MemoryError>;
+}
+
+pub enum Operation {
+    List(Scope)
+    Read(Scope, str)
+    Save { scope: Scope, content: std.json.Value, id: Option<str>, revision: Option<str> }
+    Delete { scope: Scope, id: str, revision: str }
+}
+
+pub fn Operation.scope(op: Operation) -> Scope {
+    match op { .List(s) => s, .Read(s, _) => s, .Save { scope, .. } => scope, .Delete { scope, .. } => scope }
+}
+
+priv fn Operation.mutates(op: Operation) -> bool {
+    match op { .Save { .. } => true, .Delete { .. } => true, _ => false }
+}
+
+priv fn preference() -> MemoryError { refuse(.Unreadable, "Memory preference is unavailable") }
+
+priv fn lift<T>(move outcome: Result<T, MemoryError>) -> T fails { MemoryError } {
+    match move outcome { .Ok(found) => move found, .Err(e) => fail move e }
+}
+
+/// `readMemoryEnabled`: absence means disabled; anything but a boolean is unreadable.
+pub fn enabled(settings: cn.server.settings.Settings) -> bool needs { std.sys.Fs } fails { MemoryError } {
+    let server = try { settings.raw_config_owner("server")? } catch { _ => fail preference() }
+    let .Some(value) = cn.server.settings.field(server, "memoryEnabled") else { return false }
+    let .Some(flag) = value.as_bool() else { fail preference() }
+    flag
+}
+
+/// Config writes of the preference share the repository lock.
+pub fn set_enabled(settings: cn.server.settings.Settings, store: Store, value: bool, cancelled: () -> bool) -> bool
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    try { make_private(store.base)? } catch { _ => fail refuse(.Unreadable, "Memory configuration is unavailable") }
+    let guard = acquire(store.directory, store.own, cancelled)?
+    let outcome: Result<bool, MemoryError> = try {
+        if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+        // The owner merge starts from the document on disk, preserving external fields.
+        let patch = cn.server.settings.obj()
+        cn.server.settings.put(mut patch, "memoryEnabled", cn.server.settings.jbool(value))
+        try { let _ = settings.patch(.Config, "server", patch)? } catch { _ => fail preference() }
+        enabled(settings)?
+    }
+    guard.release()?
+    lift(move outcome)?
+}
+
+priv fn exact(v: std.json.Value, allowed: [str]) -> bool {
+    for key in cn.server.settings.keys_of(v) {
+        let found = false
+        for name in allowed { if name == key { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn revision_shape(v: str) -> bool {
+    if v.len() != 64 { return false }
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if !(b >= 'a' && b <= 'f' || b >= '0' && b <= '9') { return false }
+    }
+    true
+}
+
+/// `.None` when the member is present but not text.
+priv fn optional(v: std.json.Value, key: str) -> Option<Option<str>> {
+    let .Some(found) = cn.server.settings.field(v, key) else { return .Some(.None) }
+    let .Some(text) = found.as_str() else { return .None }
+    .Some(.Some(text.clone()))
+}
+
+/// `MemoryOperationSchema`.
+pub fn parse_operation(value: std.json.Value) -> Option<Operation> {
+    if !value.is_object() { return .None }
+    let scope = Scope.parse(cn.server.settings.text_of(value, "scope") ?? "")?
+    let action = cn.server.settings.text_of(value, "action")?
+    if action == "list" && exact(value, ["action", "scope"]) { return .Some(.List(scope)) }
+    if action == "read" && exact(value, ["action", "scope", "query"]) {
+        let query = cn.server.settings.text_of(value, "query")?
+        if points(query) < 1 || points(query) > 200 { return .None }
+        return .Some(.Read(scope, query))
+    }
+    if action == "save" && exact(value, ["action", "scope", "content", "id", "revision"]) {
+        let content = cn.server.settings.field(value, "content")?
+        if !content.is_object() || !exact(content, ["title", "type", "text"]) { return .None }
+        if cn.server.settings.text_of(content, "title") is .None || cn.server.settings.text_of(content, "text") is .None {
+            return .None
+        }
+        let kind = cn.server.settings.text_of(content, "type")?
+        if kind != "fact" && kind != "preference" && kind != "reference" { return .None }
+        let id = optional(value, "id")?
+        let revision = optional(value, "revision")?
+        if id is .Some(found) && !valid_id_shape(found) { return .None }
+        if revision is .Some(found) && !revision_shape(found) { return .None }
+        return .Some(.Save { scope, content, id, revision })
+    }
+    if action == "delete" && exact(value, ["action", "scope", "id", "revision"]) {
+        let id = cn.server.settings.text_of(value, "id")?
+        let revision = cn.server.settings.text_of(value, "revision")?
+        if !valid_id_shape(id) || !revision_shape(revision) { return .None }
+        return .Some(.Delete { scope, id, revision })
+    }
+    .None
+}
+
+/// `MemoryContextSchema`: `{ workspaceId, directory? }`.
+pub fn valid_context(value: std.json.Value) -> bool {
+    if !value.is_object() || !exact(value, ["workspaceId", "directory"]) { return false }
+    let workspace = points(cn.server.settings.text_of(value, "workspaceId") ?? "")
+    if workspace < 1 || workspace > 200 { return false }
+    let .Some(found) = cn.server.settings.field(value, "directory") else { return true }
+    let length = points(found.as_str() ?? "")
+    length >= 1 && length <= 4096
+}
+
+priv fn folder_of(target: Target) -> str needs { Projects } fails { MemoryError } {
+    match target {
+        .Ui(context) => {
+            let .Some(found) = context else { fail refuse(.Invalid, "An authorized project context is required") }
+            if !valid_context(found) { fail refuse(.Invalid, "An authorized project context is required") }
+            lift(Projects.ui_folder(found.clone()))?
+        }
+        .Session(session) => {
+            if session.is_empty() || std.utf16.utf8_to_utf16(session).len() > 200 { fail refuse(.Invalid, "Invalid session") }
+            lift(Projects.session_folder(session.clone()))?
+        }
+    }
+}
+
+priv fn check_live(cancelled: () -> bool) fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+}
+
+/// What one call works with.
+pub struct Call {
+    pub settings: cn.server.settings.Settings,
+    pub store: Store,
+    pub target: Target,
+}
+
+priv fn Call.agent(c: Call) -> bool { c.target is .Session(_) }
+
+priv fn Call.namespace(c: Call, scope: Scope, cancelled: () -> bool) -> Namespace
+    needs { Projects, std.sys.Fs, std.sys.Process, Native, cn.server.fs_util.Native } fails { MemoryError } {
+    check_live(cancelled)?
+    // Even global agent calls must have a current native owner.
+    let authorized: Option<str> = if c.agent() || scope == .Project { .Some(folder_of(c.target)?) } else { .None }
+    check_live(cancelled)?
+    if scope == .Global { return .Global }
+    let directory = authorized ?? ""
+    let project = project_identity(c.store.environment, directory)?
+    check_live(cancelled)?
+    if folder_of(c.target)? != directory { fail refuse(.Conflict, "Memory project changed") }
+    .Project(project)
+}
+
+priv fn Call.revalidate(c: Call, op: Operation, ns: Namespace, cancelled: () -> bool)
+    needs { Projects, std.sys.Fs, std.sys.Process, Native, cn.server.fs_util.Native } fails { MemoryError } {
+    check_live(cancelled)?
+    let current = c.namespace(op.scope(), cancelled)?
+    check_live(cancelled)?
+    if current.key() != ns.key() { fail refuse(.Conflict, "Memory project changed") }
+    if (c.agent() || op.mutates()) && !enabled(c.settings)? { fail refuse(.Disabled, "Memory is disabled") }
+}
+
+priv fn outdated() -> MemoryError { refuse(.Conflict, "Memory changed; read it again before retrying") }
+
+/// The change a save or delete makes, decided under the repository lock on the entries on disk.
+priv fn Call.decide(c: Call, op: Operation, ns: Namespace, entries: Vec<Entry>, now: str, cancelled: () -> bool) -> Mutation
+    needs { Projects, std.sys.Fs, std.sys.Process, std.sys.Random, Native, cn.server.fs_util.Native }
+    fails { MemoryError } {
+    c.revalidate(op, ns, cancelled)?
+    let id: Option<str> = .None
+    let revised: Option<str> = .None
+    match op {
+        .Save { id: wanted, revision, .. } => {
+            id = wanted.clone()
+            revised = revision.clone()
+        }
+        .Delete { id: wanted, revision, .. } => {
+            id = .Some(wanted.clone())
+            revised = .Some(revision.clone())
+        }
+        _ => (),
+    }
+    let existing: Option<u64> = .None
+    if id is .Some(wanted) {
+        for i in 0..entries.len() { if entries[i].id == wanted { existing = .Some(i) } }
+    }
+    let stale = false
+    if id is .Some(_) {
+        stale = true
+        if existing is .Some(i) && revised == .Some(revision(entries[i])) { stale = false }
+    }
+    if stale && (existing is .None || op is .Delete { .. }) { fail outdated() }
+    let review = Review.new()
+    if c.agent() && existing is .Some(i) && flagged(review, entries[i]) {
+        fail refuse(.Conflict, "Memory entry requires human review")
+    }
+    if op is .Delete { id: wanted, .. } { return .Delete(wanted.clone()) }
+    let .Save { scope, content, .. } = op else { fail refuse(.Invalid, "Invalid memory operation") }
+    let provenance = ""
+    if c.target is .Session(session) { provenance = session.clone() }
+    else if existing is .Some(i) { provenance = entries[i].session_id.clone() }
+    let fresh = try { cn.server.settings.uuid4()? } catch { _ => fail storage() }
+    let decided: Result<Entry, MemoryError> = try { decide(scope, entries, content, provenance, id, now, fresh)? }
+    match move decided {
+        .Ok(entry) => {
+            let same = false
+            for i in 0..entries.len() { if entries[i] == entry { same = true } }
+            if same && c.store.is_committed(ns, entry)? { return .Unchanged(move entry) }
+            if stale { fail outdated() }
+            .Save(move entry)
+        }
+        .Err(e) => {
+            if stale { fail outdated() }
+            if c.agent() && e.code == .Full {
+                let titles: Vec<str> = []
+                let visible = for_agent(review, entries)
+                for i in 0..visible.len() { titles.push(visible[i].title.clone()) }
+                fail MemoryError {
+                    code: .Full, message: "Memory is full. Merge or delete entries before retrying.",
+                    titles: .Some(titles),
+                }
+            }
+            fail move e
+        }
+    }
+}
+
+priv fn saved_result(e: Entry) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "id", cn.server.settings.jstr(e.id))
+    cn.server.settings.put(mut out, "revision", cn.server.settings.jstr(revision(e)))
+    cn.server.settings.put(mut out, "flagged", cn.server.settings.jbool(flagged(Review.new(), e)))
+    out
+}
+
+priv fn single(key: str, move value: std.json.Value) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, key, value)
+    out
+}
+
+priv fn Call.look(c: Call, op: Operation, ns: Namespace, now: str, cancelled: () -> bool) -> std.json.Value
+    needs { Projects, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, Native, cn.server.fs_util.Native }
+    fails { MemoryError } {
+    let agent = c.agent()
+    let want_cleanup = !agent && op is .List(_)
+    let review = Review.new()
+    let found = c.store.for_review(ns, review,
+        { => if want_cleanup { try enabled(c.settings) } else { .Ok(false) } }, cancelled)?
+    check_live(cancelled)?
+    let visible: Vec<(Entry, bool)> = []
+    for i in 0..found.entries.len() {
+        let marked = flagged(review, found.entries[i])
+        if !(agent && marked) { visible.push((copy_entry(found.entries[i]), marked)) }
+    }
+    c.revalidate(op, ns, cancelled)?
+    if op is .Read(_, query) {
+        let at: Option<u64> = .None
+        for i in 0..visible.len() {
+            if visible[i].0.id == query {
+                at = .Some(i)
+                break
+            }
+        }
+        if at is .None {
+            for i in 0..visible.len() {
+                if visible[i].0.title == query {
+                    at = .Some(i)
+                    break
+                }
+            }
+        }
+        let entry: std.json.Value = if at is .Some(i) {
+            if agent { versioned(visible[i].0) } else { reviewed(visible[i].0, visible[i].1) }
+        } else { .Null }
+        return single("entry", entry)
+    }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..visible.len() {
+        rows.push(if agent { header(visible[i].0) } else { reviewed(visible[i].0, visible[i].1) })
+    }
+    let out = single("entries", cn.server.settings.jlist(rows))
+    if !agent {
+        cn.server.settings.put(mut out, "scopeKey", cn.server.settings.jstr(ns.key()))
+        cn.server.settings.put(mut out, "observedAt", cn.server.settings.jstr(now))
+        let usable = enabled(c.settings)? && found.writable
+        cn.server.settings.put(mut out, "cleanupWritable", cn.server.settings.jbool(usable))
+    }
+    out
+}
+
+/// Runs one operation; `now` is the ISO time that stamps it.
+pub fn Call.execute(c: Call, input: std.json.Value, now: str, cancelled: () -> bool) -> std.json.Value
+    needs { Projects, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, Native, cn.server.fs_util.Native }
+    fails { MemoryError } {
+    check_live(cancelled)?
+    let .Some(op) = parse_operation(input) else { fail refuse(.Invalid, "Invalid memory operation") }
+    let agent = c.agent()
+    if op is .Save { id, revision, .. } {
+        let wrong = if id is .None { revision is .Some(_) || !agent } else { revision is .None }
+        if wrong { fail refuse(.Invalid, "Editing memory requires its ID and revision") }
+    }
+    let ns = c.namespace(op.scope(), cancelled)?
+    check_live(cancelled)?
+    if agent && !enabled(c.settings)? { fail refuse(.Disabled, "Memory is disabled") }
+    if !op.mutates() { return c.look(op, ns, now, cancelled)? }
+    let mutation = c.store.mutate(ns, cancelled, { => () },
+        { entries => try c.decide(op, ns, entries, now, { => false }) })?
+    // Saves acknowledge the Git result admitted by the locked ownership check.
+    if op is .Delete { .. } { c.revalidate(op, ns, cancelled)? }
+    check_live(cancelled)?
+    match mutation {
+        .Save(entry) => saved_result(entry),
+        .Unchanged(entry) => saved_result(entry),
+        .Delete(_) => single("deleted", cn.server.settings.jbool(true)),
+    }
+}
+
+/// The Preferences' call: a list also carries the authorized cleanup folder.
+pub fn Call.execute_ui(c: Call, input: std.json.Value, now: str, cancelled: () -> bool) -> std.json.Value
+    needs { Projects, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, Native, cn.server.fs_util.Native }
+    fails { MemoryError } {
+    check_live(cancelled)?
+    let listing = c.target is .Ui(.Some(_)) && parse_operation(input) is .Some(.List(_))
+    let cleanup: Option<str> = if listing { .Some(folder_of(c.target)?) } else { .None }
+    let result = c.execute(input, now, cancelled)?
+    if cleanup is .Some(directory) {
+        if folder_of(c.target)? != directory { fail refuse(.Conflict, "Memory project changed") }
+        check_live(cancelled)?
+        cn.server.settings.put(mut result, "cleanupDirectory", cn.server.settings.jstr(directory))
+    }
+    result
+}
+
+/// The titles and types an agent may see, by scope; a scope that could not be read is absent.
+pub struct Titles {
+    pub scope: Scope,
+    pub rows: Vec<(str, str)>,
+}
+
+/// Both safe scope projections of a conversation; `.None` while memory is disabled.
+pub fn session_titles(settings: cn.server.settings.Settings, store: Store, session: str) -> Option<Vec<Titles>>
+    needs { Projects, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, Native, cn.server.fs_util.Native }
+    fails { MemoryError } {
+    let asked: Target = .Session(session.clone())
+    let folder = folder_of(asked)?
+    if !enabled(settings)? { return .None }
+    let project: Option<str> = try project_identity(store.environment, folder)
+    let namespaces: Vec<Namespace> = [.Global]
+    if project is .Some(id) { namespaces.push(.Project(id.clone())) }
+    let review = Review.new()
+    let out: Vec<Titles> = []
+    let read = try { store.agent_scopes(namespaces, review, { => false })? } catch { _ => [] }
+    for i in 0..read.len() {
+        let rows: Vec<(str, str)> = []
+        for k in 0..read[i].1.len() { rows.push((read[i].1[k].title.clone(), read[i].1[k].kind.clone())) }
+        out.push(Titles { scope: if read[i].0 == "global" { .Global } else { .Project }, rows })
+    }
+    if folder_of(asked)? != folder { fail refuse(.Conflict, "Memory session moved") }
+    if project is .Some(id) && project_identity(store.environment, folder)? != id {
+        fail refuse(.Conflict, "Memory project changed")
+    }
+    if folder_of(asked)? != folder { fail refuse(.Conflict, "Memory session moved") }
+    if enabled(settings)? { .Some(move out) } else { .None }
+}

@@ -5,7 +5,7 @@ namespace cn.server
 pub layer Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemStdio,
     std.sys.Random.Live, std.sys.Dns.Live, std.sys.TlsRoots.Live, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited,
-    http.Client.Live, cn.server.fs_util.Native
+    http.Client.Live, cn.server.fs_util.Native, cn.server.memory.Native
 }
 
 pub const VERSION: str = "0.0.0-blood"
@@ -15,6 +15,12 @@ pub struct Launch {
     pub port: u16 = 0
     /// The folder of `config.yaml` and `state.yaml`.
     pub data: str = ""
+    /// The server's environment, for the processes areas start.
+    pub environment: Vec<(str, str)> = []
+    /// `--config` or `CLI_CONFIG` as given; empty uses `data`.
+    pub config: str = ""
+    /// The user's home folder.
+    pub home: str = ""
     pub root: str = ""
     pub hostname: str = ""
     pub start_id: str = ""

@@ -1,0 +1,3 @@
+- Saved settings are not broadcast (`storage.configChanged`, `storage.stateChanged`): `App` has no event hub. `change_event` builds the payload; the Rust side effects of a `ui` or `server` write (search cache, wake lock, release feed, memory instruction entry, OpenCode binary adoption, preview owner reconciliation) wait for their areas.
+- Device tabs of paired devices are hidden and never renamed `deviceName`: there is no device registry yet.
+- `/api/config-files*` is not routed: the folder comes from OpenCode's `/api/path`, which needs the OpenCode client. `save_current` and `live_target` are ready.

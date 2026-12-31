@@ -1,0 +1,147 @@
+/// `GET`/`PUT /api/workspaces/:id/websearch-settings`. Not routed yet: it needs the OpenCode client
+/// and workspace ownership behind `subagent_depth.Host`.
+namespace cn.server.opencode_settings
+
+priv const INVALID: str = "Invalid web search settings request"
+
+pub enum Provider {
+    Named(str)
+    Disabled
+    Inherit
+}
+
+pub struct Change {
+    pub directory: str,
+    pub project: bool,
+    pub provider: Provider,
+}
+
+priv fn has_control(value: str) -> bool {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b <= 0x1f || b == 0x7f { return true }
+    }
+    false
+}
+
+/// `{ location: { directory }, scope, provider }`, strictly.
+pub fn parse_change(value: std.json.Value) -> Option<Change> {
+    if !value.is_object() || value.len() != 3 { return .None }
+    let location = cn.server.settings.field(value, "location")?
+    if !location.is_object() || location.len() != 1 { return .None }
+    let directory = cn.server.subagent_depth.jsonc.js_trim(cn.server.settings.text_of(location, "directory")?)
+    let units = std.utf16.utf8_to_utf16(directory).len()
+    if units < 1 || units > 32_768 { return .None }
+    let scope = cn.server.settings.text_of(value, "scope")?
+    if scope != "global" && scope != "project" { return .None }
+    let raw = cn.server.settings.field(value, "provider")?
+    let provider: Provider = if raw.is_null() {
+        .Inherit
+    } else if raw.as_bool() == .Some(false) {
+        .Disabled
+    } else {
+        let name = cn.server.settings.text_of(value, "provider")?
+        let length = std.utf16.utf8_to_utf16(name).len()
+        if length < 1 || length > 256 || has_control(name) { return .None }
+        .Named(name)
+    }
+    .Some(Change { directory: directory.clone(), project: scope == "project", provider })
+}
+
+/// A provider keeps the other keys of an existing `websearch` object.
+pub fn edit_websearch(document: cn.server.subagent_depth.document.Document, provider: Provider) -> str
+    fails { cn.server.subagent_depth.document.DocError } {
+    let previous = cn.server.subagent_depth.document.read(document, ["websearch"])?
+    match provider {
+        .Named(name) => {
+            if previous is .Some(found) && found.is_object() {
+                return cn.server.subagent_depth.document.edit_setting(document, ["websearch", "provider"],
+                    .Some(cn.server.settings.jstr(name)))?
+            }
+            let block = cn.server.settings.obj()
+            cn.server.settings.put(mut block, "provider", cn.server.settings.jstr(name))
+            cn.server.subagent_depth.document.edit_setting(document, ["websearch"], .Some(block))?
+        }
+        .Disabled => cn.server.subagent_depth.document.edit_setting(document, ["websearch"],
+            .Some(cn.server.settings.jbool(false)))?,
+        .Inherit => cn.server.subagent_depth.document.edit_setting(document, ["websearch"], .None)?,
+    }
+}
+
+/// `false`, the provider's name, or null.
+priv fn selection(value: Option<std.json.Value>) -> std.json.Value {
+    let .Some(found) = value else { return .Null }
+    if found.as_bool() == .Some(false) { return cn.server.settings.jbool(false) }
+    if cn.server.settings.text_of(found, "provider") is .Some(name) { return cn.server.settings.jstr(name) }
+    .Null
+}
+
+priv fn scope_view(target: cn.server.subagent_depth.Target) -> std.json.Value
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    let raw: Option<std.json.Value> = try {
+        let document = cn.server.subagent_depth.fs.load(target.io)?
+        cn.server.subagent_depth.document.read(document, ["websearch"])?
+    } catch {
+        _ => fail cn.server.subagent_depth.Fail.Generic
+    }
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "scope", cn.server.settings.jstr(if target.project { "project" } else { "global" }))
+    cn.server.settings.put(mut out, "path", cn.server.settings.jstr(target.path))
+    cn.server.settings.put(mut out, "selection", selection(raw))
+    out
+}
+
+pub fn read_websearch(id: str, directory: str) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    let snapshot = read_context(id, directory)?
+    let effective: std.json.Value = .Null
+    for entry in snapshot.entries {
+        if !cn.server.subagent_depth.rules.is_type(entry, "document") { continue }
+        let info = cn.server.settings.at(entry, "info")
+        if !info.is_object() { fail cn.server.subagent_depth.Fail.Generic }
+        if cn.server.settings.field(info, "websearch") is .Some(value) { effective = selection(.Some(value)) }
+    }
+    let scopes: Vec<std.json.Value> = []
+    for target in snapshot.targets { scopes.push(scope_view(target)?) }
+    let location = cn.server.settings.obj()
+    cn.server.settings.put(mut location, "directory", cn.server.settings.jstr(snapshot.location))
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "location", location)
+    cn.server.settings.put(mut out, "effective", effective)
+    cn.server.settings.put(mut out, "scopes", cn.server.settings.jlist(scopes))
+    out
+}
+
+priv fn error_answer(status: u64, message: str) -> cn.server.usage.Answer {
+    let body = cn.server.settings.obj()
+    cn.server.settings.put(mut body, "error", cn.server.settings.jstr(message))
+    cn.server.usage.Answer { status, body }
+}
+
+priv fn failure(e: cn.server.subagent_depth.Fail) -> cn.server.usage.Answer {
+    match e {
+        .Status(status, message) => error_answer(status, message),
+        .Generic => error_answer(503, "Web search settings unavailable"),
+    }
+}
+
+/// `GET`, with the raw query string.
+pub fn get(id: str, raw: str) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native } {
+    let .Some(directory) = cn.server.subagent_depth.query_directory(raw) else { return error_answer(400, INVALID) }
+    try { cn.server.usage.Answer { status: 200, body: read_websearch(id, directory)? } } catch { e => failure(e) }
+}
+
+/// `PUT`, with a body the HTTP layer accepted as JSON.
+pub fn put(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, body: std.json.Value)
+    -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } {
+    let .Some(change) = parse_change(body) else { return error_answer(400, INVALID) }
+    try {
+        edit_config(fence, id, change.directory, change.project,
+            { document => try edit_websearch(document, change.provider) })?
+        cn.server.usage.Answer { status: 204, body: .Null }
+    } catch {
+        e => failure(e)
+    }
+}

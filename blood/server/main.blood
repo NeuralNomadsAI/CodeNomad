@@ -11,6 +11,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         if args[i] == "--http-port" && i + 1 < args.len() { port = std.num.parse_u16(args[i + 1]) ?? 0 }
         if args[i] == "--dangerously-skip-auth" { open = true }
     }
+    let config = std.sys.Env.var("CLI_CONFIG") ?? ""
+    for i in 0..args.len() {
+        if args[i] == "--config" && i + 1 < args.len() { config = args[i + 1].clone() }
+    }
+    let home = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+    let environment = cn.server.git_exec.environment_snapshot()
     if !open {
         std.sys.Stdio.eprintln("Sign-in is not ported yet: this server only starts with --dangerously-skip-auth")
         return 2
@@ -23,14 +29,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         scratch: cn.updater.temp_root(),
         env: cn.server.git_exec.environment_snapshot(),
     }
-    provide { Machine } { start(port, hostname, releases) }
+    provide { Machine } { start(port, hostname, config, home, environment, releases) }
 }
 
-fn start(port: u16, hostname: str, releases: Launch) -> u8 needs { Machine } {
+fn start(port: u16, hostname: str, config: str, home: str, move environment: Vec<(str, str)>, releases: Launch) -> u8
+    needs { Machine } {
     let listener = listen_local(port) catch { e => { std.sys.Stdio.eprintln("$e"); return 1 } }
+    let root = std.sys.Fs.resolve(".") ?? ""
     let launch = Launch {
-        port: std.sys.Net.local_port(listener) ?? 0, hostname: hostname.clone(),
-        root: std.sys.Fs.resolve(".") ?? "", start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(),
+        port: std.sys.Net.local_port(listener) ?? 0, hostname: hostname.clone(), config: config.clone(), home: home.clone(),
+        data: cn.server.settings.Location.resolve(config, home, root).base.clone(), environment: environment.clone(),
+        root: root.clone(), start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
         curl: releases.curl.clone(), scratch: releases.scratch.clone(), env: releases.env.clone(),
     }

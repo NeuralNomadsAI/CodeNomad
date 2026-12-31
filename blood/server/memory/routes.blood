@@ -1,0 +1,79 @@
+/// `/api/memory` and `/api/memory/settings`.
+namespace cn.server.memory
+
+/// Until workspace ownership is ported, no project folder is authorized: global memory only.
+pub layer NoProjects: Projects {
+    fn ui_folder(context: std.json.Value) -> Result<str, MemoryError> { .Err(refuse(.Invalid, "Project is unavailable")) }
+    fn session_folder(session: str) -> Result<str, MemoryError> {
+        .Err(refuse(.Unreadable, "Memory session is unavailable"))
+    }
+}
+
+priv fn reply(mut ex: cn.server.Ex, outcome: Result<std.json.Value, MemoryError>) needs { cn.server.Machine } {
+    // A caller whose session ended gets no answer; a paired browser must not cache memory.
+    if !ex.live() { return }
+    if ex.channel is .Some(_) { ex.set("cache-control", "no-store") }
+    match outcome {
+        .Ok(value) => ex.json(200, value.encode()),
+        .Err(e) => ex.json(e.code.status(), error_body(e).encode()),
+    }
+}
+
+priv fn store_of(app: cn.server.App) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
+    Store.new(app.settings.location.base, git_environment(app.launch.environment.clone()))
+}
+
+priv fn enabled_body(flag: bool) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "enabled", cn.server.settings.jbool(flag))
+    out
+}
+
+priv fn wanted_flag(body: cn.server.settings.Body) -> Option<bool> {
+    let .Json(value) = body else { return .None }
+    if !value.is_object() || value.len() != 1 { return .None }
+    let .Some(flag) = cn.server.settings.field(value, "enabled") else { return .None }
+    flag.as_bool()
+}
+
+priv fn request_of(body: cn.server.settings.Body) -> Option<(std.json.Value, Option<std.json.Value>)> {
+    let .Json(value) = body else { return .None }
+    if !value.is_object() { return .None }
+    for key in cn.server.settings.keys_of(value) {
+        if key != "operation" && key != "context" { return .None }
+    }
+    let operation = cn.server.settings.field(value, "operation")?
+    if parse_operation(operation) is .None { return .None }
+    let context = cn.server.settings.field(value, "context")
+    if context is .Some(found) && !valid_context(found) { return .None }
+    .Some((operation, context))
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/memory/settings") {
+        let outcome: Result<std.json.Value, MemoryError> = try { enabled_body(enabled(app.settings)?) }
+        reply(mut ex, outcome)
+        return true
+    }
+    if ex.on(.Put, "/api/memory/settings") {
+        let body = cn.server.settings.request_body(mut ex, 1_048_576)?
+        let outcome: Result<std.json.Value, MemoryError> = try {
+            let .Some(flag) = wanted_flag(body) else { fail refuse(.Invalid, "Invalid memory preference") }
+            enabled_body(set_enabled(app.settings, store_of(app), flag, { => !ex.live() })?)
+        }
+        reply(mut ex, outcome)
+        return true
+    }
+    if ex.on(.Post, "/api/memory") {
+        let body = cn.server.settings.request_body(mut ex, 32_768)?
+        let outcome: Result<std.json.Value, MemoryError> = try {
+            let .Some((operation, context)) = request_of(body) else { fail refuse(.Invalid, "Invalid memory request") }
+            let call = Call { settings: app.settings.clone(), store: store_of(app), target: .Ui(context) }
+            let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
+            provide { NoProjects } { call.execute_ui(operation, now, { => !ex.live() })? }
+        }
+        reply(mut ex, outcome)
+        return true
+    }
+    false
+}

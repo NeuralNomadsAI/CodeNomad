@@ -1,0 +1,53 @@
+namespace cn.server.opencode_settings
+
+/// OpenCode reporting `config` for the one owned folder `root`.
+priv layer OneWorkspace(root: str, config: str): cn.server.subagent_depth.Host {
+    fn ready(id: str) -> bool { id == "w" }
+    fn exists(id: str) -> bool { id == "w" }
+    fn owned(id: str, directory: str) -> Option<str> { if directory == root { .Some(root.clone()) } else { .None } }
+    fn checkout(id: str, location: str) -> Option<str> { .Some(location.clone()) }
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value> { .Some(cn.server.settings.json(config)) }
+}
+
+priv fn change(directory: str, scope: str, provider: str) -> std.json.Value {
+    cn.server.settings.json("{\"location\":{\"directory\":${std.json.encode(directory)}},\"scope\":\"$scope\",\"provider\":$provider}")
+}
+
+test "a web search choice edits one scope and keeps what else the file says" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("websearch")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?
+        let global = std.path.join(base, "global")
+        let project = std.path.join(base, "project")
+        std.sys.Fs.make_dir_all(global)?
+        std.sys.Fs.make_dir_all(project)?
+        let file = std.path.join(global, "opencode.jsonc")
+        std.sys.write_text(file, "{\n  // keep me\n  \"websearch\": { \"provider\": \"alpha\", \"future\": 42 }\n}\n")?
+        let config = "[{\"type\":\"directory\",\"path\":${std.json.encode(global)}},{\"type\":\"document\",\"path\":${std.json.encode(file)},\"info\":{\"websearch\":{\"provider\":\"alpha\"}}}]"
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        provide { OneWorkspace(project, config) } {
+            let before = get("w", "directory=${encoded(project)}")
+            assert before.status == 200
+            assert before.body.encode().contains("\"effective\":\"alpha\"")
+            assert put(fence, "w", change(project, "global", "\"beta\"")).status == 204
+            let text = std.sys.Fs.read_text(file)?
+            assert text.contains("// keep me") && text.contains("\"beta\"") && text.contains("42")
+            assert put(fence, "w", change(project, "project", "false")).status == 204
+            let local = std.path.join(std.path.join(project, ".opencode"), "opencode.jsonc")
+            assert std.sys.Fs.read_text(local)?.contains("\"websearch\": false")
+            assert put(fence, "w", change(project, "project", "null")).status == 204
+            assert !std.sys.Fs.read_text(local)?.contains("websearch")
+            assert put(fence, "w", change(project, "other", "null")).status == 400
+            assert put(fence, "w", change(global, "project", "null")).status == 403
+            assert put(fence, "x", change(project, "project", "null")).status == 404
+        }
+    }
+}
+
+priv fn encoded(value: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, value)
+    out
+}

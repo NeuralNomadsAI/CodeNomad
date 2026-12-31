@@ -1,0 +1,108 @@
+/// The raw editor of OpenCode's global `opencode.json(c)`: only the two listed files are reachable.
+/// The folder comes from OpenCode, which the routes do not reach yet.
+namespace cn.server.settings
+
+priv const MAX_FILE_BYTES: u64 = 4_194_304
+
+pub struct ConfigFile {
+    pub id: str,
+    pub label: str,
+    pub name: str,
+    pub language: str,
+}
+
+pub fn config_files() -> Vec<ConfigFile> {
+    [
+        ConfigFile { id: "opencode-global-config", label: "OpenCode Global Config", name: "opencode.json", language: "json" },
+        ConfigFile {
+            id: "opencode-global-config-jsonc", label: "OpenCode Global Config (JSONC)", name: "opencode.jsonc",
+            language: "jsonc",
+        },
+    ]
+}
+
+/// Why a save did not happen, with the route's status.
+pub enum SaveError {
+    /// The file is not the one that was opened.
+    Changed
+    /// The write began and may be incomplete.
+    Partial
+    Failed(str)
+}
+
+/// The file a save writes: through links, or the path itself while its folder does not exist yet.
+pub fn live_target(target: str) -> str needs { cn.server.git_exec.Machine } fails { SaveError } {
+    try {
+        cn.server.fs_util.links.write_target(target, true, false)?
+    } catch {
+        cn.server.fs_util.Refusal { message, .. } => {
+            let parent = std.path.parent_in(std.path.host_flavor(), target) ?? ""
+            // Separators as the resolved path will have them, so the version stays the same once it exists.
+            if !(std.sys.Fs.exists(parent) ?? true) { return std.path.normalize_in(std.path.host_flavor(), target) }
+            fail .Failed(message.clone())
+        }
+    }
+}
+
+/// The content of a regular file; `.None` when nothing stands there.
+pub fn read_current(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { SaveError } {
+    try {
+        let stat = std.sys.Fs.stat(path)?
+        if !(stat.kind is .File) { fail .Failed("OpenCode configuration target is not a regular file") }
+        if stat.len > MAX_FILE_BYTES { fail .Failed("OpenCode configuration file is too large") }
+        .Some(std.sys.Fs.read(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail .Failed("OpenCode configuration cannot be read")
+        }
+        _ => ?
+    }
+}
+
+/// The revision a save must name: the path, whether the file exists and its bytes.
+pub fn file_version(path: str, contents: Option<Vec<u8>>) -> str {
+    let data = std.bytes.Bytes.new()
+    data.push_str(path)
+    data.push_bytes([0u8, if contents is .Some(_) { 1u8 } else { 0u8 }])
+    if contents is .Some(bytes) { data.push_bytes(bytes) }
+    std.enc.hex_32(std.crypto.sha256(data.view_of()))
+}
+
+/// Writes in place, so links and permissions of the file survive.
+priv fn write_current(path: str, exists: bool, contents: str) needs { std.sys.Fs } fails { SaveError } {
+    let fd = try {
+        if !exists {
+            std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), path) ?? "")?
+        }
+        open_private(path, if exists { std.sys.OpenHow.WriteOnlyNoFollow } else { std.sys.OpenHow.CreateNew })?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .Exists || (exists && kind is .NotFound) { fail .Changed }
+            fail .Failed("OpenCode configuration cannot be opened")
+        }
+    }
+    defer std.sys.Fs.close(move fd) ?? ()
+    try {
+        std.sys.Fs.write_all(fd, contents)?
+        std.sys.Fs.truncate(fd, contents.len())?
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch {
+        std.sys.IoError { .. } => fail .Partial
+    }
+}
+
+/// Saves while the file still has the `expected` version; answers the new one. The caller keeps
+/// Config Files saves from overlapping.
+pub fn save_current(target: str, expected: Option<str>, contents: str) -> str
+    needs { cn.server.git_exec.Machine } fails { SaveError } {
+    let live = live_target(target)?
+    let previous = read_current(live)?
+    if expected is .Some(wanted) {
+        if file_version(live, previous) != wanted { fail .Changed }
+    }
+    // Reopens the live name right after checking its version; external editors can still race this.
+    write_current(live, previous is .Some(_), contents)?
+    let saved = if previous is .Some(_) { live } else { try { live_target(live)? } catch { _ => fail .Partial } }
+    file_version(saved, .Some(std.bytes.of_str(contents)))
+}

@@ -1,0 +1,270 @@
+/// The project namespace: SHA-256 of `remote:<host/path>` (origin, else the first sorted remote) or
+/// of `local:<physical shared repository root or folder>`.
+namespace cn.server.memory
+
+priv fn identity(source: str, value: str) -> str {
+    let text = "$source:$value"
+    std.enc.hex_32(std.crypto.sha256(text))
+}
+
+/// JS `encodeURIComponent`.
+pub fn encode_component(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.'
+            || b == '!' || b == '~' || b == '*' || b == '\'' || b == '(' || b == ')' {
+            out.push_bytes([b])
+        } else {
+            out.push_str("%")
+            out.push_bytes(["0123456789ABCDEF".byte((b >> 4).to_u64()), "0123456789ABCDEF".byte((b & 15).to_u64())])
+        }
+    }
+    out.into_str_lossy()
+}
+
+priv fn has_scheme(s: str) -> bool {
+    let at = s.find("://") ?? return false
+    let head = "${s[0..at]}"
+    let scheme = std.text.ascii_lower_str(head)
+    scheme == "http" || scheme == "https" || scheme == "ssh" || scheme == "git"
+}
+
+/// The port as written, without leading zeros: identity keeps the written authority.
+priv fn written_port(url: str) -> str {
+    let parts: Vec<str> = []
+    for part in url.split("/") { parts.push("$part") }
+    if parts.len() < 3 { return "" }
+    let authority = parts[2].clone()
+    for piece in parts[2].split("@") { authority = "$piece" }
+    let pieces: Vec<str> = []
+    for piece in authority.split(":") { pieces.push("$piece") }
+    if pieces.len() < 2 { return "" }
+    let port = pieces[pieces.len() - 1].clone()
+    if port.is_empty() { return "" }
+    for i in 0..port.len() {
+        let b = port.byte(i)
+        if b < '0' || b > '9' { return "" }
+    }
+    let start: u64 = 0
+    while start < port.len() && port.byte(start) == '0' { start += 1 }
+    if start == port.len() { "0" } else { "${port[start..port.len()]}" }
+}
+
+priv fn has_separator(text: str) -> bool {
+    for c in text.chars() {
+        let u: u32 = c
+        if u == '/' || cn.server.settings.js_space(u) { return true }
+    }
+    false
+}
+
+/// `host:path`, or `.None`.
+priv fn scp_tail(rest: str) -> Option<(str, str)> {
+    let at = rest.find(":") ?? return .None
+    let host = "${rest[0..at]}"
+    let path = "${rest[at + 1..rest.len()]}"
+    if host.is_empty() || has_separator(host) || path.is_empty() || path.starts_with("/") { return .None }
+    for c in path.chars() {
+        let u: u32 = c
+        if u == '\n' || u == '\r' || u == 0x2028 || u == 0x2029 { return .None }
+    }
+    .Some((host, path))
+}
+
+/// The host and path of an scp-like address, after an optional `user@`.
+pub fn parse_scp(trimmed: str) -> Option<(str, str)> {
+    let at = trimmed.find("@") ?? trimmed.len()
+    if at < trimmed.len() {
+        let user = "${trimmed[0..at]}"
+        if !user.is_empty() && !has_separator(user) {
+            let rest = "${trimmed[at + 1..trimmed.len()]}"
+            if scp_tail(rest) is .Some(found) { return .Some(found) }
+        }
+    }
+    scp_tail(trimmed)
+}
+
+priv fn alphanumeric(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= '0' && b <= '9' }
+
+priv fn valid_hostname(host: str) -> bool {
+    if host.is_empty() { return false }
+    for label in host.split(".") {
+        if label.is_empty() || !alphanumeric(label.byte(0)) || !alphanumeric(label.byte(label.len() - 1)) { return false }
+        for i in 0..label.len() {
+            let b = label.byte(i)
+            if !alphanumeric(b) && b != '-' { return false }
+        }
+    }
+    true
+}
+
+priv fn decode_part(part: str) -> Option<str> {
+    let out = ""
+    try { std.enc.push_percent_decode(mut out, part)? } catch { _ => return .None }
+    .Some(out)
+}
+
+/// `parseRepositoryRemoteUrl(url)`: `host[:port]/path`.
+pub fn normalize_remote(url: str) -> Option<str> {
+    let trimmed = cn.server.settings.js_trim(url)
+    let host = ""
+    let port = ""
+    let raw = ""
+    // A bracketed host was already read as an IPv6 address by the URL parser.
+    let parsed_url = false
+    if has_scheme(trimmed) {
+        let parsed = try { std.url.parse(trimmed)? } catch { _ => return .None }
+        host = std.text.lower(parsed.host)
+        port = written_port(trimmed)
+        raw = "${parsed.path}"
+        parsed_url = true
+    } else {
+        let .Some((found, path)) = parse_scp(trimmed) else { return .None }
+        if found.len() == 1 && alphanumeric(std.text.ascii_lower_str(found).byte(0)) && !(found.byte(0) >= '0' && found.byte(0) <= '9') {
+            return .None
+        }
+        host = std.text.lower(found)
+        raw = path
+    }
+    let bracketed = parsed_url && host.starts_with("[") && host.ends_with("]")
+    if host.is_empty() || !bracketed && !valid_hostname(host) { return .None }
+    if port.len() > 5 || raw.is_empty() { return .None }
+    let out = host.clone()
+    if !port.is_empty() {
+        out.push(":")
+        out.push(port)
+    }
+    let start: u64 = 0
+    let end = raw.len()
+    while start < end && raw.byte(start) == '/' { start += 1 }
+    while end > start && raw.byte(end - 1) == '/' { end -= 1 }
+    let parts: Vec<str> = []
+    let inner: str = "${raw[start..end]}"
+    for part in inner.split("/") { parts.push("$part") }
+    for i in 0..parts.len() {
+        let .Some(decoded) = decode_part(parts[i]) else { return .None }
+        if i + 1 == parts.len() && std.text.ascii_lower_str(decoded).ends_with(".git") {
+            decoded = "${decoded[0..decoded.len() - 4]}"
+        }
+        let dots = true
+        for k in 0..decoded.len() {
+            let b = decoded.byte(k)
+            if b <= 0x1f || b == 0x7f || b == '/' || b == '\\' { return .None }
+            if b != '.' { dots = false }
+        }
+        if dots { return .None }
+        out.push("/")
+        out.push(encode_component(decoded))
+    }
+    .Some(out)
+}
+
+priv fn control_free(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b <= 0x1f || b == 0x7f { return false }
+    }
+    true
+}
+
+pub fn is_not_repository(stderr: str) -> bool {
+    for line in stderr.split("\n") {
+        let prefix = "fatal: not a git repository (or any "
+        if !line.starts_with(prefix) { continue }
+        let rest = "${line[prefix.len()..line.len()]}"
+        if rest.starts_with("of the parent directories") || rest.starts_with("parent up to mount point") { return true }
+    }
+    false
+}
+
+priv enum GitRead {
+    Ok(str)
+    NotRepository
+    Failed
+}
+
+priv fn read_git(environment: Vec<str>, directory: str, args: Vec<str>) -> GitRead needs { std.sys.Process } fails { MemoryError } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, directory)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let environment = environment.clone()
+    environment.retain({ pair => !pair.starts_with("LC_ALL=") && !pair.starts_with("LANGUAGE=") })
+    environment.push("LC_ALL=C")
+    environment.push("LANGUAGE=C")
+    cmd.env = .Some(environment)
+    std.sys.timeout(mut cmd, 10_000_000_000)
+    let out = try { std.sys.run_bytes(cmd, 1_048_576)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { fail refuse(.GitUnavailable, "Memory project Git is unavailable") }
+            return .Failed
+        }
+    }
+    if out.truncated || out.timed_out { return .Failed }
+    match out.status {
+        .Code { code } => {
+            if code == 128 && is_not_repository(std.text.from_utf8_lossy(out.stderr.clone())) { return .NotRepository }
+            if code != 0 { return .Failed }
+        }
+        _ => return .Failed,
+    }
+    let text = std.text.from_utf8_lossy(out.stdout.clone())
+    // One trailing line break is dropped.
+    if text.ends_with("\n") {
+        text = "${text[0..text.len() - 1]}"
+        if text.ends_with("\r") { text = "${text[0..text.len() - 1]}" }
+    }
+    .Ok(text)
+}
+
+/// The identity of a folder outside Git, or of a repository without a usable remote.
+priv fn local_identity(value: str, anchor: Option<str>) -> str needs { std.sys.Fs, cn.server.fs_util.Native } fails { MemoryError } {
+    let resolved = try { cn.server.fs_util.canonicalize(value)? }
+        catch { _ => fail refuse(.Unreadable, "Cannot resolve memory project") }
+    if anchor is .Some(base) && !cn.server.fs_util.admits_canonical("", base, resolved) {
+        fail refuse(.Unreadable, "Invalid memory repository path")
+    }
+    if !cn.server.settings.is_absolute(resolved) || !control_free(resolved) {
+        fail refuse(.Unreadable, "Invalid memory project path")
+    }
+    identity("local", if std.os.windows() { std.text.lower(resolved) } else { resolved.clone() })
+}
+
+/// `resolveMemoryProjectIdentity({ directory })`: the namespace hash.
+pub fn project_identity(environment: Vec<str>, directory: str) -> str
+    needs { std.sys.Fs, std.sys.Process, cn.server.fs_util.Native } fails { MemoryError } {
+    if directory.is_empty() || !control_free(directory) || !cn.server.settings.is_absolute(directory) {
+        fail refuse(.Invalid, "Invalid memory project directory")
+    }
+    let unreadable = refuse(.Unreadable, "Cannot resolve memory project")
+    let common = match read_git(environment, directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"])? {
+        .Ok(found) => cn.server.fs_util.normalize_git_output(found),
+        .NotRepository => return local_identity(directory, .None)?,
+        .Failed => fail unreadable,
+    }
+    if !cn.server.settings.is_absolute(common) || !control_free(common)
+        || !cn.server.fs_util.admits_for("", directory, common) {
+        fail refuse(.Unreadable, "Invalid memory repository path")
+    }
+    let .Ok(listed) = read_git(environment, directory, ["remote"])? else { fail refuse(.Unreadable, "Cannot resolve memory project") }
+    let names: Vec<str> = []
+    for line in listed.split("\n") {
+        let name = if line.ends_with("\r") { "${line[0..line.len() - 1]}" } else { "$line" }
+        if !name.is_empty() { names.push(name) }
+    }
+    names.sort_by { a, b => utf16_cmp(a, b) }
+    let chosen: Option<str> = if names.contains("origin") { .Some("origin") }
+        else if names.is_empty() { .None } else { .Some(names[0].clone()) }
+    if chosen is .Some(name) {
+        let .Ok(url) = read_git(environment, directory, ["remote", "get-url", "--", name])? else {
+            fail refuse(.Unreadable, "Cannot resolve memory project")
+        }
+        if normalize_remote(url) is .Some(normalized) { return identity("remote", normalized) }
+    }
+    // The shared repository, whichever linked checkout is active.
+    let flavor = std.path.host_flavor()
+    let base = std.path.file_name_in(flavor, common) ?? ""
+    let root: str = if base == ".git" { std.path.parent_in(flavor, common) ?? common.clone() } else { common.clone() }
+    local_identity(root, .Some(directory.clone()))?
+}

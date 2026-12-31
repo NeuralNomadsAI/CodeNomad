@@ -1,0 +1,22 @@
+/// What a committed write tells clients. Nothing broadcasts it yet: `App` has no event hub.
+namespace cn.server.settings
+
+/// The `storage.configChanged` or `storage.stateChanged` event of a saved owner: no secrets, and no
+/// content for the state owners that name sessions.
+pub fn change_event(kind: Kind, name: str, value: std.json.Value) -> std.json.Value {
+    let event = obj()
+    let shown = if kind == .Config {
+        let public = sanitized(name, value)
+        // Memory clients follow `memory.changed`.
+        if name == "server" && public.is_object() { remove(mut public, "memoryEnabled") }
+        public
+    } else if name == "sessionFavorites" || name == "sessionPermissionBlocks" {
+        obj()
+    } else {
+        value.clone()
+    }
+    put(mut event, "type", jstr(if kind == .Config { "storage.configChanged" } else { "storage.stateChanged" }))
+    put(mut event, "owner", jstr(name))
+    put(mut event, "value", shown)
+    event
+}

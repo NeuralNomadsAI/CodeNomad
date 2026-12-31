@@ -1,0 +1,88 @@
+namespace cn.server.settings
+
+priv fn send(app: cn.server.App, method: str, target: str, headers: [(str, str)], body: str) -> cn.server.Answer
+    needs { cn.server.Machine } {
+    let all: Vec<(str, str)> = [("content-type", "application/json")]
+    for h in headers { all.push((h.0.clone(), h.1.clone())) }
+    cn.server.call(app, method, target, all, body)
+}
+
+test "config owners are patched, sanitized and guarded over the routes" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("settings-routes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let app = cn.server.App.new(.{ data: std.r#test.TempDir.path(temp).clone() })
+        defer app.close()
+        let saved = send(app, "PATCH", "/api/storage/config/server", [],
+            r#"{"speech":{"apiKey":"sk-secret"},"listeningMode":"local","unknownKey":1}"#)
+        assert saved.status == 200
+        assert !saved.body.contains("sk-secret")
+        let read = send(app, "GET", "/api/storage/config/server?authoritative=1", [], "")
+        assert read.status == 200 && !read.body.contains("sk-secret") && read.body.contains("\"unknownKey\":1")
+        assert send(app, "GET", "/api/storage/config/ui", [], "").body == "{}"
+        assert send(app, "GET", "/api/storage/config/other", [], "").status == 501
+        let mode = send(app, "PATCH", "/api/storage/config/ui?conditional=nope", [], "{}")
+        assert mode.status == 400 && mode.body.contains("Unknown conditional patch mode")
+        assert send(app, "PATCH", "/api/storage/config/ui", [], "[1]").status == 400
+        assert send(app, "PATCH", "/api/storage/config/ui", [], "{").status == 400
+        let proto = send(app, "PATCH", "/api/storage/config/ui", [], r#"{"__proto__":{}}"#)
+        assert proto.status == 400
+        let conditional = r#"{"patch":{"settings":{"missionDeleteSessions":true}},"expected":[{"key":"missionDeleteSessions","present":false}]}"#
+        assert send(app, "PATCH", "/api/storage/config/ui?conditional=missions-v1", [], conditional).status == 200
+        assert send(app, "PATCH", "/api/storage/config/ui?conditional=missions-v1", [], conditional).status == 409
+    }
+}
+
+test "state revisions refuse a stale replacement and device tabs stay per writer" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("settings-routes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let app = cn.server.App.new(.{ data: std.r#test.TempDir.path(temp).clone() })
+        defer app.close()
+        let first = send(app, "GET", "/api/storage/state/ui?authoritative=1", [], "")
+        let stamp = first.header("x-codenomad-recent-folders-revision")
+        assert stamp.len() == 64
+        let guard = [("x-codenomad-recent-folders-revision", stamp.clone())]
+        let patch = r#"{"recentFolders":[{"path":"/a","lastAccessed":1}]}"#
+        assert send(app, "PATCH", "/api/storage/state/ui", guard, patch).status == 200
+        let stale = send(app, "PATCH", "/api/storage/state/ui", guard, patch)
+        assert stale.status == 412
+        let unrelated = send(app, "PATCH", "/api/storage/state/ui", guard, "{}")
+        assert unrelated.status == 400
+        // The computer writes its own tabs; a device's entry is not writable from here.
+        assert send(app, "PATCH", "/api/storage/state/ui", [], r#"{"deviceTabs":{"computer":{"windows":{}}}}"#).status == 200
+        assert send(app, "PATCH", "/api/storage/state/ui", [], r#"{"deviceTabs":{"someone":{}}}"#).status == 501
+    }
+}
+
+test "what a write would broadcast carries no secret" {
+    let server = json(r#"{"speech":{"apiKey":"sk-secret"},"memoryEnabled":true}"#)
+    let event = change_event(.Config, "server", server).encode()
+    assert !event.contains("sk-secret") && !event.contains("memoryEnabled") && event.contains("storage.configChanged")
+    assert change_event(.State, "sessionFavorites", json(r#"{"a":1}"#)).encode()
+        == r#"{"type":"storage.stateChanged","owner":"sessionFavorites","value":{}}"#
+}
+
+priv fn outcome_of(outcome: Result<str, SaveError>) -> str {
+    match outcome { .Ok(_) => "saved", .Err(.Changed) => "changed", .Err(.Partial) => "partial", .Err(.Failed(m)) => m.clone() }
+}
+
+test "a config file is saved only over the version that was opened" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("config-files")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let path = std.path.join(std.path.join(base, "missing"), "opencode.json")
+        let live = live_target(path)?
+        let opened = file_version(live, read_current(live)?)
+        let saved = save_current(path, .Some(opened.clone()), "{}")?
+        assert std.sys.Fs.read_text(path)? == "{}"
+        assert outcome_of(try save_current(path, .Some(opened.clone()), "[]")) == "changed"
+        // An external edit, even to undecodable bytes, is not overwritten.
+        std.sys.Fs.write(path, [98u8, 0xffu8])?
+        assert outcome_of(try save_current(path, .Some(saved), "[]")) == "changed"
+        let now = file_version(live, read_current(live)?)
+        let _ = save_current(path, .Some(now), "[1]")?
+        assert std.sys.Fs.read_text(path)? == "[1]"
+    }
+}

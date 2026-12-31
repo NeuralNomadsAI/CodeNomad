@@ -41,7 +41,8 @@ pub fn scope_path(n: Namespace) -> str fails { MemoryError } {
 pub enum Mutation {
     Save(Entry),
     Delete(str),
-    Unchanged,
+    /// Already committed as asked.
+    Unchanged(Entry),
 }
 
 pub struct Store {
@@ -49,15 +50,21 @@ pub struct Store {
     pub directory: str,
     /// This process's generation, as lock owners record it.
     pub own: str,
+    /// What Git commands inherit.
+    pub environment: Vec<str>,
 }
 
-pub fn Store.new(base: str) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
+pub fn Store.new(base: str, environment: Vec<str>) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
     let own = match lookup(std.os.current_pid().to_i64()) {
         .Live(identity) => identity.clone(),
         _ => "memory-self:${try { cn.server.settings.uuid4()? } catch { _ => "unknown" }}",
     }
-    Store { base: base.clone(), directory: std.path.join(base, "memory"), own }
+    Store {
+        base: base.clone(), directory: std.path.join(base, "memory"), own, environment: environment.clone(),
+    }
 }
+
+priv fn Store.repo(s: Store) -> Repo { Repo { directory: s.directory.clone(), environment: s.environment.clone() } }
 
 priv fn unreadable(message: str) -> MemoryError { refuse(.Unreadable, message) }
 
@@ -162,9 +169,9 @@ priv fn Store.scope_dir(s: Store, scope: str) -> str {
 
 /// The entry at `main`, to confirm a retried write.
 pub fn Store.is_committed(s: Store, ns: Namespace, entry: Entry) -> bool
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { MemoryError } {
+    needs { std.sys.Process, std.sys.Fs } fails { MemoryError } {
     let relative = "${scope_path(ns)?}/${entry.id}.md"
-    let .Some(bytes) = committed_file(s.directory, relative, MAX_FILE_BYTES)? else { return false }
+    let .Some(bytes) = committed_file(s.repo(), relative, MAX_FILE_BYTES)? else { return false }
     try { decode_entry(decode_text(bytes)?)? == entry } catch { _ => false }
 }
 
@@ -212,7 +219,7 @@ priv fn Store.drop_journal(s: Store) needs { std.sys.Fs } fails { MemoryError } 
 
 /// Applies a journaled change, commits it and retires the journal. `committed` hears of the commit.
 priv fn Store.finish(s: Store, transaction: str, file: str, content: Option<str>, discard_on_failure: bool,
-    committed: () -> ()) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { MemoryError } {
+    committed: () -> ()) needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { MemoryError } {
     let destination = s.scope_dir(file)
     let failed: Option<MemoryError> = .None
     if content is .Some(text) {
@@ -228,7 +235,7 @@ priv fn Store.finish(s: Store, transaction: str, file: str, content: Option<str>
         if discard_on_failure { s.drop_journal()? }
         fail refuse(e.code, e.message)
     }
-    commit(s.directory, file, transaction)?
+    commit(s.repo(), file, transaction)?
     // Recovery can publish a commit before the current request has its own outcome.
     committed()
     s.drop_journal()?
@@ -240,7 +247,7 @@ priv fn valid_parent(parent: str) -> bool {
 
 /// Rolls a journaled change forward. A malformed journal blocks every read.
 priv fn Store.recover(s: Store, committed: () -> ())
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { MemoryError } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { MemoryError } {
     if !regular_directory(s.directory)? { return }
     let .Some(raw) = read_bounded(s.journal())? else { return }
     let value = std.json.Value.parse(raw) ?? .Null
@@ -272,7 +279,7 @@ priv fn Store.recover(s: Store, committed: () -> ())
         let ok = try { decode_entry(text)?.id == stem } catch { _ => false }
         if !ok { fail refuse(.Malformed, "Invalid memory transaction") }
     }
-    initialize(s.directory)?
+    initialize(s.repo())?
     s.ensure_scope(parent)?
     s.finish(id, file, content, false, committed)?
 }
@@ -280,7 +287,7 @@ priv fn Store.recover(s: Store, committed: () -> ())
 /// Runs `action` under the repository lock, after journal recovery.
 priv fn Store.locked<T>(s: Store, cancelled: () -> bool, committed: () -> (),
     action: (Store, () -> bool, () -> ()) -> Result<T, MemoryError>) -> T
-    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } fails { MemoryError } {
     let guard = acquire(s.directory, s.own, cancelled)?
     let outcome: Result<T, MemoryError> = try {
         if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
@@ -306,7 +313,7 @@ priv fn Store.pristine(s: Store) -> bool needs { std.sys.Fs } fails { MemoryErro
 /// Answers what it decided. `cancelled` is heard up to the publication of the journal.
 pub fn Store.mutate(s: Store, ns: Namespace, cancelled: () -> bool, committed: () -> (),
     decide: (Vec<Entry>) -> Result<Mutation, MemoryError>) -> Mutation
-    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } fails { MemoryError } {
     if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
     let scope = scope_path(ns)?
     try { std.sys.Fs.make_dir_all(s.base)? } catch { _ => fail unreadable("Memory directory is unavailable") }
@@ -316,7 +323,7 @@ pub fn Store.mutate(s: Store, ns: Namespace, cancelled: () -> bool, committed: (
 
 priv fn Store.apply(s: Store, ns: Namespace, scope: str, cancelled: () -> bool, committed: () -> (),
     decide: (Vec<Entry>) -> Result<Mutation, MemoryError>) -> Mutation
-    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { MemoryError } {
     let entries = s.read_scope(ns)?
     let ids: Vec<str> = []
     for i in 0..entries.len() { ids.push(entries[i].id.clone()) }
@@ -329,7 +336,7 @@ priv fn Store.apply(s: Store, ns: Namespace, scope: str, cancelled: () -> bool, 
     let id = ""
     let content: Option<str> = .None
     match mutation {
-        .Unchanged => return move mutation,
+        .Unchanged(_) => return move mutation,
         .Save(entry) => {
             validate(entry, .Invalid)?
             content = .Some(encode_entry(entry)?)
@@ -346,7 +353,7 @@ priv fn Store.apply(s: Store, ns: Namespace, scope: str, cancelled: () -> bool, 
             fail refuse(.Conflict, "Memory entry filename conflicts")
         }
     }
-    initialize(s.directory)?
+    initialize(s.repo())?
     if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
     let file = "$scope/$id.md"
     let transaction = fresh_id()?
@@ -363,9 +370,95 @@ priv fn Store.apply(s: Store, ns: Namespace, scope: str, cancelled: () -> bool, 
     move mutation
 }
 
+/// A scope's entries as the Preferences review them, and whether cleanup could write them.
+pub struct Scoped {
+    pub entries: Vec<Entry>,
+    pub writable: bool,
+}
+
+/// The entries of each readable scope that an agent may see, under one lock and journal check. An
+/// unreadable scope is left out.
+pub fn Store.agent_scopes(s: Store, namespaces: Vec<Namespace>, review: Review, cancelled: () -> bool)
+    -> Vec<(str, Vec<Entry>)>
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let out: Vec<(str, Vec<Entry>)> = []
+    if s.pristine()? {
+        for i in 0..namespaces.len() {
+            if (try scope_path(namespaces[i])) is .Ok(_) { out.push((namespaces[i].key(), [])) }
+        }
+        return out
+    }
+    s.locked(cancelled, { => () }, { store, _, _ =>
+        let found: Vec<(str, Vec<Entry>)> = []
+        for i in 0..namespaces.len() {
+            let read = try store.read_scope(namespaces[i])
+            if read is .Ok(entries) { found.push((namespaces[i].key(), for_agent(review, entries))) }
+        }
+        .Ok(move found)
+    })?
+}
+
+/// Whether the host still lets every part of a commit be written, without changing entries or history.
+priv fn Store.cleanup_writable(s: Store, ns: Namespace, ids: Vec<str>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Random } fails { MemoryError } {
+    if s.pristine()? || !validate_layout(s.directory)? { return false }
+    if symbolic_head(s.repo())? != "refs/heads/main" || head(s.repo())? is .None { return false }
+    let scope = s.scope_dir(scope_path(ns)?)
+    let git = std.path.join(s.directory, ".git")
+    let refs = std.path.join(git, "refs")
+    for directory in [scope.clone(), s.directory.clone(), git.clone(), std.path.join(git, "objects"), refs.clone(),
+        std.path.join(refs, "heads")] {
+        if !regular_directory(directory)? { return false }
+        let probe = std.path.join(directory, ".cleanup.md.${fresh_id()?}.tmp")
+        try {
+            create_new(probe, "")?
+            std.sys.Fs.remove(probe)?
+        } catch {
+            std.sys.IoError { .. } => return false
+        }
+    }
+    let files: Vec<str> = [std.path.join(git, "index")]
+    for id in ids { files.push(std.path.join(scope, "$id.md")) }
+    for file in files {
+        try {
+            let fd = std.sys.Fs.open(file, .ReadWrite)?
+            std.sys.Fs.close(move fd)?
+        } catch {
+            std.sys.IoError { .. } => return false
+        }
+    }
+    true
+}
+
+/// What the Preferences list: every entry, and, when `probe` allows it under the lock and one entry
+/// is safe, whether cleanup could write.
+pub fn Store.for_review(s: Store, ns: Namespace, review: Review, probe: () -> Result<bool, MemoryError>,
+    cancelled: () -> bool) -> Scoped
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let _ = scope_path(ns)?
+    if s.pristine()? { return Scoped { entries: [], writable: false } }
+    s.locked(cancelled, { => () }, { store, _, _ => try store.reviewed_scope(ns, review, probe) })?
+}
+
+priv fn Store.reviewed_scope(s: Store, ns: Namespace, review: Review, probe: () -> Result<bool, MemoryError>) -> Scoped
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { MemoryError } {
+    let entries = s.read_scope(ns)?
+    let allowed = match probe() { .Ok(found) => found, .Err(e) => fail move e }
+    let safe = false
+    let ids: Vec<str> = []
+    for i in 0..entries.len() {
+        ids.push(entries[i].id.clone())
+        if !flagged(review, entries[i]) { safe = true }
+    }
+    let writable = allowed && safe && (try { s.cleanup_writable(ns, ids)? } catch { _ => false })
+    Scoped { entries: move entries, writable }
+}
+
 /// Every stored entry of a scope.
 pub fn Store.entries(s: Store, ns: Namespace, cancelled: () -> bool, committed: () -> ()) -> Vec<Entry>
-    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } fails { MemoryError } {
     let _ = scope_path(ns)?
     if s.pristine()? { return [] }
     s.locked(cancelled, committed, { store, _, _ => try store.read_scope(ns) })?

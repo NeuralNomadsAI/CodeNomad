@@ -1,0 +1,235 @@
+/// `/api/storage/*`: the `config.yaml` owners and `state.yaml`'s `ui`.
+namespace cn.server.settings
+
+priv const SERVER_PROFILES_REVISION: str = "x-codenomad-server-profiles-revision"
+priv const RECENT_FOLDERS_REVISION: str = "x-codenomad-recent-folders-revision"
+
+priv fn refused(f: Failure) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(f.status(), f.message()) }
+
+priv fn no_route() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(501, "Route not implemented in this prototype") }
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/storage/config/:owner") {
+        let authoritative = ex.field("authoritative") == .Some("1")
+        let found = try { read_config(app.settings, ex.params[0], authoritative)? }
+            catch { e => fail refused(e) }
+        let .Some(value) = found else { fail no_route() }
+        ex.json(200, value.encode())
+        return true
+    }
+    if ex.on(.Patch, "/api/storage/config/:owner") {
+        let body = request_body(mut ex, cn.server.BODY)?
+        let saved = try {
+            patch_config(app.settings, ex.params[0], conditional_modes(ex.query), body, ex.channel is .Some(_))?
+        } catch { e => fail refused(e) }
+        ex.json(200, saved.encode())
+        return true
+    }
+    if ex.on(.Get, "/api/storage/state/ui") {
+        let authoritative = ex.field("authoritative") == .Some("1")
+        let doc = try { read_state(app.settings, authoritative)? } catch { e => fail refused(e) }
+        if authoritative {
+            ex.set(SERVER_PROFILES_REVISION, state_revision(field(doc, "remoteServers")))
+            ex.set(RECENT_FOLDERS_REVISION, state_revision(field(doc, "recentFolders")))
+        }
+        visible_tabs(mut doc, device_of(ex.caller), { _ => .None })
+        ex.json(200, doc.encode())
+        return true
+    }
+    if ex.on(.Patch, "/api/storage/state/ui") {
+        let body = request_body(mut ex, 1_048_576)?
+        let request = StatePatch {
+            body, caller: device_of(ex.caller), remote: ex.channel is .Some(_), profiles_allowed: ex.live(),
+            expected: header_values(ex.headers, SERVER_PROFILES_REVISION),
+            recent: header_values(ex.headers, RECENT_FOLDERS_REVISION),
+            now_ms: std.sys.Clock.wall().ns.to_u64() / 1_000_000,
+        }
+        let saved = try { patch_state(app.settings, request)? } catch { e => fail refused(e) }
+        let .Some(saved) = saved else { fail no_route() }
+        ex.json(200, saved.encode())
+        return true
+    }
+    false
+}
+
+priv fn device_of(caller: cn.server.Caller) -> Option<str> {
+    match caller { .Device { id, .. } => .Some(id.clone()), _ => .None }
+}
+
+priv fn header_values(headers: Vec<(str, str)>, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in headers {
+        if h.0 == name { out.push(h.1.clone()) }
+    }
+    out
+}
+
+priv fn conditional_modes(query: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in query.split("&") {
+        if part.starts_with("conditional=") { out.push("${part[12..part.len()]}") }
+    }
+    out
+}
+
+/// `.None` when the owner has no read route.
+pub fn read_config(s: Settings, name: str, authoritative: bool) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    if name == "ui" { return .Some(s.raw_config_owner("ui")?) }
+    if name != "server" { return .None }
+    let server = if authoritative { normalize_server(s.raw_config_owner("server")?) }
+        else { s.owner(.Config, "server") }
+    .Some(sanitized("server", server))
+}
+
+priv fn refusal_of(move check: Result<(), Failure>) -> Option<Failure> {
+    match move check { .Ok(_) => .None, .Err(e) => .Some(move e) }
+}
+
+priv fn check_config(name: str, remote: bool, before: std.json.Value, after: std.json.Value) -> Option<Failure> {
+    let outcome: Result<(), Failure> = try {
+        if remote { check_host_only(before, after)? }
+        if name == "ui" { check_conversation_default(before, after)? }
+    }
+    refusal_of(move outcome)
+}
+
+/// `PATCH /api/storage/config/:owner`, or `?conditional=missions-v1` for the Missions preferences.
+/// `remote` requests come through the HTTPS listener and are never local.
+pub fn patch_config(s: Settings, name: str, modes: Vec<str>, body: Body, remote: bool) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let patch = match body {
+        .Absent => obj(),
+        .Json(value) => value.clone(),
+        .Text(text) => jstr(text),
+    }
+    if modes.len() > 1 { fail .Invalid("Unknown conditional patch mode") }
+    let mode = if modes.is_empty() { "" } else { modes[0].clone() }
+    if mode == "missions-v1" {
+        let saved = s.apply_conditional(name, patch,
+            { before, after => if remote { refusal_of(try check_host_only(before, after)) } else { .None } },
+            { _ => () })?
+        return sanitized(name, saved)
+    }
+    if !mode.is_empty() && mode != "atomic-v1" { fail .Invalid("Unknown conditional patch mode") }
+    if patch.is_null() { patch = obj() }
+    if name == "server" { check_voice_conversation_patch(patch)? }
+    let saved = s.patch_checked(.Config, name, patch, { before, after => check_config(name, remote, before, after) },
+        { _ => () })?
+    sanitized(name, saved.value)
+}
+
+priv fn state_revision(value: Option<std.json.Value>) -> str {
+    let text = if value is .Some(v) { v.encode() } else { "" }
+    std.enc.hex_32(std.crypto.sha256(text))
+}
+
+/// What a browser reads of the saved tabs: the computer's, and those of devices still paired.
+pub fn visible_tabs(mut doc: std.json.Value, caller: Option<str>, name_of: (str) -> Option<str>) {
+    let tabs = at(doc, "deviceTabs")
+    if !tabs.is_object() { return }
+    for key in keys_of(tabs) {
+        if key == "computer" { continue }
+        let name = name_of(key)
+        let snapshot = at(tabs, key)
+        if name is .Some(device) && snapshot.is_object() {
+            combine_windows(mut snapshot, caller == .Some(key.clone()))
+            put(mut snapshot, "deviceName", jstr(device))
+            put(mut tabs, key, snapshot)
+        } else {
+            remove(mut tabs, key)
+        }
+    }
+    if caller is .Some(id) {
+        if field(tabs, id) is .Some(own) {
+            remove(mut tabs, id)
+            put(mut tabs, "mobile", own)
+        }
+    }
+    put(mut doc, "deviceTabs", tabs)
+}
+
+pub fn read_state(s: Settings, authoritative: bool) -> std.json.Value needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    if authoritative { s.private_state_owner("ui")? } else { s.owner(.State, "ui") }
+}
+
+/// What a state patch takes from its request.
+pub struct StatePatch {
+    pub body: Body,
+    /// The paired device that writes.
+    pub caller: Option<str>,
+    pub remote: bool,
+    pub profiles_allowed: bool,
+    /// The values of each precondition header.
+    pub expected: Vec<str>,
+    pub recent: Vec<str>,
+    pub now_ms: u64,
+}
+
+/// A device writes its own tabs as `mobile`, the computer as `computer`, one at a time.
+priv fn own_tabs(patch: std.json.Value, caller: Option<str>, remote: bool, now_ms: u64) -> Option<std.json.Value> {
+    let .Some(tabs) = field(patch, "deviceTabs") else { return .Some(patch.clone()) }
+    if !tabs.is_object() || tabs.len() != 1 { return .None }
+    let out = patch.clone()
+    if caller is .Some(id) {
+        let .Some(snapshot) = field(tabs, "mobile") else { return .None }
+        if !snapshot.is_object() || !admit_window(mut snapshot, now_ms) { return .None }
+        remove(mut tabs, "mobile")
+        put(mut tabs, id, snapshot)
+        put(mut out, "deviceTabs", tabs)
+    } else if remote || !has(tabs, "computer") {
+        return .None
+    }
+    .Some(out)
+}
+
+priv fn profile_list(doc: std.json.Value) -> Option<std.json.Value> { field(at(doc, "ui"), "remoteServers") }
+
+/// The saved owner as the caller reads it; `.None` when this write has no route.
+pub fn patch_state(s: Settings, request: StatePatch) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let patch = match request.body {
+        .Absent => obj(),
+        .Json(value) => if value.is_null() { obj() } else { value.clone() },
+        .Text(text) => jstr(text),
+    }
+    let .Some(patch) = own_tabs(patch, request.caller, request.remote, request.now_ms) else { return .None }
+    let allowed = request.profiles_allowed
+    let profiles = has(patch, "remoteServers")
+    if profiles && !allowed { return .None }
+    if !request.expected.is_empty() && (!profiles || request.expected.len() > 1) {
+        fail .Invalid("Invalid server profiles precondition")
+    }
+    if !request.recent.is_empty() && (!has(patch, "recentFolders") || request.recent.len() > 1) {
+        fail .Invalid("Invalid recent folders precondition")
+    }
+    let saved = s.patch_checked(.State, "ui", patch, { before, after =>
+        let current = profile_list(before)
+        let updated = profile_list(after)
+        let changed = !same_opt(current, updated)
+        if changed && !allowed { return .Some(Failure.HostOnly) }
+        if changed && !profile_pins_preserved(current ?? .Null, updated ?? .Null) {
+            return .Some(Failure.ServerProfilesConflict)
+        }
+        if !request.expected.is_empty() && request.expected[0] != state_revision(current) {
+            return .Some(Failure.ServerProfilesConflict)
+        }
+        if !request.recent.is_empty() && request.recent[0] != state_revision(field(at(before, "ui"), "recentFolders")) {
+            return .Some(Failure.RecentFoldersChanged)
+        }
+        .None
+    }, { _ => () })?
+    let value = saved.value.clone()
+    if value.is_object() { visible_tabs(mut value, request.caller, { _ => .None }) }
+    .Some(value)
+}
+
+/// Forgets the saved tabs of a device that is no longer paired.
+pub fn forget_device_tabs(s: Settings, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    if !has(at(s.owner(.State, "ui"), "deviceTabs"), id) { return }
+    let gone = obj()
+    put(mut gone, id, .Null)
+    let patch = obj()
+    put(mut patch, "deviceTabs", gone)
+    let _ = try s.patch(.State, "ui", patch)
+}

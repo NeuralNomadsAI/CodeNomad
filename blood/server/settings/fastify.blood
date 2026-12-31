@@ -1,0 +1,54 @@
+/// Fastify's default body parsers, which the reference routes inherit ahead of their own checks.
+namespace cn.server.settings
+
+pub enum Body {
+    /// No content type and an empty body.
+    Absent
+    Json(std.json.Value)
+    Text(str)
+}
+
+/// secure-json-parse refuses `__proto__` and `constructor.prototype` keys.
+priv fn poisoned(v: std.json.Value) -> bool {
+    if v.is_object() {
+        for key in keys_of(v) {
+            let inner = at(v, key)
+            if key == "__proto__" || key == "constructor" && has(inner, "prototype") || poisoned(inner) { return true }
+        }
+    }
+    if v.is_array() {
+        for item in items_of(v) {
+            if poisoned(item) { return true }
+        }
+    }
+    false
+}
+
+pub fn parse_body(kind: Option<str>, bytes: std.bytes.Bytes) -> Body fails { cn.server.fs_util.Refusal } {
+    let .Some(kind) = kind else {
+        if bytes.is_empty() { return .Absent }
+        fail cn.server.fs_util.refusal(415, "Unsupported Media Type")
+    }
+    let end = kind.find(";") ?? kind.len()
+    let media = std.text.ascii_lower_str(kind[0..end].trim())
+    if media == "application/json" {
+        if bytes.is_empty() {
+            fail cn.server.fs_util.refusal(400, "Body cannot be empty when content-type is set to 'application/json'")
+        }
+        let refused = "Body is not valid JSON but content-type is set to 'application/json'"
+        let skip: u64 = if bytes.len() >= 3 && bytes.view_range(0, 3) == std.bytes.of_str("\u{feff}").view_of() { 3 } else { 0 }
+        let value = std.json.Value.parse_bytes(bytes.view_range(skip, bytes.len())) catch {
+            std.json.Bad { .. } => fail cn.server.fs_util.refusal(400, refused)
+        }
+        if poisoned(value) { fail cn.server.fs_util.refusal(400, refused) }
+        return .Json(value)
+    }
+    if media == "text/plain" { return .Text(std.text.from_utf8_lossy(bytes.view_of())) }
+    fail cn.server.fs_util.refusal(415, "Unsupported Media Type")
+}
+
+pub fn request_body(mut ex: cn.server.Ex, max: u64) -> Body
+    needs { std.sys.Net, std.sys.Poll } fails { cn.server.fs_util.Refusal } {
+    let bytes = ex.body(max)?
+    parse_body(ex.header("content-type"), bytes)?
+}

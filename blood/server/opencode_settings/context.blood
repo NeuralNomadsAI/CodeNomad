@@ -1,0 +1,96 @@
+/// The documents behind a workspace's OpenCode settings panels: an owned Location, its native
+/// configuration and the Global and Project files. Acquisition is the depth editor's.
+namespace cn.server.opencode_settings
+
+priv const MIB: u64 = 1_048_576
+
+pub struct Snapshot {
+    pub location: str,
+    pub entries: Vec<std.json.Value>,
+    pub targets: Vec<cn.server.subagent_depth.Target>,
+}
+
+priv fn refuse(status: u64, message: str) -> cn.server.subagent_depth.Fail { cn.server.subagent_depth.refuse(status, message) }
+
+pub fn read_context(id: str, requested: str) -> Snapshot
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    if !cn.server.subagent_depth.Host.exists(id) { fail refuse(404, "Workspace not found") }
+    let directory = cn.server.subagent_depth.jsonc.js_trim(requested)
+    if directory.is_empty() || directory.contains("\0") { fail refuse(422, "Invalid OpenCode location") }
+    if !cn.server.subagent_depth.Host.ready(id) { fail refuse(503, "OpenCode service is unavailable") }
+    let foreign = "Location is not owned by this workspace"
+    let .Some(location) = cn.server.subagent_depth.Host.owned(id, directory) else { fail refuse(403, foreign) }
+    if cn.server.subagent_depth.Host.owned(id, location).is_none() { fail refuse(403, foreign) }
+    let path = "/api/config?location%5Bdirectory%5D="
+    let query = path.clone()
+    std.url.encode_component(mut query, location)
+    let answer = cn.server.subagent_depth.Host.get(query, 12, 16 * MIB)
+    let unreadable = "Unable to read OpenCode plugin configuration"
+    let .Some(list) = answer else { fail refuse(503, unreadable) }
+    if !list.is_array() { fail refuse(503, unreadable) }
+    let entries = cn.server.settings.items_of(list)
+    let style = cn.server.subagent_depth.node_path.Style.host()
+    let global = ""
+    for entry in entries {
+        if cn.server.subagent_depth.rules.is_type(entry, "directory") {
+            global = cn.server.subagent_depth.rules.path_of(entry) ?? ""
+            break
+        }
+    }
+    if global.is_empty() || !style.valid_absolute(global) {
+        fail refuse(503, "OpenCode did not report its global configuration directory")
+    }
+    if !style.valid_absolute(location) { fail refuse(422, "OpenCode location directory is invalid") }
+    let targets = cn.server.subagent_depth.resolve_targets(style, global, location, entries, false)?
+    Snapshot { location: location.clone(), entries, targets }
+}
+
+/// The queue of one configuration file: the workspace's Global one, or a Project's.
+priv fn queue_key(id: str, directory: str, project: bool) -> str {
+    if !project { return "$id\nglobal" }
+    let d = cn.server.subagent_depth.jsonc.js_trim(directory)
+    let end = d.len()
+    while end > 0 && (d.byte(end - 1) == '/' || d.byte(end - 1) == '\\') { end -= 1 }
+    "$id\nproject\n${std.text.lower(d[..end].clone())}"
+}
+
+priv fn file_fail(e: cn.server.subagent_depth.document.DocError) -> cn.server.subagent_depth.Fail {
+    cn.server.subagent_depth.mapped(e)
+}
+
+priv fn write_scope(snapshot: Snapshot, project: bool,
+    change: (cn.server.subagent_depth.document.Document) -> Result<str, cn.server.subagent_depth.document.DocError>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    let io: Option<str> = .None
+    for target in snapshot.targets {
+        if target.project == project { io = .Some(target.io.clone()) }
+    }
+    let .Some(path) = io else { fail refuse(503, "OpenCode configuration scope is unavailable") }
+    try {
+        let document = cn.server.subagent_depth.fs.load(path)?
+        let text = match change(document) { .Ok(found) => found, .Err(e) => fail move e }
+        cn.server.subagent_depth.fs.replace(document, text)?
+    } catch {
+        e => fail file_fail(e)
+    }
+}
+
+/// `editConfigDocument`: the per-file queue, ownership and layers read again, then the
+/// worktree-deletion fence admits the write or refuses it at once.
+pub fn edit_config(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, directory: str,
+    project: bool, change: (cn.server.subagent_depth.document.Document) -> Result<str, cn.server.subagent_depth.document.DocError>)
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let key = queue_key(id, directory, project)
+    while !std.sync.Shared.with_mutex(fence, { mut f => f.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+    defer std.sync.Shared.with_mutex(fence, { mut f => f.unlock(key) })
+    let snapshot = read_context(id, directory)?
+    let .Some(checkout) = cn.server.subagent_depth.Host.checkout(id, snapshot.location) else {
+        fail refuse(403, "Location is not owned by an active worktree")
+    }
+    let identity = cn.server.worktrees.worktree_identity(checkout)
+    let admission = std.sync.Shared.with_mutex(fence, { mut f => f.enter([identity.clone()]) })
+    let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
+    defer std.sync.Shared.with_mutex(fence, { mut f => f.leave(move entered) })
+    write_scope(snapshot, project, change)?
+}

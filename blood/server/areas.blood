@@ -13,6 +13,7 @@ pub struct App {
     pub releases: meta.Releases
     pub git: cn.server.git_exec.Git
     pub worktrees: cn.server.worktrees.Inventory
+    pub settings: cn.server.settings.Settings
 }
 
 pub fn App.new(launch: Launch) -> App {
@@ -27,6 +28,8 @@ pub fn App.new(launch: Launch) -> App {
         releases: meta.Releases.new(),
         git: cn.server.git_exec.Git.new(launch.env.clone()),
         worktrees: cn.server.worktrees.Inventory.new(),
+        settings: cn.server.settings.Settings.new(cn.server.settings.Location.resolve(
+            if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root)),
     }
 }
 
@@ -42,6 +45,7 @@ pub fn App.close(move app: App) {
         releases,
         git,
         worktrees,
+        settings: _,
     } = move app
     cn.server.git_exec.Git.close(move git)
     cn.server.worktrees.Inventory.close(move worktrees)
@@ -64,6 +68,8 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if temporary_workspaces.route(app, mut ex)? { return true }
     if workspaces.route(app, mut ex)? { return true }
     if worktrees.route(app, mut ex)? { return true }
+    if settings.route(app, mut ex)? { return true }
+    if memory.route(app, mut ex)? { return true }
     false
 }
 

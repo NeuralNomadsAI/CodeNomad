@@ -1,0 +1,2 @@
+- Image settings (`opencode_settings/images.rs`) are not ported.
+- Web search settings are ported but not routed: they need the OpenCode client and workspace ownership behind `subagent_depth.Host`.

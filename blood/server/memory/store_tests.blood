@@ -12,7 +12,7 @@ priv fn never() -> bool { false }
 
 /// The sorted ids of a scope, or the refusal's code.
 priv fn ids(store: Store, ns: Namespace) -> str
-    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } {
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } {
     try {
         let out: Vec<str> = []
         for e in store.entries(ns, { => false }, { => () })? { out.push(e.id.clone()) }
@@ -29,12 +29,12 @@ priv fn copy_mutation(m: Mutation) -> Mutation {
     match m {
         .Save(e) => .Save(copy_entry(e)),
         .Delete(id) => .Delete(id.clone()),
-        .Unchanged => .Unchanged,
+        .Unchanged(e) => .Unchanged(copy_entry(e)),
     }
 }
 
 priv fn write(store: Store, mutation: Mutation) -> str
-    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } {
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } {
     try {
         let _ = store.mutate(.Global, { => false }, { => () }, { _ => .Ok(copy_mutation(mutation)) })?
         "ok"
@@ -46,7 +46,7 @@ test "git records creation, replacement and deletion, and journals roll forward"
         let temp = std.r#test.TempDir.with_prefix("memory")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let base = std.r#test.TempDir.path(temp).clone()
-        let store = Store.new(base)
+        let store = Store.new(base, git_environment(cn.server.git_exec.environment_snapshot()))
         let root = std.path.join(base, "memory")
         assert ids(store, .Global) == ""
         assert !std.sys.Fs.exists(root)?
@@ -80,7 +80,7 @@ test "unexpected or unreadable files keep a scope unavailable" {
         let temp = std.r#test.TempDir.with_prefix("memory")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let base = std.r#test.TempDir.path(temp).clone()
-        let store = Store.new(base)
+        let store = Store.new(base, git_environment(cn.server.git_exec.environment_snapshot()))
         let scope = std.path.join(std.path.join(base, "memory"), "global")
         std.sys.Fs.make_dir_all(scope)?
         put_file(std.path.join(scope, "a.md"), encode_entry(sample("a", "A", "a"))?)
@@ -114,7 +114,7 @@ test "a foreign owner keeps the lock and a dead one is taken over" {
         assert refused_lock(directory) == "Memory repository owner is on another host"
         // No process has this identifier.
         put_file(owner, "{\"pid\":4294967291,\"nonce\":\"$nonce\",\"host\":\"${host_name()}\",\"platform\":\"${platform()}\"}")
-        let own = Store.new(base).own.clone()
+        let own = Store.new(base, git_environment(cn.server.git_exec.environment_snapshot())).own.clone()
         let guard = acquire(directory, own, { => false })?
         assert read(owner).contains(own)
         guard.release()?
