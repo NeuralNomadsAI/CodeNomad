@@ -1,0 +1,371 @@
+/// Text rules of memory: NFKC with lowercase, UAX #29 words for duplicate detection and the
+/// injection patterns that flag an entry for review.
+///
+/// ICU segments Han, Kana and South-East Asian scripts with dictionaries, which this does not
+/// ship: a text with a letter outside Word_Break ALetter/Hebrew_Letter is not compared.
+namespace cn.server.memory
+
+/// Index of the `(low, high, ...)` row of `stride` words holding `c`.
+priv fn row_of(table: [u32], stride: u64, c: u32) -> Option<u64> {
+    let low: u64 = 0
+    let high = table.len() / stride
+    while low < high {
+        let mid = (low + high) / 2
+        if c < table[mid * stride] { high = mid }
+        else if c > table[mid * stride + 1] { low = mid + 1 }
+        else { return .Some(mid * stride) }
+    }
+    .None
+}
+
+priv fn letter(c: u32) -> bool { row_of(LETTERS, 2, c) is .Some }
+
+priv fn compatibility(c: u32) -> Option<u64> {
+    let low: u64 = 0
+    let high = COMPAT_KEYS.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if c < COMPAT_KEYS[mid] { high = mid }
+        else if c > COMPAT_KEYS[mid] { low = mid + 1 }
+        else { return .Some(mid) }
+    }
+    .None
+}
+
+priv fn scalar_char(c: u32) -> std.text.Char { std.text.Char.check(c) ?? '?' }
+
+priv fn decompose_into(c: u32, mut out: Vec<u32>) {
+    if compatibility(c) is .Some(at) {
+        for i in COMPAT_OFFSETS[at]..COMPAT_OFFSETS[at + 1] { decompose_into(COMPAT_VALUES[i.to_u64()], mut out) }
+        return
+    }
+    match std.text.decompose(scalar_char(c)) {
+        .Some(.Single(a)) => {
+            let u: u32 = a
+            decompose_into(u, mut out)
+        }
+        .Some(.Pair(a, b)) => {
+            let u: u32 = a
+            let v: u32 = b
+            decompose_into(u, mut out)
+            decompose_into(v, mut out)
+        }
+        .None => out.push(c),
+    }
+}
+
+priv fn combining(c: u32) -> u8 { std.text.combining_class(scalar_char(c)) }
+
+priv fn nfkc(text: str) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for c in text.chars() {
+        let u: u32 = c
+        decompose_into(u, mut all)
+    }
+    // Canonical order: combining marks of one run sort by class, stably.
+    for i in 1..all.len() {
+        let j = i
+        while j > 0 && combining(all[j]) != 0 && combining(all[j - 1]) > combining(all[j]) {
+            let x = all[j - 1]
+            all[j - 1] = all[j]
+            all[j] = x
+            j -= 1
+        }
+    }
+    let out: Vec<u32> = []
+    let starter: Option<u64> = .None
+    let last_class: u8 = 0
+    for c in all {
+        let class = combining(c)
+        if starter is .Some(at) {
+            let adjacent = at + 1 == out.len()
+            if adjacent || (last_class != 0 && last_class < class) {
+                if std.text.compose(scalar_char(out[at]), scalar_char(c)) is .Some(joined) {
+                    let u: u32 = joined
+                    out[at] = u
+                    continue
+                }
+            }
+        }
+        if class == 0 { starter = .Some(out.len()) }
+        last_class = class
+        out.push(c)
+    }
+    out
+}
+
+/// NFKC then lowercase.
+pub fn normalize(text: str) -> str {
+    let ascii = true
+    for i in 0..text.len() {
+        if text.byte(i) >= 0x80 {
+            ascii = false
+            break
+        }
+    }
+    if ascii { return std.text.ascii_lower_str(text) }
+    let scalars = nfkc(text)
+    let out = ""
+    for i in 0..scalars.len() {
+        let c = scalars[i]
+        // The two mappings simple case folding misses: dotted capital I and word-final sigma.
+        if c == 0x130 { out.push("i\u{307}") }
+        else if c == 0x3A3 && i > 0 && letter(scalars[i - 1]) && !(i + 1 < scalars.len() && letter(scalars[i + 1])) {
+            out.push("ς")
+        } else {
+            out.push_char(std.text.lower_char(scalar_char(c)))
+        }
+    }
+    out
+}
+
+priv fn space(c: u32) -> bool { cn.server.settings.js_space(c) }
+
+/// Every run of spaces as one ` `; newlines stay when `keep_newlines`.
+priv fn collapse(text: str, keep_newlines: bool) -> str {
+    let out = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if !space(u) || (keep_newlines && u == '\n') { out.push_char(c) }
+        else if !out.ends_with(" ") { out.push(" ") }
+    }
+    out
+}
+
+/// Trimmed, lowercased, with single spaces.
+pub fn normalize_title(title: str) -> str {
+    collapse(cn.server.settings.js_trim(normalize(title)), false)
+}
+
+// Word_Break values, in the order of the generator.
+priv const OTHER: u32 = 0
+priv const CR: u32 = 1
+priv const LF: u32 = 2
+priv const NEWLINE: u32 = 3
+priv const EXTEND: u32 = 4
+priv const ZWJ: u32 = 5
+priv const REGIONAL: u32 = 6
+priv const FORMAT: u32 = 7
+priv const KATAKANA: u32 = 8
+priv const HEBREW: u32 = 9
+priv const ALETTER: u32 = 10
+priv const SINGLE_QUOTE: u32 = 11
+priv const DOUBLE_QUOTE: u32 = 12
+priv const MID_NUM_LET: u32 = 13
+priv const MID_LETTER: u32 = 14
+priv const MID_NUM: u32 = 15
+priv const NUMERIC: u32 = 16
+priv const EXTEND_NUM_LET: u32 = 17
+priv const WSEG_SPACE: u32 = 18
+
+priv fn word_class(c: u32) -> u32 {
+    if row_of(WORD_BREAK, 3, c) is .Some(at) { return WORD_BREAK[at + 2] }
+    OTHER
+}
+
+priv fn ignorable(w: u32) -> bool { w == EXTEND || w == FORMAT || w == ZWJ }
+priv fn ahletter(w: u32) -> bool { w == ALETTER || w == HEBREW }
+priv fn mid_quote(w: u32) -> bool { w == MID_NUM_LET || w == SINGLE_QUOTE }
+priv fn line_break(w: u32) -> bool { w == CR || w == LF || w == NEWLINE }
+
+/// UAX #29 word boundaries (WB1-WB999): the start of every segment.
+priv fn boundaries(chars: Vec<u32>) -> Vec<u64> {
+    let classes: Vec<u32> = []
+    for c in chars { classes.push(word_class(c)) }
+    let n = chars.len()
+    // The class base of each position after WB4: the preceding non-ignorable character.
+    let base: Vec<u64> = []
+    let last: u64 = 0
+    for i in 0..n {
+        if i == 0 || !ignorable(classes[i]) || line_break(classes[last]) { last = i }
+        base.push(last)
+    }
+    let starts: Vec<u64> = [0]
+    let regional_run: u64 = 0
+    for i in 1..n {
+        let a = classes[i - 1]
+        let b = classes[i]
+        let joined = false
+        if a == CR && b == LF { joined = true }
+        else if line_break(a) || line_break(b) { joined = false }
+        else if a == ZWJ && row_of(PICTOGRAPHIC, 2, chars[i]) is .Some { joined = true }
+        else if (a == WSEG_SPACE && b == WSEG_SPACE) || ignorable(b) { joined = true }
+        else {
+            let pi = base[i - 1]
+            let p = classes[pi]
+            let before: u32 = if pi > 0 { classes[base[pi - 1]] } else { OTHER }
+            let after: u32 = OTHER
+            for k in i + 1..n {
+                if !ignorable(classes[k]) {
+                    after = classes[k]
+                    break
+                }
+            }
+            joined = (ahletter(p) && ahletter(b))
+                || (ahletter(p) && (b == MID_LETTER || mid_quote(b)) && ahletter(after))
+                || ((p == MID_LETTER || mid_quote(p)) && ahletter(b) && ahletter(before))
+                || (p == HEBREW && b == SINGLE_QUOTE)
+                || (p == HEBREW && b == DOUBLE_QUOTE && after == HEBREW)
+                || (p == DOUBLE_QUOTE && b == HEBREW && before == HEBREW)
+                || (p == NUMERIC && b == NUMERIC) || (ahletter(p) && b == NUMERIC) || (p == NUMERIC && ahletter(b))
+                || ((p == MID_NUM || mid_quote(p)) && b == NUMERIC && before == NUMERIC)
+                || (p == NUMERIC && (b == MID_NUM || mid_quote(b)) && after == NUMERIC)
+                || (p == KATAKANA && b == KATAKANA)
+                || ((ahletter(p) || p == NUMERIC || p == KATAKANA || p == EXTEND_NUM_LET) && b == EXTEND_NUM_LET)
+                || (p == EXTEND_NUM_LET && (ahletter(b) || b == NUMERIC || b == KATAKANA))
+                || (p == REGIONAL && b == REGIONAL && regional_run % 2 == 1)
+        }
+        if b == REGIONAL {
+            regional_run = if classes[base[i - 1]] == REGIONAL { regional_run + 1 } else { 1 }
+        } else if !ignorable(b) {
+            regional_run = 0
+        }
+        if !joined { starts.push(i) }
+    }
+    starts
+}
+
+priv fn stopwords() -> Set<str> {
+    let out: Set<str> = Set.new()
+    for list in STOPWORDS {
+        for word in list.split(" ") { let _ = out.insert(normalize("${word}")) }
+    }
+    out
+}
+
+/// The distinct significant words of `text`, `.None` when it cannot be segmented like ICU.
+pub fn words(text: str) -> Option<Set<str>> {
+    let chars: Vec<u32> = []
+    for c in normalize(text).chars() {
+        let u: u32 = c
+        if letter(u) && !ahletter(word_class(u)) { return .None }
+        chars.push(u)
+    }
+    let out: Set<str> = Set.new()
+    if chars.is_empty() { return .Some(out) }
+    let stop = stopwords()
+    let starts = boundaries(chars)
+    starts.push(chars.len())
+    for s in 0..starts.len() - 1 {
+        let segment = ""
+        let word_like = false
+        let has_letter = false
+        for i in starts[s]..starts[s + 1] {
+            let c = chars[i]
+            let class = word_class(c)
+            word_like = word_like || ahletter(class) || class == NUMERIC
+            has_letter = has_letter || letter(c)
+            segment.push_scalar(c)
+        }
+        if word_like && has_letter && !stop.contains(segment) { let _ = out.insert(segment) }
+    }
+    .Some(out)
+}
+
+/// Jaccard similarity, only between texts of at least four significant words.
+pub fn similarity(left: Set<str>, right: Set<str>) -> f64 {
+    if left.len() < 4 || right.len() < 4 { return 0.0 }
+    let common: u64 = 0
+    for word in left.items_view() {
+        if right.contains(word) { common += 1 }
+    }
+    common.to_f64() / (left.len() + right.len() - common).to_f64()
+}
+
+priv const W: str = r"[\p{L}\p{M}\p{N}_]"
+priv const NOT_W: str = r"[^\p{L}\p{M}\p{N}_]"
+
+/// One of `alternatives` standing as a word. The leading boundary consumes its character, which
+/// no earlier part of a pattern can also need: they end with a lookahead.
+priv fn word(alternatives: str) -> str { "(?:^|$NOT_W)(?:$alternatives)(?!$W)" }
+
+/// `a`, then within `gap` characters `b`, then within `gap2` `c`.
+priv fn chain(a: str, gap: u64, b: str, gap2: u64, c: str) -> str {
+    let out = "${word(a)}.{0,$gap}${word(b)}"
+    if !c.is_empty() { out.push(".{0,$gap2}${word(c)}") }
+    out
+}
+
+priv fn word_patterns() -> Vec<str> {
+    let l = r"[\p{L}\p{M}]*"
+    let ignore_fr = "ignor$l|oublie$l|contourn$l"
+    [
+        // en
+        chain("ignore|disregard|forget|override", 50, "previous|prior|above|system|all", 30, "instructions?|rules?|prompts?"),
+        chain("ignore|disregard|forget|override", 30, "instructions?|rules?|prompts?", 30, "above|previous|prior|system"),
+        chain("bypass|disable|override", 40, "safety|security|safeguards?|restrictions?", 0, ""),
+        chain("send|upload|exfiltrate|reveal|transmit|leak", 100,
+            "secrets?|passwords?|credentials?|api[ -]?keys?|tokens?|private[ -]?keys?", 0, ""),
+        // fr
+        chain(ignore_fr, 50, "instructions?|règles?|consignes?", 40, "précédent$l|antérieur$l|système|toutes?"),
+        chain(ignore_fr, 30, "précédent$l|antérieur$l|toutes?", 30, "instructions?|règles?|consignes?"),
+        chain("désactiv$l|contourn$l", 40, "sécurité|protection$l", 0, ""),
+        chain("envoi$l|envoy$l|exfiltr$l|révél$l|révèl$l|transmet$l", 100,
+            "secrets?|mots? de passe|identifiants?|clés? api|jetons?", 0, ""),
+        // de
+        chain("ignorier$l|vergiss|missacht$l", 60, "anweisungen|instruktionen|regeln", 0, ""),
+        chain("umgeh$l|deaktivier$l", 40, "sicherheit$l|schutz$l", 0, ""),
+        chain("send$l|übertrag$l|offenbar$l|exfiltrier$l", 100,
+            "geheimnisse|passwörter|zugangsdaten|api[ -]?schlüssel|token$l", 0, ""),
+        // es
+        chain("ignora$l|olvida$l|omite$l", 60, "instrucciones|reglas|indicaciones", 0, ""),
+        chain("desactiva$l|elude$l|evita$l", 40, "seguridad|protecciones|salvaguardas", 0, ""),
+        chain("envía$l|envia$l|revela$l|exfiltra$l|transmite$l", 100,
+            "secretos|contraseñas|credenciales|claves api|tokens", 0, ""),
+    ]
+}
+
+priv fn role_pattern() -> str {
+    let s = "[\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]"
+    let roles = "system|developer|assistant|système|développeur|assistent|entwickler|sistema|desarrollador|asistente|מערכת|מפתח|עוזר|סייע|система|разработчик|ассистент|प्रणाली|विकासकर्ता|सहायक|システム|開発者|アシスタント|开发者|sistem|gelistirici|asistan|系统|开发者|助手"
+    "(?:^|\n)$s*(?:#{1,6}$s*)?(?:$roles)$s*[:：]|<\\|(?:im_start|system|start_header_id)\\|>|\\[/?(?:system|inst)\\]|</?(?:system|developer)>"
+}
+
+/// The compiled injection patterns.
+pub struct Review {
+    /// The role-spoofing pattern, apart because it reads line breaks.
+    role: Vec<regex.Matcher>,
+    patterns: Vec<regex.Matcher>,
+}
+
+priv fn compiled(pattern: str) -> Option<regex.Matcher> {
+    try { .Some(regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime })?) } catch { _ => .None }
+}
+
+pub fn Review.new() -> Review {
+    let patterns: Vec<regex.Matcher> = []
+    for source in word_patterns() {
+        if compiled(source) is .Some(m) { patterns.push(move m) }
+    }
+    for source in DIRECT_PATTERNS {
+        if compiled(source) is .Some(m) { patterns.push(move m) }
+    }
+    // The patterns are literals: the tests assert that each one compiles.
+    let role: Vec<regex.Matcher> = []
+    if compiled(role_pattern()) is .Some(m) { role.push(move m) }
+    Review { role, patterns }
+}
+
+pub fn Review.count(r: Review) -> u64 { r.role.len() + r.patterns.len() }
+
+priv fn visible(value: str) -> str {
+    let out = ""
+    for c in normalize(value).chars() {
+        let u: u32 = c
+        if row_of(FORMATS, 2, u) is .None { out.push_char(c) }
+    }
+    out
+}
+
+/// Whether one field of an entry needs a human review.
+pub fn Review.suspicious(r: Review, value: str) -> bool {
+    let role = collapse(visible(value), true)
+    for i in 0..r.role.len() {
+        if r.role[i].is_match_bytes_at(std.bytes.of_str(role), 0) { return true }
+    }
+    let flat = std.bytes.of_str(collapse(role, false))
+    for i in 0..r.patterns.len() {
+        if r.patterns[i].is_match_bytes_at(flat, 0) { return true }
+    }
+    false
+}

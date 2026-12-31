@@ -1,0 +1,257 @@
+/// The repository lock: a populated `memory.lock/` directory published by rename beside the
+/// repository, shared with the Rust and TypeScript servers. A lock is taken over only from an
+/// owner confirmed gone.
+namespace cn.server.memory
+
+shareable extern service Native {
+    fn process_started(pid: u32) -> i64 = "cn_process_started"
+    fn host_name(mut out: [u8]) -> i64 = "cn_host_name"
+}
+
+priv const WAIT_NS: u64 = 30_000_000_000
+priv const STEP: i64 = 20_000_000
+
+@derive(Eq)
+pub enum ProcessState {
+    Live(str),
+    Dead,
+    Unknown,
+}
+
+pub fn platform() -> str {
+    if std.os.windows() { "win32" } else if std.os.macos() { "darwin" } else { "linux" }
+}
+
+pub fn host_name() -> str needs { Native } {
+    let out: Vec<u8> = Vec.filled(256u64, 0u8)
+    let n = Native.host_name(mut out)
+    if n <= 0 { return "" }
+    out.truncate(n.to_u64())
+    std.text.from_utf8_lossy(out)
+}
+
+/// The generation of the process holding `pid`: Windows creation time, Linux boot and start ticks.
+pub fn lookup(pid: i64) -> ProcessState needs { Native, std.sys.Fs } {
+    if pid <= 0 || pid > std.u32.MAX.to_i64() { return .Unknown }
+    let started = Native.process_started(pid.to_u32())
+    if started == 0 { return .Dead }
+    if std.os.windows() { return if started > 0 { .Live("win32:$started") } else { .Unknown } }
+    if std.os.macos() { return .Unknown }
+    let stat = try { std.sys.Fs.read_text("/proc/$pid/stat")? } catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Dead } else { .Unknown },
+        _ => return .Unknown,
+    }
+    let close: u64 = 0
+    for i in 0..stat.len() {
+        if stat.byte(i) == ')' { close = i }
+    }
+    let fields: Vec<str> = []
+    let tail: str = "${stat[close + 1..stat.len()]}"
+    for part in tail.split(" ") {
+        if !part.is_empty() { fields.push("$part") }
+    }
+    let boot = try { std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id")? } catch { _ => "" }
+    let boot: str = "${boot.trim()}"
+    if fields.len() <= 19 || boot.is_empty() { return .Unknown }
+    .Live("linux:$boot:${fields[19]}")
+}
+
+/// Whether an owner record names a live, a gone or an unknown process. `own` is this process.
+priv fn owner_state(owner: std.json.Value, own_pid: i64, own: str) -> str needs { Native, std.sys.Fs } {
+    let pid = cn.server.settings.at(owner, "pid").as_i64() ?? 0
+    let state: ProcessState = if pid == own_pid { .Live(own.clone()) } else { lookup(pid) }
+    let .Some(identity) = cn.server.settings.text_of(owner, "startIdentity") else {
+        return if state == .Dead { "dead" } else { "unknown" }
+    }
+    match state {
+        .Live(found) => {
+            if found == identity { "live" }
+            else if found.starts_with("memory-self:") || identity.starts_with("memory-self:") { "unknown" }
+            else { "dead" }
+        }
+        .Dead => "dead",
+        .Unknown => "unknown",
+    }
+}
+
+priv fn valid_owner(owner: std.json.Value) -> bool {
+    let pid = cn.server.settings.at(owner, "pid")
+    if (pid.as_u64() ?? 0) < 1 || (pid.as_u64() ?? 0) > 9_007_199_254_740_991 { return false }
+    if !cn.server.settings.has(owner, "startIdentity") { return true }
+    let .Some(identity) = cn.server.settings.text_of(owner, "startIdentity") else { return false }
+    !identity.is_empty() && std.utf16.utf8_to_utf16(identity).len() <= 512
+}
+
+/// 36 lowercase hexadecimal digits and hyphens.
+pub fn uuid_name(value: str) -> bool {
+    if value.len() != 36 { return false }
+    for i in 0..36u64 {
+        let b = value.byte(i)
+        if !((b >= 'a' && b <= 'f') || std.text.is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+priv fn owner_text(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(std.path.join(path, "owner"))? } catch { _ => "" }
+}
+
+priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false }
+}
+
+priv fn discard(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(path)? } catch { _ => () }
+}
+
+priv fn moved(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.rename(from, to)?
+        true
+    } catch { _ => false }
+}
+
+/// Removes retired markers of dead owners once no earlier contender of this host can still resume.
+priv fn prune(lock: str, own_pid: i64, own: str) needs { Native, std.sys.Fs } {
+    let parent = std.path.parent_in(std.path.host_flavor(), lock) ?? "."
+    let base = std.path.file_name_in(std.path.host_flavor(), lock) ?? ""
+    let names: Vec<str> = []
+    try {
+        for entry in std.sys.Fs.list(parent)? { names.push(entry.name.clone()) }
+    } catch { _ => return }
+    for name in names {
+        if !name.starts_with("$base.") { continue }
+        let nonce: str = "${name[base.len() + 1..name.len()]}"
+        if !uuid_name(nonce) { continue }
+        let directory = std.path.join(parent, name)
+        if !is_directory(directory) { return }
+        let owner = std.json.Value.parse(owner_text(directory)) ?? .Null
+        if (cn.server.settings.text_of(owner, "nonce") ?? "") != nonce || !valid_owner(owner)
+            || (cn.server.settings.text_of(owner, "host") ?? "") != host_name()
+            || (cn.server.settings.text_of(owner, "platform") ?? "") != platform()
+            || owner_state(owner, own_pid, own) != "dead" {
+            return
+        }
+    }
+    for name in names {
+        if name.starts_with("$base.dead-") && uuid_name("${name[base.len() + 6..name.len()]}") {
+            let directory = std.path.join(parent, name)
+            if is_directory(directory) { discard(directory) }
+        }
+    }
+}
+
+pub struct Guard {
+    pub lock: str,
+    pub candidate: str,
+    pub owner: str,
+}
+
+/// Verifies ownership, retires the public name, then cleans up privately.
+pub fn Guard.release(g: Guard) needs { std.sys.Fs, std.sys.Clock } fails { MemoryError } {
+    let deadline = std.sys.Clock.now() + WAIT_NS
+    loop {
+        if owner_text(g.lock) == g.owner && moved(g.lock, g.candidate) { break }
+        // A scanner or indexer may hold the directory for a moment.
+        if owner_text(g.lock) != g.owner || std.sys.Clock.now() >= deadline {
+            fail refuse(.Unreadable, "Memory repository lock could not be released")
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: STEP })
+    }
+    for _ in 0..10u64 {
+        discard(g.candidate)
+        if !is_directory(g.candidate) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: STEP })
+    }
+}
+
+/// Waits up to 30 seconds for a live owner; refuses a foreign or unreadable one.
+pub fn acquire(directory: str, own: str, cancelled: () -> bool) -> Guard
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let lock = "$directory.lock"
+    let nonce = fresh_id()?
+    let candidate = "$lock.$nonce"
+    let own_pid = std.os.current_pid().to_i64()
+    let record = cn.server.settings.obj()
+    cn.server.settings.put(mut record, "pid", cn.server.settings.jint(own_pid.to_u64()))
+    cn.server.settings.put(mut record, "startIdentity", cn.server.settings.jstr(own))
+    cn.server.settings.put(mut record, "nonce", cn.server.settings.jstr(nonce))
+    cn.server.settings.put(mut record, "host", cn.server.settings.jstr(host_name()))
+    cn.server.settings.put(mut record, "platform", cn.server.settings.jstr(platform()))
+    let owner = record.encode()
+    try {
+        std.sys.Fs.create_dir_mode(candidate, 448)?
+        create_new(std.path.join(candidate, "owner"), owner)?
+    } catch {
+        _ => {
+            discard(candidate)
+            fail refuse(.Unreadable, "Memory storage is unavailable")
+        }
+    }
+    let refused: Option<MemoryError> = .None
+    let deadline = std.sys.Clock.now() + WAIT_NS
+    let checked_nonce = ""
+    let checked_state = "unknown"
+    let checked_at = std.sys.Clock.now()
+    loop {
+        if cancelled() {
+            refused = .Some(refuse(.Unreadable, "Memory request cancelled"))
+            break
+        }
+        if std.sys.Clock.now() >= deadline {
+            refused = .Some(refuse(.Conflict, "Memory repository is busy"))
+            break
+        }
+        if moved(candidate, lock) {
+            prune(lock, own_pid, own)
+            return Guard { lock, candidate, owner }
+        }
+        let text = owner_text(lock)
+        let previous = std.json.Value.parse(text) ?? .Null
+        let seen = cn.server.settings.text_of(previous, "nonce") ?? ""
+        if !is_directory(lock) || !valid_owner(previous) || !uuid_name(seen) {
+            // Released meanwhile, or briefly held by another program.
+            if !present(lock) || (is_directory(lock) && text.is_empty()) {
+                std.sys.Clock.sleep(std.time.Duration { ns: STEP })
+                continue
+            }
+            refused = .Some(refuse(.Conflict, "Memory repository lock is unavailable"))
+            break
+        }
+        if cn.server.settings.has(previous, "host")
+            && ((cn.server.settings.text_of(previous, "host") ?? "") != host_name()
+                || (cn.server.settings.text_of(previous, "platform") ?? "") != platform()) {
+            refused = .Some(refuse(.Conflict, "Memory repository owner is on another host"))
+            break
+        }
+        if checked_nonce != seen || std.sys.Clock.now() >= checked_at + 1_000_000_000 {
+            checked_nonce = seen.clone()
+            checked_at = std.sys.Clock.now()
+            checked_state = owner_state(previous, own_pid, own)
+        }
+        // The observed owner may have released, and a successor published, meanwhile.
+        if owner_text(lock) != text { continue }
+        if checked_state == "unknown" {
+            refused = .Some(refuse(.Conflict, "Memory repository owner is unavailable"))
+            break
+        }
+        if checked_state == "dead" { let _ = moved(lock, "$lock.dead-$seen") }
+        std.sys.Clock.sleep(std.time.Duration { ns: STEP })
+    }
+    discard(candidate)
+    fail refused ?? refuse(.Conflict, "Memory repository is busy")
+}
+
+priv fn present(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.stat(path)?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => !(kind is .NotFound)
+    }
+}
+
+pub fn fresh_id() -> str needs { std.sys.Random } fails { MemoryError } {
+    try { cn.server.settings.uuid4()? } catch { _ => fail refuse(.Unreadable, "Memory storage is unavailable") }
+}

@@ -1,0 +1,518 @@
+/// The entry file: a `---` frontmatter of single-line strings, written as the Rust server writes it
+/// (folded at 80 UTF-16 units), then the literal Markdown body. Other YAML spellings (flow
+/// collections, block scalars, tags, anchors, explicit keys) are refused.
+namespace cn.server.memory
+
+priv const LINE_WIDTH: i64 = 80
+priv const MIN_CONTENT: i64 = 20
+
+/// Core-schema spellings that would read a plain scalar as something else than a string.
+priv fn resolves_non_string(s: str) -> bool {
+    for word in ["", "~", "null", "Null", "NULL", "true", "True", "TRUE", "false", "False", "FALSE", ".nan", ".NaN", ".NAN"] {
+        if s == word { return true }
+    }
+    let first = s.byte(0)
+    if !(std.text.is_ascii_digit(first) || first == '+' || first == '-' || first == '.') { return false }
+    if s.starts_with("0o") { return all_digits(s, 2, s.len(), 8) }
+    if s.starts_with("0x") { return all_digits(s, 2, s.len(), 16) }
+    let start: u64 = if first == '+' || first == '-' { 1 } else { 0 }
+    let body = "${s[start..s.len()]}"
+    if body == ".inf" || body == ".Inf" || body == ".INF" { return true }
+    let at: u64 = 0
+    let digits: u64 = 0
+    while at < body.len() && std.text.is_ascii_digit(body.byte(at)) {
+        at += 1
+        digits += 1
+    }
+    if at < body.len() && body.byte(at) == '.' {
+        at += 1
+        while at < body.len() && std.text.is_ascii_digit(body.byte(at)) {
+            at += 1
+            digits += 1
+        }
+    }
+    if digits == 0 { return false }
+    if at == body.len() { return true }
+    if body.byte(at) != 'e' && body.byte(at) != 'E' { return false }
+    at += 1
+    if at < body.len() && (body.byte(at) == '+' || body.byte(at) == '-') { at += 1 }
+    all_digits(body, at, body.len(), 10)
+}
+
+/// A non-empty run of digits of `radix` from `from` to `to`.
+priv fn all_digits(s: str, from: u64, to: u64, radix: u32) -> bool {
+    if from >= to { return false }
+    for i in from..to {
+        let b = s.byte(i)
+        let ok = if radix == 8 { b >= '0' && b <= '7' }
+            else if radix == 10 { std.text.is_ascii_digit(b) }
+            else { std.enc.hex_nibble(b) is .Some(_) }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn unit(text: Vec<u16>, i: i64) -> i64 {
+    if i < 0 || i.to_u64() >= text.len() { return -1 }
+    text[i.to_u64()].to_i64()
+}
+
+/// Folds `text` into continuation lines indented by two spaces.
+priv fn fold(text: Vec<u16>, quoted: bool, indent_at_start: i64) -> Vec<u16> {
+    let ind: i64 = 2
+    let end_step = std.num.max(1 + MIN_CONTENT, 1 + LINE_WIDTH - ind)
+    let len = text.len().to_i64()
+    if len <= end_step { return text.clone() }
+    let folds: Vec<i64> = []
+    let escaped: Set<i64> = Set.new()
+    let end = LINE_WIDTH - ind
+    if indent_at_start > LINE_WIDTH - MIN_CONTENT { folds.push(0) } else { end = LINE_WIDTH - indent_at_start }
+    let split: i64 = 0
+    let prev: i64 = -1
+    let esc_start: i64 = -1
+    let esc_end: i64 = -1
+    let i: i64 = -1
+    loop {
+        i += 1
+        let ch = unit(text, i)
+        if ch < 0 { break }
+        if quoted && ch == '\\' {
+            esc_start = i
+            let next = unit(text, i + 1)
+            i += if next == 'x' { 3 } else if next == 'u' { 5 } else if next == 'U' { 9 } else { 1 }
+            esc_end = i
+        }
+        if ch == '\n' {
+            end = i + ind + end_step
+            split = 0
+        } else {
+            if ch == ' ' && prev >= 0 && prev != ' ' && prev != '\n' && prev != '\t' {
+                let next = unit(text, i + 1)
+                if next >= 0 && next != ' ' && next != '\n' && next != '\t' { split = i }
+            }
+            if i >= end {
+                if split != 0 {
+                    folds.push(split)
+                    end = split + end_step
+                    split = 0
+                } else if quoted {
+                    while prev == ' ' || prev == '\t' {
+                        prev = ch
+                        i += 1
+                        ch = unit(text, i)
+                    }
+                    let j = if i > esc_end + 1 { i - 2 } else { esc_start - 1 }
+                    // The escaped break goes after j: a surrogate pair stays on one line.
+                    let at_j = unit(text, j)
+                    if at_j >= 0xD800 && at_j <= 0xDBFF { j -= 1 }
+                    if escaped.contains(j) || j < 1 { return text.clone() }
+                    folds.push(j)
+                    let _ = escaped.insert(j)
+                    end = j + end_step
+                    split = 0
+                }
+            }
+        }
+        prev = ch
+    }
+    if folds.is_empty() { return text.clone() }
+    let out: Vec<u16> = []
+    for k in 0..folds[0].to_u64() { out.push(text[k]) }
+    for k in 0..folds.len() {
+        let f = folds[k]
+        let stop = if k + 1 < folds.len() && folds[k + 1] != 0 { folds[k + 1] } else { len }
+        if f == 0 {
+            out = []
+            out.push('\n')
+            out.push(' ')
+            out.push(' ')
+            for x in 0..stop.to_u64() { out.push(text[x]) }
+        } else {
+            if quoted && escaped.contains(f) {
+                out.push(text[f.to_u64()])
+                out.push('\\')
+            }
+            out.push('\n')
+            out.push(' ')
+            out.push(' ')
+            for x in (f + 1).to_u64()..stop.to_u64() { out.push(text[x]) }
+        }
+    }
+    out
+}
+
+priv fn folded(value: str, quoted: bool, indent_at_start: i64) -> str {
+    std.utf16.utf16_to_utf8_lossy(fold(std.utf16.utf8_to_utf16(value), quoted, indent_at_start))
+}
+
+priv fn double_quoted(value: str, indent_at_start: i64) -> str {
+    let out = "\""
+    for c in value.chars() {
+        let u: u32 = c
+        if u == '"' { out.push("\\\"") }
+        else if u == '\\' { out.push("\\\\") }
+        else if u == 8 { out.push("\\b") }
+        else if u == 9 { out.push("\\t") }
+        else if u == 10 { out.push("\\n") }
+        else if u == 12 { out.push("\\f") }
+        else if u == 13 { out.push("\\r") }
+        else if u == 0 { out.push("\\0") }
+        else if u == 7 { out.push("\\a") }
+        else if u == 11 { out.push("\\v") }
+        else if u == 27 { out.push("\\e") }
+        else if u < 0x20 {
+            out.push("\\x")
+            out.push(std.enc.hex_str([u.to_u8()]))
+        } else { out.push_char(c) }
+    }
+    out.push("\"")
+    folded(out, true, indent_at_start)
+}
+
+priv fn quoted_string(value: str, indent_at_start: i64) -> str {
+    if value.contains("\"") && !value.contains("'") {
+        folded("'${value.replace("'", "''")}'", false, indent_at_start)
+    } else {
+        double_quoted(value, indent_at_start)
+    }
+}
+
+priv fn force_double(value: str) -> bool {
+    for c in value.chars() {
+        let u: u32 = c
+        if u <= 8 || (u >= 0x0b && u <= 0x1f) || (u >= 0x7f && u <= 0x9f) { return true }
+    }
+    false
+}
+
+priv fn not_plain(value: str) -> bool {
+    if value.is_empty() { return false }
+    let n = value.len()
+    let first = value.byte(0)
+    for c in "\n\t ,[]{}#&*!|>'\"%@`".chars() {
+        let u: u32 = c
+        if u == first.to_u32() { return true }
+    }
+    if (first == '?' || first == '-') && (n == 1 || value.byte(1) == ' ' || value.byte(1) == '\t') { return true }
+    let last = value.byte(n - 1)
+    if last == '\n' || last == '\t' || last == ' ' || last == ':' { return true }
+    for i in 0..n - 1 {
+        let a = value.byte(i)
+        let b = value.byte(i + 1)
+        if ((a == '\n' || a == ':') && (b == ' ' || b == '\t')) || ((a == ' ' || a == '\t') && b == '\n')
+            || ((a == '\n' || a == '\t' || a == ' ') && b == '#') {
+            return true
+        }
+    }
+    false
+}
+
+priv fn scalar_text(value: str, indent_at_start: i64) -> str {
+    if force_double(value) { return double_quoted(value, indent_at_start) }
+    if not_plain(value) || resolves_non_string(value) { return quoted_string(value, indent_at_start) }
+    folded(value, false, indent_at_start)
+}
+
+pub fn encode_header(e: Entry) -> str {
+    let out = ""
+    for (key, value) in [("title", e.title.clone()), ("type", e.kind.clone()), ("id", e.id.clone()),
+        ("createdAt", e.created_at.clone()), ("updatedAt", e.updated_at.clone()), ("sessionId", e.session_id.clone())] {
+        out.push("$key:")
+        let text = scalar_text(value, key.len().to_i64() + 2)
+        if !text.is_empty() && !text.starts_with("\n") { out.push(" ") }
+        out.push(text)
+        out.push("\n")
+    }
+    out
+}
+
+pub fn encode_entry(e: Entry) -> str fails { MemoryError } {
+    validate(e, .Invalid)?
+    "---\n${encode_header(e)}---\n${e.text}"
+}
+
+priv fn malformed() -> MemoryError { refuse(.Malformed, "Invalid memory entry") }
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+priv fn skip_blank(s: str) -> str {
+    let at: u64 = 0
+    while at < s.len() && is_blank(s.byte(at)) { at += 1 }
+    "${s[at..s.len()]}"
+}
+
+priv fn drop_blank(s: str) -> str {
+    let end = s.len()
+    while end > 0 && is_blank(s.byte(end - 1)) { end -= 1 }
+    "${s[0..end]}"
+}
+
+/// Only blanks, or blanks then a comment, may follow a closing quote.
+priv fn trailing_ok(tail: str) -> bool {
+    let t = drop_blank(tail)
+    t.is_empty() || (is_blank(tail.byte(0)) && skip_blank(t).starts_with("#"))
+}
+
+priv fn plain_line(raw: str, index: u64, total: u64) -> str fails { MemoryError } {
+    // ` #` starts a comment; it ends the scalar and no continuation may follow.
+    let cut = raw.len()
+    for i in 1..raw.len() {
+        if raw.byte(i) == '#' && is_blank(raw.byte(i - 1)) {
+            cut = i
+            break
+        }
+    }
+    let commented = cut < raw.len()
+    let text = drop_blank("${raw[0..cut]}")
+    let bad = (index == 0 && text.is_empty() && !commented && total == 1)
+        || (index == 0 && (text == "-" || text == "?" || text.starts_with("- ") || text.starts_with("? ")))
+        || text.contains(": ") || text.ends_with(":") || text.contains(":\t")
+        || (index > 0 && (text.starts_with("#") || text.is_empty()))
+        || (commented && index + 1 < total)
+    if index == 0 && !text.is_empty() {
+        for c in ",[]{}#&*!|>'\"%@`".chars() {
+            let u: u32 = c
+            if u == text.byte(0).to_u32() { bad = true }
+        }
+    }
+    if bad { fail malformed() }
+    text
+}
+
+priv fn plain_value(lines: Vec<str>) -> str fails { MemoryError } {
+    let out = ""
+    for index in 0..lines.len() {
+        let raw = if index == 0 { lines[0].clone() } else { skip_blank(lines[index]) }
+        let text = plain_line(raw, index, lines.len())?
+        if !text.is_empty() {
+            if !out.is_empty() { out.push(" ") }
+            out.push(text)
+        }
+    }
+    if out.is_empty() || resolves_non_string(out) { fail malformed() }
+    out
+}
+
+/// The quoted scalar's code points, continuation lines joined with `\n`.
+priv fn joined(lines: Vec<str>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for index in 0..lines.len() {
+        if index > 0 { out.push('\n') }
+        let line = if index == 0 { lines[0].clone() } else { skip_blank(lines[index]) }
+        for c in line.chars() {
+            let u: u32 = c
+            out.push(u)
+        }
+    }
+    out
+}
+
+/// The rest after a closing quote: trailing blanks or a comment, on the same line.
+priv fn closed(body: Vec<u32>, from: u64) -> bool {
+    let tail = ""
+    for i in from..body.len() {
+        if body[i] == '\n' { return false }
+        tail.push_scalar(body[i])
+    }
+    trailing_ok(tail)
+}
+
+priv fn text_of_scalars(scalars: Vec<u32>) -> str {
+    let out = ""
+    for u in scalars { out.push_scalar(u) }
+    out
+}
+
+/// A folded line break reads as one space.
+priv fn fold_break(mut out: Vec<u32>) {
+    while !out.is_empty() && (out[out.len() - 1] == ' ' || out[out.len() - 1] == '\t') { let _ = try out.pop() }
+    out.push(' ')
+}
+
+priv fn single_value(lines: Vec<str>) -> str fails { MemoryError } {
+    let body = joined(lines)
+    let out: Vec<u32> = []
+    let i: u64 = 1
+    while i < body.len() {
+        let c = body[i]
+        if c == '\'' {
+            if i + 1 < body.len() && body[i + 1] == '\'' {
+                out.push('\'')
+                i += 2
+                continue
+            }
+            if !closed(body, i + 1) { fail malformed() }
+            return text_of_scalars(out)
+        }
+        if c == '\n' { fold_break(mut out) } else { out.push(c) }
+        i += 1
+    }
+    fail malformed()
+}
+
+priv fn hex_scalar(body: Vec<u32>, from: u64, n: u64) -> u32 fails { MemoryError } {
+    if from + n > body.len() { fail malformed() }
+    let value: u64 = 0
+    for i in from..from + n {
+        let c = body[i]
+        if c > 127 { fail malformed() }
+        let .Some(d) = std.enc.hex_nibble(c.to_u8()) else { fail malformed() }
+        value = value * 16 + d.to_u64()
+    }
+    if value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) { fail malformed() }
+    value.to_u32()
+}
+
+priv fn double_value(lines: Vec<str>) -> str fails { MemoryError } {
+    let body = joined(lines)
+    let out: Vec<u32> = []
+    let i: u64 = 1
+    while i < body.len() {
+        let c = body[i]
+        if c == '"' {
+            if !closed(body, i + 1) { fail malformed() }
+            return text_of_scalars(out)
+        }
+        if c == '\n' {
+            fold_break(mut out)
+            i += 1
+            continue
+        }
+        if c != '\\' {
+            out.push(c)
+            i += 1
+            continue
+        }
+        if i + 1 >= body.len() { fail malformed() }
+        let next = body[i + 1]
+        let width: u64 = 2
+        let decoded: u32 = 0
+        // An escaped line break joins without a space.
+        if next == '\n' {
+            i += 2
+            continue
+        }
+        if next == '0' { decoded = 0 }
+        else if next == 'a' { decoded = 7 }
+        else if next == 'b' { decoded = 8 }
+        else if next == 't' || next == '\t' { decoded = 9 }
+        else if next == 'n' { decoded = 10 }
+        else if next == 'v' { decoded = 11 }
+        else if next == 'f' { decoded = 12 }
+        else if next == 'r' { decoded = 13 }
+        else if next == 'e' { decoded = 27 }
+        else if next == ' ' || next == '"' || next == '/' || next == '\\' { decoded = next }
+        else if next == 'N' { decoded = 0x85 }
+        else if next == '_' { decoded = 0xA0 }
+        else if next == 'L' { decoded = 0x2028 }
+        else if next == 'P' { decoded = 0x2029 }
+        else if next == 'x' {
+            decoded = hex_scalar(body, i + 2, 2)?
+            width = 4
+        } else if next == 'u' {
+            decoded = hex_scalar(body, i + 2, 4)?
+            width = 6
+        } else if next == 'U' {
+            decoded = hex_scalar(body, i + 2, 8)?
+            width = 10
+        } else { fail malformed() }
+        out.push(decoded)
+        i += width
+    }
+    fail malformed()
+}
+
+priv fn scalar_value(lines: Vec<str>) -> str fails { MemoryError } {
+    let first = skip_blank(lines[0])
+    let all: Vec<str> = [first.clone()]
+    for i in 1..lines.len() { all.push(lines[i].clone()) }
+    if first.starts_with("\"") { double_value(all)? }
+    else if first.starts_with("'") { single_value(all)? }
+    else { plain_value(all)? }
+}
+
+/// The header block's `key: value` pairs, keys unique.
+pub fn decode_header(text: str) -> Vec<(str, str)> fails { MemoryError } {
+    let lines: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = "${raw}"
+        if line.ends_with("\r") { line = "${raw[0..raw.len() - 1]}" }
+        if line.contains("\r") { fail malformed() }
+        lines.push(line)
+    }
+    let pairs: Vec<(str, str)> = []
+    let index: u64 = 0
+    while index < lines.len() {
+        let line = lines[index].clone()
+        let trimmed = skip_blank(line)
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            index += 1
+            continue
+        }
+        if is_blank(line.byte(0)) { fail malformed() }
+        let colon: u64 = 0
+        while colon < line.len() && line.byte(colon) != ':' { colon += 1 }
+        if colon == 0 || colon == line.len() { fail malformed() }
+        for i in 0..colon {
+            if !std.text.is_ascii_alnum(line.byte(i)) { fail malformed() }
+        }
+        let key = "${line[0..colon]}"
+        let after = "${line[colon + 1..line.len()]}"
+        if !after.is_empty() && !is_blank(after.byte(0)) { fail malformed() }
+        let stop = index + 1
+        while stop < lines.len() && !lines[stop].is_empty() && is_blank(lines[stop].byte(0))
+            && !skip_blank(lines[stop]).is_empty() {
+            stop += 1
+        }
+        // A value on the following indented lines only.
+        let value_lines: Vec<str> = []
+        if !(skip_blank(after).is_empty() && stop > index + 1) { value_lines.push(after) }
+        for i in index + 1..stop { value_lines.push(lines[i].clone()) }
+        let value = scalar_value(value_lines)?
+        for pair in pairs {
+            if pair.0 == key { fail malformed() }
+        }
+        pairs.push((key, value))
+        index = stop
+    }
+    pairs
+}
+
+pub fn decode_entry(file: str) -> Entry fails { MemoryError } {
+    let start: u64 = if file.starts_with("---\r\n") { 5 } else if file.starts_with("---\n") { 4 } else { fail malformed() }
+    let rest = "${file[start..file.len()]}"
+    // The first closing `---` line after the opening one.
+    let header_end: u64 = 0
+    let body_start: u64 = 0
+    let from: u64 = 0
+    loop {
+        let found = rest.find_from("\n---", from) ?? rest.len()
+        if found == rest.len() { fail malformed() }
+        let after = "${rest[found + 4..rest.len()]}"
+        if after.starts_with("\n") { body_start = found + 5 }
+        else if after.starts_with("\r\n") { body_start = found + 6 }
+        if body_start > 0 {
+            header_end = if found > 0 && rest.byte(found - 1) == '\r' { found - 1 } else { found }
+            break
+        }
+        from = found + 1
+    }
+    let pairs = decode_header("${rest[0..header_end]}")?
+    let fields: Map<str, str> = Map.new()
+    for pair in pairs { fields.insert(pair.0.clone(), pair.1.clone()) }
+    if pairs.len() != 6 { fail malformed() }
+    let entry = Entry {
+        id: fields.lookup("id") ?? "",
+        title: fields.lookup("title") ?? "",
+        kind: fields.lookup("type") ?? "",
+        text: "${rest[body_start..rest.len()]}",
+        created_at: fields.lookup("createdAt") ?? "",
+        updated_at: fields.lookup("updatedAt") ?? "",
+        session_id: fields.lookup("sessionId") ?? "",
+    }
+    for key in ["id", "title", "type", "createdAt", "updatedAt", "sessionId"] {
+        if fields.lookup(key) is .None { fail malformed() }
+    }
+    validate(entry, .Malformed)?
+    entry
+}

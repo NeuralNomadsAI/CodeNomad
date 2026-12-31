@@ -1,0 +1,102 @@
+/// Duplicate replacement, capacity and the review flag.
+namespace cn.server.memory
+
+pub fn flagged(review: Review, e: Entry) -> bool { review.suspicious(e.title) || review.suspicious(e.text) }
+
+pub fn copy_entry(e: Entry) -> Entry {
+    Entry {
+        id: e.id.clone(), title: e.title.clone(), kind: e.kind.clone(), text: e.text.clone(),
+        created_at: e.created_at.clone(), updated_at: e.updated_at.clone(), session_id: e.session_id.clone(),
+    }
+}
+
+/// The entries an agent may see.
+pub fn for_agent(review: Review, entries: Vec<Entry>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for i in 0..entries.len() {
+        if !flagged(review, entries[i]) { out.push(copy_entry(entries[i])) }
+    }
+    out
+}
+
+/// UTF-16 code unit order, as the TypeScript server sorts.
+pub fn utf16_cmp(a: str, b: str) -> std.Ordering {
+    let x = std.utf16.utf8_to_utf16(a)
+    let y = std.utf16.utf8_to_utf16(b)
+    let n = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        if x[i] < y[i] { return .Less }
+        if x[i] > y[i] { return .Greater }
+    }
+    if x.len() < y.len() { .Less } else if x.len() > y.len() { .Greater } else { .Equal }
+}
+
+/// The entry a save replaces: the same normalized title, else the closest text at 0.75 or more.
+/// Refused when a text needed for the decision cannot be segmented.
+priv fn duplicate(entries: Vec<Entry>, content: Content) -> Option<u64> fails { MemoryError } {
+    if entries.is_empty() { return .None }
+    let order: Vec<(str, u64)> = []
+    for i in 0..entries.len() { order.push((entries[i].id.clone(), i)) }
+    order.sort_by { a, b => utf16_cmp(a.0, b.0) }
+    let title = normalize_title(content.title)
+    for row in order {
+        if normalize_title(entries[row.1].title) == title { return .Some(row.1) }
+    }
+    let .Some(incoming) = words(content.text) else { fail refuse(.Invalid, "Memory text cannot be compared") }
+    if incoming.len() < 4 { return .None }
+    let best: Option<u64> = .None
+    let score = 0.0
+    for row in order {
+        let .Some(other) = words(entries[row.1].text) else { fail refuse(.Invalid, "Memory text cannot be compared") }
+        let candidate = similarity(incoming, other)
+        if candidate >= 0.75 && candidate > score {
+            best = .Some(row.1)
+            score = candidate
+        }
+    }
+    best
+}
+
+/// The entry to write for a save; `now` is an ISO timestamp, `fresh` the ID of a new entry.
+pub fn decide(scope: Scope, entries: Vec<Entry>, input: std.json.Value, session: str, id: Option<str>, now: str,
+    fresh: str) -> Entry fails { MemoryError } {
+    let content = parse_content(input)?
+    let found = duplicate(entries, content)?
+    let existing: Option<u64> = found
+    if id is .Some(wanted) {
+        existing = .None
+        for i in 0..entries.len() {
+            if entries[i].id == wanted {
+                existing = .Some(i)
+                break
+            }
+        }
+        if existing is .None { fail refuse(.Invalid, "Unknown memory entry") }
+        if found is .Some(m) && entries[m].id != wanted {
+            fail refuse(.Conflict, "Merge or delete the duplicate memory entry before retrying")
+        }
+    }
+    if existing is .None && entries.len() >= scope.limit() {
+        let titles: Vec<str> = []
+        for i in 0..entries.len() { titles.push(entries[i].title.clone()) }
+        fail MemoryError {
+            code: .Full,
+            message: "Memory is full. Merge or delete entries before retrying.".clone(),
+            titles: .Some(titles),
+        }
+    }
+    if existing is .Some(i) && entries[i].title == content.title && entries[i].kind == content.kind
+        && entries[i].text == content.text && entries[i].session_id == session {
+        return copy_entry(entries[i])
+    }
+    let entry = Entry {
+        id: fresh.clone(), title: content.title.clone(), kind: content.kind.clone(), text: content.text.clone(),
+        created_at: now.clone(), updated_at: now.clone(), session_id: session.clone(),
+    }
+    if existing is .Some(i) {
+        entry.id = entries[i].id.clone()
+        entry.created_at = entries[i].created_at.clone()
+    }
+    validate(entry, .Invalid)?
+    entry
+}

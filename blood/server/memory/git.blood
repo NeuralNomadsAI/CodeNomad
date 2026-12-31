@@ -1,0 +1,238 @@
+/// The private repository's Git plumbing: every inherited Git override cleared, hooks, signing,
+/// global configuration and content filters bypassed, exact bytes committed through a private
+/// index and a compare-and-swap of `refs/heads/main`.
+namespace cn.server.memory
+
+priv const BRANCH: str = "refs/heads/main"
+priv const OUTPUT_LIMIT: u64 = 1_048_576
+priv const TIMEOUT: u64 = 15_000_000_000
+
+pub enum GitError {
+    /// No Git in the server's PATH.
+    Missing,
+    /// Timeout, kill, oversized output or another spawn failure.
+    Failed,
+    /// A completed command with a non-zero status.
+    Exit,
+}
+
+/// The inherited environment without any Git override.
+priv fn clean_environment() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        if !std.text.ascii_upper_str(pair.0).starts_with("GIT_") { out.push("${pair.0}=${pair.1}") }
+    }
+    out
+}
+
+pub fn execute(cmd: std.sys.Command, limit: u64) -> Vec<u8> needs { std.sys.Process } fails { GitError } {
+    let out = try { std.sys.run_bytes(cmd, limit)? } catch {
+        std.sys.IoError { kind, .. } => fail if kind is .NotFound { GitError.Missing } else { GitError.Failed }
+    }
+    if out.truncated || out.timed_out { fail .Failed }
+    match out.status {
+        .Code { code } => if code != 0 { fail .Exit },
+        _ => fail .Failed,
+    }
+    out.stdout.clone()
+}
+
+pub fn missing() -> MemoryError { refuse(.GitUnavailable, "git_required") }
+
+/// `git --version` within five seconds.
+pub fn require_git() needs { std.sys.Process } fails { MemoryError } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "--version")
+    std.sys.timeout(mut cmd, 5_000_000_000)
+    let ok = try {
+        let text = std.text.from_utf8_lossy(execute(cmd, OUTPUT_LIMIT)?)
+        text.starts_with("git version ") && text.len() > 12
+    } catch {
+        GitError.Missing => fail missing(),
+        _ => false,
+    }
+    if !ok { fail refuse(.Conflict, "Git availability could not be checked. Retry the operation.") }
+}
+
+pub fn storage() -> MemoryError { refuse(.Unreadable, "Memory storage is unavailable") }
+
+priv fn command(directory: str, args: Vec<str>, index: Option<str>) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command("git")
+    let nul: str = if std.os.windows() { "NUL" } else { "/dev/null" }
+    for a in ["-C", directory.clone(), "--git-dir=${std.path.join(directory, ".git")}", "--work-tree=$directory"] {
+        std.sys.arg(mut cmd, a)
+    }
+    for setting in ["core.hooksPath=$nul", "commit.gpgsign=false", "tag.gpgsign=false", "core.autocrlf=false",
+        "core.safecrlf=false", "core.fsmonitor=false", "core.attributesFile=", "core.excludesFile=", "gc.auto=0"] {
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, setting)
+    }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let env = clean_environment()
+    for entry in ["GIT_AUTHOR_NAME=CodeNomad Memory", "GIT_AUTHOR_EMAIL=memory@codenomad.local",
+        "GIT_COMMITTER_NAME=CodeNomad Memory", "GIT_COMMITTER_EMAIL=memory@codenomad.local", "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=$nul", "GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_NO_REPLACE_OBJECTS=1"] {
+        env.push(entry.clone())
+    }
+    if index is .Some(file) { env.push("GIT_INDEX_FILE=$file") }
+    cmd.env = .Some(env)
+    std.sys.timeout(mut cmd, TIMEOUT)
+    cmd
+}
+
+priv fn run_bytes(directory: str, args: Vec<str>, index: Option<str>, limit: u64) -> Vec<u8>
+    needs { std.sys.Process, std.sys.Env } fails { MemoryError } {
+    try { execute(command(directory, args, index), limit)? } catch {
+        GitError.Missing => {
+            require_git()?
+            fail storage()
+        }
+        _ => fail storage(),
+    }
+}
+
+priv fn run(directory: str, args: Vec<str>, index: Option<str> = .None) -> str
+    needs { std.sys.Process, std.sys.Env } fails { MemoryError } {
+    std.text.from_utf8_lossy(run_bytes(directory, args, index, OUTPUT_LIMIT)?)
+}
+
+pub fn symbolic_head(directory: str) -> str needs { std.sys.Process, std.sys.Env } fails { MemoryError } {
+    "${run(directory, ["symbolic-ref", "HEAD"])?.trim()}"
+}
+
+/// Whether `directory/.git` is a repository of its own: absent is false, anything else is refused.
+pub fn validate_layout(directory: str) -> bool needs { std.sys.Fs } fails { MemoryError } {
+    let git = std.path.join(directory, ".git")
+    let present = try {
+        if !(std.sys.Fs.stat(git)?.kind is .Dir) { fail refuse(.Conflict, "Invalid memory repository") }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail storage() }
+            false
+        }
+        MemoryError { code, message, titles } => fail MemoryError { code, message: message.clone(), titles: .None }
+    }
+    try {
+        let _ = std.sys.Fs.stat(std.path.join(git, "commondir"))?
+        fail refuse(.Conflict, "Memory repository must be independent")
+    } catch {
+        std.sys.IoError { kind, .. } => if !(kind is .NotFound) { fail storage() },
+        MemoryError { code, message, titles } => fail MemoryError { code, message: message.clone(), titles: .None }
+    }
+    present
+}
+
+priv fn validate_branch(directory: str) needs { std.sys.Process, std.sys.Env } fails { MemoryError } {
+    if symbolic_head(directory)? != BRANCH { fail refuse(.Conflict, "Memory repository branch changed") }
+}
+
+/// Git's idempotent init also completes an initialization interrupted by a crash.
+pub fn initialize(directory: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { MemoryError } {
+    require_git()?
+    let _ = validate_layout(directory)?
+    try { make_private(directory)? } catch { _ => fail storage() }
+    let _ = run(directory, ["init", "--initial-branch=main", "--template="])?
+    validate_branch(directory)?
+}
+
+pub fn head(directory: str) -> Option<str> needs { std.sys.Process, std.sys.Env } fails { MemoryError } {
+    let refs = run(directory, ["for-each-ref", "--format=%(refname) %(objecttype) %(objectname)", BRANCH])?
+    for line in refs.split("\n") {
+        if !line.starts_with("$BRANCH ") { continue }
+        let object: str = "${line[BRANCH.len() + 1..line.len()]}"
+        if !object.starts_with("commit ") { fail storage() }
+        let commit: str = "${object[7..object.len()]}"
+        return .Some(commit.trim())
+    }
+    .None
+}
+
+/// The bytes of `relative` at `main`, when it is a file of at most `max` bytes.
+pub fn committed_file(directory: str, relative: str, max: u64) -> Option<Vec<u8>>
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { MemoryError } {
+    if !validate_layout(directory)? { return .None }
+    let .Some(commit) = head(directory)? else { return .None }
+    let tree = run(directory, ["ls-tree", "-l", "-z", "--full-tree", commit.clone(), "--", relative.clone()])?
+    if !tree.ends_with("\0") { return .None }
+    let row: str = "${tree[0..tree.len() - 1]}"
+    let tab = row.find_from("\t", 0) ?? row.len()
+    if tab == row.len() { return .None }
+    if "${row[tab + 1..row.len()]}" != relative { return .None }
+    let attributes: Vec<str> = []
+    let head: str = "${row[0..tab]}"
+    for part in head.split(" ") {
+        if !part.is_empty() { attributes.push("$part") }
+    }
+    if attributes.len() != 4 || (attributes[0] != "100644" && attributes[0] != "100755") || attributes[1] != "blob"
+        || (std.num.parse_u64(attributes[3]) ?? max + 1) > max {
+        return .None
+    }
+    validate_branch(directory)?
+    .Some(run_bytes(directory, ["cat-file", "blob", "$commit:$relative"], .None, max)?)
+}
+
+/// One commit for the journaled change of `relative`; a commit already made by this transaction
+/// is verified rather than repeated.
+pub fn commit(directory: str, relative: str, transaction: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { MemoryError } {
+    let index = std.path.join(std.path.join(directory, ".git"), "memory-index-${fresh_id()?}")
+    defer {
+        try { std.sys.Fs.remove(index)? } catch { _ => () }
+        try { std.sys.Fs.remove("$index.lock")? } catch { _ => () }
+    }
+    commit_with(directory, index, relative, transaction)?
+}
+
+priv fn commit_with(directory: str, index: str, relative: str, transaction: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { MemoryError } {
+    let before = head(directory)?
+    let message = "memory: update entry\n\nMemory-Transaction: $transaction"
+    let previous: str = ""
+    if before is .Some(found) { previous = run(directory, ["show", "-s", "--format=%T%n%B", found.clone()])? }
+    let separator = previous.find_from("\n", 0) ?? previous.len()
+    let already = before is .Some
+        && cn.server.settings.js_trim(if separator < previous.len() { "${previous[separator + 1..previous.len()]}" }
+            else { previous.clone() }) == message
+    if before is .Some(found) {
+        let _ = run(directory, ["read-tree", found.clone()], .Some(index.clone()))?
+    } else {
+        let _ = run(directory, ["read-tree", "--empty"], .Some(index.clone()))?
+    }
+    let file = std.path.join(directory, relative)
+    let present = try {
+        let _ = std.sys.Fs.stat(file)?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail storage() }
+            false
+        }
+    }
+    if present {
+        let blob: str = "${run(directory, ["hash-object", "-w", "--no-filters", "--", file.clone()])?.trim()}"
+        let _ = run(directory, ["update-index", "--add", "--cacheinfo", "100644,$blob,$relative"], .Some(index.clone()))?
+    } else {
+        let _ = run(directory, ["update-index", "--force-remove", "--", relative.clone()], .Some(index.clone()))?
+    }
+    let tree: str = "${run(directory, ["write-tree"], .Some(index.clone()))?.trim()}"
+    if already {
+        let cut: u64 = if separator < previous.len() { separator } else { 0 }
+        if tree != cn.server.settings.js_trim("${previous[0..cut]}") {
+            fail refuse(.Conflict, "Memory transaction differs from its commit")
+        }
+    } else {
+        let args: Vec<str> = ["commit-tree", tree.clone()]
+        if before is .Some(found) {
+            args.push("-p")
+            args.push(found.clone())
+        }
+        args.push("-m")
+        args.push(message.clone())
+        let commit: str = "${run(directory, args)?.trim()}"
+        let expected: str = if before is .Some(found) { found.clone() }
+            else { "0000000000000000000000000000000000000000" }
+        let _ = run(directory, ["update-ref", "--no-deref", BRANCH, commit, expected])?
+    }
+    try { std.sys.Fs.rename(index, std.path.join(std.path.join(directory, ".git"), "index"))? } catch { _ => fail storage() }
+}

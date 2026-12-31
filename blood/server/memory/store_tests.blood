@@ -1,0 +1,138 @@
+namespace cn.server.memory
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "<missing>" }
+}
+
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { _ => () }
+}
+
+priv fn never() -> bool { false }
+
+/// The sorted ids of a scope, or the refusal's code.
+priv fn ids(store: Store, ns: Namespace) -> str
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } {
+    try {
+        let out: Vec<str> = []
+        for e in store.entries(ns, { => false }, { => () })? { out.push(e.id.clone()) }
+        let text = ""
+        for id in out {
+            if !text.is_empty() { text.push(",") }
+            text.push(id)
+        }
+        text
+    } catch { MemoryError { code, .. } => code.name() }
+}
+
+priv fn copy_mutation(m: Mutation) -> Mutation {
+    match m {
+        .Save(e) => .Save(copy_entry(e)),
+        .Delete(id) => .Delete(id.clone()),
+        .Unchanged => .Unchanged,
+    }
+}
+
+priv fn write(store: Store, mutation: Mutation) -> str
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } {
+    try {
+        let _ = store.mutate(.Global, { => false }, { => () }, { _ => .Ok(copy_mutation(mutation)) })?
+        "ok"
+    } catch { MemoryError { code, message, .. } => "${code.name()}: $message" }
+}
+
+test "git records creation, replacement and deletion, and journals roll forward" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("memory")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let store = Store.new(base)
+        let root = std.path.join(base, "memory")
+        assert ids(store, .Global) == ""
+        assert !std.sys.Fs.exists(root)?
+        assert write(store, .Save(sample("note", "Note", "first"))) == "ok"
+        assert write(store, .Save(sample("note", "Note", "second"))) == "ok"
+        assert read(std.path.join(std.path.join(root, "global"), "note.md")).ends_with("---\nsecond")
+        assert write(store, .Delete("note")) == "ok"
+        assert ids(store, .Global) == ""
+        let log = std.sys.command("git")
+        for a in ["-C", root.clone(), "log", "--format=%an %s"] { std.sys.arg(mut log, a) }
+        let history = std.sys.Process.run(log)?.stdout.clone()
+        assert history == "CodeNomad Memory memory: update entry\nCodeNomad Memory memory: update entry\nCodeNomad Memory memory: update entry\n"
+        assert read(store.journal()) == "<missing>" && !std.sys.Fs.exists("$root.lock")?
+
+        // A journal published before its file operation: the next access rolls it forward.
+        assert write(store, .Save(sample("kept", "Kept", "k"))) == "ok"
+        let journal = cn.server.settings.obj()
+        cn.server.settings.put(mut journal, "version", cn.server.settings.jint(1))
+        cn.server.settings.put(mut journal, "id", cn.server.settings.jstr("00000000-0000-4000-8000-000000000001"))
+        cn.server.settings.put(mut journal, "file", cn.server.settings.jstr("global/pending.md"))
+        cn.server.settings.put(mut journal, "content", cn.server.settings.jstr(encode_entry(sample("pending", "Pending", "p"))?))
+        put_file(store.journal(), journal.encode())
+        assert ids(store, .Global) == "kept,pending"
+        put_file(store.journal(), "{\"version\":2}")
+        assert ids(store, .Global) == "malformed"
+    }
+}
+
+test "unexpected or unreadable files keep a scope unavailable" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("memory")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let store = Store.new(base)
+        let scope = std.path.join(std.path.join(base, "memory"), "global")
+        std.sys.Fs.make_dir_all(scope)?
+        put_file(std.path.join(scope, "a.md"), encode_entry(sample("a", "A", "a"))?)
+        put_file(std.path.join(scope, "a.md.00000000-0000-4000-8000-000000000001.tmp"), "partial")
+        assert ids(store, .Global) == "a"
+        put_file(std.path.join(scope, "notes.txt"), "x")
+        assert ids(store, .Global) == "malformed"
+        std.sys.Fs.remove(std.path.join(scope, "notes.txt"))?
+        put_file(std.path.join(scope, "b.md"), "---\nid: c\n---\n")
+        assert ids(store, .Global) == "malformed"
+        std.sys.Fs.write(std.path.join(scope, "b.md"), [0xffu8, 0xfeu8])?
+        assert ids(store, .Global) == "malformed"
+        let zeros = ""
+        for _ in 0..64u64 { zeros.push("0") }
+        assert ids(store, .Project(zeros)) == ""
+        assert ids(store, .Project("bad")) == "invalid"
+    }
+}
+
+test "a foreign owner keeps the lock and a dead one is taken over" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("memory")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.r#test.TempDir.path(temp).clone()
+        let directory = std.path.join(base, "memory")
+        let lock = "$directory.lock"
+        std.sys.Fs.make_dir_all(lock)?
+        let owner = std.path.join(lock, "owner")
+        let nonce = "00000000-0000-4000-8000-000000000002"
+        put_file(owner, "{\"pid\":1,\"nonce\":\"$nonce\",\"host\":\"elsewhere\",\"platform\":\"${platform()}\"}")
+        assert refused_lock(directory) == "Memory repository owner is on another host"
+        // No process has this identifier.
+        put_file(owner, "{\"pid\":4294967291,\"nonce\":\"$nonce\",\"host\":\"${host_name()}\",\"platform\":\"${platform()}\"}")
+        let own = Store.new(base).own.clone()
+        let guard = acquire(directory, own, { => false })?
+        assert read(owner).contains(own)
+        guard.release()?
+        assert !std.sys.Fs.exists(lock)?
+        acquire(directory, own, { => false })?.release()?
+        let left: Vec<str> = []
+        for entry in std.sys.Fs.list(base)? {
+            if entry.name.starts_with("memory.lock.") && !entry.name.starts_with("memory.lock.dead-") {
+                left.push(entry.name.clone())
+            }
+        }
+        assert left.is_empty()
+    }
+}
+
+priv fn refused_lock(directory: str) -> str needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try {
+        acquire(directory, "memory-self:test", { => false })?.release()?
+        "acquired"
+    } catch { MemoryError { message, .. } => message.clone() }
+}

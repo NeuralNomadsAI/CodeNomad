@@ -1,0 +1,372 @@
+/// `<data>/memory/{global,projects/<id>}/<id>.md`: a durable `.transaction.json` journal is
+/// published before each file change, one commit per accepted write, and an interrupted write is
+/// rolled forward under the repository lock.
+namespace cn.server.memory
+
+priv const MAX_FILE_BYTES: u64 = 16_384
+
+@derive(Eq)
+pub enum Namespace {
+    Global,
+    Project(str),
+}
+
+pub fn Namespace.key(n: Namespace) -> str {
+    match n {
+        .Global => "global",
+        .Project(id) => id.clone(),
+    }
+}
+
+priv fn hash_name(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..64u64 {
+        let b = value.byte(i)
+        if !((b >= 'a' && b <= 'f') || std.text.is_ascii_digit(b)) { return false }
+    }
+    true
+}
+
+pub fn scope_path(n: Namespace) -> str fails { MemoryError } {
+    match n {
+        .Global => "global",
+        .Project(id) => {
+            if !hash_name(id) { fail refuse(.Invalid, "Invalid memory namespace") }
+            "projects/$id"
+        }
+    }
+}
+
+/// The decision taken under the repository lock.
+pub enum Mutation {
+    Save(Entry),
+    Delete(str),
+    Unchanged,
+}
+
+pub struct Store {
+    pub base: str,
+    pub directory: str,
+    /// This process's generation, as lock owners record it.
+    pub own: str,
+}
+
+pub fn Store.new(base: str) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
+    let own = match lookup(std.os.current_pid().to_i64()) {
+        .Live(identity) => identity.clone(),
+        _ => "memory-self:${try { cn.server.settings.uuid4()? } catch { _ => "unknown" }}",
+    }
+    Store { base: base.clone(), directory: std.path.join(base, "memory"), own }
+}
+
+priv fn unreadable(message: str) -> MemoryError { refuse(.Unreadable, message) }
+
+pub fn make_private(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), path) ?? ".")?
+    try { std.sys.Fs.create_dir_mode(path, 448)? } catch {
+        std.sys.IoError { kind, path } => if !(kind is .Exists) { fail std.sys.io(kind, path) }
+    }
+}
+
+pub fn create_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = cn.server.settings.open_private(path, .CreateNew)?
+    let failed: Option<std.sys.IoError> = try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+        std.sys.Fs.sync(fd, .Stable)?
+        .None
+    } catch {
+        e => .Some(e)
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if failed is .Some(e) { fail std.sys.io(e.kind, path) }
+}
+
+/// Same-directory temporary, fsync, rename over the target. `cancelled` is asked again right
+/// before the rename that admits the change.
+pub fn atomic_write(file: str, content: str, cancelled: () -> bool)
+    needs { std.sys.Fs, std.sys.Random } fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    if content.len() > MAX_FILE_BYTES { fail refuse(.Invalid, "Memory file is too large") }
+    let temporary = "$file.${fresh_id()?}.tmp"
+    let failed: Option<MemoryError> = .None
+    try { create_new(temporary, content)? } catch { _ => failed = .Some(storage()) }
+    if failed is .None {
+        if cancelled() {
+            failed = .Some(refuse(.Unreadable, "Memory request cancelled"))
+        } else {
+            try { std.sys.Fs.rename(temporary, file)? } catch { _ => failed = .Some(storage()) }
+        }
+    }
+    try { std.sys.Fs.remove(temporary)? } catch { _ => () }
+    if failed is .Some(e) { fail refuse(e.code, e.message) }
+}
+
+/// Absent is false, a real directory true, anything else unreadable.
+priv fn regular_directory(directory: str) -> bool needs { std.sys.Fs } fails { MemoryError } {
+    let kind: Option<std.sys.FileKind> = try { .Some(std.sys.Fs.stat(directory)?.kind) } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail unreadable("Memory directory is unavailable") }
+            .None
+        }
+    }
+    let .Some(found) = kind else { return false }
+    if !(found is .Dir) { fail unreadable("Invalid memory directory") }
+    true
+}
+
+/// A regular file of at most 16 KiB of UTF-8, a leading BOM dropped. `.None` only when absent.
+priv fn read_bounded(file: str) -> Option<str> needs { std.sys.Fs } fails { MemoryError } {
+    let found: Option<(std.sys.FileKind, u64)> = try {
+        let info = std.sys.Fs.stat(file)?
+        .Some((info.kind, info.len))
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { fail storage() }
+            .None
+        }
+    }
+    let .Some(info) = found else { return .None }
+    if !(info.0 is .File) { fail unreadable("Invalid memory file") }
+    if info.1 > MAX_FILE_BYTES { fail refuse(.Malformed, "Memory file is too large") }
+    let bytes = try { std.sys.Fs.read(file)? } catch { _ => fail storage() }
+    if bytes.len() > MAX_FILE_BYTES { fail refuse(.Malformed, "Memory file is too large") }
+    .Some(decode_text(bytes)?)
+}
+
+priv fn decode_text(bytes: Vec<u8>) -> str fails { MemoryError } {
+    let text = try { std.text.from_utf8(bytes.clone())? } catch { _ => fail refuse(.Malformed, "Invalid memory encoding") }
+    if text.starts_with("\u{feff}") { return "${text[3..text.len()]}" }
+    text.clone()
+}
+
+/// Whether `name` is one of the store's own temporaries (`*.md.<uuid>.tmp`).
+priv fn temporary_name(name: str) -> bool {
+    if !name.ends_with(".tmp") || name.len() < 43 { return false }
+    let id: str = "${name[name.len() - 40..name.len() - 4]}"
+    let head: str = "${name[0..name.len() - 40]}"
+    if !head.ends_with(".md.") { return false }
+    for i in 0..36u64 {
+        let b = id.byte(i)
+        if !((b >= 'a' && b <= 'f') || std.text.is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+pub fn Store.journal(s: Store) -> str { std.path.join(s.directory, ".transaction.json") }
+
+priv fn Store.scope_dir(s: Store, scope: str) -> str {
+    let out = s.directory.clone()
+    for segment in scope.split("/") { out = std.path.join(out, "$segment") }
+    out
+}
+
+/// The entry at `main`, to confirm a retried write.
+pub fn Store.is_committed(s: Store, ns: Namespace, entry: Entry) -> bool
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { MemoryError } {
+    let relative = "${scope_path(ns)?}/${entry.id}.md"
+    let .Some(bytes) = committed_file(s.directory, relative, MAX_FILE_BYTES)? else { return false }
+    try { decode_entry(decode_text(bytes)?)? == entry } catch { _ => false }
+}
+
+priv fn Store.read_scope(s: Store, ns: Namespace) -> Vec<Entry> needs { std.sys.Fs } fails { MemoryError } {
+    let out: Vec<Entry> = []
+    if !regular_directory(s.directory)? { return out }
+    let directory = s.directory.clone()
+    for segment in scope_path(ns)?.split("/") {
+        directory = std.path.join(directory, "$segment")
+        if !regular_directory(directory)? { return out }
+    }
+    let names: Vec<str> = []
+    try {
+        for entry in std.sys.Fs.list(directory)? { names.push(entry.name.clone()) }
+    } catch { _ => fail storage() }
+    names.sort_by { a, b => utf16_cmp(a, b) }
+    let seen: Set<str> = Set.new()
+    for name in names {
+        if temporary_name(name) { continue }
+        if !name.ends_with(".md") { fail refuse(.Malformed, "Unexpected memory file") }
+        let .Some(text) = read_bounded(std.path.join(directory, name))? else { fail storage() }
+        let entry = decode_entry(text)?
+        if "${entry.id}.md" != name { fail refuse(.Malformed, "Memory filename and id differ") }
+        if !seen.insert(std.text.ascii_lower_str(entry.id)) { fail refuse(.Malformed, "Memory filenames conflict") }
+        out.push(move entry)
+    }
+    out
+}
+
+priv fn Store.ensure_scope(s: Store, scope: str) needs { std.sys.Fs } fails { MemoryError } {
+    let directory = s.directory.clone()
+    let parts: Vec<str> = [""]
+    for segment in scope.split("/") { parts.push("$segment") }
+    for segment in parts {
+        if !segment.is_empty() { directory = std.path.join(directory, segment) }
+        if !regular_directory(directory)? {
+            try { std.sys.Fs.create_dir_mode(directory, 448)? } catch { _ => fail storage() }
+        }
+    }
+}
+
+priv fn Store.drop_journal(s: Store) needs { std.sys.Fs } fails { MemoryError } {
+    try { std.sys.Fs.remove(s.journal())? } catch { _ => fail storage() }
+}
+
+/// Applies a journaled change, commits it and retires the journal. `committed` hears of the commit.
+priv fn Store.finish(s: Store, transaction: str, file: str, content: Option<str>, discard_on_failure: bool,
+    committed: () -> ()) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { MemoryError } {
+    let destination = s.scope_dir(file)
+    let failed: Option<MemoryError> = .None
+    if content is .Some(text) {
+        try { atomic_write(destination, text, { => false })? } catch {
+            MemoryError { code, message, .. } => failed = .Some(refuse(code, message))
+        }
+    } else {
+        try { std.sys.Fs.remove(destination)? } catch {
+            std.sys.IoError { kind, .. } => if !(kind is .NotFound) { failed = .Some(storage()) }
+        }
+    }
+    if failed is .Some(e) {
+        if discard_on_failure { s.drop_journal()? }
+        fail refuse(e.code, e.message)
+    }
+    commit(s.directory, file, transaction)?
+    // Recovery can publish a commit before the current request has its own outcome.
+    committed()
+    s.drop_journal()?
+}
+
+priv fn valid_parent(parent: str) -> bool {
+    parent == "global" || (parent.starts_with("projects/") && hash_name("${parent[9..parent.len()]}"))
+}
+
+/// Rolls a journaled change forward. A malformed journal blocks every read.
+priv fn Store.recover(s: Store, committed: () -> ())
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { MemoryError } {
+    if !regular_directory(s.directory)? { return }
+    let .Some(raw) = read_bounded(s.journal())? else { return }
+    let value = std.json.Value.parse(raw) ?? .Null
+    let file = cn.server.settings.text_of(value, "file") ?? ""
+    let id = cn.server.settings.text_of(value, "id") ?? ""
+    let body = cn.server.settings.field(value, "content")
+    let slash: u64 = 0
+    for i in 0..file.len() {
+        if file.byte(i) == '/' { slash = i }
+    }
+    let parent: str = "${file[0..slash]}"
+    let base: str = if slash + 1 < file.len() { "${file[slash + 1..file.len()]}" } else { "" }
+    let stem: str = if base.ends_with(".md") { "${base[0..base.len() - 3]}" } else { "" }
+    let content: Option<str> = .None
+    let typed = false
+    if body is .Some(found) {
+        if found.is_null() { typed = true }
+        else if found.as_str() is .Some(text) {
+            typed = true
+            content = .Some(text.clone())
+        }
+    }
+    let version = cn.server.settings.at(value, "version").as_f64() ?? 0.0
+    if !(value.is_object() && value.len() == 4 && version == 1.0 && typed && uuid_name(id) && valid_parent(parent)
+        && valid_id(stem)) {
+        fail refuse(.Malformed, "Invalid memory transaction")
+    }
+    if content is .Some(text) {
+        let ok = try { decode_entry(text)?.id == stem } catch { _ => false }
+        if !ok { fail refuse(.Malformed, "Invalid memory transaction") }
+    }
+    initialize(s.directory)?
+    s.ensure_scope(parent)?
+    s.finish(id, file, content, false, committed)?
+}
+
+/// Runs `action` under the repository lock, after journal recovery.
+priv fn Store.locked<T>(s: Store, cancelled: () -> bool, committed: () -> (),
+    action: (Store, () -> bool, () -> ()) -> Result<T, MemoryError>) -> T
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    let guard = acquire(s.directory, s.own, cancelled)?
+    let outcome: Result<T, MemoryError> = try {
+        if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+        s.recover(committed)?
+        if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+        action(s, cancelled, committed)
+    } catch {
+        MemoryError { code, message, titles } => .Err(MemoryError { code, message: message.clone(), titles: move titles })
+    }
+    guard.release()?
+    match move outcome {
+        .Ok(value) => value,
+        .Err(e) => fail move e,
+    }
+}
+
+/// The data and memory folders stay absent for a pristine empty read.
+priv fn Store.pristine(s: Store) -> bool needs { std.sys.Fs } fails { MemoryError } {
+    !regular_directory(s.base)? || !regular_directory(s.directory)?
+}
+
+/// The decision and its commit share the repository lock: `decide` sees the entries on disk now.
+/// Answers what it decided. `cancelled` is heard up to the publication of the journal.
+pub fn Store.mutate(s: Store, ns: Namespace, cancelled: () -> bool, committed: () -> (),
+    decide: (Vec<Entry>) -> Result<Mutation, MemoryError>) -> Mutation
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let scope = scope_path(ns)?
+    try { std.sys.Fs.make_dir_all(s.base)? } catch { _ => fail unreadable("Memory directory is unavailable") }
+    let _ = regular_directory(s.base)?
+    s.locked(cancelled, committed, { store, alive, heard => try store.apply(ns, scope, alive, heard, decide) })?
+}
+
+priv fn Store.apply(s: Store, ns: Namespace, scope: str, cancelled: () -> bool, committed: () -> (),
+    decide: (Vec<Entry>) -> Result<Mutation, MemoryError>) -> Mutation
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    let entries = s.read_scope(ns)?
+    let ids: Vec<str> = []
+    for i in 0..entries.len() { ids.push(entries[i].id.clone()) }
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let mutation = match decide(entries) {
+        .Ok(found) => found,
+        .Err(e) => fail move e,
+    }
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let id = ""
+    let content: Option<str> = .None
+    match mutation {
+        .Unchanged => return move mutation,
+        .Save(entry) => {
+            validate(entry, .Invalid)?
+            content = .Some(encode_entry(entry)?)
+            id = entry.id.clone()
+        }
+        .Delete(wanted) => {
+            if !ids.contains(wanted) { fail refuse(.Invalid, "Unknown memory entry") }
+            id = wanted.clone()
+        }
+    }
+    // Case-only file name collisions are refused on every host.
+    for other in ids {
+        if other != id && std.text.ascii_lower_str(other) == std.text.ascii_lower_str(id) {
+            fail refuse(.Conflict, "Memory entry filename conflicts")
+        }
+    }
+    initialize(s.directory)?
+    if cancelled() { fail refuse(.Unreadable, "Memory request cancelled") }
+    let file = "$scope/$id.md"
+    let transaction = fresh_id()?
+    s.ensure_scope(scope)?
+    let journal = cn.server.settings.obj()
+    cn.server.settings.put(mut journal, "version", cn.server.settings.jint(1))
+    cn.server.settings.put(mut journal, "id", cn.server.settings.jstr(transaction))
+    cn.server.settings.put(mut journal, "file", cn.server.settings.jstr(file))
+    let body: std.json.Value = if content is .Some(text) { cn.server.settings.jstr(text) } else { .Null }
+    cn.server.settings.put(mut journal, "content", body)
+    // Atomic journal publication admits the durable transaction.
+    atomic_write(s.journal(), journal.encode(), cancelled)?
+    s.finish(transaction, file, content, true, committed)?
+    move mutation
+}
+
+/// Every stored entry of a scope.
+pub fn Store.entries(s: Store, ns: Namespace, cancelled: () -> bool, committed: () -> ()) -> Vec<Entry>
+    needs { Native, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env } fails { MemoryError } {
+    let _ = scope_path(ns)?
+    if s.pristine()? { return [] }
+    s.locked(cancelled, committed, { store, _, _ => try store.read_scope(ns) })?
+}

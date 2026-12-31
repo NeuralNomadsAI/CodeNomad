@@ -1,0 +1,235 @@
+/// Agent memory: limits, the business errors that leave the server, entry validation, content
+/// revisions and the projections shown to the app and to agents.
+namespace cn.server.memory
+
+pub const GLOBAL_LIMIT: u64 = 60
+pub const PROJECT_LIMIT: u64 = 200
+pub const TITLE_LIMIT: u64 = 60
+pub const TEXT_LIMIT: u64 = 2000
+pub const INSTRUCTIONS_LIMIT: u64 = 8000
+
+@derive(Copy, Eq)
+pub enum Scope {
+    Global,
+    Project,
+}
+
+pub fn Scope.parse(value: str) -> Option<Scope> {
+    if value == "global" { .Some(.Global) } else if value == "project" { .Some(.Project) } else { .None }
+}
+
+pub fn Scope.name(s: Scope) -> str { if s == .Global { "global" } else { "project" } }
+
+pub fn Scope.limit(s: Scope) -> u64 { if s == .Global { GLOBAL_LIMIT } else { PROJECT_LIMIT } }
+
+@derive(Copy, Eq)
+pub enum Code {
+    Disabled,
+    Full,
+    Conflict,
+    Invalid,
+    Unreadable,
+    GitUnavailable,
+    Malformed,
+}
+
+pub fn Code.name(c: Code) -> str {
+    match c {
+        .Disabled => "disabled",
+        .Full => "full",
+        .Conflict => "conflict",
+        .Invalid => "invalid",
+        .Unreadable => "unreadable",
+        .GitUnavailable => "git_unavailable",
+        .Malformed => "malformed",
+    }
+}
+
+pub fn Code.status(c: Code) -> u16 {
+    match c {
+        .Disabled => 403,
+        .Full | .Conflict => 409,
+        .Invalid => 400,
+        .Unreadable | .GitUnavailable => 503,
+        .Malformed => 422,
+    }
+}
+
+/// Only the code and, for a full scope, its safe titles ever leave the server.
+pub struct MemoryError {
+    pub code: Code,
+    pub message: str,
+    pub titles: Option<Vec<str>> = .None,
+}
+
+pub fn refuse(code: Code, message: str) -> MemoryError { MemoryError { code, message: message.clone() } }
+
+/// The `{ code, error, titles? }` reply.
+pub fn error_body(e: MemoryError) -> std.json.Value {
+    let message: str = if e.code == .Full { "Memory is full. Merge or delete entries before retrying." }
+        else { "Memory operation failed: ${e.code.name()}" }
+    let body = cn.server.settings.obj()
+    cn.server.settings.put(mut body, "code", cn.server.settings.jstr(e.code.name()))
+    cn.server.settings.put(mut body, "error", cn.server.settings.jstr(message))
+    if e.titles is .Some(titles) { cn.server.settings.put(mut body, "titles", cn.server.settings.jstrs(titles)) }
+    body
+}
+
+pub struct Content {
+    pub title: str,
+    pub kind: str,
+    pub text: str,
+}
+
+@derive(Eq)
+pub struct Entry {
+    pub id: str,
+    pub title: str,
+    pub kind: str,
+    pub text: str,
+    pub created_at: str,
+    pub updated_at: str,
+    pub session_id: str,
+}
+
+priv fn known_kind(kind: str) -> bool { kind == "fact" || kind == "preference" || kind == "reference" }
+
+priv fn has_control(value: str) -> bool {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b <= 0x1f || b == 0x7f { return true }
+    }
+    false
+}
+
+/// String lengths count Unicode code points.
+pub fn points(value: str) -> u64 {
+    let n: u64 = 0
+    for _ in value.chars() { n += 1 }
+    n
+}
+
+pub fn valid_id_shape(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 || !std.text.is_ascii_alnum(value.byte(0)) { return false }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+/// A portable file name: Windows device names are refused.
+pub fn valid_id(value: str) -> bool {
+    if !valid_id_shape(value) { return false }
+    let lower = std.text.ascii_lower_str(value)
+    if lower == "con" || lower == "prn" || lower == "aux" || lower == "nul" { return false }
+    if lower.len() == 4 && (lower.starts_with("com") || lower.starts_with("lpt")) && lower.byte(3) >= '1' && lower.byte(3) <= '9' {
+        return false
+    }
+    true
+}
+
+priv fn two(value: str, i: u64) -> u64 { (value.byte(i) - '0').to_u64() * 10 + (value.byte(i + 1) - '0').to_u64() }
+
+/// An ISO timestamp with `Z` or a `+hh:mm` offset.
+pub fn valid_datetime(value: str) -> bool {
+    if value.len() < 20 { return false }
+    let shape = "dddd-dd-ddTdd:dd:dd"
+    for i in 0..shape.len() {
+        let b = value.byte(i)
+        if shape.byte(i) == 'd' {
+            if !std.text.is_ascii_digit(b) { return false }
+        } else if b != shape.byte(i) {
+            return false
+        }
+    }
+    let year = two(value, 0) * 100 + two(value, 2)
+    let month = two(value, 5)
+    let day = two(value, 8)
+    if month < 1 || month > 12 || day < 1 { return false }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+    let last: u64 = if month == 2 { if leap { 29 } else { 28 } }
+        else if month == 4 || month == 6 || month == 9 || month == 11 { 30 }
+        else { 31 }
+    if day > last || two(value, 11) > 23 || two(value, 14) > 59 || two(value, 17) > 59 { return false }
+    let at: u64 = 19
+    if value.byte(at) == '.' {
+        let digits: u64 = 0
+        while at + 1 + digits < value.len() && std.text.is_ascii_digit(value.byte(at + 1 + digits)) { digits += 1 }
+        if digits == 0 { return false }
+        at += 1 + digits
+    }
+    if at >= value.len() { return false }
+    if value.byte(at) == 'Z' { return at + 1 == value.len() }
+    if (value.byte(at) != '+' && value.byte(at) != '-') || at + 6 != value.len() || value.byte(at + 3) != ':' { return false }
+    for i in [at + 1, at + 2, at + 4, at + 5] {
+        if !std.text.is_ascii_digit(value.byte(i)) { return false }
+    }
+    two(value, at + 1) <= 23 && two(value, at + 4) <= 59
+}
+
+priv fn valid_title(value: str) -> bool {
+    if points(value) > TITLE_LIMIT || has_control(value) { return false }
+    for c in value.chars() {
+        let u: u32 = c
+        if !cn.server.settings.js_space(u) { return true }
+    }
+    false
+}
+
+priv fn valid_content(title: str, kind: str, text: str) -> bool {
+    valid_title(title) && known_kind(kind) && points(text) <= TEXT_LIMIT
+}
+
+/// A strict `{ title, type, text }` object.
+pub fn parse_content(value: std.json.Value) -> Content fails { MemoryError } {
+    let title = cn.server.settings.text_of(value, "title")
+    let kind = cn.server.settings.text_of(value, "type")
+    let text = cn.server.settings.text_of(value, "text")
+    if value.is_object() && value.len() == 3 && title is .Some(t) && kind is .Some(k) && text is .Some(body)
+        && valid_content(t, k, body) {
+        return Content { title: t.clone(), kind: k.clone(), text: body.clone() }
+    }
+    fail refuse(.Invalid, "Invalid memory content")
+}
+
+pub fn validate(e: Entry, code: Code) fails { MemoryError } {
+    let session = points(e.session_id)
+    if !(valid_content(e.title, e.kind, e.text) && valid_id(e.id) && valid_datetime(e.created_at)
+        && valid_datetime(e.updated_at) && session >= 1 && session <= 200 && !has_control(e.session_id)) {
+        fail refuse(code, "Invalid memory entry")
+    }
+}
+
+/// SHA-256 of the JSON array of every field.
+pub fn revision(e: Entry) -> str {
+    let fields = cn.server.settings.jstrs([e.id.clone(), e.title.clone(), e.kind.clone(), e.text.clone(), e.created_at.clone(), e.updated_at.clone(),
+        e.session_id.clone()])
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(fields.encode())))
+}
+
+pub fn versioned(e: Entry) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    for (key, value) in [("id", e.id.clone()), ("title", e.title.clone()), ("type", e.kind.clone()), ("text", e.text.clone()),
+        ("createdAt", e.created_at.clone()), ("updatedAt", e.updated_at.clone()), ("sessionId", e.session_id.clone()),
+        ("revision", revision(e))] {
+        cn.server.settings.put(mut out, key, cn.server.settings.jstr(value))
+    }
+    out
+}
+
+/// What an agent's list shows.
+pub fn header(e: Entry) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "title", cn.server.settings.jstr(e.title))
+    cn.server.settings.put(mut out, "type", cn.server.settings.jstr(e.kind))
+    out
+}
+
+/// What the Preferences review shows.
+pub fn reviewed(e: Entry, flagged: bool) -> std.json.Value {
+    let out = versioned(e)
+    cn.server.settings.put(mut out, "flagged", cn.server.settings.jbool(flagged))
+    if flagged { cn.server.settings.put(mut out, "warning", cn.server.settings.jstr("suspected_injection")) }
+    out
+}
