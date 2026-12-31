@@ -73,10 +73,10 @@ fn overview_always_renders_coordinator_goal_line() {
             &panel.wake,
         );
         let mut rt = Runtime::new(
-            panel,
-            |p: &Panel, _| {
+            super::TestState::new(panel),
+            |p: &super::TestState, _| {
                 crate::strings::with_locale("en", || {
-                    super::super::view::view(p, |p: &mut Panel| Some(p), |_, _| {})
+                    super::super::view::view(p, super::TestState::owner, |_, _| {})
                 })
             },
             (720.0, 600.0),
@@ -106,7 +106,8 @@ fn overview_always_renders_coordinator_goal_line() {
         .await;
         wait(wake_rx.recv()).await.unwrap();
         let mut polled = false;
-        rt.update(|p, _| {
+        rt.update(|s, _| {
+            let p = &mut s.panel;
             polled = p.reader.poll(
                 &p.backend,
                 Some("project"),

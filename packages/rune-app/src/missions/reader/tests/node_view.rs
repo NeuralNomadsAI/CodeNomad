@@ -1,4 +1,4 @@
-use super::{header_with, header_with_reports, spawn_http, task_and_report, text_reply};
+use super::{TestState, header_with, header_with_reports, spawn_http, task_and_report, text_reply};
 use crate::{
     files::test_http::wait,
     missions::{
@@ -13,35 +13,13 @@ use codenomad_client::{
     Wake, bounded,
     missions::{Status, Summary},
 };
-use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::missions::workflow::{WorkflowNodeKind, workflow_node_key};
 use serde_json::json;
-use std::{
-    ops::{Deref, DerefMut},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
-
-pub(super) struct TestState {
-    panel: Panel,
-    fallback: TextEdit,
-}
-
-impl Deref for TestState {
-    type Target = Panel;
-
-    fn deref(&self) -> &Self::Target {
-        &self.panel
-    }
-}
-
-impl DerefMut for TestState {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.panel
-    }
-}
 
 pub(super) fn node_key(id: &str) -> String {
     workflow_node_key("mission-workflow-graph", id)
@@ -60,19 +38,12 @@ pub(super) fn press(rt: &mut Runtime<TestState>, key: &str) {
 
 pub(super) fn runtime(panel: Panel) -> Runtime<TestState> {
     Runtime::new(
-        TestState {
-            panel,
-            fallback: TextEdit::new(""),
-        },
+        TestState::new(panel),
         |s, _| {
             crate::strings::with_locale("en", || {
-                crate::missions::reader_view(
-                    &s.panel,
-                    |s: &mut TestState| (Some(&mut s.panel), &mut s.fallback),
-                    |s: &mut TestState, _| {
-                        s.panel.close_reader();
-                    },
-                )
+                crate::missions::reader_view(&s.panel, TestState::owner, |s: &mut TestState, _| {
+                    s.panel.close_reader();
+                })
             })
         },
         (1100.0, 720.0),

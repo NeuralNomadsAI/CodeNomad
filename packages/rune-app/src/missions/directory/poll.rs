@@ -137,10 +137,7 @@ impl Panel {
         changed |= actions_changed;
         match step_effect {
             crate::missions::reader::workflow::step_edit::StepEditEffect::None => {}
-            crate::missions::reader::workflow::step_edit::StepEditEffect::Saved {
-                mission_id,
-                ..
-            } => {
+            crate::missions::reader::workflow::step_edit::StepEditEffect::Saved { mission_id } => {
                 self.reader.evict_mission_bodies(&mission_id);
                 self.reader.invalidate();
                 self.reader.workflow.invalidate_sub_mission(&mission_id);

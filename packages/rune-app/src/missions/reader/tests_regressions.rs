@@ -262,13 +262,13 @@ fn withdrawn_and_mismatched_task_reports_render_only_as_history_disclosures() {
             .open_task("msn_1".into(), "tsk_old".into(), "task-old".into());
 
         let mut rt = Runtime::new(
-            panel,
+            super::tests::TestState::new(panel),
             |p, _| {
                 crate::strings::with_locale("en", || {
                     super::view::view(
                         p,
-                        |p: &mut Panel| Some(p),
-                        |p: &mut Panel, _| {
+                        super::tests::TestState::owner,
+                        |p: &mut super::tests::TestState, _| {
                             let _ = p.close_reader();
                         },
                     )
@@ -400,13 +400,13 @@ fn overview_falls_back_to_recorded_results_and_disables_links_to_absent_steps() 
     panel.reader.open_overview("msn_1".into());
 
     let mut rt = Runtime::new(
-        panel,
+        super::tests::TestState::new(panel),
         |p, _| {
             crate::strings::with_locale("en", || {
                 super::view::view(
                     p,
-                    |p: &mut Panel| Some(p),
-                    |p: &mut Panel, _| {
+                    super::tests::TestState::owner,
+                    |p: &mut super::tests::TestState, _| {
                         let _ = p.close_reader();
                     },
                 )

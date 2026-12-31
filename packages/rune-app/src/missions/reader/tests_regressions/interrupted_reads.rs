@@ -13,12 +13,12 @@ fn with_wake(backend: Backend) -> (Panel, Receiver<()>) {
     (panel, ready)
 }
 
-fn render(panel: Panel) -> Runtime<Panel> {
+fn render(panel: Panel) -> Runtime<super::super::tests::TestState> {
     let mut rt = Runtime::new(
-        panel,
+        super::super::tests::TestState::new(panel),
         |p, _| {
             crate::strings::with_locale("en", || {
-                super::super::view::view(p, |p: &mut Panel| Some(p), |_, _| {})
+                super::super::view::view(p, super::super::tests::TestState::owner, |_, _| {})
             })
         },
         (960.0, 720.0),

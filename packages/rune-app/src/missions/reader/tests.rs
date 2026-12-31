@@ -4,13 +4,53 @@ mod node_view;
 mod runtime_views;
 mod workflow_actions;
 
-use crate::{files::test_http::Http, missions::detail::Snapshot};
+use crate::{
+    files::test_http::Http,
+    missions::{detail::Snapshot, directory::Panel},
+};
 use codenomad_client::{
     backend::Backend,
     missions::{MapHeader, MissionMap, Report, Task},
 };
+use rune::edit::TextEdit;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
+
+pub(super) struct TestState {
+    pub(super) panel: Panel,
+    fallback: TextEdit,
+}
+
+impl TestState {
+    pub(super) fn new(panel: Panel) -> Self {
+        Self {
+            panel,
+            fallback: TextEdit::new(""),
+        }
+    }
+
+    pub(super) fn owner(s: &mut Self) -> (Option<&mut Panel>, &mut TextEdit) {
+        (Some(&mut s.panel), &mut s.fallback)
+    }
+}
+
+impl Deref for TestState {
+    type Target = Panel;
+
+    fn deref(&self) -> &Self::Target {
+        &self.panel
+    }
+}
+
+impl DerefMut for TestState {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.panel
+    }
+}
 
 pub(super) fn header_with_reports(
     mission_id: &str,

@@ -47,7 +47,7 @@ impl StepEditError {
 
 pub(in crate::missions) enum StepEditEffect {
     None,
-    Saved { mission_id: String, revision: u64 },
+    Saved { mission_id: String },
     Refresh { mission_id: String },
 }
 
@@ -285,14 +285,13 @@ impl StepEditState {
         let active = flight.generation == self.generation;
         let mut next = StepEditEffect::None;
         match outcome {
-            Some(Ok(UpdateStepOutcome::Saved { revision })) => {
+            Some(Ok(UpdateStepOutcome::Saved { .. })) => {
                 if active {
                     self.draft = None;
                     self.generation = self.generation.wrapping_add(1);
                 }
                 next = StepEditEffect::Saved {
                     mission_id: flight.mission_id,
-                    revision,
                 };
             }
             Some(Ok(UpdateStepOutcome::RevisionConflict)) => {
