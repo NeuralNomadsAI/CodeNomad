@@ -342,7 +342,7 @@ fn decode_reasoning(part: std.json.Value, ordinal: u64, index: u64, row_complete
     }
 }
 
-fn decode_subagent_report(native: std.json.Value) -> Option<SubagentReport> {
+pub fn decode_subagent_report(native: std.json.Value) -> Option<SubagentReport> {
     let .Some(full) = cn.client.str_at(native, "text") else { return .None }
     let raw = full.to_owned()
     // Only trailing white space: the header must start the text.

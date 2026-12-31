@@ -18,6 +18,11 @@ pub struct QueuedPrompt {
     pub editable: bool = false
 }
 
+/// Whether both show the same: a prompt's files never change under its id.
+pub fn QueuedPrompt.same(q: QueuedPrompt, o: QueuedPrompt) -> bool {
+    q.id == o.id && q.delivery == o.delivery && q.text == o.text && q.editable == o.editable && q.parts.len() == o.parts.len()
+}
+
 pub fn QueuedPrompt.into_message(q: QueuedPrompt) -> cn.client.Message {
     cn.client.Message {
         id: q.id.clone(), role: "user", completed: true, body: q.text.clone(), usage: .None, parts: q.parts.clone(),

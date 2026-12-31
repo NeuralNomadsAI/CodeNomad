@@ -1,0 +1,365 @@
+/// What OpenCode's events do to the rows. `v` is an event's version, 0 for one without.
+namespace cn.client.recovery
+
+const MAX_REPORTS: u64 = 16
+/// A longer text is only read with the history.
+const MAX_LIVE_TEXT: u64 = 256 * 1024
+const MAX_ORDINAL: u64 = 1000
+
+priv fn id_in(d: std.json.Value, path: str) -> str {
+    let id: view str = cn.client.str_at(d, path) ?? ""
+    if cn.client.history.valid_id(id) { id.to_owned() } else { "" }
+}
+
+/// `.None`: an ordinal which makes no sense.
+priv fn ordinal_of(d: std.json.Value) -> Option<Option<u64>> {
+    if !cn.client.value.present(d, "ordinal") { return .Some(.None) }
+    let .Some(n) = cn.client.u64_at(d, "ordinal") else { return .None }
+    if n < MAX_ORDINAL { .Some(.Some(n)) } else { .None }
+}
+
+pub fn text_event(kind: str, d: std.json.Value) -> Option<cn.client.content.TextEvent> {
+    let .Some(ordinal) = ordinal_of(d) else { return .None }
+    if kind == "session.text.started" { return .Some(.Start { ordinal }) }
+    let ends = kind == "session.text.ended"
+    let .Some(text) = cn.client.str_at(d, if ends { "text" } else { "delta" }) else { return .None }
+    if ends { .Some(.End { ordinal, text: text.to_owned() }) } else { .Some(.Delta { ordinal, text: text.to_owned() }) }
+}
+
+pub fn reasoning_event(kind: str, d: std.json.Value, created: Option<u64>) -> Option<cn.client.content.ReasoningEvent> {
+    let .Some(.Some(ordinal)) = ordinal_of(d) else { return .None }
+    if kind == "session.reasoning.delta" {
+        let .Some(text) = cn.client.str_at(d, "delta") else { return .None }
+        return .Some(.Delta { ordinal, text: text.to_owned() })
+    }
+    let .Some(at) = created else { return .None }
+    if kind == "session.reasoning.started" { return .Some(.Start { ordinal, at }) }
+    let .Some(text) = cn.client.str_at(d, "text") else { return .None }
+    .Some(.End { ordinal, at, text: text.to_owned() })
+}
+
+/// The report of a subagent, as a row.
+priv fn report_row(e: std.json.Value, d: std.json.Value) -> Option<cn.client.Message> {
+    let id = id_in(d, "messageID")
+    if id.is_empty() { id = id_in(e, "id") }
+    let .Some(text) = cn.client.str_at(d, "text") else { return .None }
+    let .Some(created) = cn.client.u64_at(e, "created") else { return .None }
+    if id.is_empty() || text.len() > MAX_LIVE_TEXT { return .None }
+    let v = cn.client.value.with(cn.client.value.object(), "text", .Str(text.to_owned()))
+    let row = cn.client.value.with(v, "time", cn.client.value.with(cn.client.value.object(), "created", cn.client.value.number(created)))
+    let .Some(report) = cn.client.content.decode_subagent_report(row) else { return .None }
+    .Some(cn.client.Message { id, role: "synthetic", completed: true, body: "", usage: .None, parts: [.SubagentReport(report)] })
+}
+
+/// Whether the event extends an answer: the window can draw several at once.
+pub fn is_delta(kind: str) -> bool {
+    kind == "session.text.delta" || kind == "session.reasoning.delta" || kind == "session.tool.input.delta" || kind == "session.tool.progress"
+}
+
+/// One event of this conversation. `e` is OpenCode's own: `{type, created, data}`.
+pub fn Reader.hear(mut r: Reader, w: cn.client.stream.Wire, now: u64, v: u64, kind: str, e: std.json.Value, digest: cn.client.stream.Digest, mut out: Vec<Event>) {
+    let none: std.json.Value = .Null
+    let d: view std.json.Value = e.get_view("data") ?? none
+    match kind {
+        "session.revert.staged" | "session.revert.cleared" => { out.push(.Undone); r.rewritten(now); return () },
+        "session.revert.committed" | "rpc.codenomad.session-pruning.pruned" => { out.push(.Rewritten); r.rewritten(now); return () },
+        "session.execution.failed" | "session.retry.scheduled" => out.push(.Trouble { kind: kind.clone(), data: d.to_owned() }),
+        _ => {},
+    }
+    if kind.starts_with("session.inbox.") { r.hear_queue(now, v, kind, e, mut out); return () }
+    if !r.active || r.historical || r.waits_for_end() { r.hear_aside(now, v, kind, d, cn.client.u64_at(e, "created"), mut out); return () }
+    if v <= r.fence || !r.seen.insert(digest) { return () }
+    if kind == "session.synthetic" { r.hear_report(now, v, e, d, mut out); return () }
+    r.applied = std.num.max<u64>(r.applied, v)
+    r.hear_row(w, now, v, kind, e, d, mut out)
+}
+
+/// The rows on screen aren't the last ones: only what runs is followed.
+priv fn Reader.hear_aside(mut r: Reader, now: u64, v: u64, kind: str, d: std.json.Value, created: Option<u64>, mut out: Vec<Event>) {
+    let waits = r.active && r.waits_for_end()
+    // A read the reader waits for is tried again when the run ends.
+    let owed = waits || (r.active && r.owes_older())
+    match kind {
+        "session.step.started" => {
+            r.settlement = 0
+            r.ended_at = .None
+            r.runs(v, true, mut out)
+        },
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            r.run_ended(created)
+            if owed { r.unpark(); r.due(now) }
+            r.runs(v, false, mut out)
+        },
+        "session.tool.success" | "session.tool.failed" => if waits { r.owe_tool(id_in(d, "assistantMessageID"), cn.client.str_at(d, "id") ?? "") },
+        "session.shell.started" | "session.shell.ended" | "session.compaction.started" => if waits { r.due(now + SOON_MS) },
+        "session.compaction.ended" | "session.compaction.failed" | "session.step.failed" => if owed { r.unpark(); r.due(now + SOON_MS) },
+        _ => {},
+    }
+}
+
+priv fn Reader.runs(mut r: Reader, v: u64, busy: bool, mut out: Vec<Event>) {
+    r.busy = busy
+    r.activity = std.num.max<u64>(r.activity, v)
+    out.push(.Running(busy))
+}
+
+priv fn Reader.run_ended(mut r: Reader, created: Option<u64>) {
+    r.settlement = SETTLEMENT_ATTEMPTS
+    r.ended_at = if created is .Some(at) && at > 0 { created } else { .None }
+    r.last_repair = .None
+}
+
+/// The end of this tool call is only known once a page has it.
+priv fn Reader.owe_tool(mut r: Reader, message: str, call: view str) {
+    if message.is_empty() || call.is_empty() || call.len() > 256 { return () }
+    owe_call(mut r.owed_tools, Call { message: message.clone(), call: call.to_owned() })
+}
+
+priv fn Reader.hear_report(mut r: Reader, now: u64, v: u64, e: std.json.Value, d: std.json.Value, mut out: Vec<Event>) {
+    r.due(now + SOON_MS)
+    let .Some(row) = report_row(e, d) else { return () }
+    if r.known.contains(row.id) { return () }
+    let twins: u64 = 0
+    for x in r.rows { if same_report(x, row) { twins += 1 } }
+    if !r.push(row) { return () }
+    r.applied = std.num.max<u64>(r.applied, v)
+    r.trim_unread()
+    if !cn.client.windows.hides_tool(r.filter, "task") && r.owed_reports.len() < MAX_REPORTS && !r.owed_reports.contains(row.id) { r.owed_reports.insert(row.id.clone(), Report { twins }) }
+    out.push(.Row { row, created: cn.client.u64_at(e, "created") ?? 0, facts: cn.client.windows.facts(d) })
+}
+
+priv fn Reader.row_at(r: Reader, id: str) -> Option<u64> {
+    let i = r.rows.len()
+    while i > 0 { i -= 1; if r.rows[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The queue changes with each step.
+priv fn Reader.queue_may_change(mut r: Reader, now: u64) {
+    if !r.queue.is_empty() || r.queue_flight.is_some() { r.read_queue(now + SOON_MS) }
+}
+
+priv fn Reader.hear_row(mut r: Reader, w: cn.client.stream.Wire, now: u64, v: u64, kind: str, e: std.json.Value, d: std.json.Value, mut out: Vec<Event>) {
+    let overlapping = r.overlap_fence is .Some(end) && v <= end
+    if !overlapping { r.overlap_fence = .None }
+    let id = id_in(d, "assistantMessageID")
+    let created = cn.client.u64_at(e, "created")
+    let texts = kind.starts_with("session.text.")
+    let thinks = kind.starts_with("session.reasoning.")
+    let tools = kind.starts_with("session.tool.")
+    let text: Option<cn.client.content.TextEvent> = if texts { text_event(kind, d) } else { .None }
+    let thought: Option<cn.client.content.ReasoningEvent> = if thinks { reasoning_event(kind, d, created) } else { .None }
+    // The page may already have these words.
+    if text is .Some(.Delta { ordinal, text: words }) && r.spot(id, ordinal) is .Some(spot) && r.overlap.unseen(spot, words) is .Some(rest) {
+        if rest.is_empty() { return () }
+        text = .Some(.Delta { ordinal, text: rest })
+    }
+    if thought is .Some(.Delta { ordinal, text: words }) && r.overlap.unseen(Spot { message: id.clone(), reasoning: true, ordinal }, words) is .Some(rest) {
+        if rest.is_empty() { return () }
+        thought = .Some(.Delta { ordinal, text: rest })
+    }
+    if r.reconcile && r.dirty && !r.unsettled() && r.owed.is_empty() && (texts || thinks || tools || kind.starts_with("session.step.")) {
+        r.quiet = now + PAUSE_MS
+    }
+    if text is .Some(t) { r.hear_text(now, id, t, mut out); return () }
+    if thought is .Some(t) { r.hear_thought(now, id, t, mut out); return () }
+    if texts || thinks || kind == "session.tool.durable" { return () }
+    if tools { r.hear_tool(now, kind, id, d, created, mut out); return () }
+    match kind {
+        "session.step.started" => r.step_started(now, v, overlapping, id, e, d, mut out),
+        "session.step.ended" => {
+            r.queue_may_change(now)
+            if cn.client.content.Usage.decode(d) is .Some(usage) && r.row_at(id) is .Some(i) && !r.rows[i].completed {
+                r.rows[i].usage = .Some(usage.clone())
+                out.push(.Usage { id: id.clone(), usage })
+            }
+            r.settle_unread(.Some(id))
+        },
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            r.terminal = r.busy
+            r.run_ended(created)
+            r.settle_unread(.None)
+            r.queue_may_change(now)
+            // `busy` stays until a page confirms the end.
+            r.activity = std.num.max<u64>(r.activity, v)
+            out.push(.Running(false))
+            r.unpark()
+            r.due(now + SOON_MS)
+        },
+        "session.shell.started" | "session.shell.ended" => r.due(now + SOON_MS),
+        "session.compaction.started" => { r.reconcile = false; r.due(now + SOON_MS) },
+        "session.compaction.ended" | "session.compaction.failed" | "session.step.failed" => {
+            if kind == "session.step.failed" { r.settle_unread(.Some(id)) }
+            r.reconcile = false
+            r.unpark()
+            r.due(now + SOON_MS)
+        },
+        _ => {},
+    }
+}
+
+/// Which text of the message a delta extends: without an ordinal, the last.
+priv fn Reader.spot(r: Reader, id: str, ordinal: Option<u64>) -> Option<Spot> {
+    if ordinal is .Some(n) { return .Some(Spot { message: id.clone(), ordinal: n }) }
+    let .Some(i) = r.row_at(id) else { return .None }
+    let n: u64 = 0
+    for part in r.rows[i].parts { if part is .Text(_) { n += 1 } }
+    if n == 0 { .None } else { .Some(Spot { message: id.clone(), ordinal: n - 1 }) }
+}
+
+priv fn Reader.step_started(mut r: Reader, now: u64, v: u64, overlapping: bool, id: str, e: std.json.Value, d: std.json.Value, mut out: Vec<Event>) {
+    r.settlement = 0
+    r.queue_may_change(now)
+    // The tools of the previous steps are over, whatever the rows say.
+    let left = false
+    for i in turn_start(r.rows)..r.rows.len() {
+        if r.rows[i].id == id { continue }
+        for part in r.rows[i].parts {
+            if part is .Tool(t) && t.is_active() && r.owed_tools.len() < MAX_CALLS {
+                owe_call(mut r.owed_tools, Call { message: r.rows[i].id.clone(), call: t.id.clone() })
+                left = true
+            }
+        }
+    }
+    if left && !r.dirty { r.due(now + SOON_MS) }
+    let at = r.row_at(id)
+    if at is .Some(i) && !can_restart(r.rows[i]) {
+        if !overlapping { r.repair(now, false) }
+        return ()
+    }
+    if !r.busy { r.last_repair = .None; r.settlement_reads = 0 }
+    r.runs(v, true, mut out)
+    if at.is_some() || id.is_empty() || r.known.contains(id) { return () }
+    let row = cn.client.Message { id: id.clone(), role: "assistant", completed: false, body: "", usage: .None, parts: [] }
+    if !r.push(row) { r.start_over(now); return () }
+    r.trim_unread()
+    out.push(.Row { row, created: cn.client.u64_at(d, "time.created") ?? (cn.client.u64_at(e, "created") ?? 0), facts: cn.client.windows.facts(d) })
+}
+
+priv fn Reader.hear_text(mut r: Reader, now: u64, id: str, event: cn.client.content.TextEvent, mut out: Vec<Event>) {
+    let spot = r.spot(id, event.ordinal())
+    let fit = cn.client.content.TextFit.Repair
+    if r.row_at(id) is .Some(i) {
+        let change = cn.client.content.apply_text_checked(mut r.rows, mut r.totals, i, event) catch { _ => { r.start_over(now); return () } }
+        if !change.fits {
+            if spot is .Some(s) { let _ = r.owe_text(s) }
+            r.start_over(now)
+            return ()
+        }
+        fit = change.fit
+    }
+    if event.is_end() && fit == .Applied && spot is .Some(s) { let _ = r.owed.remove(s) }
+    if (fit == .Repair || fit == .Settlement) && spot is .Some(s) && !r.owe_text(s) {
+        // Far too much is missing for repairs.
+        r.owed.clear()
+        r.start_over(now)
+        return ()
+    }
+    if fit == .Repair { r.repair(now, false) }
+    if fit == .Applied || fit == .Settlement { out.push(.Text { id: id.clone(), event: event.clone() }) }
+}
+
+priv fn Reader.hear_thought(mut r: Reader, now: u64, id: str, event: cn.client.content.ReasoningEvent, mut out: Vec<Event>) {
+    let .Some(i) = r.row_at(id) else { r.repair(now, false); return () }
+    let change = cn.client.content.apply_reasoning_checked(mut r.rows, mut r.totals, i, event)
+    match change.fit {
+        .Applied => if change.fits { out.push(.Reasoning { id: id.clone(), event: event.clone() }) } else { r.start_over(now) },
+        .Repair => r.repair(now, false),
+        _ => {},
+    }
+}
+
+priv fn Reader.hear_tool(mut r: Reader, now: u64, kind: str, id: str, d: std.json.Value, created: Option<u64>, mut out: Vec<Event>) {
+    let ends = kind == "session.tool.success" || kind == "session.tool.failed"
+    let call: view str = cn.client.str_at(d, "id") ?? ""
+    let fit = cn.client.content.ToolFit.Repair
+    let fits = true
+    if r.row_at(id) is .Some(i) {
+        let change = cn.client.content.apply_tool_checked(mut r.rows, mut r.totals, i, kind, d, created)
+        fit = change.fit
+        fits = change.fits
+    }
+    match fit {
+        .Applied(tool) => {
+            if kind == "session.tool.called" { r.settlement = 0 }
+            if fits { out.push(.Tool { id: id.clone(), tool }); return () }
+            if ends && !cn.client.windows.hides_tool(r.filter, tool.name) { r.owe_tool(id, tool.id) }
+            if !r.dirty { r.due(now + SOON_MS) }
+        },
+        .Settled(tool) => {
+            let hidden = cn.client.windows.hides_tool(r.filter, tool.name)
+            if !hidden { r.owe_tool(id, tool.id) }
+            if fits { out.push(.Tool { id: id.clone(), tool }) }
+            if !hidden && !r.dirty { r.due(now + SOON_MS) }
+        },
+        .Drop => {},
+        .Repair => {
+            let known = r.row_at(id) is .Some(i) && r.rows[i].parts.view_of().any({ p => p is .Tool(t) && t.id == call })
+            if !ends || !known || r.owed_tools.len() >= MAX_CALLS { r.repair(now, false); return () }
+            r.owe_tool(id, call)
+            if !r.dirty { r.due(now + SOON_MS) }
+        },
+    }
+}
+
+/// A prompt was queued, changed, taken by the agent, or given up.
+priv fn Reader.hear_queue(mut r: Reader, now: u64, v: u64, kind: str, e: std.json.Value, mut out: Vec<Event>) {
+    let id = cn.client.inbox.event_id(e)
+    if !r.active {
+        match kind {
+            "session.inbox.enqueued" => if cn.client.inbox.enqueued(e) is .Some(q) { out.push(.QueueChange(.Upsert(q))) },
+            "session.inbox.delivery.changed" => if cn.client.inbox.delivery_changed(e) is .Some((x, delivery)) { out.push(.QueueChange(.Delivery { id: x, delivery })) },
+            "session.inbox.delivered" | "session.inbox.cancelled" => if id is .Some(x) { out.push(.QueueChange(.Removed(x))) },
+            _ => {},
+        }
+        return ()
+    }
+    r.read_queue(now + SOON_MS)
+    match kind {
+        "session.inbox.enqueued" => {
+            let .Some(q) = cn.client.inbox.enqueued(e) else {
+                if !r.historical { r.due(now + SOON_MS) }
+                return ()
+            }
+            if r.known.contains(q.id) {
+                // Already a row: the history says which it is.
+                if !r.historical && r.queue_repairs < 2 { r.queue_repairs += 1; r.due(now) }
+                return ()
+            }
+            if r.queue.find_index({ x => x.id == q.id }) is .Some(i) { r.queue[i] = q.clone() }
+            else if r.queue.len() < cn.client.inbox.MAX_ITEMS { r.queue.push(q.clone()) }
+            out.push(.QueueChange(.Upsert(q)))
+        },
+        "session.inbox.delivery.changed" => if cn.client.inbox.delivery_changed(e) is .Some((x, delivery)) {
+            if r.queue.find_index({ q => q.id == x }) is .Some(i) { r.queue[i].delivery = delivery }
+            out.push(.QueueChange(.Delivery { id: x, delivery }))
+        },
+        "session.inbox.delivered" => {
+            if id is .Some(x) { r.take_prompt(v, x, cn.client.u64_at(e, "created"), mut out) }
+            if !r.parked { r.due(now + SOON_MS) }
+        },
+        "session.inbox.cancelled" => {
+            let shown = id is .Some(x) && r.known.contains(x)
+            if id is .Some(x) {
+                r.queue.retain { q => q.id != x }
+                out.push(.QueueChange(.Removed(x)))
+            }
+            if !r.parked && (shown || !r.historical) { r.due(now + SOON_MS) }
+        },
+        _ => {},
+    }
+}
+
+/// The agent takes a prompt: it becomes a row at once.
+priv fn Reader.take_prompt(mut r: Reader, v: u64, id: str, created: Option<u64>, mut out: Vec<Event>) {
+    out.push(.QueueChange(.Removed(id.clone())))
+    let .Some(i) = r.queue.find_index({ q => q.id == id }) else { return () }
+    let q = r.queue[i].clone()
+    r.queue.retain { x => x.id != id }
+    if r.historical || r.known.contains(id) { return () }
+    let row = q.into_message()
+    if !r.push(row) { return () }
+    r.applied = std.num.max<u64>(r.applied, v)
+    r.trim_unread()
+    out.push(.Row { row, created: q.created ?? (created ?? 0), facts: .Null })
+}

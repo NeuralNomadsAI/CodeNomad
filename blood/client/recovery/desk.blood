@@ -1,0 +1,182 @@
+/// Runs an open conversation: `Desk.run` in a task, `Desk.post` from the window's thread.
+namespace cn.client.recovery
+
+/// Words of an answer are told at most this often.
+const FRAME_MS: u64 = 16
+/// The longest sleep: whatever was missed is noticed then.
+const LONG_MS: u64 = 60_000
+
+pub struct Desk {
+    pub id: u64
+    pub b: cn.client.Backend
+    priv commands: std.sync.Mutex<Vec<Command>>
+    priv replies: std.sync.Mutex<Vec<Reply>>
+    /// Work by number: a task can only be handed plain values.
+    priv todos: std.sync.Mutex<Map<u64, Todo>>
+}
+
+pub fn Desk.open(l: cn.client.stream.Live, b: cn.client.Backend) -> Desk {
+    let id = l.listen(.Conversation { workspace: b.workspace.clone(), session: b.session.clone() }, b.directory)
+    Desk { id, b: b.clone(), commands: std.sync.Mutex.new([]), replies: std.sync.Mutex.new([]), todos: std.sync.Mutex.new(Map.new<u64, Todo>()) }
+}
+
+/// Never waits.
+pub fn Desk.post(d: Desk, l: cn.client.stream.Live, move c: Command) {
+    d.commands.with { mut all => all.push(c) }
+    l.ring(d.id)
+}
+
+/// After `run`.
+pub fn Desk.close(move d: Desk, l: cn.client.stream.Live) {
+    let Desk { id, commands, replies, todos, .. } = move d
+    l.forget(id)
+    let _ = std.sync.Mutex.into_inner(move commands)
+    let _ = std.sync.Mutex.into_inner(move replies)
+    let _ = std.sync.Mutex.into_inner(move todos)
+}
+
+priv linear struct Work { id: u64, task: std.tasks.Task<(), std.tasks.NoError> }
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// Until the conversation ends and what was sent is settled, or the task is cancelled. `tell`
+/// receives its events in order; `Ended` can only be followed by `Sent`.
+pub fn Desk.run(d: Desk, l: cn.client.stream.Live, tell: |move Vec<Event>| -> ()) needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let t = Talk.new(d.id, d.b.window_filter)
+    let out: Vec<Event> = []
+    let told: u64 = 0
+    scope {
+        let running: Vec<Work> = Vec.new_linear<Work>()
+        while !std.tasks.scope_cancelled() {
+            if t.wants_stream && l.connect(d.id, d.b).is_some() { t.connected() }
+            let todo: Vec<Todo> = []
+            let commands = d.commands.with { mut all => std.mem.replace(mut all, []) }
+            let replies = d.replies.with { mut all => std.mem.replace(mut all, []) }
+            let again: Vec<Reply> = []
+            let now = now_ms()
+            let next = l.with { mut h =>
+                for c in commands { t.command(mut h, now, c.clone(), mut out) }
+                let first = t.turn(mut h, now, mut out, mut todo)
+                if replies.is_empty() { return first }
+                for r in replies { if !t.reply(mut h, now, r, mut out) { again.push(r.clone()) } }
+                t.turn(mut h, now, mut out, mut todo)
+            }
+            if !again.is_empty() { d.replies.with { mut all => for r in again { all.push(r.clone()) } } }
+            for x in todo {
+                let id = match x { .Read { id, .. } | .Queue { id } => id, _ => std.sync.next_unique_id() }
+                d.todos.with { mut all => all.insert(id, x.clone()) }
+                running.push_linear(Work { id, task: fork { d.work(l, id) } })
+            }
+            sweep(mut running, t.reader)
+            let wait = if next is .Some(at) { at.saturating_sub(now) } else { LONG_MS }
+            if !out.is_empty() {
+                let since = now - told
+                if since >= FRAME_MS || !out.view_of().all({ e => e.is_words() }) {
+                    tell(std.mem.replace(mut out, []))
+                    told = now
+                } else { wait = std.num.min<u64>(wait, FRAME_MS - since) }
+            }
+            if t.is_over() { break }
+            if wait > 0 { l.wait(d.id, std.num.min<u64>(wait, LONG_MS)) }
+        }
+        running.drain_with { move w => { let Work { task, .. } = move w; std.tasks.Task.cancel(move task) } }
+    }
+    if !out.is_empty() { tell(out) }
+}
+
+/// Lets go of the work done, and stops the reads nobody waits for.
+priv fn sweep(mut running: Vec<Work>, r: Reader) needs { std.tasks.Tasks } {
+    while running.find_index({ w => w.task.is_finished() }) is .Some(i) {
+        match move (try running.swap_remove(i)) { .Ok(w) => { let Work { task, .. } = move w; std.tasks.Task.join_ok(move task) }, .Err(_) => {} }
+    }
+}
+
+/// Only extends an answer.
+priv fn Event.is_words(e: Event) -> bool { e is .Text { event: .Delta { .. }, .. } || e is .Reasoning { event: .Delta { .. }, .. } || e is .Tool { .. } }
+
+priv fn Desk.work(d: Desk, l: cn.client.stream.Live, id: u64) needs { cn.client.Api } {
+    let .Some(todo) = d.todos.with({ mut all => all.remove(id) }) else { return () }
+    let r = match move todo {
+        .Read { id, ask, lost } => Reply.Page { id, got: read(d.b, ask, lost) },
+        .Queue { id } => {
+            let got = try cn.client.inbox.read(d.b)
+            Reply.Queue { id, got: match move got { .Ok(list) => .Ok(list), .Err(e) => .Err(cn.client.windows.failure(d.b, e)) } }
+        },
+        .Send(sent) => {
+            let (outcome, signed_out) = dispatch(d.b, sent) { => l.with { mut h => h.wire(d.id) is .Some(w) && !w.placement_closed && !w.auth_expired } }
+            Reply.Sent { sent, outcome, signed_out }
+        },
+        .Shells(ids) => {
+            let (epoch, history) = l.with { mut h => if h.wire(d.id) is .Some(w) { (w.epoch, w.history) } else { (0u64, 0u64) } }
+            let seen: Vec<str> = []
+            for id in ids {
+                if std.tasks.scope_cancelled() { break }
+                let .Ok(w) = try cn.client.windows.read(d.b, cn.client.windows.cursor("around", id)) else { continue }
+                if find(w.page.rows, id) is .Some(i) && w.page.rows[i].role == "shell" { seen.push(id.clone()) }
+            }
+            Reply.Shells { seen, history, epoch }
+        },
+    }
+    d.replies.with { mut all => all.push(r) }
+    l.ring(d.id)
+}
+
+priv fn read(b: cn.client.Backend, ask: Ask, lost: bool) -> std.Result<cn.client.windows.Window, cn.client.windows.Failure> needs { cn.client.Api } {
+    let got = try {
+        match ask {
+            .Sync { first, live } => with_open(b, cn.client.windows.restore(b, first)?, live),
+            .Reach { target, live } => with_open(b, cn.client.windows.reach(b, target)?, live),
+            .Edge { target, .. } => cn.client.windows.read(b, target)?,
+            .Jump { id, .. } => with_run(b, cn.client.windows.read(b, cn.client.windows.cursor("around", id))?)?,
+        }
+    }
+    // A server which comes back may not have this folder open any more.
+    if lost && got is .Err(.Later { .. }) && (try cn.client.catalog.workspace_missing(b, b.workspace)) is .Ok(true) { return .Err(.Gone) }
+    got
+}
+
+priv fn with_run(b: cn.client.Backend, move w: cn.client.windows.Window) -> cn.client.windows.Window needs { cn.client.Api } fails { cn.client.windows.Failure } {
+    if w.page.newer.is_none() { w.page.running = cn.client.windows.running(b)? ?? w.page.running }
+    w
+}
+
+/// An answer followed live keeps its own text: it needs no second read.
+priv fn with_open(b: cn.client.Backend, move w: cn.client.windows.Window, live: [str]) -> cn.client.windows.Window needs { cn.client.Api } {
+    if !w.page.rows.view_of().any({ row => row.role == "assistant" && !row.completed && live.any({ id => id == row.id }) }) { cn.client.windows.complete(b, mut w.page) }
+    w
+}
+
+/// Sends once. `admitted`: the conversation is still there. Its instructions are written first: an
+/// answer without them would work in the wrong folder.
+pub fn dispatch(b: cn.client.Backend, sent: Dispatch, admitted: () -> bool) -> (Outcome, bool) needs { cn.client.Api } {
+    if !admitted() { return (.Rejected(.None), false) }
+    if sent.instructions is .Some(i) {
+        let written = try cn.client.session_instructions.sync_admitted(b, i, admitted)
+        if written is .Err(e) { return (.Rejected(e.message()), e.is_unauthorized() && signed_out(b)) }
+        if !admitted() { return (.Rejected(.None), false) }
+    }
+    let why: Option<str> = .None
+    let failed: Option<cn.client.prompt.PromptError> = match sent.what {
+        .Prompt(p) => match try cn.client.prompt.send(b, p) {
+            .Ok(ack) => if ack.id == sent.attempt { .None } else { .Some(.Unconfirmed) },
+            .Err(e) => .Some(e),
+        },
+        .Slash { name, text } => match try cn.client.prompt_command.run(b, name, text) {
+            .Ok(_) => .None,
+            .Err(e) => { why = e.message.clone(); .Some(e.kind) },
+        },
+        .Shell(line) => match try cn.client.prompt_shell.run(b, sent.attempt, line) { .Ok(_) => .None, .Err(e) => .Some(e) },
+    }
+    match failed {
+        .None => (.Confirmed, false),
+        .Some(.Rejected) => (.Rejected(why), false),
+        .Some(.Unconfirmed) => (.Unconfirmed, false),
+        // Refused before anything was sent on, or maybe after.
+        .Some(.AuthenticationRequired { before_dispatch }) => (if before_dispatch { .Rejected(.None) } else { .Unconfirmed }, signed_out(b)),
+    }
+}
+
+/// After a 401. A server which can't tell is treated as one which refuses.
+priv fn signed_out(b: cn.client.Backend) -> bool needs { cn.client.Api } {
+    if (try cn.client.settings.remote.auth_status(b)) is .Ok(s) { !s.authenticated } else { true }
+}

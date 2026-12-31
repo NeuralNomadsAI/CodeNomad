@@ -1,0 +1,205 @@
+/// Windows of a conversation's history, as the server keeps them.
+namespace cn.client.windows
+
+/// The messages an answer being written may span.
+const OPEN: u64 = 4
+const OPEN_MS: u64 = 2000
+const MAX_PAGES: u64 = 16
+
+@derive(Eq)
+pub enum Failure {
+    /// The server says so itself: signing in again is the only way on.
+    SignedOut
+    AnchorMissing
+    /// The network, or a history which isn't there yet.
+    Later { why: str }
+    /// Nothing will ever read this history.
+    Never { cause: cn.client.history.Unreadable }
+    Refused { why: str }
+    /// The server came back without this folder.
+    Gone
+}
+
+/// Which rows to read. `restore` keeps them from `first` on.
+@derive(Eq)
+pub enum Target {
+    Latest
+    /// The end, whatever was shown.
+    JumpLatest
+    /// Nothing until the anchor is known.
+    AwaitAnchor
+    Oldest
+    Around(str)
+    Cursor(std.json.Value)
+}
+
+pub struct Window {
+    pub page: cn.client.history.Page
+    /// Each row as the server sent it, without its content.
+    pub facts: Vec<std.json.Value> = []
+}
+
+pub fn cursor(kind: str, id: str) -> std.json.Value {
+    let v = cn.client.value.with(cn.client.value.object(), "kind", .Str(kind.clone()))
+    if id.is_empty() { v } else { cn.client.value.with(v, "messageID", .Str(id.clone())) }
+}
+
+priv fn asked(t: Target) -> std.json.Value {
+    match t {
+        .Latest | .JumpLatest | .AwaitAnchor => cursor("latest", ""),
+        .Oldest => cursor("oldest", ""),
+        .Around(id) => cursor("around", id),
+        .Cursor(v) => v.clone(),
+    }
+}
+
+pub fn failure(b: cn.client.Backend, e: cn.client.Error) -> Failure needs { cn.client.Api } {
+    // A proxy or a restarting server also answers 401.
+    if e.is_unauthorized() && (try cn.client.settings.remote.auth_status(b)) is .Ok(s) && !s.authenticated { return .SignedOut }
+    if e is .Invalid { why } { .Refused(why.clone()) } else if e is .TooLarge { .. } { .Refused("oversized response") } else { .Later(e.message() ?? "$e") }
+}
+
+priv fn ask(b: cn.client.Backend, move r: cn.client.Request) -> std.json.Value needs { cn.client.Api } fails { Failure } {
+    let sized = r.header("x-codenomad-media", "deferred").max(cn.client.history.WINDOW_BYTES)
+    cn.client.ask_json(b, sized) catch { e => fail failure(b, e) }
+}
+
+/// One window, exactly as asked.
+pub fn read(b: cn.client.Backend, target: std.json.Value) -> Window needs { cn.client.Api } fails { Failure } {
+    let body = cn.client.value.with(cn.client.value.with(cn.client.value.object(), "sessionID", .Str(b.session.clone())), "target", target.clone())
+    let r = cn.client.post(b.api("session-history/window")).header("x-codenomad-user-files", "reference-v1").json(body.encode())
+    if !b.window_filter.is_empty() { r = r.header("x-codenomad-window-filter", b.window_filter) }
+    let v = ask(b, r)?
+    let page = cn.client.history.decode_target(v, target) catch {
+        cn.client.history.AnchorMissing { .. } => fail Failure.AnchorMissing
+        cn.client.history.HistoryUnavailable { .. } => fail if cn.client.history.Unreadable.of(v) is .Some(cause) { Failure.Never(cause) } else { Failure.Later("window unavailable") }
+        cn.client.history.ResidentLimit { .. } | cn.client.history.ReasoningLimit { .. } => fail Failure.Refused("resident history limit reached")
+        e => fail Failure.Refused(e.message() ?? "$e")
+    }
+    Window { page, facts: facts_of(v.get_view("messages")) }
+}
+
+fn facts_of(rows: Option<view std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(rows) = rows else { return out }
+    for i in 0..rows.len() { if rows.at_view(i) is .Some(row) { out.push(facts(row)) } }
+    out
+}
+
+/// What a message says of itself, without its content.
+pub fn facts(row: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = row else { return .Null }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        match keys[i] {
+            "content" | "text" | "files" | "output" | "attachments" | "delta" => {},
+            _ => out.push(keys[i], values[i].clone()),
+        }
+    }
+    out.finish()
+}
+
+/// Reads on, from `first` if it is still there, up to the last message.
+pub fn restore(b: cn.client.Backend, first: Option<str>) -> Window needs { cn.client.Api } fails { Failure } {
+    let w = begin(b, first)?
+    let asked: Vec<str> = []
+    for _ in 0..MAX_PAGES {
+        let .Some(target) = w.page.newer else {
+            w.page.running = running(b)? ?? w.page.running
+            return w
+        }
+        let key = target.encode()
+        if asked.contains(key) { fail .Refused("history cursor did not advance") }
+        asked.push(key)
+        let next = read(b, target)?
+        let joined = cn.client.history.join(w.page.rows, next.page.rows) catch {
+            cn.client.history.ResidentLimit { .. } | cn.client.history.ReasoningLimit { .. } => {
+                let last = read(b, cursor("latest", ""))?
+                last.page.running = running(b)? ?? last.page.running
+                return last
+            }
+            e => fail Failure.Refused(e.message() ?? "$e")
+        }
+        if joined.len() <= w.page.rows.len() { fail .Refused("history page did not advance") }
+        w.page.rows = joined
+        w.page.newer = next.page.newer
+        w.page.running = next.page.running
+        w.page.user_file_references = w.page.user_file_references && next.page.user_file_references
+        for f in next.facts { w.facts.push(f.clone()) }
+    }
+    fail .Refused("recovery page budget reached")
+}
+
+priv fn begin(b: cn.client.Backend, first: Option<str>) -> Window needs { cn.client.Api } fails { Failure } {
+    let .Some(id) = first else { return read(b, cursor("latest", ""))? }
+    let found = try read(b, cursor("around", id))
+    if found is .Err(e) && e != .AnchorMissing { fail e.clone() }
+    if move found is .Ok(w) {
+        if cn.client.recovery.find(w.page.rows, id) is .Some(i) {
+            if i > 0 || w.page.older.is_some() { w.page.older = .Some(cursor("before", id)) }
+            w.page.rows = w.page.rows[i..w.page.rows.len()].to_vec()
+            return w
+        }
+    }
+    read(b, cursor("latest", ""))?
+}
+
+/// Where the reader asked to be, instead of where it was.
+pub fn reach(b: cn.client.Backend, target: Target) -> Window needs { cn.client.Api } fails { Failure } {
+    let got = try read(b, asked(target))
+    let w = match move got {
+        .Ok(w) => w,
+        .Err(e) => if e == .AnchorMissing && target is .Around(_) { read(b, cursor("latest", ""))? } else { fail e },
+    }
+    if target is .Around(id) && w.page.newer.is_some() && cn.client.recovery.find(w.page.rows, id).is_none() { fail .AnchorMissing }
+    if target == .Oldest && w.page.older.is_some() { fail .Refused("oldest history has an older cursor") }
+    if w.page.newer.is_none() { w.page.running = running(b)? ?? w.page.running }
+    w
+}
+
+/// Whether the agent works there. `.None`: the server doesn't say.
+pub fn running(b: cn.client.Backend) -> Option<bool> needs { cn.client.Api } fails { Failure } {
+    let v = cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(b.session)}"))) catch { e => fail failure(b, e) }
+    let none: std.json.Value = .Null
+    let state: view std.json.Value = cn.client.at(v, "data") ?? v
+    let .Some(busy) = cn.client.value.real(state, "time.busy") else { return .None }
+    .Some(busy > (cn.client.value.real(state, "time.idle") ?? 0.0))
+}
+
+/// The window leaves out what OpenCode is still writing. Take it from the last messages, or leave
+/// the page as it is: the text comes whole when the answer ends.
+pub fn complete(b: cn.client.Backend, mut page: cn.client.history.Page) needs { cn.client.Api } {
+    if page.newer.is_some() { return () }
+    let i = page.rows.len()
+    while i > 0 && page.rows[i - 1].role != "assistant" { i -= 1 }
+    if i == 0 || page.rows[i - 1].completed { return () }
+    let r = cn.client.get(b.instance("session/${cn.client.seg(b.session)}/message")).query("limit", "$OPEN").query("order", "desc")
+    let .Ok(v) = try ask(b, r.timeout(OPEN_MS)) else { return () }
+    let tail: Option<cn.client.history.Tail> = try cn.client.history.decode_tail_messages(v, OPEN)
+    let .Some(tail) = tail else { return () }
+    cn.client.content.merge_page_if_needed(tail.rows, mut page.rows)
+}
+
+/// Whether the server's window leaves this tool out, by the filter sent with it.
+pub fn hides_tool(filter: str, name: str) -> bool {
+    let bucket: str = match name {
+        "shell" => "bash",
+        "subagent" => "task",
+        "read" | "edit" | "write" | "bash" | "grep" | "glob" | "list" | "patch" | "todowrite" | "todoread" | "task"
+        | "webfetch" | "websearch" | "question" | "apply_patch" | "skill" => name.clone(),
+        _ => "other",
+    }
+    for part in filter.split(";") {
+        if !part.starts_with("tools=") { continue }
+        let tools = part[6..part.len()].clone()
+        if tools == "all" || tools.split(",").contains(bucket) { return true }
+    }
+    false
+}
+
+test "a filter hides tools by their usual names" {
+    for (filter, name, want) in [
+        ("", "bash", false), ("system=1;tools=bash,task", "shell", true), ("tools=bash", "subagent", false),
+        ("tools=task", "subagent", true), ("tools=other", "mcp_x", true), ("tools=all", "read", true), ("system=1", "read", false),
+    ] { assert hides_tool(filter, name) == want }
+}

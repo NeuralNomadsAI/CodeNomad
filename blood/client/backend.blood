@@ -18,6 +18,8 @@ pub struct Backend {
     pub directory: Option<str> = .None
     pub client_id: str
     pub fresh: bool = false
+    /// What `Message content` hides, as the server reads it: rows it leaves out of its windows.
+    pub window_filter: str = ""
     pub relay: Option<Relay> = .None
     /// Signed in as a paired device.
     pub paired: bool = false

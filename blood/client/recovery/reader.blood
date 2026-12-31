@@ -1,0 +1,692 @@
+/// The rows of the open conversation: when they are read again, and what a page read changes in
+/// what live events already built. Nothing here talks to the server: reads are `Ask`s, done by
+/// `talk.blood`. Times are milliseconds of the monotonic clock.
+///
+/// Versions are the places of events in the stream (`stream.Mark`), stamped when they arrive. A
+/// read is stamped with the last one, so that its page is only compared with what came after.
+namespace cn.client.recovery
+
+/// What the conversation tells the window, in order.
+pub enum Event {
+    /// What follows answers the `Command.Show` of this generation. Drop the rows' events before it.
+    Reading { generation: u64 }
+    /// These rows replace all others.
+    Rows { page: cn.client.history.Page, facts: Vec<std.json.Value> }
+    /// The same, for the `Command.Page` or `Command.Jump` of this ticket. Show them even if the
+    /// reader changed their mind: the live events which follow are for these rows.
+    Paged { ticket: u64, page: cn.client.history.Page, facts: Vec<std.json.Value> }
+    PageFailed { ticket: u64 }
+    /// A new last row. `created`: 0 when unknown.
+    Row { row: cn.client.Message, created: u64, facts: std.json.Value }
+    Text { id: str, event: cn.client.content.TextEvent }
+    Reasoning { id: str, event: cn.client.content.ReasoningEvent }
+    Tool { id: str, tool: cn.client.content.Tool }
+    Usage { id: str, usage: cn.client.content.Usage }
+    Running(bool)
+    /// OpenCode failed, or waits before it tries again: the event's own data.
+    Trouble { kind: str, data: std.json.Value }
+    Queue(Vec<cn.client.inbox.QueuedPrompt>)
+    QueueChange(cn.client.inbox.Delta)
+    QueueFailed
+    /// The server can't be heard. The rows stay, and catch up by themselves once `Back`.
+    Lost
+    Back
+    /// The rows can't be read. `never`: no other try will do.
+    Unread { never: Option<cn.client.history.Unreadable>, why: str }
+    /// An undo was staged or given up; the history itself changed.
+    Undone
+    Rewritten
+    Sent { attempt: str, outcome: Outcome }
+    ShellSeen { id: str }
+    /// The last event.
+    Ended(End)
+}
+
+@derive(Copy, Eq, Show)
+pub enum End { Closed, Moved, Deleted, Stopped, SignedOut }
+
+@derive(Eq)
+pub enum Outcome {
+    Confirmed
+    /// Nothing left this computer, or the server refused it: it can be sent again.
+    Rejected { why: Option<str> }
+    /// It may have been received: only the history tells.
+    Unconfirmed
+}
+
+/// A read to do. Its answer goes to `Reader.arrived` or `Reader.queue_arrived`.
+@derive(Eq)
+pub enum Ask {
+    /// From `first` on. `live`: the unfinished answers followed without a gap, whose text needs no
+    /// second read.
+    Sync { first: Option<str>, live: Vec<str> }
+    Reach { target: cn.client.windows.Target, live: Vec<str> }
+    Edge { ticket: u64, edge: cn.client.history.HistoryEdge, target: std.json.Value }
+    Jump { ticket: u64, id: str }
+}
+
+struct Flight {
+    id: u64
+    ask: Ask
+    /// Events go on being applied meanwhile. Otherwise they wait for the page.
+    background: bool
+    epoch: u64
+    stamp: u64
+    history: u64
+    execution: u64
+    interruption: u64
+}
+
+struct QueueFlight { id: u64, at: cn.client.stream.InboxMarks }
+
+pub struct Reader {
+    /// Someone looks at the rows.
+    active: bool = true
+    /// Where they asked to be, until a page gets there.
+    anchored: Option<cn.client.windows.Target> = .None
+    /// The rows stop before the last message: live ones aren't added.
+    historical: bool = false
+    generation: u64 = 0
+    /// What the server leaves out of its windows.
+    filter: str = ""
+    rows: Vec<cn.client.Message> = []
+    totals: cn.client.history.RowTotals = cn.client.history.RowTotals {}
+    known: Set<str> = Set.new<str>()
+    first: Option<str> = .None
+    older: Option<std.json.Value> = .None
+    newer: Option<std.json.Value> = .None
+
+    /// A read is due at `quiet`.
+    dirty: bool = true
+    quiet: u64 = 0
+    /// Reads failed for good, until something changes.
+    parked: bool = false
+    /// The history can never be read: live rows are all there is.
+    unreadable: bool = false
+    /// The read due only checks an answer being written: it waits for a pause.
+    reconcile: bool = false
+    /// The first page read since events may have been missed.
+    caught_up: Option<u64> = .None
+    flight: Option<Flight> = .None
+    /// Rows which began since that read, and whether it only checks an answer being written.
+    began: Vec<str> = []
+    checking: bool = false
+    /// `checking` of a read given up for a page.
+    given_up: Option<bool> = .None
+    last_repair: Option<u64> = .None
+    read_retries: u64 = 0
+    settlement_reads: u64 = 0
+
+    /// What only a read can finish: texts, tools, reports of subagents, and the run itself.
+    owed: Set<Spot> = Set.new<Spot>()
+    owed_tools: Map<Call, u64> = Map.new<Call, u64>()
+    owed_reports: Map<str, Report> = Map.new<str, Report>()
+    frozen: Map<Call, u64> = Map.new<Call, u64>()
+    settlement: u64 = 0
+    ended_at: Option<u64> = .None
+    busy: bool = false
+    terminal: bool = false
+
+    /// Events up to `fence` are in the page. Up to `overlap_fence` they may be.
+    fence: u64 = 0
+    overlap_fence: Option<u64> = .None
+    overlap: Overlap = Overlap {}
+    seen: Seen = Seen {}
+    applied: u64 = 0
+    activity: u64 = 0
+
+    queue: Vec<cn.client.inbox.QueuedPrompt> = []
+    queue_dirty: bool = true
+    queue_quiet: u64 = 0
+    /// The server has a queue.
+    queued: bool = true
+    queue_told: bool = false
+    queue_retries: u64 = 0
+    queue_repairs: u64 = 0
+    queue_flight: Option<QueueFlight> = .None
+}
+
+/// Texts owed before a whole read replaces them.
+const MAX_OWED: u64 = 4096
+/// Without a readable history, the rows kept for the words still due, and half the bytes, so that
+/// the last answer can still grow.
+const UNREAD_ROWS: u64 = 64
+/// The pause of an answer being written before the page is checked again.
+const PAUSE_MS: u64 = 1500
+const SOON_MS: u64 = 100
+
+fn Reader.due(mut r: Reader, at: u64) { r.dirty = true; r.quiet = at }
+
+/// Due at `at` at the latest.
+fn Reader.due_by(mut r: Reader, at: u64) {
+    if !r.dirty || at < r.quiet { r.quiet = at }
+    r.dirty = true
+}
+
+/// Gives up the read under way. Its answer will be ignored.
+fn Reader.drop_flight(mut r: Reader) -> Option<Flight> { std.mem.replace(mut r.flight, .None) }
+
+fn Reader.waits_for_end(r: Reader) -> bool { r.anchored is .Some(.JumpLatest) }
+
+/// The screen keeps an older page which no read has replaced yet.
+fn Reader.owes_older(r: Reader) -> bool { r.historical && r.anchored.is_some() }
+
+/// Events have to wait for the page being read.
+pub fn Reader.holds(r: Reader) -> bool { r.flight is .Some(f) && !f.background }
+
+pub fn Reader.wants(r: Reader, id: u64) -> bool {
+    (r.flight is .Some(f) && f.id == id) || (r.queue_flight is .Some(q) && q.id == id)
+}
+
+fn Reader.unsettled(r: Reader) -> bool { r.settlement > 0 || !r.owed_tools.is_empty() || !r.owed_reports.is_empty() }
+
+/// Notes text only a read can repair. `false`: too much is due.
+fn Reader.owe_text(mut r: Reader, move spot: Spot) -> bool {
+    // No read will repair an unreadable history.
+    if r.unreadable || r.owed.contains(spot) { return true }
+    if r.owed.len() >= MAX_OWED { return false }
+    r.owed.insert(spot)
+    true
+}
+
+fn Reader.repair(mut r: Reader, now: u64, over_reconcile: bool) {
+    let was = over_reconcile && std.mem.replace(mut r.reconcile, false)
+    let .Some(at) = repair_at(now, r.last_repair, r.dirty, was) else { return () }
+    r.last_repair = .Some(at)
+    if !r.dirty || r.quiet > at { r.quiet = at }
+    r.dirty = true
+}
+
+/// The rows can't take more: read the last window again, from its own beginning.
+fn Reader.start_over(mut r: Reader, now: u64) {
+    let _ = r.drop_flight()
+    if r.rows.len() > 1 { r.first = .None }
+    r.repair(now, true)
+}
+
+fn Reader.replace(mut r: Reader, move rows: Vec<cn.client.Message>) {
+    r.totals = cn.client.history.RowTotals.of_rows(rows)
+    r.rows = rows
+}
+
+/// `false`: no room.
+fn Reader.push(mut r: Reader, row: cn.client.Message) -> bool {
+    if r.rows.len() >= cn.client.history.MAX_ROWS { return false }
+    let next = r.totals.clone()
+    next.add(cn.client.history.RowTotals.of_row(row))
+    if next.excess().is_some() { return false }
+    r.totals = next
+    r.rows.push(row.clone())
+    r.known.insert(row.id.clone())
+    if r.flight.is_some() { r.began.push(row.id.clone()) }
+    true
+}
+
+/// No window will follow: live events wait for none, and no read trims or repairs what they add.
+fn Reader.live_only(mut r: Reader) {
+    if r.owes_older() && !r.waits_for_end() { return () }
+    r.historical = false
+    r.anchored = .None
+    r.unreadable = true
+    r.owed.clear()
+    r.trim_unread()
+}
+
+/// Without a window, keeps the last rows and the answers still being written.
+fn Reader.trim_unread(mut r: Reader) {
+    if !r.unreadable { return () }
+    let over = r.rows.len().saturating_sub(UNREAD_ROWS)
+    let bytes = r.totals.resident
+    let room = cn.client.history.MAX_BYTES / 2
+    if over == 0 && bytes <= room { return () }
+    let kept: Vec<cn.client.Message> = []
+    for i in 0..r.rows.len() {
+        // Nothing repairs an unfinished answer which lost its row.
+        if i + 1 < r.rows.len() && r.rows[i].completed && (over > 0 || bytes > room) {
+            over = over.saturating_sub(1)
+            bytes = bytes.saturating_sub(cn.client.history.RowTotals.of_row(r.rows[i]).resident)
+            let _ = r.known.remove(r.rows[i].id)
+        } else { kept.push(r.rows[i].clone()) }
+    }
+    r.replace(kept)
+}
+
+/// Without a window, only events say that an answer is complete: `id`, or all of them.
+fn Reader.settle_unread(mut r: Reader, id: Option<str>) {
+    if !r.unreadable { return () }
+    for i in 0..r.rows.len() {
+        let meant = if id is .Some(x) { r.rows[i].id == x } else { true }
+        if meant { r.rows[i].completed = true }
+    }
+    r.trim_unread()
+}
+
+/// Events may have been missed: a read is due, which waits for no pause.
+fn Reader.read_after(mut r: Reader, at: u64) {
+    let _ = r.drop_flight()
+    r.caught_up = .None
+    r.reconcile = false
+    r.due(at)
+}
+
+/// Whether what happened at `version` may stand for events which no page made up for. A read which
+/// began before it isn't one.
+fn Reader.missed_since(r: Reader, version: u64) -> bool { if r.caught_up is .Some(read) { version > read } else { true } }
+
+fn Reader.unpark(mut r: Reader) { r.parked = false; r.read_retries = 0 }
+
+fn Reader.stream_opened(mut r: Reader, now: u64, at_once: bool) {
+    r.read_after(if at_once { now } else { now + SOON_MS })
+    // Another OpenCode or CodeNomad may answer.
+    r.unreadable = false
+    r.unpark()
+    r.last_repair = .None
+    r.read_queue(now + SOON_MS)
+}
+
+/// A new stream: its versions have nothing to do with the previous ones.
+fn Reader.new_epoch(mut r: Reader) {
+    let _ = r.drop_flight()
+    r.drop_queue_flight()
+    r.fence = 0
+    r.applied = 0
+    r.activity = 0
+    r.caught_up = .None
+    r.overlap_fence = .None
+    r.overlap = Overlap {}
+    r.reconcile = false
+    r.last_repair = .None
+    r.settlement_reads = 0
+}
+
+/// Someone looks elsewhere in the conversation, or doesn't look any more.
+pub fn Reader.show(mut r: Reader, now: u64, generation: u64, target: Option<cn.client.windows.Target>, older_page: bool, mut out: Vec<Event>) {
+    let active = target.is_some()
+    // What is running doesn't depend on who looks.
+    r = Reader {
+        active, generation, filter: r.filter.clone(), anchored: target.clone(), historical: older_page && active,
+        busy: r.busy, terminal: r.terminal, activity: r.activity,
+        settlement: if active { r.settlement } else { 0 }, ended_at: if active { r.ended_at } else { .None },
+        fence: r.fence, caught_up: r.caught_up, dirty: active, quiet: now, queue_dirty: active, queue_quiet: now,
+    }
+    out.push(.Reading(generation))
+}
+
+/// The rows are gone or outdated. `keep_start`: whoever asked for the first message still gets there.
+fn Reader.clear(mut r: Reader, keep_start: bool) {
+    let _ = r.drop_flight()
+    r.caught_up = .None
+    r.historical = false
+    if !(keep_start && r.anchored == .Some(.Oldest)) { r.anchored = .None }
+    r.replace([])
+    r.first = .None
+    r.older = .None
+    r.newer = .None
+    r.known.clear()
+    r.owed.clear()
+    r.owed_tools.clear()
+    r.frozen.clear()
+    r.settlement = 0
+    r.ended_at = .None
+    r.overlap_fence = .None
+    r.overlap = Overlap {}
+    r.reconcile = false
+}
+
+/// The history was rewritten: what is on screen has to be read again now.
+fn Reader.rewritten(mut r: Reader, now: u64) {
+    r.clear(true)
+    r.read_queue(now)
+    r.unpark()
+    r.dirty = r.active
+    r.quiet = now
+}
+
+// Reading the rows.
+
+/// When the next read starts. `hello`: until when OpenCode's greeting is awaited.
+pub fn Reader.next_read(r: Reader, w: cn.client.stream.Wire, opened: bool, hello: u64) -> Option<u64> {
+    let ready = r.active && r.dirty && !r.parked && opened && w.upstream && !w.closed && !w.placement_closed
+        && r.flight.is_none() && r.anchored != .Some(.AwaitAnchor)
+        // An older page already on screen stays, unless its read is still due.
+        && !(r.historical && r.anchored.is_none())
+    if ready { .Some(std.num.max<u64>(r.quiet, hello)) } else { .None }
+}
+
+fn Reader.fly(mut r: Reader, w: cn.client.stream.Wire, move ask: Ask, background: bool) -> (u64, Ask) {
+    let id = std.sync.next_unique_id()
+    r.began.clear()
+    r.checking = false
+    r.flight = .Some(Flight {
+        id, ask: ask.clone(), background, epoch: w.epoch, stamp: w.version, history: w.history,
+        execution: w.execution, interruption: w.interruption,
+    })
+    (id, ask)
+}
+
+/// Starts the read which is due. Every event was taken before.
+pub fn Reader.read(mut r: Reader, w: cn.client.stream.Wire, lost: bool) -> (u64, Ask) {
+    let live: Vec<str> = []
+    if r.caught_up.is_some() { for row in r.rows { if row.role == "assistant" && !row.completed { live.push(row.id.clone()) } } }
+    if r.anchored is .Some(target) { return r.fly(w, .Reach { target: target.clone(), live: if r.waits_for_end() { [] } else { live } }, false) }
+    let background = !r.historical && r.caught_up.is_some() && !lost
+    let started = r.fly(w, .Sync { first: r.first.clone(), live }, background)
+    if background {
+        r.dirty = false
+        r.checking = std.mem.replace(mut r.reconcile, false)
+    }
+    started
+}
+
+/// Gives up a read which can't be used any more, whatever its answer.
+pub fn Reader.check_flight(mut r: Reader, w: cn.client.stream.Wire, now: u64, mut out: Vec<Event>) {
+    let .Some(f) = r.flight.clone() else { return () }
+    let changed = f.epoch != w.epoch || f.history != w.history || !w.upstream || (f.interruption != w.interruption && f.is_jump_to_end())
+    let kept = classify(w.placement_closed, w.closed || !w.alive, false, w.alive, true)
+    if kept == .Keep && !changed { return () }
+    let _ = r.drop_flight()
+    r.unread(f, now, mut out)
+}
+
+priv fn Flight.is_jump_to_end(f: Flight) -> bool { f.ask is .Reach { target, .. } && target == .JumpLatest }
+
+/// The read `f` ended without a page, through no fault of the server.
+fn Reader.unread(mut r: Reader, f: Flight, now: u64, mut out: Vec<Event>) {
+    match f.ask {
+        .Edge { ticket, .. } => { r.due(now + SOON_MS); out.push(.PageFailed(ticket)) },
+        .Jump { ticket, .. } => { r.resume(now); out.push(.PageFailed(ticket)) },
+        _ => if !r.dirty { r.due(now) },
+    }
+}
+
+/// What the conversation does after an answer.
+@derive(Copy, Eq)
+pub enum Then { GoOn, SignedOut }
+
+/// The answer of a read. `lost` ends with a page: the rows are the server's again.
+pub fn Reader.arrived(mut r: Reader, w: cn.client.stream.Wire, now: u64, id: u64, move got: std.Result<cn.client.windows.Window, cn.client.windows.Failure>, mut lost: bool, mut out: Vec<Event>) -> Then {
+    if !(r.flight is .Some(x) && x.id == id) { return .GoOn }
+    r.check_flight(w, now, mut out)
+    let .Some(f) = r.drop_flight() else { return .GoOn }
+    let edge = f.ask is .Edge { .. } || f.ask is .Jump { .. }
+    if got is .Err(e) {
+        if e == .SignedOut { return .SignedOut }
+        if edge { r.resume(now); out.push(.PageFailed(f.ticket())) } else { r.failed(f, e, now, mut out) }
+        return .GoOn
+    }
+    let .Ok(win) = move got else { return .GoOn }
+    if edge { r.turn_page(w, now, f, move win, mut out); return .GoOn }
+    let how = admit(Arrival {
+        historical: f.ask is .Reach { target: .Around(_), .. } || f.ask is .Reach { target: .Oldest, .. },
+        has_newer: win.page.newer.is_some(), untouched: w.version == f.stamp, execution_same: w.execution == f.execution,
+    })
+    if how == .Defer {
+        if f.background && r.dirty { r.quiet = std.num.min<u64>(r.quiet, now + 200) } else { r.due(now + 200) }
+        return .GoOn
+    }
+    r.install(w, now, f, move win, how == .Quiescent, mut lost, mut out)
+    .GoOn
+}
+/// Merges a page with what live events built since it was asked for.
+priv fn Reader.install(mut r: Reader, w: cn.client.stream.Wire, now: u64, f: Flight, move win: cn.client.windows.Window, quiescent: bool, mut lost: bool, mut out: Vec<Event>) {
+    let cn.client.windows.Window { page, facts } = win
+    let again = f.background && r.dirty
+    let again_at = r.quiet
+    let execution_same = w.execution == f.execution
+    // What the server says is finished, before live rows are merged in.
+    r.owed_tools.retain { call, _ => !tool_settled(page.rows, call) }
+    if !r.owed.is_empty() {
+        let gone = [row.id.clone() for row in r.rows[0..evicted(r.rows, page)]]
+        r.owed.retain { s => !gone.contains(s.message) }
+    }
+    r.frozen.retain { call, _ => find(page.rows, call.message).is_some() && !tool_settled(page.rows, call) }
+    if r.settlement > 0 && execution_same && !page.running && !(r.anchored.is_some() && page.newer.is_some()) {
+        r.settlement = 0
+        let ended = std.mem.replace(mut r.ended_at, .None)
+        collect_unsettled(page.rows, ended, mut r.owed_tools, mut r.frozen)
+    }
+    let first: Option<str> = if page.rows.is_empty() { .None } else { .Some(page.rows[0].id.clone()) }
+    cn.client.content.merge_page_if_needed(r.rows, mut page.rows)
+    keep_new(r.rows, mut page, r.began)
+    keep_reports(r.rows, mut page, mut r.owed_reports)
+    freeze(mut page.rows, r.frozen)
+    keep_open(mut r.owed, page.rows)
+    r.fence = if f.background { std.num.max<u64>(std.num.max<u64>(r.fence, f.stamp), r.applied) } else { f.stamp }
+    lost = false
+    if r.caught_up.is_none() { r.caught_up = .Some(f.stamp) }
+    r.read_retries = 0
+    r.unreadable = false
+    r.historical = r.anchored.is_some() && page.newer.is_some()
+    r.anchored = .None
+    r.first = first
+    r.take_page(page)
+    r.overlap_fence = .None
+    let next = now + PAUSE_MS
+    if quiescent {
+        r.dirty = again
+        if again { r.quiet = again_at }
+        r.reconcile = false
+    } else {
+        if w.version > r.fence { r.overlap_fence = .Some(w.version) }
+        r.reconcile = !again
+        r.due(if again { std.num.min<u64>(again_at, next) } else { next })
+    }
+    if r.historical {
+        let known = r.known.clone()
+        r.owed_tools.retain { call, _ => known.contains(call.message) }
+        r.owed_reports.clear()
+    } else if r.settlement > 0 && !execution_same {
+        r.due_by(now + SOON_MS)
+        r.reconcile = false
+    } else if settle_again(mut r.settlement, page.running, mut r.owed_tools, mut r.owed_reports) is .Some(ms) {
+        r.due_by(now + ms)
+    }
+    if quiescent && (r.terminal || r.busy) && !page.running && !r.historical && !r.owed.is_empty() {
+        r.settlement_reads += 1
+        if r.settlement_reads <= 3 { r.due(now + SOON_MS); return () }
+        // The server's text stays as it is: it is all there will be.
+        r.owed.clear()
+    }
+    if quiescent && r.busy && !page.running { r.last_repair = .None }
+    // A run began or ended since.
+    if !(f.background && r.activity > f.stamp) {
+        r.busy = page.running
+        out.push(.Running(r.busy))
+    }
+    if quiescent { r.terminal = false }
+    out.push(.Rows { page, facts })
+    r.drain_queue(now, mut out)
+}
+
+priv fn Reader.take_page(mut r: Reader, page: cn.client.history.Page) {
+    r.older = page.older.clone()
+    r.newer = page.newer.clone()
+    r.known.clear()
+    for row in page.rows { r.known.insert(row.id.clone()) }
+    r.overlap.renew(page.rows, r.rows)
+    r.replace(page.rows.clone())
+}
+
+/// Queued prompts which became rows.
+priv fn Reader.drain_queue(mut r: Reader, now: u64, mut out: Vec<Event>) {
+    let gone = delivered(mut r.queue, r.known)
+    if gone.is_empty() { return () }
+    r.read_queue(now + SOON_MS)
+    for id in gone { out.push(.QueueChange(.Removed(id.clone()))) }
+}
+
+priv fn Reader.failed(mut r: Reader, f: Flight, e: cn.client.windows.Failure, now: u64, mut out: Vec<Event>) {
+    let (never, why) = match e {
+        .Never { cause } => (Option<cn.client.history.Unreadable>.Some(cause), "$cause"),
+        .Later { why } | .Refused { why } => (Option<cn.client.history.Unreadable>.None, why.clone()),
+        _ => (Option<cn.client.history.Unreadable>.None, "history anchor missing"),
+    }
+    match after_failure(f.ask is .Reach { target: .Around(_), .. }, e == .AnchorMissing, e is .Later { .. }, r.read_retries) {
+        .Latest => { r.anchored = .Some(.Latest); r.due(now) },
+        .Retry { ms } => { r.read_retries += 1; r.due(now + ms) },
+        .Park => {
+            r.dirty = false
+            r.parked = true
+            if never.is_some() { r.live_only() }
+            out.push(.Unread { never, why })
+        },
+    }
+}
+
+// Pages before and after the rows, and messages elsewhere.
+
+/// Whether pages can be asked for: cursors describe the rows on screen. While an answer is being
+/// written they wait for a check, but stay right.
+fn Reader.can_page(r: Reader, w: cn.client.stream.Wire, opened: bool, disjoint: bool) -> bool {
+    let reading = r.flight.is_some() && !r.checking
+    r.active && opened && w.upstream && (disjoint || (!r.dirty && !reading) || r.reconcile || r.historical)
+}
+
+/// Reads beyond an end of the rows. `.None`: refused.
+pub fn Reader.page(mut r: Reader, w: cn.client.stream.Wire, opened: bool, ticket: u64, edge: cn.client.history.HistoryEdge, mut out: Vec<Event>) -> Option<(u64, Ask)> {
+    let target = match edge { .Before => r.older.clone(), .After => r.newer.clone(), .Oldest => Option.Some(cn.client.windows.cursor("oldest", "")) }
+    if target is .Some(target) && r.can_page(w, opened, edge == .Oldest) {
+        return .Some(r.navigate(w, .Edge { ticket, edge, target: target.clone() }))
+    }
+    out.push(.PageFailed(ticket))
+    .None
+}
+
+/// Reads around a message.
+pub fn Reader.jump(mut r: Reader, w: cn.client.stream.Wire, opened: bool, ticket: u64, id: str, mut out: Vec<Event>) -> Option<(u64, Ask)> {
+    if r.active && opened && w.upstream { return .Some(r.navigate(w, .Jump { ticket, id: id.clone() })) }
+    out.push(.PageFailed(ticket))
+    .None
+}
+
+/// Takes the place of the read under way, which `resume` makes due again.
+priv fn Reader.navigate(mut r: Reader, w: cn.client.stream.Wire, move ask: Ask) -> (u64, Ask) {
+    r.given_up = if r.drop_flight().is_some() { .Some(r.checking) } else { .None }
+    r.fly(w, ask, false)
+}
+
+priv fn Reader.resume(mut r: Reader, now: u64) {
+    let .Some(checking) = std.mem.replace(mut r.given_up, .None) else { return () }
+    if r.dirty || r.historical || r.parked { return () }
+    r.reconcile = checking
+    r.due(now + if checking { PAUSE_MS } else { SOON_MS })
+}
+
+priv fn Flight.ticket(f: Flight) -> u64 {
+    match f.ask { .Edge { ticket, .. } | .Jump { ticket, .. } => ticket, _ => 0 }
+}
+
+/// Whether the page is the one asked for, and follows the rows on screen.
+priv fn fits(f: Flight, page: cn.client.history.Page, rows: [cn.client.Message]) -> bool {
+    match f.ask {
+        .Edge { edge, target, .. } => {
+            let stuck = match edge { .Before => page.older is .Some(c) && c == target, .After => page.newer is .Some(c) && c == target, .Oldest => false }
+            let joins: Option<()> = try cn.client.history.edge_page(page, rows, edge)
+            !stuck && joins.is_some()
+        },
+        .Jump { id, .. } => find(page.rows, id).is_some(),
+        _ => true,
+    }
+}
+
+priv fn Reader.turn_page(mut r: Reader, w: cn.client.stream.Wire, now: u64, f: Flight, move win: cn.client.windows.Window, mut out: Vec<Event>) {
+    let cn.client.windows.Window { page, facts } = win
+    let jump = f.ask is .Jump { .. }
+    let untouched = w.version == f.stamp
+    // The end of the history is only shown as it is now.
+    if !fits(f, page, r.rows) || (jump && page.newer.is_none() && !untouched) {
+        if jump { r.resume(now) } else if !r.historical && !r.parked { r.due(now) }
+        out.push(.PageFailed(f.ticket()))
+        return ()
+    }
+    let settled = [call.clone() for call in r.owed_tools.keys() if tool_settled(page.rows, call)]
+    let thawed = [call.clone() for call in r.frozen.keys() if tool_settled(page.rows, call)]
+    cn.client.content.merge_page_if_needed(r.rows, mut page.rows)
+    let reordered = !cn.client.history.order_consistent(r.rows, page.rows)
+    r.anchored = .None
+    r.historical = page.newer.is_some()
+    r.fence = f.stamp
+    r.first = if page.rows.is_empty() { .None } else { .Some(page.rows[0].id.clone()) }
+    r.take_page(page)
+    let known = r.known.clone()
+    r.owed.retain { s => known.contains(s.message) }
+    r.owed_tools.retain { call, _ => known.contains(call.message) && !settled.contains(call) }
+    r.frozen.retain { call, _ => known.contains(call.message) && !thawed.contains(call) }
+    if jump { r.unreadable = false; r.unpark(); r.dirty = false }
+    if !r.historical {
+        if !untouched { r.due(now) } else if (r.unsettled() || (reordered && !jump)) && !r.dirty { r.due(now + SOON_MS) }
+    }
+    r.resume(now)
+    out.push(.Paged { ticket: f.ticket(), page, facts })
+    r.drain_queue(now, mut out)
+}
+
+// The queue of prompts.
+
+fn Reader.drop_queue_flight(mut r: Reader) { r.queue_flight = .None }
+
+/// The queue has to be read again at `at`.
+pub fn Reader.read_queue(mut r: Reader, at: u64) {
+    r.drop_queue_flight()
+    r.queue_told = false
+    r.queue_dirty = r.active
+    r.queued = true
+    r.queue_retries = 0
+    r.queue_quiet = at
+}
+
+pub fn Reader.next_queue_read(r: Reader, w: cn.client.stream.Wire, opened: bool) -> Option<u64> {
+    let ready = r.active && r.queue_dirty && r.queued && opened && w.upstream && !w.closed && !w.placement_closed
+        && w.inbox.applied >= w.inbox.ingress && r.queue_flight.is_none()
+    if ready { .Some(r.queue_quiet) } else { .None }
+}
+
+pub fn Reader.start_queue(mut r: Reader, w: cn.client.stream.Wire) -> u64 {
+    let id = std.sync.next_unique_id()
+    r.queue_flight = .Some(QueueFlight { id, at: w.inbox })
+    id
+}
+
+/// What the queue looked like when its read `id` began.
+pub fn Reader.queue_mark(r: Reader, id: u64) -> Option<cn.client.stream.InboxMarks> {
+    if r.queue_flight is .Some(q) && q.id == id { .Some(q.at) } else { .None }
+}
+
+/// The queue as the server has it. `current`: nothing was said of it since the read began.
+pub fn Reader.queue_arrived(mut r: Reader, now: u64, current: bool, move got: std.Result<Option<Vec<cn.client.inbox.QueuedPrompt>>, cn.client.windows.Failure>, mut out: Vec<Event>) -> Then {
+    r.drop_queue_flight()
+    if got is .Err(.SignedOut) { return .SignedOut }
+    if !current {
+        r.queue_dirty = r.active
+        r.queue_quiet = now + SOON_MS
+        return .GoOn
+    }
+    let .Ok(found) = move got else {
+        if queue_retry(mut r.queue_retries) is .Some(ms) { r.queue_quiet = now + ms } else {
+            r.queue_dirty = false
+            r.queue_told = false
+            out.push(.QueueFailed)
+        }
+        return .GoOn
+    }
+    r.queue_dirty = false
+    r.queue_retries = 0
+    let items: Vec<cn.client.inbox.QueuedPrompt> = []
+    if found is .Some(list) {
+        let gone = r.queue.view_of().any({ old => !list.view_of().any({ q => q.id == old.id }) })
+        let overlaps = false
+        for q in list { if r.known.contains(q.id) { overlaps = true } else { items.push(q.clone()) } }
+        if queue_needs_history(gone, overlaps, mut r.queue_repairs) && !r.historical && !r.parked { r.due(now) }
+    } else {
+        r.queued = false
+        r.queue_repairs = 0
+    }
+    let same = r.queue.len() == items.len()
+    if same { for i in 0..items.len() { if !items[i].same(r.queue[i]) { same = false } } }
+    if !r.queue_told || !same {
+        r.queue_told = true
+        r.queue = items
+        out.push(.Queue(r.queue.clone()))
+    }
+    .GoOn
+}

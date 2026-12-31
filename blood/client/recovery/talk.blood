@@ -1,0 +1,359 @@
+/// The open conversation: its stream, its commands and its reader, without any input or output.
+/// `desk.blood` runs it.
+namespace cn.client.recovery
+
+/// The server greets right after a reconnection: a read started before would only be sent again.
+const HELLO_MS: u64 = 250
+/// Events taken before the lock is released.
+const TURN: u64 = 256
+const MAX_SHELLS: u64 = 100
+
+pub enum Command {
+    /// Where the reader looks. `.None`: elsewhere, only runs, the queue and sends are followed.
+    /// `older_page`: the screen keeps rows which stop before the last message until the page is there.
+    Show { generation: u64, target: Option<cn.client.windows.Target>, older_page: bool }
+    Page { ticket: u64, edge: cn.client.history.HistoryEdge }
+    Jump { ticket: u64, id: str }
+    /// Someone asks to try again now.
+    Retry
+    /// The queue was changed from here.
+    ReadQueue
+    Send(Dispatch)
+    /// Ends once what is being sent is settled.
+    Close
+}
+
+/// Something to send once, known by its `attempt`.
+pub struct Dispatch {
+    pub attempt: str
+    pub what: What
+    /// Written before it.
+    pub instructions: Option<cn.client.session_instructions.SessionInstructions> = .None
+}
+
+pub enum What {
+    /// Its `id` is `attempt`.
+    Prompt(cn.client.prompt.Prompt)
+    Slash { name: str, text: str }
+    Shell(str)
+}
+
+/// What the conversation asks to be done, in a task.
+pub enum Todo {
+    Read { id: u64, ask: Ask, lost: bool }
+    Queue { id: u64 }
+    Send(Dispatch)
+    /// Whether the history has these Shell lines.
+    Shells(Vec<str>)
+}
+
+pub enum Reply {
+    Page { id: u64, got: std.Result<cn.client.windows.Window, cn.client.windows.Failure> }
+    Queue { id: u64, got: std.Result<Option<Vec<cn.client.inbox.QueuedPrompt>>, cn.client.windows.Failure> }
+    /// `signed_out`: the server refused this client.
+    Sent { sent: Dispatch, outcome: Outcome, signed_out: bool }
+    Shells { seen: Vec<str>, history: u64, epoch: u64 }
+}
+
+pub struct Talk {
+    /// Its listener.
+    pub id: u64
+    pub reader: Reader
+    /// The stream is accepted.
+    pub opened: bool = false
+    /// A new stream is needed now.
+    pub wants_stream: bool = true
+    pub ended: Option<End> = .None
+    closing: bool = false
+    closed: bool = false
+    retry: Option<u64> = .None
+    attempts: u64 = 0
+    /// The rows may be outdated since the server was lost.
+    lost: bool = false
+    /// OpenCode was lost, not CodeNomad.
+    gap: bool = false
+    greeting: bool = false
+    hello: u64 = 0
+    /// Page turns waiting for the read under way.
+    pages: Vec<Command> = []
+    sends: std.VecDeque<Dispatch> = std.VecDeque.new<Dispatch>()
+    sending: u64 = 0
+    line_busy: bool = false
+    /// Shell lines whose row was not seen, while the screen doesn't follow the end.
+    shells: Vec<str> = []
+    shells_due: bool = false
+    shells_running: bool = false
+}
+
+pub fn Talk.new(id: u64, filter: str) -> Talk { Talk { id, reader: Reader { filter: filter.clone() } } }
+
+/// Everything is settled: nothing will be said any more.
+pub fn Talk.is_over(t: Talk) -> bool { t.ended.is_some() && t.sending == 0 }
+
+priv fn Talk.end(mut t: Talk, how: End, mut out: Vec<Event>) {
+    if t.ended.is_some() { return () }
+    t.ended = .Some(how)
+    let _ = t.reader.drop_flight()
+    t.reader.drop_queue_flight()
+    t.wants_stream = false
+    while t.sends.pop_front() is .Some(d) { out.push(.Sent { attempt: d.attempt, outcome: .Rejected(.None) }) }
+    for c in std.mem.replace(mut t.pages, []) { refuse(c, mut out) }
+    out.push(.Ended(how))
+}
+
+/// A command which can't be done any more.
+priv fn refuse(c: Command, mut out: Vec<Event>) {
+    match c {
+        .Page { ticket, .. } | .Jump { ticket, .. } => out.push(.PageFailed(ticket)),
+        .Send(d) => out.push(.Sent { attempt: d.attempt.clone(), outcome: .Rejected(.None) }),
+        _ => {},
+    }
+}
+
+pub fn Talk.command(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, move c: Command, mut out: Vec<Event>) {
+    if t.ended.is_some() || t.closing { refuse(c, mut out); return () }
+    match move c {
+        .Show { generation, target, older_page } => {
+            for p in std.mem.replace(mut t.pages, []) { refuse(p, mut out) }
+            t.reader.show(now, generation, target, older_page, mut out)
+        },
+        .Page { ticket, edge } => t.pages.push(.Page { ticket, edge }),
+        .Jump { ticket, id } => t.pages.push(.Jump { ticket, id }),
+        .Retry => {
+            t.attempts = 0
+            t.reader.due(now)
+            t.reader.unpark()
+            t.reader.last_repair = .None
+            let _ = t.reader.drop_flight()
+            t.reader.read_queue(now)
+            if t.closed { t.retry = .Some(now) }
+        },
+        .ReadQueue => t.reader.read_queue(now),
+        .Send(d) => t.sends.push_back(d),
+        .Close => t.closing = true,
+    }
+}
+
+/// Does all that is due. Returns when to come back at the latest.
+pub fn Talk.turn(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, mut out: Vec<Event>, mut todo: Vec<Todo>) -> Option<u64> {
+    if t.ended.is_some() { return .None }
+    if h.wire(t.id) is .Some(w) { t.reader.check_flight(w, now, mut out) }
+    let left = TURN
+    while left > 0 && t.ended.is_none() && !t.reader.holds() {
+        let .Some((item, mark)) = h.next(t.id) else { break }
+        t.take(mut h, now, item, mark, mut out)
+        h.edit(t.id) { mut w => w.applied(mark.inbox) }
+        left -= 1
+    }
+    if t.ended.is_some() { return .None }
+    if t.retry is .Some(at) && now >= at { t.retry = .None; t.closed = false; t.wants_stream = true }
+    t.send(mut todo)
+    if t.closing {
+        if t.sending == 0 && t.sends.is_empty() { t.end(.Closed, mut out) }
+        return .None
+    }
+    let .Some(w) = h.wire(t.id) else { return .None }
+    while !t.reader.holds() && !t.pages.is_empty() {
+        let started = match try t.pages.remove(0) {
+            .Ok(.Page { ticket, edge }) => t.reader.page(w, t.opened, ticket, edge, mut out),
+            .Ok(.Jump { ticket, id }) => t.reader.jump(w, t.opened, ticket, id, mut out),
+            _ => Option<(u64, Ask)>.None,
+        }
+        if started is .Some((id, ask)) { todo.push(.Read { id, ask, lost: false }) }
+    }
+    let read = t.reader.next_read(w, t.opened, t.hello)
+    if read is .Some(at) && at <= now && w.is_idle() {
+        let (id, ask) = t.reader.read(w, t.lost)
+        todo.push(.Read { id, ask, lost: t.lost })
+        read = .None
+    }
+    let queue = t.reader.next_queue_read(w, t.opened)
+    if queue is .Some(at) && at <= now {
+        todo.push(.Queue(t.reader.start_queue(w)))
+        queue = .None
+    }
+    if t.opened && w.upstream && (!t.reader.active || t.reader.historical || (!t.reader.dirty && t.reader.flight.is_none() && !t.reader.parked)) { t.attempts = 0 }
+    if t.shells_due && !t.shells_running && !t.shells.is_empty() {
+        t.shells_due = false
+        t.shells_running = true
+        todo.push(.Shells(t.shells.clone()))
+    }
+    if left == 0 { return .Some(now) }
+    sooner(t.retry, sooner(read, queue))
+}
+
+/// Prompts and commands leave one after the other, Shell lines at once.
+priv fn Talk.send(mut t: Talk, mut todo: Vec<Todo>) {
+    let later: std.VecDeque<Dispatch> = std.VecDeque.new<Dispatch>()
+    while t.sends.pop_front() is .Some(d) {
+        if d.what is .Shell(_) {
+            if t.shells.len() < MAX_SHELLS { t.shells.push(d.attempt.clone()) }
+        } else {
+            if t.line_busy { later.push_back(d); continue }
+            t.line_busy = true
+        }
+        t.sending += 1
+        todo.push(.Send(d))
+    }
+    t.sends = later
+}
+
+/// The stream was opened, or joined.
+pub fn Talk.connected(mut t: Talk) {
+    t.wants_stream = false
+    t.reader.new_epoch()
+}
+
+priv fn Talk.lose(mut t: Talk, mut out: Vec<Event>) {
+    t.lost = true
+    t.reader.dirty = true
+    let _ = t.reader.drop_flight()
+    t.reader.drop_queue_flight()
+    t.reader.queue_told = false
+    out.push(.Lost)
+}
+
+priv fn Talk.take(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, item: cn.client.stream.Item, mark: cn.client.stream.Mark, mut out: Vec<Event>) {
+    match item {
+        .Opened => {
+            h.edit(t.id) { mut w => w.alive = true }
+            t.opened = true
+            t.reader.stream_opened(now, true)
+        },
+        .Skipped => {
+            t.reader.read_queue(now + SOON_MS)
+            if t.reader.missed_since(mark.version) { t.reader.read_after(now + SOON_MS) }
+        },
+        .Closed { auth_expired } => {
+            if auth_expired { t.end(.SignedOut, mut out); return () }
+            // The queue may have overflowed on its last word.
+            if h.wire(t.id) is .Some(w) && w.workspace_stopped { t.end(.Stopped, mut out); return () }
+            t.opened = false
+            t.closed = true
+            t.lose(mut out)
+            t.attempts += 1
+            t.retry = .Some(now + reconnect_delay(t.attempts))
+        },
+        .Frame { frame } => t.hear(mut h, now, frame, mark, mut out),
+    }
+}
+
+priv fn Talk.hear(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, frame: cn.client.stream.Frame, mark: cn.client.stream.Mark, mut out: Vec<Event>) {
+    let .Some(w) = h.wire(t.id) else { return () }
+    let (workspace, session, deleted) = (w.workspace(), w.session(), w.session_deleted)
+    if !cn.client.is_at(frame.value, "instanceId", workspace) && !cn.client.is_at(frame.value, "workspaceId", workspace) { return () }
+    match frame.change {
+        .Status { connected, .. } => { t.status(mut h, now, connected, mark, mut out); return () },
+        .Ended { .. } => { t.status(mut h, now, false, mark, mut out); return () },
+        .Stopped { .. } => { t.end(.Stopped, mut out); return () },
+        .Deleted { session: s, .. } => if s == session { t.end(.Deleted, mut out); return () },
+        .Moved { session: s, destination, foreign, .. } => {
+            if s == session && cn.client.stream.moves_away(w.directory, destination, foreign) { t.end(.Moved, mut out) }
+            return ()
+        },
+        _ => {},
+    }
+    let .Some(route) = frame.route else { return () }
+    let .Some(e) = frame.value.get_view("event") else { return () }
+    if route.native == "server.connected" {
+        t.hello = 0
+        if !t.reader.active { return () }
+        t.reader.read_queue(now + SOON_MS)
+        if !t.reader.historical && !t.reader.parked && t.reader.missed_since(mark.version) { t.reader.read_after(now) }
+        return ()
+    }
+    if route.session != .Some(session) { return () }
+    if route.native.starts_with("session.shell.") && !t.follows_end() { t.shells_due = true }
+    t.reader.hear(w, now, mark.version, route.native, e, frame.digest, mut out)
+}
+
+/// The rows on screen show what comes.
+priv fn Talk.follows_end(t: Talk) -> bool { t.reader.active && !t.reader.historical && !t.reader.waits_for_end() }
+
+/// OpenCode answers, or not.
+priv fn Talk.status(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, connected: bool, mark: cn.client.stream.Mark, mut out: Vec<Event>) {
+    if !connected {
+        t.greeting = true
+        t.hello = 0
+        t.gap = true
+        h.edit(t.id) { mut w => w.upstream = false }
+        t.lose(mut out)
+        return ()
+    }
+    // It was lost again since.
+    if h.wire(t.id) is .Some(w) && mark.inbox < w.disconnect_mark { return () }
+    h.edit(t.id) { mut w =>
+        if !w.upstream { w.history += 1 }
+        w.upstream = true
+    }
+    if std.mem.replace(mut t.greeting, false) { t.hello = now + HELLO_MS }
+    let recovered = std.mem.replace(mut t.gap, false)
+    out.push(.Back)
+    if recovered || t.lost || t.reader.parked { t.reader.stream_opened(now, true) }
+}
+
+/// `false`: it can't be judged before the end of the chunk being received. Give it again.
+pub fn Talk.reply(mut t: Talk, mut h: cn.client.stream.Hub, now: u64, r: Reply, mut out: Vec<Event>) -> bool {
+    match r {
+        .Page { id, got } => {
+            if t.ended.is_some() || !t.reader.wants(id) { return true }
+            let gone = got is .Err(.Gone)
+            let .Some(w) = h.wire(t.id) else { return true }
+            let then = t.reader.arrived(w, now, id, got.clone(), mut t.lost, mut out)
+            if then == .SignedOut { t.end(.SignedOut, mut out) } else if gone { t.end(.Stopped, mut out) }
+        },
+        .Queue { id, got } => {
+            if t.ended.is_some() { return true }
+            let .Some(at) = t.reader.queue_mark(id) else { return true }
+            let state = h.check_inbox(t.id, at)
+            if state == .Deferred { return false }
+            if t.reader.queue_arrived(now, state == .Valid, got.clone(), mut out) == .SignedOut { t.end(.SignedOut, mut out) }
+        },
+        .Sent { sent, outcome, signed_out } => {
+            t.sending -= 1
+            t.settle(now, sent, outcome)
+            out.push(.Sent { attempt: sent.attempt.clone(), outcome: outcome.clone() })
+            if signed_out { t.end(.SignedOut, mut out) }
+        },
+        .Shells { seen, history, epoch } => {
+            t.shells_running = false
+            let .Some(w) = h.wire(t.id) else { return true }
+            if !w.history_current(epoch, history) { return true }
+            for id in seen {
+                if !t.shells.contains(id) { continue }
+                t.shells.retain { s => s != id }
+                out.push(.ShellSeen(id.clone()))
+            }
+        },
+    }
+    true
+}
+
+/// What a send, received or maybe received, changes in the rows.
+priv fn Talk.settle(mut t: Talk, now: u64, sent: Dispatch, outcome: Outcome) {
+    let refused = outcome is .Rejected { .. }
+    let unsure = outcome == .Unconfirmed
+    let queued = false
+    match sent.what {
+        .Shell(_) => {
+            if unsure { t.shells_due = t.shells_due || !t.follows_end() } else { t.shells.retain { s => s != sent.attempt } }
+            if refused { return () }
+            let _ = t.reader.drop_flight()
+            t.reader.due(now)
+            return ()
+        },
+        .Slash { .. } => t.line_busy = false,
+        .Prompt(p) => {
+            t.line_busy = false
+            if refused { return () }
+            queued = p.delivery == .Some(.Queue) || t.reader.busy
+            if queued { t.reader.read_queue(now + 50) } else {
+                t.reader.busy = true
+                t.reader.last_repair = .None
+                t.reader.settlement_reads = 0
+            }
+        },
+    }
+    let dropped = t.reader.drop_flight().is_some()
+    if unsure { t.reader.due(now) } else if dropped && !t.reader.dirty { t.reader.due(now + SOON_MS) }
+}

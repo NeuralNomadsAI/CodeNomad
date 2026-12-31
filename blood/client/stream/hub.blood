@@ -33,8 +33,13 @@ pub struct InboxMarks { pub epoch: u64 = 0, pub ingress: u64 = 0, pub applied: u
 @derive(Copy, Eq)
 pub enum FenceState { Valid, Deferred, Invalid }
 
-priv struct Last { workspace: bool, serial: u64, frame: Frame, mark: u64 }
-priv struct Queued { item: Item, mark: u64, serial: u64 }
+/// A place among the events which queued prompts depend on (`inbox`), and among all those of the
+/// conversation (`version`). 0: the event has none.
+@derive(Copy, Eq)
+pub struct Mark { pub inbox: u64 = 0, pub version: u64 = 0 }
+
+priv struct Last { workspace: bool, serial: u64, frame: Frame, mark: Mark }
+priv struct Queued { item: Item, mark: Mark, serial: u64 }
 
 /// One listener, across its successive streams.
 pub struct Wire {
@@ -55,6 +60,10 @@ pub struct Wire {
     pub upstream: bool = false
     pub disconnect_mark: u64 = 0
     pub history: u64 = 0
+    /// Counts the events of the conversation, those which end a run, and the questions to the user.
+    pub version: u64 = 0
+    pub execution: u64 = 0
+    pub interruption: u64 = 0
     pub inbox: InboxMarks = InboxMarks {}
     pub in_chunk: bool = false
     /// Someone was told `Deferred`: wake it at the end of the chunk.
@@ -158,7 +167,7 @@ pub fn Hub.attach(mut h: Hub, id: u64, key: str) -> Attach {
     let replays = h.streams[i].replays.values()
     let whole = !missing
     let _ = h.wires.modify(id) { mut w =>
-        w.push(.Opened, w.inbox.ingress, 0)
+        w.push(.Opened, Mark { inbox: w.inbox.ingress }, 0)
         for frame in replays {
             let mark = w.note(frame)
             if !w.push(.Frame(frame.clone()), mark, 0) { whole = false; break }
@@ -194,7 +203,7 @@ pub fn Hub.opened(mut h: Hub, stream: u64) -> bool {
     if h.streams[i].stopping || !(h.streams[i].phase is .Connecting) { return false }
     h.streams[i].phase = .Open
     for id in h.streams[i].wires.clone() {
-        let _ = h.wires.modify(id) { mut w => let _ = w.push(.Opened, w.inbox.ingress, 0) }
+        let _ = h.wires.modify(id) { mut w => let _ = w.push(.Opened, Mark { inbox: w.inbox.ingress }, 0) }
         h.ring(id)
     }
     true
@@ -358,16 +367,16 @@ pub fn Hub.finish(mut h: Hub, stream: u64, auth_expired: bool) {
     let ended = h.streams.remove(i) ?? return ()
     for id in ended.wires {
         let _ = h.wires.modify(id) { mut w =>
-            w.queue.push_back(Queued { item: .Closed(w.auth_expired), mark: 0, serial: 0 })
+            w.queue.push_back(Queued { item: .Closed(w.auth_expired), mark: Mark {}, serial: 0 })
             w.full = true
         }
     }
     for id in std.mem.replace(mut h.waiting, []) { h.ring(id) }
 }
 
-/// The listener's next item, with the mark of what it said about queued prompts.
-pub fn Hub.next(mut h: Hub, id: u64) -> Option<(Item, u64)> {
-    let out: Option<(Item, u64)> = .None
+/// The listener's next item.
+pub fn Hub.next(mut h: Hub, id: u64) -> Option<(Item, Mark)> {
+    let out: Option<(Item, Mark)> = .None
     let _ = h.wires.modify(id) { mut w =>
         if w.queue.pop_front() is .Some(q) {
             if q.item is .Frame { frame } { w.bytes -= frame.size }
@@ -396,6 +405,9 @@ pub fn Wire.workspace(w: Wire) -> str {
 
 pub fn Wire.session(w: Wire) -> str { if w.scope is .Conversation { session, .. } { session.clone() } else { "" } }
 
+/// Whether nothing is left to take.
+pub fn Wire.is_idle(w: Wire) -> bool { w.queue.is_empty() }
+
 /// Whether rows read at this `history` count can still be shown as the latest.
 pub fn Wire.history_current(w: Wire, epoch: u64, history: u64) -> bool {
     w.epoch == epoch && w.history == history && w.alive && !w.closed && w.upstream && !w.placement_closed
@@ -420,11 +432,10 @@ priv fn Wire.is_conversation(w: Wire, workspace: str, session: str) -> bool {
     w.scope is .Conversation { workspace: x, session: y } && x == workspace && y == session
 }
 
-/// Notes on arrival what the frame does to this conversation. Returns its place among the events
-/// which queued prompts depend on, or 0.
-priv fn Wire.note(mut w: Wire, frame: Frame) -> u64 {
-    let .Conversation { workspace, session } = w.scope.clone() else { return 0 }
-    if !cn.client.is_at(frame.value, "instanceId", workspace) { return 0 }
+/// Notes on arrival what the frame does to this conversation. Returns its places.
+priv fn Wire.note(mut w: Wire, frame: Frame) -> Mark {
+    let .Conversation { workspace, session } = w.scope.clone() else { return Mark {} }
+    if !cn.client.is_at(frame.value, "instanceId", workspace) { return Mark {} }
     let status = frame.change is .Status { .. } || frame.change is .Ended { .. }
     let native = if frame.route is .Some(r) { r.native.clone() } else { "" }
     let own = cn.client.is_at(frame.value, "event.data.sessionID", session)
@@ -439,12 +450,30 @@ priv fn Wire.note(mut w: Wire, frame: Frame) -> u64 {
         w.disconnect_mark = std.num.max<u64>(w.disconnect_mark, mark)
         w.upstream = false
     }
+    let global = native.starts_with("form.")
+        && (cn.client.is_at(frame.value, "event.data.form.sessionID", "global") || cn.client.is_at(frame.value, "event.data.sessionID", "global"))
+    let counts = (status || native == "server.connected" || own || form || global)
+        && !about_lists(native) && (native != "session.moved" || away)
+    if counts {
+        w.version += 1
+        if native.starts_with("session.execution.") { w.execution += 1 }
+        if (own || form) && (native == "permission.asked" || native == "form.created") { w.interruption += 1 }
+    }
     if lost || ((own || form) && (rewrites_history(native) || (native == "session.moved" && away))) { w.history += 1 }
-    mark
+    Mark { inbox: mark, version: if counts { w.version } else { 0 } }
+}
+
+/// What it says only changes lists of sessions.
+priv fn about_lists(native: str) -> bool {
+    match native {
+        "session.created" | "session.forked" | "session.renamed" | "session.archived" | "session.unarchived"
+        | "session.permissions" | "worktree.updated" => true,
+        _ => false,
+    }
 }
 
 /// `false`: no room, the listener has to be closed.
-priv fn Wire.push(mut w: Wire, move item: Item, mark: u64, serial: u64) -> bool {
+priv fn Wire.push(mut w: Wire, move item: Item, mark: Mark, serial: u64) -> bool {
     if w.full { return false }
     if item is .Frame { frame } {
         // `Opened` doesn't take the place of an event.
@@ -459,9 +488,10 @@ priv fn Wire.push(mut w: Wire, move item: Item, mark: u64, serial: u64) -> bool 
 priv fn Wire.skip(mut w: Wire) {
     if w.full { return () }
     w.history += 1
+    w.version += 1
     w.inbox.ingress += 1
     if w.queue.back() is .Some(q) && q.item is .Skipped { let _ = w.queue.pop_back() }
-    w.queue.push_back(Queued { item: .Skipped, mark: w.inbox.ingress, serial: 0 })
+    w.queue.push_back(Queued { item: .Skipped, mark: Mark { inbox: w.inbox.ingress, version: w.version }, serial: 0 })
 }
 
 /// The stream is lost for this listener.
@@ -479,6 +509,6 @@ priv fn Wire.overflow(mut w: Wire) {
     w.queue.clear()
     w.bytes = 0
     if std.mem.replace(mut w.last, .None) is .Some(l) { w.bytes = l.frame.size; w.queue.push_back(Queued { item: .Frame(l.frame), mark: l.mark, serial: 0 }) }
-    w.queue.push_back(Queued { item: .Closed(w.auth_expired), mark: 0, serial: 0 })
+    w.queue.push_back(Queued { item: .Closed(w.auth_expired), mark: Mark {}, serial: 0 })
     w.full = true
 }
