@@ -1,0 +1,332 @@
+namespace cn.ws
+
+const SECOND: u64 = 1_000_000_000
+const MB: u64 = 1_048_576
+
+priv fn expect(ok: bool, said: str) needs { std.sys.Stdio } {
+    if !ok { std.sys.Stdio.eprintln(said) }
+    assert ok
+}
+
+priv fn soon() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + 20 * SECOND }
+
+priv fn listen() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(fd) ?? 0
+    (fd, port)
+}
+
+/// Two ends of one plain connection.
+priv fn pair() -> (Wire, Wire) needs { Io, http.HostLookup } fails { std.sys.IoError, Failed } {
+    let (listener, port) = listen()?
+    defer std.sys.Net.close_quiet(move listener)
+    let here = Wire.new()?
+    let dialed = try here.dial("127.0.0.1", port, .None, soon())
+    if dialed is .Err(e) { here.close(); fail e }
+    let fd = std.sys.Net.accept(listener) catch { e => { here.close(); fail e } }
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    let there = Wire.new() catch { e => { here.close(); std.sys.Net.close_quiet(move fd); fail e } }
+    there.adopt(move fd, std.bytes.Bytes.new())
+    (here, there)
+}
+
+@inline priv fn hand<T: ?Discard + std.Portable>(to: std.sync.Channel<T>, move it: T, refused: |move T| -> () from { refused }) {
+    let back: Option<T> = match move to.send(move it) { .Ok(_) => .None, .Err(.Full { item }) => .Some(move item), .Err(.Closed { item }) => .Some(move item) }
+    if move back is .Some(b) { refused(move b) }
+}
+
+/// The next message, in words.
+priv fn hear(mut s: Socket) -> str needs { Io } {
+    match s.recv(.Some(20 * SECOND)) {
+        .Text { text } => "text $text"
+        .Binary { bytes } => "binary ${bytes.len()}"
+        .Ping => "ping"
+        .Pong => "pong"
+        .Bell => "bell"
+        .Timeout => "timeout"
+        .Closed { code, reason } => "closed $code $reason"
+    }
+}
+
+/// Masked as a client's frame, with a first byte of our choosing.
+priv fn raw(first: u8, payload: [u8]) -> Vec<u8> {
+    let out = http.ws_encode_frame(true, 1, payload, .Some([1, 2, 3, 4])).into_vec()
+    out[0] = first
+    out
+}
+
+test "what the protocol forbids ends the connection with its code" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Live(.None), cn.tls.Native } {
+        let cases: Vec<(str, Vec<Vec<u8>>, str)> = [
+            ("fragments around a ping", [raw(0x01, "h\u{e9}l"), raw(0x89, "p"), raw(0x00, ""), raw(0x80, "lo")], "ping|text h\u{e9}llo|"),
+            ("a character cut in two", [raw(0x01, [0xc3]), raw(0x80, [0xa9])], "text \u{e9}|"),
+            ("a pong nobody asked for", [raw(0x8a, "x"), raw(0x82, "abc")], "pong|binary 3|"),
+            ("a farewell", [raw(0x88, [0x0f, 0xa0, 'o', 'k'])], "closed 4000 ok"),
+            ("a farewell without a code", [raw(0x88, "")], "closed 1005 "),
+            ("the end of nothing", [raw(0x80, "x")], "closed 1002 "),
+            ("a message within another", [raw(0x01, ""), raw(0x81, "x")], "closed 1002 "),
+            ("no mask", [http.ws_encode_frame(true, 1, "x", .None).into_vec()], "closed 1002 "),
+            ("a reserved bit", [raw(0xc1, "x")], "closed 1002 "),
+            ("a reserved opcode", [raw(0x83, "x")], "closed 1002 "),
+            ("a fragmented ping", [raw(0x09, "x")], "closed 1002 "),
+            ("a length written too long", [[0x81, 0xfe, 0, 1, 0, 0, 0, 0, 'x']], "closed 1002 "),
+            ("a close code nobody may send", [raw(0x88, [0x03, 0xed])], "closed 1002 "),
+            ("bad text", [raw(0x81, [0xff])], "closed 1007 "),
+            ("bad text in fragments", [raw(0x01, "a"), raw(0x80, [0xff])], "closed 1007 "),
+            ("a bad farewell", [raw(0x88, [0x03, 0xe8, 0xff])], "closed 1007 "),
+            ("a frame over the limit", [raw(0x82, std.bytes.of_str("x".repeat(201)))], "closed 1009 "),
+            ("fragments over the limit", [raw(0x02, std.bytes.of_str("x".repeat(150))), raw(0x80, std.bytes.of_str("x".repeat(51)))], "closed 1009 "),
+        ]
+        for (name, frames, wanted) in cases {
+            let (here, there) = pair()?
+            let s = Socket.new(move there, false, 200)
+            for f in frames { assert here.push(f) }
+            let said = ""
+            for part in wanted.split("|") {
+                if part.is_empty() { break }
+                said.push(hear(mut s))
+                if !part.starts_with("closed") { said.push("|") }
+            }
+            expect(said == wanted, "$name: $said")
+            // The other side is told the same.
+            if wanted.starts_with("closed") {
+                while here.unread().len < 2 && here.wait(.Some(soon())) == .Data {}
+                let told = here.unread()
+                assert told[0] == 0x88
+                let code: u16 = if told[1] == 0 { NO_CODE } else { told[2].to_u16() << 8 | told[3].to_u16() }
+                expect(wanted.starts_with("closed $code"), "$name: told $code")
+                assert !s.say("too late")
+            }
+            here.close()
+            s.close(1000, "")
+        }
+    }
+}
+
+test "a bell interrupts a wait, a cut ends it, and a peer that does not read holds the sender" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Live(.None), cn.tls.Native } {
+        let (here, there) = pair()?
+        let s = Socket.new(move there, false, 64 * MB)
+        let hand = s.handle()
+        defer hand.release()
+        scope {
+            let t = fork { std.sys.Clock.sleep(std.time.millis(50)); hand.wake() }
+            assert hear(mut s) == "bell"
+            t.join_ok()
+        }
+        assert s.recv(.Some(1_000_000)) is .Timeout
+        let big = Vec.filled<u8>(32 * MB, 7)
+        let from = std.sys.Clock.now()
+        scope {
+            let t = fork { std.sys.Clock.sleep(std.time.millis(300)); hand.cut() }
+            assert !s.say_bytes(big)
+            t.join_ok()
+        }
+        let took = std.sys.Clock.now() - from
+        assert took > 250_000_000 && took < 5 * SECOND
+        assert hear(mut s) == "closed 1006 "
+        here.close()
+        s.drop()
+    }
+}
+
+test "two sides that both send a lot do not hold each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Live(.None), cn.tls.Native } {
+        let (here, there) = pair()?
+        let inbox = std.sync.Channel.unbounded<Wire>()
+        hand(inbox, move there) { move w => w.close() }
+        let body = Vec.filled<u8>(900_000, 7)
+        let both = scope {
+            let t = fork { talk(inbox, body) }
+            let mine = Socket.new(move here, true, 4 * MB)
+            let sent = mine.say_bytes(body)
+            let got = hear(mut mine)
+            mine.close(1000, "")
+            (sent, got, t.join())
+        }
+        inbox.close_drain({ move w => w.close() })
+        assert both.0 && both.1 == "binary 900000" && both.2 is .Ok("true binary 900000 closed 1000 ")
+    }
+}
+
+priv fn talk(inbox: std.sync.Channel<Wire>, body: [u8]) -> str needs { Io } {
+    let wire = inbox.recv() ?? return ""
+    let s = Socket.new(move wire, false, 4 * MB)
+    let sent = s.say_bytes(body)
+    let first = hear(mut s)
+    let then = hear(mut s)
+    s.close(1000, "")
+    "$sent $first $then"
+}
+
+// ---- Against Bun and Node
+
+priv fn made(dir: str) -> cn.tls.Material needs { cn.tls.Native, std.sys.Fs, std.sys.Clock } fails { cn.tls.Error } {
+    cn.tls.material(cn.tls.Settings { dir: dir.clone(), ip: "127.0.0.1", name: "localhost" })?
+}
+
+/// Bun's servers: their plain, TLS and refusing ports.
+priv fn bun(dir: str) -> (std.sys.IoChild, Vec<str>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("bun")
+    cmd.args = ["ws/peer.js", "serve", std.path.join(dir, "server-cert.pem"), std.path.join(dir, "server-key.pem")]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let said = std.bytes.Bytes.new()
+    while said.is_empty() || said.view_of()[said.len() - 1] != '\n' {
+        let got: Option<u64> = try child.read_stdout_within(mut said, 20 * SECOND)
+        if (got ?? 0) == 0 { break }
+    }
+    let ports: Vec<str> = []
+    for p in said.into_str_lossy().split(".")[0].split(" ") { ports.push(p.clone()) }
+    (child, ports)
+}
+
+test "a client talks to Bun, plain and over TLS" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, http.LiteralLookup } {
+        let temp = std.r#test.TempDir.with_prefix("cn-ws")?
+        defer temp.close_quiet()
+        let m = made(temp.path())?
+        let (child, ports) = bun(temp.path())?
+        defer { let _: Option<std.sys.Output> = try child.close() }
+        provide { std.sys.TlsRoots.Test, cn.tls.Live(.None) } {
+            std.sys.TlsRoots.Test.set_pem(std.sys.Fs.read(std.path.join(temp.path(), "ca-cert.pem"))?)
+            for url in ["ws://127.0.0.1:${ports[0]}/a?b=c", "wss://127.0.0.1:${ports[1]}/"] {
+                let s = Socket.connect(Wire.new()?, url, [("x-a", "b")], .Some("two"), 8 * MB, 20 * SECOND)?
+                let sent = [s.say("h\u{e9}"), s.say_bytes(Vec.filled<u8>(5_000_000, 7)), s.say("ping me")]
+                let heard = [hear(mut s), hear(mut s), hear(mut s), hear(mut s)]
+                let left = s.say("leave")
+                let last = hear(mut s)
+                s.close(1000, "")
+                assert sent == [true, true, true] && left
+                assert heard == ["text h\u{e9}", "binary 5000000", "ping", "text pong are you there"]
+                assert last == "closed 4001 au revoir \u{e9}"
+            }
+            let refused = try Socket.connect(Wire.new()?, "ws://127.0.0.1:${ports[2]}/", [], .None, MB, 20 * SECOND)
+            match move refused { .Ok(s) => { s.drop(); assert false }, .Err(e) => assert e is .Refused { status: 403, .. } }
+        }
+        provide { std.sys.TlsRoots.Empty, cn.tls.Live(.None) } {
+            let stranger = try Socket.connect(Wire.new()?, "wss://127.0.0.1:${ports[1]}/", [], .None, MB, 20 * SECOND)
+            match move stranger { .Ok(s) => { s.drop(); assert false }, .Err(e) => assert e is .Tls { .. } }
+        }
+        assert m.warnings.is_empty()
+    }
+}
+
+/// The next visitor's socket, and a wire for it.
+priv fn greet(listener: std.os.Fd) -> (Wire, std.os.Fd) needs { Io } fails { Failed } {
+    let wire = Wire.new() catch { e => fail .Network { err: e } }
+    let fd = std.sys.Net.accept(listener) catch { e => { wire.close(); fail .Network { err: e } } }
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    (wire, fd)
+}
+
+/// Answers one visitor's request and echoes its messages; the way it left.
+priv fn echo(listener: std.os.Fd, sessions: std.sync.Channel<tls.Conn>, secure: bool) -> str needs { Io } fails { Failed } {
+    let (wire, fd) = greet(listener)?
+    if secure {
+        let session = sessions.recv() catch { _ => { wire.close(); std.sys.Net.close_quiet(move fd); fail .Cut } }
+        let up = try wire.accept(move fd, move session, soon())
+        if up is .Err(e) { wire.close(); fail e }
+    } else { wire.adopt(move fd, std.bytes.Bytes.new()) }
+    let scan: u64 = 0
+    let end: Option<u64> = .None
+    while end is .None && wire.wait(.Some(soon())) == .Data { end = try http.scan_head(wire.unread(), mut scan) }
+    let headers: Vec<(str, str)> = []
+    for line in std.text.from_utf8_lossy(wire.unread()[0..end ?? 0]).split("\r\n") {
+        let at = line.find(":") ?? continue
+        headers.push((line[0..at].lower(), line[at + 1..line.len()].trim()))
+    }
+    wire.take(end ?? 0)
+    let s = Socket.accept(move wire, key_of(headers) ?? "", .Some("two"), 17 * MB)?
+    let left = ""
+    while left.is_empty() {
+        match s.recv(.Some(20 * SECOND)) {
+            .Text { text } => { let _ = s.say(text) }
+            .Binary { bytes } => { let _ = s.say_bytes(bytes) }
+            .Closed { code, reason } => left = "$code $reason"
+            .Timeout => left = "timeout"
+            _ => ()
+        }
+    }
+    s.close(1000, "")
+    left
+}
+
+/// What Node says of a visit to `url`.
+priv fn node(url: str, ca: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("node")
+    cmd.args = ["ws/peer.js", "visit", url.clone(), ca.clone()]
+    cmd.timeout_ns = 30 * SECOND
+    std.sys.Process.run_status(cmd)?.stdout
+}
+
+const VISIT: str = "open two\n0 true\n5 true\n125 true\n126 true\n65535 true\n65536 true\n3000000 true\nh\u{e9}llo \u{1f600}\nclosed 4000 bye true\n"
+
+test "a server talks to Node, plain, over TLS and through a relay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.tls.Live(.None), http.LiteralLookup } {
+        let temp = std.r#test.TempDir.with_prefix("cn-ws")?
+        defer temp.close_quiet()
+        let ca = std.path.join(temp.path(), "ca-cert.pem")
+        let server = cn.tls.Endpoint.serve(made(temp.path())?)?
+        defer tls.Tls.close_server(move server)
+        let (door, port) = listen()?
+        defer std.sys.Net.close_quiet(move door)
+        let sessions = std.sync.Channel.unbounded<tls.Conn>()
+        defer sessions.close_drain({ move c => tls.Tls.close(move c) })
+        for _ in 0..2u64 { hand(sessions, session(server)?) { move c => tls.Tls.close(move c) } }
+        for secure in [false, true] {
+            let (heard, left) = scope {
+                let t = fork { echo(door, sessions, secure)? }
+                let heard: Option<str> = try node(if secure { "wss://localhost:$port/" } else { "ws://localhost:$port/" }, ca)
+                (heard ?? "", t.join()?)
+            }
+            expect(heard == VISIT && left == "4000 bye", "$secure: $heard$left")
+        }
+        // Node, over TLS, to a relay that reaches the echo server in the clear.
+        let (front, public) = listen()?
+        defer std.sys.Net.close_quiet(move front)
+        let (heard, left) = scope {
+            let t = fork { echo(door, sessions, false)? }
+            let r = fork { pass(front, sessions, port)? }
+            let heard: Option<str> = try node("wss://localhost:$public/", ca)
+            let relayed = r.join()
+            (if relayed is .Ok(_) { heard ?? "" } else { "the relay failed" }, t.join()?)
+        }
+        expect(heard == VISIT && left == "4000 bye", "relay: $heard$left")
+    }
+}
+
+priv fn pass(front: std.os.Fd, sessions: std.sync.Channel<tls.Conn>, port: u16) needs { Io, http.HostLookup } fails { Failed } {
+    let (a, fd) = greet(front)?
+    let b = Wire.new() catch { e => { a.close(); std.sys.Net.close_quiet(move fd); fail .Network { err: e } } }
+    let session = sessions.recv() catch { _ => { a.close(); b.close(); std.sys.Net.close_quiet(move fd); fail .Cut } }
+    let ready: Result<(), Failed> = try {
+        a.accept(move fd, move session, soon())?
+        b.dial("127.0.0.1", port, .None, soon())?
+    }
+    if ready is .Err(e) { a.close(); b.close(); fail e }
+    relay(move a, move b)
+}
+
+test "a server that never answers can be left" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native } {
+      provide { cn.tls.Live(.None), std.sys.TlsRoots.Empty, http.LiteralLookup } {
+        let (door, port) = listen()?
+        defer std.sys.Net.close_quiet(move door)
+        for url in ["ws://127.0.0.1:$port/", "wss://127.0.0.1:$port/"] {
+            let late = try Socket.connect(Wire.new()?, url, [], .None, MB, 200_000_000)
+            match move late { .Ok(s) => { s.drop(); assert false }, .Err(e) => assert e is .Timeout }
+            let wire = Wire.new()?
+            let hand = wire.handle()
+            defer hand.release()
+            let from = std.sys.Clock.now()
+            scope {
+                let t = fork { std.sys.Clock.sleep(std.time.millis(100)); hand.cut() }
+                let cut = try Socket.connect(move wire, url, [], .None, MB, 20 * SECOND)
+                match move cut { .Ok(s) => { s.drop(); assert false }, .Err(e) => assert e is .Cut }
+                t.join_ok()
+            }
+            assert std.sys.Clock.now() - from < 5 * SECOND
+        }
+      }
+    }
+}

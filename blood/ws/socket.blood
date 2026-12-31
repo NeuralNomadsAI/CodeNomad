@@ -1,0 +1,219 @@
+/// WebSocket messages (RFC 6455) over a `Wire`, for either side. No extension is offered or accepted.
+namespace cn.ws
+
+const CLOSE_NS: u64 = 1_000_000_000
+const HEAD: u64 = 16_384
+const CONTROL: u64 = 125
+/// Close codes that only this side sees: no code given, and no Close frame received.
+pub const NO_CODE: u16 = 1005
+pub const LOST: u16 = 1006
+
+/// `Ping` was already answered. After `Closed`, every `recv` says the same.
+pub enum Message { Text { text: str }, Binary { bytes: Vec<u8> }, Ping, Pong, Bell, Timeout, Closed { code: u16, reason: str } }
+
+pub linear struct Socket {
+    priv wire: Wire
+    priv client: bool
+    priv max: u64
+    priv partial: Vec<u8>
+    /// The opcode of the message being received in fragments; 0 for none.
+    priv kind: u8
+    priv said_close: bool
+    priv over: Option<(u16, str)>
+}
+
+fn Socket.new(move wire: Wire, client: bool, max: u64) -> Socket {
+    Socket { wire, client, max, partial: [], kind: 0, said_close: false, over: .None }
+}
+
+/// The key of a request that asks for a WebSocket, given its headers with lower-case names; none when it asks badly.
+pub fn key_of(headers: [(str, str)]) -> Option<str> {
+    let key = only(headers, "sec-websocket-key")?
+    let tokens = false
+    for h in headers {
+        if h.0 == "connection" { for t in h.1.split(",") { if t.trim().eq_ignore_ascii_case("upgrade") { tokens = true } } }
+    }
+    let asked = only(headers, "upgrade")?.eq_ignore_ascii_case("websocket") && only(headers, "sec-websocket-version")? == "13"
+    if tokens && asked && http.websocket_accept_key(key) != "" { .Some(key) } else { .None }
+}
+
+priv fn only(headers: [(str, str)], name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for h in headers {
+        if h.0 != name { continue }
+        if found is .Some(_) { return .None }
+        found = .Some(h.1.clone())
+    }
+    found
+}
+
+/// Answers the request that carried `key` and goes on as the server's side. Messages are limited to `max` bytes.
+pub fn Socket.accept(move wire: Wire, key: str, protocol: Option<str>, max: u64) -> Socket needs { Io } fails { Failed } {
+    let out = std.bytes.Bytes.new()
+    let lines = if protocol is .Some(p) { "sec-websocket-protocol: $p\r\n" } else { "" }
+    let ok = http.write_websocket_upgrade(mut out, key, lines, http.date_header(std.sys.Clock.wall()))
+    if !ok || !wire.push(out.view_of()) { wire.close(); fail .Refused { status: 400, why: "bad key, or the client left" } }
+    Socket.new(move wire, false, max)
+}
+
+/// Connects to a `ws:` or `wss:` address, whose certificate the roots of `std.sys.TlsRoots` or `cn.tls.Live`'s pin decide.
+/// `wire` is new; a `Handle` taken from it cancels the attempt. `ns` limits all of it but the name's resolution.
+pub fn Socket.connect(move wire: Wire, url: str, headers: [(str, str)], protocol: Option<str>, max: u64, ns: u64) -> Socket
+    needs { Io, http.HostLookup, std.sys.TlsRoots } fails { Failed } {
+    let done: Result<(), Failed> = try open(mut wire, url, headers, protocol, std.sys.Clock.now() + ns)
+    if done is .Err(e) { wire.close(); fail e }
+    Socket.new(move wire, true, max)
+}
+
+priv fn open(mut wire: Wire, url: str, headers: [(str, str)], protocol: Option<str>, until: u64)
+    needs { Io, http.HostLookup, std.sys.TlsRoots } fails { Failed } {
+    let to = http.ws_parse_url(url) catch { _ => fail .BadUrl }
+    let raw = std.sys.Random.bytes(16) catch { e => fail .Network { err: std.sys.io_of(e.code, "random") } }
+    let nonce: [u8; 16] = [0; 16]
+    for i in 0..16u64 { nonce[i] = raw[i] }
+    let host = if to.port == http.default_port(to.scheme) { to.host.clone() } else { "${to.host}:${to.port}" }
+    // `http`'s client writes the request and judges the answer's head; the frames after it are ours.
+    let hand = http.WsClient.connect(host, to.target, nonce, headers, protocol, http.WsClientConfig { max_header_bytes: HEAD }) catch { _ => fail .BadUrl }
+    let roots: Option<tls.TrustStore> = if to.scheme is .Https {
+        .Some(tls.TrustStore.system() catch { e => fail .Tls { err: e } })
+    } else { .None }
+    wire.dial(to.host, to.port, roots, until)?
+    if !wire.push(hand.tx_view()) { fail wire.lost() }
+    let scan: u64 = 0
+    while true {
+        let end: Option<u64> = try http.scan_head(wire.unread(), mut scan)
+        if end is .Some(n) {
+            let events: Vec<http.WsEvent> = []
+            hand.receive(wire.unread()[0..n], mut events) catch {
+                http.WsError.BadUpgrade { status, why } => fail .Refused { status, why }
+                e => fail .Refused { status: 101, why: "$e" }
+            }
+            wire.take(n)
+            return
+        }
+        if wire.unread().len >= HEAD { fail .Refused { status: 0, why: "the answer is too long" } }
+        match wire.wait(.Some(until)) {
+            .Data | .Bell => ()
+            .Timeout => fail .Timeout
+            .Closed => fail wire.lost()
+        }
+    }
+}
+
+pub fn Socket.handle(s: Socket) -> Handle { s.wire.handle() }
+
+/// The next message, or why there is none within `ns`. A message over the limit, or one the protocol
+/// forbids, ends the connection with the matching code.
+pub fn Socket.recv(mut s: Socket, ns: Option<u64>) -> Message needs { Io } {
+    let until: Option<u64> = if ns is .Some(n) { .Some(std.sys.Clock.now() + n) } else { .None }
+    while true {
+        if s.over is .Some(o) { return .Closed { code: o.0, reason: o.1.clone() } }
+        if s.wire.is_cut() { s.over = .Some((LOST, "")); continue }
+        if s.wire.bell() { return .Bell }
+        match http.ws_decode_frame(s.wire.unread(), std.num.max(s.max, CONTROL)) {
+            .Incomplete => match s.wire.wait(until) {
+                .Data => ()
+                .Bell => return .Bell
+                .Timeout => return .Timeout
+                .Closed => s.over = .Some((LOST, ""))
+            }
+            .TooLarge { .. } => s.abort(http.WS_CLOSE_MESSAGE_TOO_BIG)
+            .Malformed => s.abort(blame(s.wire.unread()))
+            .Frame { frame, consumed } => {
+                s.wire.take(consumed)
+                if s.receive(move frame) is .Some(m) { return m }
+            }
+        }
+    }
+    .Timeout
+}
+
+priv fn Socket.receive(mut s: Socket, move frame: http.WsFrame) -> Option<Message> needs { Io } {
+    let http.WsFrame { fin, opcode, payload, masked } = move frame
+    if masked == s.client { s.abort(http.WS_CLOSE_PROTOCOL_ERROR); return .None }
+    if opcode == http.WS_OPCODE_PONG { return .Some(.Pong) }
+    if opcode == http.WS_OPCODE_PING {
+        let _ = s.frame(http.WS_OPCODE_PONG, payload)
+        return .Some(.Ping)
+    }
+    if opcode == http.WS_OPCODE_CLOSE {
+        let code = if payload.len() >= 2 { payload[0].to_u16() << 8 | payload[1].to_u16() } else { NO_CODE }
+        let reason = if payload.len() > 2 { std.text.from_utf8_lossy(payload.view_of()[2..payload.len()]) } else { "" }
+        s.say_close(code, reason)
+        s.over = .Some((code, reason))
+        return .None
+    }
+    let first = opcode != http.WS_OPCODE_CONTINUATION
+    if first == (s.kind != 0) { s.abort(http.WS_CLOSE_PROTOCOL_ERROR); return .None }
+    if s.partial.len() + payload.len() > s.max { s.abort(http.WS_CLOSE_MESSAGE_TOO_BIG); return .None }
+    if first { s.kind = opcode; s.partial = payload } else { s.partial.push_bytes(payload.view_of()) }
+    if !fin { return .None }
+    let whole = std.mem.replace<Vec<u8>>(mut s.partial, [])
+    if std.mem.replace<u8>(mut s.kind, 0) == http.WS_OPCODE_BINARY { return .Some(.Binary { bytes: whole }) }
+    let text = whole.into_str() catch { _ => { s.abort(http.WS_CLOSE_INVALID_PAYLOAD); return .None } }
+    .Some(.Text { text })
+}
+
+/// The close code a frame `http.ws_decode_frame` calls malformed deserves: bad UTF-8 has its own.
+priv fn blame(rx: [u8]) -> u16 {
+    let short = rx[1] & 127
+    let at: u64 = if short < 126 { 2 } else if short == 126 { 4 } else { 10 }
+    if rx[1] & 128 != 0 { at += 4 }
+    if rx[0] == 0x81 {
+        let minimal = short < 126 || (short == 126 && (rx[2] != 0 || rx[3] >= 126)) || (short == 127 && rx[2] < 128 && std.bytes.load_u64_be(rx, 2) > 65_535)
+        if minimal { return http.WS_CLOSE_INVALID_PAYLOAD }
+    }
+    if rx[0] == 0x88 && short >= 2 && short < 126 && rx.len >= at + 2 {
+        let key: (u8, u8) = if rx[1] & 128 != 0 { (rx[2], rx[3]) } else { (0, 0) }
+        if http.WsClose.is_valid_send_code((rx[at] ^ key.0).to_u16() << 8 | (rx[at + 1] ^ key.1).to_u16()) { return http.WS_CLOSE_INVALID_PAYLOAD }
+    }
+    http.WS_CLOSE_PROTOCOL_ERROR
+}
+
+/// Send a message, waiting while the peer takes no more; false once the connection is over.
+pub fn Socket.say(mut s: Socket, text: str) -> bool needs { Io } { s.frame(http.WS_OPCODE_TEXT, text) }
+pub fn Socket.say_bytes(mut s: Socket, bytes: [u8]) -> bool needs { Io } { s.frame(http.WS_OPCODE_BINARY, bytes) }
+pub fn Socket.ping(mut s: Socket) -> bool needs { Io } { s.frame(http.WS_OPCODE_PING, "") }
+
+priv fn Socket.frame(mut s: Socket, op: u8, payload: [u8]) -> bool needs { Io } {
+    if s.said_close || s.over is .Some(_) { return false }
+    let mask: Option<[u8; 4]> = .None
+    if s.client {
+        let raw = std.sys.Random.bytes(4) ?? return false
+        mask = .Some([raw[0], raw[1], raw[2], raw[3]])
+    }
+    s.wire.push(http.ws_encode_frame(true, op, payload, mask).view_of())
+}
+
+priv fn Socket.say_close(mut s: Socket, code: u16, reason: str) needs { Io } {
+    let body = std.bytes.Bytes.new()
+    if http.WsClose.is_valid_send_code(code) {
+        body.push_u16_be(code)
+        if reason.len() <= CONTROL - 2 { body.push_str(reason) }
+    }
+    let _ = s.frame(http.WS_OPCODE_CLOSE, body.view_of())
+    s.said_close = true
+}
+
+priv fn Socket.abort(mut s: Socket, code: u16) needs { Io } {
+    s.say_close(code, "")
+    s.over = .Some((code, ""))
+}
+
+/// Says goodbye and waits for the peer's, for a second at most. A `reason` over 123 bytes is not sent.
+pub fn Socket.close(move s: Socket, code: u16, reason: str) needs { Io } {
+    s.say_close(code, reason)
+    let until = std.sys.Clock.now() + CLOSE_NS
+    while s.over is .None {
+        let now = std.sys.Clock.now()
+        if now >= until || s.recv(.Some(until - now)) is .Timeout { break }
+    }
+    let Socket { wire, .. } = move s
+    wire.finish()
+}
+
+/// Closes at once, without a word.
+pub fn Socket.drop(move s: Socket) needs { Io } {
+    let Socket { wire, .. } = move s
+    wire.close()
+}

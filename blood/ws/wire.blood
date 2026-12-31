@@ -1,0 +1,439 @@
+/// One byte stream over a socket, plain or TLS, for one task: it waits, sends under back-pressure,
+/// and another task can wake it or cut it short.
+namespace cn.ws
+
+pub bundle Io = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
+
+const LINE: std.sys.Token = std.sys.Token { raw: 1 }
+const BELL: std.sys.Token = std.sys.Token { raw: 2 }
+const PIECE: u64 = 65_536
+/// What a blocked `push` reads ahead, so that two sides that both write do not hold each other.
+const AHEAD: u64 = 1_048_576
+const STALL_NS: u64 = 30_000_000_000
+const NONE: i32 = -1
+
+/// Why a wait ended.
+@derive(Copy, Eq, Show)
+pub enum Wake { Data, Bell, Timeout, Closed }
+
+pub enum Failed {
+    BadUrl
+    NoAddress
+    Timeout
+    /// `Handle.cut` was called.
+    Cut
+    Network { err: std.sys.IoError }
+    Tls { err: tls.Error }
+    /// The server answered, with something else than a WebSocket. `status` is 101 when its handshake is wrong.
+    Refused { status: u16, why: str }
+}
+
+impl std.Show for Failed {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .BadUrl => s.push("invalid address")
+            .NoAddress => s.push("unknown host")
+            .Timeout => s.push("timed out")
+            .Cut => s.push("cancelled")
+            .Network { err } => err.show(mut s)
+            .Tls { err } => err.show(mut s)
+            .Refused { status, why } => s.push("refused ($status): $why")
+        }
+    }
+}
+
+/// Reaches a `Wire` from other tasks. Release it when done.
+pub struct Handle { priv bell: std.sys.Waker, priv down: std.sync.Shared<std.sync.Atomic<u8>> }
+
+/// Ends the wire's current or next wait with `Bell`.
+pub fn Handle.wake(h: Handle) { h.bell.wake() }
+
+/// Ends the wire: dialing, waits and sends fail at once.
+pub fn Handle.cut(h: Handle) {
+    h.down.with({ d => d.store(1, .Release) })
+    h.bell.wake()
+}
+
+pub fn Handle.share(h: Handle) -> Handle { Handle { bell: h.bell.share(), down: h.down.share() } }
+
+pub fn Handle.release(move h: Handle) {
+    let Handle { bell, down } = move h
+    bell.release()
+    down.release_atomic()
+}
+
+pub linear struct Wire {
+    priv fd: Option<std.os.Fd>
+    priv tls: Option<tls.Conn>
+    /// Ciphertext received and not opened, sealed and not sent; `sent` counts what left of the latter.
+    priv sealed: std.bytes.Bytes
+    priv tx: Vec<u8>
+    priv sent: u64
+    /// What was received; `at` counts what was taken of it.
+    priv rx: std.bytes.Bytes
+    priv at: u64
+    priv poller: std.sys.Poller
+    priv events: Vec<std.sys.PollEvent>
+    priv bell: std.sys.Waker
+    priv down: std.sync.Shared<std.sync.Atomic<u8>>
+    /// The watched descriptor, and what is asked of it.
+    priv eye: i32
+    priv reads: bool
+    priv writes: bool
+    priv rung: bool
+    /// The peer sends nothing more.
+    priv ended: bool
+    /// Nothing more can be sent.
+    priv dead: bool
+}
+
+/// A wire with no peer yet: take its `handle`, then `dial`, `accept` or `adopt`.
+pub fn Wire.new() -> Wire needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let bell = poller.waker(BELL)?
+    Wire {
+        fd: .None, tls: .None, sealed: std.bytes.Bytes.new(), tx: [], sent: 0, rx: std.bytes.Bytes.new(), at: 0,
+        poller, events: [], bell, down: std.sync.Shared.new_atomic<u8>(0), eye: NONE, reads: false, writes: false,
+        rung: false, ended: false, dead: false,
+    }
+}
+
+pub fn Wire.handle(w: Wire) -> Handle { Handle { bell: w.bell.share(), down: w.down.share() } }
+
+fn Wire.is_cut(w: Wire) -> bool { w.down.with({ d => d.load(.Acquire) }) != 0 }
+
+fn Wire.lost(w: Wire) -> Failed { if w.is_cut() { Failed.Cut } else { Failed.Refused { status: 0, why: "the other side hung up" } } }
+
+// ---- Opening
+
+/// Goes on with an open, non-blocking socket in the clear, such as the one an HTTP server upgrades, and what was already read of it.
+pub fn Wire.adopt(mut w: Wire, move fd: std.os.Fd, move read: std.bytes.Bytes) needs { std.sys.Net } {
+    let old = std.mem.replace<Option<std.os.Fd>>(mut w.fd, .Some(move fd))
+    if move old is .Some(o) { std.sys.Net.close_quiet(move o) }
+    w.rx = read
+}
+
+/// A listener's TLS session for its next visitor. Tasks cannot share a `tls.Server`: the one that listens
+/// makes the session and sends it with the socket to the one that will talk.
+pub fn session(server: tls.Server) -> tls.Conn needs { tls.Tls, std.sys.Random } fails { Failed } {
+    let seed = seed()?
+    tls.Tls.accept(server, seed) catch { e => fail .Tls { err: e } }
+}
+
+/// The listener's side of a non-blocking socket that speaks TLS.
+pub fn Wire.accept(mut w: Wire, move fd: std.os.Fd, move session: tls.Conn, until: u64) needs { Io } fails { Failed } {
+    w.adopt(move fd, std.bytes.Bytes.new())
+    w.shake(move session, until)?
+}
+
+/// Connects to `host`, an address or a name, trying its addresses in turn. With `roots` it speaks TLS.
+pub fn Wire.dial(mut w: Wire, host: str, port: u16, roots: Option<tls.TrustStore>, until: u64) needs { Io, http.HostLookup } fails { Failed } {
+    let name = tls.ServerName.parse(host) catch { _ => fail .BadUrl }
+    let found = http.HostLookup.resolve(host) catch { _ => fail .NoAddress }
+    let addrs = std.sys.SocketAddr.from_dns(found, port) catch { _ => fail .NoAddress }
+    let last: Failed = .NoAddress
+    for i in 0..addrs.len() {
+        let now = std.sys.Clock.now()
+        if now >= until { fail .Timeout }
+        let got = try w.reach(addrs[i], now + (until - now) / (addrs.len() - i))
+        match move got {
+            .Ok(fd) => {
+                w.adopt(move fd, std.bytes.Bytes.new())
+                if roots is .Some(store) {
+                    let seed = seed()?
+                    let shared = std.sync.Shared.new<tls.TrustStore>(store.clone())
+                    let made = try tls.Tls.open_client(name, shared, ["http/1.1"], [], seed, std.sys.Clock.wall())
+                    std.sync.Shared.release<tls.TrustStore>(move shared)
+                    match move made { .Ok(c) => w.shake(move c, until)?, .Err(e) => fail .Tls { err: e } }
+                }
+                return
+            }
+            .Err(e) => { if e is .Cut { fail e }; last = e }
+        }
+    }
+    fail last
+}
+
+priv fn seed() -> [u8; 32] needs { std.sys.Random } fails { Failed } {
+    let raw = std.sys.Random.bytes(32) catch { e => fail .Network { err: std.sys.io_of(e.code, "random") } }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = raw[i] }
+    out
+}
+
+priv fn Wire.reach(mut w: Wire, addr: std.sys.SocketAddr, until: u64) -> std.os.Fd needs { Io } fails { Failed } {
+    let started = std.sys.Net.connect_start(addr) catch { e => fail .Network { err: e } }
+    match move started {
+        .Connected { fd } => fd
+        .InProgress { fd } => {
+            let done: Result<(), Failed> = try w.settle(fd.borrow().raw_fd(), false, true, until)
+            w.unwatch()
+            if done is .Err(e) { std.sys.Net.close_quiet(move fd); fail e }
+            let ok = try std.sys.Net.connect_finish(fd)
+            if ok is .Err(e) { std.sys.Net.close_quiet(move fd); fail .Network { err: e } }
+            fd
+        }
+    }
+}
+
+priv fn Wire.shake(mut w: Wire, move conn: tls.Conn, until: u64) needs { Io } fails { Failed } {
+    let old = std.mem.replace<Option<tls.Conn>>(mut w.tls, .Some(move conn))
+    if move old is .Some(o) { tls.Tls.close(move o) }
+    while true {
+        let step: Result<tls.Step, tls.Error> = match w.tls {
+            .Some(c) => step(c, mut w.sealed, mut w.tx)
+            .None => return
+        }
+        let _ = w.flush()
+        match move step {
+            .Err(e) => { w.dead = true; fail .Tls { err: e.clone() } }
+            .Ok(.NeedMore) => ()
+            .Ok(_) => return
+        }
+        if w.dead { fail w.lost() }
+        let before = w.sealed.len()
+        w.receive(true)
+        if w.sealed.len() > before { continue }
+        if w.ended { fail w.lost() }
+        w.settle(w.raw(), true, w.owes(), until)?
+    }
+}
+
+priv fn step(c: tls.Conn, mut sealed: std.bytes.Bytes, mut tx: Vec<u8>) -> Result<tls.Step, tls.Error> needs { tls.Tls } {
+    sealed.with_vec { mut v => try tls.Tls.step(c, mut v, mut tx) }
+}
+
+/// Waits for `raw`, letting the bell ring for later.
+priv fn Wire.settle(mut w: Wire, raw: i32, read: bool, write: bool, until: u64) needs { Io } fails { Failed } {
+    w.watch(raw, read, write) catch { e => fail .Network { err: e } }
+    while true {
+        match w.poll(.Some(until)) { .Data => return, .Bell => (), .Timeout => fail .Timeout, .Closed => fail .Cut }
+    }
+}
+// ---- Waiting
+
+priv fn Wire.watch(mut w: Wire, raw: i32, read: bool, write: bool) needs { std.sys.Poll } fails { std.sys.IoError } {
+    if w.eye == raw && w.reads == read && w.writes == write { return }
+    if !read && !write { w.unwatch(); return }
+    let want = std.sys.Interest.empty()
+    if read { want = want.with(.Readable) }
+    if write { want = want.with(.Writable) }
+    if w.eye == raw { std.sys.Poll.modify(mut w.poller, raw, LINE, want)? } else { std.sys.Poll.register(mut w.poller, raw, LINE, want)? }
+    w.eye = raw
+    w.reads = read
+    w.writes = write
+}
+
+priv fn Wire.unwatch(mut w: Wire) needs { std.sys.Poll } {
+    if w.eye != NONE { std.sys.Poll.deregister(mut w.poller, w.eye) ?? () }
+    w.eye = NONE
+}
+
+/// One wait of the poller. A bell is kept in `rung`.
+priv fn Wire.poll(mut w: Wire, until: Option<u64>) -> Wake needs { std.sys.Poll, std.sys.Clock } {
+    while true {
+        if w.is_cut() { return .Closed }
+        let now = std.sys.Clock.now()
+        let left: Option<u64> = if until is .Some(t) { .Some(if t > now { t - now } else { 0 }) } else { .None }
+        let n = std.sys.Poll.wait(mut w.poller, mut w.events, left) ?? return .Closed
+        if w.is_cut() { return .Closed }
+        let data = false
+        for e in w.events { if e.token == BELL { w.rung = true } else { data = true } }
+        if data { return .Data }
+        if w.rung { return .Bell }
+        if n == 0 && until is .Some(t) && std.sys.Clock.now() >= t { return .Timeout }
+    }
+    .Closed
+}
+
+priv fn Wire.raw(w: Wire) -> i32 { if w.fd is .Some(fd) { fd.borrow().raw_fd() } else { NONE } }
+
+/// One non-blocking read of the socket. True when there was nothing to read yet.
+priv fn Wire.receive(mut w: Wire, cipher: bool) -> bool needs { std.sys.Net } {
+    let .Some(fd) = w.fd else { w.ended = true; return false }
+    let got = if cipher { try std.sys.Net.recv_upto(fd, mut w.sealed, PIECE) } else { try std.sys.Net.recv_upto(fd, mut w.rx, PIECE) }
+    match got {
+        .Ok(n) => { if n == 0 { w.ended = true }; false }
+        .Err(e) => if e.kind is .WouldBlock { true } else { w.ended = true; w.dead = true; false }
+    }
+}
+
+/// Takes what the socket holds, while less than `most` bytes are unread. Returns how many came.
+priv fn Wire.fill(mut w: Wire, most: u64) -> u64 needs { Io } {
+    if w.at > 0 { w.rx.consume(w.at); w.at = 0 }
+    let before = w.rx.len()
+    while !w.ended && w.rx.len() < most {
+        let opened: Option<Result<tls.Opened, tls.Error>> = match w.tls {
+            .Some(c) => .Some(open_record(c, mut w.sealed, mut w.rx, mut w.tx))
+            .None => .None
+        }
+        match opened {
+            .None => if w.receive(false) { break }
+            .Some(.Ok(.NeedMore)) => {
+                if w.receive(true) { break }
+                // An end without TLS's own goodbye may be an attacker's.
+                if w.ended { w.dead = true }
+            }
+            .Some(.Ok(.PeerClosed)) => w.ended = true
+            .Some(.Ok(_)) => ()
+            .Some(.Err(_)) => { let _ = w.flush(); w.ended = true; w.dead = true }
+        }
+    }
+    w.rx.len() - before
+}
+
+priv fn open_record(c: tls.Conn, mut sealed: std.bytes.Bytes, mut rx: std.bytes.Bytes, mut tx: Vec<u8>) -> Result<tls.Opened, tls.Error> needs { tls.Tls } {
+    sealed.with_vec { mut s => rx.with_vec { mut r => try tls.Tls.open_record(c, mut s, mut r, mut tx) } }
+}
+
+priv fn Wire.owes(w: Wire) -> bool { w.sent < w.tx.len() }
+
+/// One non-blocking write; how much of `bytes` left.
+priv fn Wire.send(mut w: Wire, bytes: [u8]) -> u64 needs { std.sys.Net } {
+    let .Some(fd) = w.fd else { w.dead = true; return 0 }
+    std.sys.Net.send_vectored2(fd, bytes, "") catch {
+        e => { if !(e.kind is .WouldBlock) { w.dead = true }; 0 }
+    }
+}
+
+/// Sends the ciphertext due; false when some remains.
+priv fn Wire.flush(mut w: Wire) -> bool needs { std.sys.Net } {
+    let tx = std.mem.replace<Vec<u8>>(mut w.tx, [])
+    while w.sent < tx.len() {
+        let n = w.send(tx.view_range(w.sent, tx.len()))
+        if n == 0 { w.tx = tx; return false }
+        w.sent += n
+    }
+    w.sent = 0
+    true
+}
+
+/// Gives the peer the first of `bytes`, without waiting; how many it takes charge of.
+priv fn Wire.put(mut w: Wire, bytes: [u8]) -> u64 needs { std.sys.Net, tls.Tls } {
+    if w.dead || !w.flush() || bytes.len == 0 { return 0 }
+    let n = std.num.min(bytes.len, PIECE)
+    let sealed: Option<Result<(), tls.Error>> = match w.tls {
+        .Some(c) => .Some(try tls.Tls.seal_pair(c, bytes[0..n], "", mut w.tx))
+        .None => .None
+    }
+    match sealed {
+        .None => w.send(bytes[0..n])
+        .Some(.Ok(_)) => { let _ = w.flush(); n }
+        .Some(.Err(_)) => { w.dead = true; 0 }
+    }
+}
+/// The received bytes not yet taken.
+pub fn Wire.unread(w: Wire) -> [u8] from { w } { w.rx.view_range(w.at, w.rx.len()) }
+
+pub fn Wire.take(mut w: Wire, n: u64) {
+    w.at += n
+    if w.at == w.rx.len() { w.rx.clear(); w.at = 0 }
+}
+
+/// Whether `Handle.wake` was called since the last `Bell`, which this counts as.
+pub fn Wire.bell(mut w: Wire) -> bool { std.mem.replace<bool>(mut w.rung, false) }
+
+/// Waits for more bytes, the bell or the clock to pass `until`. `Closed` when the peer is done or the wire was cut.
+pub fn Wire.wait(mut w: Wire, until: Option<u64>) -> Wake needs { Io } {
+    while !w.is_cut() {
+        if w.bell() { return .Bell }
+        let unread = w.rx.len() - w.at
+        if w.fill(unread + PIECE) > 0 { return .Data }
+        if w.ended { return .Closed }
+        w.watch(w.raw(), true, w.owes()) ?? return .Closed
+        match w.poll(until) { .Data | .Bell => (), .Timeout => return .Timeout, .Closed => return .Closed }
+    }
+    .Closed
+}
+
+/// Sends `bytes`, waiting while the peer takes no more. False when it is gone, or took nothing for 30 seconds.
+pub fn Wire.push(mut w: Wire, bytes: [u8]) -> bool needs { Io } {
+    let at: u64 = 0
+    let stall = std.sys.Clock.now() + STALL_NS
+    while at < bytes.len || w.owes() {
+        if w.is_cut() { return false }
+        let owed = w.tx.len() - w.sent
+        let n = w.put(bytes[at..bytes.len])
+        if w.dead { return false }
+        at += n
+        if n > 0 || w.tx.len() - w.sent < owed { stall = std.sys.Clock.now() + STALL_NS; continue }
+        let _ = w.fill(AHEAD)
+        w.watch(w.raw(), !w.ended && w.rx.len() < AHEAD, true) ?? return false
+        if w.poll(.Some(stall)) is .Timeout | .Closed { w.dead = true; return false }
+    }
+    !w.dead
+}
+
+// ---- Closing
+
+/// Closes at once.
+pub fn Wire.close(move w: Wire) needs { Io } {
+    w.unwatch()
+    let Wire { fd, tls: conn, poller, bell, down, .. } = move w
+    if move conn is .Some(c) { tls.Tls.close(move c) }
+    if move fd is .Some(f) { std.sys.Net.close_quiet(move f) }
+    bell.release()
+    down.release_atomic()
+    std.sys.Poll.close(mut poller) ?? ()
+}
+
+/// Closes so that the peer receives everything sent: says it is over, then lets the peer hang up, for a second at most.
+pub fn Wire.finish(move w: Wire) needs { Io } {
+    if !w.dead && !w.is_cut() {
+        let conn = std.mem.replace<Option<tls.Conn>>(mut w.tls, .None)
+        if move conn is .Some(c) { let _ = tls.Tls.close_notify(move c, mut w.tx) }
+        if w.push("") {
+            if w.fd is .Some(fd) { std.sys.Net.shutdown_write(fd) ?? () }
+            w.ended = false
+            w.drain(std.sys.Clock.now() + 1_000_000_000)
+        }
+    }
+    w.close()
+}
+priv fn Wire.drain(mut w: Wire, until: u64) needs { Io } {
+    while true {
+        w.take(w.rx.len() - w.at)
+        if w.wait(.Some(until)) is .Timeout | .Closed { return }
+    }
+}
+
+// ---- Relaying
+
+/// Carries bytes both ways between two wires until one side is done or `a` is cut, then closes both.
+/// Neither side is read faster than the other takes. `b`'s handles no longer do anything.
+pub fn relay(move a: Wire, move b: Wire) needs { Io } {
+    b.unwatch()
+    let other = b.raw()
+    if other != NONE && a.raw() != NONE { carry(mut a, mut b, other) }
+    a.finish()
+    b.finish()
+}
+
+const OTHER: std.sys.Token = std.sys.Token { raw: 3 }
+
+priv fn carry(mut a: Wire, mut b: Wire, other: i32) needs { Io } {
+    let seen = false
+    while !a.is_cut() {
+        let moved = a.fill(PIECE) + b.fill(PIECE)
+        let sent = offer(mut a, mut b) + offer(mut b, mut a)
+        if a.dead || b.dead || (a.ended && a.rx.is_empty() && !b.owes()) || (b.ended && b.rx.is_empty() && !a.owes()) { break }
+        if moved + sent > 0 { continue }
+        a.watch(a.raw(), !a.ended && a.rx.len() < PIECE, !b.rx.is_empty() || a.owes()) ?? break
+        let want = std.sys.Interest.empty()
+        if !b.ended && b.rx.len() < PIECE { want = want.with(.Readable) }
+        if !a.rx.is_empty() || b.owes() { want = want.with(.Writable) }
+        if seen { std.sys.Poll.deregister(mut a.poller, other) ?? break }
+        seen = !want.is_empty()
+        if seen { std.sys.Poll.register(mut a.poller, other, OTHER, want) ?? break }
+        if a.poll(.None) is .Closed { break }
+        a.rung = false
+    }
+    if seen { std.sys.Poll.deregister(mut a.poller, other) ?? () }
+}
+
+/// Gives `to` what `from` received, as much as it takes now.
+priv fn offer(mut from: Wire, mut to: Wire) -> u64 needs { Io } {
+    let n = to.put(from.unread())
+    from.take(n)
+    n
+}
