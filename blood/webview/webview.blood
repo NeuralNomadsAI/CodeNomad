@@ -193,6 +193,8 @@ pub layer WebView.Live: WebView needs { Native, std.sys.Fs, std.sys.Clock } {
 
 priv fn open_native(config: CreateConfig, origin: str) -> u64 needs { Native, std.sys.Fs } fails { WebViewError } {
     if config.window == 0 { fail .InvalidWindowHandle }
+    // On Linux, a window that is on Wayland cannot hold the page.
+    if Native.engine() == 0 { fail .UnsupportedPlatform }
     std.sys.Fs.make_dir_all(config.storage_directory) catch { _ => fail .StorageInitFailed }
     let kind: u32 = match config.kind { .WebPreview => 0, .SideCar => 1, .OfflineHtml => 2 }
     let raw = Native.open(config.window, kind, if config.restricted { 1 } else { 0 }, config.storage_directory,

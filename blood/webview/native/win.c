@@ -288,6 +288,7 @@ static HRESULT on_protocol(View *v, Handler *h, void *, void *args) {
 }
 
 static HRESULT on_title(View *v, Handler *, void *web, void *) {
+    blood_ui_post_event(v->q.host, 1, 0, 0, 0);
     LPWSTR title = NULL;
     if (v->window && SUCCEEDED(wv_get_DocumentTitle(web, &title)) && title) {
         if (*title) SetWindowTextW(v->window, title);

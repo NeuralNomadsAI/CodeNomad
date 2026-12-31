@@ -5,8 +5,9 @@
 #include "../native/host.h"
 
 static NSWindow *windows[3];
+static int woken;
 void *blood_mac_nswindow(uint64_t host) { return (__bridge void *)windows[host]; }
-uint64_t blood_ui_post_event(uint64_t h, uint64_t k, uint64_t m, int64_t a, int64_t b) { (void)h; (void)k; (void)m; (void)a; (void)b; return 0; }
+uint64_t blood_ui_post_event(uint64_t h, uint64_t k, uint64_t m, int64_t a, int64_t b) { (void)h; (void)k; (void)m; (void)a; (void)b; woken++; return 0; }
 uint32_t cn_webview_allows(uint32_t download, const uint8_t *url, size_t n, const uint8_t *o, size_t on, const uint8_t *p, size_t pn) {
     (void)download; (void)o; (void)on; (void)p; (void)pn;
     return (n >= 4 && !memcmp(url, "http", 4)) || (n == 11 && !memcmp(url, "about:blank", 11));
@@ -22,6 +23,7 @@ uint64_t cn_webview_download(const uint8_t *s, size_t n, uint64_t i, uint8_t *ou
 uint64_t cw_open(uint64_t, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t,
                  const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
 void cw_close(uint64_t);
+uint64_t cw_text(uint64_t, uint32_t, uint8_t *, size_t);
 uint32_t cw_next(uint64_t, EventHead *);
 void cw_take(uint64_t, uint8_t *, size_t, uint8_t *, size_t);
 uint32_t cw_bounds(uint64_t, int32_t, int32_t, uint32_t, uint32_t, double);
@@ -190,6 +192,12 @@ int main(int argc, char **argv) {
         js(view, "history.pushState(1, '', '#pushed')");
         pump(view, 2, ^bool { return seen[@(EV_SOURCE)] != nil; });
         check("an address the page changes", seen[@(EV_SOURCE)] != nil);
+        int before = woken;
+        js(view, "void (document.title = 'Later')");
+        pump(view, 1, ^bool { return woken > before + 1; });
+        uint8_t title[64] = { 0 };
+        cw_text(view, 0, title, sizeof title - 1);
+        check("a later title wakes the window", woken > before + 1 && !strcmp((char *)title, "Later"));
         check("another window", cw_parent(view, 2) && cw_bounds(view, 0, 0, 300, 200, 1) && becomes(view, "innerWidth", @"300"));
         cw_close(view);
 

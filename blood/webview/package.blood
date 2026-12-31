@@ -19,5 +19,18 @@ Package {
             c_flags: ["-std=c23", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
             frameworks: ["AppKit", "WebKit"]
         }
+        // The headers' folders differ among distributions; a missing one is skipped. Blood refuses Fedora's (/usr/lib64).
+        linux: Link {
+            c_sources: ["native/linux.c"]
+            c_flags: [
+                "-std=c23", "-D_GNU_SOURCE", "-O2", "-Wall", "-Wextra", "-Werror", "-I/usr/include/webkitgtk-4.1", "-I/usr/include/gtk-3.0",
+                "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/aarch64-linux-gnu/glib-2.0/include",
+                "-I/usr/lib/glib-2.0/include", "-I/usr/include/pango-1.0", "-I/usr/include/harfbuzz",
+                "-I/usr/include/freetype2", "-I/usr/include/cairo", "-I/usr/include/pixman-1", "-I/usr/include/gdk-pixbuf-2.0",
+                "-I/usr/include/atk-1.0", "-I/usr/include/libsoup-3.0",
+            ]
+            libs: ["webkit2gtk-4.1", "javascriptcoregtk-4.1", "gtk-3", "gdk-3", "cairo", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0", "X11"]
+            ld_flags: ["-pthread"]
+        }
     }
 }

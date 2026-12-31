@@ -1,4 +1,5 @@
-/// The real engine in a real window, on 	rial/page.html: `trial/run.ps1` runs it on the hidden desktop.
+/// The real engine in a real window, on `trial/page.html`: `trial/run.ps1` runs it on the hidden desktop
+/// of Windows, `trial/run.sh` in a virtual X11 screen on Linux.
 namespace cn.webview
 
 @derive(Copy, Eq, Show)
@@ -14,6 +15,26 @@ extern service Win32 {
     fn is_child(parent: u64, child: u64) -> i32 = "IsChild"
     fn send(hwnd: u64, msg: u32, w: u64, l: i64) -> i64 = "SendMessageW"
 }
+
+/// What only the system can tell about the window.
+service Desk {
+    /// Nothing when a press on the window takes the keyboard back from the page; else what happened.
+    fn returns_keyboard(host: u64) -> str
+}
+
+layer Desk.Windows: Desk needs { Win32 } {
+    fn returns_keyboard(host: u64) -> str {
+        let hwnd = Win32.hwnd(host)
+        let _ = Win32.set_focus(Win32.window(hwnd, 5))
+        let inside = Win32.is_child(hwnd, Win32.focus()) != 0
+        let _ = Win32.send(hwnd, 0x201, 1, 0x00050005)
+        let _ = Win32.send(hwnd, 0x202, 0, 0x00050005)
+        if inside && Win32.focus() == hwnd { "" } else { "$inside ${Win32.focus()} $hwnd" }
+    }
+}
+
+/// The keyboard follows the pointer there: nothing to check.
+layer Desk.Linux: Desk { fn returns_keyboard(_host: u64) -> str { "" } }
 
 struct TrialApp { second: bool = false }
 
@@ -89,12 +110,19 @@ fn Trial.answer(mut t: Trial, view: View, ticket: u64) -> str needs { ui.WindowH
     "no answer"
 }
 
-fn Trial.js(mut t: Trial, view: View, script: str) -> str needs { ui.WindowHost, WebView, std.sys.Clock } {
-    t.op(view, .Evaluate { script: script.clone(), handle: .None, timeout_ms: 5000 })
+/// The value of an expression, as `{"value":...}`.
+fn Trial.js(mut t: Trial, view: View, script: str) -> str needs { ui.WindowHost, WebView, Native, std.sys.Clock } {
+    if Native.engine() == 1 { return t.op(view, .Evaluate { script: script.clone(), handle: .None, timeout_ms: 5000 }) }
+    let ticket = std.hot.try_with_box_mut<State, u64>(view.id) { mut s =>
+        let ticket = s.ticket()
+        let _ = Native.script(s.raw, s.expect(.Raw { ticket }), 0, "JSON.stringify({ value: ($script) })")
+        ticket
+    }
+    t.answer(view, ticket ?? 0)
 }
 
 /// Turns until the page answers `want`.
-fn Trial.until(mut t: Trial, view: View, script: str, want: str) -> str needs { ui.WindowHost, WebView, std.sys.Clock } {
+fn Trial.until(mut t: Trial, view: View, script: str, want: str) -> str needs { ui.WindowHost, WebView, Native, std.sys.Clock } {
     let got = ""
     for _ in 0..100 {
         got = t.js(view, script)
@@ -118,6 +146,12 @@ fn Trial.loaded(mut t: Trial, view: View) -> bool needs { ui.WindowHost, WebView
     false
 }
 
+/// The title can come after the end of the load.
+fn Trial.titled(mut t: Trial, name: str, view: View, want: str) needs { ui.WindowHost, WebView, std.sys.Fs } {
+    for _ in 0..100 { if WebView.title(view) != .Some(want.clone()) { t.spin(view, 20) } }
+    t.check(name, WebView.title(view) == .Some(want.clone()), WebView.title(view) ?? "none")
+}
+
 fn Trial.click(mut t: Trial, view: View, x: f64, y: f64) needs { ui.WindowHost, WebView, std.sys.Clock } {
     for (kind, buttons) in [("mouseMoved", 0u32), ("mousePressed", 1u32), ("mouseReleased", 0u32)] {
         let button: Option<str> = if kind == "mouseMoved" { .None } else { .Some("left") }
@@ -126,13 +160,24 @@ fn Trial.click(mut t: Trial, view: View, x: f64, y: f64) needs { ui.WindowHost, 
 }
 
 @timeout(ms: 180000)
+@target(os: "windows")
 test "the real engine" {
-    provide { std.sys.Host, ui.WindowHost, Win32, Host } { provide { Native.Live } { provide { WebView.Live } {
-        // Opens windows, so only `trial/run.ps1` asks for it.
-        if std.sys.Env.var("CN_WEBVIEW_TRIAL") is .Some(folder) { run(folder, std.sys.Env.var("CN_WEBVIEW_SITE") ?? "") }
-    } } }
+    provide { std.sys.Host, ui.WindowHost, Win32, Host } { provide { Native.Live, Desk.Windows } { provide { WebView.Live } { asked() } } }
 }
-fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Clock, std.sys.Fs } {
+
+@timeout(ms: 180000)
+@target(os: "linux")
+test "the real engine on Linux" {
+    provide { std.sys.Host, ui.WindowHost, Host } { provide { Native.Live, Desk.Linux } { provide { WebView.Live } { asked() } } }
+}
+
+/// Opens windows, so only the scripts ask for it.
+fn asked() needs { ui.WindowHost, Desk, Native, WebView, std.sys.Env, std.sys.Clock, std.sys.Fs } {
+    if std.sys.Env.var("CN_WEBVIEW_TRIAL") is .Some(folder) { run(folder, std.sys.Env.var("CN_WEBVIEW_SITE") ?? "") }
+}
+
+fn run(folder: str, site: str) needs { ui.WindowHost, Desk, Native, WebView, std.sys.Clock, std.sys.Fs } {
+    let devtools = Native.engine() == 1
     let t = Trial { folder: folder.clone(), runner: ui.app.Runner.open<Win, Msg>() }
     t.runner.set_idle_wait_ms(20)
     let nothing = View {}
@@ -144,7 +189,7 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     WebView.set_visible(view, true)
     t.events = []
     t.check("create and load", t.loaded(view), "")
-    t.check("title", WebView.title(view) == .Some("Trial page"), WebView.title(view) ?? "none")
+    t.titled("title", view, "Trial page")
     let size = t.op(view, .Viewport)
     t.check("bounds of the slot", slot.width > 600 && size.contains("\"width\":"), "$slot $size")
 
@@ -157,35 +202,24 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     let hit = t.op(view, .HitTest { x: 60, y: 75 })
     let node = node_of(hit)
     t.check("hit test", node > 0, hit)
+    let _ = t.op(view, .Wheel { event: WheelEvent { x: 60.0, y: 300.0, delta_x: 0.0, delta_y: 120.0 } })
+    t.check("wheel", t.until(view, "scrollY > 0", "true").is_empty(), t.js(view, "scrollY"))
+    t.spin(view, 500) // The scroll glides.
+    let _ = t.js(view, "void scrollTo(0, 0)")
     t.click(view, 60.0, 75.0)
-    let key = KeyboardEvent { kind: "keyDown", key: "a", code: "KeyA", windows_virtual_key_code: 65, text: .Some("a") }
-    let _ = t.op(view, .Keyboard { event: key })
-    let _ = t.op(view, .InsertText { handle: "h", text: "é☃" })
-    t.check("keyboard and text", t.until(view, "text.value", "\"aé☃\"").is_empty(), t.js(view, "text.value"))
-
+    t.check("a field has the focus", t.until(view, "document.activeElement.id", "\"text\"").is_empty(), "")
+    // WebKit has neither keys nor files.
+    if devtools { t.keys_and_files(view, folder) }
     let png = t.op(view, .Screenshot)
     t.check("capture", png.contains("iVBOR"), png)
     let _ = try std.sys.write_text("$folder/capture.json", png)
 
-    let input = node_of(t.op(view, .HitTest { x: 60, y: 115 }))
-    let _ = try std.sys.write_text("$folder/upload.txt", "x")
-    let described = t.op(view, .DescribeFileInput { node: input })
-    // The hit test can answer the button inside the control.
-    let upload = t.op(view, .SetFileInputFiles { node: input, files: ["$folder/upload.txt"] })
-    t.check("file upload", t.until(view, "file.dataset.picked", "\"upload.txt\"").is_empty(), "$described $upload")
-    let intercept = t.op(view, .SetFileChooserIntercept { enabled: true })
-    t.check("file chooser intercept", intercept == "{}", intercept)
-    let _ = t.op(view, .SetFileChooserIntercept { enabled: false })
-
     let tree = t.op(view, .Tree)
     t.check("accessibility tree", tree.contains("A paragraph to comment"), tree)
     let resolved = t.op(view, .Resolve { node })
-    t.check("handle", resolved.contains("handle"), resolved)
+    t.check("handle", resolved.contains(if devtools { "handle" } else { "{}" }), resolved)
 
-    let log = WebView.read_diagnostics(view, 0) catch { e => e.code() }
-    let _ = try std.sys.write_text("$folder/diagnostics.json", log)
-    t.check("console and network", log.contains("page error") && log.contains("/data"), log)
-    t.check("console of a frame of another site", log.contains("from the frame"), log)
+    if devtools { t.console(view, folder) }
 
     let first = WebView.read_comment(view) catch { _ => 0u64 }
     let armed = t.answer(view, first)
@@ -203,7 +237,7 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
         t.check("popup shown", WebView.show_popup(popup, false), "")
         t.check("popup has its opener", t.until(view, "document.body.dataset.said", "\"opened true\"").is_empty(), t.js(view, "document.body.dataset.said"))
         t.check("popup page", t.until(popup, "document.title", "\"Popup\"").is_empty(), "")
-        let _ = t.op(popup, .Evaluate { script: "setTimeout(close, 50), 1", handle: .None, timeout_ms: 5000 })
+        let _ = t.js(popup, "setTimeout(() => close(), 50), 1")
         for _ in 0..200 { if !t.closed { t.turn(popup) } }
         t.check("popup closes itself", t.closed, "")
         WebView.close(popup)
@@ -215,11 +249,13 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
 
     for _ in 0..200 { if !WebView.set_preview_profile(view, .Some((390, 844)), 0.5) { t.turn(view) } }
     t.spin(view, 500)
-    let phone = "[innerWidth, navigator.userAgent.includes('Android'), navigator.maxTouchPoints, screen.width, devicePixelRatio > 1]"
-    t.check("phone", t.until(view, phone, "[390,true,5,390,true]").is_empty(), t.js(view, phone))
+    // WebKit has the zoom and the identity; the application gives the width by placing the view.
+    let phone = if devtools { "[innerWidth, navigator.userAgent.includes('Android'), navigator.maxTouchPoints, screen.width, devicePixelRatio > 1]" }
+        else { "[innerWidth > 1000, navigator.userAgent.includes('Mobile')]" }
+    t.check("phone", t.until(view, phone, if devtools { "[390,true,5,390,true]" } else { "[true,true]" }).is_empty(), t.js(view, phone))
     for _ in 0..200 { if !WebView.set_preview_profile(view, .None, 1.0) { t.turn(view) } }
     t.spin(view, 500)
-    let desktop = "[innerWidth > 390, navigator.userAgent.includes('Android')]"
+    let desktop = "[innerWidth > 390 && innerWidth < 1000, navigator.userAgent.includes('Mobile')]"
     t.check("back to a desktop", t.until(view, desktop, "[true,false]").is_empty(), t.js(view, desktop))
 
     WebView.set_visible(view, false)
@@ -243,6 +279,8 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     t.events = []
     let _ = try WebView.navigate(view, "$site/second")
     t.check("navigate", t.loaded(view) && t.until(view, "document.title", "\"Second\"").is_empty(), "")
+    // `run.sh` lists what these saved.
+    if !devtools { for _ in 0..2 { let _ = try WebView.navigate(view, "$site/file"); t.spin(view, 700) } }
     let entries = t.op(view, .History { capture: true })
     t.check("history", entries.contains("/second"), entries)
     let _ = try WebView.traverse_history(view, false)
@@ -250,13 +288,8 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     WebView.go_forward(view)
     t.check("forward", t.until(view, "location.pathname", "\"/second\"").is_empty(), "")
 
-    let hwnd = Win32.hwnd(host)
-    let _ = Win32.set_focus(Win32.window(hwnd, 5))
-    t.spin(view, 200)
-    let inside = Win32.is_child(hwnd, Win32.focus()) != 0
-    let _ = Win32.send(hwnd, 0x201, 1, 0x00050005)
-    let _ = Win32.send(hwnd, 0x202, 0, 0x00050005)
-    t.check("a press on the window takes the keyboard back", inside && Win32.focus() == hwnd, "$inside ${Win32.focus()} $hwnd")
+    let kept = Desk.returns_keyboard(host)
+    if devtools { t.check("a press on the window takes the keyboard back", kept.is_empty(), kept) }
 
     t.app.second = true
     t.runner.invalidate_all()
@@ -266,8 +299,8 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     let moved = (try WebView.reparent(view, other)) is .Ok(_)
     let _ = t.place(view, .Second)
     WebView.set_visible(view, true)
-    t.check("another window", moved && Win32.window(Win32.hwnd(other), 5) != 0 && t.until(view, "document.title", "\"Second\"").is_empty(), "$moved")
-    t.check("window owner", (try WebView.set_window_owner(other, host)) is .Ok(_), "")
+    t.check("another window", moved && t.until(view, "document.title", "\"Second\"").is_empty(), "$moved")
+    t.check("window owner", ((try WebView.set_window_owner(other, host)) is .Ok(_)) == devtools, "")
     WebView.close(view)
 
     let again = WebView.create(config) catch { _ => nothing }
@@ -282,8 +315,8 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     }
     let car = WebView.create(car_config) catch { _ => nothing }
     t.events = []
-    let ran = t.loaded(car)
-    t.check("SideCar and its cookie", ran && WebView.title(car) == .Some("s=seeded"), WebView.title(car) ?? "none")
+    let _ = t.loaded(car)
+    t.titled("SideCar and its cookie", car, "s=seeded")
     WebView.close(car)
 
     let html = "<title>Document</title><script>setTimeout(() => location = '$site/second', 200)</script>text"
@@ -292,13 +325,38 @@ fn run(folder: str, site: str) needs { ui.WindowHost, Win32, WebView, std.sys.Cl
     for _ in 0..200 { if !t.events.contains(.NavigationBlocked) { t.turn(document) } }
     t.check("offline document stays", t.events.contains(.NavigationBlocked) && WebView.title(document) == .Some("Document"), WebView.title(document) ?? "none")
     WebView.close(document)
-    t.check("identity", WebView.process_start_identity().starts_with("win32:"), "")
+    t.check("identity", WebView.process_start_identity().starts_with("win32:") == devtools, "")
     t.report.push("done\n")
     let _ = try std.sys.write_text("${t.folder}/report.txt", t.report)
     t.runner.close()
 }
 
 fn node_of(reply: str) -> u64 {
-    let digits = reply.replace("{\"node\":", "").replace("}", "")
-    std.num.parse_u64(digits) ?? 0
+    let parts = reply.split("\"node\":")
+    if parts.len() < 2 { return 0 }
+    std.num.parse_u64(parts[1].replace("}", "")) ?? 0
+}
+
+fn Trial.keys_and_files(mut t: Trial, view: View, folder: str) needs { ui.WindowHost, WebView, Native, std.sys.Clock, std.sys.Fs } {
+    let key = KeyboardEvent { kind: "keyDown", key: "a", code: "KeyA", windows_virtual_key_code: 65, text: .Some("a") }
+    let _ = t.op(view, .Keyboard { event: key })
+    let _ = t.op(view, .InsertText { handle: "h", text: "é☃" })
+    t.check("keyboard and text", t.until(view, "text.value", "\"aé☃\"").is_empty(), t.js(view, "text.value"))
+
+    let input = node_of(t.op(view, .HitTest { x: 60, y: 115 }))
+    let _ = try std.sys.write_text("$folder/upload.txt", "x")
+    let described = t.op(view, .DescribeFileInput { node: input })
+    // The hit test can answer the button inside the control.
+    let upload = t.op(view, .SetFileInputFiles { node: input, files: ["$folder/upload.txt"] })
+    t.check("file upload", t.until(view, "file.dataset.picked", "\"upload.txt\"").is_empty(), "$described $upload")
+    let intercept = t.op(view, .SetFileChooserIntercept { enabled: true })
+    t.check("file chooser intercept", intercept == "{}", intercept)
+    let _ = t.op(view, .SetFileChooserIntercept { enabled: false })
+}
+
+fn Trial.console(mut t: Trial, view: View, folder: str) needs { ui.WindowHost, WebView, std.sys.Fs } {
+    let log = WebView.read_diagnostics(view, 0) catch { e => e.code() }
+    let _ = try std.sys.write_text("$folder/diagnostics.json", log)
+    t.check("console and network", log.contains("page error") && log.contains("/data"), log)
+    t.check("console of a frame of another site", log.contains("from the frame"), log)
 }

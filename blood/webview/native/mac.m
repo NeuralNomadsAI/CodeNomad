@@ -67,8 +67,14 @@ static WKContentWorld *automation(void) { return [WKContentWorld worldWithName:@
 
 // A page can change its address without a navigation.
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    (void)path; (void)object; (void)change; (void)context;
-    if (q.closed || web.loading) return;
+    (void)object; (void)change; (void)context;
+    if (q.closed) return;
+    if ([path isEqualToString:@"title"]) { // It can come after the end of the load.
+        [self retitle:true];
+        blood_ui_post_event(q.host, 1, 0, 0, 0);
+        return;
+    }
+    if (web.loading) return;
     NSString *url = web.URL.absoluteString;
     if (url.length && ![url isEqualToString:seen_url]) [self located];
     else if (self.flags != seen_flags) [self push:EV_HISTORY flags:0];
@@ -268,7 +274,7 @@ static WKContentWorld *automation(void) { return [WKContentWorld worldWithName:@
     web.allowsBackForwardNavigationGestures = NO;
     web.navigationDelegate = self;
     web.UIDelegate = self;
-    for (NSString *key in @[@"URL", @"canGoBack", @"canGoForward"]) [web addObserver:self forKeyPath:key options:0 context:NULL];
+    for (NSString *key in @[@"URL", @"title", @"canGoBack", @"canGoForward"]) [web addObserver:self forKeyPath:key options:0 context:NULL];
     if (kind == KIND_PREVIEW) [self watch];
     push(&q, EV_CREATED, FLAG_OK, 0, NULL, NULL);
 }
@@ -393,7 +399,7 @@ static WKContentWorld *automation(void) { return [WKContentWorld worldWithName:@
     [self stopDrawing];
     [chooser cancel:nil];
     if (monitor) [NSEvent removeMonitor:monitor];
-    for (NSString *key in @[@"URL", @"canGoBack", @"canGoForward"]) [web removeObserver:self forKeyPath:key];
+    for (NSString *key in @[@"URL", @"title", @"canGoBack", @"canGoForward"]) [web removeObserver:self forKeyPath:key];
     web.navigationDelegate = nil;
     web.UIDelegate = nil;
     [web stopLoading];

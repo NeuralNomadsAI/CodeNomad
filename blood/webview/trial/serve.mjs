@@ -12,7 +12,8 @@ const answers = {
 }
 const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname
-    response.setHeader("content-type", path === "/data" ? "text/plain" : "text/html")
+    response.setHeader("content-type", path === "/data" ? "text/plain" : path === "/file" ? "application/octet-stream" : "text/html")
+    if (path === "/file") response.setHeader("content-disposition", "attachment; filename=\"report.bin\"")
     response.end(path.endsWith("/cookie") ? `<title>${request.headers.cookie ?? "none"}</title>` : answers[path] ?? "?")
 })
 server.listen(0, () => writeFileSync(process.argv[2], String(server.address().port)))
