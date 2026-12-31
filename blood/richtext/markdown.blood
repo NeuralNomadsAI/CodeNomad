@@ -1,0 +1,438 @@
+/// Markdown into the blocks of a page, as it arrives.
+///
+/// `push` reads again only the last block of the source: what is before it can no longer change.
+/// `finish` settles the rest, and once more everything when a link was defined after its use.
+namespace cn.richtext
+
+/// How Markdown is set. Distances in points.
+@derive(Copy)
+pub struct Look {
+    para: f32 = 10.0
+    /// Above a heading of level 1, 2 ...
+    heads: [f32; 6] = [14.4, 13.95, 13.5, 13.05, 12.6, 12.15]
+    below_head: f32 = 8.5
+    code: f32 = 10.0
+    table: f32 = 16.0
+    rule: f32 = 14.4
+    list: f32 = 8.0
+    item: f32 = 4.0
+    list_in: f32 = 24.0
+    quote_in: f32 = 19.0
+    /// A line end in the source ends the line, as in a chat; else it is a space, as in a file.
+    breaks: bool = true
+    /// Each empty line of the source takes a line, as in what the user typed.
+    blank_lines: bool = false
+    line: f32 = 20.0
+    colors: bool = true
+}
+
+/// UTF-16 units shown before the reader asks for more (`dev-docs/TEXT_DISPLAY_BOUNDS.md`).
+pub const PROSE_UNITS: u64 = 50_000u64
+pub const TOOL_UNITS: u64 = 10_000u64
+pub const PANE_UNITS: u64 = 20_000u64
+pub const REVEAL_UNITS: u64 = 250_000u64
+const COLOR_UNITS: u64 = 100_000u64
+const COLOR_LIVE_UNITS: u64 = 10_000u64
+
+fn units_at(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c & 0xC0u8 == 0x80u8 { 0u64 } else if c >= 0xF0u8 { 2u64 } else { 1u64 }
+}
+
+pub fn units(s: str) -> u64 {
+    let n = 0u64
+    for i in 0u64..s.len() { n += units_at(s, i) }
+    n
+}
+
+/// Where to cut `s` to show `most` UTF-16 units: at a line end in the last tenth when there is one.
+pub fn clip(s: str, most: u64) -> u64 {
+    if s.len() <= most { return s.len() }
+    let n = 0u64
+    let line = 0u64
+    for i in 0u64..s.len() {
+        let u = units_at(s, i)
+        if n + u > most { return if line > 0u64 { line } else { i } }
+        n += u
+        if s.byte(i) == 10u8 && n * 10u64 >= most * 9u64 { line = i + 1u64 }
+    }
+    s.len()
+}
+
+/// Where the last block of the source starts, and what the page held before it.
+@derive(Copy)
+struct Mark { at: u64 = 0u64, blocks: u64 = 0u64, tables: u64 = 0u64, below: f32 = 0.0 }
+
+pub struct Markdown {
+    look: Look = Look {}
+    /// All that arrived, shown or not.
+    source: str = ""
+    /// UTF-16 units to show; `reveal` raises it.
+    limit: u64 = PROSE_UNITS
+    /// Bytes of `source` shown.
+    shown: u64 = 0u64
+    live: bool = true
+    shown_units: u64 = 0u64
+    full: bool = false
+    mark: Mark = Mark {}
+    /// Link definitions met before `mark`.
+    defs: str = ""
+}
+
+/// What is left to show, in UTF-16 units; 0 when all is.
+pub fn Markdown.hidden(m: Markdown) -> u64 { units(m.source[m.shown..m.source.len()]) }
+
+/// Adds a piece of the source and sets it in `p`, which only this `Markdown` may fill.
+pub fn Markdown.push(mut m: Markdown, mut p: Page, piece: str) {
+    m.source.push(piece)
+    if !m.full { m.show(mut p) }
+}
+
+pub fn Markdown.finish(mut m: Markdown, mut p: Page) {
+    m.live = false
+    if m.defs.len() > 0u64 { m.mark = Mark {}; m.defs = "" }
+    m.set(mut p)
+    if m.look.colors && m.shown_units <= COLOR_UNITS {
+        for i in 0u64..p.blocks.len() { if p.blocks[i].lang.len() > 0u64 && p.blocks[i].runs.len() < 2u64 { p.blocks[i].color() } }
+    }
+}
+
+/// Shows `more` units on top of those shown.
+pub fn Markdown.reveal(mut m: Markdown, mut p: Page, more: u64 = REVEAL_UNITS) {
+    m.limit += more
+    m.full = false
+    m.show(mut p)
+    if !m.live { m.finish(mut p) }
+}
+
+fn Markdown.show(mut m: Markdown, mut p: Page) {
+    let from = m.shown
+    let rest = m.limit - std.num.min(m.shown_units, m.limit)
+    let n = m.source.len()
+    let more = units(m.source[from..n])
+    if more <= rest { m.shown = n; m.shown_units += more }
+    else {
+        m.shown = from + clip(m.source[from..n], rest)
+        m.shown_units += units(m.source[from..m.shown])
+        m.full = true
+    }
+    m.set(mut p)
+}
+
+/// The settled text of a page in one go.
+pub fn markdown(source: str, look: Look = Look {}, limit: u64 = PROSE_UNITS) -> Page {
+    let p = Page {}
+    let m = Markdown { look, limit, live: false }
+    m.source.push(source)
+    m.show(mut p)
+    p
+}
+
+/// A list or a quotation around the block being read; `x` is where its inside starts.
+@derive(Copy)
+struct Level { quote: bool, x: f32 }
+
+struct Reader {
+    look: Look
+    levels: Vec<Level> = []
+    /// Of the item whose first block comes next.
+    marker: str = ""
+    below: f32 = 0.0
+    colored: bool = false
+}
+
+/// Reads the source again from the last mark.
+fn Markdown.set(mut m: Markdown, mut p: Page) {
+    let old: Vec<Block> = []
+    while p.blocks.len() > m.mark.blocks { if p.blocks.try_pop() is .Some(b) { old.push(move b) } }
+    p.tables.truncate(m.mark.tables)
+    let colored = m.look.colors && m.shown_units <= (if m.live { COLOR_LIVE_UNITS } else { COLOR_UNITS })
+    let r = Reader { look: m.look, colored, below: m.mark.below }
+    let from = m.mark.at
+    let last = m.mark
+    let at = from
+    let cuts = display_maths(m.source[from..m.shown])
+    // An opened formula may still close over all that follows it.
+    let hold = from + cuts.open
+    for c in cuts.pairs {
+        r.read(mut p, m.defs, m.source, at, from + c.start, hold, mut last)
+        last = Mark { at: from + c.start, blocks: p.blocks.len(), tables: p.tables.len(), below: r.below }
+        r.formula(mut p, m.source[from + c.body..from + c.body_end])
+        at = from + c.end
+    }
+    r.read(mut p, m.defs, m.source, at, m.shown, hold, mut last)
+    let i = m.mark.blocks
+    // `old` was taken from its end.
+    while old.try_pop() is .Some(b) {
+        if i < p.blocks.len() { p.blocks[i].adopt(move b) }
+        i += 1u64
+    }
+    if m.live {
+        definitions(m.source[m.mark.at..last.at], mut m.defs)
+        m.mark = last
+    }
+    p.touch()
+}
+
+/// Appends the lines that define a link, `[name]: address`.
+fn definitions(s: str, mut out: str) {
+    if !s.contains("]:") { return }
+    let at = 0u64
+    while at < s.len() {
+        let end = std.text.find_byte_in(s, at, s.len(), 10u8)
+        let i = at
+        while i < end && s.byte(i) == 32u8 { i += 1u64 }
+        if i < end && i < at + 4u64 && s.byte(i) == 91u8 && s[i..end].contains("]:") {
+            out.push(s[at..end])
+            out.push("\n\n")
+        }
+        at = end + 1u64
+    }
+}
+
+fn Reader.read(mut r: Reader, mut p: Page, defs: str, source: str, from: u64, to: u64, hold: u64, mut last: Mark) {
+    if from >= to { return }
+    let head = defs.len()
+    let src = defs.clone()
+    src.push(source[from..to])
+    md.parse_events(src, .Document, |batch, mut inlines| {
+        for i in 0u64..batch.events.len {
+            let start = batch.sources[i].start
+            let opens = match batch.events[i] {
+                .EndQuote { .. } | .EndList { .. } | .EndItem => false,
+                .Item { position, .. } => position is .First { .. },
+                _ => true,
+            }
+            if r.levels.len() == 0u64 && opens && start >= head && from + start - head <= hold {
+                last = Mark { at: from + start - head, blocks: p.blocks.len(), tables: p.tables.len(), below: r.below }
+            }
+            r.event(mut p, batch, mut inlines, i, src)
+        }
+    })
+    r.levels.clear()
+    r.marker = ""
+}
+
+fn Reader.x(r: Reader) -> f32 { if r.levels.len() > 0u64 { r.levels[r.levels.len() - 1u64].x } else { 0.0 } }
+
+fn Reader.gap(r: Reader, p: Page, above: f32) -> f32 {
+    if p.blocks.len() == 0u64 { 0.0 } else { std.f32.max(above, r.below) }
+}
+
+/// Places a block under the ones before it, inside the lists and quotations open around it.
+fn Reader.put(mut r: Reader, mut p: Page, move b: Block, above: f32, below: f32) {
+    b.gap = r.gap(p, above)
+    b.indent = r.x()
+    b.marker = r.marker.clone()
+    r.marker = ""
+    if b.marker.len() > 0u64 { b.join = .Line }
+    let x: f32 = 0.0
+    for l in r.levels {
+        if l.quote { b.bars.push(x) }
+        x = l.x
+    }
+    r.below = below
+    p.blocks.push(move b)
+}
+
+/// An item with nothing in it still shows its marker.
+fn Reader.flush(mut r: Reader, mut p: Page) {
+    if r.marker.len() > 0u64 { let k = r.look.item; r.put(mut p, Block.plain(.Body, ""), k, k) }
+}
+
+fn Reader.leave(mut r: Reader, count: u64) {
+    let n = r.levels.len()
+    r.levels.truncate(n - std.num.min(count, n))
+}
+
+fn Reader.event(mut r: Reader, mut p: Page, batch: md.Batch, mut inlines: md.Inlines, i: u64, src: str) {
+    let k = r.look
+    match batch.events[i] {
+        .Quote { count } => {
+            r.flush(mut p)
+            for _ in 0u64..count { let x = r.x() + k.quote_in; r.levels.push(Level { quote: true, x }) }
+        }
+        .EndQuote { count } => { r.leave(count); r.below = std.f32.max(r.below, k.para) }
+        .Item { kind, position, task } => {
+            r.flush(mut p)
+            if position is .First { .. } {
+                if r.levels.len() == 0u64 { r.below = std.f32.max(r.below, k.list) }
+                let x = r.x() + k.list_in
+                r.levels.push(Level { quote: false, x })
+            }
+            r.marker = match task {
+                .Checked => DONE,
+                .Unchecked => TODO,
+                .None => match kind { .Bullet => "•", .Ordered { start } => "$start." },
+            }
+        }
+        .EndItem => r.flush(mut p),
+        .EndList { count, .. } => {
+            r.flush(mut p)
+            r.leave(count)
+            if r.levels.len() == 0u64 { r.below = std.f32.max(r.below, k.list) }
+        }
+        .Heading { level, text } => {
+            let role: Role = match level { 1u64 => .H1, 2u64 => .H2, 3u64 => .H3, 4u64 => .H4, 5u64 => .H5, _ => .H6 }
+            let b = inline_block(role, text.slice(batch.text), mut inlines, k.breaks, false)
+            r.put(mut p, move b, k.heads[std.num.min(level, 6u64) - 1u64], k.below_head)
+        }
+        .Para { text, .. } => {
+            let bytes = text.slice(batch.text)
+            if sole_formula(bytes) is .Some(body) {
+                let tex = std.text.from_utf8_lossy(bytes[body.0..body.1])
+                r.formula(mut p, tex)
+                return
+            }
+            let above: f32 = if r.marker.len() > 0u64 { k.item } else { 0.0 }
+            let below = if md.is_tight_para(batch.events, i) { k.item }
+                else if k.blank_lines { k.line * blank_after(src, batch.sources[i].end).to_f32() }
+                else { k.para }
+            let b = inline_block(.Body, bytes, mut inlines, k.breaks, false)
+            r.put(mut p, move b, above, below)
+        }
+        .Rule => r.put(mut p, Block { rule: true }, k.rule, k.rule),
+        .Raw { text } => {
+            let s = std.text.from_utf8_lossy(text.slice(batch.text)).trim()
+            if s.starts_with("<!--") && s.ends_with("-->") { return }
+            r.put(mut p, Block.plain(.Body, s), 0.0, k.para)
+        }
+        .Code { info, text } => {
+            let bytes = text.slice(batch.text)
+            let n = bytes.len
+            if n > 0u64 && bytes[n - 1u64] == 10u8 { n -= 1u64 }
+            let s = std.text.from_utf8_lossy(bytes[0u64..n])
+            let lang = language(std.text.from_utf8_lossy(info.slice(batch.text)))
+            r.code(mut p, move s, move lang)
+        }
+        .Table { text, layout } => r.table(mut p, batch, mut inlines, text.slice(batch.text), layout),
+    }
+}
+
+fn Reader.code(mut r: Reader, mut p: Page, move text: str, move lang: str) {
+    let b = Block { panel: true, lang, ..Block.plain(.Code, text) }
+    if r.colored { b.color() }
+    let k = r.look.code
+    r.put(mut p, move b, k, k)
+}
+
+/// A formula on a line of its own; its source when it cannot be read.
+fn Reader.formula(mut r: Reader, mut p: Page, tex: str) {
+    let tex = tex.trim()
+    if tex.len() == 0u64 { return }
+    match typeset(tex, true) {
+        .Some(m) => {
+            let end = tex.len().to_u32()
+            let k = r.look.code
+            r.put(mut p, Block { text: tex, runs: [Run { end, flags: ATOM }], maths: [m], align: ui.TextAlign.Center }, k, k)
+        }
+        .None => r.code(mut p, move tex, "latex"),
+    }
+}
+
+fn typeset(tex: str, display: bool) -> Option<math.tex.MathBox> {
+    let opts = if display { math.tex.LayoutOptions.display(1.0) } else { math.tex.LayoutOptions.inline(1.0) }
+    let m = math.tex.typeset(tex, opts) catch { _ => return .None }
+    .Some(m)
+}
+
+fn Reader.table(mut r: Reader, mut p: Page, batch: md.Batch, mut inlines: md.Inlines, text: [u8], layout: md.TableLayout) {
+    let cols = layout.end - layout.start
+    if cols == 0u64 { return }
+    r.flush(mut p)
+    let first = p.blocks.len()
+    let t = p.tables.len().to_u32() + 1u32
+    let gap = r.gap(p, r.look.table)
+    let breaks = r.look.breaks
+    let rows = 1u64
+    for c in 0u64..cols {
+        let col = batch.columns[layout.start + c]
+        p.blocks.push(table_cell(col.cell.slice(text), mut inlines, breaks, col.align, t, c, true))
+    }
+    let spans: Vec<md.Span> = []
+    let at = layout.body
+    while at < text.len {
+        let nl = std.bytes.find_byte(text, at, text.len, 10u8)
+        let row = text[at..nl]
+        at = nl + 1u64
+        if row.len == 0u64 { continue }
+        spans.clear()
+        md.split_table_row(row, mut spans)
+        for c in 0u64..cols {
+            let bytes = if c < spans.len() { spans[c].slice(row) } else { row[0u64..0u64] }
+            p.blocks.push(table_cell(bytes, mut inlines, breaks, batch.columns[layout.start + c].align, t, c, false))
+        }
+        rows += 1u64
+    }
+    p.tables.push(Table { first, cols, rows, gap, indent: r.x() })
+    r.below = r.look.table
+}
+
+fn table_cell(bytes: [u8], mut inlines: md.Inlines, breaks: bool, align: md.Align, table: u32, col: u64, head: bool) -> Block {
+    let b = inline_block(.Body, bytes, mut inlines, breaks, true)
+    if head { for i in 0u64..b.runs.len() { b.runs[i].flags |= HEAD } }
+    b.table = table
+    b.align = match align { .Center => ui.TextAlign.Center, .Right => ui.TextAlign.Right, _ => ui.TextAlign.Left }
+    b.join = if col > 0u64 { .Cell } else if head { .Para } else { .Line }
+    b
+}
+
+/// How many empty lines follow byte `at`, the end of a paragraph, when more text does.
+fn blank_after(s: str, at: u64) -> u64 {
+    let lines = 0u64
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 10u8 { lines += 1u64 } else if c != 32u8 && c != 9u8 && c != 13u8 && c != 62u8 { break }
+        i += 1u64
+    }
+    if i >= s.len() || lines == 0u64 { 0u64 } else { lines - 1u64 }
+}
+
+/// The language a fence names: `rust` in "rust,ignore" and in "rust {1}".
+fn language(info: str) -> str {
+    let s = info.trim()
+    let end = 0u64
+    while end < s.len() && !is_space(s.byte(end)) && s.byte(end) != 123u8 && s.byte(end) != 44u8 { end += 1u64 }
+    std.text.ascii_lower_str(s[0u64..end].clone())
+}
+
+/// Colours a block of code by its `lang`, with the first `TONES` of `Inks.tints`.
+pub fn Block.color(mut b: Block) {
+    if b.lang.len() == 0u64 { return }
+    let lexer = syntax.start(b.lang)
+    if lexer.language is .Plain { return }
+    let runs: Vec<Run> = []
+    let spans: Vec<syntax.Span> = []
+    let n = b.text.len()
+    let at = 0u64
+    while at <= n {
+        let end = std.text.find_byte_in(b.text, at, n, 10u8)
+        spans.clear()
+        syntax.lex_line(mut lexer, b.text[at..end], mut spans)
+        for s in spans { tint_to(mut runs, at + s.start, 0u32); tint_to(mut runs, at + s.end, tone_ink(s.tone)) }
+        at = end + 1u64
+    }
+    tint_to(mut runs, n, 0u32)
+    if runs.len() > 0u64 { b.runs = runs }
+}
+
+fn tint_to(mut runs: Vec<Run>, end: u64, tint: u32) {
+    let end = end.to_u32()
+    let n = runs.len()
+    if end == 0u32 || n > 0u64 && runs[n - 1u64].end >= end { return }
+    if n > 0u64 && runs[n - 1u64].tint == tint { runs[n - 1u64].end = end } else { runs.push(Run { end, tint }) }
+}
+
+/// The `Run.tint` of a syntax tone; 0 keeps the usual colour.
+pub fn tone_ink(t: syntax.Tone) -> u32 {
+    match t {
+        .Plain | .Space | .Variable => 0u32,
+        .Keyword => ink(0u64), .StringLit => ink(1u64), .Comment => ink(2u64), .Number | .Constant => ink(3u64),
+        .Type => ink(4u64), .Function => ink(5u64), .Property => ink(6u64), .Parameter => ink(7u64),
+        .Operator => ink(8u64), .Punctuation => ink(9u64), .Addition => ink(10u64), .Deletion => ink(11u64), .Info => ink(12u64),
+    }
+}
+
+/// How many `Inks.tints` the syntax tones take.
+pub const TONES: u64 = 13u64

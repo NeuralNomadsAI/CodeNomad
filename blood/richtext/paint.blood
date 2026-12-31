@@ -19,7 +19,11 @@ pub struct Inks {
     rule: ui.Color
     table_line: ui.Color
     table_head: ui.Color
-    /// What `ink(i)` names: the syntax tones first (`syntax_ink`), then what the caller adds.
+    /// The box of a task: its line, and once done its fill and tick.
+    box_line: ui.Color
+    done: ui.Color
+    tick: ui.Color
+    /// What `ink(i)` names: the syntax tones first (`tone_ink`), then what the caller adds.
     tints: Vec<ui.Color>
 }
 
@@ -40,7 +44,7 @@ fn Inks.of(k: Inks, b: Block, run: Run) -> ui.Color {
                 _ => k.heading,
             }
         }
-    let c = k.tint(run.tint, usual)
+    let c = if run.flags & ATOM != 0u8 { usual } else { k.tint(run.tint, usual) }
     if run.flags & FAINT != 0u8 { c.scale_alpha(0.6) } else { c }
 }
 
@@ -91,9 +95,12 @@ fn Block.paint<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, ox: f32, o
 }
 
 fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, x0: f32, y: f32, l: Line) {
-    if run.flags & ATOM != 0u8 { return }
     let cut = f.cut(b.role, run.flags)
     let color = k.of(b, run)
+    if run.flags & ATOM != 0u8 {
+        if b.maths.get_view(run.tint.to_u64()) is .Some(m) { paint_math(mut v, m, cut, color, x0 + b.stops[from], y + l.base) }
+        return
+    }
     let left = x0 + b.stops[from]
     let ink_to = to
     while ink_to > from && is_space(b.text.byte(ink_to - 1u64)) { ink_to -= 1u64 }
@@ -124,6 +131,39 @@ fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: R
     if run.flags & STRIKE != 0u8 {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base - size * 0.3, right - left, 1.0), fill: color })
     }
+}
+
+/// `m` with its baseline starting at (`x`, `y`). Letters come from the system fonts.
+fn paint_math<Msg>(mut v: ui.View<Msg>, m: math.tex.MathBox, cut: Cut, color: ui.Color, x: f32, y: f32) {
+    let em = cut.font.effective_pt()
+    for i in 0u64..m.items.len() {
+        match m.items[i] {
+            .Glyph { x: gx, y: gy, size, codepoint, .. } => paint_at(mut v, std.text.from_scalar(codepoint), cut, color, size, x + gx * em, y - gy * em),
+            .Text { x: gx, y: gy, size, byte_off, byte_len } => {
+                let from = byte_off.to_u64()
+                paint_at(mut v, m.text[from..from + byte_len.to_u64()], cut, color, size, x + gx * em, y - gy * em)
+            }
+            .Rule { x: rx, y: ry, width, height } => {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + rx * em, y - (ry + height) * em, width * em, std.f32.max(height * em, 1.0)), fill: color })
+            }
+            // Only \cancel draws one.
+            .Line { .. } => (),
+        }
+    }
+}
+
+fn paint_at<Msg>(mut v: ui.View<Msg>, s: str, cut: Cut, color: ui.Color, scale: f32, x: f32, y: f32) {
+    let pt = cut.font.effective_pt() * scale
+    let h = pt * 2.0
+    let at = ui.Rect.new(x, y - cut.rise * scale - h / 2.0, pt * (s.len() + 1u64).to_f32(), h)
+    let _ = v.paint_text(s, ui.PaintText { at, color, font: ui.Font { size_pt: pt, ..cut.font } })
+}
+
+fn paint_task<Msg>(mut v: ui.View<Msg>, k: Inks, cut: Cut, done: bool, right: f32, y: f32) {
+    let at = ui.Rect.new(right - 14.0, y + cut.line / 2.0 - 7.0, 14.0, 14.0)
+    let line = if done { k.done } else { k.box_line }
+    let _ = v.paint_rect(ui.PaintRect { at, fill: if done { k.done } else { ui.Color.clear() }, radius: 3.0, border_w: 1.0, border_color: line })
+    if done { let _ = v.paint_text("✓", ui.PaintText { at, color: k.tick, font: ui.Font { size_pt: 10.0, align: ui.TextAlign.Center, ..cut.font } }) }
 }
 
 fn covered(sel: Option<Sel>, page: u64, block: u64, b: Block) -> Option<(u64, u64)> {
@@ -172,12 +212,12 @@ fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
     }
     let part = covered(sel, page, i, b)
     if b.marker.len() > 0u64 {
-        let cut = f.cut(b.role, 0u8)
-        let _ = v.paint_text(b.marker, ui.PaintText {
-            at: ui.Rect.new(b.x - 60.0, b.y - at, 60.0 - s.marker, cut.line)
-            color: k.marker
-            font: ui.Font { align: ui.TextAlign.Right, ..cut.font }
-        })
+        let cut = f.cut(if b.panel { .Body } else { b.role }, 0u8)
+        let right = b.x - s.marker - (if b.panel { s.panel_x } else { 0.0 })
+        if b.marker == TODO || b.marker == DONE { paint_task(mut v, k, cut, b.marker == DONE, right, b.y - at) }
+        else {
+            let _ = v.paint_text(b.marker, ui.PaintText { at: ui.Rect.new(right - 60.0, b.y - at, 60.0, cut.line), color: k.marker, font: ui.Font { align: ui.TextAlign.Right, ..cut.font } })
+        }
     }
     if !b.panel {
         b.paint(mut v, f, k, b.x, b.y - at, Clip { x0: 0.0, x1: b.w, y0: y0 - b.y, y1: y1 - b.y }, part)

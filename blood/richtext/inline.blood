@@ -1,0 +1,326 @@
+/// The text inside a paragraph: styles, links, code, formulas and the HTML chat answers use.
+namespace cn.richtext
+
+struct Writer {
+    b: Block
+    strong: u8 = 0u8
+    em: u8 = 0u8
+    strike: u8 = 0u8
+    code: u8 = 0u8
+    under: u8 = 0u8
+    sub: bool = false
+    sup: bool = false
+    link: u32 = 0u32
+    /// The names of the tags opened so far.
+    tags: Vec<str> = []
+    /// The address and the start of the description of the picture being read.
+    picture: Option<str> = .None
+    start: u64 = 0u64
+}
+
+fn Writer.flags(w: Writer) -> u8 {
+    (if w.strong > 0u8 { STRONG } else { 0u8 }) | (if w.em > 0u8 { EM } else { 0u8 })
+        | (if w.strike > 0u8 { STRIKE } else { 0u8 }) | (if w.code > 0u8 { INLINE_CODE } else { 0u8 })
+        | (if w.under > 0u8 { UNDER } else { 0u8 })
+}
+
+fn Writer.add(mut w: Writer, s: str, extra: u8 = 0u8, tint: u32 = 0u32) {
+    if s.len() == 0u64 { return }
+    w.b.text.push(s)
+    let flags = w.flags() | extra
+    let end = w.b.text.len().to_u32()
+    let n = w.b.runs.len()
+    if n > 0u64 && flags & ATOM == 0u8 {
+        let last = w.b.runs[n - 1u64]
+        if last.flags == flags && last.link == w.link { w.b.runs[n - 1u64].end = end; return }
+    }
+    w.b.runs.push(Run { end, flags, tint, link: w.link })
+}
+
+/// Formulas are swapped for private characters, so that Markdown leaves their inside alone.
+const MATH_AT: u32 = 0xF0000u32
+
+fn Writer.text(mut w: Writer, s: str, maths: Vec<str>) {
+    let s = if w.sub || w.sup { script(s, w.sup) } else { s.clone() }
+    let from = 0u64
+    let i = 0u64
+    while maths.len() > 0u64 && i + 4u64 <= s.len() {
+        if s.byte(i) != 0xF3u8 || s.byte(i + 1u64) != 0xB0u8 { i += 1u64; continue }
+        let at = (ui.utf8_scalar(s, i, s.len()).0 - MATH_AT).to_u64()
+        if at >= maths.len() { i += 4u64; continue }
+        w.add(s[from..i])
+        match typeset(maths[at], false) {
+            .Some(m) => { let k = w.b.maths.len().to_u32(); w.b.maths.push(m); w.add(maths[at], ATOM, k) }
+            .None => w.add(maths[at], INLINE_CODE),
+        }
+        i += 4u64
+        from = i
+    }
+    w.add(s[from..s.len()])
+}
+
+fn Writer.open(mut w: Writer, move href: str) {
+    w.b.links.push(href)
+    w.link = w.b.links.len().to_u32()
+}
+
+fn Writer.event(mut w: Writer, ev: md.Inline, maths: Vec<str>, src: [u8], breaks: bool) {
+    match ev {
+        .Text { text } => w.text(std.text.from_utf8_lossy(text), maths),
+        .Code { text } => w.add(std.text.from_utf8_lossy(text), INLINE_CODE),
+        .Html { text } => w.html(std.text.from_utf8_lossy(text), src),
+        .Autolink { kind, text, .. } => {
+            let s = std.text.from_utf8_lossy(text)
+            let href = match kind { .Email => "mailto:$s", .Www => "http://$s", _ => s.clone() }
+            w.open(move href)
+            w.add(s)
+            w.link = 0u32
+        }
+        .Open { tag } => match tag {
+            .Em => { w.em += 1u8 }
+            .Strong => { w.strong += 1u8 }
+            .Del => { w.strike += 1u8 }
+        }
+        .Close { tag } => match tag {
+            .Em => { w.em -= 1u8 }
+            .Strong => { w.strong -= 1u8 }
+            .Del => { w.strike -= 1u8 }
+        }
+        .Link { dest, .. } => w.open(std.text.from_utf8_lossy(dest)),
+        .EndLink => { w.link = 0u32 }
+        .Image { dest, .. } => {
+            let s = std.text.from_utf8_lossy(dest)
+            w.picture = .Some(s.clone())
+            w.start = w.b.text.len()
+            if w.link == 0u32 { w.open(move s) }
+        }
+        .EndImage => {
+            // A picture without a description shows its address.
+            let bare = w.b.text.len() == w.start
+            let dest = w.picture.clone()
+            if bare && dest is .Some(s) { w.add(s) }
+            w.picture = .None
+            w.link = 0u32
+        }
+        .Break { kind } => w.add(if breaks || kind is .Hard { "\n" } else { " " }),
+    }
+}
+
+fn inline_block(role: Role, bytes: [u8], mut inlines: md.Inlines, breaks: bool, in_cell: bool) -> Block {
+    let w = Writer { b: Block { role } }
+    let maths: Vec<str> = []
+    let swapped = std.bytes.Bytes.new()
+    let src = if swap_maths(bytes, mut swapped, mut maths) { swapped.view_of() } else { bytes }
+    if in_cell { inlines.parse_cell(src, |ev| { w.event(ev, maths, src, breaks) }) }
+    else { inlines.parse(src, |ev| { w.event(ev, maths, src, breaks) }) }
+    if w.b.runs.len() == 0u64 { w.b.runs.push(Run { end: 0u32 }) }
+    w.b
+}
+
+/// Tags that style text; the others, and those never closed, stay as written.
+fn Writer.html(mut w: Writer, tag: str, src: [u8]) {
+    let close = tag.starts_with("</")
+    let from: u64 = if close { 2u64 } else { 1u64 }
+    let end = from
+    while end < tag.len() && std.text.is_ascii_alnum(tag.byte(end)) { end += 1u64 }
+    let name = std.text.ascii_lower_str(tag[from..end].clone())
+    if name == "br" { w.add("\n"); return }
+    let n: u8 = match name {
+        "b" | "strong" => w.strong, "i" | "em" => w.em, "s" | "del" => w.strike, "code" | "kbd" => w.code,
+        "u" | "ins" => w.under, "sub" => if w.sub { 1u8 } else { 0u8 }, "sup" => if w.sup { 1u8 } else { 0u8 }, _ => 255u8,
+    }
+    let known = n < 255u8 && (if close { n > 0u8 } else { w.closes(src, name) })
+    if !known { w.add(tag); return }
+    if !close { w.tags.push(name.clone()) }
+    let to = if close { n - 1u8 } else { n + 1u8 }
+    match name {
+        "b" | "strong" => { w.strong = to }
+        "i" | "em" => { w.em = to }
+        "s" | "del" => { w.strike = to }
+        "code" | "kbd" => { w.code = to }
+        "u" | "ins" => { w.under = to }
+        "sub" => { w.sub = !close }
+        _ => { w.sup = !close }
+    }
+}
+
+/// Whether an end is left for one more `name`.
+fn Writer.closes(w: Writer, src: [u8], name: str) -> bool {
+    let n = 0u64
+    for t in w.tags { if t == name { n += 1u64 } }
+    std.text.ascii_lower_str(std.text.from_utf8_lossy(src)).count("</$name>") > n
+}
+
+/// Raised or lowered text, in the characters Unicode has for it; the rest stays as it is.
+fn script(s: str, up: bool) -> str {
+    let plain = "0123456789+-=()n"
+    let raised = if up { "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ" } else { "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₙ" }
+    let out = ""
+    for c in s.chars() {
+        let one = ""
+        std.text.push_char(mut one, c)
+        let at = plain.find(one) ?? 99u64
+        if at == 99u64 { out.push(one); continue }
+        let k = 0u64
+        for r in raised.chars() {
+            if k == at { std.text.push_char(mut out, r) }
+            k += 1u64
+        }
+    }
+    out
+}
+
+fn blank(c: u8) -> bool { c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 }
+
+/// `$$ .. $$` or `\[ .. \]` making up the whole of a paragraph: where its inside starts and ends.
+fn sole_formula(s: [u8]) -> Option<(u64, u64)> {
+    let a = 0u64
+    let z = s.len
+    while a < z && blank(s[a]) { a += 1u64 }
+    while z > a && blank(s[z - 1u64]) { z -= 1u64 }
+    if z - a < 5u64 { return .None }
+    let dollars = s[a] == 36u8 && s[a + 1u64] == 36u8 && s[z - 1u64] == 36u8 && s[z - 2u64] == 36u8
+    let slashes = s[a] == 92u8 && s[a + 1u64] == 91u8 && s[z - 2u64] == 92u8 && s[z - 1u64] == 93u8
+    if !dollars && !slashes { return .None }
+    // Two formulas on one line are not one.
+    for i in a + 2u64..z - 3u64 { if s[i] == s[z - 2u64] && s[i + 1u64] == s[z - 1u64] { return .None } }
+    .Some((a + 2u64, z - 2u64))
+}
+
+@derive(Copy)
+struct Display { start: u64, body: u64, body_end: u64, end: u64 }
+struct Displays { pairs: Vec<Display>, open: u64 }
+
+const NEVER: u64 = 0xFFFF_FFFF_FFFFu64
+
+/// The formulas whose `$$` or `\[` stand on lines of their own, outside code. `open` is where one
+/// without an end starts.
+fn display_maths(s: str) -> Displays {
+    let pairs: Vec<Display> = []
+    if !s.contains("$$$$") && !s.contains("\\[") { return Displays { pairs, open: NEVER } }
+    let opened: Option<Display> = .None
+    let fence: (u8, u64) = (0u8, 0u64)
+    let at = 0u64
+    while at < s.len() {
+        let end = std.text.find_byte_in(s, at, s.len(), 10u8)
+        let next = std.num.min(end + 1u64, s.len())
+        let line = s[at..end].trim_end()
+        if opened is .Some(o) {
+            if line.trim() == (if s.byte(o.start) == 36u8 { "$$$$" } else { "\\]" }) {
+                pairs.push(Display { body_end: at, end: next, ..o })
+                opened = .None
+            }
+        } else {
+            let i = 0u64
+            while i < line.len() && line.byte(i) == 32u8 { i += 1u64 }
+            let c: u8 = if i < line.len() { line.byte(i) } else { 0u8 }
+            let n = i
+            while n < line.len() && line.byte(n) == c { n += 1u64 }
+            if fence.1 > 0u64 {
+                if c == fence.0 && n - i >= fence.1 && n == line.len() { fence = (0u8, 0u64) }
+            } else if (c == 96u8 || c == 126u8) && n - i >= 3u64 { fence = (c, n - i) }
+            else if line == "$$$$" || line == "\\[" { opened = .Some(Display { start: at, body: next, body_end: next, end: next }) }
+        }
+        at = next
+    }
+    Displays { pairs, open: match opened { .Some(o) => o.start, .None => NEVER } }
+}
+
+/// Copies `s` with each `$x$`, `$$x$$` and `\(x\)` swapped for a private character, leaving code,
+/// link addresses and amounts of money alone. False when there was none.
+fn swap_maths(s: [u8], mut out: std.bytes.Bytes, mut maths: Vec<str>) -> bool {
+    if std.bytes.find_byte(s, 0u64, s.len, 36u8) == s.len && !has_paren(s) { return false }
+    let i = 0u64
+    let from = 0u64
+    while i < s.len {
+        let c = s[i]
+        let after: u8 = if i + 1u64 < s.len { s[i + 1u64] } else { 0u8 }
+        if c == 96u8 { i = code_end(s, i); continue }
+        if c == 93u8 && after == 40u8 { i = std.bytes.find_byte(s, i, s.len, 41u8); continue }
+        if c == 60u8 && std.text.is_ascii_alpha(after) {
+            let end = std.bytes.find_byte(s, i, s.len, 62u8)
+            i = if end < s.len { end } else { i + 1u64 }
+            continue
+        }
+        let hit: Option<(u64, u64, u64)> = if c == 36u8 { dollar(s, i) } else if c == 92u8 && after == 40u8 { paren(s, i) } else { .None }
+        if hit is .Some(h) && maths.len() < 4096u64 {
+            out.push_bytes(s[from..i])
+            let mark = std.text.from_scalar(MATH_AT + maths.len().to_u32())
+            out.push_str(mark)
+            maths.push(std.text.from_utf8_lossy(s[h.0..h.1]).trim())
+            i = h.2
+            from = i
+            continue
+        }
+        i += if c == 92u8 || c == 36u8 && after == 36u8 { 2u64 } else { 1u64 }
+    }
+    if maths.len() == 0u64 { return false }
+    out.push_bytes(s[from..s.len])
+    true
+}
+
+/// After the code span opened by the backticks at `i`, or after them when nothing closes it.
+fn code_end(s: [u8], i: u64) -> u64 {
+    let n = i
+    while n < s.len && s[n] == 96u8 { n += 1u64 }
+    let j = n
+    while j < s.len {
+        if s[j] != 96u8 { j += 1u64; continue }
+        let k = j
+        while k < s.len && s[k] == 96u8 { k += 1u64 }
+        if k - j == n - i { return k }
+        j = k
+    }
+    n
+}
+
+fn has_paren(s: [u8]) -> bool {
+    let i = 1u64
+    while i < s.len {
+        if s[i] == 40u8 && s[i - 1u64] == 92u8 { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// The inside of the formula opened at `i`, and where it ends.
+fn dollar(s: [u8], i: u64) -> Option<(u64, u64, u64)> {
+    let two = i + 1u64 < s.len && s[i + 1u64] == 36u8
+    let from = if two { i + 2u64 } else { i + 1u64 }
+    if from >= s.len || s[from] == 36u8 { return .None }
+    // `$5` and `US$` are money.
+    if !two && (blank(s[from]) || i > 0u64 && std.text.is_ascii_alnum(s[i - 1u64])) { return .None }
+    let j = from
+    let solid = false
+    while j < s.len {
+        let c = s[j]
+        if c == 10u8 { return .None }
+        if c == 92u8 { solid = j + 1u64 < s.len && (two && solid || !blank(s[j + 1u64])); j += 2u64; continue }
+        if c != 36u8 { solid = two && solid || !blank(c); j += 1u64; continue }
+        let after: u8 = if j + 1u64 < s.len { s[j + 1u64] } else { 0u8 }
+        if two {
+            if after != 36u8 { j += 1u64; continue }
+            return if solid { .Some((from, j, j + 2u64)) } else { .None }
+        }
+        let word = std.text.is_ascii_alnum(after) || after == 95u8 || after >= 128u8
+        return if solid && !word { .Some((from, j, j + 1u64)) } else { .None }
+    }
+    .None
+}
+
+fn paren(s: [u8], i: u64) -> Option<(u64, u64, u64)> {
+    let j = i + 2u64
+    let solid = false
+    while j + 1u64 < s.len {
+        if s[j] == 10u8 { return .None }
+        if s[j] == 92u8 {
+            if s[j + 1u64] == 41u8 { return if solid { .Some((i + 2u64, j, j + 2u64)) } else { .None } }
+            solid = true
+            j += 2u64
+            continue
+        }
+        solid = solid || !blank(s[j])
+        j += 1u64
+    }
+    .None
+}

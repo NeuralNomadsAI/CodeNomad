@@ -69,9 +69,11 @@ pub const EM: u8 = 2u8
 pub const STRIKE: u8 = 4u8
 pub const UNDER: u8 = 8u8
 pub const INLINE_CODE: u8 = 16u8
-/// The run is one object of `Block.atoms[tint]`, not text: a formula, a picture, a check box.
+/// The run is the formula `Block.maths[tint]`; its text is the source, which is what gets copied.
 pub const ATOM: u8 = 32u8
 pub const FAINT: u8 = 64u8
+/// A heading of a table: the strong face in the usual colour.
+pub const HEAD: u8 = 128u8
 
 /// A run's colour is 0 for its usual one, `ink(i)` for `Inks.tints[i]`, `rgb(..)` for its own.
 pub fn ink(i: u64) -> u32 { i.to_u32() + 1u32 }
@@ -90,9 +92,6 @@ pub struct Run {
     link: u32 = 0u32
 }
 
-@derive(Copy)
-pub struct Atom { w: f32, above: f32, below: f32 }
-
 /// What comes before a block when it is copied after another.
 @derive(Copy, Eq, Show)
 pub enum Join { Para, Line, Cell }
@@ -105,9 +104,11 @@ pub struct Block {
     text: str = ""
     runs: Vec<Run> = []
     links: Vec<str> = []
-    atoms: Vec<Atom> = []
+    /// Set for a size of one point.
+    maths: Vec<math.tex.MathBox> = []
     join: Join = .Para
-    /// Drawn left of the first line, and copied with it: a bullet, a number.
+    /// Drawn left of the first line, and copied with it: a bullet, a number. `TODO` and `DONE`
+    /// are drawn as check boxes.
     marker: str = ""
     /// Space above, and from the page's left edge.
     gap: f32 = 0.0
@@ -149,7 +150,7 @@ fn Fonts.cut(f: Fonts, role: Role, flags: u8) -> Cut {
     let i = match role {
         .Code => if flags & STRONG != 0u8 { 7u64 } else { 6u64 },
         _ if flags & INLINE_CODE != 0u8 => 4u64,
-        .Body => (flags & 3u8).to_u64(),
+        .Body => if flags & HEAD != 0u8 { 1u64 } else { (flags & 3u8).to_u64() },
         .Small => 5u64,
         .H1 => 8u64, .H2 => 9u64, .H3 => 10u64, .H4 => 11u64, .H5 => 12u64, .H6 => 13u64,
     }
@@ -176,7 +177,7 @@ fn Block.measure(b: Block, f: Fonts, from: u64, to: u64, mut stops: Vec<f32>) ->
         let end = std.num.min(run.end.to_u64(), to)
         if run.flags & ATOM != 0u8 {
             while i < end { stops.push(x); i += 1u64 }
-            x += b.atoms[run.tint.to_u64()].w
+            x += b.maths[run.tint.to_u64()].width * f.cut(b.role, 0u8).font.effective_pt()
             continue
         }
         let cut = f.cut(b.role, run.flags)
@@ -251,6 +252,9 @@ pub fn Block.splice(mut b: Block, f: Fonts, at: u64, cut: u64, text: str) needs 
     b.stops = stops
 }
 
+pub const TODO: str = "[ ]"
+pub const DONE: str = "[x]"
+
 fn is_space(c: u8) -> bool { c == 32u8 || c == 9u8 }
 fn is_alnum(c: u8) -> bool { (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c >= 128u8 }
 
@@ -278,12 +282,8 @@ fn can_break(s: str, i: u64) -> bool {
 pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } {
     let width = if b.wrap { std.f32.max(width, 24.0) } else { 0.0 }
     let n = b.text.len()
-    if b.stops.len() != n + 1u64 {
-        let stops: Vec<f32> = Vec.with_capacity(n + 1u64)
-        let x = b.measure(f, 0u64, n, mut stops)
-        stops.push(x)
-        b.stops = stops
-    } else if b.at_w == width { return }
+    b.measured(f)
+    if b.at_w == width { return }
     b.at_w = width
     b.lines.clear()
     b.wide = 0.0
@@ -301,7 +301,8 @@ pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } 
             last = i
             continue
         }
-        let next = if b.text.byte(i) < 128u8 && (i + 1u64 >= n || b.text.byte(i + 1u64) < 128u8) { i + 1u64 } else { ui.next_utf8_cluster(b.text, i, n) }
+        let whole = b.atom_end(i)
+        let next = if whole > i { whole } else if b.text.byte(i) < 128u8 && (i + 1u64 >= n || b.text.byte(i + 1u64) < 128u8) { i + 1u64 } else { ui.next_utf8_cluster(b.text, i, n) }
         if b.wrap {
             if i > start && can_break(b.text, i) { last = i }
             if !is_space(b.text.byte(i)) && i > start && b.stops[next] - b.stops[start] > width {
@@ -323,14 +324,15 @@ fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32) -> f32 
     let cut = f.cut(b.role, 0u8)
     let base = line / 2.0 + cut.rise
     let below = line - base
-    if b.atoms.len() > 0u64 {
+    if b.maths.len() > 0u64 {
+        let size = cut.font.effective_pt()
         let from = 0u64
         for run in b.runs {
             let to = run.end.to_u64()
             if run.flags & ATOM != 0u8 && from >= start && from < end {
-                let a = b.atoms[run.tint.to_u64()]
-                base = std.f32.max(base, a.above + 2.0)
-                below = std.f32.max(below, a.below + 2.0)
+                let i = run.tint.to_u64()
+                base = std.f32.max(base, b.maths[i].height * size + 3.0)
+                below = std.f32.max(below, b.maths[i].depth * size + 3.0)
             }
             from = to
         }
@@ -340,6 +342,64 @@ fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32) -> f32 
     b.wide = std.f32.max(b.wide, b.stops[ink_end] - b.stops[start])
     b.lines.push(Line { start: start.to_u32(), end: end.to_u32(), y, h: base + below, base })
     y + base + below
+}
+
+/// The end of the formula starting at byte `at`, else 0.
+fn Block.atom_end(b: Block, at: u64) -> u64 {
+    if b.maths.len() == 0u64 { return 0u64 }
+    let r = b.run_at(at)
+    if r >= b.runs.len() || b.runs[r].flags & ATOM == 0u8 || r > 0u64 && b.runs[r - 1u64].end.to_u64() != at { return 0u64 }
+    b.runs[r].end.to_u64()
+}
+
+/// The width of the text on lines that never wrap.
+fn Block.natural(mut b: Block, f: Fonts) -> f32 needs { ui.WindowHost } {
+    b.measured(f)
+    let most = b.stops[b.text.len()]
+    for i in 0u64..b.text.len() { if b.text.byte(i) == 10u8 { most = std.f32.max(most, b.stops[i]) } }
+    most
+}
+
+/// Measures what is not yet: all, or the lines after those `adopt` kept.
+fn Block.measured(mut b: Block, f: Fonts) needs { ui.WindowHost } {
+    let n = b.text.len()
+    let from = b.stops.len()
+    if from == n + 1u64 { return }
+    let stops: Vec<f32> = Vec.with_capacity(n + 1u64)
+    for x in b.stops { stops.push(x) }
+    let x = b.measure(f, from, n, mut stops)
+    stops.push(x)
+    b.stops = stops
+    b.at_w = -1.0
+}
+
+/// Takes over from an earlier version of the same block what still holds: all of it, or the
+/// measures of the whole lines both start with.
+fn Block.adopt(mut b: Block, move old: Block) {
+    b.scroll = old.scroll
+    if old.stops.len() != old.text.len() + 1u64 || b.role != old.role || b.maths.len() + old.maths.len() > 0u64 { return }
+    let most = std.num.min(b.text.len(), old.text.len())
+    let same = 0u64
+    let line = 0u64
+    let (r, q) = (0u64, 0u64)
+    while same < most && b.text.byte(same) == old.text.byte(same) {
+        while r < b.runs.len() && b.runs[r].end.to_u64() <= same { r += 1u64 }
+        while q < old.runs.len() && old.runs[q].end.to_u64() <= same { q += 1u64 }
+        if r >= b.runs.len() || q >= old.runs.len() || b.runs[r].flags != old.runs[q].flags { break }
+        same += 1u64
+        if b.text.byte(same - 1u64) == 10u8 { line = same }
+    }
+    if same == b.text.len() && same == old.text.len() {
+        b.stops = old.stops
+        b.lines = old.lines
+        b.h = old.h
+        b.wide = old.wide
+        b.at_w = if b.wrap == old.wrap { old.at_w } else { -1.0 }
+        return
+    }
+    if line == 0u64 { return }
+    old.stops.truncate(line)
+    b.stops = old.stops
 }
 
 /// Frees what layout measured, keeping the height.

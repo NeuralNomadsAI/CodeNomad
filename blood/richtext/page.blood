@@ -14,6 +14,7 @@ pub struct Table {
     h: f32 = 0.0
     wide: f32 = 0.0
     scroll: f32 = 0.0
+    at_w: f32 = -1.0
     /// Column and row edges, from the table's top left.
     xs: Vec<f32> = []
     ys: Vec<f32> = []
@@ -105,14 +106,21 @@ fn Page.layout_table(mut p: Page, t: u64, f: Fonts, s: Space, w: f32, y: f32) ->
     let top = y + p.tables[t].gap
     let left = p.tables[t].indent
     let room = std.f32.max(w - left, 40.0)
+    if p.tables[t].at_w == room {
+        // Only moved.
+        let dy = top - p.tables[t].y
+        if dy != 0.0 { for i in first..first + rows * cols { p.blocks[i].y += dy } }
+        p.tables[t].y = top
+        return top + p.tables[t].h
+    }
+    p.tables[t].at_w = room
     let pad = 2.0 * s.cell_x
     // What each column wants on one line, then a fair share for those that want too much.
     let widths: Vec<f32> = []
     for c in 0u64..cols {
         let most: f32 = 0.0
         for r in 0u64..rows {
-            p.blocks[first + r * cols + c].layout(f, 100000.0)
-            most = std.f32.max(most, p.blocks[first + r * cols + c].wide)
+            most = std.f32.max(most, p.blocks[first + r * cols + c].natural(f))
         }
         widths.push(std.f32.ceil(most) + 1.0 + pad)
     }
@@ -166,6 +174,7 @@ pub fn Page.rest(mut p: Page) {
     if p.at_w < 0.0 { return }
     p.at_w = -1.0
     for i in 0u64..p.blocks.len() { p.blocks[i].rest() }
+    for i in 0u64..p.tables.len() { p.tables[i].at_w = -1.0 }
 }
 
 /// How far block `i` is scrolled sideways.

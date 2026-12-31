@@ -1,0 +1,128 @@
+namespace cn.richtext
+
+/// One line a block: its place in the lists and quotations, its style runs, its text.
+fn shape(p: Page) -> str {
+    let out = ""
+    for b in p.blocks {
+        if out.len() > 0u64 { out.push("\n") }
+        if b.bars.len() > 0u64 { out.push("> ") }
+        if b.marker.len() > 0u64 { out.push(b.marker); out.push(" ") }
+        if b.table > 0u32 { out.push("| ") }
+        if b.panel { out.push("``` "); out.push(b.lang); out.push(" ") }
+        if b.rule { out.push("---"); continue }
+        if !(b.role is .Body || b.role is .Code) { out.push("${b.role} ") }
+        let from = 0u64
+        for r in b.runs {
+            let to = r.end.to_u64()
+            let s = b.text[from..to].clone().replace("\n", "/")
+            let f = r.flags
+            let mark = if f & ATOM != 0u8 { "$$" } else if f & INLINE_CODE != 0u8 { "`" } else if f & STRONG != 0u8 && f & EM != 0u8 { "***" }
+                else if f & STRONG != 0u8 { "**" } else if f & EM != 0u8 { "*" } else if f & STRIKE != 0u8 { "~~" } else { "" }
+            out.push("$mark$s$mark")
+            if r.link > 0u32 { out.push("(${b.links[r.link.to_u64() - 1u64]})") }
+            from = to
+        }
+    }
+    out
+}
+
+fn read(s: str) -> str { shape(markdown(s, Look { colors: false })) }
+
+fn same(got: str, want: str) needs { std.test.Asserts } {
+    if got != want { std.r#test.fail_msg("got:\n$got\nwant:\n$want") }
+}
+
+test "blocks keep their nesting, styles and links" {
+    same(read("# Title\none *two* **three** ***four*** ~~five~~ `six`\nnext [seven](a.md) <https://b.c>\n\n---"),
+        "Role.H1 Title\none *two* **three** ***four*** ~~five~~ `six`/next seven(a.md) https://b.c(https://b.c)\n---")
+    same(read("- a\n- b\n  1. c\n\n  d\n- [x] e\n- [ ] f\n\n> g\n> > h"), "• a\n• b\n1. c\nd\n[x] e\n[ ] f\n> g\n> h")
+    same(read("```rust,ignore\nfn a() {}\n\nlet b\n```\ntext"), "``` rust fn a() {}//let b\ntext")
+    same(read("| a | b |\n|---|--:|\n| `x \\| y` | 2 |\n| only |\n"), "| a\n| b\n| `x | y`\n| 2\n| only\n| ")
+}
+
+test "the HTML of chat answers styles text, and other tags stay as written" {
+    same(read("H<sub>2</sub>O<br>x<sup>2</sup> <b>bold</b> <kbd>Ctrl</kbd> <b>open <foo>"), "H₂O/x² **bold** `Ctrl` <b>open <foo>")
+}
+
+test "formulas are told from money, code and shell variables" {
+    same(read("a $$x_1^2$$ b \\(y\\) c $$$$z$$$$"), "a $$x_1^2$$ b $$y$$ c $$z$$")
+    same(read("$$5 and $$10.00, US$$ and `$$x$$` \\$$a$$ $$HOME/$$USER"), "$$5 and $$10.00, US$$ and `$$x$$` $$a$$ $$HOME/$$USER")
+    same(read("before\n$$$$\na = b\n- c\n$$$$\nafter"), "before\n$$a = b\n- c$$\nafter".replace("b\n-", "b/-"))
+    same(read("$$$$\nnot closed"), "$$$$/not closed")
+    same(read("```\n$$$$\nx\n$$$$\n```"), "```  $$$$/x/$$$$")
+    same(read("$$\\nosuch{$$"), "`\\nosuch{`")
+}
+
+const LONG: str = "# Title\n\nSome *text* here\nand [a link][ref] with $$x$$.\n\n- one\n- two\n\n  more\n\n```rust\nfn main() {\n    let x = 1;\n}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$$$\n\\frac{a}{b}\n$$$$\n\n> quoted\n> text\n\nend\n===\n\n[ref]: https://example.com\n\nlast"
+
+test "an answer that arrives in pieces ends as one read whole, whatever the pieces" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let whole = markdown(LONG)
+        let _ = whole.layout(f, Space {}, 200.0)
+        for step in [1u64, 3u64, 7u64, 50u64] {
+            let m = Markdown {}
+            let p = Page {}
+            let at = 0u64
+            while at < LONG.len() {
+                let to = std.num.min(at + step, LONG.len())
+                m.push(mut p, LONG[at..to])
+                let _ = p.layout(f, Space {}, 200.0)
+                at = to
+            }
+            m.finish(mut p)
+            let _ = p.layout(f, Space {}, 200.0)
+            same(shape(p), shape(whole))
+            assert p.h == whole.h && p.text() == whole.text()
+        }
+    }
+}
+
+test "what came before the last block is neither read nor measured again" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let m = Markdown {}
+        let p = Page {}
+        m.push(mut p, "first\n\nsecond\n\n```rust\nlet a = 1;\nlet b")
+        let _ = p.layout(f, Space {}, 200.0)
+        assert m.mark.blocks == 2u64 && p.blocks[0].stops.len() == 6u64
+        p.blocks[2].scroll = 7.0
+        m.push(mut p, " = 2;\n")
+        // The first line of the code keeps its measures, the changed one does not.
+        assert p.blocks[0].stops.len() == 6u64 && p.blocks[2].stops.len() == 11u64 && p.blocks[2].scroll == 7.0
+        let _ = p.layout(f, Space {}, 200.0)
+        let fresh = Block.plain(.Code, "let a = 1;\nlet b = 2;")
+        fresh.layout(f, 200.0)
+        assert p.blocks[2].stops == fresh.stops && p.blocks[2].lines.len() == 2u64
+    }
+}
+
+fn colored(p: Page) -> bool { p.blocks[0].runs.len() > 1u64 }
+
+test "code is coloured up to the size limits, live and settled" {
+    let code = "```rust\nlet a = \"text\";\n```\n"
+    assert colored(markdown(code))
+    let filler = "word ".repeat(2_100u64)
+    let m = Markdown {}
+    let p = Page {}
+    m.push(mut p, "$code$filler")
+    assert !colored(p)
+    m.finish(mut p)
+    assert colored(p)
+    assert !colored(markdown("$code${"word ".repeat(20_100u64)}", Look {}, 200_000u64))
+}
+
+test "a long text shows its start, and the rest on demand" {
+    let line = "0123456789\n"
+    let m = Markdown { limit: 105u64 }
+    let p = Page {}
+    m.push(mut p, line.repeat(20u64))
+    // Cut at the line end in the last tenth.
+    assert m.shown == 99u64 && m.hidden() == 121u64
+    m.push(mut p, "more")
+    assert m.shown == 99u64 && m.hidden() == 125u64
+    m.reveal(mut p)
+    m.finish(mut p)
+    assert m.hidden() == 0u64 && p.text().ends_with("more")
+    assert clip("é😀é", 2u64) == 2u64 && clip("é😀é", 3u64) == 6u64 && units("é😀é") == 4u64
+}
