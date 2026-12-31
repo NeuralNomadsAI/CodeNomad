@@ -1,0 +1,243 @@
+/// Saved remote CodeNomad servers (`remoteServers` of the host's state) and their routes.
+namespace cn.client.settings.servers
+
+const REVISION: str = "x-codenomad-server-profiles-revision"
+
+pub struct RemoteServerProfile {
+    pub id: str
+    pub name: str = ""
+    pub base_url: str
+    pub skip_tls_verify: bool = false
+    /// The lowercase hex SHA-256 of the paired certificate.
+    pub tls_pin: Option<str> = .None
+    pub ssh_host: Option<str> = .None
+    /// Members this client doesn't read, kept as saved.
+    pub extra: std.json.Value = .Null
+}
+
+@derive(Copy, Eq, Show)
+pub enum ServerError {
+    Required, Credentials, Invalid, SecretEntryForbidden, TlsError, PinMismatch, Auth, PairingExpired,
+    PairingLinkInvalid, PairingRateLimited, PairingUnavailable, PairingFull, InUse, Save, Conflict,
+    Unreachable, SshUnavailable, SshHostKey, SshAuth, Identity,
+}
+
+pub fn ServerError.error_key(e: ServerError) -> str {
+    match e {
+        .Required => "settings.servers.dialog.errorRequired",
+        .Credentials => "folderSelection.browseMenu.errorCredentials",
+        .Invalid => "folderSelection.browseMenu.errorInvalid",
+        .SecretEntryForbidden => "remoteBrowse.secretEntryForbidden",
+        .TlsError => "remoteBrowse.tlsError",
+        .PinMismatch => "remoteBrowse.tlsPinMismatch",
+        .Auth => "authRecovery.credentials",
+        .PairingExpired => "remoteBrowse.pairingExpired",
+        .PairingLinkInvalid => "remoteBrowse.pairingLinkInvalid",
+        .PairingRateLimited => "remoteBrowse.pairingRateLimited",
+        .PairingUnavailable => "remoteBrowse.pairingUnavailable",
+        .PairingFull => "remoteControl.approval.full",
+        .InUse => "remoteRestore.inUse",
+        .Save => "settings.preferenceSaveFailed",
+        .Conflict => "settings.servers.saveConflict",
+        .Unreachable => "remoteBrowse.unreachable",
+        .SshUnavailable => "rune.servers.sshUnavailable",
+        .SshHostKey => "rune.servers.sshHostKey",
+        .SshAuth => "rune.servers.sshAuth",
+        .Identity => "rune.servers.identityChanged",
+    }
+}
+
+pub fn ServerError.from_code(code: str) -> ServerError {
+    match code {
+        "save" => .Save,
+        "secret_entry_forbidden" => .SecretEntryForbidden,
+        "required" => .Required,
+        "credentials" => .Credentials,
+        "invalid" => .Invalid,
+        "tls_error" => .TlsError,
+        "tls_pin_mismatch" => .PinMismatch,
+        "auth" | "needs_credentials" => .Auth,
+        "pairing_expired" => .PairingExpired,
+        "pairing_link_invalid" => .PairingLinkInvalid,
+        "pairing_rate_limited" => .PairingRateLimited,
+        "pairing_unavailable" => .PairingUnavailable,
+        "approval_full" | "invitation_full" => .PairingFull,
+        "in_use" => .InUse,
+        "ssh_unavailable" => .SshUnavailable,
+        "ssh_host_key" => .SshHostKey,
+        "ssh_auth" => .SshAuth,
+        "unknown_server" => .Identity,
+        _ => .Unreachable,
+    }
+}
+
+pub fn same_destination(a: RemoteServerProfile, b: RemoteServerProfile) -> bool {
+    a.id == b.id && a.base_url == b.base_url && a.skip_tls_verify == b.skip_tls_verify
+        && a.tls_pin == b.tls_pin && a.ssh_host == b.ssh_host
+}
+
+/// `.None` when the member is present and not text.
+fn optional_text(v: std.json.Value, key: str) -> Option<Option<str>> {
+    if cn.client.apis.absent(v, key) { return .Some(.None) }
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    .Some(.Some(text))
+}
+
+fn profile_of(v: std.json.Value) -> Option<RemoteServerProfile> {
+    let .Object { keys, values } = v else { return .None }
+    let id = cn.client.apis.text_of(v, "id")?
+    let base_url = cn.client.apis.text_of(v, "baseUrl")?
+    if id.trim().is_empty() || base_url.trim().is_empty() { return .None }
+    let name: str = if v.get_view("name") is .Some(found) { found.as_str()? } else { "" }
+    let skip: bool = if v.get_view("skipTlsVerify") is .Some(found) { found.as_bool()? } else { false }
+    let pin = optional_text(v, "tlsPin")?
+    if pin is .Some(p) && !pin_shaped(p) { return .None }
+    let ssh: Option<str> = .None
+    if !cn.client.apis.absent(v, "ssh") {
+        let .Some(member) = v.get_view("ssh") else { return .None }
+        ssh = .Some(cn.client.apis.text_of(member, "host")?)
+    }
+    let extra = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        if key != "id" && key != "name" && key != "baseUrl" && key != "skipTlsVerify" && key != "tlsPin" && key != "ssh" {
+            extra.push(key, values[i].clone())
+        }
+    }
+    .Some(RemoteServerProfile {
+        id, name, base_url, skip_tls_verify: skip, tls_pin: pin, ssh_host: ssh, extra: extra.finish(),
+    })
+}
+
+/// The saved profiles of a state document; malformed rows are left out.
+pub fn parse_profiles(state: std.json.Value) -> Vec<RemoteServerProfile> {
+    let out: Vec<RemoteServerProfile> = []
+    let .Some(list) = state.get_view("remoteServers") else { return out }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(row) && profile_of(row.to_owned()) is .Some(profile) { out.push(profile) }
+    }
+    out
+}
+
+fn ssh_value(host: Option<str>) -> std.json.Value {
+    let .Some(name) = host else { return .Null }
+    cn.client.value.with(cn.client.value.object(), "host", cn.client.value.string(name))
+}
+
+pub fn RemoteServerProfile.to_json(p: RemoteServerProfile) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", cn.client.value.string(p.id))
+    if !p.name.is_empty() { out.push("name", cn.client.value.string(p.name)) }
+    out.push("baseUrl", cn.client.value.string(p.base_url))
+    out.push("skipTlsVerify", .Bool { value: p.skip_tls_verify })
+    if p.tls_pin is .Some(pin) { out.push("tlsPin", cn.client.value.string(pin)) }
+    if p.ssh_host.is_some() { out.push("ssh", ssh_value(p.ssh_host)) }
+    if p.extra is .Object { keys, values } {
+        for i in 0..keys.len() { out.push(keys[i].clone(), values[i].clone()) }
+    }
+    out.finish()
+}
+
+pub fn new_server_id() -> Option<str> needs { std.sys.Random } {
+    let made = try { cn.client.client_id()? }
+    let .Ok(raw) = made else { return .None }
+    let clean = ""
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if (std.text.is_ascii_alnum(c) || c == '-' || c == '_') && clean.len() < 48 { clean.push_byte(c) }
+    }
+    if clean.is_empty() { .None } else { .Some("srv-$clean") }
+}
+
+/// Adds a profile without replacing an existing identity.
+pub fn append_profile(mut profiles: Vec<RemoteServerProfile>, move profile: RemoteServerProfile) fails { ServerError } {
+    for saved in profiles { if saved.id == profile.id { fail .Conflict } }
+    profiles.push(profile)
+}
+
+fn local(b: cn.client.Backend, move r: cn.client.Request) -> cn.client.Request {
+    if cn.client.loopback_origin(b.base) is .Some(origin) { return r.header("Origin", origin) }
+    r
+}
+
+fn state_of(reply: cn.client.Reply) -> std.json.Value fails { ServerError } {
+    if !reply.is_ok() { fail .Save }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let .Ok(value) = parsed else { fail .Save }
+    let checked = try { cn.client.settings.Owner.State.validate(value)? }
+    if checked.is_err() { fail .Save }
+    value.clone()
+}
+
+/// Applies `mutate` to the latest saved list and writes it, only over the revision that was read.
+pub fn mutate_profiles(b: cn.client.Backend, mutate: (mut Vec<RemoteServerProfile>) -> std.Result<(), ServerError>)
+    -> std.json.Value needs { cn.client.Api } fails { ServerError }
+{
+    let owner = cn.client.settings.Owner.State
+    let limit = owner.document_limit()
+    let read = cn.client.get(owner.read_url(b.base)).header("Cache-Control", "no-store").max(limit)
+    let reply = cn.client.Api.send(b, read) catch { _ => fail ServerError.Save }
+    let revision = reply.headers.get(REVISION)
+    let profiles = parse_profiles(state_of(reply)?)
+    if mutate(mut profiles) is .Err(refusal) { fail refusal }
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for p in profiles { items.push(p.to_json()) }
+    let patch = cn.client.value.with(cn.client.value.object(), "remoteServers", .List { items })
+    let request = cn.client.patch(owner.url(b.base)).json(patch.encode()).max(limit)
+    if revision is .Some(seen) { request = request.header(REVISION, seen) }
+    let answer = cn.client.Api.send(b, request) catch { _ => fail ServerError.Save }
+    if answer.status == 409 { fail .Conflict }
+    state_of(answer)?
+}
+
+fn said(reply: cn.client.Reply) -> std.json.Value {
+    if (try std.json.Value.parse_bytes(reply.body)) is .Ok(v) { return v.clone() }
+    .Null
+}
+
+fn code_of(v: std.json.Value, first: str, then: str) -> Option<str> {
+    if cn.client.apis.text_of(v, first) is .Some(code) { .Some(code) } else { cn.client.apis.text_of(v, then) }
+}
+
+/// Asks the host whether a server answers at `base_url`; the address it settled on.
+pub fn probe_with_pin(b: cn.client.Backend, base_url: str, skip_tls_verify: bool, tls_pin: Option<str>) -> str
+    needs { cn.client.Api }
+    fails { ServerError }
+{
+    let body = std.json.object()
+    body.push("baseUrl", cn.client.value.string(base_url))
+    body.push("skipTlsVerify", .Bool { value: skip_tls_verify })
+    if tls_pin is .Some(pin) { body.push("tlsPin", cn.client.value.string(pin)) }
+    let r = local(b, cn.client.post("api/remote-servers/probe")).json(body.finish().encode())
+    let reply = cn.client.Api.send(b, r) catch { _ => fail ServerError.Unreachable }
+    let answer = said(reply)
+    if !reply.is_ok() || cn.client.apis.flag_of(answer, "ok") != .Some(true) {
+        fail ServerError.from_code(code_of(answer, "errorCode", "error") ?? "")
+    }
+    if cn.client.apis.words_of(answer, "normalizedUrl").is_some() { return cn.client.value.text(answer, "normalizedUrl") }
+    base_url.clone()
+}
+
+/// Makes the host drop what it keeps for a removed profile.
+pub fn forget(b: cn.client.Backend, id: str) needs { cn.client.Api } fails { ServerError } {
+    if !id_ok(id) { fail .Invalid }
+    let r = local(b, cn.client.post("api/remote-servers/$id/forget")).json("{}")
+    let reply = cn.client.Api.send(b, r) catch { _ => fail ServerError.Unreachable }
+    if reply.is_ok() { return () }
+    let fallback = if reply.status == 401 || reply.status == 403 { "auth" } else { "save" }
+    fail ServerError.from_code(code_of(said(reply), "error", "errorCode") ?? fallback)
+}
+
+pub fn list_ssh_hosts(b: cn.client.Backend) -> Vec<str> needs { cn.client.Api } {
+    let out: Vec<str> = []
+    let found = try { cn.client.ask_json(b, local(b, cn.client.get("api/remote-servers/ssh-hosts")))? }
+    let .Ok(value) = found else { return out }
+    let .Some(hosts) = value.get_view("hosts") else { return out }
+    if hosts.is_array() {
+        for i in 0..hosts.len() {
+            if hosts.at_view(i) is .Some(host) && host.as_str() is .Some(name) { out.push(name) }
+        }
+    }
+    out
+}

@@ -1,0 +1,143 @@
+namespace cn.client.settings.servers
+
+priv fn json(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(v) = parsed else { return .Null }
+    v.clone()
+}
+
+priv fn saved(id: str, name: str, base_url: str) -> RemoteServerProfile {
+    RemoteServerProfile { id: id.clone(), name: name.clone(), base_url: base_url.clone() }
+}
+
+priv fn described(link: Option<CodeNomadLink>) -> str {
+    let .Some(found) = link else { return "" }
+    match found {
+        .Address { base_url } => base_url.clone(),
+        .Pairing { base_url, entry_url, .. } => "$base_url $entry_url",
+    }
+}
+
+test "a link is an address, a pairing or nothing" {
+    let pin = "f1".repeat(32)
+    let pinned_entry = "https://100.64.1.2:9898/remote-pair#one-use&tlsPin=$pin"
+    let cases: [(str, str); 8] = [
+        ("https://remote.example.com:9899/", "https://remote.example.com:9899"),
+        ("https://remote.example.com/remote-pair#code=abc123",
+            "https://remote.example.com https://remote.example.com/remote-pair#abc123"),
+        ("https://remote.example.com/remote-pair?code=xyz789",
+            "https://remote.example.com https://remote.example.com/remote-pair#xyz789"),
+        ("https://remote.example.com/remote-pair", ""),
+        ("https://remote.example.com/#frag", ""),
+        ("https://user@remote.example.com", ""),
+        ("ftp://remote.example.com", ""),
+        ("https://remote.example.com/remote-pair#code&tlsPin=nothex", ""),
+    ]
+    for case in cases { assert described(classify_link(case.0)) == case.1 }
+    assert described(classify_link(pinned_entry)) == "https://100.64.1.2:9898 $pinned_entry"
+    assert carries_credentials("https://user:pass@example.com") && !carries_credentials("https://example.com/@path")
+    assert id_ok("srv-abc_123") && !id_ok("../evil") && !id_ok("a?b=c")
+    assert ServerError.from_code("pairing_link_invalid").error_key() == "remoteBrowse.pairingLinkInvalid"
+    assert ServerError.from_code("pairing_expired").error_key() == "remoteBrowse.pairingExpired"
+}
+
+test "saved profiles keep what they hold, without the pairing code, and drop broken rows" {
+    let state = json(r#"{"remoteServers":[
+        {"id":"srv-1","name":"Studio","baseUrl":"https://studio.local:9899","skipTlsVerify":true,"lastConnectedAt":"2026-11-29T03:00:00.000Z"},
+        {"id":"","name":"Bad","baseUrl":"https://bad.local"},
+        {"id":"srv-3","baseUrl":"https://bad.local","tlsPin":"invalid"},
+        {"id":"srv-2","name":"SSH","baseUrl":"http://127.0.0.1:9899","ssh":{"host":"studio"}}]}"#)
+    let profiles = parse_profiles(state)
+    assert profiles.len() == 2 && profiles[0].skip_tls_verify && profiles[1].ssh_host == .Some("studio")
+    assert profiles[0].to_json().encode() == r#"{"id":"srv-1","name":"Studio","baseUrl":"https://studio.local:9899","skipTlsVerify":true,"lastConnectedAt":"2026-11-29T03:00:00.000Z"}"#
+    let pinned_profile = RemoteServerProfile { id: "p", base_url: "https://a", tls_pin: .Some("f1".repeat(32)) }
+    let unpinned = RemoteServerProfile { id: "p", base_url: "https://a" }
+    assert !same_destination(pinned_profile, unpinned) && same_destination(unpinned, unpinned)
+}
+
+test "ssh destinations and displayed names" {
+    let hosts: [(str, bool); 9] = [
+        ("dev.example.com", true), ("user@10.0.0.1", true), ("ssh://user@[::1]:22", true), ("fe80::1", true),
+        ("", false), ("-bad-flag", false), ("host with spaces", false), ("ssh://host:0", false), ("a@b@c", false),
+    ]
+    for case in hosts { assert valid_ssh_host(case.0) == case.1 }
+    let alone: Vec<RemoteServerProfile> = [saved("a", "mybox.local:9899", "https://mybox.local:9899")]
+    assert display_name(alone[0], alone) == "mybox.local"
+    let both: Vec<RemoteServerProfile> = [saved("a", "mybox.local:9899", "https://mybox.local:9899"), saved("b", "", "https://mybox.local:9900")]
+    assert display_name(both[0], both) == "mybox.local:9899"
+}
+
+priv fn meta(id: str, status: u16, body: str) -> http.StubRoute {
+    http.StubRoute.text(.Get, .Exact("/api/backends/$id/api/meta"), status, body)
+}
+
+test "admission checks the contract and the proof, and the relayed calls carry them" {
+    let proof = "a".repeat(43)
+    let h = http.ClientHeaders.new()
+    h.set("X-CodeNomad-Backend-Authority", proof)?
+    let h2 = h.clone()
+    let good = r#"{"serverId":"server-a","apiContract":1,"capabilities":["opencode-admin"]}"#
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("/api/backends/a/api/meta"), 200, move h, std.bytes.of_str(good)))
+        .with_route(http.StubRoute.ok(.Get, .Exact("/api/backends/old/api/meta"), 200, move h2,
+            std.bytes.of_str(r#"{"serverId":"server-a","apiContract":2}"#)))
+        .with_route(meta("noproof", 200, good))
+        .with_route(meta("auth", 401, "{}"))
+        .with_route(meta("unknown", 404, "{}"))
+        .with_route(meta("upgrade", 426, "{}"))
+        .with_route(meta("down", 503, "{}"))
+        .with_route(meta("pin", 502, r#"{"error":"tls_pin_mismatch"}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/backends/a/api/opencode/update"), 200, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let host = cn.client.Api.open("http://127.0.0.1:4000")?
+        let admitted = admit_profile(host, saved("a", "Buildbox", "http://buildbox.test"))?
+        assert admitted.server_id == "server-a" && admitted.capabilities == ["opencode-admin"]
+        let _ = cn.client.ask(admitted.backend, cn.client.get("api/opencode/update"))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-codenomad-backend-authority") == .Some("bootstrap")
+        assert sent[0].headers.get("Origin") == .Some("http://127.0.0.1:4000")
+        assert sent[1].url == "http://127.0.0.1:4000/api/backends/a/api/opencode/update"
+        assert sent[1].headers.get("x-codenomad-backend-authority") == .Some(proof.clone())
+        assert sent[1].headers.get("Origin") == .Some("http://127.0.0.1:4000")
+        let cases: [(str, RemoteAdmissionError); 7] = [
+            ("auth", .Unauthorized), ("unknown", .Refused), ("upgrade", .Refused), ("noproof", .Refused),
+            ("old", .Refused), ("down", .Unreachable), ("pin", .PinMismatch),
+        ]
+        for case in cases {
+            let got = try { let _ = admit_profile(host, saved(case.0, "", "http://x"))? }
+            assert match got { .Err(e) => e == case.1, _ => false }
+        }
+    }
+}
+
+test "only the relay's own failures count against a relayed server" {
+    let cases: [(u16, str, bool, Option<RemoteAdmissionError>); 12] = [
+        (401, "null", false, .Some(.Unauthorized)), (404, "null", false, .Some(.Refused)),
+        (426, "null", false, .Some(.Refused)), (403, "null", false, .Some(.Unreachable)),
+        (500, "null", false, .None), (503, "null", false, .None),
+        (502, r#"{"error":"unreachable"}"#, false, .Some(.Unreachable)),
+        (502, r#"{"error":"ssh_auth"}"#, false, .Some(.Unreachable)),
+        (502, r#"{"error":"service_activation_failed"}"#, false, .None),
+        (502, r#"{"success":false,"error":"upgrade_failed"}"#, false, .None),
+        (502, "null", true, .Some(.Unreachable)), (302, "null", false, .None),
+    ]
+    for case in cases { assert relay_response_failure(case.0, json(case.1), case.2) == case.3 }
+}
+
+test "the saved list is written over the revision read, and a change elsewhere is a conflict" {
+    let h = http.ClientHeaders.new()
+    h.set("x-codenomad-server-profiles-revision", "r1")?
+    let state = r#"{"remoteServers":[{"id":"a","baseUrl":"https://a"}]}"#
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get, .Exact("/api/storage/state/ui"), 200, move h, std.bytes.of_str(state)))
+        .with_route(http.StubRoute.text(.Patch, .Exact("/api/storage/state/ui"), 409, "{}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let twice = try { let _ = mutate_profiles(b, { mut p => try { append_profile(mut p, saved("a", "", "https://b"))? } })? }
+        assert twice is .Err(.Conflict) && http.ClientStubCtrl.requests().len() == 1
+        let added = try { let _ = mutate_profiles(b, { mut p => try { append_profile(mut p, saved("b", "", "https://b"))? } })? }
+        assert added is .Err(.Conflict)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3 && sent[2].headers.get("x-codenomad-server-profiles-revision") == .Some("r1")
+    }
+}

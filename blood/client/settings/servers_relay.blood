@@ -1,0 +1,171 @@
+/// A saved server reached through the local host: admission, pairing and what its relay refuses.
+namespace cn.client.settings.servers
+
+const PROOF_HEADER: str = "x-codenomad-backend-authority"
+const ADMISSION_TIMEOUT_MS: u64 = 46_000
+
+@derive(Copy, Eq, Show)
+pub enum RemoteAdmissionError { Refused, Unauthorized, Unreachable, PinMismatch }
+
+/// A relayed backend and what its server said of itself.
+pub struct Admitted {
+    pub backend: cn.client.Backend
+    pub server_id: str
+    pub capabilities: Vec<str>
+    pub platform: Option<str>
+}
+
+fn proof_shaped(value: str) -> bool {
+    if value.len() != 43 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+fn relayed(host: cn.client.Backend, id: str, proof: str) -> cn.client.Backend needs { std.sys.Random } fails { cn.client.Error } {
+    let base = "${host.base}api/backends/$id/"
+    cn.client.Backend {
+        conn: host.conn,
+        relay: .Some(cn.client.Relay { base: base.clone(), proof: proof.clone() }),
+        base,
+        client_id: cn.client.client_id()?,
+    }
+}
+
+/// Admits a saved server through `api/backends/{id}/api/meta`, checking the contract, the server's
+/// identity and the relay's proof.
+pub fn admit_profile(host: cn.client.Backend, profile: RemoteServerProfile) -> Admitted
+    needs { cn.client.Api, std.sys.Random }
+    fails { RemoteAdmissionError }
+{
+    if !id_ok(profile.id) { fail .Refused }
+    let r = local(host, cn.client.get("api/backends/${profile.id}/api/meta"))
+        .header(PROOF_HEADER, "bootstrap").header("Cache-Control", "no-store").timeout(ADMISSION_TIMEOUT_MS)
+    let reply = cn.client.Api.send(host, r) catch { _ => fail RemoteAdmissionError.Unreachable }
+    if reply.status == 404 || reply.status == 426 { fail .Refused }
+    if reply.status == 401 { fail .Unauthorized }
+    if !reply.is_ok() {
+        if reply.status == 502 && profile_failure(reply) == .PinMismatch { fail .PinMismatch }
+        fail .Unreachable
+    }
+    let proofs = reply.headers.get_all(PROOF_HEADER)
+    if proofs.len() != 1 || !proof_shaped(proofs[0]) { fail .Refused }
+    let meta = said(reply)
+    let server_id = cn.client.apis.text_of(meta, "serverId") ?? ""
+    if cn.client.apis.num_of(meta, "apiContract") != .Some(1) || server_id.trim().is_empty()
+        || !cn.client.within_utf16_units(server_id, 512) || cn.client.apis.has_control(server_id) {
+        fail .Refused
+    }
+    let capabilities: Vec<str> = []
+    if meta.get_view("capabilities") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(name) { capabilities.push(name) }
+        }
+    }
+    let platform: Option<str> = if cn.client.str_at(meta, "system.platform") is .Some(p) { .Some(p.to_owned()) } else { .None }
+    let backend = relayed(host, profile.id, proofs[0]) catch { _ => fail RemoteAdmissionError.Unreachable }
+    Admitted { backend, server_id, capabilities, platform }
+}
+
+fn profile_failure(reply: cn.client.Reply) -> ServerError {
+    if reply.body.len() > 4096 { return .Unreachable }
+    ServerError.from_code(cn.client.apis.text_of(said(reply), "error") ?? "")
+}
+
+fn expected_destination(profile: RemoteServerProfile) -> std.json.Value {
+    let out = std.json.object()
+    out.push("baseUrl", cn.client.value.string(profile.base_url))
+    out.push("skipTlsVerify", .Bool { value: profile.skip_tls_verify })
+    out.push("ssh", ssh_value(profile.ssh_host))
+    if profile.tls_pin is .Some(pin) { out.push("tlsPin", cn.client.value.string(pin)) }
+    out.finish()
+}
+
+fn connect(host: cn.client.Backend, id: str, body: std.json.Value) -> cn.client.Reply
+    needs { cn.client.Api }
+    fails { ServerError }
+{
+    let r = local(host, cn.client.post("api/remote-servers/$id/connect")).timeout(ADMISSION_TIMEOUT_MS).json(body.encode())
+    let reply = cn.client.Api.send(host, r) catch { _ => fail ServerError.Unreachable }
+    if !reply.is_ok() { fail profile_failure(reply) }
+    reply
+}
+
+/// Signs in to a saved server through the host and returns the relayed backend.
+pub fn open_profile(host: cn.client.Backend, profile: RemoteServerProfile, login: Option<(str, str)>,
+    pairing: Option<str>, expected_server: Option<str>) -> cn.client.Backend
+    needs { cn.client.Api, std.sys.Random }
+    fails { ServerError }
+{
+    if !id_ok(profile.id) { fail .Invalid }
+    let body = cn.client.value.with(cn.client.value.object(), "expected", expected_destination(profile))
+    if login is .Some((username, password)) {
+        cn.client.value.set(mut body, "username", cn.client.value.string(username))
+        cn.client.value.set(mut body, "password", cn.client.value.string(password))
+    }
+    if pairing is .Some(link) { cn.client.value.set(mut body, "pairingLink", cn.client.value.string(link)) }
+    if expected_server is .Some(server) { cn.client.value.set(mut body, "expectedServerId", cn.client.value.string(server)) }
+    let reply = connect(host, profile.id, body)?
+    let proof = reply.headers.get(PROOF_HEADER) ?? ""
+    if !proof_shaped(proof) { fail .Unreachable }
+    relayed(host, profile.id, proof) catch { _ => fail ServerError.Unreachable }
+}
+
+/// Saves or retargets through a pairing exchange; the link supplies the candidate TLS policy.
+/// `auto_name` lets the host replace a name made from the address with the server's own.
+pub fn save_paired_profile(host: cn.client.Backend, original: Option<RemoteServerProfile>, draft: RemoteServerProfile,
+    link: str, auto_name: bool) needs { cn.client.Api } fails { ServerError }
+{
+    if !id_ok(draft.id) || original is .Some(o) && o.id != draft.id { fail .Invalid }
+    let renamed = if original is .Some(o) { o.name != draft.name } else { true }
+    let staged = std.json.object()
+    staged.push("name", if renamed { cn.client.value.string(draft.name) } else { .Null })
+    staged.push("baseUrl", cn.client.value.string(draft.base_url))
+    staged.push("ssh", ssh_value(draft.ssh_host))
+    if auto_name { staged.push("autoName", .Bool { value: true }) }
+    let body = std.json.object()
+    body.push("expected", if original is .Some(o) { expected_destination(o) } else { .Null })
+    body.push("pairingLink", cn.client.value.string(link))
+    body.push("stagedProfile", staged.finish())
+    let _ = connect(host, draft.id, body.finish())?
+}
+
+/// What a status from a relayed request says about the relay itself. A `502` is the relay's only
+/// with one of its codes: OpenCode routes answer `502` while the server stays healthy.
+pub fn relay_response_failure(status: u16, body: std.json.Value, any_502: bool) -> Option<RemoteAdmissionError> {
+    match status {
+        401 => .Some(.Unauthorized),
+        404 | 426 => .Some(.Refused),
+        403 => .Some(.Unreachable),
+        502 => {
+            let code = cn.client.apis.text_of(body, "error") ?? ""
+            if code == "tls_pin_mismatch" { return .Some(.PinMismatch) }
+            let relay = code == "unreachable" || code == "tls_error" || code == "ssh_unavailable"
+                || code == "ssh_host_key" || code == "ssh_auth"
+            if relay || any_502 { .Some(.Unreachable) } else { .None }
+        }
+        _ => .None,
+    }
+}
+
+pub fn relay_status_failure(status: u16) -> Option<RemoteAdmissionError> { relay_response_failure(status, .Null, false) }
+
+/// Requires a 2xx answer, telling a relay failure apart from the server's own refusal.
+pub fn check_relayed_response(b: cn.client.Backend, move reply: cn.client.Reply, any_502: bool) -> cn.client.Reply
+    fails { RemoteAdmissionError, cn.client.Error }
+{
+    if reply.is_ok() { return reply }
+    if b.relay.is_some() {
+        let body: std.json.Value = if reply.status == 502 && reply.body.len() <= 4096 { said(reply) } else { .Null }
+        if relay_response_failure(reply.status, body, any_502) is .Some(failure) { fail failure }
+    }
+    reply.ok()?
+}
+
+/// The relay failure behind the error of a relayed request.
+pub fn relay_error(e: cn.client.Error) -> Option<RemoteAdmissionError> {
+    if e is .PinMismatch { return .Some(.PinMismatch) }
+    relay_status_failure(e.status())
+}

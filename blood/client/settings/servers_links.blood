@@ -1,0 +1,167 @@
+/// What a typed or pasted server address is, and how a saved server is named.
+namespace cn.client.settings.servers
+
+const PIN_SEPARATOR: str = "&tlsPin="
+
+pub enum CodeNomadLink {
+    Pairing { base_url: str, entry_url: str, tls_pin: Option<str> },
+    Address { base_url: str },
+}
+
+pub fn carries_credentials(value: str) -> bool {
+    let parts = value.trim().split("://")
+    if parts.len() < 2 || parts[0].is_empty() { return false }
+    let scheme = parts[0].clone()
+    for i in 0..scheme.len() {
+        let c = scheme.byte(i)
+        if !(std.text.is_ascii_alpha(c) || i > 0 && (std.text.is_ascii_digit(c) || c == '+' || c == '-' || c == '.')) {
+            return false
+        }
+    }
+    let rest = parts[1].clone()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' { break }
+        if c == '@' { return true }
+    }
+    false
+}
+
+fn pairing_code(url: std.url.Url) -> Option<str> {
+    if url.fragment is .Some(fragment) {
+        for pair in fragment.split("&") {
+            if pair.starts_with("code=") && pair.len() > 5 { return .Some(pair[5..].clone()) }
+        }
+        if !fragment.is_empty() && !fragment.contains("=") && !fragment.contains("&") { return .Some(fragment.clone()) }
+    }
+    let .Some(query) = url.query else { return .None }
+    let found: Option<str> = try std.url.query_param(query, "code")
+    let code = found?
+    if code.is_empty() { .None } else { .Some(code) }
+}
+
+pub fn id_ok(id: str) -> bool { id.len() <= 64 && cn.client.apis.valid_id(id) }
+
+fn pin_shaped(pin: str) -> bool { pin.len() == 64 && std.enc.is_lower_hex(pin) }
+
+/// The code and pin of an HTTPS pairing link that pins its certificate; a malformed pin never
+/// becomes an unpinned link.
+fn pinned(text: str, scheme: str) -> Option<(str, str)> {
+    if scheme != "https" { return .None }
+    for c in text.chars() {
+        let code: u32 = c
+        if code < 32 || (code >= 127 && code < 160) || code == 92 { return .None }
+    }
+    let hash = text.split("#")
+    if hash.len() != 2 { return .None }
+    let parts = hash[1].trim().split(PIN_SEPARATOR)
+    if parts.len() != 2 || !pin_shaped(parts[1]) { return .None }
+    let code = parts[0].clone()
+    if code.is_empty() || !cn.client.within_utf16_units(code, 256) || code.contains("&") || code.contains("=") { return .None }
+    for c in code.chars() {
+        let point: u32 = c
+        if point <= 32 || point == 160 || point == 12288 { return .None }
+    }
+    .Some((code, parts[1].clone()))
+}
+
+pub fn classify_link(input: str) -> Option<CodeNomadLink> {
+    let text = input.trim().clone()
+    if carries_credentials(text) { return .None }
+    let parsed = try std.url.parse(text)
+    let .Ok(url) = parsed else { return .None }
+    if (url.scheme != "http" && url.scheme != "https") || !url.userinfo.is_empty() || url.host.is_empty() { return .None }
+    let base_url = url.origin()
+    let pinned_link = if url.fragment is .Some(f) { f.contains(PIN_SEPARATOR) } else { false }
+    if url.path == "/remote-pair" {
+        if pinned_link {
+            let (code, pin) = pinned(text, url.scheme)?
+            let entry_url = "$base_url/remote-pair#$code$PIN_SEPARATOR$pin"
+            return .Some(.Pairing { base_url, entry_url, tls_pin: .Some(pin) })
+        }
+        let code = pairing_code(url)?
+        let entry_url = "$base_url/remote-pair#$code"
+        return .Some(.Pairing { base_url, entry_url, tls_pin: .None })
+    }
+    if url.fragment.is_some() { return .None }
+    .Some(.Address { base_url })
+}
+
+/// The relay's destination grammar (previews/ssh.rs), so an offline save is refused here too.
+pub fn valid_ssh_host(value: str) -> bool {
+    if value.len() > 255 { return false }
+    let uri = value.starts_with("ssh://")
+    let host = if uri { value[6..].clone() } else { value.clone() }
+    let at = host.split("@")
+    if at.len() > 1 {
+        if !token(at[0], "_.-+") { return false }
+        host = std.text.join([at[i].clone() for i in 1..at.len()], "@")
+    }
+    if uri && !host.ends_with("]") {
+        let parts = host.split(":")
+        if parts.len() > 1 {
+            let port = parts[parts.len() - 1].clone()
+            let number: Option<u16> = try std.num.parse_u16(port)
+            let positive = if number is .Some(n) { n > 0 } else { false }
+            if !positive || !std.text.is_ascii_digit(port.byte(0)) { return false }
+            host = host[..host.len() - port.len() - 1].clone()
+        }
+    }
+    if host.starts_with("[") && host.ends_with("]") { return ipv6(host[1..host.len() - 1].clone()) }
+    token(host, "_.-") || !uri && ipv6(host)
+}
+
+fn ipv6(text: str) -> bool {
+    let parsed = try std.sys.Ipv6Addr.parse(text)
+    parsed is .Ok(_)
+}
+
+fn token(value: str, extra: str) -> bool {
+    if value.is_empty() || value.starts_with("-") { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && !(c < 128 && extra.contains(value[i..i + 1].clone())) { return false }
+    }
+    true
+}
+
+/// `(host, host:port, origin, href)` of an address.
+fn spellings(address: str) -> Option<(str, str, str, str)> {
+    let parsed = try std.url.parse(address)
+    let .Ok(url) = parsed else { return .None }
+    if url.host.is_empty() { return .None }
+    let origin = url.origin()
+    let parts = origin.split("://")
+    let host_port: str = if parts.len() == 2 { parts[1].clone() } else { url.host.clone() }
+    .Some((url.host.clone(), host_port, origin, url.href()))
+}
+
+pub fn link_default_name(base_url: str) -> str {
+    if spellings(base_url) is .Some((_, host_port, _, _)) { host_port.clone() } else { base_url.clone() }
+}
+
+fn unslashed(text: str) -> str {
+    let out = text.clone()
+    while out.ends_with("/") { out = out[..out.len() - 1].clone() }
+    out
+}
+
+/// A profile named after its address shows the host, with the port only when another saved
+/// server shares it.
+pub fn display_name(profile: RemoteServerProfile, all: Vec<RemoteServerProfile>) -> str {
+    let name = profile.name.trim().clone()
+    if spellings(profile.base_url) is .Some((host, host_port, origin, href)) {
+        let trimmed = unslashed(name)
+        if name.is_empty() || trimmed == host_port || trimmed == origin || trimmed == unslashed(href)
+            || trimmed == unslashed(profile.base_url.trim()) {
+            for other in all {
+                if other.id != profile.id && other.base_url != profile.base_url
+                    && spellings(other.base_url) is .Some((theirs, _, _, _)) && theirs == host {
+                    return host_port.clone()
+                }
+            }
+            return host.clone()
+        }
+    }
+    if !name.is_empty() { name } else { profile.base_url.clone() }
+}
