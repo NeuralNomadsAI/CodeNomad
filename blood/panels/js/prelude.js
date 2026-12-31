@@ -91,7 +91,7 @@ ui.virtualList = (p) => {
   const count = Number(p.count);
   if (!(count >= 0 && count <= 1e6)) throw new Error("ui.virtualList count must be 0..1000000");
   if (typeof renderRow !== "function") throw new Error("ui.virtualList needs renderRow");
-  const key = String(p.key ?? `list:${lists++}`), [a, b] = ranges[key] ?? [0, 40], rows = [];
+  const key = String(p.key ?? `list:${lists++}`), [a, b] = ranges[key] ?? [0, 1000], rows = [];
   for (let i = Math.max(0, Math.min(a, count - 1)); i < Math.min(b, count); i++) {
     const id = String(rowKey ? rowKey(i) : i);
     rows.push(new Node("item", { key: id, index: i }, rowVersions

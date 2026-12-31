@@ -1,0 +1,124 @@
+namespace cn.panels
+
+struct Screen { tree: Vec<Node>, painter: Painter<Fire>, heard: Vec<Fire> = [] }
+
+priv fn screen_draw(s: Screen, mut v: ui.View<Fire>) { v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.tree, mut v) } }
+priv fn screen_on(mut s: Screen, move f: Fire, move cmds: ui.Cmds<Fire>) -> ui.Cmds<Fire> { s.heard.push(move f); cmds }
+
+priv fn screen(p: Panel, permissions: [Permission]) -> Screen {
+    let theme = cn.theme.Theme.built_in("mist", true, false, false, .En)
+    Screen { tree: p.tree.clone(), painter: Painter<Fire> { theme, permissions: permissions.to_vec(), send: { move f => f } } }
+}
+
+priv fn show(s: Screen, mut w: ui.Scene<Fire>, mut sh: ui.FakeShell) {
+    for _ in 0..2 {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen_draw)
+    }
+}
+
+/// Sends one input, runs what it fired in the panel, and draws again.
+priv fn input(mut p: Panel, mut s: Screen, mut w: ui.Scene<Fire>, mut sh: ui.FakeShell, e: ui.Input) needs { QuickJs } {
+    w.input_with(mut s, e, screen_draw, screen_on)
+    for f in std.mem.take(mut s.heard) { p.fire(f) }
+    if p.render() { s.tree = p.tree.clone() }
+    show(s, mut w, mut sh)
+}
+
+test "the example panel is drawn inside its width, and its sections fold when pressed" {
+    provide { std.sys.Host, QuickJs } {
+        let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
+        let held: Vec<Permission> = [.SessionContext, .PanelClipboard, .PanelLinks]
+        let p = start(source, held)?
+        defer p.close()
+        assert p.render()
+        let s = screen(p, held)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Fire>(2048, 360.0, 640.0)
+        w.prefer(.Instant)
+        show(s, mut w, mut sh)
+        let root = ui.key("panel").child("0")
+        let body = root.child("1")
+        let (.Some(all), .Some(first), .Some(second)) = (w.rect_of(root), w.rect_of(body.child("0")), w.rect_of(body.child("1"))) else { assert false; return }
+        assert all.w == 360.0 && all.h == 640.0
+        assert first.w == 340.0 && first.h > 60.0 && second.y >= first.y + first.h
+        input(mut p, mut s, mut w, mut sh, .Activate { id: body.child("0").child("head") })
+        let .Some(folded) = w.rect_of(body.child("0")) else { assert false; return }
+        assert folded.h < 40.0 && p.error() is .None
+    }
+}
+
+test "buttons, choices and fields tell the script what the user did" {
+    provide { QuickJs } {
+        let p = start(r#"
+            const ui = require("@rune/ui");
+            const heard = [];
+            let value = "";
+            module.exports = {
+                heard: () => heard.join(),
+                render: () => ui.col([
+                    ui.button("Go", { onPress() { heard.push("go"); } }),
+                    ui.button("Off", { disabled: true, onPress() { heard.push("off"); } }),
+                    ui.choice({ label: "Kind", options: ["a", "b"], selected: 0, onChange(e) { heard.push("choice" + e.index); } }),
+                    ui.field({ key: "f", label: "Name", value, onChange(e) { value = e.text; heard.push(value); } }),
+                ]),
+            };
+        "#, [.SessionContext])?
+        defer p.close()
+        assert p.render()
+        let s = screen(p, [.SessionContext])
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Fire>(1024, 360.0, 640.0)
+        w.prefer(.Instant)
+        show(s, mut w, mut sh)
+        let root = ui.key("panel").child("0")
+        for id in [root.child("0"), root.child("1"), root.child("2").index(1)] { input(mut p, mut s, mut w, mut sh, .Activate { id }) }
+        input(mut p, mut s, mut w, mut sh, .Focus { id: root.child("f") })
+        for c in ["H", "i"] { input(mut p, mut s, mut w, mut sh, .Commit { text: c.clone() }) }
+        assert said(mut p, "heard")? == "go,choice1,H,Hi"
+    }
+}
+
+test "a viewport is drawn, dragged and pressed only with its permission" {
+    provide { QuickJs } {
+        let source = r#"
+            const ui = require("@rune/ui");
+            const heard = [];
+            module.exports = {
+                heard: () => heard.join("|"),
+                render: () => ui.viewport ? ui.viewport({ integration: "usd", aspect: 2,
+                    onPress(e) { heard.push(`press:${e.x.toFixed(2)},${e.y.toFixed(2)}`); },
+                    onDrag(e) { heard.push(`${e.phase}:${Math.round(e.dx)},${Math.round(e.dy)}`); },
+                    onZoom(e) { heard.push(e.factor > 1 ? "in" : "out"); } }, [ui.text("Waiting")]) : null,
+            };
+        "#
+        let held: Vec<Permission> = [.SessionContext, .IntegrationViewport]
+        let p = start(source, held)?
+        defer p.close()
+        assert p.render()
+        let s = screen(p, held)
+        s.painter.pictures = [Picture { key: "usd", image: ui.ImageId.none(), w: 4.0, h: 4.0 }]
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Fire>(1024, 200.0, 200.0)
+        w.prefer(.Instant)
+        show(s, mut w, mut sh)
+        let image = ui.key("panel").child("0").child("image")
+        assert w.rect_of(image) is .Some(r) && r.w == 200.0 && r.h == 100.0
+        for e in [ui.Input.Move { x: 100.0, y: 50.0 }, .Down { x: 100.0, y: 50.0 }, .Up { x: 100.0, y: 50.0 }, .Down { x: 40.0, y: 40.0 }, .Move { x: 60.0, y: 30.0 }, .Up { x: 60.0, y: 30.0 }, .Wheel { x: 100.0, y: 50.0, dy: -40.0 }] {
+            input(mut p, mut s, mut w, mut sh, e)
+        }
+        let heard = said(mut p, "heard")?
+        assert heard.contains("press:0.50,0.50") && heard.contains("move:20,-10") && heard.contains("in")
+        // A tree is data: one that names a viewport without the permission shows nothing.
+        s.painter.permissions = [.SessionContext]
+        show(s, mut w, mut sh)
+        assert w.rect_of(image) is .None
+    }
+}
+
+test "colours are the theme's roles or a hexadecimal value" {
+    let c = cn.theme.Theme.built_in("mist", true, false, false, .En).c
+    assert color(c, "muted") == .Some(c.text_muted) && color(c, "nope") is .None
+    assert color(c, "#f00") == color(c, "#FF0000") && color(c, "#ff000080") != color(c, "#ff0000")
+    assert color(c, "#12") is .None && color(c, "#ggg") is .None
+}

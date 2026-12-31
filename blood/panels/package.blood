@@ -3,6 +3,10 @@ Package {
     name: "cn.panels"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "cn.theme", source: .Path { path: "../theme" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
     ffi: Ffi {
         symbols: ["cn_js_*"]
         common: Link {

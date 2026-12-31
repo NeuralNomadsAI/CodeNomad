@@ -1,0 +1,75 @@
+/// `preview FOLDER OUT.png [WIDTH HEIGHT] [light]`: runs the panel of a folder with the answers of its `preview.json`
+/// (`{ "context": {...}, "calls": { "space.name": answer } }`) and draws it to a picture.
+namespace cn.panels.preview
+
+struct Shown { tree: Vec<cn.panels.Node>, painter: cn.panels.Painter<cn.panels.Fire> }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, cn.panels.QuickJs } {
+        let .Some(folder) = std.sys.Env.arg(0) else { std.sys.Stdio.eprintln("preview FOLDER OUT.png [WIDTH HEIGHT] [light]"); return 2 }
+        let w = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 360
+        let h = std.num.parse_u64(std.sys.Env.arg(3) ?? "") ?? 640
+        let done = try draw(folder, std.sys.Env.arg(1) ?? "panel.png", w.to_f32(), h.to_f32(), std.sys.Env.arg(4) != .Some("light"))
+        match done { .Ok(_) => 0, .Err(e) => { std.sys.Stdio.eprintln(e.message); 1 } }
+    }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { cn.panels.Broken } {
+    std.sys.Fs.read_text(path) catch { _ => fail cn.panels.Broken { message: "cannot read $path" } }
+}
+
+priv fn json(path: str) -> std.json.Value needs { std.sys.Fs } fails { cn.panels.Broken } {
+    std.json.Value.parse(read(path)?) catch { _ => fail cn.panels.Broken { message: "$path is not JSON" } }
+}
+
+priv fn draw(folder: str, out: str, w: f32, h: f32, dark: bool) needs { std.sys.Fs, ui.WindowHost, cn.panels.QuickJs } fails { cn.panels.Broken } {
+    let permissions: Vec<cn.panels.Permission> = []
+    let manifest = json("$folder/manifest.json")?
+    if manifest.get_view("permissions") is .Some(names) {
+        for i in 0..names.len() {
+            if names.at_view(i) is .Some(n) && cn.panels.Permission.parse(n.as_str() ?? "") is .Some(p) { permissions.push(p) }
+        }
+    }
+    let modules: Vec<cn.panels.Module> = []
+    for e in std.sys.Fs.list(folder) catch { _ => fail cn.panels.Broken { message: "cannot list $folder" } } {
+        if e.name == "manifest.json" || e.name == "preview.json" || !(e.name.ends_with(".json") || e.name.ends_with(".js") || e.name.ends_with(".jsx") || e.name.ends_with(".ts") || e.name.ends_with(".tsx")) { continue }
+        modules.push(cn.panels.Module { path: e.name.clone(), source: read("$folder/${e.name}")? })
+    }
+    let sample = json("$folder/preview.json") catch { _ => std.json.Value.Null }
+    let context = cn.panels.Context { dark }
+    if sample.get_view("context") is .Some(c) {
+        if c.get_view("sessionId") is .Some(s) { context.session = s.as_str() }
+        if c.get_view("locale") is .Some(l) { context.locale = l.as_str() ?? "en" }
+    }
+    let theme = cn.theme.Theme.built_in("", dark, false, false, cn.theme.strings.Locale.find(context.locale) ?? .En)
+    let p = cn.panels.Panel.open(modules, permissions, context, cn.panels.words(theme))?
+    defer p.close()
+    for _ in 0..8 {
+        let _ = p.render()
+        for c in p.take_calls() { p.settle(c.id, .Ok(answer(sample, c.method))) }
+        let _ = p.poll()
+    }
+    if p.error() is .Some(why) { fail cn.panels.Broken { message: why.clone() } }
+    let sh = ui.Window.open(w, h, "Panel", theme.mode(), .Headless { scale: .Retina2x })
+    defer sh.close()
+    let scene = ui.Scene.open<cn.panels.Fire>(4096, w, h)
+    let shown = Shown { tree: p.tree.clone(), painter: cn.panels.Painter<cn.panels.Fire> { theme, permissions, send: { move f => f } } }
+    // The host's fonts are measured after a first pass.
+    for _ in 0..3 {
+        scene.invalidate()
+        let kind = scene.step_host_with(shown, mut sh) { s, mut v =>
+            let back = v.style(ui.Style { bg: .Some(s.painter.theme.c.surface_secondary) })
+            v.col("panel", ui.Box { style: back, w: .Fill, h: .Fill }) { mut v => s.painter.draw(s.tree, mut v) }
+        }
+        let _ = sh.present_offscreen(mut scene, kind, false)
+    }
+    if !sh.screenshot(out) { fail cn.panels.Broken { message: "cannot write $out" } }
+}
+
+priv fn answer(sample: std.json.Value, m: cn.panels.Method) -> std.json.Value {
+    let .Some(calls) = sample.get_view("calls") else { return .Null }
+    for (_, space, name, own) in cn.panels.METHODS {
+        if own == m && calls.get_view("$space.$name") is .Some(v) { return v.to_owned() }
+    }
+    .Null
+}

@@ -6,9 +6,13 @@
 let p = Panel.open(modules, permissions, context, words)?   // needs { QuickJs }
 let wait = p.poll()                                          // timers; milliseconds until the next one
 for c in p.take_calls() { ... p.settle(c.id, .Ok(answer)) }  // now or later, any order
-if p.render() { ... p.tree }                                 // a handler is {"$": n}: p.event(n, value)
+if p.render() { ... }                                        // p.tree changed
+painter.draw(p.tree, mut v)                                  // in a view; what the user does comes back as a Fire
+p.fire(fire)
 p.close()
 ```
+
+`preview/` draws a panel folder to a picture, with the answers of its `preview.json`: `bl.ps1 build cn.panels.preview.main -o preview.exe`, then `preview.exe FOLDER OUT.png [WIDTH HEIGHT] [light]`.
 
 - `native.c` is a text pipe to QuickJS: no file, socket, process or environment on the script's side. `js/prelude.js` builds `require`, `@rune/ui`, `@rune/signal` and `@codenomad`.
 - The barrier is `Panel.enter`, not the prelude: a script can tamper with what it shares a realm with. Each call is checked again there against the manifest and the input limits (depth 16, 4,096 values, 256 KiB).

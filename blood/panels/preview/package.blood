@@ -1,0 +1,11 @@
+/// Draws a panel folder to a picture, for people who write panels.
+Package {
+    name: "cn.panels.preview"
+    entry: "cn.panels.preview.main"
+    caps: [.Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "cn.panels", allow_ffi: true }
+        Dep { name: "cn.theme" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}
