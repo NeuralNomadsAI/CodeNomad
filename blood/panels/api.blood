@@ -1,0 +1,66 @@
+/// The permissions a manifest names and the `@codenomad` calls each one opens.
+namespace cn.panels
+
+@derive(Copy, Eq, Show)
+pub enum Permission {
+    SessionContext, SessionImagesRead, SessionImagesPrompts, ComposerPrefill, ImagesConversation, OpenCodeAgents
+    PanelPreferences, RepositoryWorkItemsRead, RepositoryWorktreesRead, RepositoryWorktreesWrite, PanelNotes
+    IntegrationViewport, PluginData, PluginActions, PanelClipboard, PanelLinks
+}
+
+pub const PERMISSIONS: [(Permission, str); 16] = [
+    (.SessionContext, "session.context"), (.SessionImagesRead, "session.images.read")
+    (.SessionImagesPrompts, "session.images.prompts"), (.ComposerPrefill, "composer.prefill")
+    (.ImagesConversation, "images.conversation"), (.OpenCodeAgents, "opencode.agents")
+    (.PanelPreferences, "panel.preferences"), (.RepositoryWorkItemsRead, "repository.workItems.read")
+    (.RepositoryWorktreesRead, "repository.worktrees.read"), (.RepositoryWorktreesWrite, "repository.worktrees.write")
+    (.PanelNotes, "panel.notes"), (.IntegrationViewport, "integration.viewport"), (.PluginData, "plugin.data")
+    (.PluginActions, "plugin.actions"), (.PanelClipboard, "panel.clipboard"), (.PanelLinks, "panel.links")
+]
+
+pub fn Permission.parse(name: str) -> Option<Permission> {
+    for (p, n) in PERMISSIONS { if n == name { return .Some(p) } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Method {
+    ImagesStatus, ImagesList, ComposerPrefill, ConversationStatus, ConversationOpen, ConversationStartNew
+    PreferencesGet, PreferencesSet, WorkItemsList, WorkItemsOpen, WorktreesList, WorktreesOpen
+    ViewportState, ViewportFrame, ViewportInput, NotesGet, NotesSet, NotesList, NotesDelete, NotesOpen
+    PluginGetData, PluginAction, ClipboardWriteText, LinksOpen
+}
+
+/// `codenomad.<space>.<name>(input)` and the permission that puts it there.
+pub const METHODS: [(Permission, str, str, Method); 24] = [
+    (.SessionImagesRead, "images", "status", .ImagesStatus)
+    (.SessionImagesRead, "images", "list", .ImagesList)
+    (.ComposerPrefill, "composer", "prefill", .ComposerPrefill)
+    (.ImagesConversation, "conversation", "status", .ConversationStatus)
+    (.ImagesConversation, "conversation", "open", .ConversationOpen)
+    (.ImagesConversation, "conversation", "startNew", .ConversationStartNew)
+    (.PanelPreferences, "preferences", "get", .PreferencesGet)
+    (.PanelPreferences, "preferences", "set", .PreferencesSet)
+    (.RepositoryWorkItemsRead, "workItems", "list", .WorkItemsList)
+    (.RepositoryWorkItemsRead, "workItems", "open", .WorkItemsOpen)
+    (.RepositoryWorktreesRead, "worktrees", "list", .WorktreesList)
+    (.RepositoryWorktreesWrite, "worktrees", "open", .WorktreesOpen)
+    (.IntegrationViewport, "viewport", "state", .ViewportState)
+    (.IntegrationViewport, "viewport", "frame", .ViewportFrame)
+    (.IntegrationViewport, "viewport", "input", .ViewportInput)
+    (.PanelNotes, "notes", "get", .NotesGet)
+    (.PanelNotes, "notes", "set", .NotesSet)
+    (.PanelNotes, "notes", "list", .NotesList)
+    (.PanelNotes, "notes", "delete", .NotesDelete)
+    (.PanelNotes, "notes", "open", .NotesOpen)
+    (.PluginData, "plugin", "getData", .PluginGetData)
+    (.PluginActions, "plugin", "action", .PluginAction)
+    (.PanelClipboard, "clipboard", "writeText", .ClipboardWriteText)
+    (.PanelLinks, "links", "open", .LinksOpen)
+]
+
+/// `codenomad.<space>.changed`, for the permission that reads what changes.
+pub const SIGNALS: [(Permission, str); 5] = [
+    (.SessionImagesRead, "images"), (.IntegrationViewport, "viewport"), (.RepositoryWorktreesRead, "worktrees")
+    (.PanelNotes, "notes"), (.PluginData, "plugin")
+]

@@ -1,0 +1,14 @@
+/// Right-panel extensions: JavaScript in QuickJS-ng 0.19.0 (`vendor/`), behind the permissions of their manifest.
+Package {
+    name: "cn.panels"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: ["cn_js_*"]
+        common: Link {
+            c_sources: ["native.c", "vendor/quickjs-amalgam.c"]
+            c_flags: ["-std=gnu23", "-O2", "-w", "-D_GNU_SOURCE"]
+        }
+        linux: Link { ld_flags: ["-pthread"], libs: ["m"] }
+    }
+}

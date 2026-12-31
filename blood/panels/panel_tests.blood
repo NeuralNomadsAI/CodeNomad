@@ -1,0 +1,275 @@
+namespace cn.panels
+
+priv fn start(source: str, permissions: [Permission]) -> Panel needs { QuickJs } fails { Broken } {
+    let words = Words { now: "just now", minutes: "{count}m ago", hours: "{count}h ago", days: "{count}d ago" }
+    Panel.open([Module { path: "init.tsx", source: source.clone() }], permissions, Context { session: .Some("s1"), locale: "fr", dark: true }, words)?
+}
+
+priv fn said(mut p: Panel, name: str) -> str needs { QuickJs } fails { Broken } {
+    match p.query(name)? { .Some(.Str(s)) => s, .Some(v) => v.encode(), .None => "absent" }
+}
+
+priv fn methods(calls: [Call]) -> Vec<Method> { [c.method for c in calls] }
+
+/// Every text of a tree, titles and labels included.
+priv fn texts(nodes: [Node], mut out: str) {
+    for n in nodes {
+        if n.t is .Some(t) { out.push("[$t]") }
+        for key in ["title", "label", "count"] { if n.p.get_view(key) is .Some(v) { out.push("[${v.as_str() ?? v.encode()}]") } }
+        if n.k == "section" && n.p.get_view("onToggle") is .Some(_) && n.p.get_view("open") is .Some(.Bool(false)) { continue }
+        texts(n.c, mut out)
+    }
+}
+
+/// The number of the first handler `prop` in the tree.
+priv fn handler(nodes: [Node], prop: str) -> Option<u64> {
+    for n in nodes {
+        if n.p.get_view(prop) is .Some(h) && h.get_view("$") is .Some(id) { return id.as_u64() }
+        if handler(n.c, prop) is .Some(id) { return .Some(id) }
+    }
+    .None
+}
+
+priv const PROBE: str = r#"
+    const codenomad = require("@codenomad");
+    let page = null;
+    const seen = [];
+    codenomad.contextChanged.Connect((context) => { seen.push(context.sessionId ?? "none"); });
+    module.exports = {
+        async load() { page = await codenomad.images.list("c1"); },
+        page() { return page; },
+        tables() { return Object.keys(codenomad).filter((n) => typeof codenomad[n] === "object" && n !== "contextChanged").sort().join(" "); },
+        session() { return codenomad.context().sessionId; },
+        seen() { return seen.join(","); },
+        reach() {
+            const found = ["process", "fs", "fetch", "XMLHttpRequest", "WebSocket", "Deno", "Bun", "std", "os", "eval"].filter((n) => n in globalThis);
+            for (const mod of ["fs", "os", "std", "child_process", "http", "net", "/etc/passwd", "../x", "C:\\x"]) {
+                try { require(mod); found.push("require:" + mod); } catch {}
+            }
+            const makers = [Function, (() => {}).constructor, (async () => {}).constructor, (function* () {}).constructor, (async function* () {}).constructor];
+            for (const make of makers) try { make("return 1"); found.push("code from text"); } catch {}
+            return found.join(" ");
+        },
+    };
+"#
+
+test "a script has no way to files, processes, the network or code made from text" {
+    provide { QuickJs } {
+        let p = start(PROBE, [.SessionContext])?
+        defer p.close()
+        assert said(mut p, "reach")? == ""
+    }
+}
+
+test "a panel holds only the services its permissions name" {
+    provide { QuickJs } {
+        let every = [p for (p, _) in PERMISSIONS]
+        let cases: Vec<(Vec<Permission>, str)> = [
+            ([.SessionContext], "")
+            ([.SessionContext, .SessionImagesRead, .PanelPreferences], "images preferences")
+            (every, "clipboard composer conversation images links notes plugin preferences viewport workItems worktrees")
+        ]
+        for (held, tables) in cases {
+            let p = start(PROBE, held)?
+            defer p.close()
+            assert said(mut p, "tables")? == tables
+        }
+    }
+}
+
+test "a call the script forges is refused by the host" {
+    provide { QuickJs } {
+        let p = start(r#"
+            const codenomad = require("@codenomad");
+            const push = Array.prototype.push;
+            let refused = "";
+            module.exports = {
+                async forge() {
+                    Array.prototype.push = function (x) { if (x && x.method) x.method = "links.open"; return push.call(this, x); };
+                    try { await codenomad.clipboard.writeText("x"); } catch (e) { refused = e.message; }
+                },
+                refused() { return refused; },
+            };
+        "#, [.SessionContext, .PanelClipboard])?
+        defer p.close()
+        p.call("forge", [])
+        assert p.take_calls().is_empty()
+        assert said(mut p, "refused")? == "this call is not available"
+    }
+}
+
+test "a permitted call reaches the application and answers the script" {
+    provide { QuickJs } {
+        let p = start(PROBE, [.SessionContext, .SessionImagesRead])?
+        defer p.close()
+        p.call("load", [])
+        let calls = p.take_calls()
+        assert methods(calls) == [Method.ImagesList] && calls[0].input.as_str() == .Some("c1")
+        p.settle(calls[0].id, .Ok(std.json.Value.parse("{\"cursor\":\"next\"}")?))
+        assert said(mut p, "page")? == "{\"cursor\":\"next\"}"
+    }
+}
+
+test "a panel follows the displayed session" {
+    provide { QuickJs } {
+        let p = start(PROBE, [.SessionContext])?
+        defer p.close()
+        assert said(mut p, "session")? == "s1"
+        for _ in 0..2 { p.set_context(Context { locale: "fr", dark: true }) }
+        assert said(mut p, "session")? == "null" && said(mut p, "seen")? == "none"
+    }
+}
+
+test "a call's input is refused past its size, values or depth" {
+    provide { QuickJs } {
+        let p = start(r#"
+            const codenomad = require("@codenomad");
+            const failed = [];
+            const ask = async (input) => { try { await codenomad.images.list(input); } catch (e) { failed.push(e.message.split(" ")[4]); } };
+            module.exports = {
+                async bomb() {
+                    ask({ items: Array(16).fill("x".repeat(32768)) });
+                    ask(Array(5000).fill(1));
+                    let deep = 1; for (let i = 0; i < 17; i++) deep = [deep];
+                    ask(deep);
+                    const loop = {}; loop.self = loop; ask(loop);
+                    ask({ fine: true });
+                },
+                failed() { return String(failed); },
+            };
+        "#, [.SessionImagesRead])?
+        defer p.close()
+        p.call("bomb", [])
+        assert p.take_calls().len() == 1
+        let why = said(mut p, "failed")?
+        assert why.contains("byte") && why.contains("value") && why.contains("depth")
+    }
+}
+
+test "signals reach the panels allowed to hear them" {
+    provide { QuickJs } {
+        let source = r#"
+            const codenomad = require("@codenomad");
+            const heard = [];
+            for (const space of ["notes", "plugin", "viewport"]) codenomad[space]?.changed.Connect((e) => { heard.push(`${space}:${e?.scope ?? e?.integration ?? ""}`); });
+            module.exports = { heard: () => heard.join(), notes: () => Object.keys(codenomad.notes ?? {}).sort().join(" ") };
+        "#
+        let p = start(source, [.SessionContext, .PanelNotes, .PluginData])?
+        defer p.close()
+        p.changed("notes", [])
+        p.changed("plugin", [std.json.Value.parse("{\"scope\":\"global\",\"sessionId\":null}")?])
+        p.changed("viewport", [std.json.Value.parse("{\"integration\":\"usd\"}")?])
+        assert said(mut p, "heard")? == "notes:,plugin:global"
+        assert said(mut p, "notes")? == "changed delete get list open set"
+        assert p.error() is .None
+    }
+}
+
+test "a script that loops or hoards is stopped, and the panel goes on" {
+    provide { QuickJs } {
+        let p = start(r#"
+            module.exports = {
+                spin() { for (;;) {} },
+                async chain() { for (;;) await null; },
+                hoard() { const a = []; for (;;) a.push("x".repeat(1 << 20) + a.length); },
+                fine() { return "fine"; },
+            };
+        "#, [.SessionContext])?
+        defer p.close()
+        for name in ["spin", "chain", "hoard"] {
+            let from = std.perf.now_ns()
+            p.call(name, [])
+            assert std.perf.now_ns() - from < 2000000000
+            assert said(mut p, "fine")? == "fine"
+        }
+        assert p.error() is .Some(_)
+        assert p.memory() < MEMORY_LIMIT
+    }
+}
+
+test "timers and promises run when they are due" {
+    provide { std.sys.Host, std.tasks.PoolTasks, QuickJs } {
+        let p = start(r#"
+            const got = [];
+            setTimeout(() => got.push("b"), 30);
+            setTimeout(() => got.push("a"), 1);
+            const gone = setTimeout(() => got.push("never"), 5); clearTimeout(gone);
+            module.exports = { got: () => got.join("") };
+        "#, [.SessionContext])?
+        defer p.close()
+        assert said(mut p, "got")? == ""
+        let turns: u64 = 0
+        loop () {
+            let .Some(wait) = p.poll() else { break }
+            assert wait <= 30
+            std.tasks.sleep(std.time.millis(wait.to_i64() + 1)) ?? ()
+            turns += 1
+            if turns < 50 { continue() }
+        }
+        assert said(mut p, "got")? == "ab"
+    }
+}
+
+test "a panel is drawn, its section folds and its badge is short" {
+    provide { QuickJs } {
+        let p = start(r#"
+            const ui = require("@rune/ui");
+            let open = true, count = 3;
+            module.exports = {
+                badge() { return String(count); },
+                render() {
+                    return ui.col([
+                        ui.badge("consumed", { tone: "success" }),
+                        ui.section("Handoffs", { open, count: "2", onToggle() { open = !open; count = 123456789; } }, [ui.text("Rewrite")]),
+                    ]);
+                },
+            };
+        "#, [.SessionContext])?
+        defer p.close()
+        assert p.badge() == .Some("3")
+        assert p.render() && !p.render()
+        let seen = ""
+        texts(p.tree.view_of(), mut seen)
+        assert seen == "[consumed][Handoffs][2][Rewrite]"
+        let toggle = handler(p.tree.view_of(), "onToggle") ?? 9999
+        p.event(toggle, .Null)
+        assert p.render()
+        seen = ""
+        texts(p.tree.view_of(), mut seen)
+        assert seen == "[consumed][Handoffs][2]"
+        assert p.badge() == .Some("12345678")
+    }
+}
+
+test "an error names its file and line, and a later render clears it" {
+    provide { QuickJs } {
+        let p = start("let bad = true;\nmodule.exports = {\n  render() {\n    if (bad) { bad = false; throw new Error(\"no\"); }\n    return null;\n  } };", [.SessionContext])?
+        defer p.close()
+        assert p.render()
+        assert p.error() is .Some(e) && e.contains("no") && e.contains("init.tsx:4")
+        p.redraw()
+        assert p.render() && p.error() is .None
+    }
+}
+
+test "the example panel of the repository runs" {
+    provide { std.sys.Host, QuickJs } {
+        let source = std.sys.Fs.read_text("examples/session-docs/init.tsx") ?? std.sys.Fs.read_text("panels/examples/session-docs/init.tsx")?
+        let p = start(source, [.SessionContext, .PanelClipboard, .PanelLinks])?
+        defer p.close()
+        assert p.render() && p.error() is .None
+        assert p.badge() == .Some("5")
+        let seen = ""
+        texts(p.tree.view_of(), mut seen)
+        for part in ["Session Docs", "HANDOFFS", "consumed 2026-12-10", "17m ago"] { assert seen.contains(part) }
+        let copy = handler(p.tree[0].c[1].c[0].c, "onPress") ?? 9999
+        p.event(copy, .Null)
+        let calls = p.take_calls()
+        assert methods(calls) == [Method.ClipboardWriteText] && calls[0].input.as_str() == .Some("dev-docs/PANEL_EXTENSIONS.md")
+        p.settle(calls[0].id, .Ok(.Str("copied")))
+        assert p.render()
+        seen = ""
+        texts(p.tree.view_of(), mut seen)
+        assert seen.contains("[Copied]")
+    }
+}

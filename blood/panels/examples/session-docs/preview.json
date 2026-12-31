@@ -1,0 +1,10 @@
+{
+  "context": {
+    "sessionId": "ses_preview_demo",
+    "locale": "en"
+  },
+  "calls": {
+    "clipboard.writeText": "copied",
+    "links.open": "opened"
+  }
+}

@@ -1,0 +1,292 @@
+/// One running panel. `README.md` shows the loop around it.
+namespace cn.panels
+
+/// `codenomad.context()`.
+@derive(Eq)
+pub struct Context { session: Option<str> = .None, locale: str = "en", dark: bool = false, floating: bool = false, wide: bool = false }
+
+/// The words of `formatTime(ms, "relative")`, with `{count}`.
+pub struct Words { now: str, minutes: str, hours: str, days: str }
+
+/// The script stopped: its error and stack.
+@derive(Eq, Show)
+pub struct Broken { message: str }
+
+/// A call the manifest allows, waiting for `Panel.settle`.
+@derive(Show)
+pub struct Call { id: u64, method: Method, input: std.json.Value }
+
+/// A drawn element: its kind, properties, text and children. A handler is `{"$": n}`.
+@derive(std.Json)
+pub struct Node { k: str, p: std.json.Value = .Null, t: Option<str> = .None, c: Vec<Node> = [] }
+
+pub linear struct Panel {
+    priv vm: Vm
+    priv permissions: Vec<Permission>
+    priv context: Context
+    priv asked: Vec<Call>
+    priv log: Vec<(str, str)>
+    /// What the last render drew.
+    pub tree: Vec<Node>
+    /// Tells an event for the tree on screen from one for an older tree.
+    priv gen: u64
+    priv stale: bool
+    priv wake: Option<u64>
+    priv error: Option<str>
+    priv has_badge: bool
+}
+
+priv const INPUT_DEPTH: u64 = 16
+priv const INPUT_VALUES: u64 = 4096
+priv const INPUT_BYTES: u64 = 256 * 1024
+
+@derive(std.Json) priv struct RawCall { id: u64, method: str, input: std.json.Value = .Null }
+@derive(std.Json) priv struct Drawn { gen: u64, tree: Vec<Node> }
+@derive(std.Json)
+priv struct Out {
+    answer: std.json.Value = .Null
+    drawn: Option<Drawn> = .None
+    error: Option<str> = .None
+    task: Option<str> = .None
+    calls: Vec<RawCall> = []
+    logs: Vec<Vec<str>> = []
+    wake: Option<f64> = .None
+    dirty: bool = false
+}
+
+priv fn now_ms() -> u64 { std.perf.now_ns() / 1000000 }
+priv fn text(s: str) -> std.json.Value { .Str(s.clone()) }
+priv fn list(items: [std.json.Value]) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for x in items { out.push(x.clone()) }
+    .List { items: out }
+}
+
+priv fn Context.json(c: Context) -> std.json.Value {
+    let o = std.json.object()
+    o.push("sessionId", if c.session is .Some(s) { text(s) } else { .Null })
+    o.push("locale", text(c.locale))
+    o.push("appearance", text(if c.dark { "dark" } else { "light" }))
+    o.push("layout", text(if c.floating { "floating" } else { "docked" }))
+    o.push("wide", .Bool(c.wide))
+    o.finish()
+}
+
+/// Whether a call's input fits its limits, or which one it passes.
+priv fn check_input(v: std.json.Value, depth: u64, mut values: u64, mut bytes: u64) -> Option<str> {
+    if depth > INPUT_DEPTH { return .Some("panel call input exceeds depth limit") }
+    values += 1
+    if values > INPUT_VALUES { return .Some("panel call input exceeds value limit") }
+    match v {
+        .Str(s) => bytes += s.len()
+        .List(items) => for i in 0..items.len() { if check_input(items[i], depth + 1, mut values, mut bytes) is .Some(e) { return .Some(e) } }
+        .Object { keys, values: held } => for i in 0..keys.len() {
+            bytes += keys[i].len()
+            if check_input(held[i], depth + 1, mut values, mut bytes) is .Some(e) { return .Some(e) }
+        }
+        _ => ()
+    }
+    if bytes > INPUT_BYTES { .Some("panel call input exceeds byte limit") } else { .None }
+}
+
+/// Starts a panel. `modules` holds the package's script and JSON files, one of them `init.*`.
+pub fn Panel.open(modules: [Module], permissions: [Permission], move context: Context, words: Words) -> Panel needs { QuickJs } fails { Broken } {
+    let ready = transpile(modules)?
+    let entry = ""
+    let files: Vec<std.json.Value> = []
+    for m in ready {
+        if m.path.starts_with("init.") && !m.path.ends_with(".json") { entry = m.path.clone() }
+        files.push(list([text(m.path), text(m.source)]))
+    }
+    if entry.is_empty() { fail Broken { message: "the package has no init script" } }
+    let methods: Vec<std.json.Value> = []
+    for (needed, space, name, _) in METHODS { if holds(permissions, needed) { methods.push(list([text(space), text(name)])) } }
+    let signals: Vec<std.json.Value> = []
+    for (needed, space) in SIGNALS { if holds(permissions, needed) { signals.push(text(space)) } }
+    let nodes: Vec<std.json.Value> = []
+    for name in ["button", "choice", "badge", "section", "field", "image", "viewport"] { if admits(permissions, name) { nodes.push(text(name)) } }
+    let spoken = std.json.object()
+    spoken.push("now", text(words.now))
+    spoken.push("minutes", text(words.minutes))
+    spoken.push("hours", text(words.hours))
+    spoken.push("days", text(words.days))
+    let o = message("boot")
+    o.push("entry", text(entry))
+    o.push("modules", list(files))
+    o.push("methods", list(methods))
+    o.push("signals", list(signals))
+    o.push("nodes", list(nodes))
+    o.push("context", context.json())
+    o.push("words", spoken.finish())
+    let .Some(vm) = Vm.open(0, MEMORY_LIMIT) else { fail Broken { message: "no memory for the script" } }
+    let p = Panel {
+        vm, permissions: permissions.to_vec(), context, asked: [], log: [], tree: [], gen: 0, stale: true, wake: .None
+        error: .None, has_badge: true
+    }
+    let started = try p.enter(move o)
+    match move started {
+        .Ok(_) => p
+        .Err(e) => { p.close(); fail e }
+    }
+}
+
+pub fn Panel.close(move p: Panel) needs { QuickJs } {
+    let Panel { vm, .. } = move p
+    vm.close()
+}
+
+/// Whether a panel with these permissions may draw such an element.
+priv fn admits(permissions: [Permission], kind: str) -> bool {
+    if kind == "image" { return holds(permissions, .SessionImagesRead) }
+    if kind == "viewport" { return holds(permissions, .IntegrationViewport) }
+    true
+}
+
+priv fn message(op: str) -> std.json.ObjectBuilder {
+    let o = std.json.object()
+    o.push("op", text(op))
+    o.push("now", std.json.Value.from_u64(now_ms()))
+    o
+}
+
+/// Sends one message and takes in what the script left: calls, logs, its next wake. Nothing the script says is trusted:
+/// a call is checked here against the manifest and the limits.
+priv fn Panel.enter(mut p: Panel, move o: std.json.ObjectBuilder) -> std.json.Value needs { QuickJs } fails { Broken } {
+    let answered = p.vm.enter(std.json.encode(o.finish()), "", TIME_LIMIT_MS)
+    let out: Out = match move answered {
+        .Ok(s) => try { std.json.decode<Out>(s)? } catch { _ => fail Broken { message: "the script's answer is unreadable" } }
+        .Err(message) => fail Broken { message }
+    }
+    let Out { answer, drawn, error, task, calls, logs, wake, dirty } = move out
+    if dirty { p.stale = true }
+    p.wake = if wake is .Some(at) { .Some(at.to_u64()) } else { .None }
+    for l in logs { if l.len() == 2 { p.log.push((l[0].clone(), l[1].clone())) } }
+    if task is .Some(why) { p.error = .Some(why.clone()) }
+    for c in calls {
+        let values: u64 = 0
+        let bytes: u64 = 0
+        let why = check_input(c.input, 0, mut values, mut bytes)
+        let method = find_method(p.permissions, c.method)
+        if why is .None && method is .Some(m) { p.asked.push(Call { id: c.id, method: m, input: c.input.clone() }); continue }
+        p.settle(c.id, .Err(why ?? "this call is not available"))
+    }
+    if drawn is .Some(d) { p.gen = d.gen; p.tree = d.tree.clone() }
+    if error is .Some(message) { fail Broken { message: message.clone() } }
+    answer
+}
+
+/// Whether a panel's permissions name this one.
+priv fn holds(permissions: [Permission], p: Permission) -> bool {
+    for x in permissions { if x == p { return true } }
+    false
+}
+
+priv fn find_method(permissions: [Permission], name: str) -> Option<Method> {
+    for (needed, space, own, m) in METHODS { if name == "$space.$own" { return if holds(permissions, needed) { .Some(m) } else { .None } } }
+    .None
+}
+
+/// Like `enter`, for what has no answer: a failure becomes `error`.
+priv fn Panel.tell(mut p: Panel, move o: std.json.ObjectBuilder) needs { QuickJs } {
+    let done = try p.enter(move o)
+    if done is .Err(e) { p.error = .Some(e.message.clone()) }
+}
+
+/// Answers a call. `.Err` rejects the script's promise.
+pub fn Panel.settle(mut p: Panel, id: u64, answer: Result<std.json.Value, str>) needs { QuickJs } {
+    let o = message("settle")
+    o.push("id", std.json.Value.from_u64(id))
+    match answer {
+        .Ok(v) => { o.push("ok", .Bool(true)); o.push("value", v.clone()) }
+        .Err(why) => { o.push("ok", .Bool(false)); o.push("value", text(why)) }
+    }
+    p.tell(move o)
+}
+
+/// The calls made since the last time, for the application to run and `settle`.
+pub fn Panel.take_calls(mut p: Panel) -> Vec<Call> { std.mem.take(mut p.asked) }
+/// Level and text of what the script logged since the last time.
+pub fn Panel.take_log(mut p: Panel) -> Vec<(str, str)> { std.mem.take(mut p.log) }
+/// The last failure of a task or a render.
+pub fn Panel.error(p: Panel) -> view Option<str> { p.error }
+pub fn Panel.memory(p: Panel) -> u64 needs { QuickJs } { QuickJs.memory(p.vm.ptr) }
+
+/// Runs the timers that are due. Milliseconds until the next one, if any.
+pub fn Panel.poll(mut p: Panel) -> Option<u64> needs { QuickJs } {
+    let .Some(due) = p.wake else { return .None }
+    if due <= now_ms() { p.tell(message("tick")) }
+    if p.wake is .Some(at) { .Some(at.saturating_sub(now_ms())) } else { .None }
+}
+
+/// Runs an exported function as a task.
+pub fn Panel.call(mut p: Panel, name: str, args: [std.json.Value]) needs { QuickJs } {
+    let o = message("call")
+    o.push("name", text(name))
+    o.push("args", list(args))
+    p.tell(move o)
+}
+
+/// What an exported function returns, or `.None` when the script has no such function.
+pub fn Panel.query(mut p: Panel, name: str) -> Option<std.json.Value> needs { QuickJs } fails { Broken } {
+    let o = message("query")
+    o.push("name", text(name))
+    o.push("args", list([]))
+    p.enter(move o)?.get_view("value").cloned()
+}
+
+/// The tab's badge from `badge()`, at most 8 characters.
+pub fn Panel.badge(mut p: Panel) -> Option<str> needs { QuickJs } {
+    if !p.has_badge { return .None }
+    let asked = try p.query("badge")
+    let raw = match move asked {
+        .Ok(.Some(.Str(s))) => s
+        .Ok(.Some(.Number(n))) => { let f = std.num.parse_f64(n.text) ?? 0.0; if f >= 1.0 && f.is_finite() { "${f.to_u64()}" } else { "" } }
+        .Ok(.None) => { p.has_badge = false; "" }
+        _ => ""
+    }
+    let out = ""
+    let kept: u64 = 0
+    for c in raw.trim().chars() { if kept < 8 { std.text.push_char(mut out, c); kept += 1 } }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// An unchanged context wakes nothing.
+pub fn Panel.set_context(mut p: Panel, move context: Context) needs { QuickJs } {
+    if p.context == context { return }
+    let o = message("context")
+    o.push("value", context.json())
+    p.context = context
+    p.tell(move o)
+}
+
+/// Fires `codenomad.<space>.changed`; a panel without the permission has no such signal.
+pub fn Panel.changed(mut p: Panel, space: str, args: [std.json.Value]) needs { QuickJs } {
+    let o = message("signal")
+    o.push("name", text(space))
+    o.push("args", list(args))
+    p.tell(move o)
+}
+
+/// Draws again next time: an image or a viewport frame arrived.
+pub fn Panel.redraw(mut p: Panel) { p.stale = true }
+
+/// Runs a handler of the tree on screen, `n` being its `{"$": n}`.
+pub fn Panel.event(mut p: Panel, n: u64, event: std.json.Value) needs { QuickJs } {
+    let o = message("event")
+    o.push("gen", std.json.Value.from_u64(p.gen))
+    o.push("id", std.json.Value.from_u64(n))
+    o.push("event", event)
+    p.tell(move o)
+}
+
+/// Runs `render()` if something changed since. True when there is a new tree.
+pub fn Panel.render(mut p: Panel) -> bool needs { QuickJs } {
+    if !p.stale { return false }
+    p.stale = false
+    let o = message("render")
+    o.push("name", text("render"))
+    o.push("dark", .Bool(p.context.dark))
+    let drawn = try p.enter(move o)
+    p.error = if drawn is .Err(e) { .Some(e.message.clone()) } else { .None }
+    true
+}

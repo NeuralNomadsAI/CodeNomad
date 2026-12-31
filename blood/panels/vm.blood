@@ -1,0 +1,57 @@
+/// The JavaScript engine: text in, text out.
+namespace cn.panels
+
+@derive(Copy) @repr(transparent) priv struct VmPtr { priv raw: u64 }
+
+/// The C library. The program's root provides it; every operation here needs it.
+pub shareable extern service QuickJs {
+    priv fn open(kind: u32, memory: u64) -> VmPtr = "cn_js_open"
+    priv fn close(vm: VmPtr) = "cn_js_close"
+    priv fn enter(vm: VmPtr, a: [u8], b: [u8], budget_ms: u32) -> i32 = "cn_js_enter"
+    priv fn len(vm: VmPtr) -> u64 = "cn_js_len"
+    priv fn read(vm: VmPtr, mut out: [u8]) = "cn_js_read"
+    priv fn memory(vm: VmPtr) -> u64 = "cn_js_memory"
+}
+
+/// One entry into a script may run this long, and a script may hold this much.
+pub const TIME_LIMIT_MS: u32 = 250
+pub const MEMORY_LIMIT: u64 = 64 * 1024 * 1024
+
+/// Used by one thread at a time.
+linear struct Vm { priv ptr: VmPtr }
+
+fn Vm.open(kind: u32, memory: u64) -> Option<Vm> needs { QuickJs } {
+    let ptr = QuickJs.open(kind, memory)
+    if ptr.raw == 0 { .None } else { .Some(Vm { ptr }) }
+}
+
+fn Vm.close(move vm: Vm) needs { QuickJs } {
+    let Vm { ptr } = move vm
+    QuickJs.close(ptr)
+}
+
+/// The engine's answer, or the text of the error it stopped on.
+fn Vm.enter(vm: Vm, a: str, b: str, budget_ms: u32) -> Result<str, str> needs { QuickJs } {
+    let bad = QuickJs.enter(vm.ptr, a, b, budget_ms) != 0
+    let out = Vec.filled<u8>(QuickJs.len(vm.ptr), 0)
+    QuickJs.read(vm.ptr, mut out)
+    let text = std.text.from_utf8_lossy(out)
+    if bad { .Err(text) } else { .Ok(text) }
+}
+
+pub struct Module { path: str, source: str }
+
+/// The same modules as plain JavaScript. `.js` too: they may use `import`.
+fn transpile(modules: [Module]) -> Vec<Module> needs { QuickJs } fails { Broken } {
+    let .Some(vm) = Vm.open(1, 256 * 1024 * 1024) else { fail Broken { message: "no memory for the script" } }
+    defer vm.close()
+    let out: Vec<Module> = []
+    for m in modules {
+        if m.path.ends_with(".json") || m.path.ends_with(".d.ts") { out.push(m.clone()); continue }
+        match vm.enter(m.path, m.source, 5000) {
+            .Ok(source) => out.push(Module { path: m.path.clone(), source })
+            .Err(message) => fail Broken { message: "${m.path}: $message" }
+        }
+    }
+    out
+}
