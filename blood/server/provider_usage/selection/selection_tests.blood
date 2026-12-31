@@ -1,0 +1,155 @@
+// The pure parts: which accounts rotate, the credential an export entry gives, strict readings and failure parsing.
+namespace cn.server.provider_usage.selection
+
+priv const NOW: u64 = 1_780_000_000_000
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "only subscription integrations rotate, and the Console only its Go provider" {
+    for name in ["openrouter", "deepinfra", "zai", "minimax", "deepseek", "cursor", "kimi"] {
+        assert adapter(name).is_none()
+    }
+    for row in [
+        ("{\"id\":\"opencode-go\",\"integrationID\":\"opencode\"}", "opencode"),
+        ("{\"id\":\"alias\",\"integrationID\":\"opencode\",\"canonical\":\"opencode-go\"}", "opencode"),
+        ("{\"id\":\"opencode\",\"integrationID\":\"opencode\"}", ""),
+        ("{\"id\":\"opencode-free\",\"integrationID\":\"opencode\"}", ""),
+        ("{\"id\":\"google\"}", "google"),
+        ("{\"id\":\"kimi-for-coding\"}", "kimi-for-coding"),
+    ] {
+        let found = adapter_for_provider(parsed(row.0))
+        let name = if found is .Some(spec) { spec.integration.clone() } else { "" }
+        assert name == row.1
+    }
+}
+
+priv struct Export {
+    integration: str
+    value: str
+    /// The login shown; `-` when no credential is built.
+    login: str
+}
+
+test "an export entry gives a credential only when its account can still be used" {
+    let far = NOW + 3_600_000
+    for row in [
+        Export { integration: "anthropic", value: "{\"type\":\"oauth\",\"access\":\"a\",\"metadata\":{\"email\":\"  c@example.test  \"}}", login: "c@example.test" },
+        Export { integration: "opencode", value: "{\"type\":\"oauth\",\"access\":\"a\"}", login: "-" },
+        Export { integration: "openai", value: "{\"type\":\"oauth\",\"methodID\":\"chatgpt-browser\",\"access\":\"a\",\"expires\":$far,\"metadata\":{\"accountID\":\"x\"}}", login: "" },
+        Export { integration: "openai", value: "{\"type\":\"oauth\",\"methodID\":\"chatgpt-token-sharing\",\"access\":\"a\",\"expires\":$far,\"metadata\":{\"accountID\":\"x\"}}", login: "-" },
+        Export { integration: "openai", value: "{\"type\":\"oauth\",\"methodID\":\"chatgpt-browser\",\"access\":\"a\",\"expires\":$NOW,\"metadata\":{\"accountID\":\"x\"}}", login: "-" },
+        // Antigravity needs a project; the Gemini CLI takes a refresh token once access expired.
+        Export { integration: "google", value: "{\"type\":\"oauth\",\"methodID\":\"antigravity\",\"access\":\"a\",\"refresh\":\"r\",\"expires\":$far}", login: "-" },
+        Export { integration: "google", value: "{\"type\":\"oauth\",\"methodID\":\"antigravity\",\"access\":\"a\",\"refresh\":\"r|p\",\"expires\":$far}", login: "" },
+        Export { integration: "google", value: "{\"type\":\"oauth\",\"methodID\":\"gemini-cli\",\"refresh\":\"r\",\"expires\":0}", login: "" },
+        Export { integration: "github-copilot", value: "{\"type\":\"oauth\",\"access\":\"a\",\"metadata\":{\"enterpriseUrl\":\"x\"}}", login: "" },
+    ] {
+        let .Some(spec) = adapter(row.integration) else {
+            assert false
+            continue
+        }
+        let entry = parsed("{\"id\":\"c1\",\"integrationID\":\"${row.integration}\",\"value\":${row.value}}")
+        let built = build_credential(spec, entry, NOW)
+        let login = if built is .Some(credential) { credential.login ?? "" } else { "-" }
+        assert login == row.login
+    }
+}
+
+test "a shown login is a bounded email and nothing else" {
+    assert display_email("fixture@example.test")
+    for invalid in ["fixture", "a@@example.test", "a@domain", "a\u{7f}@example.test", "a @example.test"] {
+        assert !display_email(invalid)
+    }
+    let long = "a"
+    for _ in 0..8 { long = "$long$long" }
+    assert !display_email("$long@example.test")
+}
+
+priv fn primary(used: str, reset: u64) -> str {
+    "\"primary_window\":{\"used_percent\":$used,\"limit_window_seconds\":18000,\"reset_at\":$reset}"
+}
+
+test "a malformed or contradictory Codex reading is refused" {
+    let ahead = (NOW + 60_000) / 1000
+    let past = (NOW - 1_000) / 1000
+    for row in [
+        ("{}", false),
+        ("{\"rate_limit\":{\"allowed\":\"yes\",${primary("10", ahead)}}}", false),
+        ("{\"rate_limit\":{\"allowed\":false,${primary("10", ahead)}}}", false),
+        ("{\"rate_limit\":{${primary("10", past)}}}", false),
+        ("{\"rate_limit\":{${primary("101", ahead)}}}", false),
+        ("{\"rate_limit\":{${primary("40", ahead)}}}", true),
+    ] {
+        let read = try parse_codex_quota(parsed(row.0), NOW)
+        assert read.is_ok() == row.1
+    }
+}
+
+test "a reading is exhausted by one full window, and past resets say nothing" {
+    for row in [
+        ("{\"monthly\":{\"usedPercent\":100}}", ReadState.Exhausted),
+        ("{\"5h\":{\"usedPercent\":100,\"windowSeconds\":18000,\"resetAt\":1}}", .Unknown),
+        ("{\"5h\":{\"usedPercent\":20,\"windowSeconds\":18000},\"weekly\":{\"usedPercent\":100,\"windowSeconds\":604800}}", .Exhausted),
+        ("{\"credits_balance\":{\"usedPercent\":100}}", .Unknown),
+    ] {
+        assert quota_outcome(parsed(row.0), NOW).state == row.1
+    }
+    for status in [400u64, 401, 402, 404, 451] { assert definite_rejection(status) }
+    for status in [408u64, 429, 500, 503] { assert !definite_rejection(status) }
+}
+
+priv fn failed_with(body: str) -> Option<Failure> {
+    let response = cn.server.settings.obj()
+    cn.server.settings.put(mut response, "body", cn.server.settings.jstr(body))
+    let error = parsed("{\"type\":\"provider.quota\"}")
+    cn.server.settings.put(mut error, "response", move response)
+    let data = parsed("{\"sessionID\":\"ses_1\"}")
+    cn.server.settings.put(mut data, "error", move error)
+    let event = parsed("{\"type\":\"session.step.failed\",\"created\":$NOW}")
+    cn.server.settings.put(mut event, "data", move data)
+    parse_failure(event, NOW)
+}
+
+priv struct Structured {
+    body: str
+    kind: FailureKind
+    name: str = ""
+    reset: u64 = 0
+}
+
+test "a structured refusal body names the window and its reset" {
+    let at = (NOW + 3_600_000) / 1000
+    for row in [
+        Structured { body: "{\"metadata\":{\"limitName\":\"5 hour\"}}", kind: .Quota, name: "5 hour" },
+        Structured { body: "{\"status\":\"rejected\",\"rateLimitType\":\"five_hour\",\"resetsAt\":$at}", kind: .Session, name: "five_hour", reset: at * 1000 },
+        Structured { body: "{\"status\":\"rejected\",\"rateLimitType\":\"seven_day_sonnet\"}", kind: .SonnetWeekly, name: "seven_day_sonnet" },
+        Structured { body: "{\"status\":\"rejected\",\"rateLimitType\":\"seven_day_opus\"}", kind: .OpusWeekly, name: "seven_day_opus" },
+        Structured { body: "{\"status\":\"allowed\",\"rateLimitType\":\"five_hour\"}", kind: .Quota },
+        Structured { body: "{\"status\":\"rejected\",\"rateLimitType\":\"overage\",\"overageStatus\":\"rejected\",\"overageResetsAt\":$at}", kind: .Quota, name: "overage", reset: at * 1000 },
+        Structured { body: "{\"status\":\"rejected\",\"rateLimitType\":\"five_hour\",\"overageStatus\":\"allowed\",\"overageResetsAt\":$at}", kind: .Session, name: "five_hour" },
+    ] {
+        let .Some(failure) = failed_with(row.body) else {
+            assert false
+            continue
+        }
+        assert failure.session == "ses_1"
+        assert failure.kind == row.kind
+        assert (failure.limit_name ?? "") == row.name
+        assert (failure.reset_at ?? 0) == row.reset
+    }
+    assert FailureKind.SonnetWeekly.claude_limit_for("claude-sonnet-4") == .Some(Limit.ModelWeekly("sonnet"))
+    assert FailureKind.SonnetWeekly.claude_limit_for("claude-opus-4").is_none()
+    assert FailureKind.Session.claude_limit_for("claude-sonnet-4") == .Some(Limit.Session)
+}
+
+test "a mark lasts five hours for a five-hour limit, a day otherwise" {
+    for name in ["5 hour", "five_hour", "five hour"] { assert mark_ttl(.Some("$name")) == 5 * HOUR_MS }
+    for name in ["weekly", "seven_day"] { assert mark_ttl(.Some("$name")) == 24 * HOUR_MS }
+    assert mark_ttl(.None) == 24 * HOUR_MS
+}
+
+test "a refusal's reset is read from its delay or its date" {
+    let body = "{\"error\":{\"details\":[{\"retryDelay\":\"300s\"}]}}"
+    assert text_reset(.Some("$body"), .None, NOW) == .Some(NOW + 300_000)
+    assert text_reset(.None, .Some("Quota exhausted, resets at 2026-05-28T20:36:40Z."), NOW) == .Some(1_780_000_600_000)
+}

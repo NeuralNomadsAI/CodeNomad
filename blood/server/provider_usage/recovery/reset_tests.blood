@@ -1,0 +1,440 @@
+// Which reset a refused turn waits for, and which account limits outlive which readings. Two accounts, `A` active.
+namespace cn.server.provider_usage.recovery
+
+priv const SONNET: str = "claude-sonnet-4"
+priv const OPUS: str = "claude-opus-4"
+priv const CLAUDE: str = "anthropic"
+priv const COPILOT: str = "github-copilot"
+priv const QUOTA: str = "{\"type\":\"provider.quota\"}"
+
+priv fn pair(provider: str, model: str) -> std.sync.Shared<std.sync.Mutex<World>> {
+    let w = accounts(provider, ["A", "B"])
+    std.sync.Shared.with_mutex(w, { mut w => w.model = model.clone() })
+    w
+}
+
+priv fn limit(kind: str, percent: u64, reset: u64 = 0, model: str = "") -> str {
+    let out = "{\"kind\":\"$kind\",\"percent\":$percent"
+    if reset > 0 { out.push(",\"resets_at\":$reset") }
+    if !model.is_empty() { out.push(",\"scope\":{\"model\":{\"display_name\":\"$model\"}}") }
+    "$out}"
+}
+
+priv fn limits(rows: [str]) -> str { "{\"limits\":[${std.text.join(rows.to_vec(), ",")}]}" }
+
+/// Claude's four windows with one of them full.
+priv fn claude(full: str, reset: u64) -> str {
+    limits([
+        limit("session", percent_of(full, "session"), reset),
+        limit("weekly_all", percent_of(full, "weekly_all"), reset),
+        limit("weekly_scoped", percent_of(full, "sonnet"), reset, "Claude Sonnet"),
+        limit("weekly_scoped", percent_of(full, "opus"), reset, "Claude Opus"),
+    ])
+}
+
+priv fn percent_of(full: str, kind: str) -> u64 { if full == kind { 100 } else { 20 } }
+
+/// Copilot's two meters by what remains; a zero reset gives none.
+priv fn copilot(chat: u64, premium: u64, reset: u64) -> str {
+    "{\"quota_snapshots\":{\"chat\":${snapshot(chat, reset)},\"premium_interactions\":${snapshot(premium, reset)}}}"
+}
+
+priv fn snapshot(remaining: u64, reset: u64) -> str {
+    let dated = if reset > 0 { ",\"quota_reset_at\":$reset" } else { "" }
+    "{\"entitlement\":100,\"percent_remaining\":$remaining$dated}"
+}
+
+priv fn premium_only(remaining: u64, reset: u64) -> str {
+    "{\"quota_snapshots\":{\"premium_interactions\":${snapshot(remaining, reset)}}}"
+}
+
+priv fn error(kind: str, hours: u64) -> str {
+    let after = if hours > 0 { ",\"retryAfterMs\":${hours * HOUR}" } else { "" }
+    "{\"type\":\"$kind\"$after}"
+}
+
+priv fn window_refusal(window: str, hours: u64) -> str {
+    let after = if hours > 0 { ",\"retryAfterMs\":${hours * HOUR}" } else { "" }
+    "{\"type\":\"provider.rate-limit\",\"status\":429,\"message\":\"$window quota exhausted\"$after}"
+}
+
+priv fn marked(
+    s: cn.server.provider_usage.selection.Service,
+    integration: str,
+    id: str,
+    scope: str,
+    at: u64,
+) -> bool {
+    std.sync.Shared.with_mutex(s.accounts, { mut a => a.connections[0].marks.has(integration, id, scope, at) })
+}
+
+/// What the Usage panel would give for the conversation.
+priv fn panel(w: std.sync.Shared<std.sync.Mutex<World>>, provider: str, window: str, used: u64, reset: u64) {
+    std.sync.Shared.with_mutex(w, { mut w =>
+        w.usage = "{\"providerId\":\"$provider\",\"ok\":true,\"windows\":{\"$window\":{\"usedPercent\":$used,\"resetAt\":$reset}}}"
+    })
+}
+
+priv struct Budget {
+    budget: u64
+    quota: u64
+}
+
+test "a budget and a quota refusal wait for both, in either order" {
+    for row in [Budget { budget: 1, quota: 3 }, Budget { budget: 1, quota: 72 }, Budget { budget: 3, quota: 1 }] {
+        for reverse in [false, true] {
+            let w = pair(CLAUDE, SONNET)
+            defer std.sync.Shared.release_mutex(move w)
+            reply(w, "A", 503, "{}")
+            reply(w, "B", 403, "{}")
+            let s = cn.server.provider_usage.selection.Service.new()
+            defer cn.server.provider_usage.selection.Service.close(move s)
+            provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+                let first = if reverse { row.quota } else { row.budget }
+                let kind = if reverse { "provider.quota" } else { "provider.budget-limit" }
+                assert held(refused(s, w, "ses_a", error(kind, first)), first)
+                let second = if reverse { row.budget } else { row.quota }
+                let other = if reverse { "provider.budget-limit" } else { "provider.quota" }
+                assert held(refused(s, w, "ses_b", error(other, second)), std.num.max(first, second))
+                assert active(w) == "A"
+            }
+        }
+    }
+}
+
+priv struct Resolved {
+    budget: u64
+    measured: u64 = 0
+    candidate: u64 = 0
+    hours: u64
+}
+
+test "usage dates the active account before the candidates are compared" {
+    for row in [
+        Resolved { budget: 1, hours: 1 },
+        Resolved { budget: 3, measured: 1, hours: 3 },
+        Resolved { budget: 1, measured: 72, candidate: 4, hours: 4 },
+        Resolved { budget: 1, measured: 3, candidate: 4, hours: 3 },
+        Resolved { budget: 3, candidate: 2, hours: 2 },
+    ] {
+        let w = pair(CLAUDE, SONNET)
+        defer std.sync.Shared.release_mutex(move w)
+        reply(w, "A", 503, "{}")
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            if row.measured > 0 { panel(w, "claude", "7d", 100, now(w) + row.measured * HOUR) }
+            if row.candidate > 0 {
+                reply(w, "B", 200, claude("session", now(w) + row.candidate * HOUR))
+            } else {
+                reply(w, "B", 403, "{}")
+            }
+            assert held(refused(s, w, "ses_1", error("provider.model-budget-limit", row.budget)), row.hours)
+            assert active(w) == "A"
+        }
+    }
+}
+
+test "attribution marks only before the reported reset, and never past a newer or longer mark" {
+    let reset: u64 = 1_800_000_000_250
+    for at in [reset - 1, reset, reset + 1] {
+        let marks = cn.server.provider_usage.selection.Marks.new()
+        marks.mark_failure(CLAUDE, "A", .Budget(SONNET.clone()), .Some(reset), .None, at)
+        marks.mark_until(CLAUDE, "B", .Session, .Some(reset), .None, at)
+        for id in ["A", "B"] {
+            assert marks.has(CLAUDE, id, SONNET, at) == (at < reset)
+            assert !marks.has(CLAUDE, id, SONNET, reset)
+        }
+    }
+    let at: u64 = 1_800_000_000_500
+    let marks = cn.server.provider_usage.selection.Marks.new()
+    marks.mark_failure(CLAUDE, "A", .Budget(SONNET.clone()), .Some(at + HOUR), .None, at - 1)
+    marks.mark_until(CLAUDE, "A", .Weekly, .Some(at + 2 * HOUR), .None, at - 1)
+    marks.mark_failure(CLAUDE, "A", .Budget(SONNET.clone()), .Some(at - 250), .None, at)
+    marks.mark_failure(CLAUDE, "A", .Budget(""), .Some(at), .None, at)
+    assert marks.has(CLAUDE, "A", OPUS, at + 2 * HOUR - 1) && !marks.has(CLAUDE, "A", SONNET, at + 2 * HOUR)
+    marks.clear_exact(CLAUDE, "A", .Weekly)
+    assert !marks.has(CLAUDE, "A", OPUS, at)
+    assert marks.has(CLAUDE, "A", SONNET, at + HOUR - 1) && !marks.has(CLAUDE, "A", SONNET, at + HOUR)
+    // An undated mark is not extended by a later report.
+    for row in [("5 hour", 5 * HOUR), ("", 24 * HOUR)] {
+        let marks = cn.server.provider_usage.selection.Marks.new()
+        let name: Option<str> = if row.0.is_empty() { .None } else { .Some("${row.0}") }
+        marks.mark_failure("opencode-go", "A", .Scope(""), .None, name, at)
+        marks.mark_failure("opencode-go", "A", .Scope(""), .Some(at + 100), name, at + 500)
+        assert marks.has("opencode-go", "A", "", at + row.1 - 1) && !marks.has("opencode-go", "A", "", at + row.1)
+    }
+}
+
+test "a reset crossed while waiting gets the short margin; unknown and long ones keep or stop" {
+    let start: u64 = 1_800_000_000_000
+    let end = start + 2_000
+    let budget = SnapshotReset { exhausted: false, reset_at: .Some(start + HOUR) }
+    for row in [(1_000u64, 2_000u64), (2_000, 2_000), (3_500, 3_500)] {
+        let got = schedule_retry("ses_1", true, .Some(start + row.0), budget, .Some(start + HOUR), start, end)
+        assert got == .Retry { delay_ms: row.1 }
+    }
+    let spent = SnapshotReset { exhausted: true, reset_at: .Some(start + 1_500) }
+    assert schedule_retry("ses_1", false, .Some(start + HOUR), spent, .None, start, end) == .Retry { delay_ms: 2_000 }
+    let unknown = SnapshotReset { exhausted: false }
+    assert schedule_retry("ses_1", true, .Some(start - 1), unknown, .Some(start), start, end) == .Stop
+    assert schedule_retry("ses_1", false, .Some(start + 1_000), unknown, .None, start, end) == .Keep
+    assert schedule_retry("ses_1", true, .None, unknown, .Some(start + 1_000), start, end) == .Retry { delay_ms: 2_000 }
+    assert held_as_retry(schedule_retry("ses_1", true, .Some(end + 26 * HOUR), unknown, .None, start, end), 26)
+    assert schedule_retry("ses_1", true, .Some(end + 26 * HOUR + 1), unknown, .None, start, end) == .Stop
+}
+
+priv fn held_as_retry(decision: Decision, hours: u64) -> bool {
+    match decision {
+        .Retry { delay_ms } => delay_ms >= hours * HOUR && delay_ms <= hours * HOUR + 45_000,
+        _ => false,
+    }
+}
+
+test "account-wide claude limits block every model; a model's only its own" {
+    for row in [("session", "B", "B"), ("weekly_all", "B", "B"), ("sonnet", "A", "B")] {
+        for model in [OPUS, SONNET] {
+            let w = pair(CLAUDE, SONNET)
+            defer std.sync.Shared.release_mutex(move w)
+            reply(w, "A", 200, claude(row.0, NOW + HOUR))
+            reply(w, "B", 200, claude("sonnet", NOW + HOUR))
+            let s = cn.server.provider_usage.selection.Service.new()
+            defer cn.server.provider_usage.selection.Service.close(move s)
+            provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+                assert held(refused(s, w, "ses_1", QUOTA), 1)
+                reply(w, "B", 200, claude("", NOW + HOUR))
+                reply(w, "A", 503, "{}")
+                assert send(s, w, model) == if model == OPUS { row.1 } else { row.2 }
+            }
+        }
+    }
+}
+
+test "a global claude limit recovers only on its own reading" {
+    for row in [("weekly_all", "session"), ("session", "weekly_all")] {
+        let w = pair(CLAUDE, SONNET)
+        defer std.sync.Shared.release_mutex(move w)
+        reply(w, "A", 200, claude(row.0, NOW + HOUR))
+        reply(w, "B", 200, claude("sonnet", NOW + HOUR))
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            assert held(refused(s, w, "ses_1", QUOTA), 1)
+            reply(w, "B", 200, claude("", NOW + HOUR))
+            reply(w, "A", 200, limits([limit(row.1, 20)]))
+            assert send(s, w, OPUS) == "B"
+            reply(w, "B", 200, claude("session", NOW + HOUR))
+            assert send(s, w, SONNET) == "B"
+            reply(w, "A", 200, limits([limit(row.0, 20)]))
+            assert send(s, w, SONNET) == "A"
+        }
+    }
+}
+
+test "shared and model limits expire on their own, and a budget outlives its account's recovery" {
+    let w = pair(CLAUDE, SONNET)
+    defer std.sync.Shared.release_mutex(move w)
+    let reset = NOW + HOUR
+    reply(w, "A", 200, limits([limit("session", 100, reset - 600_000), limit("weekly_scoped", 100, reset, "Claude Sonnet")]))
+    reply(w, "B", 200, claude("sonnet", reset + 2 * HOUR))
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        assert held(refused(s, w, "ses_1", QUOTA), 1)
+        assert marked(s, CLAUDE, "A", OPUS, reset - 600_001) && !marked(s, CLAUDE, "A", OPUS, reset - 600_000)
+        assert marked(s, CLAUDE, "A", SONNET, reset - 1) && !marked(s, CLAUDE, "A", SONNET, reset)
+        assert held(refused(s, w, "ses_1", error("provider.budget-limit", 2)), 2)
+        reply(w, "A", 200, limits([limit("session", 20)]))
+        reply(w, "B", 200, claude("", reset))
+        assert send(s, w, OPUS) == "B"
+        assert marked(s, CLAUDE, "A", OPUS, reset + HOUR - 1) && !marked(s, CLAUDE, "A", OPUS, now(w) + 2 * HOUR)
+    }
+}
+
+test "a rolling session window expires at five hours, other undated limits at a day" {
+    let start = NOW
+    let marks = cn.server.provider_usage.selection.Marks.new()
+    marks.mark_until(CLAUDE, "A", .Session, .None, .None, start)
+    marks.mark_until(CLAUDE, "A", .ModelWeekly("opus"), .None, .None, start)
+    marks.mark_until(CLAUDE, "C", .Session, .Some(start + 8 * HOUR), .None, start)
+    assert marks.has(CLAUDE, "A", SONNET, start + 5 * HOUR - 1) && !marks.has(CLAUDE, "A", SONNET, start + 5 * HOUR)
+    assert marks.has(CLAUDE, "A", OPUS, start + 24 * HOUR - 1) && !marks.has(CLAUDE, "A", OPUS, start + 24 * HOUR)
+    assert marks.has(CLAUDE, "C", SONNET, start + 8 * HOUR - 1) && !marks.has(CLAUDE, "C", SONNET, start + 8 * HOUR)
+}
+
+test "an exact model version overrides its family for that version only" {
+    let w = pair(CLAUDE, SONNET)
+    defer std.sync.Shared.release_mutex(move w)
+    reply(w, "A", 200, limits([
+        limit("weekly_scoped", 100, 0, "Claude Sonnet"),
+        limit("weekly_scoped", 20, 0, "Claude Sonnet 4"),
+    ]))
+    reply(w, "B", 200, claude("", NOW + HOUR))
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        assert send(s, w, SONNET) == "A"
+        reply(w, "A", 503, "{}")
+        assert send(s, w, SONNET) == "A"
+        assert send(s, w, "claude-sonnet-4-5") == "B"
+    }
+}
+
+test "a structured claude window is the one waited for" {
+    let body = "{\\\"status\\\":\\\"rejected\\\",\\\"rateLimitType\\\":\\\"five_hour\\\"}"
+    let w = pair(CLAUDE, SONNET)
+    defer std.sync.Shared.release_mutex(move w)
+    reply(w, "A", 200, limits([limit("session", 96, NOW + HOUR), limit("weekly_all", 98, NOW + 72 * HOUR)]))
+    std.sync.Shared.with_mutex(w, { mut w =>
+        w.usage = "{\"providerId\":\"claude\",\"windows\":{\"5h\":{\"usedPercent\":96,\"resetAt\":${NOW + HOUR}},\"7d\":{\"usedPercent\":98,\"resetAt\":${NOW + 72 * HOUR}}}}"
+    })
+    reply(w, "B", 403, "{}")
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        assert held(refused(s, w, "ses_1", "{\"type\":\"provider.quota\",\"body\":\"$body\"}"), 1)
+    }
+}
+
+test "an exhausted copilot chat keeps its account out until chat itself recovers" {
+    let w = pair(COPILOT, "gpt-5")
+    defer std.sync.Shared.release_mutex(move w)
+    let reset = NOW + HOUR
+    reply(w, "A", 200, copilot(0, 80, reset))
+    reply(w, "B", 200, copilot(80, 80, reset))
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        assert held(refused(s, w, "ses_1", window_refusal("Chat", 0)), 0)
+        assert active(w) == "B"
+        reply(w, "B", 200, copilot(80, 0, reset))
+        assert send(s, w, "gpt-5") == "B"
+        // A premium-only reading says nothing of chat.
+        reply(w, "A", 200, premium_only(80, reset))
+        assert send(s, w, "gpt-5") == "B"
+        reply(w, "A", 200, copilot(10, 80, reset))
+        assert send(s, w, "gpt-5") == "A"
+    }
+}
+
+test "an undated copilot chat limit takes the refusal's deadline" {
+    let w = pair(COPILOT, "gpt-5")
+    defer std.sync.Shared.release_mutex(move w)
+    let reset = NOW + 3 * HOUR
+    reply(w, "A", 503, "{}")
+    reply(w, "B", 200, copilot(80, 80, reset))
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        assert held(refused(s, w, "ses_1", window_refusal("Chat", 1)), 0)
+        let latest = now(w) + HOUR
+        reply(w, "A", 200, "{\"quota_snapshots\":{\"chat\":${snapshot(0, 0)},\"premium_interactions\":${snapshot(80, reset)}}}")
+        reply(w, "B", 200, copilot(80, 0, reset))
+        assert send(s, w, "gpt-5") == "B"
+        assert marked(s, COPILOT, "A", "", NOW + HOUR - 1) && !marked(s, COPILOT, "A", "", latest)
+    }
+}
+
+/// A 429 that names the quota but no window.
+priv fn generic_refusal(hours: u64) -> str {
+    "{\"type\":\"provider.rate-limit\",\"status\":429,\"message\":\"Quota exhausted\",\"retryAfterMs\":${hours * HOUR}}"
+}
+
+test "a later hint replaces the earlier one, and a measured reset replaces both" {
+    for provider in [COPILOT, CLAUDE] {
+        let model = if provider == COPILOT { "gpt-5" } else { SONNET }
+        let w = pair(provider, model)
+        defer std.sync.Shared.release_mutex(move w)
+        reply(w, "A", 503, "{}")
+        reply(w, "B", 403, "{}")
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            for hours in [72u64, 1, 72] {
+                assert held(refused(s, w, "ses_1", generic_refusal(hours)), hours)
+                assert marked(s, provider, "A", model, now(w) + 2 * HOUR) == (hours == 72)
+            }
+            let reset = now(w) + HOUR
+            reply(w, "A", 200, if provider == COPILOT { copilot(0, 0, reset) } else { claude("session", reset) })
+            for _ in 0..2 {
+                assert held(refused(s, w, "ses_1", generic_refusal(72)), 1)
+                reply(w, "A", 503, "{}")
+            }
+            assert marked(s, provider, "A", model, reset - 1) && !marked(s, provider, "A", model, reset)
+        }
+    }
+}
+
+test "a measured reset outlives the reactive recheck of a day" {
+    for age in [23u64, 25] {
+        let start = NOW - age * HOUR
+        let reset = start + 72 * HOUR
+        let marks = cn.server.provider_usage.selection.Marks.new()
+        marks.mark_until(CLAUDE, "B", .Weekly, .Some(reset), .None, start)
+        marks.mark_until(CLAUDE, "A", .Scope(""), .Some(reset), .None, start)
+        assert !marks.has(CLAUDE, "A", SONNET, start + 24 * HOUR)
+        assert marks.has(CLAUDE, "B", SONNET, reset - 1) && !marks.has(CLAUDE, "B", SONNET, reset)
+    }
+}
+
+test "only a refusal without a reading stays with OpenCode; a full counter stops" {
+    for row in [(0u64, true), (4, false)] {
+        let w = pair(COPILOT, "gpt-5")
+        defer std.sync.Shared.release_mutex(move w)
+        // The account cannot be read for the choice; the panel still has its counter.
+        reply(w, "A", 503, "{}")
+        panel(w, "github-copilot", "chat", 100 - row.0, 0)
+        reply(w, "B", 403, "{}")
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+            let got = refused(s, w, "ses_1", window_refusal("Chat", 0))
+            assert got == if row.1 { Decision.Stop } else { .Keep }
+        }
+    }
+}
+
+test "an extension's provider waits on its binding window and stops past the longest wait" {
+    let w = accounts("agy-agent", [])
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w => w.model = "gemini-4-neon" })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        for row in [(22u64, 2u64), (100, 144)] {
+            let five = now(w) + 2 * HOUR
+            let weekly = now(w) + 144 * HOUR
+            std.sync.Shared.with_mutex(w, { mut w =>
+                w.usage = "{\"ok\":true,\"windows\":{\"5h\":{\"usedPercent\":100,\"resetAt\":$five},\"weekly\":{\"usedPercent\":${row.0},\"resetAt\":$weekly}}}"
+            })
+            assert held(refused(s, w, "ses_1", QUOTA), row.1)
+        }
+    }
+}
+
+test "a local account change cancels the failures queued or reported before it, not a new attempt" {
+    let w = accounts("agy-agent", [])
+    defer std.sync.Shared.release_mutex(move w)
+    std.sync.Shared.with_mutex(w, { mut w =>
+        w.usage = "{\"ok\":true,\"windows\":{}}"
+    })
+    let s = cn.server.provider_usage.selection.Service.new()
+    defer cn.server.provider_usage.selection.Service.close(move s)
+    provide { FakeNative(w.share()), FakeHost(w.share()), FakeNet(w.share(), s.accounts.share()), FakeTurns(w.share()) } {
+        let step = now(w)
+        std.sync.Shared.with_mutex(s.accounts, { mut a =>
+            let i = a.at(ENDPOINT)
+            a.connections[i].marks.step_started("ses_1", step.to_f64(), .None, .None)
+        })
+        advance(w, 10)
+        s.manual_begin(ENDPOINT)
+        s.manual_end(ENDPOINT)
+        let record = parsed("{\"id\":\"ses_1\",\"location\":{\"directory\":\"/project\"},\"model\":{\"providerID\":\"agy-agent\",\"id\":\"model-1\"}}")
+        // Sent before the change, seen or not: the turn stays OpenCode's.
+        assert refused(s, w, "ses_1", error("provider.quota", 1)) == .Keep
+        assert decide_retry(s, ENDPOINT, "ses_1", record, parsed(error("provider.quota", 1)), .Server) == .Keep
+        // The retry OpenCode then sends belongs to the account the user chose.
+        advance(w, 10)
+        assert held(refused(s, w, "ses_1", error("provider.quota", 1)), 1)
+    }
+}

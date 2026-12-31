@@ -1,0 +1,7 @@
+- Not served yet: `GET`/`PUT /api/workspaces/:id/provider-accounts/:integration` and `DELETE /api/quota-waits/:session`. `App` holds no OpenCode connection, settings store or workspace list. The handlers call `selection.account_snapshot`, `valid_request`, `may_write` and `Recovery.cancel`, `policy_written`.
+- No live layer for `selection.Native`, `selection.Host` or `recovery.Turns`: they need the OpenCode client, settings, workspaces and Direct delivery.
+- The waits' timer is not run: the host loads `quota-waits.json` with `Waits.load`, then loops `Waits.unsaved`, `announcement`, `pause` and `recovery.wake`, woken early when `observe` or `run` changes them.
+- The event bridge does not call `recovery.observe`, nor the proxy `before_send` and `manual_begin`/`manual_end`; the session environment does not use `any_enabled_in`.
+- A choice is not cut at 15 s while a call is out: the deadline is checked after each call, and each call has its own transport timeout.
+- A caller waits for the connection's turn by polling every 10 ms: `std.sync.Mutex` has no timed lock.
+- Not ported: the settings write fences of the `PUT` route (settings area) and the Rust tests that hang a provider or an activation: the fake runs on one task.

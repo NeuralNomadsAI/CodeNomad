@@ -25,9 +25,8 @@ priv struct World {
     order: Vec<str>
     entries: Vec<std.json.Value>
     needs_auth: Vec<str>
-    /// Status and body by account, the latest winning; `once` answers are given first and only once.
+    /// Status and body by account, the latest winning.
     replies: Vec<(str, u64, str)>
-    once: Vec<(str, u64, str)>
     asked: Vec<str>
     /// Every native request.
     calls: Vec<str>
@@ -75,7 +74,6 @@ priv fn accounts(integration: str, ids: [str]) -> std.sync.Shared<std.sync.Mutex
         entries: move entries,
         needs_auth: [],
         replies: [],
-        once: [],
         asked: [],
         calls: [],
         policy: "{\"autoSelect\":{\"$integration\":true}}",
@@ -86,10 +84,6 @@ priv fn accounts(integration: str, ids: [str]) -> std.sync.Shared<std.sync.Mutex
 
 priv fn reply(w: std.sync.Shared<std.sync.Mutex<World>>, account: str, status: u64, body: str) {
     std.sync.Shared.with_mutex(w, { mut w => w.replies.push((account.clone(), status, body.clone())) })
-}
-
-priv fn reply_once(w: std.sync.Shared<std.sync.Mutex<World>>, account: str, status: u64, body: str) {
-    std.sync.Shared.with_mutex(w, { mut w => w.once.push((account.clone(), status, body.clone())) })
 }
 
 priv fn codex_body(used: u64, reset: u64) -> str {
@@ -251,14 +245,6 @@ priv layer FakeNet(
                     body = row.2.clone()
                 }
             }
-            for i in 0..w.once.len() {
-                if w.once[i].0 == account {
-                    status = w.once[i].1
-                    body = w.once[i].2.clone()
-                    let _ = w.once.try_remove(i)
-                    break
-                }
-            }
             (std.mem.replace(mut w.hook, Hook.None), status, body)
         })
         match hook {
@@ -322,7 +308,7 @@ priv fn send(
     active(w)
 }
 
-/// What `decide_retry` answers to `error` for a turn that ended on it.
+/// What `decide_retry` answers to the `error` object of a turn that ended on it.
 priv fn refused(
     s: cn.server.provider_usage.selection.Service,
     w: std.sync.Shared<std.sync.Mutex<World>>,

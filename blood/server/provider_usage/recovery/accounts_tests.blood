@@ -1,0 +1,76 @@
+// What Settings is told of an integration's accounts, and which readings qualify a candidate.
+namespace cn.server.provider_usage.recovery
+
+test "auto-select needs two usable accounts, and only default labels get an email" {
+    let w = codex(20, 20, 20)
+    defer std.sync.Shared.release_mutex(move w)
+    provide { FakeNative(w.share()), FakeHost(w.share()) } {
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNet(w.share(), s.accounts.share()) } {
+            let listed = try cn.server.provider_usage.selection.account_snapshot(ENDPOINT, "openai", "/project")
+            let .Ok(snapshot) = listed else {
+                assert false
+                return
+            }
+            let shown = snapshot.json().encode()
+            assert snapshot.supported && snapshot.enabled
+            assert shown.contains("one@example.com")
+            for secret in ["token-", "acct-", "refresh", "expires"] { assert !shown.contains(secret) }
+            assert cn.server.provider_usage.selection.may_write(snapshot, "openai", true)
+            assert !cn.server.provider_usage.selection.may_write(snapshot, "deepinfra", false)
+            std.sync.Shared.with_mutex(w, { mut w => w.needs_auth = ["two", "three"] })
+            let again = try cn.server.provider_usage.selection.account_snapshot(ENDPOINT, "openai", "/project")
+            let .Ok(alone) = again else {
+                assert false
+                return
+            }
+            assert !alone.supported
+            assert !cn.server.provider_usage.selection.may_write(alone, "openai", true)
+            assert cn.server.provider_usage.selection.may_write(alone, "openai", false)
+            std.sync.Shared.with_mutex(w, { mut w => w.down = true })
+            let gone = try cn.server.provider_usage.selection.account_snapshot(ENDPOINT, "openai", "/project")
+            assert gone.is_err()
+        }
+    }
+}
+
+priv fn pool_body(pool: str) -> str {
+    "{\"quota_snapshots\":{\"$pool\":{\"entitlement\":100,\"percent_remaining\":80}}}"
+}
+
+priv struct Qualified {
+    integration: str
+    body: str
+    model: str
+    state: cn.server.provider_usage.selection.ReadState
+}
+
+test "a candidate qualifies on the windows of its own request" {
+    let claude = "{\"limits\":[{\"kind\":\"session\",\"percent\":20},{\"kind\":\"weekly_scoped\",\"percent\":100,\"scope\":{\"model\":{\"display_name\":\"Claude Sonnet\"}}}]}"
+    for row in [
+        Qualified { integration: "github-copilot", body: pool_body("premium_interactions"), model: "gpt-5", state: .Available },
+        Qualified { integration: "github-copilot", body: pool_body("completions"), model: "gpt-5", state: .Unknown },
+        Qualified { integration: "github-copilot", body: pool_body("chat"), model: "gpt-5", state: .Unknown },
+        Qualified { integration: "anthropic", body: claude.clone(), model: "claude-opus-4", state: .Available },
+        Qualified { integration: "anthropic", body: claude.clone(), model: "claude-sonnet-4", state: .Exhausted },
+    ] {
+        let w = accounts(row.integration, ["A"])
+        defer std.sync.Shared.release_mutex(move w)
+        reply(w, "A", 200, row.body)
+        let s = cn.server.provider_usage.selection.Service.new()
+        defer cn.server.provider_usage.selection.Service.close(move s)
+        provide { FakeNet(w.share(), s.accounts.share()) } {
+            let .Some(spec) = cn.server.provider_usage.selection.adapter(row.integration) else {
+                assert false
+                return
+            }
+            let .Some(credential) = cn.server.provider_usage.selection.build_credential(spec, entry(row.integration, "A"), now(w)) else {
+                assert false
+                return
+            }
+            let read = cn.server.provider_usage.selection.credential_quota(s, credential, row.model, .New, now(w) + 15_000)
+            assert read.outcome.state == row.state
+        }
+    }
+}
