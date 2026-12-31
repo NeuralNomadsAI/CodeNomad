@@ -1,0 +1,127 @@
+/// Which URLs a page or a person may open in a view, and where a download goes.
+namespace cn.webview
+
+/// `scheme`, `authority` and what follows it.
+priv struct Parts { scheme: view str, authority: view str, tail: view str }
+
+priv fn split_url(raw: str) -> Option<Parts> {
+    let url = std.text.trim_view(raw)
+    let at = url.find("://") catch { _ => return .None }
+    let start = at + 3
+    let end = std.text.find_byte_from(url, start) { c => c == '/' || c == '?' || c == '#' } ?? url.len()
+    .Some(Parts { scheme: url[..at], authority: url[start..end], tail: url[end..] })
+}
+
+priv fn has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        // U+0080 to U+009F are the controls outside ASCII.
+        if c < 0x20 || c == 0x7f || (c == 0xc2 && i + 1 < s.len() && s.byte(i + 1) < 0xa0) { return true }
+    }
+    false
+}
+
+/// Credential-free HTTP(S), for navigations a person or the host starts.
+pub fn is_allowed_navigation_url(raw: str) -> bool {
+    let url = std.text.trim_view(raw)
+    if url.is_empty() || url.len() > 4096 || has_control(url) { return false }
+    let .Some(p) = split_url(url) else { return false }
+    (std.text.eq_ignore_ascii_case(p.scheme, "http") || std.text.eq_ignore_ascii_case(p.scheme, "https"))
+        && !p.authority.is_empty() && !p.authority.contains("@")
+}
+
+/// `scheme://authority` in lower case.
+pub fn extract_origin(raw: str) -> Option<str> {
+    let p = split_url(raw)?
+    if p.authority.is_empty() || p.authority.contains("@") { return .None }
+    .Some(std.text.ascii_lower_str("${p.scheme}://${p.authority}"))
+}
+
+/// What `prefix` leaves of `s`, ignoring ASCII case.
+priv fn after_prefix(s: str, prefix: str) -> Option<view str> from { s } {
+    if s.len() < prefix.len() || !s.is_char_boundary(prefix.len()) { return .None }
+    if std.text.eq_ignore_ascii_case(s[..prefix.len()], prefix) { .Some(s[prefix.len()..]) } else { .None }
+}
+
+/// A `blob:` URL of `origin`.
+priv fn blob_of(inner: str, origin: str) -> bool {
+    !origin.is_empty() && is_allowed_navigation_url(inner) && extract_origin(inner) == .Some(origin.clone())
+}
+
+/// Navigations a site starts. `origin` is the page's, or empty.
+pub fn site_url_allowed(raw: str, origin: str) -> bool {
+    if is_allowed_navigation_url(raw) || raw == "about:blank" { return true }
+    raw.starts_with("blob:") && blob_of(raw[5..], origin)
+}
+
+/// HTTP(S), `data:`, and `blob:` from the page's own origin.
+pub fn download_url_allowed(raw: str, origin: str) -> bool {
+    let url = std.text.trim_view(raw)
+    if url.is_empty() || has_control(url) { return false }
+    if is_allowed_navigation_url(url) || after_prefix(url, "data:") is .Some(_) { return true }
+    if after_prefix(url, "blob:") is .Some(inner) { blob_of(inner, origin) } else { false }
+}
+
+/// Keeps a SideCar on the server's origin and under its exact `/sidecars/<id>` path.
+pub fn sidecar_url_allowed(raw: str, allowed_origin: str, allowed_prefix: str) -> bool {
+    if raw == "about:blank" { return true }
+    if !is_allowed_navigation_url(raw) || extract_origin(raw) != .Some(allowed_origin.clone()) { return false }
+    let .Some(p) = split_url(raw) else { return false }
+    let end = std.text.find_byte_from(p.tail, 0) { c => c == '?' || c == '#' } ?? p.tail.len()
+    let path = p.tail[..end].clone()
+    if path.contains("\\") { return false }
+    let kept: Vec<str> = []
+    for segment in path.split("/") {
+        let s = std.text.ascii_lower_str(segment)
+        if s.is_empty() || s == "." || s == "%2e" { continue }
+        if s == ".." || s == "%2e%2e" || s == ".%2e" || s == "%2e." { let _ = kept.pop() catch { _ => "" } }
+        else { kept.push(segment.clone()) }
+    }
+    let normalized = "/${std.text.join(kept, "/")}"
+    let prefix = std.text.trim_bytes(allowed_prefix, { c => c == '/' })
+    normalized == "/$prefix" || normalized.starts_with("/$prefix/")
+}
+
+/// The origin a popup's bar names for `url`: `logical_origin` for a page the relay serves under
+/// `relay_prefix`, otherwise the page's own, or nothing outside HTTP(S).
+pub fn popup_display_origin(url: str, relay_prefix: str, logical_origin: str) -> str {
+    if !relay_prefix.is_empty() && !logical_origin.is_empty() && url.starts_with(relay_prefix) {
+        let rest = url[relay_prefix.len()..]
+        if rest.is_empty() || rest.starts_with("/") || rest.starts_with("?") || rest.starts_with("#") {
+            return logical_origin.clone()
+        }
+    }
+    let origin = extract_origin(if url.starts_with("blob:") { url[5..] } else { url[..] }) ?? ""
+    if origin.starts_with("http://") || origin.starts_with("https://") { origin } else { "" }
+}
+
+/// The safe file name a page's suggestion reduces to, as a stem and an extension.
+priv fn download_name(suggested: str) -> (str, str) {
+    let start = std.text.rskip_bytes(suggested, suggested.len()) { c => c != '/' && c != '\\' }
+    let kept = std.bytes.Bytes.new()
+    for i in start..suggested.len() {
+        let c = suggested.byte(i)
+        if c >= 0x20 && c != 0x7f && !(c is ':' | '<' | '>' | '"' | '|' | '?' | '*') { kept.push_byte(c) }
+    }
+    let name = std.text.trim_bytes(std.text.from_utf8_lossy(kept), { c => c == '.' || std.text.is_ascii_space(c) })
+    if name.is_empty() { return ("download", "") }
+    let dot = std.text.rfind(name, ".") catch { _ => 0 }
+    let cut = if dot > 0 && name.len() - dot <= 16 { dot } else { name.len() }
+    // A long name loses the end of its stem, never its extension.
+    let room = std.num.min(cut, 200 - (name.len() - cut))
+    (name[..name.floor_char_boundary(room)].clone(), name[cut..].clone())
+}
+
+/// A download's file in `dir`, made unique with ` (n)`. Nothing once 999 copies exist.
+pub fn download_destination(dir: str, suggested: str) -> Option<str> needs { std.sys.Fs } {
+    let (stem, ext) = download_name(suggested)
+    for n in 0..1000 {
+        let path = std.path.join(dir, if n == 0 { "$stem$ext" } else { "$stem ($n)$ext" })
+        // Only a missing entry is free: a dangling link or an unreadable entry is taken.
+        let missing = try { let _ = std.sys.Fs.lstat(path)?; false } catch {
+            std.sys.IoError { kind, .. } => kind is .NotFound
+        }
+        if missing { return .Some(path) }
+    }
+    .None
+}

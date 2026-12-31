@@ -1,0 +1,69 @@
+namespace cn.webview
+
+priv fn resolved(profile: str, config: str, kind: ViewKind) -> ResolvedStorage {
+    let home = "/Users/pascal"
+    resolve_storage(profile, normalize_config_identity(config, "/work", home, .Posix),
+        normalize_config_identity("", "/work", home, .Posix), "/local", kind, .Posix)
+}
+
+test "the stable profile owns the root and others their scope" {
+    let stable = resolved("stable", "", .WebPreview)
+    assert !stable.scoped
+    assert stable.webview_data_directory == "/local/ai.neuralnomads.codenomad.client-v2"
+    assert stable.storage_directory == "/local/ai.neuralnomads.codenomad.client-v2/browser/shared-v1"
+    let dev = resolved("dev", "", .WebPreview)
+    assert dev.scoped
+    assert dev.storage_directory == "/local/ai.neuralnomads.codenomad.client-v2/scopes/${dev.scope_name}/browser/shared-v1"
+    assert resolved("stable", "/tmp/custom/config.json", .WebPreview).scoped
+}
+
+// Checked against Tauri's `identity::resolve_scope`.
+test "a Windows profile has the folder of the other applications" {
+    let home = "C:\\Users\\Admin"
+    let identity = normalize_config_identity("", home, home, .Windows)
+    assert identity == "c:\\users\\admin\\.config\\codenomad\\config.yaml"
+    let dev = resolve_storage("dev", identity, identity, "C:\\Users\\Admin\\AppData\\Local", .WebPreview, .Windows)
+    assert dev.scope_name == "dev-6e9e384a83d5f6f0"
+    assert dev.storage_directory
+        == "C:\\Users\\Admin\\AppData\\Local\\ai.neuralnomads.codenomad.client-v2\\scopes\\dev-6e9e384a83d5f6f0\\browser\\shared-v1"
+}
+
+test "a Windows choice folds Unicode case and its storage scope does not" {
+    let tauri = "c:\\users\\\u{c9}mile\\.config\\codenomad\\config.yaml"
+    let electron = "c:\\users\\\u{e9}mile\\.config\\codenomad\\config.yaml"
+    assert profile_choice_key(tauri, true) == "6065f53296be20e8c1eb550104f76243ad1645cb34237f28e5d5b20f2e1aa5f0"
+    assert profile_choice_key(tauri, true) == profile_choice_key(electron, true)
+    assert profile_choice_key(tauri, false) != profile_choice_key(electron, false)
+    assert profile_scope("dev", tauri, tauri).suffix != profile_scope("dev", electron, electron).suffix
+}
+
+test "SideCars and profiles never share web data" {
+    let preview = resolved("dev", "", .WebPreview)
+    let sidecar = resolved("dev", "", .SideCar)
+    let qa = resolved("qa", "", .WebPreview)
+    assert sidecar.storage_directory.ends_with("/sidecars/shared-v1")
+    assert preview.data_store_identifier != sidecar.data_store_identifier
+    assert preview.data_store_identifier != qa.data_store_identifier
+    assert preview.storage_directory != qa.storage_directory
+}
+
+test "config.json and config.yaml are one configuration" {
+    let a = resolved("dev", "config.json", .WebPreview)
+    assert a.config_identity == "/work/config.yaml"
+    for same in ["./config.yaml", " /work/x/../CONFIG.json ", "/work"] {
+        std.test.assert_eq(same, resolved("dev", same, .WebPreview).config_identity, a.config_identity)
+    }
+    assert resolved("dev", "~/a.yml", .WebPreview).config_identity == "/Users/pascal/a.yml"
+}
+
+test "the environment pins a profile or fails" {
+    assert resolve_explicit_profile_key("default", "", true)? == .Some("stable")
+    assert resolve_explicit_profile_key("  Dev-2 ", "", true)? == .Some("dev-2")
+    assert resolve_explicit_profile_key("", "dev-v2", true)? == .Some("dev-v2")
+    assert resolve_explicit_profile_key("", " Dev \u{e9}! v2 ", true)? == .Some("dev-v2")
+    assert resolve_explicit_profile_key("", "", false)? == .Some("dev")
+    assert resolve_explicit_profile_key("", "", true)? is .None
+    for bad in ["bad profile!", "../escape", "-x", std.text.repeat("a", 65)] {
+        assert (try resolve_explicit_profile_key(bad, "", true)).is_err()
+    }
+}

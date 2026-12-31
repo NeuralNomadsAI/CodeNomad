@@ -1,0 +1,28 @@
+namespace cn.webview
+
+test "layout rectangles become pixels" {
+    assert Bounds.from_logical(10.0, 20.0, 100.5, 50.0, 1.5) == .Some(Bounds { x: 15, y: 30, width: 151, height: 75 })
+    assert Bounds.from_logical(-4.0, 0.0, 8.0, 8.0, 1.0) == .Some(Bounds { x: -4, y: 0, width: 8, height: 8 })
+    assert Bounds.from_logical(0.0, 0.0, 0.2, 10.0, 1.0) is .None
+    assert Bounds.from_logical(0.0, 0.0, 20000.0, 10.0, 1.0) is .None
+    assert Bounds.from_logical(0.0, 0.0, 10.0, 10.0, 0.0) is .None
+    assert Bounds.from_logical(std.f64.NAN, 0.0, 10.0, 10.0, 1.0) is .None
+}
+
+test "a burst keeps the last event of every other kind and both navigation starts" {
+    let events: Vec<WebViewEvent> = []
+    let history = WebViewEvent.HistoryChanged { can_go_back: true, can_go_forward: false }
+    let done = WebViewEvent.NavigationCompleted { success: true, can_go_back: true, can_go_forward: false }
+    queue_event(mut events, .Ready)
+    for path in ["a", "b"] { queue_event(mut events, .NavigationStarting { url: "https://example.test/$path" }) }
+    queue_event(mut events, done.clone())
+    for i in 0..256 { queue_event(mut events, .SourceChanged { url: "https://example.test/$i" }) }
+    for _ in 0..256 { queue_event(mut events, history.clone()) }
+    assert events.len() == 128
+    assert events[0] is .Ready
+    assert events[1] == .NavigationStarting { url: "https://example.test/a" }
+    assert events[2] == .NavigationStarting { url: "https://example.test/b" }
+    assert events[3] == done
+    assert events[4] == .SourceChanged { url: "https://example.test/255" }
+    assert events[127] == history
+}

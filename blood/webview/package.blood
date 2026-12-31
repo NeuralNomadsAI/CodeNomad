@@ -1,0 +1,7 @@
+/// `cn.webview`: a native web view inside a `ui` window, and its automation.
+/// Windows uses WebView2, macOS WKWebView, Linux WebKitGTK on X11.
+Package {
+    name: "cn.webview"
+    caps: []
+    test_caps: [.Env, .Fs, .Clock]
+}

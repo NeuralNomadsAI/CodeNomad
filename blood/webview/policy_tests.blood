@@ -1,0 +1,75 @@
+namespace cn.webview
+
+test "navigations refuse credentials and unsafe schemes" {
+    for url in ["http://localhost:3000/app", "https://staging.example.com/"] { assert is_allowed_navigation_url(url) }
+    for url in ["file:///C:/Windows/win.ini", "javascript:alert(1)", "https://user:pass@example.com/", "",
+        "http://a\nb/", "http://a\u{85}b/", "http://", "https://${std.text.repeat("a", 4096)}/"] {
+        assert !is_allowed_navigation_url(url)
+    }
+}
+
+test "a site opens its own blobs only" {
+    assert site_url_allowed("about:blank", "")
+    assert site_url_allowed("blob:https://example.com/abc", "https://example.com")
+    assert !site_url_allowed("blob:https://example.com/abc", "")
+    assert !site_url_allowed("blob:https://evil.example/abc", "https://example.com")
+}
+
+test "a SideCar stays under its exact path" {
+    let allowed: fn(str) -> bool = { url => sidecar_url_allowed(url, "http://127.0.0.1:9898", "/sidecars/docs") }
+    for url in ["about:blank", "http://127.0.0.1:9898/sidecars/docs", "http://127.0.0.1:9898/sidecars/docs/guide?tab=1#top"] {
+        assert allowed(url)
+    }
+    for url in ["http://127.0.0.1:9898/sidecars/docs2/guide", "http://127.0.0.1:9898/sidecars/docs/../../api/sidecars",
+        "http://127.0.0.1:9898/sidecars/docs/%2e%2e/%2E%2e/api/sidecars", "http://127.0.0.1:9898/sidecars/docs\\..\\x",
+        "http://evil.example/sidecars/docs/"] {
+        assert !allowed(url)
+    }
+}
+
+test "downloads come from the web, data URLs and the page's blobs" {
+    let site = "https://example.com"
+    for url in ["https://example.com/file.zip", "data:text/plain;base64,SGVsbG8=", "DATA:text/plain,ok",
+        "blob:https://example.com/123", "Blob:https://example.com/123"] {
+        assert download_url_allowed(url, site)
+    }
+    for url in ["blob:https://evil.example/123", "file:///C:/secret.txt", "\u{e9}\u{e9}\u{e9}", "\u{65e5}\u{672c}\u{8a9e}:payload"] {
+        assert !download_url_allowed(url, site)
+    }
+}
+
+test "a popup's bar names the project only under the exact relay prefix" {
+    let relay = "http://127.0.0.1:40703/previews/tok"
+    let project = "http://127.0.0.1:63229"
+    let cases: Vec<(str, str)> = [
+        (relay.clone(), project.clone()), ("$relay/a/b", project.clone()), ("$relay?q=1", project.clone()),
+        ("$relay#top", project.clone()), ("http://127.0.0.1:40703/other", "http://127.0.0.1:40703"),
+        // A longer token is another preview.
+        ("http://127.0.0.1:40703/previews/tok2", "http://127.0.0.1:40703"),
+        ("https://auth.example.com/login", "https://auth.example.com"),
+        ("blob:https://auth.example.com/1f2e", "https://auth.example.com"),
+        ("about:blank", ""), ("", ""), ("data:text/html,x", ""), ("file://host/x", ""),
+    ]
+    for (url, want) in cases { std.test.assert_eq(url, popup_display_origin(url, relay, project), want) }
+    assert popup_display_origin("$relay/a", "", "") == "http://127.0.0.1:40703"
+}
+
+priv fn saved(suggested: str) -> str needs { std.sys.Fs } fails { std.NotFound } {
+    std.path.file_name(download_destination("/d", suggested) ?? "")?
+}
+
+test "a download keeps one safe name and never overwrites" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        assert saved("../../etc/report.csv")? == "report.csv"
+        assert saved("C:\\Users\\x\\a:b?.txt")? == "ab.txt"
+        assert saved("  .hidden.  ")? == "hidden"
+        assert saved("")? == "download"
+        std.sys.write_text("/d/report.csv", "x")?
+        assert saved("report.csv")? == "report (1).csv"
+        std.sys.write_text("/d/report (1).csv", "x")?
+        assert saved("report.csv")? == "report (2).csv"
+        let long = saved("${std.text.repeat("a", 300)}.pdf")?
+        assert long.ends_with(".pdf") && long.len() == 200
+    }
+}

@@ -1,0 +1,123 @@
+/// Where a profile keeps its web data. Every CodeNomad application of one profile and configuration
+/// computes the same folders and identifiers, so they share sign-ins.
+namespace cn.webview
+
+pub const TAURI_STABLE_IDENTIFIER: str = "ai.neuralnomads.codenomad.client"
+pub const DEFAULT_PROFILE_KEY: str = "stable"
+
+/// The value of `CODENOMAD_PROFILE` is not a profile name.
+@derive(Copy, Eq, Show)
+pub struct InvalidProfile {}
+
+pub struct ProfileScope { pub scoped: bool, pub suffix: str, pub scope_name: str }
+
+pub struct ResolvedStorage {
+    pub profile: str
+    pub config_identity: str
+    pub scoped: bool
+    pub scope_name: str
+    pub webview_data_directory: str
+    pub storage_directory: str
+    pub data_store_identifier: [u8; 16]
+}
+
+/// The first 16 bytes of the SHA-256 of `domain`, `profile` and `config`, each after its length.
+pub fn store_identifier(domain: str, profile: str, config: str) -> [u8; 16] {
+    let input = std.bytes.Bytes.new()
+    for part in [domain.clone(), profile.clone(), config.clone()] {
+        input.push_u64_be(part.len())
+        input.push_str(part)
+    }
+    let digest = std.crypto.sha256(input)
+    let id: [u8; 16] = [0u8; 16]
+    for i in 0..16 { id[i] = digest[i] }
+    id
+}
+
+/// `CODENOMAD_PROFILE` in lower case; `default` is `stable`.
+pub fn parse_profile_name(raw: str) -> str fails { InvalidProfile } {
+    let name = std.text.ascii_lower_str(std.text.trim(raw))
+    let valid = !name.is_empty() && name.len() <= 64 && std.text.is_ascii_alnum(name.byte(0))
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        valid = valid && (std.text.is_ascii_alnum(c) || c == '.' || c == '_' || c == '-')
+    }
+    if !valid { fail InvalidProfile {} }
+    if name == "default" { DEFAULT_PROFILE_KEY } else { name }
+}
+
+/// `CODENOMAD_UPDATE_CHANNEL`, from before profiles: each run of other characters is one dash.
+pub fn legacy_channel_key(value: str) -> str {
+    let out = ""
+    for c in std.text.trim_view(value).chars() {
+        let u: u32 = c
+        let b = if u < 128 { std.text.ascii_lower(u.to_u8()) } else { 0u8 }
+        if std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' { std.text.push_byte(mut out, b) }
+        else if !out.ends_with("-") { out.push("-") }
+    }
+    out
+}
+
+/// The profile the environment pins. An unpackaged run is `dev`; nothing pinned gives `.None`.
+pub fn resolve_explicit_profile_key(profile: str, legacy_channel: str, packaged: bool) -> Option<str> fails { InvalidProfile } {
+    if !std.text.trim_view(profile).is_empty() { return .Some(parse_profile_name(profile)?) }
+    if !std.text.trim_view(legacy_channel).is_empty() { return .Some(legacy_channel_key(legacy_channel)) }
+    if packaged { .None } else { .Some("dev") }
+}
+
+/// The `config.yaml` that `CLI_CONFIG` names, or the default one when it is empty.
+pub fn config_identity_path(raw: str, cwd: str, home: str, flavor: std.path.PathFlavor) -> str {
+    let given = std.text.trim_view(raw)
+    let value = if given.is_empty() { "~/.config/codenomad/config.json" } else { given.to_owned() }
+    let path = if value == "~" { home.clone() }
+        else if value.starts_with("~/") || value.starts_with("~\\") { std.path.join_in(flavor, home, value[2..].clone()) }
+        else if std.path.is_abs_in(flavor, value) { value }
+        else { std.path.join_in(flavor, cwd, value) }
+    path = std.path.normalize_in(flavor, path)
+    let extension = std.text.ascii_lower_str(std.path.extension_in(flavor, path) ?? "")
+    if extension == "yaml" || extension == "yml" { return path }
+    let dir = if extension == "json" { std.path.parent_in(flavor, path) ?? "" } else { path }
+    std.path.join_in(flavor, dir, "config.yaml")
+}
+
+/// The path as an identity: Windows ignores ASCII case and slashes.
+pub fn normalize_config_identity(raw: str, cwd: str, home: str, flavor: std.path.PathFlavor) -> str {
+    let path = config_identity_path(raw, cwd, home, flavor)
+    if flavor is .Windows { std.text.ascii_lower_str(path.replace("/", "\\")) } else { path }
+}
+
+pub fn profile_scope(key: str, config_identity: str, default_identity: str) -> ProfileScope {
+    let suffix = std.enc.hex_str(std.crypto.sha256("$key\0$config_identity")[..8])
+    ProfileScope { scoped: key != DEFAULT_PROFILE_KEY || config_identity != default_identity, scope_name: "$key-$suffix", suffix }
+}
+
+/// The key a remembered profile choice is stored under. It folds Unicode case, unlike the scope.
+pub fn profile_choice_key(config_identity: str, windows: bool) -> str {
+    std.enc.hex_str(std.crypto.sha256(if windows { std.text.lower(config_identity) } else { config_identity.clone() }))
+}
+
+pub fn resolve_storage(
+    profile: str,
+    config_identity: str,
+    default_identity: str,
+    local_data: str,
+    kind: ViewKind,
+    flavor: std.path.PathFlavor,
+) -> ResolvedStorage {
+    let scope = profile_scope(profile, config_identity, default_identity)
+    let root = std.path.join_in(flavor, local_data, "$TAURI_STABLE_IDENTIFIER-v2")
+    if scope.scoped {
+        root = std.path.join_in(flavor, std.path.join_in(flavor, root, "scopes"), scope.scope_name)
+    }
+    let folder = match kind { .WebPreview => "browser", .SideCar => "sidecars", .OfflineHtml => "offline-html" }
+    let domain = if kind is .OfflineHtml { folder.clone() } else { "$folder/shared-v1" }
+    ResolvedStorage {
+        profile: profile.clone()
+        config_identity: config_identity.clone()
+        scoped: scope.scoped
+        scope_name: scope.scope_name
+        storage_directory: std.path.join_in(flavor, std.path.join_in(flavor, root, folder), "shared-v1")
+        webview_data_directory: root
+        data_store_identifier: store_identifier(domain, profile, config_identity)
+    }
+}

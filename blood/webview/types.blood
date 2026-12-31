@@ -1,0 +1,127 @@
+/// What the host asks of a view and what a view tells it.
+namespace cn.webview
+
+pub const MAX_EXTENT: u32 = 16384
+
+/// A rectangle inside the parent window's client area, in physical pixels.
+@derive(Copy, Eq, Show)
+pub struct Bounds { pub x: i32, pub y: i32, pub width: u32, pub height: u32 }
+
+pub fn Bounds.is_valid(b: Bounds) -> bool {
+    b.width > 0 && b.height > 0 && b.width <= MAX_EXTENT && b.height <= MAX_EXTENT
+}
+
+/// From a layout rectangle in points. Edges round, so neighbours never overlap or leave a gap.
+pub fn Bounds.from_logical(x: f64, y: f64, w: f64, h: f64, scale: f64) -> Option<Bounds> {
+    for v in [x, y, w, h, scale] { if !std.f64.is_finite(v) { return .None } }
+    if scale <= 0.0 { return .None }
+    let left = std.f64.round(x * scale)
+    let top = std.f64.round(y * scale)
+    let width = std.f64.round((x + w) * scale) - left
+    let height = std.f64.round((y + h) * scale) - top
+    if width < 1.0 || height < 1.0 { return .None }
+    let b = Bounds { x: left.to_i32(), y: top.to_i32(), width: width.to_u32(), height: height.to_u32() }
+    if b.is_valid() { .Some(b) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ViewKind { WebPreview, SideCar, OfflineHtml }
+
+@derive(Copy, Eq, Show)
+pub enum WebViewError {
+    InvalidWindowHandle
+    InvalidUrl
+    InvalidBounds
+    StorageInitFailed
+    UnsupportedPlatform
+    RuntimeInitFailed
+    NavigationFailed
+}
+
+/// The stable name the interface translates.
+pub fn WebViewError.code(e: WebViewError) -> str {
+    match e {
+        .InvalidWindowHandle => "invalid_window_handle"
+        .InvalidUrl => "invalid_url"
+        .InvalidBounds => "invalid_bounds"
+        .StorageInitFailed => "storage_init_failed"
+        .UnsupportedPlatform => "unsupported_platform"
+        .RuntimeInitFailed => "runtime_init_failed"
+        .NavigationFailed => "navigation_failed"
+    }
+}
+
+/// A session cookie set before the first navigation, for a SideCar the server authenticates.
+@derive(Eq)
+pub struct CookieSeed {
+    pub name: str
+    pub value: str
+    pub domain: str
+    pub path: str
+    pub secure: bool = false
+    pub http_only: bool = false
+}
+
+pub struct CreateConfig {
+    /// `ui.app.Runner.window_handle`.
+    pub window: u64
+    pub kind: ViewKind = .WebPreview
+    /// The user data folder on Windows, the data directory on Linux.
+    pub storage_directory: str
+    /// The persistent `WKWebsiteDataStore` on macOS 14 and later.
+    pub data_store_identifier: [u8; 16] = [0u8; 16]
+    pub initial_url: str
+    /// A phone's size to emulate from the first page on.
+    pub initial_mobile: Option<(u32, u32)> = .None
+    pub restricted: bool = false
+    pub initial_cookies: Vec<CookieSeed> = []
+    /// Keeps a SideCar on `initial_url`'s origin, under this path such as `/sidecars/docs`.
+    pub allowed_path_prefix: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub enum WebViewEvent {
+    Ready
+    InitFailed { error: WebViewError }
+    NavigationStarting { url: str }
+    SourceChanged { url: str }
+    NavigationCompleted { success: bool, can_go_back: bool, can_go_forward: bool }
+    HistoryChanged { can_go_back: bool, can_go_forward: bool }
+    NavigationBlocked
+    /// The engine discarded a document that only the reader can supply.
+    OfflineHtmlLost
+}
+
+priv fn WebViewEvent.kind(e: WebViewEvent) -> u64 {
+    match e {
+        .Ready => 0
+        .InitFailed { .. } => 1
+        .NavigationStarting { .. } => 2
+        .SourceChanged { .. } => 3
+        .NavigationCompleted { .. } => 4
+        .HistoryChanged { .. } => 5
+        .NavigationBlocked => 6
+        .OfflineHtmlLost => 7
+    }
+}
+
+const MAX_EVENTS: u64 = 128
+
+/// Keeps the last event of every kind through a burst of one of them.
+pub fn queue_event(mut events: Vec<WebViewEvent>, move event: WebViewEvent) {
+    if events.len() >= MAX_EVENTS {
+        let newer: [u64; 8] = [0u64; 8]
+        newer[event.kind()] = 1
+        let stale: Option<u64> = .None
+        let i = events.len()
+        while i > 0 {
+            i -= 1
+            let kind = events[i].kind()
+            // Two starts tell the caller that another navigation superseded its request.
+            if kind == 6 || newer[kind] > (if kind == 2 { 1 } else { 0 }) { stale = .Some(i) }
+            newer[kind] += 1
+        }
+        if stale is .Some(at) { let _ = events.remove(at) ?? .Ready }
+    }
+    events.push(move event)
+}
