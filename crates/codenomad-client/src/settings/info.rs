@@ -43,6 +43,8 @@ pub async fn metadata_across_restart(backend: &Backend) -> Result<Value> {
         && let Some(window) = web_sys::window()
     {
         let _ = window.location().reload();
+        // The page is leaving: another request would start the reload again.
+        std::future::pending::<()>().await;
     }
     answer
 }
