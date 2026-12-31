@@ -1,0 +1,78 @@
+/// `plugin.getData`, `plugin.action` and `PUT /api/panel-scripts/{id}/data`. A `true` store change means: publish
+/// `storage.stateChanged` for `panelPluginData` so that mounted panels re-read their snapshot.
+namespace cn.server.extensions
+
+/// The scope `plugin.getData` asks for. `.None`: the session scope without a displayed conversation, answered with no
+/// snapshot. The caller checks that a session belongs to the workspace before reading its data.
+pub fn requested_scope(call: Call) -> Option<Scope> fails { Refusal } {
+    let named: str = match call.input.get_view("scope") {
+        .Some(v) => if v.is_null() { "session" } else { v.as_str() ?? fail Refusal.Invalid },
+        .None => "session",
+    }
+    if named == "global" { return .Some(Scope.Global) }
+    if named != "session" { fail Refusal.Invalid }
+    let id = call.session_id ?? return .None
+    if !valid_snapshot_session(id) { fail Refusal.Invalid }
+    .Some(Scope.Session { id: id.clone() })
+}
+
+/// The `<plugin>/panelAction` RPC a `plugin.action` call becomes.
+pub struct ActionRpc { pub route: str, pub input: std.json.Value }
+
+pub fn plugin_action(panel: str, record: Script, call: Call) -> ActionRpc fails { Refusal } {
+    let plugin = record.effective_plugin_id()
+    if !valid_plugin_id(plugin) { fail Refusal.Invalid }
+    let action: str = match call.input.get_view("action") { .Some(v) => v.as_str() ?? "", .None => "" }
+    if !valid_action_name(action) { fail Refusal.Invalid }
+    let payload: std.json.Value = match call.input.get_view("payload") { .Some(v) => v.to_owned(), .None => .Null }
+    if payload.encode().len() > ACTION_REQUEST_BYTES { fail Refusal.Limit }
+    let session: std.json.Value = match call.session_id {
+        .Some(id) => {
+            if !valid_snapshot_session(id) { fail Refusal.Invalid }
+            .Str(id.clone())
+        }
+        .None => .Null,
+    }
+    let input = std.json.object()
+    input.push("action", .Str(move action))
+    input.push("payload", payload)
+    input.push("sessionID", session)
+    input.push("panelID", .Str(panel.clone()))
+    ActionRpc { route: "$plugin/panelAction", input: input.finish() }
+}
+
+/// The call's answer to what the plugin returned (`.None`: the RPC failed).
+pub fn action_answer(body: Option<[u8]>) -> std.json.Value fails { Refusal } {
+    let out = std.json.object()
+    let .Some(bytes) = body else {
+        out.push("status", .Str("unavailable"))
+        return out.finish()
+    }
+    if bytes.len() > ACTION_RESPONSE_BYTES { fail Refusal.Limit }
+    let parsed = std.json.Value.parse_bytes(bytes) catch { _ => fail Refusal.Unavailable }
+    let result: std.json.Value = match parsed.get_view("output") { .Some(o) => o.to_owned(), .None => parsed.clone() }
+    out.push("status", .Str("ok"))
+    out.push("result", result)
+    out.finish()
+}
+
+/// Replaces (or clears, with `null`) the snapshot of an installed panel holding `plugin.data`; answers the response and
+/// the plugin and scope that changed.
+pub fn push_data(data: str, mut store: PluginDataStore, id: str, body: [u8], now_ms: u64) -> (std.json.Value, str, Scope)
+    needs { std.sys.Fs } fails { Refusal } {
+    if !valid_id(id) { fail Refusal.Invalid }
+    if body.len() > SNAPSHOT_BYTES + 4096 { fail Refusal.Limit }
+    let push = std.json.decode_bytes<PushData>(body) catch { _ => fail Refusal.Invalid }
+    let scope = parse_scope(push.scope, push.session_id)?
+    let rows = read_scripts(data)?
+    let .Some(at) = position(rows, id) else { fail Refusal.Missing }
+    if !rows[at].enabled || !rows[at].manifest.holds("plugin.data") { fail Refusal.Disabled }
+    let plugin = rows[at].effective_plugin_id()
+    let (revision, updated_at) = store.put(plugin, scope, push.data.clone(), now_ms)?
+    let out = std.json.object()
+    out.push("stored", .Bool(true))
+    out.push("scope", .Str(scope.label()))
+    out.push("revision", std.json.Value.from_u64(revision))
+    out.push("updatedAt", std.json.Value.from_u64(updated_at))
+    (out.finish(), move plugin, move scope)
+}

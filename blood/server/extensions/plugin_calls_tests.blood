@@ -1,0 +1,20 @@
+namespace cn.server.extensions
+
+priv fn call_of(input: str) -> Call fails { Refusal } {
+    read_call(std.bytes.of_str("{\"instanceId\":\"w\",\"digest\":\"d\",\"method\":\"plugin.action\",\"sessionID\":\"ses_1\",\"input\":$input}"))?
+}
+
+test "a plugin action and its data stay within the declared names" {
+    let manifest = Manifest.parse(r#"{"id":"acme.docs","name":"Docs","version":"1.0.0","apiVersion":1,"author":"A","license":"MIT","repository":"https://github.com/a/b","permissions":["session.context","plugin.data","plugin.actions"]}"#)?
+    let files: Map<str, str> = Map.new()
+    let record = new_script(move manifest, move files, "a".repeat(64))
+    let rpc = plugin_action("acme.docs", record, call_of(r#"{"action":"refresh","payload":{"full":true}}"#)?)?
+    assert rpc.route == "acme.docs/panelAction"
+    assert rpc.input.encode() == r#"{"action":"refresh","payload":{"full":true},"sessionID":"ses_1","panelID":"acme.docs"}"#
+    assert (try plugin_action("acme.docs", record, call_of(r#"{"action":"a/b"}"#)?)) is .Err(.Invalid)
+    assert action_answer(.Some(std.bytes.of_str(r#"{"output":{"n":4}}"#).view_of()))?.encode() == r#"{"status":"ok","result":{"n":4}}"#
+    assert action_answer(.None)?.encode() == r#"{"status":"unavailable"}"#
+    assert requested_scope(call_of(r#"{"scope":"global"}"#)?)? is .Some(.Global)
+    assert requested_scope(call_of("{}")?)? is .Some(.Session { .. })
+    assert (try requested_scope(call_of(r#"{"scope":123}"#)?)) is .Err(.Invalid)
+}
