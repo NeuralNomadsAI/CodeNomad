@@ -6,7 +6,6 @@ use super::store::{Mutation, Namespace, Store};
 use super::{identity, rules};
 use crate::{App, Shared};
 use serde_json::{Map, Value, json};
-use std::sync::LazyLock;
 use tokio_util::sync::CancellationToken;
 
 /// The memory repository lives under the settings base, like the reference's.
@@ -69,9 +68,7 @@ impl Operation {
 }
 
 fn api_id(v: &str) -> bool {
-    static ID: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$").unwrap());
-    ID.is_match(v)
+    model::valid_id_shape(v)
 }
 fn api_revision(v: &str) -> bool {
     v.len() == 64 && v.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9'))

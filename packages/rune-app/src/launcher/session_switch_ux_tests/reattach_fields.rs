@@ -335,6 +335,7 @@ fn direct_reply(s: &State) -> String {
 }
 
 fn commit_message(rt: &mut Runtime<State>) {
+    click(rt, "right-panel-tab-files");
     rt.update(|s, _| crate::git::set_mode(s, crate::git::Mode::Changes));
     rt.frame(1.0 / 60.0);
     click(rt, "git-commit-message");

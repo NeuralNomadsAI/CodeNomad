@@ -131,7 +131,7 @@ Ein Agent kann einen Teil seiner Arbeit an einen Unteragenten weitergeben, der u
 
 Um viele Markierungen zu entfernen, ziehen Sie mit der Maus darüber oder klicken Sie mit der rechten Maustaste auf einen Pfeil und wählen Sie **Als gelesen markieren**.
 
-Sie können nach Worktree oder nach **Hauptsitzungen** und **Untersitzungen** filtern und nach **Aktivität**, **Name** oder **Worktree** sortieren. In Suchergebnissen ziehen Sie über die Kontrollkästchen, um mehrere Unterhaltungen auszuwählen. **Zurück** und **Vorwärts** führen zu den besuchten.
+Sie können nach Worktree oder nach **Hauptsitzungen** und **Untersitzungen** filtern und nach **Aktivität**, **Erstellt**, **Name** oder **Worktree** sortieren. Die gewählte Sortierung bleibt auch nach dem Schließen der Filterleiste aktiv. In Suchergebnissen ziehen Sie über die Kontrollkästchen, um mehrere Unterhaltungen auszuwählen. **Zurück** und **Vorwärts** führen zu den besuchten.
 
 Untersitzungen werden in der Liste aufgeklappt, sobald sie zu arbeiten beginnen. Damit sie geschlossen bleiben, deaktivieren Sie **Untersitzungen automatisch aufklappen** unter **Einstellungen → Allgemein**.
 
@@ -154,6 +154,8 @@ Wählen Sie in der Befehlspalette **Unterhaltung importieren…** und dann die e
 ## Was Nachrichten anzeigen {#message-display}
 
 Antworten zeigen formatierten Text, Code, Diffs, Bilder und Mathematik. Bei Denkschritten und Werkzeugen steht, wie lange sie gedauert haben. Für mehr oder weniger Details verwenden Sie **Nachrichteninhalt**: Er blendet nur aus und löscht nie. Seine Voreinstellung **Alles** ergänzt die Tokens und Kosten jeder Antwort.
+
+Wählen Sie eine Denk- oder Werkzeugzeile aus, um sie aufzuklappen; gruppierte Denkzeilen zeigen Gesamtdauer und Schrittanzahl. Auf dem Desktop ersetzt das Überfahren oder Fokussieren einer Werkzeugzeile Status und Dauer durch die Aktionsschaltflächen (bei laufenden Werkzeugen bleibt die Hintergrundaktion sichtbar). Auf Touchscreens, schmalen Bildschirmen oder bei schwebendem Bereich tippen Sie am Zeilenende auf **⋯** für Aktionen, während Status und Dauer sichtbar bleiben.
 
 ### Diagramme {#mermaid}
 

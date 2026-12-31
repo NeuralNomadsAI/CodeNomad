@@ -30,6 +30,7 @@ pub(crate) use poll::poll;
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(in crate::timeline) use projection::reproject;
+pub(crate) use rail::sync_rail_filters;
 pub(crate) use reading_line::watch as watch_block;
 pub(in crate::timeline) use reflow::apply_width;
 #[cfg(test)]
@@ -52,6 +53,22 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+pub(crate) enum ToolPreview {
+    Subagent {
+        agent: Option<String>,
+        prompt: String,
+        output: String,
+    },
+    Tool {
+        icon_name: String,
+        name: String,
+        detail: Option<String>,
+        files: Vec<String>,
+        body: String,
+        fenced_lang: Option<&'static str>,
+    },
+}
 
 pub(crate) struct Block<'a> {
     pub marker: timeline::Marker<'a>,
@@ -200,10 +217,9 @@ pub(crate) struct Timeline {
     width: f32,
     width_probe: WidthProbe,
     markers: Vec<Marker>,
-    rail: rail::Rail,
     folded: HashMap<String, String>,
-    // Member marker ID → (collapsed header ID, member's tool filter key).
     folded_tools: HashMap<String, (String, &'static str)>,
+    rail: rail::Rail,
     filters_changed: bool,
     filter_revision: u64,
     has_raw_markers: bool,
@@ -311,9 +327,9 @@ impl Timeline {
         }
         self.outline = None;
         self.markers.clear();
-        self.rail = Default::default();
         self.folded.clear();
         self.folded_tools.clear();
+        self.rail.reset_kept();
         self.has_raw_markers = false;
         self.resident.clear();
         self.refresh = true;

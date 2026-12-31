@@ -75,6 +75,8 @@ pub(super) struct Panel {
     shortcut_filter: rune::TextEdit,
     #[cfg(target_arch = "wasm32")]
     notification_permission: Rc<Cell<PermissionRequest>>,
+    #[cfg(mobile)]
+    notification_permission: notification_settings::NativePermission,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -125,6 +127,33 @@ impl Panel {
 
     pub fn shown(&self) -> bool {
         self.shown
+    }
+
+    #[cfg(mobile)]
+    pub(super) fn sync_mobile_notification_permission(&mut self, available: bool) {
+        self.notification_permission.sync_available(available);
+    }
+
+    #[cfg(mobile)]
+    pub(super) fn invalidate_mobile_notification_permission(&mut self) {
+        self.notification_permission.invalidate();
+    }
+
+    pub(super) fn push_direct_status(&self, backend: &crate::backend::Backend) -> Option<bool> {
+        self.push.direct_push_status(backend)
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn set_push_direct_probe_for_test(
+        &mut self,
+        bound: Option<crate::backend::Backend>,
+        status: Option<codenomad_client::push::PushStatus>,
+        browser_subscribed: bool,
+        dirty: bool,
+        error: Option<&'static str>,
+    ) {
+        self.push
+            .set_test_direct_probe(bound, status, browser_subscribed, dirty, error);
     }
 
     #[cfg(any(target_arch = "wasm32", test))]

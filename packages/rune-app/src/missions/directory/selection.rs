@@ -391,6 +391,7 @@ impl Panel {
         if let Some(snap) = &self.detail.snapshot
             && snap.header.root.id == mission_id
             && let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key)
+            && !task.retired()
             && task.status == TaskStatus::Completed
         {
             self.record_task_seen(Acknowledgement::Task {

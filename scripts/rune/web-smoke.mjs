@@ -85,6 +85,7 @@ try {
       let releaseLinked
       const beforeLinked=values.mobile?new Promise(resolve=>{releaseLinked=resolve}):null
       const nextPage=values.mobile&&!recallScene?Promise.withResolvers():null
+      const inventory=values.mobile?Promise.withResolvers():null
       let markLinked
       const linkedRequested=values.mobile?new Promise(resolve=>{markLinked=resolve}):null
       const failLinkedPage=values.mobile&&!recallScene&&!control&&colorScheme==='light'
@@ -176,6 +177,8 @@ try {
         if(values.mobile&&req.method()==='GET'&&p.endsWith('/instance/api/session')){
           const cursor=requested.searchParams.get('cursor')
           const directory=requested.searchParams.get('directory')
+          // A complete background inventory replaces both checkout lists, including their retry cursors.
+          if(requested.searchParams.get('project')==='fixture_project'&&!requested.searchParams.has('search'))await inventory.promise
           // Only the main checkout omits directory on continuation. Keep its second row off-page during search.
           if(nextPage&&cursor&&directory===null)await nextPage.promise
           if(directory===path.join(path.dirname(values.project),'linked')){
@@ -232,6 +235,7 @@ try {
           linkedRequested,
           releaseLinked,
           nextPage,
+          inventory,
           linkedReads,
           failLinkedPage,
         }
@@ -281,6 +285,7 @@ try {
             continue
           }
           await selectInitialSessions({page, values, messages, recallScene, controls, gates})
+          inventory?.resolve()
           if (values['touch-history']) {
             await runTouchHistory({page, context, messages, history, controls, gates})
           }
@@ -403,6 +408,7 @@ try {
         releaseRecall()
         releaseLinked?.()
         nextPage?.resolve()
+        inventory?.resolve()
         try {
           await context.close()
         } catch (closeError) {

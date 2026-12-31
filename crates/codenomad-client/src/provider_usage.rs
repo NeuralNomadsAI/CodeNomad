@@ -284,8 +284,20 @@ impl Ingress {
 
     #[cfg(test)]
     pub fn frame(&self, data: &str) {
-        if self.frame_quiet(data) {
+        if self.frame_quiet_routed(data, None) {
             self.wake();
+        }
+    }
+
+    fn native_hint(&self, kind: &str, session: Option<&str>) -> Option<Hint> {
+        match kind {
+            "credential.updated"
+            | "credential.switched"
+            | "integration.updated"
+            | "config.updated"
+            | "server.connected" => Some(Hint::Revoke),
+            "session.model.selected" if session == Some(self.session.as_str()) => Some(Hint::Model),
+            _ => None,
         }
     }
 
@@ -312,19 +324,9 @@ impl Ingress {
                 generation,
                 connected: frame.status == Some("connected"),
             }),
-            "instance.event" => frame.event.and_then(|event| match event.kind {
-                "credential.updated"
-                | "credential.switched"
-                | "integration.updated"
-                | "config.updated"
-                | "server.connected" => Some(Hint::Revoke),
-                "session.model.selected"
-                    if event.data.and_then(|data| data.session) == Some(self.session.as_str()) =>
-                {
-                    Some(Hint::Model)
-                }
-                _ => None,
-            }),
+            "instance.event" => frame
+                .event
+                .and_then(|event| self.native_hint(event.kind, event.data.and_then(|d| d.session))),
             _ => None,
         }
     }
@@ -354,9 +356,19 @@ impl Ingress {
         changed
     }
 
-    pub(crate) fn frame_quiet(&self, data: &str) -> bool {
-        self.parse_hint(data)
-            .is_some_and(|change| self.watch.observe(change))
+    pub(crate) fn frame_quiet_routed(
+        &self,
+        data: &str,
+        routed: Option<(Option<&str>, Option<&str>, Option<&str>)>,
+    ) -> bool {
+        let hint = match routed {
+            Some((ws, kind, session)) if ws == Some(self.workspace.as_str()) => {
+                kind.and_then(|k| self.native_hint(k, session))
+            }
+            Some(_) => None,
+            None => self.parse_hint(data),
+        };
+        hint.is_some_and(|change| self.watch.observe(change))
     }
 
     #[cfg(test)]

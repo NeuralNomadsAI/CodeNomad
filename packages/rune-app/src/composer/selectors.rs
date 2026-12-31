@@ -191,9 +191,9 @@ fn filtered_agents(s: &State, agent: &crate::agent::Ui, query: &str) -> Vec<Sele
     }
     all.into_iter()
         .filter(|item| {
-            item.id.to_lowercase().contains(&q)
-                || item.name.to_lowercase().contains(&q)
-                || item.description.to_lowercase().contains(&q)
+            codenomad_client::contains_lowercased(&item.id, &q)
+                || codenomad_client::contains_lowercased(&item.name, &q)
+                || codenomad_client::contains_lowercased(&item.description, &q)
         })
         .collect()
 }
@@ -522,6 +522,7 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
         let initial = super::view::active_variant_index(agent, &variants);
         if let Some(agent) = s.agent.as_mut() {
             agent.close_picker();
+            agent.ensure_models_catalog();
         }
         s.composer.agent_picker = None;
         s.composer.thinking_picker = Some(initial);

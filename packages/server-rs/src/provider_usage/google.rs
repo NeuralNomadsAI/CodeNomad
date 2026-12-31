@@ -122,7 +122,9 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
     }
     let access = text(&e["access"]);
     let packed = text(&e["refresh"]).unwrap_or_default();
-    if access.is_some_and(|s| s.encode_utf16().count() > 16_384) || packed.encode_utf16().count() > 16_384 {
+    if access.is_some_and(|s| s.len() > 16_384 && s.encode_utf16().count() > 16_384)
+        || (packed.len() > 16_384 && packed.encode_utf16().count() > 16_384)
+    {
         return Err(FAILED);
     }
     let mut parts = packed.split('|');
@@ -168,8 +170,10 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
                 )
                 .await?
                 .checked_json()?;
-            let token =
-                text(&data["access_token"]).filter(|s| s.encode_utf16().count() <= 16_384).ok_or(FAILED)?.to_owned();
+            let token = text(&data["access_token"])
+                .filter(|s| s.len() <= 16_384 || s.encode_utf16().count() <= 16_384)
+                .ok_or(FAILED)?
+                .to_owned();
             let expires = data["expires_in"]
                 .as_f64()
                 .map(|s| now as f64 + s * 1000.0)
@@ -185,7 +189,10 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
         .filter(|s| !s.is_empty())
         .map(|s| s.to_lowercase())
         .collect::<Vec<_>>();
-    let safe = |value: &str| !secrets.iter().any(|s| value.to_lowercase().contains(s));
+    let safe = |value: &str| {
+        let lowered = value.to_lowercase();
+        !secrets.iter().any(|s| lowered.contains(s))
+    };
     let auth = format!("Bearer {token}");
     let mut headers = vec![("Authorization", auth.as_str()), ("Content-Type", "application/json")];
     if anti {
@@ -209,9 +216,15 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
             if group.get("displayName").is_some() && name.is_none() {
                 return Err(INVALID);
             }
-            let family = match name.map(str::to_ascii_lowercase).as_deref() {
-                Some("gemini" | "gemini models") => Some("Gemini"),
-                Some("claude and gpt" | "claude and gpt models") => Some("Claude/GPT"),
+            let family = match name {
+                Some(s) if s.eq_ignore_ascii_case("gemini") || s.eq_ignore_ascii_case("gemini models") => {
+                    Some("Gemini")
+                }
+                Some(s)
+                    if s.eq_ignore_ascii_case("claude and gpt") || s.eq_ignore_ascii_case("claude and gpt models") =>
+                {
+                    Some("Claude/GPT")
+                }
                 None if groups.len() == 1 => None,
                 _ => continue,
             };
@@ -226,10 +239,9 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
                 {
                     continue;
                 }
-                let kind = text(&bucket["window"]).map(str::to_ascii_lowercase).unwrap_or_default();
-                let seconds = match kind.as_str() {
-                    "5h" => FIVE_HOURS,
-                    "weekly" => WEEK,
+                let (kind, seconds) = match text(&bucket["window"]) {
+                    Some(s) if s.eq_ignore_ascii_case("5h") => ("5h", FIVE_HOURS),
+                    Some(s) if s.eq_ignore_ascii_case("weekly") => ("weekly", WEEK),
                     _ => continue,
                 };
                 let field = |k| bucket["remaining"].get(k).or_else(|| bucket.get(k));
@@ -244,7 +256,7 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
                             .ok_or(INVALID)
                     })
                     .transpose()?;
-                let label = family.map_or_else(|| kind.clone(), |f| format!("{kind}:{f}"));
+                let label = family.map_or_else(|| kind.to_owned(), |f| format!("{kind}:{f}"));
                 if !safe(&label) {
                     continue;
                 }
@@ -284,8 +296,11 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
             continue;
         }
         let name = match text(&b["tokenType"]) {
-            Some(s @ ("REQUESTS" | "TOKENS" | "INPUT_TOKENS" | "OUTPUT_TOKENS")) => s.to_ascii_lowercase(),
-            _ => "usage".into(),
+            Some("REQUESTS") => "requests",
+            Some("TOKENS") => "tokens",
+            Some("INPUT_TOKENS") => "input_tokens",
+            Some("OUTPUT_TOKENS") => "output_tokens",
+            _ => "usage",
         };
         if !safe(&format!("{name}:{model}")) {
             continue;
@@ -299,7 +314,7 @@ pub(super) async fn read_with_http(state: &State, http: &Http, auth: &Value) -> 
         };
         let fraction = b["remainingFraction"].as_f64().filter(|f| (0.0..=1.0).contains(f));
         let v = window(fraction.map(|f| (1.0 - f) * 100.0), None, timestamp(&b["resetTime"]), None);
-        if usage.models[at].1.insert(name, v).is_some() {
+        if usage.models[at].1.insert(name.to_owned(), v).is_some() {
             return Err(INVALID);
         }
     }

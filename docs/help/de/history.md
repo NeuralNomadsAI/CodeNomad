@@ -22,14 +22,11 @@ Aktivieren Sie **Werkzeuge und Denkblöcke einbeziehen**, um auch diese zu durch
 
 Die **Nachrichten-Zeitleiste** zeigt die gesamte Unterhaltung. Fahren Sie mit der Maus über eine Markierung, um einen Auszug zu sehen, und klicken Sie darauf, um dorthin zu springen. Die Pfeile führen zur ersten und zur neuesten Nachricht.
 
-Benutzernachrichten, Assistententext und Komprimierungen erscheinen immer. Wähle in **Nachrichteninhalt** mit dem Zeitleistensymbol zwischen Auge und Pfeil weitere Markierungen für alle Unterhaltungen. Beim Ausblenden im Chat wird die Zeitleistenoption deaktiviert und deine Wahl gespeichert.
-
-Mit **Minimal** bleiben Werkzeuge im Chat eingeklappt. Standardmäßig erscheinen nur die Werkzeugmarkierungen für **shell** und **subagent**.
-
-Beim Scrollen hebt die Zeitleiste den letzten sichtbaren Nachrichtenteil über dem Eingabefeld hervor. Ist er nur in der Zeitleiste ausgeblendet, erscheinen die Markierungen dieser Nachricht vorübergehend bis zum nächsten sichtbaren Teil.
-
-- Eine eingeklappte Gruppe hat eine Markierung, wenn mindestens eines ihrer Werkzeuge auf der Zeitleiste erscheint. Werkzeuge, die auf Eingaben warten, bleiben sichtbar.
-- Wenn du **Nachrichten-Zeitleiste anzeigen** ausschaltest, werden alle Zeitleistenschalter in **Nachrichteninhalt** deaktiviert. Deine Auswahl bleibt erhalten.
+- Werkzeugmarkierungen folgen **Nachrichteninhalt**: Ein ausgeblendetes Werkzeug hat keine, außer es wartet auf eine Berechtigung.
+- Subagent-Markierungen nutzen ein dezentes Robotersymbol. Beim Überfahren einer geladenen Werkzeug- oder Subagent-Markierung erscheinen Details und verfügbare Ausgabe dieses Aufrufs.
+- Über das Zeitleisten-Symbol rechts in jeder Denk-, System- oder Werkzeugzeile in **Nachrichteninhalt** lassen sich die Markierungen ein- oder ausblenden. Ist die Zeile ausgeblendet oder die Zeitleiste in den Einstellungen deaktiviert, ist der Schalter deaktiviert und behält die Auswahl.
+- Benutzernachrichten, Assistentenantworten, Komprimierungen und wartende Anfragen bleiben immer auf der Zeitleiste.
+- Eine eingeklappte Werkzeuggruppe zeigt eine Markierung, wenn ein Mitglied aktiv ist; benannte Voreinstellungen halten alle aktiv, und eine Änderung wechselt zu **Benutzerdefiniert**, das die Auswahl speichert und wiederherstellt.
 - Ist die Unterhaltung zu schmal, wird die Zeitleiste ausgeblendet.
 - Um die Pfeile unter die Zeitleiste zu verschieben, verwenden Sie **Pfeile für erste/neueste Nachricht unter der Zeitleiste anzeigen** unter **Einstellungen → Allgemein**.
 

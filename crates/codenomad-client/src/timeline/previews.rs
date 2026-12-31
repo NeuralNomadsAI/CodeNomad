@@ -51,7 +51,7 @@ impl Backend {
                 !expected.remove(entry.id.as_str())
                     || [&entry.text, &entry.tools]
                         .iter()
-                        .any(|text| text.encode_utf16().count() > MAX_UNITS)
+                        .any(|text| !crate::within_utf16_units(text, MAX_UNITS))
             })
         {
             return Err("invalid outline excerpts".into());

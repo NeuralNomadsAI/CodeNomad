@@ -25,7 +25,7 @@ Most changes apply at once. Custom colors, fonts, voice providers and **Config F
 | **SideCars** | Your own web tools, opened in a tab | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Config Files** | OpenCode's global configuration files | [Config files](opencode.md#configuration-files) |
 | **Advanced** | Less common switches and environment variables | [Advanced](#advanced) |
-| **Info** | Version, updates, diagnostics and support | [Updates](updates.md), [report a bug](support.md#report-a-bug) |
+| **Info** | Version, updates, diagnostics, server restart and support | [Updates](updates.md), [report a bug](support.md#report-a-bug) |
 
 ### Details and limits {#settings-scope}
 
@@ -47,7 +47,7 @@ The web app follows the browser's language until you choose one. Adding `?locale
 
 **General → Keep the computer awake while CodeNomad is running** is in the desktop app and off by default.
 
-- On: the computer does not sleep while its CodeNomad server runs, even with every window closed, until you quit completely.
+- On: the computer does not sleep while its CodeNomad server runs, even with every window closed.
 - Off: it stays awake only while a conversation, Mission or background shell is working.
 
 The screen can still turn off.
@@ -82,7 +82,7 @@ Memory lets agents keep useful facts and preferences from one conversation to th
 
 Show or hide the side panels with **Left panel** and **Right panel** at the corners of the header, and drag a panel's inner edge to resize it. In a narrow window, a panel opens over the conversation.
 
-**Customize right panel** chooses the tabs and the sections of **Status**. Drag tabs to reorder them (on a touch screen, hold the tab first when they don't all fit), drag a section by its grip to move it, and use **Reset** to restore the built-in layout.
+**Customize right panel** chooses the tabs and the sections of **Status**. Drag tabs to reorder them (on a touch screen, hold the tab first when they don't all fit), drag a section by its grip to move it, and use **Reset** to restore the built-in layout. New project tabs open on the first visible tab (**Status** by default).
 
 - Hiding a section does not turn off its service or withdraw permissions.
 - The **Missions** checkbox also [turns Missions off](missions.md#activation), and an extension checkbox [runs its code](extensions.md#activate-scope) for every project.
@@ -107,14 +107,14 @@ In **Notifications**, choose for each kind of event where it appears: **On scree
 
 | By default | Appears |
 | --- | --- |
-| **A session needs your answer**, **A session finished** | System |
+| **A session needs your answer**, **A session finished**, **Direct messages** | System |
 | **Updates** | On screen, History and System |
 | **Git and files**, **Projects and tabs**, **OpenCode and plugin messages** | On screen and History |
 | The others | On screen |
 
 - The first two events concern main conversations, not subagents. A conversation you stop yourself is not announced.
 - System notifications need your permission; **Request permission** asks again. They appear when CodeNomad is not focused, or always with **Notify when the app is focused**.
-- The Android app has no system notifications.
+- The Android and iOS apps show system notifications while connected; tapping a Direct alert opens that thread on its server. While the app is suspended, only [**Push notifications**](#notification-details) in a browser or home screen web app arrive.
 
 ### Phone alerts and app icon {#notification-details}
 

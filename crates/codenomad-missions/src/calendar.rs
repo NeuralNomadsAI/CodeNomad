@@ -242,8 +242,9 @@ impl Cron {
 /// The values of one field; none for "any".
 fn values(field: &str, min: i8, max: i8, names: &str) -> Option<Vec<i8>> {
     let value = |text: &str| -> Option<i8> {
-        let text = text.to_ascii_lowercase();
-        let named = names.split(' ').position(|name| name == text);
+        let named = names
+            .split(' ')
+            .position(|name| name.eq_ignore_ascii_case(text));
         let value = match named.filter(|_| !names.is_empty()) {
             Some(index) => index as i8 + min,
             None => text.parse().ok()?,

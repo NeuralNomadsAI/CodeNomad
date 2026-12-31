@@ -8,7 +8,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::super::{DISABLED, Failure, ID, INVALID, MISSING, payload, response, scripts::installed};
+use super::super::{DISABLED, Failure, INVALID, MISSING, payload, response, scripts::installed, valid_id};
 use super::{
     store::{MAX_SNAPSHOT_BYTES, Scope},
     valid_plugin_id, valid_session_id,
@@ -136,7 +136,7 @@ pub(in crate::extensions) async fn put_data(
     req: Request,
 ) -> Response {
     let work = async {
-        if !ID.is_match(&id) {
+        if !valid_id(&id) {
             return Err(INVALID);
         }
         let body: PushDataRequest = payload(req, MAX_SNAPSHOT_BYTES + 4096).await?;

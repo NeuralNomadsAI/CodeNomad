@@ -189,7 +189,7 @@ pub(super) fn items<'v, 'a>(data: &'v Js<'a>, role: &str, projected: bool) -> Op
 pub(super) struct Source<'v> {
     pub(super) index: usize,
     pub(super) kind: &'static str,
-    pub(super) text: Cow<'v, str>,
+    pub(super) text: &'v str,
 }
 
 fn list<'v, 'a>(value: Option<&'v Js<'a>>) -> &'v [Js<'a>] {
@@ -200,12 +200,13 @@ fn list<'v, 'a>(value: Option<&'v Js<'a>>) -> &'v [Js<'a>] {
 }
 
 /// `historyTexts`, in the plugin's order. `visit` returns false to stop.
-pub(super) fn texts<'v>(
+pub(super) fn texts(
     stored: &Stored<'_>,
-    items: &[Item<'v, '_>],
+    items: &[Item<'_, '_>],
     technical: bool,
-    visit: &mut dyn FnMut(Source<'v>) -> bool,
+    visit: &mut dyn FnMut(Source<'_>) -> bool,
 ) -> Result<(), ReadError> {
+    let mut written = String::new();
     for (index, item) in items.iter().enumerate() {
         let kind = match item.kind() {
             Some("text") => "text",
@@ -213,10 +214,10 @@ pub(super) fn texts<'v>(
             Some("reasoning") if technical => "reasoning",
             _ => continue,
         };
-        let mut emit = |text: Cow<'v, str>| visit(Source { index, kind, text });
+        let mut emit = |text: &str| visit(Source { index, kind, text });
         let part = match item {
             Item::Flat(text) => {
-                if !emit(Cow::Borrowed(*text)) {
+                if !emit(text) {
                     return Ok(());
                 }
                 continue;
@@ -226,7 +227,7 @@ pub(super) fn texts<'v>(
         };
         if kind != "tool" {
             if let Some(text) = part.get("text").and_then(Js::str)
-                && !emit(Cow::Borrowed(text))
+                && !emit(text)
             {
                 return Ok(());
             }
@@ -236,19 +237,19 @@ pub(super) fn texts<'v>(
         let field = |name: &str| state.and_then(|state| state.get(name));
         for name in ["tool", "name"] {
             if let Some(text) = part.get(name).and_then(Js::str)
-                && !emit(Cow::Borrowed(text))
+                && !emit(text)
             {
                 return Ok(());
             }
         }
         let input = part.get("input").filter(|input| !matches!(input, Js::Null)).or_else(|| field("input"));
         if let Some(input) = input {
-            let mut written = String::new();
+            written.clear();
             input.stringify(&mut written);
             if stored.altered(&written) {
                 return Err(ReadError::Fallback("search_surrogate"));
             }
-            if !emit(Cow::Owned(written)) {
+            if !emit(&written) {
                 return Ok(());
             }
         }
@@ -268,7 +269,7 @@ pub(super) fn texts<'v>(
             .iter()
             .filter_map(|file| file.get("patch").and_then(Js::str));
         for text in error.into_iter().chain(output).chain(diff).chain(patches) {
-            if !emit(Cow::Borrowed(text)) {
+            if !emit(text) {
                 return Ok(());
             }
         }

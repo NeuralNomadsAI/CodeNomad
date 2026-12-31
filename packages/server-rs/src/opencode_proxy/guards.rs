@@ -1,12 +1,14 @@
 //! Route allowlist, header/location validation, and schedule-carrier mutation checks.
-use std::{path::PathBuf, sync::LazyLock};
+use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::LazyLock};
 
 use axum::{
     http::{Method, StatusCode as Status, header},
     response::Response,
 };
 use percent_encoding::percent_decode_str;
+#[cfg(test)]
 use regex::Regex;
+use regex::RegexSet;
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
@@ -15,34 +17,64 @@ use crate::{Error, error};
 
 // The reference gate is separate from forwarding: allowlisted features whose
 // workspace ownership checks aren't ported fail closed.
-pub(super) static ALLOWED: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-    include_str!("../opencode/allowlist.txt")
-        .lines()
-        .map(|line| {
-            let (method, pattern) = line.split_once(' ').unwrap();
-            (method, Regex::new(pattern).unwrap())
-        })
-        .collect()
+static ALLOWED: LazyLock<HashMap<&'static str, RegexSet>> = LazyLock::new(|| {
+    let mut grouped: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+    for line in include_str!("../opencode/allowlist.txt").lines() {
+        let (method, pattern) = line.split_once(' ').unwrap();
+        grouped.entry(method).or_default().push(pattern);
+    }
+    grouped.into_iter().map(|(method, patterns)| (method, RegexSet::new(patterns).unwrap())).collect()
 });
+
+pub(super) fn is_allowed(method: &str, route: &str) -> bool {
+    ALLOWED.get(method).is_some_and(|set| set.is_match(route))
+}
 
 fn decode(value: &str) -> Option<String> {
     percent_decode_str(value).decode_utf8().ok().map(|s| s.into_owned())
 }
 
-fn decode_strict_segment(segment: &str) -> Option<String> {
-    let mut decoded = segment.to_owned();
+fn decode_once(value: &str) -> Option<Option<String>> {
+    match percent_decode_str(value).decode_utf8().ok()? {
+        Cow::Borrowed(_) => Some(None),
+        Cow::Owned(next) => Some(Some(next)),
+    }
+}
+
+fn is_forbidden_segment(segment: &str) -> bool {
+    segment == "." || segment == ".." || segment.contains(['/', '\\', '\0'])
+}
+
+fn decode_strict_segment<'a>(segment: &'a str) -> Option<Cow<'a, str>> {
+    if !segment.contains('%') {
+        return (!is_forbidden_segment(segment)).then_some(Cow::Borrowed(segment));
+    }
+    let mut decoded = Cow::Borrowed(segment);
     for _ in 0..3 {
-        decoded = decode(&decoded)?;
-        if decoded == "." || decoded == ".." || decoded.contains(['/', '\\', '\0']) {
+        let Some(next) = decode_once(&decoded)? else {
+            return (!is_forbidden_segment(&decoded)).then_some(decoded);
+        };
+        let same = next == decoded;
+        if is_forbidden_segment(&next) {
             return None;
+        }
+        decoded = Cow::Owned(next);
+        if same || !decoded.contains('%') {
+            return Some(decoded);
         }
     }
     Some(decoded)
 }
 
+pub(super) fn split_five(rest: &str) -> Option<[&str; 5]> {
+    let mut parts = rest.split('/');
+    let out = [parts.next()?, parts.next()?, parts.next()?, parts.next()?, parts.next()?];
+    parts.next().is_none().then_some(out)
+}
+
 pub(super) fn valid_mcp_server_name(name: &str) -> bool {
     !name.is_empty()
-        && name.encode_utf16().count() <= 256
+        && (name.len() <= 256 || name.encode_utf16().count() <= 256)
         && !name.contains('\\')
         && !name.chars().any(char::is_control)
         && !name.split('/').any(|part| part.is_empty() || part == "." || part == "..")
@@ -56,17 +88,22 @@ fn decode_mcp_server_segment(raw_segment: &str) -> Option<String> {
     if !valid_mcp_server_name(&decoded) {
         return None;
     }
-    let mut check = decoded.clone();
-    for _ in 0..2 {
-        let next = decode(&check)?;
-        if next != check
-            && (next.contains(['/', '\\', '\0'])
-                || next.chars().any(char::is_control)
-                || next.split('/').any(|part| part.is_empty() || part == "." || part == ".."))
-        {
-            return None;
+    if decoded.contains('%') {
+        let mut check = Cow::Borrowed(decoded.as_str());
+        for _ in 0..2 {
+            let Some(next) = decode_once(&check)? else { break };
+            if next != check
+                && (next.contains(['/', '\\', '\0'])
+                    || next.chars().any(char::is_control)
+                    || next.split('/').any(|part| part.is_empty() || part == "." || part == ".."))
+            {
+                return None;
+            }
+            if next == check || !next.contains('%') {
+                break;
+            }
+            check = Cow::Owned(next);
         }
-        check = next;
     }
     Some(decoded)
 }
@@ -75,47 +112,58 @@ pub(super) fn valid_mcp_route_segment(seg: &str) -> bool {
     !seg.contains('/') && decode_mcp_server_segment(seg).is_some()
 }
 
-pub(super) fn safe_route_with_segments(value: &str) -> Option<(String, Vec<String>)> {
+fn safe_route_impl(value: &str, with_segments: bool) -> Option<(String, Vec<String>)> {
     if value.contains('\\') {
         return None;
     }
     let trimmed = if value.len() > 1 { value.strip_suffix('/').unwrap_or(value) } else { value };
-    if let Some(rest) = trimmed.strip_prefix('/') {
-        let raw_segs: Vec<&str> = rest.split('/').collect();
-        if raw_segs.len() == 5 {
-            if let (Some(s0), Some(s1), Some(s2), Some(s4)) = (
-                decode_strict_segment(raw_segs[0]),
-                decode_strict_segment(raw_segs[1]),
-                decode_strict_segment(raw_segs[2]),
-                decode_strict_segment(raw_segs[4]),
-            ) {
-                if s0 == "api" && s1 == "experimental" && s2 == "mcp" && matches!(s4.as_str(), "connect" | "disconnect")
-                {
-                    let server = decode_mcp_server_segment(raw_segs[3])?;
-                    let normalized = format!("/api/experimental/mcp/{}/{s4}", server.replace('/', "%2F"));
-                    let segments = vec![s0, s1, s2, server, s4];
-                    return Some((normalized, segments));
-                }
-            }
-        }
+    if let Some(rest) = trimmed.strip_prefix('/')
+        && let Some(raw_segs) = split_five(rest)
+        && let (Some(s0), Some(s1), Some(s2), Some(s4)) = (
+            decode_strict_segment(raw_segs[0]),
+            decode_strict_segment(raw_segs[1]),
+            decode_strict_segment(raw_segs[2]),
+            decode_strict_segment(raw_segs[4]),
+        )
+        && s0 == "api"
+        && s1 == "experimental"
+        && s2 == "mcp"
+        && matches!(s4.as_ref(), "connect" | "disconnect")
+    {
+        let server = decode_mcp_server_segment(raw_segs[3])?;
+        let normalized = format!("/api/experimental/mcp/{}/{s4}", server.replace('/', "%2F"));
+        let segments = if with_segments {
+            vec![s0.into_owned(), s1.into_owned(), s2.into_owned(), server, s4.into_owned()]
+        } else {
+            Vec::new()
+        };
+        return Some((normalized, segments));
     }
     for segment in value.split('/') {
         let _ = decode_strict_segment(segment)?;
     }
-    let decoded = decode(value)?;
-    let normalized = if decoded.len() > 1 { decoded.strip_suffix('/').unwrap_or(&decoded) } else { &decoded };
-    let segments = normalized.trim_start_matches('/').split('/').map(str::to_owned).collect();
+    let decoded = if value.contains('%') { decode(value)? } else { value.to_owned() };
+    let segments = if with_segments {
+        let normalized = if decoded.len() > 1 { decoded.strip_suffix('/').unwrap_or(&decoded) } else { &decoded };
+        normalized.trim_start_matches('/').split('/').map(str::to_owned).collect()
+    } else {
+        Vec::new()
+    };
     Some((decoded, segments))
 }
 
+pub(super) fn safe_route_with_segments(value: &str) -> Option<(String, Vec<String>)> {
+    safe_route_impl(value, true)
+}
+
 pub(super) fn safe_route(value: &str) -> Option<String> {
-    safe_route_with_segments(value).map(|(route, _)| route)
+    safe_route_impl(value, false).map(|(route, _)| route)
 }
 
 pub(super) fn valid_segment(seg: &str) -> bool {
     !seg.is_empty()
         && !seg.contains('/')
-        && seg.encode_utf16().count() <= 256
+        && (seg.len() <= 256 || seg.encode_utf16().count() <= 256)
         && !seg.chars().any(|c| c.is_ascii_control())
 }
 
@@ -529,10 +577,7 @@ fn mcp_slash_names_allow_encoded_slash_and_block_traversal_or_raw_slash() {
         "/api/experimental/mcp/%40scope%2Fpkg%2Fv2/connect",
     ] {
         let route = safe_route(valid).unwrap_or_else(|| panic!("expected safe_route to accept {valid}"));
-        assert!(
-            ALLOWED.iter().any(|(m, pat)| *m == "POST" && pat.is_match(&route)),
-            "expected allowlist to accept {route} (from {valid})"
-        );
+        assert!(is_allowed("POST", &route), "expected allowlist to accept {route} (from {valid})");
         assert!(is_mcp_toggle(&route, &Method::POST), "expected is_mcp_toggle for {route}");
         assert!(guarded(&route, &Method::POST), "expected guarded for {route}");
     }
@@ -540,7 +585,7 @@ fn mcp_slash_names_allow_encoded_slash_and_block_traversal_or_raw_slash() {
     // Raw unencoded slashes must never pass allowlist or is_mcp_toggle.
     let raw = "/api/experimental/mcp/org/server/connect";
     if let Some(route) = safe_route(raw) {
-        assert!(!ALLOWED.iter().any(|(m, pat)| *m == "POST" && pat.is_match(&route)));
+        assert!(!is_allowed("POST", &route));
         assert!(!is_mcp_toggle(&route, &Method::POST));
     }
 
@@ -566,7 +611,7 @@ fn mcp_slash_names_allow_encoded_slash_and_block_traversal_or_raw_slash() {
     }
 
     // Single-integration lookup for MCP OAuth discovery is allowlisted and guarded.
-    assert!(ALLOWED.iter().any(|(m, pat)| *m == "GET" && pat.is_match("/api/integration/mcp_deadbeef12345678")));
+    assert!(is_allowed("GET", "/api/integration/mcp_deadbeef12345678"));
     assert!(guarded("/api/integration/mcp_deadbeef12345678", &Method::GET));
 }
 
@@ -577,9 +622,54 @@ fn allowlist_has_no_duplicate_entries_and_allows_vcs_status() {
         assert!(seen.insert(line), "duplicate allowlist entry: {line}");
     }
     for route in ["/api/vcs", "/api/vcs/status"] {
-        assert!(
-            ALLOWED.iter().any(|(m, pat)| *m == "GET" && pat.is_match(route)),
-            "expected allowlist to accept GET {route}"
-        );
+        assert!(is_allowed("GET", route), "expected allowlist to accept GET {route}");
     }
+}
+
+#[test]
+fn allowlist_and_strict_decode_preserve_exact_parity() {
+    let legacy: Vec<(&str, Regex)> = include_str!("../opencode/allowlist.txt")
+        .lines()
+        .map(|line| {
+            let (method, pattern) = line.split_once(' ').unwrap();
+            (method, Regex::new(pattern).unwrap())
+        })
+        .collect();
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "TRACE"] {
+        for route in [
+            "/api/agent",
+            "/api/vcs/status",
+            "/api/fs/read/a/b",
+            "/api/session/ses_1/message",
+            "/api/session/ses_1/prompt",
+            "/api/experimental/mcp/org%2Fserver/connect",
+            "/api/experimental/mcp/org/server/connect",
+            "/api/unknown",
+            "/api/session/ses_1/form/frm_1",
+            "/api/credential/c1/activate",
+        ] {
+            let expected = legacy.iter().any(|(m, pat)| *m == method && pat.is_match(route));
+            assert_eq!(is_allowed(method, route), expected, "{method} {route}");
+        }
+    }
+    assert!(decode_strict_segment("%252e%252e").is_none());
+    assert!(decode_strict_segment("%25252e%25252e").is_none());
+    assert_eq!(decode_strict_segment("%2525252e%2525252e").as_deref(), Some("%2e%2e"));
+    assert!(decode_strict_segment("%25FF").is_none());
+    assert_eq!(decode_strict_segment("foo%ZZ").as_deref(), Some("foo%ZZ"));
+    assert!(safe_route("/api/session/%252e%252e/message").is_none());
+    assert!(safe_route("/api/session/%25252e%25252e/message").is_none());
+    assert_eq!(
+        safe_route("/api/session/%2525252e%2525252e/message").as_deref(),
+        Some("/api/session/%25252e%25252e/message")
+    );
+    assert!(safe_route("/api/session/%25FF/message").is_none());
+    assert_eq!(safe_route("/api/session/foo%ZZ/message").as_deref(), Some("/api/session/foo%ZZ/message"));
+    assert_eq!(
+        safe_route_with_segments("/api/session/ses_1/message"),
+        Some((
+            "/api/session/ses_1/message".to_owned(),
+            vec!["api".to_owned(), "session".to_owned(), "ses_1".to_owned(), "message".to_owned()],
+        ))
+    );
 }

@@ -14,7 +14,7 @@ Jedes Fenster behält seine eigenen Tabs und sein Layout. Unterhaltungen sind ge
 | --- | --- |
 | [Einen Projekt-Tab](projects.md#close-stop) | Seine Unterhaltungen. Zeigt ein anderes Fenster dieselbe Projektverbindung, wird auch dessen Tab geschlossen. |
 | Ein Fenster oder **CodeNomad beenden** | Der CodeNomad-Server mit Unterhaltungen, Missionen und verbundenen Smartphones. |
-| **Datei → Vollständig beenden** | Nur OpenCode. Missionen und der Zugriff vom Smartphone warten, bis Sie CodeNomad wieder öffnen oder bis zu Ihrer nächsten Anmeldung mit aktiviertem [**Beim Systemstart starten**](opencode.md#login-start). |
+| **Einstellungen → Info → Fehlerbehebung → Server stoppen** | Nur OpenCode. Missionen und der Zugriff vom Smartphone warten, bis Sie CodeNomad wieder öffnen oder bis zu Ihrer nächsten Anmeldung mit aktiviertem [**Beim Systemstart starten**](opencode.md#login-start). |
 
 Agenten mit den Desktop-Werkzeugen von CodeNomad können dessen Fenster lesen und bedienen, auch die **Einstellungen**.
 

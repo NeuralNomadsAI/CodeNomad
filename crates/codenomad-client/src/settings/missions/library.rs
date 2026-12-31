@@ -93,15 +93,15 @@ fn parse_mission_model(value: &Value) -> Option<UserMissionModel> {
     }
     let name = map.get("name")?.as_str()?;
     let trimmed_name = js_trim(name);
-    if trimmed_name.is_empty() || name.encode_utf16().count() > 80 {
+    if trimmed_name.is_empty() || !crate::within_utf16_units(name, 80) {
         return None;
     }
     let objective = map.get("objective")?.as_str()?;
-    if js_trim(objective).is_empty() || objective.encode_utf16().count() > 20_000 {
+    if js_trim(objective).is_empty() || !crate::within_utf16_units(objective, 20_000) {
         return None;
     }
     let notes = map.get("notes")?.as_str()?;
-    if notes.encode_utf16().count() > 20_000 {
+    if !crate::within_utf16_units(notes, 20_000) {
         return None;
     }
     let template = MissionTemplate::parse(map.get("template")?.as_str()?)?;

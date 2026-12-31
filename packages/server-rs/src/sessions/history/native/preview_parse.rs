@@ -20,13 +20,16 @@ impl BoundedPreview {
             return;
         }
         if !self.buf.is_empty() {
-            for ch in "\n\n".chars() {
-                if self.utf16_len + 1 > PREVIEW_UTF16_LIMIT {
-                    break;
-                }
-                self.buf.push(ch);
-                self.utf16_len += 1;
-            }
+            let sep = (PREVIEW_UTF16_LIMIT - self.utf16_len).min(2);
+            self.buf.push_str(&"\n\n"[..sep]);
+            self.utf16_len += sep;
+        }
+        let remain = PREVIEW_UTF16_LIMIT - self.utf16_len;
+        let n = value.len().min(remain);
+        if value.as_bytes()[..n].is_ascii() {
+            self.buf.push_str(&value[..n]);
+            self.utf16_len += n;
+            return;
         }
         for ch in value.chars() {
             let units = ch.len_utf16();
@@ -40,17 +43,21 @@ impl BoundedPreview {
 }
 
 fn truncate_utf16(value: &str, max_units: usize) -> String {
-    let mut out = String::new();
+    let n = value.len().min(max_units);
+    if value.as_bytes()[..n].is_ascii() {
+        return value[..n].to_owned();
+    }
     let mut units = 0usize;
-    for ch in value.chars() {
+    let mut end_byte = 0usize;
+    for (byte, ch) in value.char_indices() {
         let u = ch.len_utf16();
         if units + u > max_units {
             break;
         }
-        out.push(ch);
         units += u;
+        end_byte = byte + ch.len_utf8();
     }
-    out
+    value[..end_byte].to_owned()
 }
 
 fn format_tool_name(name: &str) -> String {
@@ -105,12 +112,14 @@ impl PreviewBudget {
             return false;
         }
         if self.utf16_len > 0 {
-            for _ in 0..2 {
-                if self.utf16_len + 1 > PREVIEW_UTF16_LIMIT {
-                    break;
-                }
-                self.utf16_len += 1;
-            }
+            let sep = (PREVIEW_UTF16_LIMIT - self.utf16_len).min(2);
+            self.utf16_len += sep;
+        }
+        let remain = PREVIEW_UTF16_LIMIT - self.utf16_len;
+        let n = value.len().min(remain);
+        if value.as_bytes()[..n].is_ascii() {
+            self.utf16_len += n;
+            return true;
         }
         for ch in value.chars() {
             let u = ch.len_utf16();
@@ -615,4 +624,49 @@ pub(super) fn parse_preview_split_part(raw: &str) -> Result<Option<PartPreview>,
     let part = PartSeed { capture_id: true }.deserialize(&mut de).map_err(|_| ())?;
     de.end().map_err(|_| ())?;
     Ok(part)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BoundedPreview, PREVIEW_UTF16_LIMIT, PreviewBudget, truncate_utf16};
+
+    #[test]
+    fn bounded_preview_and_truncate_respect_ascii_and_utf16_limits() {
+        let exact = "a".repeat(PREVIEW_UTF16_LIMIT);
+        let over = "a".repeat(PREVIEW_UTF16_LIMIT + 10);
+        let ascii_then_emoji = format!("{exact}😀");
+        let straddles = format!("{}😀", "a".repeat(PREVIEW_UTF16_LIMIT - 1));
+        assert_eq!(truncate_utf16(&exact, PREVIEW_UTF16_LIMIT), exact);
+        assert_eq!(truncate_utf16(&over, PREVIEW_UTF16_LIMIT), exact);
+        assert_eq!(truncate_utf16(&ascii_then_emoji, PREVIEW_UTF16_LIMIT), exact);
+        assert_eq!(truncate_utf16(&straddles, PREVIEW_UTF16_LIMIT), "a".repeat(PREVIEW_UTF16_LIMIT - 1));
+
+        let mut preview = BoundedPreview::default();
+        preview.append(&straddles);
+        assert_eq!(preview.utf16_len, PREVIEW_UTF16_LIMIT - 1);
+        assert_eq!(preview.buf, "a".repeat(PREVIEW_UTF16_LIMIT - 1));
+        preview.append("x");
+        assert_eq!(preview.utf16_len, PREVIEW_UTF16_LIMIT);
+        assert!(preview.buf.ends_with('\n') && !preview.buf.ends_with("\n\n"));
+
+        let mut emoji_after = BoundedPreview::default();
+        emoji_after.append(&ascii_then_emoji);
+        assert_eq!(emoji_after.buf, exact);
+        assert_eq!(emoji_after.utf16_len, PREVIEW_UTF16_LIMIT);
+    }
+
+    #[test]
+    fn preview_budget_matches_separator_emoji_and_tail_kept() {
+        let mut budget = PreviewBudget::default();
+        assert!(!budget.take(""));
+        assert!(budget.take(&format!("{}😀", "a".repeat(PREVIEW_UTF16_LIMIT - 1))));
+        assert_eq!(budget.utf16_len, PREVIEW_UTF16_LIMIT - 1);
+        assert!(!budget.exhausted());
+        assert!(budget.take("x"));
+        assert_eq!(budget.utf16_len, PREVIEW_UTF16_LIMIT);
+        assert!(!budget.exhausted());
+        assert!(budget.take("y"));
+        assert!(budget.exhausted());
+        assert!(!budget.take("z"));
+    }
 }

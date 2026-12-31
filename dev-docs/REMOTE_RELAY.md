@@ -20,7 +20,7 @@ Rune clears the one-use link from the launcher field before dispatch and stages 
 
 `POST /api/remote-servers/probe` accepts only a bare HTTP(S) origin with an optional trailing `/`. Userinfo, other paths, queries and fragments fail before DNS or dialing, with HTTP 400 and a fixed `invalid` error that omits the supplied URL (`packages/server-rs/src/previews/backend/credentials.rs`, `packages/server-rs/src/previews/backend/endpoints.rs`).
 
-Pairing uses standard TLS trust or a [pairing-link certificate pin](REMOTE_ACCESS_ADMISSION.md#direct-https-devices). For direct relay connections the client pins the checked DNS answers under the original destination hostname and retains that hostname for SNI. On unpinned profiles, `skipTlsVerify` bypasses certificate-chain and hostname verification while leaving SNI unchanged. A certificate pin requires HTTPS and `skipTlsVerify: false`. The client bypasses environment proxies and refuses redirects (`packages/server-rs/src/previews/proxy.rs`). Stored credentials match the exact origin, optional SSH host, TLS verification mode and optional pin. Credentials live in `remote-server-credentials.json` beside the host configuration (`packages/server-rs/src/previews/backend/credentials.rs`), written atomically with Unix mode `0600` (`packages/server-rs/src/auth/tls.rs`).
+Pairing uses standard TLS trust or a [pairing-link certificate pin](REMOTE_ACCESS_HTTPS_AND_LOCAL.md#direct-https-devices). For direct relay connections the client pins the checked DNS answers under the original destination hostname and retains that hostname for SNI. On unpinned profiles, `skipTlsVerify` bypasses certificate-chain and hostname verification while leaving SNI unchanged. A certificate pin requires HTTPS and `skipTlsVerify: false`. The client bypasses environment proxies and refuses redirects (`packages/server-rs/src/previews/proxy.rs`). Stored credentials match the exact origin, optional SSH host, TLS verification mode and optional pin. Credentials live in `remote-server-credentials.json` beside the host configuration (`packages/server-rs/src/previews/backend/credentials.rs`), written atomically with Unix mode `0600` (`packages/server-rs/src/auth/tls.rs`).
 
 Pre-admission uses dedicated, source-checked handlers (`packages/server-rs/src/previews/backend/endpoints.rs`). `GET /api/backends/:id/api/meta` accepts `X-CodeNomad-Backend-Authority: bootstrap`; `POST /api/backends/:id/api/auth/login` accepts `bootstrap` or an absent proof. A supplied proof other than `bootstrap` must match the current generation. Local `POST /api/remote-servers/:id/connect` uses no authority header: the local listener returns HTTP 403 before dispatch if the header is supplied outside `/api/backends/` (`packages/server-rs/src/auth/mod.rs`). On either HTTPS channel, Connect accepts `bootstrap` or an absent proof from a paired browser with `multiBackend` enabled and the exact channel `Origin` (`packages/server-rs/src/auth/remote.rs`, `packages/server-rs/src/previews/backend.rs`).
 
@@ -28,7 +28,7 @@ Metadata returns the proof after verifying the destination. Connect and relay lo
 
 For a current, non-legacy password profile, metadata can restore the session after a credential refusal. For a known direct destination it attests the installation identity before sending the saved password, then retries metadata after login. Connect can restore the saved password session after a negative auth-status result when called without fresh credentials or a pairing link (`packages/server-rs/src/previews/backend/endpoints.rs`).
 
-The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource, the live voice WebSocket and the [file reader's video element](FILES_PANEL.md#seeking-in-a-video). The relay consumes the proof locally.
+The host binds a relay proof to the destination generation and server identity. The business relay requires the exact live generation proof before upstream I/O: `X-CodeNomad-Backend-Authority`, or `__codenomad_authority` for EventSource, the live voice WebSocket and the [file reader's video element](FILES_PANEL_READER.md#seeking-in-a-video). The relay consumes the proof locally.
 
 [`business`](../packages/server-rs/src/previews/backend/relay.rs) applies
 the same `paired_server_path` rule to the destination path. Device approval
@@ -50,7 +50,7 @@ A replacement forward normally attests the same remote installation through an i
 ### OpenCode log access
 
 Select a paired server in [desktop Preferences](../packages/rune-app/src/settings/view/sections.rs)
-and open its [log snapshot](OPENCODE_RUNTIME_SETUP.md#global-log-snapshots).
+and open its [log snapshot](OPENCODE_SETUP_RECOVERY.md#global-log-snapshots).
 A paired browser opens the same window for its own server. The
 [HTTPS gate](../packages/server-rs/src/auth/remote/gate.rs) admits `GET /api/opencode/logs`
 from paired browsers and paired servers, and the relay forwards it for local and remote callers.
@@ -59,4 +59,4 @@ from paired browsers and paired servers, and the relay forwards it for local and
 
 - Relay dispatch carries the captured request principal and exact destination generation through upstream I/O and response streaming. Closing or revoking that authority ends its transfers. A mutation already dispatched may complete remotely; reconcile before retrying.
 - Browse, Connect and Forget use the same local/paired-browser guard. Browse returns HTTP 409 `needs_credentials` before requesting a folder listing if the destination reports that it is unauthenticated. A successful Browse can open and retain an SSH forward before any relay generation is published. The forward registry keys it by saved profile ID and reuses it for the same destination, independently of the waiting request. Check the profile again at credential or result publication (`packages/server-rs/src/previews/backend/relay.rs`, `packages/server-rs/src/previews/backend.rs`).
-- Preview grants retain their own ownership checks; see [remote-client path capabilities](BROWSER_AUTOMATION.md#remote-client-path-capabilities) for content and revocation. Relayed live voice is the only supported business WebSocket upgrade.
+- Preview grants retain their own ownership checks; see [remote-client path capabilities](BROWSER_REMOTE_PREVIEW.md#remote-client-path-capabilities) for content and revocation. Relayed live voice is the only supported business WebSocket upgrade.

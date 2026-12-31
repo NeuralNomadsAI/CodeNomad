@@ -344,7 +344,10 @@ pub fn prepare_install(
             .artifact_path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".app.tar.gz"));
+            .is_some_and(|name| {
+                name.len() >= 11
+                    && name.as_bytes()[name.len() - 11..].eq_ignore_ascii_case(b".app.tar.gz")
+            });
         if !is_app_tar_gz {
             return Err(UpdateError::InvalidInstallOption {
                 reason: "macOS updater artifact must have .app.tar.gz extension".into(),

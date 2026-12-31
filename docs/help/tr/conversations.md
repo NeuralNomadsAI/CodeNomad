@@ -131,7 +131,7 @@ Ajan işinin bir kısmını alt ajana verebilir; alt ajan, ilk konuşmanın alt�
 
 Birçok rozeti temizlemek için fareyle üzerlerinden sürükleyin veya bir ok simgesine sağ tıklayıp **Okundu olarak işaretle** seçeneğini seçin.
 
-Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
+Worktree'ye göre veya **Ana oturumlar** ve **Alt oturumlar** ile filtreleyebilir; **Etkinlik**, **Oluşturulma**, **Ad** ya da **Worktree** ile sıralayabilirsiniz. Seçilen sıralama filtre çubuğu kapatıldıktan sonra da etkin kalır. Arama sonuçlarında birkaç konuşmayı seçmek için onay kutularının üzerinden sürükleyin. **Geri** ve **İleri**, ziyaret ettiklerinize döner.
 
 Alt oturumlar çalışmaya başladığında listede açılır. Kapalı kalmaları için **Ayarlar → Genel** bölümünde **Alt oturumları otomatik genişlet** seçeneğini kapatın.
 
@@ -154,6 +154,8 @@ Komut paletinde **Konuşmayı içe aktar…** seçeneğini, ardından dışa akt
 ## Mesajların gösterdikleri {#message-display}
 
 Yanıtlar biçimlendirilmiş metin, kod, diff, görsel ve matematik gösterir. Akıl yürütme ve araçlar ne kadar sürdüklerini gösterir. Daha çok veya daha az ayrıntı görmek için **Mesaj içeriği** seçeneğini kullanın: gizler, asla silmez. **Her şey** hazır ayarı her yanıtın token sayısını ve maliyetini de ekler.
+
+Genişletmek için bir düşünce veya araç satırı seçin; gruplanmış düşünce satırları toplam süreyi ve adım sayısını gösterir. Masaüstünde bir araç satırının üzerine gelmek veya odaklanmak, durum ve süreyi işlem düğmeleriyle değiştirir (çalışan bir araç arka plan işlemini görünür tutar). Dokunmatik veya dar ekranlarda ya da bir panel yüzer durumdayken durum ve süreyi görünür tutarak işlemler için satır sonundaki **⋯** simgesine dokunun.
 
 ### Diyagramlar {#mermaid}
 

@@ -556,3 +556,24 @@ fn inline_panel_defers_host_sections_and_invalidates_on_pairing_epoch_failure_an
     assert!(rt_dirty.state.settings.web.general.dirty());
     assert!(rt_dirty.state.settings.shared.borrow().memory.visible);
 }
+
+#[test]
+fn toast_close_button_is_clickable_above_inline_settings() {
+    let mut rt = inline_runtime((900.0, 650.0));
+    click_key(&mut rt, "open-preferences");
+    assert!(rt.state.settings.web.shown());
+    assert_eq!(rt.state.settings.web.section, Section::General);
+
+    rt.update(|s, tx| {
+        crate::shell::notifications::measure_notices(s, [0.0, 0.0, 900.0, 650.0], tx);
+        crate::shell::notifications::local_error(s, "Update", "opencode 2.7.0");
+    });
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert!(rt.state.notifications.has_visible_bubbles());
+
+    click_key(&mut rt, "notification-dismiss-0");
+    assert!(!rt.state.notifications.has_visible_bubbles());
+    assert!(rt.state.settings.web.shown());
+    assert_eq!(rt.state.settings.web.section, Section::General);
+}

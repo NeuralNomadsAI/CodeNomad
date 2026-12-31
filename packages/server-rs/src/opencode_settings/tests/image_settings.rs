@@ -8,7 +8,7 @@ use crate::subagent_depth::jsonc;
 
 #[tokio::test]
 async fn image_settings_edits_jsonc_handles_overrides_masking_retarget_and_catalog_fences() {
-    let h = Harness::new(false).await;
+    let h = Harness::new_with_version(false, "2.6.7").await;
     fs::write(
         &h.global_file,
         "{\n  // preserved\n  \"experimental\": { \"subagent_depth\": 2 },\n  \"shell\": \"keep\"\n}\n",
@@ -406,4 +406,144 @@ async fn audit_prefs_storage_new_project_override_cannot_silently_defeat_save() 
             h.client.get(url).query(&[("directory", h.project_str())]).send().await.unwrap().json().await.unwrap();
         assert_eq!(snapshot["mediaStorage"]["effective"], true);
     }
+}
+
+#[tokio::test]
+async fn image_settings_resolves_media_blob_per_key_on_opencode_2_7_and_newer() {
+    let h = Harness::new_with_version(false, "2.7.0").await;
+    let project = h.project_str();
+    let get_url = format!("{}?directory={}", h.url("/image-settings"), encode_q(&project));
+    let put_url = h.url("/image-settings");
+
+    // 1. Unrelated project `experimental` block does not mask global `media_blob` on 2.7.0+.
+    fs::write(
+        &h.global_file,
+        "{\n  // preserved\n  \"experimental\": { \"subagent_depth\": 2, \"media_blob\": true },\n  \"shell\": \"keep\"\n}\n",
+    )
+    .unwrap();
+    let project_initial = "{\n  // project comment\n  \"experimental\": { \"subagent_depth\": 1 }\n}\n";
+    fs::write(&h.project_file, project_initial).unwrap();
+    let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(snap["mediaStorage"], json!({ "global": true, "effective": true }));
+
+    assert_eq!(
+        h.client
+            .put(&put_url)
+            .json(&json!({ "location": { "directory": project }, "mediaStorage": false }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT
+    );
+    assert_eq!(parse_jsonc_file(&h.global_file).unwrap()["experimental"]["media_blob"], false);
+    assert_eq!(fs::read_to_string(&h.project_file).unwrap(), project_initial);
+
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.config_reads = 0;
+        let project_file_clone = h.project_file.clone();
+        g.on_config = Some((
+            2,
+            Box::new(move |_| {
+                fs::write(&project_file_clone, r#"{"experimental":{"subagent_depth":3}}"#).unwrap();
+            }),
+        ));
+    }
+    assert_eq!(
+        h.client
+            .put(&put_url)
+            .json(&json!({ "location": { "directory": project }, "mediaStorage": true }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT
+    );
+    assert_eq!(parse_jsonc_file(&h.global_file).unwrap()["experimental"]["media_blob"], true);
+    assert_eq!(fs::read_to_string(&h.project_file).unwrap(), r#"{"experimental":{"subagent_depth":3}}"#);
+
+    // 2. Ancestor block overrides `mediaStorage` only when it sets `media_blob`.
+    fs::write(&h.ancestor_file, r#"{"experimental":{"image_generate":false}}"#).unwrap();
+    h.mock.lock().unwrap().include_ancestor = true;
+    let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(snap["generation"]["effective"], false);
+    assert_eq!(snap["generation"]["override"], json!({ "path": h.ancestor_file.to_string_lossy() }));
+    assert_eq!(snap["mediaStorage"], json!({ "global": true, "effective": true }));
+
+    fs::write(&h.ancestor_file, r#"{"experimental":{"image_generate":false,"media_blob":false}}"#).unwrap();
+    let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(
+        snap["mediaStorage"],
+        json!({ "global": true, "effective": false, "override": { "path": h.ancestor_file.to_string_lossy() } })
+    );
+    h.mock.lock().unwrap().include_ancestor = false;
+    let _ = fs::remove_file(&h.ancestor_file);
+
+    // 3. Explicit project `media_blob` is reported and edited; removing the key mid-save returns 409.
+    fs::write(
+        &h.project_file,
+        "{\n  // project comment\n  \"experimental\": { \"subagent_depth\": 1, \"media_blob\": false }\n}\n",
+    )
+    .unwrap();
+    let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(
+        snap["mediaStorage"],
+        json!({ "global": true, "effective": false, "project": { "path": h.project_file.to_string_lossy() } })
+    );
+    assert_eq!(
+        h.client
+            .put(&put_url)
+            .json(&json!({ "location": { "directory": project }, "mediaStorage": true }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT
+    );
+    let project_saved = fs::read_to_string(&h.project_file).unwrap();
+    assert!(project_saved.contains("// project comment"));
+    assert_eq!(
+        parse_jsonc_file(&h.project_file).unwrap()["experimental"],
+        json!({ "subagent_depth": 1, "media_blob": true })
+    );
+
+    {
+        let mut g = h.mock.lock().unwrap();
+        g.config_reads = 0;
+        let project_file_clone = h.project_file.clone();
+        // 1st config read = context(), 2nd = Global edit, 3rd = Project edit.
+        g.on_config = Some((
+            3,
+            Box::new(move |_| {
+                fs::write(&project_file_clone, r#"{"experimental":{"subagent_depth":1}}"#).unwrap();
+            }),
+        ));
+    }
+    let removed_key = h
+        .client
+        .put(&put_url)
+        .json(&json!({ "location": { "directory": project }, "mediaStorage": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed_key.status(), Status::CONFLICT);
+    assert_eq!(fs::read_to_string(&h.project_file).unwrap(), r#"{"experimental":{"subagent_depth":1}}"#);
+
+    // 4. Lower-priority `experimental` block still sets `blockedBy` for non-flag keys like `subagent_depth`.
+    fs::write(&h.global_file, r#"{"shell":"keep"}"#).unwrap();
+    fs::write(&h.lower_file, r#"{"experimental":{"subagent_depth":7}}"#).unwrap();
+    h.mock.lock().unwrap().include_lower = true;
+    let snap: Value = h.client.get(&get_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(snap["blockedBy"], json!({ "path": h.lower_file.to_string_lossy() }));
+    let blocked = h
+        .client
+        .put(&put_url)
+        .json(&json!({ "location": { "directory": project }, "mediaStorage": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), Status::CONFLICT);
+    assert!(blocked.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("hide inherited experimental"));
+    assert_eq!(fs::read_to_string(&h.global_file).unwrap(), r#"{"shell":"keep"}"#);
 }

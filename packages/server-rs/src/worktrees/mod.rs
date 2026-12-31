@@ -424,7 +424,7 @@ pub async fn event_ownership_resolved(
 #[derive(Clone)]
 pub struct VerifiedPlacement {
     pub slug: String,
-    tree: Option<linked::Tree>,
+    tree: Option<Box<linked::Tree>>,
     /// A read recognised the opened folder: `owns_now` accepts any spelling of it.
     any_spelling: bool,
     /// The folder inside the checkout that a read proved, below its project folder.
@@ -432,7 +432,7 @@ pub struct VerifiedPlacement {
 }
 
 impl VerifiedPlacement {
-    pub(super) fn with_tree(tree: linked::Tree) -> Self {
+    pub(super) fn with_tree(tree: Box<linked::Tree>) -> Self {
         Self { slug: tree.slug.clone(), tree: Some(tree), any_spelling: false, folder: None }
     }
 
@@ -462,10 +462,6 @@ impl VerifiedPlacement {
 /// Owned session location with its list slug (TS `resolveLocationPlacement`).
 /// `Err(true)` only when a fresh read proves another owner; an unreadable
 /// path or inventory is `Err(false)`, which denies without claiming departure.
-pub async fn placement(app: &App, w: &Workspace, location: &serde_json::Value) -> Result<String, bool> {
-    placement_verified(app, w, location).await.map(|p| p.slug)
-}
-
 pub async fn placement_verified(
     app: &App,
     w: &Workspace,
@@ -534,7 +530,13 @@ pub(crate) async fn placement_for(
         None
     };
     if let Some(tree) = owned {
-        return Ok(VerifiedPlacement::with_tree(tree));
+        return Ok(VerifiedPlacement::with_tree(Box::new(tree)));
+    }
+    // A Git configuration include can leave the filesystem check undecided.
+    // After a successful inventory miss, only two distinct repositories prove a nested move.
+    if read && path.starts_with(&w.path) && path.starts_with(&app.scope) {
+        let (source, target) = tokio::join!(ownership::common_directory(&w.path), ownership::common_directory(&path));
+        return Err(matches!((source, target), (Some(a), Some(b)) if a != b));
     }
     // Reads already admitted the folders inside a checkout; writes stay closed to
     // them, and a non-Git folder fails rather than refuses.

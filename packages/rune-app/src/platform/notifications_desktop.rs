@@ -1,16 +1,19 @@
 use std::sync::{Arc, Mutex, Weak};
 
-#[cfg(target_os = "macos")]
+/// The `rune-notify` backend: macOS, Android and iOS.
+#[cfg(any(target_os = "macos", mobile))]
 mod macos;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::Delivery;
+#[cfg(mobile)]
+pub(crate) use macos::prepare_mobile;
+#[cfg(any(target_os = "macos", mobile))]
+pub(crate) use macos::{Delivery, set_direct_wake, take_direct_taps};
 
 #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
 mod linux;
 #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
 pub(crate) use linux::{Delivery, desktop_id};
 
-#[cfg(any(target_os = "macos", all(unix, not(target_os = "macos"), not(mobile))))]
+#[cfg(unix)]
 const RETAINED: usize = 128;
 type Action = Box<dyn FnOnce(Option<String>) + Send>;
 type WeakAction = Weak<Mutex<Option<Action>>>;

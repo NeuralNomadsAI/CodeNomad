@@ -71,6 +71,11 @@ pub fn quantize_row_estimate(average_px: f32) -> Option<f32> {
 /// on compact viewports, while preserving Rune's non-clearing guarantee for measured rows.
 pub const EMPTY_ROW_ESTIMATE_PX: f32 = 1.0;
 
+/// Keep the reading line inside this row while its last block is loading.
+pub fn reserve_reading_depth(row: El, depth: f32) -> El {
+    row.min_h(depth + 1.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn message_rows_with_estimates<S: 'static, V: std::hash::Hash>(
     count: usize,

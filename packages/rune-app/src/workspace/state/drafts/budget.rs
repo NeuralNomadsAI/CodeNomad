@@ -4,9 +4,7 @@ use crate::workspace::NO_SESSION_DRAFT_ID;
 use crate::workspace::state::{State, Tab, Ui, same_project};
 
 pub(super) fn oversized(text: &str) -> bool {
-    text.encode_utf16()
-        .nth(crate::workspace::MAX_DRAFT)
-        .is_some()
+    !codenomad_client::within_utf16_units(text, crate::workspace::MAX_DRAFT)
 }
 
 pub fn window_inline_usage_without_history(

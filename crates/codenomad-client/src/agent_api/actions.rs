@@ -197,7 +197,7 @@ impl Backend {
                 if !matches!(decision.as_str(), "once" | "always" | "reject")
                     || !valid_id(id)
                     || !valid_id(session)
-                    || message.encode_utf16().count() > 4096
+                    || !crate::within_utf16_units(message, 4096)
                 {
                     return Err("invalid permission reply".into());
                 }

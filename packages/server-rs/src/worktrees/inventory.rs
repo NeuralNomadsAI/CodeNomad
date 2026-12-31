@@ -114,18 +114,18 @@ impl ScanContext {
     }
 }
 
-pub(super) struct PrecheckedScan {
-    pub(super) local: Physical,
-    pub(super) main: Option<Physical>,
-    pub(super) config: Option<config::EffectiveConfig>,
+struct PrecheckedScan {
+    local: Physical,
+    main: Option<Physical>,
+    config: Option<config::EffectiveConfig>,
 }
 
 impl PrecheckedScan {
-    pub(super) fn local_only(local: Physical) -> Self {
+    fn local_only(local: Physical) -> Self {
         Self { local, main: None, config: None }
     }
 
-    pub(super) fn from_proof(proof: &cache::CachedRootProof) -> Self {
+    fn from_proof(proof: &cache::CachedRootProof) -> Self {
         Self { local: (*proof.local).clone(), main: Some((*proof.main).clone()), config: Some((*proof.config).clone()) }
     }
 }

@@ -48,7 +48,7 @@ Bir konuşmada veya tüm projede söylenen her şeyde arama yapın ve zaman çiz
 
 - **Sekme**: konuşmaları devam eder. Onları bulmak için klasörü yeniden açın.
 - **Pencere**: konuşmalar, Görevler ve bağlı telefonlar devam eder.
-- **Her şey**: CodeNomad sunucusunu da durdurmak için **Dosya → Tamamen çık** seçeneğini seçin. Görevler ve telefon erişimi bir sonraki açılışı bekler. OpenCode çalışmayı sürdürür.
+- **Her şey**: CodeNomad sunucusunu da durdurmak için **Ayarlar → Bilgi → Sorun giderme → Sunucuyu durdur** seçeneğini seçin, sonra çıkın. Görevler ve telefon erişimi bir sonraki açılışı bekler. OpenCode çalışmayı sürdürür.
 
 ## Nerede kullanacağınızı seçin {#choose-your-client}
 

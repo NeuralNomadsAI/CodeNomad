@@ -7,9 +7,9 @@ mod stream_events;
 mod tests;
 mod wake;
 
-pub(super) use settle::select_input;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) use settle::{MAX_RX_BURST_BEFORE_INBOX, next_input};
+pub(super) use settle::{Selected, select_input};
 
 use settle::{
     PendingShells, close_and_reject_queued, finish_authentication_required,
@@ -19,7 +19,7 @@ use wake::{WakeCoalescer, reject_command};
 
 use super::{
     Input, ReadingLane,
-    reader::{InboxReply, Lane, Reader, Turn},
+    reader::{InboxReply, Lane, Reader, SyncReply, Turn},
     receipts,
 };
 use crate::{
@@ -66,6 +66,8 @@ struct TransportLoop<'a> {
     reader: Reader,
     inbox_tx: Sender<InboxReply>,
     inbox_rx: Receiver<InboxReply>,
+    sync_tx: Sender<SyncReply>,
+    sync_rx: Receiver<SyncReply>,
     rx_burst: u8,
     pending_shells: PendingShells,
     shell_checks: BTreeSet<String>,
@@ -75,6 +77,68 @@ struct TransportLoop<'a> {
 }
 
 impl<'a> TransportLoop<'a> {
+    async fn finish_turn(&mut self, turn: &Turn) -> Option<history::Result<()>> {
+        match turn {
+            Turn::Stop => {
+                self.wire.cancel();
+                close_and_reject_queued(
+                    &self.pending_commands,
+                    &self.rx,
+                    &self.forward_done,
+                    &self.out,
+                    &self.wake,
+                    (&self.backend.session, self.epoch),
+                    std::mem::take(&mut self.pending_shells),
+                )
+                .await;
+                Some(Ok(()))
+            }
+            Turn::AuthenticationExpired => {
+                finish_authentication_required(
+                    &self.pending_commands,
+                    &self.rx,
+                    &self.forward_done,
+                    &self.out,
+                    &self.wake,
+                    (&self.backend, self.epoch),
+                    true,
+                    std::mem::take(&mut self.pending_shells),
+                )
+                .await;
+                Some(Ok(()))
+            }
+            Turn::Process | Turn::Next => None,
+        }
+    }
+
+    async fn handle_cold_placement_changed(
+        &mut self,
+        error: history::Error,
+    ) -> history::Result<()> {
+        self.wire.close_placement();
+        self.wire.cancel();
+        close_and_reject_queued(
+            &self.pending_commands,
+            &self.rx,
+            &self.forward_done,
+            &self.out,
+            &self.wake,
+            (&self.backend.session, self.epoch),
+            std::mem::take(&mut self.pending_shells),
+        )
+        .await;
+        publish(
+            &self.out,
+            &self.wake,
+            Event::Workspace(crate::transport::WorkspaceEvent::SessionMoved {
+                workspace_id: self.backend.workspace.clone(),
+                session_id: self.backend.session.clone(),
+            }),
+        )
+        .await;
+        Err(error)
+    }
+
     fn send_admission(&self) -> impl Fn() -> bool + Send + Sync + 'static {
         let bound = self.reading.is_some() || !self.reader.historical && self.ever_opened;
         let revoked = self.reading.map(|lane| lane.revoked.clone());
@@ -104,6 +168,7 @@ impl<'a> TransportLoop<'a> {
                 }
             }
             Some(Input::Command(Command::Close)) => {
+                self.reader.invalidate_sync_flight();
                 self.pending_commands.close();
                 if !self.shell_check_running && !self.pending_shells.is_empty() {
                     self.shell_check_running = true;
@@ -257,6 +322,7 @@ impl<'a> TransportLoop<'a> {
                 self.connection_closed = true;
                 self.connection_lost = true;
                 self.reader.dirty = true;
+                self.reader.invalidate_sync_flight();
                 self.reader.invalidate_inbox_flight();
                 self.reader.inbox_published = false;
                 publish(&self.out, &self.wake, Event::ConnectionLost).await;
@@ -275,6 +341,7 @@ impl<'a> TransportLoop<'a> {
                 }
             }
             Some(Input::AuthenticationRequired(e)) if e == self.epoch => {
+                self.reader.invalidate_sync_flight();
                 finish_authentication_required(
                     &self.pending_commands,
                     &self.rx,
@@ -299,6 +366,7 @@ impl<'a> TransportLoop<'a> {
                 ReadingLane::invalidate_connection(self.reading);
                 self.backend.forget_history_unreadable();
                 self.reader.dirty = true;
+                self.reader.invalidate_sync_flight();
                 self.reader.invalidate_inbox_flight();
                 self.reader.inbox_published = false;
                 publish(
@@ -366,6 +434,7 @@ impl<'a> TransportLoop<'a> {
                 self.reader.unpark();
                 self.reader.last_repair_at = None;
                 self.reader.quiet = Instant::now();
+                self.reader.invalidate_sync_flight();
                 self.reader.invalidate_inbox_flight();
                 self.wire.inbox.invalidate_published();
                 self.reader.inbox_published = false;
@@ -427,9 +496,10 @@ impl<'a> TransportLoop<'a> {
             .into_iter()
             .flatten()
             .min();
-            let (input, inbox_reply) = select_input(
+            let selected = select_input(
                 &self.rx,
                 &self.inbox_rx,
+                &self.sync_rx,
                 &mut self.rx_burst,
                 self.reading,
                 self.reader.generation,
@@ -439,58 +509,67 @@ impl<'a> TransportLoop<'a> {
             .await;
             self.reader.demand(self.reading);
             self.wake_coalescer.flush_if_due(Instant::now(), &self.wake);
-            if let Some(reply) = inbox_reply {
-                self.wake_coalescer.flush_now(&self.wake);
-                let lane = Lane {
-                    backend: &self.backend,
-                    reading: self.reading,
-                    rx: &self.rx,
-                    wire: &self.wire,
-                    out: &self.out,
-                    wake: &self.wake,
-                };
-                match self
-                    .reader
-                    .finish_inbox_read(&lane, self.epoch, reply)
-                    .await?
-                {
-                    Turn::Process => {}
-                    Turn::Next => continue,
-                    Turn::Stop => {
-                        self.wire.cancel();
-                        close_and_reject_queued(
-                            &self.pending_commands,
-                            &self.rx,
-                            &self.forward_done,
-                            &self.out,
-                            &self.wake,
-                            (&self.backend.session, self.epoch),
-                            std::mem::take(&mut self.pending_shells),
-                        )
-                        .await;
-                        return Ok(());
+            let input = match selected {
+                Selected::Input(input) => input,
+                Selected::Inbox(reply) => {
+                    self.wake_coalescer.flush_now(&self.wake);
+                    let lane = Lane {
+                        backend: &self.backend,
+                        reading: self.reading,
+                        rx: &self.rx,
+                        wire: &self.wire,
+                        out: &self.out,
+                        wake: &self.wake,
+                    };
+                    let turn = self
+                        .reader
+                        .finish_inbox_read(&lane, self.epoch, reply)
+                        .await?;
+                    if let Some(res) = self.finish_turn(&turn).await {
+                        return res;
                     }
-                    Turn::AuthenticationExpired => {
-                        finish_authentication_required(
-                            &self.pending_commands,
-                            &self.rx,
-                            &self.forward_done,
-                            &self.out,
-                            &self.wake,
-                            (&self.backend, self.epoch),
-                            true,
-                            std::mem::take(&mut self.pending_shells),
-                        )
-                        .await;
-                        return Ok(());
+                    if matches!(turn, Turn::Next) {
+                        continue;
                     }
+                    None
                 }
-            }
+                Selected::Sync(reply) => {
+                    self.wake_coalescer.flush_now(&self.wake);
+                    let lane = Lane {
+                        backend: &self.backend,
+                        reading: self.reading,
+                        rx: &self.rx,
+                        wire: &self.wire,
+                        out: &self.out,
+                        wake: &self.wake,
+                    };
+                    let turn = match self
+                        .reader
+                        .finish_sync_read(&lane, self.epoch, &mut self.connection_lost, reply)
+                        .await
+                    {
+                        Err(error) if error.is::<crate::backend::ColdPlacementChanged>() => {
+                            return self.handle_cold_placement_changed(error).await;
+                        }
+                        result => result?,
+                    };
+                    if let Some(res) = self.finish_turn(&turn).await {
+                        return res;
+                    }
+                    if matches!(turn, Turn::Next) {
+                        continue;
+                    }
+                    None
+                }
+            };
             if self.retry.is_some_and(|at| Instant::now() >= at) {
                 self.retry = None;
                 self.connection_closed = false;
                 self.epoch += 1;
                 self.reader.fence = 0;
+                self.reader.applied_version = 0;
+                self.reader.observed_activity_version = 0;
+                self.reader.invalidate_sync_flight();
                 self.reader.caught_up = None;
                 self.reader.clear_overlap();
                 self.reader.streaming_reconcile = false;
@@ -544,65 +623,22 @@ impl<'a> TransportLoop<'a> {
             };
             let turn = match self
                 .reader
-                .sync(&lane, self.opened, &mut self.connection_lost)
+                .sync(
+                    &lane,
+                    self.epoch,
+                    self.opened,
+                    &mut self.connection_lost,
+                    &self.sync_tx,
+                )
                 .await
             {
                 Err(error) if error.is::<crate::backend::ColdPlacementChanged>() => {
-                    self.wire.close_placement();
-                    self.wire.cancel();
-                    close_and_reject_queued(
-                        &self.pending_commands,
-                        &self.rx,
-                        &self.forward_done,
-                        &self.out,
-                        &self.wake,
-                        (&self.backend.session, self.epoch),
-                        std::mem::take(&mut self.pending_shells),
-                    )
-                    .await;
-                    publish(
-                        &self.out,
-                        &self.wake,
-                        Event::Workspace(crate::transport::WorkspaceEvent::SessionMoved {
-                            workspace_id: self.backend.workspace.clone(),
-                            session_id: self.backend.session.clone(),
-                        }),
-                    )
-                    .await;
-                    return Err(error);
+                    return self.handle_cold_placement_changed(error).await;
                 }
                 result => result?,
             };
-            match turn {
-                Turn::Stop => {
-                    self.wire.cancel();
-                    close_and_reject_queued(
-                        &self.pending_commands,
-                        &self.rx,
-                        &self.forward_done,
-                        &self.out,
-                        &self.wake,
-                        (&self.backend.session, self.epoch),
-                        std::mem::take(&mut self.pending_shells),
-                    )
-                    .await;
-                    return Ok(());
-                }
-                Turn::AuthenticationExpired => {
-                    finish_authentication_required(
-                        &self.pending_commands,
-                        &self.rx,
-                        &self.forward_done,
-                        &self.out,
-                        &self.wake,
-                        (&self.backend, self.epoch),
-                        true,
-                        std::mem::take(&mut self.pending_shells),
-                    )
-                    .await;
-                    return Ok(());
-                }
-                Turn::Process | Turn::Next => {}
+            if let Some(res) = self.finish_turn(&turn).await {
+                return res;
             }
             if self.reader.parked {
                 self.stream_gap = false;
@@ -611,7 +647,9 @@ impl<'a> TransportLoop<'a> {
                 && self.wire.upstream.load(SeqCst)
                 && (!self.reader.active_reader
                     || self.reader.historical
-                    || (!self.reader.dirty && !self.reader.parked))
+                    || (!self.reader.dirty
+                        && !self.reader.has_sync_flight()
+                        && !self.reader.parked))
             {
                 self.attempts = 0;
                 self.stream_gap = false;
@@ -696,6 +734,7 @@ pub(crate) async fn run_with_reading_fenced(
     reader.initial_window = initial_window;
     reader.cold_start = placement.is_some();
     let (inbox_tx, inbox_rx) = crate::bounded::<InboxReply>(8);
+    let (sync_tx, sync_rx) = crate::bounded::<SyncReply>(4);
     TransportLoop {
         backend,
         out,
@@ -719,6 +758,8 @@ pub(crate) async fn run_with_reading_fenced(
         reader,
         inbox_tx,
         inbox_rx,
+        sync_tx,
+        sync_rx,
         rx_burst: 0,
         pending_shells: PendingShells::new(),
         shell_checks: BTreeSet::new(),

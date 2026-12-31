@@ -99,19 +99,28 @@ fn apply_remembered_ports_preserves_ephemeral_and_fallback_ports_with_fallback_i
     assert_eq!((tls.bind.port, tls.bind.fallback), (51235, true));
 
     // Busy default fallback: carries over actual bound port while keeping fallback enabled.
-    let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 9899, fallback: true };
-    let mut https = Some(sample_tls(9898, true));
-    apply_remembered_ports(
-        &mut http,
-        &mut https,
-        RememberedPorts {
-            http: Some(PortCarryover { requested: 9899, bound: 41001 }),
-            https: Some(PortCarryover { requested: 9898, bound: 41002 }),
-        },
-    );
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = occupied.local_addr().unwrap().port();
+    let restarted = || {
+        let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 9899, fallback: true };
+        let mut https = Some(sample_tls(busy, true));
+        apply_remembered_ports(
+            &mut http,
+            &mut https,
+            RememberedPorts {
+                http: Some(PortCarryover { requested: 9899, bound: 41001 }),
+                https: Some(PortCarryover { requested: busy, bound: 41002 }),
+            },
+        );
+        (http, https.unwrap().bind)
+    };
+    let (http, https) = restarted();
     assert_eq!((http.port, http.fallback), (41001, true));
-    let tls = https.as_ref().unwrap();
-    assert_eq!((tls.bind.port, tls.bind.fallback), (41002, true));
+    assert_eq!((https.port, https.fallback), (41002, true));
+    // Freed since: the port asked for is taken again.
+    drop(occupied);
+    let (_, https) = restarted();
+    assert_eq!((https.port, https.fallback), (busy, true));
 
     // Explicit non-zero ports keep fallback disabled.
     let mut http = Bind { ip: IpAddr::from([127, 0, 0, 1]), port: 19899, fallback: false };
@@ -144,12 +153,15 @@ fn config_https_port_and_listening_mode_changes_win_over_remembered_ports_and_yi
         (http, https.unwrap(), https_applied)
     };
 
-    // 1. Unchanged config keeps a fallen-back bound HTTPS port (55000) and HTTP port (41001).
+    // 1. Unchanged config keeps a fallen-back bound HTTPS port (55000) and HTTP port (41001)
+    //    while the saved port is still busy.
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = occupied.local_addr().unwrap().port();
     let (http, https, applied) = resolve_with(
-        "server:\n  listeningMode: local\n  httpsPort: 10443\n",
+        &format!("server:\n  listeningMode: local\n  httpsPort: {busy}\n"),
         RememberedPorts {
             http: Some(PortCarryover { requested: 9899, bound: 41001 }),
-            https: Some(PortCarryover { requested: 10443, bound: 55000 }),
+            https: Some(PortCarryover { requested: busy, bound: 55000 }),
         },
     );
     assert!(applied);
@@ -374,6 +386,26 @@ fn saved_ports_are_read_once_and_ignored_when_old_or_unreadable() {
     assert!(!file.exists());
 
     let _ = fs::remove_dir_all(&data);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_restart_takes_the_current_path_and_keeps_what_the_process_added() {
+    let merged = merged_path(&[
+        r"C:\Windows\system32;C:\Program Files\Git\cmd".into(),
+        r"C:\Users\me\bin\;".into(),
+        r"c:\windows\System32\;D:\shims;C:\Users\me\bin".into(),
+    ]);
+    assert_eq!(merged.unwrap(), OsStr::new(r"C:\Windows\system32;C:\Program Files\Git\cmd;C:\Users\me\bin\;D:\shims"));
+    // Too long for Windows: the process keeps its own.
+    assert_eq!(merged_path(&["a".repeat(32_767).into()]), None);
+    // Whatever the registry gives, nothing the process had is lost.
+    let current = current_path().unwrap();
+    let kept: Vec<_> = env::split_paths(&current).map(|dir| dir.to_string_lossy().to_lowercase()).collect();
+    for dir in env::split_paths(&env::var_os("PATH").unwrap()).filter(|dir| !dir.as_os_str().is_empty()) {
+        let name = dir.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+        assert!(kept.iter().any(|dir| dir.trim_end_matches(['\\', '/']) == name), "{name}");
+    }
 }
 
 #[test]

@@ -22,14 +22,11 @@ Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résul
 
 La **Chronologie des messages** montre la conversation entière. Survolez un repère pour voir un extrait et cliquez dessus pour y aller. Les flèches mènent au premier et au dernier message.
 
-Les messages utilisateur, le texte de l’assistant et les compactages apparaissent toujours. Dans **Contenu des messages**, utilisez l’icône de chronologie entre l’œil et le chevron pour choisir les autres repères de toutes les conversations. Masquer un contenu dans la conversation désactive sa commande et mémorise votre choix.
-
-Avec **Minimal**, les outils restent repliés dans la conversation. Par défaut, seuls les outils **shell** et **subagent** ont un repère.
-
-Quand vous faites défiler la conversation, la chronologie met en évidence la dernière partie visible au-dessus du champ de saisie. Si cette partie est masquée uniquement dans la chronologie, les repères du message apparaissent jusqu’à la prochaine partie visible.
-
-- Un groupe replié a un repère si au moins un de ses outils figure dans la chronologie. Les outils en attente de réponse restent visibles.
-- Désactiver **Afficher la chronologie des messages** désactive toutes les commandes de chronologie dans **Contenu des messages** et conserve vos choix.
+- Les repères d’outils suivent **Contenu des messages** : un outil masqué n’en a pas, sauf s’il attend une permission.
+- Les repères de sous-agents utilisent une icône de robot discrète. Survoler un repère d’outil ou de sous-agent chargé affiche les détails et la sortie disponible de cet appel.
+- Utilisez l’icône de chronologie à droite de chaque ligne de réflexion, système ou outil dans **Contenu des messages** pour afficher ou masquer ses repères. Elle est désactivée quand la ligne est masquée ou la chronologie désactivée dans les paramètres, tout en conservant votre choix.
+- Les messages utilisateur, les réponses de l’assistant, la compaction et les demandes en attente restent toujours sur la chronologie.
+- Un groupe d’outils replié a un seul repère si un de ses membres est actif ; les préréglages nommés activent tous les repères, et en modifier un passe à **Personnalisé**, qui enregistre et restaure vos choix.
 - La chronologie est masquée quand la conversation est trop étroite.
 - Pour mettre les flèches sous la chronologie, utilisez **Placer les flèches premier/dernier message sous la chronologie** dans **Paramètres → Général**.
 

@@ -412,17 +412,21 @@ impl SideCarPreview {
             Some((before, q)) => (before, Some(q)),
             None => (path_and_query, None),
         };
-        let normalized_slashes = raw_path.replace('\\', "/");
+        let normalized_slashes = if raw_path.contains('\\') {
+            std::borrow::Cow::Owned(raw_path.replace('\\', "/"))
+        } else {
+            std::borrow::Cow::Borrowed(raw_path)
+        };
         let mut segments: Vec<&str> = Vec::new();
         for segment in normalized_slashes.split('/') {
-            if segment.is_empty() {
+            if segment.is_empty() || segment == "." || segment.eq_ignore_ascii_case("%2e") {
                 continue;
             }
-            let lower = segment.to_ascii_lowercase();
-            if segment == "." || lower == "%2e" {
-                continue;
-            }
-            if segment == ".." || lower == "%2e%2e" || lower == ".%2e" || lower == "%2e." {
+            if segment == ".."
+                || segment.eq_ignore_ascii_case("%2e%2e")
+                || segment.eq_ignore_ascii_case(".%2e")
+                || segment.eq_ignore_ascii_case("%2e.")
+            {
                 segments.pop();
                 continue;
             }
@@ -431,7 +435,12 @@ impl SideCarPreview {
         let trailing_slash = normalized_slashes.ends_with('/') && !segments.is_empty();
         let mut out = self.base_url_prefix();
         out.push('/');
-        out.push_str(&segments.join("/"));
+        for (index, segment) in segments.iter().enumerate() {
+            if index > 0 {
+                out.push('/');
+            }
+            out.push_str(segment);
+        }
         if trailing_slash {
             out.push('/');
         }

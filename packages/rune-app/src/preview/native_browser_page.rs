@@ -60,11 +60,19 @@ pub(super) fn is_page_action(action: &str) -> bool {
 }
 
 fn page_moved(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("changed")
-        || lower.contains("stale")
-        || lower.contains("no longer current")
-        || lower.contains("navigation")
+    let bytes = message.as_bytes();
+    [
+        b"changed".as_slice(),
+        b"stale",
+        b"no longer current",
+        b"navigation",
+    ]
+    .into_iter()
+    .any(|needle| {
+        bytes
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+    })
 }
 
 fn gone(reference: &str) -> String {

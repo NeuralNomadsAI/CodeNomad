@@ -1,5 +1,7 @@
 use super::super::transcript_preset::{PRESETS, PRESETS_WITH_CUSTOM, preset_label, row_label};
-use super::{TRIGGER, TranscriptRow, available, close, initial_focus_target, is_open, open, sweep};
+use super::{
+    TRIGGER, TranscriptRow, available, close, initial_focus_target, is_open, open, sweep, timeline,
+};
 use crate::{
     State, screen,
     strings::{locale, t},
@@ -174,6 +176,52 @@ pub(crate) fn overlay_anchored(
                 },
                 title,
             );
+            let timeline = row.timeline_key().map(|key| {
+                let saved_on = filters
+                    .timeline_sweep
+                    .preview(&key)
+                    .unwrap_or_else(|| prefs.timeline_visible(key, true));
+                let available = visible && prefs.show_timeline();
+                let timeline_name = action_name(
+                    if saved_on {
+                        "transcriptFilters.hideTimeline"
+                    } else {
+                        "transcriptFilters.showTimeline"
+                    },
+                    title,
+                );
+                let button = theme::timeline_toggle(
+                    &timeline_name,
+                    saved_on,
+                    disabled || !available,
+                    t("commands.common.disabled"),
+                    screen::action_tx(&s.input_scope, move |s, _| {
+                        timeline::click(s, key);
+                    }),
+                );
+                if touch || disabled || !available {
+                    button
+                } else {
+                    let scope = s.input_scope.clone();
+                    filters.timeline_sweep.control(
+                        button,
+                        "timeline",
+                        key,
+                        saved_on,
+                        Timing::OnRelease,
+                        screen::action_tx(&s.input_scope, move |s, _| {
+                            timeline::click(s, key);
+                        }),
+                        move |s: &mut State, controls, on, _| {
+                            if s.current_scope(&scope)
+                                && s.settings.transcript_filters.is_open(&scope)
+                            {
+                                timeline::apply(s, controls, on);
+                            }
+                        },
+                    )
+                }
+            });
             theme::filter_row(
                 row_icon(row),
                 title,
@@ -191,9 +239,7 @@ pub(crate) fn overlay_anchored(
                         sweep::click(s, row, true);
                     }),
                 ),
-                row.timeline_key().map(|key| {
-                    super::timeline::toggle(s, &prefs, key, title, visible, touch, disabled)
-                }),
+                timeline,
                 disabled,
                 t("commands.common.disabled"),
                 index + 1 == total_rows,

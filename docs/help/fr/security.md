@@ -47,7 +47,7 @@ Après vous être reconnecté, vérifiez si votre dernière action a eu lieu ava
 Si vous pensez que quelqu’un est entré :
 
 1. Coupez l’accès réseau et définissez un nouveau mot de passe.
-2. Redémarrez CodeNomad (sur ordinateur, **Fichier → Quitter complètement** d’abord) pour déconnecter tous les navigateurs.
+2. Redémarrez le serveur (sur ordinateur, **Paramètres → Info → Dépannage → Redémarrer le serveur**) pour déconnecter tous les navigateurs.
 3. Sous **Appareils appairés**, choisissez **Révoquer** pour chaque appareil inconnu.
 4. Retirez ce qu’un appareil révoqué a pu laisser : les discussions et bots inconnus dans [vos applications de discussion](direct.md#chat-apps), et les [invitations](remote-control.md#invite-someone) non utilisées. Choisissez **Arrêter le contrôle à distance** si vous voulez aussi fermer le tunnel.
 5. Vérifiez vos fichiers, vos comptes fournisseurs et l’activité d’OpenCode : un travail lancé avant la coupure a pu quand même s’exécuter.

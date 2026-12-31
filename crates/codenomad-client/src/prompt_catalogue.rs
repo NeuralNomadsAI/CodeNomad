@@ -125,7 +125,7 @@ pub fn resolve_agent_id<'a>(agents: &'a [Named], value: &'a str) -> &'a str {
 fn string<'a>(value: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
     value[key]
         .as_str()
-        .filter(|value| !value.is_empty() && value.encode_utf16().count() <= limit)
+        .filter(|value| !value.is_empty() && crate::within_utf16_units(value, limit))
         .ok_or_else(|| "invalid prompt catalogue field".into())
 }
 fn decode(rows: &Value, kind: Catalogue) -> Result<Vec<Named>> {

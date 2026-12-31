@@ -1,7 +1,7 @@
 use super::{
     Choice, ChoiceValue, Choices, Document, Operation, is_transcript, merge_json, runtime,
 };
-use crate::settings::transcript_preset::{self, Row};
+use crate::settings::transcript_preset::Row;
 use serde_json::Value;
 
 impl Document {
@@ -112,10 +112,6 @@ impl Document {
     }
 
     pub(in crate::settings::preferences) fn simulated_transcript_settings(&self) -> Option<Value> {
-        if self.write.transcript_queue.is_empty() && self.flight.is_none() && self.barrier.is_none()
-        {
-            return None;
-        }
         let mut touched = false;
         let mut simulated = self
             .snapshot
@@ -128,21 +124,35 @@ impl Document {
                 let patch = value.preset_patch(&simulated);
                 merge_json(&mut simulated, patch);
             }
-            let mut patch = serde_json::json!({});
-            for (choice, value) in choices {
-                match (*choice, value) {
-                    (Choice::TranscriptRow(row), ChoiceValue::Text(mode)) => {
-                        row.put(&mut patch, &simulated, mode, false);
-                    }
-                    (Choice::Timeline(key), ChoiceValue::Text(on)) => {
-                        transcript_preset::preserve_minimal_timeline(&mut patch, &simulated);
-                        patch["timelineVisibility"][key] = Value::Bool(*on == "true");
-                    }
-                    _ => {}
-                }
-            }
-            if patch != serde_json::json!({}) {
+            let row_edits: Vec<_> = choices
+                .iter()
+                .filter_map(|(choice, value)| match (choice, value) {
+                    (Choice::TranscriptRow(r), ChoiceValue::Text(mode)) => Some((*r, *mode)),
+                    _ => None,
+                })
+                .collect();
+            if !row_edits.is_empty() {
                 touched = true;
+                let base = simulated.clone();
+                let mut patch = serde_json::json!({});
+                for (r, mode) in row_edits {
+                    r.put(&mut patch, &base, mode, false);
+                }
+                merge_json(&mut simulated, patch);
+            }
+            let timeline_edits: Vec<_> = choices
+                .iter()
+                .filter_map(|(choice, value)| match (choice, value) {
+                    (Choice::Timeline(key), ChoiceValue::Text(on)) => Some((*key, *on == "true")),
+                    _ => None,
+                })
+                .collect();
+            if !timeline_edits.is_empty() {
+                touched = true;
+                let mut patch = serde_json::json!({});
+                for (key, on) in timeline_edits {
+                    patch["timelineVisibility"][key] = serde_json::json!(on);
+                }
                 merge_json(&mut simulated, patch);
             }
         };

@@ -28,7 +28,7 @@ struct ResultCard<'a> {
 }
 
 fn parse(output: &str) -> Option<Vec<ResultCard<'_>>> {
-    if output.encode_utf16().nth(super::TOOL_LIMIT).is_some() {
+    if crate::chat::document::exceeds_units(output, super::TOOL_LIMIT) {
         return None;
     }
     let output = output.trim();

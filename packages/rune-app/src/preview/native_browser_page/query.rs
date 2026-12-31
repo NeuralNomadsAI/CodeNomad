@@ -22,7 +22,7 @@ impl<R: PageRunner> Session<'_, R> {
         let script = command["script"]
             .as_str()
             .ok_or("evaluate requires script")?;
-        if script.encode_utf16().count() > MAX_SCRIPT_UNITS {
+        if !codenomad_client::within_utf16_units(script, MAX_SCRIPT_UNITS) {
             return Err("The JavaScript script exceeds 100,000 UTF-16 code units".into());
         }
         let handle = if command["ref"].is_null() {

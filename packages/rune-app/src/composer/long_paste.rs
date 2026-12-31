@@ -63,7 +63,7 @@ pub(super) fn active_tokens(edit: &TextEdit) -> impl Iterator<Item = (Range<usiz
 }
 
 pub(super) fn paste(s: &mut State, text: &str, tx: &mut Tx) -> bool {
-    if text.encode_utf16().nth(150).is_none() && text.split('\n').nth(3).is_none() {
+    if codenomad_client::within_utf16_units(text, 150) && text.split('\n').nth(3).is_none() {
         return false;
     }
     insert(s, text, tx);

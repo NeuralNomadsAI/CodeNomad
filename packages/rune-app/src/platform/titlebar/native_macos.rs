@@ -22,8 +22,6 @@ const SYSTEM: [&str; 3] = [
     "titlebar-menu-maximize",
     "titlebar-menu-window-close",
 ];
-/// Always available, like AppKit's own Quit: the action settles an open Preferences window itself.
-const QUIT_COMPLETELY: &str = "titlebar-menu-quit-completely";
 
 #[derive(Default)]
 pub(super) struct NativeMenus {
@@ -120,11 +118,7 @@ fn blocked(s: &State) -> bool {
 
 fn disable(entry: &mut TitlebarMenuEntry<State>) {
     match entry {
-        TitlebarMenuEntry::Separator
-        | TitlebarMenuEntry::Item {
-            id: QUIT_COMPLETELY,
-            ..
-        } => {}
+        TitlebarMenuEntry::Separator => {}
         TitlebarMenuEntry::Item { enabled, .. } | TitlebarMenuEntry::Submenu { enabled, .. } => {
             *enabled = false
         }
@@ -171,7 +165,7 @@ fn pick(s: &mut State, index: usize, id: &'static str, tx: &mut Tx) {
         return;
     };
     // A pick racing a modal or another window's focus waits like the window's menus.
-    if id != QUIT_COMPLETELY && blocked(s) {
+    if blocked(s) {
         return;
     }
     if let Some(TitlebarMenuEntry::Item {

@@ -287,14 +287,21 @@ pub(super) fn filter_extension_rows<'a>(
                 }),
         )
         .filter(|row| {
-            format!(
-                "{} {} {}",
-                row.package.name,
-                row.package.id,
-                row.description()
-            )
-            .to_lowercase()
-            .contains(&wanted)
+            if wanted.is_empty() {
+                true
+            } else if !wanted.contains(' ') {
+                codenomad_client::contains_lowercased(&row.package.name, &wanted)
+                    || codenomad_client::contains_lowercased(&row.package.id, &wanted)
+                    || codenomad_client::contains_lowercased(row.description(), &wanted)
+            } else {
+                let combined = format!(
+                    "{} {} {}",
+                    row.package.name,
+                    row.package.id,
+                    row.description()
+                );
+                codenomad_client::contains_lowercased(&combined, &wanted)
+            }
         })
         .collect()
 }

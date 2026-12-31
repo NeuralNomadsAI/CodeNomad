@@ -91,6 +91,43 @@ pub(crate) fn inner_diff_scroller(el: El, can_x: bool, can_y: bool) -> El {
     })
 }
 
+fn note_reply_wheel(s: &mut State, dy: f32, scrolls: bool, tx: &mut Tx) -> bool {
+    if dy.abs() <= 0.5 {
+        // Too small to read as intent, but it can already hand Rune the gesture.
+        let offset = s.transcript_display.reading().scroll_state.get().offset;
+        return scrolls && s.transcript_display.receipts.wheel(offset, dy);
+    }
+    s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
+    release_long_reply(s);
+    if !scrolls {
+        return false;
+    }
+    let reading = s.transcript_display.reading_mut();
+    let offset = reading.scroll_state.get().offset;
+    // A timer can lay out the decisions before Rune delivers this frame's wheel.
+    // Start the whole movement from the text the user could see.
+    if let Some((frame, shift)) = reading.receipt_shift.take()
+        && frame != 0
+        && frame == tx.frame_id()
+        && shift.abs() > 0.5
+    {
+        // Rune clamps the destination before applying the shift. Check for
+        // an actual glide: a notch lands instantly under reduced motion.
+        let target = shift - (dy - offset).clamp(0.0, shift.max(0.0));
+        tx.read_scroll_offset("history", move |_: &mut State, at, tx| {
+            if let Some(at) = at {
+                let gliding = at.target.is_some_and(|t| (t[1] - at.offset[1]).abs() > 0.5);
+                let start = if gliding { shift } else { target };
+                tx.shift_scroll_ends("history", [0.0, start], [0.0, target]);
+            }
+            tx.live_only();
+        });
+        false
+    } else {
+        s.transcript_display.receipts.wheel(offset, dy)
+    }
+}
+
 fn watching_wheel(s: &State) -> bool {
     s.transcript_display.reading().resize_anchor.is_some()
         || s.transcript_display
@@ -121,9 +158,9 @@ pub(crate) fn handle_forwarded_history_wheel(
         false
     };
     let (dx, dy) = effective_wheel_delta(ev);
-    if dy.abs() > dx.abs().max(0.5) {
-        s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
-        release_long_reply(s);
+    let track = dy.abs() > dx.abs() && note_reply_wheel(s, dy, !handled && !ev.touch, tx);
+    if !handled {
+        tx.forward_wheel_with("history", rune::WheelForward::new().keep_handler(track));
     }
     if ev.phase == rune_theme_codenomad::timeline::GesturePhase::Ended {
         s.transcript_display.reading_mut().end_wheel_gesture();
@@ -281,12 +318,12 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
             false
         };
         let (dx, dy) = effective_wheel_delta(&ev);
-        let transcript_wheel = same_scope && !inner_can_scroll.1 && dy.abs() > dx.abs().max(0.5);
-        if transcript_wheel {
-            s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
-            // Rune can latch the rest of this wheel run and skip our handler.
-            // Give the gesture ownership of this reply before that happens.
-            release_long_reply(s);
+        let vertical = same_scope && !inner_can_scroll.1 && dy.abs() > dx.abs();
+        let transcript_wheel = vertical && dy.abs() > 0.5;
+        if vertical && note_reply_wheel(s, dy, !handled && !ev.touch, tx) {
+            // Rune normally sends the rest of the gesture straight to the
+            // viewport. Observe each delta until the reserved reply arrives.
+            tx.forward_wheel_with("history", rune::WheelForward::new().keep_handler(true));
         }
         // A downward notch at the live end would do nothing. Keep it with
         // this handler so a reversal is offered here before Rune starts easing.

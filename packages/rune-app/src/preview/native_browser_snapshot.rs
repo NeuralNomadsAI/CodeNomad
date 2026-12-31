@@ -204,7 +204,7 @@ fn render(
         let matches = query.as_ref().is_none_or(|query| {
             [role, name, value]
                 .iter()
-                .any(|text| text.to_lowercase().contains(query))
+                .any(|text| codenomad_client::contains_lowercased(text, query))
         });
         if visible && matches {
             let quote = |text: &str| json!(text.chars().take(120).collect::<String>());

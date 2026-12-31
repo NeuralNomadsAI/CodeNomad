@@ -18,7 +18,7 @@ Quand vous choisissez un serveur sous **Parcourir**, vous voyez ses dossiers, pa
 
 ### Retrouver une conversation déplacée {#moved-conversation}
 
-Si un agent déplace la conversation dans un autre projet, choisissez **Ouvrir la conversation** pour la reprendre dans l’onglet de ce projet. Si vous voyez **Parcourir les dossiers**, ouvrez le dossier de destination, puis sélectionnez la conversation. Votre brouillon reste dans l’onglet d’origine.
+Si un agent déplace la conversation vers un projet déjà ouvert ou l’un de ses worktrees, choisissez **Ouvrir la conversation** pour la reprendre dans l’onglet de ce projet. Si vous voyez **Parcourir les dossiers**, ouvrez le dossier de destination lui-même, puis sélectionnez la conversation. Votre brouillon et ses pièces jointes restent dans l’onglet d’origine.
 
 ### Cloner un dépôt {#clone-repository}
 

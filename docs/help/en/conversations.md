@@ -131,7 +131,7 @@ An agent can hand part of its work to a subagent, which gets its own conversatio
 
 To clear many badges, drag across them with the mouse, or right-click a chevron and choose **Mark as read**.
 
-You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Name** or **Worktree**. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
+You can filter by worktree or by **Main sessions** and **Subsessions**, and sort by **Activity**, **Created**, **Name** or **Worktree**. The chosen sort stays active after you close the filter bar. In search results, drag across the checkboxes to select several conversations. **Back** and **Forward** return to those you visited.
 
 Subsessions open in the list when they start working. To keep them closed, turn off **Automatically expand subsessions** in **Settings → General**.
 
@@ -154,6 +154,8 @@ Choose **Import a conversation…** in the command palette, then the exported fi
 ## What messages show {#message-display}
 
 Replies show formatted text, code, diffs, images and mathematics. Reasoning and tools show how long they took. To see more or less detail, use **Message content**: it hides, it never deletes. Its **Everything** preset adds the tokens and cost of each reply.
+
+Select a thinking or tool row to expand it; grouped thinking rows show total duration and step count. On desktop, hovering or focusing a tool row replaces its status and duration with its action buttons (a running tool keeps its background action visible). On touchscreens, narrow screens, or when a panel floats, tap **⋯** at the end of the row for actions while keeping status and duration visible.
 
 ### Diagrams {#mermaid}
 

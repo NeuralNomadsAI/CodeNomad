@@ -2,7 +2,7 @@ use crate::{Space, TextRole, tokens};
 use rune::El;
 use rune_kit::{MarkdownStyle, syntax};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ProseAccent {
     #[default]
     Assistant,

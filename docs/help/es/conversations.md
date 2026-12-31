@@ -131,7 +131,7 @@ Un agente puede pasar parte de su trabajo a un subagente, que tiene su propia co
 
 Para quitar muchas insignias, arrastra sobre ellas con el ratón, o haz clic derecho en un chevrón y elige **Marcar como leído**.
 
-Puedes filtrar por worktree o por **Sesiones principales** y **Subsesiones**, y ordenar por **Actividad**, **Nombre** o **Worktree**. En los resultados de búsqueda, arrastra sobre las casillas para seleccionar varias conversaciones. **Atrás** y **Adelante** vuelven a las que has visitado.
+Puedes filtrar por worktree o por **Sesiones principales** y **Subsesiones**, y ordenar por **Actividad**, **Creación**, **Nombre** o **Worktree**. El orden elegido sigue activo al cerrar la barra de filtros. En los resultados de búsqueda, arrastra sobre las casillas para seleccionar varias conversaciones. **Atrás** y **Adelante** vuelven a las que has visitado.
 
 Las subsesiones se abren en la lista cuando empiezan a trabajar. Para mantenerlas cerradas, desactiva **Expandir subsesiones automáticamente** en **Configuración → General**.
 
@@ -154,6 +154,8 @@ Elige **Importar una conversación…** en la paleta de comandos y después el a
 ## Lo que muestran los mensajes {#message-display}
 
 Las respuestas muestran texto con formato, código, diffs, imágenes y fórmulas matemáticas. El razonamiento y las herramientas muestran cuánto tardaron. Para ver más o menos detalle, usa **Contenido de los mensajes**: oculta, nunca borra. Su preajuste **Todo** añade los tokens y el coste de cada respuesta.
+
+Selecciona una fila de razonamiento o herramienta para desplegarla; las filas de razonamiento agrupadas muestran la duración total y el número de pasos. En escritorio, al pasar el cursor o enfocar una fila de herramienta, sus botones de acción sustituyen el estado y la duración (las herramientas en ejecución mantienen visible la acción de segundo plano). En pantallas táctiles, estrechas o cuando un panel flota, toca **⋯** al final de la fila para ver las acciones manteniendo visibles el estado y la duración.
 
 ### Diagramas {#mermaid}
 

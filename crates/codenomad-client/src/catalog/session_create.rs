@@ -95,7 +95,16 @@ impl Backend {
             return Err(CreateRejected.into());
         }
         let data = read_json(response).await?;
-        session(&data["data"], project)
+        let row = session(&data["data"], project)?;
+        let updated = super::inventory::session_updated(&data["data"]);
+        let created = super::inventory::session_created(&data["data"]);
+        if updated > 0 || created > 0 {
+            self.client.record_session_meta_with_times(
+                &project.id,
+                [(row.id.clone(), project.path.clone(), updated, created)],
+            );
+        }
+        Ok(row)
     }
 
     pub async fn create_untitled_session(
@@ -146,7 +155,16 @@ impl Backend {
             return Err(CreateRejected.into());
         }
         let data = read_json(response).await?;
-        session_at(&data["data"], location)
+        let row = session_at(&data["data"], location)?;
+        let updated = super::inventory::session_updated(&data["data"]);
+        let created = super::inventory::session_created(&data["data"]);
+        if updated > 0 || created > 0 {
+            self.client.record_session_meta_with_times(
+                &project.id,
+                [(row.id.clone(), location.to_owned(), updated, created)],
+            );
+        }
+        Ok(row)
     }
 }
 

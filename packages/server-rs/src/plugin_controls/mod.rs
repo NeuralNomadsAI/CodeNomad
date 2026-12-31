@@ -6,6 +6,7 @@
 pub(crate) mod catalog;
 mod discovery;
 mod doc;
+pub(crate) use doc::remove_exact_rules;
 pub(crate) mod engine;
 mod git_versions;
 mod json_utf16;

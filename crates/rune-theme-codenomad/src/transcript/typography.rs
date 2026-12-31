@@ -76,15 +76,19 @@ fn duration_text(label: String) -> El {
 }
 
 /// Status indicator paired with an optional muted duration caption in tool headers.
-pub fn duration_row(status: El, label: Option<String>) -> El {
+pub fn duration_row(status: El, label: Option<String>, gap: Space) -> El {
     let t = tokens(dark());
     row()
         .items_center()
         .shrink()
         .min_w(0.0)
-        .gap(t.space(Space::Sm).px())
+        .gap(t.space(gap).px())
         .child(status)
         .children(label.map(duration_text))
+}
+
+pub fn reasoning_title(title: El, duration: Option<String>) -> El {
+    duration_row(title, duration.map(|label| format!("· {label}")), Space::Sm)
 }
 
 /// Primary title styling for reasoning and group headers matching Solid `.message-part-header-title`.

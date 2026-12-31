@@ -4,7 +4,7 @@ use rune::Tx;
 use std::collections::HashSet;
 
 pub(crate) fn sort_by(s: &State) -> SessionSort {
-    s.session_actions.filters.sort_by
+    SessionSort::from_str(crate::settings::session_sort(s))
 }
 
 pub(crate) fn sort_open(s: &State) -> bool {
@@ -22,7 +22,7 @@ pub(crate) fn close_sort(s: &mut State) {
 }
 
 pub(crate) fn set_sort_by(s: &mut State, sort: SessionSort, tx: &mut Tx) {
-    s.session_actions.filters.sort_by = sort;
+    crate::settings::set_session_sort(s, sort.as_str());
     s.session_actions.filters.sort_open = false;
     tx.instant();
 }
@@ -137,6 +137,7 @@ pub(crate) fn show_hidden_matches(s: &mut State, tx: &mut Tx) {
 pub(crate) fn reset_filter_bar(s: &mut State) {
     s.session_actions.filters = FilterBarState::default();
     s.session_actions.selected_sessions.clear();
+    crate::settings::set_session_sort(s, SessionSort::Activity.as_str());
 }
 
 pub(crate) fn compare_locale(s: &State, a: &str, b: &str) -> std::cmp::Ordering {
@@ -145,11 +146,7 @@ pub(crate) fn compare_locale(s: &State, a: &str, b: &str) -> std::cmp::Ordering 
         .get_or_init(|| crate::platform::collation::Collation::try_default().ok())
         .as_ref()
         .and_then(|collation| collation.compare(a, b).ok())
-        .unwrap_or_else(|| {
-            a.to_lowercase()
-                .cmp(&b.to_lowercase())
-                .then_with(|| a.cmp(b))
-        })
+        .unwrap_or_else(|| codenomad_client::cmp_lowercase(a, b).then_with(|| a.cmp(b)))
 }
 
 pub(crate) fn is_selected(s: &State, session_id: &str) -> bool {

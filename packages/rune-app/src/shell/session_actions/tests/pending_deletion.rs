@@ -233,6 +233,7 @@ fn a_bulk_deletion_hides_every_row_and_a_slow_or_refused_one_holds_no_other() {
                 directory: "/repo".into(),
                 parent: None,
                 updated,
+                created: updated,
                 archived: false,
                 interrupted_idle: None,
             })
@@ -550,6 +551,7 @@ fn a_selected_parent_is_not_sent_once_its_selected_child_is_refused() {
                 directory: "/repo".into(),
                 parent: parent.map(str::to_owned),
                 updated: 10,
+                created: 10,
                 archived: false,
                 interrupted_idle: None,
             })

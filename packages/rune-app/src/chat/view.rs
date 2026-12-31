@@ -175,12 +175,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         if warm.messages.is_empty() && !warm.can_older {
             history.child(branded_empty_state(s, cx, false, "history"))
         } else {
-            history.child(transcript::rows_for_preview(
-                s,
-                &warm.messages,
-                candidate,
-                touch,
-            ))
+            history.child(transcript::rows_for_preview(s, warm, candidate, touch))
         }
     } else {
         history.child(history_loading())
@@ -343,7 +338,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(chat::reading::jump_commit_probe(s))
             .children(controls)
             .children(restore)
-            .child(s.shell.reader(s, layout, compact_preview, || {
+            .child(s.shell.reader(s, cx, layout, compact_preview, || {
                 let empty = session_is_empty(s);
                 let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(

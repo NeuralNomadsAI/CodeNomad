@@ -3,12 +3,10 @@
 use std::{
     collections::BTreeMap,
     io::{Cursor, Read},
-    sync::LazyLock,
 };
 
 use axum::http::StatusCode as Status;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -37,17 +35,40 @@ const PERMISSIONS: [&str; 16] = [
     "plugin.actions",
 ];
 const ENTRIES: [&str; 4] = ["init.js", "init.ts", "init.tsx", "init.jsx"];
-pub(in crate::extensions) static MODULE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.(?:js|ts|jsx|tsx|json)$").unwrap());
+pub(in crate::extensions) fn is_module_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.split_once('.') else { return false };
+    let bytes = stem.as_bytes();
+    matches!(ext, "js" | "ts" | "jsx" | "tsx" | "json")
+        && (1..=40).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+fn is_slug(value: &str, max_len: usize) -> bool {
+    let bytes = value.as_bytes();
+    (1..=max_len).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..].iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 /// While enabled, the package's OpenCode agents and skills are added to OpenCode.
 pub(in crate::extensions) const AGENTS: &str = "opencode.agents";
 /// What a package holding `AGENTS` carries for OpenCode: agents, skills and their notices.
-pub(in crate::extensions) static OPENCODE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^opencode/(?:agents/[a-z][a-z0-9-]{0,39}\.md|skills/[a-z][a-z0-9-]{0,63}/SKILL\.md|[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:md|txt))$",
-    )
-    .unwrap()
-});
+pub(in crate::extensions) fn is_opencode_file(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("opencode/") else { return false };
+    if let Some(agent) = rest.strip_prefix("agents/") {
+        return agent.strip_suffix(".md").is_some_and(|slug| is_slug(slug, 40));
+    }
+    if let Some(skill) = rest.strip_prefix("skills/") {
+        return skill.strip_suffix("/SKILL.md").is_some_and(|slug| is_slug(slug, 64));
+    }
+    let Some((stem, ext)) = rest.rsplit_once('.') else { return false };
+    let bytes = stem.as_bytes();
+    matches!(ext, "md" | "txt")
+        && (1..=64).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
 /// The lease `extension-agents.ts` reads at most this much of.
 const AGENTS_LIMIT: usize = 1024 * 1024 - 64;
 
@@ -113,7 +134,7 @@ pub(super) fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
         let entry = zip.by_index(index).map_err(|_| INVALID)?;
         let name = String::from_utf8(entry.name_raw().to_vec()).map_err(|_| INVALID)?;
         let limit = if name == "manifest.json" { 4096 } else { ZIP_LIMIT - total };
-        if (name != "manifest.json" && !MODULE.is_match(&name) && !OPENCODE.is_match(&name))
+        if (name != "manifest.json" && !is_module_name(&name) && !is_opencode_file(&name))
             || entry.encrypted()
             || !entry.is_file()
             || entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -194,7 +215,7 @@ fn has_entry(files: &BTreeMap<String, String>) -> bool {
 pub(in crate::extensions) fn valid_files(manifest: &Manifest, files: &BTreeMap<String, String>) -> bool {
     let agents = manifest.permissions.iter().any(|p| p == AGENTS);
     has_entry(files)
-        && files.keys().all(|name| MODULE.is_match(name) || agents && OPENCODE.is_match(name))
+        && files.keys().all(|name| is_module_name(name) || agents && is_opencode_file(name))
         && (!agents || files.keys().any(|name| agent_path(name).is_some()))
 }
 
@@ -230,4 +251,57 @@ pub(super) fn agent_files_for(rows: &[Record]) -> serde_json::Map<String, Value>
         }
     }
     files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_module_name, is_opencode_file};
+
+    #[test]
+    fn module_and_opencode_paths_match_reference_boundaries() {
+        let s40 = "a".repeat(40);
+        let s41 = "a".repeat(41);
+        let s64 = "a".repeat(64);
+        let s65 = "a".repeat(65);
+        let mod_max = format!("{s40}.ts");
+        let mod_over = format!("{s41}.js");
+        for valid in ["a.js", "init_1-a.tsx", "data.json", mod_max.as_str()] {
+            assert!(is_module_name(valid), "module {valid:?} should match");
+        }
+        for invalid in ["", ".js", "A.js", "a.b.js", "a.mjs", mod_over.as_str(), "a.js\n"] {
+            assert!(!is_module_name(invalid), "module {invalid:?} should not match");
+        }
+        let doc_max = format!("opencode/{s64}.md");
+        let doc_over = format!("opencode/{s65}.md");
+        let agent_max = format!("opencode/agents/{s40}.md");
+        let agent_over = format!("opencode/agents/{s41}.md");
+        let skill_max = format!("opencode/skills/{s64}/SKILL.md");
+        let skill_over = format!("opencode/skills/{s65}/SKILL.md");
+        for valid in [
+            "opencode/README.v1.md",
+            "opencode/a.md.md",
+            "opencode/NOTICE.txt",
+            doc_max.as_str(),
+            agent_max.as_str(),
+            skill_max.as_str(),
+        ] {
+            assert!(is_opencode_file(valid), "opencode {valid:?} should match");
+        }
+        for invalid in [
+            "",
+            "README.md",
+            "opencode/.md",
+            "opencode/a.js",
+            "opencode/agents/bad_name.md",
+            "opencode/agents/foo.txt",
+            "opencode/agents/a.md.md",
+            agent_over.as_str(),
+            "opencode/skills/a/b/SKILL.md",
+            skill_over.as_str(),
+            doc_over.as_str(),
+            "opencode/README.md\n",
+        ] {
+            assert!(!is_opencode_file(invalid), "opencode {invalid:?} should not match");
+        }
+    }
 }

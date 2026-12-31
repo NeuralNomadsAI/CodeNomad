@@ -1,5 +1,6 @@
 use super::graph::{
-    GraphNodeState, RailLayout, build_rail_layout, classify_row_state, omitted_text,
+    GraphNodeState, RailLayout, build_rail_layout, classify_row_state, is_retired, omitted_text,
+    state_label, state_tone,
 };
 use crate::strings::{locale, t};
 use codenomad_client::{history::valid_id, missions::Task};
@@ -202,18 +203,20 @@ impl TaskRows {
         let title = title(task);
         let node_state = classify_row_state(task, asked);
         let meta = node_state.meta();
+        let retired = is_retired(task);
+        let status_text = state_label(task, node_state);
         let selected = selected_task_id == Some(task.id.as_str());
         let lang = locale();
         let (omitted_deps, omitted_dependents) = self.rail.omitted_counts(index);
         let mut description = match omitted_text(lang, omitted_deps, omitted_dependents) {
-            Some(note) => format!("{} · {note}", meta.label),
-            None => meta.label.to_owned(),
+            Some(note) => format!("{status_text} · {note}"),
+            None => status_text.into_owned(),
         };
         if task.is_sub_mission() {
             description.push_str(" · ");
             description.push_str(t("missions.node.subMission"));
         }
-        if asked {
+        if asked && !retired {
             description.push_str(" · ");
             description.push_str(t("missionsPanel.task.answer"));
         }
@@ -224,7 +227,8 @@ impl TaskRows {
         let key = task.key.clone();
         let unseen_mark = marks
             .filter(|marks| {
-                node_state == GraphNodeState::Done
+                !retired
+                    && node_state == GraphNodeState::Done
                     && !marks
                         .seen
                         .seen(&marks.mission, &id, task.updated_at() as f64)
@@ -244,9 +248,9 @@ impl TaskRows {
             format!("mission-task-select-{}", task.id),
             pos_in_set,
             selected,
-            node_state == GraphNodeState::Retired,
+            retired,
             meta.glyph,
-            meta.mark_tone,
+            state_tone(task, node_state),
             title,
             &description,
             rail,

@@ -1,28 +1,6 @@
 use super::*;
 
 #[test]
-fn minimal_keeps_shell_and_subagent_markers_without_expanding_tools() {
-    let mut minimal = patch("minimal");
-    for &tool in TOOLS {
-        assert_eq!(Row::Tool(tool).mode(&minimal), "collapsed");
-        assert_eq!(
-            timeline_filters(&minimal)[tool],
-            matches!(tool, "bash" | "task")
-        );
-    }
-    for name in ["shell", "subagent"] {
-        assert_eq!(timeline_filters(&minimal)[Row::tool_key(name)], true);
-    }
-    minimal["timelineVisibility"]["read"] = json!(true);
-    assert_eq!(selected(&minimal), "custom");
-    let preset = patch_for("minimal", &minimal);
-    assert_eq!(timeline_filters(&preset)["read"], false);
-    let restored = patch_for("custom", &preset);
-    assert_eq!(timeline_filters(&restored)["read"], true);
-    assert_eq!(timeline_filters(&restored)["grep"], false);
-}
-
-#[test]
 fn audit_prefs_tool_override_survives_named_preset_round_trip() {
     let mut saved = patch("balanced");
     saved["toolCallExpansionDefaults"]["tools"]["read"] = json!("hidden");
@@ -402,4 +380,45 @@ fn custom_preset_saves_explicit_rows_restores_and_normalizes() {
         normalized["toolCallExpansionDefaults"]["tools"]["write"],
         "expanded"
     );
+}
+
+#[test]
+fn timeline_visibility_keeps_named_presets_synchronized_and_round_trips_custom() {
+    for preset in PRESETS {
+        let mut settings = patch(preset);
+        assert_eq!(selected(&settings), preset);
+        assert!(timeline_all_visible(&settings["timelineVisibility"]));
+        settings["timelineVisibility"]["read"] = json!(false);
+        assert_eq!(selected(&settings), "custom");
+        settings["timelineVisibility"]["read"] = json!(true);
+        assert_eq!(selected(&settings), preset);
+    }
+
+    let mut custom = patch("balanced");
+    custom["timelineVisibility"]["bash"] = json!(false);
+    custom["timelineVisibility"]["thinking"] = json!(false);
+    assert_eq!(selected(&custom), "custom");
+
+    let to_minimal = patch_for("minimal", &custom);
+    assert!(timeline_all_visible(&to_minimal["timelineVisibility"]));
+    assert_eq!(
+        to_minimal["transcriptCustomPreset"]["timelineVisibility"]["bash"],
+        false
+    );
+    assert_eq!(
+        to_minimal["transcriptCustomPreset"]["timelineVisibility"]["thinking"],
+        false
+    );
+    let mut after_minimal = custom.clone();
+    if let Value::Object(fields) = to_minimal {
+        for (key, value) in fields {
+            after_minimal[key] = value;
+        }
+    }
+    assert_eq!(selected(&after_minimal), "minimal");
+
+    let restore = patch_for("custom", &after_minimal);
+    assert_eq!(restore["timelineVisibility"]["bash"], false);
+    assert_eq!(restore["timelineVisibility"]["thinking"], false);
+    assert_eq!(restore["timelineVisibility"]["read"], true);
 }

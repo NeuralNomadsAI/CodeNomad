@@ -368,6 +368,11 @@ mod tests {
 
 pub(super) fn reselect(s: &mut State) {
     let t = owner(s);
+    reselect_active(t);
+    t.sync_highlight();
+}
+
+pub(super) fn reselect_active(t: &mut super::Timeline) {
     t.jump.active_version = Some(t.version);
     t.jump.active = t
         .jump

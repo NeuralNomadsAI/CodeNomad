@@ -13,6 +13,16 @@ use crate::{
 use rune::{El, Icon, Tx, text};
 use std::rc::Rc;
 
+const PART_MENUS: rune::OverlayTarget = rune::OverlayTarget::new("transcript-part-menus");
+
+pub fn part_menu_host() -> El {
+    crate::shell::cover(rune::el().key("part-menu-host")).overlay_target(PART_MENUS)
+}
+
+pub fn part_menu(trigger: El, surface: El) -> El {
+    trigger.portal(PART_MENUS, surface)
+}
+
 fn bare_action_with_template<S: 'static>(
     glyph: &'static Icon,
     label: &str,
@@ -140,10 +150,17 @@ pub fn prune_action<S: 'static>(
     )
 }
 
-pub fn busy_menu_trigger(label: &str, description: &str) -> crate::action_menu::MenuTrigger {
-    crate::action_menu::MenuTrigger::compact(label)
-        .glyph(&LOADER)
-        .description(description)
+pub fn busy_menu_trigger(
+    label: &str,
+    description: &str,
+    touch: bool,
+) -> crate::action_menu::MenuTrigger {
+    let trigger = if touch {
+        crate::action_menu::MenuTrigger::toolbar(label, true)
+    } else {
+        crate::action_menu::MenuTrigger::compact(label)
+    };
+    trigger.glyph(&LOADER).description(description)
 }
 
 /// Modal error alert dialog for failed message actions with accessible `alertdialog` role,
@@ -279,6 +296,10 @@ pub fn arguments_button<S: 'static>(
             .build(),
         None => icon_action(&ARROW_RIGHT_SQUARE, label, false, move |s, _| press(s)),
     }
+}
+
+pub fn arguments_menu_icon() -> El {
+    crate::action_menu::item_icon(&ARROW_RIGHT_SQUARE)
 }
 
 pub fn goto_session_button<S: 'static>(

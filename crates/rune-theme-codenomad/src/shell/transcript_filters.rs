@@ -42,6 +42,18 @@ static EYE_OFF: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></g>"#,
 };
 
+static TIMELINE_MARKER_ON: Icon = Icon {
+    name: "timeline-marker-on",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="2.5"/><line x1="12" x2="12" y1="2" y2="8.5"/><line x1="12" x2="12" y1="15.5" y2="22"/></g>"#,
+};
+
+static TIMELINE_MARKER_OFF: Icon = Icon {
+    name: "timeline-marker-off",
+    view: 24.0,
+    body: r#"<line x1="12" x2="12" y1="2" y2="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#,
+};
+
 static FILE_EDIT: Icon = Icon {
     name: "lucide-file-pen",
     view: 24.0,
@@ -237,28 +249,6 @@ pub fn popup<S: 'static>(
     )
 }
 
-static TIMELINE: Icon = Icon {
-    name: "timeline-markers",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M12 5h9M12 12h6M12 19h9"/></g>"#,
-};
-
-pub fn timeline_toggle<S: 'static>(
-    label: &str,
-    on: bool,
-    disabled: bool,
-    tag: &str,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    toggle_cell(
-        IconButton::toggle(&TIMELINE, label, on).icon_size(15.0),
-        disabled,
-        tag,
-        press,
-    )
-    .key("timeline-visibility")
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn filter_row<S: 'static>(
     kind: RowIcon,
@@ -271,13 +261,15 @@ pub fn filter_row<S: 'static>(
     is_last: bool,
     decorate: impl Fn(El, bool) -> El,
 ) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
     let (visibility_name, visible, set_visibility) = visibility;
     let (expansion_name, expanded, set_expansion) = expansion;
-    let row_divider = t.color("border-base").alpha(0.25);
     let label_size = t.number("font-size-sm").px();
     let label_font = TextStyle::new(label_size, t.number("font-weight-regular").px())
         .lh(label_size * t.number("line-height-normal").px());
+    let row_divider = t.color("border-base").alpha(0.25);
+
     let line = row()
         .role("group")
         .label(label)
@@ -315,7 +307,6 @@ pub fn filter_row<S: 'static>(
             .key("visibility"),
             false,
         ))
-        .child(timeline.unwrap_or_else(|| rune::el().w(ROW_BUTTON_SIZE).a11y_hidden()))
         .child(decorate(
             toggle_cell(
                 crate::disclosure::button(
@@ -329,13 +320,32 @@ pub fn filter_row<S: 'static>(
             )
             .key("expansion"),
             true,
-        ));
+        ))
+        .child(timeline.unwrap_or_else(|| rune::el().w(ROW_BUTTON_SIZE).a11y_hidden()));
     if is_last {
         line.min_h(33.0)
     } else {
         line.border_sides([0.0, 0.0, 1.0, 0.0], row_divider)
             .border_layout()
     }
+}
+
+pub fn timeline_toggle<S: 'static>(
+    label: &str,
+    on: bool,
+    disabled: bool,
+    disabled_tag: &str,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let glyph = if on {
+        &TIMELINE_MARKER_ON
+    } else {
+        &TIMELINE_MARKER_OFF
+    };
+    let button = IconButton::toggle(glyph, label, on)
+        .neutral_treatment()
+        .icon_size(ROW_BUTTON_SIZE);
+    toggle_cell(button, disabled, disabled_tag, press).key("timeline-visibility")
 }
 
 fn toggle_cell<S: 'static>(

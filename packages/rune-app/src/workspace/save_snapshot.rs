@@ -47,9 +47,9 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
             *tab = Tab::Blank;
             continue;
         }
-        saved
-            .drafts
-            .retain(|id, text| draft_id(id) && text.encode_utf16().nth(MAX_DRAFT).is_none());
+        saved.drafts.retain(|id, text| {
+            draft_id(id) && codenomad_client::within_utf16_units(text, MAX_DRAFT)
+        });
         while saved.drafts.len() > MAX_DRAFTS {
             let Some(id) = saved
                 .drafts

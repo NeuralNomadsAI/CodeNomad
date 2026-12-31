@@ -206,9 +206,6 @@ pub fn missions_run() -> bool {
 pub fn missions_read() -> bool {
     !crate::config::serve() && on("CNRS_FIXTURE_MISSIONS_READ")
 }
-pub fn family_trace() -> bool {
-    on("CNRS_FIXTURE_FAMILY_TRACE")
-}
 
 /// `CNRS_FIXTURE_STDIN_STOP=1`: a `shutdown` line on stdin stops the server gracefully.
 pub fn stop_on_stdin(stop: CancellationToken) {

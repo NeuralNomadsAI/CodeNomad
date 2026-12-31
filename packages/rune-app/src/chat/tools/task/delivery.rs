@@ -135,7 +135,7 @@ pub(in crate::chat) struct Delivery<'a> {
 }
 
 pub(in crate::chat) fn is_task(tool: &Tool) -> bool {
-    matches!(tool.name.as_str(), "task" | "subagent")
+    super::is_subagent_name(&tool.name)
 }
 
 pub(in crate::chat::tools) fn detail(tool: &Tool) -> String {

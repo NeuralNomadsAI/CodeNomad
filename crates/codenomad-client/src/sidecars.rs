@@ -211,7 +211,7 @@ pub async fn catalog(backend: &Backend) -> Result<Catalog> {
     if out.is_empty() && !items.is_empty() {
         return Err("Invalid SideCars response".into());
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by(|a, b| crate::cmp_lowercase(&a.name, &b.name));
     Ok(Catalog {
         complete: out.len() == items.len(),
         items: out,

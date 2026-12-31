@@ -275,9 +275,36 @@ pub(super) fn reader_task_link<S: 'static>(
     let mid = mission_id.to_owned();
     let tid = target.map(|t| t.id.clone());
     let tkey = task_key.to_owned();
+    let target_is_sub = target.is_some_and(|t| t.is_sub_mission());
+    let target_child = target.and_then(|t| t.child_mission_id()).map(str::to_owned);
     let owner = scoped.clone();
     mtheme::reader_task_link(label, tid.is_none(), move |s: &mut S, tx: &mut Tx| {
         if let (Some(tid), Some(p)) = (&tid, owner.get(s)) {
+            if p.reader.is_graph_open() {
+                let next = if target_is_sub {
+                    super::workflow::WorkflowSelection::SubMission {
+                        mission_id: mid.clone(),
+                        step_key: tkey.clone(),
+                        child_id: target_child.clone(),
+                    }
+                } else {
+                    super::workflow::WorkflowSelection::Task {
+                        mission_id: mid.clone(),
+                        task_key: tkey.clone(),
+                    }
+                };
+                p.reader.workflow.set_selection(Some(next));
+                p.reader.workflow.graph_mut().select_node(None);
+                p.reader.clear_disclosures();
+                p.acknowledge_task(&mid, tid, &tkey);
+                p.sync_workflow_now();
+                p.wake();
+                tx.instant();
+                return;
+            }
+            if p.selected.as_deref() != Some(mid.as_str()) {
+                p.select_mission(&mid);
+            }
             p.selected_task = Some(SelectedTask {
                 mission_id: mid.clone(),
                 task_id: tid.clone(),

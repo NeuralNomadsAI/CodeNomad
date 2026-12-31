@@ -11,7 +11,6 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use regex::Regex;
 use reqwest::{Client, Url, header};
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -60,7 +59,6 @@ pub(super) enum ProviderError {
 
 static SPEECH_CLIENT: OnceLock<Client> = OnceLock::new();
 static SPEECH_LOOPBACK_CLIENT: OnceLock<Client> = OnceLock::new();
-static FORMAT_REJECTION_RE: OnceLock<Regex> = OnceLock::new();
 
 fn is_loopback_url(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
@@ -107,8 +105,18 @@ fn http_client(url: &Url) -> Result<&'static Client, ProviderError> {
     Ok(slot.get_or_init(|| client))
 }
 
-fn format_rejection_regex() -> &'static Regex {
-    FORMAT_REJECTION_RE.get_or_init(|| Regex::new(r"(?i)response[ _-]format|verbose_json").unwrap())
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn mentions_response_format(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    contains_ascii_ci(bytes, b"verbose_json")
+        || bytes.windows(15).any(|w| {
+            w[..8].eq_ignore_ascii_case(b"response")
+                && matches!(w[8], b' ' | b'_' | b'-')
+                && w[9..].eq_ignore_ascii_case(b"format")
+        })
 }
 
 pub(super) fn decode_audio_base64(raw: &str) -> Result<Vec<u8>, ()> {
@@ -149,16 +157,16 @@ pub(super) fn endpoint_url(base_url: Option<&str>, path: &str) -> Result<Url, Pr
 }
 
 fn extension_for_mime(mime_type: &str) -> &'static str {
-    let normalized = mime_type.to_ascii_lowercase();
-    if normalized.contains("webm") {
+    let bytes = mime_type.as_bytes();
+    if contains_ascii_ci(bytes, b"webm") {
         "webm"
-    } else if normalized.contains("ogg") {
+    } else if contains_ascii_ci(bytes, b"ogg") {
         "ogg"
-    } else if normalized.contains("wav") {
+    } else if contains_ascii_ci(bytes, b"wav") {
         "wav"
-    } else if normalized.contains("mpeg") || normalized.contains("mp3") {
+    } else if contains_ascii_ci(bytes, b"mpeg") || contains_ascii_ci(bytes, b"mp3") {
         "mp3"
-    } else if normalized.contains("mp4") || normalized.contains("aac") {
+    } else if contains_ascii_ci(bytes, b"mp4") || contains_ascii_ci(bytes, b"aac") {
         "m4a"
     } else {
         "webm"
@@ -182,8 +190,9 @@ fn sanitize_header_filename(raw: &str) -> String {
 }
 
 fn uses_gpt_transcribe(model: &str) -> bool {
-    let lower = model.trim().to_ascii_lowercase();
-    lower == "gpt-transcribe" || lower.starts_with("gpt-transcribe-")
+    let trimmed = model.trim();
+    trimmed.eq_ignore_ascii_case("gpt-transcribe")
+        || trimmed.as_bytes().get(..15).is_some_and(|p| p.eq_ignore_ascii_case(b"gpt-transcribe-"))
 }
 
 fn build_multipart_body(
@@ -265,10 +274,10 @@ fn is_response_format_rejection(status: u16, body: &[u8]) -> bool {
         }
         let message = err_obj.and_then(|o| o.get("message")).or_else(|| parsed.get("message")).and_then(Value::as_str);
         if let Some(msg) = message {
-            return format_rejection_regex().is_match(msg);
+            return mentions_response_format(msg);
         }
     }
-    std::str::from_utf8(body).is_ok_and(|text| format_rejection_regex().is_match(text))
+    std::str::from_utf8(body).is_ok_and(mentions_response_format)
 }
 
 async fn send_transcription(
@@ -453,4 +462,36 @@ pub(super) async fn synthesize_stream(
         .and_then(|s| HeaderValue::from_str(s).ok())
         .unwrap_or_else(|| mime_type_for_format(format));
     Ok(SynthesizeStream { body: SynthesizeBody::Http(response), mime_type })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extension_for_mime, mentions_response_format, uses_gpt_transcribe};
+
+    #[test]
+    fn speech_string_matchers_preserve_ascii_case_insensitive_parity() {
+        for matched in [
+            "unsupported response_format",
+            "Invalid RESPONSE-FORMAT parameter",
+            "unknown Response Format",
+            "does not support VERBOSE_JSON",
+        ] {
+            assert!(mentions_response_format(matched), "{matched:?} should match");
+        }
+        for unmatched in ["", "short", "response\tformat", "response__format"] {
+            assert!(!mentions_response_format(unmatched), "{unmatched:?} should not match");
+        }
+        assert_eq!(extension_for_mime("AUDIO/OGG; codecs=opus"), "ogg");
+        assert_eq!(extension_for_mime("audio/WAV"), "wav");
+        assert_eq!(extension_for_mime("audio/MPEG"), "mp3");
+        assert_eq!(extension_for_mime("audio/mp4"), "m4a");
+        assert_eq!(extension_for_mime("audio/AAC"), "m4a");
+        assert_eq!(extension_for_mime("audio/WEBM"), "webm");
+        assert_eq!(extension_for_mime("application/octet-stream"), "webm");
+        assert!(uses_gpt_transcribe("gpt-transcribe"));
+        assert!(uses_gpt_transcribe("  GPT-Transcribe  "));
+        assert!(uses_gpt_transcribe("gpt-transcribe-2025"));
+        assert!(!uses_gpt_transcribe("whisper-1"));
+        assert!(!uses_gpt_transcribe("gpt-transcribe2"));
+    }
 }

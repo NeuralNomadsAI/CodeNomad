@@ -51,7 +51,7 @@ OpenCode çok eski olduğu için bir klasör açılmıyorsa **OpenCode Ayarları
 
 Windows'ta Git'i kurmak için [Git for Windows](https://gitforwindows.org/) kullanın ve komut satırından ve diğer yazılımlardan kullanılmasına izin verin. Yalnızca WSL içine kurulu bir kopya sayılmaz. macOS ve Linux'ta [Git'in talimatlarını](https://git-scm.com/downloads) izleyin.
 
-Git'i kurduktan veya `PATH` değiştirdikten sonra **Dosya → Tamamen çık** seçeneğini seçin ve CodeNomad'ı yeniden açın. Pencereyi kapatmak yetmez.
+Windows'ta Git'i kurduktan veya `PATH` değiştirdikten sonra **Ayarlar → Bilgi → Sorun giderme → Sunucuyu yeniden başlat** seçeneğini seçin. macOS ve Linux'ta, zaten `PATH` içinde olan bir klasöre kurulan Git yeniden başlatma gerektirmez; `PATH` değiştirdikten sonra aynı yerde **Sunucuyu durdur** seçeneğini seçin, bilgisayarda oturumu kapatıp yeniden açın ve CodeNomad'ı başlatın.
 
 CodeNomad'ı kendiniz derlemek için [Kaynaktan derleme](support.md#build-from-source) bölümüne bakın.
 

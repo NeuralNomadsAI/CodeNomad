@@ -265,10 +265,9 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
             }
             watchdog.activity();
             let chunk_guard = shared.begin_chunk();
-            let mut parse_failed = false;
-            for byte in chunk.as_ref() {
-                match parser.byte(*byte) {
-                    Ok(Some(Parsed::Data(kind, _))) if kind == "codenomad.client.ping" => {
+            if parser
+                .push_chunk(chunk.as_ref(), |frame| match frame {
+                    Parsed::Data(kind, _) if kind == "codenomad.client.ping" => {
                         if let Some(done) = spawn_pong(
                             &b,
                             &connection,
@@ -281,21 +280,16 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
                             pong_done = Some(done);
                         }
                     }
-                    Ok(Some(Parsed::Data(kind, data))) => {
+                    Parsed::Data(kind, data) => {
                         shared.broadcast_frame(&hub, kind, data);
                     }
-                    Ok(Some(Parsed::Skipped)) => {
+                    Parsed::Skipped => {
                         b.client.children().invalidate_all(&b);
                         shared.broadcast_skipped(&hub);
                     }
-                    Ok(None) => {}
-                    Err(_) => {
-                        parse_failed = true;
-                        break;
-                    }
-                }
-            }
-            if parse_failed {
+                })
+                .is_err()
+            {
                 drop(chunk_guard);
                 break;
             }
@@ -538,24 +532,18 @@ async fn receive_chunk(
         InboxChunk(Some(&state.inbox))
     });
     let mut parsed = Vec::new();
-    let mut parse_err = None;
-    for byte in chunk {
-        match parser.byte(*byte) {
-            Ok(Some(frame)) => {
-                if let Parsed::Data(kind, data) = &frame {
-                    state.observe_frame(b, kind, data);
-                }
-                parsed.push(frame);
+    let parse_err = parser
+        .push_chunk(chunk, |frame| {
+            if let Parsed::Data(kind, data) = &frame {
+                state.observe_frame(b, kind, data);
             }
-            Ok(None) => {}
-            Err(err) => {
-                if let Some(quota) = quota {
-                    quota.skipped();
-                }
-                parse_err = Some(err);
-                break;
-            }
-        }
+            parsed.push(frame);
+        })
+        .err();
+    if parse_err.is_some()
+        && let Some(quota) = quota
+    {
+        quota.skipped();
     }
     for frame in parsed {
         let mark = match &frame {

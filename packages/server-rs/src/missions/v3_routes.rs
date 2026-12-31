@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode as Status,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,6 +38,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/workspaces/{id}/missions/v3", get(list).post(create))
         .route("/api/workspaces/{id}/missions/v3/summaries", get(summaries))
         .route("/api/workspaces/{id}/missions/v3/{mission}", get(get_one).patch(update).delete(delete_one))
+        .route("/api/workspaces/{id}/missions/v3/{mission}/steps/{step}", patch(update_step))
         .route("/api/workspaces/{id}/missions/v3/{mission}/map", get(v3_reads::map))
         .route("/api/workspaces/{id}/missions/v3/{mission}/text", get(v3_reads::text))
         .route("/api/workspaces/{id}/missions/v3/{mission}/control", post(control))
@@ -132,6 +133,7 @@ async fn update(
     if obj.is_empty() {
         return Err(error(Status::BAD_REQUEST, "Empty Mission update payload"));
     }
+    obj.remove("preserveUnchangedProfiles");
     obj.insert("missionID".into(), json!(mission_id));
     let (opened, output) = call_rpc(&app, &wid, "update", body, true).await?;
     if !opened.owns_doc(&output) {
@@ -165,6 +167,29 @@ async fn control(
 #[serde(rename_all = "camelCase")]
 struct DeleteQuery {
     delete_sessions: Option<bool>,
+}
+
+async fn update_step(
+    State(app): State<Shared>,
+    Path((wid, mission_id, step_key)): Path<(String, String, String)>,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    if !valid_id(&mission_id, 240) || !valid_id(&step_key, 240) {
+        return Err(error(Status::BAD_REQUEST, "Invalid Mission or step ID"));
+    }
+    let Some(obj) = body.as_object_mut() else {
+        return Err(error(Status::BAD_REQUEST, "Invalid step update payload"));
+    };
+    if !["title", "brief", "role"].iter().any(|field| obj.contains_key(*field)) {
+        return Err(error(Status::BAD_REQUEST, "Empty step update payload"));
+    }
+    obj.insert("missionID".into(), json!(mission_id));
+    obj.insert("stepKey".into(), json!(step_key));
+    let (opened, output) = call_rpc(&app, &wid, "update_step", body, true).await?;
+    if !opened.owns_doc(&output) {
+        return Err(error(Status::BAD_GATEWAY, "Mission ownership mismatch"));
+    }
+    Ok(Json(output))
 }
 
 async fn delete_one(

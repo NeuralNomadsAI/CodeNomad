@@ -4,7 +4,7 @@ Rust server for CodeNomad: it serves Rune's HTTP/SSE/WebSocket API and connects 
 
 ## Desktop host
 
-Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve --desktop-daemon` with the launch contract below, or attaches to the one already running. The server outlives the windows until **File → Quit Completely**; see [architecture](../../dev-docs/architecture.md#from-a-desktop-launch-to-a-connected-window). `CNRS_FIXTURE_PANIC=1` (fixtures only) panics at startup to check the backtrace the host logs.
+Rune (`packages/rune-app/src/platform/host/`) starts `codenomad-rs serve --desktop-daemon` with the launch contract below, or attaches to the one already running. The server outlives the windows until **Settings → Info → Troubleshooting → Stop server**; see [architecture](../../dev-docs/architecture.md#from-a-desktop-launch-to-a-connected-window). `CNRS_FIXTURE_PANIC=1` (fixtures only) panics at startup to check the backtrace the host logs.
 
 ## Launch
 
@@ -68,7 +68,7 @@ Rune client ─HTTP + SSE─▶ codenomad-rs ──HTTP, basic auth, loopback─
 | `src/opencode_folder.rs`, `older_install.rs` | OpenCode's configuration folder; removal of the plugin entries an older CodeNomad installed |
 | `src/subagent_depth/` | `subagent-depth` settings and JSONC edits |
 | `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy on loopback and opted-in direct HTTPS |
-| [`src/usage/`](src/usage/) | Settings › Stats: service totals, the display cache in `state.yaml` and [filtered project and tool usage](../../dev-docs/SETTINGS.md#reading-project-stats-without-changing-the-saved-period) |
+| [`src/usage/`](src/usage/) | Settings › Stats: service totals, the display cache in `state.yaml` and [filtered project and tool usage](../../dev-docs/SETTINGS_STATS_NOTIFICATIONS_UPDATES.md#reading-project-stats-without-changing-the-saved-period) |
 | `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped RPC to the user's OpenCode plugins |
 | `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |
 | `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; `engine/` runs the [Rust engine](../../dev-docs/MISSIONS_ENGINE.md). |

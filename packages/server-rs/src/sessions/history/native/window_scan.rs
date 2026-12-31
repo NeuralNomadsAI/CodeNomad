@@ -105,16 +105,36 @@ impl FilterScan<'_> {
                 _ => return Err(ReadError::Fallback("window_bytes_col")),
             };
             let keep: i64 = row.get(4).map_err(col)?;
-            let selected = SelectedRow { id: row.get(0).map_err(col)?, kind: row.get(1).map_err(col)?, seq, bytes };
+            let text_col = |idx: usize| match row.get_ref(idx).map_err(col)? {
+                ValueRef::Text(bytes) => {
+                    std::str::from_utf8(bytes).map_err(|_| ReadError::Fallback("window_filter_col"))
+                }
+                _ => Err(ReadError::Fallback("window_filter_col")),
+            };
+            let id = text_col(0)?;
+            let kind = text_col(1)?;
             if keep == 1 || must == Some(seq) {
                 if side.rows.len() >= limit {
                     side.has_more = true;
-                    side.last = Some(selected);
+                    if side.rows.is_empty() {
+                        side.last = Some(SelectedRow { id: id.to_owned(), kind: kind.to_owned(), seq, bytes });
+                    }
                     break;
                 }
-                side.rows.push((selected.clone(), keep == 1));
+                side.rows.push((SelectedRow { id: id.to_owned(), kind: kind.to_owned(), seq, bytes }, keep == 1));
+                side.last = None;
+            } else if side.rows.is_empty() {
+                if let Some(last) = &mut side.last {
+                    last.id.clear();
+                    last.id.push_str(id);
+                    last.kind.clear();
+                    last.kind.push_str(kind);
+                    last.seq = seq;
+                    last.bytes = bytes;
+                } else {
+                    side.last = Some(SelectedRow { id: id.to_owned(), kind: kind.to_owned(), seq, bytes });
+                }
             }
-            side.last = Some(selected);
         }
         Ok(side)
     }

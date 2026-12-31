@@ -114,11 +114,14 @@ pub(super) fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
                     value["hiddenFromRecents"] = Value::Bool(true);
                 }
                 if workspace.view.has_panel_view_state() {
-                    value["viewState"] = json!({
+                    let mut view_state = json!({
                         "version": 1,
-                        "rightPanelTab": workspace.view.right_panel.key(),
                         "filesMode": workspace.view.files_mode.unwrap_or("workspace"),
                     });
+                    if let Some(tab) = workspace.view.right_panel {
+                        view_state["rightPanelTab"] = json!(tab.key());
+                    }
+                    value["viewState"] = view_state;
                     if let Some(id) = &workspace.view.selected_mission {
                         value["viewState"]["missions"] = json!({ "selected": id });
                     }

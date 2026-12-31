@@ -417,12 +417,12 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
 }
 
 fn is_generic_route_not_found(message: &str) -> bool {
-    let normalized = message.trim().to_ascii_lowercase();
-    normalized.is_empty()
-        || normalized == "not found"
-        || normalized == "route not found"
-        || normalized.starts_with("cannot post ")
-        || normalized.starts_with("route ")
+    let trimmed = message.trim();
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("not found")
+        || trimmed.eq_ignore_ascii_case("route not found")
+        || (trimmed.len() >= 12 && trimmed.as_bytes()[..12].eq_ignore_ascii_case(b"cannot post "))
+        || (trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"route "))
 }
 
 fn git_error_key(error: &Error) -> Option<&'static str> {
@@ -440,3 +440,25 @@ fn git_error_key(error: &Error) -> Option<&'static str> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod cross_lot_f02_tests;
+
+#[cfg(test)]
+mod route_not_found_tests {
+    use super::is_generic_route_not_found;
+
+    #[test]
+    fn recognizes_generic_route_not_found_without_allocating() {
+        for message in [
+            "",
+            "   \t\n ",
+            "NOT FOUND",
+            " Route Not Found ",
+            "CANNOT POST /api/x",
+            "Route /x",
+        ] {
+            assert!(is_generic_route_not_found(message), "{message:?}");
+        }
+        for message in ["route", "cannot post", "éééééééééééé", "merge conflict"] {
+            assert!(!is_generic_route_not_found(message), "{message:?}");
+        }
+    }
+}

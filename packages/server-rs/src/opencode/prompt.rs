@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
 pub const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -42,9 +41,21 @@ fn invalid_data() -> Error {
 fn invalid_file() -> Error {
     error(Status::BAD_REQUEST, "Prompt file does not belong to workspace")
 }
-/// The `;base64` marker in a data URI's metadata, in any case.
-pub(crate) static BASE64_MARKER: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"(?i);base64(?:;|$)").unwrap());
+/// Byte offset of the first `;base64` marker in a data URI's metadata, in any ASCII case.
+pub(crate) fn base64_marker(metadata: &str) -> Option<usize> {
+    let bytes = metadata.as_bytes();
+    let mut i = 0;
+    while let Some(rel) = memchr::memchr(b';', &bytes[i..]) {
+        let start = i + rel;
+        if bytes.get(start + 1..start + 7).is_some_and(|s| s.eq_ignore_ascii_case(b"base64"))
+            && matches!(bytes.get(start + 7), None | Some(b';'))
+        {
+            return Some(start);
+        }
+        i = start + 1;
+    }
+    None
+}
 
 /// A data URI's metadata and payload; the `data:` prefix matches in any case.
 pub(crate) fn data_uri(uri: &str) -> Option<(&str, &str)> {
@@ -56,7 +67,7 @@ pub(crate) fn data_uri(uri: &str) -> Option<(&str, &str)> {
 
 fn inline_size(uri: &str) -> Option<usize> {
     let (metadata, payload) = data_uri(uri)?;
-    if BASE64_MARKER.is_match(metadata) {
+    if base64_marker(metadata).is_some() {
         let plain = payload.trim_end_matches('=');
         let padding = payload.len() - plain.len();
         if payload.len() % 4 != 0
@@ -165,6 +176,22 @@ fn is_valid_media_ref(uri: &str) -> bool {
         .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+fn contains_encoded_sep(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while let Some(rel) = memchr::memchr(b'%', &bytes[i..]) {
+        let at = i + rel;
+        if bytes
+            .get(at + 1..at + 3)
+            .is_some_and(|hex| hex.eq_ignore_ascii_case(b"2f") || hex.eq_ignore_ascii_case(b"5c"))
+        {
+            return true;
+        }
+        i = at + 1;
+    }
+    false
+}
+
 fn file_path(uri: &str) -> Result<Option<String>, Error> {
     use crate::fs_util::node_path::Style;
     if Style::host().is_absolute(uri) || Style::Win32.is_absolute(uri) {
@@ -184,8 +211,7 @@ fn file_path(uri: &str) -> Result<Option<String>, Error> {
             if parsed.host_str().is_some_and(|s| s != "localhost")
                 || parsed.query().is_some_and(|query| !valid_file_query(query))
                 || parsed.fragment().is_some()
-                || parsed.path().to_ascii_lowercase().contains("%2f")
-                || parsed.path().to_ascii_lowercase().contains("%5c")
+                || contains_encoded_sep(parsed.path())
             {
                 return Err(invalid_file());
             }
@@ -482,6 +508,21 @@ mod tests {
             bad_media_scheme.as_str(),
         ] {
             assert!(file_path(uri).is_err(), "{uri}");
+        }
+        assert!(file_path("file:///D:/a%20b").unwrap().is_some());
+        for encoded in ["file:///D:/a%2Fb", "file:///D:/a%5Cb", "file:///D:/a%5cb", "file:///D:/a%%2Fb"] {
+            assert!(file_path(encoded).is_err(), "{encoded}");
+        }
+        for (metadata, expected) in [
+            (";base64", Some(0)),
+            ("image/png;base64", Some(9)),
+            ("text/plain;charset=utf-8;BASE64;extra", Some(24)),
+            (";;base64", Some(1)),
+            ("text/plain;base64x", None),
+            ("text/plain;base64\n", None),
+            ("base64", None),
+        ] {
+            assert_eq!(base64_marker(metadata), expected, "{metadata:?}");
         }
     }
 }

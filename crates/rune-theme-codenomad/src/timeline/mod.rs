@@ -14,13 +14,16 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
-/// Match the tool glyph shown in Message content.
+/// Subagents share the assistant glyph and keep the tool marker's tone.
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
-    let normalized = tool_name
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
+    let trimmed = tool_name.map(str::trim).unwrap_or_default();
+    let canonical = match trimmed.as_bytes().get(..9) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(b"opencode_") => &trimmed[9..],
+        _ => trimmed,
+    };
+    if canonical.eq_ignore_ascii_case("task") || canonical.eq_ignore_ascii_case("subagent") {
+        return &icons::BOT;
+    }
     crate::settings::icons::content_icon(canonical)
 }
 
@@ -344,7 +347,7 @@ pub fn visible_markers(at: rune::ScrollPos, count: usize) -> std::ops::Range<usi
     first.min(count)..last.min(count)
 }
 
-pub fn row_top(index: usize) -> f32 {
+fn row_top(index: usize) -> f32 {
     let (height, gap) = geometry();
     ((f64::from(height) + f64::from(gap)) * index as f64) as f32
 }
@@ -531,10 +534,6 @@ impl MarkerStyle {
     }
 }
 
-pub fn temporary_marker(button: El) -> El {
-    button.fill(tokens(layout::dark()).color("accent-primary").alpha(0.08))
-}
-
 fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
     let t = &style.theme;
     let color = t.color(marker.tone.color_token());
@@ -614,6 +613,13 @@ fn button(style: &MarkerStyle, marker: Marker<'_>) -> El {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn subagent_markers_use_the_assistant_glyph() {
+        for name in ["task", "subagent", "opencode_task", "SUBAGENT"] {
+            assert_eq!(tool_icon(Some(name)).name, icons::BOT.name);
+        }
+    }
 
     #[test]
     fn held_enter_starts_one_jump() {
@@ -719,5 +725,33 @@ mod tests {
             settle(&mut rt);
             assert_eq!(rt.state.activated, key);
         }
+    }
+
+    #[test]
+    fn tool_icon_folds_ascii_case_and_strips_prefix() {
+        assert!(std::ptr::eq(
+            tool_icon(None),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("  OpenCode_Apply_Patch  ")),
+            &crate::settings::icons::LINK_2
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("DIAGNOSTICS")),
+            &crate::settings::icons::STETHOSCOPE
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode_é")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
+        assert!(std::ptr::eq(
+            tool_icon(Some("opencode_0123456789ab")),
+            &crate::settings::icons::LAYOUT_GRID
+        ));
     }
 }

@@ -6,6 +6,7 @@ mod plan;
 mod profiles;
 mod rows;
 mod takeover;
+mod workflow;
 
 use crate::model::*;
 use crate::playbook::opening;
@@ -81,6 +82,7 @@ impl Store {
             tx.execute_batch(include_str!("schema.sql"))?;
         }
         profiles::ensure_tables(&tx)?;
+        workflow::ensure_tables(&tx)?;
         tx.commit()?;
         store.told = store.revisions()?;
         Ok(store)
@@ -123,6 +125,7 @@ impl Store {
             mission,
             set,
             retire,
+            None,
             &crate::choices::ProfileDefaults::default(),
             now,
         )
@@ -135,6 +138,7 @@ impl Store {
         mission: &str,
         set: Vec<(Step, Option<Edit>, Option<Value>)>,
         retire: &[String],
+        reason: Option<&str>,
         defaults: &crate::choices::ProfileDefaults,
         now: i64,
     ) -> Result<i64> {
@@ -166,6 +170,11 @@ impl Store {
             )?;
         }
         check_links(&read_plan(&tx, mission, plan)?)?;
+        if plan > owner.plan
+            && let Some(reason) = reason.map(str::trim).filter(|text| !text.is_empty())
+        {
+            workflow::save_plan_note(&tx, mission, plan, reason, now)?;
+        }
         set_plan(&tx, mission, plan, now)?;
         tx.commit()?;
         Ok(plan)
@@ -386,7 +395,7 @@ impl Store {
         if let Some(owed) = owed
             && tx.query_row(&opened, [pass], |r| r.get(0))?
         {
-            save_turn(&tx, pass, owed, now)?;
+            save_turn(&tx, pass, owed, true, now)?;
         }
         let mission = read_mission(&tx, &open.mission)?;
         tx.commit()?;
@@ -427,7 +436,7 @@ impl Store {
                     text: &text,
                     failures: 0,
                 };
-                save_turn(&tx, pass, &owed, now)?
+                save_turn(&tx, pass, &owed, false, now)?
             }
         };
         tx.commit()?;
@@ -535,7 +544,7 @@ impl Store {
     pub fn prepare_turn(&mut self, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
         let tx = self.write()?;
         running_pass(&tx, pass)?;
-        let saved = save_turn(&tx, pass, owed, now)?;
+        let saved = save_turn(&tx, pass, owed, true, now)?;
         tx.commit()?;
         Ok(saved)
     }
@@ -621,6 +630,7 @@ fn close(
         params![pass, now],
     )?;
     db.execute("DELETE FROM turn WHERE pass = ?1 AND sent IS NULL", [pass])?;
+    workflow::clear_step_edits(db, &open.mission)?;
     let ended = matches!(status, Status::Completed | Status::Failed);
     let status = match ended && calendar::alive(db, &open.mission)? {
         true => Status::Idle,
@@ -670,14 +680,15 @@ fn begin(
         params![pass, step, open.mission, session, effect, tag(&AttemptState::Running)?, now],
     )?;
     let attempt = read_attempt(db, db.last_insert_rowid())?;
-    if let Ok(Step {
-        kind: StepKind::Task { role, .. },
-        ..
-    }) = serde_json::from_str::<Step>(&spec)
+    if let Ok(step) = serde_json::from_str::<Step>(&spec)
+        && let StepKind::Task { role, .. } = &step.kind
     {
         let mission = read_mission(db, &open.mission)?;
-        let exec = crate::choices::role_execution(&mission, &role);
+        let exec = crate::choices::role_execution(&mission, role);
         profiles::save_attempt_profile(db, attempt.id, &exec)?;
+        if let Some(prompt) = crate::playbook::assignment(&mission, &step) {
+            workflow::save_attempt_assignment(db, attempt.id, &prompt)?;
+        }
     }
     Ok(attempt)
 }
@@ -737,11 +748,24 @@ fn version(db: &Connection) -> Result<i64> {
     Ok(version)
 }
 
-fn save_turn(db: &Connection, pass: &str, owed: &Owed, now: i64) -> Result<Turn> {
-    db.execute(
+fn save_turn(
+    db: &Connection,
+    pass: &str,
+    owed: &Owed,
+    include_edits: bool,
+    now: i64,
+) -> Result<Turn> {
+    let mission: String = db.query_row("SELECT mission FROM pass WHERE id = ?1", [pass], |r| {
+        r.get(0)
+    })?;
+    let (text, had_edits) = workflow::turn_text(db, &mission, owed.text, include_edits)?;
+    let inserted = db.execute(
         "INSERT INTO turn (message, pass, session, text, failures, prepared) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
-        params![message_id(pass, owed.stop), pass, owed.session, owed.text, owed.failures, now],
+        params![message_id(pass, owed.stop), pass, owed.session, text.as_ref(), owed.failures, now],
     )?;
+    if inserted > 0 && (!include_edits || had_edits) {
+        workflow::clear_step_edits(db, &mission)?;
+    }
     // Interrupting the conversation, even for another Mission that used it, would now stop this turn.
     db.execute(
         "UPDATE pass SET halt = 0 WHERE halt AND mission IN (SELECT id FROM mission WHERE session = ?1)",

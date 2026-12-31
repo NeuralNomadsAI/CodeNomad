@@ -8,6 +8,7 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
+mod background_sync;
 mod demand_wake;
 mod live_sse_reconciliation;
 mod stream_cancellation;

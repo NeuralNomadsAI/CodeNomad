@@ -59,13 +59,12 @@ impl CreateMissionRequest {
             return Err("invalid Mission parent ID".into());
         }
         if self.directory.as_deref().is_some_and(|directory| {
-            directory.encode_utf16().count() > 4096 || !crate::absolute_server_path(directory)
+            !crate::within_utf16_units(directory, 4096) || !crate::absolute_server_path(directory)
         }) {
             return Err("invalid Mission creation directory".into());
         }
         let objective = self.objective.trim();
-        let obj_len = objective.encode_utf16().count();
-        if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
+        if objective.is_empty() || !crate::within_utf16_units(objective, MISSION_OBJECTIVE_MAX) {
             return Err("invalid Mission objective".into());
         }
         if let Some(title) = &self.title {
@@ -184,7 +183,7 @@ impl UpdateMissionRequest {
             return Err("invalid Mission update identity".into());
         }
         if self.title.as_deref().is_some_and(|s| {
-            s.trim().is_empty() || s.encode_utf16().count() > 160 || s.contains(['\r', '\n'])
+            s.trim().is_empty() || !crate::within_utf16_units(s, 160) || s.contains(['\r', '\n'])
         }) || self
             .parent_id
             .as_ref()
@@ -200,8 +199,7 @@ impl UpdateMissionRequest {
             profiles.validate_for_template(template)?;
         }
         let objective = self.objective.trim();
-        let len = objective.encode_utf16().count();
-        if len == 0 || len > MISSION_OBJECTIVE_MAX {
+        if objective.is_empty() || !crate::within_utf16_units(objective, MISSION_OBJECTIVE_MAX) {
             return Err("invalid Mission objective".into());
         }
         if let Some(notes) = &self.notes

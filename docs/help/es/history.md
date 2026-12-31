@@ -22,14 +22,11 @@ Activa **Incluir herramientas y razonamiento** para buscar también en ellos. Un
 
 La **Línea de tiempo de mensajes** muestra toda la conversación. Pasa el puntero por un marcador para ver un extracto y haz clic para ir allí. Las flechas van al primer y al último mensaje.
 
-Los mensajes del usuario, el texto del asistente y las compactaciones siempre aparecen. En **Contenido de los mensajes**, usa el icono de la línea de tiempo entre el ojo y la flecha para elegir los demás marcadores de todas las conversaciones. Al ocultar contenido en el chat, se desactiva su control y se guarda tu elección.
-
-**Mínimo** mantiene las herramientas plegadas en el chat y solo muestra por defecto los marcadores de **shell** y **subagent** entre las herramientas.
-
-Al desplazarte, la línea de tiempo resalta la última parte visible del mensaje sobre el campo de entrada. Si esa parte está oculta solo en la línea de tiempo, aparecen los marcadores del mensaje hasta que llegues a una parte visible.
-
-- Un grupo plegado tiene un marcador si alguna de sus herramientas aparece en la línea de tiempo. Las herramientas que esperan una respuesta siguen visibles.
-- Al desactivar **Mostrar la línea de tiempo de mensajes**, se deshabilitan todos los controles de la línea de tiempo en **Contenido de los mensajes**. Tus elecciones se conservan.
+- Los marcadores de herramientas siguen **Contenido de los mensajes**: una herramienta oculta no tiene marcador, salvo que esté esperando un permiso.
+- Los marcadores de subagentes usan un icono discreto de robot. Al pasar el cursor sobre un marcador de herramienta o subagente cargado se muestran los detalles y la salida disponible de esa llamada.
+- Usa el icono de línea de tiempo a la derecha de cada fila de razonamiento, sistema o herramienta en **Contenido de los mensajes** para mostrar u ocultar sus marcadores. Se desactiva mientras la fila está oculta o la línea de tiempo está desactivada en Configuración, conservando tu selección.
+- Los mensajes del usuario, las respuestas del asistente, la compactación y las solicitudes pendientes siempre permanecen en la línea de tiempo.
+- Un grupo plegado tiene un marcador si alguno de sus miembros está activo; los ajustes con nombre los mantienen todos activos, y cambiar uno pasa a **Personalizado**, que guarda y restaura tus elecciones.
 - La línea de tiempo se oculta cuando la conversación es demasiado estrecha.
 - Para poner las flechas bajo la línea de tiempo, usa **Colocar las flechas de primer/último mensaje bajo la línea de tiempo** en **Configuración → General**.
 

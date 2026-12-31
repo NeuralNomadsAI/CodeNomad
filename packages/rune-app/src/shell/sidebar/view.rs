@@ -129,15 +129,11 @@ pub fn view(
     } else {
         ArchiveFilter::Active
     };
-    let active_sort = if l.show_search {
-        session_actions::sort_by(s)
-    } else {
-        SessionSort::Activity
-    };
+    let active_sort = session_actions::sort_by(s);
     let active_include_main = !l.show_search || session_actions::include_main_sessions(s);
     let active_include_sub = l.show_search && session_actions::include_subsessions(s);
     let active_favorites_only = l.show_search && session_actions::favorites_only(s);
-    let worktree_options = if l.show_search {
+    let worktree_options = if l.show_search || active_sort == SessionSort::Worktree {
         worktree_filter_options(s)
     } else {
         Vec::new()

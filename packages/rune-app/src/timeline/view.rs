@@ -205,6 +205,15 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
     )
 }
 
+pub(super) fn following_bottom(s: &State) -> bool {
+    if s.history_detached {
+        return false;
+    }
+    let (measured, _, not_at_bottom) =
+        scroll_edge_flags(s.transcript_display.timeline.scroll.get().viewport);
+    measured && !not_at_bottom
+}
+
 pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     let has_items = !s.messages.is_empty();
     let (measured, not_at_top, not_at_bottom) = if s.transcript_display.timeline.scroll_edges.0 {
@@ -339,10 +348,7 @@ fn rail_scroll(s: &State, el: El) -> El {
                         wheel_scroll.set(state);
                         let handled = super::handle_forwarded_history_wheel(s, &event, tx);
                         observe_history_wheel(s, &scope, &event, tx, !handled);
-                        if handled {
-                            return true;
-                        }
-                        tx.forward_wheel_to("history");
+                        return handled;
                     }
                     return false;
                 }
@@ -530,7 +536,7 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
         });
     let rail_scope = s.input_scope.clone();
     let rail_version = t.rail_version() ^ super::search::marker_version(s);
-    let rail_col = (super::demanded(s) && t.has_rail())
+    let rail_col = (super::demanded(s) && (t.has_raw_markers || !t.markers.is_empty()))
         .then(|| {
             timeline::view(
                 t.width,
@@ -538,14 +544,14 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
                 t.rail_len(),
                 rail_version,
                 |s: &State, i| {
-                    let t = &s.transcript_display.timeline;
-                    t.markers[t.source_index(i)].id.as_str().into()
+                    s.transcript_display
+                        .timeline
+                        .rail_marker(i)
+                        .id
+                        .as_str()
+                        .into()
                 },
-                move |s: &State, i| {
-                    crate::strings::with_locale(locale, || {
-                        glyph(s, s.transcript_display.timeline.source_index(i))
-                    })
-                },
+                move |s: &State, i| crate::strings::with_locale(locale, || glyph(s, i)),
                 move |s, id, tx| {
                     if s.current_scope(&rail_scope) {
                         super::dismiss_preview(s);
@@ -553,18 +559,7 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
                     }
                 },
                 move |s, i, button| {
-                    let t = &s.transcript_display.timeline;
-                    let index = t.source_index(i);
-                    let button = if t.temporary(index)
-                        && t.jump.active.as_ref() != Some(&t.markers[index].id)
-                        && super::search::marker_match(s, &t.markers[index])
-                            == timeline::SearchMark::None
-                    {
-                        timeline::temporary_marker(button)
-                    } else {
-                        button
-                    };
-                    crate::strings::with_locale(locale, || super::preview::marker(s, index, button))
+                    crate::strings::with_locale(locale, || super::preview::marker(s, i, button))
                 },
             )
         })
@@ -609,7 +604,7 @@ fn retry_outline(s: &mut State, _: &mut rune::Tx) {
 fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
     use super::MarkerKind::*;
     let owner = &s.transcript_display.timeline;
-    let m = &owner.markers[index];
+    let m = owner.rail_marker(index);
     let (label, glyph, tone) = match m.kind {
         User => (
             "messageTimeline.tooltip.userFallback",
@@ -655,7 +650,7 @@ fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
         current: t("messageTimeline.current"),
         glyph,
         tone,
-        active: owner.jump.active.as_deref() == Some(m.id.as_str()),
+        active: owner.is_highlighted_rail(index),
         search: super::search::marker_match(s, m),
     }
 }

@@ -3,6 +3,36 @@ use crate::missions::{one_time, reader::ReaderTarget};
 use codenomad_client::missions::{DirectoryChanged, Held, ServerOutdated};
 
 impl Panel {
+    pub(in crate::missions) fn sync_workflow_now(&mut self) {
+        if !self.reader.is_graph_open() {
+            return;
+        }
+        let Some(snapshot) = self.detail.snapshot.as_ref() else {
+            return;
+        };
+        if self.reader.target().and_then(ReaderTarget::mission_id)
+            != Some(snapshot.header.root.id.as_str())
+        {
+            return;
+        }
+        let root = &snapshot.header.root;
+        let status = crate::missions::view::mission_status_and_tone(
+            self,
+            &root.id,
+            root.status,
+            root.run_state,
+        );
+        let asked: std::collections::HashSet<String> =
+            self.questions().by_task.into_keys().collect();
+        self.reader.workflow.sync_scene(
+            snapshot,
+            &self.summaries,
+            &asked,
+            crate::strings::locale(),
+            (status.0.to_owned(), status.1),
+        );
+    }
+
     fn select_created_mission(&mut self, id: String, parent_id: Option<String>) {
         // A pre-creation directory cannot prove the new selection is absent.
         self.cancel_summary_read();
@@ -96,6 +126,14 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
+        changed |= self.reader.poll_workflow(
+            &self.backend,
+            reader_project,
+            &self.summaries,
+            &self.reads,
+            &self.wake,
+        );
+        self.sync_workflow_now();
         let prev_cal_missions: Vec<(String, Option<String>)> = if self.calendars.has_incoming() {
             self.calendars
                 .entries

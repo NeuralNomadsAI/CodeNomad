@@ -12,7 +12,7 @@ import {serverBinary} from './fixture-binaries.mjs'
 
 export async function launchWeb({
   root,profile,project,browserOutput,ui,manifest,solid,env,origin,serverPid,runLog,http,mobile,restart,
-  webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive,mobileSessionSearch,webMissions,webGitImages,webSubsessions,subsessionsCommand,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard,webRestore,webTimeline,webTouchHistory,webSearch,webOutline,
+  webMobile,webAndroid,webMoreActions,historyReturnOnly,menuLive,mobileSessionSearch,webMissions,webGitImages,webSubsessions,subsessionsCommand,sameOriginPairing,webPending,webFileWrap,webMobileDrawers,webKeyboard,resetKeyboard,webRestore,webTimeline,webTouchHistory,webSearch,webOutline,changeOutline,
 }, state) {
   if(webTimeline||webSearch||webOutline){
     const config=await http.patch('/api/storage/config/ui',{data:{settings:{showThinkingBlocks:true,systemMessagesVisibility:'expanded',
@@ -88,9 +88,10 @@ export async function launchWeb({
   }
   const safeClientEnv=stripFixtureServerSecrets(env)
   const attestationEnv=fixtureAttestationEnv(process.env,{includeServerRoots:true})
-  const launch=(webMobile||webKeyboard||webSubsessions)?spawn:spawnFixtureChild
+  const ipc=webMobile||webKeyboard||webSubsessions||webOutline
+  const launch=ipc?spawn:spawnFixtureChild
   const bunEnv=typeof globalThis.Bun!=='undefined'?{BUN_BE_BUN:'1'}:{}
-  const client=launch(process.execPath,[path.join(root,`scripts/rune/${runner}`),...args],{cwd:root,env:{...safeClientEnv,...androidEnv,...attestationEnv,...bunEnv,RUNE_WEB_DIR:ui},windowsHide:true,stdio:['ignore','pipe','pipe',...(webMobile||webKeyboard||webSubsessions?['ipc']:[])]})
+  const client=launch(process.execPath,[path.join(root,`scripts/rune/${runner}`),...args],{cwd:root,env:{...safeClientEnv,...androidEnv,...attestationEnv,...bunEnv,RUNE_WEB_DIR:ui},windowsHide:true,stdio:['ignore','pipe','pipe',...(ipc?['ipc']:[])]})
   state.client=client
   if(webSubsessions)client.on('message',action=>{
     state.mobileAction=(async()=>{
@@ -99,10 +100,14 @@ export async function launchWeb({
       }catch(error){return {error:String(error.message)}}
     })().then(reply=>{if(client.connected)client.send(reply,()=>{})})
   })
-  if(webKeyboard)client.on('message',action=>{
-    if(action==='reset-keyboard'){
-      resetKeyboard()
+  if(webKeyboard||webOutline)client.on('message',action=>{
+    try{
+      if(webKeyboard&&action==='reset-keyboard')resetKeyboard()
+      else if(webOutline&&action==='change-outline')changeOutline()
+      else return
       if(client.connected)client.send({ok:true},()=>{})
+    }catch(error){
+      if(client.connected)client.send({error:error.message},()=>{})
     }
   })
   if(webAndroid)state.clientClosed=new Promise(resolve=>client.once('close',resolve))

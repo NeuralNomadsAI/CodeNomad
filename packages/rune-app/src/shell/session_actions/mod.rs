@@ -121,8 +121,29 @@ impl Default for ArchiveFilter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionSort {
     Activity,
+    Created,
     Name,
     Worktree,
+}
+
+impl SessionSort {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Activity => "activity",
+            Self::Created => "created",
+            Self::Name => "name",
+            Self::Worktree => "worktree",
+        }
+    }
+
+    pub(crate) fn from_str(value: &str) -> Self {
+        match value {
+            "created" => Self::Created,
+            "name" => Self::Name,
+            "worktree" => Self::Worktree,
+            _ => Self::Activity,
+        }
+    }
 }
 
 impl Default for SessionSort {
@@ -132,7 +153,6 @@ impl Default for SessionSort {
 }
 
 struct FilterBarState {
-    sort_by: SessionSort,
     sort_open: bool,
     worktree_directory: String,
     worktree_open: bool,
@@ -146,7 +166,6 @@ struct FilterBarState {
 impl Default for FilterBarState {
     fn default() -> Self {
         Self {
-            sort_by: SessionSort::Activity,
             sort_open: false,
             worktree_directory: String::new(),
             worktree_open: false,

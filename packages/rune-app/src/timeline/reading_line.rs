@@ -11,6 +11,23 @@ use std::{
 pub(super) struct Blocks(RefCell<HashMap<String, Weak<rune_theme_codenomad::layout::DrawnRect>>>);
 
 impl Blocks {
+    pub(super) fn first(&self, [_, top, _, h]: [f32; 4]) -> Option<String> {
+        // Solid timeline-transcript-blocks.ts:49–65: mounted blocks, in screen order.
+        let line = top + 4.0;
+        self.0
+            .borrow_mut()
+            .retain(|_, bounds| bounds.strong_count() > 0);
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|(key, bounds)| {
+                let [_, y, _, height] = bounds.upgrade()?.get();
+                (height > 0.0 && y + height > line && y < top + h).then_some((key, y))
+            })
+            .min_by(|(ka, a), (kb, b)| a.total_cmp(b).then_with(|| ka.cmp(kb)))
+            .map(|(key, _)| key.clone())
+    }
+
     pub(super) fn last(&self, [_, top, _, h]: [f32; 4]) -> Option<String> {
         if h <= 0.0 {
             return None;

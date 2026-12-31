@@ -377,7 +377,7 @@ impl Store {
                 }
             };
             // Case-only filename collisions are refused on every host.
-            if entries.iter().any(|e| e.id != id && e.id.to_lowercase() == id.to_lowercase()) {
+            if entries.iter().any(|e| e.id != id && e.id.eq_ignore_ascii_case(&id)) {
                 return Err(fail(Code::Conflict, "Memory entry filename conflicts"));
             }
             store.git.initialize().await?;
@@ -441,7 +441,7 @@ impl Store {
             }
             let text = read_bounded(&directory.join(&name))?.ok_or_else(|| storage())?;
             let entry = yaml::decode_entry(&text)?;
-            if format!("{}.md", entry.id) != name {
+            if name.strip_suffix(".md") != Some(entry.id.as_str()) {
                 return Err(fail(Code::Malformed, "Memory filename and id differ"));
             }
             if !seen_ids.insert(entry.id.to_ascii_lowercase()) {
@@ -490,36 +490,43 @@ impl Store {
         let invalid = || fail(Code::Malformed, "Invalid memory transaction");
         let value: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let object = value.as_object().ok_or_else(invalid)?;
-        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        let file = object.get("file").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let id = object.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-        static FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(r"^(?:global|projects/[a-f0-9]{64})/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.md$").unwrap()
-        });
-        static DEVICE: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\.md$").unwrap());
-        let base = file.rsplit('/').next().unwrap_or_default().to_owned();
-        let content = object.get("content").cloned().unwrap_or(Value::Bool(false));
+        let file = object.get("file").and_then(Value::as_str).unwrap_or_default();
+        let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+        let content = match object.get("content") {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => return Err(invalid()),
+        };
+        let valid_parent = |p: &str| {
+            p == "global"
+                || p.strip_prefix("projects/")
+                    .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9')))
+        };
+        let Some((parent, base)) = file.rsplit_once('/') else {
+            return Err(invalid());
+        };
+        let Some(stem) = base.strip_suffix(".md").filter(|s| super::model::valid_id(s)) else {
+            return Err(invalid());
+        };
         if object.get("version").and_then(Value::as_f64) != Some(1.0)
-            || keys != ["content", "file", "id", "version"]
+            || object.len() != 4
+            || !object.contains_key("version")
+            || !object.contains_key("id")
+            || !object.contains_key("file")
+            || !object.contains_key("content")
             || !(id.len() == 36 && id.bytes().all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9' | b'-')))
-            || !FILE.is_match(&file)
-            || DEVICE.is_match(&base)
-            || !(content.is_null() || content.is_string())
+            || !valid_parent(parent)
         {
             return Err(invalid());
         }
-        let content = content.as_str().map(str::to_owned);
-        if let Some(text) = &content
-            && yaml::decode_entry(text).map_err(|_| invalid())?.id + ".md" != base
+        if let Some(text) = content
+            && yaml::decode_entry(text).map_err(|_| invalid())?.id != stem
         {
             return Err(invalid());
         }
         self.git.initialize().await?;
-        let parent = file.rsplit_once('/').map(|(p, _)| p.to_owned()).unwrap_or_default();
-        self.ensure_scope(&parent)?;
-        self.finish(&id, &file, content.as_deref(), false).await
+        self.ensure_scope(parent)?;
+        self.finish(id, file, content, false).await
     }
 
     /// `locked`: the repository lock, then journal recovery, then the action,

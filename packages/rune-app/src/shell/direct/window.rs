@@ -16,6 +16,7 @@ use {
 pub(super) struct NativeWindow {
     pub(super) handle: Option<WindowHandle>,
     pub(super) shown: bool,
+    focused: bool,
     pub(super) title_locale: Option<&'static str>,
     pub(super) mount: u64,
 }
@@ -32,6 +33,17 @@ pub(super) fn available(_s: &State) -> bool {
 
 pub(super) fn is_hosting(s: &State) -> bool {
     s.shell.direct.opened && available(s)
+}
+
+/// Whether the person is in Direct's own window.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(super) fn is_focused(s: &State) -> bool {
+    s.shell.direct.native.shown && s.shell.direct.native.focused
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(super) fn is_focused(_s: &State) -> bool {
+    false
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -166,6 +178,7 @@ pub(super) fn content(s: &State, cx: &mut Cx<State>) -> El {
             .key(format!("direct-window-mount-{mount}"))
             .full_width()
             .full_height()
+            .on_window_focus(|s: &mut State, focused, _| s.shell.direct.native.focused = focused)
             .child(super::view::render_native_window(s, reduced_motion));
         if s.shell.direct.native.title_locale != Some(locale) {
             root = root.child(

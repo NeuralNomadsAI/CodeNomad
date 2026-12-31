@@ -173,9 +173,16 @@ fn detached_fixture_child() {
             is_family_marker_env(&key).then(|| format!("{key}={}", v.to_string_lossy()))
         })
         .collect();
+    // The parent treats the final name as the signal that the report is complete.
+    let publish = |name: &str, text: String| {
+        let path = root.join(name);
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, text).unwrap();
+        fs::rename(tmp, path).unwrap();
+    };
     if std::env::var_os("CODENOMAD_DETACHED_HELPER").is_none() {
         // Server child inside OwnedProcess reports every CODENOMAD_FIXTURE_TREE_* marker it received.
-        fs::write(root.join("server-markers"), markers.join("\n")).unwrap();
+        publish("server-markers", markers.join("\n"));
         loop {
             thread::sleep(Duration::from_secs(1));
         }
@@ -185,7 +192,7 @@ fn detached_fixture_child() {
         } else {
             markers.join(",")
         };
-        fs::write(root.join("detached-env"), marker_report).unwrap();
+        publish("detached-env", marker_report);
         let stop_file = root.join("stop-detached");
         let deadline = Instant::now() + Duration::from_secs(20);
         while !stop_file.exists() && Instant::now() < deadline {

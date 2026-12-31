@@ -6,11 +6,10 @@ use super::{
     binding::{EndpointKey, FileIdentity},
     gallery::{Gallery, WINDOW_MESSAGES, read_gallery_images, read_gallery_reference},
     gallery_image::read_gallery_image,
-    in_snapshot, log_fallback_once, parse_preview_request,
-    preview::read_outline_previews_in_tx,
+    in_snapshot, log_fallback_once,
     project::ReadError,
     proof, record_fallback, resolve_or_cached_candidate,
-    storage::{detect_split_storage, storage_directory, verify_base_schema},
+    storage::{BEFORE_REVERT, detect_split_storage, storage_directory, verify_base_schema},
     user_files::read_stored_user_file,
     witness::{SessionWitness, verify_session_row},
 };
@@ -176,23 +175,38 @@ pub(crate) async fn images(
     .await
 }
 
-/// `outlinePreview` in `session`, the record OpenCode just gave for it.
-pub(crate) async fn outline_preview(
+/// Check the stored sequence under the same undo boundary as history navigation.
+pub(super) fn media_visible_in_tx(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    boundary: &str,
+    message: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<bool, ReadError> {
+    let sql = format!("SELECT EXISTS(SELECT 1 FROM session_message WHERE session_id=?{BEFORE_REVERT} AND id=?)");
+    conn.query_row(&sql, [session_id, boundary, message], |row| row.get::<_, bool>(0))
+        .map_err(|_| if cancelled() { ReadError::Cancelled } else { ReadError::Fallback("media_undo_query") })
+}
+
+/// Check the message position under the same undo boundary as history navigation.
+pub(crate) async fn media_visible(
     app: &crate::App,
     endpoint: &Arc<crate::opencode::Endpoint>,
     session: &Value,
-    input: &Value,
+    session_id: &str,
+    message: &str,
     deadline: Instant,
-) -> Option<Value> {
-    let witness = SessionWitness::from_placement_source(session)?;
-    let request = parse_preview_request(input).filter(|request| request.session_id == witness.id)?;
+) -> Option<bool> {
+    let witness = SessionWitness::from_placement_source(session).filter(|w| w.id == session_id)?;
+    let message = message.to_owned();
     let database = proven(app, endpoint, "mediaUndo", deadline).await?;
-    read_proven(app, endpoint, database, "mediaUndo", move |conn, split, cancelled| {
+    read_proven(app, endpoint, database, "mediaUndo", move |conn, _, cancelled| {
         let (boundary, _) = verify_session_row(conn, &witness).map_err(ReadError::Fallback)?;
-        let previews = read_outline_previews_in_tx(conn, &request, boundary.as_deref(), split, cancelled)?;
-        serde_json::to_value(previews).map_err(|_| ReadError::Fallback("serialize_error"))
+        let boundary = boundary.ok_or(ReadError::Fallback("session_revert_mismatch"))?;
+        media_visible_in_tx(conn, &witness.id, &boundary, &message, cancelled).map(Value::Bool)
     })
-    .await
+    .await?
+    .as_bool()
 }
 
 /// The Images conversation at `directory` in `project`, OpenCode's own names of the location.

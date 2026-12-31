@@ -71,15 +71,6 @@ const DETAILS: [Row; 6] = [
 pub(super) const ROW_COUNT: usize = DETAILS.len() + TOOLS.len();
 
 impl Row {
-    pub(crate) fn timeline_key(self) -> Option<&'static str> {
-        match self {
-            Self::Thinking => Some("thinking"),
-            Self::System => Some("system"),
-            Self::Tool(id) => Some(id),
-            _ => None,
-        }
-    }
-
     pub(super) fn control_key(self) -> &'static str {
         self.key()
     }
@@ -104,12 +95,29 @@ impl Row {
         }
     }
 
-    pub(crate) fn tool(name: &str) -> Self {
-        Self::Tool(Self::tool_key(name))
+    pub(crate) fn tool_key(name: &str) -> &'static str {
+        match Self::tool(name) {
+            Self::Tool(id) => id,
+            _ => "other",
+        }
     }
 
-    pub(crate) fn tool_key(name: &str) -> &'static str {
-        match name {
+    pub(crate) fn timeline_key(self) -> Option<&'static str> {
+        match self {
+            Self::Thinking | Self::ThinkingVisible | Self::ThinkingDefault => Some("thinking"),
+            Self::System => Some("system"),
+            Self::Tool(id) => Some(id),
+            Self::Diagnostics
+            | Self::Inputs
+            | Self::Usage
+            | Self::UsageVisible
+            | Self::UsageDefault
+            | Self::Groups => None,
+        }
+    }
+
+    pub(crate) fn tool(name: &str) -> Self {
+        Self::Tool(match name {
             "shell" => "bash",
             "subagent" => "task",
             name => TOOLS
@@ -117,7 +125,7 @@ impl Row {
                 .copied()
                 .find(|id| *id == name)
                 .unwrap_or("other"),
-        }
+        })
     }
 
     pub(super) fn preset_mode(self, preset: &str) -> &'static str {
@@ -210,9 +218,6 @@ impl Row {
 
     pub(super) fn put(self, patch: &mut Value, saved: &Value, mode: &'static str, atomic: bool) {
         let preset = saved_preset(saved);
-        if matches!(self, Self::Thinking | Self::ThinkingDefault | Self::Tool(_)) {
-            preserve_minimal_timeline(patch, saved);
-        }
         match self {
             Self::ThinkingVisible | Self::UsageVisible => {
                 patch[self.key()] = json!(mode == "visible");
@@ -423,46 +428,70 @@ fn tools(mode: impl Fn(&'static str) -> &'static str) -> Value {
     )
 }
 
-fn timeline_default(preset: &str, key: &str) -> bool {
-    preset != "minimal" || matches!(key, "bash" | "task")
+fn timeline_keys() -> impl Iterator<Item = &'static str> {
+    Row::all().filter_map(Row::timeline_key)
 }
 
-fn timeline_map(visible: impl Fn(&'static str) -> bool) -> Value {
+fn timeline_map(value: impl Fn(&'static str) -> bool) -> Value {
     Value::Object(
-        Row::all()
-            .filter_map(Row::timeline_key)
-            .map(|key| (key.to_owned(), Value::Bool(visible(key))))
+        timeline_keys()
+            .map(|key| (key.to_owned(), json!(value(key))))
             .collect(),
     )
 }
 
-pub(super) fn timeline_filters(settings: &Value) -> &Value {
-    static MINIMAL: std::sync::LazyLock<Value> =
-        std::sync::LazyLock::new(|| timeline_map(|key| timeline_default("minimal", key)));
-    let filters = &settings["timelineVisibility"];
-    if !filters.is_object() && saved_preset(settings) == "minimal" {
-        &MINIMAL
-    } else {
-        filters
+pub(crate) const TIMELINE_ALL_VISIBLE_MASK: u32 = (1u32 << (2 + TOOLS.len())) - 1;
+
+fn timeline_key_bit(key: &str) -> u32 {
+    match key {
+        "thinking" => 1 << 0,
+        "system" => 1 << 1,
+        _ => TOOLS
+            .iter()
+            .position(|&id| id == key)
+            .map_or(0, |idx| 1 << (2 + idx)),
     }
 }
 
-// A legacy Minimal profile has no saved marker map. Keep its implicit defaults
-// when the first edit creates the map or changes the chat preset to Custom.
-pub(super) fn preserve_minimal_timeline(patch: &mut Value, saved: &Value) {
-    if !patch["timelineVisibility"].is_object()
-        && !saved["timelineVisibility"].is_object()
-        && saved_preset(saved) == "minimal"
-    {
-        patch["timelineVisibility"] = timeline_filters(saved).clone();
+pub(crate) fn timeline_mask(filters: &Value) -> u32 {
+    if !filters.is_object() {
+        return TIMELINE_ALL_VISIBLE_MASK;
     }
+    timeline_keys().fold(0u32, |mask, key| {
+        if timeline_visible_in(filters, key) {
+            mask | timeline_key_bit(key)
+        } else {
+            mask
+        }
+    })
+}
+
+pub(crate) fn timeline_mask_visible(mask: u32, key: &str) -> bool {
+    let bit = timeline_key_bit(key);
+    bit == 0 || (mask & bit) != 0
+}
+
+pub(crate) fn timeline_visible(settings: &Value, key: &str) -> bool {
+    timeline_visible_in(&settings["timelineVisibility"], key)
+}
+
+fn timeline_visible_in(filters: &Value, key: &str) -> bool {
+    filters[key].as_bool().unwrap_or(true)
+}
+
+pub(crate) fn timeline_filters(settings: &Value) -> &Value {
+    &settings["timelineVisibility"]
+}
+
+#[cfg(test)]
+pub(crate) fn timeline_all_visible(filters: &Value) -> bool {
+    timeline_mask(filters) == TIMELINE_ALL_VISIBLE_MASK
 }
 
 pub(super) fn patch(preset: &str) -> Value {
     let all = preset == "everything";
     let expansion = groups_default(preset);
     json!({
-        "timelineVisibility": timeline_map(|key| timeline_default(preset, key)),
         "toolGroupVisibility": expansion,
         "systemMessagesVisibility": if all { "expanded" } else { "hidden" },
         "showThinkingBlocks": all,
@@ -473,11 +502,11 @@ pub(super) fn patch(preset: &str) -> Value {
         "toolCallExpansionDefaults": { "preset":preset, "thinking":expansion, "tools":tools(|id| tool_default(preset, id)) },
         "thinkingBlocksExpansion": expansion,
         "toolOutputExpansion": expansion,
+        "timelineVisibility": timeline_map(|_| true),
     })
 }
 
 pub(super) fn custom_snapshot(settings: &Value) -> Value {
-    let filters = timeline_filters(settings);
     let thinking_exp = thinking(settings);
     let tool_output_exp = expansion(&settings["toolOutputExpansion"]).unwrap_or_else(|| {
         if Row::Tool("other").mode(settings) == "expanded" {
@@ -487,7 +516,6 @@ pub(super) fn custom_snapshot(settings: &Value) -> Value {
         }
     });
     json!({
-        "timelineVisibility": timeline_map(|key| filters[key] != false),
         "showThinkingBlocks": Row::Thinking.mode(settings) != "hidden",
         "thinkingBlocksExpansion": thinking_exp,
         "toolCallExpansionDefaults": {
@@ -502,6 +530,7 @@ pub(super) fn custom_snapshot(settings: &Value) -> Value {
         "toolInputsVisibility": Row::Inputs.mode(settings),
         "showUsageMetrics": Row::Usage.mode(settings) != "hidden",
         "usageMetricsExpansion": usage_expansion(settings),
+        "timelineVisibility": timeline_map(|key| timeline_visible(settings, key)),
     })
 }
 
@@ -537,12 +566,9 @@ pub(super) fn confirmed(expected: &Value, actual: &Value) -> bool {
 
 pub(super) fn selected(settings: &Value) -> &'static str {
     let preset = saved_preset(settings);
-    let filters = timeline_filters(settings);
     if preset != "custom"
         && matches_named_details(preset, |row| row.mode(settings), usage_expansion(settings))
-        && Row::all()
-            .filter_map(Row::timeline_key)
-            .all(|key| (filters[key] != false) == timeline_default(preset, key))
+        && timeline_mask(&settings["timelineVisibility"]) == TIMELINE_ALL_VISIBLE_MASK
     {
         preset
     } else {

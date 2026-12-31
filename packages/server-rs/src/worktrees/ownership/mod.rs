@@ -1,6 +1,6 @@
 //! Location ownership for `subagent-depth` and `pending-requests`: `WorkspaceManager.getServiceDirectoryForPath` /
 //! `ownsLocation` / `getWorktreeIdentityForPath` through `resolveOwnedWorktree` (non-strict, host
-//! paths). Unlike the exact `worktrees::owns`/`placement` used by every other prototype route, a
+//! paths). Unlike the exact `worktrees::owns`/`placement_verified` used by every other prototype route, a
 //! subfolder of an owned checkout is admitted, including one that does not exist yet:
 //! - the opened folder through any alias is the root;
 //! - a physical target outside the opened folder must share its Git common directory
@@ -16,7 +16,9 @@ mod tests;
 
 pub use git_discovery::{common_directory, resolve_directory, within};
 use git_discovery::{head_cannot_name_repository, repository_root, shares_common_directory};
-pub(crate) use git_discovery::{shares_common_directory_strict, strict_discover_common_directory};
+pub(crate) use git_discovery::{
+    linked_worktree_roots, shares_common_directory_strict, strict_discover_common_directory,
+};
 pub(in crate::worktrees) use git_discovery::{strict_common_directory, valid_git_head};
 #[cfg(test)]
 pub(crate) use media_path::directory_anchor;
@@ -41,8 +43,8 @@ pub struct Owned {
 
 #[derive(Clone)]
 pub(crate) struct DirectoryProof {
-    tree: Option<super::inventory::Tree>,
-    source: Option<super::inventory::Tree>,
+    tree: Option<Box<super::inventory::Tree>>,
+    source: Option<Box<super::inventory::Tree>>,
     root: Option<(PathBuf, String)>,
     external: bool,
     media: bool,
@@ -91,8 +93,8 @@ impl DirectoryProof {
     }
 
     pub(super) fn from_media_trees(
-        tree: super::inventory::Tree,
-        source: Option<super::inventory::Tree>,
+        tree: Box<super::inventory::Tree>,
+        source: Option<Box<super::inventory::Tree>>,
         external: bool,
     ) -> Self {
         Self { tree: Some(tree), source, root: None, external, media: true, authority: None }
@@ -145,17 +147,18 @@ impl DirectoryProof {
             .is_none_or(|source| source.contains_live(&source.path) && no_nested_git(&source.path, source.registered()))
             && match &self.tree {
                 Some(tree) => {
+                    let verified_source = self.source.as_deref();
                     // A checkout of another repository nested inside the opened folder (`!external`)
                     // is intentionally owned under the root's identity per TS `manager.test.ts:225`.
                     // `no_nested_git` applies to external targets and history provenance.
                     (if receipt {
-                        tree.contains_receipt_location(physical)
+                        tree.contains_receipt_location_with_source(physical, verified_source)
                     } else if self.media {
-                        tree.contains_media(physical)
+                        tree.contains_media_with_source(physical, verified_source)
                     } else if history_root.is_some() {
-                        tree.contains_history(physical)
+                        tree.contains_history_with_source(physical, verified_source)
                     } else {
-                        tree.contains_live(physical)
+                        tree.contains_live_with_source(physical, verified_source)
                     }) && (!(self.external || history_root.is_some()) || no_nested_git(physical, tree.target_root()))
                 }
                 None => {
@@ -236,8 +239,8 @@ pub(super) fn registered_proof(
         .iter()
         .filter(|tree| tree.contains_receipt_location(path))
         .max_by_key(|tree| tree.path.as_os_str().len())?;
-    let source = (tree.registered() != root.registered()).then(|| root.clone());
-    Some(DirectoryProof { tree: Some(tree.clone()), source, external, ..DirectoryProof::root_direct() })
+    let source = (tree.registered() != root.registered()).then(|| Box::new(root.clone()));
+    Some(DirectoryProof { tree: Some(Box::new(tree.clone())), source, external, ..DirectoryProof::root_direct() })
 }
 
 pub(crate) fn existing_directory(path: &Path) -> Option<&Path> {
@@ -280,6 +283,17 @@ pub(crate) async fn capture_directory_with_refresh(
     Err(super::linked::native_error())
 }
 
+async fn has_warm_git_root(app: &App, workspace: &Workspace) -> bool {
+    if !super::exact_root_cache::has_override_env()
+        && let Some(super::inventory::HttpSnapshot::Git(cat)) = super::inventory::warm_http_snapshot(app, workspace)
+    {
+        let opened = workspace.path.clone();
+        super::inventory::inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
+    } else {
+        false
+    }
+}
+
 async fn capture_directory_in(
     app: &App,
     workspace: &Workspace,
@@ -295,18 +309,8 @@ async fn capture_directory_in(
     if physical == workspace.path {
         return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
     }
-    if !external {
-        let warm_git_root = if !super::exact_root_cache::has_override_env()
-            && let Some(super::inventory::HttpSnapshot::Git(cat)) = super::inventory::warm_http_snapshot(app, workspace)
-        {
-            let opened = workspace.path.clone();
-            super::inventory::inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
-        } else {
-            false
-        };
-        if !warm_git_root && super::root_only(workspace).await? == Some(true) {
-            return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
-        }
+    if !external && !has_warm_git_root(app, workspace).await && super::root_only(workspace).await? == Some(true) {
+        return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
     }
     if external && !shares_common_directory(&workspace.path, physical).await.map_err(|_| native_error())? {
         return Ok(None);
@@ -363,9 +367,9 @@ fn catalogue_proof(
         ProofMode::Media => catalogue.deepest_containing(path, true, |tree| tree.contains_media(path)),
         ProofMode::History => catalogue.deepest_containing(path, true, |tree| tree.contains_history(path)),
     }?;
-    let source = (external || tree.registered() != root.registered()).then(|| root.clone());
+    let source = (external || tree.registered() != root.registered()).then(|| Box::new(root.clone()));
     Some(DirectoryProof {
-        tree: Some(tree.clone()),
+        tree: Some(Box::new(tree.clone())),
         source,
         external,
         media: matches!(mode, ProofMode::Media),
@@ -495,7 +499,9 @@ impl HistoryInventory {
         workspace: &Workspace,
         endpoint: &std::sync::Arc<crate::opencode_wire::Endpoint>,
     ) -> Option<Self> {
-        if let Some(allow_subfolders) = crate::diagnostics::suppress(super::root_only(workspace)).await.ok()? {
+        if !has_warm_git_root(app, workspace).await
+            && let Some(allow_subfolders) = crate::diagnostics::suppress(super::root_only(workspace)).await.ok()?
+        {
             return Some(Self { catalogue: None, allow_subfolders });
         }
         Some(Self {
@@ -526,6 +532,7 @@ impl HistoryInventory {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResolveMode {
     Validated,
+    Session,
     RegisteredFirst,
     RegisteredOnly,
 }
@@ -552,7 +559,7 @@ pub(crate) async fn resolve_session_ownership(app: &App, directory: &str) -> Opt
     }
 
     for w in workspaces {
-        if let Some(owned) = resolve(app, &w, directory).await
+        if let Ok(Some(owned)) = resolve_checked_in(app, &w, directory, false, ResolveMode::Session).await
             && app.workspace_current(&w)
         {
             return Some((w, owned));
@@ -657,10 +664,18 @@ async fn resolve_checked_in(
         return Ok(None);
     }
     use super::inventory::{HttpSnapshot, ReadMode, http_read};
-    if matches!(mode, ResolveMode::RegisteredFirst | ResolveMode::RegisteredOnly) {
-        let registered = crate::diagnostics::suppress(http_read(app, w, ReadMode::Registered)).await.map_err(|_| ())?;
-        let registered_only = registered.registered_only;
-        match registered.snapshot {
+    let registration = match mode {
+        ResolveMode::Session if !super::inventory::is_http_inventory_warm(app, w.id) => {
+            HttpSnapshot::registration_probe(app, w).await.map(|snapshot| (snapshot, true))
+        }
+        ResolveMode::RegisteredFirst | ResolveMode::RegisteredOnly => {
+            let hit = crate::diagnostics::suppress(http_read(app, w, ReadMode::Registered)).await.map_err(|_| ())?;
+            Some((hit.snapshot, hit.registered_only))
+        }
+        _ => None,
+    };
+    if let Some((snapshot, registered_only)) = registration {
+        match snapshot {
             HttpSnapshot::Git(catalogue) => {
                 let path = resolved.clone();
                 let owner = super::inventory::inventory_read(move || {

@@ -5,7 +5,7 @@ pub(in crate::settings) struct NativePermission {
     pub(in crate::settings) value: Permission,
     #[cfg(target_os = "windows")]
     windows: Option<WindowsProbe>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", mobile))]
     query: Option<Query>,
     #[cfg(all(unix, not(target_os = "macos"), not(mobile)))]
     observer: Option<tokio::sync::watch::Receiver<Permission>>,
@@ -36,6 +36,7 @@ impl WindowsProbe {
 }
 
 impl NativePermission {
+    #[cfg(not(mobile))]
     pub(in crate::settings) fn new(_state: &crate::State) -> Self {
         #[cfg(target_os = "windows")]
         if let Some(delivery) = _state.notifications.native.clone() {
@@ -59,6 +60,21 @@ impl NativePermission {
         Self::default()
     }
 
+    /// Follows the delivery the shell attaches once the window exists.
+    #[cfg(mobile)]
+    pub(in crate::settings) fn sync_available(&mut self, available: bool) {
+        if available != self.query.is_some() {
+            *self = Self {
+                value: if available {
+                    Permission::Checking
+                } else {
+                    Permission::Unsupported
+                },
+                query: available.then(Query::default),
+            };
+        }
+    }
+
     pub(in crate::settings) fn poll(
         &mut self,
         _visible: bool,
@@ -76,7 +92,7 @@ impl NativePermission {
                 return std::mem::replace(&mut self.value, value) != value;
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", mobile))]
         if let Some(query) = &mut self.query {
             if !_visible {
                 query.checked = false;
@@ -110,7 +126,7 @@ impl NativePermission {
     }
 
     pub(in crate::settings) fn request(&mut self, _wake: Option<&rune::Waker>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", mobile))]
         if self.value == Permission::Ask
             && let (Some(query), Some(wake)) = (&mut self.query, _wake)
         {
@@ -124,7 +140,7 @@ impl NativePermission {
         if let Some(probe) = &mut self.windows {
             probe.dirty = true;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", mobile))]
         if let Some(query) = &mut self.query {
             query.checked = false;
         }
@@ -181,14 +197,14 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", mobile))]
 #[derive(Default)]
 struct Query {
     pending: Option<codenomad_client::Receiver<Permission>>,
     checked: bool,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", mobile))]
 impl Query {
     fn start(&mut self, request: bool, wake: &rune::Waker) {
         let (send, receive) = codenomad_client::bounded(1);

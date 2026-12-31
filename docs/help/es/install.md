@@ -51,7 +51,7 @@ Si una carpeta no se abre porque OpenCode es demasiado antiguo, elige **Abrir Co
 
 Para instalar Git en Windows, usa [Git for Windows](https://gitforwindows.org/) y permite su uso desde la línea de comandos y otros programas. Una copia instalada solo dentro de WSL no cuenta. En macOS y Linux, sigue [las instrucciones de Git](https://git-scm.com/downloads).
 
-Después de instalar Git o de cambiar `PATH`, elige **Archivo → Salir por completo** y vuelve a abrir CodeNomad. Cerrar la ventana no basta.
+En Windows, después de instalar Git o de cambiar `PATH`, elige **Configuración → Info → Solución de problemas → Reiniciar servidor**. En macOS y Linux, un Git instalado en una carpeta que ya está en `PATH` no necesita reinicio; después de cambiar `PATH`, elige **Detener servidor** en el mismo lugar, cierra la sesión del equipo, vuelve a iniciarla y abre CodeNomad.
 
 Para compilar CodeNomad tú mismo, consulta [Compilar desde el código fuente](support.md#build-from-source).
 

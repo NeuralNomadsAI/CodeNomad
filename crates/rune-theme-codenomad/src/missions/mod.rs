@@ -8,12 +8,12 @@ mod icons;
 
 mod badges;
 mod chrome;
-mod node_view;
 mod panel;
 mod reader;
 mod rows;
 #[cfg(test)]
 mod tests;
+pub mod workflow;
 
 pub use crate::file_row_actions::icons::TRASH;
 pub use crate::icons::PLUS;
@@ -38,16 +38,16 @@ pub use graph::{
 };
 pub use icons::{
     ALERT_TRIANGLE, ARROW_DOWN, ARROW_UP, ARROW_UP_RIGHT, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE,
-    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK,
-    MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SQUARE, WORKFLOW, X_CIRCLE, X_MARK,
+    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK, MAXIMIZE_2,
+    MESSAGE_CIRCLE_QUESTION, MINUS, PAUSE, PAUSE_CIRCLE, PLAY, REPEAT, SCAN, SQUARE, WORKFLOW,
+    X_CIRCLE, X_MARK,
 };
-pub use node_view::{NodePlace, node_view, reader_mode_switch, task_node};
 pub use panel::{
     PastRunRow, column, inset_box, panel, panel_scroll, panel_with_overlays, past_runs_section,
     programming_section, schedule_facts, selected_detail_shell,
 };
 pub use reader::{
-    reader_column, reader_disclosure_trigger, reader_header, reader_info_row,
+    reader_column, reader_disclosure_trigger, reader_header, reader_info_row, reader_mode_switch,
     reader_open_conversation_button, reader_section_heading, reader_status_line, reader_task_link,
     reader_technical_meta,
 };

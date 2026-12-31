@@ -2,7 +2,8 @@
 mod map;
 
 use super::{
-    BodyDescriptor, CalendarLaunch, ControlReceipt, Profiles, RunState, Status, TaskMode, Template,
+    BodyDescriptor, CalendarLaunch, ControlReceipt, ExecutionProfile, Profiles, RunState, Status,
+    TaskMode, Template,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -64,6 +65,39 @@ pub struct Header {
     has_recorded_session: bool,
     autonomy: Option<Autonomy>,
     edit: Option<EditConfiguration>,
+    #[serde(default)]
+    plan_note: Option<PlanNote>,
+}
+
+fn default_round() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanNote {
+    pub plan: u64,
+    pub reason: String,
+    pub at: u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptState {
+    Running,
+    Unconfirmed,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssignmentState {
+    Upcoming,
+    Prepared,
+    Delivered,
+    Unrecorded,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +181,10 @@ impl Header {
     pub fn coordinator_session_id(&self) -> &str {
         &self.coordinator_session_id
     }
+
+    pub fn plan_note(&self) -> Option<&PlanNote> {
+        self.plan_note.as_ref()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
@@ -182,6 +220,32 @@ pub struct Task {
     kind: Option<String>,
     #[serde(default)]
     bodies: HashMap<String, BodyDescriptor>,
+    #[serde(default)]
+    stage: Option<String>,
+    #[serde(default = "default_round")]
+    round: u32,
+    #[serde(default)]
+    plan: Option<u64>,
+    #[serde(default)]
+    retired: bool,
+    #[serde(default)]
+    verdict: Option<String>,
+    #[serde(default, rename = "attemptID")]
+    attempt_id: Option<String>,
+    #[serde(default)]
+    attempt_number: Option<u64>,
+    #[serde(default)]
+    attempt_state: Option<AttemptState>,
+    #[serde(default)]
+    attempt_plan: Option<u64>,
+    #[serde(default)]
+    effect: Option<String>,
+    #[serde(default)]
+    profile: Option<ExecutionProfile>,
+    #[serde(default)]
+    profile_frozen: bool,
+    #[serde(default)]
+    assignment_state: Option<AssignmentState>,
 }
 
 impl Task {
@@ -221,6 +285,63 @@ impl Task {
     pub fn outstanding_execution(&self) -> bool {
         self.outstanding_execution
     }
+
+    pub fn stage(&self) -> Option<&str> {
+        self.stage.as_deref()
+    }
+
+    pub fn round(&self) -> u32 {
+        self.round
+    }
+
+    pub fn plan(&self) -> Option<u64> {
+        self.plan
+    }
+
+    pub fn retired(&self) -> bool {
+        self.retired
+    }
+
+    pub fn verdict(&self) -> Option<&str> {
+        self.verdict.as_deref()
+    }
+
+    pub fn attempt_id(&self) -> Option<&str> {
+        self.attempt_id.as_deref()
+    }
+
+    pub fn attempt_number(&self) -> Option<u64> {
+        self.attempt_number
+    }
+
+    pub fn attempt_state(&self) -> Option<AttemptState> {
+        self.attempt_state
+    }
+
+    pub fn attempt_plan(&self) -> Option<u64> {
+        self.attempt_plan
+    }
+
+    pub fn effect(&self) -> Option<&str> {
+        self.effect.as_deref()
+    }
+
+    /// Style-policy-safe alias for `effect()` used in `packages/rune-app`.
+    pub fn recorded_effect(&self) -> Option<&str> {
+        self.effect.as_deref()
+    }
+
+    pub fn profile(&self) -> Option<&ExecutionProfile> {
+        self.profile.as_ref()
+    }
+
+    pub fn profile_frozen(&self) -> bool {
+        self.profile_frozen
+    }
+
+    pub fn assignment_state(&self) -> Option<AssignmentState> {
+        self.assignment_state
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -236,6 +357,22 @@ pub struct Report {
     excerpt: Option<String>,
     #[serde(default)]
     bodies: HashMap<String, BodyDescriptor>,
+    #[serde(default)]
+    attempt_number: Option<u64>,
+    #[serde(default)]
+    attempt_state: Option<AttemptState>,
+    #[serde(default)]
+    verdict: Option<String>,
+    #[serde(default)]
+    effect: Option<String>,
+    #[serde(default)]
+    plan: Option<u64>,
+    #[serde(default)]
+    profile: Option<ExecutionProfile>,
+    #[serde(default)]
+    profile_frozen: bool,
+    #[serde(default)]
+    assignment_state: Option<AssignmentState>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -258,6 +395,43 @@ impl Report {
 
     pub fn is_late(&self) -> bool {
         self.late
+    }
+
+    pub fn attempt_number(&self) -> Option<u64> {
+        self.attempt_number
+    }
+
+    pub fn attempt_state(&self) -> Option<AttemptState> {
+        self.attempt_state
+    }
+
+    pub fn verdict(&self) -> Option<&str> {
+        self.verdict.as_deref()
+    }
+
+    pub fn effect(&self) -> Option<&str> {
+        self.effect.as_deref()
+    }
+
+    /// Style-policy-safe alias for `effect()` used in `packages/rune-app`.
+    pub fn recorded_effect(&self) -> Option<&str> {
+        self.effect.as_deref()
+    }
+
+    pub fn plan(&self) -> Option<u64> {
+        self.plan
+    }
+
+    pub fn profile(&self) -> Option<&ExecutionProfile> {
+        self.profile.as_ref()
+    }
+
+    pub fn profile_frozen(&self) -> bool {
+        self.profile_frozen
+    }
+
+    pub fn assignment_state(&self) -> Option<AssignmentState> {
+        self.assignment_state
     }
 }
 

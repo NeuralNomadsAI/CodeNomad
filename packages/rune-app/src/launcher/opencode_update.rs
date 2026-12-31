@@ -325,11 +325,44 @@ fn message(l: &Launcher, key: &'static str) -> String {
     }
 }
 
+impl Launcher {
+    /// Starts the local server again after a failed start.
+    fn retry_boot(&mut self) {
+        if self.pending || self.connection.is_some() {
+            return;
+        }
+        self.boot = crate::platform::start_local(self.wake.clone(), true);
+        if self.boot.is_some() {
+            self.pending = true;
+            self.error = None;
+        }
+    }
+}
+
 /// The launcher's failure, with the way out when OpenCode is what it needs.
 pub(super) fn failure(l: &Launcher, scope: &Rc<()>) -> Option<El> {
     let key = l.error?;
     let Some(refusal) = refused(l) else {
-        return Some(inline_error(message(l, key)));
+        let error = inline_error(message(l, key));
+        if key != "rune.local_server_error" {
+            return Some(error);
+        }
+        let retry = chrome::secondary_action(
+            strings::t("sessionList.loadError.retry"),
+            l.pending,
+            crate::screen::action(scope, |s| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.retry_boot();
+                }
+            }),
+        );
+        return Some(
+            col()
+                .full_width()
+                .separate(Space::Xs)
+                .child(error)
+                .child(retry.key("launcher-server-retry")),
+        );
     };
     let line = |value: String| {
         text(value)

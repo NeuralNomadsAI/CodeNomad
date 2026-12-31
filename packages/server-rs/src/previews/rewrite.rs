@@ -1,10 +1,11 @@
 //! Bounded preview document rewriting and the reference's runtime bridge.
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use regex::Regex;
 use serde_json::Value;
 
 const LIMIT: usize = 16 * 1024 * 1024;
+const RUNTIME: &str = include_str!("runtime.html");
 #[derive(Clone, Copy)]
 pub enum Kind {
     Html,
@@ -12,28 +13,34 @@ pub enum Kind {
     Js,
 }
 pub fn kind(value: &str) -> Option<Kind> {
-    let mime = value.split(';').next()?.trim().to_ascii_lowercase();
-    Some(match mime.as_str() {
-        "text/html" | "application/xhtml+xml" => Kind::Html,
-        "text/css" => Kind::Css,
-        "application/ecmascript"
-        | "application/javascript"
-        | "application/x-ecmascript"
-        | "application/x-javascript"
-        | "text/ecmascript"
-        | "text/javascript"
-        | "text/javascript1.0"
-        | "text/javascript1.1"
-        | "text/javascript1.2"
-        | "text/javascript1.3"
-        | "text/javascript1.4"
-        | "text/javascript1.5"
-        | "text/jscript"
-        | "text/livescript"
-        | "text/x-ecmascript"
-        | "text/x-javascript" => Kind::Js,
-        _ => return None,
-    })
+    let mime = value.split(';').next()?.trim();
+    const JS: [&str; 16] = [
+        "application/ecmascript",
+        "application/javascript",
+        "application/x-ecmascript",
+        "application/x-javascript",
+        "text/ecmascript",
+        "text/javascript",
+        "text/javascript1.0",
+        "text/javascript1.1",
+        "text/javascript1.2",
+        "text/javascript1.3",
+        "text/javascript1.4",
+        "text/javascript1.5",
+        "text/jscript",
+        "text/livescript",
+        "text/x-ecmascript",
+        "text/x-javascript",
+    ];
+    if mime.eq_ignore_ascii_case("text/html") || mime.eq_ignore_ascii_case("application/xhtml+xml") {
+        Some(Kind::Html)
+    } else if mime.eq_ignore_ascii_case("text/css") {
+        Some(Kind::Css)
+    } else if JS.iter().any(|candidate| mime.eq_ignore_ascii_case(candidate)) {
+        Some(Kind::Js)
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -44,57 +51,115 @@ enum Encoding {
     Latin1,
 }
 impl Encoding {
-    fn select(bytes: &[u8], mime: &str) -> Option<Self> {
+    fn parse_charset(mime: &str) -> Option<Option<Self>> {
+        if memchr::memchr(b';', mime.as_bytes()).is_none() {
+            return Some(None);
+        }
         static CHARSET: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r#"(?i);\s*charset\s*=\s*(?:"([^"]*)"|([^;\s]*))"#).unwrap());
-        let charset =
-            CHARSET.captures(mime).and_then(|c| c.get(1).or_else(|| c.get(2))).map(|m| m.as_str().to_ascii_lowercase());
-        let named = match charset.as_deref() {
-            Some("utf8" | "utf-8") => Some(Self::Utf8),
-            Some("utf-16" | "utf-16le") => Some(Self::Le),
-            Some("utf-16be") => Some(Self::Be),
-            Some("windows-1252" | "iso-8859-1" | "latin1" | "us-ascii") => Some(Self::Latin1),
-            None => None,
-            _ => return None,
+        let Some(charset) = CHARSET.captures(mime).and_then(|c| c.get(1).or_else(|| c.get(2))).map(|m| m.as_str())
+        else {
+            return Some(None);
         };
+        let eq = |s: &str| charset.eq_ignore_ascii_case(s);
+        if eq("utf8") || eq("utf-8") {
+            Some(Some(Self::Utf8))
+        } else if eq("utf-16") || eq("utf-16le") {
+            Some(Some(Self::Le))
+        } else if eq("utf-16be") {
+            Some(Some(Self::Be))
+        } else if eq("windows-1252") || eq("iso-8859-1") || eq("latin1") || eq("us-ascii") {
+            Some(Some(Self::Latin1))
+        } else {
+            None
+        }
+    }
+    fn detect_bom(bytes: &[u8]) -> Option<Option<Self>> {
         if bytes.starts_with(&[0, 0, 0xfe, 0xff]) || bytes.starts_with(&[0xff, 0xfe, 0, 0]) {
+            None
+        } else if bytes.starts_with(&[0xfe, 0xff]) {
+            Some(Some(Self::Be))
+        } else if bytes.starts_with(&[0xff, 0xfe]) {
+            Some(Some(Self::Le))
+        } else if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+            Some(Some(Self::Utf8))
+        } else {
+            Some(None)
+        }
+    }
+    fn select(bytes: &[u8], mime: &str) -> Option<Self> {
+        let named = Self::parse_charset(mime)?;
+        if let Some(bom) = Self::detect_bom(bytes)? {
+            return Some(bom);
+        }
+        Some(named.unwrap_or_else(|| if std::str::from_utf8(bytes).is_ok() { Self::Utf8 } else { Self::Latin1 }))
+    }
+    fn decode_latin1(bytes: &[u8]) -> String {
+        let mut out = String::with_capacity(bytes.len());
+        for &b in bytes {
+            out.push(char::from(b));
+        }
+        out
+    }
+    fn decode_utf16(bytes: &[u8], le: bool) -> Option<String> {
+        if bytes.len() % 2 != 0 {
             return None;
         }
-        if bytes.starts_with(&[0xfe, 0xff]) {
-            Some(Self::Be)
-        } else if bytes.starts_with(&[0xff, 0xfe]) {
-            Some(Self::Le)
-        } else if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-            Some(Self::Utf8)
-        } else {
-            Some(named.unwrap_or_else(|| if std::str::from_utf8(bytes).is_ok() { Self::Utf8 } else { Self::Latin1 }))
+        let mut out = String::with_capacity(bytes.len() / 2);
+        for ch in char::decode_utf16(
+            bytes
+                .chunks_exact(2)
+                .map(|b| if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) }),
+        ) {
+            out.push(ch.ok()?);
         }
+        Some(out)
     }
-    fn decode(self, bytes: &[u8]) -> Option<String> {
-        match self {
-            Self::Utf8 => String::from_utf8(bytes.to_vec()).ok(),
-            Self::Latin1 => Some(bytes.iter().map(|c| char::from(*c)).collect()),
-            Self::Le | Self::Be => {
-                if bytes.len() % 2 != 0 {
-                    return None;
+    fn decode_select<'a>(bytes: &'a [u8], mime: &str) -> Option<(Self, Cow<'a, str>)> {
+        let named = Self::parse_charset(mime)?;
+        let encoding = match Self::detect_bom(bytes)? {
+            Some(bom) => bom,
+            None => match named {
+                Some(enc) => enc,
+                None => {
+                    return Some(match std::str::from_utf8(bytes) {
+                        Ok(text) => (Self::Utf8, Cow::Borrowed(text)),
+                        Err(_) => (Self::Latin1, Cow::Owned(Self::decode_latin1(bytes))),
+                    });
                 }
-                char::decode_utf16(bytes.chunks_exact(2).map(|b| {
-                    if self == Self::Le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) }
-                }))
-                .collect::<Result<String, _>>()
-                .ok()
-            }
-        }
+            },
+        };
+        let text = match encoding {
+            Self::Utf8 => Cow::Borrowed(std::str::from_utf8(bytes).ok()?),
+            Self::Latin1 => match std::str::from_utf8(bytes) {
+                Ok(text) if text.is_ascii() => Cow::Borrowed(text),
+                _ => Cow::Owned(Self::decode_latin1(bytes)),
+            },
+            Self::Le => Cow::Owned(Self::decode_utf16(bytes, true)?),
+            Self::Be => Cow::Owned(Self::decode_utf16(bytes, false)?),
+        };
+        Some((encoding, text))
     }
-    fn encode(self, text: String) -> Option<Vec<u8>> {
+    fn encode(self, text: Cow<'_, str>) -> Option<Vec<u8>> {
         match self {
-            Self::Utf8 => Some(text.into_bytes()),
-            Self::Latin1 => text.chars().map(|c| u8::try_from(c as u32).ok()).collect(),
-            Self::Le | Self::Be => Some(
-                text.encode_utf16()
-                    .flat_map(|c| if self == Self::Le { c.to_le_bytes() } else { c.to_be_bytes() })
-                    .collect(),
-            ),
+            Self::Utf8 => Some(text.into_owned().into_bytes()),
+            Self::Latin1 => {
+                if text.is_ascii() {
+                    return Some(text.into_owned().into_bytes());
+                }
+                let mut out = Vec::with_capacity(text.len());
+                for c in text.chars() {
+                    out.push(u8::try_from(c as u32).ok()?);
+                }
+                Some(out)
+            }
+            Self::Le | Self::Be => {
+                let mut out = Vec::with_capacity(text.len() * 2);
+                for c in text.encode_utf16() {
+                    out.extend_from_slice(&if self == Self::Le { c.to_le_bytes() } else { c.to_be_bytes() });
+                }
+                Some(out)
+            }
         }
     }
 }
@@ -119,8 +184,8 @@ pub const BYTES: usize = LIMIT;
 pub(super) fn replace_prefix(mut bytes: Vec<u8>, mime: &str, from: &str, to: &str) -> Option<Vec<u8>> {
     let charset = Encoding::select(&bytes, mime)?;
     let wide = matches!(charset, Encoding::Be | Encoding::Le);
-    let from = charset.encode(from.into())?;
-    let to = charset.encode(to.into())?;
+    let from = charset.encode(Cow::Borrowed(from))?;
+    let to = charset.encode(Cow::Borrowed(to))?;
     if from.is_empty() || from.len() != to.len() {
         return None;
     }
@@ -140,6 +205,19 @@ pub(super) fn replace_prefix(mut bytes: Vec<u8>, mime: &str, from: &str, to: &st
 #[derive(Clone, Copy, Debug)]
 pub struct TooLarge;
 
+#[derive(Clone, Copy)]
+enum ScriptKind {
+    Module,
+    ImportMap,
+    Other,
+}
+#[derive(Clone, Copy)]
+enum RawTag {
+    Script,
+    Style,
+    Other,
+}
+
 struct Rewrite<'a> {
     base: &'a str,
     left: usize,
@@ -149,7 +227,7 @@ impl Rewrite<'_> {
         self.left = self.left.checked_sub(added).ok_or(TooLarge)?;
         Ok(())
     }
-    fn module(&mut self, source: &str) -> Result<String, TooLarge> {
+    fn module<'a>(&mut self, source: &'a str) -> Result<Cow<'a, str>, TooLarge> {
         static IMPORT: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?:^|[^A-Za-z0-9_$.])(?:import\s*(?:\(\s*)?|from\s*)$").unwrap());
         let bytes = source.as_bytes();
@@ -158,12 +236,12 @@ impl Rewrite<'_> {
         let mut i = 0;
         while i < bytes.len() {
             if bytes.get(i..i + 2) == Some(b"//") {
-                let Some(next) = source[i + 2..].find('\n') else { break };
+                let Some(next) = memchr::memchr(b'\n', &bytes[i + 2..]) else { break };
                 i += 2 + next;
                 continue;
             }
             if bytes.get(i..i + 2) == Some(b"/*") {
-                let Some(next) = source[i + 2..].find("*/") else { break };
+                let Some(next) = memchr::memmem::find(&bytes[i + 2..], b"*/") else { break };
                 i += 4 + next;
                 continue;
             }
@@ -187,14 +265,20 @@ impl Rewrite<'_> {
                 && IMPORT.is_match(&source[source.ceil_char_boundary(start.saturating_sub(640))..start])
             {
                 self.grow(self.base.len())?;
+                if copied == 0 {
+                    parts.reserve(source.len() + self.base.len());
+                }
                 parts.push_str(&source[copied..start + 1]);
                 parts.push_str(self.base);
                 copied = start + 1;
             }
             i += 1;
         }
+        if copied == 0 {
+            return Ok(Cow::Borrowed(source));
+        }
         parts.push_str(&source[copied..]);
-        Ok(parts)
+        Ok(Cow::Owned(parts))
     }
     fn map(&mut self, text: &str) -> Result<String, TooLarge> {
         let Ok(value) = serde_json::from_str::<Value>(text) else { return Ok(text.to_owned()) };
@@ -204,7 +288,10 @@ impl Rewrite<'_> {
         Ok(match v {
             Value::String(s) if root(&s) => {
                 self.grow(self.base.len())?;
-                Value::String(format!("{}{}", self.base, s))
+                let mut joined = String::with_capacity(self.base.len() + s.len());
+                joined.push_str(self.base);
+                joined.push_str(&s);
+                Value::String(joined)
             }
             Value::Array(a) => Value::Array(a.into_iter().map(|v| self.map_value(v)).collect::<Result<_, _>>()?),
             Value::Object(o) => {
@@ -213,7 +300,10 @@ impl Rewrite<'_> {
             _ => v,
         })
     }
-    fn css(&mut self, text: &str, attribute: bool) -> Result<String, TooLarge> {
+    fn css<'a>(&mut self, text: &'a str, attribute: bool) -> Result<Cow<'a, str>, TooLarge> {
+        if memchr::memchr(b'/', text.as_bytes()).is_none() {
+            return Ok(Cow::Borrowed(text));
+        }
         static QUOTE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"&(?:(quot|QUOT|#0*34|#[xX]0*22)|apos|#0*39|#[xX]0*27);").unwrap());
         static URL: LazyLock<Regex> = LazyLock::new(|| {
@@ -224,14 +314,14 @@ impl Rewrite<'_> {
             .unwrap()
         });
         // HTML decodes attribute quotes before CSS parsing. Insert into the original spelling.
-        let css = if attribute && text.contains('&') {
+        let css = if attribute && memchr::memchr(b'&', text.as_bytes()).is_some() {
             QUOTE.replace_all(text, |c: &regex::Captures<'_>| if c.get(1).is_some() { "\"" } else { "'" })
         } else {
-            std::borrow::Cow::Borrowed(text)
+            Cow::Borrowed(text)
         };
-        let mut quotes = QUOTE.find_iter(text).peekable();
+        let mut quotes = None;
         let mut extra = 0;
-        let mut out = String::with_capacity(text.len());
+        let mut out = String::new();
         let mut start = 0;
         for c in URL.captures_iter(&css) {
             let Some(url) = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)) else { continue };
@@ -240,19 +330,26 @@ impl Rewrite<'_> {
             }
             self.grow(self.base.len())?;
             if css.len() != text.len() {
-                while let Some(entity) = quotes.next_if(|m| m.start() < url.start() + extra) {
+                let iter = quotes.get_or_insert_with(|| QUOTE.find_iter(text).peekable());
+                while let Some(entity) = iter.next_if(|m| m.start() < url.start() + extra) {
                     extra += entity.len() - 1;
                 }
             }
             let at = url.start() + extra;
+            if start == 0 {
+                out.reserve(text.len() + self.base.len());
+            }
             out.push_str(&text[start..at]);
             out.push_str(self.base);
             start = at;
         }
+        if start == 0 {
+            return Ok(Cow::Borrowed(text));
+        }
         out.push_str(&text[start..]);
-        Ok(out)
+        Ok(Cow::Owned(out))
     }
-    fn attributes(&mut self, tag: &str, out: &mut String, svg: bool) -> Result<Option<String>, TooLarge> {
+    fn attributes(&mut self, tag: &str, out: &mut String, svg: bool) -> Result<Option<ScriptKind>, TooLarge> {
         static ATTR: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r#"\s+([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap());
         let mut start = 0;
@@ -261,31 +358,43 @@ impl Rewrite<'_> {
             let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4)).unwrap();
             out.push_str(&tag[start..value.start()]);
             start = value.end();
+            let attr = &c[1];
             let value = value.as_str();
-            match c[1].to_ascii_lowercase().as_str() {
-                "type" if kind.is_none() => kind = Some(value.trim().to_ascii_lowercase()),
-                attr if attr == "style" || svg && svg_url_attribute(attr) => {
-                    out.push_str(&self.css(value, true)?);
-                    continue;
+            if attr.eq_ignore_ascii_case("type") {
+                if kind.is_none() {
+                    let trimmed = value.trim();
+                    kind = Some(if trimmed.eq_ignore_ascii_case("module") {
+                        ScriptKind::Module
+                    } else if trimmed.eq_ignore_ascii_case("importmap") {
+                        ScriptKind::ImportMap
+                    } else {
+                        ScriptKind::Other
+                    });
                 }
-                "srcset" => {
-                    for entry in value.split_inclusive(',') {
-                        let trimmed = entry.trim_start_matches(crate::shared::js_space);
-                        out.push_str(&entry[..entry.len() - trimmed.len()]);
-                        if root(trimmed) {
-                            self.grow(self.base.len())?;
-                            out.push_str(self.base);
-                        }
-                        out.push_str(trimmed);
+            } else if attr.eq_ignore_ascii_case("style") || svg && svg_url_attribute(attr) {
+                out.push_str(&self.css(value, true)?);
+                continue;
+            } else if attr.eq_ignore_ascii_case("srcset") {
+                for entry in value.split_inclusive(',') {
+                    let trimmed = entry.trim_start_matches(crate::shared::js_space);
+                    out.push_str(&entry[..entry.len() - trimmed.len()]);
+                    if root(trimmed) {
+                        self.grow(self.base.len())?;
+                        out.push_str(self.base);
                     }
-                    continue;
+                    out.push_str(trimmed);
                 }
-                "xlink:href" if !svg => {}
-                "src" | "href" | "xlink:href" | "action" | "poster" | "data" if root(value) => {
-                    self.grow(self.base.len())?;
-                    out.push_str(self.base);
-                }
-                _ => {}
+                continue;
+            } else if (attr.eq_ignore_ascii_case("src")
+                || attr.eq_ignore_ascii_case("href")
+                || svg && attr.eq_ignore_ascii_case("xlink:href")
+                || attr.eq_ignore_ascii_case("action")
+                || attr.eq_ignore_ascii_case("poster")
+                || attr.eq_ignore_ascii_case("data"))
+                && root(value)
+            {
+                self.grow(self.base.len())?;
+                out.push_str(self.base);
             }
             out.push_str(value);
         }
@@ -304,7 +413,7 @@ impl Rewrite<'_> {
         static STYLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</style\s*>").unwrap());
         static TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</title\s*>").unwrap());
         static TEXTAREA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</textarea\s*>").unwrap());
-        let mut out = String::with_capacity(text.len());
+        let mut out = String::with_capacity(text.len() + RUNTIME.len() + self.base.len() + origin.len());
         let mut insert = if text.starts_with('\u{feff}') { 3 } else { 0 };
         let mut prolog = true;
         // Nested SVGs enter foreign content; foreignObject children return to HTML.
@@ -325,51 +434,59 @@ impl Rewrite<'_> {
                 }
                 continue;
             };
-            let name = name.as_str().to_ascii_lowercase();
+            let name = name.as_str();
             if let Some(end) = name.strip_prefix('/') {
-                if matches!((end, svg_context.last().copied()), ("svg", Some(true)) | ("foreignobject", Some(false))) {
+                if matches!(svg_context.last().copied(), Some(true)) && end.eq_ignore_ascii_case("svg")
+                    || matches!(svg_context.last().copied(), Some(false)) && end.eq_ignore_ascii_case("foreignobject")
+                {
                     svg_context.pop();
                 }
                 out.push_str(tag.as_str());
                 continue;
             }
-            let svg = name == "svg" || svg_context.last() == Some(&true);
+            let is_svg = name.eq_ignore_ascii_case("svg");
+            let svg = is_svg || svg_context.last() == Some(&true);
             let kind = self.attributes(tag.as_str(), &mut out, svg)?;
             if prolog {
-                if matches!(name.as_str(), "html" | "head") {
+                let is_html = name.eq_ignore_ascii_case("html");
+                if is_html || name.eq_ignore_ascii_case("head") {
                     insert = out.len();
                 }
-                prolog = name == "html";
+                prolog = is_html;
             }
             if svg {
                 if tag.as_str().ends_with("/>") {
                     continue;
                 }
-                if matches!(name.as_str(), "svg" | "foreignobject") {
-                    svg_context.push(name == "svg");
+                if is_svg {
+                    svg_context.push(true);
+                } else if name.eq_ignore_ascii_case("foreignobject") {
+                    svg_context.push(false);
                 }
             }
             // Raw text belongs to the embedded language, even when it resembles markup.
-            let end = match name.as_str() {
-                "script" => SCRIPT.find(text),
-                "style" => STYLE.find(text),
-                "title" => TITLE.find(text),
-                "textarea" => TEXTAREA.find(text),
-                _ => continue,
+            let (raw_tag, end) = if name.eq_ignore_ascii_case("script") {
+                (RawTag::Script, SCRIPT.find(text))
+            } else if name.eq_ignore_ascii_case("style") {
+                (RawTag::Style, STYLE.find(text))
+            } else if name.eq_ignore_ascii_case("title") {
+                (RawTag::Other, TITLE.find(text))
+            } else if name.eq_ignore_ascii_case("textarea") {
+                (RawTag::Other, TEXTAREA.find(text))
+            } else {
+                continue;
             };
             let body = &text[..end.map_or(text.len(), |m| m.start())];
-            match (name.as_str(), kind.as_deref()) {
-                ("style", _) => out.push_str(&self.css(body, false)?),
-                ("script", Some("module")) => out.push_str(&self.module(body)?),
-                ("script", Some("importmap")) => out.push_str(&self.map(body)?),
+            match (raw_tag, kind) {
+                (RawTag::Style, _) => out.push_str(&self.css(body, false)?),
+                (RawTag::Script, Some(ScriptKind::Module)) => out.push_str(&self.module(body)?),
+                (RawTag::Script, Some(ScriptKind::ImportMap)) => out.push_str(&self.map(body)?),
                 _ => out.push_str(body),
             }
             text = &text[body.len()..];
         }
         out.push_str(text);
-        let bridge = include_str!("runtime.html")
-            .replace("__CN_PREVIEW_BASE__", self.base)
-            .replace("__CN_PREVIEW_ORIGIN__", origin);
+        let bridge = RUNTIME.replace("__CN_PREVIEW_BASE__", self.base).replace("__CN_PREVIEW_ORIGIN__", origin);
         self.grow(bridge.len())?;
         out.insert_str(insert, &bridge);
         Ok(out)
@@ -380,17 +497,29 @@ fn root(url: &str) -> bool {
 }
 
 fn svg_url_attribute(name: &str) -> bool {
-    matches!(name, "fill" | "stroke" | "filter" | "mask" | "clip-path" | "cursor" | "color-profile")
-        || matches!(name, "marker" | "marker-start" | "marker-mid" | "marker-end")
+    const ATTRS: [&str; 11] = [
+        "fill",
+        "stroke",
+        "filter",
+        "mask",
+        "clip-path",
+        "cursor",
+        "color-profile",
+        "marker",
+        "marker-start",
+        "marker-mid",
+        "marker-end",
+    ];
+    ATTRS.iter().any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 pub fn body(kind: Kind, mime: &str, bytes: &[u8], base: &str, origin: &str) -> Option<Vec<u8>> {
-    let encoding = Encoding::select(bytes, mime)?;
-    let text = encoding.decode(bytes)?;
+    let (encoding, text) = Encoding::decode_select(bytes, mime)?;
     let limit = if matches!(encoding, Encoding::Be | Encoding::Le) { LIMIT / 2 } else { LIMIT };
-    let mut loader = Rewrite { base, left: limit.checked_sub(text.encode_utf16().count())? };
+    let utf16_len = if text.is_ascii() { text.len() } else { text.encode_utf16().count() };
+    let mut loader = Rewrite { base, left: limit.checked_sub(utf16_len)? };
     let next = match kind {
-        Kind::Html => loader.html(&text, origin),
+        Kind::Html => loader.html(&text, origin).map(Cow::Owned),
         Kind::Css => loader.css(&text, false),
         Kind::Js => loader.module(&text),
     }
@@ -567,5 +696,76 @@ mod tests {
         assert_eq!(output, b"p{background:url('/public/\xe9.png')}");
         assert!(body(Kind::Css, "text/css; charset=utf-8", input, "/public", "").is_none());
         assert!(body(Kind::Css, "text/css; charset=utf-32", input, "/public", "").is_none());
+    }
+
+    #[test]
+    fn kind_matches_case_insensitively_with_parameters() {
+        assert!(matches!(kind("TEXT/HTML; charset=UTF-8"), Some(Kind::Html)));
+        assert!(matches!(kind("Application/XHTML+XML"), Some(Kind::Html)));
+        assert!(matches!(kind(" Text/CSS ; charset=utf-8 "), Some(Kind::Css)));
+        assert!(matches!(kind("APPLICATION/JavaScript; charset=iso-8859-1"), Some(Kind::Js)));
+        assert!(matches!(kind("text/javascript1.5"), Some(Kind::Js)));
+        assert!(kind("text/plain").is_none());
+        assert!(kind("application/json").is_none());
+    }
+
+    #[test]
+    fn uppercase_tags_attributes_and_duplicate_type_follow_first_attribute_rule() {
+        let page = concat!(
+            r#"<HEAD></HEAD><SVG><PATH FILL="url(/paint.svg#ink)" XLINK:HREF="/icon.svg"/></SVG>"#,
+            r#"<SCRIPT TYPE="text/plain" TYPE="module">import x from "/stay.js";</SCRIPT>"#,
+            r#"<SCRIPT TYPE="MODULE">import y from "/go.js";</SCRIPT>"#,
+        );
+        let tail = preview_html(page).rsplit_once("</HEAD>").unwrap().1.to_owned();
+        assert_eq!(
+            tail,
+            concat!(
+                r#"<SVG><PATH FILL="url(/previews/token/paint.svg#ink)" XLINK:HREF="/previews/token/icon.svg"/></SVG>"#,
+                r#"<SCRIPT TYPE="text/plain" TYPE="module">import x from "/stay.js";</SCRIPT>"#,
+                r#"<SCRIPT TYPE="MODULE">import y from "/previews/token/go.js";</SCRIPT>"#,
+            )
+        );
+    }
+
+    #[test]
+    fn css_js_passthrough_comments_and_encodings_preserve_output() {
+        let plain_css = b"p{color:red}";
+        assert_eq!(body(Kind::Css, "text/css", plain_css, "/pub", "").unwrap(), plain_css);
+
+        let no_rewrite_js = b"// import \"/ignored.js\"\n/* import \"/also.js\" */\nconst x = 1;";
+        assert_eq!(body(Kind::Js, "text/javascript", no_rewrite_js, "/pub", "").unwrap(), no_rewrite_js);
+
+        let commented_js = b"// import \"/a.js\"\n/* import \"/b.js\" */\nimport x from \"/c.js\";";
+        assert_eq!(
+            body(Kind::Js, "text/javascript", commented_js, "/pub", "").unwrap(),
+            b"// import \"/a.js\"\n/* import \"/b.js\" */\nimport x from \"/pub/c.js\";"
+        );
+
+        let latin_ascii = b"p{color:blue}";
+        assert_eq!(body(Kind::Css, "text/css; charset=iso-8859-1", latin_ascii, "/pub", "").unwrap(), latin_ascii);
+
+        let utf8 = b"/old/path".to_vec();
+        assert_eq!(replace_prefix(utf8, "text/html; charset=utf-8", "/old", "/new").unwrap(), b"/new/path");
+
+        let latin1 = b"/old/\xe9".to_vec();
+        assert_eq!(replace_prefix(latin1, "text/css; charset=latin1", "/old", "/new").unwrap(), b"/new/\xe9");
+
+        let le_in: Vec<u8> = "p{background:url('/a.png')}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let le_expected: Vec<u8> =
+            "p{background:url('/pub/a.png')}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(body(Kind::Css, "text/css; charset=utf-16le", &le_in, "/pub", "").unwrap(), le_expected);
+
+        let be_in: Vec<u8> = "p{background:url('/a.png')}".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let be_expected: Vec<u8> =
+            "p{background:url('/pub/a.png')}".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(body(Kind::Css, "text/css; charset=utf-16be", &be_in, "/pub", "").unwrap(), be_expected);
+
+        let le_prefixed: Vec<u8> = "/old/x".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let le_replaced: Vec<u8> = "/new/x".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(replace_prefix(le_prefixed, "text/html; charset=utf-16le", "/old", "/new").unwrap(), le_replaced);
+
+        let be_prefixed: Vec<u8> = "/old/x".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let be_replaced: Vec<u8> = "/new/x".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(replace_prefix(be_prefixed, "text/html; charset=utf-16be", "/old", "/new").unwrap(), be_replaced);
     }
 }

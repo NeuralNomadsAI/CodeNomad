@@ -249,22 +249,6 @@ fn session_cookie_helper_validates_tokens_and_formats_uuid_v4() {
             http.cookies_for(&format!("http://127.0.0.1:{other_port}/sidecars/docs/"))
                 .is_empty()
         );
-        assert_eq!(
-            http.session_cookie(&format!("http://127.0.0.1:{port}/"), "codenomad_session_42")
-                .as_deref(),
-            Some("renewed_cookie_value_1234567890123456789012")
-        );
-        assert_eq!(
-            http.session_cookie(
-                &format!("http://127.0.0.1:{other_port}/"),
-                "codenomad_session_42"
-            ),
-            None
-        );
-        assert_eq!(
-            http.session_cookie("http://example.com:3000/", "codenomad_session_42"),
-            None
-        );
         let res = http
             .get(format!("http://127.0.0.1:{port}/api/meta"))
             .send()
@@ -603,6 +587,30 @@ fn session_parent_index_tracks_reparent_rename_remove_and_filter_snapshot() {
     assert!(http.session_parent_id("ws", "c1").is_none());
     assert!(!http.has_session_node("ws", "c1"));
     assert!(!http.has_interrupted_sessions("ws"));
+}
+
+#[cfg(test)]
+#[test]
+fn record_session_meta_with_times_preserves_and_backfills_created() {
+    let http = Http::new().unwrap();
+    http.record_session_meta_with_times("ws", [("s1".to_owned(), "/repo".to_owned(), 200, 100)]);
+    // A later update without `created` keeps the recorded creation timestamp.
+    http.record_session_meta("ws", [("s1".to_owned(), "/repo".to_owned(), 300)]);
+    let (_, _, meta) = http.project_session_filter_snapshot("ws");
+    assert_eq!(
+        meta.get("s1").map(|m| (m.updated, m.created)),
+        Some((300, 100))
+    );
+
+    // An older page carrying `created` backfills a missing creation timestamp without lowering `updated`.
+    http.record_session_meta("ws", [("s2".to_owned(), "/repo".to_owned(), 400)]);
+    http.record_session_meta_with_times("ws", [("s2".to_owned(), "/old".to_owned(), 250, 120)]);
+    let (_, _, meta) = http.project_session_filter_snapshot("ws");
+    assert_eq!(
+        meta.get("s2")
+            .map(|m| (m.directory.as_str(), m.updated, m.created)),
+        Some(("/repo", 400, 120))
+    );
 }
 
 #[cfg(test)]

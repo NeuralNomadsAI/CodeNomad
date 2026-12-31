@@ -157,7 +157,15 @@ impl FakeDiscordState {
             }
         })
         .await
-        .expect("timed out waiting for synthetic Discord send_message")
+        .unwrap_or_else(|_| {
+            panic!(
+                "timed out waiting for {expected} synthetic Discord messages: {} sent, {} ready, {} resumed, {} heartbeats",
+                self.sent.lock().unwrap().len(),
+                self.ready_count.load(Ordering::SeqCst),
+                self.resumed_count.load(Ordering::SeqCst),
+                self.heartbeat_count.load(Ordering::SeqCst),
+            )
+        })
     }
 
     pub(super) async fn wait_interaction_cb_count(&self, expected: usize) -> Vec<RecordedInteractionCb> {
@@ -264,7 +272,8 @@ fn extract_bot_token(headers: &HeaderMap) -> Option<&str> {
 
 async fn run_fake_gateway_conn(stream: tokio::net::TcpStream, dc: Arc<FakeDiscordState>) {
     let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { return };
-    let hello = json!({ "op": 10, "d": { "heartbeat_interval": 150 } });
+    // A missed ACK drops the connection, and this fake does not replay events on Resume.
+    let hello = json!({ "op": 10, "d": { "heartbeat_interval": 10_000 } });
     if ws.send(WsMessage::Text(hello.to_string().into())).await.is_err() {
         return;
     }

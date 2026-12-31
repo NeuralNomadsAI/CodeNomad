@@ -60,7 +60,7 @@
 
 - 远程控制保持开启，并随 CodeNomad 重新启动，直到你选择 **停止远程控制**。
 - 关闭远程浏览器不会有任何变化。关闭桌面窗口不会中断访问。
-- [完全退出](desktop.md#windows-tabs)或停止服务器会使其离线，直到下次启动。
+- [停止服务器](desktop.md#windows-tabs)会使其离线，直到下次启动。
 - 要在没有桌面应用时运行它，使用[独立服务器](server.md)。
 
 ## 可用与不可用的功能 {#remote-surface}
@@ -73,7 +73,7 @@
 | [网页预览](browser-sidecars.md#session-browser) | **网页预览** 开启时可用 |
 | [实时语音](voice.md#conversation) | 可用 |
 | [已保存的服务器](remote-access.md#saved-servers) | 主机允许时可用 |
-| **设置 → 信息** 中的 **重启服务器** 和 **停止服务器** | 可用。它们会断开所有设备。停止后，请在其电脑上重新启动 CodeNomad。 |
+| **设置 → 信息 → 故障排查** 中的 **重启服务器** 和 **停止服务器** | 可用。它们会断开所有设备。停止后，请在其电脑上重新启动 CodeNomad。 |
 | [SideCar](browser-sidecars.md#register-sidecar) 页面 | 远程控制下不可用。通过直接 HTTPS 配对的浏览器在开启 **通过 HTTPS 打开 SideCars** 后可用。 |
 | 远程控制、配对链接、撤销设备、修改密码 | 可以。通过自身使用的隧道停止远程控制，或撤销此设备后，它将无法再访问。 |
 
@@ -104,7 +104,7 @@ codenomad-rs serve --remote-control
 
 ## 管理员策略 {#administrator-policy}
 
-要在某台电脑上禁止远程控制，为整台机器设置 `CODENOMAD_REMOTE_CONTROL=disabled`，然后[完全退出](desktop.md#windows-tabs)并重启。这也会阻止直接 HTTPS 的配对和已配对设备。设置中显示 **已被管理员禁用**，你仍可撤销设备。
+要在某台电脑上禁止远程控制，为整台机器设置 `CODENOMAD_REMOTE_CONTROL=disabled`，然后重启 CodeNomad（桌面端请选择 **设置 → 信息 → 故障排查 → 停止服务器**，退出后重新打开）。这也会阻止直接 HTTPS 的配对和已配对设备。设置中显示 **已被管理员禁用**，你仍可撤销设备。
 
 未设置或空值不起作用。除 `disabled` 之外的任何其他值（忽略大小写和首尾空格）都会导致服务器无法启动。
 

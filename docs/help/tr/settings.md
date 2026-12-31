@@ -25,7 +25,7 @@ Değişikliklerin çoğu hemen uygulanır. Özel renkler, yazı tipleri, ses sa�
 | **SideCars** | Sekmede açılan kendi web araçlarınız | [SideCars](browser-sidecars.md#register-sidecar) |
 | **Yapılandırma Dosyaları** | OpenCode'un genel yapılandırma dosyaları | [Yapılandırma dosyaları](opencode.md#configuration-files) |
 | **Gelişmiş** | Daha az kullanılan seçenekler ve ortam değişkenleri | [Gelişmiş](#advanced) |
-| **Bilgi** | Sürüm, güncellemeler, tanılama ve destek | [Güncellemeler](updates.md), [hata bildirme](support.md#report-a-bug) |
+| **Bilgi** | Sürüm, güncellemeler, tanılama, sunucuyu yeniden başlatma ve destek | [Güncellemeler](updates.md), [hata bildirme](support.md#report-a-bug) |
 
 ### Ayrıntılar ve sınırlar {#settings-scope}
 
@@ -47,7 +47,7 @@ Web uygulaması, siz bir dil seçene kadar tarayıcının dilini izler. Adresine
 
 **Genel → CodeNomad çalışırken bilgisayarı uyanık tut** masaüstü uygulamasında bulunur ve varsayılan olarak kapalıdır.
 
-- Açık: tüm pencereler kapalı olsa bile, siz tamamen çıkana kadar CodeNomad sunucusu çalışırken bilgisayar uykuya geçmez.
+- Açık: tüm pencereler kapalı olsa bile, CodeNomad sunucusu çalışırken bilgisayar uykuya geçmez.
 - Kapalı: yalnızca bir konuşma, Görev veya arka plan kabuğu çalışırken uyanık kalır.
 
 Ekran yine de kapanabilir.
@@ -82,7 +82,7 @@ Bellek, ajanların yararlı bilgileri ve tercihleri bir konuşmadan diğerine ta
 
 Yan panelleri başlığın köşelerindeki **Sol panel** ve **Sağ panel** ile gösterip gizleyin, boyutlandırmak için panelin iç kenarını sürükleyin. Dar bir pencerede panel konuşmanın üzerinde açılır.
 
-**Sağ paneli özelleştir**, sekmeleri ve **Durum** bölümlerini seçer. Sıralamak için sekmeleri sürükleyin (dokunmatik ekranda hepsi sığmıyorsa önce sekmeyi basılı tutun), bir bölümü tutamacından sürükleyip taşıyın ve yerleşik düzeni geri yüklemek için **Sıfırla** seçeneğini kullanın.
+**Sağ paneli özelleştir**, sekmeleri ve **Durum** bölümlerini seçer. Sıralamak için sekmeleri sürükleyin (dokunmatik ekranda hepsi sığmıyorsa önce sekmeyi basılı tutun), bir bölümü tutamacından sürükleyip taşıyın ve yerleşik düzeni geri yüklemek için **Sıfırla** seçeneğini kullanın. Yeni proje sekmeleri ilk görünür sekmede açılır (varsayılan olarak **Durum**).
 
 - Bir bölümü gizlemek hizmetini kapatmaz veya izinlerini geri almaz.
 - **Görevler** onay kutusu [Görevleri de kapatır](missions.md#activation); bir uzantının onay kutusu ise [kodunu tüm projelerde çalıştırır](extensions.md#activate-scope).
@@ -107,14 +107,14 @@ Konuşmadaki **Mesaj içeriği**, [ne kadar ayrıntı göreceğinizi](history.md
 
 | Varsayılan olarak | Göründüğü yer |
 | --- | --- |
-| **Bir oturum yanıtınızı bekliyor**, **Bir oturum tamamlandı** | Sistem |
+| **Bir oturum yanıtınızı bekliyor**, **Bir oturum tamamlandı**, **Doğrudan mesajlar** | Sistem |
 | **Güncellemeler** | Ekranda, Geçmiş ve Sistem |
 | **Git ve dosyalar**, **Projeler ve sekmeler**, **OpenCode ve eklenti mesajları** | Ekranda ve Geçmiş |
 | Diğerleri | Ekranda |
 
 - İlk iki olay alt ajanları değil, ana konuşmaları ilgilendirir. Kendiniz durdurduğunuz bir konuşma bildirilmez.
 - Sistem bildirimleri izninizi gerektirir; **İzin iste** yeniden sorar. CodeNomad odakta değilken, **Uygulama odaktayken bildir** açıksa her zaman görünür.
-- Android uygulamasında sistem bildirimi yoktur.
+- Android ve iOS uygulamaları bağlıyken sistem bildirimi gösterir; bir doğrudan mesaj uyarısına dokunmak o konuyu kendi sunucusunda açar. Uygulama askıdayken yalnızca tarayıcıdaki veya ana ekrandaki web uygulamasındaki [**Anlık bildirimler**](#notification-details) ulaşır.
 
 ### Telefon uyarıları ve uygulama simgesi {#notification-details}
 

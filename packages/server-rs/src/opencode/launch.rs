@@ -58,6 +58,7 @@ fn is_daemon_excluded(key: &str) -> bool {
 }
 
 /// `daemonProcessEnvironment` without configured overrides.
+#[cfg(test)]
 pub fn daemon_environment() -> Vec<(String, String)> {
     daemon_environment_with_overrides(None).expect("host environment without overrides is always valid")
 }

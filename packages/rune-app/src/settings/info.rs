@@ -2,7 +2,10 @@ use super::{ExternalLink, Preferences};
 use crate::{platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, TryRecvError, bounded,
-    settings::{info::metadata, server_admin::INSTALL_TIMEOUT},
+    settings::{
+        info::{metadata, metadata_across_restart},
+        server_admin::{self as server_admin_client, INSTALL_TIMEOUT},
+    },
 };
 use rune::{El, Waker};
 #[cfg(any(target_arch = "wasm32", mobile, test))]
@@ -34,32 +37,48 @@ fn read_meta(
     wake: &Waker,
     restarting: bool,
     expected: Option<String>,
-) -> (Sender<()>, Receiver<Option<Value>>) {
+    restart_start_id: Option<Value>,
+) -> (Sender<()>, Receiver<Result<Value, &'static str>>) {
     let (cancel, cancelled) = bounded(1);
     let (out, reply) = bounded(1);
     let (backend, wake) = (backend.clone(), wake.clone());
     platform::spawn(async move {
         let read = async {
+            if restarting
+                && expected.is_none()
+                && let Some(before) = restart_start_id.as_ref()
+            {
+                return server_admin_client::wait_for_restart(&backend, before)
+                    .await
+                    .map_err(|lost| {
+                        if lost {
+                            "remoteBrowse.unreachable"
+                        } else {
+                            "settings.info.actions.failed"
+                        }
+                    });
+            }
             let mut delay = 2;
             let mut unchanged = std::time::Duration::ZERO;
             loop {
-                let value = metadata(&backend).await.ok();
                 if !restarting {
-                    return value;
+                    return metadata(&backend)
+                        .await
+                        .map_err(|_| "settings.info.connectivity.loadFailed");
                 }
-                if let Some(meta) = value {
+                if let Ok(meta) = metadata_across_restart(&backend).await {
                     if expected
                         .as_ref()
                         .is_none_or(|version| meta["serverVersion"] == *version)
                     {
-                        return Some(meta);
+                        return Ok(meta);
                     }
                     // A lost receipt can precede a long download. Only count answers
                     // from an idle host before offering a manual retry.
                     if meta["updateInProgress"] == true {
                         unchanged = std::time::Duration::ZERO;
                     } else if unchanged >= INSTALL_TIMEOUT {
-                        return None;
+                        return Err("settings.info.connectivity.loadFailed");
                     } else {
                         unchanged += std::time::Duration::from_secs(delay);
                     }
@@ -83,7 +102,7 @@ fn read_meta(
 pub(super) struct Info {
     owner: Option<String>,
     value: Option<Value>,
-    flight: Option<(Sender<()>, Receiver<Option<Value>>)>,
+    flight: Option<(Sender<()>, Receiver<Result<Value, &'static str>>)>,
     failed: bool,
     refresh: bool,
     feed_unconfirmed: bool,
@@ -184,13 +203,17 @@ impl Info {
         if let Some((_, reply)) = &self.flight
             && let result @ (Ok(_) | Err(TryRecvError::Closed)) = reply.try_recv()
         {
-            let value = result.ok().flatten();
+            let outcome = result.unwrap_or(Err("settings.info.connectivity.loadFailed"));
             self.flight = None;
-            self.failed = value.is_none();
+            self.failed = matches!(
+                outcome,
+                Err("settings.info.connectivity.loadFailed" | "remoteBrowse.unreachable")
+            );
             if self.server_admin.is_local() {
-                self.server_admin.metadata_finished(value.is_some());
+                self.server_admin
+                    .metadata_finished(outcome.as_ref().err().copied());
             }
-            if let Some(value) = value {
+            if let Ok(value) = outcome {
                 self.feed_unconfirmed = !has_reported_feed(&value)
                     && (value.get("updateFeed").is_some()
                         || self.feed_unconfirmed
@@ -222,6 +245,7 @@ impl Info {
                 wake,
                 restarting,
                 self.server_admin.expected_version.clone(),
+                self.server_admin.restart_start_id.clone(),
             ));
             changed = true;
         }

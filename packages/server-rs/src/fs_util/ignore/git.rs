@@ -8,12 +8,8 @@ const MAX_GIT_POINTER_BYTES: u64 = 4096;
 
 #[cfg(windows)]
 fn is_windows_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
-    let numbered = |prefix: &str| {
-        stem.strip_prefix(prefix)
-            .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
-    };
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    crate::fs_util::is_windows_device_stem(stem)
 }
 
 pub(super) fn is_safe_git_pointer(raw: &str, resolved: &Path) -> bool {

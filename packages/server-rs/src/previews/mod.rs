@@ -6,10 +6,7 @@ mod proxy;
 mod remote;
 mod rewrite;
 
-use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use axum::{
     Json, Router,
@@ -232,20 +229,33 @@ fn device_allowed(app: &crate::App) -> bool {
 fn invalid_target(message: &str) -> Error {
     error(Status::BAD_REQUEST, message)
 }
+fn has_uri_scheme(input: &str) -> bool {
+    let Some((scheme, _)) = input.split_once(':') else { return false };
+    let bytes = scheme.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
+}
+
 fn target(input: &str) -> Result<Url, Error> {
-    static SCHEME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)^[a-z][a-z0-9+.-]*:").unwrap());
-    let lower = input.to_ascii_lowercase();
-    let http = lower.starts_with("http://") || lower.starts_with("https://");
-    let implicit = Url::parse(&format!("http://{input}")).ok();
-    let loopback = implicit
-        .as_ref()
-        .and_then(Url::host_str)
-        .is_some_and(|h| matches!(h, "localhost" | "0.0.0.0" | "::1") || h == "127" || h.starts_with("127."));
-    if SCHEME.is_match(input) && !http && !loopback {
-        return Err(invalid_target("Preview URL must use HTTP or HTTPS"));
-    }
-    let input = if http { input.to_owned() } else { format!("{}://{input}", if loopback { "http" } else { "https" }) };
-    let url = Url::parse(&input).map_err(|_| invalid_target("Invalid URL"))?;
+    let http = input.as_bytes().get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+        || input.as_bytes().get(..8).is_some_and(|p| p.eq_ignore_ascii_case(b"https://"));
+    let url = if http {
+        Url::parse(input).map_err(|_| invalid_target("Invalid URL"))?
+    } else {
+        let implicit = Url::parse(&format!("http://{input}")).ok();
+        let loopback = implicit
+            .as_ref()
+            .and_then(Url::host_str)
+            .is_some_and(|h| matches!(h, "localhost" | "0.0.0.0" | "::1") || h == "127" || h.starts_with("127."));
+        if has_uri_scheme(input) && !loopback {
+            return Err(invalid_target("Preview URL must use HTTP or HTTPS"));
+        }
+        if loopback && let Some(url) = implicit {
+            url
+        } else {
+            Url::parse(&format!("https://{input}")).map_err(|_| invalid_target("Invalid URL"))?
+        }
+    };
     if !matches!(url.scheme(), "http" | "https") {
         return Err(invalid_target("Preview URL must use HTTP or HTTPS"));
     }
@@ -563,8 +573,11 @@ mod tests {
     #[test]
     fn preview_targets_are_http_and_credential_free() {
         assert_eq!(target("localhost:3000/app?q=yes").unwrap().as_str(), "http://localhost:3000/app?q=yes");
+        assert_eq!(target("127.0.0.1:8080/x").unwrap().as_str(), "http://127.0.0.1:8080/x");
+        assert_eq!(target("HTTP://localhost:3000").unwrap().as_str(), "http://localhost:3000/");
+        assert_eq!(target("HTTPS://example.test/path").unwrap().as_str(), "https://example.test/path");
         assert_eq!(target("example.test/game").unwrap().as_str(), "https://example.test/game");
-        for bad in ["https://user:pass@example.test", "file:///C:/foo", "javascript:alert(1)"] {
+        for bad in ["https://user:pass@example.test", "file:///C:/foo", "javascript:alert(1)", "custom+v1.0-x:foo"] {
             assert!(target(bad).is_err());
         }
     }

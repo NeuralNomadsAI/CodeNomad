@@ -137,6 +137,76 @@ async fn stable_check_uses_free_redirect_and_probe_with_zero_api_requests() {
 }
 
 #[tokio::test]
+async fn stable_free_redirect_gates_preview_by_last_modified() {
+    let (kp, key_id, pub_b64) = test_keypair();
+    let root = crate::shared::test_dir("upgrade-free-preview-gate");
+    fs::create_dir_all(&root).unwrap();
+    let exe_path = root.join(if cfg!(windows) { "codenomad-rs.exe" } else { "codenomad-rs" });
+    fs::write(&exe_path, b"old").unwrap();
+    let target = current_server_target().unwrap_or("linux-x86_64-server");
+
+    for (current, last_modified, expect_offer, expect_api) in [
+        ("2.1.2-dev-20261230-114307-6c49e3dc", Some("Sat, 26 Dec 2026 14:00:53 GMT"), false, false),
+        ("2.1.2-dev-20261225-000000-6c49e3dc", Some("Sat, 26 Dec 2026 14:00:53 GMT"), true, false),
+        ("2.1.2-dev-20261225-000000-6c49e3dc", None, true, true),
+        ("2.1.2-dev-20261230-114307-6c49e3dc", None, false, true),
+    ] {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (manifest_bytes, manifest_sig) = signed_manifest(&base, target, &kp, key_id, "2.1.2");
+        let releases_json =
+            serde_json::to_vec(&json!([stable_release("2.1.2", "2026-12-26T14:01:25Z", true)])).unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let path = read_request_path(&mut sock).await;
+                let reply = if path.starts_with("/repos/") {
+                    hits_srv.fetch_add(1, Ordering::SeqCst);
+                    if path.contains("/releases?per_page=100") { ok_reply(&releases_json) } else { not_found_reply() }
+                } else if path == "/NeuralNomadsAI/CodeNomad/releases/latest" {
+                    redirect_reply("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2")
+                } else if path.starts_with("/NeuralNomadsAI/CodeNomad/releases/tag/") {
+                    ok_reply(b"")
+                } else if path.ends_with("/v2.1.2/latest-rune.json") {
+                    match last_modified {
+                        Some(lm) => {
+                            let mut reply = format!(
+                                "HTTP/1.1 200 OK\r\nlast-modified: {lm}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                                manifest_bytes.len()
+                            )
+                            .into_bytes();
+                            reply.extend_from_slice(&manifest_bytes);
+                            reply
+                        }
+                        None => ok_reply(&manifest_bytes),
+                    }
+                } else if path.ends_with("/v2.1.2/latest-rune.json.sig") {
+                    ok_reply(manifest_sig.as_bytes())
+                } else {
+                    not_found_reply()
+                };
+                let _ = sock.write_all(&reply).await;
+            }
+        });
+        let mut ctx = free_ctx(&base, &exe_path, &pub_b64, target);
+        ctx.current_version = current.into();
+        let outcome = run(&ctx).await.unwrap();
+        server.abort();
+        if expect_offer {
+            assert_eq!(
+                outcome,
+                Outcome::Available { current: current.into(), next: "2.1.2".into(), tag: "v2.1.2".into() }
+            );
+        } else {
+            assert_eq!(outcome, Outcome::UpToDate(current.into()));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst) > 0, expect_api, "{current} / {last_modified:?}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn stable_free_redirect_to_unexpected_host_falls_back_to_api_walk() {
     let (kp, key_id, pub_b64) = test_keypair();
     let root = crate::shared::test_dir("upgrade-free-evil-redirect");

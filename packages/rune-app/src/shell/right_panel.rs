@@ -15,21 +15,63 @@ use rune_theme_codenomad::{layout::Layout, shell, status_panel};
 use super::right_panel_customize;
 use sections::{customizable_section_ids, status_sections};
 
+/// Resolves which core right-panel tab is active: the saved tab if visible, else the first visible tab.
+pub(crate) fn resolve_active_tab(
+    saved: Option<RightPanelTab>,
+    mission_supported: bool,
+) -> RightPanelTab {
+    let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
+    if mission_supported {
+        available_tabs.push(RightPanelTab::Missions);
+    }
+    let visible_tabs = right_panel_customize::current().ordered_visible_tabs(&available_tabs);
+    match saved {
+        Some(chosen) if visible_tabs.contains(&chosen) => chosen,
+        _ => visible_tabs
+            .first()
+            .copied()
+            .unwrap_or(RightPanelTab::Status),
+    }
+}
+
 /// The tab the right panel shows: the saved one, else the first visible one.
 pub(crate) fn effective_active_tab(s: &State) -> RightPanelTab {
+    if s.workspace.is_none() {
+        return RightPanelTab::Status;
+    }
+    resolve_active_tab(
+        workspace::saved_right_panel_tab(s),
+        workspace::mission_supported(s),
+    )
+}
+
+/// Activates an enabled running docked extension on a new project tab when it sits first
+/// in the right-panel tab order and no core tab has been saved yet.
+pub(super) fn sync_default_script(s: &mut State) {
+    if s.workspace.is_none()
+        || workspace::saved_right_panel_tab(s).is_some()
+        || s.panel_scripts.active.is_some()
+    {
+        return;
+    }
+    let config = right_panel_customize::current();
     let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
     if workspace::mission_supported(s) {
         available_tabs.push(RightPanelTab::Missions);
     }
-    let visible_tabs = right_panel_customize::current().ordered_visible_tabs(&available_tabs);
-    let chosen = workspace::right_panel_tab(s);
-    if visible_tabs.contains(&chosen) {
-        chosen
-    } else {
-        visible_tabs
-            .first()
-            .copied()
-            .unwrap_or(RightPanelTab::Status)
+    let visible_tabs = config.ordered_visible_tabs(&available_tabs);
+    let raw_entries: Vec<(String, Option<String>)> = visible_tabs
+        .into_iter()
+        .map(|tab| (right_panel_customize::tab_id(tab).to_owned(), None))
+        .chain(
+            s.panel_scripts
+                .enabled()
+                .filter(|package| s.panel_scripts.can_activate_default(&package.id))
+                .map(|package| (package.id.clone(), Some(package.id.clone()))),
+        )
+        .collect();
+    if let Some((_, Some(script_id))) = config.order_tab_entries(raw_entries).into_iter().next() {
+        s.panel_scripts.active = Some(script_id);
     }
 }
 
@@ -40,15 +82,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         available_tabs.push(RightPanelTab::Missions);
     }
     let visible_tabs = config.ordered_visible_tabs(&available_tabs);
-    let chosen = workspace::right_panel_tab(s);
-    let active_tab = if visible_tabs.contains(&chosen) {
-        chosen
-    } else {
-        visible_tabs
-            .first()
-            .copied()
-            .unwrap_or(RightPanelTab::Status)
-    };
+    let active_tab = effective_active_tab(s);
 
     let raw_entries: Vec<(String, (String, TabEntry))> = {
         let core = visible_tabs.iter().copied().map(|tab| {

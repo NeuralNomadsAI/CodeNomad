@@ -234,8 +234,8 @@ pub struct PairingChallengeInfo {
 /// Extracts `<CODE>` from `pair <CODE>` or `/pair <CODE>` (case-insensitive).
 pub fn parse_pairing_command(text: &str) -> Option<String> {
     let mut parts = text.trim().split_whitespace();
-    let verb = parts.next()?.to_ascii_lowercase();
-    if !matches!(verb.as_str(), "pair" | "/pair") {
+    let verb = parts.next()?;
+    if !verb.eq_ignore_ascii_case("pair") && !verb.eq_ignore_ascii_case("/pair") {
         return None;
     }
     let rest: Vec<&str> = parts.collect();
@@ -256,7 +256,8 @@ pub fn parse_raw_pairing_code(text: &str) -> Option<String> {
 
 /// Returns true when the text is an explicit `unpair` or `/unpair` command.
 pub fn is_unpair_command(text: &str) -> bool {
-    matches!(text.trim().to_ascii_lowercase().as_str(), "unpair" | "/unpair")
+    let trimmed = text.trim();
+    trimmed.eq_ignore_ascii_case("unpair") || trimmed.eq_ignore_ascii_case("/unpair")
 }
 
 /// Returns true when the text is a `/threads` inspection command.

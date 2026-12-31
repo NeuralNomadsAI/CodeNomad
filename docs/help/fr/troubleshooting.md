@@ -26,7 +26,7 @@ Sous Windows, CodeNomad ne peut pas lancer un OpenCode installé dans WSL : [fai
 
 ## Git est absent {#git-and-workspaces}
 
-**Git n’est pas disponible pour CodeNomad.** [Installez Git](install.md#requirements) sur l’ordinateur qui contient vos dossiers, puis choisissez **Fichier → Quitter complètement** et rouvrez CodeNomad. Un Git installé seulement dans WSL ne compte pas pour Windows.
+**Git n’est pas disponible pour CodeNomad.** [Installez Git](install.md#requirements) sur l’ordinateur qui contient vos dossiers. Sous Windows, choisissez ensuite **Paramètres → Info → Dépannage → Redémarrer le serveur**. Un Git installé seulement dans WSL ne compte pas pour Windows.
 
 **Ce dossier n’est pas un dépôt Git.** Choisissez [**Initialiser Git**](files.md#initialize-git) si vous voulez des worktrees, des changements et des commits. Les conversations fonctionnent sans.
 
@@ -37,7 +37,7 @@ Si un worktree ne peut pas s’ouvrir, ouvrez directement son dossier. Ne forcez
 | Ce que vous voyez | Ce qu’il faut faire |
 | --- | --- |
 | **Connexion impossible · Vérifiez l’adresse et le mot de passe** | Vérifiez l’adresse et le mot de passe du serveur, et qu’il est en marche. |
-| **Connexion au serveur de cet ordinateur impossible · Choisissez Fichier → Quitter complètement, puis relancez CodeNomad** | Faites ce qu’il indique. Le démarrage suivant peut prendre jusqu’à une minute. Si le message revient, redémarrez l’ordinateur. |
+| **Connexion au serveur de cet ordinateur impossible** | Choisissez **Réessayer**. Le démarrage suivant peut prendre jusqu’à une minute. Si le message revient, redémarrez l’ordinateur. |
 | **Se reconnecter à CodeNomad** | Saisissez le nom d’utilisateur et le mot de passe, puis **Se connecter**. Laissez la page ouverte pour garder vos brouillons. |
 | **Appairer à nouveau cet appareil** | Voir [l’appairage](#pairing). |
 | **Instance déconnectée** | Choisissez **Fermer l’onglet**, vérifiez le serveur, puis rouvrez le dossier. |

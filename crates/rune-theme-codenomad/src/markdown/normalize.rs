@@ -26,6 +26,51 @@ pub(super) fn push_escaped_markdown(out: &mut String, text: &str) {
     }
 }
 
+/// Escapes inline text for Markdown without stripping characters, collapsing whitespace and
+/// control characters to single spaces and stopping before `max_units` UTF-16 code units.
+pub fn escape_inline(text: &str, max_units: usize) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(text.len().min(max_units));
+    let mut units = 0usize;
+    let mut pending_space = false;
+    let mut entity = String::new();
+    for c in text.chars() {
+        if c.is_control() || c.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        let sep = usize::from(pending_space);
+        if c.is_ascii_punctuation() {
+            entity.clear();
+            let _ = write!(entity, "&#{};", c as u32);
+            let add = sep.saturating_add(entity.len());
+            if units.saturating_add(add) > max_units {
+                break;
+            }
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push_str(&entity);
+            units = units.saturating_add(add);
+        } else {
+            let add = sep.saturating_add(c.len_utf16());
+            if units.saturating_add(add) > max_units {
+                break;
+            }
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(c);
+            units = units.saturating_add(add);
+        }
+    }
+    out
+}
+
 pub(super) fn push_escaped_image_fallback(out: &mut String, text: &str) {
     if text.is_empty() {
         return;
@@ -384,6 +429,19 @@ mod tests {
         search::{prose_ranges, prose_ranges_with_images},
     };
     use rune_kit::markdown::{Block, parse};
+
+    #[test]
+    fn escape_inline_preserves_punctuation_and_bounds_without_splitting_entities() {
+        let sample = "**/*.rs foo.*bar ls *.log apply_patch pkg/__init__.py `x`";
+        let escaped = escape_inline(sample, 4096);
+        assert_eq!(crate::markdown::plain_text(&escaped, false), sample);
+        assert_eq!(escape_inline("  a\n\tb  ", 4096), "a b");
+        let tight = escape_inline("a*b*c", 10);
+        assert!(tight.encode_utf16().count() <= 10);
+        assert_eq!(tight, "a&#42;b");
+        assert_eq!(crate::markdown::plain_text(&tight, false), "a*b");
+        assert_eq!(escape_inline("a*b", 4), "a");
+    }
 
     #[test]
     fn literal_breaks_with_images_strips_only_selected_images_and_escapes_alt_text() {

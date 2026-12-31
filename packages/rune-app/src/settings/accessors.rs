@@ -102,6 +102,10 @@ pub(crate) fn show_timeline(s: &State) -> bool {
     s.settings.shared.borrow().show_timeline()
 }
 
+pub(crate) fn timeline_mask(s: &State) -> u32 {
+    s.settings.shared.borrow().timeline_mask()
+}
+
 pub(crate) fn scroll_controls_in_timeline_corner(s: &State) -> bool {
     s.settings
         .shared
@@ -336,6 +340,19 @@ pub(crate) fn refresh(s: &State) {
 
 pub(crate) fn queues_follow_ups(s: &State) -> bool {
     s.settings.shared.borrow().queues_follow_ups()
+}
+
+pub(crate) fn session_sort(s: &State) -> &'static str {
+    match s.settings.shared.borrow().session_sort() {
+        Some("created") => "created",
+        Some("name") => "name",
+        Some("worktree") => "worktree",
+        _ => "activity",
+    }
+}
+
+pub(crate) fn set_session_sort(s: &mut State, sort: &'static str) {
+    s.settings.shared.borrow_mut().set_session_sort(sort);
 }
 
 pub(crate) fn auto_expand_active_subsessions(s: &State) -> bool {

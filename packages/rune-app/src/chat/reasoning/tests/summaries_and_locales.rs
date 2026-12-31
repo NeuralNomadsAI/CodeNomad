@@ -89,6 +89,11 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
     assert!(rt.find("toggle-reasoning-single:0").is_some());
     assert!(rt.find("toggle-card-reasoning-single:0").is_none());
     assert!(tree.contains("Title only") && tree.contains("2s"));
+    let single_toggle = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("toggle-reasoning-single:0"))
+        .unwrap();
     let only_toggle = rt
         .elements()
         .into_iter()
@@ -96,6 +101,29 @@ fn standalone_and_title_only_reasoning_cards_match_solid_summary_rules() {
         .unwrap();
     assert!(!only_toggle.focusable);
     assert_eq!(only_toggle.expanded, Some(false));
+    let [x, y, w, h] = only_toggle.rect;
+    assert!(!rt.elements().iter().any(|el| {
+        el.key.as_deref() == Some("disclosure-chevron")
+            && (x..x + w).contains(&el.rect[0])
+            && (y..y + h).contains(&el.rect[1])
+    }));
+    let [sx, sy, sw, sh] = single_toggle.rect;
+    let label_x = |rect: [f32; 4]| {
+        rt.elements()
+            .into_iter()
+            .filter(|el| {
+                el.text.as_deref() == Some("Thinking")
+                    && (rect[0]..rect[0] + rect[2]).contains(&el.rect[0])
+                    && (rect[1]..rect[1] + rect[3]).contains(&el.rect[1])
+            })
+            .map(|el| el.rect[0])
+            .next()
+            .unwrap()
+    };
+    assert!(
+        (label_x([x, y, w, h]) - label_x([sx, sy, sw, sh])).abs() < 0.5,
+        "title-only Thinking row must align with expandable Thinking row via spacer"
+    );
     assert!(tree.contains("\"disabled\""));
 }
 
@@ -137,7 +165,7 @@ fn tr26_reasoning_header_omits_duplicate_prefix_on_fallback_and_keeps_distinct_t
     let rt = render_locale("fr", vec![fallback_single]);
     let tree = rt.accessibility_json().to_string();
     assert!(
-        tree.contains("\"Réflexions\"") && tree.contains("\"3s\""),
+        tree.contains("\"Réflexions\"") && tree.contains("\"· 3s\""),
         "FR fallback single reasoning must show Réflexions + 3s: {tree}"
     );
     assert!(
@@ -160,7 +188,7 @@ fn tr26_reasoning_header_omits_duplicate_prefix_on_fallback_and_keeps_distinct_t
         let rt = render_locale("fr", vec![generic_bold]);
         let tree = rt.accessibility_json().to_string();
         assert!(
-            tree.contains("\"Réflexions\"") && tree.contains("\"3s\""),
+            tree.contains("\"Réflexions\"") && tree.contains("\"· 3s\""),
             "FR generic bold title {heading} must collapse to Réflexions + 3s: {tree}"
         );
         assert!(
@@ -185,7 +213,7 @@ fn tr26_reasoning_header_omits_duplicate_prefix_on_fallback_and_keeps_distinct_t
     assert!(
         tree.contains("\"Réflexion\"")
             && tree.contains("\"Inspecting state\"")
-            && tree.contains("\"3s\""),
+            && tree.contains("\"· 3s\""),
         "FR distinct reasoning title must keep prefix + title + duration: {tree}"
     );
     let rt_en = render_locale("en", vec![distinct_single]);
@@ -193,12 +221,12 @@ fn tr26_reasoning_header_omits_duplicate_prefix_on_fallback_and_keeps_distinct_t
     assert!(
         tree_en.contains("\"Thinking\"")
             && tree_en.contains("\"Inspecting state\"")
-            && tree_en.contains("\"3s\""),
+            && tree_en.contains("\"· 3s\""),
         "EN distinct reasoning card must keep Legacy Thinking + title + duration: {tree_en}"
     );
 
     // 4. Multi-step completed reasoning group without extracted title (FR):
-    //    "Réflexions · 2 étapes · 3s" without duplicate "Réflexion" prefix.
+    //    "Réflexions · 3s · 2 étapes" without duplicate "Réflexion" prefix.
     let fallback_group = crate::history::decode_message(&json!({
         "id": "m_group",
         "type": "assistant",
@@ -279,7 +307,7 @@ fn tr26_multi_step_reasoning_group_uses_plural_fallback_across_all_locales() {
                 tree.contains(&format!("\"{plural}\""))
                     && tree.contains(steps_two)
                     && tree.contains(&expected_duration),
-                "locale {loc} ({label}) multi-step reasoning group must show {plural} · {steps_two} · {expected_duration}: {tree}"
+                "locale {loc} ({label}) multi-step reasoning group must show {plural} · {expected_duration} · {steps_two}: {tree}"
             );
             if let Some(singular) = singular {
                 assert!(

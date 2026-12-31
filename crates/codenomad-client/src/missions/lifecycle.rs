@@ -52,7 +52,7 @@ impl LifecycleRequest {
 }
 
 pub(super) fn request_id_valid(id: &str) -> bool {
-    !id.is_empty() && id == id.trim() && id.encode_utf16().count() <= 128
+    !id.is_empty() && id == id.trim() && crate::within_utf16_units(id, 128)
 }
 
 pub fn request_id() -> Result<String> {
@@ -174,7 +174,7 @@ impl Backend {
         request.validate()?;
         if !valid_id(&self.workspace)
             || !panel_id(&target.mission)
-            || target.mission.encode_utf16().count() > 100
+            || !crate::within_utf16_units(&target.mission, 100)
         {
             return Err("invalid Mission control target".into());
         }

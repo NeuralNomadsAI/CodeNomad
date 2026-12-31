@@ -355,7 +355,7 @@ fn attachment_rank(workspace: &Workspace, id: &str) -> (u8, bool) {
 fn add_draft(workspace: &mut Workspace, id: &str, value: Option<&Value>) -> Option<()> {
     if let Some(text) = value.and_then(Value::as_str)
         && draft_id(id)
-        && text.encode_utf16().nth(MAX_DRAFT).is_none()
+        && codenomad_client::within_utf16_units(text, MAX_DRAFT)
     {
         if workspace.drafts.len() >= MAX_DRAFTS {
             return None;

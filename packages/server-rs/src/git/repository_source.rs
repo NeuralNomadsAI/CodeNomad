@@ -25,7 +25,7 @@ pub(super) async fn read(
 ) -> Result<Json<Value>, Error> {
     let invalid = || error(Status::BAD_REQUEST, "Invalid repository directory");
     let Query(Source { directory }) = query.map_err(|_| invalid())?;
-    if !(1..=4096).contains(&directory.encode_utf16().count()) {
+    if directory.is_empty() || (directory.len() > 4096 && directory.encode_utf16().count() > 4096) {
         return Err(invalid());
     }
     let workspace = app.workspace(&id)?;
@@ -109,6 +109,37 @@ async fn read_git(directory: &DiskPath, args: &[&str]) -> Option<String> {
     super::run(directory, args, 128 * 1024).await.ok()?.ok().ok().map(|o| o.text())
 }
 
+fn parse_scp(raw: &str) -> Option<(&str, &str)> {
+    fn match_tail(rest: &str) -> Option<(&str, &str)> {
+        let (host, path) = rest.split_once(':')?;
+        (!host.is_empty()
+            && !path.is_empty()
+            && !path.contains('\n')
+            && !host.chars().any(|c| c == '/' || c.is_whitespace()))
+        .then_some((host, path))
+    }
+    if let Some((user, rest)) = raw.split_once('@')
+        && !user.is_empty()
+        && !user.chars().any(|c| c == '/' || c.is_whitespace())
+        && let Some(matched) = match_tail(rest)
+    {
+        return Some(matched);
+    }
+    match_tail(raw)
+}
+
+fn is_dns_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.split('.').all(|label| {
+            let bytes = label.as_bytes();
+            let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+            !bytes.is_empty()
+                && is_alnum(bytes[0])
+                && is_alnum(bytes[bytes.len() - 1])
+                && bytes.iter().all(|&b| is_alnum(b) || b == b'-')
+        })
+}
+
 fn parse(raw: &str) -> Option<(String, String)> {
     let raw = crate::shared::js_trim(raw);
     let (host, path) = if let Some((scheme, _)) = raw.split_once("://")
@@ -123,10 +154,7 @@ fn parse(raw: &str) -> Option<(String, String)> {
         }
         (host, percent_encoding::percent_decode_str(u.path()).decode_utf8().ok()?.into_owned())
     } else {
-        static SCP: LazyLock<regex::Regex> =
-            LazyLock::new(|| regex::Regex::new(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$").unwrap());
-        let scp = SCP.captures(raw)?;
-        let (host, path) = (&scp[1], &scp[2]);
+        let (host, path) = parse_scp(raw)?;
         if host.len() == 1 && host.as_bytes()[0].is_ascii_alphabetic() || path.starts_with('/') {
             return None;
         }
@@ -135,10 +163,7 @@ fn parse(raw: &str) -> Option<(String, String)> {
     // Reparse as a web authority to validate the address without accepting userinfo or URL delimiters.
     let web = Url::parse(&format!("https://{host}/")).ok()?;
     let bare = web.host_str()?;
-    static DNS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$").unwrap()
-    });
-    if !(bare.starts_with('[') || DNS.is_match(bare))
+    if !(bare.starts_with('[') || is_dns_host(bare))
         || !web.username().is_empty()
         || web.password().is_some()
         || web.path() != "/"
@@ -226,6 +251,9 @@ fn reads_the_forge_identity_without_transport_credentials() {
         ("ssh://git@forge.example:2222/group/sub/Repo", "forge.example", "group/sub/Repo"),
         ("http://forge.example:8080/team/Repo.GIT", "forge.example:8080", "team/Repo"),
         ("git@gitlab.com:group/Repo", "gitlab.com", "group/Repo"),
+        ("git@a-b.example.com:org/repo", "a-b.example.com", "org/repo"),
+        ("host:a@forge.example:org/repo", "forge.example", "org/repo"),
+        ("git@host:org/repo\n", "host", "org/repo"),
     ] {
         assert_eq!(parse(input), Some((host.into(), path.into())));
     }
@@ -235,7 +263,18 @@ fn reads_the_forge_identity_without_transport_credentials() {
         "https://github.com/only",
         "https://github.com/a/%25",
         "https://github.com/a/...",
+        "git@-bad.example:org/repo",
+        "git@bad-.example:org/repo",
+        "git@bad..example:org/repo",
+        "host:a@b:org/repo",
+        "git@host:org/re\npo",
     ] {
         assert!(parse(invalid).is_none(), "{invalid}");
     }
+    assert_eq!(parse_scp("host:a@b:org/repo"), Some(("b", "org/repo")));
+    assert_eq!(parse_scp("host:a@:org/repo"), Some(("host", "a@:org/repo")));
+    assert_eq!(parse_scp("git@a@b:org/repo"), Some(("a@b", "org/repo")));
+    assert_eq!(parse_scp("@host:org/repo"), Some(("@host", "org/repo")));
+    assert!(parse_scp("a/b@host:org/repo").is_none());
+    assert!(parse_scp("git@host:org/repo\n").is_none());
 }

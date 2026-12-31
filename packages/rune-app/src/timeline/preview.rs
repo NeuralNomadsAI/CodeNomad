@@ -1,6 +1,6 @@
 //! Hover/focus excerpts owned by the rail, never by the conversation reader.
 use super::{Marker, MarkerKind, owner};
-use crate::{State, content::Part, platform};
+use crate::{State, platform};
 use codenomad_client::{
     Receiver, Sender, bounded,
     history::Result,
@@ -8,15 +8,14 @@ use codenomad_client::{
 };
 use rune::{El, Tx};
 use rune_theme_codenomad::timeline::preview as theme;
-use std::{
-    borrow::Cow,
-    collections::{HashMap, VecDeque},
-};
+use std::collections::{HashMap, VecDeque};
+
+mod format;
+use format::preview_content;
 
 const FRESH_FOR: f64 = 30.0;
 const DELAY: f64 = 0.08;
 const CLOSE_DELAY: f64 = 0.16;
-const MAX_UNITS: usize = 4096;
 
 struct PreviewBounds(rune_theme_codenomad::layout::DrawnRect);
 
@@ -222,17 +221,18 @@ pub(crate) fn dismiss(s: &mut State) -> bool {
 
 pub(super) fn marker(s: &State, index: usize, button: El) -> El {
     let timeline = &s.transcript_display.timeline;
-    let id = timeline.markers[index].id.clone();
+    let marker = timeline.rail_marker(index);
+    let id = marker.id.clone();
     let scope = s.input_scope.clone();
     let button = if timeline.previews.target.as_ref() == Some(&id)
-        && let Some(text) = preview_text(s, &timeline.markers[index])
+        && let Some(content) = preview_content(s, marker)
     {
         let button = button.described_by(theme::KEY);
-        if timeline.jump.active.as_deref() == Some(id.as_str()) {
+        if timeline.is_highlighted_rail(index) {
             button.description(format!(
                 "{}. {}",
                 crate::strings::t("messageTimeline.current"),
-                theme::description(&text),
+                theme::description(content.header(), &content.body),
             ))
         } else {
             button
@@ -259,18 +259,18 @@ pub(super) fn marker(s: &State, index: usize, button: El) -> El {
     })
 }
 
-fn candidates<'a>(
+fn candidates<T: std::borrow::Borrow<Marker>>(
     s: &State,
-    visible: impl ExactSizeIterator<Item = &'a Marker> + Clone,
+    visible: &[T],
     target: Option<&str>,
     now: f64,
 ) -> Vec<String> {
     let p = &s.transcript_display.timeline.previews;
     let center = visible.len() / 2;
-    let mut nearby: Vec<_> = visible.clone().enumerate().collect();
+    let mut nearby: Vec<_> = visible.iter().map(T::borrow).enumerate().collect();
     nearby.sort_by_key(|(i, _)| i.abs_diff(center));
     let missing = target
-        .and_then(|id| visible.clone().find(|m| m.id == id))
+        .and_then(|id| visible.iter().map(T::borrow).find(|m| m.id == id))
         .into_iter()
         .chain(nearby.into_iter().map(|(_, marker)| marker));
     let mut ids = Vec::<&str>::new();
@@ -310,17 +310,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     );
     let range = rune_theme_codenomad::timeline::visible_markers(position, t.rail_len());
     let plan = (range.start, range.end, t.rail_version(), t.online);
-    let visible = range.map(|i| &t.markers[t.source_index(i)]);
+    let visible: Vec<&Marker> = t.visible_rail_markers(position).collect();
     let focus = tx
         .focused()
-        .filter(|id| tx.focus_visible() && visible.clone().any(|m| m.id == *id))
+        .filter(|id| tx.focus_visible() && visible.iter().any(|m| m.id == *id))
         .map(str::to_owned);
     let p = &t.previews;
     let rail_scrolled = p.placement.is_some_and(|old| old != placement);
     let hovered = p
         .hover
         .as_deref()
-        .filter(|id| visible.clone().any(|m| m.id == *id));
+        .filter(|id| visible.iter().any(|m| m.id == *id));
     let focus_moved = p.focus != focus;
     let keyboard_moved = focus_moved && focus.is_some();
     let wanted_target = if keyboard_moved {
@@ -337,7 +337,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         requested.as_deref().is_some_and(|id| hovered == Some(id)) && !keyboard_moved;
     let requested_changed = requested.as_deref() != p.opening.as_ref().map(|(id, _)| id.as_str());
     let wanted = (p.plan != Some(plan) || requested_changed)
-        .then(|| candidates(s, visible, requested.as_deref(), now));
+        .then(|| candidates(s, &visible, requested.as_deref(), now));
     let backend = t.backend.clone().filter(|_| t.online);
     let reads = s.reads.clone();
     let wake = s.wake.clone();
@@ -453,19 +453,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
-fn excerpt_prefix(text: &str) -> &str {
-    let text = &text[..text.floor_char_boundary(text.len().min(MAX_UNITS * 4))];
-    let mut left = MAX_UNITS;
-    let end: usize = text
-        .chars()
-        .scan((), |_, ch| {
-            left = left.checked_sub(ch.len_utf16())?;
-            Some(ch.len_utf8())
-        })
-        .sum();
-    text[..end].trim()
-}
-
 pub(super) fn resident<'a>(
     s: &'a State,
     marker: &Marker,
@@ -481,42 +468,6 @@ pub(super) fn resident<'a>(
                 && block.marker.continued == marker.continued
         })?;
     Some((block, row))
-}
-
-fn preview_text<'a>(s: &'a State, marker: &Marker) -> Option<Cow<'a, str>> {
-    let t = &s.transcript_display.timeline;
-    let text: Cow<'a, str> = if let Some((block, row)) = resident(s, marker) {
-        match block.part.and_then(|index| row.parts.get(index)) {
-            Some(Part::Tool(call)) if !call.output.is_empty() => excerpt_prefix(&format!(
-                "{}\n\n{}",
-                excerpt_prefix(block.text),
-                excerpt_prefix(&call.output)
-            ))
-            .to_owned()
-            .into(),
-            _ => excerpt_prefix(block.text).into(),
-        }
-    } else {
-        let entry = s
-            .rail_excerpts
-            .get(t.previews.cache_scope, &marker.message)?
-            .0
-            .as_ref()?;
-        match marker.kind {
-            MarkerKind::Tool => {
-                let tools = excerpt_prefix(&entry.tools);
-                if tools.is_empty() && marker.tool.as_deref() == Some("shell") {
-                    excerpt_prefix(&entry.text)
-                } else {
-                    tools
-                }
-            }
-            MarkerKind::Reasoning => return None,
-            _ => excerpt_prefix(&entry.text),
-        }
-        .into()
-    };
-    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
@@ -537,14 +488,10 @@ pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
     let Some(id) = t.previews.target.as_deref() else {
         return false;
     };
-    let visible = rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.rail_len());
-    let Some(marker) = visible
-        .map(|i| &t.markers[t.source_index(i)])
-        .find(|m| m.id == id)
-    else {
+    let Some(marker) = t.find_visible_rail_marker(t.scroll.get().at, id) else {
         return false;
     };
-    if preview_text(s, marker).is_none() {
+    if preview_content(s, marker).is_none() {
         return false;
     }
     let [rx, ry, rw, rh] = t.previews.bounds.0.get();
@@ -557,11 +504,8 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     }
     let t = &s.transcript_display.timeline;
     let id = t.previews.target.as_deref()?;
-    let visible = rune_theme_codenomad::timeline::visible_markers(t.scroll.get().at, t.rail_len());
-    let marker = visible
-        .map(|i| &t.markers[t.source_index(i)])
-        .find(|m| m.id == id)?;
-    let text = preview_text(s, marker)?;
+    let marker = t.find_visible_rail_marker(t.scroll.get().at, id)?;
+    let content = preview_content(s, marker)?;
     let accent = if marker.kind == MarkerKind::User {
         rune_theme_codenomad::markdown::ProseAccent::User
     } else {
@@ -573,7 +517,8 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     Some(
         rune_theme_codenomad::timeline::preview::surface(
             &id,
-            &text,
+            content.header(),
+            &content.body,
             accent,
             s.window_size,
             move |at| {

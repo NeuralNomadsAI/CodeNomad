@@ -32,7 +32,7 @@
 
 要像应用一样使用浏览器，请通过 HTTPS 打开 CodeNomad 并将它添加到主屏幕。在 Safari 中使用 **共享 → 添加到主屏幕**。如果快捷方式要求配对，请从那里配对。
 
-这也是获得[手机提醒](settings.md#notifications)的方式：来自已安装的 Web 应用或兼容浏览器、通过 HTTPS、在已配对设备上。提醒从不显示消息文本。Android 应用没有此类提醒。
+这也是获得[手机提醒](settings.md#notifications)的方式：来自已安装的 Web 应用或兼容浏览器、通过 HTTPS、在已配对设备上。提醒从不显示消息文本。Android 和 iOS 应用仅在保持连接时发出通知。
 
 ### 安全上下文与证书 {#secure-context}
 
@@ -53,7 +53,7 @@
 | 听写 | 提供商或 **系统** | 提供商 | 提供商或 **系统**，需通过 HTTPS |
 | 通知 | 仅应用内 | 应用内 | 可接收手机提醒 |
 
-- 离线时一切无法使用：请让电脑保持[唤醒](settings.md#keep-computer-awake)并运行 CodeNomad。可以关闭它的窗口。[完全退出](desktop.md#windows-tabs)会切断访问。
+- 离线时一切无法使用：请让电脑保持[唤醒](settings.md#keep-computer-awake)并运行 CodeNomad。可以关闭它的窗口。[停止服务器](desktop.md#windows-tabs)会切断访问。
 - 你附加的文件来自手机。项目文件在电脑上读取。
 - 启用 **恢复上次状态** 后，重新加载同一个浏览器标签页会恢复项目、草稿和对话中的阅读位置。新标签页从空白开始。
 - 连接中断后，重新操作之前先检查该操作是否已经发生。

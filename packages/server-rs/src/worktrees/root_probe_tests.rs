@@ -637,7 +637,7 @@ async fn proxy_linked_session_reuses_placement_without_second_catalogue() {
     let linked = h.linked.clone().unwrap();
     let principal = Principal(CancellationToken::new());
 
-    // 1. Session GET with placement header + matching x-codenomad-location: placement() verifies
+    // 1. Session GET with placement header + matching x-codenomad-location: placement_verified() verifies
     //    the linked checkout once; owns() and x-codenomad-location must NOT trigger a second/third catalogue().
     let location_header = encode_header_json(&json!({"directory": linked}));
     let mut req = Request::builder()

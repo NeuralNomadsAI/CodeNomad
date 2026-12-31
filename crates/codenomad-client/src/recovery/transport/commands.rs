@@ -136,9 +136,14 @@ impl TransportLoop<'_> {
             .await
             {
                 receipts::SlashReceipt::Settled { unconfirmed } => {
+                    let had_flight = self.reader.has_sync_flight();
+                    self.reader.invalidate_sync_flight();
                     if unconfirmed {
                         self.reader.dirty = true;
                         self.reader.quiet = Instant::now();
+                    } else if had_flight && !self.reader.dirty {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now() + Duration::from_millis(100);
                     }
                 }
                 receipts::SlashReceipt::AuthenticationRequired { confirmed } => {
@@ -292,6 +297,7 @@ impl TransportLoop<'_> {
                     outcome,
                     PromptOutcome::Confirmed(_) | PromptOutcome::Unconfirmed
                 ) {
+                    self.reader.invalidate_sync_flight();
                     self.reader.dirty = true;
                     self.reader.quiet = Instant::now();
                 }
@@ -345,22 +351,23 @@ impl TransportLoop<'_> {
                         return Step::Return(Ok(()));
                     }
                 };
-                if !matches!(outcome, PromptOutcome::Rejected)
-                    && (self.reader.busy || prompt.delivery == Some(crate::prompt::Delivery::Queue))
-                {
-                    self.reader.schedule_inbox_sync(Duration::from_millis(50));
-                }
-                if !matches!(outcome, PromptOutcome::Rejected)
-                    && !self.reader.busy
-                    && prompt.delivery != Some(crate::prompt::Delivery::Queue)
-                {
-                    self.reader.busy = true;
-                    self.reader.last_repair_at = None;
-                    self.reader.settlement_reads = 0;
-                }
-                if matches!(outcome, PromptOutcome::Unconfirmed) {
-                    self.reader.dirty = true;
-                    self.reader.quiet = Instant::now();
+                if !matches!(outcome, PromptOutcome::Rejected) {
+                    let had_flight = self.reader.has_sync_flight();
+                    self.reader.invalidate_sync_flight();
+                    if prompt.delivery == Some(crate::prompt::Delivery::Queue) || self.reader.busy {
+                        self.reader.schedule_inbox_sync(Duration::from_millis(50));
+                    } else {
+                        self.reader.busy = true;
+                        self.reader.last_repair_at = None;
+                        self.reader.settlement_reads = 0;
+                    }
+                    if matches!(outcome, PromptOutcome::Unconfirmed) {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now();
+                    } else if had_flight && !self.reader.dirty {
+                        self.reader.dirty = true;
+                        self.reader.quiet = Instant::now() + Duration::from_millis(100);
+                    }
                 }
                 publish(
                     &self.out,

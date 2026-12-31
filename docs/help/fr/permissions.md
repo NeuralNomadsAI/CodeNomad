@@ -55,6 +55,8 @@ Vous pouvez approuver une fois les détails chargés, et après avoir atteint la
 
 Cherchez **Décisions d’autorisation** à côté de la réponse concernée, ou **Décisions d’autorisation de la session** pour les autres. Choisissez **Charger d’autres décisions** tant que le bouton est affiché.
 
+Quand vous revenez à une conversation, CodeNomad garde votre place pendant le chargement des décisions. Si vous faites défiler la conversation, il conserve votre nouvelle position.
+
 Ces enregistrements servent seulement à la lecture. La recherche, la copie et l’export les laissent de côté, et supprimer la conversation les efface. Des décisions prises quand CodeNomad ne tournait pas peuvent manquer.
 
 ## Choisir quand demander {#conversation-mode}

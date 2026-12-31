@@ -19,10 +19,7 @@ async fn request(ui: &mut Ui, http: &Http, method: &str, path: &str) -> Request 
 }
 /// Awaits the fixture while the window goes on.
 async fn driven<T>(ui: &mut Ui, task: impl std::future::Future<Output = T>) -> T {
-    use std::{
-        future::{Future, poll_fn},
-        task::Poll,
-    };
+    use std::{future::poll_fn, task::Poll};
     let mut task = std::pin::pin!(task);
     let mut tick = tokio::time::interval(Duration::from_millis(2));
     poll_fn(|cx| {

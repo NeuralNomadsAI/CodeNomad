@@ -26,6 +26,7 @@ fn run_async<F: std::future::Future<Output = ()>>(future: F) {
 struct FreeRoute {
     status: &'static str,
     location: Option<String>,
+    last_modified: Option<String>,
     body: Vec<u8>,
     /// Stall before replying, simulating an unresponsive route.
     delay: Option<Duration>,
@@ -36,8 +37,16 @@ impl FreeRoute {
         Self {
             status: "200 OK",
             location: None,
+            last_modified: None,
             body: body.into(),
             delay: None,
+        }
+    }
+
+    fn ok_with_last_modified(body: impl Into<Vec<u8>>, last_modified: impl Into<String>) -> Self {
+        Self {
+            last_modified: Some(last_modified.into()),
+            ..Self::ok(body)
         }
     }
 
@@ -45,6 +54,7 @@ impl FreeRoute {
         Self {
             status: "302 Found",
             location: Some(location.into()),
+            last_modified: None,
             body: Vec::new(),
             delay: None,
         }
@@ -54,6 +64,7 @@ impl FreeRoute {
         Self {
             status: "404 Not Found",
             location: None,
+            last_modified: None,
             body: Vec::new(),
             delay: None,
         }
@@ -64,6 +75,7 @@ impl FreeRoute {
         Self {
             status: "404 Not Found",
             location: None,
+            last_modified: None,
             body: Vec::new(),
             delay: Some(delay),
         }
@@ -99,6 +111,7 @@ async fn start_free_server(routes: BTreeMap<String, FreeRoute>) -> (String, Arc<
                 let route = routes.get(target).cloned().unwrap_or(FreeRoute {
                     status: "404 Not Found",
                     location: None,
+                    last_modified: None,
                     body: b"{}".to_vec(),
                     delay: None,
                 });
@@ -112,6 +125,9 @@ async fn start_free_server(routes: BTreeMap<String, FreeRoute>) -> (String, Arc<
                 );
                 if let Some(location) = &route.location {
                     head.push_str(&format!("Location: {location}\r\n"));
+                }
+                if let Some(last_modified) = &route.last_modified {
+                    head.push_str(&format!("Last-Modified: {last_modified}\r\n"));
                 }
                 head.push_str("\r\n");
                 let _ = socket.write_all(head.as_bytes()).await;
@@ -222,6 +238,79 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
             0,
             "stable free path must not touch the API"
         );
+    });
+}
+
+#[test]
+fn stable_free_redirect_gates_preview_by_last_modified() {
+    run_async(async {
+        let base_routes = |last_modified: Option<&str>| {
+            let manifest = match last_modified {
+                Some(lm) => FreeRoute::ok_with_last_modified(b"{}", lm),
+                None => FreeRoute::ok(b"{}"),
+            };
+            BTreeMap::from([
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
+                    FreeRoute::redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2"),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/tag/v2.1.2".to_string(),
+                    FreeRoute::ok(b""),
+                ),
+                (
+                    "/NeuralNomadsAI/CodeNomad/releases/download/v2.1.2/latest-rune.json"
+                        .to_string(),
+                    manifest,
+                ),
+            ])
+        };
+
+        let (base, hits) =
+            start_free_server(base_routes(Some("Sat, 26 Dec 2026 14:00:53 GMT"))).await;
+        for (current, expected) in [
+            ("2.1.2-dev-20261230-114307-6c49e3dc", None),
+            ("2.1.2-dev-20261225-000000-6c49e3dc", Some("2.1.2")),
+        ] {
+            let found = github::fetch_release_candidate_with_policy(
+                &base,
+                "NeuralNomadsAI/CodeNomad",
+                current,
+                UpdateFeed::Stable,
+                true,
+                github::ReleaseAssetFilter::Any,
+            )
+            .await
+            .expect("free stable check succeeds");
+            assert_eq!(found.map(|r| r.candidate.version).as_deref(), expected);
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        let mut fallback_routes = base_routes(None);
+        fallback_routes.insert(
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".to_string(),
+            FreeRoute::ok(
+                br#"[{"tag_name":"v2.1.2","draft":false,"prerelease":false,"published_at":"2026-12-26T14:01:25Z","assets":[{"name":"latest-rune.json"}]}]"#,
+            ),
+        );
+        for (current, expected) in [
+            ("2.1.2-dev-20261225-000000-6c49e3dc", Some("2.1.2")),
+            ("2.1.2-dev-20261230-114307-6c49e3dc", None),
+        ] {
+            let (base, hits) = start_free_server(fallback_routes.clone()).await;
+            let found = github::fetch_release_candidate_with_policy(
+                &base,
+                "NeuralNomadsAI/CodeNomad",
+                current,
+                UpdateFeed::Stable,
+                true,
+                github::ReleaseAssetFilter::Any,
+            )
+            .await
+            .expect("api fallback check succeeds");
+            assert_eq!(found.map(|r| r.candidate.version).as_deref(), expected);
+            assert!(hits.load(Ordering::SeqCst) >= 1);
+        }
     });
 }
 

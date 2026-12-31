@@ -23,6 +23,7 @@ async fn loaded_editor() -> (Editor, Preferences, tokio::net::TcpListener) {
                     label: ext.into(),
                     path: format!("/opencode.{ext}"),
                     language: ext.into(),
+                    exists: None,
                 })
                 .into(),
         ),
@@ -127,6 +128,7 @@ fn multiline_json_renders_as_full_multiline_code_editor_not_single_line() {
             label: "CodeNomad".into(),
             path: "/home/user/.config/codenomad/config.json".into(),
             language: "json".into(),
+            exists: None,
         }]),
         active: Some(0),
         exists: true,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function historySearch(page, messages, touch, {holdNextAnchor, holdNextPreview, attestedPatch}) {
+export async function historySearch(page, messages, touch, {phone, holdNextAnchor, holdNextPreview, attestedPatch}) {
   assert(typeof attestedPatch==='function','Attested PATCH helper required for historySearch')
   const viewport=page.viewportSize()
   const cdp=touch&&await page.context().newCDPSession(page)
@@ -23,7 +23,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   }
   const landscape={width:844,height:390}
-  if(touch)await resize(landscape)
+  if(phone)await resize(landscape)
   const activate=async locator=>{
     if(!touch)return locator.click({force:true})
     await locator.waitFor()
@@ -32,7 +32,13 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
   }
   const press=(root,key)=>activate(root.getByRole('button',{name:messages[key]??key,exact:true}))
-  await press(page,'messageSection.search.ariaLabel')
+  if(touch&&!phone){
+    // On the tablet the session list stays open and the header groups its actions.
+    await press(page,'window.menu.leftPanel')
+    await page.getByRole('region',{name:messages['window.menu.leftPanel']}).waitFor({state:'hidden'})
+    await activate(page.getByRole('button',{name:messages['messageItem.actions.more'],exact:true}).first())
+    await activate(page.getByRole('menuitem',{name:messages['messageSection.search.ariaLabel'],exact:true}))
+  }else await press(page,'messageSection.search.ariaLabel')
   const search=page.getByRole('region',{name:messages['messageSection.search.ariaLabel']})
   const input=page.locator('input[type="search"]').and(page.getByRole('searchbox',{name:messages['messageSection.search.ariaLabel'],exact:true}))
   await input.waitFor({state:'attached'})
@@ -42,25 +48,25 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
   const minimum=messages['messageSection.search.count.minChars'].replace('{count}','3')
   await search.getByText(minimum,{exact:true}).waitFor()
   await search.locator('[aria-live="polite"]').filter({hasText:minimum}).waitFor({state:'attached'})
-  const focusLabel=label=>page.waitForFunction(expected=>{
+  const focused=expected=>{
     const active=document.activeElement
     const id=active?.getAttribute('aria-activedescendant')
-    return (id?document.getElementById(id):active)?.getAttribute('aria-label')===expected
-  },label)
+    const el=id?document.getElementById(id):active
+    return (el?.getAttribute('aria-label')||el?.textContent?.trim())===expected
+  }
+  const focusLabel=label=>page.waitForFunction(focused,label)
   const scopeLabel=`${messages['history.scope']}: ${messages['history.session']}`
-  const focusOpen=async()=>{
+  const focusAction=async name=>{
+    await search.getByRole('button',{name,exact:true}).waitFor()
     await page.keyboard.press('Control+f')
     await focusLabel(messages['messageSection.search.ariaLabel'])
-    for(let i=0;i<9;i++){
+    const buttons=await search.getByRole('button').count()
+    for(let i=0;i<buttons;i++){
       await page.keyboard.press('Tab')
       await page.evaluate(()=>new Promise(requestAnimationFrame))
-      const label=await page.evaluate(()=>{
-        const id=document.activeElement?.getAttribute('aria-activedescendant')
-        return (id?document.getElementById(id):document.activeElement)?.getAttribute('aria-label')
-      })
-      if(label===messages['history.openSession'])return
+      if(await page.evaluate(focused,name))return
     }
-    assert.fail('Tab must reach Open in session')
+    assert.fail(`Tab must reach ${name}`)
   }
   for(const label of [messages['messageSection.search.closeAriaLabel'],messages['history.technical'],scopeLabel]){
     await page.keyboard.press('Shift+Tab')
@@ -101,17 +107,17 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     assert(await input.evaluate(el=>el===document.activeElement),'Dragging must keep the real search input focused')
     await page.mouse.up()
   }
-  // The desktop drag clamps at the bottom. Its final X distinguishes the last step in the mirror.
+  // In landscape the panel can already fill the available height. Both drags have room to move right.
   await title.evaluate((element,{targetX,minY})=>new Promise((resolve,reject)=>{
     const until=performance.now()+3000
     const sample=now=>{
       const {left,top}=element.getBoundingClientRect()
-      if(top>minY&&(targetX===null||Math.abs(left-targetX)<1))resolve()
-      else if(now>=until)reject(Error('Dragging the toolbar must move the search window'))
+      if(top>=minY&&Math.abs(left-targetX)<1)resolve()
+      else if(now>=until)reject(Error(`Search drag missed: ${JSON.stringify({left,top,targetX,minY})}`))
       else requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
-  }),{targetX:touch?null:start.x+shiftX,minY:start.y+(touch?10:80)})
+  }),{targetX:start.x+shiftX,minY:start.y+(touch?0:80)})
   assert(await input.evaluate(el=>el===document.activeElement),'Releasing the toolbar must keep the query editable')
   let windows=0
   let excerpts=0
@@ -121,19 +127,19 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
   }
   page.on('request',count)
   try{
+    // Select in the viewport whose center we measure. Resizing preserves the reading position.
+    if(phone)await resize({width:844,height:540})
     await press(search,answer)
     assert.equal(windows,0,'A resident result needs no window')
-    // Fit all four technical hits before tapping their actual centers.
-    if(touch)await resize({width:844,height:540})
     const technical=search.getByRole('checkbox',{name:messages['history.technical'],exact:true})
     const [results]=await Promise.all([read('query'),activate(technical)])
     assert(results.ok()&&results.request().postDataJSON().includeTechnical)
     await search.getByRole('checkbox',{name:messages['history.technical'],exact:true,checked:true}).waitFor()
     const rail=page.getByRole('navigation',{name:messages['messageTimeline.ariaLabel']})
     const grep=rail.getByRole('button',{name:'grep',exact:true}).first()
-    const toolHit=hitName('tool','Existing technical tool match')
-    const reasoningHit=hitName('reasoning','Existing reasoning match')
-    const argumentsHit=hitName('tool','Existing arguments only')
+    const toolHit=hitName('tool','Found Existing technical tool match')
+    const reasoningHit=hitName('reasoning','Existing reasoning match in the opened card')
+    const argumentsHit=hitName('tool','{"extra":"Existing arguments only"}')
     await Promise.all([answer,toolHit,reasoningHit,argumentsHit].map(name=>
       search.getByRole('button',{name,exact:true}).waitFor()))
     // On the resized phone the resident match centers after its row is mounted.
@@ -147,7 +153,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
           const top=row.top-view.top
           if(!center||Math.abs(top+row.height/2-view.height/2)<1)return resolve(top)
         }
-        if(now>=until)return reject(Error('Existing answer did not reach its reading position'))
+        if(now>=until)return reject(Error(`Existing answer missed its reading position: ${JSON.stringify({view,row,center})}`))
         requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
@@ -170,7 +176,8 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       assert(response.ok,`History search config PATCH failed with status ${response.status}`)
       const target=refresh.request().postDataJSON().target
       assert.equal(target.kind,'around')
-      assert.match(target.messageID,/^message-0000[0-2]$/)
+      // The short phone view and the return from a remote hit resume at Earlier passage.
+      assert.equal(target.messageID,!phone&&expectedTop!==undefined?'message-00002':'message-00000')
       assert.equal((await refresh.json()).status,'window')
       await grep.waitFor({state:mode==='hidden'?'detached':'visible'})
       // The rail reflects the filter immediately; Fork requires an installed reader window.
@@ -182,7 +189,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       assert.equal(windows,before+1,'Changing visibility rereads only the source bookmark')
     }
     await grep.waitFor()
-    const bookmark=await answerTop(touch)
+    const bookmark=await answerTop(phone)
     assert.equal(windows,0,'Rendering technical results must keep the resident window')
     await setTool('hidden',bookmark)
     const hidden=windows
@@ -241,7 +248,12 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     const workspace=page.getByRole('option',{name:messages['history.workspace'],exact:true})
     const [ranked]=await Promise.all([read('ranked'),activate(workspace)])
     if(!ranked.ok())assert.fail(`Ranked broker status ${ranked.status()}: ${await ranked.text()}`)
-    const destinationName=hitName('text','Existing ranked destination')
+    const result=await ranked.json()
+    assert.equal(result.status,'ranked',JSON.stringify({status:result.status,reason:result.reason,error:result.error}))
+    assert(result.cursor,'A full ranked scan must leave the earlier result for the next window')
+    assert.equal(result.examinedBefore,0)
+    assert(!result.hits.some(hit=>hit.sessionID==='ses_linked'))
+    const destinationName=hitName('text','Existing ranked destination Stored preview detail')
     const remoteTool=hitName('tool','Existing remote tool match')
     const first=search.getByRole('button',{name:destinationName,exact:true})
     await search.locator('[aria-description="Another session · history-linked"]').and(first).waitFor()
@@ -254,11 +266,13 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       assert((await remotePreview).ok())
       const release=holdNextAnchor()
       try{
-        const proposed=page.waitForRequest(request=>request.url().endsWith('/session-history/window')
-          && request.postDataJSON()?.target?.messageID==='message-00001')
-        await focusOpen()
-        await page.keyboard.press('Enter')
-        assert.equal((await proposed).postDataJSON().sessionID,'ses_another')
+        await focusAction(messages['history.openSession'])
+        const [proposed]=await Promise.all([
+          page.waitForRequest(request=>request.url().endsWith('/session-history/window')
+            && request.postDataJSON()?.target?.messageID==='message-00001'),
+          page.keyboard.press('Enter'),
+        ])
+        assert.equal(proposed.postDataJSON().sessionID,'ses_another')
         await setTool('hidden')
       }finally{release()}
       await rejected()
@@ -272,7 +286,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
       const more=search.getByRole('button',{name:messages['history.furtherBack'],exact:true})
       const model=page.getByRole('button',{name:messages['modelSelector.trigger.primary'].replace('{model}',messages['modelSelector.none']),exact:true})
       const worktree=page.getByRole('combobox',{name:messages['sessionList.worktree.tooltip'].replace('{worktree}',messages['sessionList.worktree.workspace']),exact:true})
-      let current=ranked
+      let current=result
       for(const [height,x] of [[320,352],[320,160],[245,352]]){
         await resize({width:844,height})
         const short=await search.boundingBox(), toolbar=await title.boundingBox()
@@ -335,14 +349,19 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
         await assertClosed()
         const [older]=await Promise.all([read('ranked'),activate(more)])
         assert(older.ok())
-        assert.equal(older.request().postDataJSON().cursor,(await current.json()).cursor)
+        assert.equal(older.request().postDataJSON().cursor,current.cursor)
+        const next=await older.json()
+        assert.equal(next.examinedBefore,current.scanned)
+        assert.equal(next.cursor,null)
+        assert.deepEqual(next.hits.map(hit=>[hit.sessionID,hit.messageID]),[['ses_linked','message-00000']])
         await search.getByRole('button',{name:hitName('text','Existing older result'),exact:true}).waitFor()
         await resize(landscape)
         await page.keyboard.press('Control+f')
         await input.fill('Ex')
         const [restarted]=await Promise.all([read('ranked'),input.fill('Existing')])
         assert(restarted.ok())
-        current=restarted
+        current=await restarted.json()
+        assert(current.cursor&&current.examinedBefore===0)
         await first.waitFor()
       }
       // The inter-session preview adds content; return to the original mobile viewport.
@@ -353,7 +372,12 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     void preview.catch(()=>{})
     const details=search.getByRole('group',{name:'Another session',exact:true})
     try{
-      await activate(first)
+      // Reaching Open by keyboard scrolled the first hit out of the results pane.
+      if(touch)await activate(first)
+      else{
+        await focusAction(destinationName)
+        await page.keyboard.press('Enter')
+      }
       await details.getByText(messages['messageSection.search.searching'],{exact:true}).waitFor()
       assert.equal(windows,beforeOpen,'Loading an excerpt must not page the transcript')
     }finally{
@@ -362,7 +386,8 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
     assert((await preview).ok())
     await details.getByText('history-linked',{exact:true}).waitFor()
     await details.getByText(messages['time.relative.hoursAgoShort'].replace('{count}','2'),{exact:true}).waitFor()
-    await details.getByText(/Stored preview detail/).waitFor()
+    // The ranked excerpt folds whitespace. Only the message read preserves the paragraph break.
+    await details.getByText(/destination\n\nStored preview detail/).waitFor()
     assert.equal(windows,beforeOpen,'Preview must not read a transcript window')
     assert.equal(excerpts,1,'The preview reads the selected message once')
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
@@ -405,7 +430,7 @@ export async function historySearch(page, messages, touch, {holdNextAnchor, hold
         page.off('request',observe)
       }
     }
-    if(!touch)await focusOpen()
+    if(!touch)await focusAction(messages['history.openSession'])
     const [destination]=await Promise.all([read('window'),touch?activate(open):page.keyboard.press('Enter')])
     const requested=destination.request().postDataJSON()
     assert.deepEqual(requested,{sessionID:'ses_another',target:{kind:'around',messageID:'message-00000'}})

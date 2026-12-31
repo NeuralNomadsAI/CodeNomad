@@ -1,10 +1,14 @@
 # Agent memory contracts
 
+| Sub-guide | Topics |
+|---|---|
+| [AGENT_MEMORY_PREFERENCES.md](AGENT_MEMORY_PREFERENCES.md) | Preferences review, editing and badges, and cleanup sessions from Preferences |
+
 ## Entry model
 
 Creation is capped at 60 entries in `global` and 200 in `project`. Storage reads load all valid entries in an over-capacity scope, with the usual flag filtering for agents. `packages/server-rs/src/memory/model.rs` validates each `fact`, `preference` or `reference`: a nonblank title of at most 60 Unicode code points and a Markdown body of at most 2,000. Titles reject ASCII controls and DEL; Unicode separators such as U+2028 and U+2029 are allowed in a nonblank title. The UTF-8 entry has YAML frontmatter with `id`, `title`, `type`, `createdAt`, `updatedAt` and `sessionId`; dates are ISO timestamps with a timezone. The ID is a portable filename segment of 1–128 ASCII letters, digits, underscores or hyphens, beginning with a letter or digit; Windows device names are refused.
 
-The revision is SHA-256 over all fields. Human review includes `flagged` and, for flagged entries, `warning: suspected_injection`. Agent lists contain safe headers and revisions; reads add the safe text. Save acknowledges ID, revision and flag. Errors expose fixed business codes and optional capacity titles.
+The revision is SHA-256 over all fields. Human review includes `flagged` and, for flagged entries, `warning: suspected_injection`. Agent lists give the `title` and `type` of safe entries; reads give the whole safe entry with its revision. Save acknowledges ID, revision and flag. Errors expose fixed business codes and optional capacity titles.
 
 Mutation input is strict `{ title, type, text }`; header validation also requires a nonempty `sessionId` of at most 200 code points. Memory business errors are `invalid` (400), `disabled` (403), `full` or `conflict` (409), `malformed` (422), and `unreadable` or `git_unavailable` (503). Capacity errors advise merging or deleting entries.
 
@@ -54,7 +58,7 @@ Agent lists return `{ entries }` with `{ title, type }` objects; reads return `{
 
 The server gives `tools.codenomad.memory` (`list`, `read`, `save`, `delete`) in Code Mode over `client-mcp` (`packages/server-rs/src/agent_tools.rs` on `tool_link.rs`), with the definition in [`memory/tool.json`](../packages/server-rs/src/memory/tool.json). It gives [`direct`](DIRECT_CHANNEL.md#the-agent-tool), [`session_search`](SESSION_HISTORY_QUERIES.md#agent-search-tool), `help` (`{ topic: "browser" | "worktrees" }`: the [preview's notes](BROWSER_AUTOMATION.md#browser-session-instructions) and the [worktree rules](WORKTREE_SESSION_PLACEMENT.md#session-placement-instructions), as prose; [`help/`](../packages/server-rs/src/help/mod.rs)), and `memory` while memory is enabled, under the name `codenomad`: a changed list takes new links. It links each folder where a conversation worked in the last 30 minutes, in an open project or in another folder the server serves. While the server runs Missions, it also links the folders Missions link, which OpenCode holds loaded anyway. A prompt or command the server forwards, a Direct reply and a voice request link their folder first and wait until OpenCode lists the tools: at most 5 seconds, a quarter of the time left to a proxied send, then they go anyway. Nothing waits for a linked folder, for one that cannot be linked (gone, not served, being deleted, or a link that just failed), or while there is no OpenCode. Opening a conversation in the app (its `window` read with `x-codenomad-history-placement`) counts its folder as worked in, so the link is usually there before the next send; session lists, searches and other reads link nothing. A turn started elsewhere, such as from OpenCode's TUI, links within one three-second check, so its first request can precede the tools.
 
-While another running server advertises an automation bridge, each server links the folders of its open projects only, and writes the memory titles and the preview guide only in conversations of its open projects. Servers of one configuration folder read the same memory and setting, so they write the same bytes, which OpenCode ignores when unchanged. Two servers with different configuration folders on one OpenCode, the same project open in both, may replace each other's titles.
+While another running server advertises an automation bridge, each server links the folders of its open projects only, and writes the memory titles and the preview guide only in conversations of its open projects. Servers of one configuration folder read the same memory and setting, so they write the same bytes, which OpenCode ignores, unless an entry changed between their reads: the last write to arrive then stays. Two servers with different configuration folders on one OpenCode, the same project open in both, may replace each other's titles.
 
 The calling conversation is the one in `_meta["ai.opencode/sessionID"]`; its arguments cannot name one. Calls run four at a time per folder, 64 wait, and one more is refused. A call OpenCode cancels gets no answer: a change not yet journaled is not made. The result is JSON after one space, so that OpenCode hands a script a text and not an object. A result over 512 KiB is refused. OpenCode asks the `codenomad_memory` permission.
 
@@ -87,7 +91,7 @@ the proxy, or on a new OpenCode connection. A removal made by anything else stan
 until memory is toggled, a client writes through the proxy, the OpenCode connection changes, or the server restarts. The two-second memory budget is
 advisory; the caller's ownership and connection fences remain mandatory.
 
-After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list.
+After reading the titles, `session_titles` (`packages/server-rs/src/memory/service.rs`) rechecks the session's owned Location, re-resolves any project identity it obtained before the read, then checks the session Location and enablement again. A move, a changed remote identity or disabled memory invalidates the prepared title list. A list already written is kept when the conversation moves to another project: `list` and `read` use the new one.
 
 The instruction contains recording and safety rules plus sorted safe title/type pairs in an escaped JSON block, never memory bodies. It uses round-robin scope selection under an 8,000 UTF-16-unit budget. `omittedTitles` is the integer count of safe titles left out: the total in readable scopes minus the number included. Unreadable scopes are absent; readable empty scopes are empty lists. Disablement, failed preparation or an uncertain put trigger best-effort removal of the named entry within the available budget. Preserve every other instruction key.
 
@@ -114,131 +118,6 @@ A native child gets its own instruction entry as it starts working.
 ### Optional native instructions capability
 
 The Rust backend checks `server.memoryEnabled` before looking up instruction support. Disabled memory prepares removal of the named entry regardless of the cached capability; dispatch still checks ownership. With memory enabled, the backend checks the authenticated `/openapi.json` for GET on `/api/experimental/session/{sessionID}/instructions/entries` and PUT/DELETE on the `/{key}` item. A valid document can confirm support or absence; authentication and unavailable results remain retryable. Authoritative outcomes are retained by connection generation. An unsupported result on the enabled path keeps the saved preference and skips instruction synchronization.
-
-## Preferences review, editing and badges
-
-Rune's **General → Memory** (`packages/rune-app/src/settings/memory.rs` and `packages/rune-app/src/settings/memory/`) binds settings and review to the owning backend. With Memory enabled, **About you** selects global memory; an authorized project adds its scope. The **Entries** summary shows the count and scope limit as `{count}/{limit}`, alongside review badges. An empty scope shows **No memories yet** after a successful read. The editor shows **Excluded from agent context** for flagged entries, which remain editable under the usual write checks. Save uses the displayed revision. **Forget** submits the entry shown for confirmation only if the review still matches its target, namespace, ID and revision. An unchanged refresh preserves consent; a changed entry blocks deletion. Authority changes fence late results, and conflicts preserve edits for review or reload.
-
-Memory and **Tidy up** use the owning backend.
-
-`packages/rune-app/src/settings/memory/seen.rs` records the successful read's `observedAt` while Entries is expanded, including when opening Entries displays a snapshot fetched while folded. The consultation mark is keyed by backend and namespace and advances monotonically in the native preference store or Web local storage. A visit keeps the prior mark as its baseline across refreshes. An entry shows **New** if its creation is after that baseline, or **Modified** if only its update is after the baseline. Flagged entries retain **Needs review**.
-
-The disclosure starts folded and renders rows when expanded. Its summary repeats **New**, **Modified** and **Needs review** badges from the rows. Failed reads leave the previous consultation mark intact and report a retryable error. The editor asks for confirmation on explicit dismissal of a draft with unsaved edits or on reload of a conflicting entry. The native and embedded Preferences close flows also prompt for an unsaved memory draft after checking configuration and palette drafts. A backend owner change resets the editor immediately, including any unsaved edits (`packages/rune-app/src/settings/memory/editor.rs`). Review reads revalidate backend identity across asynchronous work. `memory.changed` and connection recovery invalidate the relevant review.
-
-If transport or backend verification is lost, Rune retains the last verified snapshot and open drafts in state. **Entries** is read-only while Preferences can retry and the selected scope is available, and hidden when reauthentication is required. In Project scope, an offline target hides **Entries** and shows **Memory is unavailable.** while retaining the snapshot and draft. Reauthentication to the same server and scope keeps the draft and refreshes the snapshot to confirm revisions.
-
-### When does General read the Memory setting?
-
-If `GET /api/memory/settings` appears while another section is opening,
-compare three paths through Preferences:
-
-- **Poll only.** In the [Missions fixture](../packages/rune-app/src/settings/preferences/tests/missions.rs),
-  `make_window` constructs the window and `tick` polls it without running
-  `setup`. `settle_meta` expects `GET /api/meta` first. The default General
-  selection leaves Memory hidden and `memory_deferred` clear.
-- **Open Servers.** In the [desktop fixture](../packages/rune-app/src/settings/view/tests/mobile_responsive.rs),
-  [`setup`](../packages/rune-app/src/settings/view/lifecycle.rs) sets
-  `memory_deferred` while General waits for the [host check](COMMAND_PALETTE.md#why-did-preferences-open-on-general-instead-of-servers).
-  Expect one read each for metadata, Config and State, in any order.
-  Entering Servers clears the flag and keeps Memory hidden.
-- **Cancel closing.** In the [inline fixture](../packages/rune-app/src/settings/web_tests/navigation_and_drafts.rs),
-  request Config Files from a closed panel and create a palette while
-  waiting. The first **Escape** cancels the pending navigation and asks
-  about the draft. Memory stays hidden. The second **Escape** dismisses
-  the confirmation and leaves General open with Memory visible.
-
-[`sync_general_memory`](../packages/rune-app/src/settings/web/navigation.rs)
-consumes the deferred flag once General can show Memory again.
-[`restore_general_memory`](../packages/rune-app/src/settings/connection.rs)
-skips already visible settings. On a new visit,
-[`Setting::show`](../packages/rune-app/src/settings/memory.rs) marks the
-setting for refresh. With a verified connection and no pending write or
-request in flight, `Setting::poll` can then start the read.
-
-### Why did Save report a read error?
-
-Check which operation reached `/api/memory`. Both `list` and `save` use POST.
-[`Action::Write`](../packages/rune-app/src/settings/memory/review/actions.rs)
-queues the edit with the current Preferences authority. If the list becomes
-stale before dispatch, [the review](../packages/rune-app/src/settings/memory/review/sync.rs)
-refreshes it before deciding whether to send `save`.
-
-In the [pre-write refresh test](../packages/rune-app/src/settings/preferences/tests/memory.rs),
-the user submits `Updated text` for `entry-1`. The `list` request returns
-503 with `code: "unreadable"`. The cached revision still matches, so the
-[editor](../packages/rune-app/src/settings/memory/editor.rs) keeps the draft,
-leaves the busy state and shows **Memory cannot be read.** Save stays
-disabled until the entry is writable again.
-
-A successful refresh that finds a different revision triggers a conflict.
-If `save` reached the server and its reply was lost, check the fresh list
-against the submitted fields as described below.
-
-### Did the memory change survive a lost reply?
-
-Follow the two [Preferences tests](../packages/rune-app/src/settings/preferences/tests/memory.rs)
-that drop the HTTP response after receiving the write. In both, the
-[review](../packages/rune-app/src/settings/memory/review/sync.rs) records an
-`Uncertain` outcome, checks the session directory again and fetches the list.
-[`confirmed_by`](../packages/rune-app/src/settings/memory/review.rs) first
-checks the server, scope, project context and `scopeKey`.
-
-- **Save.** The entry at `/repo` changes from `Before` to `After`. The
-  [editor](../packages/rune-app/src/settings/memory/editor.rs) stays submitted
-  [during the read](../packages/rune-app/src/settings/memory/review/actions.rs).
-  The same ID now has a different revision and exactly the submitted title,
-  type and text. The review confirms the save and the editor closes without
-  a discard prompt. If the same target returns mismatched fields, the editor
-  keeps the draft and shows the error.
-- **Forget.** An absent ID confirms deletion only in the original namespace.
-  Here the Git remote changes while the directory remains `/repo`. The new
-  `scopeKey` comes with an empty list. The [review panel](../packages/rune-app/src/settings/memory/review/view.rs)
-  shows **No memories yet** while
-  [native Preferences](../packages/rune-app/src/settings/preferences/drain.rs)
-  still counts the deletion as unconfirmed.
-
-### Did the Memory switch take effect?
-
-In the [switch test](../packages/rune-app/src/settings/preferences/tests/memory.rs),
-two invalidations during the first `GET /api/memory/settings` produce one
-follow-up read. Both return `enabled: false`. Turn Memory on and leave the
-section before the `PUT` returns 503.
-
-The [setting](../packages/rune-app/src/settings/memory.rs) finishes the
-pending change even while hidden. With the same verified server and valid
-authority, it reads the setting back once. `enabled: true` confirms the
-choice. A later invalidation waits until the section becomes visible again.
-
-## Cleanup sessions from Preferences
-
-**Tidy up** captures the authorized project directory and selected scope, including for global memory, and asks for confirmation. Changing project or scope suspends the review, clears the confirmation and invalidates the cleanup token, revoking unsent consent. Cleanup requires enabled memory, a safe entry and a fresh `cleanupWritable` probe. The probe verifies the branch through Git, accepting loose and packed refs, creates and removes temporary files in required storage directories, and opens existing entries and the index for update while preserving bytes and history. Rune requires the fresh list's `cleanupDirectory` to match the captured directory before creating a session; recheck write authority again on actual mutations.
-
-### Where did the cleanup conversation go?
-
-The [confirmation handler](../packages/rune-app/src/settings/memory/review/actions.rs)
-consumes consent once. Follow the [cleanup request](../packages/rune-app/src/settings/memory/cleanup.rs)
-through three decisions:
-
-1. **Create a session?** The client rereads the setting and the selected
-   scope. In the [project change test](../packages/rune-app/src/settings/preferences/tests/memory.rs),
-   the directory stays `/repo` but `scopeKey` changes. The request stops
-   before the session creation POST.
-2. **Send the prompt?** The [client](../crates/codenomad-client/src/settings/memory.rs)
-   checks the returned session ID and Location. The app rechecks ownership
-   and consent before sending. If a check fails after creation, look for the
-   session in the project list. The prompt asks the agent to verify claims,
-   edit only the chosen scope using fresh revisions, preserve external
-   references and unverifiable claims, and report the results.
-3. **Open the session?** A current `Prompted` result can request navigation
-   even when delivery remains unconfirmed. [`choose_after`](../packages/rune-app/src/launcher/sessions/select.rs)
-   respects a newer navigation, a pending selection or a pending history
-   search destination. In the [navigation test](../packages/rune-app/src/launcher/session_switch_ux_tests/selection.rs),
-   a pending `ses-warm` wins over `ses-other`; a later `ses-a` opens when
-   the selection has settled and the navigation ticket still matches.
-
-An unconfirmed attempt leaves **Tidy up** unavailable for that scope during
-the current visit. Check the project's sessions before retrying. Leaving
-General and returning starts a fresh visit.
 
 ## Agent conventions
 

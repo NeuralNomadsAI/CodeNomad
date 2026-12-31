@@ -18,7 +18,7 @@ Cuando eliges un servidor en **Explorar**, ves sus carpetas, no las de tu dispos
 
 ### Encontrar una conversación trasladada {#moved-conversation}
 
-Si un agente mueve la conversación a otro proyecto, elige **Abrir conversación** para continuar en la pestaña de ese proyecto. Si aparece **Buscar una carpeta**, abre la carpeta de destino y selecciona la conversación. El borrador se queda en la pestaña de origen.
+Si un agente mueve la conversación a un proyecto abierto o a uno de sus worktrees, elige **Abrir conversación** para continuar en la pestaña de ese proyecto. Si aparece **Buscar una carpeta**, abre la propia carpeta de destino y selecciona la conversación. El borrador y sus archivos adjuntos se quedan en la pestaña de origen.
 
 ### Clonar un repositorio {#clone-repository}
 

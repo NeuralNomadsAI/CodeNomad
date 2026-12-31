@@ -57,8 +57,38 @@ impl Preferences {
     pub(in crate::settings) fn transcript_preset_display(&self) -> &'static str {
         self.config
             .simulated_transcript_settings()
-            .as_ref()
-            .map_or_else(|| self.transcript_preset(), transcript_preset::selected)
+            .map(|simulated| transcript_preset::selected(&simulated))
+            .unwrap_or_else(|| self.transcript_preset())
+    }
+
+    pub(in crate::settings) fn timeline_visible(&self, key: &str, pending: bool) -> bool {
+        if pending && let Some(simulated) = self.config.simulated_transcript_settings() {
+            return transcript_preset::timeline_visible(&simulated, key);
+        }
+        transcript_preset::timeline_visible(self.transcript_settings(), key)
+    }
+
+    pub(in crate::settings) fn timeline_mask(&self) -> u32 {
+        transcript_preset::timeline_mask(transcript_preset::timeline_filters(
+            self.transcript_settings(),
+        ))
+    }
+
+    pub(in crate::settings) fn set_timeline_visibility_batch(
+        &mut self,
+        rows: impl IntoIterator<Item = (&'static str, bool)>,
+    ) {
+        if !self.transcript_ready() {
+            return;
+        }
+        let batch: Vec<_> = rows
+            .into_iter()
+            .filter(|&(key, on)| self.timeline_visible(key, true) != on)
+            .map(|(key, on)| (Choice::Timeline(key), if on { "true" } else { "false" }))
+            .collect();
+        if !batch.is_empty() && self.config.stage_transcript_batch(batch) {
+            self.revision += 1;
+        }
     }
 
     pub(in crate::settings) fn transcript_ready(&self) -> bool {
@@ -66,35 +96,6 @@ impl Preferences {
             && self.can_retry()
             && !self.config.read_failed()
             && !self.transport_lost
-    }
-
-    pub(in crate::settings) fn timeline_visible(&self, key: &'static str) -> bool {
-        let pending = self.config.simulated_transcript_settings();
-        let settings = pending
-            .as_ref()
-            .unwrap_or_else(|| self.transcript_settings());
-        transcript_preset::timeline_filters(settings)[key] != false
-    }
-
-    pub(crate) fn timeline_filters(&self) -> &Value {
-        transcript_preset::timeline_filters(self.transcript_settings())
-    }
-
-    pub(in crate::settings) fn set_timeline_visibility(
-        &mut self,
-        changes: impl IntoIterator<Item = (&'static str, bool)>,
-    ) {
-        if !self.transcript_ready() || !self.show_timeline() {
-            return;
-        }
-        let batch: Vec<_> = changes
-            .into_iter()
-            .filter(|&(key, on)| self.timeline_visible(key) != on)
-            .map(|(key, on)| (Choice::Timeline(key), if on { "true" } else { "false" }))
-            .collect();
-        if self.config.stage_transcript_batch(batch) {
-            self.revision += 1;
-        }
     }
 
     pub(in crate::settings) fn set_transcript(&mut self, row: Option<Row>, mode: &'static str) {
@@ -177,6 +178,31 @@ impl Preferences {
             .is_some_and(|data| data["settings"]["followUpBehavior"] == "queue")
     }
 
+    pub(in crate::settings) fn session_sort(&self) -> Option<&str> {
+        if let Some(pending) = self.config.requested_text(Choice::SessionSort) {
+            return Some(pending);
+        }
+        self.saved(Owner::Config)?
+            .get("settings")?
+            .get("sessionSort")?
+            .as_str()
+    }
+
+    pub(in crate::settings) fn set_session_sort(&mut self, sort: &'static str) {
+        if self.authentication_required {
+            return;
+        }
+        let current = self.session_sort().unwrap_or("activity");
+        if current == sort && self.config.requested_text(Choice::SessionSort).is_none() {
+            return;
+        }
+        self.config.stage(Choice::SessionSort, sort);
+        self.revision += 1;
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
+    }
+
     pub(in crate::settings) fn recent_folders(&self) -> Vec<(String, Option<u64>, Option<String>)> {
         crate::settings::decode_recent_folders(self.recent_folders_raw().unwrap_or_default())
     }
@@ -202,6 +228,33 @@ impl Preferences {
             return;
         }
         self.state.stage_last_clone_parent(folder_path.to_owned());
+    }
+
+    pub(in crate::settings) fn last_config_file_id(&self) -> Option<String> {
+        self.state
+            .requested_last_config_file_id()
+            .filter(|id| !id.trim().is_empty())
+            .or_else(|| {
+                self.saved(Owner::State)?
+                    .get("lastConfigFileId")?
+                    .as_str()
+                    .filter(|id| !id.trim().is_empty())
+            })
+            .map(str::to_owned)
+    }
+
+    pub(in crate::settings) fn set_last_config_file_id(&mut self, id: &str) {
+        if id.trim().is_empty() || self.authentication_required {
+            return;
+        }
+        if self.last_config_file_id().as_deref() == Some(id) {
+            return;
+        }
+        self.state.stage_last_config_file_id(id.to_owned());
+        self.revision += 1;
+        for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
+            wake();
+        }
     }
 
     pub(in crate::settings) fn model_favorites(&self) -> Vec<(String, String)> {

@@ -35,7 +35,6 @@ pub(super) struct Navigation {
     pub(super) requested_active: Option<String>,
     pub(super) active: Option<String>,
     pub(super) active_version: Option<u64>,
-    active_index: Option<(u64, usize)>,
     reading_line_due: Option<f64>,
     locked: bool,
     pub(super) last: super::view::Scroll,
@@ -79,6 +78,7 @@ impl Navigation {
         self.flight.is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn is_browsing(&self) -> bool {
         self.browse
     }

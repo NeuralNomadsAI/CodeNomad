@@ -6,6 +6,7 @@ use std::{collections::HashMap, sync::atomic::Ordering};
 pub struct SessionMeta {
     pub directory: String,
     pub updated: u64,
+    pub created: u64,
 }
 
 #[derive(Default)]
@@ -21,6 +22,21 @@ impl Http {
         project_id: &str,
         entries: impl IntoIterator<Item = (String, String, u64)>,
     ) {
+        self.record_session_meta_at(
+            project_id,
+            &self.begin_session_archive_read(),
+            entries
+                .into_iter()
+                .map(|(session_id, directory, updated)| (session_id, directory, updated, 0)),
+        );
+    }
+
+    /// Record session directory, updated timestamp, and creation timestamp.
+    pub fn record_session_meta_with_times(
+        &self,
+        project_id: &str,
+        entries: impl IntoIterator<Item = (String, String, u64, u64)>,
+    ) {
         self.record_session_meta_at(project_id, &self.begin_session_archive_read(), entries);
     }
 
@@ -28,7 +44,7 @@ impl Http {
         &self,
         project_id: &str,
         read: &SessionArchiveRead,
-        entries: impl IntoIterator<Item = (String, String, u64)>,
+        entries: impl IntoIterator<Item = (String, String, u64, u64)>,
     ) {
         const MAX_SESSION_META: usize = 65_536;
         let Some(mut archive) = self.session_read_guard(read) else {
@@ -36,7 +52,7 @@ impl Http {
         };
         let mut store = self.6.session_meta.lock().unwrap();
         let mut changed = false;
-        for (session_id, directory, updated) in entries {
+        for (session_id, directory, updated, created) in entries {
             if !archive.observe(read.version, project_id, &session_id, SessionField::Meta) {
                 continue;
             }
@@ -45,6 +61,10 @@ impl Http {
                 .get_mut(project_id)
                 .and_then(|map| map.get_mut(&session_id))
             {
+                if created > 0 && existing.created == 0 {
+                    existing.created = created;
+                    changed = true;
+                }
                 if updated < existing.updated {
                     continue;
                 }
@@ -56,12 +76,23 @@ impl Http {
                     existing.updated = updated;
                     changed = true;
                 }
+                if created > 0 && existing.created != created {
+                    existing.created = created;
+                    changed = true;
+                }
             } else if store.total < MAX_SESSION_META {
                 store
                     .by_project
                     .entry(project_id.to_owned())
                     .or_default()
-                    .insert(session_id, SessionMeta { directory, updated });
+                    .insert(
+                        session_id,
+                        SessionMeta {
+                            directory,
+                            updated,
+                            created,
+                        },
+                    );
                 store.total += 1;
                 changed = true;
             }

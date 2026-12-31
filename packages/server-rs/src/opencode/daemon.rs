@@ -49,25 +49,90 @@ fn remaining(deadline: Instant, label: &str) -> Result<Duration, String> {
     if left.is_zero() { Err(timed_out(label)) } else { Ok(left) }
 }
 
+fn ansi_escape_end(bytes: &[u8], start: usize) -> Option<usize> {
+    match *bytes.get(start + 1)? {
+        b'[' => {
+            let mut i = start + 2;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || matches!(bytes[i], b';' | b'?')) {
+                i += 1;
+            }
+            while i < bytes.len() && (b' '..=b'/').contains(&bytes[i]) {
+                i += 1;
+            }
+            (i < bytes.len() && (b'@'..=b'~').contains(&bytes[i])).then_some(i + 1)
+        }
+        b']' => {
+            let mut i = start + 2;
+            while i < bytes.len() && !matches!(bytes[i], 0x07 | 0x1b) {
+                i += 1;
+            }
+            match bytes.get(i) {
+                Some(0x07) => Some(i + 1),
+                Some(0x1b) if bytes.get(i + 1) == Some(&b'\\') => Some(i + 2),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn strip_ansi_and_cr(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut copy_from = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let skip_end = if bytes[i] == b'\r' {
+            Some(i + 1)
+        } else if bytes[i] == 0x1b {
+            ansi_escape_end(bytes, i)
+        } else {
+            None
+        };
+        if let Some(end) = skip_end {
+            out.push_str(&input[copy_from..i]);
+            copy_from = end;
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&input[copy_from..]);
+    out
+}
+
 /// `helpOutput`: both streams without terminal control sequences or carriage returns.
 pub fn help_output(stdout: &str, stderr: &str) -> String {
-    static ANSI: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").unwrap()
-    });
-    ANSI.replace_all(&format!("{stdout}\n{stderr}"), "").replace('\r', "")
+    let mut combined = String::with_capacity(stdout.len() + 1 + stderr.len());
+    combined.push_str(stdout);
+    combined.push('\n');
+    combined.push_str(stderr);
+    if !combined.as_bytes().iter().any(|&b| b == 0x1b || b == b'\r') {
+        return combined;
+    }
+    strip_ansi_and_cr(&combined)
 }
 
 /// `isOpenCodeServiceCommandUnavailable`: CLI help whose command list lacks `service`.
 pub fn service_unavailable(stdout: &str, stderr: &str) -> bool {
     let output = help_output(stdout, stderr);
-    let Some(start) = output.lines().position(|l| l.trim_end().eq_ignore_ascii_case("commands:")) else { return false };
-    let command = |line: &&str, sub: &str| {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        words.first().is_some_and(|w| w.eq_ignore_ascii_case("opencode") || w.eq_ignore_ascii_case("opencode2"))
-            && (sub.is_empty() || words.get(1).is_some_and(|w| w.eq_ignore_ascii_case(sub)))
-    };
-    let lines: Vec<&str> = output.lines().skip(start).filter(|l| command(l, "")).collect();
-    !lines.is_empty() && !lines.iter().any(|l| command(l, "service"))
+    let mut lines = output.lines();
+    if !lines.any(|l| l.trim_end().eq_ignore_ascii_case("commands:")) {
+        return false;
+    }
+    let mut has_command = false;
+    for line in lines {
+        let mut words = line.split_whitespace();
+        let Some(first) = words.next() else { continue };
+        if !(first.eq_ignore_ascii_case("opencode") || first.eq_ignore_ascii_case("opencode2")) {
+            continue;
+        }
+        has_command = true;
+        if words.next().is_some_and(|w| w.eq_ignore_ascii_case("service")) {
+            return false;
+        }
+    }
+    has_command
 }
 
 /// `assertLoopbackServiceUrl` plus the CLI output checks: a loopback HTTP(S) origin, `0.0.0.0` as `127.0.0.1`.
@@ -487,20 +552,30 @@ fn record(file: &Path) -> Result<Option<serde_json::Map<String, Value>>, String>
     }
 }
 
+fn is_service_config_name(name: &str) -> bool {
+    let Some(middle) = name.strip_prefix("service").and_then(|rest| rest.strip_suffix(".json")) else {
+        return false;
+    };
+    if middle.is_empty() {
+        return true;
+    }
+    middle.strip_prefix('-').is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    })
+}
+
 /// `readNativeServiceRegistration`: the channel whose config holds this password, then its record;
 /// without a record, the configured port (no PID) to authenticate before any start.
 fn registration(state: &str, config: &str, password: &str) -> Result<Option<(String, Option<u64>)>, String> {
     if !absolute(state) || !absolute(config) {
         return Err("OpenCode returned an invalid native service directory".into());
     }
-    static NAME: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^service(?:-[a-zA-Z0-9._-]+)?\.json$").unwrap());
     let state = crate::bench::checked_fixture_path(Path::new(state)).map_err(|err| err.to_string())?;
     let config = crate::bench::checked_fixture_path(Path::new(config)).map_err(|err| err.to_string())?;
     let names: Vec<String> = std::fs::read_dir(&config)
         .map_err(|_| "Cannot read native service metadata".to_owned())?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| NAME.is_match(n))
+        .filter(|n| is_service_config_name(n))
         .collect();
     if names.len() > 64 {
         return Err("Too many native service configurations".into());
@@ -547,6 +622,36 @@ fn registration(state: &str, config: &str, password: &str) -> Result<Option<(Str
 
 fn should_delegate_start(has_start_env: bool, native_parent: bool, isolated: bool) -> bool {
     has_start_env && native_parent && !isolated
+}
+
+#[cfg(test)]
+#[test]
+fn service_config_name_matches_expected_channel_files() {
+    for valid in ["service.json", "service-dev.json", "service-a.b_c-1.json", "service--.json"] {
+        assert!(is_service_config_name(valid), "{valid} should match");
+    }
+    for invalid in [
+        "",
+        "service",
+        "service-.json",
+        "service_dev.json",
+        "service-dev.json\n",
+        "service-é.json",
+        "service-a/b.json",
+        "other.json",
+    ] {
+        assert!(!is_service_config_name(invalid), "{invalid} should not match");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn help_output_strips_csi_osc_and_cr_preserving_unterminated_escapes() {
+    assert_eq!(help_output("plain", "text"), "plain\ntext");
+    assert_eq!(help_output("\x1b[1;32mhi\x1b[0m\r", "\x1b[?25lbye\r\n"), "hi\nbye\n");
+    assert_eq!(help_output("\x1b]0;title\x07ok", "\x1b]8;;https://example.com\x1b\\link"), "ok\nlink");
+    assert_eq!(help_output("\x1b]abc\x1b[31mhi", ""), "\x1b]abchi\n");
+    assert_eq!(help_output("\x1b]abc\x1b]def\x07hi", ""), "\x1b]abchi\n");
 }
 
 #[cfg(test)]

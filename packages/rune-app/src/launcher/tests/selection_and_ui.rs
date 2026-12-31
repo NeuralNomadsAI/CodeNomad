@@ -583,6 +583,7 @@ fn bootstrap_failure_reaches_the_rendered_launcher() {
     let tree = runtime.accessibility_json().to_string();
     assert!(tree.contains(crate::strings::t("rune.local_server_error")));
     assert!(!tree.contains("private backend startup detail"));
+    assert!(runtime.find("launcher-server-retry").is_some());
 }
 
 #[test]
