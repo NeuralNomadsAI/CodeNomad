@@ -14,7 +14,7 @@ pub enum Refusal {
 
 pub fn Refusal.text(r: Refusal) -> str {
     match r {
-        .Failed { message } | .Missing { message } => message,
+        .Failed { message } | .Missing { message } => message.clone(),
         .Unsupported { actual, reason } => {
             let why = match reason {
                 "native_contract" => "requires OpenCode $MINIMUM_VERSION or later",

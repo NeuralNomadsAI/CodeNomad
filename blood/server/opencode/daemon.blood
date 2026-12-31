@@ -1,0 +1,336 @@
+/// Finds, starts and stops the user's shared OpenCode through its own command, then proves who
+/// answers. An OpenCode is only ever started when none runs.
+namespace cn.server.opencode
+
+pub const TIMEOUT_NS: u64 = 30_000_000_000
+const OUTPUT: u64 = 65_536
+const V2_REQUIRED: str = "opencode_v2_required: Host binary does not support the OpenCode V2 service lifecycle"
+
+/// One OpenCode command.
+@derive(Eq)
+pub struct Cli { pub binary: str }
+
+/// What a command printed, and why it failed.
+pub struct Ran { pub code: Option<u8>, pub why: str, pub stdout: str, pub stderr: str }
+
+fn left(deadline: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if deadline > now { deadline - now } else { 0 }
+}
+fn timed_out(label: str) -> Refusal { failed("Host OpenCode $label timed out after ${TIMEOUT_NS / 1_000_000}ms") }
+
+/// Runs `cmd` for at most `timeout`, without a window. `why` is empty when it succeeded.
+/// `outlives`: what it starts must survive this server, so it runs outside of its containment.
+pub fn Host.execute(h: Host, move cmd: std.sys.Command, timeout: u64, outlives: bool) -> Ran needs { std.sys.Process, std.sys.Fs } {
+    let line = "${cmd.program} ${match cmd.raw_win_args { .Some(raw) => raw, .None => std.text.join(cmd.args, " ") }}"
+    let program = cmd.program.clone()
+    cmd.timeout_ns = timeout
+    let done = try { if outlives { h.run_outside(move cmd, timeout)? } else { std.sys.Process.run_status(cmd)? } }
+    let out = match done {
+        .Ok(o) => o,
+        .Err(e) => {
+            let code = match e.kind { .NotFound => "ENOENT", .Denied => "PermissionDenied", _ => "${e.kind}" }
+            let why = if e.kind is .TimedOut { "Command failed: $line\n" } else { "code $code: spawn $program $code" }
+            return Ran { code: .None, why, stdout: "", stderr: "" }
+        }
+    }
+    if out.stdout.len() > OUTPUT || out.stderr.len() > OUTPUT {
+        let which = if out.stdout.len() > OUTPUT { "stdout" } else { "stderr" }
+        return Ran { code: .None, why: "code ERR_CHILD_PROCESS_STDIO_MAXBUFFER: $which maxBuffer length exceeded", stdout: "", stderr: "" }
+    }
+    let code: Option<u8> = if out.timed_out { .None } else { match out.status { .Code { code } => .Some(code), _ => .None } }
+    let why = ""
+    if code != Option.Some(0u8) {
+        let parts: Vec<str> = []
+        if code is .Some(c) { parts.push("code $c") }
+        parts.push("Command failed: $line\n${out.stderr}")
+        for p in [out.stderr.trim(), out.stdout.trim()] { if !p.is_empty() { parts.push(p) } }
+        why = std.text.join(parts, ": ")
+    }
+    Ran { code, why, stdout: out.stdout, stderr: out.stderr }
+}
+
+/// Outside of containment there is no pipe to read: the output passes through two files.
+fn Host.run_outside(h: Host, move cmd: std.sys.Command, timeout: u64) -> std.sys.Output needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let name = std.path.join(h.temp, "codenomad-opencode-${std.sys.Process.pid()}-${std.sync.next_unique_id()}")
+    let files: [str; 2] = ["$name.out", "$name.err"]
+    defer { for f in files { std.sys.Fs.remove(f) ?? () } }
+    cmd.stdout = .File { path: files[0].clone() }
+    cmd.stderr = .File { path: files[1].clone() }
+    let child = cn.host.spawn_detached(cmd)?
+    let exit: Option<std.sys.Exit> = try { child.wait_within(timeout)? } catch { _ => .None }
+    child.abort()
+    std.sys.Output { status: exit ?? std.sys.Exit.Unknown, stdout: written(files[0]), stderr: written(files[1]), timed_out: exit.is_none() }
+}
+
+fn written(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_regular_bounded(path, OUTPUT * 2) ?? std.bytes.Bytes.new()).into_str_lossy() }
+
+/// Both streams without terminal control sequences nor carriage returns.
+pub fn plain(stdout: str, stderr: str) -> str {
+    let s = "$stdout\n$stderr"
+    let out = std.bytes.Bytes.new()
+    let from = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let end = if s.byte(i) == '\r' { i + 1 } else if s.byte(i) == 27 { escape_end(s, i) } else { i }
+        if end > i { out.push_str_range(s, from, i - from); from = end; i = end } else { i += 1 }
+    }
+    out.push_str_range(s, from, s.len() - from)
+    out.into_str_lossy()
+}
+
+fn byte_at(s: str, k: u64) -> u8 { if k < s.len() { s.byte(k) } else { 0 } }
+
+/// Past the escape sequence at `i`, or `i` when it is not a whole one.
+fn escape_end(s: str, i: u64) -> u64 {
+    let k = i + 2
+    if byte_at(s, i + 1) == '[' {
+        while (byte_at(s, k) >= '0' && byte_at(s, k) <= '9') || byte_at(s, k) == ';' || byte_at(s, k) == '?' { k += 1 }
+        while byte_at(s, k) >= ' ' && byte_at(s, k) <= '/' { k += 1 }
+        return if byte_at(s, k) >= '@' && byte_at(s, k) <= '~' { k + 1 } else { i }
+    }
+    if byte_at(s, i + 1) != ']' { return i }
+    while k < s.len() && byte_at(s, k) != 7 && byte_at(s, k) != 27 { k += 1 }
+    if k < s.len() && byte_at(s, k) == 7 { k + 1 } else if byte_at(s, k) == 27 && byte_at(s, k + 1) == '\\' { k + 2 } else { i }
+}
+
+pub fn words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in line.replace("\t", " ").lower().split(" ") { if !w.trim().is_empty() { out.push(w.trim()) } }
+    out
+}
+
+/// The help of an OpenCode 1, whose commands lack `service`.
+pub fn lacks_service(stdout: str, stderr: str) -> bool {
+    let listing = false
+    let commands = false
+    for line in plain(stdout, stderr).split("\n") {
+        if !listing { listing = line.trim_end().eq_ignore_ascii_case("commands:"); continue }
+        let w = words(line)
+        if w.is_empty() || (w[0] != "opencode" && w[0] != "opencode2") { continue }
+        commands = true
+        if w.len() > 1 && w[1] == "service" { return false }
+    }
+    commands
+}
+
+/// A loopback origin without a trailing slash; `0.0.0.0` answers on `127.0.0.1`.
+pub fn service_url(value: str) -> str fails { Refusal } {
+    let bad = failed("Host OpenCode service returned an invalid loopback URL")
+    let low = value.lower()
+    let scheme = if low.starts_with("http://") { "http://" } else if low.starts_with("https://") { "https://" } else { fail bad }
+    let place = low[scheme.len()..low.len()].clone()
+    if place.ends_with("/") { place = place[0..place.len() - 1].clone() }
+    for c in place.chars() {
+        let u: u32 = c
+        if u <= 32 || u >= 127 || c == '/' || c == '?' || c == '#' || c == '@' || c == '\\' { fail bad }
+    }
+    let six = place.starts_with("[")
+    let cut = if six { (place.find("]") ?? fail bad) + 1 } else { place.find(":") ?? place.len() }
+    let host = place[0..cut].clone()
+    if cut < place.len() && (place.byte(cut) != ':' || (try std.num.parse_u16(place[cut + 1..place.len()])) is .Err(_)) { fail bad }
+    if host == "0.0.0.0" { return "${scheme}127.0.0.1${place[cut..place.len()]}" }
+    let four = (try std.sys.Ipv4Addr.parse(host)) is .Ok(_) && host.starts_with("127.")
+    if host != "localhost" && !four && !(six && host == "[::1]") { fail bad }
+    "$scheme$place"
+}
+
+/// The one line a command answers with.
+pub fn single_line(value: str, label: str) -> str fails { Refusal } {
+    let end = value.len()
+    if end > 0 && value.byte(end - 1) == '\n' { end -= 1; if end > 0 && value.byte(end - 1) == '\r' { end -= 1 } } else if end > 0 && value.byte(end - 1) == '\r' { end -= 1 }
+    let line = value[0..end].clone()
+    if line.contains("\n") || line.contains("\r") { fail failed("Host OpenCode service returned multiline $label output") }
+    if line != line.trim() || line.starts_with("\u{feff}") || line.ends_with("\u{feff}") { fail failed("Host OpenCode service returned malformed $label output") }
+    line
+}
+
+fn clip(s: str) -> str {
+    let units = 0u64
+    let at = 0u64
+    for c in s.chars() {
+        let u: u32 = c
+        units += if u > 65_535 { 2 } else { 1 }
+        if units > 1024 { return "${s[0..at]}..." }
+        at += if u < 128 { 1 } else if u < 2048 { 2 } else if u < 65_536 { 3 } else { 4 }
+    }
+    s.clone()
+}
+
+/// Runs an OpenCode command and returns what it printed.
+fn Host.ask(h: Host, cli: Cli, args: Vec<str>, env: Option<Vec<(str, str)>>, deadline: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    if is_wsl(cli.binary) { fail failed("WSL OpenCode is not supported by this backend") }
+    let label = std.text.join(args, " ")
+    if left(deadline) == 0 { fail timed_out(label) }
+    let cmd = h.command(cli.binary, args)?
+    let starts = env.is_some()
+    if env is .Some(vars) {
+        let all: Vec<str> = []
+        for v in vars { all.push("${v.0}=${v.1}") }
+        cmd.env = .Some(all)
+    }
+    let r = h.execute(move cmd, left(deadline), starts)
+    if left(deadline) == 0 { fail timed_out(label) }
+    if lacks_service(r.stdout, r.stderr) { fail failed(V2_REQUIRED) }
+    if r.why.is_empty() { return r.stdout }
+    if starts || label == "service get password" {
+        let code = match r.code { .Some(c) => " (exit code $c)", .None => "" }
+        fail failed("Host OpenCode ${if starts { "start" } else { "password retrieval" }} failed$code")
+    }
+    let message = "Host OpenCode $label failed: ${clip(r.why)}"
+    if label == "service status" && r.why.starts_with("code ENOENT: ") { fail Refusal.Missing { message } }
+    fail failed(message)
+}
+
+fn Host.password(h: Host, cli: Cli, deadline: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let p = single_line(h.ask(cli, ["service", "get", "password"], .None, deadline)?, "password")?
+    if p.is_empty() { fail failed("Host OpenCode service returned an empty password") }
+    p
+}
+
+pub fn Host.config_folder(h: Host, cli: Cli, deadline: u64) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    single_line(h.ask(cli, ["debug", "paths", "config"], .None, deadline)?, "config directory")?
+}
+
+/// The running OpenCode, never started.
+pub fn Host.discover(h: Host, cli: Cli, deadline: u64) -> Option<cn.server.opencode_wire.Endpoint> needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let status = single_line(h.ask(cli, ["service", "status"], .None, deadline)?, "status")?
+    if status != "stopped" { return .Some(h.endpoint(cli, status, deadline)?) }
+    // OpenCode can say it is stopped while its registration, or its configured port, still answers.
+    let password = h.password(cli, deadline)?
+    let state = single_line(h.ask(cli, ["debug", "paths", "state"], .None, deadline)?, "state directory")?
+    let config = h.config_folder(cli, deadline)?
+    let found: Option<Registered> = registration(state, config, password)?
+    let .Some(r) = found else { return .None }
+    let url = service_url(r.url)?
+    // Only a refused connection proves that the registration is stale: anything else forbids a start.
+    let who = identify(r.url, url, password, deadline) catch { Unproven { refused, why } => if refused { return .None } else { fail failed(why) } }
+    if r.pid is .Some(pid) { if pid != who.pid { fail failed("Native service registration identity changed") } }
+    .Some(who)
+}
+
+fn Host.endpoint(h: Host, cli: Cli, value: str, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let url = service_url(value)?
+    identify(value, url, h.password(cli, deadline)?, deadline) catch {
+        Unproven { refused, why } => fail failed(if refused { "Cannot reach OpenCode service: connection refused" } else { why })
+    }
+}
+
+pub fn Host.start(h: Host, cli: Cli, env: Vec<(str, str)>, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let url = single_line(h.ask(cli, ["service", "start"], .Some(env.clone()), deadline)?, "start")?
+    h.endpoint(cli, url, deadline)?
+}
+
+/// The running OpenCode, or a started one.
+pub fn Host.ensure(h: Host, cli: Cli, env: Vec<(str, str)>, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let running: Option<cn.server.opencode_wire.Endpoint> = h.discover(cli, deadline)?
+    match running { .Some(e) => e, .None => h.start(cli, env, deadline)? }
+}
+
+/// Only what the user asked for: stops the shared OpenCode, then starts it with `env`, which the
+/// caller froze before anything changed.
+pub fn Host.restart(h: Host, cli: Cli, env: Vec<(str, str)>, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    let _ = h.ask(cli, ["service", "stop"], .None, deadline)?
+    h.ensure(cli, env, deadline)?
+}
+
+/// Why nobody was identified. `refused`: nothing listens there.
+pub struct Unproven { pub refused: bool = false, pub why: str }
+
+/// Who answers at `url` with `password`: its version and process. `raw` is what messages show.
+pub fn identify(raw: str, url: str, password: str, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unproven } {
+    let e = cn.server.opencode_wire.Endpoint { url: url.clone(), password: password.clone() }
+    let unreachable = "Cannot reach the Host OpenCode service at $raw"
+    // An OpenCode without `info` has `status`, and an older one `health`.
+    for kind in ["info", "status", "health"] {
+        let ms = left(deadline) / 1_000_000
+        if ms == 0 { fail Unproven { why: unreachable } }
+        let r = e.fetch(cn.server.opencode_wire.call("/api/$kind").within(ms), OUTPUT) catch {
+            x => fail Unproven { refused: x.why is .Connect && left(deadline) > 0, why: if x.why is .TooLarge { "Host OpenCode service returned an invalid $kind response at $raw" } else { unreachable } }
+        }
+        if r.status == 404 && kind != "health" { continue }
+        if r.status >= 300 && r.status < 400 { fail Unproven { why: unreachable } }
+        if r.status == 401 { fail Unproven { why: "Host OpenCode service authentication failed at $raw (HTTP 401)" } }
+        if !r.ok() { fail Unproven { why: "Host OpenCode service $kind check failed at $raw (HTTP ${r.status})" } }
+        let said = r.text()
+        let pid = cn.server.opencode_wire.json.u64_at(said, ["pid"]) ?? std.u64.MAX
+        let version = cn.server.opencode_wire.json.str_or(said, ["version"], "")
+        let sound = if kind == "health" { pid > 0 && cn.server.opencode_wire.json.raw_at(said, ["healthy"]) == "true" } else { are_texts(said) }
+        if version.trim().is_empty() || pid >= 9_007_199_254_740_992 || !sound { fail Unproven { why: "Host OpenCode service returned an invalid $kind response at $raw" } }
+        e.version = version
+        e.pid = pid
+        return e
+    }
+    fail Unproven { why: unreachable }
+}
+
+fn are_texts(said: str) -> bool {
+    let urls: Vec<str> = cn.server.opencode_wire.json.elements(said, ["urls"]) ?? return false
+    !urls.any({ u => !u.starts_with("\"") })
+}
+
+/// `e` still answers, as the same process.
+pub fn is_alive(e: cn.server.opencode_wire.Endpoint, deadline: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = identify(e.url, e.url, e.password, deadline) catch { _ => return false }
+    now == e
+}
+
+/// Where OpenCode registered itself; without a process when only its configured port is known.
+@derive(Eq)
+pub struct Registered { pub url: str, pub pid: Option<u64> = .None }
+
+fn is_folder(path: str) -> bool {
+    for c in path.chars() { let u: u32 = c; if u < 32 || (u >= 127 && u < 160) { return false } }
+    let first = byte_at(path, 0)
+    let third = byte_at(path, 2)
+    first == '/' || first == '\\' || (byte_at(path, 1) == ':' && (third == '/' || third == '\\'))
+}
+
+/// `service.json`, or `service-<channel>.json`.
+pub fn is_channel(name: str) -> bool {
+    if name == "service.json" { return true }
+    if name.len() < 14 || !name.starts_with("service-") || !name.ends_with(".json") { return false }
+    all_bytes(name[8..name.len() - 5], { b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' })
+}
+
+/// A record of OpenCode's, as JSON text. It holds a password: never quote it in a message.
+fn record(path: str) -> Option<str> needs { std.sys.Fs } fails { Refusal } {
+    let raw = std.sys.Fs.read_regular_bounded(path, OUTPUT) catch {
+        x => if x.kind is .NotFound { return .None } else { fail failed(if x.kind is .Denied { "Cannot read native service metadata" } else { "Invalid native service metadata" }) }
+    }
+    let text = raw.into_str_lossy().trim()
+    if !text.starts_with("{") || !cn.server.opencode_wire.json.valid(text) { fail failed("Invalid native service metadata") }
+    .Some(text)
+}
+
+/// The channel whose configuration holds this password, then what it registered.
+pub fn registration(state: str, config: str, password: str) -> Option<Registered> needs { std.sys.Fs } fails { Refusal } {
+    if !is_folder(state) || !is_folder(config) { fail failed("OpenCode returned an invalid native service directory") }
+    let names: Vec<str> = []
+    for f in std.sys.Fs.list(config) catch { _ => fail failed("Cannot read native service metadata") } { if is_channel(f.name) { names.push(f.name.clone()) } }
+    if names.len() > 64 { fail failed("Too many native service configurations") }
+    let found: Vec<(str, str)> = []
+    for n in names {
+        let text: Option<str> = record(std.path.join(config, n))?
+        if text is .Some(t) { if cn.server.opencode_wire.json.text_at(t, ["password"]) == Option.Some(password.clone()) { found.push((n.clone(), t)) } }
+    }
+    if found.len() != 1 { fail failed("Cannot uniquely identify the selected OpenCode service channel") }
+    let registered: Option<str> = record(std.path.join(state, found[0].0))?
+    if registered is .Some(r) {
+        let pid = cn.server.opencode_wire.json.u64_at(r, ["pid"]) ?? 0
+        let url = cn.server.opencode_wire.json.str_or(r, ["url"], "")
+        let same = cn.server.opencode_wire.json.text_at(r, ["password"]) == Option.Some(password.clone())
+        if url.is_empty() || pid == 0 || pid >= 9_007_199_254_740_992 || !same { fail failed("Invalid native service registration or credential mismatch") }
+        return .Some(Registered { url, pid: .Some(pid) })
+    }
+    let channel = found[0].1.clone()
+    if !cn.server.opencode_wire.json.has(channel, ["port"]) { return .None }
+    let port = cn.server.opencode_wire.json.u64_at(channel, ["port"]) ?? 0
+    if port == 0 || port > 65_535 { fail failed("Invalid native service port") }
+    let host = if cn.server.opencode_wire.json.has(channel, ["hostname"]) { cn.server.opencode_wire.json.str_or(channel, ["hostname"], "") } else { "127.0.0.1" }
+    if host.is_empty() || !all_bytes(host, { b => std.text.is_ascii_alnum(b) || b == '.' || b == ':' || b == '[' || b == ']' || b == '-' }) { fail failed("Invalid native service hostname") }
+    if host.contains(":") && !host.starts_with("[") { host = "[$host]" }
+    let url = "http://$host:$port"
+    let _ = service_url(url) catch { _ => fail failed("OpenCode service endpoint must be loopback: $host") }
+    .Some(Registered { url })
+}

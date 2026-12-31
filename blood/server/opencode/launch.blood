@@ -1,0 +1,211 @@
+/// How the OpenCode command is run: which file, in which form, with which environment.
+namespace cn.server.opencode
+
+/// What this process was started with. A task cannot read the environment, so `main` does.
+pub struct Host {
+    pub env: Vec<(str, str)> = []
+    pub cwd: str = ""
+    /// `config.yaml`; empty without a profile.
+    pub config: str = ""
+    pub temp: str = ""
+}
+
+pub fn Host.read(config: str) -> Host needs { std.sys.Env, std.sys.Fs } {
+    Host { env: std.sys.Env.vars(), cwd: std.sys.Fs.resolve(".") ?? "", config: config.clone(), temp: std.sys.temp_dir() }
+}
+
+/// Environment names ignore case on Windows.
+fn same_name(a: str, b: str) -> bool { if std.os.windows() { a.eq_ignore_ascii_case(b) } else { a == b } }
+
+pub fn Host.var(h: Host, name: str) -> Option<str> {
+    for v in h.env { if same_name(v.0, name) { return .Some(v.1.clone()) } }
+    .None
+}
+
+/// Never inherited by the shared OpenCode: where it stores its data, what belongs to the desktop
+/// host, and this server's own settings, its password among them.
+const PRIVATE: [str; 14] = [
+    "OPENCODE_DB", "XDG_STATE_HOME", "CODENOMAD_PROFILE", "CODENOMAD_UPDATE_CHANNEL", "CODENOMAD_PROFILE_CONFIG_IDENTITY",
+    "CLI_CONFIG", "CODENOMAD_NATIVE_PARENT", "CODENOMAD_TAURI_WEBKIT", "ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ASAR",
+    "APPIMAGE", "APPDIR", "ARGV0", "OWD",
+]
+
+fn is_private(key: str) -> bool {
+    let upper = std.text.upper(key)
+    upper.starts_with("CNRS_") || upper.starts_with("CODENOMAD_FIXTURE_TREE_") || PRIVATE.any({ p => p == upper })
+}
+
+fn put_variable(mut env: Vec<(str, str)>, key: str, value: str) {
+    env.retain({ v => !same_name(v.0, key) })
+    env.push((key.clone(), value.clone()))
+}
+
+/// The environment of a started OpenCode: this process's, the profile's `server.environmentVariables`
+/// over it, then its log level. A certificate bundle this process was given wins over the profile's.
+pub fn Host.daemon_environment(h: Host) -> Vec<(str, str)> needs { std.sys.Fs } fails { Refusal } {
+    let unreadable = "Cannot read the OpenCode service environment from the profile"
+    let out: Vec<(str, str)> = []
+    // Windows keeps the current folder of each drive under names starting with `=`.
+    for v in h.env { if !is_private(v.0) && !v.0.is_empty() && !v.0.starts_with("=") { out.push((v.0.clone(), v.1.clone())) } }
+    let text = if h.config.is_empty() { "" } else {
+        std.sys.Fs.read_text(h.config) catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound { "" } else { fail failed(unreadable) }
+            std.Malformed { .. } => fail failed(unreadable)
+        }
+    }
+    if text.trim().is_empty() { return out }
+    let doc = cn.server.settings.parse_yaml(text, false) catch { _ => fail failed(unreadable) }
+    let server = cn.server.settings.field(doc, "server") ?? cn.server.settings.obj()
+    let variables = cn.server.settings.field(server, "environmentVariables") ?? cn.server.settings.obj()
+    if !server.is_object() || !variables.is_object() { fail failed(unreadable) }
+    for key in cn.server.settings.keys_of(variables) {
+        let value = cn.server.settings.text_of(variables, key) ?? fail failed("Invalid OpenCode service environment variable value")
+        let upper = std.text.upper(key)
+        if upper == "OPENCODE_DB" || upper == "XDG_STATE_HOME" { continue }
+        if key.is_empty() || key.contains("=") || key.contains("\0") || value.contains("\0") {
+            fail failed("Invalid OpenCode service environment variable name: ${if key.is_empty() { "(empty)" } else { key }}")
+        }
+        if !is_private(key) { put_variable(mut out, key, value) }
+    }
+    if h.var("NODE_EXTRA_CA_CERTS") is .Some(ca) { put_variable(mut out, "NODE_EXTRA_CA_CERTS", ca) }
+    if cn.server.settings.field(server, "logLevel") is .Some(level) {
+        let asked = std.text.upper((level.as_str() ?? "").trim())
+        put_variable(mut out, "OPENCODE_LOG_LEVEL", if ["DEBUG", "INFO", "WARN", "ERROR"].any({ l => l == asked }) { asked } else { "DEBUG" })
+    }
+    out
+}
+
+/// `\\wsl$\<distribution>\…`: a program of Windows' Linux, which this server does not run.
+pub fn is_wsl(binary: str) -> bool {
+    let p = binary.trim().replace("/", "\\").lower()
+    ["\\\\wsl$$\\", "\\\\wsl.localhost\\"].any({ x => p.starts_with(x) && p.len() > x.len() })
+}
+
+fn names_retired(path: str) -> bool {
+    "/${path.replace("\\", "/").lower()}/".contains("/.local/share/codenomad/opencode/")
+}
+
+/// The private OpenCode of an early CodeNomad, which is no longer used.
+pub fn is_retired(binary: str) -> bool needs { std.sys.Fs } {
+    names_retired(binary) || (!binary.replace("\\", "/").starts_with("//") && names_retired(std.sys.Fs.resolve(binary) ?? ""))
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) ?? return false
+    s.kind is .File && (std.os.windows() || s.mode & 73u16 != 0u16)
+}
+
+pub fn Host.path(h: Host) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in std.path.split_paths(h.var("PATH") ?? "") {
+        let t = d.trim()
+        out.push(if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t })
+    }
+    out
+}
+
+/// The endings of a command, in the order Windows tries them.
+fn Host.endings(h: Host) -> Vec<str> {
+    if !std.os.windows() { return [""] }
+    let out: Vec<str> = []
+    for e in (h.var("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";") {
+        let t = e.trim().lower()
+        if !t.is_empty() { out.push(if t.starts_with(".") { t } else { ".$t" }) }
+    }
+    out
+}
+
+fn ending(path: str) -> str { match std.path.extension_view(path) { .Some(e) => ".${e.to_owned().lower()}", .None => "" } }
+
+/// The first OpenCode of PATH.
+pub fn Host.find_opencode(h: Host) -> Option<str> needs { std.sys.Fs } {
+    let endings = h.endings()
+    for dir in h.path() {
+        if !std.path.is_abs(dir) { continue }
+        for name in ["opencode2", "opencode"] { for e in endings {
+            let p = std.path.join(dir, "$name$e")
+            if is_file(p) && !is_retired(p) { return .Some(p) }
+        } }
+    }
+    .None
+}
+
+/// A bare command name as its file; Windows prefers a program over a script. Anything else is kept.
+pub fn Host.locate(h: Host, name: str) -> str needs { std.sys.Fs } {
+    if name.is_empty() || name.contains("/") || name.contains("\\") || name.starts_with(".") || std.path.is_abs(name) { return name.clone() }
+    let endings: Vec<str> = if !std.os.windows() || !ending(name).is_empty() { [""] } else { [".exe", ".cmd", ".bat", ".ps1"] }
+    for e in endings { for dir in h.path() {
+        let p = std.path.join(dir, "$name$e")
+        if !dir.is_empty() && is_file(p) { return p }
+    } }
+    name.clone()
+}
+
+/// The program an npm script only forwards to, `"%~dp0\…\x.exe" %*`: run directly, it needs no shell.
+pub fn shim_target(script: str) -> Option<str> needs { std.sys.Fs } {
+    if ending(script) != ".cmd" && ending(script) != ".bat" { return .None }
+    let text = (std.sys.Fs.read_regular_bounded(script, 65_536) ?? return .None).into_str_lossy()
+    let low = text.lower()
+    for mark in ["%~dp0", "%dp0%"] {
+        let from = 0u64
+        while std.text.find_sub_in(low, from, low.len(), mark) is .Some(at) {
+            from = at + mark.len()
+            let end = from
+            while end < text.len() && text.byte(end) != '"' && text.byte(end) != '\'' && text.byte(end) != '\n' && text.byte(end) != '\r' { end += 1 }
+            let after = text[end..text.len()].clone()
+            let rest = if after.len() > 1 { after[1..after.len()].clone() } else { "" }
+            let quoted = at > 0 && (text.byte(at - 1) == '"' || text.byte(at - 1) == '\'') && (after.starts_with("\"") || after.starts_with("'"))
+            let slashed = from < end && (text.byte(from) == '\\' || text.byte(from) == '/')
+            if quoted && slashed && low[from..end].ends_with(".exe") && rest != rest.trim_start() && rest.trim_start().starts_with("%*") {
+                let target = std.path.normalize(std.path.join(std.path.parent(script) ?? ".", text[from + 1..end].replace("/", "\\")))
+                return if is_file(target) { .Some(target) } else { .None }
+            }
+        }
+    }
+    .None
+}
+
+/// `binary` with `args`, in the form the system runs it.
+pub fn Host.command(h: Host, binary: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Fs } fails { Refusal } {
+    let windows = std.os.windows()
+    if binary.contains("\0") || (windows && (binary.contains("\"") || binary.contains("\r") || binary.contains("\n"))) {
+        fail failed("The configured OpenCode binary path is invalid")
+    }
+    if windows && binary.replace("/", "\\").starts_with("\\\\") { fail failed("OpenCode binary must be on a local drive") }
+    let retired = "opencode_private_installation_retired"
+    let found = binary.clone()
+    if !windows {
+        if is_retired(if binary.contains("/") { binary.clone() } else { h.locate(binary) }) { fail failed(retired) }
+    } else {
+        if is_retired(binary) { fail failed(retired) }
+        if !binary.contains("\\") && !binary.contains("/") && !binary.contains(":") && ending(binary).is_empty() { found = h.beside_or_path(binary) }
+        if shim_target(found) is .Some(t) { found = t }
+        if is_retired(found) { fail failed(retired) }
+    }
+    let cmd = std.sys.command(found)
+    if windows && (ending(found) == ".cmd" || ending(found) == ".bat") {
+        if found.contains("%") { fail failed("The configured OpenCode command path is invalid") }
+        cmd = std.sys.command(h.var("COMSPEC") ?? "cmd.exe")
+        // cmd.exe takes the whole line as one string, whose own quotes keep the path's spaces.
+        cmd.raw_win_args = .Some("/d /s /c \"\"$found\" ${std.text.join(args, " ")}\"")
+        return cmd
+    }
+    if windows && ending(found) == ".ps1" {
+        cmd = std.sys.command("powershell.exe")
+        for a in ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", found] { std.sys.arg(mut cmd, a) }
+    }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// A bare Windows name in the working folder, then PATH, by the endings in their order.
+fn Host.beside_or_path(h: Host, name: str) -> str needs { std.sys.Fs } {
+    let dirs: Vec<str> = [h.cwd.clone()]
+    for d in h.path() { dirs.push(std.path.join(h.cwd, d)) }
+    let endings = h.endings()
+    for d in dirs { for e in endings {
+        let p = std.path.join(d, "$name$e")
+        if is_file(p) { return p }
+    } }
+    name.clone()
+}
