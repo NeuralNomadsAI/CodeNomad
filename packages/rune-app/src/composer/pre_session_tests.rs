@@ -350,7 +350,7 @@ fn handle_request(
         );
         return;
     }
-    if method == "GET" && path_only == "/api/config/app" {
+    if method == "GET" && matches!(path_only, "/api/config/app" | "/api/storage/config/ui") {
         write_json(stream, "200 OK", &json!({"settings": {}}));
         return;
     }
@@ -388,7 +388,12 @@ fn wait_for_catalog(rt: &mut Runtime<State>, now: &mut f64) {
         *now += 0.02;
         rt.frame(*now);
         let pre = &rt.state.composer.pre_session;
-        if !pre.models.is_empty() && !pre.agents.is_empty() && pre.current.is_some() {
+        if !pre.models.is_empty()
+            && !pre.agents.is_empty()
+            && pre.current.is_some()
+            && rt.find("composer-agent-selector").is_some()
+            && rt.find("composer-model-selector").is_some()
+        {
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
