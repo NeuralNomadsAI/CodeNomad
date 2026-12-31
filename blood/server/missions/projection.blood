@@ -1,0 +1,274 @@
+/// A Mission in the shapes the panel reads: a row of the directory, the head of the panel, its steps and results.
+namespace cn.server.missions
+
+/// Rows in one page.
+priv const PAGE: u64 = 50
+
+fn known_template(raw: str) -> str { if raw is "debug" | "wayfinder" | "delivery" | "compare" { raw.clone() } else { "custom" } }
+
+/// A status and a run state, between two launches.
+priv fn between(doc: std.json.Value) -> (str, str) {
+    let ran = rows(doc, "runs").filter { run => !is(run, "status", "skipped") }
+    if ran.is_empty() { return ("active", "prepared") }
+    let last = said(ran[ran.len() - 1], "status")
+    (if last is "failed" | "stopped" { last } else { "completed" }, "running")
+}
+
+fn has_open_run(doc: std.json.Value) -> bool { rows(doc, "runs").any { run => is(run, "status", "running") } }
+
+fn states_of(doc: std.json.Value) -> (str, str) {
+    match word(doc, "status") ?? "running" {
+        "draft" => ("active", "prepared")
+        "idle" => between(doc)
+        "paused" => {
+            let scheduled = yes(doc, "scheduled") || !rows(doc, "schedules").is_empty()
+            if !yes(doc, "stopPending") && scheduled && !has_open_run(doc) { between(doc) } else { ("active", "paused") }
+        }
+        "stopped" => ("stopped", "stopped")
+        "completed" => ("completed", "running")
+        "failed" => ("failed", "running")
+        _ => ("active", "running")
+    }
+}
+
+fn coordinator_of(doc: std.json.Value) -> str { name(doc, "sessionID") ?? cut("pending:${filled(doc, "id") ?? "draft"}", 240) }
+
+/// The steps its plan still has.
+fn steps_of(doc: std.json.Value) -> Vec<std.json.Value> { rows(doc, "nodes").filter { node => !yes(node, "retired") } }
+
+/// The Mission and its steps that have a conversation, each conversation once.
+fn actors_of(doc: std.json.Value) -> Vec<std.json.Value> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<std.json.Value> = []
+    let all: Vec<std.json.Value> = [doc.clone()]
+    all.append_move(steps_of(doc))
+    for actor in all { if name(actor, "sessionID") is .Some(session) { if seen.insert(session.clone()) { out.push(actor.clone()) } } }
+    out
+}
+
+priv fn folder_of(doc: std.json.Value, canonical: str) -> str {
+    let own = filled(doc, "projectCanonical") ?? canonical.clone()
+    if own.is_empty() { "/" } else { cut(own, 20_000) }
+}
+priv fn title_of(doc: std.json.Value) -> std.json.Value { if plain(doc, "title") is .Some(title) { text(cut(title, 60)) } else { .Null } }
+priv fn time_of(doc: std.json.Value, key: str) -> std.json.Value { if look(doc, key).is_number() { look(doc, key) } else { num(0) } }
+priv fn place(directory: str) -> std.json.Value { object([("directory", text(directory))]) }
+fn coordinator_actor(session: str, directory: str) -> std.json.Value {
+    object([("kind", text("coordinator")), ("sessionId", text(session)), ("location", place(directory))])
+}
+
+/// A row of the directory. The client refuses any other field.
+fn summary(doc: std.json.Value) -> std.json.Value {
+    let (status, run) = states_of(doc)
+    let out = cn.missions.Obj.of(object([("id", text(said(doc, "id")))]))
+    out.set_some("parentID", name(doc, "parentID"))
+    out.set_some("rootID", name(doc, "rootID"))
+    out.set("title", title_of(doc))
+    out.set("objective", text(cut(said(doc, "objective"), 1004)))
+    out.set("status", text(status))
+    out.set("runState", text(run))
+    out.set("coordinatorSessionId", text(coordinator_of(doc)))
+    out.set("actorCount", num(count(doc, "actorCount") ?? actors_of(doc).len()))
+    out.set("updatedAt", time_of(doc, "updatedAt"))
+    out.set("revision", num(held(doc, "revision", 1)))
+    // The panel compares the completed launches of a Mission, even when it missed the running state.
+    let launches = if status == "completed" { launch_count(doc) } else { 0 }
+    out.set("finishSequence", if launches > 0 { num(launches) } else { .Null })
+    out.set("taskCount", num(count(doc, "taskCount") ?? steps_of(doc).len()))
+    out.done()
+}
+
+/// A Mission after a change asked by the client.
+fn changed_mission(doc: std.json.Value, project: str, canonical: str, directory: str) -> std.json.Value {
+    let out = cn.missions.Obj.of(summary(doc))
+    out.set("projectID", text(project))
+    out.set("projectCanonical", text(folder_of(doc, canonical)))
+    out.set("actors", list([coordinator_actor(coordinator_of(doc), directory)]))
+    out.done()
+}
+
+/// What stands for a long text: its length and its digest.
+fn descriptor(s: str) -> std.json.Value { object([("characters", num(units(s))), ("digest", text(digest(s)))]) }
+
+struct Steps { tasks: Vec<std.json.Value>, reports: Vec<std.json.Value>, counts: std.json.Value, order: str }
+
+priv fn step_row(doc: std.json.Value, node: std.json.Value, index: u64, dependents: u64, mut reports: Vec<std.json.Value>) -> std.json.Value {
+    let coordinator = coordinator_of(doc)
+    let raw_key = said(node, "key")
+    let id = node_id(node, index)
+    let key = step_key(word(node, "key") ?? id)
+    let status = step_status(word(node, "status") ?? "ready")
+    let created = held(node, "createdAt", 0)
+    let updated = held(node, "updatedAt", created)
+    let bodies = cn.missions.Obj.new()
+    if filled(node, "brief") is .Some(brief) { bodies.set("brief", descriptor(brief)) }
+
+    let own: Vec<std.json.Value> = []
+    let latest: Option<std.json.Value> = .None
+    for report in rows(doc, "reports") {
+        if report_step(report) != raw_key || name(report, "id").is_none() { continue }
+        if !(said(report, "outcome") is "progress" | "completed" | "failed" | "blocked") { continue }
+        let fields = cn.missions.Obj.new()
+        for field in ["summary", "evidence", "next", "artifact"] {
+            if report_body(report, field) is .Some(body) { fields.set(field, descriptor(body.text)) }
+        }
+        let row = cn.missions.Obj.of(object([
+            ("id", look(report, "id")), ("taskKey", text(key)), ("sessionId", text(name(report, "sessionID") ?? coordinator.clone())),
+            ("outcome", look(report, "outcome")), ("createdAt", num(held(report, "createdAt", updated))),
+            ("excerpt", text(cut(said(report, "summary"), 482))), ("bodies", fields.done()),
+        ]))
+        if is_late(report, node) { row.set("late", flag(true)) } else { latest = .Some(report.clone()) }
+        own.push(row.done())
+    }
+    if node_result(node, latest) is .Some((summary, outcome)) {
+        own.push(object([
+            ("id", text(own_report(node, index))), ("taskKey", text(key)), ("sessionId", text(name(node, "sessionID") ?? coordinator.clone())),
+            ("outcome", text(outcome)), ("createdAt", num(updated)), ("excerpt", text(cut(summary, 482))),
+            ("bodies", object([("summary", descriptor(summary))])),
+        ]))
+    }
+    let late = own.filter { row => yes(row, "late") }
+    // Among the last three.
+    let recent = own.slice(if own.len() > 3 { own.len() - 3 } else { 0 }, own.len()).filter { row => yes(row, "late") }
+    if own.len() > 3 { if results_text(doc, raw_key) is .Some(all) { bodies.set("reports", descriptor(all)) } }
+    let waits = [step_key(dep) for dep in words(node, "blockedBy")]
+    waits.truncate(24)
+    let row = cn.missions.Obj.of(object([
+        ("id", text(id)), ("key", text(key)), ("kind", text(word(node, "kind") ?? "task")), ("title", text(cut(filled(node, "title") ?? key.clone(), 240))),
+        ("status", text(status)), ("blockedBy", texts(waits)), ("order", num(index)), ("reportCount", num(own.len())),
+        ("role", text(name(node, "role") ?? "worker")), ("createdAt", num(created)), ("updatedAt", num(updated)), ("dependents", num(dependents)),
+        ("outstandingExecution", flag(status == "dispatching")),
+        ("lateReports", list(if recent.is_empty() { [] } else { [recent[recent.len() - 1].clone()] })), ("bodies", bodies.done()),
+    ]))
+    if !late.is_empty() { row.set("lateReportCount", num(late.len())) }
+    if last_in_time(own) is .Some(report) { row.set("report", report.clone()) }
+    row.set_some("childMissionID", name(node, "childMissionID"))
+    row.set_some("actorSessionId", name(node, "sessionID"))
+    reports.append_move(own)
+    row.done()
+}
+
+fn steps_and_results(doc: std.json.Value) -> Steps {
+    let nodes = steps_of(doc)
+    let needed: Map<str, u64> = Map.new()
+    for node in nodes { for dep in words(node, "blockedBy") { needed.insert(dep.clone(), (needed.lookup(dep) ?? 0) + 1) } }
+    let (tasks, reports, counts) = (Vec.new<std.json.Value>(), Vec.new<std.json.Value>(), cn.missions.Obj.new())
+    for i in 0..nodes.len() {
+        let row = step_row(doc, nodes[i], i, least(needed.lookup(said(nodes[i], "key")) ?? 0, nodes.len()), mut reports)
+        let status = said(row, "status")
+        let known: u64 = if counts.get(status) is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+        counts.set(status, num(known + 1))
+        tasks.push(row)
+    }
+    let order = rows_digest([std.json.encode(row) for row in tasks])
+    Steps { tasks, reports, counts: counts.done(), order }
+}
+
+priv fn collection(digest: str, total: u64) -> std.json.Value {
+    object([("characters", num(2)), ("digest", text(digest)), ("total", num(total)), ("array", flag(true)), ("order", .Null)])
+}
+
+/// The head of the panel, without any long text.
+fn header(doc: std.json.Value, project: str, canonical: str, directory: str, control: std.json.Value) -> std.json.Value {
+    let (status, run) = states_of(doc)
+    let session = coordinator_of(doc)
+    let own = said(doc, "status")
+    let bodies = cn.missions.Obj.new()
+    for field in ["objective", "notes", "summary"] { if filled(doc, field) is .Some(s) { bodies.set(field, descriptor(s)) } }
+    let steps = steps_and_results(doc)
+    let total = steps.tasks.len()
+    let root = cn.missions.Obj.of(object([
+        ("id", text(said(doc, "id"))), ("title", title_of(doc)), ("excerpt", text(cut(said(doc, "objective"), 1004))), ("status", text(status)),
+        ("runState", text(run)), ("revision", num(held(doc, "revision", 1))), ("projectID", text(project)),
+        ("projectCanonical", text(folder_of(doc, canonical))), ("coordinatorSessionId", text(session)), ("version", num(1)),
+        ("template", text(known_template(said(doc, "template")))), ("taskMode", text("native")), ("createdAt", time_of(doc, "createdAt")),
+        ("updatedAt", time_of(doc, if look(doc, "updatedAt").is_number() { "updatedAt" } else { "createdAt" })), ("historyTruncated", flag(false)),
+        ("bodies", bodies.done()),
+    ]))
+    if own is "running" | "paused" && has(doc, "autonomy") {
+        root.set("autonomy", object([(key.clone(), look(look(doc, "autonomy"), key)) for key in ["phase", "turns", "tokens"]]))
+    }
+    for key in ["profiles", "profileChoices"] { if look(doc, key).is_object() { root.set(key, look(doc, key)) } }
+    for key in ["coordinatorDedicated", "coordinatorSyncPending"] { if look(doc, key).is_bool() { root.set(key, look(doc, key)) } }
+    if own == "paused" && yes(doc, "stopPending") { root.set("stopPending", flag(true)) } else {
+        // What the form edits, at the same revision as the texts.
+        let edit = cn.missions.Obj.of(object([
+            ("title", look(doc, "title")), ("parentID", look(doc, "parentID")), ("status", look(doc, "status")), ("inProgress", flag(has_open_run(doc))),
+        ]))
+        let rules = rows(doc, "schedules")
+        if !rules.is_empty() {
+            edit.set("launch", object([("when", launch_when(rules, word(doc, "projectCanonical")) ?? .Null)]))
+            edit.set("hasEnabledRule", flag(rules.any({ rule => yes(rule, "enabled") })))
+        }
+        root.set("edit", edit.done())
+    }
+    if own == "paused" && !yes(doc, "stopPending") && yes(doc, "gracefulPause") {
+        // The client looks itself at which of them still work.
+        let workers: Vec<str> = []
+        for node in steps_of(doc) {
+            let worker = said(node, "sessionID")
+            if !is(node, "kind", "task") || !is(node, "status", "running") || worker == "global" || worker == session { continue }
+            if worker.len() <= 240 && cn.server.opencode_wire.valid_id(worker) && !workers.contains(worker) { workers.push(worker) }
+        }
+        root.set("gracefulPause", flag(true))
+        root.set("runningTaskSessionIDs", texts(workers))
+    }
+    object([
+        ("root", root.done()),
+        ("tasks", object([
+            ("page", object([
+                ("order", text(steps.order)), ("offset", num(0)), ("end", num(least(total, PAGE))), ("total", num(total)), ("counts", steps.counts.clone()),
+                ("reports", num(steps.reports.len())), ("attention", .Null),
+            ])),
+            ("pins", list([])), ("reportPins", list([])), ("version", text(steps.order)),
+        ])),
+        ("collections", object([
+            ("actors", collection(rows_digest([]), actors_of(doc).len())), ("history", collection(rows_digest([]), 0)),
+            ("reports", collection(rows_digest([std.json.encode(row) for row in steps.reports]), steps.reports.len())),
+        ])),
+        ("coordinator", coordinator_actor(session, directory)), ("control", control.clone()),
+    ])
+}
+
+/// The steps a client asks for, by position, ID or key, with their last results. None when their order changed.
+fn step_window(doc: std.json.Value, wanted: std.json.Value) -> Option<std.json.Value> {
+    let steps = steps_and_results(doc)
+    if word(wanted, "order") is .Some(order) { if order != steps.order { return .None } }
+    let (ids, keys, pins) = (words(wanted, "ids"), words(wanted, "keys"), words(wanted, "reportIds"))
+    let total = steps.tasks.len()
+    let (offset, end, chosen) = (0u64, 0u64, Vec.new<std.json.Value>())
+    if look(wanted, "ids").is_array() || look(wanted, "keys").is_array() || has(wanted, "attention") {
+        chosen = steps.tasks.filter { task => ids.contains(said(task, "id")) || keys.contains(said(task, "key")) }
+        chosen.truncate(PAGE)
+    } else {
+        offset = least(count(wanted, "offset") ?? 0, total)
+        end = least(offset + PAGE, total)
+        chosen = steps.tasks.slice(offset, end)
+    }
+    // Three results per step beside the pinned ones, one of them the current one even behind many late ones.
+    let current: Map<str, str> = Map.new()
+    let left: Map<str, u64> = Map.new()
+    for task in chosen {
+        let id = said(look(task, "report"), "id")
+        let own = !id.is_empty() && !pins.contains(id)
+        current.insert(said(task, "key"), if own { id } else { "" })
+        left.insert(said(task, "key"), if own { 2 } else { 3 })
+    }
+    let reports: Vec<std.json.Value> = []
+    for i in 0..steps.reports.len() {
+        let report = steps.reports[steps.reports.len() - 1 - i].clone()
+        let (id, key) = (said(report, "id"), said(report, "taskKey"))
+        let room = left.lookup(key) ?? 0
+        let known = pins.contains(id) || (left.contains(key) && current.lookup(key) == Option<str>.Some(id.clone()))
+        if !known && room == 0 { continue }
+        if !known { left.insert(key, room - 1) }
+        if reports.len() < 200 { reports.push(report) }
+    }
+    .Some(object([
+        ("taskPage", object([
+            ("order", text(steps.order)), ("offset", num(offset)), ("end", num(end)), ("total", num(total)), ("counts", steps.counts.clone()),
+            ("reports", num(steps.reports.len())), ("attention", .Null),
+        ])),
+        ("tasks", list(move chosen)), ("reports", list(move reports)),
+    ]))
+}

@@ -1,0 +1,262 @@
+/// The shapes of the panel, as the clients check them.
+namespace cn.server.missions
+
+/// Where `got` is not what `want` says, empty when it is. `want` names only some members, `null` for one that must be
+/// absent or null; its lists are whole.
+fn differs(got: std.json.Value, want: str) -> str { apart(got, parsed(want), "") }
+priv fn apart(got: std.json.Value, want: std.json.Value, path: str) -> str {
+    if want is .Object { keys, values } { if got.is_object() {
+        for i in 0..keys.len() {
+            let found = apart(look(got, keys.get(i)), values.get(i), "$path.${keys.get(i).clone()}")
+            if !found.is_empty() { return found }
+        }
+        return ""
+    } }
+    if want is .List { items: wanted } { if got.is_array() {
+        let own = items(got)
+        if own.len() != wanted.len() { return "$path has ${own.len()} rows" }
+        for i in 0..own.len() {
+            let found = apart(own[i], wanted.get(i), "$path.$i")
+            if !found.is_empty() { return found }
+        }
+        return ""
+    } }
+    if canonical(got) == canonical(want) { "" } else { "$path is ${canonical(got)}" }
+}
+
+/// `v` with the member at a path such as `nodes.0.status` replaced; `raw` is JSON.
+fn put(v: std.json.Value, path: str, raw: str) -> std.json.Value {
+    let at = path.find(".") ?? path.len()
+    let key = path[0..at].clone()
+    let rest = if at < path.len() { path[at + 1..path.len()].clone() } else { "" }
+    if v is .List { items: own } {
+        let out: Vec<std.json.Value> = []
+        let row = std.text.parse_u64(key) ?? own.len()
+        for i in 0..own.len() { out.push(if i != row { own.get(i).clone() } else if rest.is_empty() { parsed(raw) } else { put(own.get(i), rest, raw) }) }
+        return list(move out)
+    }
+    with(v, key, if rest.is_empty() { parsed(raw) } else { put(look(v, key), rest, raw) })
+}
+
+fn parent() -> std.json.Value {
+    parsed(r#"{"version":3,"id":"msn_root","projectID":"proj_1","projectCanonical":"/repo","parentID":null,"rootID":"msn_root",
+        "title":"Root Mission","objective":"Ship recursive missions","notes":"Keep wire contracts strict","template":"delivery",
+        "status":"running","sessionID":"ses_root","autoReport":true,"revision":4,"createdAt":1000,"updatedAt":2000,"nodes":[
+        {"id":"node_task_1","key":"api","kind":"task","title":"Implement API","brief":"Wire endpoints","role":"developer","status":"completed",
+         "blockedBy":[],"sessionID":"ses_worker_1","summary":"Implemented routes","createdAt":1100,"updatedAt":1500},
+        {"id":"node_sub_1","key":"sub-ui","kind":"mission","title":"Child UI Mission","brief":"Deliver recursive UI","role":"worker",
+         "status":"running","blockedBy":["api"],"childMissionID":"msn_child","sessionID":"ses_child_coord","createdAt":1200,"updatedAt":1900}
+        ],"schedules":[]}"#)
+}
+fn child_draft() -> std.json.Value {
+    parsed(r#"{"version":3,"id":"msn_child","projectID":"proj_1","projectCanonical":"/repo","parentID":"msn_root","rootID":"msn_root",
+        "title":"Child UI Mission","objective":"Build tree navigation","template":"custom","status":"draft","sessionID":null,"revision":1,
+        "createdAt":1200,"updatedAt":1900,"nodes":[],"schedules":[{"id":"sch_0","name":"Morning","kind":"prompt","enabled":true,
+        "trigger":{"type":"cron","cron":"0 9 * * *","tz":"UTC"},"automationID":"aut_child_0"}]}"#)
+}
+fn api_window(doc: std.json.Value, more: str) -> std.json.Value { step_window(doc, parsed("{\"keys\":[\"api\"]$more}")) ?? .Null }
+
+test "a row of the directory has only the fields the client accepts" {
+    let root = summary(parent())
+    assert canonical(root) == canonical(parsed(r#"{"id":"msn_root","rootID":"msn_root","title":"Root Mission","objective":"Ship recursive missions",
+        "status":"active","runState":"running","coordinatorSessionId":"ses_root","actorCount":3,"updatedAt":2000,"revision":4,
+        "finishSequence":null,"taskCount":2}"#))
+    assert differs(summary(child_draft()), r#"{"parentID":"msn_root","rootID":"msn_root","status":"active","runState":"prepared",
+        "coordinatorSessionId":"pending:msn_child","actorCount":0}"#) == ""
+}
+
+test "the short form of the inventory gives the same row" {
+    let doc = put(put(parent(), "status", "\"paused\""), "schedules", r#"[{"id":"daily"}]"#)
+    let expected = summary(doc)
+    let short = only(put(put(put(put(doc, "scheduled", "true"), "schedules", "[]"), "taskCount", "2"), "actorCount", "3"), { key => key != "nodes" })
+    assert canonical(summary(short)) == canonical(expected)
+    let rows: Vec<str> = [std.json.encode(expected)]
+    let asked = parsed(r#"{"window":{"offset":100,"order":"same"}}"#)
+    assert differs(list_page("summaries", "proj_1", rows, 101, "same", asked), r#"{"window":{"offset":100,"end":101,"total":101,"order":"same"}}"#) == ""
+    assert differs(list_page("summaries", "proj_1", rows, 101, "other", asked), r#"{"available":false,"reason":"changed"}"#) == ""
+}
+
+test "a page too long for one answer resumes at its cursor" {
+    let rows: Vec<str> = []
+    for i in 0..50u64 {
+        let long = "$i \"\u{e9}\u{1f600}\n\u{1}${std.text.repeat("x", 1100)}"
+        rows.push(std.json.encode(summary(with(with(parent(), "id", text("msn_$i")), "objective", text(long)))))
+    }
+    let whole = list_page("summaries", "proj_1", rows, 50, rows_digest(rows), parsed(r#"{"source":"summaries","initial":true}"#))
+    let (rebuilt, partial, answers) = (Vec.new<str>(), "", 0u64)
+    let cursor: std.json.Value = .Null
+    while true {
+        let answer = paginated(whole, cursor)
+        assert std.json.encode(answer).len() < 65_536
+        let page = look(answer, "page")
+        assert said(page, "digest") == rows_digest(rows)
+        for piece in super_rows(page) {
+            assert count(piece, "index") == Option<u64>.Some(rebuilt.len())
+            assert count(piece, "offset") == Option<u64>.Some(units(partial))
+            partial.push(said(piece, "text"))
+            if count(piece, "characters") == Option<u64>.Some(units(partial)) { rebuilt.push(partial); partial = "" }
+        }
+        answers += 1
+        cursor = look(page, "next")
+        if cursor.is_null() { break }
+    }
+    assert answers > 1 && rebuilt == rows
+    assert differs(paginated(whole, parsed(r#"{"digest":"older","index":1,"offset":0}"#)), r#"{"available":false,"reason":"changed"}"#) == ""
+}
+priv fn super_rows(page: std.json.Value) -> Vec<std.json.Value> { rows(page, "pieces") }
+priv fn first_row(answer: std.json.Value) -> std.json.Value {
+    let all = super_rows(look(answer, "page"))
+    if all.is_empty() { .Null } else { parsed(said(all[0], "text")) }
+}
+
+test "the pages of the panel keep the contract of the clients" {
+    let doc = parent()
+    let rows: Vec<str> = [std.json.encode(summary(doc)), std.json.encode(summary(child_draft()))]
+    let first = list_page("summaries", "proj_1", rows, 2, rows_digest(rows), parsed(r#"{"source":"summaries","initial":true}"#))
+    assert differs(first, r#"{"finishHighWater":0,"window":{"total":2},"missionID":null,"revision":null}"#) == ""
+    assert said(look(first, "page"), "digest") == rows_digest(rows)
+    assert look(list_page("summaries", "proj_1", rows, 2, rows_digest(rows), .Null), "finishHighWater").is_null()
+
+    let head = header_page("proj_1", "/repo", "/repo", doc, .Null)
+    assert differs(head, r#"{"source":"mission","missionID":"msn_root","revision":4,"header":true,"window":null,"page":{"total":1}}"#) == ""
+    let shown = first_row(head)
+    assert differs(shown, r#"{"root":{"version":1,"coordinatorSessionId":"ses_root","objective":null},"tasks":{"page":{"total":2,"reports":1}},
+        "collections":{"reports":{"total":1}}}"#) == ""
+    let order = said(look(look(shown, "tasks"), "page"), "order")
+
+    let steps = steps_page("proj_1", doc, parsed("{\"order\":\"$order\",\"offset\":0}"))
+    assert differs(steps, r#"{"source":"tasks","missionID":"msn_root","window":null,"header":null}"#) == ""
+    let page = first_row(steps)
+    assert differs(page, r#"{"taskPage":{"offset":0,"end":2},"tasks":[{"actorSessionId":"ses_worker_1","actorSessionID":null,"dependents":1},
+        {"kind":"mission","childMissionID":"msn_child","actorSessionId":"ses_child_coord"}],"reports":[{"taskKey":"api"}]}"#) == ""
+    assert said(look(page, "taskPage"), "order") == order
+    let one = first_row(steps_page("proj_1", doc, parsed("{\"order\":\"$order\",\"ids\":[\"node_sub_1\"]}")))
+    assert differs(one, r#"{"taskPage":{"offset":0,"end":0},"tasks":[{"id":"node_sub_1"}]}"#) == ""
+    assert differs(steps_page("proj_1", doc, parsed(r#"{"order":"older"}"#)), r#"{"available":false}"#) == ""
+}
+
+test "a step out of the plan is not shown" {
+    let old = parsed(r#"{"id":"node_old","key":"old","kind":"task","title":"Old","status":"completed","retired":true,"blockedBy":["api"],
+        "sessionID":"ses_old","createdAt":1150,"updatedAt":1800}"#)
+    let nodes = rows(parent(), "nodes")
+    nodes.push(old)
+    let doc = with(parent(), "nodes", list(nodes))
+    assert canonical(summary(doc)) == canonical(summary(parent()))
+    let steps = steps_and_results(doc)
+    assert steps.tasks.len() == 2 && count(steps.tasks[0], "dependents") == Option<u64>.Some(1)
+    assert differs(steps.counts, r#"{"completed":1,"dispatching":1}"#) == ""
+    // Those at work come first.
+    let marks = marks_page("proj_1", doc, .Null)
+    assert differs(marks, r#"{"window":{"total":2},"taskMarksThrough":2000}"#) == ""
+    assert [said(parsed(said(piece, "text")), "key") for piece in super_rows(look(marks, "page"))] == ["sub-ui", "api"]
+}
+
+test "a blocked step at work again does not turn its blocker into progress" {
+    let doc = put(put(parent(), "nodes.0.status", "\"running\""), "nodes.0.summary", "\"Waiting for approval\"")
+    doc = put(doc, "reports", r#"[{"id":"rpt_block","nodeKey":"api","outcome":"blocked","summary":"Waiting for approval","createdAt":1200}]"#)
+    assert differs(api_window(doc, ""), r#"{"tasks":[{"reportCount":1,"status":"dispatching"}],"reports":[{"outcome":"blocked"}]}"#) == ""
+    doc = put(put(put(doc, "reports.0.outcome", "\"progress\""), "nodes.0.status", "\"completed\""), "nodes.0.summaryStatus", "\"completed\"")
+    assert differs(api_window(doc, ""), r#"{"tasks":[{"reportCount":2,"report":{"outcome":"completed"}}]}"#) == ""
+}
+
+test "three results come with a step, and all of them on demand" {
+    let doc = put(put(parent(), "nodes.0.status", "\"running\""), "nodes.0.summary", "\"Working\"")
+    let reports = [parsed("{\"id\":\"rpt_$i\",\"nodeKey\":\"api\",\"outcome\":\"progress\",\"summary\":\"Working\",\"evidence\":[\"proof\"],\"next\":[\"continue\"],\"createdAt\":$i}")
+        for i in 1..5u64]
+    doc = with(doc, "reports", list(reports))
+    let window = api_window(doc, "")
+    assert differs(window, r#"{"tasks":[{"reportCount":4,"report":{"id":"rpt_4","outcome":"progress"}}],"reports":[{},{},{}]}"#) == ""
+    let all = results_text(doc, "api") ?? ""
+    assert canonical(look(look(rows(window, "tasks")[0], "bodies"), "reports")) == canonical(descriptor(all))
+    let history = items(parsed(all))
+    assert history.len() == 4 && differs(history[0], r#"{"outcome":"progress","evidence":["proof"]}"#) == ""
+    assert rows(api_window(doc, r#","reportIds":["rpt_1"]"#), "reports").len() == 4
+
+    doc = put(put(put(doc, "nodes.0.status", "\"completed\""), "nodes.0.summary", "\"Shipped\""), "nodes.0.updatedAt", "4")
+    window = api_window(doc, "")
+    assert differs(window, r#"{"tasks":[{"reportCount":5,"report":{"outcome":"completed","excerpt":"Shipped"}}]}"#) == ""
+    history = items(parsed(results_text(doc, "api") ?? ""))
+    assert said(history[4], "id") == said(look(rows(window, "tasks")[0], "report"), "id")
+}
+
+test "the current result stays beside three late ones" {
+    let doc = put(put(parent(), "nodes.0.status", "\"blocked\""), "nodes.0.summary", "\"Waiting\"")
+    doc = put(doc, "reports", r#"[{"id":"current","nodeKey":"api","outcome":"blocked","summary":"Waiting","createdAt":1500,"late":false},
+        {"id":"late_1","nodeKey":"api","outcome":"progress","summary":"One","createdAt":1501,"late":true},
+        {"id":"late_2","nodeKey":"api","outcome":"progress","summary":"Two","createdAt":1502,"late":true},
+        {"id":"late_3","nodeKey":"api","outcome":"progress","summary":"Three","createdAt":1503,"late":true}]"#)
+    for pin in ["", "current", "late_1", "late_3"] {
+        let window = api_window(doc, if pin.is_empty() { "" } else { ",\"reportIds\":[\"$pin\"]" })
+        assert differs(window, r#"{"tasks":[{"status":"needs-input","reportCount":4,"lateReportCount":3,"report":{"id":"current","excerpt":"Waiting"},
+            "lateReports":[{"id":"late_3"}]}]}"#) == ""
+        let ids = [said(report, "id") for report in rows(window, "reports")]
+        assert ids == if pin.is_empty() { ["late_3", "late_2", "current"] } else { ["late_3", "late_2", "late_1", "current"] }
+    }
+}
+
+test "a step given to another agent keeps whose results are whose" {
+    let doc = put(put(parent(), "nodes.0.sessionID", "\"ses_new\""), "nodes.0.summary", "\"Late\"")
+    doc = put(doc, "reports", r#"[{"id":"return","nodeKey":"api","sessionID":"ses_worker_1","outcome":"completed","summary":"Late","createdAt":1300}]"#)
+    assert differs(api_window(doc, ""), r#"{"tasks":[{"reportCount":1,"report":{"sessionId":"ses_worker_1"}}]}"#) == ""
+    assert differs(parsed(results_text(doc, "api") ?? ""), r#"[{"id":"return","summary":"Late"}]"#) == ""
+
+    doc = put(put(doc, "nodes.0.summary", "null"), "reports.0.late", "true")
+    let late = r#""actorSessionId":"ses_new","lateReportCount":1,"lateReports":[{"sessionId":"ses_worker_1"}]"#
+    assert differs(api_window(doc, ""), "{\"tasks\":[{$late,\"reportCount\":1,\"report\":null}],\"reports\":[{}]}") == ""
+    doc = put(put(doc, "nodes.0.summary", "\"Before\""), "reports", r#"[{"id":"readout","nodeKey":"api","sessionID":"ses_root","outcome":"completed",
+        "summary":"Before","createdAt":1200,"late":false},{"id":"return","nodeKey":"api","sessionID":"ses_worker_1","outcome":"completed",
+        "summary":"Late","createdAt":1300,"late":true}]"#)
+    assert differs(api_window(doc, ""), "{\"tasks\":[{$late,\"reportCount\":2,\"report\":{\"id\":\"readout\",\"sessionId\":\"ses_root\"}}]}") == ""
+    // The same text written again on purpose is a new result.
+    doc = put(put(doc, "nodes.0.summary", "\"Late\""), "nodes.0.summaryStatus", "\"completed\"")
+    assert differs(api_window(doc, ""), "{\"tasks\":[{$late,\"reportCount\":3,\"report\":{\"id\":\"rep-node_task_1\",\"sessionId\":\"ses_new\"}}]}") == ""
+    assert differs(parsed(results_text(doc, "api") ?? ""), r#"[{"id":"readout","late":false},{"id":"return","late":true},{"id":"rep-node_task_1","late":false}]"#) == ""
+}
+
+test "a withdrawn step keeps its result and marks what came after" {
+    let doc = put(put(put(parent(), "nodes.0.status", "\"cancelled\""), "nodes.0.summary", "\"Direct\""), "nodes.0.summaryStatus", "\"completed\"")
+    // The first one was written before results said they are late.
+    doc = put(doc, "reports", r#"[{"id":"older","nodeKey":"api","sessionID":"ses_worker_1","outcome":"completed","summary":"A","createdAt":1600},
+        {"id":"flagged","nodeKey":"api","sessionID":"ses_worker_1","outcome":"failed","summary":"B","createdAt":1500,"late":true}]"#)
+    assert differs(api_window(doc, ""), r#"{"tasks":[{"status":"withdrawn","reportCount":3,"lateReportCount":2,
+        "report":{"id":"rep-node_task_1","excerpt":"Direct","late":null},"lateReports":[{"id":"flagged","late":true}]}]}"#) == ""
+    assert differs(parsed(results_text(doc, "api") ?? ""), r#"[{"id":"older","late":true},{"id":"flagged","late":true},
+        {"id":"rep-node_task_1","late":false,"summary":"Direct"}]"#) == ""
+}
+
+fn read(doc: std.json.Value, wanted: Wanted) -> std.json.Value { content("proj_1", "msn_root", doc, wanted) }
+test "a long text is read by slices, or refused" {
+    let doc = parent()
+    let objective = read(doc, Wanted {})
+    assert differs(objective, r#"{"available":true,"version":1,"projectID":"proj_1","missionID":"msn_root","revision":4,"refused":null,
+        "content":{"kind":"mission","field":"objective","text":"Ship recursive missions","characters":23,"offset":0,"json":false,"next":null}}"#) == ""
+    assert said(look(objective, "content"), "digest") == digest("Ship recursive missions")
+    assert differs(read(doc, Wanted { field: "summary" }), r#"{"version":1,"refused":"content-not-found","content":null}"#) == ""
+    assert said(read(doc, Wanted { field: "notes", digest: "stale" }), "refused") == "content-changed"
+    assert differs(read(doc, Wanted { kind: "task", step: .Some("api"), field: "brief" }), r#"{"content":{"taskKey":"api","text":"Wire endpoints"}}"#) == ""
+    assert differs(read(doc, Wanted { kind: "report", report: .Some("rep-node_task_1"), field: "summary" }),
+        r#"{"content":{"reportId":"rep-node_task_1","text":"Implemented routes"}}"#) == ""
+    let all = read(doc, Wanted { kind: "task", step: .Some("api"), field: "reports" })
+    assert differs(parsed(said(look(all, "content"), "text")), r#"[{"id":"rep-node_task_1","summary":"Implemented routes"}]"#) == ""
+
+    doc = put(doc, "reports", r#"[{"id":"real","nodeKey":"api","sessionID":"ses_worker_1","outcome":"completed","summary":"Real",
+        "artifact":{"kind":"comparison","verdict":"a"},"evidence":["proof-1"],"next":["step-2"],"createdAt":1600}]"#)
+    let report = steps_and_results(doc).reports[0].clone()
+    for field in ["summary", "evidence", "next", "artifact"] {
+        let part = look(read(doc, Wanted { kind: "report", report: .Some("real"), field: field.clone() }), "content")
+        assert canonical(look(look(report, "bodies"), field)) == canonical(descriptor(said(part, "text")))
+    }
+    // An offset inside a character, then after it.
+    doc = put(doc, "notes", "\"\u{1f600}ok\"")
+    assert said(read(doc, Wanted { field: "notes", offset: 1 }), "refused") == "content-changed"
+    assert differs(read(doc, Wanted { field: "notes", offset: 2 }), r#"{"content":{"text":"ok","characters":4}}"#) == ""
+    let long = std.text.repeat("y", 40_000)
+    let part = look(read(with(doc, "notes", text(long)), Wanted { field: "notes" }), "content")
+    assert count(part, "next") == Option<u64>.Some(32_768)
+}
+
+test "the keys of the older routes and the time zones" {
+    assert step_key("api") == "api" && step_key("Api").len() == 64 && step_key("a").starts_with("v3-")
+    for zone in ["UTC", "Europe/Paris", "europe/paris", "+02", "-0330", "+05:45"] { assert valid_zone(zone) }
+    for zone in ["", "Mars/Base", "Europe", "+24", "+02:60", "02:00", "act aet"] { assert !valid_zone(zone) }
+}

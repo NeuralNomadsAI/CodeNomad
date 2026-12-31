@@ -1,0 +1,148 @@
+/// The pages of the Mission panel: JSON rows cut in pieces, so that an answer stays under the 64 KiB a client accepts.
+namespace cn.server.missions
+
+/// Text in one answer. The envelope and the pieces add less than 16 KiB.
+priv const ROOM: u64 = 49_152
+
+fn changed_page() -> std.json.Value { object([("available", flag(false)), ("reason", text("changed"))]) }
+
+/// A page with these rows and `more` in its envelope.
+priv fn page(source: str, project: str, rows: Vec<str>, move more: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let pieces: Vec<std.json.Value> = []
+    for i in 0..rows.len() { pieces.push(piece(i, 0, units(rows[i]), rows[i])) }
+    let out = cn.missions.Obj.of(object([
+        ("available", flag(true)), ("version", num(1)), ("projectID", text(project)), ("source", text(source)), ("finishHighWater", .Null),
+        ("discardedEvents", num(0)), ("controlUnavailable", flag(false)), ("notificationUnavailable", flag(false)), ("cleanupUnavailable", flag(false)),
+        ("window", .Null), ("missionID", .Null), ("revision", .Null), ("header", .Null), ("field", .Null), ("part", .Null), ("phase", .Null),
+        ("observedAt", .Null), ("taskMarksThrough", .Null),
+        ("page", object([("digest", text(rows_digest(rows))), ("total", num(rows.len())), ("pieces", list(move pieces)), ("next", .Null)])),
+    ]))
+    for m in move more { out.set(m.0, m.1.clone()) }
+    out.done()
+}
+
+priv fn piece(index: u64, offset: u64, characters: u64, part: str) -> std.json.Value {
+    object([("index", num(index)), ("offset", num(offset)), ("characters", num(characters)), ("text", text(part))])
+}
+
+/// The bytes of a character in a JSON text.
+priv fn cost(u: u32) -> u64 {
+    if u is 34 | 92 | 8 | 12 | 10 | 13 | 9 { 2 } else if u < 32 { 6 } else if u < 0x80 { 1 } else if u < 0x800 { 2 } else if u < 0x10000 { 3 } else { 4 }
+}
+
+/// What one answer carries of a page, from `cursor` (a row and an offset in it) until its `next` is null.
+fn paginated(envelope: std.json.Value, cursor: std.json.Value) -> std.json.Value {
+    let whole = look(envelope, "page")
+    if !whole.is_object() { return envelope.clone() }
+    if !cursor.is_null() && !is(cursor, "digest", said(whole, "digest")) { return changed_page() }
+    let rows = [said(piece, "text") for piece in rows(whole, "pieces")]
+    let (index, offset, room) = (count(cursor, "index") ?? 0, count(cursor, "offset") ?? 0, ROOM)
+    let pieces: Vec<std.json.Value> = []
+    while index < rows.len() && room > 0 && pieces.len() < PAGE {
+        let (at, from, taken, part) = (0u64, 0u64, 0u64, "")
+        let full = false
+        for c in rows[index].chars() {
+            if at < offset { at += width(c); from = at; continue }
+            let size = cost(c)
+            if size > room && taken > 0 { full = true; break }
+            room = if size > room { 0 } else { room - size }
+            part.push_char(c)
+            taken += width(c)
+        }
+        pieces.push(piece(index, from, units(rows[index]), part))
+        if full || from + taken < units(rows[index]) { offset = from + taken; break }
+        index += 1
+        offset = 0
+    }
+    let next: std.json.Value = if index < rows.len() {
+        object([("digest", look(whole, "digest")), ("index", num(index)), ("offset", num(offset))])
+    } else { .Null }
+    with(envelope, "page", with(with(whole, "pieces", list(move pieces)), "next", next))
+}
+
+priv fn window(offset: u64, end: u64, total: u64, order: str) -> std.json.Value {
+    object([("offset", num(offset)), ("end", num(end)), ("total", num(total)), ("order", text(order))])
+}
+priv fn moved(request: std.json.Value, order: str) -> bool {
+    let asked = word(look(request, "window"), "order")
+    asked.is_some() && asked != Option<str>.Some(order.clone())
+}
+
+/// Some rows of a list of `total`.
+fn list_page(source: str, project: str, rows: Vec<str>, total: u64, order: str, request: std.json.Value) -> std.json.Value {
+    if moved(request, order) { return changed_page() }
+    let from = least(count(look(request, "window"), "offset") ?? 0, total)
+    let first = source == "summaries" && yes(request, "initial") && !has(request, "cursor")
+    page(source, project, rows, [("window", window(from, from + rows.len(), total, order)), ("finishHighWater", if first { num(0) } else { .Null })])
+}
+
+fn header_page(project: str, canonical: str, directory: str, doc: std.json.Value, control: std.json.Value) -> std.json.Value {
+    let shown: std.json.Value = if word(control, "requestID").is_some() { control.clone() } else { .Null }
+    page("mission", project, [std.json.encode(header(doc, project, canonical, directory, shown))], about(doc, [("header", flag(true))]))
+}
+
+priv fn about(doc: std.json.Value, move more: Vec<(str, std.json.Value)>) -> Vec<(str, std.json.Value)> {
+    more.push(("missionID", look(doc, "id")))
+    more.push(("revision", num(held(doc, "revision", 1))))
+    more
+}
+
+fn steps_page(project: str, doc: std.json.Value, wanted: std.json.Value) -> std.json.Value {
+    let .Some(shown) = step_window(doc, wanted) else { return changed_page() }
+    page("tasks", project, [std.json.encode(shown)], about(doc, []))
+}
+
+/// Where each step stands, those at work first, then the latest ones.
+fn marks_page(project: str, doc: std.json.Value, request: std.json.Value) -> std.json.Value {
+    let nodes = steps_of(doc)
+    let through = held(doc, "updatedAt", 0)
+    let marks: Vec<(u64, u64, str)> = []
+    for i in 0..nodes.len() {
+        let id = node_id(nodes[i], i)
+        let status = step_status(word(nodes[i], "status") ?? "ready")
+        let at = held(nodes[i], "updatedAt", 0)
+        if at > through { through = at }
+        marks.push((if status is "completed" | "failed" | "withdrawn" { 1u64 } else { 0 }, MOST - at, std.json.encode(object([
+            ("id", text(id)), ("key", text(step_key(word(nodes[i], "key") ?? id))), ("status", text(status)), ("updatedAt", num(at)),
+            ("actorSessionId", opt(name(nodes[i], "sessionID"))), ("replacedByTaskKey", .Null),
+        ]))))
+    }
+    // Keeps the order of the plan between equals.
+    let order_of = [i for i in 0..marks.len()]
+    order_of.sort_by { a, b =>
+        let (x, y) = (marks[a].clone(), marks[b].clone())
+        if x.0 != y.0 { x.0.cmp(y.0) } else if x.1 != y.1 { x.1.cmp(y.1) } else { a.cmp(b) }
+    }
+    let all = [marks[i].2.clone() for i in order_of]
+    let order = rows_digest(all)
+    if moved(request, order) { return changed_page() }
+    let from = least(count(look(request, "window"), "offset") ?? 0, all.len())
+    let end = least(from + PAGE, all.len())
+    page("task-marks", project, all.slice(from, end), about(doc, [
+        ("window", window(from, end, all.len(), order)), ("taskMarksThrough", num(through)),
+    ]))
+}
+
+/// The conversations of the Mission, which the client watches itself.
+fn activity_page(project: str, directory: str, doc: std.json.Value, request: std.json.Value, now: u64) -> std.json.Value {
+    let (status, run) = states_of(doc)
+    let actors = [object([
+        ("sessionId", look(actor, "sessionID")), ("title", text(cut(said(actor, "title"), 240))), ("location", place(directory)),
+        ("reportOwed", flag(false)), ("callOpen", flag(false)), ("taskContext", .Null),
+    ]) for actor in actors_of(doc)]
+    let order = rows_digest([std.json.encode(actor) for actor in actors])
+    if word(request, "actorOrder") is .Some(asked) { if asked != order { return changed_page() } }
+    let from = least(count(request, "actorOffset") ?? 0, actors.len())
+    let end = least(from + 160, actors.len())
+    let seen = object([
+        ("context", object([
+            ("id", look(doc, "id")), ("projectID", text(project)), ("revision", num(held(doc, "revision", 1))), ("status", text(status)),
+            ("runState", text(run)), ("coordinatorSessionId", text(coordinator_of(doc))), ("actors", list(actors.slice(from, end))),
+            ("actorPage", window(from, end, actors.len(), order)), ("discardedEvents", num(0)), ("controlUnavailable", flag(false)),
+            ("notificationUnavailable", flag(false)), ("cleanupUnavailable", flag(false)), ("control", .Null),
+        ])),
+        ("coverage", text("unknown")), ("requests", object([("state", text("unknown")), ("items", list([]))])),
+        ("activity", object([("actors", list([])), ("family", object([("state", text("unknown")), ("members", list([]))]))])),
+    ])
+    page("activity", project, [std.json.encode(seen)], about(doc, [("phase", text("observed")), ("observedAt", num(now))]))
+}

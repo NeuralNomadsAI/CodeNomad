@@ -1,0 +1,456 @@
+/// When a Mission launches: the `launch.when` of the forms, both ways with the rules the engine keeps. Rules a form
+/// would not give back exactly are not shown as a form: saving it would change them.
+namespace cn.server.missions
+
+priv const CALENDAR: str = "cal:"
+priv const LIMIT: u64 = 8
+
+/// What a form says about the rules of a Mission.
+enum Rules { Absent, Same, New(std.json.Value) }
+
+// ---- What the form can show
+
+/// The bounds of the client (`codenomad-client/src/missions/launch.rs`) for what `launch_when` produces.
+priv fn decodable(item: std.json.Value) -> bool {
+    match said(item, "kind") {
+        "cron" => zone_name(said(item, "zone")) && units(said(item, "expression")) <= 512
+        "at" => zone_name(said(item, "zone")) && is_minute(said(item, "at"))
+        "files-changed" => true
+        "branch-commits" => {
+            let dir = said(item, "directory")
+            units(dir) <= 4096 && !dir.contains("\0") && is_branch(said(item, "ref"))
+        }
+        "remote-branch-commits" | "repository-activity" => {
+            let repo = said(item, "repository")
+            repo.len() <= 1024 && repo.contains("/")
+                && std.text.split(repo, "/").all({ part => is_segment(part) && !part.replace(".", "").is_empty() })
+                && is_host(said(item, "host"))
+                && (word(item, "ref").is_none() || is_branch(said(item, "ref")))
+                && (word(item, "author").is_none() || is_author(said(item, "author"), false))
+        }
+        "github-notification" | "github-security-alert" | "github-pull-request" | "github-issue" => {
+            let repo = said(item, "repository")
+            let at = repo.find("/") ?? repo.len()
+            let owner = repo[0..at].clone()
+            let own = if at < repo.len() { repo[at + 1..repo.len()].clone() } else { "" }
+            let known = is_github_id(owner) && own.len() <= 100 && !(own is "." | "..") && is_segment(own)
+            (word(item, "repository").is_none() || known)
+                && (word(item, "author").is_none() || is_author(said(item, "author"), true))
+        }
+        _ => false
+    }
+}
+
+priv fn zone_name(zone: str) -> bool {
+    let n = units(zone)
+    if n < 1 || n > 100 { return false }
+    for i in 0..zone.len() { if zone.byte(i) <= 32 || zone.byte(i) == 127 { return false } }
+    true
+}
+
+/// A date and time as `2027-01-31T09:00`.
+priv fn is_minute(at: str) -> bool {
+    if at.len() != 16 { return false }
+    let mask = "0000-00-00T00:00"
+    for i in 0..16u64 {
+        let digit = std.text.is_ascii_digit(at.byte(i))
+        if if mask.byte(i) == '0' { !digit } else { at.byte(i) != mask.byte(i) } { return false }
+    }
+    at.byte(0) >= '2' && (try std.time.parse_rfc3339("$at:00Z")).is_ok()
+}
+
+priv fn is_branch(value: str) -> bool {
+    let n = units(value)
+    if n < 12 || n > 1024 || value.contains("..") || value.contains("@{") { return false }
+    for i in 0..value.len() {
+        if value.byte(i) <= 32 || value.byte(i) == 127 || value.byte(i) is '~' | '^' | ':' | '?' | '*' | '[' | '\\' { return false }
+    }
+    collapse(value) == value && std.text.split(value, "/").all { part =>
+        !part.is_empty() && !part.starts_with(".") && !part.ends_with(".") && !part.ends_with(".lock")
+    }
+}
+
+priv fn is_segment(value: str) -> bool {
+    for i in 0..value.len() {
+        if !(std.text.is_ascii_alnum(value.byte(i)) || value.byte(i) is '_' | '.' | '-') { return false }
+    }
+    !value.is_empty()
+}
+
+priv fn is_github_id(value: str) -> bool {
+    is_segment(value) && value.len() <= 39 && std.text.is_ascii_alnum(value.byte(0)) && !value.contains("_") && !value.contains(".")
+}
+
+priv fn is_author(value: str, github: bool) -> bool {
+    let body = value.strip_prefix("@") ?? value.clone()
+    let own = body.strip_suffix("[bot]") ?? body.clone()
+    value.len() <= 100 && if github { is_github_id(own) } else { is_segment(own) && !own.starts_with(".") && !own.starts_with("-") }
+}
+
+/// A host as a URL writes it: lower case, with a port other than the one of HTTPS.
+priv fn is_host(value: str) -> bool {
+    if value.len() > 253 { return false }
+    let at = value.find(":") ?? value.len()
+    if at < value.len() {
+        let port = value[at + 1..value.len()].clone()
+        let n = std.text.parse_u64(port) ?? 0
+        if n == 0 || n > 65_535 || n == 443 || "$n" != port { return false }
+    }
+    let own = value[0..at].clone()
+    is_segment(own) && std.text.lower(own) == own && std.text.split(own, ".").all { part => !part.is_empty() }
+}
+
+// ---- Conditions
+
+priv fn provider(v: std.json.Value) -> Option<str> {
+    let s = said(v, "provider")
+    if s is "github" | "gitlab" | "gitea" { .Some(s) } else { .None }
+}
+priv fn branch_of(v: std.json.Value) -> Option<str> {
+    let s = said(v, "ref").trim()
+    if s.starts_with("refs/heads/") { .Some(s) } else { .None }
+}
+priv fn author_key(author: Option<str>) -> str {
+    let s = author.clone() ?? ""
+    while s.starts_with("@") { s = s[1..s.len()].clone() }
+    std.text.lower(s)
+}
+
+/// A condition as the form shows it, after what makes two of them equal.
+priv fn shown_condition(cond: std.json.Value, folder: Option<str>) -> Option<(str, std.json.Value)> {
+    let kind = said(cond, "kind")
+    let repo = plain(cond, "repository")
+    let author = plain(cond, "author")
+    match kind {
+        "files-changed" => {
+            let paths: Vec<str> = []
+            for raw in rows(cond, "paths") {
+                let path = (raw.as_str() ?? "").trim()
+                let clean = !path.is_empty() && units(path) <= 4096 && !path.contains("\\") && !path.contains(":")
+                    && std.text.split(path, "/").all({ part => !part.is_empty() && !(part is "." | "..") })
+                for i in 0..path.len() { clean = clean && path.byte(i) >= 32 && path.byte(i) != 127 }
+                if !clean || paths.contains(path) { return .None }
+                paths.push(path)
+            }
+            if paths.is_empty() || paths.len() > 128 { return .None }
+            let shown = object([("kind", text(kind)), ("paths", texts(paths))])
+            paths.sort()
+            .Some(("files-changed:${std.text.join(paths, "\0")}", shown))
+        }
+        "branch-commits" => {
+            let .Some(branch) = branch_of(cond) else { return .None }
+            let dir = plain(cond, "directory")
+            if dir.is_none() { dir = folder.clone() }
+            if dir.is_none() { return .None }
+            let shown = object([("kind", text(kind)), ("directory", opt(dir)), ("ref", text(branch))])
+            .Some((std.json.encode(shown), shown))
+        }
+        "remote-branch-commits" => {
+            let .Some(branch) = branch_of(cond) else { return .None }
+            if provider(cond).is_none() || plain(cond, "host").is_none() || repo.is_none() { return .None }
+            let shown = object([
+                ("kind", text(kind)), ("provider", opt(provider(cond))), ("host", opt(plain(cond, "host"))),
+                ("repository", opt(repo)), ("ref", text(branch)),
+            ])
+            .Some((std.json.encode(shown), shown))
+        }
+        "repository-activity" => {
+            if provider(cond).is_none() || plain(cond, "host").is_none() || repo.is_none() { return .None }
+            let event = match said(cond, "event") {
+                "pull-request-opened" | "pull-request-created" => "pull-request-created"
+                "pull-request-merged" => "pull-request-merged"
+                "issue-created" => "issue-created"
+                _ => return .None
+            }
+            let shown = cn.missions.Obj.of(object([
+                ("kind", text(kind)), ("provider", opt(provider(cond))), ("host", opt(plain(cond, "host"))),
+                ("repository", opt(repo)), ("event", text(event)),
+            ]))
+            let same = std.json.encode(object([("", shown.done())]))
+            shown = cn.missions.Obj.of(look(parsed(same), ""))
+            shown.set_some("author", author)
+            .Some(("$same:${author_key(author)}", shown.done()))
+        }
+        "github-security-alert" | "github-pull-request" | "github-issue" | "github-notification" => {
+            if kind != "github-notification" && !(repo.clone() ?? "").contains("/") { return .None }
+            let shown = cn.missions.Obj.of(object([("kind", text(kind))]))
+            shown.set_some("repository", repo)
+            let who: Option<str> = if kind is "github-pull-request" | "github-issue" { author } else { .None }
+            shown.set_some("author", who)
+            .Some(("$kind:${std.text.lower(repo.clone() ?? "")}\0${author_key(who)}", shown.done()))
+        }
+        _ => .None
+    }
+}
+
+/// A condition of the form as the engine keeps it.
+priv fn kept_condition(item: std.json.Value) -> Option<std.json.Value> {
+    let kind = said(item, "kind")
+    let (repo, host, branch) = (plain(item, "repository"), plain(item, "host"), plain(item, "ref"))
+    let out = cn.missions.Obj.of(object([("kind", text(kind))]))
+    match kind {
+        "files-changed" => {
+            let raw = rows(item, "paths")
+            let paths: Vec<str> = []
+            for path in raw {
+                let path = (path.as_str() ?? "").trim()
+                if path.is_empty() { return .None }
+                paths.push(path)
+            }
+            if paths.is_empty() || paths.len() > 128 { return .None }
+            out.set("paths", texts(paths))
+        }
+        "branch-commits" => {
+            if branch.is_none() { return .None }
+            out.set_some("ref", branch)
+            out.set_some("directory", plain(item, "directory"))
+        }
+        "remote-branch-commits" => {
+            if provider(item).is_none() || host.is_none() || repo.is_none() || branch.is_none() { return .None }
+            for (key, value) in [("provider", provider(item)), ("host", host), ("repository", repo), ("ref", branch)] { out.set_some(key, value) }
+        }
+        "repository-activity" => {
+            if provider(item).is_none() || host.is_none() || repo.is_none() { return .None }
+            for (key, value) in [("provider", provider(item)), ("host", host), ("repository", repo)] { out.set_some(key, value) }
+            if !look(item, "event").is_null() {
+                out.set("event", text(match said(item, "event") {
+                    "pull-request-created" | "pull-request-opened" => "pull-request-opened"
+                    "pull-request-merged" => "pull-request-merged"
+                    "issue-created" => "issue-created"
+                    _ => return .None
+                }))
+            } else {
+                let activity = said(item, "activity")
+                if !(activity is "issues" | "pull-requests" | "releases" | "all") { return .None }
+                out.set("activity", text(activity))
+            }
+            out.set_some("author", plain(item, "author"))
+        }
+        "github-notification" => out.set_some("repository", repo)
+        "github-security-alert" | "github-pull-request" | "github-issue" => {
+            if repo.is_none() { return .None }
+            out.set_some("repository", repo)
+            if kind != "github-security-alert" { out.set_some("author", plain(item, "author")) }
+        }
+        _ => return .None
+    }
+    .Some(out.done())
+}
+
+// ---- Rules
+
+/// What makes two rules equal. None when a rule is not one.
+priv fn rule_key(rule: std.json.Value, folder: Option<str>, identity: bool) -> Option<str> {
+    let .Object { keys, values } = rule else { return .None }
+    let out = cn.missions.Obj.new()
+    for i in 0..keys.len() {
+        let (key, value) = (keys.get(i).clone(), values.get(i).clone())
+        if value.is_null() || key is "automationID" | "checkpoints" | "lastTickAt" | "lastRunID" | "lastOutcome" { continue }
+        if !identity && key is "id" | "name" { continue }
+        if key == "trigger" {
+            let .Some(trigger) = trigger_key(value) else { return .None }
+            value = trigger
+        } else if key == "conditions" {
+            if !value.is_array() { return .None }
+            let conditions = [condition_key(condition, folder) for condition in items(value)]
+            if conditions.is_empty() { continue }
+            conditions.sort()
+            value = texts(conditions)
+        }
+        out.set(key, move value)
+    }
+    .Some(canonical(out.done()))
+}
+
+priv fn trigger_key(trigger: std.json.Value) -> Option<std.json.Value> {
+    if !trigger.is_object() { return .None }
+    let out = cn.missions.Obj.of(only(trigger, { key => !look(trigger, key).is_null() }))
+    let kind = said(trigger, "type")
+    if kind is "cron" | "every" {
+        let .Some(when) = plain(trigger, kind) else { return .None }
+        out.set(kind, text(collapse(when)))
+        let zone = plain(trigger, "tz")
+        if kind == "cron" { out.set("tz", text(zone ?? "UTC")) } else if word(trigger, "tz").is_some() {
+            out.set("tz", opt(zone))
+        }
+    }
+    let done = out.done()
+    .Some(only(done, { key => !look(done, key).is_null() }))
+}
+
+priv fn condition_key(cond: std.json.Value, folder: Option<str>) -> str {
+    let out = cn.missions.Obj.new()
+    if cond is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let (key, value) = (keys.get(i).clone(), values.get(i).clone())
+            if value.is_null() { continue }
+            if value.as_str() is .Some(s) {
+                if s.trim().is_empty() && key is "directory" | "author" | "repository" { continue }
+                if key != "directory" { value = text(s.trim()) }
+            }
+            out.set(key, move value)
+        }
+    }
+    if out.get("kind") == Option<std.json.Value>.Some(text("branch-commits")) && out.get("directory").is_none() {
+        out.set_some("directory", folder)
+    }
+    canonical(out.done())
+}
+
+priv fn same_rules(kept: Vec<std.json.Value>, made: Vec<std.json.Value>, folder: Option<str>, ordered: bool) -> bool {
+    if kept.len() != made.len() || kept.is_empty() { return false }
+    let sides: Vec<Vec<str>> = []
+    for side in [kept.clone(), made.clone()] {
+        let keys: Vec<str> = []
+        for rule in side {
+            let .Some(key) = rule_key(rule, folder, true) else { return false }
+            keys.push(key)
+        }
+        if !ordered { keys.sort() }
+        sides.push(keys)
+    }
+    sides[0] == sides[1]
+}
+
+/// The rules as the form edits them. None when it would not give the same ones back.
+fn launch_when(rules: Vec<std.json.Value>, folder: Option<str>) -> Option<std.json.Value> {
+    let times: Vec<std.json.Value> = []
+    let events: Vec<std.json.Value> = []
+    let seen: Set<str> = Set.new()
+    let (dated, polled) = (false, false)
+    for rule in rules {
+        let trigger = look(rule, "trigger")
+        let conditions = rows(rule, "conditions")
+        let zone = plain(trigger, "tz") ?? "UTC"
+        match said(trigger, "type") {
+            "cron" => {
+                let .Some(cron) = plain(trigger, "cron") else { return .None }
+                dated = true
+                let expression = collapse(cron)
+                if seen.insert("cron:$expression\0$zone") {
+                    times.push(object([("kind", text("cron")), ("expression", text(expression)), ("zone", text(zone))]))
+                }
+            }
+            "at" => {
+                let .Some(at) = plain(trigger, "at") else { return .None }
+                if !conditions.is_empty() { return .None }
+                dated = true
+                if seen.insert("at:$at\0$zone") { times.push(object([("kind", text("at")), ("at", text(at)), ("zone", text(zone))])) }
+            }
+            "every" => {
+                if conditions.is_empty() { return .None }
+                polled = true
+            }
+            _ => return .None
+        }
+        for condition in conditions {
+            let .Some((key, shown)) = shown_condition(condition, folder) else { return .None }
+            if seen.insert("event:$key") { events.push(shown) }
+        }
+    }
+    let count = times.len() + if !dated && !events.is_empty() { 1u64 } else { 0 }
+    if (dated && polled) || times.len() + events.len() == 0 || events.len() > LIMIT || count > LIMIT { return .None }
+    times.append_move(events)
+    // An application that cannot read one shows the rules instead.
+    if !times.all({ item => decodable(item) }) { return .None }
+    if !same_rules(rules, rules_from(times, "", .Some(rules.clone()), folder), folder, false) { return .None }
+    .Some(list(move times))
+}
+
+priv fn tagged(rules: Vec<std.json.Value>, calendar: str) -> Vec<std.json.Value> {
+    let out = rules.clone()
+    if !calendar.is_empty() && !out.is_empty() && out[0].is_object() { out[0] = with(out[0], "id", text("$CALENDAR$calendar")) }
+    out
+}
+
+/// The rules of a form, with the names and IDs of the `kept` ones they repeat, so that these keep their state. Empty
+/// when the form asks for something else than launches this server knows.
+fn rules_from(when: Vec<std.json.Value>, calendar: str, kept: Option<Vec<std.json.Value>>, folder: Option<str>) -> Vec<std.json.Value> {
+    let triggers: Vec<std.json.Value> = []
+    let conditions: Vec<std.json.Value> = []
+    let once = false
+    for item in when {
+        let kind = said(item, "kind")
+        if kind is "cron" | "at" {
+            let .Some(value) = plain(item, if kind == "at" { "at" } else { "expression" }) else { return [] }
+            if !conditions.is_empty() { return [] }
+            once = once || kind == "at"
+            triggers.push(object([("type", text(kind)), (kind.clone(), text(value)), ("tz", text(plain(item, "zone") ?? "UTC"))]))
+        } else {
+            let .Some(condition) = kept_condition(item) else { return [] }
+            conditions.push(condition)
+        }
+    }
+    // A single launch looks at no condition.
+    if once && !conditions.is_empty() { return [] }
+    if triggers.is_empty() && !conditions.is_empty() {
+        triggers.push(object([("type", text("every")), ("every", text("15 minutes"))]))
+    }
+    if triggers.len() > LIMIT * 2 { return [] }
+    let made: Vec<std.json.Value> = []
+    for i in 0..triggers.len() {
+        let rule = object([
+            ("id", text("sch_$i")), ("name", text("Schedule ${i + 1}")), ("kind", text("mission")), ("enabled", flag(true)),
+            ("trigger", triggers[i].clone()),
+        ])
+        made.push(if conditions.is_empty() { rule } else { with(rule, "conditions", list(conditions.clone())) })
+    }
+    let .Some(kept) = kept else { return tagged(made, calendar) }
+
+    let keys = [rule_key(rule, folder, false) for rule in kept]
+    let used: Set<u64> = Set.new()
+    let fresh: Vec<u64> = []
+    let taken: Set<str> = Set.new()
+    for rule in kept { let _ = taken.insert(said(rule, "id")) }
+    for i in 0..made.len() {
+        let key = rule_key(made[i], folder, false)
+        let found: Option<u64> = .None
+        for j in 0..kept.len() { if found.is_none() && key.is_some() && !used.contains(j) && keys[j] == key { found = .Some(j) } }
+        let .Some(j) = found else { fresh.push(i); continue }
+        let _ = used.insert(j)
+        let rule = cn.missions.Obj.of(only(made[i], { key => key != "conditions" }))
+        rule.set_some("id", filled(kept[j], "id"))
+        rule.set_some("name", filled(kept[j], "name"))
+        if look(kept[j], "trigger").is_object() { rule.set("trigger", look(kept[j], "trigger")) }
+        if !look(kept[j], "conditions").is_null() { rule.set("conditions", look(kept[j], "conditions")) }
+        made[i] = rule.done()
+    }
+    let tag = "$CALENDAR$calendar"
+    let missing = !calendar.is_empty() && kept.any({ rule => is(rule, "id", tag) }) && !made.any({ rule => is(rule, "id", tag) })
+    let next: u64 = 0
+    for i in fresh {
+        let id = tag.clone()
+        if missing { missing = false } else {
+            while true {
+                id = "sch_$next"
+                next += 1
+                if taken.insert(id.clone()) { break }
+            }
+        }
+        made[i] = with(with(made[i], "id", text(id)), "name", text("Schedule ${i + 1}"))
+    }
+    made
+}
+
+/// The rules of `raw` or of its configuration `cfg`.
+fn rules_of(raw: std.json.Value, cfg: std.json.Value, calendar: str, stored: Option<std.json.Value>) -> Rules
+    fails { cn.server.fs_util.Refusal } {
+    for from in [raw.clone(), cfg.clone()] {
+        if look(from, "schedules").is_array() { return .New(list(tagged(rows(from, "schedules"), calendar))) }
+    }
+    let when = look(look(cfg, "launch"), "when")
+    if !when.is_array() { return .Absent }
+    let kept: Option<Vec<std.json.Value>> = .None
+    let folder: Option<str> = .None
+    if stored is .Some(doc) {
+        if look(doc, "schedules").is_array() { kept = .Some(rows(doc, "schedules")) }
+        folder = plain(doc, "projectCanonical")
+    }
+    let made = rules_from(items(when), calendar, kept, folder)
+    if made.is_empty() { fail unsupported() }
+    if kept is .Some(kept) { if same_rules(kept, made, folder, true) { return .Same } }
+    .New(list(move made))
+}
+
+/// Its answer also carries `"reason": "event"`.
+fn unsupported() -> cn.server.fs_util.Refusal { coded(422, "Mission calendar requires a cron schedule", "calendar-unsupported") }

@@ -1,0 +1,216 @@
+/// A scheduled Mission as the calendar shows it, with where its rules stand, and what the calendar form saves.
+namespace cn.server.missions
+
+/// Where a rule stands.
+pub struct Live {
+    pub tz: Option<str> = .None
+    pub due: Option<u64> = .None
+    pub last: Option<u64> = .None
+    pub outcome: Option<str> = .None
+    pub count: u64 = 0
+}
+
+priv fn is_calendar_id(s: str) -> bool {
+    if s.len() < 3 || s.len() > 100 { return false }
+    for i in 0..s.len() { if !(std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) is '_' | '-') { return false } }
+    true
+}
+
+/// The ID of the calendar this Mission stands for: the one its rules carry, or its own.
+fn calendar_of(doc: std.json.Value) -> Option<str> {
+    let .Some(own) = name(doc, "id") else { return .None }
+    for rule in rows(doc, "schedules") {
+        let id = said(rule, "id")
+        if id.starts_with(CALENDAR) && is_calendar_id(id[CALENDAR.len()..id.len()].clone()) { return .Some(id[CALENDAR.len()..id.len()].clone()) }
+    }
+    if is_calendar_id(own) { .Some(own) } else { .None }
+}
+
+/// Milliseconds, or a date in a text.
+priv fn moment(v: std.json.Value, key: str) -> Option<u64> {
+    let x = look(v, key)
+    if x.as_u64() is .Some(n) { return .Some(least(n, MOST)) }
+    if x.as_f64() is .Some(f) { return if f >= 0.0 && f < 9e15 { .Some(f.to_u64()) } else { .None } }
+    if x.as_str() is .Some(s) {
+        if (try std.time.parse_rfc3339(s)) is .Ok(at) { if at.ns >= 0 { return .Some((at.ns / 1_000_000).to_u64()) } }
+    }
+    .None
+}
+
+fn launch_count(doc: std.json.Value) -> u64 {
+    held(doc, "launches", rows(doc, "runs").filter({ run => !is(run, "status", "skipped") }).len())
+}
+
+/// Why a launch failed, in one line of 240 characters.
+priv fn detail(run: std.json.Value) -> Option<str> {
+    for key in ["summary", "error"] {
+        let line = collapse(said(run, key))
+        if !line.is_empty() { return .Some(if cn.server.direct.char_len(line) > 240 { "${cn.server.direct.take_chars(line, 240)}…" } else { line }) }
+    }
+    .None
+}
+
+/// The last launches and what the rules saw last.
+priv fn last_state(doc: std.json.Value, mission: str, rules: Vec<std.json.Value>, live: Map<str, Live>) -> Option<std.json.Value> {
+    let launches = launch_count(doc)
+    let history: Vec<std.json.Value> = []
+    let ran: Option<u64> = .None
+    for run in rows(doc, "runs") {
+        let ended = moment(run, "endedAt")
+        let .Some(at) = if ended.is_some() { ended } else { moment(run, "startedAt") } else { continue }
+        if at > (ran ?? 0) || ran.is_none() { ran = .Some(at) }
+        let outcome = said(run, "status")
+        if !(outcome is "completed" | "failed" | "stopped" | "interrupted" | "ended-without-report" | "not-started") { continue }
+        let row = cn.missions.Obj.of(object([("at", num(at)), ("outcome", text(outcome))]))
+        if outcome is "failed" | "interrupted" | "ended-without-report" | "not-started" { row.set_some("detail", detail(run)) }
+        history.push(row.done())
+    }
+    if history.len() > 20 { history = history.slice(history.len() - 20, history.len()) }
+    let ticked: Option<u64> = .None
+    let seen = ""
+    for rule in rules {
+        let now = live.lookup(said(rule, "automationID")) ?? Live {}
+        let at = moment(rule, "lastTickAt")
+        if at.is_none() { at = now.last }
+        if at is .Some(at) { if at >= (ticked ?? 0) {
+            ticked = .Some(at)
+            seen = filled(rule, "lastOutcome") ?? now.outcome.clone() ?? ""
+        } }
+    }
+    if launches == 0 && history.is_empty() && ticked.is_none() { return .None }
+    let at = ticked
+    if at.is_none() { at = ran }
+    if at.is_none() { at = moment(doc, "updatedAt") }
+    if at.is_none() { return .None }
+    let status = said(doc, "status")
+    let outcome = if status == "running" { "launched" } else { match seen {
+        "waiting" => "waiting"
+        "unread" | "failed" | "error" => "unread"
+        "skipped" | "idle" => "idle"
+        "triggered" | "launched" | "fired" => "launched"
+        _ => if status == "idle" { "waiting" } else { "idle" }
+    } }
+    let last = cn.missions.Obj.of(object([
+        ("outcome", text(outcome)), ("missionID", text(mission)), ("launches", num(launches)), ("history", list(move history)), ("at", opt_num(at)),
+    ]))
+    last.set_some("coordinatorSessionID", name(doc, "sessionID"))
+    .Some(last.done())
+}
+
+/// None for a Mission the calendar does not show.
+fn calendar_view(doc: std.json.Value, live: Map<str, Live>) -> Option<std.json.Value> {
+    let rules = rows(doc, "schedules")
+    if !is_scheduled(doc) { return .None }
+    let .Some(mission) = name(doc, "id") else { return .None }
+    let .Some(calendar) = calendar_of(doc) else { return .None }
+    let paused = is(doc, "status", "paused")
+    let shown: Vec<std.json.Value> = []
+    for i in 0..rules.len() {
+        let trigger = look(rules[i], "trigger")
+        // A rule that is off can be saved blank, which clients refuse. Its type names its field.
+        if plain(trigger, said(trigger, "type")).is_none() { continue }
+        // A rule with no launch left has no automation.
+        let automation = word(rules[i], "automationID") ?? "pending:$i"
+        let now = live.lookup(automation) ?? Live {}
+        let row = cn.missions.Obj.of(object([
+            ("automationID", text(automation)), ("trigger", trigger.clone()), ("tz", text(plain(trigger, "tz") ?? now.tz.clone() ?? "UTC")),
+            ("runCount", num(now.count)),
+        ]))
+        if !paused { if now.due is .Some(due) { row.set("nextDueAt", num(due)) } }
+        let last = moment(rules[i], "lastTickAt")
+        if last.is_none() { last = now.last }
+        if last is .Some(at) { row.set("lastRunAt", num(at)) }
+        let outcome = filled(rules[i], "lastOutcome")
+        row.set_some("lastOutcome", if outcome.is_some() { outcome } else { now.outcome.clone() })
+        shown.push(row.done())
+    }
+    if shown.is_empty() { return .None }
+    let own = cn.missions.Obj.of(object([
+        ("title", look(doc, "title")), ("objective", look(doc, "objective")), ("notes", look(doc, "notes")),
+        ("template", text(known_template(said(doc, "template")))), ("taskMode", text("native")),
+    ]))
+    own.set_some("coordinatorSessionID", name(doc, "sessionID"))
+    for key in ["profiles", "profileChoices"] { if look(doc, key).is_object() { own.set(key, look(doc, key)) } }
+    own.set_some("parentID", name(doc, "parentID"))
+    let title = plain(doc, "title") ?? plain(doc, "objective") ?? mission.clone()
+    let view = cn.missions.Obj.of(object([
+        ("id", text(calendar)), ("title", text(cut(title, 240))), ("paused", flag(paused)), ("missionID", text(mission)),
+        ("mission", own.done()), ("rules", list(move shown)),
+    ]))
+    if launch_when(rules, plain(doc, "projectCanonical")) is .Some(when) { view.set("launch", object([("when", when.clone())])) }
+    if last_state(doc, mission, rules, live) is .Some(last) { view.set("last", last.clone()) }
+    .Some(view.done())
+}
+
+/// A Mission with rules that has not ended.
+fn is_scheduled(doc: std.json.Value) -> bool {
+    !(said(doc, "status") is "completed" | "failed" | "stopped") && !rows(doc, "schedules").is_empty()
+}
+
+// ---- What the form saves
+
+/// What saving a calendar asks of the engine.
+enum Plan { Nothing, Update(std.json.Value), Create(std.json.Value) }
+
+fn bad_calendar(message: str) -> cn.server.fs_util.Refusal { coded(400, message, "calendar-input-invalid") }
+fn no_calendar() -> cn.server.fs_util.Refusal { coded(404, "Calendar not found", "calendar-missing") }
+
+priv fn configuration(raw: std.json.Value) -> std.json.Value {
+    if look(raw, "configuration").is_object() { look(raw, "configuration") } else { raw.clone() }
+}
+
+fn new_calendar(raw: std.json.Value, calendar: str) -> std.json.Value fails { cn.server.fs_util.Refusal } {
+    if !raw.is_object() { fail bad_calendar("Invalid calendar creation payload") }
+    let cfg = configuration(raw)
+    let .Some(objective) = plain(cfg, "objective") else { fail bad_calendar("Calendar objective is required") }
+    let .New(rules) = rules_of(raw, cfg, calendar, .None)? else { fail unsupported() }
+    if items(rules).is_empty() { fail unsupported() }
+    let input = cn.missions.Obj.of(object([
+        ("title", text(plain(cfg, "title") ?? cut(objective, 80))), ("objective", text(objective)),
+        ("template", text(known_template(said(cfg, "template")))), ("start", flag(false)), ("schedules", rules),
+    ]))
+    input.set_some("notes", filled(cfg, "notes"))
+    for key in ["profiles", "profileChoices"] { if look(cfg, key).is_object() { input.set(key, look(cfg, key)) } }
+    let parent = word(cfg, "parentID") ?? said(raw, "parentID")
+    if valid_id(parent, 240) { input.set("parentID", text(parent)) }
+    let session = word(cfg, "coordinatorSessionID") ?? word(cfg, "coordinatorSessionId") ?? word(raw, "coordinatorSessionID") ?? said(raw, "coordinatorSessionId")
+    if valid_id(session, 240) { input.set("sessionID", text(session)) }
+    input.done()
+}
+
+/// None when the form changes nothing.
+fn changed_calendar(mission: str, calendar: str, raw: std.json.Value, stored: Option<std.json.Value>) -> Option<std.json.Value>
+    fails { cn.server.fs_util.Refusal } {
+    if !raw.is_object() { fail bad_calendar("Invalid calendar update payload") }
+    let cfg = configuration(raw)
+    let input = cn.missions.Obj.new()
+    for key in ["title", "objective", "notes", "template", "profiles", "profileChoices", "expectedCoordinator", "expectedResolvedCoordinator"] {
+        if !look(cfg, key).is_null() { input.set(key, look(cfg, key)) }
+    }
+    mark_older_profiles(cfg, mut input)
+    let same = false
+    match rules_of(raw, cfg, calendar, stored)? {
+        .New(rules) => input.set("schedules", rules.clone())
+        .Same => { same = true }
+        .Absent => ()
+    }
+    let changes = input.done()
+    if changes.len() == 0 {
+        if same { return .None }
+        fail bad_calendar("Empty calendar update payload")
+    }
+    .Some(with(changes, "missionID", text(mission)))
+}
+
+/// Older forms send back the profiles they show with any change, and leave out empty roles.
+fn mark_older_profiles(form: std.json.Value, mut input: cn.missions.Obj) {
+    if input.get("profiles").is_some() && !has(form, "profileChoices") { input.set("preserveUnchangedProfiles", flag(true)) }
+}
+
+fn plan_calendar(calendar: str, raw: std.json.Value, existing: Option<std.json.Value>) -> Plan fails { cn.server.fs_util.Refusal } {
+    if existing is .Some(doc) {
+        return match changed_calendar(said(doc, "id"), calendar, raw, existing)? { .Some(input) => .Update(input), .None => .Nothing }
+    }
+    if !look(raw, "configuration").is_object() || look(raw, "paused").as_bool().is_none() { fail no_calendar() }
+    .Create(new_calendar(raw, calendar)?)
+}

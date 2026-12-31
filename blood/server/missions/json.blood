@@ -1,0 +1,147 @@
+/// Reading and writing the JSON the application and the engine exchange. What is missing or of another type is absent.
+namespace cn.server.missions
+
+/// The largest integer a client in JavaScript holds exactly.
+priv const MOST: u64 = 9_007_199_254_740_991
+
+/// A member, `null` without it.
+fn look(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null }
+}
+fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+fn word(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(x) { x.as_str() } else { .None } }
+fn said(v: std.json.Value, key: str) -> str { word(v, key) ?? "" }
+/// A text that is not empty.
+fn filled(v: std.json.Value, key: str) -> Option<str> {
+    let s = said(v, key)
+    if s.is_empty() { .None } else { .Some(s) }
+}
+/// A text that is not blank, without the blanks around it.
+fn plain(v: std.json.Value, key: str) -> Option<str> {
+    let s = said(v, key).trim()
+    if s.is_empty() { .None } else { .Some(s) }
+}
+/// An ID that can go in an answer.
+fn name(v: std.json.Value, key: str) -> Option<str> {
+    let s = said(v, key)
+    if valid_id(s, 240) { .Some(s) } else { .None }
+}
+fn is(v: std.json.Value, key: str, want: str) -> bool {
+    if v.get_view(key) is .Some(x) { if x.as_str_view() is .Some(s) { return s == want } }
+    false
+}
+fn yes(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+fn count(v: std.json.Value, key: str) -> Option<u64> { if v.get_view(key) is .Some(x) { x.as_u64() } else { .None } }
+/// A count a client can hold.
+fn held(v: std.json.Value, key: str, fallback: u64) -> u64 { least(count(v, key) ?? fallback, MOST) }
+fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .List { items } { for i in 0..items.len() { out.push(items.get(i).clone()) } }
+    out
+}
+fn rows(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    if v.get_view(key) is .Some(x) { items(x) } else { [] }
+}
+fn words(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in rows(v, key) { if x.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+fn num(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+fn flag(b: bool) -> std.json.Value { .Bool { value: b } }
+fn opt(s: Option<str>) -> std.json.Value { match s { .Some(s) => text(s), .None => .Null } }
+fn opt_num(n: Option<u64>) -> std.json.Value { match n { .Some(n) => num(n), .None => .Null } }
+fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+fn texts(items: Vec<str>) -> std.json.Value { list([text(s) for s in items]) }
+fn object(move members: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = cn.missions.Obj.new()
+    for m in move members { o.set(m.0, m.1.clone()) }
+    o.done()
+}
+/// `v` with one member set.
+fn with(v: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let o = cn.missions.Obj.of(v)
+    o.set(key, move value)
+    o.done()
+}
+/// Its members whose name `keep` accepts.
+fn only(v: std.json.Value, keep: str -> bool) -> std.json.Value {
+    let o = cn.missions.Obj.new()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { if keep(keys.get(i)) { o.set(keys.get(i), values.get(i).clone()) } }
+    }
+    o.done()
+}
+fn copied(from: std.json.Value, mut to: cn.missions.Obj, fields: Vec<str>) {
+    for field in fields { if from.get_view(field) is .Some(x) { to.set(field, x.to_owned()) } }
+}
+fn parsed(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+/// The same text for equal values, whatever the order of their members.
+fn canonical(v: std.json.Value) -> str { std.json.encode(cn.missions.sorted(v)) }
+
+/// Not empty, short enough and without control characters.
+pub fn valid_id(s: str, most: u64) -> bool {
+    if s.is_empty() || units(s) > most { return false }
+    for c in s.chars() { if is_control(c) { return false } }
+    true
+}
+fn is_control(u: u32) -> bool { u < 32 || (u >= 127 && u < 160) }
+
+/// Lengths and offsets count UTF-16 units, as the clients do.
+fn units(s: str) -> u64 { cn.server.direct.utf16_len(s) }
+fn width(u: u32) -> u64 { if u >= 0x10000 { 2 } else { 1 } }
+/// At most `most` units.
+fn cut(s: str, most: u64) -> str {
+    let used: u64 = 0
+    let out = ""
+    for c in s.chars() {
+        used += width(c)
+        if used > most { break }
+        out.push_char(c)
+    }
+    out
+}
+fn push_units(mut out: std.bytes.Bytes, s: str) {
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 0x10000 { push_unit(mut out, u) } else {
+            push_unit(mut out, 0xD800 + ((u - 0x10000) >> 10))
+            push_unit(mut out, 0xDC00 + ((u - 0x10000) & 0x3FF))
+        }
+    }
+}
+priv fn push_unit(mut out: std.bytes.Bytes, unit: u32) {
+    out.push_byte((unit & 0xFF).to_u8())
+    out.push_byte((unit >> 8).to_u8())
+}
+fn digest(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    push_units(mut out, s)
+    std.enc.base64_str(std.crypto.sha256(out.view_of()), .UrlNoPad)
+}
+/// The digest of these rows as one JSON list.
+fn rows_digest(rows: Vec<str>) -> str { digest("[${std.text.join(rows, ",")}]") }
+
+/// One space between words, none around them.
+fn collapse(raw: str) -> str {
+    let out = ""
+    let gap = false
+    for c in raw.chars() {
+        let u: u32 = c
+        if is_control(u) || u == 32 || u == 0xA0 || u == 0x2028 || u == 0x2029 || u == 0x3000 || (u >= 0x2000 && u <= 0x200A) { gap = true } else {
+            if gap && !out.is_empty() { out.push(" ") }
+            gap = false
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+fn refuse(status: u16, message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(status, message) }
+fn coded(status: u16, message: str, code: str) -> cn.server.fs_util.Refusal {
+    cn.server.fs_util.Refusal { status, message: message.clone(), code: code.clone() }
+}

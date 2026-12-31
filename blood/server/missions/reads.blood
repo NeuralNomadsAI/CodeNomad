@@ -1,0 +1,73 @@
+/// One Mission in one answer, with the length of its long texts instead of the texts.
+namespace cn.server.missions
+
+/// A Mission of the directory, without its steps and long texts.
+fn brief(doc: std.json.Value) -> std.json.Value {
+    let runs = rows(doc, "runs")
+    let ended: std.json.Value = .Null
+    for run in runs { if !(said(run, "status") is "running" | "skipped") { ended = look(run, "status") } }
+    object([
+        ("id", look(doc, "id")), ("parentID", look(doc, "parentID")), ("title", look(doc, "title")), ("excerpt", text(cut(said(doc, "objective"), 1004))),
+        ("status", look(doc, "status")), ("scheduled", flag(yes(doc, "scheduled"))),
+        // Whether a launch is open, paused or not, and how the latest ended one went.
+        ("open", flag(yes(doc, "stopPending") || has_open_run(doc))), ("lastOutcome", ended), ("passes", num(launch_count(doc))),
+        ("steps", look(doc, "taskCount")), ("sessionID", look(doc, "sessionID")), ("revision", look(doc, "revision")), ("updatedAt", look(doc, "updatedAt")),
+    ])
+}
+
+priv fn lengths(all: Vec<(str, Option<Body>)>) -> std.json.Value {
+    let out = cn.missions.Obj.new()
+    for (field, body) in all { if body is .Some(body) { if !body.text.is_empty() && !(body.json && body.text == "[]") { out.set(field, num(units(body.text))) } } }
+    out.done()
+}
+
+/// The Mission, its plan and the results of its steps. `texts` names what `body_of` can answer.
+fn map(doc: std.json.Value) -> std.json.Value {
+    let out = cn.missions.Obj.of(brief(doc))
+    copied(doc, mut out, ["template", "profiles", "profileChoices", "planNote", "coordinatorDedicated", "coordinatorSyncPending", "schedules",
+        "autonomy", "stopPending", "gracefulPause", "createdAt", "projectCanonical"])
+    let rules = rows(doc, "schedules")
+    out.set("scheduled", flag(!rules.is_empty()))
+    // Null when the form cannot show it.
+    if !rules.is_empty() { out.set("launch", object([("when", launch_when(rules, word(doc, "projectCanonical")) ?? .Null)])) }
+    out.set("steps", num(steps_of(doc).len()))
+    out.set("texts", lengths([(field.clone(), report_text(doc, field)) for field in ["objective", "notes", "summary"]]))
+    out.set("plan", list([map_step(doc, node) for node in rows(doc, "nodes")]))
+    out.done()
+}
+priv fn report_text(v: std.json.Value, field: str) -> Option<Body> { told(filled(v, field)) }
+
+priv fn map_step(doc: std.json.Value, node: std.json.Value) -> std.json.Value {
+    let out = cn.missions.Obj.new()
+    copied(node, mut out, ["id", "key", "kind", "title", "role", "status", "verdict", "stage", "round", "plan", "retired", "blockedBy", "sessionID",
+        "childMissionID", "attemptID", "attemptNumber", "attemptState", "attemptPlan", "effect", "profile", "profileFrozen", "assignmentState",
+        "createdAt", "updatedAt"])
+    out.set("texts", lengths([(field.clone(), report_text(node, field)) for field in ["brief", "assignment"]]))
+    let reports = rows(doc, "reports")
+    let results: Vec<std.json.Value> = []
+    for result in step_results(doc, said(node, "key")) {
+        let row = cn.missions.Obj.of(object([("excerpt", text(cut(said(result, "summary"), 482)))]))
+        copied(result, mut row, ["id", "sessionID", "outcome", "late", "createdAt"])
+        let all = [(field.clone(), report_body(result, field)) for field in ["summary", "evidence", "next", "artifact"]]
+        if reports.find({ report => is(report, "id", said(result, "id")) }) is .Some(report) {
+            copied(report, mut row, ["attemptNumber", "attemptState", "verdict", "effect", "plan", "profile", "profileFrozen", "assignmentState"])
+            for field in ["brief", "assignment"] { all.push((field.clone(), report_body(report, field))) }
+        }
+        row.set("texts", lengths(all))
+        results.push(row.done())
+    }
+    out.set("results", list(move results))
+    out.done()
+}
+
+/// The summaries of the playbooks, for the Playbook view.
+fn playbook_summaries() -> std.json.Value {
+    let all: Vec<std.json.Value> = []
+    for p in rows(cn.missions.playbooks(), "playbooks") {
+        all.push(object([
+            ("id", look(p, "id")), ("name", look(p, "title")), ("summary", look(p, "summary")), ("roles", list([look(role, "id") for role in rows(p, "roles")])),
+            ("guidance", look(p, "sequence")),
+        ]))
+    }
+    object([("playbooks", list(move all))])
+}

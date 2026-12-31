@@ -1,0 +1,190 @@
+/// A form that saves without a change leaves every rule as it was, with its automation and what it has seen.
+namespace cn.server.missions
+
+priv const NINE: str = r#"{"kind":"cron","expression":"0 9 * * *","zone":"UTC"}"#
+priv const CREATE: str = r#"{"configuration":{"title":"T","objective":"O","launch":{"when":[WHEN]}},"paused":true}"#
+
+fn view_of(doc: std.json.Value) -> std.json.Value { calendar_view(doc, Map.new()) ?? .Null }
+/// A Mission of `/repo` with these rules, in the calendar `cal_1`.
+fn ruled(rules: str) -> std.json.Value { put(child_draft(), "schedules", rules) }
+fn rule(id: str, trigger: str, more: str) -> str {
+    "{\"id\":\"$id\",\"name\":\"Name $id\",\"kind\":\"mission\",\"enabled\":true,\"automationID\":\"aut_$id\",\"trigger\":$trigger$more}"
+}
+fn cron(at: str) -> str { "{\"type\":\"cron\",\"cron\":\"$at\",\"tz\":\"UTC\"}" }
+fn created(when: str) -> std.json.Value fails { cn.server.fs_util.Refusal } { new_calendar(parsed(CREATE.replace("WHEN", when)), "cal_1")? }
+fn refused_code(when: str) -> str { match try created(when) { .Ok(_) => "", .Err(e) => "${e.status} ${e.code}" } }
+/// What saving `when` changes, `null` for nothing.
+fn saved(doc: std.json.Value, when: str) -> std.json.Value fails { cn.server.fs_util.Refusal } {
+    changed_calendar("msn_child", "cal_1", parsed("{\"configuration\":{\"launch\":{\"when\":[$when]}}}"), .Some(doc.clone()))? ?? .Null
+}
+
+test "a new calendar keeps its parent, its profiles and its ID" {
+    let raw = parsed(CREATE.replace("WHEN", NINE))
+    let profiles = r#"{"coordinator":{"model":{"providerID":"anthropic","id":"model","variant":"high"}},"roles":{}}"#
+    raw = put(put(raw, "configuration.parentID", "\"msn_root\""), "configuration.profiles", profiles)
+    let input = new_calendar(raw, "cal_1")?
+    assert differs(input, "{\"parentID\":\"msn_root\",\"start\":false,\"profiles\":$profiles,\"schedules\":[{\"id\":\"cal:cal_1\",\"kind\":\"mission\",\"trigger\":{\"cron\":\"0 9 * * *\"}}]}") == ""
+    let doc = put(ruled("[${rule("cal:cal_1", cron("0 9 * * *"), "")}]"), "profiles", profiles)
+    assert differs(view_of(doc), "{\"id\":\"cal_1\",\"paused\":false,\"missionID\":\"msn_child\",\"mission\":{\"parentID\":\"msn_root\",\"profiles\":$profiles},\"rules\":[{\"automationID\":\"aut_cal:cal_1\",\"tz\":\"UTC\"}],\"launch\":{\"when\":[$NINE]},\"available\":null,\"state\":null}") == ""
+    assert canonical(look(look(header(doc, "p", "/repo", "/repo", .Null), "root"), "profiles")) == canonical(parsed(profiles))
+}
+
+test "launches this server does not know are refused" {
+    let alert = r#"{"kind":"github-security-alert","repository":"org/repo"}"#
+    assert refused_code(r#"{"kind":"mission-completed","missionID":"msn_other"}"#) == "422 calendar-unsupported"
+    // A date after a condition, or a single launch with one.
+    assert refused_code("$alert,$NINE") == "422 calendar-unsupported"
+    assert refused_code("{\"kind\":\"at\",\"at\":\"2026-12-24T09:30\",\"zone\":\"UTC\"},$alert") == "422 calendar-unsupported"
+}
+
+test "events are polled, or looked at on each date" {
+    let pull = r#"{"kind":"github-pull-request","repository":"org/repo","author":"octocat"}"#
+    let opened = r#"{"kind":"repository-activity","provider":"github","host":"github.com","repository":"org/repo","event":"pull-request-created","author":"dependabot[bot]"}"#
+    let schedules = look(created("$pull,$opened")?, "schedules")
+    assert differs(schedules, "[{\"id\":\"cal:cal_1\",\"trigger\":{\"type\":\"every\",\"every\":\"15 minutes\"},\"conditions\":[$pull,${opened.replace("request-created", "request-opened")}]}]") == ""
+    assert canonical(look(look(view_of(with(child_draft(), "schedules", schedules)), "launch"), "when")) == canonical(parsed("[$pull,$opened]"))
+
+    let files = r#"{"kind":"files-changed","paths":["Cargo.toml"]}"#
+    schedules = look(created("$NINE,$files")?, "schedules")
+    assert differs(schedules, "[{\"trigger\":${cron("0 9 * * *")},\"conditions\":[$files]}]") == ""
+    assert canonical(look(look(view_of(with(child_draft(), "schedules", schedules)), "launch"), "when")) == canonical(parsed("[$NINE,$files]"))
+
+    let once = r#"{"kind":"at","at":"2026-12-24T09:30","zone":"Europe/Paris"}"#
+    schedules = look(created(once)?, "schedules")
+    assert differs(schedules, r#"[{"trigger":{"type":"at","at":"2026-12-24T09:30","tz":"Europe/Paris"},"conditions":null}]"#) == ""
+    assert canonical(look(look(view_of(with(child_draft(), "schedules", schedules)), "launch"), "when")) == canonical(parsed("[$once]"))
+}
+
+test "rules a form would not give back exactly are not editable" {
+    let nine = cron("0 9 * * *")
+    let every = r#"{"type":"every","every":"15 minutes"}"#
+    let activity = r#","conditions":[{"kind":"repository-activity","provider":"github","host":"github.com","repository":"org/repo","activity":"issues"}]"#
+    let alert = r#","conditions":[{"kind":"github-security-alert","repository":"org/repo"}]"#
+    for rules in [
+        "[${rule("cal:cal_1", nine, "")},${rule("b", cron("0 18 * * *"), "").replace("\"enabled\":true", "\"enabled\":false")}]",
+        "[${rule("cal:cal_1", every.replace("15 minutes", "2 hours"), alert)}]",
+        "[${rule("cal:cal_1", every, activity)}]",
+        "[${rule("cal:cal_1", nine, "")},${rule("b", nine, "")}]",
+        "[${rule("cal:cal_1", every.replace("}", ",\"tz\":\"Europe/Paris\"}"), alert)}]",
+        "[${rule("cal:cal_1", nine, r#","conditions":[{"kind":"files-changed","paths":["fixtures/report "]}]"#)}]",
+        "[${rule("cal:cal_1", nine, r#","conditions":[{"kind":"branch-commits","directory":"/repo/work ","ref":"refs/heads/main"}]"#)}]",
+        "[${rule("cal:cal_1", nine, ",\"prompt\":\"Summarize\"").replace("\"kind\":\"mission\"", "\"kind\":\"prompt\"")}]",
+        "[${rule("cal:cal_1", nine, "")},${rule("b", cron("0 18 * * *"), ",\"command\":\"git status\"").replace("\"kind\":\"mission\"", "\"kind\":\"shell\"")}]",
+    ] {
+        let view = view_of(ruled(rules))
+        assert !rows(view, "rules").is_empty() && !has(view, "launch")
+        // A change of title alone leaves them.
+        let update = changed_calendar("msn_child", "cal_1", parsed(r#"{"configuration":{"title":"New"}}"#), .Some(ruled(rules)))? ?? .Null
+        assert differs(update, r#"{"title":"New","schedules":null}"#) == ""
+    }
+}
+
+test "a save sends only what the form changes" {
+    let payload = parsed(r#"{"title":"Morning","notes":null,"parentID":"msn_ignored"}"#)
+    assert canonical(changed_calendar("msn_1", "cal_1", payload, .None)? ?? .Null) == canonical(parsed(r#"{"missionID":"msn_1","title":"Morning"}"#))
+    for empty in [r#"{"title":null}"#, r#"{"parentID":"msn_root"}"#, "[]"] {
+        let .Err(e) = try changed_calendar("msn_1", "cal_1", parsed(empty), .None) else { assert false; continue }
+        assert e.status == 400
+    }
+}
+
+test "rules shown and sent back unchanged are left alone" {
+    let conditions = r#","conditions":[{"kind":"repository-activity","provider":"github","host":"github.com","repository":"org/repo","event":"pull-request-opened","author":"dependabot[bot]"},{"kind":"branch-commits","ref":"refs/heads/main"}],"checkpoints":[{"key":"k1","value":"v1"}]"#
+    let doc = ruled("[${rule("cal:cal_1", r#"{"type":"every","every":"15 minutes"}"#, conditions)}]")
+    let when = std.json.encode(look(look(view_of(doc), "launch"), "when"))
+    when = when[1..when.len() - 1].clone()
+    assert saved(doc, when)?.is_null()
+    let renamed = parsed("{\"configuration\":{\"title\":\"New\",\"launch\":{\"when\":[$when]}}}")
+    assert canonical(changed_calendar("msn_child", "cal_1", renamed, .Some(doc.clone()))? ?? .Null) == canonical(parsed(r#"{"missionID":"msn_child","title":"New"}"#))
+    let issue = r#"{"kind":"github-issue","repository":"org/repo"}"#
+    assert differs(saved(doc, issue)?, "{\"schedules\":[{\"trigger\":{\"type\":\"every\",\"every\":\"15 minutes\"},\"conditions\":[$issue]}]}") == ""
+    // Blanks in a cron expression say nothing.
+    let spaced = ruled("[${rule("cal:cal_1", cron("0  9\\t* * *"), "")}]")
+    assert saved(spaced, NINE)?.is_null()
+    assert differs(saved(spaced, NINE.replace("9", "10"))?, "{\"schedules\":[{\"trigger\":${cron("0 10 * * *")}}]}") == ""
+}
+
+test "the rules that stay keep their ID, name and conditions" {
+    let kept = r#""conditions":[{"kind":"branch-commits","ref":"refs/heads/main"}]"#
+    let shown = r#"{"kind":"branch-commits","directory":"/repo","ref":"refs/heads/main"}"#
+    let (noon, evening, three) = (NINE.replace("9", "12"), NINE.replace("9", "18"), NINE.replace("9", "15"))
+    let doc = ruled("[${rule("cal:cal_1", cron("0 9 * * *"), ",$kept")},${rule("noon", cron("0 12 * * *"), ",$kept")},${rule("evening", cron("0 18 * * *"), ",$kept")}]")
+    let own = "{\"id\":\"noon\",\"name\":\"Name noon\",$kept},{\"id\":\"evening\",\"name\":\"Name evening\",$kept}"
+    // Without the tagged rule the calendar takes the ID of its Mission, and no other rule is renamed.
+    let update = saved(doc, "$noon,$evening,$shown")?
+    assert differs(update, "{\"schedules\":[$own]}") == ""
+    assert calendar_of(with(doc, "schedules", look(update, "schedules"))) == Option<str>.Some("msn_child")
+    // A new rule takes the place of the tagged one.
+    assert differs(saved(doc, "$three,$noon,$evening,$shown")?, "{\"schedules\":[{\"id\":\"cal:cal_1\"},$own]}") == ""
+    let swapped: Vec<std.json.Value> = [rows(doc, "schedules")[2].clone(), rows(doc, "schedules")[0].clone()]
+    assert calendar_of(with(doc, "schedules", list(swapped))) == Option<str>.Some("cal_1")
+    // A Mission without a tag never gets one.
+    let plain_doc = ruled("[${rule("morning", cron("0 9 * * *"), ",$kept")},${rule("evening", cron("0 18 * * *"), ",$kept")}]")
+    let form = parsed("{\"launch\":{\"when\":[$evening,$shown]}}")
+    assert differs(changed_calendar("msn_child", "msn_child", form, .Some(plain_doc))? ?? .Null, "{\"schedules\":[{\"id\":\"evening\",\"name\":\"Name evening\",$kept}]}") == ""
+}
+
+test "an order is a change, and empty conditions stay" {
+    let doc = ruled("[${rule("cal:cal_1", cron("0 9 * * *"), ",\"conditions\":[]")},${rule("evening", cron("0 18 * * *"), "")}]")
+    let evening = NINE.replace("9", "18")
+    assert saved(doc, "$NINE,$evening")?.is_null()
+    let update = saved(doc, "$evening,$NINE")?
+    assert differs(update, r#"{"schedules":[{"id":"evening","name":"Name evening","conditions":null},{"id":"cal:cal_1","name":"Name cal:cal_1","conditions":[]}]}"#) == ""
+}
+
+test "an edit of a calendar that is gone does not create it" {
+    let raw = parsed(CREATE.replace("WHEN", NINE))
+    match try plan_calendar("cal_new", only(raw, { key => key != "paused" }), .None) {
+        .Ok(_) => { assert false }
+        .Err(e) => { assert e.status == 404 && e.code == "calendar-missing" }
+    }
+    let .Create(input) = plan_calendar("cal_new", raw, .None)? else { assert false; return }
+    assert differs(input, r#"{"schedules":[{"id":"cal:cal_new"}]}"#) == ""
+}
+
+/// A Mission that launched, with what the calendar knows of its rule.
+priv fn counted(launches: str, runs: Vec<str>) -> std.json.Value {
+    let made: Vec<std.json.Value> = []
+    for i in 0..runs.len() { made.push(parsed("{\"id\":\"run_$i\",\"status\":\"${runs[i]}\",\"startedAt\":${1000 + i}}")) }
+    let doc = ruled("[${rule("cal:cal_1", cron("0 9 * * *"), r#","lastTickAt":2000,"lastOutcome":"skipped""#)}]")
+    doc = with(put(doc, "status", "\"idle\""), "runs", list(move made))
+    if !launches.is_empty() { doc = put(doc, "launches", launches) }
+    let live: Map<str, Live> = Map.new()
+    live.insert("aut_cal:cal_1", Live { count: 40, due: .Some(9000) })
+    calendar_view(doc, live) ?? .Null
+}
+priv fn times(status: str, n: u64) -> Vec<str> { [status.clone() for _ in 0..n] }
+
+test "the calendar counts every launch, beyond the ones it lists" {
+    let view = counted("31", times("completed", 30))
+    assert differs(view, r#"{"rules":[{"runCount":40,"nextDueAt":9000}],"last":{"launches":31}}"#) == ""
+    assert rows(look(view, "last"), "history").len() == 20 && count(rows(look(view, "last"), "history")[0], "at") == Option<u64>.Some(1010)
+    assert differs(counted("", ["completed", "skipped", "failed", "stopped"]), r#"{"last":{"launches":3,"history":[{},{},{}]}}"#) == ""
+    assert differs(counted("0", ["failed"]), r#"{"last":{"launches":0,"history":[{"outcome":"failed"}]}}"#) == ""
+}
+
+test "a paused Mission has no next date, an ended one no calendar" {
+    let live: Map<str, Live> = Map.new()
+    live.insert("aut_cal:cal_1", Live { due: .Some(9000), last: .Some(700), outcome: .Some("fired") })
+    let doc = put(ruled("[${rule("cal:cal_1", cron("0 9 * * *"), r#","lastTickAt":800,"lastOutcome":"waiting""#)}]"), "status", "\"paused\"")
+    assert differs(calendar_view(doc, live) ?? .Null, r#"{"paused":true,"rules":[{"nextDueAt":null,"lastRunAt":800,"lastOutcome":"waiting"}],"last":{"outcome":"waiting","at":800}}"#) == ""
+    assert calendar_view(put(doc, "status", "\"stopped\""), live).is_none()
+    for (status, ran, open, want) in [
+        ("idle", "completed", "", "completed running"), ("idle", "", "", "active prepared"), ("paused", "completed", "", "completed running"),
+        ("paused", "", "", "active prepared"), ("paused", "completed", "running", "active paused"), ("stopped", "completed", "", "stopped stopped"),
+    ] {
+        let runs: Vec<std.json.Value> = []
+        for state in [ran.clone(), open.clone()] { if !state.is_empty() { runs.push(object([("status", text(state)), ("startedAt", num(1))])) } }
+        let row = summary(with(with(doc, "status", text(status)), "runs", list(move runs)))
+        assert "${said(row, "status")} ${said(row, "runState")}" == want
+    }
+}
+
+test "a launch that failed says why in one line" {
+    let long = std.text.repeat("x", 260)
+    let doc = parsed("{\"status\":\"failed\",\"launches\":3,\"runs\":[{\"status\":\"completed\",\"startedAt\":1000,\"endedAt\":1010,\"summary\":\"All green\"},{\"status\":\"failed\",\"startedAt\":2000,\"summary\":\"Nothing ran\\n  for\\u000030 minutes\"},{\"status\":\"interrupted\",\"startedAt\":3000,\"summary\":\"$long\"},{\"status\":\"failed\",\"startedAt\":4000,\"summary\":\"   \",\"error\":\"Quota exceeded\"},{\"status\":\"failed\",\"startedAt\":5000,\"summary\":\" \\u0000 \"}]}")
+    let last = last_state(doc, "msn_1", [], Map.new()) ?? .Null
+    assert differs(last, r#"{"at":5000,"history":[{"at":1010,"detail":null},{"detail":"Nothing ran for 30 minutes"},{},{"detail":"Quota exceeded"},{"detail":null}]}"#) == ""
+    let cut_line = said(rows(last, "history")[2], "detail")
+    assert cn.server.direct.char_len(cut_line) == 241 && cut_line.ends_with("\u{2026}")
+}

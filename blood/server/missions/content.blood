@@ -1,0 +1,192 @@
+/// The long texts of a Mission, its steps and their results, whole or by slices.
+namespace cn.server.missions
+
+priv const SLICE: u64 = 32_768
+
+/// The status of a step in the words of the panel.
+fn step_status(status: str) -> str {
+    match status {
+        "pending" => "blocked"
+        "running" => "dispatching"
+        "blocked" => "needs-input"
+        "completed" => "completed"
+        "failed" => "failed"
+        "cancelled" => "withdrawn"
+        _ => "ready"
+    }
+}
+
+/// The key of a step in the older routes, which accept 2 to 64 lower-case characters.
+fn step_key(raw: str) -> str {
+    let own = raw.len() >= 2 && raw.len() <= 64 && std.text.is_ascii_alnum(raw.byte(0)) && !(raw.len() == 64 && raw.starts_with("v3-"))
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        own = own && (std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b is '_' | '-' | '.')
+    }
+    if own { raw.clone() } else { "v3-${std.enc.hex_str(std.crypto.sha256(raw))[0..61]}" }
+}
+
+fn node_id(node: std.json.Value, index: u64) -> str { name(node, "id") ?? "node-$index" }
+fn own_report(node: std.json.Value, index: u64) -> str { cut("rep-${node_id(node, index)}", 240) }
+fn report_step(report: std.json.Value) -> str { word(report, "nodeKey") ?? said(report, "taskKey") }
+
+/// Whether it came after its step was withdrawn.
+fn is_late(report: std.json.Value, node: std.json.Value) -> bool {
+    if look(report, "late").as_bool() is .Some(late) { return late }
+    is(node, "status", "cancelled") && (count(report, "createdAt") ?? 0) > (count(node, "updatedAt") ?? 0)
+}
+
+/// The result written on the step itself, unless `latest` already tells it.
+fn node_result(node: std.json.Value, latest: Option<std.json.Value>) -> Option<(str, str)> {
+    let .Some(summary) = filled(node, "summary") else { return .None }
+    let written = word(node, "summaryStatus")
+    let outcome = match step_status(written.clone() ?? word(node, "status") ?? "ready") {
+        "failed" => "failed"
+        "needs-input" => "blocked"
+        "dispatching" => "progress"
+        _ => "completed"
+    }
+    if latest is .Some(report) {
+        // A change of status alone leaves the text of the previous report on the step.
+        if (count(node, "updatedAt") ?? 0) < (count(report, "createdAt") ?? 0) { return .None }
+        if is(report, "summary", summary) && (written.is_none() || is(report, "outcome", outcome)) { return .None }
+    }
+    .Some((summary, outcome))
+}
+
+/// The reports of a step, the oldest first, then the result written on it.
+fn step_results(doc: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let nodes = rows(doc, "nodes")
+    let index = nodes.find_index { node => is(node, "key", key) }
+    let node: std.json.Value = if index is .Some(i) { nodes[i].clone() } else { .Null }
+    let out: Vec<std.json.Value> = []
+    for report in rows(doc, "reports") {
+        if report_step(report) != key { continue }
+        let outcome = said(report, "outcome")
+        out.push(object([
+            ("id", text(cut(filled(report, "id") ?? "rep", 240))), ("sessionID", look(report, "sessionID")), ("taskKey", text(step_key(key))),
+            ("outcome", text(if outcome is "progress" | "failed" | "blocked" { outcome } else { "completed" })),
+            ("late", flag(is_late(report, node))), ("createdAt", num(held(report, "createdAt", 0))),
+            ("summary", text(said(report, "summary"))), ("evidence", list(rows(report, "evidence"))), ("next", list(rows(report, "next"))),
+            ("artifact", look(report, "artifact")),
+        ]))
+    }
+    if index is .Some(i) {
+        if node_result(node, last_in_time(out)) is .Some((summary, outcome)) {
+            out.push(object([
+                ("id", text(own_report(node, i))), ("sessionID", look(node, "sessionID")), ("taskKey", text(step_key(key))),
+                ("outcome", text(outcome)), ("late", flag(false)), ("createdAt", num(held(node, "updatedAt", held(node, "createdAt", 0)))),
+                ("summary", text(summary)), ("evidence", list([])), ("next", list([])), ("artifact", .Null),
+            ]))
+        }
+    }
+    out
+}
+
+/// The last one that is not `late`.
+fn last_in_time(reports: Vec<std.json.Value>) -> Option<std.json.Value> {
+    let out: Option<std.json.Value> = .None
+    for report in reports { if !yes(report, "late") { out = .Some(report.clone()) } }
+    out
+}
+
+/// Every result of a step in one text, None without any.
+fn results_text(doc: std.json.Value, key: str) -> Option<str> {
+    let all = [only(result, { field => field != "sessionID" }) for result in step_results(doc, key)]
+    if all.is_empty() { .None } else { .Some(canonical(list(move all))) }
+}
+
+/// A text, and whether it is JSON.
+struct Body { text: str, json: bool }
+priv fn told(s: Option<str>) -> Option<Body> { if s is .Some(s) { .Some(Body { text: s.clone(), json: false }) } else { .None } }
+priv fn raw(v: std.json.Value) -> Option<Body> { .Some(Body { text: canonical(v), json: true }) }
+
+fn report_body(report: std.json.Value, field: str) -> Option<Body> {
+    let value = look(report, field)
+    match field {
+        "summary" | "brief" | "assignment" => told(filled(report, field))
+        "evidence" | "next" => if value.is_array() { raw(value) } else { .None }
+        "artifact" => if value.is_null() { .None } else { raw(value) }
+        _ => .None
+    }
+}
+
+/// A text of the Mission, of the step whose `step_key` is `step`, or of the report `report`.
+fn body_of(doc: std.json.Value, kind: str, field: str, step: str, report: str) -> Option<Body> {
+    let nodes = rows(doc, "nodes")
+    match kind {
+        "mission" => if field is "objective" | "notes" | "summary" { told(filled(doc, field)) } else { .None }
+        "task" => {
+            let .Some(node) = nodes.find({ node => word(node, "key").is_some() && step_key(said(node, "key")) == step }) else { return .None }
+            match field {
+                "brief" | "assignment" => told(filled(node, field))
+                "reports" => if results_text(doc, said(node, "key")) is .Some(all) { .Some(Body { text: all, json: true }) } else { .None }
+                _ => .None
+            }
+        }
+        "report" => {
+            if report.is_empty() { return .None }
+            if rows(doc, "reports").find({ row => is(row, "id", report) }) is .Some(row) { return report_body(row, field) }
+            for i in 0..nodes.len() { if field == "summary" && own_report(nodes[i], i) == report { return told(filled(nodes[i], "summary")) } }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// From `offset`, at most `limit` units: the text, the length of the whole, and where the next slice starts. None when
+/// the offset is out of the text or inside a character.
+priv fn slice(whole: str, offset: u64, limit: u64) -> Option<(str, u64, Option<u64>)> {
+    let total = units(whole)
+    if offset > total || (offset == total && total > 0) { return .None }
+    let (out, at, taken) = ("", 0u64, 0u64)
+    for c in whole.chars() {
+        let wide = width(c)
+        if at < offset {
+            at += wide
+            if at > offset { return .None }
+            continue
+        }
+        if taken >= limit || (taken > 0 && taken + wide > limit) { break }
+        out.push_char(c)
+        taken += wide
+    }
+    .Some((out, total, if offset + taken < total { .Some(offset + taken) } else { .None }))
+}
+
+/// Which text a client reads, and where it had stopped.
+struct Wanted {
+    kind: str = "mission"
+    field: str = "objective"
+    step: Option<str> = .None
+    report: Option<str> = .None
+    change: Option<u64> = .None
+    offset: u64 = 0
+    digest: str = ""
+}
+
+fn content(project: str, mission: str, doc: std.json.Value, wanted: Wanted) -> std.json.Value {
+    let base: Vec<(str, std.json.Value)> = [
+        ("available", flag(true)), ("version", num(1)), ("projectID", text(project)), ("missionID", text(mission)),
+        ("revision", num(held(doc, "revision", 1))),
+    ]
+    let step: Option<str> = if wanted.kind == "task" { wanted.step.clone() } else { .None }
+    let report: Option<str> = if wanted.kind == "report" { wanted.report.clone() } else { .None }
+    let refused = "content-changed"
+    let found = body_of(doc, wanted.kind, wanted.field, step.clone() ?? "", report.clone() ?? "")
+    if found is .Some(body) {
+        let seen = digest(body.text)
+        if wanted.digest.is_empty() || wanted.digest == seen {
+            if slice(body.text, wanted.offset, SLICE) is .Some((part, total, next)) {
+                base.push(("content", object([
+                    ("kind", text(wanted.kind)), ("field", text(wanted.field)), ("taskKey", opt(step)), ("reportId", opt(report)),
+                    ("change", if wanted.kind == "change" { opt_num(wanted.change) } else { .Null }), ("digest", text(seen)),
+                    ("offset", num(wanted.offset)), ("characters", num(total)), ("json", flag(body.json)), ("text", text(part)), ("next", opt_num(next)),
+                ])))
+                return object(move base)
+            }
+        }
+    } else { refused = "content-not-found" }
+    base.push(("refused", text(refused)))
+    object(move base)
+}
