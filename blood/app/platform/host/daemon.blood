@@ -1,0 +1,160 @@
+/// The desktop server outlives its windows: attach to the one that runs, else start it detached and
+/// wait until its `runtime.json` is live. Blocking; call it from a worker.
+namespace cn.app.platform.host
+
+const POLL_MS: i64 = 50
+const UPGRADE_GRACE_MS: u64 = 5000
+/// What a closing window gives a server it is starting again to publish, before ending it.
+const CLOSING_GRACE_MS: u64 = 7000
+/// How long a server that other windows may use stays silent before Retry stops it.
+const SILENCE_MS: u64 = 10_000
+
+pub struct Start {
+    /// The version a server must have, or empty to take any. Another one is replaced at launch.
+    pub version: str = ""
+    /// The window opens the application, so it may replace and start servers. Otherwise it lost its
+    /// server: it joins any version and starts none that no record shows to have died.
+    pub launching: bool = true
+}
+
+fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+fn pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(POLL_MS)) }
+
+/// The server this window started, while it still holds it.
+struct Child { held: Option<std.sys.IoChild> = .None, pid: u64 = 0, code: Option<str> = .None }
+
+fn Child.start(mut c: Child, config: LaunchConfig) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all(config.data_dir())?
+        let child = cn.host.spawn_detached(config.command())?
+        c.pid = child.pid().to_u64()
+        if std.mem.replace(mut c.held, .Some(child)) is .Some(old) { release_child(old) }
+    } catch { e => fail unavailable("Desktop server could not start: $e") }
+}
+
+fn release_child(move c: std.sys.IoChild) needs { std.sys.Process } {
+    if c.detach() is .Err(e) {
+        let std.sys.IoDetachError { child, error: _ } = move e
+        child.abort()
+    }
+}
+
+/// `.Some(status)` once it exited; it is then let go.
+fn Child.exited(mut c: Child) -> Option<str> needs { std.sys.Process } {
+    let .Some(child) = std.mem.replace(mut c.held, .None) else { return .None }
+    let done: Option<str> = try { if child.try_wait()? is .Some(exit) { .Some("$exit") } else { .None } } catch { e => .Some("$e") }
+    if done is .Some(_) {
+        release_child(child)
+    } else if std.mem.replace(mut c.held, .Some(child)) is .Some(old) {
+        release_child(old)
+    }
+    done
+}
+
+fn Child.holds(c: Child) -> bool { c.held is .Some(_) }
+
+fn Child.kill(mut c: Child) needs { std.sys.Process } {
+    if std.mem.replace(mut c.held, .None) is .Some(child) { child.abort() }
+}
+
+/// Leaves the server running on its own.
+fn Child.leave(move c: Child) needs { std.sys.Process } {
+    let Child { held, .. } = move c
+    if move held is .Some(child) { release_child(child) }
+}
+
+pub fn connect_or_start(config: LaunchConfig, start: Start, stopping: || -> bool) -> Attached needs { std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } fails { Error } {
+    if stopping() { fail .Cancelled }
+    let dir = config.data_dir()
+    if read_record(dir) is .Some(record) {
+        if start.launching && !start.version.is_empty() && !versions_match(record.server_version, start.version)
+            && record.attach_token is .Some(_) && lock_held(dir) {
+            let _ = stop_server(dir, UPGRADE_GRACE_MS)
+        } else if attach(dir, record) is .Some(host) {
+            return host
+        }
+    }
+    let child = Child {}
+    defer child.leave()
+    if !lock_held(dir) { start_one(mut child, config, start, dir, stopping())? }
+    let deadline = now_ms() + config.startup_timeout_ms
+    let respawned = false
+    let closing: u64 = 0
+    while true {
+        if stopping() {
+            if !child.holds() || start.launching { fail .Cancelled }
+            // A server this window starts again is waited for, so that the next launch finds it
+            // once published. One still unpublished after the grace would outlive the window.
+            if child.exited() is .None && !published(dir, child.pid) {
+                if closing == 0 { closing = now_ms() }
+                if now_ms() - closing >= CLOSING_GRACE_MS {
+                    child.kill()
+                    fail .Cancelled
+                }
+                pause()
+                continue
+            }
+        }
+        if read_record(dir) is .Some(record) && attach(dir, record) is .Some(host) {
+            // Another window's server answered: ours would take the lock once that one stops.
+            if child.holds() && record.pid != child.pid { child.kill() }
+            return host
+        }
+        if child.holds() {
+            if child.exited() is .Some(status) && !lock_held(dir) { fail .Exited(status) }
+        } else if !respawned && !lock_held(dir) {
+            // The competing server exited before publishing its record; take over once.
+            respawned = true
+            start_one(mut child, config, start, dir, stopping())?
+        }
+        if now_ms() >= deadline { fail .TimedOut("Timed out waiting for desktop server to become ready") }
+        pause()
+    }
+    fail .Cancelled
+}
+
+/// Nothing is started for a closing window, nor again after a deliberate stop: a server that stops
+/// removes its record before it releases the lock.
+fn start_one(mut child: Child, config: LaunchConfig, start: Start, dir: str, closing: bool) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    if closing { fail .Cancelled }
+    if !start.launching && read_record(dir) is .None { fail .Stopped }
+    child.start(config)?
+}
+
+fn published(dir: str, pid: u64) -> bool needs { std.sys.Fs } {
+    read_record(dir) is .Some(r) && r.pid == pid
+}
+
+/// Retry after a failed start. A server that holds the profile and stays silent is asked to stop,
+/// which it does by itself when hung; the launch path runs once it is gone.
+pub fn replace_or_start(config: LaunchConfig, start: Start, stopping: || -> bool) -> Attached needs { std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } fails { Error } {
+    let dir = config.data_dir()
+    if read_record(dir) is .Some(silent) {
+        let deadline = now_ms() + SILENCE_MS
+        let condemned = false
+        while still(dir, silent.start_id) {
+            if stopping() { fail .Cancelled }
+            if !condemned {
+                match renew(dir) {
+                    .Renewed { host } => return host
+                    .Denied => break
+                    .Transient => ()
+                }
+            }
+            // The check took seconds: another window may have started a healthy server meanwhile.
+            if now_ms() >= deadline && still(dir, silent.start_id) {
+                if condemned { fail .TimedOut("Timed out waiting for the silent desktop server to stop") }
+                condemned = true
+                deadline = now_ms() + config.startup_timeout_ms
+                let _ = stop_server(dir, 0)
+            }
+            pause()
+        }
+    }
+    connect_or_start(config, start, stopping)?
+}
+
+fn still(dir: str, start_id: str) -> bool needs { std.sys.Fs } {
+    lock_held(dir) && read_record(dir) is .Some(r) && r.start_id == start_id
+}

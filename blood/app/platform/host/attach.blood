@@ -1,0 +1,135 @@
+/// Signing in to a running local server with the token it publishes.
+namespace cn.app.platform.host
+
+const EXPECTED_SERVER: str = "X-CodeNomad-Expected-Server-Id"
+const HTTP_TIMEOUT_MS: u64 = 2000
+/// Servers up to 2.1.2 put the release notes of the offered update in `/api/meta`.
+const META_BYTES: u64 = 2_097_152
+
+pub struct Attached {
+    /// Signed in, when the server published a token that it accepted.
+    pub backend: cn.client.Backend
+    pub data_dir: str
+    pub url: str
+    pub start_id: str
+    pub signed_in: bool
+}
+
+fn request(move r: cn.client.Request, record: Record) -> cn.client.Request {
+    let q = r.header("Origin", record.url).timeout(HTTP_TIMEOUT_MS)
+    if record.server_id is .Some(id) { q.header(EXPECTED_SERVER, id) } else { q }
+}
+
+/// A connection holding the session the record's token opens.
+fn sign_in(record: Record) -> Option<cn.client.Backend> needs { cn.client.Api } {
+    let token = record.attach_token.clone() ?? return .None
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if c <= ' ' || c == '"' || c == '\\' { return .None }
+    }
+    try {
+        let b = cn.client.Api.open(record.url)?
+        try {
+            let body = "{\"token\":\"$token\"}"
+            let _ = cn.client.ask(b, request(cn.client.post("api/auth/token").json(body), record))?
+            let meta = cn.client.ask_json(b, cn.client.get("api/meta").timeout(HTTP_TIMEOUT_MS).max(META_BYTES))?
+            let found: Option<str> = if meta.get_view("serverId") is .Some(x) { x.as_str() } else { .None }
+            if !meta.is_object() || (record.server_id is .Some(_) && found != record.server_id) {
+                cn.client.Api.forget(b)
+                .None
+            } else {
+                .Some(b)
+            }
+        } catch { _ => {
+            cn.client.Api.forget(b)
+            .None
+        } }
+    } catch { _ => .None }
+}
+
+/// Whether a CodeNomad server answers there: it says whether the caller is signed in.
+fn answers(record: Record) -> Option<cn.client.Backend> needs { cn.client.Api } {
+    try {
+        let b = cn.client.Api.open(record.url)?
+        try {
+            let status = cn.client.ask_json(b, request(cn.client.get("api/auth/status"), record))?
+            if status.get_view("authenticated") is .Some(x) && x.as_bool() is .Some(_) {
+                .Some(b)
+            } else {
+                cn.client.Api.forget(b)
+                .None
+            }
+        } catch { _ => {
+            cn.client.Api.forget(b)
+            .None
+        } }
+    } catch { _ => .None }
+}
+
+/// Attaches to the server the record names. A server that refuses its token, or publishes none,
+/// is attached unsigned: it asks for its password instead.
+pub fn attach(data_dir: str, record: Record) -> Option<Attached> needs { cn.client.Api } {
+    let signed = sign_in(record)
+    let signed_in = signed is .Some(_)
+    let backend = match move signed {
+        .Some(b) => b
+        .None => answers(record) ?? return .None
+    }
+    .Some(Attached { backend, data_dir: data_dir.clone(), url: record.url.clone(), start_id: record.start_id.clone(), signed_in })
+}
+
+pub enum Renewal {
+    Renewed { host: Attached }
+    Denied
+    Transient
+}
+
+/// A new session on the running server, after the old one stopped working.
+pub fn renew(data_dir: str) -> Renewal needs { std.sys.Fs, cn.client.Api } {
+    let record = read_record(data_dir) ?? return .Transient
+    if record.attach_token is .None { return .Denied }
+    match attach(data_dir, record) {
+        .Some(host) => if host.signed_in {
+            .Renewed(host)
+        } else {
+            cn.client.Api.forget(host.backend)
+            .Denied
+        }
+        .None => .Transient
+    }
+}
+
+/// Asks the server of `data_dir` to stop and waits up to `grace_ms`. A server too hung to answer
+/// finds the request in `stop-request`. True when none is left running.
+pub fn stop_server(data_dir: str, grace_ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock, cn.client.Api } {
+    let .Some(record) = read_record(data_dir) else { return !lock_held(data_dir) }
+    let sent = false
+    if sign_in(record) is .Some(b) {
+        sent = try {
+            let _ = cn.client.ask(b, request(cn.client.post("api/host/shutdown"), record))?
+            true
+        } catch { _ => false }
+        cn.client.Api.forget(b)
+    }
+    let stopped = false
+    if sent {
+        let deadline = std.sys.Clock.now() + grace_ms * 1_000_000
+        while true {
+            stopped = gone(data_dir)
+            if stopped || std.sys.Clock.now() >= deadline { break }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+    } else {
+        stopped = gone(data_dir)
+    }
+    if !stopped {
+        try { std.sys.write_text(cn.app.platform.join(data_dir, STOP_FILE), record.start_id)? } catch { _ => () }
+    }
+    stopped
+}
+
+/// No record and no lock: the server is gone.
+fn gone(dir: str) -> bool needs { std.sys.Fs } {
+    let record = try { std.sys.Fs.exists(cn.app.platform.join(dir, RUNTIME_FILE))? } catch { _ => false }
+    !record && !lock_held(dir)
+}

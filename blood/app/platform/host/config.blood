@@ -1,0 +1,112 @@
+/// What the local server is started with.
+namespace cn.app.platform.host
+
+@derive(Eq, Show)
+pub enum Error {
+    /// The application is closing.
+    Cancelled
+    /// The server was stopped on purpose: nothing starts it again.
+    Stopped
+    TimedOut { why: str }
+    Exited { status: str }
+    Unavailable { why: str }
+}
+
+pub fn unavailable(why: str) -> Error { .Unavailable(why.clone()) }
+
+pub struct LaunchConfig {
+    pub executable: str
+    /// Arguments before `serve`, for an interpreter.
+    pub leading: Vec<str> = []
+    pub working_directory: str
+    /// The server keeps `runtime.json` and `server.lock` beside it.
+    pub config_file: str
+    pub profile: str
+    pub config_identity: str
+    /// The whole environment the server starts with.
+    pub environment: Vec<(str, str)> = []
+    pub startup_timeout_ms: u64 = 60_000
+    pub ephemeral_ports: bool = false
+}
+
+/// The desktop's own settings must not reach the server, nor the switches of a calling shell.
+const HIDDEN: [str; 23] = [
+    "CLI_CONFIG", "CLI_HOST", "CLI_HTTP", "CLI_HTTPS", "CLI_HTTP_PORT", "CLI_HTTPS_PORT", "CLI_LAUNCH", "CLI_UPGRADE",
+    "CLI_WORKSPACE_ROOT", "CLI_UNRESTRICTED_ROOT", "CODENOMAD_PROFILE", "CODENOMAD_UPDATE_CHANNEL",
+    "CODENOMAD_PROFILE_CONFIG_IDENTITY", "CODENOMAD_NATIVE_PARENT", "CODENOMAD_AUTOMATION_RELAUNCH",
+    "CODENOMAD_SERVER_PASSWORD", "CODENOMAD_SKIP_AUTH", "CODENOMAD_AUTH_COOKIE_NAME", "CODENOMAD_GENERATE_TOKEN",
+    "CODENOMAD_BOOTSTRAP_TOKEN", "CODENOMAD_DEV", "ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ASAR",
+]
+
+pub fn desktop_environment(inherited: [(str, str)]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (key, value) in inherited {
+        let upper = std.text.ascii_upper_str(key)
+        let own = upper.starts_with("RUNE_") || upper.starts_with("CNRS_") || upper.starts_with("CODENOMAD_BLOOD_")
+            || upper.starts_with("CODENOMAD_FIXTURE_TREE_")
+        let hidden = false
+        for name in HIDDEN { hidden = hidden || upper == name }
+        if !own && !hidden { out.push((key.clone(), value.clone())) }
+    }
+    out
+}
+
+/// The desktop launch of `executable` for a profile.
+pub fn LaunchConfig.desktop(executable: str, p: cn.app.platform.data_profiles.Profile, inherited: [(str, str)]) -> LaunchConfig needs { std.sys.Fs } fails { Error } {
+    if !plain_file(executable) { fail unavailable("Desktop server executable unavailable") }
+    LaunchConfig {
+        executable: executable.clone()
+        working_directory: p.home.clone()
+        config_file: p.config_file.clone()
+        profile: p.key.clone()
+        config_identity: p.config_identity.clone()
+        environment: desktop_environment(inherited)
+    }
+}
+
+/// The folder of the configuration file, which is the server's data folder.
+pub fn LaunchConfig.data_dir(c: LaunchConfig) -> str {
+    std.path.parent_in(cn.app.platform.native_flavor(), c.config_file) ?? c.working_directory.clone()
+}
+
+/// The command of a detached desktop server.
+pub fn LaunchConfig.command(c: LaunchConfig) -> std.sys.Command {
+    let cmd = std.sys.command(c.executable)
+    for a in c.leading { cmd.args.push(a.clone()) }
+    for a in ["serve", "--desktop-daemon", "--host-from-config", "--unrestricted-root", "--https", "true", "--http", "true"] { cmd.args.push(a.clone()) }
+    if c.ephemeral_ports {
+        for a in ["--http-port", "0", "--https-port", "0"] { cmd.args.push(a.clone()) }
+    }
+    std.sys.in_dir(mut cmd, c.working_directory)
+    let env = ["$k=$v" for (k, v) in c.environment if !set_here(k)]
+    env.push("CLI_CONFIG=${c.config_file}")
+    env.push("CODENOMAD_PROFILE=${c.profile}")
+    env.push("CODENOMAD_UPDATE_CHANNEL=${c.profile}")
+    env.push("CODENOMAD_PROFILE_CONFIG_IDENTITY=${c.config_identity}")
+    cmd.env = .Some(env)
+    cmd
+}
+
+fn set_here(key: str) -> bool {
+    let upper = std.text.ascii_upper_str(key)
+    upper == "CLI_CONFIG" || upper == "CODENOMAD_PROFILE" || upper == "CODENOMAD_UPDATE_CHANNEL"
+        || upper == "CODENOMAD_PROFILE_CONFIG_IDENTITY" || upper == "CODENOMAD_NATIVE_PARENT"
+}
+
+/// A file that is not a link.
+pub fn plain_file(path: str) -> bool needs { std.sys.Fs } {
+    cn.app.platform.is_abs(path) && try { std.sys.Fs.lstat(path)?.kind is .File } catch { _ => false }
+}
+
+/// The server to run: the one `override` names (`CODENOMAD_BLOOD_SERVER`), else the one beside this
+/// application. Never one found on `PATH`.
+pub fn find_server(chosen: str, application: str) -> Option<str> needs { std.sys.Fs } {
+    if !chosen.is_empty() { return if plain_file(chosen) { .Some(chosen.clone()) } else { .None } }
+    let dir = std.path.parent_in(cn.app.platform.native_flavor(), application) ?? return .None
+    let suffix = if std.os.target() is .Windows { ".exe" } else { "" }
+    for name in ["codenomad-blood-server", "codenomad-rs"] {
+        let candidate = cn.app.platform.join(dir, "$name$suffix")
+        if plain_file(candidate) { return .Some(candidate) }
+    }
+    .None
+}

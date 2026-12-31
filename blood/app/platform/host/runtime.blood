@@ -1,0 +1,111 @@
+/// The server's `runtime.json` and `server.lock`, read without trusting them.
+namespace cn.app.platform.host
+
+pub const RUNTIME_FILE: str = "runtime.json"
+pub const LOCK_FILE: str = "server.lock"
+pub const STOP_FILE: str = "stop-request"
+const MAX_RUNTIME_BYTES: u64 = 8192
+
+pub struct Record {
+    pub pid: u64
+    pub start_id: str
+    pub url: str
+    pub server_id: Option<str>
+    pub server_version: str
+    pub cookie_name: str
+    pub attach_token: Option<str>
+}
+
+/// The port of `http://127.0.0.1:<port>`, written exactly so.
+pub fn loopback_port(url: str) -> Option<u64> {
+    if !url.starts_with("http://127.0.0.1:") { return .None }
+    let rest: str = url[17..url.len()].clone()
+    if rest.is_empty() || rest.starts_with("0") { return .None }
+    for i in 0..rest.len() { if !std.text.is_ascii_digit(rest.byte(i)) { return .None } }
+    let port = try { std.num.parse_u64(rest)? } catch { _ => 0 }
+    if port == 0 || port > 65_535 { .None } else { .Some(port) }
+}
+
+/// A version 1 record of a server on this computer, else `.None`.
+pub fn parse_record(text: str) -> Option<Record> {
+    let .Ok(v) = try std.json.Value.parse(text) else { return .None }
+    if v.get_view("version")?.as_u64() != .Some(1) { return .None }
+    let pid = v.get_view("pid")?.as_u64()?
+    let url = filled(v, "url")?
+    let _ = loopback_port(url)?
+    let server_id = optional(v, "serverId")?
+    let attach_token = optional(v, "attachToken")?
+    if pid == 0 { return .None }
+    .Some(Record {
+        pid
+        start_id: filled(v, "startId")?
+        url
+        server_id
+        server_version: filled(v, "serverVersion")?
+        cookie_name: filled(v, "cookieName")?
+        attach_token
+    })
+}
+
+/// A member that may be absent or null, but never something else than text.
+fn optional(v: std.json.Value, key: str) -> Option<Option<str>> {
+    let .Some(x) = v.get_view(key) else { return .Some(Option<str>.None) }
+    if x.is_null() { return .Some(Option<str>.None) }
+    match filled(v, key) {
+        .Some(s) => .Some(.Some(s))
+        .None => .None
+    }
+}
+
+fn filled(v: std.json.Value, key: str) -> Option<str> {
+    let text = v.get_view(key)?.as_str()?
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+pub fn read_record(data_dir: str) -> Option<Record> needs { std.sys.Fs } {
+    try {
+        let bytes = cn.app.platform.storage.read_file(data_dir, RUNTIME_FILE, MAX_RUNTIME_BYTES)? ?? return .None
+        parse_record(std.bytes.to_str(bytes)?)
+    } catch { _ => .None }
+}
+
+/// Whether a server holds `server.lock`: the file's own lock, which `std.sys.Fs.lock_path` is not.
+/// The Windows server also opens it without sharing, so there a refused open counts.
+pub fn lock_held(data_dir: str) -> bool needs { std.sys.Fs } {
+    let path = cn.app.platform.join(data_dir, LOCK_FILE)
+    if !plain_file(path) { return false }
+    try {
+        let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+        let held = try {
+            std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+            false
+        } catch {
+            std.sys.IoError { kind, .. } => refused_lock(kind)
+        }
+        std.sys.Fs.close(move fd)?
+        held
+    } catch {
+        std.sys.IoError { kind, .. } => refused_lock(kind)
+    }
+}
+
+/// `WouldBlock`, or on Windows a sharing violation, which `std` reports as `Denied`.
+fn refused_lock(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .WouldBlock => true
+        .Denied => std.os.target() is .Windows
+        .Other { code } => code == 32 || code == 33
+        _ => false
+    }
+}
+fn bare(s: str) -> str {
+    let t = std.text.trim(s)
+    while t.starts_with("v") { t = t[1..t.len()].clone() }
+    t
+}
+
+/// Equal versions, ignoring a leading `v`.
+pub fn versions_match(found: str, expected: str) -> bool {
+    let left = bare(found)
+    !left.is_empty() && left == bare(expected)
+}

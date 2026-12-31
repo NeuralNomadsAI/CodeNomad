@@ -1,0 +1,158 @@
+namespace cn.app.platform.host
+
+const BASE: str = "http://127.0.0.1:4100/"
+
+fn record_text(pid: u64, version: str) -> str {
+    "{\"version\":1,\"pid\":$pid,\"startId\":\"s1\",\"url\":\"http://127.0.0.1:4100\",\"serverId\":\"srv\",\"serverVersion\":\"$version\",\"cookieName\":\"c\",\"attachToken\":\"tok\"}"
+}
+
+/// A server that accepts the token.
+fn server() -> http.ClientStubConfig fails { http.InvalidHeader } {
+    let headers = http.ClientHeaders.new()
+    headers.set("Set-Cookie", "c=session; Path=/")?
+    http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Post, .Exact("/api/auth/token"), 200, move headers, []))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/meta"), 200, r#"{"serverId":"srv"}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/auth/status"), 200, r#"{"authenticated":false}"#))
+}
+
+fn config(dir: str) -> LaunchConfig {
+    LaunchConfig {
+        executable: "${dir}/missing"
+        working_directory: dir.clone()
+        config_file: cn.app.platform.join(dir, "config.yaml")
+        profile: "stable"
+        config_identity: "id"
+        startup_timeout_ms: 200
+    }
+}
+
+test "only a loopback record of the known schema is believed" {
+    for url in ["http://127.0.0.1:0", "http://127.0.0.1:09", "http://localhost:4100", "http://127.0.0.1:4100/x", "https://127.0.0.1:4100"] {
+        assert loopback_port(url) is .None
+    }
+    assert parse_record(record_text(1, "2.1.3")) is .Some(r) && r.server_id == .Some("srv") && r.attach_token == .Some("tok")
+    assert parse_record(record_text(0, "2.1.3")) is .None
+    assert parse_record(record_text(1, "")) is .None
+    assert parse_record(r#"{"version":2,"pid":1}"#) is .None
+    assert versions_match("v2.1.3", "2.1.3") && !versions_match("2.1.2", "2.1.3")
+}
+
+test "the server gets the user's environment without the desktop's own switches" {
+    let kept = desktop_environment([("PATH", "p"), ("cli_config", "x"), ("RUNE_BACKEND", "y"), ("CODENOMAD_SKIP_AUTH", "1"), ("CODENOMAD_BLOOD_CONFIG", "z")])
+    assert kept == [("PATH", "p")]
+    let c = config("/data")
+    c.environment = kept
+    let env = c.command().env ?? []
+    assert env.contains("CODENOMAD_PROFILE=stable") && env.contains("PATH=p")
+}
+
+test "a running server is joined with its token, and a wrong identity is not" {
+    provide { std.sys.Host, http.Client.Stub(server()?), cn.client.Api.Live } {
+        let dir = std.r#test.TempDir.with_prefix("cn-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(cn.app.platform.join(dir.path(), RUNTIME_FILE), record_text(1, "2.1.3"))?
+        let host = connect_or_start(config(dir.path()), Start {}, { => false })?
+        assert host.signed_in && host.url == "http://127.0.0.1:4100" && host.backend.base == BASE
+        assert cn.client.Api.cookies_for(host.backend, BASE) == [("c", "session")]
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("X-CodeNomad-Expected-Server-Id") == .Some("srv")
+        let other = read_record(dir.path()) ?? return
+        other.server_id = .Some("another")
+        assert attach(dir.path(), other) is .Some(h) && !h.signed_in
+    }
+}
+
+/// Holds `server.lock` as a running server does.
+fn hold(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(cn.app.platform.join(dir, LOCK_FILE), .ReadWriteCreate)?
+    try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch { e => {
+        std.sys.Fs.close_quiet(move fd)
+        fail e
+    } }
+    fd
+}
+
+test "a server that opened its lock without sharing is seen as running" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.target() is .Windows {
+            let dir = std.r#test.TempDir.with_prefix("cn-host")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = cn.app.platform.join(dir.path(), LOCK_FILE)
+            std.sys.write_text(path, "")?
+            assert !lock_held(dir.path())
+            let cmd = std.sys.command("powershell.exe")
+            cmd.args = ["-NoProfile", "-Command", "$$f=[IO.File]::Open('$path','Open','ReadWrite','None'); Set-Content '${dir.path()}\\ready' x; Start-Sleep 30; $$f.Close()"]
+            let child = cn.host.spawn_detached(cmd)?
+            defer child.abort()
+            let waited: u64 = 0
+            while !std.sys.Fs.exists(cn.app.platform.join(dir.path(), "ready"))? && waited < 200 {
+                std.tasks.sleep(std.time.millis(100))?
+                waited += 1
+            }
+            assert lock_held(dir.path())
+        }
+    }
+}
+
+test "a server that holds the profile is waited for, never doubled" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()), cn.client.Api.Live } {
+        let dir = std.r#test.TempDir.with_prefix("cn-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let fd = hold(dir.path())?
+        defer std.sys.Fs.close_quiet(move fd)
+        assert lock_held(dir.path())
+        let tried = try connect_or_start(config(dir.path()), Start {}, { => false })
+        assert tried is .Err(.TimedOut { .. })
+        assert !stop_server(dir.path(), 0)
+    }
+}
+
+test "a window that lost its server starts none after a deliberate stop" {
+    provide { std.sys.Host, http.Client.Stub(http.ClientStubConfig.empty()), cn.client.Api.Live } {
+        let dir = std.r#test.TempDir.with_prefix("cn-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tried = try connect_or_start(config(dir.path()), Start { launching: false }, { => false })
+        assert tried is .Err(.Stopped)
+        assert (try connect_or_start(config(dir.path()), Start {}, { => true })) is .Err(.Cancelled)
+    }
+}
+
+/// An interpreter standing for the server: publishes the record it was given, then stays a moment.
+fn stand_in(dir: str) -> LaunchConfig needs { std.sys.Fs } fails { std.sys.IoError } {
+    let c = config(dir)
+    c.startup_timeout_ms = 20_000
+    std.sys.write_text(cn.app.platform.join(dir, "next.json"), record_text(7, "2.1.3"))?
+    if std.os.target() is .Windows {
+        std.sys.write_text("$dir\\server.cmd", "@copy /y \"%~dp0next.json\" \"%~dp0runtime.json\" >nul\r\n")?
+        c.executable = "C:\\Windows\\System32\\cmd.exe"
+        c.leading = ["/d", "/c", "$dir\\server.cmd"]
+    } else {
+        std.sys.write_text("$dir/server.sh", "cp \"$dir/next.json\" \"$dir/runtime.json\"\n")?
+        c.executable = "/bin/sh"
+        c.leading = ["$dir/server.sh"]
+    }
+    c
+}
+
+test "a server is started detached and joined once its record is live" {
+    provide { std.sys.Host, http.Client.Stub(server()?), cn.client.Api.Live } {
+        let dir = std.r#test.TempDir.with_prefix("cn-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let host = connect_or_start(stand_in(dir.path())?, Start {}, { => false })?
+        assert host.signed_in && host.start_id == "s1"
+    }
+}
+
+test "the server beside the application is found, never one on PATH" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let exe = if std.os.target() is .Windows { "codenomad-rs.exe" } else { "codenomad-rs" }
+        let beside = cn.app.platform.join(dir.path(), "app")
+        assert find_server("", beside) is .None
+        std.sys.write_text(cn.app.platform.join(dir.path(), exe), "x")?
+        assert find_server("", beside) == .Some(cn.app.platform.join(dir.path(), exe))
+        assert find_server("relative", beside) is .None
+    }
+}
