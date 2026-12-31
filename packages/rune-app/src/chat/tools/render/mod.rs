@@ -207,6 +207,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
             message_completed,
             reveal_actions,
             chrome::reveal_header_actions_global(s, touch),
+            message_actions::touch_input(s, touch),
             message_actions::has_backend(s),
             message_actions::show_delete_parts(s),
             message_actions::can_delete_parts(s),
@@ -272,6 +273,7 @@ pub(in crate::chat) fn view_shell(
             reveal_actions,
             display.search_revealed(&key),
             chrome::reveal_header_actions_global(s, touch),
+            message_actions::touch_input(s, touch),
         ],
         display
             .search_highlight

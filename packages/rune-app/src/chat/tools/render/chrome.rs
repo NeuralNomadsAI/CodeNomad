@@ -38,8 +38,7 @@ fn tool_header_focused(s: &State, key: &str) -> bool {
 }
 
 pub(in crate::chat) fn reveal_header_actions_global(s: &State, touch: bool) -> bool {
-    touch
-        || message_actions::touch_actions(s)
+    message_actions::touch_input(s, touch)
         || s.shell.has_floating()
         || crate::breakpoints::is_narrow_viewport(s.shell.width())
 }

@@ -19,7 +19,8 @@ use rune_theme_codenomad::{
 use std::rc::Rc;
 
 mod parts;
-pub(in crate::chat) use parts::{PartActions, part_menu_open, touch_actions};
+use parts::touch_actions;
+pub(in crate::chat) use parts::{PartActions, part_menu_open, touch_input};
 
 fn at(s: &mut State) -> Option<&mut action_menu::State<State>> {
     Some(&mut s.transcript_display.messages.menu)
@@ -96,7 +97,7 @@ impl ReturnFocus {
     fn restore(self, s: &State, tx: &mut Tx) {
         let key = match self {
             Self::Control(key) => key,
-            Self::Message { segment, .. } if is_narrow(s) => {
+            Self::Message { segment, .. } if is_narrow(s, touch_actions(s)) => {
                 format!("message-actions-{segment}:trigger")
             }
             Self::Message { action, segment } => format!("{action}-message-{segment}"),
@@ -405,9 +406,10 @@ fn controls(
     s: &State,
     target: Target,
     actions: Vec<ActionEntry>,
+    touch: bool,
 ) -> Option<(Rc<Menu<State>>, Option<&'static str>)> {
     if actions.is_empty()
-        || (!touch_actions(s)
+        || (!touch_input(s, touch)
             && matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy)))
     {
         return None;
@@ -468,9 +470,10 @@ fn parts(
     (menu, busy): (Rc<Menu<State>>, Option<&str>),
     touch: bool,
 ) -> (El, Option<El>) {
+    let large = rune_theme_codenomad::layout::touch_sizes(touch_input(s, touch));
     let trigger = match busy {
-        Some(running) => transcript::busy_menu_trigger(&menu.label, t(running), touch),
-        None if touch => MenuTrigger::toolbar(&menu.label, true),
+        Some(running) => transcript::busy_menu_trigger(&menu.label, t(running), large),
+        None if large => MenuTrigger::toolbar(&menu.label, true),
         None => MenuTrigger::compact(&menu.label),
     };
     action_menu::view(
@@ -482,8 +485,8 @@ fn parts(
     )
 }
 
-fn is_narrow(s: &State) -> bool {
-    touch_actions(s)
+fn is_narrow(s: &State, touch: bool) -> bool {
+    touch_input(s, touch)
         || !transcript::inline_actions_fit(s.tool_diff_preferences.history_bounds.get()[2])
 }
 
@@ -491,9 +494,9 @@ fn queue_is_narrow(s: &State) -> bool {
     !transcript::queued_inline_actions_fit(s.tool_diff_preferences.history_width())
 }
 
-fn open_entries(s: &State, target: &Target) -> Option<Vec<ActionEntry>> {
+fn open_entries(s: &State, target: &Target, touch: bool) -> Option<Vec<ActionEntry>> {
     match target {
-        Target::Message { id, segment } if is_narrow(s) => {
+        Target::Message { id, segment } if is_narrow(s, touch) => {
             Some(entries_with_id(s, lookup(s, id)?, segment))
         }
         Target::Queued(id) => Some(queued_entries(s, queue::pending_row(s, id)?)),
@@ -505,11 +508,11 @@ pub(in crate::chat) fn queued_actions_open(s: &State, id: &str) -> bool {
     matches!(&s.transcript_display.messages.open_menu, Some(Target::Queued(open)) if open == id)
 }
 
-pub(in crate::chat) fn queued_actions(s: &State, item: &QueuedPrompt) -> Vec<El> {
+pub(in crate::chat) fn queued_actions(s: &State, item: &QueuedPrompt, touch: bool) -> Vec<El> {
     let entries = queued_entries(s, item);
     if queue_is_narrow(s) || queued_actions_open(s, &item.id) {
-        if let Some(menu) = controls(s, Target::Queued(item.id.clone()), entries) {
-            return vec![parts(s, menu, touch_actions(s)).0];
+        if let Some(menu) = controls(s, Target::Queued(item.id.clone()), entries, touch) {
+            return vec![parts(s, menu, touch).0];
         }
         return Vec::new();
     }
@@ -538,8 +541,13 @@ pub(in crate::chat) fn resize_queue_focus(s: &State, from: f32, to: f32, tx: &mu
     tx.return_focus(target, tx.focus_visible());
 }
 
-pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<El> {
-    if is_narrow(s) {
+pub(in crate::chat) fn actions_with_id(
+    s: &State,
+    message: &Message,
+    scope_id: &str,
+    touch: bool,
+) -> Vec<El> {
+    if is_narrow(s, touch) {
         if let Some(menu) = controls(
             s,
             Target::Message {
@@ -547,8 +555,9 @@ pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &
                 segment: scope_id.to_owned(),
             },
             entries_with_id(s, message, scope_id),
+            touch,
         ) {
-            return vec![parts(s, menu, touch_actions(s)).0];
+            return vec![parts(s, menu, touch).0];
         }
         return entries_with_id(s, message, scope_id)
             .into_iter()
@@ -561,15 +570,15 @@ pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &
         .collect()
 }
 
-pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
+pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>, touch: bool) {
     let owner = &s.transcript_display.messages;
     if matches!(owner.open_menu, Some(Target::Part(_))) {
         layers.push(transcript::part_menu_host());
     }
     if let Some(target) = &owner.open_menu
-        && let Some(entries) = open_entries(s, target)
-        && let Some(menu) = controls(s, target.clone(), entries)
-        && let Some(popup) = parts(s, menu, touch_actions(s)).1
+        && let Some(entries) = open_entries(s, target, touch)
+        && let Some(menu) = controls(s, target.clone(), entries, touch)
+        && let Some(popup) = parts(s, menu, touch).1
     {
         layers.push(popup);
     }
@@ -671,7 +680,9 @@ pub(in crate::chat) fn restore(s: &State) -> impl Iterator<Item = El> {
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(target) = s.transcript_display.messages.open_menu.clone()
         && match &target {
-            Target::Message { id, .. } => !is_narrow(s) || lookup(s, id).is_none(),
+            Target::Message { id, .. } => {
+                !is_narrow(s, touch_actions(s)) || lookup(s, id).is_none()
+            }
             Target::Queued(id) => queue::pending_row(s, id).is_none(),
             Target::Part(_) => false, // The trigger clears its portal on unmount.
         }
