@@ -330,7 +330,7 @@ fn feed(move child: std.sys.IoChild, pcm: [u8], cancelled: () -> bool, deadline_
 pub fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool needs { AudioSys, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     if !(std.os.target() is .Windows) || bytes.is_empty() || !output_available() { return false }
     if cancelled() { return true }
-    let alias = "cnrune_tts_${std.sys.Process.pid()}_${std.sys.Clock.now_ns()}"
+    let alias = "cnrune_tts_${std.sys.Process.pid()}_${std.sys.Clock.now()}"
     let dir = std.sys.Env.var("TEMP") ?? return false
     let path = "$dir\\codenomad-rune-tts-$alias.mp3"
     let wrote = try {
@@ -338,7 +338,7 @@ pub fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool needs { AudioSys, st
         true
     } catch { _ => false }
     if !wrote { return false }
-    defer std.sys.Fs.remove_file_quiet(path)
+    defer remove_quiet(path)
     if mci("open \"$path\" type mpegvideo alias $alias") is .None { return false }
     let _ = mci("set $alias time format milliseconds")
     let length = mci("status $alias length") ?? ""
@@ -373,6 +373,13 @@ pub fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool needs { AudioSys, st
     let _ = mci("stop $alias")
     let _ = mci("close $alias")
     ok
+}
+
+fn remove_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch { _ => false }
 }
 
 /// The reply of an MCI command, `.None` when it failed.
