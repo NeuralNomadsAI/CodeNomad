@@ -1,0 +1,93 @@
+/// Which sessions changed folder since a read began: a read overtaken by a move is not trusted.
+namespace cn.server.events.placement
+
+priv const TRACKED: u64 = 2048
+
+priv struct Change { session: str, rev: u64 }
+
+pub struct Placements {
+    priv rev: u64
+    priv by_session: Map<str, u64>
+    priv order: std.VecDeque<Change>
+    /// Older changes are forgotten: a read from before this revision counts as overtaken.
+    priv forgotten: u64
+    priv moving: Map<str, u64>
+    priv moving_any: u64
+    priv deleting: Map<str, u64>
+}
+
+pub fn Placements.new() -> Placements {
+    Placements { rev: 0, by_session: Map.new(), order: std.VecDeque.new(), forgotten: 0, moving: Map.new(), moving_any: 0, deleting: Map.new() }
+}
+
+pub fn Placements.now(p: Placements) -> u64 { p.rev }
+
+/// Records a change of `session`, or of an unknown one.
+pub fn Placements.note(mut p: Placements, session: Option<str>) {
+    p.rev += 1
+    let .Some(s) = session else {
+        p.forgotten = p.rev
+        return
+    }
+    p.by_session.insert(s.clone(), p.rev)
+    p.order.push_back(Change { session: s.clone(), rev: p.rev })
+    if p.order.len() > TRACKED {
+        let .Some(old) = p.order.pop_front() else { return }
+        if p.by_session.lookup(old.session) == Option.Some(old.rev) {
+            let _ = p.by_session.remove(old.session)
+            p.forgotten = std.num.max(p.forgotten, old.rev)
+        }
+    }
+}
+
+priv fn hold(mut counts: Map<str, u64>, key: str) { counts.insert(key.clone(), (counts.lookup(key) ?? 0) + 1) }
+
+priv fn let_go(mut counts: Map<str, u64>, key: str) {
+    let n = counts.lookup(key) ?? 0
+    if n > 1 { counts.insert(key.clone(), n - 1) } else { let _ = counts.remove(key) }
+}
+
+/// A move sent by CodeNomad is in progress until `settle_move`: reads that cross it are overtaken.
+pub fn Placements.begin_move(mut p: Placements, session: Option<str>) {
+    match session { .Some(s) => hold(mut p.moving, s), .None => p.moving_any += 1 }
+    p.note(session)
+}
+
+pub fn Placements.settle_move(mut p: Placements, session: Option<str>) {
+    match session { .Some(s) => let_go(mut p.moving, s), .None => p.moving_any -= 1 }
+    p.note(session)
+}
+
+/// A deletion may last: lists leave the session out meanwhile, and earlier reads count as overtaken.
+pub fn Placements.begin_deletion(mut p: Placements, session: str) {
+    hold(mut p.deleting, session)
+    p.note(.Some(session.clone()))
+}
+
+pub fn Placements.settle_deletion(mut p: Placements, session: str) {
+    let_go(mut p.deleting, session)
+    p.note(.Some(session.clone()))
+}
+
+pub fn Placements.is_deleting(p: Placements, session: str) -> bool { p.deleting.contains(session) }
+
+priv fn Placements.all_changed(p: Placements, since: u64) -> bool { p.moving_any > 0 || p.forgotten > since }
+
+pub fn Placements.changed(p: Placements, since: u64, session: str) -> bool {
+    p.all_changed(since) || p.moving.contains(session) || (p.by_session.lookup(session) ?? 0) > since
+}
+
+/// Those of `sessions` whose folder may have changed.
+pub fn Placements.changed_among(p: Placements, since: u64, sessions: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in sessions { if p.changed(since, s) { out.push(s.clone()) } }
+    out
+}
+
+/// Whether some session up to `last`, in ID order, may have changed.
+pub fn Placements.changed_up_to(p: Placements, since: u64, last: str) -> bool {
+    if p.all_changed(since) { return true }
+    for s in p.moving.keys() { if s <= last { return true } }
+    for s in p.by_session.keys() { if s <= last && (p.by_session.lookup(s) ?? 0) > since { return true } }
+    false
+}

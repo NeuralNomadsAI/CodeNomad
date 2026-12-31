@@ -1,0 +1,593 @@
+/// Decides which workspaces receive OpenCode's events, in order, without ever waiting: a slow read
+/// (a session's folder, a worktree's owner) is asked for in `effects`, holds only the events behind
+/// it in the same lane, and comes back through `located` or `owned`. The caller keeps the router and
+/// the hub behind one lock, runs the reads outside it, and passes the clock in.
+namespace cn.server.events.bridge
+
+/// Work one connection may hold, and how long one event may take, before it reconnects: the UI then
+/// reads every workspace again.
+pub const JOBS: u64 = 2048
+pub const BYTES: u64 = 33_554_432
+pub const DEADLINE_NS: u64 = 60_000_000_000
+/// Bounds a move OpenCode did not announce.
+pub const LOCATION_TTL_NS: u64 = 20_000_000_000
+pub const ENTITIES: u64 = 1024
+pub const SESSIONS: u64 = 4096
+pub const RESYNC_MIN_NS: u64 = 1_000_000_000
+pub const RESYNC_MAX_NS: u64 = 30_000_000_000
+pub const UNROUTED: str = "event routing failed"
+
+@derive(Copy, Eq)
+pub enum Ownership { Owned, NotOwned, Unavailable }
+
+pub enum Located {
+    At(Place)
+    Missing
+    Failed
+}
+
+/// What the router needs done outside the lock. An answer to an unknown `read` is ignored.
+pub enum Effect {
+    Locate { read: u64, session: str }
+    /// `loaded`: only whether a worktree OpenCode has loaded owns the folder.
+    Own { read: u64, workspace: str, directory: str, loaded: bool }
+    /// A deleted session, once whatever the workspaces.
+    Deleted { event: str }
+    /// A permission or deletion a workspace received, to record.
+    Receipt { workspace: str, directory: Option<str>, event: str }
+}
+
+pub enum Received {
+    Queued
+    /// The UI's reader could not take the event.
+    TooLarge
+    /// Over `JOBS` or `BYTES`.
+    Full
+}
+
+priv struct Open { id: str, epoch: u64, inventory: u64 }
+
+@derive(Copy, Eq)
+priv enum Asking { Place, Source, Target, Loaded }
+
+/// An event on its way: first placed and spread over the workspaces, then decided for one of them.
+priv struct Job {
+    event: u64
+    deadline: u64
+    /// Absent before the event is spread.
+    workspace: Option<str>
+    epoch: u64
+    place: Option<Place>
+    asking: Asking
+    /// The current question was already asked twice.
+    retried: bool
+    located: Option<Located>
+    inventory: u64
+    source: Option<Ownership>
+    target: Option<Ownership>
+    loaded: Option<Ownership>
+}
+
+priv struct Lane {
+    key: str
+    jobs: std.VecDeque<Job>
+    /// Its first job waits for a read.
+    waiting: bool
+}
+
+/// `event` is absent while a job uses it.
+priv struct Held { event: Option<Event>, refs: u64, bytes: u64 }
+
+priv struct Cached { until: u64, place: Place }
+priv struct Known { place: Place, session: Option<str> }
+priv struct Resync { next: u64, interval: u64, armed: bool }
+
+pub struct Router {
+    pub status: str
+    pub generation: u64
+    pub placements: cn.server.events.placement.Placements
+    pub effects: Vec<Effect>
+    /// The connection lost events: it must reconnect.
+    pub failed: bool
+    priv workspaces: Vec<Open>
+    priv epochs: u64
+    /// Workspaces that read a session or received its events: a move reaches them even when
+    /// OpenCode names only the destination.
+    priv recipients: std.OrderedMap<str, Vec<str>>
+    priv sessions: Map<str, Cached>
+    priv ptys: std.OrderedMap<str, Known>
+    priv shells: std.OrderedMap<str, Known>
+    priv forms: std.OrderedMap<str, Known>
+    priv resyncs: Map<str, Resync>
+    /// Lanes and events keep their slot while in use; free slots are used again.
+    priv lanes: Vec<Lane>
+    priv free_lanes: Vec<u64>
+    priv lane_of: Map<str, u64>
+    /// The lane each read holds.
+    priv reads: Map<u64, u64>
+    priv next_read: u64
+    priv events: Vec<Held>
+    priv free_events: Vec<u64>
+    priv jobs: u64
+    priv bytes: u64
+}
+
+pub fn Router.new() -> Router {
+    Router {
+        status: "disconnected", generation: 0, placements: cn.server.events.placement.Placements.new(), effects: [], failed: false
+        workspaces: [], epochs: 0, recipients: std.OrderedMap.new(), sessions: Map.new()
+        ptys: std.OrderedMap.new(), shells: std.OrderedMap.new(), forms: std.OrderedMap.new()
+        resyncs: Map.new(), lanes: [], free_lanes: [], lane_of: Map.new(), reads: Map.new(), next_read: 1, events: [], free_events: [], jobs: 0, bytes: 0
+    }
+}
+
+/// Announces the connection's state to every workspace. Anything but `connected` drops the work of
+/// the previous connection; its answers no longer mean anything.
+pub fn Router.set_status(mut r: Router, mut hub: cn.server.events.hub.Hub, status: str, reason: Option<str>) {
+    if status == "connecting" {
+        r.generation += 1
+        r.failed = false
+    }
+    if status != "connected" {
+        r.lanes = []
+        r.free_lanes = []
+        r.lane_of.clear()
+        r.reads.clear()
+        r.events = []
+        r.free_events = []
+        r.effects.clear()
+        r.jobs = 0
+        r.bytes = 0
+        r.resyncs.clear()
+        r.sessions.clear()
+        r.ptys.clear()
+        r.shells.clear()
+        r.forms.clear()
+    }
+    r.status = status.clone()
+    for w in r.workspaces { hub.publish(cn.server.events.hub.status_text(w.id, status, r.generation, reason)) }
+}
+
+pub fn Router.open(mut r: Router, mut hub: cn.server.events.hub.Hub, workspace: str) {
+    r.epochs += 1
+    r.workspaces.push(Open { id: workspace.clone(), epoch: r.epochs, inventory: 0 })
+    if r.generation > 0 { hub.publish(cn.server.events.hub.status_text(workspace, r.status, r.generation, .None)) }
+}
+
+pub fn Router.close(mut r: Router, mut hub: cn.server.events.hub.Hub, workspace: str) {
+    r.workspaces.retain { w => w.id != workspace }
+    let _ = r.resyncs.remove(workspace)
+    for s in r.recipients.keys() { r.forget(s, workspace) }
+    hub.publish(cn.server.events.hub.status_text(workspace, "disconnected", r.generation, .Some("workspace stopped")))
+}
+
+pub fn Router.has_workspaces(r: Router) -> bool { !r.workspaces.is_empty() }
+
+/// Another OpenCode answers now: its sessions have no recipient yet.
+pub fn Router.forget_recipients(mut r: Router) { r.recipients.clear() }
+
+/// The worktrees of `workspace`, or of all, changed: answers about owners asked before are asked again.
+pub fn Router.inventory_changed(mut r: Router, workspace: Option<str>) {
+    for w in mut r.workspaces {
+        let this = match workspace { .Some(id) => w.id == id, .None => true }
+        if this { w.inventory += 1 }
+    }
+}
+
+/// Ends a read of `session` begun at placement `since`, for an owned session joining the workspace
+/// to its recipients. False when a move crossed the read: read again.
+pub fn Router.finish_read(mut r: Router, workspace: str, session: str, since: u64, owned: bool) -> bool {
+    if r.placements.now() != since && r.placements.changed(since, session) { return false }
+    if owned {
+        if r.opened(workspace).is_none() { return false }
+        r.remember(session, workspace)
+    }
+    true
+}
+
+pub fn Router.is_recipient(r: Router, session: str, workspace: str) -> bool {
+    match r.recipients.get_view(session) { .Some(ids) => ids.contains(workspace), .None => false }
+}
+
+priv fn Router.remember(mut r: Router, session: str, workspace: str) {
+    if r.is_recipient(session, workspace) { return }
+    let ids = r.recipients.get_cloned(session) ?? []
+    if ids.is_empty() && r.recipients.len() >= SESSIONS {
+        let oldest = r.recipients.key_at(0) ?? ""
+        let _ = r.recipients.remove(oldest)
+    }
+    ids.push(workspace.clone())
+    r.recipients.insert(session.clone(), ids)
+}
+
+priv fn Router.forget(mut r: Router, session: str, workspace: str) {
+    if !r.is_recipient(session, workspace) { return }
+    let ids = r.recipients.get_cloned(session) ?? []
+    ids.retain { id => id != workspace }
+    if ids.is_empty() { let _ = r.recipients.remove(session) } else { r.recipients.insert(session.clone(), ids) }
+}
+
+priv fn Router.opened(r: Router, workspace: str) -> Option<u64> { r.workspaces.find_index { w => w.id == workspace } }
+
+/// Takes an event of the current connection. `now` is a monotonic clock.
+pub fn Router.receive(mut r: Router, mut hub: cn.server.events.hub.Hub, move e: Event, now: u64) -> Received {
+    // At once, even when an earlier event holds the lane: a read in progress must see the move.
+    if e.moves() is .Some(session) { r.placements.note(session) }
+    if e.kind.starts_with("worktree.") || e.kind == "server.connected" { r.inventory_changed(.None) }
+    if !e.fit() { return .TooLarge }
+    let bytes = e.text.len()
+    if r.bytes + bytes > BYTES || r.jobs >= JOBS { return .Full }
+    let lane = e.lane.clone()
+    r.bytes += bytes
+    let held = Held { event: .Some(move e), refs: 0, bytes }
+    let id = r.events.len()
+    if (try r.free_events.pop()).ok() is .Some(free) {
+        id = free
+        r.events[id] = move held
+    } else { r.events.push(move held) }
+    r.enqueue(mut hub, lane, now, Job {
+        event: id, deadline: now + DEADLINE_NS, workspace: .None, epoch: 0, place: .None, asking: .Place, retried: false
+        located: .None, inventory: 0, source: .None, target: .None, loaded: .None
+    })
+    .Queued
+}
+
+/// Adds a job to its lane, and runs the lane when it was idle.
+priv fn Router.enqueue(mut r: Router, mut hub: cn.server.events.hub.Hub, key: str, now: u64, move job: Job) {
+    r.jobs += 1
+    r.events[job.event].refs += 1
+    if r.lane_of.lookup(key) is .Some(i) {
+        r.lanes[i].jobs.push_back(move job)
+        return
+    }
+    let lane = Lane { key: key.clone(), jobs: std.VecDeque.new(), waiting: false }
+    lane.jobs.push_back(move job)
+    let i = r.lanes.len()
+    if (try r.free_lanes.pop()).ok() is .Some(free) {
+        i = free
+        r.lanes[i] = move lane
+    } else { r.lanes.push(move lane) }
+    r.lane_of.insert(key.clone(), i)
+    r.advance(mut hub, i, now)
+}
+
+/// Runs a lane until it is empty or waits for a read.
+priv fn Router.advance(mut r: Router, mut hub: cn.server.events.hub.Hub, lane: u64, now: u64) {
+    while !r.failed && !r.lanes[lane].waiting {
+        let .Some(job) = r.lanes[lane].jobs.pop_front() else {
+            let _ = r.lane_of.remove(r.lanes[lane].key)
+            r.free_lanes.push(lane)
+            return
+        }
+        if now >= job.deadline {
+            r.failed = true
+            return
+        }
+        let id = job.event
+        let .Some(event) = std.mem.take(mut r.events[id].event) else { return }
+        let to: Vec<Open> = []
+        let done = if job.workspace.is_none() {
+            r.spread(mut hub, lane, mut job, event, now, mut to)
+        } else {
+            r.deliver(mut hub, lane, mut job, mut event, now)
+        }
+        r.events[id].event = .Some(move event)
+        if !done {
+            r.lanes[lane].jobs.push_front(move job)
+            return
+        }
+        r.jobs -= 1
+        let key = r.lanes[lane].key.clone()
+        for w in to {
+            if r.jobs >= JOBS {
+                r.failed = true
+                return
+            }
+            r.enqueue(mut hub, "deliver:${w.id}:$key", now, Job {
+                workspace: .Some(w.id.clone()), epoch: w.epoch, inventory: w.inventory, retried: false, ..job.clone()
+            })
+        }
+        r.events[id].refs -= 1
+        if r.events[id].refs == 0 {
+            r.bytes -= r.events[id].bytes
+            r.events[id].event = .None
+            r.free_events.push(id)
+        }
+    }
+}
+
+/// Asks for a read on behalf of a lane's first job.
+priv fn Router.ask(mut r: Router, lane: u64) -> u64 {
+    let id = r.next_read
+    r.next_read += 1
+    r.reads.insert(id, lane)
+    r.lanes[lane].waiting = true
+    id
+}
+
+/// Answers `Effect.Locate`.
+pub fn Router.located(mut r: Router, mut hub: cn.server.events.hub.Hub, read: u64, move found: Located, now: u64) {
+    let .Some(lane) = r.reads.remove(read) else { return }
+    r.lanes[lane].waiting = false
+    let .Some(job) = r.lanes[lane].jobs.pop_front() else { return }
+    job.located = .Some(move found)
+    r.lanes[lane].jobs.push_front(move job)
+    r.advance(mut hub, lane, now)
+}
+
+/// Answers `Effect.Own`.
+pub fn Router.owned(mut r: Router, mut hub: cn.server.events.hub.Hub, read: u64, found: Ownership, now: u64) {
+    let .Some(lane) = r.reads.remove(read) else { return }
+    r.lanes[lane].waiting = false
+    let .Some(job) = r.lanes[lane].jobs.pop_front() else { return }
+    // A transient failure is asked once more.
+    if found == .Unavailable && !job.retried && job.asking != .Loaded { job.retried = true } else {
+        job.retried = false
+        match job.asking {
+            .Target => job.target = .Some(found)
+            .Loaded => job.loaded = .Some(found)
+            _ => job.source = .Some(found)
+        }
+    }
+    r.lanes[lane].jobs.push_front(move job)
+    r.advance(mut hub, lane, now)
+}
+/// Places an event, then names the workspaces that decide on it. False while a read is awaited.
+priv fn Router.spread(mut r: Router, mut hub: cn.server.events.hub.Hub, lane: u64, mut job: Job, e: Event, now: u64, mut to: Vec<Open>) -> bool {
+    let deleted = e.kind == "session.deleted"
+    let unresolved = false
+    match job.located {
+        .None => {
+            job.place = r.place(e, now)
+            if job.place.is_none() && e.session is .Some(session) {
+                let read = r.ask(lane)
+                r.effects.push(.Locate { read, session: session.clone() })
+                return false
+            }
+        }
+        .Some(.At(place)) => {
+            if e.session is .Some(session) {
+                if !deleted { r.cache_session(session, place, now) }
+                if e.entity == Option.Some(Entity.Form) { r.remember_entity(e, place) }
+            }
+            job.place = .Some(place.clone())
+        }
+        .Some(.Missing) => {}
+        .Some(.Failed) => {
+            if !job.retried {
+                job.retried = true
+                job.located = .None
+                if e.session is .Some(session) {
+                    let read = r.ask(lane)
+                    r.effects.push(.Locate { read, session: session.clone() })
+                    return false
+                }
+            }
+            unresolved = true
+        }
+    }
+    if deleted { r.effects.push(.Deleted { event: e.text.clone() }) }
+    let foreign = job.place == Option.Some(Place.Foreign) || e.place == Option.Some(Place.Foreign)
+    let moved = e.session.is_some() && e.destination.is_some()
+    let local = !foreign && (job.place.is_some() || is_global(e.kind) || deleted)
+    if moved || local || (foreign && e.session.is_some()) {
+        for w in r.workspaces { to.push(w.clone()) }
+        return true
+    }
+    if unresolved {
+        if e.session is .Some(session) { r.resync_session(mut hub, session, now) }
+    } else if e.session.is_none() && !foreign && e.entity.is_some() {
+        for id in r.open_ids() { r.resync(mut hub, id, now) }
+    }
+    true
+}
+
+/// Decides for one workspace. False while a read is awaited.
+priv fn Router.deliver(mut r: Router, mut hub: cn.server.events.hub.Hub, lane: u64, mut job: Job, mut e: Event, now: u64) -> bool {
+    let workspace = job.workspace.clone() ?? ""
+    let session = e.session.clone() ?? ""
+    let foreign = job.place == Option.Some(Place.Foreign) || e.place == Option.Some(Place.Foreign)
+    let directory: Option<str> = match job.place { .Some(.Directory(d)) if !foreign => .Some(d.clone()), _ => .None }
+    let receipt = e.kind == "permission.asked" || e.kind == "permission.replied" || e.kind == "session.deleted"
+    let moved = !session.is_empty() && e.destination.is_some()
+    loop {
+        let .Some(i) = r.opened(workspace) else { return true }
+        if r.workspaces[i].epoch != job.epoch { return true }
+        let inventory = r.workspaces[i].inventory
+        if moved {
+            let destination = e.destination.clone() ?? ""
+            if directory is .Some(d) && job.source.is_none() { return r.own(lane, mut job, .Source, workspace, d) }
+            if job.target.is_none() {
+                if directory == Option.Some(destination.clone()) { job.target = job.source } else {
+                    return r.own(lane, mut job, .Target, workspace, destination)
+                }
+            }
+            if inventory != job.inventory {
+                job.ask_again(inventory)
+                continue
+            }
+            let arrives = job.target == Option.Some(Ownership.Owned)
+            if arrives { r.remember(session, workspace) }
+            if arrives || job.source == Option.Some(Ownership.Owned) || r.is_recipient(session, workspace) {
+                if !arrives { r.forget(session, workspace) }
+                r.emit(mut hub, workspace, mut e)
+            } else if job.source == Option.Some(Ownership.Unavailable) || job.target == Option.Some(Ownership.Unavailable) {
+                r.resync(mut hub, workspace, now)
+            }
+            return true
+        }
+        if foreign {
+            if r.is_recipient(session, workspace) { r.resync(mut hub, workspace, now) }
+            return true
+        }
+        if directory is .Some(d) {
+            if job.source.is_none() { return r.own(lane, mut job, .Source, workspace, d) }
+            if job.source != Option.Some(Ownership.Owned) && receipt && job.loaded.is_none() { return r.own(lane, mut job, .Loaded, workspace, d) }
+        }
+        if inventory != job.inventory {
+            job.ask_again(inventory)
+            continue
+        }
+        let owns = directory.is_none() || job.source == Option.Some(Ownership.Owned) || job.loaded == Option.Some(Ownership.Owned)
+        if !owns {
+            if job.source == Option.Some(Ownership.Unavailable) || r.is_recipient(session, workspace) { r.resync(mut hub, workspace, now) }
+            return true
+        }
+        if !session.is_empty() {
+            if e.kind == "session.deleted" || e.kind == "session.moved" { r.forget(session, workspace) } else { r.remember(session, workspace) }
+        }
+        r.emit(mut hub, workspace, mut e)
+        if receipt { r.effects.push(.Receipt { workspace: workspace.clone(), directory: directory.clone(), event: e.text.clone() }) }
+        return true
+    }
+}
+
+priv fn Job.ask_again(mut job: Job, inventory: u64) {
+    job.inventory = inventory
+    job.source = .None
+    job.target = .None
+    job.loaded = .None
+}
+
+priv fn Router.own(mut r: Router, lane: u64, mut job: Job, asking: Asking, workspace: str, directory: str) -> bool {
+    job.asking = asking
+    let read = r.ask(lane)
+    r.effects.push(.Own { read, workspace: workspace.clone(), directory: directory.clone(), loaded: asking == .Loaded })
+    false
+}
+
+priv fn Router.emit(mut r: Router, mut hub: cn.server.events.hub.Hub, workspace: str, mut e: Event) {
+    if e.kind == "session.inbox.enqueued" && !e.only_references && e.referenced.is_none() && hub.wants_references() {
+        e.referenced = cn.server.events.inbox.project(e.text)
+    }
+    hub.publish_event(workspace, e.text, e.referenced, e.only_references)
+}
+
+/// Where an event happened: its envelope, else what earlier events of its terminal, form or session said.
+priv fn Router.place(mut r: Router, e: Event, now: u64) -> Option<Place> {
+    let session = e.session.clone() ?? ""
+    let leaves = e.kind == "session.moved" || e.kind == "session.deleted"
+    if leaves && !session.is_empty() {
+        let _ = r.sessions.remove(session)
+        for id in r.forms.keys() {
+            let its = match r.forms.get_view(id) { .Some(k) => k.session == e.session, .None => false }
+            if its { let _ = r.forms.remove(id) }
+        }
+    }
+    let found = e.place.clone()
+    if found.is_none() {
+        let known: Option<Known> = match e.entity {
+            .Some(.Pty) => r.ptys.get_cloned(e.entity_id)
+            .Some(.Shell) => r.shells.get_cloned(e.entity_id)
+            .Some(.Form) => r.forms.get_cloned(e.entity_id)
+            .None => .None
+        }
+        if known is .Some(k) { found = .Some(k.place.clone()) }
+    }
+    if found.is_none() { if e.cwd is .Some(cwd) { found = .Some(.Directory(cwd.clone())) } }
+    if found.is_none() && !leaves && !session.is_empty() {
+        if r.sessions.lookup(session) is .Some(c) {
+            if c.until > now {
+                r.remember_entity(e, c.place)
+                return .Some(c.place.clone())
+            }
+        }
+    }
+    if found is .Some(place) {
+        if !leaves && !session.is_empty() { r.cache_session(session, place, now) }
+        r.remember_entity(e, place)
+    }
+    found
+}
+
+priv fn Router.cache_session(mut r: Router, session: str, place: Place, now: u64) {
+    if r.sessions.len() >= SESSIONS && !r.sessions.contains(session) {
+        r.sessions.retain { _, c => c.until > now }
+        if r.sessions.len() >= SESSIONS { return }
+    }
+    r.sessions.insert(session.clone(), Cached { until: now + LOCATION_TTL_NS, place: place.clone() })
+}
+
+priv fn Router.remember_entity(mut r: Router, e: Event, place: Place) {
+    let ended = match e.kind { "pty.deleted" | "shell.deleted" | "form.cancelled" | "form.replied" => true, _ => false }
+    let known = Known { place: place.clone(), session: e.session.clone() }
+    match e.entity {
+        .Some(.Pty) => know(mut r.ptys, e.entity_id, move known, ended)
+        .Some(.Shell) => know(mut r.shells, e.entity_id, move known, ended)
+        .Some(.Form) => know(mut r.forms, e.entity_id, move known, ended)
+        .None => {}
+    }
+}
+
+/// Keeps the most recently seen; an ended one is forgotten.
+priv fn know(mut all: std.OrderedMap<str, Known>, id: str, move known: Known, ended: bool) {
+    let _ = all.remove(id)
+    if ended { return }
+    if all.len() >= ENTITIES {
+        let oldest = all.key_at(0) ?? ""
+        let _ = all.remove(oldest)
+    }
+    all.insert(id.clone(), move known)
+}
+
+priv fn Router.open_ids(r: Router) -> Vec<str> { [w.id.clone() for w in r.workspaces] }
+
+priv fn Router.resync_session(mut r: Router, mut hub: cn.server.events.hub.Hub, session: str, now: u64) {
+    let ids = r.open_ids()
+    let known: Vec<str> = [id.clone() for id in ids if r.is_recipient(session, id)]
+    for id in if known.is_empty() { ids } else { known } { r.resync(mut hub, id, now) }
+}
+
+/// Makes a workspace's clients read it again, for an event that could not be routed: at once, then
+/// at growing intervals while it keeps happening.
+priv fn Router.resync(mut r: Router, mut hub: cn.server.events.hub.Hub, workspace: str, now: u64) {
+    if r.status != "connected" || r.opened(workspace).is_none() { return }
+    if r.resyncs.lookup(workspace) is .Some(s) {
+        if s.armed { return }
+        if now < s.next {
+            r.resyncs.insert(workspace.clone(), Resync { next: s.next, interval: s.interval, armed: true })
+            return
+        }
+    }
+    r.resyncs.insert(workspace.clone(), Resync { next: now + RESYNC_MIN_NS, interval: RESYNC_MIN_NS, armed: false })
+    r.pulse(mut hub, workspace)
+}
+
+priv fn Router.pulse(mut r: Router, mut hub: cn.server.events.hub.Hub, workspace: str) {
+    hub.publish(cn.server.events.hub.status_text(workspace, "error", r.generation, .Some(UNROUTED)))
+    hub.publish(cn.server.events.hub.status_text(workspace, "connected", r.generation, .None))
+}
+
+/// Runs what the clock brings: postponed resynchronizations and expired events.
+pub fn Router.tick(mut r: Router, mut hub: cn.server.events.hub.Hub, now: u64) {
+    for id in r.resyncs.keys() {
+        if r.resyncs.lookup(id) is .Some(s) {
+            if s.armed && now >= s.next {
+                let interval = std.num.min(s.interval * 2, RESYNC_MAX_NS)
+                r.resyncs.insert(id.clone(), Resync { next: now + interval, interval, armed: false })
+                r.pulse(mut hub, id)
+            }
+        }
+    }
+    if r.next_deadline() is .Some(at) { if now >= at { r.failed = true } }
+}
+
+priv fn Router.next_deadline(r: Router) -> Option<u64> {
+    let next: Option<u64> = .None
+    for l in r.lanes {
+        if l.jobs.front() is .Some(job) { next = .Some(std.num.min(next ?? job.deadline, job.deadline)) }
+    }
+    next
+}
+
+/// When `tick` has something to do.
+pub fn Router.next_tick(r: Router) -> Option<u64> {
+    let next = r.next_deadline()
+    for s in r.resyncs.values_view() {
+        if s.armed { next = .Some(std.num.min(next ?? s.next, s.next)) }
+    }
+    next
+}
+
+/// Reads to run and changes to record, in order.
+pub fn Router.take_effects(mut r: Router) -> Vec<Effect> { std.mem.replace(mut r.effects, []) }

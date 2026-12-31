@@ -1,0 +1,202 @@
+/// One event of OpenCode's stream: its wire text and what routing reads from it.
+namespace cn.server.events.bridge
+
+/// What the UI's event reader accepts in one message, in UTF-16 units.
+priv const FRAME_UNITS: u64 = 16_777_216
+
+@derive(Eq)
+pub enum Place {
+    Directory(str)
+    /// In an OpenCode workspace, which no local folder shows.
+    Foreign
+}
+
+@derive(Copy, Eq)
+pub enum Entity { Pty, Shell, Form }
+
+pub struct Event {
+    /// One line of JSON.
+    pub text: str
+    pub kind: str
+    pub session: Option<str>
+    /// Events of one lane are delivered in order.
+    pub lane: str
+    pub entity: Option<Entity>
+    pub entity_id: str
+    /// Where its envelope says it happened.
+    pub place: Option<Place>
+    /// Folder of a terminal that names it without an envelope.
+    pub cwd: Option<str>
+    /// `session.moved`: the new folder.
+    pub destination: Option<str>
+    /// The text with attachments by reference, once a reader asked for it.
+    pub referenced: Option<str>
+    pub only_references: bool
+}
+
+priv fn some_text(json: str, keys: [str]) -> Option<str> {
+    match cn.server.opencode_wire.json.text_at(json, keys) { .Some(s) if !s.is_empty() => .Some(s), _ => .None }
+}
+
+/// `data[key]`, else `data[within][key]`; an empty one is absent.
+priv fn id_of(data: str, within: str) -> Option<str> {
+    if cn.server.opencode_wire.json.text_at(data, ["id"]).is_some() { some_text(data, ["id"]) } else { some_text(data, [within.clone(), "id"]) }
+}
+
+/// Reads valid JSON on one line; absent when it has no type.
+pub fn Event.read(move text: str) -> Option<Event> {
+    let .Some(kind) = cn.server.opencode_wire.json.text_at(text, ["type"]) else { return .None }
+    let data = cn.server.opencode_wire.json.raw_at(text, ["data"])
+    let location = cn.server.opencode_wire.json.raw_at(text, ["location"])
+    let named: Option<str> = match cn.server.opencode_wire.json.text_at(data, ["sessionID"]) {
+        .Some(s) => .Some(s)
+        .None => match kind {
+            "form.created" => cn.server.opencode_wire.json.text_at(data, ["form", "sessionID"])
+            "experimental.job.updated" => cn.server.opencode_wire.json.text_at(data, ["info", "sessionID"])
+            _ => .None
+        }
+    }
+    let sid = named ?? ""
+    let (entity, within, prefix) = if kind.starts_with("pty.") { (Option.Some(Entity.Pty), "info", "pty") }
+        else if kind.starts_with("shell.") { (Option.Some(Entity.Shell), "info", "shell") }
+        else if kind.starts_with("form.") { (Option.Some(Entity.Form), "form", "form") }
+        else { (Option<Entity>.None, "", "") }
+    let entity_id = if entity.is_some() { id_of(data, within) ?? "" } else { "" }
+    let lane = if !sid.is_empty() && sid != "global" { "session:$sid" }
+        else if !entity_id.is_empty() { "$prefix:$entity_id" }
+        else { "location:${cn.server.opencode_wire.json.raw_at(location, ["directory"])}\u{0}${cn.server.opencode_wire.json.raw_at(location, ["workspaceID"])}" }
+    let place: Option<Place> = if cn.server.opencode_wire.json.has(location, ["workspaceID"]) { .Some(.Foreign) } else {
+        match some_text(location, ["directory"]) { .Some(d) => .Some(.Directory(d)), .None => .None }
+    }
+    let cwd: Option<str> = match kind { "pty.created" | "pty.updated" | "shell.created" => some_text(data, ["info", "cwd"]), _ => .None }
+    let destination: Option<str> = if kind == "session.moved" && !cn.server.opencode_wire.json.has(data, ["location", "workspaceID"]) {
+        cn.server.opencode_wire.json.text_at(data, ["location", "directory"])
+    } else { .None }
+    .Some(Event {
+        session: if sid != "global" && cn.server.opencode_wire.valid_id(sid) { .Some(sid) } else { .None }
+        entity: if entity_id.is_empty() { .None } else { entity }
+        only_references: kind == "session.inbox.enqueued" && cn.server.events.inbox.is_projected(text)
+        text, kind, lane, entity_id, place, cwd, destination, referenced: .None
+    })
+}
+
+/// The session whose folder this event changes: `.Some(.None)` when it names none.
+pub fn Event.moves(e: Event) -> Option<Option<str>> {
+    if e.kind != "session.moved" && e.kind != "session.deleted" { return .None }
+    let data = cn.server.opencode_wire.json.raw_at(e.text, ["data"])
+    let id = cn.server.opencode_wire.json.text_at(data, ["sessionID"])
+    if id.is_none() { id = cn.server.opencode_wire.json.text_at(data, ["session", "id"]) }
+    if id.is_none() { id = cn.server.opencode_wire.json.text_at(data, ["id"]) }
+    let named = id ?? ""
+    .Some(if named != "global" && cn.server.opencode_wire.valid_id(named) { .Some(named) } else { .None })
+}
+
+/// Makes the event fit the UI's reader, by reference when its attachments do not; false when nothing does.
+pub fn Event.fit(mut e: Event) -> bool {
+    if fits(e.text) { return true }
+    let .Some(small) = cn.server.events.inbox.project(e.text) else { return false }
+    e.text = small
+    e.only_references = cn.server.events.inbox.is_projected(e.text)
+    fits(e.text)
+}
+
+priv fn fits(text: str) -> bool {
+    if text.len() <= FRAME_UNITS { return true }
+    let units: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        // A character is one unit, or two past the basic plane; continuation bytes count for none.
+        if b & 0xC0 != 0x80 { units += if b >= 0xF0 { 2 } else { 1 } }
+    }
+    units <= FRAME_UNITS
+}
+
+/// Events every open workspace receives without a location.
+pub fn is_global(kind: str) -> bool {
+    match kind {
+        "agent.updated" | "command.updated" | "config.updated" | "credential.switched" | "credential.updated"
+        | "integration.updated" | "installation.update-available" | "installation.updated" | "mcp.resources.changed"
+        | "mcp.status.changed" | "models-dev.refreshed" | "model.updated" | "plugin.updated" | "provider.updated"
+        | "reference.updated" | "server.connected" | "skill.updated" | "websearch.updated" | "worktree.updated" => true
+        _ => false
+    }
+}
+
+/// The payload as one line of JSON; absent when it is not JSON. A line end inside JSON is a blank.
+pub fn one_line(move payload: str) -> Option<str> {
+    let c = std.json.Cursor.new(payload)
+    try { c.skip_value()? } catch { std.json.Bad { .. } => return .None }
+    if std.json.skip_ws(payload, c.offset()) != payload.len() { return .None }
+    let out = payload.trim()
+    if out.contains("\n") || out.contains("\r") { .Some(out.replace("\n", " ").replace("\r", " ")) } else { .Some(out) }
+}
+
+pub enum Relay {
+    Keep
+    Replace(str)
+    Drop
+    Malformed
+}
+
+/// `rpc.neuralnomads.<app>.status_changed` or `.hosts_changed`.
+priv fn is_integration(kind: str) -> bool {
+    let rest = kind.strip_prefix("rpc.neuralnomads.") ?? ""
+    let app = rest.strip_suffix(".status_changed") ?? (rest.strip_suffix(".hosts_changed") ?? "")
+    if app.is_empty() || app.len() > 32 { return false }
+    for i in 0..app.len() {
+        let b = app.byte(i)
+        if !((b >= 'a' && b <= 'z') || (i > 0 && ((b >= '0' && b <= '9') || b == '-'))) { return false }
+    }
+    true
+}
+
+priv fn location_text(location: str, key: str) -> Option<str> {
+    match cn.server.opencode_wire.json.text_at(location, [key.clone()]) {
+        .Some(s) if !s.trim().is_empty() && !s.contains("\u{0}") => .Some(s)
+        _ => .None
+    }
+}
+
+/// Integration notices reach the UI as invalidations only, without their data. A malformed location
+/// ends the stream, as a sign that OpenCode and CodeNomad disagree on the format.
+pub fn relay(text: str) -> Relay {
+    let kind = cn.server.opencode_wire.json.str_or(text, ["type"], "")
+    if !kind.starts_with("rpc.neuralnomads.") { return .Keep }
+    if !is_integration(kind) { return .Drop }
+    let location = cn.server.opencode_wire.json.raw_at(text, ["location"])
+    if location == "null" || location == "false" || location == "\"\"" { return .Drop }
+    let c = std.json.Cursor.new(location)
+    if (c.as_f64() catch { std.json.Bad { .. } => 1.0 }) == 0.0 { return .Drop }
+    let .Some(directory) = location_text(location, "directory") else { return .Malformed }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("data")
+    w.begin_object()
+    w.end_object()
+    w.key("location")
+    w.begin_object()
+    w.field_str("directory", directory)
+    if cn.server.opencode_wire.json.has(location, ["workspaceID"]) {
+        let .Some(id) = location_text(location, "workspaceID") else { return .Malformed }
+        w.field_str("workspaceID", id)
+    }
+    w.end_object()
+    w.field_str("type", kind)
+    w.end_object()
+    .Replace((move w).finish())
+}
+
+/// OpenCode's greeting with the token that tells the UI whether the service was replaced.
+pub fn with_daemon(greeting: str, token: str) -> str {
+    let mark = "\"daemon\":${std.json.encode(token)}"
+    let data = cn.server.opencode_wire.json.raw_at(greeting, ["data"])
+    let fields = if data.starts_with("{") { data[1..data.len() - 1].trim() } else { "" }
+    let inner = if fields.is_empty() { mark } else { "$fields,$mark" }
+    match cn.server.opencode_wire.json.span(greeting, ["data"]) {
+        .Some(at) => "${greeting[..at.off]}{$inner}${greeting[at.off + at.len..]}"
+        .None => {
+            let end = greeting.rfind("}") ?? 0
+            "${greeting[..end]},\"data\":{$inner}}"
+        }
+    }
+}

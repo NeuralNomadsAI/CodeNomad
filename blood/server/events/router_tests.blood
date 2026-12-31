@@ -1,0 +1,504 @@
+namespace cn.server.events.bridge
+
+priv const S: u64 = 1_000_000_000
+
+/// Workspaces `a` and `b` show `/a` and `/b`; `u` can never be read.
+priv struct Rig { r: Router, hub: cn.server.events.hub.Hub, sub: u64, now: u64 }
+
+priv fn rig(workspaces: Vec<str>) -> Rig {
+    let hub = cn.server.events.hub.Hub.new()
+    let sub = hub.subscribe(false)
+    let r = Router.new()
+    for w in workspaces { r.open(mut hub, w) }
+    r.set_status(mut hub, "connecting", .None)
+    r.set_status(mut hub, "connected", .None)
+    let g = Rig { r, hub, sub, now: 100 * S }
+    let _ = seen(mut g)
+    g
+}
+
+/// What the UI received since the last call: `workspace:type`, or `workspace!status`.
+priv fn seen(mut g: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    while g.hub.pop(g.sub) is .Frame(f) {
+        let ws = cn.server.opencode_wire.json.str_or(f, ["instanceId"], "")
+        match cn.server.opencode_wire.json.text_at(f, ["status"]) {
+            .Some(s) => out.push("$ws!$s")
+            .None => out.push("$ws:${cn.server.opencode_wire.json.str_or(f, ["event", "type"], "")}${cn.server.opencode_wire.json.str_or(f, ["event", "data", "delta"], "")}")
+        }
+    }
+    out
+}
+
+/// Sends an event and returns the reads it needs.
+priv fn send(mut g: Rig, text: str) -> Vec<Effect> {
+    let .Some(e) = Event.read(text.clone()) else { return [] }
+    let _ = g.r.receive(mut g.hub, move e, g.now)
+    g.r.take_effects()
+}
+
+priv fn own(mut g: Rig, effects: Vec<Effect>, found: Ownership) -> Vec<Effect> {
+    for x in effects { if x is .Own { read, .. } { g.r.owned(mut g.hub, read, found, g.now) } }
+    g.r.take_effects()
+}
+
+/// Answers owners by folder until nothing is asked.
+priv fn settle(mut g: Rig, move effects: Vec<Effect>) {
+    let left = move effects
+    while !left.is_empty() {
+        for x in left {
+            if x is .Own { read, workspace, directory, .. } {
+                let found = if directory == "/u" { Ownership.Unavailable } else if directory == "/$workspace" { Ownership.Owned } else { Ownership.NotOwned }
+                g.r.owned(mut g.hub, read, found, g.now)
+            }
+        }
+        left = g.r.take_effects()
+    }
+}
+
+priv fn deliver(mut g: Rig, text: str) -> Vec<str> {
+    let effects = send(mut g, text)
+    settle(mut g, move effects)
+    seen(mut g)
+}
+
+priv fn asks(effects: Vec<Effect>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in effects {
+        match x {
+            .Locate { session, .. } => out.push("locate $session")
+            .Own { workspace, directory, loaded, .. } => out.push(if loaded { "loaded $workspace $directory" } else { "own $workspace $directory" })
+            .Deleted { .. } => out.push("deleted")
+            .Receipt { workspace, .. } => out.push("receipt $workspace")
+        }
+    }
+    out
+}
+
+priv fn read_of(effects: Vec<Effect>) -> u64 {
+    match effects[0] { .Locate { read, .. } => read, .Own { read, .. } => read, _ => 0 }
+}
+
+priv fn at(kind: str, dir: str, data: str) -> str { "{\"type\":\"$kind\",\"location\":{\"directory\":\"$dir\"},\"data\":{$data}}" }
+priv fn bare(kind: str, data: str) -> str { "{\"type\":\"$kind\",\"data\":{$data}}" }
+priv fn ses(id: str) -> str { "\"sessionID\":\"$id\"" }
+priv fn lane(text: str) -> str { match Event.read(text.clone()) { .Some(e) => e.lane, .None => "none" } }
+priv fn shell_at_a(id: str) -> str { bare("shell.created", "\"info\":{\"id\":\"$id\",\"cwd\":\"/a\"}") }
+priv fn rpc(name: str, rest: str) -> str { "{\"type\":\"rpc.neuralnomads.$name\",\"data\":{\"token\":\"x\"}$rest}" }
+priv fn show(text: str) -> str { match relay(text) { .Keep => "keep", .Drop => "drop", .Malformed => "malformed", .Replace(s) => s } }
+priv fn inbox(files: str) -> str { bare("session.inbox.enqueued", "\"item\":{\"type\":\"user\",\"payload\":{\"files\":[$files]}}") }
+priv fn moved(id: str, from: str, to: str) -> str { at("session.moved", from, "${ses(id)},\"location\":{\"directory\":\"$to\"}") }
+
+test "events of one session, terminal, form or folder share a lane" {
+    let cases = [
+        (bare("session.text.delta", ses("ses_a")), "session:ses_a")
+        (bare("form.created", "\"form\":{\"sessionID\":\"ses_a\"}"), "session:ses_a")
+        (bare("experimental.job.updated", "\"info\":{\"id\":\"job_1\",\"sessionID\":\"ses_job\"}"), "session:ses_job")
+        (bare("pty.updated", "\"info\":{\"id\":\"pty_1\"}"), "pty:pty_1")
+        (bare("shell.created", "\"id\":\"sh_1\""), "shell:sh_1")
+        (bare("form.replied", "\"id\":\"frm-1\""), "form:frm-1")
+        (at("file.edited", "/a", ses("global")), "location:\"/a\"\u{0}null")
+        ("{\"data\":{}}", "none")
+    ]
+    for c in cases { assert lane(c.0) == c.1 }
+}
+
+test "a session is located once, until it moves, expires or OpenCode reconnects" {
+    let g = rig(["a"])
+    assert asks(send(mut g, bare("session.idle", ses("ses_a")))) == ["locate ses_a"]
+    g = rig(["a"])
+    assert deliver(mut g, at("session.text.delta", "/a", ses("ses_a"))) == ["a:session.text.delta"]
+    assert deliver(mut g, bare("session.idle", ses("ses_a"))) == ["a:session.idle"]
+    // Events without a location do not extend what is known.
+    g.now += LOCATION_TTL_NS - 1
+    assert asks(send(mut g, bare("session.idle", ses("ses_a")))) == ["own a /a"]
+    g = rig(["a"])
+    let _ = deliver(mut g, at("session.idle", "/a", ses("ses_a")))
+    g.now += LOCATION_TTL_NS
+    assert asks(send(mut g, bare("session.idle", ses("ses_a")))) == ["locate ses_a"]
+    g = rig(["a"])
+    let _ = deliver(mut g, at("session.idle", "/a", ses("ses_a")))
+    let _ = deliver(mut g, moved("ses_a", "/a", "/b"))
+    assert asks(send(mut g, bare("session.idle", ses("ses_a")))) == ["locate ses_a"]
+    g = rig(["a"])
+    let _ = deliver(mut g, at("session.idle", "/a", ses("ses_a")))
+    g.r.set_status(mut g.hub, "error", .None)
+    g.r.set_status(mut g.hub, "connecting", .None)
+    g.r.set_status(mut g.hub, "connected", .None)
+    assert asks(send(mut g, bare("session.idle", ses("ses_a")))) == ["locate ses_a"]
+}
+
+test "a failed lookup is retried once, then resynchronizes; a missing session does not" {
+    let g = rig(["a"])
+    let first = send(mut g, bare("session.text.delta", ses("ses_a")))
+    g.r.located(mut g.hub, read_of(first), .Failed, g.now)
+    let second = g.r.take_effects()
+    assert asks(second) == ["locate ses_a"]
+    g.r.located(mut g.hub, read_of(second), .At(.Directory("/a")), g.now)
+    let owners = g.r.take_effects()
+    settle(mut g, move owners)
+    assert seen(mut g) == ["a:session.text.delta"]
+    let gone = send(mut g, bare("session.text.delta", ses("ses_gone")))
+    g.r.located(mut g.hub, read_of(gone), .Missing, g.now)
+    assert g.r.take_effects().is_empty() && seen(mut g).is_empty()
+    let one = send(mut g, bare("session.text.delta", ses("ses_fail")))
+    g.r.located(mut g.hub, read_of(one), .Failed, g.now)
+    let two = g.r.take_effects()
+    g.r.located(mut g.hub, read_of(two), .Failed, g.now)
+    assert g.r.take_effects().is_empty()
+    assert seen(mut g) == ["a!error", "a!connected"]
+}
+
+test "an unreadable owner is asked twice, then resynchronizes, as does a known session elsewhere" {
+    let g = rig(["a"])
+    let first = send(mut g, at("session.text.delta", "/a/linked", ses("ses_wt")))
+    let second = own(mut g, first, .Unavailable)
+    assert asks(second) == ["own a /a/linked"]
+    let _ = own(mut g, second, .Owned)
+    assert seen(mut g) == ["a:session.text.delta"]
+    assert deliver(mut g, at("session.text.delta", "/x", ses("ses_other"))).is_empty()
+    assert deliver(mut g, at("session.text.delta", "/x", ses("ses_wt"))) == ["a!error", "a!connected"]
+    g = rig(["a"])
+    assert deliver(mut g, at("session.text.delta", "/u", ses("ses_a"))) == ["a!error", "a!connected"]
+}
+
+test "an event of an OpenCode workspace never reaches a folder, but refreshes who followed the session" {
+    let g = rig(["a"])
+    let foreign = "{\"type\":\"session.text.delta\",\"location\":{\"directory\":\"/a\",\"workspaceID\":\"ws_remote\"},\"data\":{${ses("ses_a")}}}"
+    assert deliver(mut g, foreign).is_empty()
+    let effects = send(mut g, at("form.created", "/a", "\"form\":{\"id\":\"frm_1\",\"sessionID\":\"ses_a\"}"))
+    // The second waits behind the first, whose recipient it needs.
+    assert send(mut g, foreign).is_empty() && seen(mut g).is_empty()
+    settle(mut g, move effects)
+    assert seen(mut g) == ["a:form.created", "a!error", "a!connected"]
+}
+
+test "terminals and forms keep their folder until they end" {
+    let g = rig(["a"])
+    for (kind, data, sent) in [
+        ("pty.created", "\"info\":{\"id\":\"p\",\"cwd\":\"/a\"}", true)
+        ("pty.exited", "\"id\":\"p\"", true)
+        ("pty.deleted", "\"id\":\"p\"", true)
+        ("shell.created", "\"info\":{\"id\":\"s\",\"cwd\":\"/a\"}", true)
+        ("shell.exited", "\"id\":\"s\"", true)
+        ("shell.deleted", "\"id\":\"s\"", true)
+        ("shell.created", "\"info\":{\"id\":\"x\",\"cwd\":\"/x\"}", false)
+        ("shell.exited", "\"id\":\"x\"", false)
+    ] {
+        assert deliver(mut g, bare(kind, data)) == if sent { ["a:$kind"] } else { [] }
+    }
+    // Forgotten once ended: only a resynchronization can tell what it was.
+    assert deliver(mut g, bare("shell.exited", "\"id\":\"s\"")) == ["a!error", "a!connected"]
+    g = rig(["a"])
+    assert deliver(mut g, at("form.created", "/a", "\"form\":{\"id\":\"f\",\"sessionID\":\"global\"}")) == ["a:form.created"]
+    assert deliver(mut g, bare("form.replied", "\"id\":\"f\"")) == ["a:form.replied"]
+    assert deliver(mut g, bare("form.cancelled", "\"id\":\"f\"")) == ["a!error", "a!connected"]
+    g = rig(["a"])
+    assert deliver(mut g, "{\"type\":\"pty.created\",\"location\":{\"directory\":\"/a\",\"workspaceID\":\"w\"},\"data\":{\"info\":{\"id\":\"p\",\"cwd\":\"/a\"}}}").is_empty()
+    assert deliver(mut g, bare("pty.updated", "\"info\":{\"id\":\"p\",\"cwd\":\"/a\"}")).is_empty()
+}
+
+test "the least recently seen terminal is forgotten first" {
+    let g = rig(["a"])
+    for i in 0..ENTITIES { let _ = deliver(mut g, shell_at_a("s$i")) }
+    let _ = deliver(mut g, bare("shell.exited", "\"id\":\"s0\""))
+    let _ = deliver(mut g, shell_at_a("last"))
+    assert deliver(mut g, bare("shell.exited", "\"id\":\"s0\"")) == ["a:shell.exited"]
+    assert deliver(mut g, bare("shell.exited", "\"id\":\"s1\"")) == ["a!error", "a!connected"]
+}
+
+test "a move reaches the old and the new workspace, and forms follow it" {
+    let g = rig(["a", "b"])
+    assert deliver(mut g, at("form.created", "/a", "\"form\":{\"id\":\"f\",\"sessionID\":\"ses_m\"}")) == ["a:form.created"]
+    assert deliver(mut g, moved("ses_m", "/a", "/b")) == ["a:session.moved", "b:session.moved"]
+    assert !g.r.is_recipient("ses_m", "a") && g.r.is_recipient("ses_m", "b")
+    assert asks(send(mut g, bare("form.replied", "\"id\":\"f\",${ses("ses_m")}"))) == ["locate ses_m"]
+}
+
+test "a move without its origin reaches who followed the session" {
+    let g = rig(["a", "b"])
+    let _ = deliver(mut g, at("session.idle", "/a", ses("ses_m")))
+    let effects = send(mut g, bare("session.moved", "${ses("ses_m")},\"location\":{\"directory\":\"/b\"}"))
+    assert asks(effects) == ["locate ses_m"]
+    g.r.located(mut g.hub, read_of(effects), .At(.Directory("/b")), g.now)
+    let owners = g.r.take_effects()
+    settle(mut g, move owners)
+    assert seen(mut g) == ["a:session.moved", "b:session.moved"]
+}
+
+test "a move counts at once, even behind an event still waiting" {
+    let g = rig(["a"])
+    let _ = send(mut g, bare("session.text.delta", ses("ses_m")))
+    let before = g.r.placements.now()
+    let _ = send(mut g, moved("ses_m", "/a", "/b"))
+    assert g.r.placements.changed(before, "ses_m") && !g.r.placements.changed(before, "ses_other")
+    assert !g.r.finish_read("a", "ses_m", before, true)
+    assert g.r.finish_read("a", "ses_other", before, true) && g.r.is_recipient("ses_other", "a")
+    assert !g.r.finish_read("closed", "ses_other", before, true)
+}
+
+test "a workspace closed during a read receives nothing more" {
+    let g = rig(["a", "b"])
+    let lookup = send(mut g, bare("permission.asked", "\"id\":\"p\",${ses("ses_a")}"))
+    g.r.close(mut g.hub, "a")
+    let _ = seen(mut g)
+    g.r.located(mut g.hub, read_of(lookup), .At(.Directory("/a")), g.now)
+    let owners = g.r.take_effects()
+    settle(mut g, move owners)
+    assert seen(mut g).is_empty() && !g.r.is_recipient("ses_a", "a")
+    g.r.open(mut g.hub, "a")
+    let owner = send(mut g, at("permission.asked", "/a", "\"id\":\"p\",${ses("ses_b")}"))
+    g.r.close(mut g.hub, "a")
+    // The same folder opened again is another workspace.
+    g.r.open(mut g.hub, "a")
+    let _ = seen(mut g)
+    settle(mut g, move owner)
+    assert seen(mut g).is_empty() && !g.r.is_recipient("ses_b", "a")
+}
+
+test "answers from a lost connection change nothing" {
+    let g = rig(["a"])
+    let old = send(mut g, at("session.text.delta", "/a", ses("ses_a")))
+    g.r.set_status(mut g.hub, "error", .Some("Shared OpenCode event stream ended"))
+    let _ = seen(mut g)
+    let _ = own(mut g, old, .Owned)
+    g.r.set_status(mut g.hub, "connecting", .None)
+    g.r.set_status(mut g.hub, "connected", .None)
+    let _ = seen(mut g)
+    let new = send(mut g, at("session.text.delta", "/a", ses("ses_b")))
+    let _ = own(mut g, old, .NotOwned)
+    assert seen(mut g).is_empty() && !g.r.is_recipient("ses_a", "a")
+    let _ = own(mut g, new, .Owned)
+    assert seen(mut g) == ["a:session.text.delta"]
+}
+
+test "repeated resynchronizations are spaced, and stop with the workspace" {
+    let g = rig(["a"])
+    let lost = bare("shell.exited", "\"id\":\"gone\"")
+    let pulse: Vec<str> = ["a!error", "a!connected"]
+    assert deliver(mut g, lost) == pulse
+    assert g.r.next_tick().is_none()
+    for wait in [1u64, 2, 4, 8, 16, 30, 30] {
+        assert deliver(mut g, lost).is_empty() && deliver(mut g, lost).is_empty()
+        g.now += wait * S - 1
+        g.r.tick(mut g.hub, g.now)
+        assert seen(mut g).is_empty()
+        g.now += 1
+        assert g.r.next_tick() == Option.Some(g.now)
+        g.r.tick(mut g.hub, g.now)
+        assert seen(mut g) == pulse
+    }
+    let _ = deliver(mut g, lost)
+    g.r.close(mut g.hub, "a")
+    let _ = seen(mut g)
+    g.now += 60 * S
+    g.r.tick(mut g.hub, g.now)
+    assert seen(mut g).is_empty() && g.r.next_tick().is_none()
+}
+
+/// OpenCode cannot say where `ses_a` is.
+priv fn lose(mut g: Rig) {
+    let first = send(mut g, bare("session.idle", ses("ses_a")))
+    g.r.located(mut g.hub, read_of(first), .Failed, g.now)
+    let second = g.r.take_effects()
+    g.r.located(mut g.hub, read_of(second), .Failed, g.now)
+}
+
+test "a lost session refreshes who followed it, or everyone once they closed" {
+    let g = rig(["a", "b"])
+    let _ = deliver(mut g, at("session.idle", "/a", ses("ses_a")))
+    g.now += LOCATION_TTL_NS
+    lose(mut g)
+    assert seen(mut g) == ["a!error", "a!connected"]
+    g.r.close(mut g.hub, "a")
+    let _ = seen(mut g)
+    lose(mut g)
+    assert seen(mut g) == ["b!error", "b!connected"]
+}
+
+test "an event past its deadline is never published" {
+    let g = rig(["a"])
+    let late = send(mut g, at("session.idle", "/a", ses("ses_a")))
+    assert g.r.next_tick() == Option.Some(g.now + DEADLINE_NS)
+    g.now += DEADLINE_NS
+    let _ = own(mut g, late, .Owned)
+    assert g.r.failed && seen(mut g).is_empty()
+    g = rig(["a"])
+    let _ = send(mut g, at("session.idle", "/a", ses("ses_a")))
+    g.now += DEADLINE_NS
+    g.r.tick(mut g.hub, g.now)
+    assert g.r.failed
+}
+
+test "one session waiting holds neither the others nor another workspace" {
+    let g = rig(["a", "b"])
+    let _ = send(mut g, bare("session.text.delta", ses("ses_wait")))
+    assert deliver(mut g, at("session.text.delta", "/a", ses("ses_a"))) == ["a:session.text.delta"]
+    assert deliver(mut g, bare("agent.updated", "")) == ["a:agent.updated", "b:agent.updated"]
+    // `b` answers first: it does not wait for `a`.
+    let both = send(mut g, moved("ses_a", "/a", "/b"))
+    for x in both { if x is .Own { read, workspace, .. } { if workspace == "b" { g.r.owned(mut g.hub, read, .NotOwned, g.now) } } }
+    let target = g.r.take_effects()
+    let _ = own(mut g, target, .Owned)
+    assert seen(mut g) == ["b:session.moved"]
+}
+
+test "order holds behind a pending delivery when the other workspaces close" {
+    let g = rig(["a", "b"])
+    let first = send(mut g, at("session.text.delta", "/a", "${ses("ses_f")},\"delta\":\"1\""))
+    g.r.close(mut g.hub, "b")
+    let _ = send(mut g, at("session.text.delta", "/a", "${ses("ses_f")},\"assistantMessageID\":\"m\",\"delta\":\"2\""))
+    let _ = send(mut g, at("session.text.ended", "/a", ses("ses_f")))
+    let _ = seen(mut g)
+    settle(mut g, move first)
+    assert seen(mut g) == ["a:session.text.delta1", "a:session.text.delta2", "a:session.text.ended"]
+}
+
+test "sixteen sessions streaming together lose and reorder nothing" {
+    let g = rig(["a"])
+    let texts: Map<str, str> = Map.new()
+    for step in 0..16 {
+        for s in 0..16 {
+            let text = "${ses("ses_$s")},\"delta\":\"[$step]\""
+            let effects = send(mut g, if step == 0 { at("session.text.delta", "/a", text) } else { bare("session.text.delta", text) })
+            settle(mut g, move effects)
+        }
+    }
+    while g.hub.pop(g.sub) is .Frame(f) {
+        let id = cn.server.opencode_wire.json.str_or(f, ["event", "data", "sessionID"], "")
+        texts.insert(id.clone(), "${texts.lookup(id) ?? ""}${cn.server.opencode_wire.json.str_or(f, ["event", "data", "delta"], "")}")
+    }
+    let whole = ""
+    for step in 0..16 { whole.push("[$step]") }
+    assert texts.len() == 16
+    for s in 0..16 { assert texts.lookup("ses_$s") == Option.Some(whole.clone()) }
+}
+
+test "work waiting is bounded in events and in bytes" {
+    let g = rig(["a"])
+    let parked = bare("session.text.started", ses("ses_p"))
+    let put = 0u64
+    while put <= JOBS {
+        let .Some(e) = Event.read(parked.clone()) else { break }
+        if g.r.receive(mut g.hub, move e, g.now) is .Queued { put += 1 } else { break }
+    }
+    assert put == JOBS
+    g = rig(["a"])
+    let big = bare("session.text.delta", "${ses("ses_p")},\"delta\":\"${std.text.repeat("x", 12_000_000)}\"")
+    let full: Vec<bool> = []
+    for _ in 0..3 {
+        let .Some(e) = Event.read(big.clone()) else { break }
+        full.push(g.r.receive(mut g.hub, move e, g.now) is .Full)
+    }
+    assert full == [false, false, true]
+}
+
+test "worktrees changing during a read are read again" {
+    let g = rig(["a"])
+    let first = send(mut g, at("session.idle", "/a/new", ses("ses_a")))
+    let _ = send(mut g, bare("worktree.updated", ""))
+    let _ = seen(mut g)
+    let again = own(mut g, first, .NotOwned)
+    assert asks(again) == ["own a /a/new"]
+    let _ = own(mut g, again, .Owned)
+    assert seen(mut g) == ["a:session.idle"]
+}
+
+test "a permission in a worktree only OpenCode knows is delivered and recorded" {
+    let g = rig(["a"])
+    let first = send(mut g, at("permission.asked", "/w", "\"id\":\"p\",${ses("ses_a")}"))
+    let loaded = own(mut g, first, .NotOwned)
+    assert asks(loaded) == ["loaded a /w"]
+    assert asks(own(mut g, loaded, .Owned)) == ["receipt a"]
+    assert seen(mut g) == ["a:permission.asked"]
+    assert asks(send(mut g, bare("session.deleted", ses("ses_z")))) == ["locate ses_z"]
+}
+
+test "a followed session is bounded by the oldest" {
+    let g = rig(["w"])
+    for i in 0..SESSIONS + 1 { let _ = g.r.finish_read("w", "ses_$i", 0, true) }
+    assert !g.r.is_recipient("ses_0", "w") && g.r.is_recipient("ses_1", "w") && g.r.is_recipient("ses_$SESSIONS", "w")
+}
+
+test "placement changes outlive neither their number nor a move in progress" {
+    let p = cn.server.events.placement.Placements.new()
+    p.note(.Some("ses_a"))
+    let seen_a = p.now()
+    assert !p.changed(seen_a, "ses_a") && p.changed(0, "ses_a") && !p.changed(0, "ses_b")
+    p.begin_move(.Some("ses_b"))
+    let during = p.now()
+    assert p.changed(during, "ses_b") && p.changed_among(during, ["ses_a", "ses_b"]) == ["ses_b"]
+    assert p.changed_up_to(during, "ses_b") && !p.changed_up_to(during, "ses_a")
+    p.settle_move(.Some("ses_b"))
+    assert p.changed(during, "ses_b") && !p.changed(p.now(), "ses_b")
+    p.begin_deletion("ses_c")
+    assert p.is_deleting("ses_c")
+    p.settle_deletion("ses_c")
+    assert !p.is_deleting("ses_c")
+    for i in 0..2048 { p.note(.Some("s$i")) }
+    // What it no longer remembers counts as changed.
+    assert p.changed(seen_a, "ses_never_seen")
+    let last = p.now()
+    p.note(.None)
+    assert p.changed(last, "ses_any")
+}
+
+test "integration notices lose their data; unknown ones are dropped" {
+    let here = ",\"location\":{\"directory\":\"/r\",\"extra\":1}"
+    assert show(bare("integration.updated", "")) == "keep"
+    assert show(rpc("my-app1.status_changed", here)) == "{\"data\":{},\"location\":{\"directory\":\"/r\"},\"type\":\"rpc.neuralnomads.my-app1.status_changed\"}"
+    assert show(rpc("a.hosts_changed", ",\"location\":{\"directory\":\"/r\",\"workspaceID\":\"w\"}")) == "{\"data\":{},\"location\":{\"directory\":\"/r\",\"workspaceID\":\"w\"},\"type\":\"rpc.neuralnomads.a.hosts_changed\"}"
+    assert show(rpc("a2345678901234567890123456789012.status_changed", here)).starts_with("{")
+    for name in ["my-app.other_event", "BadApp.status_changed", "9app.status_changed", ".status_changed", "a23456789012345678901234567890123.status_changed", "my-app.status_changed\\n"] {
+        assert show(rpc(name, here)) == "drop"
+    }
+    for none in ["", ",\"location\":null", ",\"location\":false", ",\"location\":\"\"", ",\"location\":0"] { assert show(rpc("a.status_changed", none)) == "drop" }
+    for bad in ["{\"workspaceID\":\"w\"}", "{\"directory\":\"   \"}", "{\"directory\":123}", "{\"directory\":\"/r\",\"workspaceID\":null}", "{\"directory\":\"/r\",\"workspaceID\":\"\"}", "[\"/r\"]"] {
+        assert show(rpc("a.status_changed", ",\"location\":$bad")) == "malformed"
+    }
+}
+
+test "a payload becomes one line, or is refused" {
+    assert one_line("{\"a\":\"x\\ny\"}") == Option.Some("{\"a\":\"x\\ny\"}")
+    assert one_line(" {\n \"a\": 1\r\n} ") == Option.Some("{  \"a\": 1  }")
+    for bad in ["{not-json}", "{} {}", "", "{\"a\":1"] { assert one_line(bad.clone()).is_none() }
+}
+
+test "the greeting carries which OpenCode answers" {
+    assert with_daemon("{\"type\":\"server.connected\",\"data\":{}}", "t") == "{\"type\":\"server.connected\",\"data\":{\"daemon\":\"t\"}}"
+    assert with_daemon("{\"data\":{\"stream\":\"s\"},\"type\":\"x\"}", "t") == "{\"data\":{\"stream\":\"s\",\"daemon\":\"t\"},\"type\":\"x\"}"
+    assert with_daemon("{\"type\":\"x\",\"data\":null}", "t") == "{\"type\":\"x\",\"data\":{\"daemon\":\"t\"}}"
+    assert with_daemon("{\"type\":\"x\"}", "t") == "{\"type\":\"x\",\"data\":{\"daemon\":\"t\"}}"
+}
+
+test "attachments the UI cannot take in one message go by reference" {
+    for over in [false, true] {
+        let quarter = std.text.repeat("AAAA", if over { 1_048_576 } else { 1_048_000 })
+        let file = "{\"mime\":\"text/plain\",\"name\":\"C:\\\\dir\\\\n.txt\",\"data\":\"$quarter\"}"
+        let text = bare("session.inbox.enqueued", "${ses("ses_a")},\"item\":{\"type\":\"user\",\"payload\":{\"files\":[$file,$file,$file,$file]}}")
+        let .Some(e) = Event.read(text) else { return }
+        assert e.fit() && e.only_references == over
+        if over {
+            assert e.text.len() < 2048
+            let .Some(files) = cn.server.opencode_wire.json.elements(e.text, ["data", "item", "payload", "files"]) else { return }
+            assert files.len() == 4 && cn.server.opencode_wire.json.str_or(files[0], ["name"], "") == "n.txt"
+            assert cn.server.opencode_wire.json.str_or(files[0], ["source", "sha256"], "").len() == 64
+        }
+    }
+    let huge = bare("session.text.delta", "\"delta\":\"${std.text.repeat("x", 16_777_216)}\"")
+    let .Some(e) = Event.read(huge) else { return }
+    assert !e.fit()
+}
+
+test "a reference is told from an attachment, and an unusable one says so" {
+    let done = inbox("{\"mime\":\"a/b\",\"source\":{\"type\":\"unavailable\"}}")
+    assert cn.server.events.inbox.is_projected(done) && cn.server.events.inbox.project(done).is_none()
+    assert !cn.server.events.inbox.is_projected(inbox(""))
+    let hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    let cases = [
+        ("{\"data\":\"aGVsbG8=\"}", "{\"mime\":\"application/octet-stream\",\"source\":{\"sha256\":\"$hello\",\"type\":\"deferred\"}}")
+        ("{\"mime\":\"a/b\",\"data\":\"aGVsbG8=\",\"source\":{\"type\":\"uri\"}}", "{\"mime\":\"a/b\",\"source\":{\"type\":\"unavailable\"}}")
+        ("{\"mime\":\"a/b\",\"name\":\"x/y.png\",\"data\":\"!\"}", "{\"mime\":\"a/b\",\"name\":\"y.png\",\"source\":{\"type\":\"unavailable\"}}")
+    ]
+    for c in cases { assert cn.server.events.inbox.project(inbox(c.0)) == Option.Some(inbox(c.1)) }
+}

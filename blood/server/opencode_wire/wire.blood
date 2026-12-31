@@ -1,0 +1,12 @@
+/// What every reader of OpenCode's HTTP API shares.
+namespace cn.server.opencode_wire
+
+/// An OpenCode ID, safe in a path.
+pub fn valid_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 514 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '-') { return false }
+    }
+    true
+}

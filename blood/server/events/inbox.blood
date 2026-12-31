@@ -1,0 +1,116 @@
+/// Attachments waiting in an inbox, carried by reference: the UI fetches them by digest instead of
+/// receiving up to 20 MiB of base64 in one event.
+namespace cn.server.events.inbox
+
+pub const FILE_BYTES: u64 = 8_388_608
+pub const FILE_COUNT: u64 = 128
+priv const FILES: [str; 4] = ["data", "item", "payload", "files"]
+
+priv fn files(event: str) -> Option<Vec<str>> {
+    if cn.server.opencode_wire.json.str_or(event, ["type"], "") != "session.inbox.enqueued" { return .None }
+    if cn.server.opencode_wire.json.str_or(event, ["data", "item", "type"], "") != "user" { return .None }
+    cn.server.opencode_wire.json.elements(event, FILES)
+}
+
+/// Whether the event already carries its attachments by reference.
+pub fn is_projected(event: str) -> bool {
+    let .Some(all) = files(event) else { return false }
+    !all.is_empty() && all_references(all)
+}
+
+/// The event with its attachments by reference; absent when it has none to replace.
+pub fn project(event: str) -> Option<str> {
+    let .Some(all) = files(event) else { return .None }
+    if all_references(all) { return .None }
+    let .Some(at) = cn.server.opencode_wire.json.span(event, FILES) else { return .None }
+    let out = std.bytes.Bytes.new()
+    out.push_str(event[..at.off])
+    out.push_byte('[')
+    for i in 0..std.num.min(all.len(), FILE_COUNT) {
+        if i > 0 { out.push_byte(',') }
+        out.push_str(label(all[i]))
+    }
+    out.push_byte(']')
+    out.push_str(event[at.off + at.len..])
+    .Some((move out).into_str_lossy())
+}
+
+priv fn all_references(all: Vec<str>) -> bool {
+    if all.len() > FILE_COUNT { return false }
+    for file in all { if !is_reference(file) { return false } }
+    true
+}
+
+priv fn keys_of(object: str) -> Option<Vec<str>> {
+    let c = std.json.Cursor.new(object)
+    let kind = c.kind() catch { std.json.Bad { .. } => return .None }
+    if kind != std.json.Kind.Object { return .None }
+    let keys: Vec<str> = []
+    while (c.next_field() catch { std.json.Bad { .. } => return .None }) is .Some(f) {
+        keys.push(f.key_str() catch { std.json.Bad { .. } => return .None })
+    }
+    .Some(keys)
+}
+
+priv fn is_reference(file: str) -> bool {
+    let .Some(keys) = keys_of(file) else { return false }
+    for k in keys { if k != "name" && k != "mime" && k != "source" { return false } }
+    if keys.contains("name") && cn.server.opencode_wire.json.text_at(file, ["name"]).is_none() { return false }
+    if cn.server.opencode_wire.json.str_or(file, ["mime"], "").is_empty() { return false }
+    let .Some(source) = keys_of(cn.server.opencode_wire.json.raw_at(file, ["source"])) else { return false }
+    match cn.server.opencode_wire.json.str_or(file, ["source", "type"], "") {
+        "unavailable" => source.len() == 1
+        "deferred" => source.len() == 2 && valid_digest(cn.server.opencode_wire.json.str_or(file, ["source", "sha256"], ""))
+        _ => false
+    }
+}
+
+pub fn valid_digest(s: str) -> bool {
+    s.len() == 64 && std.enc.is_lower_hex(s)
+}
+
+/// The decoded attachment, absent past the size OpenCode admits.
+pub fn inline(data: str) -> Option<Vec<u8>> {
+    if data.len() > (FILE_BYTES + 2) / 3 * 4 { return .None }
+    let bytes = std.enc.base64_decode_vec(data, std.enc.Base64.Standard) catch { _ => return .None }
+    if bytes.len() > FILE_BYTES { .None } else { .Some(bytes) }
+}
+
+pub fn digest(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+priv fn first_chars(s: str, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == max { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+priv fn label(file: str) -> str {
+    let mime = cn.server.opencode_wire.json.str_or(file, ["mime"], "")
+    if mime.is_empty() { mime = "application/octet-stream" }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("mime", first_chars(mime, 256))
+    let name = cn.server.opencode_wire.json.str_or(file, ["name"], "").replace("\\", "/")
+    let cut = if (try name.rfind("/")).ok() is .Some(i) { i + 1 } else { 0 }
+    if cut < name.len() { w.field_str("name", first_chars(name[cut..], 1024)) }
+    w.key("source")
+    w.begin_object()
+    let bytes = if cn.server.opencode_wire.json.str_or(file, ["source", "type"], "") == "uri" { Option<Vec<u8>>.None } else {
+        match cn.server.opencode_wire.json.text_at(file, ["data"]) { .Some(data) => inline(data), .None => Option<Vec<u8>>.None }
+    }
+    match bytes {
+        .Some(b) => {
+            w.field_str("sha256", digest(b))
+            w.field_str("type", "deferred")
+        }
+        .None => w.field_str("type", "unavailable")
+    }
+    w.end_object()
+    w.end_object()
+    (move w).finish()
+}
