@@ -1,0 +1,123 @@
+namespace cn.server.git
+
+fn page(g: cn.server.git_exec.Git, repo: str, offset: u64, anchor: Option<str>) -> str needs { cn.server.git_exec.Machine } {
+    try { history(g, repo, offset, anchor)? } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+}
+
+fn details(g: cn.server.git_exec.Git, repo: str, commit: str, path: Option<str>, cap: u64) -> str needs { cn.server.git_exec.Machine } {
+    try { commit_details_with_cap(g, repo, commit, path, cap)? } catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
+}
+
+test "a page keeps fifty commits and says whether more follow" {
+    let log: str = ""
+    for i in 0u64..51u64 { log.push("c$i\0p q\0a\0d\0subject $i\0\0") }
+    let shown = page_json(.Some("head"), "", log)
+    assert shown.starts_with("{\"head\":\"head\",\"branch\":null,\"commits\":[{\"id\":\"c0\",\"parents\":[\"p\",\"q\"],\"author\":\"a\",\"date\":\"d\",\"subject\":\"subject 0\",\"refs\":\"\"}")
+    assert shown.contains("\"id\":\"c49\"") && !shown.contains("\"id\":\"c50\"") && shown.ends_with("\"hasMore\":true}")
+}
+
+test "raw records of every mode, odd names and a cut last record" {
+    let fields = nul_fields(":100644 100644 1 2 M\0a\tb.rs\0:100644 120000 1 2 T\0a\nb.rs\0:100644 100644 1 2 R100\0:old.rs\0:new.rs\0:000000 160000 0 2 A\0submod\0:100644 100644 1 2 R100\0orphan.rs\0")
+    let seen: Vec<str> = []
+    loop (at: u64 = 0) {
+        if at >= fields.len() { break }
+        let .Some(found) = raw_change(fields.view_of(), at) else { break }
+        let (change, next) = found
+        let old: str = change.old_path ?? ""
+        seen.push("${change.new_mode} ${change.status} ${change.path} $old")
+        continue(next)
+    }
+    assert std.text.join(seen, "|") == "100644 M a\tb.rs |120000 T a\nb.rs |100644 R100 :new.rs :old.rs|160000 A submod "
+}
+
+test "history pages, commit summaries and both sides of a file" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("history")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        assert page(g, repo, 0u64, .None) == "{\"head\":null,\"branch\":\"main\",\"commits\":[],\"hasMore\":false}"
+        write(repo, "note.txt", "v1\n")?
+        commit_all(repo)?
+        write(repo, "note.txt", "v2\n")?
+        commit_all(repo)?
+        let second = ask(repo, ["rev-parse", "HEAD"])?
+        let _ = cn.server.git_exec.fixture_git(repo, ["mv", "note.txt", "renamed.txt"])?
+        commit_all(repo)?
+        let third = ask(repo, ["rev-parse", "HEAD"])?
+        let first = page(g, repo, 0u64, .None)
+        assert first.starts_with("{\"head\":\"$third\",\"branch\":\"main\"") && first.ends_with("\"hasMore\":false}")
+        let later = page(g, repo, 1u64, .Some(third.clone()))
+        assert later.starts_with("{\"head\":\"$third\"") && !later.contains("\"id\":\"$third\"") && later.contains("\"id\":\"$second\"")
+        assert page(g, repo, 1u64, .None).contains("\"id\":\"$second\"")
+        assert page(g, repo, 0u64, .Some("HEAD")) == "Invalid commit ID"
+
+        assert details(g, repo, second, .None, TWO_MIB).contains("\"files\":[{\"path\":\"note.txt\",\"originalPath\":null,\"status\":\"M\"}]")
+        // Also past the raw listing's cap, where each side comes from its tree.
+        for cap in [TWO_MIB, 32u64] {
+            let changed = details(g, repo, second, .Some("note.txt"), cap)
+            assert changed.contains("\"before\":\"v1\\n\",\"after\":\"v2\\n\"")
+            let renamed = details(g, repo, third, .Some("renamed.txt"), cap)
+            assert renamed.contains("\"before\":\"v2\\n\",\"after\":\"v2\\n\"")
+            assert details(g, repo, third, .Some("absent"), cap) == "File does not belong to this commit"
+        }
+        assert details(g, repo, "nothing", .None, TWO_MIB) == "Invalid commit ID"
+
+        // A link named like an image shows its target.
+        write(repo, "target", "art/logo.png")?
+        let blob = ask(repo, ["hash-object", "-w", "target"])?
+        let entry: str = "120000,$blob,logo.png"
+        let _ = cn.server.git_exec.fixture_git(repo, ["update-index", "--add", "--cacheinfo", entry])?
+        let _ = cn.server.git_exec.fixture_git(repo, ["commit", "-q", "-m", "link"])?
+        let head = ask(repo, ["rev-parse", "HEAD"])?
+        for cap in [TWO_MIB, 32u64] {
+            let link = details(g, repo, head, .Some("logo.png"), cap)
+            assert link.contains("\"after\":\"art/logo.png\"") && !link.contains("\"image\"")
+        }
+    }
+}
+
+test "a shared clone only shows commits its own references reach" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("alternates")?
+        defer std.r#test.TempDir.close(move temp)?
+        let origin = cn.server.git_exec.repository(temp.path(), "origin")?
+        write(origin, "a", "1\n")?
+        commit_all(origin)?
+        let clone = cn.server.fs_util.join(cn.server.fs_util.canonicalize(temp.path())?, "clone")
+        let _ = cn.server.git_exec.fixture_git(origin, ["clone", "-q", "--shared", origin.clone(), clone.clone()])?
+        write(origin, "secret", "2\n")?
+        commit_all(origin)?
+        let secret = ask(origin, ["rev-parse", "HEAD"])?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        // `middle` never enters the reflog itself; only the tip above it does.
+        let base = ask(clone, ["rev-parse", "HEAD"])?
+        let tree = ask(clone, ["rev-parse", "HEAD^{tree}"])?
+        let middle = ask(clone, ["commit-tree", tree.clone(), "-p", base.clone(), "-m", "middle"])?
+        let tip = ask(clone, ["commit-tree", tree.clone(), "-p", middle.clone(), "-m", "tip"])?
+        let _ = cn.server.git_exec.fixture_git(clone, ["reset", "-q", "--hard", tip.clone()])?
+        let _ = cn.server.git_exec.fixture_git(clone, ["reset", "-q", "--hard", base.clone()])?
+        for shown in [base.clone(), middle.clone(), tip.clone()] {
+            assert details(g, clone, shown, .None, TWO_MIB).starts_with("{\"id\":\"$shown\"")
+        }
+        assert page(g, clone, 0u64, .Some(tip.clone())).starts_with("{\"head\":\"$tip\"")
+        assert page(g, clone, 0u64, .Some(secret.clone())) == "Invalid commit ID"
+        assert details(g, clone, secret, .None, TWO_MIB) == "Object is not a commit"
+    }
+}
+
+test "the branch list is the checkout's local heads" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("branches")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        write(repo, "a", "1\n")?
+        commit_all(repo)?
+        for name in ["topic/b", "a-side"] { let _ = cn.server.git_exec.fixture_git(repo, ["branch", name.clone()])? }
+        assert branches(g, repo)? == "{\"branches\":[\"refs/heads/a-side\",\"refs/heads/main\",\"refs/heads/topic/b\"]}"
+    }
+}

@@ -1,0 +1,250 @@
+/// `git-history`: a page of commits, and one commit's changed files with their contents.
+namespace cn.server.git
+
+const MAX_OFFSET: u64 = 9007199254740991
+
+fn read_git(g: cn.server.git_exec.Git, dir: str, args: [str]) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    cn.server.git_exec.run(g, dir, args, TWO_MIB)?.ok()?.text()
+}
+
+/// Whether the repository borrows objects from another one; also when that cannot be ruled out.
+fn has_alternates(g: cn.server.git_exec.Git, dir: str) -> bool needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let common: str = match cn.server.git_exec.locate_git_layout(dir, false) {
+        .Some(layout) => layout.common.clone(),
+        .None => read_git(g, dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim(),
+    }
+    let file = cn.server.fs_util.join(cn.server.fs_util.join(cn.server.fs_util.join(common, "objects"), "info"), "alternates")
+    !is_missing(file)
+}
+
+/// The commit `commit` names, when this checkout can show it: in a repository sharing objects, it
+/// must be reachable from HEAD, a ref or HEAD's reflog.
+fn reachable_commit(g: cn.server.git_exec.Git, dir: str, commit: str, refusal: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let shared_before = has_alternates(g, dir)?
+    let spec: str = "$commit^{commit}"
+    let verify = cn.server.git_exec.run(g, dir, ["rev-parse", "--verify", "--quiet", spec], 1024u64)?
+    let resolved = verify.text().trim()
+    if verify.code != 0i32 || !cn.server.git_exec.sha(resolved) { fail cn.server.git_exec.bad(refusal) }
+    if !shared_before && !has_alternates(g, dir)? { return resolved }
+    if cn.server.git_exec.run(g, dir, ["merge-base", "--is-ancestor", resolved.clone(), "HEAD"], 1024u64)?.code == 0i32 { return resolved }
+    let contains: str = "--contains=$resolved"
+    let on_ref = cn.server.git_exec.run(g, dir, ["for-each-ref", contains, "--count=1", "--format=%(refname)"], 4096u64)?
+    if on_ref.code == 0i32 && !on_ref.bytes.is_empty() { return resolved }
+    // Pagination anchors and every ancestor shown on those pages stay readable after a local
+    // rebase or reset: check ancestry against this worktree's HEAD reflog tips.
+    let reflog = cn.server.git_exec.run(g, dir, ["log", "--no-show-signature", "-g", "--format=%H", "HEAD"], TWO_MIB)?
+    if reflog.code == 0i32 {
+        let tips: std.Set<str> = std.Set.new()
+        let input: str = "$resolved\n"
+        for line in std.text.lines(reflog.text()) {
+            let tip = line.trim()
+            if cn.server.git_exec.sha(tip) && tips.insert(tip.clone()) {
+                let excluded: str = "^$tip\n"
+                input.push(excluded)
+            }
+        }
+        if tips.len() > 0u64 {
+            // No `--ignore-missing`: a missing candidate fails instead of printing nothing.
+            let check = cn.server.git_exec.run_with_stdin(g, dir, ["rev-list", "--max-count=1", "--stdin"], std.bytes.of_str(input).view_of(), 1024u64)?
+            if check.code == 0i32 && check.bytes.is_empty() { return resolved }
+        }
+    }
+    fail cn.server.git_exec.bad(refusal)
+}
+
+fn log_output(g: cn.server.git_exec.Git, dir: str, head: str, offset: u64) -> cn.server.git_exec.Output needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let skip: str = "--skip=$offset"
+    cn.server.git_exec.run(g, dir, [
+        "log", "--no-show-signature", "-z", "--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%D", "--max-count=51", skip, head.clone(), "--",
+    ], TWO_MIB)?
+}
+
+fn head_commit(g: cn.server.git_exec.Git, dir: str) -> Option<str> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = cn.server.git_exec.run(g, dir, ["rev-parse", "--verify", "--quiet", "HEAD"], 1024u64)?
+    if out.code == 1i32 { return .None }
+    .Some(out.ok()?.text().trim())
+}
+
+fn page_json(head: Option<str>, branch: str, log: str) -> str {
+    let fields = std.text.split(log, "\0")
+    let count = fields.len() / 6u64
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        if head is .Some(h) { w.field_str("head", h) } else { w.field_null("head") }
+        if branch.is_empty() { w.field_null("branch") } else { w.field_str("branch", branch) }
+        w.field_array("commits") { mut w =>
+            for i in 0u64..std.num.min(count, 50u64) {
+                let at = i * 6u64
+                w.object { mut w =>
+                    w.field_str("id", fields[at])
+                    w.field_array("parents") { mut w =>
+                        for parent in std.text.split_whitespace(fields[at + 1u64]) { w.str(parent) }
+                    }
+                    w.field_str("author", fields[at + 2u64])
+                    w.field_str("date", fields[at + 3u64])
+                    w.field_str("subject", fields[at + 4u64])
+                    w.field_str("refs", fields[at + 5u64])
+                }
+            }
+        }
+        w.field_bool("hasMore", count > 50u64)
+    }
+    w.finish()
+}
+
+/// `GET git-history`: `anchor` pins later pages to the head the first one showed.
+pub fn history(g: cn.server.git_exec.Git, folder: str, offset: u64, anchor: Option<str>) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if offset > MAX_OFFSET { fail cn.server.git_exec.bad("Invalid history offset") }
+    let head: Option<str> = .None
+    let log: str = ""
+    match anchor {
+        .Some(h) => {
+            if !cn.server.git_exec.sha(h) { fail cn.server.git_exec.bad("Invalid commit ID") }
+            let resolved = reachable_commit(g, folder, h, "Invalid commit ID")?
+            log = log_output(g, folder, resolved, offset)?.ok()?.text()
+            head = .Some(resolved.clone())
+        },
+        .None => if offset == 0u64 {
+            let out = log_output(g, folder, "HEAD", 0u64)?
+            if out.code == 0i32 {
+                log = out.text()
+                let first: str = log[0u64..log.find("\0") ?? log.len()].clone()
+                head = if cn.server.git_exec.sha(first) { .Some(first) } else { head_commit(g, folder)? }
+            } else if head_commit(g, folder)? is .Some(_) {
+                fail cn.server.git_exec.bad("Git read failed")
+            }
+        } else {
+            head = head_commit(g, folder)?
+            if head is .Some(h) { log = log_output(g, folder, h, offset)?.ok()?.text() }
+        },
+    }
+    let branch = read_git(g, folder, ["branch", "--show-current"])?.trim()
+    page_json(head, branch, log)
+}
+
+fn unavailable_file() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad(INVALID_OBJECT) }
+
+fn tree_file(g: cn.server.git_exec.Git, dir: str, revision: str, path: str, image: bool) -> Side needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = read_text(g, dir, ["ls-tree", "--full-tree", "-z", revision.clone(), "--", path.clone()])?
+    let entries = nul_fields(out)
+    if entries.len() != 1u64 { fail unavailable_file() }
+    let parts = std.text.splitn(entries[0u64], "\t", 2u64)
+    if parts.len() != 2u64 { fail unavailable_file() }
+    let fields = std.text.split(parts[0u64], " ")
+    if fields.len() < 3u64 { fail unavailable_file() }
+    let kind: str = if fields[0u64] == "160000" { "commit" } else { "blob" }
+    if parts[1u64] != path || fields[1u64] != kind { fail unavailable_file() }
+    read_object(g, dir, fields[0u64], fields[2u64], image)?
+}
+
+fn diff_tree_args(format: [str], parent: Option<str>, commit: str) -> Vec<str> {
+    let args: Vec<str> = ["diff-tree", "--root", "--no-commit-id", "-r", "-M"]
+    for a in format { args.push(a.clone()) }
+    for a in ["-z", "--no-ext-diff", "--no-textconv", "--no-relative"] { args.push(a.clone()) }
+    if parent is .Some(p) { args.push(p.clone()) }
+    args.push(commit.clone())
+    args.push("--")
+    args
+}
+
+struct Change { status: str, path: str, old: Option<str> }
+
+/// The records of `--name-status -z`; a cut last record is dropped.
+fn name_status(text: str) -> Vec<Change> {
+    let fields = nul_fields(text)
+    let out: Vec<Change> = Vec.new()
+    loop (at: u64 = 0) {
+        if at + 1u64 >= fields.len() || fields[at].is_empty() { break }
+        if fields[at].starts_with("R") || fields[at].starts_with("C") {
+            if at + 2u64 >= fields.len() { break }
+            out.push(Change { status: fields[at].clone(), path: fields[at + 2u64].clone(), old: .Some(fields[at + 1u64].clone()) })
+            continue(at + 3u64)
+        }
+        out.push(Change { status: fields[at].clone(), path: fields[at + 1u64].clone(), old: .None })
+        continue(at + 2u64)
+    }
+    out
+}
+
+fn not_in_commit() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("File does not belong to this commit") }
+
+struct Sides { before: Option<Side> = .None, after: Option<Side> = .None }
+
+/// Both sides of `path` in `commit`, against its first parent.
+fn commit_sides(g: cn.server.git_exec.Git, dir: str, commit: str, parent: Option<str>, input: str, path: str, image: bool, raw_cap: u64) -> Sides needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let raw_args = diff_tree_args(["--raw", "--full-index"], parent, commit)
+    let cn.server.git_exec.Prefix { code, bytes, truncated } = cn.server.git_exec.run_prefix(g, dir, raw_args.view_of(), raw_cap)?
+    if !truncated {
+        if code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+        let fields = nul_fields(path_text(move bytes)?)
+        loop (at: u64 = 0) {
+            if at >= fields.len() { break }
+            let .Some(found) = raw_change(fields.view_of(), at) else { break }
+            let (change, next) = found
+            if change.path == input {
+                if change.old_path is .Some(old) { let _ = cn.server.fs_util.git_relative(old)? }
+                return Sides { before: before_side(g, dir, change, image)?, after: new_side(g, dir, change, image)? }
+            }
+            continue(next)
+        }
+        fail not_in_commit()
+    }
+    // A very large commit: compact `--name-status`, then each side from its tree.
+    let names = read_text(g, dir, diff_tree_args(["--name-status"], parent, commit).view_of())?
+    for change in name_status(names) {
+        if change.path != input { continue }
+        if change.old is .Some(old) { let _ = cn.server.fs_util.git_relative(old)? }
+        let source: str = match change.old { .Some(o) => o.clone(), .None => path.clone() }
+        let sides = Sides {}
+        if parent is .Some(p) && !change.status.starts_with("A") { sides.before = .Some(tree_file(g, dir, p, source, image)?) }
+        if !change.status.starts_with("D") { sides.after = .Some(tree_file(g, dir, commit, path, image)?) }
+        return sides
+    }
+    fail not_in_commit()
+}
+
+/// `GET git-history/{commit}`: its message and files, or both sides of one file.
+pub fn commit_details(g: cn.server.git_exec.Git, folder: str, commit: str, path: Option<str>) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    commit_details_with_cap(g, folder, commit, path, TWO_MIB)?
+}
+
+fn commit_details_with_cap(g: cn.server.git_exec.Git, folder: str, commit: str, path: Option<str>, raw_cap: u64) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.git_exec.sha(commit) { fail cn.server.git_exec.bad("Invalid commit ID") }
+    let commit = reachable_commit(g, folder, commit, "Object is not a commit")?
+    let not_commit = "Object is not a commit"
+    let spec: str = "$commit^{commit}"
+    let shown = cn.server.git_exec.run(g, folder, ["show", "--no-show-signature", "-s", "--format=%P%x00%B", spec, "--"], TWO_MIB)?
+    if shown.code != 0i32 { fail cn.server.git_exec.bad(not_commit) }
+    let text = shown.text()
+    let split = text.find("\0") ?? text.len()
+    if split == text.len() { fail cn.server.git_exec.bad(not_commit) }
+    let parents = std.text.split_whitespace(text[0u64..split].clone())
+    let parent: Option<str> = if parents.len() > 0u64 && cn.server.git_exec.sha(parents[0u64]) { .Some(parents[0u64].clone()) } else { .None }
+    if path is .Some(input) {
+        let p = cn.server.fs_util.git_relative(input)?
+        let image = mime(p)
+        let found = commit_sides(g, folder, commit, parent, input, p, image is .Some(_), raw_cap)?
+        let Sides { before, after } = move found
+        let reply = Reply { path: p.clone(), original: .None, scope: "" }
+        return reply.json(false, image, before, after)
+    }
+    let names = read_text(g, folder, diff_tree_args(["--name-status"], parent, commit).view_of())?
+    let message = std.text.trim_end(text[split + 1u64..text.len()].clone())
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("id", commit)
+        if parent is .Some(p) { w.field_str("parent", p) } else { w.field_null("parent") }
+        w.field_str("message", message)
+        w.field_array("files") { mut w =>
+            for change in name_status(names) {
+                if admitted_path(change.path) is .None { continue }
+                w.object { mut w =>
+                    w.field_str("path", change.path)
+                    if change.old is .Some(old) { w.field_str("originalPath", old) } else { w.field_null("originalPath") }
+                    w.field_str("status", change.status[0u64..1u64].clone())
+                }
+            }
+        }
+    }
+    w.finish()
+}

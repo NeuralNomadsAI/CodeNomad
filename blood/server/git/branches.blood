@@ -1,0 +1,20 @@
+/// Bounded local branch names of a checkout, for the Mission editor.
+namespace cn.server.git
+
+pub fn branches(g: cn.server.git_exec.Git, checkout: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let refs = cn.server.git_exec.run(g, checkout, ["for-each-ref", "--count=201", "--sort=refname", "--format=%(refname)", "refs/heads/"], 256u64 * 1024u64)?.ok()?.text()
+    let names: Vec<str> = Vec.new()
+    for line in std.text.lines(refs) {
+        if line.is_empty() { continue }
+        if !line.starts_with("refs/heads/") || cn.server.fs_util.utf16_len(line) > 1024u64 { fail cn.server.git_exec.bad("Local branch listing exceeds its bound") }
+        names.push(line.clone())
+    }
+    if names.len() > 200u64 { fail cn.server.git_exec.bad("Local branch listing exceeds its bound") }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_array("branches") { mut w =>
+            for name in names { w.str(name) }
+        }
+    }
+    w.finish()
+}
