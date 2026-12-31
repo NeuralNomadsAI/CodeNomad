@@ -64,17 +64,16 @@ const UPDATE_CHECK_URL: &str = "https://updates.neuralnomadsai.org/releases/late
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 static UPDATE_CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// The counted check, when one is due for the official repository.
-fn due_update_check(api_base: &Url, owner: &str, repo: &str, version: &str) -> Option<Url> {
+/// The counted check, when one is due for the official repository. Taking it spends the day, even
+/// if the service does not answer.
+fn take_update_check(api_base: &Url, owner: &str, repo: &str, version: &str) -> Option<Url> {
     let official = api_base.as_str().trim_end_matches('/') == DEFAULT_GITHUB_API_BASE
         && format!("{owner}/{repo}") == DEFAULT_GITHUB_REPOSITORY;
-    let due = UPDATE_CHECKED
-        .lock()
-        .unwrap()
-        .is_none_or(|at| at.elapsed() >= UPDATE_CHECK_INTERVAL);
-    if !official || !due {
+    let mut last = UPDATE_CHECKED.lock().unwrap();
+    if !official || last.is_some_and(|at| at.elapsed() < UPDATE_CHECK_INTERVAL) {
         return None;
     }
+    *last = Some(Instant::now());
     Url::parse_with_params(
         UPDATE_CHECK_URL,
         [
@@ -115,7 +114,6 @@ pub(crate) async fn latest_tag(
     if let Some(check) = check
         && let Some(tag) = read(check).await
     {
-        *UPDATE_CHECKED.lock().unwrap() = Some(Instant::now());
         return Some(tag);
     }
     read(free_url(free_origin, &[owner, repo, "releases", "latest"])?).await
@@ -208,7 +206,7 @@ async fn discover_stable(
 ) -> FreeDiscovery {
     let Some(tag) = latest_tag(
         free_client,
-        due_update_check(api_base, owner, repo, current_version),
+        take_update_check(api_base, owner, repo, current_version),
         free_origin,
         owner,
         repo,

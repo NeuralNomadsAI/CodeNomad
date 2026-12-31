@@ -21,8 +21,8 @@ fn free_download_base(api_base: &Url) -> Option<Url> {
 }
 
 /// Forks and fixtures are not counted.
-fn official(api_base: &Url, repo: &str) -> bool {
-    api_base.scheme() == "https" && repo == REPO
+fn take_check(api_base: &Url, repo: &str, feed: &str) -> Option<Url> {
+    (api_base.host_str() == Some("api.github.com") && repo == REPO).then(|| counted::take_check(feed)).flatten()
 }
 
 /// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403 or 429.
@@ -169,7 +169,7 @@ pub(super) async fn latest_stable_only(
     // miss falls back silently to the API walk below.
     if let Some(download) = free_download_base(&base)
         && let Ok(free) = free::FreeSources::new(download, &USER_AGENT)
-        && let Some(tag) = counted::stable_tag(&free, official(&base, repo), repo, "stable").await
+        && let Some(tag) = counted::stable_tag(&free, take_check(&base, repo, "stable"), repo).await
         && let Some(rune_offer) = free_stable_rune_offer(&free, repo, &tag, installed).await
     {
         let release = json!({"tag_name": tag, "draft": false, "prerelease": false});
@@ -415,7 +415,7 @@ pub(super) async fn latest(
         // Stable side outputs (§6) ride the Stage-1 free path instead of the feed walk.
         // Preserve a decided rejection so `reduce_page` cannot replace it from `releases.atom`.
         let free_stable_rune = if let Some(stable_tag) =
-            counted::stable_tag(&free, official(&origin, repo), repo, feed).await
+            counted::stable_tag(&free, take_check(&origin, repo, feed), repo).await
             && let Some(rune_offer) = free_stable_rune_offer(&free, repo, &stable_tag, installed).await
         {
             let release = json!({"tag_name": stable_tag, "draft": false, "prerelease": false});

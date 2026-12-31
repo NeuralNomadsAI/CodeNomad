@@ -16,25 +16,22 @@ const URL: &str = "https://updates.neuralnomadsai.org/releases/latest";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 static COUNTED: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// The newest stable tag, from the counted check when one is due, else from GitHub.
-pub(super) async fn stable_tag(free: &FreeSources, official: bool, repo: &str, feed: &str) -> Option<String> {
-    let last = *COUNTED.lock().unwrap();
-    let kind = if last.is_none() { "startup" } else { "periodic" };
-    let check = (official && last.is_none_or(|at| at.elapsed() >= DAY))
-        .then(|| {
-            let os = std::env::consts::OS;
-            let params = [("client", "codenomad-cli"), ("v", VERSION), ("feed", feed), ("os", os), ("kind", kind)];
-            Url::parse_with_params(URL, params).ok()
-        })
-        .flatten();
-    first_tag(free, check, repo).await
+/// The counted check, when one is due. Taking it spends the day, even if the service does not answer.
+pub(super) fn take_check(feed: &str) -> Option<Url> {
+    let mut last = COUNTED.lock().unwrap();
+    if last.is_some_and(|at| at.elapsed() < DAY) {
+        return None;
+    }
+    *last = Some(Instant::now());
+    let params = [("client", "codenomad-cli"), ("v", VERSION), ("feed", feed), ("os", std::env::consts::OS)];
+    Url::parse_with_params(URL, params).ok()
 }
 
-pub(super) async fn first_tag(free: &FreeSources, check: Option<Url>, repo: &str) -> Option<String> {
+/// The newest stable tag, from the counted check when there is one, else from GitHub.
+pub(super) async fn stable_tag(free: &FreeSources, check: Option<Url>, repo: &str) -> Option<String> {
     if let Some(check) = check
         && let Some(tag) = free.redirect_tag(check, repo).await
     {
-        *COUNTED.lock().unwrap() = Some(Instant::now());
         return Some(tag);
     }
     free.stable_redirect_tag(repo).await

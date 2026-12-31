@@ -138,10 +138,13 @@ async fn counted_check_gives_the_tag_and_falls_back_to_github() {
         [(Some("counted"), "v1.4.0"), (Some("unavailable"), "v1.3.0"), (Some("elsewhere"), "v1.3.0"), (None, "v1.3.0")]
     {
         let check = check.map(|path| base.join(path).unwrap());
-        assert_eq!(counted::first_tag(&sources, check, REPO).await.as_deref(), Some(expected));
+        assert_eq!(counted::stable_tag(&sources, check, REPO).await.as_deref(), Some(expected));
     }
     server.abort();
     assert_eq!(hits.load(Ordering::Relaxed), 0);
+    // One attempt a day, whatever its outcome.
+    assert!(counted::take_check("stable").is_some());
+    assert!(counted::take_check("preview").is_none());
 }
 
 #[tokio::test]
