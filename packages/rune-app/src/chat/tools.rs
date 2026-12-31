@@ -31,7 +31,8 @@ mod write;
 
 use format::{bounded_json, error, input_json, output, string};
 pub(super) use render::{
-    match_hidden_by_inputs, reveal_header_actions_global, view, view_shell, view_shell_fallback,
+    compact_tool_status, match_hidden_by_inputs, reveal_header_actions_global, view, view_shell,
+    view_shell_fallback,
 };
 pub(super) use shell::fallback_from_message as shell_fallback;
 

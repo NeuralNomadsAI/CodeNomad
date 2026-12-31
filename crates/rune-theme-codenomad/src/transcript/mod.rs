@@ -31,7 +31,7 @@ pub(crate) use tool_parts::tool_status_width;
 pub use tool_parts::{
     TodoStatus, ToolStatus, reasoning_card, reasoning_group_parts, technical_group,
     technical_group_parts, todo_empty, todo_item, todo_list, tool_card, tool_card_framed,
-    tool_status,
+    tool_status, tool_status_compact,
 };
 pub(crate) use typography::part_header_text;
 pub use typography::{

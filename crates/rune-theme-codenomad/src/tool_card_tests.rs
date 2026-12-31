@@ -345,6 +345,69 @@ fn persistent_actions_sizes_status_naturally_without_desktop_slot_width() {
 }
 
 #[test]
+fn compact_tool_status_hides_only_completed_and_running_labels_while_keeping_a11y_names() {
+    const CASES: [(transcript::ToolStatus, &str, bool); 5] = [
+        (transcript::ToolStatus::Completed, "Completed", true),
+        (transcript::ToolStatus::Running, "Running", true),
+        (transcript::ToolStatus::Error, "Error", false),
+        (transcript::ToolStatus::Pending, "Pending", false),
+        (transcript::ToolStatus::Unknown, "Unknown", false),
+    ];
+    for locale in ["en", "he"] {
+        let mut rt = Runtime::new(
+            locale,
+            |loc: &&'static str, _| {
+                let rtl = *loc == "he";
+                crate::catalogue::with_locale(loc, || {
+                    col()
+                        .w_full()
+                        .dir(if rtl {
+                            rune::Direction::Rtl
+                        } else {
+                            rune::Direction::Ltr
+                        })
+                        .children(CASES.iter().map(|&(status, label, _)| {
+                            transcript::tool_status_compact(status, label, true)
+                                .key(format!("compact-{label}"))
+                        }))
+                })
+            },
+            (390.0, 200.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let a11y = rt.accessibility_json();
+        for (_, label, icon_only) in CASES {
+            let has_text = rt
+                .elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some(label) && el.visible[2] > 0.0);
+            assert_eq!(
+                has_text, !icon_only,
+                "{locale}: label={label} expected visible_text={} got {has_text}",
+                !icon_only
+            );
+            let node = crate::test_ui::find_node(&a11y, &format!("compact-{label}"))
+                .unwrap_or_else(|| panic!("{locale}: missing a11y node for {label}"));
+            assert_eq!(node["role"], "status");
+            if icon_only {
+                assert_eq!(node["name"], label);
+                assert!(node["children"].is_null());
+            } else {
+                let has_name = node["name"] == label
+                    || node["children"]
+                        .as_array()
+                        .is_some_and(|children| children.iter().any(|c| c["name"] == label));
+                assert!(
+                    has_name,
+                    "{locale}: missing accessible label {label} in {node}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn io_section_header_keeps_toggle_and_copy_distinct_and_formats_language() {
     #[derive(Default)]
     struct State {

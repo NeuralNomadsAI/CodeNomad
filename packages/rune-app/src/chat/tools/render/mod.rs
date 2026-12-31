@@ -2,7 +2,7 @@ mod body;
 mod chrome;
 mod output_section;
 
-pub(in crate::chat) use chrome::reveal_header_actions_global;
+pub(in crate::chat) use chrome::{compact_tool_status, reveal_header_actions_global};
 
 use super::format::{header_parts, input_json, output, string};
 use super::{Display, Tool, edit, shell, task, tool_key};
@@ -207,6 +207,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: b
             message_completed,
             reveal_actions,
             chrome::reveal_header_actions_global(s, touch),
+            chrome::compact_tool_status(s),
             message_actions::touch_input(s, touch),
             message_actions::has_backend(s),
             message_actions::show_delete_parts(s),
@@ -273,6 +274,7 @@ pub(in crate::chat) fn view_shell(
             reveal_actions,
             display.search_revealed(&key),
             chrome::reveal_header_actions_global(s, touch),
+            chrome::compact_tool_status(s),
             message_actions::touch_input(s, touch),
         ],
         display
