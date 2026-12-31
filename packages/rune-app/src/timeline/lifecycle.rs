@@ -28,7 +28,6 @@ pub(super) fn revoke_outline(t: &mut Timeline) {
     t.markers.clear();
     t.folded.clear();
     t.folded_tools.clear();
-    t.rail.reset_kept();
     t.has_raw_markers = false;
     t.version = t.version.wrapping_add(1);
     t.index_changed = true;
@@ -71,7 +70,6 @@ pub(super) fn drop_uncacheable_outline(t: &mut Timeline) -> bool {
         t.markers = Vec::new();
         t.folded = HashMap::new();
         t.folded_tools = HashMap::new();
-        t.rail.reset_kept();
         t.has_raw_markers = false;
         t.resident = Vec::new();
         t.version = t.version.wrapping_add(1);

@@ -9,14 +9,6 @@ pub(crate) fn fixture_backend(s: &mut State, backend: Backend) {
     s.settings.shared.borrow_mut().backend = Some(backend);
 }
 
-#[cfg(test)]
-pub(crate) fn fixture_set_timeline_visibility(s: &State, key: &'static str, on: bool) {
-    s.settings
-        .shared
-        .borrow_mut()
-        .set_timeline_visibility_batch([(key, on)]);
-}
-
 /// Shared model preferences for views built without an application state.
 #[cfg(test)]
 pub(crate) fn fixture_model_preferences(
