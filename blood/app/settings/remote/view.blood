@@ -1,0 +1,301 @@
+/// Drawing of Settings > Remote Access.
+namespace cn.app.settings.remote
+
+priv const MODULE: f32 = 4.0
+
+priv fn words(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, text: str) { cn.app.settings.note(mut v, t, key, text) }
+
+priv fn problem(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, text: str) { cn.app.settings.problem(mut v, t, key, text) }
+
+priv fn heading(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, title: str, detail: str) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.heading(mut v, t, "title", title)
+        if !detail.is_empty() { words(mut v, t, "detail", detail) }
+    }
+}
+
+priv fn button(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, tone: cn.app.settings.Tone, enabled: bool, move msg: Msg) {
+    cn.app.settings.button(mut v, t, key, name, tone, enabled, move msg)
+}
+
+priv fn section(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, body: |mut ui.View<Msg>| -> ()) {
+    cn.app.settings.card(mut v, t, key, "") { mut v => body(mut v) }
+}
+
+/// The time of an RFC 3339 stamp in UTC, else the stamp itself.
+priv fn clock_time(stamp: str) -> str {
+    if stamp.len() >= 17 && stamp.ends_with("Z") { "${stamp[11..16]} UTC" } else { stamp.clone() }
+}
+
+priv fn ago(t: cn.theme.Theme, stamp: str, now: u64) -> str {
+    let parsed = try std.time.parse_rfc3339(stamp)
+    let .Ok(at) = parsed else { return stamp.clone() }
+    if at.ns < 0 { return stamp.clone() }
+    cn.app.launcher.ago(t, (at.ns / 1000000).to_u64(), now)
+}
+
+priv fn draw_status(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    cn.theme.section_header(mut v, t, "head", t.tr("remoteControl.title"), t.tr("remoteControl.description"), cn.theme.HeadingLook {}) { mut v =>
+        let busy = !s.online || s.reading || s.writing
+        cn.theme.icon_button(mut v, t, "refresh", t.tr("remoteControl.refresh"), .RefreshCw, cn.theme.IconButtonLook { disabled: busy }, .Refresh)
+    }
+    let .Some(status) = s.status else {
+        if s.error is .Some(e) { problem(mut v, t, "error", e.show(t)) } else if s.reading { cn.theme.loading(mut v, t, "loading", t.tr("rune.loading")) }
+        return
+    }
+    if !s.online {
+        problem(mut v, t, "offline", t.tr("rune.connect_error"))
+        return
+    }
+    let shown: cn.client.settings.remote.TunnelState = if (s.starting || s.started is .Some(_)) && !status.enabled { .Connecting } else { status.state }
+    let tone: cn.theme.Tone = if status.disabled_by_administrator { .Stopped }
+        else if shown == .Connected { .Success }
+        else if shown.is_connecting() { .Working }
+        else if shown == .Error { .Danger }
+        else { .Stopped }
+    let state_key: str = if status.disabled_by_administrator { "remoteControl.state.disabled" } else { shown.message() }
+    v.row("state", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        cn.theme.chip(mut v, t, "chip", t.tr(state_key), tone)
+        if status.disabled_by_administrator { words(mut v, t, "why", t.tr("remoteControl.disabled.info")) }
+    }
+    if !status.manageable {
+        words(mut v, t, "where", t.tr("remoteControl.status.hostOnly"))
+    } else if status.remote_url is .Some(url) {
+        v.row("url", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.col("text", ui.Box.fill()) { mut v => cn.theme.cut_label(mut v, "value", url, .Small, t.c.text_primary) }
+            let copy = t.tr(if s.copied is .Some(c) && c == url { "remoteControl.pairing.copied" } else { "remoteControl.pairing.copy" })
+            button(mut v, t, "copy", copy, .Plain, true, .CopyLink { url: url.clone() })
+        }
+    } else {
+        words(mut v, t, "where", t.tr("remoteControl.status.localOnly"))
+    }
+    if shown == .Error && status.error is .Some(e) && !(s.error is .Some(.Raw(m)) && m == e) { problem(mut v, t, "server-error", e) }
+    if status.manageable && !status.disabled_by_administrator { draw_actions(s, t, status, mut v) }
+    if s.error is .Some(e) { problem(mut v, t, "error", e.show(t)) }
+}
+
+priv fn draw_actions(s: State, t: cn.theme.Theme, status: cn.client.settings.remote.Status, mut v: ui.View<Msg>) {
+    let ready = s.ready()
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        if status.enabled || s.starting {
+            button(mut v, t, "new-link", t.tr("remoteControl.newLink"), .Primary, ready && status.state == .Connected && status.remote_url is .Some(_), .NewLink)
+        } else if status.can_manage_tunnel() {
+            button(mut v, t, "start", t.tr("remoteControl.start"), .Primary, ready, .Start)
+        }
+        if status.can_manage_tunnel() && (s.starting || can_stop(status)) {
+            button(mut v, t, "stop", t.tr("remoteControl.stop"), .Plain, (s.starting && !s.start_id.is_empty()) || ready, .Stop)
+        }
+    }
+    if s.selected_origin() is .Some(chosen) {
+        v.col("direct-link", ui.Box { gap: 4.0 }) { mut v =>
+            heading(mut v, t, "title", t.tr("remoteControl.direct.title"), t.tr("remoteControl.direct.origin"))
+            for origin in status.direct_origins {
+                cn.theme.radio(mut v, t, origin, origin, origin == chosen, cn.theme.ChoiceLook { disabled: !ready }, .Origin { origin: origin.clone() })
+            }
+            v.row("new", ui.Box {}) { mut v => button(mut v, t, "link", t.tr("remoteControl.direct.newLink"), .Plain, ready, .NewDirectLink) }
+        }
+    }
+    cn.app.settings.switch(mut v, t, "previews", t.tr("remoteControl.previews.title"), status.previews, ready, .TogglePreviews)
+    words(mut v, t, "previews-info", t.tr("remoteControl.previews.info"))
+}
+
+priv fn draw_link(s: State, t: cn.theme.Theme, link: Link, mut v: ui.View<Msg>) {
+    heading(mut v, t, "head", t.tr("remoteControl.pairing.title"), t.tr("remoteControl.pairing.description"))
+    if link.qr is .Some(qr) { qr_draw(mut v, "qr", t.tr("remoteControl.pairing.qrAlt"), qr, MODULE) }
+    cn.theme.label(mut v, "url", link.pairing.url, .Mono, t.c.text_primary)
+    let copied = s.copied is .Some(c) && c == link.pairing.url
+    v.row("actions", ui.Box {}) { mut v =>
+        button(mut v, t, "copy", t.tr(if copied { "remoteControl.pairing.copied" } else { "remoteControl.pairing.copy" }), .Plain, !s.writing, .CopyLink { url: link.pairing.url.clone() })
+    }
+    words(mut v, t, "expires", t.fill("remoteControl.pairing.expires", [("time", clock_time(link.pairing.expires_at_rfc3339))]))
+}
+
+priv fn draw_pending(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let .Some(p) = s.approval.pending else {
+        if s.approval.error is .Some(e) { problem(mut v, t, "approval-error", t.tr(e)) }
+        return
+    }
+    let ready = s.online && !s.approval.deciding
+    section(mut v, t, "pending") { mut v =>
+        heading(mut v, t, "head", t.tr("remoteControl.approval.title"), p.device)
+        cn.app.settings.field(mut v, t, "code", t.tr("remoteControl.approval.code"), s.approval.code, ready) { move text => Msg.Approval { msg: .Code { text } } }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, t, "approve", t.tr("remoteControl.approval.approve"), .Primary, ready && s.approval.code.trim().len() == 6, .Approval { msg: .Approve })
+            button(mut v, t, "refuse", t.tr("remoteControl.approval.refuse"), .Plain, ready, .Approval { msg: .Refuse })
+        }
+    }
+    if s.approval.error is .Some(e) { problem(mut v, t, "approval-error", t.tr(e)) }
+}
+
+priv fn draw_devices(s: State, cx: cn.app.Cx, devices: [cn.client.settings.remote.Device], mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    heading(mut v, t, "head", t.tr("remoteControl.devices.title"), "")
+    draw_pending(s, t, mut v)
+    if devices.is_empty() { cn.theme.empty_state(mut v, t, "empty", t.tr("remoteControl.devices.empty"), "") }
+    for device in devices {
+        v.col(device.id, ui.Box { gap: 4.0 }) { mut v =>
+            cn.theme.divider(mut v, t, "line")
+            cn.theme.label(mut v, "name", device.name, .Label, t.c.text_primary)
+            let through: str = if device.origin is .Some(o) { t.fill("remoteControl.devices.direct", [("origin", o.clone())]) } else { t.tr("remoteControl.devices.tunnel").to_owned() }
+            if device.invitation_name is .Some(n) {
+                words(mut v, t, "through", "$through · ${t.fill("remoteControl.devices.viaInvitation", [("name", n.clone())])}")
+            } else {
+                words(mut v, t, "through", through)
+            }
+            if device.approved_by is .Some(by) { words(mut v, t, "approved", t.fill("remoteControl.approval.approvedBy", [("device", by.clone())])) }
+            let revoking = device.revocation_pending
+                || (s.needs_read && s.unconfirmed is .Some(.Revoke(id)) && id == device.id)
+            let seen: str = if revoking { t.tr("remoteControl.devices.revocationPending").to_owned() } else { t.fill("remoteControl.devices.lastSeen", [("time", ago(t, device.last_seen_at, cx.now))]) }
+            cn.theme.label(mut v, "seen", seen, .Small, if revoking { t.c.warning } else { t.c.text_muted })
+            let editable = s.ready() && s.devices_verified && !revoking
+            if s.rename is .Some((id, name)) && id == device.id {
+                cn.app.settings.field(mut v, t, "rename", t.tr("remoteControl.devices.rename"), name, editable) { move text => Msg.RenameText { text } }
+                v.on_key(.Enter, ui.Mods {}, .SaveRename)
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    let changed = !name.trim().is_empty() && name.trim() != device.name
+                    button(mut v, t, "save", t.tr("settings.memory.save"), .Primary, editable && changed, .SaveRename)
+                    button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, true, .CancelRename)
+                }
+            } else {
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    button(mut v, t, "rename", t.tr("remoteControl.devices.rename"), .Plain, editable, .BeginRename { id: device.id.clone() })
+                    button(mut v, t, "revoke", t.tr("remoteControl.devices.revoke"), .Danger, s.ready() && s.devices_verified, .Revoke { id: device.id.clone() })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_listening(d: Direct, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let locked = if d.meta is .Some(m) { m.listening_locked } else { false }
+    let unreadable = d.verified && (if d.meta is .Some(m) { m.listening_config_unavailable() } else { false })
+    let busy = d.loading || d.writing || d.restarting
+    cn.theme.section_header(mut v, t, "head", t.tr("remoteAccess.sections.listeningMode.label"), "", cn.theme.HeadingLook {}) { mut v =>
+        let name = t.tr(if unreadable { "sessionList.loadError.retry" } else { "remoteAccess.refresh" })
+        cn.theme.icon_button(mut v, t, "refresh", name, .RefreshCw, cn.theme.IconButtonLook { disabled: busy }, .Direct { msg: .Refresh })
+    }
+    let settable = d.settable() && !unreadable
+    if d.shown_mode() is .Some(mode) {
+        let next: cn.client.settings.remote.ListeningMode = if mode == .All { .Local } else { .All }
+        cn.app.settings.switch(mut v, t, "mode", t.tr("remoteAccess.toggle.title"), mode == .All, settable, .Direct { msg: .AskMode { mode: next } })
+        if locked {
+            words(mut v, t, "locked", t.tr("remoteAccess.toggle.locked"))
+            if d.meta is .Some(m) && m.host is .Some(host) { words(mut v, t, "host", t.fill("remoteAccess.toggle.caption.locked", [("host", host.clone())])) }
+        } else {
+            words(mut v, t, "port-label", t.tr("remoteAccess.port.label"))
+            v.row("port", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("input", ui.Box { w: .Fixed(120.0) }) { mut v =>
+                    cn.app.settings.field(mut v, t, "value", "${cn.client.settings.remote.DEFAULT_HTTPS_PORT}", d.port, settable) { move text => Msg.Direct { msg: .Port { text } } }
+                    v.on_key(.Enter, ui.Mods {}, .Direct { msg: .SavePort })
+                }
+                let saved: Option<u16> = if d.meta is .Some(m) { m.saved_https_port } else { .None }
+                let unchanged = cn.client.settings.remote.parse_https_port(d.port) == .Some(saved)
+                button(mut v, t, "save", t.tr("remoteAccess.port.save"), .Plain, settable && !unchanged, .Direct { msg: .SavePort })
+            }
+        }
+    }
+    if unreadable { problem(mut v, t, "unreadable", t.tr("settings.info.connectivity.loadFailed")) }
+    if d.confirm_mode is .Some(target) {
+        let key: str = if target == .All { "remoteAccess.listeningMode.restartConfirm.title.all" } else { "remoteAccess.listeningMode.restartConfirm.title.local" }
+        section(mut v, t, "confirm") { mut v =>
+            heading(mut v, t, "head", t.tr(key), t.tr("remoteAccess.restart.errorManual"))
+            v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                button(mut v, t, "cancel", t.tr("remoteAccess.listeningMode.restartConfirm.cancelLabel"), .Plain, true, .Direct { msg: .CancelMode })
+                button(mut v, t, "apply", t.tr("alertDialog.actions.confirm"), .Primary, d.settable(), .Direct { msg: .ApplyMode })
+            }
+        }
+    }
+    if d.restarting || d.restart_needed() {
+        words(mut v, t, "restart-note", t.tr(if d.restarting { "settings.info.server.restarting" } else { "remoteAccess.restart.errorManual" }))
+    }
+    if !d.restarting && d.restart_needed() && (if d.meta is .Some(m) { m.can_restart } else { false }) {
+        v.row("restart", ui.Box {}) { mut v => button(mut v, t, "button", t.tr("settings.info.server.restart"), .Plain, !busy, .Direct { msg: .Restart }) }
+    }
+    if d.mode_error is .Some(e) { problem(mut v, t, "mode-error", e.show(t)) }
+}
+
+priv fn draw_password(d: Direct, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    heading(mut v, t, "head", t.tr("remoteAccess.sections.serverPassword.label"), "")
+    if d.auth is .Some(a) && a.authenticated {
+        let name: str = if a.username is .Some(u) { u.clone() } else { "codenomad" }
+        words(mut v, t, "user", t.fill("remoteAccess.username", [("username", name)]))
+    } else if d.auth_error is .Some(e) {
+        words(mut v, t, "unavailable", e.show(t))
+    } else {
+        words(mut v, t, "unavailable", t.tr("remoteAccess.authStatus.unavailable"))
+    }
+}
+
+priv fn draw_address(d: Direct, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>, url: str, detail: str, with_qr: bool) {
+    v.col(url, ui.Box { gap: 4.0 }) { mut v =>
+        cn.theme.label(mut v, "url", url, .Mono, t.c.text_primary)
+        words(mut v, t, "detail", detail)
+        let found = d.qrs.find_index({ q => q.0 == url })
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            let copied = s.copied is .Some(c) && c == url
+            button(mut v, t, "open", t.tr("remoteAccess.address.open"), .Plain, d.verified, .OpenLink { url: url.clone() })
+            button(mut v, t, "copy", t.tr(if copied { "remoteControl.pairing.copied" } else { "remoteControl.pairing.copy" }), .Plain, d.verified, .CopyLink { url: url.clone() })
+            if with_qr {
+                button(mut v, t, "qr", t.tr(if found is .Some(_) { "remoteAccess.address.hideQr" } else { "remoteAccess.address.showQr" }), .Plain, true, .Direct { msg: .ToggleQr { url: url.clone() } })
+            }
+        }
+        if with_qr && found is .Some(i) { qr_draw(mut v, "code", t.fill("remoteAccess.address.qrAlt", [("url", url.clone())]), d.qrs[i].1, MODULE) }
+    }
+}
+
+priv fn draw_addresses(d: Direct, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    heading(mut v, t, "head", t.tr("remoteAccess.sections.addresses.label"), "")
+    if d.meta_error is .Some(e) {
+        problem(mut v, t, "error", e.show(t))
+        return
+    }
+    let .Some(meta) = d.meta else {
+        words(mut v, t, "loading", t.tr("remoteAccess.addresses.loading"))
+        return
+    }
+    if !d.verified {
+        words(mut v, t, "loading", t.tr("remoteAccess.addresses.loading"))
+        return
+    }
+    let remote: Vec<u64> = []
+    if d.allow_external() {
+        for i in 0..meta.addresses.len() {
+            if meta.addresses[i].scope != "loopback" { remote.push(i) }
+        }
+    }
+    if meta.local_url is .None && remote.is_empty() {
+        words(mut v, t, "none", t.tr("remoteAccess.addresses.none"))
+        return
+    }
+    if meta.local_url is .Some(url) { draw_address(d, s, t, mut v, url, t.tr("remoteAccess.address.scope.loopback"), false) }
+    for n in 0..remote.len() {
+        if n > 0 && !d.show_other { break }
+        let a: view cn.client.settings.remote.NetworkAddress = meta.addresses[remote[n]]
+        let scope = t.tr(if a.scope == "external" { "remoteAccess.address.scope.network" } else { "remoteAccess.address.scope.internal" })
+        draw_address(d, s, t, mut v, a.remote_url, "${a.family} · $scope · ${a.ip}", true)
+    }
+    if remote.len() > 1 {
+        let name: str = if d.show_other { t.tr("remoteAccess.addresses.actions.hideOther").to_owned() } else { t.fill("remoteAccess.addresses.actions.showOther", [("count", "${remote.len() - 1}")]) }
+        v.row("more", ui.Box {}) { mut v => button(mut v, t, "button", name, .Plain, true, .Direct { msg: .ShowOther }) }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    section(mut v, t, "status") { mut v => draw_status(s, t, mut v) }
+    if !s.online { return }
+    if s.link is .Some(link) { section(mut v, t, "link") { mut v => draw_link(s, t, link, mut v) } }
+    let manageable = if s.status is .Some(x) { x.manageable } else { false }
+    if manageable && s.devices is .Some(devices) {
+        section(mut v, t, "devices") { mut v => draw_devices(s, cx, devices, mut v) }
+    } else if s.approval.pending is .Some(_) || s.approval.error is .Some(_) {
+        section(mut v, t, "approval") { mut v => draw_pending(s, t, mut v) }
+    }
+    let d: view Direct = s.direct
+    let open = d.disclosure ?? d.allow_external()
+    cn.theme.disclosure(mut v, t, "direct-title", t.tr("remoteAccess.direct.title"), open, .Direct { msg: .Toggle }) { mut _v => () }
+    if !open { return }
+    section(mut v, t, "listening") { mut v => draw_listening(d, t, mut v) }
+    section(mut v, t, "password") { mut v => draw_password(d, t, mut v) }
+    section(mut v, t, "addresses") { mut v => draw_addresses(d, s, t, mut v) }
+}

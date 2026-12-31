@@ -1,0 +1,225 @@
+/// Direct HTTPS access: listening mode, port, password user and addresses.
+namespace cn.app.settings.remote
+
+pub struct Direct {
+    pub meta: Option<cn.client.settings.remote.DirectAccessMeta> = .None
+    pub verified: bool = false
+    pub loading: bool = false
+    pub seq: u64 = 0
+    pub auth: Option<cn.client.settings.remote.AuthStatus> = .None
+    pub auth_error: Option<Text> = .None
+    pub meta_error: Option<Text> = .None
+    pub writing: bool = false
+    pub restarting: bool = false
+    /// Read again once the write in flight has settled.
+    pub pending: bool = false
+    /// The saved mode, which the running one follows only after a restart.
+    pub saved_mode: Option<cn.client.settings.remote.ListeningMode> = .None
+    pub confirm_mode: Option<cn.client.settings.remote.ListeningMode> = .None
+    pub mode_error: Option<Text> = .None
+    pub port: str = ""
+    pub disclosure: Option<bool> = .None
+    pub show_other: bool = false
+    /// The addresses whose QR code is shown.
+    pub qrs: Vec<(str, Qr)> = []
+}
+
+pub enum DirectMsg {
+    Toggle
+    Refresh
+    AskMode { mode: cn.client.settings.remote.ListeningMode }
+    CancelMode
+    ApplyMode
+    Port { text: str }
+    SavePort
+    Restart
+    ShowOther
+    ToggleQr { url: str }
+    Read { seq: u64, meta: std.Result<cn.client.settings.remote.DirectAccessMeta, Text>, auth: std.Result<cn.client.settings.remote.AuthStatus, Text> }
+    Saved { setting: cn.client.settings.remote.DirectSetting, result: std.Result<Option<str>, Text> }
+    Restarted { error: Option<Text> }
+}
+
+pub enum DirectJob {
+    Read { seq: u64 }
+    Set { setting: cn.client.settings.remote.DirectSetting }
+    Restart
+}
+
+priv fn port_text(port: Option<u16>) -> str { if port is .Some(p) { "$p" } else { "" } }
+
+pub fn Direct.allow_external(d: Direct) -> bool {
+    if d.meta is .Some(m) { m.listening_mode == .All } else { false }
+}
+
+/// The mode the switch shows: the running one when the host locks it, else the saved one.
+pub fn Direct.shown_mode(d: Direct) -> Option<cn.client.settings.remote.ListeningMode> {
+    let .Some(m) = d.meta else { return .None }
+    if m.listening_locked { .Some(m.listening_mode) } else { d.saved_mode }
+}
+
+pub fn Direct.restart_needed(d: Direct) -> bool {
+    let .Some(m) = d.meta else { return false }
+    let port = m.saved_https_port is .Some(p) && m.https_port != .Some(p)
+    let mode = d.shown_mode() is .Some(x) && x != m.listening_mode
+    d.verified && (port || mode)
+}
+
+/// The first address beyond this computer, while the server listens on them.
+pub fn Direct.recommended_origin(d: Direct) -> Option<str> {
+    if !d.verified || !d.allow_external() { return .None }
+    let .Some(m) = d.meta else { return .None }
+    let .Some(i) = cn.client.settings.remote.recommended_address(m.addresses) else { return .None }
+    .Some(m.addresses[i].remote_url.clone())
+}
+
+/// A write may start: the settings shown are the server's and nothing else is running.
+pub fn Direct.settable(d: Direct) -> bool {
+    if d.writing || d.restarting || d.loading || !d.verified { return false }
+    let .Some(m) = d.meta else { return false }
+    !m.listening_locked && m.saved_listening_mode is .Some(_)
+}
+
+pub fn Direct.disconnect(mut d: Direct) {
+    d.loading = false
+    d.writing = false
+    d.restarting = false
+    d.pending = false
+    d.verified = false
+    d.confirm_mode = .None
+    d.auth = .None
+}
+
+pub fn refresh_direct(mut d: Direct, epoch: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if d.loading || d.writing || d.restarting {
+        d.pending = true
+        return
+    }
+    d.pending = false
+    d.confirm_mode = .None
+    d.meta_error = .None
+    d.loading = true
+    d.seq += 1
+    fx.run(.Direct { epoch, job: .Read { seq: d.seq } })
+}
+
+priv fn set(mut d: Direct, epoch: u64, setting: cn.client.settings.remote.DirectSetting, mut fx: cn.app.Fx<Msg, Job>) {
+    if !d.settable() { return }
+    d.confirm_mode = .None
+    d.mode_error = .None
+    d.writing = true
+    fx.run(.Direct { epoch, job: .Set { setting } })
+}
+
+priv fn apply_meta(mut d: Direct, move meta: cn.client.settings.remote.DirectAccessMeta) {
+    if meta.saved_listening_mode is .Some(mode) {
+        d.saved_mode = .Some(mode)
+    } else if !meta.listening_config_unavailable() {
+        d.saved_mode = .None
+    }
+    d.qrs.retain { q => meta.addresses.find_index({ a => a.scope != "loopback" && a.remote_url == q.0 }) is .Some(_) }
+    let shown: Option<u16> = if d.meta is .Some(m) { m.saved_https_port } else { .None }
+    if meta.listening_config_unavailable() {
+        // An unreadable config keeps the last saved port and the draft.
+        meta.saved_https_port = shown
+    } else if shown != meta.saved_https_port && d.port == port_text(shown) {
+        d.port = port_text(meta.saved_https_port)
+    }
+    d.meta = .Some(meta)
+    d.verified = true
+    d.meta_error = .None
+}
+
+pub fn update_direct(mut d: Direct, epoch: u64, move msg: DirectMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => d.disclosure = .Some(!(d.disclosure ?? d.allow_external()))
+        .Refresh => refresh_direct(mut d, epoch, mut fx)
+        .AskMode { mode } => if d.settable() {
+            d.disclosure = .Some(true)
+            d.mode_error = .None
+            d.confirm_mode = .Some(mode)
+        }
+        .CancelMode => d.confirm_mode = .None
+        .ApplyMode => if d.confirm_mode is .Some(mode) { set(mut d, epoch, .Listening(mode), mut fx) }
+        .Port { text } => {
+            d.port = text
+            d.mode_error = .None
+        }
+        .SavePort => {
+            let saved: Option<u16> = if d.meta is .Some(m) { m.saved_https_port } else { .None }
+            match cn.client.settings.remote.parse_https_port(d.port) {
+                .Some(port) => if port != saved { set(mut d, epoch, .HttpsPort(port), mut fx) }
+                .None => d.mode_error = .Some(.Key("remoteAccess.port.invalid"))
+            }
+        }
+        .Restart => if d.verified && !d.writing && !d.restarting {
+            d.mode_error = .None
+            d.restarting = true
+            fx.run(.Direct { epoch, job: .Restart })
+        }
+        .ShowOther => d.show_other = !d.show_other
+        .ToggleQr { url } => {
+            if d.qrs.find_index({ q => q.0 == url }) is .Some(_) {
+                d.qrs.retain { q => q.0 != url }
+            } else if qr_encode(url) is .Some(qr) {
+                d.qrs.push((url, qr))
+            }
+        }
+        .Read { seq, meta, auth } => {
+            if seq != d.seq || !d.loading { return }
+            d.loading = false
+            match move meta {
+                .Ok(m) => apply_meta(mut d, move m)
+                .Err(e) => {
+                    d.verified = false
+                    d.confirm_mode = .None
+                    d.meta_error = .Some(e)
+                }
+            }
+            match move auth {
+                .Ok(a) => {
+                    d.auth = .Some(a)
+                    d.auth_error = .None
+                }
+                .Err(e) => {
+                    d.auth = .None
+                    d.auth_error = .Some(e)
+                }
+            }
+            if d.pending { refresh_direct(mut d, epoch, mut fx) }
+        }
+        .Saved { setting, result } => {
+            d.writing = false
+            match move result {
+                .Ok(warning) => {
+                    match setting {
+                        .Listening(mode) => {
+                            if std.mem.replace(mut d.meta, .None) is .Some(m) {
+                                let next = m
+                                next.saved_listening_mode = .Some(mode)
+                                d.meta = .Some(next)
+                            }
+                            d.saved_mode = .Some(mode)
+                        }
+                        .HttpsPort(port) => {
+                            d.port = port_text(port)
+                            if std.mem.replace(mut d.meta, .None) is .Some(m) {
+                                let next = m
+                                next.saved_https_port = port
+                                d.meta = .Some(next)
+                            }
+                        }
+                    }
+                    d.mode_error = if warning is .Some(w) { .Some(.Raw(w.clone())) } else { .None }
+                }
+                .Err(e) => d.mode_error = .Some(e)
+            }
+            if d.pending { refresh_direct(mut d, epoch, mut fx) }
+        }
+        .Restarted { error } => {
+            d.restarting = false
+            d.mode_error = error
+            refresh_direct(mut d, epoch, mut fx)
+        }
+    }
+}

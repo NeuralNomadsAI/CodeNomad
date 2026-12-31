@@ -1,0 +1,565 @@
+/// Settings > Remote Access: the tunnel, paired devices and Direct HTTPS of the server.
+namespace cn.app.settings.remote
+
+const STATE_ERROR: str = "remoteControl.state.error"
+
+/// A message of ours, or the server's own words.
+pub enum Text { Key(str), Raw(str) }
+
+pub fn Text.show(x: Text, t: cn.theme.Theme) -> str {
+    match x { .Key(k) => t.tr(k).to_owned(), .Raw(m) => m.clone() }
+}
+
+pub fn Text.copy_of(x: Text) -> Text {
+    match x { .Key(k) => .Key(k.clone()), .Raw(m) => .Raw(m.clone()) }
+}
+
+pub fn Text.of(e: cn.client.settings.remote.RemoteError, fallback: str) -> Text {
+    match e { .Server(m) => .Raw(m.clone()), _ => .Key(fallback.clone()) }
+}
+
+priv fn Text.is_raw(x: Text) -> bool { x is .Raw(_) }
+
+/// A change whose effect the next read must show.
+pub enum Mutation { Start, Stop, Previews(bool), Pair, Revoke(str), Rename(str, str) }
+
+priv fn Mutation.copy_of(m: Mutation) -> Mutation {
+    match m {
+        .Start => .Start
+        .Stop => .Stop
+        .Previews(on) => .Previews(on)
+        .Pair => .Pair
+        .Revoke(id) => .Revoke(id.clone())
+        .Rename(id, name) => .Rename(id.clone(), name.clone())
+    }
+}
+
+priv fn Mutation.confirmed(m: Mutation, status: cn.client.settings.remote.Status, devices: Option<Vec<cn.client.settings.remote.Device>>, failed: bool) -> bool {
+    match m {
+        .Start => status.enabled
+        .Stop => !status.enabled && !status.starts_on_launch
+        .Previews(on) => status.previews == on
+        .Pair => false
+        .Revoke(id) => {
+            let .Some(list) = devices else { return false }
+            !failed && list.find_index({ d => d.id == id }) is .None
+        }
+        .Rename(id, name) => {
+            let .Some(list) = devices else { return false }
+            !failed && list.find_index({ d => d.id == id && d.name == name }) is .Some(_)
+        }
+    }
+}
+
+pub struct Link {
+    pub pairing: cn.client.settings.remote.Pairing
+    pub direct: bool
+    pub qr: Option<Qr>
+}
+
+pub struct State {
+    /// Bumped when the connection changes: older answers are dropped.
+    pub epoch: u64 = 0
+    pub online: bool = false
+    pub conn: u64 = 0
+    pub status: Option<cn.client.settings.remote.Status> = .None
+    /// `.None` while unknown, or for a server without a registry.
+    pub devices: Option<Vec<cn.client.settings.remote.Device>> = .None
+    pub verified: bool = false
+    pub devices_verified: bool = false
+    pub needs_read: bool = false
+    pub seq: u64 = 0
+    pub reading: bool = false
+    /// The read in flight was asked by the user: a server's message is dropped once it settles.
+    pub explicit: bool = false
+    pub writing: bool = false
+    pub starting: bool = false
+    /// Names the running Start, so Stop can cancel it.
+    pub start_id: str = ""
+    pub unconfirmed: Option<Mutation> = .None
+    pub error: Option<Text> = .None
+    pub mutation_error: Option<(Mutation, Text)> = .None
+    pub link: Option<Link> = .None
+    /// The receipt of a completed Start, shown once a read agrees with it.
+    pub started: Option<(cn.client.settings.remote.StartResponse, u64)> = .None
+    pub errors: u32 = 0
+    pub armed: bool = false
+    /// The page is on screen: only then does it reread on a timer.
+    pub shown: bool = false
+    pub poll_gen: u64 = 0
+    pub link_gen: u64 = 0
+    /// The device being renamed and the name typed.
+    pub rename: Option<(str, str)> = .None
+    pub direct_origin: Option<str> = .None
+    pub copied: Option<str> = .None
+    pub approval: Approval = Approval {}
+    pub direct: Direct = Direct {}
+}
+
+pub struct Snapshot {
+    pub status: cn.client.settings.remote.Status
+    pub devices: Option<Vec<cn.client.settings.remote.Device>>
+    pub devices_error: Option<Text>
+}
+
+pub enum Reply {
+    Read { seq: u64, result: std.Result<Snapshot, Text> }
+    StartId { id: str }
+    Started { id: str, result: std.Result<cn.client.settings.remote.StartResponse, Text>, ttl_ms: u64 }
+    Status { result: std.Result<cn.client.settings.remote.Status, Text> }
+    Paired { result: std.Result<cn.client.settings.remote.Pairing, Text>, direct: bool, ttl_ms: u64 }
+    /// A revoke or a rename, with the read that follows it.
+    Device { error: Option<Text>, result: std.Result<Snapshot, Text> }
+    Direct { msg: DirectMsg }
+    Approval { msg: ApprovalMsg }
+}
+
+pub enum Msg {
+    Refresh
+    Start
+    Stop
+    TogglePreviews
+    NewLink
+    NewDirectLink
+    Origin { origin: str }
+    Revoke { id: str }
+    BeginRename { id: str }
+    RenameText { text: str }
+    SaveRename
+    CancelRename
+    CopyLink { url: str }
+    OpenLink { url: str }
+    Leave
+    Poll { gen: u64 }
+    Expire { gen: u64 }
+    Got { epoch: u64, reply: Reply }
+    Direct { msg: DirectMsg }
+    Approval { msg: ApprovalMsg }
+}
+
+pub enum Write {
+    Stop
+    Cancel(str)
+    Previews(bool)
+    Pair { direct: bool, origin: str }
+    Revoke(str)
+    Rename(str, str)
+}
+
+pub enum Job {
+    Read { epoch: u64, seq: u64 }
+    Start { epoch: u64 }
+    Write { epoch: u64, write: Write }
+    Direct { epoch: u64, job: DirectJob }
+    Approval { epoch: u64, job: ApprovalJob }
+}
+
+pub fn can_stop(s: cn.client.settings.remote.Status) -> bool {
+    s.manageable && !s.disabled_by_administrator && (s.enabled || (s.starts_on_launch && s.state == .Error))
+}
+
+/// The buttons that change something can be pressed.
+pub fn State.ready(s: State) -> bool {
+    s.online && !s.reading && !s.writing && !s.starting && s.verified && !s.needs_read
+}
+
+/// The origin a new direct link is made for: the chosen one, else the recommended address, else the first.
+pub fn State.selected_origin(s: State) -> Option<str> {
+    let .Some(status) = s.status else { return .None }
+    if s.direct_origin is .Some(o) { return .Some(o.clone()) }
+    if s.direct.recommended_origin() is .Some(o) && status.direct_origins.find_index({ x => x == o }) is .Some(_) {
+        return .Some(o)
+    }
+    if status.direct_origins.is_empty() { .None } else { .Some(status.direct_origins[0].clone()) }
+}
+
+priv fn State.unverify(mut s: State) {
+    s.verified = false
+    s.devices_verified = false
+    s.needs_read = true
+}
+
+priv fn State.count_error(mut s: State) { if s.errors < 1000 { s.errors += 1 } }
+
+priv fn State.clear_link(mut s: State) {
+    s.link = .None
+    s.copied = .None
+    s.link_gen += 1
+}
+
+priv fn State.trust(mut s: State) {
+    s.errors = 0
+    s.needs_read = false
+    s.verified = true
+    s.error = .None
+}
+
+priv fn read(mut s: State, explicit: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.online || s.reading || s.writing { return }
+    s.seq += 1
+    s.reading = true
+    s.explicit = explicit
+    if explicit { s.errors = 0 }
+    s.armed = false
+    s.poll_gen += 1
+    fx.run(.Read { epoch: s.epoch, seq: s.seq })
+}
+
+/// Rereads while something can change by itself: a connecting tunnel, a live one, an unredeemed link.
+priv fn schedule(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let connecting = s.starting || (if s.status is .Some(x) { x.state.is_connecting() } else { false })
+    let enabled = if s.status is .Some(x) { x.enabled } else { false }
+    let waiting = if s.link is .Some(l) { l.pairing.id is .Some(_) } else { false }
+    if !s.shown || (!connecting && !enabled && !waiting) {
+        s.armed = false
+        if s.shown { s.errors = 0 }
+        s.poll_gen += 1
+        return
+    }
+    if s.armed || s.reading || s.writing { return }
+    let delay = 3000i64 << std.num.min<u32>(s.errors, 4).to_i64()
+    if !connecting && delay < 15000 { delay = 15000 }
+    s.armed = true
+    s.poll_gen += 1
+    fx.after(delay, .Poll { gen: s.poll_gen })
+}
+
+priv fn set_link(mut s: State, move pairing: cn.client.settings.remote.Pairing, direct: bool, ttl_ms: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    s.clear_link()
+    if ttl_ms == 0 {
+        s.error = .Some(.Key(STATE_ERROR))
+        return
+    }
+    let qr = qr_encode(pairing.url)
+    s.link = .Some(Link { pairing, direct, qr })
+    fx.after(ttl_ms.to_i64(), .Expire { gen: s.link_gen })
+}
+
+priv fn publish(mut s: State, move status: cn.client.settings.remote.Status, move devices: Option<Vec<cn.client.settings.remote.Device>>) {
+    let replaced = if s.link is .Some(l) {
+        if l.direct {
+            status.tunnel_pairing_id is .Some(_) || l.pairing.id != status.direct_pairing_id
+        } else {
+            !status.enabled || status.direct_pairing_id is .Some(_) || l.pairing.id != status.tunnel_pairing_id
+        }
+    } else {
+        false
+    }
+    if !status.manageable || status.disabled_by_administrator || replaced { s.clear_link() }
+    if s.direct_origin is .Some(o) && status.direct_origins.find_index({ x => x == o }) is .None { s.direct_origin = .None }
+    if s.rename is .Some((id, _)) {
+        let kept = if devices is .Some(list) { list.find_index({ d => d.id == id && !d.revocation_pending }) is .Some(_) } else { false }
+        if !status.manageable || !kept { s.rename = .None }
+    }
+    s.status = .Some(status)
+    s.devices = devices
+}
+
+/// Judges the pending write and any earlier error against a complete read.
+priv fn confirm_write(mut s: State, status: cn.client.settings.remote.Status, devices: Option<Vec<cn.client.settings.remote.Device>>, move devices_error: Option<Text>) {
+    let failed = devices_error is .Some(_)
+    if std.mem.replace(mut s.unconfirmed, .None) is .Some(m) {
+        if m.confirmed(status, devices, failed) {
+            if m is .Rename(id, _) && s.rename is .Some((edited, _)) && edited == id { s.rename = .None }
+        } else if s.mutation_error is .None {
+            s.mutation_error = .Some((m.copy_of(), .Key(STATE_ERROR)))
+        }
+    }
+    // A server's own message stays until the user asks for a refresh.
+    let drop = if s.mutation_error is .Some((m, e)) {
+        (s.explicit || !e.is_raw()) && (m.confirmed(status, devices, failed) || (s.explicit && !failed && m is .Rename(_, _)))
+    } else {
+        false
+    }
+    if drop { s.mutation_error = .None }
+    s.explicit = false
+    let kept: Option<Text> = if s.mutation_error is .Some((_, e)) { .Some(e.copy_of()) } else { .None }
+    s.error = if kept is .Some(e) && e.is_raw() {
+        kept
+    } else if devices_error is .Some(e) {
+        .Some(e.copy_of())
+    } else {
+        kept
+    }
+}
+
+priv fn settle_read(mut s: State, move read: Snapshot, mut fx: cn.app.Fx<Msg, Job>) {
+    s.errors = 0
+    let Snapshot { status, devices: fresh, devices_error } = move read
+    let devices: Option<Vec<cn.client.settings.remote.Device>> = if !status.manageable {
+        .None
+    } else if devices_error is .Some(_) {
+        if s.devices_verified { std.mem.replace(mut s.devices, .None) } else { .None }
+    } else {
+        fresh
+    }
+    s.devices_verified = !status.manageable || (devices_error is .None && devices is .Some(_))
+    s.needs_read = (if s.unconfirmed is .Some(m) { m is .Revoke(_) || m is .Rename(_, _) } else { false })
+        && (devices_error is .Some(_) || devices is .None)
+    s.verified = !s.needs_read
+    if s.needs_read {
+        // The device list needed to confirm the write is still missing.
+        let kept: Option<Text> = if s.mutation_error is .Some((_, e)) { .Some(e.copy_of()) } else { .None }
+        s.error = if kept is .Some(e) && e.is_raw() {
+            kept
+        } else if devices_error is .Some(e) {
+            .Some(e.copy_of())
+        } else if kept is .Some(_) {
+            kept
+        } else {
+            .Some(.Key(STATE_ERROR))
+        }
+    } else {
+        confirm_write(mut s, status, devices, devices_error)
+    }
+    publish(mut s, move status, move devices)
+    if std.mem.replace(mut s.started, .None) is .Some((started, ttl_ms)) {
+        let cn.client.settings.remote.StartResponse { status: receipt, pairing } = move started
+        let agrees = if s.status is .Some(x) {
+            x.manageable && !x.disabled_by_administrator && x.enabled && x.remote_url == receipt.remote_url && pairing.id == x.tunnel_pairing_id
+        } else {
+            false
+        }
+        if agrees { set_link(mut s, move pairing, false, ttl_ms, mut fx) }
+    }
+}
+
+priv fn settle_failed_read(mut s: State, move e: Text) {
+    s.started = .None
+    s.unverify()
+    s.count_error()
+    let kept: Option<Text> = if s.mutation_error is .Some((_, m)) { .Some(m.copy_of()) } else { .None }
+    s.error = if kept is .Some(m) && m.is_raw() { kept } else { .Some(e) }
+}
+
+priv fn failed_write(mut s: State, move e: Text, move what: Option<Mutation>, mut fx: cn.app.Fx<Msg, Job>) {
+    s.count_error()
+    if what is .Some(m) { s.mutation_error = .Some((m.copy_of(), e.copy_of())) }
+    s.error = .Some(e)
+    read(mut s, false, mut fx)
+}
+
+priv fn apply(mut s: State, _cx: cn.app.Cx, move reply: Reply, mut fx: cn.app.Fx<Msg, Job>) {
+    match move reply {
+        .Read { seq, result } => {
+            if seq != s.seq || !s.reading { return }
+            s.reading = false
+            match move result {
+                .Ok(snapshot) => settle_read(mut s, move snapshot, mut fx)
+                .Err(e) => settle_failed_read(mut s, move e)
+            }
+        }
+        .StartId { id } => if s.starting { s.start_id = id }
+        .Started { id, result, ttl_ms } => {
+            if !s.starting || id != s.start_id { return }
+            s.starting = false
+            s.start_id = ""
+            // It supersedes any read begun while the tunnel was connecting.
+            s.reading = false
+            match move result {
+                .Ok(started) => {
+                    s.unconfirmed = .None
+                    s.mutation_error = .None
+                    s.errors = 0
+                    s.started = .Some((started, ttl_ms))
+                    read(mut s, false, mut fx)
+                }
+                .Err(e) => {
+                    s.unconfirmed = .Some(.Start)
+                    failed_write(mut s, move e, .Some(.Start), mut fx)
+                }
+            }
+        }
+        .Status { result } => {
+            s.writing = false
+            match move result {
+                .Ok(status) => {
+                    let stopped = if std.mem.replace(mut s.unconfirmed, .None) is .Some(m) { m is .Stop } else { false }
+                    s.mutation_error = .None
+                    s.trust()
+                    if stopped && (if s.link is .Some(l) { !l.direct } else { false }) { s.clear_link() }
+                    let devices: Option<Vec<cn.client.settings.remote.Device>> = if status.manageable {
+                        std.mem.replace(mut s.devices, .None)
+                    } else {
+                        s.devices_verified = true
+                        .None
+                    }
+                    publish(mut s, move status, move devices)
+                }
+                .Err(e) => {
+                    let what: Option<Mutation> = if s.unconfirmed is .Some(m) { .Some(m.copy_of()) } else { .None }
+                    failed_write(mut s, move e, move what, mut fx)
+                }
+            }
+        }
+        .Paired { result, direct, ttl_ms } => {
+            s.writing = false
+            match move result {
+                .Ok(pairing) => {
+                    s.unconfirmed = .None
+                    s.mutation_error = .None
+                    s.trust()
+                    set_link(mut s, move pairing, direct, ttl_ms, mut fx)
+                }
+                .Err(e) => {
+                    s.unconfirmed = .None
+                    failed_write(mut s, move e, .Some(.Pair), mut fx)
+                }
+            }
+        }
+        .Direct { msg } => update_direct(mut s.direct, s.epoch, move msg, mut fx)
+        .Approval { msg } => update_approval(mut s.approval, s.epoch, move msg, mut fx)
+        .Device { error, result } => {
+            s.writing = false
+            if error is .Some(e) && s.unconfirmed is .Some(m) { s.mutation_error = .Some((m.copy_of(), e.copy_of())) }
+            match move result {
+                .Ok(snapshot) => settle_read(mut s, move snapshot, mut fx)
+                .Err(e) => settle_failed_read(mut s, move e)
+            }
+        }
+    }
+}
+
+priv fn write(mut s: State, move what: Mutation, move write: Write, mut fx: cn.app.Fx<Msg, Job>) {
+    s.writing = true
+    s.unconfirmed = .Some(what)
+    s.mutation_error = .None
+    s.error = .None
+    s.armed = false
+    s.poll_gen += 1
+    fx.run(.Write { epoch: s.epoch, write })
+}
+
+priv fn manageable(s: State) -> bool {
+    if s.status is .Some(x) { x.manageable && !x.disabled_by_administrator } else { false }
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => {
+            read(mut s, true, mut fx)
+            read_approval(mut s, mut fx)
+        }
+        .Start => if s.ready() && manageable(s) && (if s.status is .Some(x) { x.can_manage_tunnel() && !x.enabled } else { false }) {
+            s.starting = true
+            s.start_id = ""
+            s.mutation_error = .None
+            s.error = .None
+            s.errors = 0
+            fx.run(.Start { epoch: s.epoch })
+        }
+        .Stop => {
+            if s.starting {
+                if s.start_id.is_empty() { return }
+                let id = std.mem.replace(mut s.start_id, "")
+                s.starting = false
+                s.reading = false
+                write(mut s, .Stop, .Cancel(id), mut fx)
+            } else if s.ready() && (if s.status is .Some(x) { x.can_manage_tunnel() && can_stop(x) } else { false }) {
+                write(mut s, .Stop, .Stop, mut fx)
+            }
+        }
+        .TogglePreviews => if s.ready() && manageable(s) && s.status is .Some(x) {
+            let on = !x.previews
+            write(mut s, .Previews(on), .Previews(on), mut fx)
+        }
+        .NewLink => if s.ready() && manageable(s) && s.status is .Some(x) && x.enabled && x.state == .Connected && x.remote_url is .Some(url) {
+            let origin = url.clone()
+            s.clear_link()
+            write(mut s, .Pair, .Pair { direct: false, origin }, mut fx)
+        }
+        .NewDirectLink => if s.ready() && manageable(s) && s.selected_origin() is .Some(origin) {
+            s.clear_link()
+            write(mut s, .Pair, .Pair { direct: true, origin }, mut fx)
+        }
+        .Origin { origin } => if s.ready() && s.status is .Some(x) && x.direct_origins.find_index({ o => o == origin }) is .Some(_) {
+            s.direct_origin = .Some(origin)
+        }
+        .Revoke { id } => if s.ready() && s.devices_verified && manageable(s) && has_device(s, id) {
+            write(mut s, .Revoke(id.clone()), .Revoke(id), mut fx)
+        }
+        .BeginRename { id } => if s.devices is .Some(list) && list.find_index({ d => d.id == id }) is .Some(i) {
+            s.rename = .Some((id, list[i].name.clone()))
+        }
+        .RenameText { text } => if s.rename is .Some((id, _)) { s.rename = .Some((id.clone(), text)) }
+        .SaveRename => if s.rename is .Some((id, name)) && s.ready() && s.devices_verified && has_device(s, id) {
+            let clean: str = name.trim().clone()
+            if !clean.is_empty() { write(mut s, .Rename(id.clone(), clean.clone()), .Rename(id.clone(), clean), mut fx) }
+        }
+        .CancelRename => {
+            if s.rename is .Some((id, _)) && s.mutation_error is .Some((.Rename(failed, _), _)) && failed == id {
+                s.mutation_error = .None
+                s.error = .None
+            }
+            s.rename = .None
+        }
+        .CopyLink { url } => {
+            s.copied = .Some(url.clone())
+            fx.act(.CopyText { text: url })
+        }
+        .OpenLink { url } => fx.act(.OpenUrl { url })
+        .Leave => s.shown = false
+        .Poll { gen } => {
+            if gen != s.poll_gen { return }
+            s.armed = false
+            // Left for later while a name is being edited.
+            if s.rename is .None { read(mut s, false, mut fx) }
+        }
+        .Expire { gen } => if gen == s.link_gen { s.clear_link() }
+        .Got { epoch, reply } => if epoch == s.epoch { apply(mut s, cx, move reply, mut fx) }
+        .Direct { msg } => update_direct(mut s.direct, s.epoch, move msg, mut fx)
+        .Approval { msg } => update_approval(mut s.approval, s.epoch, move msg, mut fx)
+    }
+    schedule(mut s, mut fx)
+}
+
+priv fn has_device(s: State, id: str) -> bool {
+    if s.devices is .Some(list) { list.find_index({ d => d.id == id && !d.revocation_pending }) is .Some(_) } else { false }
+}
+
+priv fn read_approval(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.online { reread_approval(mut s.approval, s.epoch, mut fx) }
+}
+
+/// The connection changed: keeps the cards, but nothing on them is acted on until read again.
+priv fn disconnect(mut s: State) {
+    s.epoch += 1
+    s.reading = false
+    s.writing = false
+    s.starting = false
+    s.start_id = ""
+    s.started = .None
+    s.armed = false
+    s.poll_gen += 1
+    s.errors = 0
+    s.devices = .None
+    s.unverify()
+    s.clear_link()
+    s.approval = Approval {}
+    s.direct.disconnect()
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        // Also told each time the page comes back on screen: the same connection keeps its link and drafts.
+        .Online => {
+            s.shown = true
+            let conn: u64 = if cx.backend is .Some(b) { b.conn } else { 0 }
+            if !s.online || conn != s.conn { disconnect(mut s) }
+            s.conn = conn
+            s.online = true
+            read(mut s, false, mut fx)
+            read_approval(mut s, mut fx)
+            refresh_direct(mut s.direct, s.epoch, mut fx)
+        }
+        .Offline => {
+            s.online = false
+            disconnect(mut s)
+            s.error = .Some(.Key("rune.connect_error"))
+        }
+        .Server { topic, .. } => if topic == "remoteControl.deviceRequestsChanged" { read_approval(mut s, mut fx) }
+        _ => ()
+    }
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}

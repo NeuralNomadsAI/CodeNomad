@@ -1,0 +1,146 @@
+/// The requests of Settings > Remote Access, on a worker thread.
+namespace cn.app.settings.remote
+
+const PAIRING_HEADER_BYTES: u64 = 16
+
+priv fn failure(e: cn.client.settings.remote.RemoteError) -> Text { Text.of(e, STATE_ERROR) }
+
+priv fn snapshot(b: cn.client.Backend) -> std.Result<Snapshot, Text> needs { cn.client.Api } {
+    let read = try cn.client.settings.remote.status(b)
+    let status: cn.client.settings.remote.Status = match move read {
+        .Ok(s) => s
+        .Err(e) => return .Err(failure(e))
+    }
+    let devices: Option<Vec<cn.client.settings.remote.Device>> = .None
+    let devices_error: Option<Text> = .None
+    if status.manageable {
+        let listed = try cn.client.settings.remote.devices(b)
+        match move listed {
+            .Ok(list) => devices = list
+            .Err(e) => devices_error = .Some(failure(e))
+        }
+    }
+    .Ok(Snapshot { status, devices, devices_error })
+}
+
+priv fn ttl(p: cn.client.settings.remote.Pairing) -> u64 needs { std.sys.Clock } { p.remaining_ms(std.sys.Clock.wall()) }
+
+/// A version 4 UUID, which names a Start so it can be cancelled.
+priv fn request_id() -> str needs { std.sys.Random } {
+    let made = try cn.client.random_hex(PAIRING_HEADER_BYTES)
+    let h: str = if made is .Ok(x) { x.clone() } else { "0" }
+    if h.len() < 32 { return h }
+    "${h[0..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}"
+}
+
+priv fn status_reply(move done: std.Result<cn.client.settings.remote.Status, cn.client.settings.remote.RemoteError>) -> Reply {
+    match move done {
+        .Ok(s) => .Status { result: .Ok(s) }
+        .Err(e) => .Status { result: .Err(failure(e)) }
+    }
+}
+
+priv fn run_write(b: cn.client.Backend, move write: Write) -> Reply needs { cn.client.Api, std.sys.Clock } {
+    match move write {
+        .Stop => status_reply(try cn.client.settings.remote.stop(b))
+        .Cancel(id) => status_reply(try cn.client.settings.remote.cancel_start(b, id))
+        .Previews(on) => status_reply(try cn.client.settings.remote.set_previews(b, on))
+        .Pair { direct, origin } => {
+            let asked: Option<str> = if direct { .Some(origin.clone()) } else { .None }
+            let done = try cn.client.settings.remote.pairing(b, asked, origin)
+            match move done {
+                .Ok(p) => {
+                    let ttl_ms = ttl(p)
+                    .Paired { result: .Ok(p), direct, ttl_ms }
+                }
+                .Err(e) => .Paired { result: .Err(failure(e)), direct, ttl_ms: 0 }
+            }
+        }
+        .Revoke(id) => {
+            let done = try cn.client.settings.remote.revoke(b, id)
+            let error: Option<Text> = match move done {
+                .Ok(_) => .None
+                .Err(e) => .Some(failure(e))
+            }
+            .Device { error, result: snapshot(b) }
+        }
+        .Rename(id, name) => {
+            let done = try cn.client.settings.remote.rename_device(b, id, name)
+            let error: Option<Text> = match move done {
+                .Ok(_) => .None
+                .Err(e) => .Some(failure(e))
+            }
+            .Device { error, result: snapshot(b) }
+        }
+    }
+}
+
+priv fn read_direct(b: cn.client.Backend, seq: u64) -> DirectMsg needs { cn.client.Api } {
+    let read = try cn.client.settings.remote.direct_access_meta(b)
+    let meta: std.Result<cn.client.settings.remote.DirectAccessMeta, Text> = match move read {
+        .Ok(m) => .Ok(m)
+        .Err(e) => .Err(Text.of(e, "rune.connect_error"))
+    }
+    let asked = try cn.client.settings.remote.auth_status(b)
+    let auth: std.Result<cn.client.settings.remote.AuthStatus, Text> = match move asked {
+        .Ok(a) => .Ok(a)
+        .Err(e) => .Err(Text.of(e, "remoteAccess.authStatus.unavailable"))
+    }
+    .Read { seq, meta, auth }
+}
+
+/// Restarts the server and waits for the new one: the old one answers until its work is done.
+priv fn restart(b: cn.client.Backend) -> Option<Text> needs { cn.client.Api, std.sys.Clock } {
+    let asked = try cn.client.settings.server_admin.restart_with_start_id(b, true)
+    let before: Option<str> = match move asked {
+        .Ok(x) => x
+        .Err(e) => return .Some(if e is .Server(m) { .Raw(m.clone()) } else { .Key("settings.info.actions.failed") })
+    }
+    let waited = try cn.client.settings.server_admin.wait_for_restart(b, before, 2000, 120000)
+    match move waited {
+        .Ok(_) => .None
+        // Silent for good is also what a new HTTPS port does to a client of the old one.
+        .Err(t) => .Some(.Key(if t.lost { "remoteBrowse.unreachable" } else { "settings.info.actions.failed" }))
+    }
+}
+
+priv fn direct_work(move job: DirectJob, b: cn.client.Backend) -> DirectMsg needs { cn.client.Api, std.sys.Clock } {
+    match move job {
+        .Read { seq } => read_direct(b, seq)
+        .Set { setting } => {
+            let done = try cn.client.settings.remote.set_direct_setting(b, setting)
+            match move done {
+                .Ok(warning) => .Saved { setting, result: .Ok(warning) }
+                .Err(e) => .Saved { setting, result: .Err(Text.of(e, "settings.preferenceSaveFailed")) }
+            }
+        }
+        .Restart => .Restarted { error: restart(b) }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    match move job {
+        .Read { epoch, seq } => tell(.Got { epoch, reply: .Read { seq, result: snapshot(b) } })
+        .Start { epoch } => {
+            let id = request_id()
+            tell(.Got { epoch, reply: .StartId { id: id.clone() } })
+            let done = try cn.client.settings.remote.start(b, id)
+            match move done {
+                .Ok(started) => {
+                    let ttl_ms = ttl(started.pairing)
+                    tell(.Got { epoch, reply: .Started { id, result: .Ok(started), ttl_ms } })
+                }
+                .Err(e) => tell(.Got { epoch, reply: .Started { id, result: .Err(failure(e)), ttl_ms: 0 } })
+            }
+        }
+        .Write { epoch, write } => tell(.Got { epoch, reply: run_write(b, move write) })
+        .Direct { epoch, job } => {
+            let msg = direct_work(move job, b)
+            tell(.Got { epoch, reply: .Direct { msg } })
+        }
+        .Approval { epoch, job } => {
+            let msg = approval_work(move job, b)
+            tell(.Got { epoch, reply: .Approval { msg } })
+        }
+    }
+}

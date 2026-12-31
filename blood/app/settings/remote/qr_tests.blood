@@ -1,0 +1,30 @@
+namespace cn.app.settings.remote
+
+priv fn checksum(q: Qr) -> u64 {
+    let h = 0u64
+    for m in q.modules { h = (h * 31 + (if m { 1u64 } else { 0u64 })) % 1000000007 }
+    h
+}
+
+// Sides and checksums printed by the Rust encoder for the same links: module for module the same.
+test "the QR code matches the Rust encoder from version 2 to the long fallback" {
+    let tail = ""
+    for _ in 0..190 { tail = "${tail}A" }
+    let table = [
+        ("https://cn.test/p", 25u64, 135878839u64),
+        ("https://codenomad-a1b2c3d4.opentunnel.xyz/remote-pair?code=AB12-CD34", 37, 923347779),
+        ("https://codenomad-0123456789abcdef0123456789abcdef.opentunnel.xyz/remote-pair?code=ABCD-EFGH-IJKL-MNOP&v=2&origin=direct", 45, 719220667),
+        ("https://codenomad.example.test/remote-pair?code=$tail", 57, 842103440),
+    ]
+    for row in table {
+        let .Some(q) = qr_encode(row.0) else {
+            assert false
+            return
+        }
+        assert q.side == row.1 && q.modules.len() == q.side * q.side
+        assert checksum(q) == row.2
+    }
+    let long = ""
+    for _ in 0..300 { long = "${long}a" }
+    assert qr_encode(long) is .None
+}

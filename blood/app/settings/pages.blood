@@ -2,9 +2,9 @@
 namespace cn.app.settings
 
 @derive(Copy, Eq, Show)
-pub enum Page { General, Bridges, Voice, Info, OpenCode, Memory }
+pub enum Page { General, Bridges, Voice, Info, OpenCode, Memory, Remote, Servers, SideCars }
 
-pub const PAGES: [Page; 6] = [.General, .Bridges, .Voice, .Info, .OpenCode, .Memory]
+pub const PAGES: [Page; 9] = [.General, .Bridges, .Voice, .Info, .OpenCode, .Memory, .Remote, .Servers, .SideCars]
 
 /// What a section shows, top to bottom. A section with nothing is not listed.
 pub fn Section.pages(s: Section) -> Vec<Page> {
@@ -14,6 +14,9 @@ pub fn Section.pages(s: Section) -> Vec<Page> {
         .Voice => [.Voice]
         .Info => [.Info]
         .OpenCode => [.OpenCode]
+        .Remote => [.Remote]
+        .Servers => [.Servers]
+        .SideCars => [.SideCars]
         _ => []
     }
 }
@@ -27,11 +30,17 @@ pub fn Page.key(p: Page) -> str {
         .Info => "info"
         .OpenCode => "opencode"
         .Memory => "memory"
+        .Remote => "remote"
+        .Servers => "servers"
+        .SideCars => "sidecars"
     }
 }
 
 pub struct Pages {
     pub general: cn.app.settings.general.State = cn.app.settings.general.State {}
+    pub remote: cn.app.settings.remote.State = cn.app.settings.remote.State {}
+    pub servers: cn.app.settings.servers.State = cn.app.settings.servers.State {}
+    pub sidecars: cn.app.settings.sidecars.State = cn.app.settings.sidecars.State {}
     pub bridges: cn.app.settings.bridges.State = cn.app.settings.bridges.State {}
     pub voice: cn.app.settings.speech.State = cn.app.settings.speech.State {}
     pub info: cn.app.settings.info.State = cn.app.settings.info.State {}
@@ -41,6 +50,9 @@ pub struct Pages {
 
 pub enum PageMsg {
     General { msg: cn.app.settings.general.Msg }
+    Remote { msg: cn.app.settings.remote.Msg }
+    Servers { msg: cn.app.settings.servers.Msg }
+    SideCars { msg: cn.app.settings.sidecars.Msg }
     Bridges { msg: cn.app.settings.bridges.Msg }
     Voice { msg: cn.app.settings.speech.Msg }
     Info { msg: cn.app.settings.info.Msg }
@@ -50,6 +62,9 @@ pub enum PageMsg {
 
 pub enum PageJob {
     General { job: cn.app.settings.general.Job }
+    Remote { job: cn.app.settings.remote.Job }
+    Servers { job: cn.app.settings.servers.Job }
+    SideCars { job: cn.app.settings.sidecars.Job }
     Bridges { job: cn.app.settings.bridges.Job }
     Voice { job: cn.app.settings.speech.Job }
     Info { job: cn.app.settings.info.Job }
@@ -73,6 +88,9 @@ priv fn take<M, J>(mut out: cn.app.Fx<Msg, Job>, move fx: cn.app.Fx<M, J>, page:
 pub fn update_page(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut out: cn.app.Fx<Msg, Job>) {
     match move msg {
         .General { msg } => { let f = cn.app.Fx.new<cn.app.settings.general.Msg, cn.app.settings.general.Job>(); cn.app.settings.general.update(mut s.pages.general, cx, move msg, mut f); take(mut out, move f, .General, { move m => .General { msg: m } }, { move j => .General { job: j } }) }
+        .Remote { msg } => { let f = cn.app.Fx.new<cn.app.settings.remote.Msg, cn.app.settings.remote.Job>(); cn.app.settings.remote.update(mut s.pages.remote, cx, move msg, mut f); take(mut out, move f, .Remote, { move m => .Remote { msg: m } }, { move j => .Remote { job: j } }) }
+        .Servers { msg } => { let f = cn.app.Fx.new<cn.app.settings.servers.Msg, cn.app.settings.servers.Job>(); cn.app.settings.servers.update(mut s.pages.servers, cx, move msg, mut f); take(mut out, move f, .Servers, { move m => .Servers { msg: m } }, { move j => .Servers { job: j } }) }
+        .SideCars { msg } => { let f = cn.app.Fx.new<cn.app.settings.sidecars.Msg, cn.app.settings.sidecars.Job>(); cn.app.settings.sidecars.update(mut s.pages.sidecars, cx, move msg, mut f); take(mut out, move f, .SideCars, { move m => .SideCars { msg: m } }, { move j => .SideCars { job: j } }) }
         .Bridges { msg } => { let f = cn.app.Fx.new<cn.app.settings.bridges.Msg, cn.app.settings.bridges.Job>(); cn.app.settings.bridges.update(mut s.pages.bridges, cx, move msg, mut f); take(mut out, move f, .Bridges, { move m => .Bridges { msg: m } }, { move j => .Bridges { job: j } }) }
         .Voice { msg } => { let f = cn.app.Fx.new<cn.app.settings.speech.Msg, cn.app.settings.speech.Job>(); cn.app.settings.speech.update(mut s.pages.voice, cx, move msg, mut f); take(mut out, move f, .Voice, { move m => .Voice { msg: m } }, { move j => .Voice { job: j } }) }
         .Info { msg } => { let f = cn.app.Fx.new<cn.app.settings.info.Msg, cn.app.settings.info.Job>(); cn.app.settings.info.update(mut s.pages.info, cx, move msg, mut f); take(mut out, move f, .Info, { move m => .Info { msg: m } }, { move j => .Info { job: j } }) }
@@ -84,6 +102,9 @@ pub fn update_page(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut out: cn.a
 pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut out: cn.app.Fx<Msg, Job>) {
     match page {
         .General => { let f = cn.app.Fx.new<cn.app.settings.general.Msg, cn.app.settings.general.Job>(); cn.app.settings.general.event(mut s.pages.general, cx, e, mut f); take(mut out, move f, .General, { move m => .General { msg: m } }, { move j => .General { job: j } }) }
+        .Remote => { let f = cn.app.Fx.new<cn.app.settings.remote.Msg, cn.app.settings.remote.Job>(); cn.app.settings.remote.event(mut s.pages.remote, cx, e, mut f); take(mut out, move f, .Remote, { move m => .Remote { msg: m } }, { move j => .Remote { job: j } }) }
+        .Servers => { let f = cn.app.Fx.new<cn.app.settings.servers.Msg, cn.app.settings.servers.Job>(); cn.app.settings.servers.event(mut s.pages.servers, cx, e, mut f); take(mut out, move f, .Servers, { move m => .Servers { msg: m } }, { move j => .Servers { job: j } }) }
+        .SideCars => { let f = cn.app.Fx.new<cn.app.settings.sidecars.Msg, cn.app.settings.sidecars.Job>(); cn.app.settings.sidecars.event(mut s.pages.sidecars, cx, e, mut f); take(mut out, move f, .SideCars, { move m => .SideCars { msg: m } }, { move j => .SideCars { job: j } }) }
         .Bridges => { let f = cn.app.Fx.new<cn.app.settings.bridges.Msg, cn.app.settings.bridges.Job>(); cn.app.settings.bridges.event(mut s.pages.bridges, cx, e, mut f); take(mut out, move f, .Bridges, { move m => .Bridges { msg: m } }, { move j => .Bridges { job: j } }) }
         .Voice => { let f = cn.app.Fx.new<cn.app.settings.speech.Msg, cn.app.settings.speech.Job>(); cn.app.settings.speech.event(mut s.pages.voice, cx, e, mut f); take(mut out, move f, .Voice, { move m => .Voice { msg: m } }, { move j => .Voice { job: j } }) }
         .Info => { let f = cn.app.Fx.new<cn.app.settings.info.Msg, cn.app.settings.info.Job>(); cn.app.settings.info.event(mut s.pages.info, cx, e, mut f); take(mut out, move f, .Info, { move m => .Info { msg: m } }, { move j => .Info { job: j } }) }
@@ -95,7 +116,9 @@ pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut 
 /// The page goes off screen: its section was left or the window closed.
 pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Msg, Job>) {
     match page {
-        .General => ()
+        .General | .Servers | .SideCars => ()
+        // Stops its polling.
+        .Remote => update_page(mut s, cx, .Remote { msg: .Leave }, mut out)
         .Bridges => cn.app.settings.bridges.hide(mut s.pages.bridges)
         // Ends a recording or a playback.
         .Voice => update_page(mut s, cx, .Voice { msg: .Leave }, mut out)
@@ -109,6 +132,9 @@ pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     for page in s.section.pages() {
         match page {
             .General => v.scope("general", { (move m: cn.app.settings.general.Msg) -> Msg => .Page { msg: .General { msg: m } } }) { mut v => cn.app.settings.general.draw(s.pages.general, cx, mut v) }
+            .Remote => v.scope("remote", { (move m: cn.app.settings.remote.Msg) -> Msg => .Page { msg: .Remote { msg: m } } }) { mut v => cn.app.settings.remote.draw(s.pages.remote, cx, mut v) }
+            .Servers => v.scope("servers", { (move m: cn.app.settings.servers.Msg) -> Msg => .Page { msg: .Servers { msg: m } } }) { mut v => cn.app.settings.servers.draw(s.pages.servers, cx, mut v) }
+            .SideCars => v.scope("sidecars", { (move m: cn.app.settings.sidecars.Msg) -> Msg => .Page { msg: .SideCars { msg: m } } }) { mut v => cn.app.settings.sidecars.draw(s.pages.sidecars, cx, mut v) }
             .Bridges => v.scope("bridges", { (move m: cn.app.settings.bridges.Msg) -> Msg => .Page { msg: .Bridges { msg: m } } }) { mut v => cn.app.settings.bridges.draw(s.pages.bridges, cx, mut v) }
             .Voice => v.scope("voice", { (move m: cn.app.settings.speech.Msg) -> Msg => .Page { msg: .Voice { msg: m } } }) { mut v => cn.app.settings.speech.draw(s.pages.voice, cx, mut v) }
             .Info => v.scope("info", { (move m: cn.app.settings.info.Msg) -> Msg => .Page { msg: .Info { msg: m } } }) { mut v => cn.app.settings.info.draw(s.pages.info, cx, mut v) }
@@ -126,6 +152,9 @@ pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         let own = name[prefix.len()..name.len()].clone()
         match page {
             .General => v.scope("general", { (move m: cn.app.settings.general.Msg) -> Msg => .Page { msg: .General { msg: m } } }) { mut v => cn.app.settings.general.popup(s.pages.general, cx, own, mut v) }
+            .Remote => v.scope("remote", { (move m: cn.app.settings.remote.Msg) -> Msg => .Page { msg: .Remote { msg: m } } }) { mut v => cn.app.settings.remote.popup(s.pages.remote, cx, own, mut v) }
+            .Servers => v.scope("servers", { (move m: cn.app.settings.servers.Msg) -> Msg => .Page { msg: .Servers { msg: m } } }) { mut v => cn.app.settings.servers.popup(s.pages.servers, cx, own, mut v) }
+            .SideCars => v.scope("sidecars", { (move m: cn.app.settings.sidecars.Msg) -> Msg => .Page { msg: .SideCars { msg: m } } }) { mut v => cn.app.settings.sidecars.popup(s.pages.sidecars, cx, own, mut v) }
             .Bridges => v.scope("bridges", { (move m: cn.app.settings.bridges.Msg) -> Msg => .Page { msg: .Bridges { msg: m } } }) { mut v => cn.app.settings.bridges.popup(s.pages.bridges, cx, own, mut v) }
             .Voice => v.scope("voice", { (move m: cn.app.settings.speech.Msg) -> Msg => .Page { msg: .Voice { msg: m } } }) { mut v => cn.app.settings.speech.popup(s.pages.voice, cx, own, mut v) }
             .Info => v.scope("info", { (move m: cn.app.settings.info.Msg) -> Msg => .Page { msg: .Info { msg: m } } }) { mut v => cn.app.settings.info.popup(s.pages.info, cx, own, mut v) }
@@ -138,6 +167,9 @@ pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
 pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .General { job } => cn.app.settings.general.work(move job, b, { move m => tell(.General { msg: m }) })
+        .Remote { job } => cn.app.settings.remote.work(move job, b, { move m => tell(.Remote { msg: m }) })
+        .Servers { job } => cn.app.settings.servers.work(move job, b, { move m => tell(.Servers { msg: m }) })
+        .SideCars { job } => cn.app.settings.sidecars.work(move job, b, { move m => tell(.SideCars { msg: m }) })
         .Bridges { job } => cn.app.settings.bridges.work(move job, b, { move m => tell(.Bridges { msg: m }) })
         .Voice { job } => cn.app.settings.speech.work(move job, b, { move m => tell(.Voice { msg: m }) })
         .Info { job } => cn.app.settings.info.work(move job, b, { move m => tell(.Info { msg: m }) })

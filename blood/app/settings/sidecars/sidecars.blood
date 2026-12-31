@@ -294,8 +294,8 @@ priv fn base_path(s: State) -> str {
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let free = !s.busy()
-    cn.app.settings.remote.card(mut v, t, "form") { mut v =>
-        cn.app.settings.remote.title(mut v, t, "title", t.tr("settings.section.sidecars.title"))
+    cn.app.settings.card(mut v, t, "form", "") { mut v =>
+        cn.app.settings.heading(mut v, t, "title", t.tr("settings.section.sidecars.title"))
         cn.app.settings.line(mut v, t, "name-label", t.tr("sidecars.form.name"))
         cn.app.settings.field(mut v, t, "name", t.tr("sidecars.form.name"), s.draft.name, free) { move text => Msg.Name { text } }
         cn.app.settings.note(mut v, t, "base", "${t.tr("sidecars.basePath")}: ${base_path(s)}")
@@ -322,9 +322,9 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
         }
     }
-    cn.app.settings.remote.card(mut v, t, "list") { mut v =>
+    cn.app.settings.card(mut v, t, "list", "") { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.col("title", ui.Box.fill()) { mut v => cn.app.settings.remote.title(mut v, t, "text", t.tr("sidecars.settings.listTitle")) }
+            v.col("title", ui.Box.fill()) { mut v => cn.app.settings.heading(mut v, t, "text", t.tr("sidecars.settings.listTitle")) }
             cn.app.settings.button(mut v, t, "refresh", t.tr("sidecars.refresh"), .Plain, !s.cache.loading, .Refresh)
         }
         if s.action_error is .Some(e) {
@@ -351,8 +351,8 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         }
     }
     if s.own_server && s.direct_https is .Some(on) {
-        cn.app.settings.remote.card(mut v, t, "direct") { mut v =>
-            cn.app.settings.remote.switch(mut v, t, "switch", t.tr("sidecars.directHttps.title"), on, !s.https_pending, .ToggleDirect)
+        cn.app.settings.card(mut v, t, "direct", "") { mut v =>
+            cn.app.settings.switch(mut v, t, "switch", t.tr("sidecars.directHttps.title"), on, !s.https_pending, .ToggleDirect)
             cn.app.settings.note(mut v, t, "info", t.tr("sidecars.directHttps.info"))
         }
     }

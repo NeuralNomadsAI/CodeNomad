@@ -1,0 +1,237 @@
+namespace cn.app.settings.remote
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) } }
+
+priv fn say(mut s: State, move msg: Msg) -> Vec<Job> {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut s, cx(), move msg, mut fx)
+    let cn.app.Fx { jobs, .. } = move fx
+    jobs
+}
+
+priv fn got(mut s: State, move reply: Reply) -> Vec<Job> {
+    let epoch = s.epoch
+    say(mut s, .Got { epoch, reply })
+}
+
+priv const TUNNEL: str = "11111111-1111-1111-1111-111111111111"
+priv const OTHER: str = "22222222-2222-2222-2222-222222222222"
+priv const PHONE: str = "33333333-3333-3333-3333-333333333333"
+
+priv fn status(json: str) -> cn.client.settings.remote.Status {
+    let v = std.json.Value.parse(json) catch { _ => std.json.Value.Null }
+    let read = try cn.client.settings.remote.status_of(v, .None)
+    match move read {
+        .Ok(s) => s
+        .Err(_) => {
+            assert false
+            status(json)
+        }
+    }
+}
+
+priv fn off() -> cn.client.settings.remote.Status { status("{\"manageable\":true,\"state\":\"stopped\"}") }
+
+priv fn live(pairing: str) -> cn.client.settings.remote.Status {
+    status("{\"manageable\":true,\"enabled\":true,\"state\":\"connected\",\"remoteUrl\":\"https://t.example\",\"tunnelPairingId\":\"$pairing\",\"directOrigins\":[\"https://10.0.0.2:9898\"]}")
+}
+
+priv fn phone() -> cn.client.settings.remote.Device {
+    cn.client.settings.remote.Device { id: PHONE, name: "Phone", last_seen_at: "2026-01-01T00:00:00Z", origin: .None, invitation_name: .None, approved_by: .None, revocation_pending: false }
+}
+
+priv fn read_of(move s: cn.client.settings.remote.Status) -> Snapshot {
+    Snapshot { status: s, devices: .Some([phone()]), devices_error: .None }
+}
+
+priv fn receipt() -> cn.client.settings.remote.StartResponse {
+    let v = std.json.Value.parse("{\"url\":\"https://t.example/remote-pair#abcdefghijklmnopqrstuvwx\",\"expiresAt\":\"2026-01-01T00:05:00Z\",\"id\":\"$TUNNEL\"}") catch { _ => std.json.Value.Null }
+    let read = try cn.client.settings.remote.pairing_of(v, "https://t.example")
+    match move read {
+        .Ok(pairing) => cn.client.settings.remote.StartResponse { status: live(TUNNEL), pairing }
+        .Err(_) => {
+            assert false
+            receipt()
+        }
+    }
+}
+
+/// Online and read once.
+priv fn opened(move first: cn.client.settings.remote.Status) -> State {
+    let s = State {}
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut s, cx(), .Online, mut fx)
+    let seq = s.seq
+    let _ = got(mut s, .Read { seq, result: .Ok(read_of(move first)) })
+    s
+}
+
+priv fn read_back(mut s: State, move next: cn.client.settings.remote.Status) {
+    let _ = say(mut s, .Refresh)
+    let seq = s.seq
+    let _ = got(mut s, .Read { seq, result: .Ok(read_of(move next)) })
+}
+
+priv fn started(mut s: State, pairing_on_server: str) {
+    let jobs = say(mut s, .Start)
+    assert jobs[0] is .Start { .. }
+    let _ = got(mut s, .StartId { id: "start-1" })
+    let jobs = got(mut s, .Started { id: "start-1", result: .Ok(receipt()), ttl_ms: 1000 })
+    assert jobs[0] is .Read { .. }
+    assert s.link is .None
+    let seq = s.seq
+    let _ = got(mut s, .Read { seq, result: .Ok(read_of(live(pairing_on_server))) })
+}
+
+test "a Start shows its link only once a read agrees with its receipt" {
+    let s = opened(off())
+    started(mut s, TUNNEL)
+    assert s.link is .Some(l) && !l.direct && l.qr is .Some(_)
+
+    let s = opened(off())
+    started(mut s, OTHER)
+    assert s.link is .None
+}
+
+test "a link goes once another one replaces it, and a direct one survives Stop" {
+    let s = opened(off())
+    started(mut s, TUNNEL)
+    read_back(mut s, live(OTHER))
+    assert s.link is .None
+
+    let s = opened(live(TUNNEL))
+    let jobs = say(mut s, .NewDirectLink)
+    assert jobs[0] is .Write { write: .Pair { direct: true, origin }, .. } && origin == "https://10.0.0.2:9898"
+    let r = receipt()
+    let cn.client.settings.remote.StartResponse { pairing, .. } = move r
+    pairing.id = .None
+    let _ = got(mut s, .Paired { result: .Ok(pairing), direct: true, ttl_ms: 1000 })
+    let _ = say(mut s, .Stop)
+    let _ = got(mut s, .Status { result: .Ok(off()) })
+    assert s.link is .Some(l) && l.direct
+}
+
+test "Stop while starting cancels that Start, whose late answer is dropped" {
+    let s = opened(off())
+    let _ = say(mut s, .Start)
+    // Nothing to name yet.
+    assert say(mut s, .Stop).is_empty()
+    let _ = got(mut s, .StartId { id: "start-1" })
+    let jobs = say(mut s, .Stop)
+    assert jobs[0] is .Write { write: .Cancel(id), .. } && id == "start-1"
+    assert got(mut s, .Started { id: "start-1", result: .Ok(receipt()), ttl_ms: 1000 }).is_empty()
+    assert s.writing && s.link is .None
+}
+
+test "a refused revoke keeps the server's words through the reads until the user refreshes" {
+    let s = opened(live(TUNNEL))
+    let jobs = say(mut s, .Revoke { id: PHONE })
+    assert jobs[0] is .Write { write: .Revoke(_), .. }
+    let _ = got(mut s, .Device { error: .Some(.Raw("device is busy")), result: .Ok(read_of(live(TUNNEL))) })
+    assert s.error is .Some(.Raw(m)) && m == "device is busy"
+    let seq = s.seq + 1
+    let _ = say(mut s, .Poll { gen: s.poll_gen })
+    let _ = got(mut s, .Read { seq, result: .Ok(read_of(live(TUNNEL))) })
+    assert s.error is .Some(.Raw(_))
+}
+
+test "a write whose devices cannot be read back blocks the buttons until they are" {
+    let s = opened(live(TUNNEL))
+    let _ = say(mut s, .Revoke { id: PHONE })
+    let lost = Snapshot { status: live(TUNNEL), devices: .None, devices_error: .Some(.Key("remoteControl.state.error")) }
+    let _ = got(mut s, .Device { error: .None, result: .Ok(lost) })
+    assert !s.ready() && s.error is .Some(_)
+    read_back(mut s, live(TUNNEL))
+    assert s.ready()
+}
+
+test "answers from before a reconnection change nothing" {
+    let s = opened(live(TUNNEL))
+    let _ = say(mut s, .Refresh)
+    let old = s.epoch
+    let seq = s.seq
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut s, cx(), .Offline, mut fx)
+    event(mut s, cx(), .Online, mut fx)
+    let _ = say(mut s, .Got { epoch: old, reply: .Read { seq, result: .Ok(read_of(off())) } })
+    assert !s.ready() && (if s.status is .Some(x) { x.enabled } else { false })
+}
+
+priv fn meta(mode: cn.client.settings.remote.ListeningMode, saved: Option<cn.client.settings.remote.ListeningMode>) -> cn.client.settings.remote.DirectAccessMeta {
+    cn.client.settings.remote.DirectAccessMeta {
+        listening_mode: mode, saved_listening_mode: saved, saved_https_port: .None, https_port: .Some(9898),
+        listening_locked: false, can_restart: true, host: .None, local_url: .Some("https://127.0.0.1:9898"), addresses: [],
+    }
+}
+
+priv fn direct_read(mut s: State, move m: cn.client.settings.remote.DirectAccessMeta) {
+    if !s.direct.loading { let _ = say(mut s, .Direct { msg: .Refresh }) }
+    let seq = s.direct.seq
+    let auth = cn.client.settings.remote.AuthStatus { authenticated: true, username: .None, password_user_provided: false }
+    let _ = got(mut s, .Direct { msg: .Read { seq, meta: .Ok(m), auth: .Ok(auth) } })
+}
+
+test "the listening mode is confirmed first, then waits for a restart, and can be undone" {
+    let s = opened(off())
+    direct_read(mut s, meta(.Local, .Some(.Local)))
+    assert say(mut s, .Direct { msg: .AskMode { mode: .All } }).is_empty()
+    let jobs = say(mut s, .Direct { msg: .ApplyMode })
+    assert jobs[0] is .Direct { job: .Set { setting: .Listening(.All) }, .. }
+    let _ = got(mut s, .Direct { msg: .Saved { setting: .Listening(.All), result: .Ok(.None) } })
+    assert s.direct.restart_needed()
+    // An unreadable config keeps what was saved.
+    direct_read(mut s, meta(.Local, .None))
+    assert s.direct.shown_mode() == .Some(.All) && !s.direct.settable()
+    direct_read(mut s, meta(.Local, .Some(.All)))
+    let _ = say(mut s, .Direct { msg: .AskMode { mode: .Local } })
+    let _ = say(mut s, .Direct { msg: .ApplyMode })
+    let _ = got(mut s, .Direct { msg: .Saved { setting: .Listening(.Local), result: .Ok(.None) } })
+    assert !s.direct.restart_needed()
+}
+
+test "a port is saved only when valid and different, and needs a restart" {
+    let s = opened(off())
+    direct_read(mut s, meta(.Local, .Some(.Local)))
+    let table = [("80", false, true), ("", false, false), ("9900", true, false)]
+    for row in table {
+        let _ = say(mut s, .Direct { msg: .Port { text: row.0.clone() } })
+        let jobs = say(mut s, .Direct { msg: .SavePort })
+        assert jobs.is_empty() != row.1 && (s.direct.mode_error is .Some(_)) == row.2
+    }
+    let _ = got(mut s, .Direct { msg: .Saved { setting: .HttpsPort(.Some(9900)), result: .Ok(.None) } })
+    assert s.direct.restart_needed() && s.direct.port == "9900"
+}
+
+test "an approval needs six characters, and its error stays with its request" {
+    let s = opened(off())
+    let _ = got(mut s, .Approval { msg: .Read { decision_error: .None, result: .Ok(pending("a")) } })
+    let _ = say(mut s, .Approval { msg: .Code { text: "ABC" } })
+    assert say(mut s, .Approval { msg: .Approve }).is_empty()
+    let _ = say(mut s, .Approval { msg: .Code { text: "ABC123" } })
+    let jobs = say(mut s, .Approval { msg: .Approve })
+    assert jobs[0] is .Approval { job: .Decide { code: .Some(_), .. }, .. }
+    let _ = got(mut s, .Approval { msg: .Read { decision_error: .Some("remoteControl.approval.incorrect"), result: .Ok(pending("a")) } })
+    assert s.approval.error == .Some("remoteControl.approval.incorrect") && s.approval.code.is_empty()
+    let _ = got(mut s, .Approval { msg: .Read { decision_error: .None, result: .Ok(pending("b")) } })
+    assert s.approval.error == .None
+}
+
+priv fn pending(id: str) -> Option<Request> { .Some(Request { id: id.clone(), device: "Tablet" }) }
+
+priv fn answers(move job: Job) -> Vec<Msg> needs { cn.client.Api, std.sys.Clock, std.sys.Random } fails { cn.client.Error } {
+    let out: Vec<Msg> = []
+    let b = cn.client.Api.open("http://127.0.0.1:4000")?
+    work(move job, b) { move m => out.push(m) }
+    out
+}
+
+test "a revoke that the server refuses still reads the devices back" {
+    let stub = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Delete, .Exact("/api/remote-control/devices/$PHONE"), 500, "nope"))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/remote-control/status"), 200, "{\"manageable\":true,\"state\":\"stopped\"}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/remote-control/devices"), 200, "{\"devices\":[]}"))
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let got = answers(.Write { epoch: 0, write: .Revoke(PHONE) })?
+        assert got[0] is .Got { reply: .Device { error: .Some(_), result: .Ok(read) }, .. } && read.devices is .Some(list) && list.is_empty()
+    }
+}

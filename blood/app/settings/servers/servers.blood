@@ -353,8 +353,8 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     if !s.usable { return }
     let t: view cn.theme.Theme = cx.theme
     let idle = s.loaded && !s.busy
-    cn.app.settings.remote.card(mut v, t, "servers") { mut v =>
-        cn.app.settings.remote.title(mut v, t, "title", t.tr("folderSelection.servers.title"))
+    cn.app.settings.card(mut v, t, "servers", "") { mut v =>
+        cn.app.settings.heading(mut v, t, "title", t.tr("folderSelection.servers.title"))
         if s.manageable {
             v.row("add", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("input", ui.Box.fill()) { mut v =>
@@ -369,7 +369,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 cn.app.settings.problem(mut v, t, "add-error", text)
             }
             if s.tls_failed_for is .Some(_) {
-                cn.app.settings.remote.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), s.add_skip_tls, idle, .AddSkipTls)
+                cn.app.settings.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), s.add_skip_tls, idle, .AddSkipTls)
             }
         }
         if s.row_error is .Some(key) { cn.app.settings.problem(mut v, t, "row-error", t.tr(key)) }
@@ -403,7 +403,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let free = !s.busy
     v.col("editor", ui.Box { w: .Fixed(420.0), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        cn.app.settings.remote.title(mut v, t, "title", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }))
+        cn.app.settings.heading(mut v, t, "title", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }))
         cn.app.settings.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
         cn.app.settings.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
         cn.app.settings.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
@@ -416,7 +416,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
             cn.app.settings.button(mut v, t, s.ssh_aliases[i], s.ssh_aliases[i], .Plain, free, .EditSsh { text: s.ssh_aliases[i].clone() })
         }
         let pinned = if ed.original is .Some(o) { o.tls_pin.is_some() } else { false }
-        cn.app.settings.remote.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), ed.skip_tls, free && !pinned, .EditSkipTls)
+        cn.app.settings.switch(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), ed.skip_tls, free && !pinned, .EditSkipTls)
         cn.app.settings.note(mut v, t, "tls-hint", t.tr("settings.servers.dialog.skipTls"))
         if ed.confirm_change { cn.app.settings.problem(mut v, t, "confirm", t.tr("remoteRestore.confirmChange")) }
         if ed.error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }

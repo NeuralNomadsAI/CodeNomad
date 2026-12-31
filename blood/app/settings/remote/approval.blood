@@ -1,0 +1,136 @@
+/// Devices asking to be paired, approved here by their six-character code.
+namespace cn.app.settings.remote
+
+const APPROVALS: str = "api/remote-control/device-requests"
+
+pub struct Request { pub id: str, pub device: str }
+
+pub struct Approval {
+    pub pending: Option<Request> = .None
+    pub code: str = ""
+    pub error: Option<str> = .None
+    pub reading: bool = false
+    pub deciding: bool = false
+    /// A change was announced while a request was running.
+    pub stale: bool = false
+}
+
+pub enum ApprovalMsg {
+    Code { text: str }
+    Approve
+    Refuse
+    Read { decision_error: Option<str>, result: std.Result<Option<Request>, str> }
+}
+
+pub enum ApprovalJob {
+    Read
+    /// Without a code, the request is refused.
+    Decide { id: str, code: Option<str> }
+}
+
+pub fn reread_approval(mut a: Approval, epoch: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if a.reading || a.deciding {
+        a.stale = true
+        return
+    }
+    a.stale = false
+    a.reading = true
+    fx.run(.Approval { epoch, job: .Read })
+}
+
+priv fn decide(mut a: Approval, epoch: u64, approve: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(p) = a.pending else { return }
+    if a.deciding || (approve && a.code.trim().len() != 6) { return }
+    let code: Option<str> = if approve { .Some(a.code.trim().clone()) } else { .None }
+    let id = p.id.clone()
+    a.code = ""
+    a.error = .None
+    a.deciding = true
+    fx.run(.Approval { epoch, job: .Decide { id, code } })
+}
+
+pub fn update_approval(mut a: Approval, epoch: u64, move msg: ApprovalMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Code { text } => a.code = text
+        .Approve => decide(mut a, epoch, true, mut fx)
+        .Refuse => decide(mut a, epoch, false, mut fx)
+        .Read { decision_error, result } => {
+            a.reading = false
+            a.deciding = false
+            match move result {
+                .Ok(pending) => {
+                    let before: str = if a.pending is .Some(p) { p.id.clone() } else { "" }
+                    let now: str = if pending is .Some(p) { p.id.clone() } else { "" }
+                    if before != now {
+                        a.code = ""
+                        a.error = if now.is_empty() { decision_error } else { .None }
+                    } else if decision_error is .Some(_) {
+                        a.error = decision_error
+                    } else {
+                        a.error = .None
+                    }
+                    a.pending = pending
+                }
+                // An old request cannot be decided after a failed read.
+                .Err(e) => {
+                    a.pending = .None
+                    a.error = if decision_error is .Some(_) { decision_error } else { .Some(e) }
+                }
+            }
+            if a.stale { reread_approval(mut a, epoch, mut fx) }
+        }
+    }
+}
+
+/// The message of a refusal.
+priv fn approval_problem(status: u16, code: str) -> str {
+    let key: str = match status {
+        410 => "remoteControl.approval.expired"
+        429 => "remoteBrowse.pairingRateLimited"
+        422 => "remoteControl.approval.incorrect"
+        409 => if code == "approval_full" { "remoteControl.approval.full" }
+            else if code == "approval_pending" { "remoteControl.approval.pending" }
+            else { "remoteBrowse.pairingUnavailable" }
+        _ => "remoteBrowse.pairingUnavailable"
+    }
+    key
+}
+
+priv fn refusal(r: cn.client.Reply) -> str {
+    let parsed = try r.json()
+    let code: str = if parsed is .Ok(v) && cn.client.str_at(v, "code") is .Some(c) { "$c" } else { "" }
+    approval_problem(r.status, code)
+}
+
+/// The waiting request. A server without pairing requests (404 or 501) has none.
+priv fn pending_request(b: cn.client.Backend) -> std.Result<Option<Request>, str> needs { cn.client.Api } {
+    let sent = try cn.client.Api.send(b, cn.client.get("${b.base}$APPROVALS").max(32768))
+    let .Ok(reply) = sent else { return .Err("remoteBrowse.pairingUnavailable") }
+    if reply.status == 404 || reply.status == 501 { return .Ok(.None) }
+    if !reply.is_ok() { return .Err(refusal(reply)) }
+    let parsed = try reply.json()
+    let .Ok(v) = parsed else { return .Err("remoteBrowse.pairingUnavailable") }
+    let .Some(p) = v.get_view("pending") else { return .Ok(.None) }
+    let .Some(id) = cn.client.str_at(p, "id") else { return .Ok(.None) }
+    let device: str = if cn.client.str_at(p, "device") is .Some(d) { "$d" } else { "" }
+    .Ok(.Some(Request { id: "$id", device }))
+}
+
+/// `.Some` with the message of a refused decision.
+priv fn send_decision(b: cn.client.Backend, id: str, code: Option<str>) -> Option<str> needs { cn.client.Api } {
+    let body = std.json.object()
+    body.push("action", .Str { value: if code is .Some(_) { "approve" } else { "refuse" } })
+    body.push("id", .Str { value: id.clone() })
+    if code is .Some(c) { body.push("code", .Str { value: c.clone() }) }
+    let sent = try cn.client.Api.send(b, cn.client.post("${b.base}$APPROVALS/decision").json(body.finish().encode()))
+    let .Ok(reply) = sent else { return .Some("remoteBrowse.pairingUnavailable") }
+    if reply.is_ok() { .None } else { .Some(refusal(reply)) }
+}
+
+pub fn approval_work(move job: ApprovalJob, b: cn.client.Backend) -> ApprovalMsg needs { cn.client.Api } {
+    let refused: Option<str> = match move job {
+        .Read => .None
+        .Decide { id, code } => send_decision(b, id, code)
+    }
+    .Read { decision_error: refused, result: pending_request(b) }
+}
