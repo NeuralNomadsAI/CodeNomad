@@ -1,5 +1,5 @@
 //! Pictures in open tool blocks: coming back keeps the place.
-use super::reading_position::{assert_same_place, choose, open, place, run};
+use super::reading_position::{assert_same_place, choose, open, painted, place, run};
 use super::{Gates, ux_fixture};
 use crate::{State, chat::reading::Bookmark};
 use rune::Runtime;
@@ -191,6 +191,7 @@ fn a_place_below_a_picture_comes_back_without_loading_it() {
         let left = place(&rt);
         assert_eq!(left.0, "shot");
         let text = drawn_top(&rt, "fragment-shot:0");
+        let was = painted(&rt);
         // Leaving records the place and what its message holds.
         choose(&mut rt, start, "ses-a").await;
         let disk = rt.state.session_snapshots.encode_disk_bytes_for_test();
@@ -210,7 +211,9 @@ fn a_place_below_a_picture_comes_back_without_loading_it() {
         let now = drawn_top(&rt, "fragment-shot:0");
         assert!(
             (now - text).abs() < 1.0,
-            "the text moved from {text} to {now}"
+            "the text moved from {text} to {now}; saved {left:?} sizes {}; before: {was}; after: {}",
+            saved_sizes(&disk, "ses-cold"),
+            painted(&rt)
         );
         // The depth sizes the row while the place is restored, not for the rest of the reading.
         let settling = rt.state.transcript_display.reading().restore_settling();
