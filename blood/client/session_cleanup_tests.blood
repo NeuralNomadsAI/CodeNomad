@@ -1,0 +1,17 @@
+namespace cn.client.session_cleanup
+
+test "a parent lookup gives verified metadata, and none for a conversation not here" {
+    let call = "GET workspaces/ws1/instance/api/session/ses_one"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(call, 200, r#"{"data":{"id":"ses_one","parentID":"ses_root","title":"Child","location":{"directory":"/repo"},"time":{"created":5.5}}}"#),
+        cn.client.scripted.step(call, 403, r#"{"reason":"session_located_elsewhere"}"#),
+        cn.client.scripted.step(call, 200, r#"{"data":{"id":"ses_one","parentID":"ses_one","location":{"directory":"/repo"}}}"#),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let found = session_parent_info(b, "ws1", "ses_one")?
+        assert found == .Some(SessionParentInfo { parent_id: .Some("ses_root"), title: "Child", updated: 5, created: 5, directory: "/repo" })
+        assert session_parent_info(b, "ws1", "ses_one")?.is_none()
+        assert (try session_parent_info(b, "ws1", "ses_one")) is .Err(.Invalid { .. })
+    }
+}

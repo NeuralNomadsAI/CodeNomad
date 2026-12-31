@@ -1,0 +1,135 @@
+/// What a conversation's row does: favorite, rename, archive and delete.
+namespace cn.client.session_actions
+
+/// A big conversation takes OpenCode minutes to delete. The request ends with its answer or with the
+/// connection; this cap only frees a task nothing else would.
+const DELETE_TIMEOUT_MS: u64 = 3_600_000
+
+/// The deletion was refused and nothing was deleted: there is nothing to read back.
+@derive(Eq, Show)
+pub struct DeleteRefused {}
+
+/// Passes an answer on, unless it is a 4xx no started deletion can end in.
+priv fn unless_refused(move reply: cn.client.Reply) -> cn.client.Reply fails { DeleteRefused, cn.client.Error } {
+    let status = reply.status
+    if status < 400 || status >= 500 || status == 401 || status == 404 || status == 408 || status == 429 { return reply }
+    // The saved-server relay answers 403 `auth` on its own, also after forwarding a request.
+    if status == 403 && reply.body.len() <= 4096 && (try reply.json()) is .Ok(body) && cn.client.is_at(body, "error", "auth") {
+        fail cn.client.Error.Offline("the relay dropped the deletion's answer")
+    }
+    fail DeleteRefused {}
+}
+
+@derive(Copy, Eq, Show)
+pub enum FavoritesReadError { Unauthorized, Transient, Permanent }
+
+/// Whether reading the favorites again can help.
+pub fn classify_favorites_error(e: cn.client.Error) -> FavoritesReadError {
+    match e {
+        .Status { status, .. } => match status {
+            401 => .Unauthorized,
+            408 | 429 => .Transient,
+            _ => if status >= 500 && status < 600 { .Transient } else { .Permanent },
+        },
+        .Offline { .. } | .NotSent { .. } | .Timeout | .Cancelled | .PinMismatch => .Transient,
+        .TooLarge { .. } | .Invalid { .. } => .Permanent,
+    }
+}
+
+pub struct FavoritesSnapshot {
+    pub source: str
+    pub revision: u64
+    pub records: Set<str>
+}
+
+priv fn favorites(v: std.json.Value) -> FavoritesSnapshot fails { cn.client.Error } {
+    let source = cn.client.value.text(v, "source")
+    if source.is_empty() { fail cn.client.invalid("invalid favorites snapshot source") }
+    let .Some(revision) = cn.client.u64_at(v, "revision") else { fail cn.client.invalid("invalid favorites snapshot revision") }
+    let .Some(.Object { keys, .. }) = v.get_view("records") else { fail cn.client.invalid("invalid favorites snapshot records") }
+    let records = Set.new<str>()
+    for i in 0..keys.len() { let _ = records.insert(keys[i].clone()) }
+    FavoritesSnapshot { source, revision, records }
+}
+
+priv fn need_id(session: str) fails { cn.client.Error } {
+    if !cn.client.history.valid_id(session) { fail cn.client.invalid("invalid session id") }
+}
+
+priv fn session_route(project: str, session: str) -> str { "workspaces/$project/instance/api/session/$session" }
+
+pub fn read_favorites(b: cn.client.Backend, project: str, reconcile: bool) -> FavoritesSnapshot needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("api/workspaces/$project/session-favorites").header("Cache-Control", "no-store")
+    if reconcile { request = request.clone().query("reconcile", "1") }
+    favorites(cn.client.ask_json(b, request)?)?
+}
+
+pub fn save_favorite(b: cn.client.Backend, project: str, session: str, favorite: bool) -> FavoritesSnapshot needs { cn.client.Api } fails { cn.client.Error } {
+    need_id(session)?
+    let body = std.json.object()
+    body.push("favorite", .Bool(favorite))
+    let request = cn.client.put("api/workspaces/$project/session-favorites/$session").json(body.finish().encode())
+    favorites(cn.client.ask_json(b, request)?)?
+}
+
+/// Drops the restart the server holds until the quota resets.
+pub fn cancel_quota_wait(b: cn.client.Backend, session: str) needs { cn.client.Api } fails { cn.client.Error } {
+    need_id(session)?
+    let _ = cn.client.ask(b, cn.client.delete("api/quota-waits/$session"))?
+}
+
+priv fn update(b: cn.client.Backend, project: str, session: str, key: str, move value: std.json.Value) needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push(key.clone(), value)
+    let _ = cn.client.ask(b, cn.client.patch(session_route(project, session)).json(body.finish().encode()))?
+}
+
+pub fn rename(b: cn.client.Backend, project: str, session: str, title: str) needs { cn.client.Api } fails { cn.client.Error } {
+    need_id(session)?
+    let trimmed = title.trim()
+    if trimmed.is_empty() { fail cn.client.invalid("session title is required") }
+    update(b, project, session, "title", .Str(trimmed.clone()))?
+}
+
+pub fn set_archived(b: cn.client.Backend, project: str, session: str, archived: bool) needs { cn.client.Api } fails { cn.client.Error } {
+    need_id(session)?
+    update(b, project, session, "archived", .Bool(archived))?
+}
+
+priv fn delete_at(b: cn.client.Backend, project: str, session: str, directory: Option<str>) needs { cn.client.Api } fails { DeleteRefused, cn.client.Error } {
+    if !cn.client.history.valid_id(session) { fail DeleteRefused {} }
+    let request = cn.client.delete(session_route(project, session)).timeout(DELETE_TIMEOUT_MS)
+    if directory is .Some(path) { request = request.clone().query("directory", path) }
+    let _ = unless_refused(cn.client.Api.send(b, request)?)?.ok()?
+}
+
+pub fn delete(b: cn.client.Backend, project: str, session: str) needs { cn.client.Api } fails { DeleteRefused, cn.client.Error } {
+    let anywhere: Option<str> = .None
+    delete_at(b, project, session, anywhere)?
+}
+
+/// Checks the confirmed row again just before sending a queued bulk delete.
+pub fn delete_matching(b: cn.client.Backend, project: str, session: str, directory: str, title: str, archived: bool) needs { cn.client.Api } fails { DeleteRefused, cn.client.Error } {
+    if !cn.client.history.valid_id(session) { fail DeleteRefused {} }
+    let reply = unless_refused(cn.client.Api.send(b, cn.client.get(session_route(project, session)))?)?
+    let row = cn.client.value.copy_of((move reply).ok()?.json()?, "data")
+    if !cn.client.is_at(row, "id", session)
+        || !cn.client.apis.same_path(cn.client.value.text(row, "location.directory"), directory)
+        || cn.client.value.text(row, "title") != title
+        || cn.client.value.present(row, "time.archived") != archived
+    {
+        fail DeleteRefused {}
+    }
+    delete_at(b, project, session, .Some(directory.clone()))?
+}
+
+/// What became of a deletion that did not answer with success: gone if OpenCode says the
+/// conversation is not found, still there if it can be read or is located elsewhere. Any other answer
+/// tells nothing and is a failure.
+pub fn is_gone(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.session_cleanup.read_session_parent(b, project, session) catch {
+        cn.client.session_cleanup.SessionMissing { deleted } => return deleted,
+        e => fail e,
+    }
+    false
+}

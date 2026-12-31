@@ -1,0 +1,79 @@
+namespace cn.client.blank_session_cleanup
+
+const EMPTY: str = r#"{"data":[],"cursor":{}}"#
+
+priv fn call(rest: str) -> str { "GET workspaces/ws1/instance/api/session$rest" }
+
+priv fn info(session: str, project: str) -> str {
+    "{\"data\":{\"id\":\"$session\",\"projectID\":\"$project\",\"location\":{\"directory\":\"/repo\"},\"time\":{\"updated\":1}}}"
+}
+
+priv fn preflight(children: str, inbox: str, active_status: u16, last_messages: str) -> Vec<cn.client.scripted.Step> {
+    [
+        cn.client.scripted.step(call("/ses_old/message?limit=1"), 200, EMPTY),
+        cn.client.scripted.step(call("/ses_old"), 200, info("ses_old", if children.contains("directory") { "global" } else { "proj1" })),
+        cn.client.scripted.step(call("/ses_old/inbox"), 200, inbox),
+        cn.client.scripted.step(call(children), 200, EMPTY),
+        cn.client.scripted.step(call("/active"), active_status, r#"{"data":{}}"#),
+        cn.client.scripted.step(call("/ses_old/message?limit=1"), 200, last_messages),
+    ]
+}
+
+test "blank is read twice, and a folder outside Git is asked by directory" {
+    let owned = "?parentID=ses_old&project=proj1&limit=1"
+    let none = r#"{"data":[]}"#
+    let sent = r#"{"data":[{"id":"m1"}],"cursor":{}}"#
+    let b = cn.client.scripted.backend()
+    let global = "?parentID=ses_old&directory=%2Frepo&limit=1"
+    provide { cn.client.scripted.Script(preflight(global, none, 200, EMPTY)) } {
+        assert verify_blank(b, "ws1", "ses_old")?
+        assert cn.client.scripted.Seen.left() == 0
+    }
+    provide { cn.client.scripted.Script(preflight(owned, none, 200, sent)) } {
+        assert !verify_blank(b, "ws1", "ses_old")?
+    }
+    // A sibling that found something never hides an outage.
+    provide { cn.client.scripted.Script(preflight(owned, r#"{"data":[{"id":"queued"}]}"#, 503, EMPTY)) } {
+        assert (try verify_blank(b, "ws1", "ses_old")) is .Err(.Unavailable { .. })
+    }
+}
+
+test "a missing session skips only itself, a missing route stops the sweep" {
+    let messages = call("/ses_old/message?limit=1")
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(messages, 404, r#"{"_tag":"SessionNotFoundError","sessionID":"ses_old"}"#),
+        cn.client.scripted.step(messages, 404, r#"{"error":"Not Found"}"#),
+        cn.client.scripted.step(messages, 405, "{}"),
+        cn.client.scripted.Step { call: messages, broken: .Some(.Offline("cut mid-body")) },
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let outcomes: [bool; 4] = [false, true, true, true]
+        for unavailable in outcomes {
+            let got = try verify_blank(b, "ws1", "ses_old")
+            assert match got { .Err(e) => e.is_unavailable() == unavailable, _ => false }
+        }
+    }
+}
+
+test "deletion goes to the server's route, which may refuse, and never for a schedule" {
+    let delete = "POST api/workspaces/ws1/session-cleanup/ses_old"
+    let cases: [(u16, str, Result<bool, CleanupError>); 5] = [
+        (200, r#"{"deleted":true}"#, .Ok(true)),
+        (200, r#"{"deleted":false}"#, .Ok(false)),
+        (401, "{}", .Err(.Unauthorized)),
+        (501, "{}", .Err(.RouteUnavailable)),
+        (503, "{}", .Err(.Unavailable("HTTP 503"))),
+    ]
+    let steps: Vec<cn.client.scripted.Step> = []
+    for case in cases { steps.push(cn.client.scripted.step(delete, case.0, case.1)) }
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        assert !delete_blank(b, "ws1", "ses_cn_schedule_1")? && !verify_blank(b, "ws1", "ses_cn_schedule_1")?
+        for case in cases {
+            let got = try delete_blank(b, "ws1", "ses_old")
+            assert got == case.2
+        }
+        assert cn.client.scripted.Seen.calls().len() == 5
+    }
+}

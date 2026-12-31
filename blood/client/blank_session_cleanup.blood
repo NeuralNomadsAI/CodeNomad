@@ -1,0 +1,139 @@
+/// Removing conversations nothing was ever sent to: a native check that one is blank, then the
+/// server's own cleanup route.
+namespace cn.client.blank_session_cleanup
+
+const PREFLIGHT_BYTES: u64 = 256 * 1024
+
+@derive(Eq, Show)
+pub enum CleanupError {
+    Unauthorized
+    /// The server has no cleanup route, or the workspace is gone (404, 405, 501).
+    RouteUnavailable
+    /// Transport failure or a server outage: stop the sweep.
+    Unavailable { why: str }
+    /// Anything else: the conversation is unknown, never empty.
+    Other { why: str }
+}
+
+pub fn CleanupError.is_unavailable(e: CleanupError) -> bool { e is .RouteUnavailable | .Unavailable { .. } }
+
+priv fn refused(status: u16) -> CleanupError {
+    match status {
+        401 => .Unauthorized,
+        404 | 405 | 501 => .RouteUnavailable,
+        _ => if status >= 500 && status < 600 { .Unavailable("HTTP $status") } else { .Other("HTTP $status") },
+    }
+}
+
+priv fn send(b: cn.client.Backend, request: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { CleanupError } {
+    cn.client.Api.send(b, request) catch {
+        cn.client.Error.TooLarge { .. } => fail CleanupError.Other("oversized response"),
+        cn.client.Error.Invalid(why) => fail .Other(why.clone()),
+        _ => fail .Unavailable("the server did not answer"),
+    }
+}
+
+priv fn json(reply: cn.client.Reply) -> std.json.Value fails { CleanupError } {
+    reply.json() catch { _ => fail CleanupError.Other("invalid JSON response") }
+}
+
+/// A 2xx body; a 404 that doesn't name this session is the route or the workspace missing.
+priv fn read(b: cn.client.Backend, move request: cn.client.Request, session: str) -> std.json.Value needs { cn.client.Api } fails { CleanupError } {
+    let reply = send(b, request.max(PREFLIGHT_BYTES))?
+    if reply.status == 404 && !session.is_empty() {
+        let missing = false
+        if reply.body.len() <= 4096 && (try reply.json()) is .Ok(v) {
+            let named = cn.client.str_at(v, "sessionID")
+            let same = cn.client.is_at(v, "sessionID", session)
+            missing = (cn.client.is_at(v, "_tag", "SessionNotFoundError") && same)
+                || (cn.client.is_at(v, "name", "SessionNotFoundError") && (same || named is .None))
+        }
+        if missing { fail CleanupError.Other("SessionNotFoundError") }
+        fail .RouteUnavailable
+    }
+    if !reply.is_ok() { fail refused(reply.status) }
+    json(reply)?
+}
+
+priv fn data(body: std.json.Value) -> std.json.Value {
+    if body.get_view("data") is .Some(inner) { inner.to_owned() } else { body.clone() }
+}
+
+priv fn is_empty_page(page: std.json.Value) -> bool {
+    let .Some(rows) = page.get_view("data") else { return false }
+    let .Some(cursor) = page.get_view("cursor") else { return false }
+    rows.is_array() && rows.len() == 0 && cursor.is_object()
+        && !cn.client.value.present(page, "cursor.next") && !cn.client.value.present(page, "cursor.previous")
+}
+
+priv fn session_route(project: str, session: str) -> str { "workspaces/$project/instance/api/session/$session" }
+
+priv fn no_messages(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { CleanupError } {
+    let request = cn.client.get("${session_route(project, session)}/message").query("limit", "1")
+    is_empty_page(read(b, move request, session)?)
+}
+
+priv fn inbox_empty(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { CleanupError } {
+    let rows = data(read(b, cn.client.get("${session_route(project, session)}/inbox"), session)?)
+    rows.is_array() && rows.len() == 0
+}
+
+priv fn no_children(b: cn.client.Backend, project: str, session: str, owner: str, directory: str) -> bool needs { cn.client.Api } fails { CleanupError } {
+    let request = cn.client.get("workspaces/$project/instance/api/session").query("parentID", session)
+    // Folders outside Git all share the `global` project.
+    let scoped = if owner == "global" { request.query("directory", directory) } else { request.query("project", owner) }
+    is_empty_page(read(b, scoped.query("limit", "1"), "")?)
+}
+
+priv fn not_running(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { CleanupError } {
+    let active = data(read(b, cn.client.get("workspaces/$project/instance/api/session/active"), "")?)
+    active.is_object() && active.get_view(session).is_none()
+}
+
+priv fn eligible(project: str, session: str) -> bool {
+    cn.client.history.valid_id(project) && cn.client.history.valid_id(session) && !session.starts_with("ses_cn_schedule_")
+}
+
+/// Whether the conversation is blank. Anything unavailable, malformed or present is `false` or a
+/// failure.
+pub fn verify_blank(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { CleanupError } {
+    if !eligible(project, session) || !no_messages(b, project, session)? { return false }
+    let info = data(read(b, cn.client.get(session_route(project, session)), session)?)
+    let owner = cn.client.value.text(info, "projectID")
+    let directory = cn.client.value.text(info, "location.directory")
+    if owner.is_empty() || !cn.client.apis.absolute(directory) || !cn.client.is_at(info, "id", session) { return false }
+    for path in ["location.workspaceID", "time.archived", "revert", "fork"] {
+        if cn.client.value.present(info, path) { return false }
+    }
+    // All three are read before deciding: a refused credential or an outage is never hidden by a
+    // sibling that found something.
+    // Sequential; run them in tasks if a sweep of many sessions is too slow.
+    let inbox = try inbox_empty(b, project, session)
+    let children = try no_children(b, project, session, owner, directory)
+    let idle = try not_running(b, project, session)
+    let answers: [Result<bool, CleanupError>; 3] = [inbox, children, idle]
+    for answer in answers {
+        if answer is .Err(e) && e is .Unauthorized { fail CleanupError.Unauthorized }
+    }
+    for answer in answers {
+        if answer is .Err(e) && e.is_unavailable() { fail e.clone() }
+    }
+    for answer in answers {
+        match answer {
+            .Err(e) => fail e.clone(),
+            .Ok(clear) => if !clear { return false },
+        }
+    }
+    // Messages are read again last: a prompt sent meanwhile stops the cleanup.
+    no_messages(b, project, session)?
+}
+
+/// Asks the server to delete a blank conversation; it verifies again before it does.
+pub fn delete_blank(b: cn.client.Backend, project: str, session: str) -> bool needs { cn.client.Api } fails { CleanupError } {
+    if !eligible(project, session) { return false }
+    let request = cn.client.post("api/workspaces/$project/session-cleanup/$session")
+    // The server's preflight (10 s), OpenCode's deletion (60 s) and the transport.
+    let reply = send(b, request.timeout(75_000).max(64 * 1024))?
+    if !reply.is_ok() { fail refused(reply.status) }
+    cn.client.bool_at(json(reply)?, "deleted") == .Some(true)
+}

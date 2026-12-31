@@ -1,0 +1,105 @@
+namespace cn.client.session_actions
+
+priv fn row(rest: str) -> str { "workspaces/ws_1/instance/api/session/ses_two$rest" }
+
+test "favorites, rename, archive and delete speak the server's and OpenCode's routes" {
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step("GET api/workspaces/ws_1/session-favorites?reconcile=1", 200, r#"{"source":"srv-a","revision":2,"records":{"ses_one":[]}}"#),
+        cn.client.scripted.ok("PUT api/workspaces/ws_1/session-favorites/ses_two", r#"{"favorite":true}"#, r#"{"source":"srv-a","revision":3,"records":{"ses_one":[],"ses_two":[]}}"#),
+        cn.client.scripted.ok("PATCH ${row("")}", r#"{"title":"Renamed session"}"#, ""),
+        cn.client.scripted.ok("PATCH ${row("")}", r#"{"archived":true}"#, ""),
+        cn.client.scripted.step("DELETE ${row("")}", 204, ""),
+        cn.client.scripted.step("DELETE api/quota-waits/ses_two", 204, ""),
+        cn.client.scripted.step("DELETE ${row("")}", 401, "{}"),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        let favs = read_favorites(b, "ws_1", true)?
+        assert favs.source == "srv-a" && favs.revision == 2 && favs.records.contains("ses_one")
+        assert save_favorite(b, "ws_1", "ses_two", true)?.records.contains("ses_two")
+        rename(b, "ws_1", "ses_two", "  Renamed session  ")?
+        set_archived(b, "ws_1", "ses_two", true)?
+        delete(b, "ws_1", "ses_two")?
+        cancel_quota_wait(b, "ses_two")?
+        let status = 0u16
+        delete(b, "ws_1", "ses_two") catch {
+            cn.client.Error.Status { status: code, .. } => status = code,
+            e => fail e,
+        }
+        assert status == 401
+        assert (try rename(b, "ws_1", "ses_two", "   ")) is .Err(_)
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+priv fn of_status(code: u16) -> FavoritesReadError { classify_favorites_error(.Status { status: code, body: "" }) }
+
+test "a favorites failure is worth retrying only when it can pass" {
+    assert of_status(401) == .Unauthorized
+    let transient: [u16; 4] = [503, 500, 408, 429]
+    let permanent: [u16; 4] = [400, 403, 404, 302]
+    for code in transient { assert of_status(code) == .Transient }
+    for code in permanent { assert of_status(code) == .Permanent }
+    assert classify_favorites_error(.Offline("")) == .Transient
+    assert classify_favorites_error(.Invalid("")) == .Permanent
+    let steps: Vec<cn.client.scripted.Step> = [cn.client.scripted.step("GET api/workspaces/ws_1/session-favorites", 200, r#"{"source":"","revision":1,"records":{}}"#)]
+    provide { cn.client.scripted.Script(move steps) } {
+        assert (try read_favorites(cn.client.scripted.backend(), "ws_1", false)) is .Err(.Invalid { .. })
+    }
+}
+
+priv fn outcome_of(b: cn.client.Backend, title: str) -> str needs { cn.client.Api } fails { cn.client.Error } {
+    delete_matching(b, "ws_1", "ses_two", "c:/repo", title, false) catch {
+        DeleteRefused { .. } => return "refused",
+        cn.client.Error.Offline { .. } => return "offline",
+        e => fail e,
+    }
+    "done"
+}
+
+test "a queued delete is refused when the row changed, and a 4xx means nothing started" {
+    let record = r#"{"data":{"id":"ses_two","title":"T","location":{"directory":"C:\\Repo"},"time":{"created":1}}}"#
+    let read = cn.client.scripted.step("GET ${row("")}", 200, record)
+    let delete_call = "DELETE ${row("?directory=c%3A%2Frepo")}"
+    let cases: [(u16, str, str); 3] = [
+        (403, r#"{"error":"auth"}"#, "offline"),
+        (403, r#"{"error":"no"}"#, "refused"),
+        (204, "", "done"),
+    ]
+    let steps: Vec<cn.client.scripted.Step> = [read.clone()]
+    for case in cases {
+        steps.push(read.clone())
+        steps.push(cn.client.scripted.step(delete_call, case.0, case.1))
+    }
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        assert outcome_of(b, "Old")? == "refused"
+        for case in cases {
+            assert outcome_of(b, "T")? == case.2
+        }
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+test "gone is only what OpenCode says is not found" {
+    let call = "GET workspaces/ws_1/instance/api/session/ses_one"
+    let cases: [(u16, str, str); 5] = [
+        (404, r#"{"_tag":"SessionNotFoundError","sessionID":"ses_one"}"#, "gone"),
+        (403, r#"{"reason":"session_located_elsewhere"}"#, "there"),
+        (403, r#"{"error":"Session does not belong to workspace"}"#, "unknown"),
+        (404, r#"{"error":"Workspace not found"}"#, "unknown"),
+        (404, r#"{"_tag":"SessionNotFoundError","sessionID":"other"}"#, "unknown"),
+    ]
+    let steps: Vec<cn.client.scripted.Step> = []
+    for case in cases { steps.push(cn.client.scripted.step(call, case.0, case.1)) }
+    provide { cn.client.scripted.Script(move steps) } {
+        for case in cases {
+            let got = try is_gone(cn.client.scripted.backend(), "ws_1", "ses_one")
+            let said = match got {
+                .Ok(gone) => if gone { "gone" } else { "there" },
+                .Err(_) => "unknown",
+            }
+            assert said == case.2
+        }
+    }
+}
