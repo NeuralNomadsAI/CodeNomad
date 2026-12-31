@@ -1,0 +1,143 @@
+/// SideCars: local web servers registered at `/api/sidecars` and proxied under `/sidecars/<id>/`.
+namespace cn.client.sidecars
+
+@derive(Copy, Eq, Show)
+pub enum PrefixMode { Strip, Preserve }
+
+pub fn PrefixMode.key(m: PrefixMode) -> str {
+    match m { .Strip => "strip", .Preserve => "preserve" }
+}
+
+@derive(Eq, Show)
+pub struct SideCar {
+    pub id: str,
+    pub name: str,
+    pub port: u16,
+    pub insecure: bool,
+    pub prefix_mode: PrefixMode,
+    pub running: bool,
+    pub created_at: str,
+    pub updated_at: str,
+}
+
+pub fn SideCar.direct_url(s: SideCar) -> str {
+    let scheme: str = if s.insecure { "http" } else { "https" }
+    "$scheme://127.0.0.1:${s.port}/"
+}
+
+/// A path segment spelled as `encodeURIComponent` spells it, which keeps `!'()*`.
+pub fn encode_component(text: str) -> str {
+    let out = cn.client.seg(text)
+    for kept in [("%21", "!"), ("%27", "'"), ("%28", "("), ("%29", ")"), ("%2A", "*")] {
+        out = out.replace(kept.0, kept.1)
+    }
+    out
+}
+
+pub fn proxy_base_path(id: str) -> str { "/sidecars/${encode_component(id)}" }
+
+pub fn shell_url(base: str, id: str) -> str {
+    let out = base.clone()
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    "$out${proxy_base_path(id)}/"
+}
+
+pub struct Input { pub name: str, pub port: u16, pub insecure: bool, pub prefix_mode: PrefixMode }
+
+/// The id the server builds from a name (`buildSideCarId`).
+pub fn derive_id(name: str) -> Option<str> {
+    let id = ""
+    for c in std.text.lower(name.trim()).chars() {
+        let code: u32 = c
+        if (code >= 'a' && code <= 'z') || (code >= '0' && code <= '9') {
+            id.push(std.text.from_scalar(code))
+        } else if !id.ends_with("-") {
+            id.push("-")
+        }
+    }
+    let out = std.text.trim_matches(id, "-")
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+pub fn parse(v: std.json.Value) -> Option<SideCar> {
+    let id = cn.client.apis.words_of(v, "id")?
+    let name = cn.client.apis.words_of(v, "name")?
+    let port = cn.client.apis.num_of(v, "port")?
+    if port == 0 || port > 65535 { return .None }
+    let insecure = cn.client.apis.flag_of(v, "insecure")?
+    let mode = cn.client.apis.text_of(v, "prefixMode")?
+    if mode != "strip" && mode != "preserve" { return .None }
+    let prefix_mode: PrefixMode = if mode == "strip" { .Strip } else { .Preserve }
+    .Some(SideCar {
+        id, name, insecure, prefix_mode,
+        port: port.to_u16(),
+        running: cn.client.apis.text_of(v, "status") == .Some("running"),
+        created_at: cn.client.apis.text_of(v, "createdAt") ?? "",
+        updated_at: cn.client.apis.text_of(v, "updatedAt") ?? "",
+    })
+}
+
+/// `complete` is false when a registration could not be read: its absence then means nothing.
+pub struct Catalog { pub items: Vec<SideCar>, pub complete: bool }
+
+pub fn parse_catalog(reply: std.json.Value) -> Catalog fails { cn.client.Error } {
+    let .Some(list) = reply.get_view("sidecars") else { fail cn.client.invalid("Invalid SideCars response") }
+    if !list.is_array() { fail cn.client.invalid("Invalid SideCars response") }
+    let items: Vec<SideCar> = []
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { continue }
+        if parse(row) is .Some(item) { items.push(item.clone()) }
+    }
+    if items.is_empty() && list.len() > 0 { fail cn.client.invalid("Invalid SideCars response") }
+    items.sort_by { (a, b) -> std.Ordering => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    let complete = items.len() == list.len()
+    Catalog { items, complete }
+}
+
+pub fn catalog(b: cn.client.Backend) -> Catalog needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("api/sidecars").header("Cache-Control", "no-store")
+    parse_catalog(cn.client.ask_json(b, request)?)?
+}
+
+/// What to show of a failed request.
+pub fn refusal_message(e: cn.client.Error) -> str {
+    let .Status { status, body } = e else { return "$e" }
+    if e.message() is .Some(said) && !said.trim().is_empty() { return said.trim().clone() }
+    let text = body.trim().clone()
+    if !text.is_empty() && text.len() <= 256 { text } else { "Request failed ($status)" }
+}
+
+/// Whether a failed write certainly did not happen: never sent, or refused with a 4xx other than
+/// 408. Otherwise the registration must be read again before writing again.
+pub fn refused(e: cn.client.Error) -> bool {
+    if e is .NotSent { .. } { return true }
+    let status = e.status()
+    status >= 400 && status < 500 && status != 408
+}
+
+fn body_of(input: Input, kind: bool) -> str {
+    let body = std.json.object()
+    if kind { body.push("kind", .Str { value: "port" }) }
+    body.push("name", .Str { value: input.name.trim().clone() })
+    body.push("port", std.json.Value.from_u64(input.port.to_u64()))
+    body.push("insecure", .Bool { value: input.insecure })
+    body.push("prefixMode", .Str { value: input.prefix_mode.key() })
+    body.finish().encode()
+}
+
+fn save(b: cn.client.Backend, request: cn.client.Request) -> SideCar needs { cn.client.Api } fails { cn.client.Error } {
+    let .Some(saved) = parse(cn.client.ask_json(b, request)?) else { fail cn.client.invalid("Invalid SideCar response") }
+    saved
+}
+
+pub fn create(b: cn.client.Backend, input: Input) -> SideCar needs { cn.client.Api } fails { cn.client.Error } {
+    save(b, cn.client.post("api/sidecars").json(body_of(input, true)))?
+}
+
+pub fn update(b: cn.client.Backend, id: str, input: Input) -> SideCar needs { cn.client.Api } fails { cn.client.Error } {
+    save(b, cn.client.put("api/sidecars/${encode_component(id)}").json(body_of(input, false)))?
+}
+
+pub fn remove(b: cn.client.Backend, id: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, cn.client.delete("api/sidecars/${encode_component(id)}"))?
+}

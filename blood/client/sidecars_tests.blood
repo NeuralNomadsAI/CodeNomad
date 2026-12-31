@@ -1,0 +1,54 @@
+namespace cn.client.sidecars
+
+fn row(id: str, port: u64) -> str {
+    "{\"id\":\"$id\",\"kind\":\"port\",\"name\":\"Docs\",\"port\":$port,\"insecure\":true,\"prefixMode\":\"preserve\",\"status\":\"running\",\"createdAt\":\"t\",\"updatedAt\":\"t\"}"
+}
+
+test "ids, paths and URLs are the server's" {
+    assert derive_id("  My Docs -- Server! ") == .Some("my-docs-server")
+    assert derive_id("Été 2") == .Some("t-2")
+    assert derive_id(" !! ") is .None
+    assert proxy_base_path("my app/!'()*~") == "/sidecars/my%20app%2F!'()*~"
+    assert shell_url("http://127.0.0.1:9898/", "docs") == "http://127.0.0.1:9898/sidecars/docs/"
+}
+
+test "one unreadable registration keeps the others and marks the list incomplete" {
+    let reply = try std.json.Value.parse("{\"sidecars\":[${row("bad", 65536)},${row("docs", 3000)}]}")
+    let got = parse_catalog(reply.ok() ?? .Null)?
+    assert got.items.len() == 1 && !got.complete
+    assert got.items[0].id == "docs" && got.items[0].running && got.items[0].prefix_mode == .Preserve
+    assert got.items[0].direct_url() == "http://127.0.0.1:3000/"
+    let none = try std.json.Value.parse("{\"sidecars\":[${row("bad", 0)}]}")
+    assert try { parse_catalog(none.ok() ?? .Null)? } is .Err(_)
+}
+
+test "only an unsent or refused write may be repeated" {
+    let at: Vec<cn.client.Error> = [.NotSent { detail: "" }, .Status { status: 400, body: "" }, .Status { status: 409, body: "" }]
+    for e in at { assert refused(e) }
+    let unknown: Vec<cn.client.Error> = [.Status { status: 408, body: "" }, .Status { status: 500, body: "" }, .Offline { detail: "" }, .Timeout]
+    for e in unknown { assert !refused(e) }
+    assert refusal_message(.Status { status: 400, body: r#"{"message":" Port in use "}"# }) == "Port in use"
+    assert refusal_message(.Status { status: 500, body: " " }) == "Request failed (500)"
+}
+
+test "the registry is read, written and removed on its routes" {
+    let saved = row("api", 8080)
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/sidecars"), 200, "{\"sidecars\":[$saved]}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/sidecars"), 201, saved.clone()))
+        .with_route(http.StubRoute.text(.Put, .Exact("/api/sidecars/api"), 200, saved.clone()))
+        .with_default_reply(.Ok { status: 204, body: [] })
+    let input = Input { name: " API ", port: 8080, insecure: false, prefix_mode: .Preserve }
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert catalog(b)?.complete
+        assert create(b, input)?.id == "api"
+        assert update(b, "api", input)?.port == 8080
+        remove(b, "api")?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("Cache-Control") == .Some("no-store")
+        assert sent[1].body == .Json(r#"{"kind":"port","name":"API","port":8080,"insecure":false,"prefixMode":"preserve"}"#)
+        assert sent[2].body == .Json(r#"{"name":"API","port":8080,"insecure":false,"prefixMode":"preserve"}"#)
+        assert sent[3].url == "http://127.0.0.1:4000/api/sidecars/api"
+    }
+}
