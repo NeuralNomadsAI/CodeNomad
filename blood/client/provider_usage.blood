@@ -1,0 +1,259 @@
+/// Quota snapshots for the selected conversation's provider and model, and when one is still current.
+namespace cn.client.provider_usage
+
+pub const TIMEOUT_MS: u64 = 35000
+/// Console can return 1,000 rows with two 256-unit model identifiers each.
+pub const MAX_RESPONSE_BYTES: u64 = 4194304
+
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub generation: u64, pub current: bool, pub model_generation: u64 }
+
+/// Per-conversation authority over quota replies, fed by the event stream before recovery can
+/// queue any work. Share it between tasks behind a mutex.
+pub struct Watch {
+    pub workspace: str,
+    pub session: str,
+    generation: u64 = 0,
+    model_generation: u64 = 0,
+    online: bool = false,
+    backpressure: bool = false,
+    publication_waiting: bool = false,
+    upstream: Option<(u64, bool)> = .None,
+}
+
+priv enum Hint {
+    Revoke,
+    Model,
+    Upstream { generation: u64, connected: bool },
+}
+
+pub fn Watch.new(workspace: str, session: str) -> Watch {
+    Watch { workspace: workspace.clone(), session: session.clone() }
+}
+
+pub fn Watch.current(w: Watch) -> Stamp {
+    let upstream = if w.upstream is .Some(status) { status.1 } else { true }
+    Stamp { generation: w.generation, current: w.online && upstream, model_generation: w.model_generation }
+}
+
+/// Whether a received chunk still waits to be processed; the publisher is woken when it has.
+pub fn Watch.backpressured(mut w: Watch) -> bool {
+    w.publication_waiting = w.publication_waiting || w.backpressure
+    w.backpressure
+}
+
+/// Whether a reply asked for at `expected` may be shown now, without racing an invalidation.
+pub fn Watch.can_publish(mut w: Watch, expected: Stamp) -> bool {
+    expected.current && w.current() == expected && !w.backpressured()
+}
+
+/// Every method below answers whether to wake the publisher.
+pub fn Watch.transport(mut w: Watch, online: bool) -> bool {
+    if w.online == online { return false }
+    w.online = online
+    w.backpressure = false
+    w.publication_waiting = false
+    w.upstream = .None
+    w.generation = w.generation + 1
+    if !online { w.model_generation = w.model_generation + 1 }
+    true
+}
+
+/// A chunk was received; one that is never finished is reported as `transport(false)`.
+pub fn Watch.begin_chunk(mut w: Watch) { w.backpressure = true }
+
+pub fn Watch.finish_chunk(mut w: Watch) -> bool {
+    w.backpressure = false
+    let waiting = w.publication_waiting
+    w.publication_waiting = false
+    waiting
+}
+
+priv fn Watch.apply(mut w: Watch, hint: Hint) -> bool {
+    match hint {
+        .Revoke => {}
+        .Model => w.model_generation = w.model_generation + 1,
+        .Upstream { generation, connected } => {
+            if w.upstream is .Some(status) && status.0 == generation && status.1 == connected { return false }
+            w.upstream = .Some((generation, connected))
+            w.model_generation = w.model_generation + 1
+        }
+    }
+    w.generation = w.generation + 1
+    true
+}
+
+/// Events were skipped: anything may have changed.
+pub fn Watch.skipped(mut w: Watch) -> bool { w.apply(.Revoke) }
+
+priv fn native_hint(own: str, kind: str, session: Option<str>) -> Option<Hint> {
+    match kind {
+        "credential.updated" | "credential.switched" | "integration.updated" | "config.updated"
+            | "server.connected" => .Some(.Revoke),
+        "session.model.selected" => if session == .Some(own.clone()) { .Some(.Model) } else { .None },
+        _ => .None,
+    }
+}
+
+/// A native event of this workspace the router already decoded.
+pub fn Watch.native(mut w: Watch, kind: str, session: Option<str>) -> bool {
+    let .Some(hint) = native_hint(w.session, kind, session) else { return false }
+    w.apply(hint)
+}
+
+priv fn Watch.hint(w: Watch, data: str) -> Option<Hint> {
+    // Most frames are streaming deltas that cannot matter: skip parsing them.
+    if !data.contains("\"instance.eventStatus\"") && !data.contains("\"credential.")
+        && !data.contains("\"integration.updated\"") && !data.contains("\"config.updated\"")
+        && !data.contains("\"server.connected\"") && !data.contains("\"session.model.selected\"")
+        && !data.contains("\\u") {
+        return .None
+    }
+    let .Ok(frame) = try std.json.Value.parse(data) else { return .None }
+    if cn.client.str_at(frame, "instanceId") != .Some(w.workspace) { return .None }
+    if cn.client.is_at(frame, "type", "instance.eventStatus") {
+        let .Some(generation) = cn.client.u64_at(frame, "generation") else { return .None }
+        return .Some(.Upstream { generation, connected: cn.client.is_at(frame, "status", "connected") })
+    }
+    if !cn.client.is_at(frame, "type", "instance.event") { return .None }
+    let .Some(kind) = cn.client.str_at(frame, "event.type") else { return .None }
+    let session: Option<str> =
+        if cn.client.str_at(frame, "event.data.sessionID") is .Some(id) { .Some(id.to_owned()) } else { .None }
+    native_hint(w.session, kind.to_owned(), session)
+}
+
+/// One SSE frame's data.
+pub fn Watch.frame(mut w: Watch, data: str) -> bool {
+    let .Some(hint) = w.hint(data) else { return false }
+    w.apply(hint)
+}
+
+/// Joining an open stream: the `(event name, data)` it replays, and whether some were lost.
+pub fn Watch.attach(mut w: Watch, replays: [(str, str)], overflowed: bool, chunk_active: bool) -> bool {
+    let changed = w.transport(true)
+    for replay in replays {
+        if (replay.0.is_empty() || replay.0 == "message") && w.frame(replay.1) { changed = true }
+    }
+    if overflowed && w.apply(.Revoke) { changed = true }
+    if chunk_active { w.begin_chunk() }
+    changed
+}
+
+@derive(std.Json)
+pub struct Balance { pub remaining: f64, pub total: Option<f64> }
+
+@derive(std.Json)
+pub struct Consumption {
+    pub used: Option<f64>,
+    pub limit: Option<f64>,
+    @std.Json(rename: "creditsUsed") pub credits_used: Option<f64>,
+    pub unlimited: Option<bool>,
+}
+
+@derive(Copy, Show)
+pub enum Reading {
+    Count { used: f64, limit: Option<f64> },
+    Credits { used: f64 },
+    Unlimited { unlimited: bool },
+}
+
+pub fn Consumption.reading(c: Consumption) -> Option<Reading> {
+    if c.used is .Some(used) { return .Some(.Count { used, limit: c.limit }) }
+    if c.credits_used is .Some(used) { return .Some(.Credits { used }) }
+    if c.unlimited is .Some(unlimited) { return .Some(.Unlimited { unlimited }) }
+    .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Window {
+    pub used_percent: Option<f64>,
+    pub reset_at: Option<f64>,
+    pub value_label: Option<str>,
+    @std.Json(rename: "limitUSD") pub limit_usd: Option<f64>,
+    @std.Json(rename: "balanceUSD") pub balance_usd: Option<Balance>,
+    pub consumption: Option<Consumption>,
+}
+
+@derive(std.Json)
+pub struct Estimate { pub requests: Option<u64>, pub reference: u64 }
+
+@derive(std.Json)
+pub struct ModelRequests { pub provider: str, pub model: str, pub requests: u64 }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Budget {
+    pub name: str,
+    @std.Json(rename: "spentUsd") pub spent_usd: f64,
+    @std.Json(rename: "limitUsd") pub limit_usd: f64,
+    pub reset_at: f64,
+}
+
+@derive(std.Json)
+pub struct Budgets { pub status: str, pub items: Vec<Budget> }
+
+@derive(std.Json)
+pub struct Console { pub requests: Map<str, u64>, pub models: Vec<ModelRequests>, pub budgets: Budgets }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Usage {
+    pub requested_provider_id: str,
+    pub model_id: Option<str>,
+    pub provider_name: str,
+    pub supported: bool,
+    pub configured: bool,
+    pub ok: bool,
+    pub copilot_plan: Option<str>,
+    /// In the server's order.
+    pub windows: Map<str, Window>,
+    pub unavailable_reason: Option<str>,
+    pub provider_error_code: Option<str>,
+    pub unavailable_action: Option<str>,
+    pub free_estimate: Option<Estimate>,
+    pub console: Option<Console>,
+}
+
+priv fn unreadable(windows: Map<str, Window>) -> bool {
+    for name in windows.keys_view() {
+        if windows.get_view(name) is .Some(window) && window.consumption is .Some(c) && c.reading().is_none() {
+            return true
+        }
+    }
+    false
+}
+
+/// The snapshot of the provider and model asked for, whatever alias the server answers under.
+pub fn checked(move usage: Usage, provider: str, model: str) -> Usage fails { cn.client.Error } {
+    let oversized = if usage.console is .Some(console) {
+        console.models.len() > 1000 || console.budgets.items.len() > 128
+    } else {
+        false
+    }
+    if usage.requested_provider_id != provider || (usage.model_id.clone() ?? "") != model
+        || usage.windows.len() > 128 || oversized || unreadable(usage.windows) {
+        fail cn.client.invalid("invalid provider usage snapshot")
+    }
+    usage
+}
+
+priv fn valid_name(name: str) -> bool {
+    std.text.char_count(name) <= 256 && !cn.client.apis.has_control(name)
+}
+
+pub fn fetch(b: cn.client.Backend, provider: str, model: str) -> Usage needs { cn.client.Api } fails { cn.client.Error } {
+    let provider = provider.trim().clone()
+    let model = model.trim().clone()
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session)
+        || provider == "" || provider == "." || provider == ".."
+        || !valid_name(provider) || !valid_name(model) {
+        fail cn.client.invalid("invalid provider usage target")
+    }
+    let r = cn.client.get("api/usage/${cn.client.seg(provider)}")
+        .query("instanceId", b.workspace).query("sessionId", b.session)
+        .timeout(TIMEOUT_MS).max(MAX_RESPONSE_BYTES)
+    if !model.is_empty() { r = r.query("modelId", model) }
+    let usage: Usage = cn.client.ask(b, r)?.decode()?
+    checked(move usage, provider, model)?
+}

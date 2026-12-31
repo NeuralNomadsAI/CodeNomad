@@ -1,0 +1,83 @@
+namespace cn.client.provider_usage
+
+fn usage(body: str, provider: str, model: str) -> Usage fails { cn.client.Error } {
+    let parsed = try std.json.decode<Usage>(body)
+    let .Ok(found) = parsed else { fail cn.client.invalid("undecodable") }
+    checked(move found, provider, model)?
+}
+
+const BODY: str = r#"{"requestedProviderId":"codex","providerId":"openai","modelId":"example",
+    "providerName":"Fixture","supported":true,"configured":true,"ok":true,
+    "windows":{"weekly":{"usedPercent":42.5,"resetAt":1800000000000.0},
+    "credits_balance":{"resetAt":null,"balanceUSD":{"remaining":12.5,"total":20.0},"consumption":{"used":3,"limit":10}}}}"#
+
+test "the snapshot answers the provider and model asked for, in the server's window order" {
+    let found = usage(BODY, "codex", "example")?
+    assert found.windows.keys_view().len() == 2 && found.windows.keys_view()[0] == "weekly"
+    assert found.windows.keys_view()[1] == "credits_balance"
+    let weekly = found.windows.get_view("weekly")
+    assert weekly.is_some()
+    if weekly is .Some(w) { assert w.used_percent == .Some(42.5) && w.reset_at == .Some(1800000000000.0) }
+    assert try { usage(BODY, "openai", "example")? } is .Err(_)
+    assert try { usage(BODY, "codex", "other")? } is .Err(_)
+    assert try { usage(r#"{"requestedProviderId":"codex","windows":{}}"#, "codex", "")? } is .Err(_)
+}
+
+test "console counts survive at the server's model limit" {
+    let row = r#"{"provider":"test","model":"example","requests":1}"#
+    let body = r#"{"requestedProviderId":"opencode-console","providerName":"F","supported":true,"configured":true,"ok":true,"windows":{},"console":{"requests":{"30d":1000},"budgets":{"status":"unavailable","items":[]},"models":["#.clone()
+    body.push(std.text.join([row.clone() for _ in 0..1000], ","))
+    body.push("]}}")
+    let found = usage(body, "opencode-console", "")?
+    assert found.console.is_some()
+    if found.console is .Some(console) {
+        assert console.models.len() == 1000 && console.requests.get_view("30d") is .Some(_)
+    }
+}
+
+fn native(workspace: str, kind: str) -> str {
+    "{\"type\":\"instance.event\",\"instanceId\":\"$workspace\",\"event\":{\"type\":\"$kind\",\"data\":{\"sessionID\":\"other\"}}}"
+}
+
+test "only what can change a quota revokes it" {
+    let watch = Watch.new("project", "session")
+    let _ = watch.transport(true)
+    let start = watch.current()
+    assert !watch.frame(native("project", "provider.updated"))
+    assert !watch.frame(native("project", "model.updated"))
+    assert !watch.frame(native("unrelated", "credential.switched"))
+    assert !watch.frame(native("project", "session.model.selected"))
+    assert watch.current() == start
+    for kind in ["credential.updated", "credential.switched", "integration.updated", "config.updated", "server.connected"] {
+        let before = watch.current()
+        assert watch.frame(native("project", kind))
+        assert watch.current() == Stamp { generation: before.generation + 1, ..before }
+    }
+    let before = watch.current()
+    assert watch.native("session.model.selected", .Some("session"))
+    assert watch.current() == Stamp { generation: before.generation + 1, model_generation: before.model_generation + 1, current: true }
+}
+
+test "the same native status keeps authority; a new generation revokes it" {
+    let watch = Watch.new("w", "s")
+    assert watch.transport(true)
+    let status = "{\"type\":\"instance.eventStatus\",\"instanceId\":\"w\",\"status\":\"connected\",\"generation\":7}"
+    assert watch.frame(status)
+    let current = watch.current()
+    assert !watch.frame(status) && watch.current() == current
+    assert watch.frame(status.replace("7", "8"))
+    assert watch.current().model_generation == current.model_generation + 1
+    assert watch.transport(false) && !watch.current().current
+    assert watch.frame(status.replace("7", "9")) && !watch.current().current
+}
+
+test "congestion holds a ready reply without changing its authority" {
+    let watch = Watch.new("w", "s")
+    let _ = watch.transport(true)
+    let stamp = watch.current()
+    watch.begin_chunk()
+    assert !watch.can_publish(stamp) && watch.current() == stamp
+    assert watch.finish_chunk()
+    assert watch.can_publish(stamp)
+    assert watch.skipped() && !watch.can_publish(stamp)
+}
