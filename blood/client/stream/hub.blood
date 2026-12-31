@@ -1,0 +1,484 @@
+/// One event stream per connection, shared by everyone who listens on it. This file holds its rules
+/// and no input or output: `live.blood` runs it.
+///
+/// Everything said about a conversation is noted when its frame arrives, before the conversation
+/// reads its queue: a read or a send checked against its `Wire` can't miss an event still waiting.
+namespace cn.client.stream
+
+/// What a listener may leave unread before it is closed, and has to start again.
+pub const MAX_QUEUED: u64 = 4096
+pub const MAX_QUEUED_BYTES: u64 = 67_117_056
+/// Workspace states kept for those who join later.
+pub const MAX_REPLAYS: u64 = 256
+
+@derive(Eq)
+pub enum Scope {
+    All
+    Workspace { workspace: str }
+    Conversation { workspace: str, session: str }
+    /// Lists of sessions: no streamed text.
+    Catalogue
+    /// Settings only.
+    Preferences
+}
+
+pub enum Item { Opened, Frame { frame: Frame }, Skipped, Closed { auth_expired: bool } }
+
+/// Conversation events seen (`ingress`) and handled (`applied`), to tell when a list of queued
+/// prompts read from the server is still the latest.
+@derive(Copy, Eq)
+pub struct InboxMarks { pub epoch: u64 = 0, pub ingress: u64 = 0, pub applied: u64 = 0 }
+
+/// `Deferred`: a received chunk is still being read.
+@derive(Copy, Eq)
+pub enum FenceState { Valid, Deferred, Invalid }
+
+priv struct Last { workspace: bool, serial: u64, frame: Frame, mark: u64 }
+priv struct Queued { item: Item, mark: u64, serial: u64 }
+
+/// One listener, across its successive streams.
+pub struct Wire {
+    pub id: u64
+    pub scope: Scope
+    /// The folder the conversation is bound to.
+    pub directory: Option<str>
+    /// Counts its streams. Everything below `epoch` but the final refusals starts again with it.
+    pub epoch: u64 = 0
+
+    pub placement_closed: bool = false
+    pub workspace_stopped: bool = false
+    pub session_deleted: bool = false
+    pub auth_expired: bool = false
+
+    pub alive: bool = false
+    pub closed: bool = false
+    pub upstream: bool = false
+    pub disconnect_mark: u64 = 0
+    pub history: u64 = 0
+    pub inbox: InboxMarks = InboxMarks {}
+    pub in_chunk: bool = false
+    /// Someone was told `Deferred`: wake it at the end of the chunk.
+    priv waiting: bool = false
+
+    priv queue: std.VecDeque<Queued> = std.VecDeque.new<Queued>()
+    priv bytes: u64 = 0
+    priv full: bool = false
+    /// The last word on this conversation or its workspace, kept if the queue overflows.
+    priv last: Option<Last> = .None
+}
+
+/// `Refused`: the chunk is finished, nobody else is accepted.
+priv enum Phase { Connecting, Open, Refused, Closing }
+
+priv struct Stream {
+    id: u64
+    key: str
+    phase: Phase = .Connecting
+    /// Its last listener left, or it failed: it only has to end.
+    stopping: bool = false
+    wires: Vec<u64> = []
+    replays: Map<str, Frame> = Map.new<str, Frame>()
+    replays_overflowed: bool = false
+    in_chunk: bool = false
+}
+
+pub struct Hub {
+    priv streams: Vec<Stream> = []
+    priv wires: Map<u64, Wire> = Map.new<u64, Wire>()
+    pub revisions: Revisions = Revisions.new()
+    /// Child sessions whose tools a conversation shows live, as `workspace parent child`.
+    priv children: Map<str, u64> = Map.new<str, u64>()
+    /// Listeners and streams to wake once the lock is released.
+    priv rings: Vec<u64> = []
+    /// Listeners waiting for a stream to end before they open theirs.
+    priv waiting: Vec<u64> = []
+    priv serial: u64 = 0
+}
+
+@derive(Eq)
+pub enum Attach {
+    /// `seeded`: it was already open, and nothing it needed is missing.
+    Joined { stream: u64, seeded: bool }
+    /// The caller has to run this stream.
+    Start { stream: u64 }
+    /// The previous one is ending: the listener is woken, then asks again.
+    Wait
+}
+
+pub fn Hub.new() -> Hub { Hub {} }
+
+/// Who to wake now. Take it under the lock, ring after.
+pub fn Hub.take_rings(mut h: Hub) -> Vec<u64> { std.mem.replace(mut h.rings, []) }
+
+priv fn Hub.ring(mut h: Hub, id: u64) { if !h.rings.contains(id) { h.rings.push(id) } }
+
+pub fn Hub.listen(mut h: Hub, scope: Scope, directory: Option<str>) -> u64 {
+    let id = std.sync.next_unique_id()
+    h.wires.insert(id, Wire { id, scope: scope.clone(), directory: directory.clone() })
+    id
+}
+
+pub fn Hub.wire(h: Hub, id: u64) -> Option<view Wire> { h.wires.get_view(id) }
+
+/// Changes a listener's own state.
+pub fn Hub.edit(mut h: Hub, id: u64, f: |mut Wire| -> ()) { let _ = h.wires.modify(id, f) }
+
+pub fn Hub.forget(mut h: Hub, id: u64) {
+    h.detach(id)
+    let _ = h.wires.remove(id)
+}
+
+priv fn Hub.at(h: Hub, stream: u64) -> Option<u64> { h.streams.find_index { s => s.id == stream } }
+
+/// Gives the listener a stream of `key`, a connection. Its previous one, if any, is over.
+pub fn Hub.attach(mut h: Hub, id: u64, key: str) -> Attach {
+    let _ = h.wires.modify(id) { mut w =>
+        w = Wire {
+            id: w.id, scope: w.scope.clone(), directory: w.directory.clone(), epoch: w.epoch + 1,
+            placement_closed: w.placement_closed, workspace_stopped: w.workspace_stopped,
+            session_deleted: w.session_deleted, auth_expired: w.auth_expired,
+        }
+    }
+    let found = h.streams.find_index { s => s.key == key }
+    let .Some(i) = found else {
+        let stream = std.sync.next_unique_id()
+        h.streams.push(Stream { id: stream, key: key.clone(), wires: [id] })
+        return .Start(stream)
+    }
+    if h.streams[i].stopping || !(h.streams[i].phase is .Connecting || h.streams[i].phase is .Open) {
+        h.waiting.push(id)
+        return .Wait
+    }
+    h.streams[i].wires.push(id)
+    let stream = h.streams[i].id
+    if !(h.streams[i].phase is .Open) { return .Joined { stream, seeded: false } }
+    let workspace = if h.wires.get_view(id) is .Some(w) { w.workspace() } else { "" }
+    let missing = h.streams[i].replays_overflowed && !workspace.is_empty() && !h.streams[i].replays.contains(workspace)
+    let chunk = h.streams[i].in_chunk
+    let replays = h.streams[i].replays.values()
+    let whole = !missing
+    let _ = h.wires.modify(id) { mut w =>
+        w.push(.Opened, w.inbox.ingress, 0)
+        for frame in replays {
+            let mark = w.note(frame)
+            if !w.push(.Frame(frame.clone()), mark, 0) { whole = false; break }
+        }
+        if !whole { w.skip() }
+        w.in_chunk = chunk
+    }
+    h.ring(id)
+    .Joined { stream, seeded: whole && h.revisions.healthy(workspace) }
+}
+
+/// The listener leaves. Its stream ends with the last one.
+pub fn Hub.detach(mut h: Hub, id: u64) {
+    h.waiting.retain { w => w != id }
+    let found = h.streams.find_index { s => s.wires.contains(id) }
+    let .Some(i) = found else { return () }
+    h.streams[i].wires.retain { w => w != id }
+    h.stop_if_alone(i)
+}
+
+priv fn Hub.stop_if_alone(mut h: Hub, i: u64) {
+    if !h.streams[i].wires.is_empty() || h.streams[i].stopping { return () }
+    h.streams[i].stopping = true
+    h.revisions.forget_windows()
+    h.ring(h.streams[i].id)
+}
+
+pub fn Hub.should_stop(h: Hub, stream: u64) -> bool { if h.at(stream) is .Some(i) { h.streams[i].stopping } else { true } }
+
+/// The server accepted the stream. `false`: nobody wants it any more.
+pub fn Hub.opened(mut h: Hub, stream: u64) -> bool {
+    let .Some(i) = h.at(stream) else { return false }
+    if h.streams[i].stopping || !(h.streams[i].phase is .Connecting) { return false }
+    h.streams[i].phase = .Open
+    for id in h.streams[i].wires.clone() {
+        let _ = h.wires.modify(id) { mut w => let _ = w.push(.Opened, w.inbox.ingress, 0) }
+        h.ring(id)
+    }
+    true
+}
+
+/// Bytes were received: until `end_chunk`, what was read before them may already be outdated.
+pub fn Hub.begin_chunk(mut h: Hub, stream: u64) {
+    let .Some(i) = h.at(stream) else { return () }
+    h.streams[i].in_chunk = true
+    for id in h.streams[i].wires.clone() { let _ = h.wires.modify(id) { mut w => w.in_chunk = true } }
+}
+
+pub fn Hub.end_chunk(mut h: Hub, stream: u64, clean: bool) {
+    let .Some(i) = h.at(stream) else { return () }
+    h.streams[i].in_chunk = false
+    for id in h.streams[i].wires.clone() { h.settle(id, clean) }
+}
+
+/// Ends the listener's chunk and wakes who waited for it. Not `clean`: what it held is unknown.
+priv fn Hub.settle(mut h: Hub, id: u64, clean: bool) {
+    let waited = false
+    let _ = h.wires.modify(id) { mut w =>
+        if !clean { w.inbox.ingress += 1 }
+        w.in_chunk = false
+        waited = std.mem.replace(mut w.waiting, false)
+    }
+    if waited { h.ring(id) }
+}
+
+pub fn Hub.frame(mut h: Hub, stream: u64, frame: Frame) {
+    let .Some(i) = h.at(stream) else { return () }
+    if h.streams[i].phase is .Closing { return () }
+    h.serial += 1
+    let serial = h.serial
+    h.note(i, frame)
+    for id in h.streams[i].wires.clone() {
+        let .Some(w) = h.wires.get_view(id) else { continue }
+        if h.skips(w, frame) { continue }
+        let end = w.ending(frame.change)
+        let kept = true
+        let _ = h.wires.modify(id) { mut w =>
+            if end is .Some(whole) {
+                w.placement_closed = true
+                w.workspace_stopped = w.workspace_stopped || whole
+                w.inbox.ingress += 1
+                w.in_chunk = false
+                w.waiting = false
+                w.session_deleted = w.session_deleted || frame.change is .Deleted { .. }
+            }
+            let mark = w.note(frame)
+            // The status says OpenCode stopped; only `workspace.stopped` says what became of the folder.
+            if end is .Some(whole) && !(frame.change is .Ended { .. }) && !(w.last is .Some(l) && l.workspace) {
+                w.last = .Some(Last { workspace: whole, serial, frame: frame.clone(), mark })
+            }
+            kept = w.push(.Frame(frame.clone()), mark, serial)
+            if !kept { w.overflow() }
+        }
+        if !kept { h.streams[i].wires.retain { x => x != id } }
+        h.ring(id)
+    }
+    h.stop_if_alone(i)
+}
+
+/// What the frame changes for the connection, whoever listens.
+priv fn Hub.note(mut h: Hub, i: u64, frame: Frame) {
+    h.revisions.observe(frame)
+    match frame.change {
+        .Status { workspace, connected } => {
+            if h.streams[i].replays.len() < MAX_REPLAYS || h.streams[i].replays.contains(workspace) {
+                h.streams[i].replays.insert(workspace.clone(), frame.clone())
+            } else { h.streams[i].replays_overflowed = true }
+            h.revisions.status(workspace, connected)
+        },
+        .Ended { workspace, error } => {
+            let _ = h.streams[i].replays.remove(workspace)
+            if error { h.revisions.status(workspace, false) } else { h.revisions.workspace_stopped(workspace) }
+        },
+        .Stopped { workspace } => {
+            let _ = h.streams[i].replays.remove(workspace)
+            h.revisions.workspace_stopped(workspace)
+        },
+        .Relocated { workspace } => h.revisions.workspace_moved(workspace),
+        .Moved { workspace, session, .. } => h.revisions.session_moved(workspace, session),
+        .Deleted { workspace, session } => {
+            h.revisions.session_moved(workspace, session)
+            h.revisions.history_changed(workspace, session)
+        },
+        .History { workspace, session } => h.revisions.history_changed(workspace, session),
+        .None => {},
+    }
+}
+
+/// Whether the frame can't concern this listener.
+priv fn Hub.skips(h: Hub, w: Wire, frame: Frame) -> bool {
+    let .Some(r) = frame.route else { return false }
+    match w.scope {
+        .All => false,
+        .Preferences => true,
+        .Catalogue => r.streaming,
+        .Workspace { workspace } => r.streaming || (r.workspace is .Some(x) && x != workspace),
+        .Conversation { workspace, session } => {
+            if r.workspace is .Some(x) && x != workspace { return true }
+            let .Some(from) = r.session else { return false }
+            r.streaming && from != session && !(r.tool && h.children.contains("$workspace $session $from"))
+        },
+    }
+}
+
+/// Shows the tools of a child session live, until `unwatch_child`.
+pub fn Hub.watch_child(mut h: Hub, workspace: str, parent: str, child: str) {
+    let _ = h.children.update_or_insert("$workspace $parent $child", { => 1u64 }) { mut n => n += 1 }
+}
+pub fn Hub.unwatch_child(mut h: Hub, workspace: str, parent: str, child: str) {
+    let key = "$workspace $parent $child"
+    let left: u64 = 0
+    let _ = h.children.modify(key) { mut n => n = n.saturating_sub(1); left = n }
+    if left == 0 { let _ = h.children.remove(key) }
+}
+
+/// A frame was dropped for its size.
+pub fn Hub.skipped(mut h: Hub, stream: u64) {
+    let .Some(i) = h.at(stream) else { return () }
+    if h.streams[i].phase is .Closing { return () }
+    h.revisions.gap()
+    for id in h.streams[i].wires.clone() {
+        let _ = h.wires.modify(id) { mut w => w.skip() }
+        h.ring(id)
+    }
+}
+
+/// The stream must end. `auth_expired`: the server refused this client.
+pub fn Hub.abort(mut h: Hub, stream: u64, auth_expired: bool) {
+    let .Some(i) = h.at(stream) else { return () }
+    if auth_expired {
+        // The end may already be under way while the last answer to a ping arrives.
+        if !(h.streams[i].phase is .Closing) { h.streams[i].phase = .Refused }
+        for id in h.streams[i].wires.clone() { let _ = h.wires.modify(id) { mut w => w.auth_expired = true } }
+    }
+    h.streams[i].stopping = true
+    h.ring(stream)
+}
+
+/// No more bytes: what is queued is still delivered, but nothing read from now on is current.
+pub fn Hub.closing(mut h: Hub, stream: u64) {
+    let .Some(i) = h.at(stream) else { return () }
+    if h.streams[i].phase is .Closing { return () }
+    h.streams[i].phase = .Closing
+    h.streams[i].stopping = true
+    h.revisions.forget_windows()
+    for id in h.streams[i].wires.clone() {
+        let _ = h.wires.modify(id) { mut w => w.lose() }
+        h.ring(id)
+    }
+}
+
+/// The stream is over: its listeners read what is left, then `Closed`.
+pub fn Hub.finish(mut h: Hub, stream: u64, auth_expired: bool) {
+    if auth_expired { h.abort(stream, true) }
+    h.closing(stream)
+    let .Some(i) = h.at(stream) else { return () }
+    let ended = h.streams.remove(i) ?? return ()
+    for id in ended.wires {
+        let _ = h.wires.modify(id) { mut w =>
+            w.queue.push_back(Queued { item: .Closed(w.auth_expired), mark: 0, serial: 0 })
+            w.full = true
+        }
+    }
+    for id in std.mem.replace(mut h.waiting, []) { h.ring(id) }
+}
+
+/// The listener's next item, with the mark of what it said about queued prompts.
+pub fn Hub.next(mut h: Hub, id: u64) -> Option<(Item, u64)> {
+    let out: Option<(Item, u64)> = .None
+    let _ = h.wires.modify(id) { mut w =>
+        if w.queue.pop_front() is .Some(q) {
+            if q.item is .Frame { frame } { w.bytes -= frame.size }
+            if w.last is .Some(l) && l.serial == q.serial { w.last = .None }
+            out = .Some((q.item, q.mark))
+        }
+    }
+    out
+}
+
+/// Whether a list of queued prompts read at `at` is still the latest.
+pub fn Hub.check_inbox(mut h: Hub, id: u64, at: InboxMarks) -> FenceState {
+    let out = FenceState.Invalid
+    let _ = h.wires.modify(id) { mut w =>
+        if w.inbox.epoch == at.epoch && w.inbox.ingress == at.ingress && w.inbox.applied >= at.ingress {
+            if w.in_chunk { w.waiting = true }
+            out = if w.in_chunk { .Deferred } else { .Valid }
+        }
+    }
+    out
+}
+
+pub fn Wire.workspace(w: Wire) -> str {
+    match w.scope { .Workspace { workspace } => workspace.clone(), .Conversation { workspace, .. } => workspace.clone(), _ => "" }
+}
+
+pub fn Wire.session(w: Wire) -> str { if w.scope is .Conversation { session, .. } { session.clone() } else { "" } }
+
+/// Whether rows read at this `history` count can still be shown as the latest.
+pub fn Wire.history_current(w: Wire, epoch: u64, history: u64) -> bool {
+    w.epoch == epoch && w.history == history && w.alive && !w.closed && w.upstream && !w.placement_closed
+}
+
+/// `applied` never goes back.
+pub fn Wire.applied(mut w: Wire, mark: u64) { w.inbox.applied = std.num.max<u64>(w.inbox.applied, mark) }
+
+/// `.Some(whole)` when the frame ends what the listener shows: its workspace, or only its session.
+priv fn Wire.ending(w: Wire, c: Change) -> Option<bool> {
+    match c {
+        .Stopped { workspace } | .Ended { workspace, error: false } => if !workspace.is_empty() && workspace == w.workspace() { .Some(true) } else { .None },
+        .Deleted { workspace, session } => if w.is_conversation(workspace, session) { .Some(false) } else { .None },
+        .Moved { workspace, session, destination, foreign } => {
+            if w.is_conversation(workspace, session) && moves_away(w.directory, destination, foreign) { .Some(false) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+priv fn Wire.is_conversation(w: Wire, workspace: str, session: str) -> bool {
+    w.scope is .Conversation { workspace: x, session: y } && x == workspace && y == session
+}
+
+/// Notes on arrival what the frame does to this conversation. Returns its place among the events
+/// which queued prompts depend on, or 0.
+priv fn Wire.note(mut w: Wire, frame: Frame) -> u64 {
+    let .Conversation { workspace, session } = w.scope.clone() else { return 0 }
+    if !cn.client.is_at(frame.value, "instanceId", workspace) { return 0 }
+    let status = frame.change is .Status { .. } || frame.change is .Ended { .. }
+    let native = if frame.route is .Some(r) { r.native.clone() } else { "" }
+    let own = cn.client.is_at(frame.value, "event.data.sessionID", session)
+    let form = cn.client.is_at(frame.value, "event.data.form.sessionID", session)
+    let away = w.ending(frame.change) is .Some(_)
+    let queued = status || native == "server.connected" || (own && (native.starts_with("session.inbox.")
+        || (native == "session.moved" && away) || native == "session.deleted" || native.starts_with("session.revert.")))
+    if queued { w.inbox.ingress += 1 }
+    let mark = if queued { w.inbox.ingress } else { 0 }
+    let lost = status && !(frame.change is .Status { connected: true, .. })
+    if lost {
+        w.disconnect_mark = std.num.max<u64>(w.disconnect_mark, mark)
+        w.upstream = false
+    }
+    if lost || ((own || form) && (rewrites_history(native) || (native == "session.moved" && away))) { w.history += 1 }
+    mark
+}
+
+/// `false`: no room, the listener has to be closed.
+priv fn Wire.push(mut w: Wire, move item: Item, mark: u64, serial: u64) -> bool {
+    if w.full { return false }
+    if item is .Frame { frame } {
+        // `Opened` doesn't take the place of an event.
+        let room = MAX_QUEUED + if w.queue.front() is .Some(q) && q.item is .Opened { 1 } else { 0 }
+        if w.queue.len() >= room || w.bytes + frame.size > MAX_QUEUED_BYTES { return false }
+        w.bytes += frame.size
+    }
+    w.queue.push_back(Queued { item, mark, serial })
+    true
+}
+
+priv fn Wire.skip(mut w: Wire) {
+    if w.full { return () }
+    w.history += 1
+    w.inbox.ingress += 1
+    if w.queue.back() is .Some(q) && q.item is .Skipped { let _ = w.queue.pop_back() }
+    w.queue.push_back(Queued { item: .Skipped, mark: w.inbox.ingress, serial: 0 })
+}
+
+/// The stream is lost for this listener.
+priv fn Wire.lose(mut w: Wire) {
+    w.closed = true
+    w.alive = false
+    w.inbox.ingress += 1
+    w.in_chunk = false
+    w.waiting = false
+}
+
+/// Too much was left unread: only the last word on the conversation survives.
+priv fn Wire.overflow(mut w: Wire) {
+    w.lose()
+    w.queue.clear()
+    w.bytes = 0
+    if std.mem.replace(mut w.last, .None) is .Some(l) { w.bytes = l.frame.size; w.queue.push_back(Queued { item: .Frame(l.frame), mark: l.mark, serial: 0 }) }
+    w.queue.push_back(Queued { item: .Closed(w.auth_expired), mark: 0, serial: 0 })
+    w.full = true
+}

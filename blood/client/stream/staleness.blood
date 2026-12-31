@@ -1,0 +1,36 @@
+/// When a silent connection counts as dead.
+namespace cn.client.stream
+
+pub const STALE_MS: u64 = 45_000
+pub const CHECK_MS: u64 = 15_000
+
+/// Both clocks: the monotonic one may stop while the computer sleeps, the wall one may be set back.
+@derive(Copy, Eq)
+pub struct Stamp { pub mono_ms: u64, pub wall_ms: u64 }
+
+pub fn Stamp.now() -> Stamp needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall().ns / 1_000_000
+    Stamp { mono_ms: std.sys.Clock.now() / 1_000_000, wall_ms: if wall > 0 { wall.to_u64() } else { 0 } }
+}
+
+/// The longer of the two silences between `last` and `now`.
+pub fn silence(last: Stamp, now: Stamp) -> u64 {
+    std.num.max<u64>(now.mono_ms.saturating_sub(last.mono_ms), now.wall_ms.saturating_sub(last.wall_ms))
+}
+
+pub fn is_stale(last: Stamp, now: Stamp) -> bool { silence(last, now) >= STALE_MS }
+
+/// How long to wait before looking again.
+pub fn next_check(last: Stamp, now: Stamp) -> u64 { std.num.min<u64>(STALE_MS.saturating_sub(silence(last, now)), CHECK_MS) }
+
+test "silence is measured across a sleep of the computer" {
+    let last = Stamp { mono_ms: 1_000, wall_ms: 900_000 }
+    for (mono, wall, stale, check) in [
+        (1_000u64, 900_000u64, false, 15_000u64), (35_000, 934_000, false, 11_000), (46_000, 945_000, true, 0),
+        // Asleep: only the wall clock moved. Set back: only the monotonic one did.
+        (1_500, 4_500_000, true, 0), (46_000, 100, true, 0), (2_000, 100, false, 15_000),
+    ] {
+        let now = Stamp { mono_ms: mono, wall_ms: wall }
+        assert is_stale(last, now) == stale && next_check(last, now) == check
+    }
+}

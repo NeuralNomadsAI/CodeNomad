@@ -1,0 +1,118 @@
+/// Bytes of an event stream into frames.
+namespace cn.client.stream
+
+/// The largest event a server relays, 32 MiB, and its envelope.
+pub const FRAME_LIMIT: u64 = 33_558_528
+
+pub enum Parsed {
+    Data { kind: str, data: str }
+    /// A frame above the limit was dropped: what it said is unknown.
+    Skipped
+}
+
+pub struct Parser {
+    priv limit: u64 = FRAME_LIMIT
+    priv line: Vec<u8> = []
+    priv data: str = ""
+    priv kind: str = ""
+    priv has_data: bool = false
+    priv skipping: bool = false
+    /// The line being skipped holds something: it isn't the blank one which ends the frame.
+    priv nonempty: bool = false
+}
+
+pub fn Parser.new(limit: u64) -> Parser { Parser { limit } }
+
+/// Frames completed by `chunk`, in order. On a failure `out` still holds those before it.
+pub fn Parser.push(mut p: Parser, chunk: [u8], mut out: Vec<Parsed>) fails { cn.client.Error } {
+    let at: u64 = 0
+    while at < chunk.len() {
+        let end = at
+        while end < chunk.len() && chunk[end] != '\n' { end += 1 }
+        let ended = end < chunk.len()
+        let part = chunk[at..end]
+        at = end + 1
+        if p.skipping {
+            for c in part { if c != '\r' { p.nonempty = true } }
+            if ended {
+                if !p.nonempty { p.skipping = false; out.push(.Skipped) }
+                p.nonempty = false
+            }
+            continue
+        }
+        if p.line.len() + part.len() > p.limit + 7 {
+            p.skip(!ended)
+            continue
+        }
+        if ended && p.line.is_empty() { p.finish(part, mut out)?; continue }
+        for c in part { p.line.push(c) }
+        if ended {
+            let line = std.mem.replace(mut p.line, [])
+            p.finish(line, mut out)?
+        }
+    }
+}
+
+priv fn Parser.skip(mut p: Parser, nonempty: bool) { p = Parser { limit: p.limit, skipping: true, nonempty } }
+
+priv fn Parser.finish(mut p: Parser, bytes: [u8], mut out: Vec<Parsed>) fails { cn.client.Error } {
+    let end = bytes.len()
+    while end > 0 && bytes[end - 1] == '\r' { end -= 1 }
+    let line = std.text.from_utf8_slice(bytes[..end]) catch { std.Malformed { .. } => fail cn.client.invalid("Invalid UTF-8 event") }
+    if line.is_empty() {
+        let kind = std.mem.replace(mut p.kind, "")
+        let data = std.mem.replace(mut p.data, "")
+        p.has_data = false
+        if !kind.is_empty() || !data.is_empty() { out.push(.Data { kind, data }) }
+    } else if line.starts_with("event:") {
+        p.kind = line[6..].trim().clone()
+    } else if line.starts_with("data:") {
+        let from: u64 = if line.starts_with("data: ") { 6 } else { 5 }
+        let joined: u64 = if p.has_data { 1 } else { 0 }
+        if p.data.len() + joined + (line.len() - from) > p.limit { p.skip(false); return () }
+        if p.has_data { p.data.push("\n") }
+        p.data.push(line[from..])
+        p.has_data = true
+    }
+}
+
+priv fn parsed(limit: u64, wire: str, size: u64) -> (str, bool) {
+    let p = Parser.new(limit)
+    let out: Vec<Parsed> = []
+    let bytes = std.bytes.of_str(wire)
+    let at: u64 = 0
+    let ok = true
+    while at < bytes.len() && ok {
+        let end = std.num.min<u64>(at + size, bytes.len())
+        ok = (try p.push(bytes[at..end], mut out)) is .Ok(_)
+        at = end
+    }
+    let text = ""
+    for f in out { match f { .Data { kind, data } => text.push("[$kind|$data]"), .Skipped => text.push("[skipped]") } }
+    (text, ok)
+}
+
+test "frames read the same however the network cuts them" {
+    let wire = ": keepalive\r\nevent: first\r\nevent: codenomad.client.ping\r\ndata: \u{E9}t\u{E9} \u{1F980}\r\ndata: next\r\n\r\ndata:\r\ndata: next\n\ndata:\n\ndata: ok\r\n\r\n"
+    for size in [1u64, 2, 3, 5, 7, 13, 64, 4096] {
+        assert parsed(FRAME_LIMIT, wire, size) == ("[codenomad.client.ping|\u{E9}t\u{E9} \u{1F980}\nnext][|\nnext][|ok]", true)
+    }
+}
+
+test "a frame above the limit is dropped up to its blank line and reported" {
+    let full = "a".repeat(32)
+    for size in [1u64, 5, 4096] {
+        assert parsed(32, "data: $full\r\n\n", size).0 == "[|$full]"
+        assert parsed(32, "data: ${full}aa\n\r\r\ndata: ok\n\n", size).0 == "[skipped][|ok]"
+        assert parsed(32, "xxxx${full}xxxx\r\ndata: ignored\r\n\r\ndata: ok\n\n", size).0 == "[skipped][|ok]"
+        // The line break which joins two lines of data counts.
+        assert parsed(32, "data: $full\ndata:\n\n", size).0 == "[skipped]"
+    }
+}
+
+test "invalid text ends the stream after the frames before it" {
+    let p = Parser.new(FRAME_LIMIT)
+    let out: Vec<Parsed> = []
+    assert (try p.push(b"data: before\n\ndata: \xff\n\ndata: after\n\n", mut out)) is .Err(_)
+    assert out.len() == 1 && out[0] is .Data { data: "before", .. }
+}

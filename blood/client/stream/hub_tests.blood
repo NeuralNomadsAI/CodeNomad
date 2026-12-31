@@ -1,0 +1,273 @@
+/// The shared stream's rules, from `stream/hub_tests` of the Rust client.
+namespace cn.client.stream
+
+priv const MOVED: str = "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.moved\",\"data\":{\"sessionID\":\"ses\"}}}"
+priv const DELETED: str = "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses\"}}}"
+priv const STOPPED: str = "{\"type\":\"workspace.stopped\",\"workspaceId\":\"ws\",\"reason\":\"deleted\"}"
+priv const NOISE: str = "{\"type\":\"memory.changed\"}"
+
+priv fn talk(workspace: str, session: str) -> Scope { .Conversation { workspace: workspace.clone(), session: session.clone() } }
+
+/// A hub whose stream is open, with these listeners, their `Opened` read.
+priv fn open(scopes: [Scope]) -> (Hub, u64, Vec<u64>) {
+    let h = Hub.new()
+    let ids: Vec<u64> = []
+    let stream: u64 = 0
+    for s in scopes {
+        let id = h.listen(s, .None)
+        match h.attach(id, "k") { .Start { stream: x } => stream = x, .Joined { stream: x, seeded } => assert x == stream && !seeded, .Wait => assert false }
+        ids.push(id)
+    }
+    assert h.opened(stream)
+    for id in ids { assert take(mut h, id) == "opened" }
+    let _ = h.take_rings()
+    (h, stream, ids)
+}
+
+priv fn send(mut h: Hub, stream: u64, data: str) { h.frame(stream, Frame.read("message", data)) }
+
+priv fn status(id: str, state: str, reason: str) -> str {
+    "{\"type\":\"instance.eventStatus\",\"instanceId\":\"$id\",\"status\":\"$state\",\"reason\":\"$reason\"}"
+}
+
+priv fn own(workspace: str, native: str, session: str) -> str {
+    "{\"type\":\"instance.event\",\"instanceId\":\"$workspace\",\"event\":{\"type\":\"$native\",\"data\":{\"sessionID\":\"$session\",\"delta\":\"\\u0041\"}}}"
+}
+
+/// The next item in a word: a frame by its native type, else its own.
+priv fn take(mut h: Hub, id: u64) -> str {
+    let .Some(next) = h.next(id) else { return "-" }
+    match next.0 {
+        .Opened => "opened", .Skipped => "skipped", .Closed { auth_expired } => if auth_expired { "refused" } else { "closed" },
+        .Frame { frame } => (cn.client.str_at(frame.value, "event.type") ?? cn.client.str_at(frame.value, "type") ?? "?").to_owned(),
+    }
+}
+
+priv fn left(mut h: Hub, id: u64) -> str {
+    let out = ""
+    loop {
+        let word = take(mut h, id)
+        if word == "-" { break out }
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+}
+
+priv fn seen(h: Hub, id: u64) -> Wire { if h.wire(id) is .Some(w) { w.to_owned() } else { Wire { id: 0, scope: .All, directory: .None } } }
+
+test "each listener receives what concerns it" {
+    let (h, s, ids) = open([talk("a", "one"), talk("a", "idle"), talk("b", "one"), .Catalogue, .Preferences, .Workspace("a")])
+    // Who receives it, in the order above.
+    for (data, want) in [
+        (own("a", "session.text.delta", "one"), "x....."), (own("a", "session.reasoning.started", "one"), "x....."),
+        (own("a", "session.tool.input.delta", "one"), "x....."), (own("a", "session.tool.progress", "one"), "x....."),
+        (own("b", "session.text.delta", "one"), "..x..."), (own("a", "session.text.delta", "child"), "......"),
+        (own("a", "session.tool.input.started", "child"), "......"), (own("a", "session.tool.called", "child"), "xx.x.x"),
+        (own("a", "session.created", "new"), "xx.x.x"), ("{\"type\":\"storage.configChanged\",\"owner\":\"ui\"}", "xxxxxx"),
+    ] {
+        send(mut h, s, data)
+        let got = ""
+        for id in ids { got.push(if take(mut h, id) == "-" { "." } else { "x" }) }
+        assert got == want
+    }
+    // A child whose tools are shown, by one conversation only and as long as it asks.
+    let tool = own("a", "session.tool.progress", "child")
+    h.watch_child("a", "one", "child")
+    h.watch_child("a", "one", "child")
+    h.unwatch_child("a", "one", "child")
+    send(mut h, s, tool)
+    send(mut h, s, own("a", "session.text.delta", "child"))
+    assert left(mut h, ids[0]) == "session.tool.progress" && left(mut h, ids[1]) == ""
+    h.unwatch_child("a", "one", "child")
+    send(mut h, s, tool)
+    assert left(mut h, ids[0]) == ""
+}
+
+test "a slow listener is closed without disturbing the others" {
+    let (h, s, ids) = open([.All, .All])
+    for _ in 0..MAX_QUEUED + 1 { send(mut h, s, NOISE); assert take(mut h, ids[1]) == "memory.changed" }
+    assert left(mut h, ids[0]) == "closed" && seen(h, ids[0]).closed
+    assert !h.should_stop(s) && !seen(h, ids[1]).closed
+    send(mut h, s, NOISE)
+    assert left(mut h, ids[0]) == "" && take(mut h, ids[1]) == "memory.changed"
+}
+
+test "the last word on a conversation survives an overflow, once" {
+    for (first, last, want, whole) in [
+        (MOVED, NOISE, "session.moved closed", false), (NOISE, MOVED, "session.moved closed", false),
+        (NOISE, DELETED, "session.deleted closed", false), (NOISE, STOPPED, "workspace.stopped closed", true),
+        // A session event can't replace what became of the workspace.
+        (STOPPED, DELETED, "workspace.stopped closed", true),
+    ] {
+        let (h, s, ids) = open([talk("ws", "ses"), talk("ws", "near")])
+        send(mut h, s, first)
+        for _ in 1..MAX_QUEUED { send(mut h, s, NOISE) }
+        assert !seen(h, ids[0]).closed
+        send(mut h, s, last)
+        let w = seen(h, ids[0])
+        assert w.closed && w.placement_closed && w.workspace_stopped == whole && w.session_deleted == (last == DELETED)
+        assert !seen(h, ids[1]).session_deleted && seen(h, ids[1]).placement_closed == whole
+        assert left(mut h, ids[0]) == want
+    }
+    // Already read: it isn't said again.
+    let (h, s, ids) = open([talk("ws", "ses")])
+    send(mut h, s, MOVED)
+    assert take(mut h, ids[0]) == "session.moved"
+    for _ in 0..MAX_QUEUED + 1 { send(mut h, s, NOISE) }
+    assert left(mut h, ids[0]) == "closed"
+}
+
+test "only the end of its own workspace revokes a conversation" {
+    for (id, reason, revoked) in [("ws", "", false), ("ws", "workspace error", false), ("other", "workspace stopped", false), ("ws", "workspace stopped", true)] {
+        let (h, s, ids) = open([talk("ws", "ses")])
+        send(mut h, s, status(id, "disconnected", reason))
+        assert seen(h, ids[0]).workspace_stopped == revoked && seen(h, ids[0]).placement_closed == revoked
+    }
+}
+
+test "a late broadcast of the move which bound the conversation is ignored" {
+    let h = Hub.new()
+    let ids = [h.listen(talk("ws", "ses"), .Some("D:\\repo\\review")), h.listen(talk("ws", "ses"), .Some("D:\\repo\\main")), h.listen(talk("ws", "ses"), .None)]
+    let .Start { stream } = h.attach(ids[0], "k") else { return assert false }
+    let _ = h.attach(ids[1], "k")
+    let _ = h.attach(ids[2], "k")
+    let _ = h.opened(stream)
+    send(mut h, stream, "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.moved\",\"data\":{\"sessionID\":\"ses\",\"location\":{\"directory\":\"d:/repo/review/\"}}}}")
+    let bound = seen(h, ids[0])
+    assert !bound.placement_closed && bound.history == 0 && bound.inbox.ingress == 0
+    for id in [ids[1], ids[2]] { assert seen(h, id).placement_closed && seen(h, id).history > 0 }
+}
+
+test "who joins late receives the state of each workspace, or a gap" {
+    let (h, s, ids) = open([.All])
+    send(mut h, s, status("errored", "connected", ""))
+    send(mut h, s, status("errored", "disconnected", "workspace error"))
+    for i in 0..MAX_REPLAYS { send(mut h, s, status("ws-$i", "connected", "")) }
+    h.begin_chunk(s)
+    let late = h.listen(talk("ws-0", "ses"), .None)
+    assert h.attach(late, "k") == .Joined { stream: s, seeded: true }
+    // It joins the chunk being read.
+    assert seen(h, late).in_chunk && take(mut h, late) == "opened"
+    let count: u64 = 0
+    while take(mut h, late) == "instance.eventStatus" { count += 1 }
+    assert count == MAX_REPLAYS
+    let before = seen(h, late).inbox.ingress
+    send(mut h, s, status("ws-0", "disconnected", ""))
+    let w = seen(h, late)
+    assert !w.upstream && w.disconnect_mark == before + 1 && w.inbox.ingress == before + 1
+    // One more than can be kept: only the one left out misses something.
+    send(mut h, s, status("extra", "connected", ""))
+    for (workspace, seeded) in [("extra", false), ("ws-1", true)] {
+        let id = h.listen(talk(workspace, "ses"), .None)
+        assert h.attach(id, "k") == .Joined { stream: s, seeded }
+        assert left(mut h, id).ends_with("skipped") == !seeded
+    }
+    let _ = left(mut h, ids[0])
+}
+
+test "a list of queued prompts waits for the chunk being read" {
+    let (h, s, ids) = open([talk("ws", "ses")])
+    let id = ids[0]
+    let text = "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"ses\"}}}"
+    let cancel = "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"session.inbox.cancelled\",\"data\":{\"sessionID\":\"ses\"}}}"
+    let at = seen(h, id).inbox
+    h.begin_chunk(s)
+    send(mut h, s, text)
+    assert h.check_inbox(id, at) is .Deferred
+    send(mut h, s, cancel)
+    assert h.check_inbox(id, at) is .Invalid
+    let _ = h.take_rings()
+    h.end_chunk(s, true)
+    assert h.take_rings() == [id]
+    // Read again after it, and handled.
+    let next = seen(h, id).inbox
+    assert h.check_inbox(id, next) is .Invalid
+    h.edit(id) { mut w => w.applied(next.ingress) }
+    h.begin_chunk(s)
+    assert h.check_inbox(id, InboxMarks { applied: 0, ..next }) is .Deferred
+    send(mut h, s, text)
+    h.end_chunk(s, true)
+    assert h.check_inbox(id, next) is .Valid
+    // A chunk cut short may have held anything.
+    h.begin_chunk(s)
+    h.end_chunk(s, false)
+    assert h.check_inbox(id, next) is .Invalid
+}
+
+test "events which rewrite a conversation outdate what was read of it" {
+    let (h, s, ids) = open([talk("ws", "ses"), talk("ws", "near"), talk("other", "ses")])
+    let count: u64 = 0
+    for (native, data, marked) in [
+        ("session.revert.staged", "{\"sessionID\":\"ses\"}", true), ("session.revert.staged", "{\"form\":{\"sessionID\":\"ses\"}}", false),
+        ("session.inbox.delivered", "{\"sessionID\":\"ses\"}", true), ("rpc.codenomad.session-pruning.pruned", "{\"sessionID\":\"ses\"}", false),
+        ("session.compaction.started", "{\"sessionID\":\"ses\"}", false),
+    ] {
+        let before = seen(h, ids[0]).inbox.ingress
+        h.frame(s, event(native, data))
+        count += 1
+        assert seen(h, ids[0]).history == count && (seen(h, ids[0]).inbox.ingress > before) == marked
+    }
+    assert seen(h, ids[1]).history == 0 && seen(h, ids[2]).history == 0
+    h.skipped(s)
+    for id in ids { assert seen(h, id).history > 0 }
+    assert left(mut h, ids[2]) == "skipped"
+    // Gaps in a row are one.
+    h.skipped(s)
+    h.skipped(s)
+    assert left(mut h, ids[2]) == "skipped"
+}
+
+test "the end of a stream is known before its last events are read" {
+    let (h, s, ids) = open([talk("ws", "ses")])
+    let window = h.revisions.watch_window("ws", "ses")
+    send(mut h, s, NOISE)
+    h.closing(s)
+    assert seen(h, ids[0]).closed && !h.revisions.window_current(window) && take(mut h, ids[0]) == "memory.changed" && take(mut h, ids[0]) == "-"
+    // Nobody joins a stream which ends, and who waited is woken to open the next.
+    let late = h.listen(.All, .None)
+    assert h.attach(late, "k") is .Wait
+    let _ = h.take_rings()
+    h.finish(s, false)
+    assert h.take_rings() == [late] && left(mut h, ids[0]) == "closed"
+    assert h.attach(late, "k") is .Start { .. }
+}
+
+test "a refused ping is told whatever comes first, the refusal or the end" {
+    for end_first in [false, true] {
+        let (h, s, ids) = open([talk("ws", "ses")])
+        send(mut h, s, NOISE)
+        if end_first { h.closing(s) }
+        h.abort(s, true)
+        assert seen(h, ids[0]).auth_expired && h.should_stop(s)
+        let late = h.listen(.All, .None)
+        assert h.attach(late, "k") is .Wait
+        // The rest of the chunk still counts.
+        if !end_first { send(mut h, s, NOISE); h.closing(s) }
+        h.finish(s, false)
+        assert left(mut h, ids[0]) == if end_first { "memory.changed refused" } else { "memory.changed memory.changed refused" }
+    }
+}
+
+test "a stream lives as long as one listener, and leaving late harms nobody" {
+    let (h, s, ids) = open([talk("ws", "ses"), .Catalogue])
+    h.detach(ids[1])
+    assert !h.should_stop(s)
+    h.detach(ids[0])
+    assert h.should_stop(s) && h.take_rings() == [s]
+    h.closing(s)
+    h.finish(s, false)
+    let next = h.listen(talk("ws", "ses"), .None)
+    let .Start { stream } = h.attach(next, "k") else { return assert false }
+    let window = h.revisions.watch_window("ws", "ses")
+    h.forget(ids[0])
+    assert h.opened(stream) && h.revisions.window_current(window) && !h.should_stop(stream)
+}
+
+test "a new stream forgets everything but a final refusal" {
+    let (h, s, ids) = open([talk("ws", "ses")])
+    send(mut h, s, MOVED)
+    h.finish(s, false)
+    let _ = h.attach(ids[0], "k")
+    let w = seen(h, ids[0])
+    assert w.epoch == 2 && w.placement_closed && !w.closed && w.history == 0 && w.inbox == InboxMarks {} && left(mut h, ids[0]) == ""
+}

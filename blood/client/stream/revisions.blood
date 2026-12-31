@@ -1,0 +1,244 @@
+/// Counters which tell whether something read earlier still holds: they only move when it may not.
+namespace cn.client.stream
+
+/// Conversations and workspaces followed one by one. Past it, a change counts for all the others.
+pub const MAX_TRACKED: u64 = 1024
+
+/// A counter per name, and one which moves for every name that found no room.
+priv struct Counts { by: Map<str, u64> = Map.new<str, u64>(), rest: u64 = 0 }
+
+priv fn Counts.bump(mut c: Counts, key: str) {
+    if c.by.contains(key) { let _ = c.by.modify(key) { mut n => n += 1 } }
+    else if c.by.len() < MAX_TRACKED { c.by.insert(key.clone(), 1) }
+    else { c.rest += 1 }
+}
+
+priv fn Counts.of(c: Counts, key: str) -> u64 { c.rest + (c.by.get_cloned(key) ?? 0) }
+
+pub struct Undo { pub mark: u64, pub boundary: Option<str> }
+
+pub struct Revisions {
+    /// Anything which can change where a workspace or a session is.
+    priv workspaces: Counts = Counts {}
+    priv sessions: Counts = Counts {}
+    priv history: Counts = Counts {}
+    /// The same as `workspaces`, without what only says OpenCode is back.
+    priv placements: Counts = Counts {}
+    /// Moves and stops only: a lost connection isn't one.
+    priv moves: Counts = Counts {}
+    priv unhealthy: Set<str> = Set.new<str>()
+    /// Known healthy again after `unhealthy` overflowed.
+    priv verified: Set<str> = Set.new<str>()
+    priv lockout: bool = false
+    /// The staged undo of each conversation known to have, or to have had, one.
+    priv undo: Map<str, Undo> = Map.new<str, Undo>()
+    /// Orders reads, events and commands: what a read says yields to whatever came after it.
+    priv undo_mark: u64 = 0
+    /// Windows read ahead of their conversation. A name still here is still current.
+    priv windows: Map<u64, (str, str)> = Map.new<u64, (str, str)>()
+}
+
+/// Ids hold neither a space nor a line break.
+priv fn pair(workspace: str, session: str) -> str { "$workspace $session" }
+
+pub fn Revisions.new() -> Revisions { Revisions {} }
+
+pub fn Revisions.location(r: Revisions, workspace: str, session: str) -> u64 {
+    r.workspaces.of(workspace) + if session.is_empty() { 0 } else { r.sessions.of(pair(workspace, session)) }
+}
+pub fn Revisions.history(r: Revisions, workspace: str, session: str) -> u64 { r.history.of(pair(workspace, session)) }
+pub fn Revisions.placement(r: Revisions, workspace: str, session: str) -> u64 {
+    r.placements.of(workspace) + r.sessions.of(pair(workspace, session))
+}
+/// Changes when the conversation moved or its workspace stopped, never on a lost connection.
+pub fn Revisions.moves(r: Revisions, workspace: str, session: str) -> u64 {
+    r.moves.of(workspace) + r.sessions.of(pair(workspace, session))
+}
+
+pub fn Revisions.healthy(r: Revisions, workspace: str) -> bool {
+    !r.unhealthy.contains(workspace) && (!r.lockout || r.verified.contains(workspace))
+}
+
+pub fn Revisions.workspace_moved(mut r: Revisions, workspace: str) {
+    r.workspaces.bump(workspace)
+    r.placements.bump(workspace)
+    r.moves.bump(workspace)
+    r.drop_windows(workspace, "")
+}
+
+pub fn Revisions.workspace_stopped(mut r: Revisions, workspace: str) {
+    r.workspace_moved(workspace)
+    let _ = r.unhealthy.remove(workspace)
+    let _ = r.verified.remove(workspace)
+}
+
+/// OpenCode's own stream for this workspace was lost or is back.
+pub fn Revisions.status(mut r: Revisions, workspace: str, connected: bool) {
+    r.workspaces.bump(workspace)
+    if connected {
+        let _ = r.unhealthy.remove(workspace)
+        if !r.lockout { return () }
+        if r.verified.len() >= MAX_TRACKED && !r.verified.contains(workspace) { r.verified.clear() }
+        let _ = r.verified.insert(workspace.clone())
+        return ()
+    }
+    r.placements.bump(workspace)
+    let _ = r.verified.remove(workspace)
+    if r.unhealthy.len() < MAX_TRACKED { let _ = r.unhealthy.insert(workspace.clone()) }
+    else if !r.unhealthy.contains(workspace) { r.lockout = true }
+    r.drop_windows(workspace, "")
+}
+
+pub fn Revisions.session_moved(mut r: Revisions, workspace: str, session: str) {
+    if session.is_empty() { r.workspace_moved(workspace); return () }
+    r.sessions.bump(pair(workspace, session))
+    r.drop_windows(workspace, session)
+}
+
+pub fn Revisions.history_changed(mut r: Revisions, workspace: str, session: str) {
+    r.history.bump(pair(workspace, session))
+    r.drop_windows(workspace, session)
+}
+
+/// A frame was dropped: it can have carried anything.
+pub fn Revisions.gap(mut r: Revisions) {
+    r.workspaces.rest += 1
+    r.placements.rest += 1
+    r.windows.clear()
+}
+
+/// Whether `f` rewrites the window of a conversation, which its name or its cost don't.
+pub fn Revisions.observe(mut r: Revisions, f: Frame) {
+    let .Some(route) = f.route else { return () }
+    let workspace = route.workspace ?? ""
+    match route.native {
+        "session.renamed" | "session.archived" | "session.unarchived" | "session.usage.updated"
+        | "session.permissions" | "session.model.selected" | "session.agent.selected" => {},
+        "server.connected" => r.drop_windows(workspace, ""),
+        _ => if route.session is .Some(session) && !session.is_empty() { r.drop_windows(workspace, session) },
+    }
+    let .Some(session) = route.session else { return () }
+    match route.native {
+        "session.revert.staged" => {
+            let at = cn.client.str_at(f.value, "event.data.revert.messageID")
+            r.put_undo(workspace, session, if at is .Some(s) { .Some(s.to_owned()) } else { .None })
+        },
+        "session.revert.cleared" | "session.revert.committed" => r.put_undo(workspace, session, .None),
+        _ => {},
+    }
+}
+
+/// Numbers a window read ahead, to ask later whether it still holds.
+pub fn Revisions.watch_window(mut r: Revisions, workspace: str, session: str) -> u64 {
+    let id = std.sync.next_unique_id()
+    r.windows.insert(id, (workspace.clone(), session.clone()))
+    id
+}
+pub fn Revisions.window_current(r: Revisions, id: u64) -> bool { r.windows.contains(id) }
+pub fn Revisions.forget_window(mut r: Revisions, id: u64) { let _ = r.windows.remove(id) }
+pub fn Revisions.forget_windows(mut r: Revisions) { r.windows.clear() }
+
+/// An empty session stands for all those of the workspace.
+priv fn Revisions.drop_windows(mut r: Revisions, workspace: str, session: str) {
+    if r.windows.is_empty() { return () }
+    r.windows.retain { _, w => w.0 != workspace || (!session.is_empty() && w.1 != session) }
+}
+
+/// Numbers a read of the session before it is sent.
+pub fn Revisions.begin_undo_read(mut r: Revisions) -> u64 { r.undo_mark += 1; r.undo_mark }
+
+/// An event or a command of this client says where the undo is staged now.
+pub fn Revisions.put_undo(mut r: Revisions, workspace: str, session: str, boundary: Option<str>) {
+    let mark = r.begin_undo_read()
+    r.store_undo(pair(workspace, session), mark, boundary)
+}
+
+/// What the read numbered `mark` says of the session's undo.
+pub fn Revisions.read_undo(mut r: Revisions, workspace: str, session: str, boundary: Option<str>, mark: u64) {
+    let key = pair(workspace, session)
+    let known = if r.undo.get_view(key) is .Some(u) { Option.Some(u.mark) } else { Option<u64>.None }
+    if known is .Some(at) && at > mark { return () }
+    // "No undo" is kept too, so that an older read can't bring one back.
+    if boundary.is_some() || known.is_some() { r.store_undo(key, mark, boundary) }
+}
+
+priv fn Revisions.store_undo(mut r: Revisions, key: str, mark: u64, boundary: Option<str>) {
+    // Conversations without an undo make room first.
+    if r.undo.len() >= MAX_TRACKED && !r.undo.contains(key) { r.undo.retain { _, u => u.boundary.is_some() } }
+    if r.undo.len() < MAX_TRACKED || r.undo.contains(key) { r.undo.insert(key.clone(), Undo { mark, boundary: boundary.clone() }) }
+}
+
+pub fn Revisions.undo(r: Revisions, workspace: str, session: str) -> Option<str> {
+    if r.undo.get_view(pair(workspace, session)) is .Some(u) { u.boundary.clone() } else { .None }
+}
+
+test "a window read ahead is lost only by its own conversation" {
+    let r = Revisions.new()
+    let first = r.watch_window("ws", "ses")
+    let other = r.watch_window("other", "ses")
+    let neighbor = r.watch_window("ws", "near")
+    for native in ["session.renamed", "session.usage.updated", "session.permissions", "session.model.selected", "session.agent.selected"] {
+        r.observe(event(native, "{\"sessionID\":\"ses\"}"))
+    }
+    assert r.window_current(first)
+    r.observe(event("session.text.delta", "{\"sessionID\":\"ses\"}"))
+    assert !r.window_current(first) && r.window_current(other) && r.window_current(neighbor)
+    r.history_changed("ws", "near")
+    assert !r.window_current(neighbor) && r.window_current(other)
+    r.gap()
+    assert !r.window_current(other)
+}
+
+test "the undo of a conversation follows reads and events" {
+    let r = Revisions.new()
+    let revert = "{\"sessionID\":\"ses\",\"revert\":{\"messageID\":\"msg_2\"}}"
+    let first = r.begin_undo_read()
+    r.read_undo("ws", "ses", .Some("msg_1"), first)
+    assert r.undo("ws", "ses") == .Some("msg_1")
+    // A read in flight while the undo is staged then cleared answers last.
+    let slow = r.begin_undo_read()
+    r.observe(event("session.revert.staged", revert))
+    assert r.undo("ws", "ses") == .Some("msg_2")
+    r.observe(event("session.revert.cleared", revert))
+    let last = r.begin_undo_read()
+    r.read_undo("ws", "ses", .None, last)
+    r.read_undo("ws", "ses", .Some("msg_2"), slow)
+    assert r.undo("ws", "ses") == .None
+    let older = r.begin_undo_read()
+    let newer = r.begin_undo_read()
+    r.read_undo("ws", "ses", .None, newer)
+    r.read_undo("ws", "ses", .Some("msg_1"), older)
+    assert r.undo("ws", "ses") == .None
+    // Conversations without an undo never crowd out a new one.
+    for i in 0..MAX_TRACKED { r.put_undo("ws", "redone-$i", .None) }
+    r.put_undo("ws", "late", .Some("msg_3"))
+    assert r.undo("ws", "late") == .Some("msg_3")
+}
+
+test "a lost connection moves the placement but nobody's folder" {
+    let r = Revisions.new()
+    r.status("ws", false)
+    assert !r.healthy("ws") && r.location("ws", "ses") == 1 && r.placement("ws", "ses") == 1 && r.moves("ws", "ses") == 0
+    r.status("ws", true)
+    assert r.healthy("ws") && r.location("ws", "ses") == 2 && r.placement("ws", "ses") == 1
+    r.session_moved("ws", "ses")
+    assert r.moves("ws", "ses") == 1 && r.moves("ws", "near") == 0 && r.history("ws", "ses") == 0
+    r.workspace_stopped("ws")
+    assert r.moves("ws", "near") == 1 && r.placement("other", "ses") == 0
+}
+
+test "too many workspaces to follow never hide a change" {
+    let r = Revisions.new()
+    for i in 0..MAX_TRACKED + 25 { r.status("stopped-$i", false); r.workspace_stopped("stopped-$i") }
+    assert r.healthy("fine")
+    let before = r.moves("late", "ses")
+    r.workspace_moved("late")
+    assert r.moves("late", "ses") > before
+    // More in error at once than can be followed: only those seen back are trusted.
+    for i in 0..MAX_TRACKED + 10 { r.status("errored-$i", false) }
+    assert !r.healthy("unknown")
+    r.status("back", true)
+    assert r.healthy("back")
+    r.status("back", false)
+    assert !r.healthy("back")
+}

@@ -1,0 +1,154 @@
+/// What a frame says, read once for every subscriber.
+namespace cn.client.stream
+
+pub struct Frame {
+    pub kind: str
+    /// Bytes it had on the wire.
+    pub size: u64
+    pub value: std.json.Value
+    /// Not JSON: whoever has to act on it can't go on.
+    pub broken: bool
+    pub route: Option<Route>
+    pub change: Change
+}
+
+/// Whose native event it is, for `instance.event` frames.
+pub struct Route {
+    pub workspace: Option<str>
+    pub native: str
+    pub session: Option<str>
+    /// A piece of text or of a tool's input, which only those showing the conversation need.
+    pub streaming: bool
+    pub tool: bool
+}
+
+/// What it changes for everyone on the connection, whoever listens.
+@derive(Eq)
+pub enum Change {
+    None
+    Status { workspace: str, connected: bool }
+    /// OpenCode ended for this workspace, on an error or because it was stopped.
+    Ended { workspace: str, error: bool }
+    Stopped { workspace: str }
+    Relocated { workspace: str }
+    Moved { workspace: str, session: str, destination: Option<str>, foreign: bool }
+    Deleted { workspace: str, session: str }
+    History { workspace: str, session: str }
+}
+
+pub fn Frame.read(kind: str, data: str) -> Frame {
+    let text = data.trim()
+    let parsed = try std.json.Value.parse(text)
+    let broken = parsed is .Err(_) && !data.is_empty()
+    let value = match move parsed { .Ok(v) => v, .Err(_) => std.json.Value.Null }
+    let ours = kind.is_empty() || kind == "message"
+    let route = if ours { route_of(value) } else { Option<Route>.None }
+    let change = if ours { change_of(value) } else { Change.None }
+    Frame { kind: kind.clone(), size: kind.len() + data.len(), value, broken, route, change }
+}
+
+priv fn route_of(v: std.json.Value) -> Option<Route> {
+    if !cn.client.is_at(v, "type", "instance.event") { return .None }
+    let native = text_at(v, "event.type") ?? ""
+    let tool = native.starts_with("session.tool.input.") || native == "session.tool.progress"
+    let words = native.starts_with("session.text.") || native.starts_with("session.reasoning.")
+    .Some(Route {
+        workspace: text_at(v, "instanceId"), session: text_at(v, "event.data.sessionID"),
+        streaming: tool || words, tool, native,
+    })
+}
+
+priv fn text_at(v: std.json.Value, path: str) -> Option<str> {
+    if cn.client.str_at(v, path) is .Some(s) { .Some(s.to_owned()) } else { .None }
+}
+
+priv fn id_at(v: std.json.Value, path: str) -> Option<str> {
+    let .Some(id) = text_at(v, path) else { return .None }
+    if cn.client.apis.valid_id(id) { .Some(id) } else { .None }
+}
+
+/// Native events after which rows already read may be wrong.
+pub fn rewrites_history(native: str) -> bool {
+    match native {
+        "session.deleted" | "session.revert.committed" | "session.revert.staged" | "session.revert.cleared"
+        | "session.inbox.cancelled" | "session.inbox.delivered" | "session.compaction.started"
+        | "session.compaction.ended" | "session.compaction.failed" | "rpc.codenomad.session-pruning.pruned" => true,
+        _ => false,
+    }
+}
+
+priv fn change_of(v: std.json.Value) -> Change {
+    let kind = text_at(v, "type") ?? ""
+    if kind == "workspace.stopped" || kind == "workspace.worktreesChanged" {
+        let .Some(workspace) = id_at(v, "workspaceId") else { return .None }
+        return if kind == "workspace.stopped" { .Stopped(workspace) } else { .Relocated(workspace) }
+    }
+    let .Some(workspace) = id_at(v, "instanceId") else { return .None }
+    if kind == "instance.eventStatus" {
+        let reason = text_at(v, "reason") ?? ""
+        if cn.client.is_at(v, "status", "disconnected") && (reason == "workspace stopped" || reason == "workspace error") {
+            return .Ended { workspace, error: reason == "workspace error" }
+        }
+        return .Status { workspace, connected: cn.client.is_at(v, "status", "connected") }
+    }
+    if kind != "instance.event" { return .None }
+    let native = text_at(v, "event.type") ?? ""
+    if native == "worktree.updated" { return .Relocated(workspace) }
+    if native == "session.moved" {
+        let session = id_at(v, "event.data.sessionID") ?? id_at(v, "event.data.id") ?? ""
+        let foreign = cn.client.at(v, "event.data.location.workspaceID").is_some()
+        let destination = if foreign { Option<str>.None } else { text_at(v, "event.data.location.directory") }
+        return .Moved { workspace, session, destination, foreign }
+    }
+    if !rewrites_history(native) { return .None }
+    let .Some(session) = id_at(v, "event.data.sessionID") else { return .None }
+    if native == "session.deleted" { .Deleted { workspace, session } } else { .History { workspace, session } }
+}
+
+/// Whether a move leaves `bound`. A late broadcast of the move which led to `bound` doesn't; one
+/// whose destination is unknown does.
+pub fn moves_away(bound: Option<str>, destination: Option<str>, foreign: bool) -> bool {
+    if !foreign && bound is .Some(from) && destination is .Some(to) { return !cn.client.server_path.same(from, to) }
+    true
+}
+
+priv fn event(native: str, data: str) -> Frame {
+    Frame.read("message", "{\"type\":\"instance.event\",\"instanceId\":\"ws\",\"event\":{\"type\":\"$native\",\"data\":$data}}")
+}
+
+test "frames which change something for the whole connection" {
+    let long = "x".repeat(257)
+    for (data, want) in [
+        ("{\"type\":\"instance.eventStatus\",\"instanceId\":\"ws\",\"status\":\"connected\"}", Change.Status { workspace: "ws", connected: true }),
+        ("{\"type\":\"instance.eventStatus\",\"instanceId\":\"ws\",\"status\":\"disconnected\"}", .Status { workspace: "ws", connected: false }),
+        ("{\"type\":\"instance.eventStatus\",\"instanceId\":\"ws\",\"status\":\"disconnected\",\"reason\":\"workspace stopped\"}", .Ended { workspace: "ws", error: false }),
+        ("{\"type\":\"instance.eventStatus\",\"instanceId\":\"ws\",\"status\":\"disconnected\",\"reason\":\"workspace error\"}", .Ended { workspace: "ws", error: true }),
+        ("{\"type\":\"workspace.stopped\",\"workspaceId\":\"ws\"}", .Stopped("ws")),
+        ("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws\"}", .Relocated("ws")),
+        ("{\"type\":\"workspace.stopped\",\"workspaceId\":\"$long\"}", .None),
+        ("{\"type\":\"memory.changed\"}", .None), ("", .None), ("not json", .None),
+    ] { assert Frame.read("message", data).change == want }
+    let own = "{\"sessionID\":\"ses\"}"
+    assert event("worktree.updated", "{}").change == .Relocated("ws")
+    assert event("session.deleted", own).change == .Deleted { workspace: "ws", session: "ses" }
+    for native in ["session.revert.staged", "session.inbox.delivered", "session.compaction.ended", "rpc.codenomad.session-pruning.pruned"] {
+        assert event(native, own).change == .History { workspace: "ws", session: "ses" }
+        assert event(native, "{\"sessionID\":\"$long\"}").change == .None && event(native, "{\"sessionID\":12}").change == .None
+    }
+    assert event("session.text.delta", "{\"sessionID\":\"ses\",\"delta\":\"session.revert.staged\"}").change == .None
+    assert event("session.moved", "{\"sessionID\":\"ses\",\"location\":{\"directory\":\"/new\"}}").change
+        == .Moved { workspace: "ws", session: "ses", destination: .Some("/new"), foreign: false }
+    assert event("session.moved", "{\"sessionID\":\"ses\",\"location\":{\"directory\":\"/new\",\"workspaceID\":null}}").change
+        == .Moved { workspace: "ws", session: "ses", destination: .None, foreign: true }
+    // Another kind of frame says nothing to the hub.
+    assert Frame.read("codenomad.client.ping", "{\"type\":\"workspace.stopped\",\"workspaceId\":\"ws\"}").change == .None
+    assert Frame.read("", "not json").broken && !Frame.read("", "").broken
+}
+
+test "a move into the bound folder isn't a move away" {
+    for (bound, to, foreign, away) in [
+        (Option.Some("D:\\repo\\review"), Option.Some("d:/repo/review/"), false, false),
+        (.Some("D:\\repo\\main"), .Some("d:/repo/review/"), false, true),
+        (.None, .Some("/a"), false, true), (.Some("/a"), .None, false, true), (.Some("/a"), .Some("/a"), true, true),
+    ] { assert moves_away(bound, to, foreign) == away }
+}

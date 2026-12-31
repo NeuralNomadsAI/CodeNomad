@@ -1,0 +1,87 @@
+/// Server paths compared as spelled, whatever this computer runs on: a drive or `\\server\share` is
+/// Windows, anything else starting with `/` is POSIX. The server resolves aliases and access.
+namespace cn.client.server_path
+
+priv enum Style { Windows, Posix }
+
+priv fn style(path: str) -> Option<Style> {
+    if !cn.client.apis.absolute(path) { return .None }
+    if path.starts_with("/") { .Some(.Posix) } else { .Some(.Windows) }
+}
+
+/// The spelling two names of one folder share.
+pub fn key(path: str) -> Option<str> {
+    let .Some(s) = style(path) else { return .None }
+    let out = if s is .Windows { path.replace("\\", "/").lower() } else { path.clone() }
+    while out.ends_with("/") { out = out[..out.len() - 1].clone() }
+    .Some(out)
+}
+
+pub fn same(a: str, b: str) -> bool { within(a, b) && within(b, a) }
+
+/// Whether `path` is `root` or lies inside it.
+pub fn within(path: str, root: str) -> bool {
+    let (.Some(p), .Some(r)) = (key(path), key(root)) else { return false }
+    if path.starts_with("/") != root.starts_with("/") || !p.starts_with(r) { return false }
+    let rest = p[r.len()..].clone()
+    if rest.is_empty() { return true }
+    if !rest.starts_with("/") { return false }
+    for part in rest.split("/") { if part == ".." { return false } }
+    true
+}
+
+pub fn basename(path: str) -> str {
+    let windows = style(path) is .Some(.Windows)
+    let end = path.len()
+    while end > 0 && separates(path.byte(end - 1), windows) { end -= 1 }
+    let start = end
+    while start > 0 && !separates(path.byte(start - 1), windows) { start -= 1 }
+    if start == end { path.clone() } else { path[start..end].clone() }
+}
+
+priv fn separates(c: u8, windows: bool) -> bool { c == '/' || (windows && c == '\\') }
+
+/// `file:///...` for a path on the server's own disks.
+pub fn file_uri(path: str) -> str fails { cn.client.Error } {
+    let .Some(s) = style(path) else { fail cn.client.invalid("absolute server path required") }
+    if path.starts_with("\\\\") { fail cn.client.invalid("local file URI authority required") }
+    let spelled = if s is .Windows { "/${path.replace("\\", "/")}" } else { path.clone() }
+    let out = "file://"
+    let first = true
+    for part in spelled.split("/") {
+        if part == ".." { fail cn.client.invalid("normalized server path required") }
+        if !first { out.push("/") }
+        // A drive keeps its colon.
+        if s is .Windows && part.len() == 2 && part.byte(1) == ':' { out.push(part) } else { std.url.encode_component(mut out, part) }
+        first = false
+    }
+    out
+}
+
+test "folders are compared by the server's rules" {
+    for (a, b, inside) in [
+        ("D:\\Repo\\pkg", "d:/repo/", true), ("/repo", "/repo", true), ("/repository", "/repo", false),
+        ("/repo/../other", "/repo", false), ("/Repo/pkg", "/repo", false), ("D:\\repo", "/repo", false),
+        ("/project/x", "/", true),
+    ] { assert within(a, b) == inside }
+    for (a, b, equal) in [
+        ("D:\\CodeNomad\\", "d:/codenomad", true), ("\\\\Server\\Share\\Project\\", "\\\\server/SHARE/project", true),
+        ("D:\\Project", "E:\\Project", false), ("\\\\server\\share\\project", "\\\\server\\other\\project", false),
+        ("/project/", "/project", true), ("/Project", "/project", false), ("/project\\child", "/project/child", false),
+        ("//Server/Share", "//server/share", false), ("//server/share", "\\\\server\\share", false),
+        ("/project/nested", "/project", false), ("/project/../other", "/other", false),
+    ] { assert same(a, b) == equal }
+    for bad in ["", "relative", "C:relative", "\\rooted", "\\\\server", "\\\\server\\", "\\\\.\\device", "\\\\?\\C:\\project", "/project\nother"] {
+        assert !same(bad, bad)
+    }
+    assert basename("/work/project\\sub") == "project\\sub" && basename("D:\\work\\project\\") == "project" && basename("/") == "/"
+}
+
+test "a file address escapes literal names" {
+    for (path, uri) in [
+        ("/project/a b#%\u{1F980}\\file", "file:///project/a%20b%23%25%F0%9F%A6%80%5Cfile"),
+        ("D:\\Projet\\\u{E9} #%.txt", "file:///D:/Projet/%C3%A9%20%23%25.txt"),
+        ("/project/%2e%2e", "file:///project/%252e%252e"), ("//Server/Share", "file:////Server/Share"), ("/", "file:///"),
+    ] { assert file_uri(path)? == uri }
+    for bad in ["\\\\Server\\Share", "relative", "/project/a/../b"] { assert (try file_uri(bad)) is .Err(_) }
+}
