@@ -1,34 +1,8 @@
 /// Who wrote a message and when, for its header.
 namespace cn.app.chat
 
-pub struct Meta {
-    /// Milliseconds since 1970, on this computer's clock face.
-    pub created: u64 = 0
-    pub agent: str = ""
-    pub provider: str = ""
-    pub model: str = ""
-    pub variant: str = ""
-}
-
-priv fn short(v: std.json.Value, path: str, max: u64) -> str {
-    let s: view str = (cn.client.str_at(v, path) ?? "").trim()
-    if s.len() <= max { s.to_owned() } else { "" }
-}
-
-priv fn either(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
-
-/// The agent and the model a native message or step names.
-pub fn meta_at(v: std.json.Value) -> Meta {
-    Meta {
-        agent: either(short(v, "agent", 128), short(v, "mode", 128))
-        provider: either(short(v, "model.providerID", 256), short(v, "providerID", 256))
-        model: either(either(short(v, "model.id", 256), short(v, "model.modelID", 256)), short(v, "modelID", 256))
-        variant: either(short(v, "model.variant", 128), short(v, "variant", 128))
-    }
-}
-
 /// `Build  openai/gpt-5  high`, or empty when nothing is known.
-pub fn Meta.speaker(m: Meta) -> str {
+pub fn speaker(m: cn.client.Meta) -> str {
     let out = ""
     if !m.agent.is_empty() {
         let one: u64 = if m.agent.byte(0) < 128 { 1 } else { 0 }

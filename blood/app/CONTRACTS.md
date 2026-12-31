@@ -24,7 +24,7 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 
 ## Measured text
 
-`cn.richtext` lays text out with the window's fonts, which `update` and `draw` cannot reach. An area that uses it has a sixth function, `arrange(mut s, cx, host, room)`, that `App.arrange` calls between two pictures with the room its last picture had. The message it answers asks for another picture. In a test, `r.lay()` inside `provide { ui.WindowHost }` does it.
+`cn.richtext` lays text out with the window's fonts, which `update` and `draw` cannot reach. An area that uses it has a sixth function, `arrange(mut s, cx, p, host, room, rect)`, that `App.arrange` calls between two pictures with the room its last picture had; `rect(id)` finds a node of that picture. The message it answers asks for another picture. In a test, `r.lay()` inside `provide { ui.WindowHost }` does it.
 
 ## Shared values
 
@@ -39,7 +39,7 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 - `p.data.sessions`: `rows` (last active first, children and archived ones included), `find(id)`, `doing(id)`, `is_busy(id)`, `is_unseen(id)`, `folders`, `loading`, `failed`; `rev` changes with any of these.
 - `p.data.talk`, the open conversation: `phase`, `rows` (`cn.client.Message`, the reply being written included), `running`, `usage`, `queue`, `older`, `newer`. Draw only the first `shown()` rows: a staged undo hides the rest. `revs[i]` changes when row `i` does, `shape` when rows come, go or are replaced: a token changes one entry of `revs`, so lay out only that row.
 - `p.data.pending`: the permissions and forms waiting, of every session; `asks(id)` for one.
-- To ask: `fx.act(cn.app.state.ask(.Older))`, or `.Around { message }`, `.Oldest`, `.Latest`, `.Retry`, `.Back`, `.Forward` (`visits.can_go` says whether they lead anywhere).
+- To ask: `fx.act(cn.app.state.ask(.Older))`, or `.Newer`, `.Around { message }`, `.Oldest`, `.Latest`, `.Retry`, `.Back`, `.Forward` (`visits.can_go` says whether they lead anywhere).
 - Chat says where the reader is with `ask(.At { place })`, `.None` at the end; `talk.place` is where to open.
 - `Cx.store` is the profile's folder: hand it to a job, and write with `Store.merge`, since several tabs share a file.
 

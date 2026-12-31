@@ -1,0 +1,124 @@
+namespace cn.app.chat.tests
+
+priv fn call(id: str, name: str) -> cn.client.content.Part {
+    .Tool(cn.client.content.Tool { id: id.clone(), name: name.clone(), status: "completed", output: "one\ntwo\nthree" })
+}
+
+priv fn says(text: str) -> cn.client.content.Part { .Text(cn.client.content.Text.new(.None, text, .Closed)) }
+
+priv fn step(id: str, cost: f64, move parts: Vec<cn.client.content.Part>) -> cn.client.Message {
+    cn.client.Message { id: id.clone(), role: "assistant", completed: true, body: "", usage: .Some(cn.client.content.Usage { input: 1000, output: 10, cost }), parts }
+}
+
+/// Shows exactly these messages.
+priv fn show(move rows: Vec<cn.client.Message>) -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = open(0, 1)
+    r.app.cx.link = .Online
+    r.app.work.clear()
+    put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows } })
+    r
+}
+
+priv fn keys(r: cn.app.testing.Rig) -> str {
+    let out = ""
+    for i in r.tab().chat.items { if !out.is_empty() { out.push(" ") }; out.push(i.key) }
+    out
+}
+
+priv fn page(r: cn.app.testing.Rig, i: u64) -> ui.Id { cn.app.chat.lane().child("doc").child("pages").index(i) }
+
+test "a card has the room it was drawn with, and one that opens above the view does not move it" {
+    provide { ui.WindowHost } {
+        let r = show([step("m1", 0.0, [call("c1", "webfetch"), says("After.")])])
+        let card = page(r, 0).child("tool").child("call").child("card")
+        let shut = place(r, "m1/w1")
+        assert shut > 20.0 && std.f32.abs(shut - (r.scene.rect_of(card) ?? ui.Rect.zero()).h - 1.0) < 0.1
+        tell(mut r, .Tool { msg: .Open { key: "m1/c1", open: true } })
+        let open_h = (r.scene.rect_of(card) ?? ui.Rect.zero()).h
+        assert open_h > shut + 30.0 && std.f32.abs(place(r, "m1/w1") - open_h - 1.0) < 0.1
+
+        let r = open(0, 80)
+        for _ in 0..12 { wheel(mut r, -250.0) }
+        let (key, y) = top(r)
+        for i in [1u64, 5, 11] { tell(mut r, .Tool { msg: .Open { key: "msg_$i/call_$i", open: true } }) }
+        assert place(r, key) == y
+    }
+}
+
+test "calls that only look around fold into one line across messages, and open under it" {
+    provide { ui.WindowHost } {
+        let r = show([step("m1", 0.0, [says("I look."), call("c1", "read"), call("c2", "grep")]), step("m2", 0.0, [call("c3", "glob"), says("Found.")])])
+        assert keys(r) == "m1/w0 group-m1/c1 m2/w1"
+        r.click(page(r, 1).child("tool").child("call").child("group"))
+        r.lay()
+        assert keys(r) == "m1/w0 group-m1/c1 m1/p1 m1/p2 m2/p0 m2/w1"
+        // A call that arrives joins the group the message before it started.
+        let r = show([step("m1", 0.0, [call("c1", "read"), call("c2", "grep")])])
+        live(mut r, "session.step.started", "\"assistantMessageID\":\"msg_n\"")
+        live(mut r, "session.tool.input.started", "\"assistantMessageID\":\"msg_n\",\"id\":\"c9\",\"name\":\"read\"")
+        assert keys(r) == "group-m1/c1"
+        assert r.tab().chat.items[0].group is .Some(g) && g.count == 3
+    }
+}
+
+test "the line under the last text adds up the steps that led to it, and stops at the question" {
+    let ask = cn.client.Message { id: "q", role: "user", completed: true, body: "Go", usage: .None, parts: [] }
+    let rows: Vec<cn.client.Message> = [step("old", 5.0, [says("Before.")]), ask, step("a", 0.25, [call("c1", "read")]), step("b", 0.5, [call("c2", "edit"), says("Done.")])]
+    let sum = cn.app.chat.response_usage(rows, 3, 1)
+    assert sum is .Some(u) && u.cost == 0.75 && u.input == 2000
+    assert cn.app.chat.compact(950) == "950" && cn.app.chat.compact(12_400) == "12K" && cn.app.chat.compact(3_450_000) == "3.5M"
+    assert cn.app.chat.dollars(0.0) == "$$0.00" && cn.app.chat.dollars(1.5) == "$$1.50" && cn.app.chat.dollars(0.00123) == "$$0.0012"
+}
+
+test "a waiting prompt follows the messages until it is sent or taken back" {
+    provide { ui.WindowHost } {
+        let r = show([step("m1", 0.0, [says("Working.")])])
+        live(mut r, "session.inbox.enqueued", "\"inboxID\":\"msg_q\",\"item\":{\"id\":\"msg_q\",\"type\":\"user\",\"delivery\":\"queue\",\"payload\":{\"text\":\"And then this\"}}")
+        assert keys(r) == "m1/w0 queued/msg_q"
+        // The answer goes on above it.
+        live(mut r, "session.step.started", "\"assistantMessageID\":\"msg_n\"")
+        live(mut r, "session.text.started", "\"assistantMessageID\":\"msg_n\",\"ordinal\":0")
+        live(mut r, "session.text.delta", "\"assistantMessageID\":\"msg_n\",\"ordinal\":0,\"delta\":\"More\"")
+        assert keys(r) == "m1/w0 msg_n/w0 queued/msg_q"
+        r.app.work.clear()
+        tell(mut r, .Do { id: "msg_q", what: .Remove })
+        tell(mut r, .Do { id: "msg_q", what: .Remove })
+        assert r.app.work.len() == 1 && r.app.work[0].job is .Chat { job: .Queued { what: .Remove, .. } }
+        live(mut r, "session.inbox.cancelled", "\"inboxID\":\"msg_q\"")
+        assert keys(r) == "m1/w0 msg_n/w0"
+    }
+}
+
+test "going back hides the message and what follows, and putting it back shows them" {
+    provide { ui.WindowHost } {
+        let r = open(0, 6)
+        r.app.cx.link = .Online
+        tell(mut r, .Do { id: "msg_4", what: .Undo })
+        assert r.app.work.count({ w => w.job is .Chat { job: .Undo { .. } } }) == 1
+        r.app.work.clear()
+        tell(mut r, .Ended { session: "ses_a", id: "msg_4", what: .Undo, end: .Text { text: "Question 4" } })
+        // Read again: the session's record says where it was taken back to.
+        assert r.app.work.count({ w => w.job is .State { job: .Talk { .. } } }) == 1
+        put(mut r, cn.app.state.Reading { page: read(0, 6).page.clone(), undo: .Some("msg_4") })
+        let s: view cn.app.chat.State = r.tab().chat
+        assert s.items[s.items.len() - 1].show is .Redo && !s.items.any({ i => i.id == "msg_5" }) && s.items.any({ i => i.id == "msg_3" })
+        tell(mut r, .Ended { session: "ses_a", id: "", what: .Redo, end: .Done })
+        put(mut r, read(0, 6))
+        assert r.tab().chat.items.any({ i => i.id == "msg_5" }) && !(r.tab().chat.items[r.tab().chat.items.len() - 1].show is .Redo)
+    }
+}
+test "what cannot be done is said, and an answer for a conversation left behind changes nothing" {
+    provide { ui.WindowHost } {
+        let r = open(0, 6)
+        tell(mut r, .Ended { session: "ses_other", id: "msg_4", what: .Undo, end: .Text { text: "x" } })
+        tell(mut r, .Do { id: "msg_4", what: .Fork })
+        tell(mut r, .Ended { session: "ses_a", id: "msg_4", what: .Fork, end: .Failed })
+        assert r.tab().chat.busy.is_empty()
+    }
+}
+
+test "a thought names itself with the bold line it starts with" {
+    let (title, body) = cn.app.chat.summary("**Reading the list**\n\nIt keeps an offset.")
+    assert title == "Reading the list" && body == "It keeps an offset."
+    assert cn.app.chat.summary("**Not** a title").0 == ""
+}

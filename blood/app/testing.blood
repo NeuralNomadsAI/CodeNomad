@@ -51,10 +51,7 @@ pub fn Rig.arrange(mut r: Rig, host: u64) -> bool needs { ui.WindowHost } {
     let win = r.app.wins[0].id
     let again = r.app.arrange(win, r.scene, host)
     let any = !again.is_empty()
-    for m in move again {
-        let cmds = ui.Cmds.new<cn.app.Msg>()
-        cn.app.update(mut r.app, move m, mut cmds)
-    }
+    for m in move again { r.send(m) }
     any
 }
 

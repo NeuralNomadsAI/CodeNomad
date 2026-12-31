@@ -1,0 +1,126 @@
+/// What a response used and cost, for the line under its last text.
+namespace cn.app.chat
+
+priv fn is_text(p: cn.client.content.Part) -> bool { p is .Text(t) && !t.text.trim().is_empty() }
+
+priv fn is_work(p: cn.client.content.Part) -> bool {
+    match p { .Tool(_) => true, .Reasoning(r) => r.visible(), _ => false }
+}
+
+priv fn is_named_file(p: cn.client.content.Part) -> bool { p is .File(f) && f.name is .Some(n) && !n.is_empty() }
+
+/// The text the line goes under.
+pub fn last_text(m: cn.client.Message) -> Option<u64> {
+    if m.role != "assistant" || m.usage is .None { return .None }
+    let i = m.parts.len()
+    while i > 0 {
+        i -= 1
+        if is_text(m.parts[i]) { return .Some(i) }
+    }
+    .None
+}
+
+/// The run of the first answer among the first `end` parts.
+priv fn first_run(m: cn.client.Message, end: u64) -> Option<u64> {
+    for i in 0..end { if m.parts[i] is .Text(t) && !t.text.trim().is_empty() { return .Some(t.text_run_ordinal ?? 0) } }
+    .None
+}
+
+/// Everything spent since the previous text of the turn, up to text `last` of message `index`.
+/// `.None` when a step too large to be sent leaves it unknown.
+pub fn response_usage(rows: Vec<cn.client.Message>, index: u64, last: u64) -> Option<cn.client.content.Usage> {
+    let .Some(sum) = rows[index].usage else { return .None }
+    // Filtering may have removed what separated two answers.
+    if rows[index].parts[last] is .Text(t) && t.text_run_ordinal is .Some(run) && run > 0 {
+        if first_run(rows[index], last) is .Some(first) && first < run { return .Some(sum) }
+    }
+    let i = index + 1
+    while i > 0 {
+        i -= 1
+        let m: view cn.client.Message = rows[i]
+        if m.starts_usage_turn() { break }
+        if m.role != "assistant" { continue }
+        if m.parts.view_of().any({ p => p is .TooLarge }) { return .None }
+        let here = i == index
+        let n = m.display_count()
+        let meta = m.projection()
+        if here && meta is .Some(p) && p.separated_answer { break }
+        if !here && n == 0 && !m.body.trim().is_empty() { break }
+        let end = if here { std.num.min<u64>(last, n) } else { n }
+        // Texts and files that follow each other are one answer.
+        if here { while end > 0 && !is_work(m.parts[end - 1]) { end -= 1 } }
+        let hidden: Option<u64> = if meta is .Some(p) { p.hidden_technical_after } else { .None }
+        let file: Option<u64> = .None
+        if meta is .Some(p) && p.named_file_bounds is .Some(b) {
+            let (first, latest) = b
+            if !here { file = .Some(latest) } else if first < end { file = .Some(first) }
+        }
+        let work = hidden == .Some(end)
+        let thought = false
+        let stop = file is .Some(_)
+        let at = end
+        let from = file ?? 0
+        while at > from {
+            at -= 1
+            if is_text(m.parts[at]) || is_named_file(m.parts[at]) {
+                stop = true
+                break
+            }
+            work = work || is_work(m.parts[at]) || hidden == .Some(at)
+            thought = thought || m.parts[at] is .Reasoning(_)
+        }
+        if !here && (work || (!stop && thought)) && m.usage is .Some(u) { sum = sum.plus(u) }
+        if stop { break }
+        // A step can carry what was filtered out even without work of its own.
+        if meta is .Some(p) {
+            sum = sum.plus(p.prior)
+            if p.prior_turn_complete { break }
+        }
+    }
+    .Some(sum)
+}
+
+/// `950`, `12K`, `3.4M`.
+pub fn compact(n: u64) -> str {
+    if n >= 1_000_000_000 { tenths(n, 1_000_000_000, "B") } else if n >= 1_000_000 { tenths(n, 1_000_000, "M") } else if n >= 1000 { "${(n + 500) / 1000}K" } else { "$n" }
+}
+
+priv fn tenths(n: u64, unit: u64, mark: str) -> str {
+    let t = (n + unit / 20) / (unit / 10)
+    "${t / 10}.${t % 10}$mark"
+}
+
+/// `$0.42`; under a cent, two significant digits.
+pub fn dollars(cost: f64) -> str {
+    if !(cost > 0.0) || cost > 1.0e12 { return "$0.00" }
+    let places: u64 = 2
+    let scale: f64 = 100.0
+    if cost < 0.01 {
+        while cost * scale < 10.0 && places < 9 {
+            scale *= 10.0
+            places += 1
+        }
+    }
+    let n = (cost * scale + 0.5).to_u64()
+    let unit = scale.to_u64()
+    let part = "${n % unit}"
+    let out = "$$${n / unit}."
+    for _ in part.len()..places { out.push("0") }
+    out.push(part)
+    out
+}
+
+/// The label and the value of each figure.
+pub fn figures(t: cn.theme.Theme, u: cn.client.content.Usage, open: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [
+        (t.tr("messageBlock.usage.input").to_owned(), compact(u.input))
+        (t.tr("messageBlock.usage.output").to_owned(), compact(u.output))
+    ]
+    if open {
+        out.push((t.tr("messageBlock.usage.reasoning").to_owned(), compact(u.reasoning)))
+        out.push((t.tr("messageBlock.usage.cacheRead").to_owned(), compact(u.cache_read)))
+        out.push((t.tr("messageBlock.usage.cacheWrite").to_owned(), compact(u.cache_write)))
+    }
+    out.push((t.tr("messageBlock.usage.cost").to_owned(), dollars(u.cost)))
+    out
+}

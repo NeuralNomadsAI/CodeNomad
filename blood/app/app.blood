@@ -167,9 +167,13 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     let tab = a.tabs[i].project.tab
     let centre = ui.key("window").child("frame").child("body").child("centre")
     if scene.rect_of(centre.child("chat")) is .Some(room) {
-        if cn.app.chat.arrange(mut a.tabs[i].chat, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
+        if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
     out
+}
+
+priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
+    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, rect)
 }
 
 /// Keeps the conversations not on screen within `Cx.memory`: the oldest leave first, then the earlier

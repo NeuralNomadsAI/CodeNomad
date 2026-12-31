@@ -14,7 +14,7 @@ pub fn main() -> u8 {
         r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
         frame(mut r, mut sh, host)
         let t0 = std.perf.now_ns()
-        change(mut r, .Window { read: r.tab().chat.read, loaded: cn.app.chat.sample.long(n) })
+        send(mut r, cn.app.chat.sample.answer(r, cn.app.chat.sample.long(n)))
         let t1 = std.perf.now_ns()
         frame(mut r, mut sh, host)
         let t2 = std.perf.now_ns()
@@ -53,14 +53,17 @@ priv fn report(what: str, move times: Vec<u64>) needs { std.sys.Stdio } {
 }
 
 /// An update alone, without the picture `Rig.tell` draws.
-priv fn change(mut r: cn.app.testing.Rig, move msg: cn.app.chat.Msg) {
+priv fn change(mut r: cn.app.testing.Rig, move msg: cn.app.chat.Msg) { send(mut r, .Chat { msg }) }
+
+priv fn send(mut r: cn.app.testing.Rig, move msg: cn.app.AreaMsg) {
     let cmds = ui.Cmds.new<cn.app.Msg>()
-    cn.app.update(mut r.app, .In { tab: r.tab().project.tab, msg: .Chat { msg } }, mut cmds)
+    cn.app.update(mut r.app, .In { tab: r.tab().project.tab, msg }, mut cmds)
 }
 
 priv fn live(mut r: cn.app.testing.Rig, native: str, more: str) {
-    let v = std.json.Value.parse("{\"type\":\"$native\",\"created\":1,\"data\":{\"assistantMessageID\":\"msg_new\",\"ordinal\":0$more}}") catch { _ => std.json.Value.Null }
-    change(mut r, .Live { session: "ses_1", event: v })
+    let v = std.json.Value.parse("{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"created\":1,\"data\":{\"sessionID\":\"ses_1\",\"assistantMessageID\":\"msg_new\",\"ordinal\":0$more}}}") catch { _ => std.json.Value.Null }
+    let cmds = ui.Cmds.new<cn.app.Msg>()
+    cn.app.tell(mut r.app, .Server { topic: "", workspace: "ws1", data: v }, mut cmds)
 }
 
 priv fn frame(mut r: cn.app.testing.Rig, mut sh: ui.Window, host: u64) needs { ui.WindowHost } {

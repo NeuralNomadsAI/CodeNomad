@@ -5,6 +5,10 @@ namespace cn.app.chat
 const HEAD_H: f32 = 20.0
 /// The line that folds a page.
 const FOLD_H: f32 = 32.0
+const USAGE_H: f32 = 28.0
+const REDO_H: f32 = 44.0
+/// A card not drawn yet.
+const CARD_H: f32 = 26.0
 /// The colour between two messages.
 const RULE: f32 = 1.0
 
@@ -37,31 +41,41 @@ pub fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
 pub fn room_of(i: Item, open: bool) -> ui.Insets {
     let end = if i.last { RULE } else { 0.0 }
     match i.show {
-        .Words { .. } | .TooLarge => if i.is_user() { ui.Insets { left: 13.0, top: 12.0 + HEAD_H + 8.0, right: 12.0, bottom: 12.0 + RULE } }
+        .Words { .. } | .TooLarge | .Queued => if i.is_user() { ui.Insets { left: 13.0, top: 12.0 + HEAD_H + 8.0, right: 12.0, bottom: 12.0 + RULE } }
             else { ui.Insets { left: 11.4, top: 9.6 + HEAD_H + 8.0, right: 12.0, bottom: 9.6 + end } }
+        .Tool { .. } | .Group => ui.Insets { bottom: (if i.tall > 0.0 { i.tall } else { CARD_H }) + RULE }
+        .Usage { .. } => ui.Insets { bottom: USAGE_H + end }
+        .Redo => ui.Insets { bottom: REDO_H }
         _ => ui.Insets { left: 12.0, top: FOLD_H + (if open { 4.0 } else { 0.0 }), right: 12.0, bottom: (if open { 12.0 } else { 0.0 }) + RULE }
     }
 }
 
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
+    let talk: view cn.app.state.Talk = p.data.talk
     let muted = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) })
     v.stack("lane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         if s.items.is_empty() || s.fonts is .None {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-                if s.failed is .Some(why) { v.text("failed", why, muted) }
-                else if s.loading { v.text("loading", t.tr("history.navigation.loading"), muted) }
-                else {
-                    v.text("title", t.tr("messageSection.empty.title"), v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
-                    v.text("hint", t.tr(if p.session is .Some(_) { "messageSection.empty.description" } else { "instanceShell.empty.description" }), muted)
+                match talk.phase {
+                    .Failed { why } => {
+                        v.text("failed", why, muted)
+                        cn.theme.button(mut v, t, "retry", t.tr("permissionReceipts.retry"), cn.theme.ButtonLook {}, .Retry)
+                    }
+                    .Unreadable { key } => v.text("failed", t.tr(key), muted)
+                    .Loading | .Stale => v.text("loading", t.tr("history.navigation.loading"), muted)
+                    _ => {
+                        v.text("title", t.tr("messageSection.empty.title"), v.style(ui.Style { font: cn.theme.font(.Heading), color: .Some(t.c.text_primary) }))
+                        v.text("hint", t.tr(if p.session is .Some(_) { "messageSection.empty.description" } else { "instanceShell.empty.description" }), muted)
+                    }
                 }
             }
         } else {
             if s.fonts is .Some(f) {
                 let look = inks(t)
-                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, r, mut v) }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Text { ev } })
+                s.doc.draw(mut v, "doc", f, look, { r, mut v => around(s, cx, p, r, mut v) }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Text { ev } })
             }
-            if s.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0) {
+            if talk.newer is .Some(_) || (!s.doc.follow && below(s) > s.doc.view_h / 4.0) {
                 v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
                     let round = v.style(ui.Style { bg: .Some(t.c.surface_overlay), hover_bg: .Some(t.c.surface_hover), border: .Some(t.c.border_base), border_w: 1.0, corners: .Circle })
                     let side = t.target(cn.theme.CONTROL_H)
@@ -74,33 +88,62 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            // What the menu of the selection is attached to.
+            v.col("menu_at", ui.Box { pad: ui.Insets { left: s.menu_x, top: s.menu_y } }) { mut v => v.rect("dot", ui.Box.fixed(1.0, 1.0)) }
         }
     }
 }
 
 /// The card, the author and the fold of page `r`.
-priv fn around(s: State, cx: cn.app.Cx, r: u64, mut v: ui.View<Msg>) {
+priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.View<Msg>) {
     let .Some(i) = s.items.get_view(r) else { return }
     let .Some(page) = s.doc.pages.get_view(r) else { return }
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
+    let talk: view cn.app.state.Talk = p.data.talk
     let (w, h) = (s.doc.width, page.height())
-    let words = i.show is .Words { .. } || i.show is .TooLarge
+    let words = match i.show { .Words { .. } | .TooLarge | .Queued | .Usage { .. } => true, _ => false }
+    if i.show is .Redo {
+        v.row("redo", ui.Box { h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+            cn.theme.button(mut v, t, "button", t.tr("commands.redoLastMessage.label"), cn.theme.ButtonLook { icon: .Some(.Forward), disabled: cx.link != .Online || !s.busy.is_empty() }, .Do { id: i.id.clone(), what: .Redo })
+        }
+        return
+    }
     let user = i.is_user()
     let accent = if user { c.message_user_border } else { c.message_assistant_border }
     let back = if user { c.message_user_bg } else if words { c.message_assistant_bg } else { c.surface_secondary }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: back })
     if words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 1.0, h), fill: accent }) }
     if i.last || !words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, h - RULE, w, RULE), fill: c.border_base }) }
+    if i.show is .Tool { .. } || i.show is .Group {
+        tool(s, cx, p, i, h - RULE, mut v)
+        return
+    }
+    if i.show is .Usage { part } {
+        used(s, cx, talk, i, part, h, mut v)
+        return
+    }
     if words {
         let quiet = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
         let name = v.style(ui.Style { font: ui.Font { face: ui.FACE_SEMIBOLD, ..cn.theme.font(.Button) }, color: .Some(accent) })
-        let known = s.meta.lookup(i.id)
-        let who = if !user && i.first && known is .Some(m) { m.speaker() } else { "" }
+        let known = if row_at(talk, i) is .Some(r) { talk.rows[r].meta.clone() } else { cn.client.Meta {} }
+        let when = stamp(s.local(cx, known.created), t.catalogue.locale)
+        let who = if !user && i.first { speaker(known) } else { "" }
         if who.is_empty() { who.push(t.tr(if user { "messageItem.speaker.you" } else { "messageItem.speaker.assistant" })) }
-        v.row("head", ui.Box { h: .Fixed(page.pad.top - 8.0), align: .End, gap: 4.0, pad: ui.Insets { left: page.pad.left, right: 12.0 } }) { mut v =>
-            v.text("who", who, name)
-            if known is .Some(m) { v.text("when", stamp(m.created, t.catalogue.locale), quiet) }
+        v.row("head", ui.Box { h: .Fixed(page.pad.top - 4.0), align: .Center, gap: 8.0, pad: ui.Insets { left: page.pad.left, right: 8.0, top: 4.0 } }) { mut v =>
+            v.text_box("who", who, .Hug, .Hug, name)
+            if !when.is_empty() { v.text_box("when", when, .Hug, .Hug, quiet) }
+            if i.show is .Queued && talk.queue.get_view(i.row) is .Some(q) {
+                cn.theme.chip(mut v, t, "state", t.tr(if q.delivery is .Queue { "messageItem.status.queued" } else { "promptQueue.delivery.steer" }), .Accent)
+            }
+            v.col("space", ui.Box {}) { mut v => let _ = v.is_probe }
+            let list = actions(s, cx, talk, i)
+            v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                for a in list {
+                    let look = cn.theme.IconButtonLook { side: t.target(24.0), kind: if a.danger { .Danger } else { .Action }, disabled: a.off }
+                    cn.theme.icon_button(mut v, t, "${a.what}", t.tr(a.name), a.icon, look, .Do { id: i.id.clone(), what: a.what })
+                }
+            }
         }
         return
     }
@@ -110,7 +153,7 @@ priv fn around(s: State, cx: cn.app.Cx, r: u64, mut v: ui.View<Msg>) {
     let bar = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
     v.row("fold", ui.Box { h: .Fixed(FOLD_H - RULE), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
         v.on_click(.Turn { key: i.key.clone() })
-        let (name, more) = fold_name(s, cx, i)
+        let (name, more) = fold_name(cx, talk, i)
         cn.theme.chevron(mut v, t, "mark", open)
         v.text("name", name, label)
         if !more.is_empty() { v.text_box("more", more, .Fill, .Hug, title) }
@@ -118,25 +161,64 @@ priv fn around(s: State, cx: cn.app.Cx, r: u64, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn fold_name(s: State, cx: cn.app.Cx, i: Item) -> (str, str) {
+/// The card of a tool, or the line of a group, as high as it was in the last picture.
+priv fn tool(s: State, cx: cn.app.Cx, p: cn.app.Project, i: Item, h: f32, mut v: ui.View<Msg>) {
+    let .Some(r) = row_at(p.data.talk, i) else { return }
+    let m: view cn.client.Message = p.data.talk.rows[r]
+    v.col("tool", ui.Box { h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.scope("call", { move m => .Tool { msg: m } }) { mut v =>
+            if i.group is .Some(g) { cn.app.chat.tools.group_head(s.cards, cx, g, m.completed, mut v) }
+            else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) { cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v) }
+        }
+    }
+}
+
+/// What the response used.
+priv fn used(s: State, cx: cn.app.Cx, talk: cn.app.state.Talk, i: Item, part: u64, h: f32, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(r) = row_at(talk, i) else { return }
+    if part >= talk.rows[r].parts.len() { return }
+    let .Some(sum) = response_usage(talk.rows, r, part) else { return }
+    let open = is_open(s, i)
+    let bar = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover_overlay), pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("usage", ui.Box { h: .Fixed(h), align: .Center, gap: 12.0, style: bar }) { mut v =>
+        v.on_click(.Turn { key: i.key.clone() })
+        v.describe_click_label(t.tr(if open { "messageBlock.usage.collapseAriaLabel" } else { "messageBlock.usage.expandAriaLabel" }))
+        cn.theme.chevron(mut v, t, "mark", open)
+        let list = figures(t, sum, open)
+        for k in 0..list.len() {
+            v.row_ix(k, ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                cn.theme.label(mut v, "name", list[k].0, .Small, t.c.text_muted)
+                cn.theme.label(mut v, "value", list[k].1, .SmallMedium, t.c.text_secondary)
+            }
+        }
+    }
+}
+
+priv fn fold_name(cx: cn.app.Cx, talk: cn.app.state.Talk, i: Item) -> (str, str) {
     let t: view cn.theme.Theme = cx.theme
     match i.show {
-        .Reasoning { .. } => (t.tr("messageBlock.reasoning.thinkingLabel").to_owned(), "")
+        .Reasoning { part } => {
+            let thinking = t.tr("messageBlock.reasoning.thinkingLabel").to_owned()
+            let .Some(r) = row_at(talk, i) else { return (thinking, "") }
+            if part >= talk.rows[r].parts.len() { return (thinking, "") }
+            let .Reasoning(x) = talk.rows[r].parts[part] else { return (thinking, "") }
+            let title = summary(x.text).0
+            let done = talk.rows[r].completed || x.completed is .Some(_)
+            let spent = ""
+            if x.created is .Some(from) {
+                let to = x.completed ?? (if talk.running && !done { cx.now } else { from })
+                if to > from { spent = cn.app.chat.tools.duration_text(t, to - from) }
+            }
+            if title.is_empty() { return (if done { t.tr("messageBlock.reasoning.thoughtsFallback").to_owned() } else { thinking }, spent) }
+            (title, spent)
+        }
         .Context => (t.tr(if i.role == "system" { "messageBlock.system.label" } else { "messageTimeline.segment.compaction.label" }).to_owned(), "")
         .Shell => ("shell", "")
-        .Tool { part } => {
-            let r = s.rows.len()
-            while r > 0 {
-                r -= 1
-                if s.rows[r].id == i.id {
-                    if part < s.rows[r].parts.len() && s.rows[r].parts[part] is .Tool(tool) { return (tool.name.clone(), tool.status.clone()) }
-                    break
-                }
-            }
-            ("", "")
-        }
         _ => ("", "")
     }
 }
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    if name == "clean" { draw_plan(s, cx, mut v) } else { draw_menu(s, cx, mut v) }
+}

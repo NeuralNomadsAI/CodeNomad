@@ -1,115 +1,171 @@
 /// The conversation: messages, tools, reading position.
 ///
-/// `rows` are the messages as the server gives them, `items` what the transcript shows of them, one
-/// for each page of `doc`. Messages and events change `rows`; `arrange` brings the pages up to date
-/// and lays them out once before each picture, however many words came in between.
+/// `Project.data.talk` holds the messages, `items` what the transcript shows of them, one for each
+/// page of `doc`. `arrange` brings the pages up to date with the messages and lays them out once
+/// before each picture, however many words came in between.
 namespace cn.app.chat
 
 pub const READY: bool = true
-/// Events that ask for the last messages again wait for one another.
-const QUIET_MS: i64 = 100
 const DRAG_MS: i64 = 16
+const DAY_MS: u64 = 86_400_000
 
 pub struct State {
-    pub session: str = ""
-    pub rows: Vec<cn.client.Message> = []
     pub items: Vec<Item> = []
     pub doc: cn.richtext.Doc = cn.richtext.Doc.new([])
-    pub meta: Map<str, Meta> = Map.new<str, Meta>()
-    pub running: bool = false
-    pub loading: bool = false
-    pub failed: Option<str> = .None
-    /// Where the messages before and after `rows` are, when there are some.
-    pub older: Option<std.json.Value> = .None
-    pub newer: Option<std.json.Value> = .None
-    /// The edge being read.
-    pub edge: Option<cn.client.history.HistoryEdge> = .None
-    /// `rows` are only the last few, until the window comes.
-    early: bool = false
-    totals: cn.client.history.RowTotals = cn.client.history.RowTotals.of_rows([])
-    /// Tells the answer to the last read from an older one.
-    read: u64 = 0
-    /// The last messages have to be read again.
-    owed: bool = false
-    /// Messages whose pages are out of date, or all of them.
-    stale: Vec<str> = []
-    all: bool = false
+    /// What `items` were made from: the counters of the conversation, and the prompts that waited.
+    rev: u64 = 0
+    shape: u64 = 0
+    revs: Vec<u64> = []
+    waiting: str = ""
+    undo: Option<str> = .None
+    late: bool = false
+    /// Every page is out of date.
+    all: bool = true
+    filter: Filter = Filter {}
+    pub cards: cn.app.chat.tools.State = cn.app.chat.tools.State {}
+    /// The items after those of the messages.
+    tail: u64 = 0
+    /// What is being done to a message or a waiting prompt.
+    busy: Vec<(str, Do)> = []
+    /// What cleaning a message would remove, until the reader agrees.
+    plan: Vec<cn.client.message_actions.PrunePreview> = []
+    plan_of: str = ""
+    /// Where the menu of the selection opened.
+    menu_x: f32 = 0.0
+    menu_y: f32 = 0.0
+    menu: Option<u64> = .None
+    ticking: bool = false
+    /// Seconds between this computer's clock and UTC, by day: they change with the season.
+    zones: Map<u64, i64> = Map.new<u64, i64>()
+    days: Vec<u64> = []
+    /// What the timeline and the project's state were last told is being read.
+    told: Option<cn.app.Target> = .None
+    place: Option<cn.app.state.Place> = .None
+    /// The page at the top of the last settled picture, which keeps its place while others are measured.
+    held: str = ""
+    held_at: u64 = 0
     /// Pages folded or unfolded by hand.
     turned: Set<str> = Set.new<str>()
-    /// What to bring on screen once its page is there.
+    /// What to bring on screen once its page is there, and how far from the top.
     goal: Option<cn.app.Target> = .None
+    goal_y: f32 = 0.0
+    /// It may be inside something folded.
+    veiled: bool = false
+    /// It was asked from the server.
+    sought: bool = false
     /// The end was asked for while older messages are on screen.
     to_end: bool = false
+    /// The edge last asked for, and the `shape` then: the same one is not asked twice.
+    asked: Option<(u64, Edge)> = .None
     fonts: Option<cn.richtext.Fonts> = .None
     host: u64 = 0
 }
 
+@derive(Copy, Eq)
+priv enum Edge { Older, Newer }
+
 pub enum Msg {
-    Refresh
-    Tail { read: u64, loaded: Loaded }
-    Window { read: u64, loaded: Loaded }
-    Joined { read: u64, edge: cn.client.history.HistoryEdge, loaded: Loaded }
-    Failed { read: u64, why: str }
-    /// A native event of the open conversation.
-    Live { session: str, event: std.json.Value }
-    /// The debounced read an event asked for.
-    Reread
     /// The pages were laid out at another size, or near an edge that has more.
     Laid
     Text { ev: ui.InputEvent }
     /// The pointer drags a selection past an edge.
     DragOn
     Latest
+    Retry
     Turn { key: str }
     /// From the timeline and the history search: bring this block on screen.
     Show { target: cn.app.Target }
+    /// A tool's card.
+    Tool { msg: cn.app.chat.tools.Msg }
+    Do { id: str, what: Do }
+    Ended { session: str, id: str, what: Do, end: End }
+    /// Agrees to `plan`.
+    Clean
+    Close
+    /// The menu of the selection.
+    Menu { e: cn.theme.ListEvent }
+    /// Once a second while the agent works, for the durations.
+    Tick
+    Zones { found: Vec<(u64, i64)> }
 }
 
 pub enum Job {
-    Tail { read: u64, session: str }
-    Read { read: u64, session: str, target: std.json.Value }
-    Edge { read: u64, session: str, target: std.json.Value, edge: cn.client.history.HistoryEdge }
+    /// The whole text of a prompt shown shortened.
+    Whole { session: str, row: cn.client.Message }
+    Fork { session: str, id: str }
+    Undo { session: str, row: cn.client.Message }
+    Redo { session: str }
+    Plan { session: str, id: str }
+    Clean { session: str, id: str, list: Vec<cn.client.message_actions.PrunePreview> }
+    Queued { session: str, id: str, what: Do }
+    /// Lets the running command go on while the conversation continues.
+    Background { session: str }
+    Zones { days: Vec<u64> }
 }
 
-pub fn update(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let t: view cn.app.state.Talk = p.data.talk
     match move msg {
-        .Refresh => refresh(mut s, mut fx)
-        .Tail { read, loaded } => if read == s.read && s.loading && s.rows.is_empty() {
-            install(mut s, move loaded)
-            s.early = true
+        .Tick => {
+            s.ticking = false
+            tick(mut s, t, mut fx)
         }
-        .Window { read, loaded } => if read == s.read {
-            s.loading = false
-            s.failed = .None
-            latest(mut s, move loaded)
-            if s.owed { fx.after(QUIET_MS, .Reread) }
-        }
-        .Joined { read, edge, loaded } => if read == s.read && s.edge == .Some(edge) {
-            s.edge = .None
-            join(mut s, edge, move loaded)
-        }
-        .Failed { read, why } => if read == s.read {
-            s.loading = false
-            // `edge` stays: scrolling again tries again.
-            s.failed = .Some(why)
-        }
-        .Live { session, event } => if session == s.session && apply(mut s, event) == .Reread && !s.owed {
-            s.owed = true
-            fx.after(QUIET_MS, .Reread)
-        }
-        .Reread => if s.owed && !s.loading && s.newer is .None { refresh(mut s, mut fx) }
-        .Laid => page_in(mut s, mut fx)
-        .Text { ev } => {
-            if ev.kind is .Wheel { .. } && s.failed is .Some(_) && s.edge is .Some(_) {
-                s.failed = .None
-                s.edge = .None
+        .Tool { msg } => {
+            // A group shows or leaves out its calls.
+            if msg is .Open { .. } { s.all = true }
+            match move cn.app.chat.tools.update(mut s.cards, p, move msg) {
+                .Done => ()
+                .Act { act } => fx.act(move act)
+                .Copy { message, call, section } => if t.rows.find_index({ m => m.id == message }) is .Some(r) {
+                    for x in t.rows[r].parts { if x is .Tool(tool) && tool.id == call { fx.act(.CopyText { text: cn.app.chat.tools.copy_text(tool, section) }) } }
+                }
+                .Background => fx.run(.Background { session: t.session.clone() })
             }
+        }
+        .Do { id, what } => act(mut s, t, id, what, mut fx)
+        .Ended { session, id, what, end } => ended(mut s, cx, p, session, id, what, move end, mut fx)
+        .Clean => clean(mut s, t.session, mut fx)
+        .Close => fx.act(.ClosePopup)
+        .Menu { e } => match e {
+            .Move { at } => s.menu = .Some(at)
+            .Pick { at } => {
+                fx.act(.ClosePopup)
+                pick(mut s, at, mut fx)
+            }
+            _ => fx.act(.ClosePopup)
+        }
+        .Zones { found } => for (day, off) in move found { s.zones.insert(day, off) }
+        .Laid => {
+            if !s.days.is_empty() { fx.run(.Zones { days: std.mem.replace(mut s.days, []) }) }
+            if lost(s, t) {
+                if !s.sought && s.goal is .Some(g) {
+                    s.sought = true
+                    fx.act(cn.app.state.ask(.Around { message: g.message.clone() }))
+                } else {
+                    s.goal = .None
+                    s.doc.follow = t.newer is .None
+                }
+            }
+            tick(mut s, t, mut fx)
+            read_on(mut s, t, mut fx)
+            report(mut s, t, mut fx)
+        }
+        .Text { ev } => {
+            if ev.kind is .Wheel { .. } { s.asked = .None }
             match s.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
+                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("mailto:") { fx.act(.OpenUrl { url: href }) }
+                .Menu { x, y, .. } => if !s.doc.selected().trim().is_empty() {
+                    s.menu_x = x
+                    s.menu_y = y
+                    s.menu = .None
+                    fx.popup("selection", .At { id: lane().child("menu_at").child("dot") })
+                }
                 _ => ()
             }
             if ev.kind is .Down { .. } && s.doc.dragging { fx.after(DRAG_MS, .DragOn) }
-            page_in(mut s, mut fx)
+            read_on(mut s, t, mut fx)
+            report(mut s, t, mut fx)
         }
         .DragOn => if s.doc.dragging {
             let _ = s.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
@@ -118,20 +174,19 @@ pub fn update(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, m
         .Latest => {
             s.doc.follow = true
             s.goal = .None
-            if s.newer is .Some(_) {
+            if t.newer is .Some(_) {
                 s.to_end = true
-                refresh(mut s, mut fx)
+                fx.act(cn.app.state.ask(.Latest))
             }
         }
+        .Retry => fx.act(cn.app.state.ask(.Retry))
         .Show { target } => {
-            let away = !s.rows.any({ m => m.id == target.message })
             s.doc.follow = false
-            if away {
-                s.read += 1
-                s.loading = true
-                s.edge = .None
-                fx.run(.Read { read: s.read, session: s.session.clone(), target: cursor("around", target.message) })
-            }
+            s.to_end = false
+            s.sought = !t.rows.any({ m => m.id == target.message })
+            if s.sought { fx.act(cn.app.state.ask(.Around { message: target.message.clone() })) }
+            s.veiled = true
+            s.goal_y = 0.0
             s.goal = .Some(target)
         }
         .Turn { key } => {
@@ -141,135 +196,151 @@ pub fn update(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, m
     }
 }
 
-pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Session => {
-            s = State { read: s.read + 1, session: p.session.clone() ?? "", fonts: std.mem.replace(mut s.fonts, .None), host: s.host }
+            s = State { fonts: std.mem.replace(mut s.fonts, .None), host: s.host, zones: std.mem.replace(mut s.zones, Map.new<u64, i64>()) }
             s.doc.follow = true
-            refresh(mut s, mut fx)
+            // Where it was left.
+            if p.data.talk.place is .Some(at) {
+                s.doc.follow = false
+                s.goal = .Some(cn.app.Target { message: at.message.clone(), block: .User })
+                s.goal_y = at.offset.to_f32()
+            }
         }
-        .Online => refresh(mut s, mut fx)
+        .Prefs => s.all = true
         _ => ()
     }
 }
 
-/// Reads the last messages, and until they come the very last ones.
-priv fn refresh(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.session.is_empty() { return }
-    s.read += 1
-    s.loading = true
-    s.owed = false
-    s.edge = .None
-    if s.rows.is_empty() { fx.run(.Tail { read: s.read, session: s.session.clone() }) }
-    fx.run(.Read { read: s.read, session: s.session.clone(), target: cursor("latest", "") })
+/// Runs on a worker.
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    if job is .Zones { days } {
+        let found: Vec<(u64, i64)> = []
+        for day in days { found.push((day, std.sys.Clock.zone_offset(std.time.Timestamp { ns: (day * DAY_MS).to_i64() * 1_000_000 }) catch { _ => 0 })) }
+        tell(.Zones { found })
+        return
+    }
+    carry_out(move job, b, tell)
+}
+
+/// The same moment on this computer's clock face.
+pub fn State.local(s: State, cx: cn.app.Cx, ms: u64) -> u64 {
+    if ms == 0 || ms > 8_640_000_000_000_000 { return 0 }
+    let off = s.zones.lookup(ms / DAY_MS) ?? cx.utc_offset
+    std.num.max<i64>(ms.to_i64() + off * 1000, 0).to_u64()
+}
+
+/// Where the conversation is drawn, for the ids of its nodes.
+pub fn lane() -> ui.Id { ui.key("window").child("frame").child("body").child("centre").child("chat").child("chat").child("lane") }
+
+priv fn tick(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    if !t.running || s.ticking { return }
+    s.ticking = true
+    fx.after(1000, .Tick)
+}
+
+/// Tells the timeline which block is being read: the last one shown at the end of the conversation,
+/// elsewhere the first. The project's state keeps the place for the next visit.
+priv fn report(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.items.is_empty() || s.doc.view_h <= 0.0 || s.goal is .Some(_) { return }
+    let end = t.newer is .None && below(s) < 1.0
+    let i = std.num.min<u64>(s.doc.hit(0.0, if end { s.doc.view_h - 4.0 } else { 4.0 }).page, s.items.len() - 1)
+    let place: Option<cn.app.state.Place> = .None
+    if !end && !(s.items[i].show is .Queued) && !(s.items[i].show is .Redo) {
+        let first = i
+        while first > 0 && s.items[first - 1].id == s.items[i].id { first -= 1 }
+        place = .Some(cn.app.state.Place { message: s.items[i].id.clone(), offset: (ui.engine.points(s.doc.list.rows.top(first)) - s.doc.offset()).to_f64() })
+    }
+    if place != s.place {
+        s.place = place.clone()
+        fx.act(cn.app.state.ask(.At { place }))
+    }
+    let now = target_of(t, s.items[i])
+    if now is .None || now == s.told { return }
+    s.told = now.clone()
+    if move now is .Some(target) { fx.act(.Tell { msg: .Timeline { msg: .Reading { target } } }) }
+}
+/// The block a page shows, as the timeline counts them.
+priv fn target_of(t: cn.app.state.Talk, i: Item) -> Option<cn.app.Target> {
+    let .Some(r) = row_at(t, i) else { return .None }
+    let part: u64 = match i.show {
+        .Words { from, .. } => from
+        .Reasoning { part } | .Tool { part } => part
+        .Usage { part } => part
+        .Context => return .Some(cn.app.Target { message: i.id.clone(), block: if i.role == "system" { .System } else { .Compaction } })
+        _ => return .Some(cn.app.Target { message: i.id.clone(), block: if i.is_user() { .User } else { .Tool } })
+    }
+    if i.is_user() { return .Some(cn.app.Target { message: i.id.clone(), block: .User }) }
+    let ordinal: u64 = 0
+    let m: view cn.client.Message = t.rows[r]
+    let block = if part < m.parts.len() { block_of(m.parts[part]) } else { Option<cn.app.Block>.Some(.Assistant) }
+    let .Some(block) = block else { return .None }
+    for k in 0..std.num.min<u64>(part, m.parts.len()) { if block_of(m.parts[k]) == .Some(block) { ordinal += 1 } }
+    .Some(cn.app.Target { message: i.id.clone(), block, ordinal })
+}
+
+priv fn block_of(p: cn.client.content.Part) -> Option<cn.app.Block> {
+    match p {
+        .Text(x) if !x.text.trim().is_empty() => .Some(.Assistant)
+        .Reasoning(x) if x.visible() => .Some(.Reasoning)
+        .Tool(_) => .Some(.Tool)
+        _ => .None
+    }
+}
+
+/// The message a page shows, as an index of `Talk.rows`.
+pub fn row_at(t: cn.app.state.Talk, i: Item) -> Option<u64> {
+    if i.show is .Queued || i.show is .Redo { return .None }
+    // An older page put before it moves it until the next `arrange`.
+    if i.row < t.rows.len() && t.rows[i.row].id == i.id { .Some(i.row) } else { t.rows.find_index({ m => m.id == i.id }) }
 }
 
 /// Reads on when the reader comes near an edge that has more.
-priv fn page_in(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
-    let .Some(edge) = near(s) else { return }
-    let target = if edge == .Before { s.older.clone() } else { s.newer.clone() }
-    let .Some(target) = target else { return }
-    s.edge = .Some(edge)
-    fx.run(.Edge { read: s.read, session: s.session.clone(), target, edge })
+priv fn read_on(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(edge) = near(s, t) else { return }
+    s.asked = .Some((t.shape, edge))
+    fx.act(cn.app.state.ask(if edge == .Older { .Older } else { .Newer }))
 }
 
 /// The edge that has more and is less than two screens away.
-priv fn near(s: State) -> Option<cn.client.history.HistoryEdge> {
-    if s.edge is .Some(_) || s.loading || s.doc.view_h <= 0.0 { return .None }
+priv fn near(s: State, t: cn.app.state.Talk) -> Option<Edge> {
+    if s.doc.view_h <= 0.0 || s.items.is_empty() || s.goal is .Some(_) || t.reading_older || t.reading_newer { return .None }
     let ahead = s.doc.view_h * 2.0
-    if s.older is .Some(_) && s.doc.offset() < ahead { return .Some(.Before) }
-    if s.newer is .Some(_) && below(s) < ahead { return .Some(.After) }
-    .None
+    let edge: Edge = if t.older is .Some(_) && s.doc.offset() < ahead { .Older } else if t.newer is .Some(_) && below(s) < ahead { .Newer } else { return .None }
+    if s.asked is .Some((shape, last)) && shape == t.shape && last == edge { return .None }
+    .Some(edge)
 }
 
 /// How much lies under the bottom of the view.
 pub fn below(s: State) -> f32 { ui.engine.points(s.doc.list.rows.total()) - s.doc.offset() - s.doc.view_h }
-
-priv fn remember(mut s: State, move meta: Vec<(str, Meta)>) { for (id, m) in move meta { s.meta.insert(id, m) } }
-
-priv fn install(mut s: State, move loaded: Loaded) {
-    let Loaded { page, meta, running } = move loaded
-    remember(mut s, move meta)
-    s.older = page.older
-    s.newer = page.newer
-    set_rows(mut s, move page.rows)
-    if running is .Some(r) { s.running = r }
-    s.early = false
-    if s.to_end && s.newer is .None { s.doc.follow = true }
-    s.to_end = false
-}
-
-priv fn set_rows(mut s: State, move rows: Vec<cn.client.Message>) {
-    s.rows = rows
-    s.totals = cn.client.history.RowTotals.of_rows(s.rows)
-    s.all = true
-}
-
-/// The last messages, read again: what was read before them stays, and so does what the agent wrote
-/// since the server looked.
-priv fn latest(mut s: State, move loaded: Loaded) {
-    if s.rows.is_empty() || s.early || s.newer is .Some(_) || loaded.page.newer is .Some(_) { return install(mut s, move loaded) }
-    cn.client.content.merge_page_if_needed(s.rows, mut loaded.page.rows)
-    let whole: Option<Vec<cn.client.Message>> = try { cn.client.history.join(s.rows, loaded.page.rows)? }
-    if whole is .Some(rows) && rows.len() > loaded.page.rows.len() {
-        loaded.page.older = s.older.clone()
-        loaded.page.rows = rows
-    }
-    install(mut s, move loaded)
-}
-
-priv fn join(mut s: State, edge: cn.client.history.HistoryEdge, move loaded: Loaded) {
-    let Loaded { page, meta, .. } = move loaded
-    remember(mut s, move meta)
-    let before = edge == .Before
-    let keep = std.mem.replace(mut s.rows, [])
-    // Too much to hold: let go of the messages at the other end, which can be read again.
-    loop {
-        match move joined(if before { page.rows } else { keep }, if before { keep } else { page.rows }) {
-            .Whole(rows) => {
-                if before { s.older = page.older.clone() } else { s.newer = page.newer.clone() }
-                return set_rows(mut s, move rows)
-            }
-            other => {
-                if other is .Apart || keep.len() < 2 {
-                    // The history changed under us.
-                    if before { s.older = .None } else { s.newer = .None }
-                    s.owed = true
-                    return set_rows(mut s, move keep)
-                }
-                let drop = std.num.max<u64>(keep.len() / 8, 1)
-                if before {
-                    keep.truncate(keep.len() - drop)
-                    s.newer = .Some(cursor("after", keep[keep.len() - 1].id))
-                } else {
-                    keep.drop_front(drop)
-                    s.older = .Some(cursor("before", keep[0].id))
-                }
-            }
-        }
-    }
-}
-
-priv enum Joined { Whole(Vec<cn.client.Message>), Full, Apart }
-
-priv fn joined(left: Vec<cn.client.Message>, right: Vec<cn.client.Message>) -> Joined {
-    .Whole(cn.client.history.join(left, right) catch {
-        cn.client.history.ResidentLimit { .. } | cn.client.history.ReasoningLimit { .. } => return .Full
-        _ => return .Apart
-    })
-}
-
 /// Whether a page shows its text.
 pub fn is_open(s: State, i: Item) -> bool {
-    let usual = match i.show { .Words { .. } | .Shell | .TooLarge => true, .Context => i.role == "compaction", _ => false }
+    let usual = match i.show {
+        .Reasoning { .. } => s.filter.thinking_open
+        .Usage { .. } => s.filter.usage_open
+        .Context => i.role == "compaction" || s.filter.system_open
+        _ => true
+    }
     usual != s.turned.contains(i.key)
 }
 
 /// Lays out the pages for the room they have. Runs between two pictures, with the text measures the
-/// other functions lack. A message back asks for another picture.
-pub fn arrange(mut s: State, _cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<Msg> needs { ui.WindowHost } {
-    settle(mut s)
-    let size = s.doc.width != room.w || s.doc.view_h != room.h
+/// other functions lack. `rect` finds a node of the last picture. A message back asks for another.
+pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<Msg> needs { ui.WindowHost } {
+    let t: view cn.app.state.Talk = p.data.talk
+    let was = held_place(mut s)
+    let wide = s.doc.width != room.w
+    // Before the pages change: the picture shows them as they were.
+    let size = measure(mut s, rect)
+    // What changed is drawn, then its cards measured.
+    if settle(mut s, t, cx.prefs) { size = true }
+    if s.veiled && s.goal is .Some(g) && t.rows.any({ m => m.id == g.message }) {
+        s.veiled = false
+        unfold(mut s, t, g)
+        let _ = settle(mut s, t, cx.prefs)
+    }
+    size = size || s.doc.width != room.w || s.doc.view_h != room.h
     if s.fonts is .None || s.host != host {
         s.host = host
         s.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
@@ -277,40 +348,122 @@ pub fn arrange(mut s: State, _cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option
         size = true
     }
     // The end of the pages is not the end of the conversation while more follow.
-    if s.newer is .Some(_) { s.doc.follow = false }
-    let goal = if s.goal is .Some(g) { page_of(s, g) } else { Option<u64>.None }
+    if t.newer is .Some(_) { s.doc.follow = false } else if s.to_end {
+        s.to_end = false
+        s.doc.follow = true
+    }
+    let goal = if s.goal is .Some(g) { page_of(s, t, g) } else { Option<u64>.None }
+    let match_there = s.goal is .Some(g) && g.part is .Some(_)
     if s.fonts is .Some(f) {
         // Twice: the pages under the goal turn out taller or shorter than guessed.
         if goal is .Some(i) {
+            // What is between the start of its message and the view has to be measured too.
+            let down: f32 = 0.0
+            while down < 0.0 - s.goal_y {
+                let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i) + ui.engine.units(down))
+                let _ = s.doc.layout(f, room.w, room.h)
+                down += std.f32.max(room.h, 100.0)
+            }
             for _ in 0..2 {
-                let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i))
-                s.doc.layout(f, room.w, room.h)
+                // A search match is centred.
+                let y = if match_there { std.f32.max((room.h - s.doc.pages[i].height()) / 2.0, 0.0) } else { s.goal_y }
+                let _ = s.doc.list.scroll_to(s.doc.list.rows.top(i) - ui.engine.units(y))
+                let _ = s.doc.layout(f, room.w, room.h)
             }
             s.goal = .None
             size = true
-        } else { s.doc.layout(f, room.w, room.h) }
+        } else {
+            if s.doc.layout(f, room.w, room.h) { size = true }
+            if !wide && !s.doc.follow && was is .Some(y) && held_place(mut s) is .Some(now) && now != y {
+                if s.doc.list.scroll_by(now - y) { let _ = s.doc.layout(f, room.w, room.h) }
+            }
+        }
     }
-    if size || near(s) is .Some(_) { .Some(.Laid) } else { .None }
+    if !size && !s.items.is_empty() {
+        s.held_at = std.num.min<u64>(s.doc.hit(0.0, 0.0).page, s.items.len() - 1)
+        s.held = s.items[s.held_at].key.clone()
+    }
+    if size || lost(s, t) || near(s, t) is .Some(_) { .Some(.Laid) } else { .None }
+}
+
+/// The message to show is not in what was read.
+priv fn lost(s: State, t: cn.app.state.Talk) -> bool {
+    s.goal is .Some(g) && !t.reading && !t.dirty && t.phase != .Loading && !t.rows.any({ m => m.id == g.message })
+}
+
+/// Where the held page stands, while it is on screen.
+priv fn held_place(mut s: State) -> Option<f32> {
+    if s.held.is_empty() || s.doc.view_h <= 0.0 { return .None }
+    if s.held_at >= s.items.len() || s.items[s.held_at].key != s.held {
+        let .Some(i) = s.items.find_index({ x => x.key == s.held }) else { return .None }
+        s.held_at = i
+    }
+    let y = ui.engine.points(s.doc.list.rows.top(s.held_at)) - s.doc.offset()
+    if y < s.doc.view_h && y + s.doc.pages[s.held_at].height() > 0.0 { .Some(y) } else { .None }
+}
+
+/// Takes the heights of the tool cards from the last picture. Says whether one changed.
+priv fn measure(mut s: State, rect: |ui.Id| -> Option<ui.Rect>) -> bool {
+    if s.doc.view_h <= 0.0 || s.items.is_empty() { return false }
+    let pages = lane().child("doc").child("pages")
+    let at = s.doc.list.shown()
+    let changed = false
+    for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        let name: view str = match s.items[r].show { .Tool { .. } => "card", .Group => "group", _ => continue }
+        let .Some(card) = rect(pages.index(r).child("tool").child("call").child(name)) else { continue }
+        if card.h <= 0.0 || card.h == s.items[r].tall { continue }
+
+        s.items[r].tall = card.h
+        s.doc.pages[r].pad = room_of(s.items[r], true)
+        s.doc.pages[r].touch()
+        let _ = s.doc.list.resize(r, s.doc.pages[r].height())
+        changed = true
+    }
+    changed
+}
+
+/// The part of a message a target names.
+priv fn part_of(m: cn.client.Message, g: cn.app.Target) -> Option<u64> {
+    if g.part is .Some(_) { return g.part }
+    let left = g.ordinal
+    for i in 0..m.parts.len() {
+        if block_of(m.parts[i]) != .Some(g.block) { continue }
+        if left == 0 { return .Some(i) }
+        left -= 1
+    }
+    .None
+}
+
+/// Opens what hides a target: the line of its group, its thought, and for a search match its card.
+priv fn unfold(mut s: State, t: cn.app.state.Talk, g: cn.app.Target) {
+    let .Some(r) = t.rows.find_index({ m => m.id == g.message }) else { return }
+    let m: view cn.client.Message = t.rows[r]
+    let .Some(k) = part_of(m, g) else { return }
+    if k >= m.parts.len() { return }
+    if m.parts[k] is .Tool(tool) {
+        let own = "${m.id}/p$k"
+        if !s.items.any({ i => i.key == own }) {
+            // The last group that starts at or before the call.
+            let group = ""
+            for i in s.items {
+                let .Some(b) = i.group else { continue }
+                let here = i.row == r && m.parts.view_of()[..k + 1].any({ x => x is .Tool(first) && "group-${cn.app.chat.tools.key_of(m.id, first.id)}" == b.key })
+                if i.row < r || here { group = b.key.clone() }
+            }
+            if !group.is_empty() { s.cards.open.insert(group, true) }
+        }
+        if g.part is .Some(_) { s.cards.open.insert(cn.app.chat.tools.key_of(m.id, tool.id), true) }
+        s.all = true
+    } else if m.parts[k] is .Reasoning(_) && g.part is .Some(_) && !s.filter.thinking_open {
+        let _ = s.turned.insert("${m.id}/p$k")
+        s.all = true
+    }
 }
 
 /// The page that shows a target.
-priv fn page_of(s: State, g: cn.app.Target) -> Option<u64> {
-    let .Some(r) = s.rows.find_index({ m => m.id == g.message }) else { return .None }
-    let m: view cn.client.Message = s.rows[r]
-    let part = g.part
-    if part is .None {
-        let left = g.ordinal
-        for i in 0..m.parts.len() {
-            let same = match m.parts[i] {
-                .Text(t) => g.block == .Assistant && !t.text.trim().is_empty()
-                .Reasoning(x) => g.block == .Reasoning && x.visible()
-                .Tool(_) => g.block == .Tool
-                _ => false
-            }
-            if same && left == 0 { part = .Some(i) }
-            if same && left > 0 { left -= 1 } else if same { break }
-        }
-    }
+priv fn page_of(s: State, t: cn.app.state.Talk, g: cn.app.Target) -> Option<u64> {
+    let .Some(r) = t.rows.find_index({ m => m.id == g.message }) else { return .None }
+    let part = part_of(t.rows[r], g)
     let first: Option<u64> = .None
     for i in 0..s.items.len() {
         if s.items[i].id != g.message { continue }
@@ -325,34 +478,67 @@ priv fn page_of(s: State, g: cn.app.Target) -> Option<u64> {
     first
 }
 
-/// Brings `items` and the pages up to date with `rows`.
-priv fn settle(mut s: State) {
-    if s.all {
+/// The prompts that wait, to see when they change.
+priv fn waiting(t: cn.app.state.Talk) -> str {
+    let out = ""
+    for q in t.queue {
+        out.push(q.id)
+        out.push(if q.delivery is .Queue { " " } else { "! " })
+    }
+    out
+}
+
+/// Brings `items` and the pages up to date with the messages. Says whether there was something to do.
+priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> bool {
+    if !s.all && s.rev == t.rev && s.shape == t.shape { return false }
+    let queue = waiting(t)
+    let rows: view Vec<cn.client.Message> = t.rows
+    let shown = t.shown()
+    let late = t.newer is .Some(_)
+    if s.all || s.shape != t.shape || s.waiting != queue || s.undo != t.undo || s.late != late {
+        s.filter = Filter.of(prefs)
         let now: Vec<Item> = []
-        for m in s.rows { now.append_move(items_of(m)) }
-        swap(mut s, 0, s.items.len(), 0, move now)
+        for r in 0..shown { now.append_move(items_of(rows[r], s.filter)) }
+        now = grouped(move now, rows, 0, s.cards, prefs)
+        let before = now.len()
+        if !late {
+            for i in 0..t.queue.len() { now.push(Item { key: "queued/${t.queue[i].id}", id: t.queue[i].id.clone(), role: "user", show: .Queued, last: true, row: i }) }
+            if t.undo is .Some(id) { now.push(Item { key: "redo", id: id.clone(), role: "redo", show: .Redo, last: true }) }
+        }
+        s.tail = now.len() - before
+        swap(mut s, t, 0, s.items.len(), 0, move now)
     } else {
-        for id in std.mem.replace(mut s.stale, []) {
-            let .Some(r) = s.rows.find_index({ m => m.id == id }) else { continue }
-            let end = s.items.len()
-            while end > 0 && s.items[end - 1].id != id { end -= 1 }
+        // Only words were added: from the first message that changed to the last one.
+        let r: u64 = 0
+        while r < shown && t.revs[r] == s.revs[r] { r += 1 }
+        if r < shown {
+            let end = s.items.len() - s.tail
             let start = end
-            while start > 0 && s.items[start - 1].id == id { start -= 1 }
-            // Shown for the first time: after the messages before it.
-            if end == 0 {
-                end = s.items.len()
-                start = end
+            while start > 0 && s.items[start - 1].row >= r { start -= 1 }
+            // The calls just before may lead to a group.
+            let from = r
+            while start > 0 && (s.items[start - 1].show is .Tool { .. } || s.items[start - 1].show is .Group) {
+                from = s.items[start - 1].row
+                while start > 0 && s.items[start - 1].row == from { start -= 1 }
             }
-            swap(mut s, start, end, r, items_of(s.rows[r]))
+            let now: Vec<Item> = []
+            for k in from..shown { now.append_move(items_of(rows[k], s.filter)) }
+            swap(mut s, t, start, end, from, grouped(move now, rows, from, s.cards, prefs))
         }
     }
     s.all = false
-    s.stale.clear()
+    s.rev = t.rev
+    s.shape = t.shape
+    s.revs = t.revs.clone()
+    s.waiting = queue
+    s.undo = t.undo.clone()
+    s.late = late
+    true
 }
 
 /// Replaces the items `from..to`, which show messages from `row` on. Pages that still show the same
 /// thing are kept.
-priv fn swap(mut s: State, from: u64, to: u64, row: u64, move now: Vec<Item>) {
+priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, move now: Vec<Item>) {
     let (n, m) = (to - from, now.len())
     let head: u64 = 0
     while head < n && head < m && s.items[from + head].key == now[head].key { head += 1 }
@@ -361,15 +547,31 @@ priv fn swap(mut s: State, from: u64, to: u64, row: u64, move now: Vec<Item>) {
     let pages: Vec<cn.richtext.Page> = []
     let r = row
     for k in 0..m {
-        while s.rows[r].id != now[k].id { r += 1 }
+        let queued = now[k].show is .Queued
+        let own = !queued && !(now[k].show is .Redo)
+        if own {
+            while t.rows[r].id != now[k].id { r += 1 }
+            now[k].row = r
+            now[k].rev = t.revs[r]
+            let day = t.rows[r].meta.created / DAY_MS
+            if day > 0 && s.zones.lookup(day) is .None && !s.days.contains(day) { s.days.push(day) }
+        }
+        let kept = k < head || k >= m - foot
+        let at = if k < head { from + k } else if kept { to + k - m } else { to }
         let open = is_open(s, now[k])
-        if k < head || k >= m - foot {
-            let at = if k < head { from + k } else { to - (m - k) }
+        if kept {
             now[k].sig = s.items[at].sig
-            fill(s.rows[r], open, mut now[k], mut s.doc.pages[at])
-        } else {
+            now[k].tall = s.items[at].tall
+            // Its message did not change.
+            if own && !s.all && s.items[at].rev == now[k].rev {
+                set_room(now[k], open, mut s.doc.pages[at])
+                continue
+            }
+        }
+        let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
+        if kept { fill(text, open, mut now[k], mut s.doc.pages[at]) } else {
             let page = cn.richtext.Page {}
-            fill(s.rows[r], open, mut now[k], mut page)
+            fill(text, open, mut now[k], mut page)
             pages.push(move page)
         }
     }
@@ -386,17 +588,19 @@ priv fn swap(mut s: State, from: u64, to: u64, row: u64, move now: Vec<Item>) {
     while rest.try_pop() is .Some(i) { s.items.push(i) }
 }
 
-/// Builds a page again when its text changed.
-priv fn fill(m: cn.client.Message, open: bool, mut i: Item, mut p: cn.richtext.Page) {
+priv fn set_room(i: Item, open: bool, mut p: cn.richtext.Page) {
     let pad = room_of(i, open)
-    if pad != p.pad {
-        p.pad = pad
-        p.touch()
-    }
-    let text = source(m, i.show, open)
+    if pad == p.pad { return }
+    p.pad = pad
+    p.touch()
+}
+
+/// Builds a page again when its text changed.
+priv fn fill(text: str, open: bool, mut i: Item, mut p: cn.richtext.Page) {
+    set_room(i, open, mut p)
     let sig = std.hash.wyhash(std.bytes.of_str(text).view_of(), 1)
     if sig == i.sig { return }
     i.sig = sig
-    let plain = i.show is .Tool { .. } || i.show is .Shell
+    let plain = i.show is .Shell
     refill(mut p, if text.is_empty() { [] } else { blocks(text, if i.show is .Reasoning { .. } { .Small } else { .Body }, plain) })
 }

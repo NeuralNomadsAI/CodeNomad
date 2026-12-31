@@ -38,6 +38,8 @@ const RECENT: u64 = 256
 pub enum Msg {
     /// Shows the rows before those on screen.
     Older
+    /// Shows the rows after those on screen, when they are an earlier part of the conversation.
+    Newer
     /// Shows the conversation around a message.
     Around { message: str }
     /// Back to the first messages, or to the end.
@@ -63,6 +65,8 @@ pub enum Msg {
     Unread { session: str, read: u64, why: Unread }
     Before { session: str, history: u64, page: cn.client.history.Page }
     NoBefore { session: str }
+    After { session: str, history: u64, page: cn.client.history.Page }
+    NoAfter { session: str }
     Queue { session: str, read: u64, rows: Option<Vec<cn.client.inbox.QueuedPrompt>> }
     NoQueue { session: str, read: u64 }
     Asked { asks: Asks }
@@ -84,6 +88,7 @@ pub enum Job {
     Talk { session: str, read: u64, history: u64, since: u64, at: Where }
     Tail { session: str, history: u64 }
     Before { session: str, history: u64, cursor: std.json.Value }
+    After { session: str, history: u64, cursor: std.json.Value }
     Queue { session: str, read: u64 }
     Asks { session: str }
     AllAsks { open: str, folders: Vec<str> }
@@ -136,6 +141,13 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             d.talk.reading_older = true
             fx.run(.Before { session: d.talk.session.clone(), history: d.talk.history, cursor })
         }
+        .Newer => {
+            let .Some(newer) = d.talk.newer else { return }
+            let cursor = newer.clone()
+            if d.talk.reading_newer { return }
+            d.talk.reading_newer = true
+            fx.run(.After { session: d.talk.session.clone(), history: d.talk.history, cursor })
+        }
         .Around { message } => {
             if d.talk.at(message) is .None { d.go(.Around { message }, mut fx) }
         }
@@ -180,6 +192,17 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             let joined: Option<()> = try d.talk.prepend(page)
             if joined is .None && !first.is_empty() { d.go(.Around { message: first }, mut fx) }
         }
+        .After { session, history, page } => {
+            if session != d.talk.session { return }
+            d.talk.reading_newer = false
+            if history != d.talk.history { return }
+            let last = if page.rows.is_empty() { "" } else { page.rows[0].id.clone() }
+            let joined: Option<()> = try d.talk.follow_on(page)
+            if joined is .None && !last.is_empty() { d.go(.Around { message: last }, mut fx); return }
+            // The end is there: from now on it is kept up to date.
+            if d.talk.newer is .None { d.read_talk(.Latest, mut fx) }
+        }
+        .NoAfter { session } => if session == d.talk.session { d.talk.reading_newer = false }
         .NoBefore { session } => if session == d.talk.session { d.talk.reading_older = false }
         .Queue { session, read, rows } => {
             if session != d.talk.session || read != d.talk.queue_read { return }
@@ -368,6 +391,7 @@ fn Data.go(mut d: Data, move at: Where, mut fx: cn.app.Fx<Msg, Job>) {
     d.talk.rewritten = true
     d.talk.reading = false
     d.talk.reading_older = false
+    d.talk.reading_newer = false
     d.read_talk(move at, mut fx)
 }
 
@@ -486,6 +510,10 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Before { session, history, cursor } => match move (try read_window(b, session, cursor)) {
             .Ok(page) => tell(.Before { session, history, page })
             .Err(_) => tell(.NoBefore { session })
+        }
+        .After { session, history, cursor } => match move (try read_window(b, session, cursor)) {
+            .Ok(page) => tell(.After { session, history, page })
+            .Err(_) => tell(.NoAfter { session })
         }
         .Queue { session, read } => match move (try cn.client.inbox.read(b.in_session(session, .None))) {
             .Ok(rows) => tell(.Queue { session, read, rows })

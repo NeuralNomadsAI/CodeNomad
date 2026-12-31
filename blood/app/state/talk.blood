@@ -37,6 +37,7 @@ pub struct Talk {
     /// now isn't shown.
     pub newer: Option<std.json.Value> = .None
     pub reading_older: bool = false
+    pub reading_newer: bool = false
     /// A turn is in progress.
     pub running: bool = false
     pub usage: Option<cn.client.content.Usage> = .None
@@ -246,7 +247,9 @@ fn Talk.hear_step(mut t: Talk, e: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
         if !is_blank(t.rows[i]) { t.mend(mut fx) }
         return
     }
-    let _ = t.append(cn.client.Message { id, role: "assistant", completed: false, body: "", usage: .None, parts: [] })
+    let meta = if e.get_view("data") is .Some(d) { cn.client.Meta.at(d) } else { cn.client.Meta {} }
+    meta.created = ms_at(e, "created") ?? 0
+    let _ = t.append(cn.client.Message { id, role: "assistant", completed: false, body: "", usage: .None, parts: [], meta })
 }
 
 /// The first row after the last prompt.

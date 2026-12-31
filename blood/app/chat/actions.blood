@@ -1,0 +1,240 @@
+/// What the reader does to a message (copy it, continue from it in a copy, go back to before it, clean
+/// it) and to a prompt that waits its turn.
+namespace cn.app.chat
+
+@derive(Copy, Eq, Show)
+pub enum Do { Copy, Fork, Undo, Redo, Clean, Steer, Requeue, Edit, Remove }
+
+pub enum End {
+    Done
+    Text { text: str }
+    /// The copy of the conversation.
+    Copy { session: str }
+    /// What cleaning would remove: the reader confirms it.
+    Plan { list: Vec<cn.client.message_actions.PrunePreview> }
+    Failed
+}
+
+pub struct Action { what: Do, icon: cn.theme.Icon, name: str, busy: bool = false, off: bool = false, danger: bool = false }
+
+/// A message's own words, as copying gives them.
+pub fn raw(m: cn.client.Message) -> str {
+    if m.role == "user" || m.parts.is_empty() { return m.body.clone() }
+    let out = ""
+    for p in m.parts {
+        if p is .Text(t) && !t.text.trim().is_empty() {
+            if !out.is_empty() { out.push("\n\n") }
+            out.push(t.text)
+        }
+    }
+    out
+}
+
+/// Whether the response that ends at message `r` holds tools or reasoning.
+priv fn has_work(t: cn.app.state.Talk, r: u64) -> bool {
+    let i = r + 1
+    while i > 0 {
+        i -= 1
+        let m: view cn.client.Message = t.rows[i]
+        if i < r && (m.role != "assistant" || !m.completed) { return false }
+        let k = m.parts.len()
+        while k > 0 {
+            k -= 1
+            match m.parts[k] {
+                .Tool(_) | .Reasoning(_) => return true
+                .Text(x) => if i < r && !x.text.trim().is_empty() { return false }
+                _ => ()
+            }
+        }
+        if i < r && m.parts.is_empty() && !m.body.trim().is_empty() { return false }
+    }
+    false
+}
+
+priv fn doing(s: State, id: str, what: Do) -> bool { s.busy.any({ b => b.0 == id && b.1 == what }) }
+
+/// What the header of page `i` offers.
+pub fn actions(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, i: Item) -> Vec<Action> {
+    let out: Vec<Action> = []
+    let off = cx.link != .Online
+    if i.show is .Queued {
+        let .Some(q) = t.queue.get_view(i.row) else { return out }
+        let busy = off || s.busy.any({ b => b.0 == q.id })
+        if !q.text.trim().is_empty() { out.push(Action { what: .Copy, icon: .Copy, name: "messageItem.actions.copy" }) }
+        if q.delivery is .Queue { out.push(Action { what: .Steer, icon: .Play, name: "promptQueue.actions.steer", off: busy }) }
+        else { out.push(Action { what: .Requeue, icon: .Undo, name: "promptQueue.actions.queue", off: busy }) }
+        out.push(Action { what: .Remove, icon: .Trash, name: "promptQueue.actions.remove", off: busy, danger: true })
+        return out
+    }
+    let .Some(r) = row_at(t, i) else { return out }
+    let m: view cn.client.Message = t.rows[r]
+    let user = m.role == "user"
+    if m.truncated_user_digest() is .Some(_) || !raw(m).trim().is_empty() { out.push(Action { what: .Copy, icon: .Copy, name: "messageItem.actions.copy" }) }
+    if !user && !m.completed { return out }
+    let forking = doing(s, m.id, .Fork)
+    out.push(Action { what: .Fork, icon: if forking { .LoaderCircle } else { .Split }, name: "messageItem.actions.forkTitle", busy: forking, off: off || forking })
+    if user { out.push(Action { what: .Undo, icon: .Undo, name: "messageItem.actions.revertTitle", off: off || !s.busy.is_empty() }) }
+    else if !t.running && has_work(t, r) {
+        let busy = doing(s, m.id, .Clean)
+        out.push(Action {
+            what: .Clean, icon: if busy { .LoaderCircle } else { .Eraser }, busy, off: off || !s.busy.is_empty(), danger: true
+            name: if busy { "messagePart.actions.deleting" } else { "messageItem.actions.deleteTechnicalParts" }
+        })
+    }
+    out
+}
+
+priv fn start(mut s: State, id: str, what: Do, move job: Job, mut fx: cn.app.Fx<Msg, Job>) {
+    if doing(s, id, what) { return }
+    s.busy.push((id.clone(), what))
+    fx.run(move job)
+}
+
+pub fn act(mut s: State, t: cn.app.state.Talk, id: str, what: Do, mut fx: cn.app.Fx<Msg, Job>) {
+    let session = t.session.clone()
+    if t.queue.find_index({ q => q.id == id }) is .Some(q) {
+        match what {
+            .Copy => fx.act(.CopyText { text: t.queue[q].text.clone() })
+            .Steer | .Requeue | .Edit | .Remove => start(mut s, id, what, .Queued { session, id: id.clone(), what }, mut fx)
+            _ => ()
+        }
+        return
+    }
+    match what {
+        .Redo => start(mut s, id, what, .Redo { session }, mut fx)
+        .Copy | .Fork | .Undo | .Clean => {
+            let .Some(r) = t.rows.find_index({ m => m.id == id }) else { return }
+            match what {
+                .Copy => if t.rows[r].text_is_partial() { fx.run(.Whole { session, row: t.rows[r].clone() }) } else { fx.act(.CopyText { text: raw(t.rows[r]) }) }
+                .Fork => start(mut s, id, what, .Fork { session, id: id.clone() }, mut fx)
+                .Undo => start(mut s, id, what, .Undo { session, row: t.rows[r].clone() }, mut fx)
+                _ => start(mut s, id, what, .Plan { session, id: id.clone() }, mut fx)
+            }
+        }
+        _ => ()
+    }
+}
+
+/// The reader agreed to what `plan` removes.
+pub fn clean(mut s: State, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let (id, list) = (s.plan_of.clone(), std.mem.replace(mut s.plan, []))
+    fx.act(.ClosePopup)
+    if !list.is_empty() { start(mut s, id, .Clean, .Clean { session: session.clone(), id: id.clone(), list }, mut fx) }
+}
+
+priv fn failure(what: Do) -> str {
+    match what {
+        .Copy => "messageSection.quote.copyFailed"
+        .Fork => "sessionView.alerts.forkFailed.message"
+        .Undo => "sessionView.alerts.revertFailed.message"
+        .Redo => "commands.redoLastMessage.failed.message"
+        .Clean => "messageItem.actions.deleteTechnicalParts.failedMessage"
+        _ => "promptQueue.error.message"
+    }
+}
+
+pub fn ended(mut s: State, cx: cn.app.Cx, p: cn.app.Project, session: str, id: str, what: Do, move end: End, mut fx: cn.app.Fx<Msg, Job>) {
+    // The reader went elsewhere: what was done shows when they come back.
+    if session != p.data.talk.session { return }
+    if s.busy.find_index({ b => b.0 == id && b.1 == what }) is .Some(i) { let _ = s.busy.swap_remove(i) catch { _ => ("", what) } }
+    match move end {
+        .Failed => {
+            fx.act(.Notify { text: cx.theme.tr(failure(what)).to_owned() })
+            // It may have been done all the same.
+            if what != .Copy && what != .Fork { fx.act(cn.app.state.ask(.Retry)) }
+        }
+        .Copy { session } => fx.act(.OpenSession { tab: p.tab, session: .Some(session) })
+        .Plan { list } => {
+            if list.is_empty() { return }
+            s.plan = list
+            s.plan_of = id.clone()
+            fx.popup("clean", .Dialog)
+        }
+        .Text { text } => if what == .Copy { fx.act(.CopyText { text }) } else { fx.act(cn.app.state.ask(.Retry)) }
+        // The server's events say what changed; the read makes up for one that was missed.
+        .Done => fx.act(cn.app.state.ask(.Retry))
+    }
+}
+/// Runs on a worker.
+pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+    match move job {
+        .Whole { session, row } => {
+            let end: End = try { .Text { text: cn.client.message_actions.user_message_text(b.in_session(session, b.directory), row, { => true })? } } catch { _ => .Failed }
+            tell(.Ended { session, id: row.id.clone(), what: .Copy, end })
+        }
+        .Fork { session, id } => {
+            let end: End = try { .Copy { session: cn.client.message_actions.fork_after(b.in_session(session, b.directory), id)? } } catch { _ => .Failed }
+            tell(.Ended { session, id, what: .Fork, end })
+        }
+        .Undo { session, row } => {
+            let at = b.in_session(session, b.directory)
+            let end: End = try {
+                let text = cn.client.message_actions.user_message_text(at, row, { => true })?
+                cn.client.message_actions.stage_revert(at, row.id, { => true })?
+                .Text { text }
+            } catch { _ => .Failed }
+            tell(.Ended { session, id: row.id.clone(), what: .Undo, end })
+        }
+        .Redo { session } => {
+            let end: End = try { cn.client.message_actions.clear_revert(b.in_session(session, b.directory))?; .Done } catch { _ => .Failed }
+            tell(.Ended { session, id: "", what: .Redo, end })
+        }
+        .Plan { session, id } => {
+            let got = cn.client.message_actions.preview_response_prune(b.in_session(session, b.directory), id, { => true }) catch { _ => {
+                tell(.Ended { session, id, what: .Clean, end: .Failed })
+                return
+            } }
+            tell(.Ended { session, id, what: .Clean, end: .Plan { list: got } })
+        }
+        .Clean { session, id, list } => {
+            let at = b.in_session(session, b.directory)
+            let end: End = .Done
+            for one in list { cn.client.message_actions.prune_message(at, one) catch { _ => { end = .Failed; break } } }
+            tell(.Ended { session, id, what: .Clean, end })
+        }
+        .Queued { session, id, what } => {
+            let at = b.in_session(session, b.directory)
+            let ok = true
+            match what {
+                .Steer => cn.client.inbox.set_delivery(at, id, .Steer) catch { _ => { ok = false } }
+                .Requeue => cn.client.inbox.set_delivery(at, id, .Queue) catch { _ => { ok = false } }
+                _ => cn.client.inbox.cancel(at, id) catch { _ => { ok = false } }
+            }
+            tell(.Ended { session, id, what, end: if ok { .Done } else { .Failed } })
+        }
+        .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }
+        _ => ()
+    }
+}
+
+/// The lines of the menu of the selection.
+pub fn draw_menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    v.col("menu", ui.Box { w: .Hug, min_w: 200.0 }) { mut v =>
+        cn.theme.menu_lines(mut v, t, [cn.theme.MenuItem { label: t.tr("messageSection.quote.copy").to_owned(), icon: .Some(.Copy) }], s.menu, { e => .Menu { e } })
+    }
+}
+
+pub fn pick(mut s: State, _at: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    fx.act(.CopyText { text: s.doc.selected() })
+    s.doc.sel = .None
+}
+
+/// Confirms a cleaning.
+pub fn draw_plan(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let (tools, thoughts): (u64, u64) = (0, 0)
+    for one in s.plan {
+        let (a, b) = one.counts()
+        tools += a
+        thoughts += b
+    }
+    let text = t.fill("messageItem.actions.deleteTechnicalParts.confirmMessage", [("toolCount", "$tools"), ("reasoningCount", "$thoughts")])
+    v.col("plan", ui.Box { w: .Fixed(std.f32.min(420.0, v.vp().w - 32.0)), gap: 16.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        cn.theme.label(mut v, "text", text, .Body, t.c.text_primary)
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.theme.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), cn.theme.ButtonLook {}, .Close)
+            cn.theme.button(mut v, t, "confirm", t.tr("messageItem.actions.deleteTechnicalParts.confirmLabel"), cn.theme.ButtonLook { kind: .Danger }, .Clean)
+        }
+    }
+}

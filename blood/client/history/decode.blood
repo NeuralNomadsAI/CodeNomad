@@ -78,7 +78,8 @@ fn message_from(v: std.json.Value, move parts: Vec<cn.client.content.Part>) -> c
     }
     let completed = role == "user" || cn.client.value.present(v, "time.completed") || (role == "shell" && cn.client.str_at(v, "status").is_some() && !cn.client.is_at(v, "status", "running"))
     let usage = if role == "assistant" { cn.client.content.Usage.decode(v) } else { Option<cn.client.content.Usage>.None }
-    cn.client.Message { id, role, completed, body, usage, parts }
+    let meta = if role == "assistant" { cn.client.Meta.at(v) } else { cn.client.Meta { created: cn.client.u64_at(v, "time.created") ?? 0 } }
+    cn.client.Message { id, role, completed, body, usage, parts, meta }
 }
 
 pub fn decode_message(v: std.json.Value) -> cn.client.Message fails { ResidentLimit, cn.client.Error } {

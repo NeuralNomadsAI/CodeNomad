@@ -25,7 +25,7 @@ pub fn QueuedPrompt.same(q: QueuedPrompt, o: QueuedPrompt) -> bool {
 
 pub fn QueuedPrompt.into_message(q: QueuedPrompt) -> cn.client.Message {
     cn.client.Message {
-        id: q.id.clone(), role: "user", completed: true, body: q.text.clone(), usage: .None, parts: q.parts.clone(),
+        id: q.id.clone(), role: "user", completed: true, body: q.text.clone(), usage: .None, parts: q.parts.clone(), meta: cn.client.Meta { created: q.created ?? 0 },
     }
 }
 

@@ -67,8 +67,11 @@ const OVER: f32 = 200.0
 /// Pages kept laid out on each side of the screen.
 const KEEP: u64 = 24u64
 
+/// Whether the height of a page is known. One without text, a folded card, has none to measure.
+fn measured(p: Page) -> bool { p.h > 0.0 || p.blocks.is_empty() }
+
 fn guess(p: Page) -> f32 {
-    if p.h > 0.0 { return p.height() }
+    if measured(p) { return p.height() }
     let n = 0u64
     for b in p.blocks { n += b.text.len() }
     p.pad.top + p.pad.bottom + 20.0 * (1.0 + (n / 90u64).to_f32())
@@ -161,8 +164,8 @@ fn Doc.line_top(d: Doc, at: Pos) -> f32 {
     top
 }
 
-/// Lays out what `w` by `h` points show, at the current scroll.
-pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) needs { ui.WindowHost } {
+/// Lays out what `w` by `h` points show, at the current scroll. Says whether a page changed.
+pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) -> bool needs { ui.WindowHost } {
     // At a new width, the line at the top of the view stays there.
     let held: Option<(Pos, f32)> = if d.width > 0.0 && w != d.width && !d.follow && d.pages.len() > 0u64 {
         let p = d.hit(0.0, 0.0)
@@ -172,21 +175,35 @@ pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) needs { ui.WindowHost } 
     d.view_h = h
     d.list.view = ui.engine.height_units(h)
     if d.follow { let _ = d.list.scroll_to(std.i64.MAX) }
+    let any = false
     // Pages turn out taller or shorter than guessed, which brings others on screen.
     for _ in 0u64..12u64 {
         let at = d.list.shown()
         let moved = false
+        // Scrolling up reached pages never measured: the first measured one, already on screen, stays.
+        let still: Option<(u64, i64)> = .None
+        let from = d.list.anchor
+        if from.within > 0i64 && at.first < at.end && !measured(d.pages[from.row]) {
+            for r in from.row + 1u64..at.end {
+                if measured(d.pages[r]) {
+                    still = .Some((r, d.list.rows.top(r) - d.list.offset()))
+                    break
+                }
+            }
+        }
         for r in at.first..at.end {
-            let fresh = d.pages[r].h == 0.0
+            let fresh = !measured(d.pages[r])
+            if d.pages[r].at_w != w { any = true }
             let _ = d.pages[r].layout(f, d.space, w)
             let a = d.list.anchor
             let left = d.list.rows.height(r) - a.within
             if d.list.resize(r, d.pages[r].height()) {
                 moved = true
-                // Scrolling up reached a page never measured: its end, already on screen, stays.
-                if fresh && r == a.row && a.within > 0i64 { let _ = d.list.scroll_to(d.list.rows.top(r + 1u64) - left) }
+                // With none measured, the end of the one at the top does.
+                if fresh && still is .None && r == a.row && a.within > 0i64 { let _ = d.list.scroll_to(d.list.rows.top(r + 1u64) - left) }
             }
         }
+        if still is .Some(k) { let _ = d.list.scroll_to(d.list.rows.top(k.0) - k.1) }
         if held is .Some(keep) { if d.list.scroll_by(d.line_top(keep.0) - keep.1) { moved = true } }
         if d.follow { let _ = d.list.scroll_to(std.i64.MAX) }
         if !moved { break }
@@ -198,6 +215,7 @@ pub fn Doc.layout(mut d: Doc, f: Fonts, w: f32, h: f32) needs { ui.WindowHost } 
         if r < lo || r >= hi { d.pages[r].rest() }
     }
     d.kept = (lo, hi)
+    any
 }
 
 /// Throws away every measure: the fonts changed.

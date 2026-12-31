@@ -8,6 +8,36 @@ pub struct Message {
     pub body: str
     pub usage: Option<cn.client.content.Usage>
     pub parts: Vec<cn.client.content.Part>
+    pub meta: Meta = Meta {}
+}
+
+/// Who wrote a message and when.
+@derive(Eq)
+pub struct Meta {
+    /// Milliseconds since 1970; 0 when unknown.
+    pub created: u64 = 0
+    pub agent: str = ""
+    pub provider: str = ""
+    pub model: str = ""
+    pub variant: str = ""
+}
+
+priv fn short(v: std.json.Value, path: str, max: u64) -> str {
+    let s: view str = (str_at(v, path) ?? "").trim()
+    if s.len() <= max { s.to_owned() } else { "" }
+}
+
+priv fn either(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+/// The agent and the model a native message, or the start of a step, names.
+pub fn Meta.at(v: std.json.Value) -> Meta {
+    Meta {
+        created: u64_at(v, "time.created") ?? 0
+        agent: either(short(v, "agent", 128), short(v, "mode", 128))
+        provider: either(short(v, "model.providerID", 256), short(v, "providerID", 256))
+        model: either(either(short(v, "model.id", 256), short(v, "model.modelID", 256)), short(v, "modelID", 256))
+        variant: either(short(v, "model.variant", 128), short(v, "variant", 128))
+    }
 }
 
 /// Usage metadata follows all native fragments, outside display and stream limits.

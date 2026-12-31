@@ -81,7 +81,7 @@ fn sample() -> Doc needs { ui.WindowHost } {
         tables: [Table { first: 0, cols: 2, rows: 2 }]
     }
     let d = Doc.new([first, second])
-    d.layout(test_fonts(), 400.0, 600.0)
+    let _ = d.layout(test_fonts(), 400.0, 600.0)
     d
 }
 
@@ -177,13 +177,13 @@ test "adding older pages keeps the screen and the selection still" {
         let pages: Vec<Page> = []
         for i in 0u64..300u64 { pages.push(Page { blocks: [Block.plain(.Body, "message $i of the thread")] }) }
         let d = Doc.new(move pages)
-        d.layout(f, 400.0, 100.0)
+        let _ = d.layout(f, 400.0, 100.0)
         let _ = d.scroll_by(2000.0)
-        d.layout(f, 400.0, 100.0)
+        let _ = d.layout(f, 400.0, 100.0)
         let at = d.hit(0.0, 10.0)
         let _ = drag(mut d, 0.0, 10.0, 70.0, 10.0)
         for i in 0u64..400u64 { d.prepend(Page { blocks: [Block.plain(.Body, "older $i")] }) }
-        d.layout(f, 400.0, 100.0)
+        let _ = d.layout(f, 400.0, 100.0)
         assert d.hit(0.0, 10.0) == Pos { page: at.page + 400u64, ..at }
         assert d.selected() == "message"
     }
@@ -194,14 +194,14 @@ test "the end stays in view while text grows, until the reader scrolls up" {
         let f = test_fonts()
         let d = Doc.new([Page { blocks: [Block.plain(.Body, "a\nb\nc\nd\ne\nf\ng\nh")] }])
         d.follow = true
-        d.layout(f, 400.0, 100.0)
+        let _ = d.layout(f, 400.0, 100.0)
         assert d.offset() == 60.0
         d.push(Page { blocks: [Block.plain(.Body, "i\nj")] })
-        d.layout(f, 400.0, 100.0)
+        let _ = d.layout(f, 400.0, 100.0)
         assert d.offset() == 100.0
         let _ = d.scroll_by(-10.0)
         d.push(Page { blocks: [Block.plain(.Body, "k")] })
-        d.layout(f, 400.0, 100.0)
+        let _ = d.layout(f, 400.0, 100.0)
         assert d.offset() == 90.0 && !d.follow
     }
 }
@@ -262,18 +262,18 @@ test "replacing pages above, below or around the view leaves the lines on screen
     provide { ui.WindowHost } {
         let f = test_fonts()
         let d = Doc.new(numbered(100u64, 0u64, 3u64))
-        d.layout(f, 400.0, 200.0)
+        let _ = d.layout(f, 400.0, 200.0)
         let _ = d.scroll_by(3010.0)
-        d.layout(f, 400.0, 200.0)
+        let _ = d.layout(f, 400.0, 200.0)
         let was = seen(d, 0.0)
         let y = d.line_top(d.hit(0.0, 0.0))
         for (at, cut, n) in [(0u64, 0u64, 40u64), (10u64, 5u64, 1u64), (120u64, 3u64, 9u64), (0u64, 2u64, 0u64)] {
             d.splice(at, cut, numbered(n, 1000u64, 5u64))
-            d.layout(f, 400.0, 200.0)
+            let _ = d.layout(f, 400.0, 200.0)
             assert seen(d, 0.0) == was && d.line_top(d.hit(0.0, 0.0)) == y
         }
         d.splice(0u64, d.pages.len(), [])
-        d.layout(f, 400.0, 200.0)
+        let _ = d.layout(f, 400.0, 200.0)
         assert d.offset() == 0.0 && d.pages.len() == 0u64
     }
 }
@@ -284,12 +284,12 @@ test "scrolling up into pages never measured moves by what was asked" {
         // Forty short lines measure ten times what their length lets guess.
         let d = Doc.new(numbered(60u64, 0u64, 40u64))
         d.follow = true
-        d.layout(f, 400.0, 300.0)
+        let _ = d.layout(f, 400.0, 300.0)
         for _ in 0u64..200u64 {
             let at = d.hit(0.0, 0.0)
             let y = d.line_top(at)
             let _ = d.scroll_by(-35.0)
-            d.layout(f, 400.0, 300.0)
+            let _ = d.layout(f, 400.0, 300.0)
             assert std.f32.abs(d.line_top(at) - y - 35.0) < 0.1
         }
     }
@@ -301,11 +301,11 @@ test "a new width keeps the line at the top of the view" {
         let pages: Vec<Page> = []
         for i in 0u64..80u64 { pages.push(Page { blocks: [Block.plain(.Body, "word$i ${"some words to wrap over many lines ".repeat(12u64)}")] }) }
         let d = Doc.new(move pages)
-        d.layout(f, 600.0, 300.0)
+        let _ = d.layout(f, 600.0, 300.0)
         let _ = d.scroll_by(5000.0)
-        d.layout(f, 600.0, 300.0)
+        let _ = d.layout(f, 600.0, 300.0)
         let at = d.hit(0.0, 0.0)
-        d.layout(f, 320.0, 300.0)
+        let _ = d.layout(f, 320.0, 300.0)
         let now = d.hit(0.0, 0.0)
         assert now.page == at.page && now.byte <= at.byte && at.byte < now.byte + 40u64
     }

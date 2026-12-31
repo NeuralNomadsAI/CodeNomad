@@ -12,6 +12,44 @@ pub enum Shown {
     /// A system message or a compaction.
     Context
     TooLarge
+    /// What the response used, under the text at `part`.
+    Usage { part: u64 }
+    /// The line of calls that follow each other; the calls come after it while it is open.
+    Group
+    /// A prompt that waits its turn; `row` is its place in `queue`.
+    Queued
+    /// The end of a conversation taken back: offers to put back what followed.
+    Redo
+}
+
+/// What the settings show of a conversation.
+pub struct Filter {
+    prefs: std.json.Value = .Null
+    thinking: bool = false
+    thinking_open: bool = false
+    system: bool = false
+    system_open: bool = false
+    usage: bool = false
+    usage_open: bool = false
+}
+
+priv fn unfolded(prefs: std.json.Value, path: str) -> Option<bool> {
+    let v = cn.client.str_at(prefs, path) ?? ""
+    if v == "expanded" { .Some(true) } else if v == "collapsed" { .Some(false) } else { .None }
+}
+
+pub fn Filter.of(prefs: std.json.Value) -> Filter {
+
+    let preset = cn.client.str_at(prefs, "toolCallExpansionDefaults.preset") ?? ""
+    let system = cn.client.str_at(prefs, "systemMessagesVisibility") ?? ""
+    Filter {
+        prefs: prefs.clone()
+        thinking: cn.client.bool_at(prefs, "showThinkingBlocks") == .Some(true)
+        thinking_open: unfolded(prefs, "toolCallExpansionDefaults.thinking") ?? unfolded(prefs, "thinkingBlocksExpansion") ?? false
+        system: system == "expanded" || system == "collapsed", system_open: system == "expanded"
+        usage: cn.client.bool_at(prefs, "showUsageMetrics") == .Some(true)
+        usage_open: unfolded(prefs, "usageMetricsExpansion") ?? (preset == "everything" || preset == "custom" || preset == "detailed")
+    }
 }
 
 pub struct Item {
@@ -25,8 +63,14 @@ pub struct Item {
     pub first: bool = true
     /// The last of its message: a line closes it.
     pub last: bool = false
+    /// Where its message is in `Talk.rows`, and its entry of `Talk.revs` when the page was built.
+    row: u64 = 0
+    rev: u64 = 0
+    group: Option<cn.app.chat.tools.Group> = .None
     /// The text it was built from.
     sig: u64 = 0
+    /// How high `ui` made its card in the last picture that showed it.
+    tall: f32 = 0.0
 }
 
 pub fn Item.is_user(i: Item) -> bool { i.role == "user" }
@@ -39,11 +83,12 @@ priv fn is_control(m: cn.client.Message) -> bool {
     }
 }
 
-pub fn items_of(m: cn.client.Message) -> Vec<Item> {
+pub fn items_of(m: cn.client.Message, f: Filter) -> Vec<Item> {
     let out: Vec<Item> = []
     if is_control(m) { return out }
     let one = Item { key: m.id.clone(), id: m.id.clone(), role: m.role.clone(), show: .Context, last: true }
     if m.parts.view_of().any({ p => p is .TooLarge }) { return [Item { show: .TooLarge, ..one }] }
+    if m.role == "system" && !f.system { return out }
     if m.role == "system" || m.role == "compaction" { return [one] }
     if m.role == "shell" { return [Item { show: .Shell, ..one }] }
     let n = m.display_count()
@@ -53,6 +98,7 @@ pub fn items_of(m: cn.client.Message) -> Vec<Item> {
     }
     let start: Option<u64> = .None
     let named = false
+    let last = if f.usage { last_text(m) } else { Option<u64>.None }
     for i in 0..n + 1 {
         let show: Option<Shown> = if i == n { .None } else {
             match m.parts[i] {
@@ -64,14 +110,15 @@ pub fn items_of(m: cn.client.Message) -> Vec<Item> {
                     if start is .None { start = .Some(i) }
                     continue
                 }
-                .Reasoning(r) if r.visible() => .Some(.Reasoning { part: i })
-                .Tool(_) => .Some(.Tool { part: i })
+                .Reasoning(r) if f.thinking && r.visible() => .Some(.Reasoning { part: i })
+                .Tool(t) if cn.app.chat.tools.visible(f.prefs, t) => .Some(.Tool { part: i })
                 _ => continue
             }
         }
         if start is .Some(from) {
             out.push(Item { key: "${m.id}/w$from", id: m.id.clone(), role: m.role.clone(), show: .Words { from, to: i }, first: !named })
             named = true
+            if last is .Some(at) && at >= from && at < i { out.push(Item { key: "${m.id}/u", id: m.id.clone(), role: m.role.clone(), show: .Usage { part: at } }) }
             start = .None
         }
         if show is .Some(s) {
@@ -83,7 +130,33 @@ pub fn items_of(m: cn.client.Message) -> Vec<Item> {
     out
 }
 
-/// The text a page is built from, and whether more of it is still to come.
+/// Puts calls that follow each other under one line, across messages, and leaves them out while it is
+/// closed.
+pub fn grouped(move items: Vec<Item>, rows: Vec<cn.client.Message>, from_row: u64, cards: cn.app.chat.tools.State, prefs: std.json.Value) -> Vec<Item> {
+    let walk = cn.app.chat.tools.Grouper {}
+    let r = from_row
+    for i in 0..items.len() {
+        if items[i].show is .Tool { part } {
+            while rows[r].id != items[i].id { r += 1 }
+            if rows[r].parts[part] is .Tool(t) { walk.call(prefs, i, items[i].id, t) }
+        } else { walk.stop() }
+    }
+    let groups = (move walk).finish()
+    if groups.is_empty() { return items }
+    let out: Vec<Item> = Vec.with_capacity(items.len() + groups.len())
+    let (g, i): (u64, u64) = (0, 0)
+    for item in move items {
+        if g < groups.len() && i >= groups[g].to { g += 1 }
+        if g < groups.len() && i == groups[g].from {
+            out.push(Item { key: groups[g].key.clone(), id: item.id.clone(), role: item.role.clone(), show: .Group, group: .Some(groups[g].clone()) })
+        }
+        if g >= groups.len() || i < groups[g].from || cn.app.chat.tools.group_open(cards, prefs, groups[g]) { out.push(item) }
+        i += 1
+    }
+    out
+}
+
+/// The text a page is built from.
 pub fn source(m: cn.client.Message, show: Shown, open: bool) -> str {
     let out = ""
     match show {
@@ -100,12 +173,23 @@ pub fn source(m: cn.client.Message, show: Shown, open: bool) -> str {
                 }
             }
         }
-        .Reasoning { part } => if open && m.parts[part] is .Reasoning(r) { out.push(r.text) }
-        .Tool { part } => if open && m.parts[part] is .Tool(t) { out.push(if t.error.is_empty() { t.output } else { t.error }) }
+        .Reasoning { part } => if open && m.parts[part] is .Reasoning(r) { out.push(summary(r.text).1) }
         .Shell | .Context => if open { out.push(m.body) }
-        .TooLarge => ()
+        _ => ()
     }
     out
+}
+
+/// The bold line a thought starts with, and what follows it.
+pub fn summary(text: str) -> (str, str) {
+    let all: view str = text.trim()
+    if all.starts_with("**") && (try all[2..all.len()].find("**")) is .Ok(n) {
+        let title: view str = all[2..2 + n].trim()
+        let rest: view str = all[4 + n..all.len()]
+        let apart = rest.is_empty() || rest.starts_with("\n\n") || rest.starts_with("\r\n\r\n")
+        if apart && !title.is_empty() && !title.contains("*") && !title.contains("\n") { return (title.to_owned(), rest.trim().clone()) }
+    }
+    ("", all.to_owned())
 }
 
 /// Plain blocks for `text`. To be replaced by the Markdown of `cn.richtext`.

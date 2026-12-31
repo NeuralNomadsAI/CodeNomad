@@ -4,10 +4,16 @@ namespace cn.app.chat.sample
 priv fn text(t: str) -> cn.client.content.Part { .Text(cn.client.content.Text.new(.None, t, .Closed)) }
 
 priv fn message(id: str, role: str, body: str, move parts: Vec<cn.client.content.Part>) -> cn.client.Message {
-    cn.client.Message { id: id.clone(), role: role.clone(), completed: true, body: body.clone(), usage: .None, parts }
+    cn.client.Message { id: id.clone(), role: role.clone(), completed: true, body: body.clone(), usage: if role == "user" { .None } else { .Some(cn.client.content.Usage { input: 48_210, output: 1_930, reasoning: 640, cache_read: 31_000, cost: 0.184 }) }, parts }
 }
 
-pub fn loaded() -> cn.app.chat.Loaded {
+/// A page of the open conversation, as the server's answer.
+pub fn answer(r: cn.app.testing.Rig, move reading: cn.app.state.Reading) -> cn.app.AreaMsg {
+    let d: view cn.app.state.Data = r.tab().project.data
+    .State { msg: .Read { session: d.talk.session.clone(), read: d.talk.read, history: d.talk.history, since: d.count, reading } }
+}
+
+pub fn short() -> cn.app.state.Reading {
     let rows: Vec<cn.client.Message> = [
         message("msg_1", "user", "The session list jumps when a long answer ends. Can you find why?", [])
         message("msg_2", "assistant", "", [
@@ -18,17 +24,17 @@ pub fn loaded() -> cn.app.chat.Loaded {
             text("# What happens\n\nThe place is kept as an offset from the top of the conversation. When a message above the view changes height, everything under it moves by the same amount, and the line you were reading goes with it.\n\n```\nlet anchor = Anchor { row, within }\nlist.resize(row, height)\n```\n\nKeeping the first visible message and the distance into it makes the offset follow by itself.")
         ])
         message("msg_3", "user", "Good. Do it, and check the case where the window gets narrower.", [])
-        message("msg_4", "assistant", "", [text("Done. At a new width, the line at the top of the view stays where it was.")])
+        message("msg_4", "assistant", "", [.Tool(cn.client.content.Tool { id: "call_4", name: "edit", status: "completed", input: std.json.Value.parse("{\"filePath\":\"/repo/demo/list.blood\"}") catch { _ => std.json.Value.Null }, metadata: std.json.Value.parse("{\"diff\":\"@@ -1,2 +1,2 @@\\n-let top = offset\\n+let top = anchor.top()\\n list.draw(top)\"}") catch { _ => std.json.Value.Null } }), text("Done. At a new width, the line at the top of the view stays where it was.")])
     ]
-    let made = cn.app.chat.Meta { created: 1_795_887_420_000, agent: "build", provider: "openai", model: "gpt-5", variant: "high" }
-    cn.app.chat.Loaded {
-        page: cn.client.history.Page { rows }, running: .Some(false)
-        meta: [("msg_1", cn.app.chat.Meta { created: made.created }), ("msg_2", made.clone()), ("msg_3", cn.app.chat.Meta { created: made.created }), ("msg_4", made.clone())]
+    for m in mut rows {
+        m.meta = if m.role == "user" { cn.client.Meta { created: 1_795_887_420_000 } }
+            else { cn.client.Meta { created: 1_795_887_420_000, agent: "build", provider: "openai", model: "gpt-5", variant: "high" } }
     }
+    cn.app.state.Reading { page: cn.client.history.Page { rows } }
 }
 
 /// `n` messages of up to a few hundred words, every other one with a tool.
-pub fn long(n: u64) -> cn.app.chat.Loaded {
+pub fn long(n: u64) -> cn.app.state.Reading {
     let rows: Vec<cn.client.Message> = []
     for i in 0..n {
         let body = "Message $i. "
@@ -37,5 +43,5 @@ pub fn long(n: u64) -> cn.app.chat.Loaded {
             message("msg_$i", "assistant", "", [text(body), .Tool(cn.client.content.Tool { id: "call_$i", name: "read", status: "completed", output: body }), text("Then this.")])
         })
     }
-    cn.app.chat.Loaded { page: cn.client.history.Page { rows }, meta: [], running: .Some(false) }
+    cn.app.state.Reading { page: cn.client.history.Page { rows } }
 }

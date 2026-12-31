@@ -232,6 +232,14 @@ fn Talk.queue_overlap(mut t: Talk, mut fx: cn.app.Fx<Msg, Job>) {
     if t.queue.len() != n { t.queue_soon(mut fx) }
 }
 
+/// The page after the rows, joined to them.
+fn Talk.follow_on(mut t: Talk, move page: cn.client.history.Page) fails { cn.client.Error, cn.client.history.ResidentLimit, cn.client.history.ReasoningLimit } {
+    cn.client.history.edge_page(page, t.rows, .After)?
+    let rows = cn.client.history.join(t.rows, page.rows)?
+    let older = t.older.clone()
+    t.install(rows, older, page.newer)
+}
+
 /// The page before the rows, joined to them.
 fn Talk.prepend(mut t: Talk, move page: cn.client.history.Page) fails { cn.client.Error, cn.client.history.ResidentLimit, cn.client.history.ReasoningLimit } {
     cn.client.history.edge_page(page, t.rows, .Before)?
