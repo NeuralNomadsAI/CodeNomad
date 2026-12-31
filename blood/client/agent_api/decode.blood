@@ -2,9 +2,9 @@
 namespace cn.client.agent_api
 
 /// A string of at most `max` bytes.
-fn bounded(v: std.json.Value, key: str, max: u64) -> str fails { ControlError } {
-    let .Some(text) = cn.client.apis.text_of(v, key) else { fail .InvalidString }
-    if text.len() > max { fail .InvalidString }
+fn bounded(v: std.json.Value, key: str, max: u64) -> str fails { cn.client.Error } {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { fail cn.client.invalid("invalid control string") }
+    if text.len() > max { fail cn.client.invalid("invalid control string") }
     text.clone()
 }
 
@@ -36,9 +36,9 @@ fn reference(id: str, provider: str, variant: Option<str>) -> std.json.Value {
 }
 
 /// The enabled models and their variants. `provider_names` wins over a row's own provider name.
-pub fn models(reply: std.json.Value, provider_names: Map<str, str>) -> Vec<Model> fails { ControlError } {
-    let .Some(rows) = reply.get_view("data") else { fail .InvalidCatalogue }
-    if !rows.is_array() || rows.len() > 2048 { fail .InvalidCatalogue }
+pub fn models(reply: std.json.Value, provider_names: Map<str, str>) -> Vec<Model> fails { cn.client.Error } {
+    let .Some(rows) = reply.get_view("data") else { fail cn.client.invalid("invalid model catalogue") }
+    if !rows.is_array() || rows.len() > 2048 { fail cn.client.invalid("invalid model catalogue") }
     let out: Vec<Model> = []
     let seen: Set<str> = Set.new<str>()
     let count: u64 = 0
@@ -48,7 +48,7 @@ pub fn models(reply: std.json.Value, provider_names: Map<str, str>) -> Vec<Model
         let id = bounded(row, "id", 512)?
         let provider = bounded(row, "providerID", 256)?
         let name = bounded(row, "name", 512)?
-        if id.is_empty() || provider.is_empty() { fail .EmptyModel }
+        if id.is_empty() || provider.is_empty() { fail cn.client.invalid("empty model identity") }
         let label: str = if provider_names.get_view(provider) is .Some(known) {
             known.to_owned()
         } else if cn.client.apis.words_of(row, "providerName") is .Some(named) {
@@ -82,7 +82,7 @@ pub fn models(reply: std.json.Value, provider_names: Map<str, str>) -> Vec<Model
                 }
             }
         }
-        if count > 4096 { fail .CatalogueBound }
+        if count > 4096 { fail cn.client.invalid("model catalogue bound reached") }
     }
     out
 }
@@ -188,12 +188,12 @@ fn from_question_tool(metadata: std.json.Value, tool: Option<ToolSource>) -> boo
     cn.client.apis.valid_id(message) && call_id(call)
 }
 
-fn form_row(row: std.json.Value, owner: FormOwner, mut seen: Set<str>) -> Form fails { ControlError } {
+fn form_row(row: std.json.Value, owner: FormOwner, mut seen: Set<str>) -> Form fails { cn.client.Error } {
     let id = bounded(row, "id", 256)?
     let title = bounded(row, "title", 4096)?
-    let .Some(listed) = row.get_view("fields") else { fail .InvalidFields }
-    if !listed.is_array() || listed.len() == 0 || listed.len() > 32 { fail .InvalidFields }
-    if !cn.client.apis.valid_id(id) || !seen.insert(id.clone()) { fail .InvalidIdentity }
+    let .Some(listed) = row.get_view("fields") else { fail cn.client.invalid("invalid question fields") }
+    if !listed.is_array() || listed.len() == 0 || listed.len() > 32 { fail cn.client.invalid("invalid question fields") }
+    if !cn.client.apis.valid_id(id) || !seen.insert(id.clone()) { fail cn.client.invalid("invalid question identity") }
     let fields: Vec<std.json.Value> = []
     for i in 0..listed.len() {
         if listed.at_view(i) is .Some(f) { fields.push(f.to_owned()) }
@@ -241,14 +241,14 @@ pub fn workspace_form_rows(rows: std.json.Value, active: str, include_others: bo
 }
 
 /// The pending forms of one session; a row of another refuses the reply.
-pub fn forms(reply: std.json.Value, session: str) -> Vec<Form> fails { ControlError } {
-    let .Some(rows) = reply.get_view("data") else { fail .PendingBound }
-    if !rows.is_array() || rows.len() > MAX_PENDING { fail .PendingBound }
+pub fn forms(reply: std.json.Value, session: str) -> Vec<Form> fails { cn.client.Error } {
+    let .Some(rows) = reply.get_view("data") else { fail cn.client.invalid("pending request bound reached") }
+    if !rows.is_array() || rows.len() > MAX_PENDING { fail cn.client.invalid("pending request bound reached") }
     let out: Vec<Form> = []
     let seen: Set<str> = Set.new<str>()
     for i in 0..rows.len() {
         let .Some(row) = rows.at_view(i) else { continue }
-        if cn.client.apis.text_of(row, "sessionID") != .Some(session.clone()) { fail .ForeignQuestion }
+        if cn.client.apis.text_of(row, "sessionID") != .Some(session.clone()) { fail cn.client.invalid("foreign question") }
         out.push(form_row(row, .Session, mut seen)?)
     }
     out
@@ -275,8 +275,7 @@ pub fn root_directory(record: std.json.Value, id: str) -> Option<str> {
     if cn.client.apis.absolute(path) && cn.client.apis.absent(location, "workspaceID") { .Some(path.clone()) } else { .None }
 }
 
-/// What the interruption dock takes from one session read. The server's context usage is read from
-/// the same record by the content area.
+/// What the interruption dock takes from one session read.
 pub struct Snapshot {
     pub models: Option<Vec<Model>> = .None,
     pub current: Option<std.json.Value> = .None,
@@ -284,6 +283,7 @@ pub struct Snapshot {
     pub is_child: bool = false,
     pub directory: Option<str> = .None,
     pub session_known: bool = false,
+    pub usage: Option<cn.client.content.Usage> = .None,
     pub running: bool = false,
     pub root_directory: Option<str> = .None,
 }
@@ -313,6 +313,7 @@ pub fn session_snapshot(record: Option<std.json.Value>, id: str) -> Snapshot {
     let out = Snapshot { session_known: true, root_directory: root_directory(reply, id) }
     let .Some(row) = reply.get_view("data") else { return out }
     out.current = current_model(row)
+    out.usage = cn.client.content.Usage.decode(row)
     if cn.client.apis.words_of(row, "agent") is .Some(agent) && agent.len() <= 256 { out.agent = .Some(agent.clone()) }
     if session_directory(reply) is .Some(path) && cn.client.apis.absolute(path) { out.directory = .Some(path.clone()) }
     out.running = clock(row, "busy") > clock(row, "idle")

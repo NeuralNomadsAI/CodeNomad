@@ -10,7 +10,7 @@ fn page(body: str, session: str) -> Vec<cn.client.agent_api.Permission> {
     }
 }
 
-fn refused(body: str, session: str) -> Option<PermissionsError> {
+fn refused(body: str, session: str) -> Option<cn.client.Error> {
     let read = try parse_page(body, session)
     if read is .Err(e) { .Some(e) } else { .None }
 }
@@ -78,15 +78,15 @@ test "oversized or malformed fields are cut at a character and leave only approv
 test "a row of another session refuses the whole page, even past the cap" {
     for bad in [row("p", "other", "bash", "\"resources\":[]"), "{\"id\":\"p\",\"action\":\"bash\"}",
         "{\"id\":\"p\",\"sessionID\":null}", "{\"id\":\"p\",\"sessionID\":123}"] {
-        assert refused(envelope([bad.clone()]), "ses_1") == .Some(.Foreign)
+        assert refused(envelope([bad.clone()]), "ses_1") == .Some(cn.client.invalid("foreign permission"))
     }
     let many: Vec<str> = []
     for i in 0u64..140 { many.push(row("p_$i", "ses_1", "read", "\"resources\":[]")) }
     many.push(row("p_tail", "other", "bash", "\"resources\":[]"))
-    assert refused(envelope(many), "ses_1") == .Some(.Foreign)
-    assert refused("{\"data\":{}}", "ses_1") == .Some(.Invalid)
-    assert refused("[]", "ses_1") == .Some(.Invalid)
-    assert refused("{\"data\":[]} {}", "ses_1") == .Some(.Invalid)
+    assert refused(envelope(many), "ses_1") == .Some(cn.client.invalid("foreign permission"))
+    assert refused("{\"data\":{}}", "ses_1") == .Some(cn.client.invalid("invalid pending permissions"))
+    assert refused("[]", "ses_1") == .Some(cn.client.invalid("invalid pending permissions"))
+    assert refused("{\"data\":[]} {}", "ses_1") == .Some(cn.client.invalid("invalid pending permissions"))
 }
 
 test "malformed rows never hide a valid one and the cap still sees duplicates" {

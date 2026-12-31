@@ -1,0 +1,329 @@
+/// The sweep, owner reconciliation and writes against a server that answers from a function.
+namespace cn.client.agent_api
+
+priv struct Sent { line: str, body: str, headers: Vec<(str, str)> }
+
+/// What the fake server received.
+priv shareable service Wire {
+    fn add(line: str, body: str, headers: Vec<(str, str)>);
+    fn received(needle: str) -> Vec<Sent>;
+    fn reset();
+}
+
+priv layer Recorded: Wire {
+    let log: std.sync.Mutex<Vec<Sent>> = std.sync.Mutex.new([])
+
+    fn add(line: str, body: str, headers: Vec<(str, str)>) {
+        log.with { mut l => l.push(Sent { line: line.clone(), body: body.clone(), headers: headers.clone() }) }
+    }
+    fn received(needle: str) -> Vec<Sent> {
+        log.with { mut l =>
+            let out: Vec<Sent> = []
+            for s in l {
+                if s.line.contains(needle) { out.push(Sent { line: s.line.clone(), body: s.body.clone(), headers: s.headers.clone() }) }
+            }
+            out
+        }
+    }
+    fn reset() {
+        log.with { mut l => l.clear() }
+    }
+}
+
+/// Which of the servers below answers. A layer of a shareable service cannot hold a function.
+@derive(Copy, Eq)
+priv enum Plays { Poisoned, SinglesOnly, OutOfTime, FullPage, Legacy, Owners, WorkspaceLocation, Writes, Agents }
+
+priv fn answer(plays: Plays, line: str) -> (u16, str) {
+    match plays {
+        .Poisoned => poisoned(line),
+        .SinglesOnly => singles_only(line),
+        .OutOfTime => out_of_time(line),
+        .FullPage => full_page(line),
+        .Legacy => legacy(line),
+        .Owners => owners(line),
+        .WorkspaceLocation => workspace_location(line),
+        .Writes => writes(line),
+        .Agents => agents(line),
+    }
+}
+
+priv layer Fake(plays: Plays): cn.client.Api needs { Wire } {
+    fn open(address: str) -> cn.client.Backend fails { cn.client.Error } {
+        cn.client.Backend { conn: 1, base: address.clone(), client_id: "test", workspace: "ws1", session: "ses_active" }
+    }
+    fn send(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply fails { cn.client.Error } {
+        let method = match r.method { .Get => "GET", .Post => "POST", .Delete => "DELETE", _ => "OTHER" }
+        let line = "$method ${r.path}"
+        let body: str = if r.body is .Json(text) { text.clone() } else { "" }
+        Wire.add(line, body, r.headers.clone())
+        let (status, text) = answer(plays, line)
+        cn.client.Reply { status, headers: http.ClientHeaders.new(), body: std.bytes.of_str(text).view_of().to_vec() }
+    }
+    fn set_cookie(b: cn.client.Backend, cookie: str) fails { cn.client.Error } {}
+    fn cookies_for(b: cn.client.Backend, url: str) -> Vec<(str, str)> { [] }
+    fn forget(b: cn.client.Backend) {}
+}
+
+priv fn header_of(s: Sent, name: str) -> Option<str> {
+    for h in s.headers {
+        if h.0 == name { return .Some(h.1.clone()) }
+    }
+    .None
+}
+
+priv fn backend() -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } { cn.client.Api.open("http://h/")? }
+
+priv fn joined(items: Vec<str>) -> str { std.text.join(items.clone(), ",") }
+
+priv fn trees(n: u64) -> str {
+    let out: Vec<str> = []
+    for i in 0..n { out.push("{\"directory\":\"/repo/wt$i\"}") }
+    "{\"worktrees\":[${joined(out)}]}"
+}
+
+/// The directories a `pending-requests` line asks for.
+priv fn asked(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in line.split("directories=") {
+        let end = part.find("&") ?? part.len()
+        if part.starts_with("%2F") { out.push(part[0..end].clone().replace("%2F", "/")) }
+    }
+    out
+}
+
+priv fn question(id: str, session: str) -> str {
+    "{\"id\":\"$id\",\"sessionID\":\"$session\",\"title\":\"Q\",\"fields\":[{\"key\":\"ok\",\"type\":\"boolean\"}]}"
+}
+
+priv fn entry(directory: str, forms: str, permissions: str) -> str {
+    "{\"directory\":\"$directory\",\"status\":\"ok\",\"locations\":[{\"location\":{\"directory\":\"$directory\"},\"forms\":[$forms],\"permissions\":[$permissions]}]}"
+}
+
+/// Every asked directory read clean; `/repo/wt5` and `/repo/wt20` each hold another session's question.
+priv fn answered(line: str) -> str {
+    let out: Vec<str> = []
+    for d in asked(line) {
+        let found = if d == "/repo/wt5" || d == "/repo/wt20" { question("frm_${d[6..]}", "ses_other") } else { "" }
+        out.push(entry(d, found, ""))
+    }
+    "{\"supported\":true,\"directories\":[${joined(out)}]}"
+}
+
+priv fn has_form(found: [Form], id: str) -> bool {
+    for f in found {
+        if f.id == id { return true }
+    }
+    false
+}
+
+priv fn empty() -> str { "{\"data\":[]}" }
+
+priv fn poisoned(line: str) -> (u16, str) {
+    if line.contains("/form") { return (200, empty()) }
+    if line.contains("worktrees") { return (200, trees(32)) }
+    if asked(line).view_of().any({ d => d == "/repo/wt3" }) { (500, "{}") } else { (200, answered(line)) }
+}
+
+test "a failed batch is halved down to its healthy siblings, and only they count as read" {
+    provide { Recorded, Fake(.Poisoned), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let saved = ScanState {}
+        let got = forms_snapshot(backend()?, mut saved)
+        assert got.is_some()
+        if got is .Some(s) {
+            assert !s.global_complete && has_form(s.forms.view_of(), "frm_wt5") && has_form(s.forms.view_of(), "frm_wt20")
+            assert s.scanned_global_directories.contains("/repo/wt5") && !s.scanned_global_directories.contains("/repo/wt3")
+        }
+    }
+}
+
+priv fn singles_only(line: str) -> (u16, str) {
+    if line.contains("/form") { return (200, empty()) }
+    if line.contains("worktrees") { return (200, trees(32)) }
+    if asked(line).len() > 1 { (500, "{}") } else { (200, answered(line)) }
+}
+
+test "a payload limit is learned once and carried into the next sweep" {
+    provide { Recorded, Fake(.SinglesOnly), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let saved = ScanState {}
+        let b = backend()?
+        let got = forms_snapshot(b, mut saved)
+        if got is .Some(s) { assert s.global_complete && s.forms.len() == 2 }
+        let large: u64 = 0
+        for call in Wire.received("pending-requests") {
+            if asked(call.line).len() == 16 { large += 1 }
+        }
+        assert large == 1 && saved.max_batch_size.is_none() && saved.cursor == 0
+
+        saved = ScanState { pending_splits: [["/repo/wt0", "/repo/wt1"], ["/repo/wt2", "/repo/wt3"]], max_batch_size: .Some(1) }
+        Wire.reset()
+        let again = forms_snapshot(b, mut saved)
+        if again is .Some(s) { assert s.global_complete }
+        for call in Wire.received("pending-requests") { assert asked(call.line).len() == 1 }
+    }
+}
+
+priv fn out_of_time(line: str) -> (u16, str) {
+    if line.contains("/form") { return (200, empty()) }
+    if line.contains("worktrees") { return (200, trees(20)) }
+    (503, "{\"code\":\"timeout\"}")
+}
+
+test "a server that ran out of time ends the sweep without splitting" {
+    provide { Recorded, Fake(.OutOfTime), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let saved = ScanState {}
+        let got = forms_snapshot(backend()?, mut saved)
+        if got is .Some(s) { assert !s.global_complete && s.attempted_global_directories.is_empty() }
+        assert got.is_some() && Wire.received("pending-requests").len() == 1
+    }
+}
+
+priv fn full_page(line: str) -> (u16, str) {
+    if line.contains("/form") { return (200, empty()) }
+    if line.contains("worktrees") { return (200, "{\"worktrees\":[{\"directory\":\"/a\"},{\"directory\":\"/b\"}]}") }
+    let out: Vec<str> = []
+    for d in asked(line) {
+        if d == "/a" {
+            let many: Vec<str> = []
+            for i in 0u64..128 { many.push(question("f$i", "global")) }
+            out.push(entry(d, joined(many), ""))
+        } else {
+            out.push(entry(d, question("later", "global"), "{\"id\":\"p1\",\"sessionID\":\"ses_other\",\"action\":\"read\",\"resources\":[\"a.rs\"]}"))
+        }
+    }
+    (200, "{\"supported\":true,\"directories\":[${joined(out)}]}")
+}
+
+test "a full page of questions does not starve the next worktree" {
+    provide { Recorded, Fake(.FullPage), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let saved = ScanState {}
+        let b = backend()?
+        let first = global_forms_only_snapshot(b, mut saved)
+        assert first.forms.len() == 128 && !first.global_complete && first.scanned_global_directories == ["/a"]
+        let next = global_forms_only_snapshot(b, mut saved)
+        assert has_form(next.forms.view_of(), "later") && next.external_permissions.len() == 1
+    }
+}
+
+priv fn legacy(line: str) -> (u16, str) {
+    if line.contains("/session/ses_active/form") { return (200, empty()) }
+    if line.contains("worktrees") { return (200, trees(20)) }
+    if line.contains("pending-requests") { return (404, "{}") }
+    if line.contains("wt18") { (200, "{\"data\":[${question("frm_wt18", "ses_other")}]}") } else { (200, empty()) }
+}
+
+test "without pending-requests, /form rotates over every worktree and names each form's directory" {
+    provide { Recorded, Fake(.Legacy), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let saved = ScanState {}
+        let b = backend()?
+        let first = forms_snapshot(b, mut saved)
+        assert first.is_some() && saved.cursor == 16
+        let second = forms_snapshot(b, mut saved)
+        if second is .Some(s) {
+            assert has_form(s.forms.view_of(), "frm_wt18") && !s.global_complete
+            assert s.external_item_directories == [("frm_wt18", "/repo/wt18")]
+        }
+        assert second.is_some()
+    }
+}
+
+priv fn owners(line: str) -> (u16, str) {
+    if line.contains("/session/ses_active/form") || line.contains("/session/ses_child/form") { return (200, empty()) }
+    if line.contains("ses_deleted") { return (404, "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_deleted\"}") }
+    if line.contains("ses_moved") { return (403, "{\"reason\":\"session_located_elsewhere\"}") }
+    if line.contains("ses_forbidden") { return (403, "{\"error\":\"Forbidden\"}") }
+    (500, "{}")
+}
+
+test "only an owner that was read, or is provably gone, retires its forms" {
+    provide { Recorded, Fake(.Owners), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let b = backend()?
+        for session in ["ses_child", "ses_deleted"] {
+            let read = reconcile_form_owner(b, .OtherSession(session.clone()))
+            assert match read { .Some(s) => s.scanned_other_sessions == [session.clone()], .None => false }
+        }
+        for session in ["ses_other", "ses_forbidden", "ses_moved"] {
+            assert reconcile_form_owner(b, .OtherSession(session.clone())).is_none()
+        }
+        let moved = form_owner_read(b, .OtherSession("ses_moved"))
+        assert match moved { .Some(.Err(why)) => why == .LocatedElsewhere, _ => false }
+        assert reconcile_form_owner(b, .Global(.None)).is_none()
+        assert Wire.received("api/form").len() == 1
+    }
+}
+
+priv fn workspace_location(line: str) -> (u16, str) {
+    if line.contains("/session/ses_active/form") { return (200, empty()) }
+    if line.contains("instance/api/form") { return (400, "{}") }
+    let status = if line.contains("good") { entry("/repo/good", "", "") } else { "{\"directory\":\"/repo/bad\",\"status\":\"error\"}" }
+    (200, "{\"supported\":true,\"directories\":[$status]}")
+}
+
+test "a workspace location reconciles only when pending-requests covers its directory" {
+    provide { Recorded, Fake(.WorkspaceLocation), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let b = backend()?
+        let bad = reconcile_form_owner(b, .Global(.Some(FormLocation { directory: "/repo/bad", workspace_id: .Some("wrk") })))
+        let good = reconcile_form_owner(b, .Global(.Some(FormLocation { directory: "/repo/good", workspace_id: .Some("wrk") })))
+        assert bad.is_none()
+        assert match good { .Some(s) => s.scanned_global_directories == ["/repo/good"], .None => false }
+    }
+}
+
+priv fn writes(line: str) -> (u16, str) {
+    if line.starts_with("GET") && line.contains("/permission") {
+        return (200, "{\"data\":[{\"id\":\"p1\",\"sessionID\":\"ses_other\",\"action\":\"bash\",\"resources\":[\"cargo test\"]}]}")
+    }
+    if line.contains("p1") && line.starts_with("POST") { return (200, "{}") }
+    if line.contains("GET") && line.contains("/form") { return (200, "{\"data\":[${question("f1", "ses_active")}]}") }
+    if line.contains("p_detail") { return (500, "{}") }
+    (307, "")
+}
+
+test "a redirect confirms no write" {
+    provide { Recorded, Fake(.Writes), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let b = backend()?
+        assert (try interrupt(b)) is .Err(_)
+        assert Wire.received("interrupt?resume=true").len() == 1
+        assert agent_form_action(b, .Cancel { id: "f1", owner: .Session }, { _ => .None }) == .Failed
+        assert Wire.received("DELETE").len() == 1
+    }
+}
+
+test "an approval of another session re-reads its detail and replies on its route" {
+    provide { Recorded, Fake(.Writes), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let b = backend()?
+        let listed = permissions_snapshot_for(b, "ses_other")
+        let seen: Option<PermissionReview> = match listed {
+            .Some(list) => .Some(list.rows[0].review()),
+            .None => .None,
+        }
+        // The fake's detail route fails, so a relay without review v2 cannot be approved.
+        assert (try reply_permission(b, PermissionReply { id: "p1", decision: "once", expected: seen, session: "ses_other" })) is .Err(_)
+        assert Wire.received("POST").is_empty()
+        assert (try reply_permission(b, PermissionReply { id: "p1", decision: "reject", session: "ses_other" })) is .Ok(_)
+        let post = Wire.received("POST")
+        assert post.len() == 1 && post[0].line.contains("session/ses_other/permission/p1/reply")
+        assert header_of(post[0], "x-codenomad-permission-review") == .Some("v1")
+    }
+}
+
+priv fn agents(line: str) -> (u16, str) {
+    if line.starts_with("POST") { return (200, "{}") }
+    (200, "{\"data\":{\"id\":\"ses_active\",\"location\":{\"directory\":\"/repo\"},\"agent\":\"Plan\"}}")
+}
+
+priv fn roster(directory: str) -> Option<Vec<AgentChoice>> {
+    .Some([AgentChoice { id: "plan", name: "Plan", primary: true }, AgentChoice { id: "explore", name: "Explore", primary: false }])
+}
+
+test "an agent change is offered by id, and confirmed by reading it back" {
+    provide { Recorded, Fake(.Agents), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let b = backend()?
+        assert (try { let _ = apply_agent(b, "Plan", { d => roster(d) })? }) is .Err(_)
+        assert (try { let _ = apply_agent(b, "explore", { d => roster(d) })? }) is .Err(_)
+        assert Wire.received("POST").is_empty()
+        // The fake keeps answering the old agent: the change stays unconfirmed.
+        assert (try { let _ = apply_agent(b, "plan", { d => roster(d) })? }) is .Err(_)
+        assert Wire.received("POST")[0].body == r#"{"agent":"plan"}"#
+    }
+}

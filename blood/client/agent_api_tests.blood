@@ -26,11 +26,11 @@ fn pending(metadata: str, extra: str) -> Vec<cn.client.agent_permissions.Permiss
     }
 }
 
-fn reply(decision: str, move expected: Option<PermissionReview>) -> Reply {
-    Reply { id: "p_edit", decision: decision.clone(), expected, session: "s" }
+fn reply(decision: str, move expected: Option<PermissionReview>) -> PermissionReply {
+    PermissionReply { id: "p_edit", decision: decision.clone(), expected, session: "s" }
 }
 
-fn refusal(r: Reply, queue: [Permission]) -> Option<ControlError> {
+fn refusal(r: PermissionReply, queue: [Permission]) -> Option<cn.client.Error> {
     let checked = try {
         check_reply(r)?
         if r.decision != "reject" {
@@ -40,12 +40,16 @@ fn refusal(r: Reply, queue: [Permission]) -> Option<ControlError> {
     if checked is .Err(e) { .Some(e) } else { .None }
 }
 
-fn header(call: Call, name: str) -> Option<str> {
-    for h in call.headers {
+fn header(r: cn.client.Request, name: str) -> Option<str> {
+    for h in r.headers {
         if h.0 == name { return .Some(h.1.clone()) }
     }
     .None
 }
+
+fn body(r: cn.client.Request) -> str { if r.body is .Json(text) { text.clone() } else { "" } }
+
+fn server() -> cn.client.Backend { cn.client.Backend { conn: 1, base: "http://h/", client_id: "test", workspace: "ws1", session: "s" } }
 
 test "approval revalidates what was reviewed while denial needs no match" {
     let lists = pending("{\"diff\":\"-old\\n+new\\n\",\"path\":\"a.rs\"}", "")
@@ -53,17 +57,17 @@ test "approval revalidates what was reviewed while denial needs no match" {
     let current = queue[0].review()
     let changed = queue[0].review()
     changed.diff = .Some(.Source { text: "-old\n+other\n", path: .Some(PermissionDiffPath.of("a.rs")) })
-    assert refusal(reply("once", .None), queue) == .Some(.InvalidReply)
-    assert refusal(reply("always", .Some(changed.clone())), queue) == .Some(.InvalidReply)
+    assert refusal(reply("once", .None), queue) == .Some(cn.client.invalid("invalid permission reply"))
+    assert refusal(reply("always", .Some(changed.clone())), queue) == .Some(cn.client.invalid("invalid permission reply"))
     // The queue predates review v2, so the detail is read before approving.
     assert try { check_pending(reply("once", .Some(current.clone())), queue)? } is .Ok(true)
     assert try { check_current(reply("once", .Some(current.clone())), queue[0])? } is .Ok(_)
     let checked = try check_current(reply("once", .Some(changed.clone())), queue[0])
-    assert match checked { .Err(e) => e == .ReviewChanged, _ => false }
+    assert match checked { .Err(e) => e == cn.client.invalid("permission review changed"), _ => false }
     assert refusal(reply("reject", .Some(changed)), queue).is_none()
-    let gone = Reply { id: "p_gone", decision: "once", expected: .Some(current.clone()), session: "s" }
+    let gone = PermissionReply { id: "p_gone", decision: "once", expected: .Some(current.clone()), session: "s" }
     assert try { let _ = check_pending(gone, queue)? } is .Err(_)
-    let bad = Reply { id: "../x", decision: "reject", session: "s" }
+    let bad = PermissionReply { id: "../x", decision: "reject", session: "s" }
     assert try { check_reply(bad)? } is .Err(_)
 }
 
@@ -79,13 +83,13 @@ test "an approval carries the proof of the protocol the request speaks" {
     let lists = pending("{\"diff\":\"+ok\\n\",\"path\":\"a.rs\"}", "")
     let queue = lists[0].rows.view_of()
     let approve = reply("once", .Some(queue[0].review()))
-    let v1 = try reply_call("http://h/", "ws1", approve, false)
-    let v2 = try reply_call("http://h/", "ws1", approve, true)
-    let no = try reply_call("http://h/", "ws1", reply("reject", .None), true)
+    let v1 = try reply_request(server(), approve, false)
+    let v2 = try reply_request(server(), approve, true)
+    let no = try reply_request(server(), reply("reject", .None), true)
     assert v1.is_ok() && v2.is_ok() && no.is_ok()
     if v1 is .Ok(call) {
-        assert call.url == "http://h/workspaces/ws1/instance/api/session/s/permission/p_edit/reply"
-        assert call.body == r#"{"decision":"once","message":""}"#
+        assert call.path == "workspaces/ws1/instance/api/session/s/permission/p_edit/reply"
+        assert body(call) == r#"{"decision":"once","message":""}"#
         assert header(call, "x-codenomad-permission-review") == .Some("v1")
         assert match header(call, "x-codenomad-permission-diff") { .Some(d) => d.len() == 64, .None => false }
     }
@@ -100,7 +104,6 @@ test "an approval carries the proof of the protocol the request speaks" {
         assert header(call, "x-codenomad-permission-review") == .Some("v1")
         assert header(call, "x-codenomad-permission-diff").is_none()
     }
-    assert speaks_review_v2(["v2"]) && !speaks_review_v2(["v2", "v2"]) && !speaks_review_v2([])
     let deferred = pending("{\"codenomadPatchDeferred\":true}", "")
     let rows = deferred[0].rows.view_of()
     assert try { check_reply(reply("once", .Some(rows[0].review())))? } is .Err(_)
@@ -161,15 +164,15 @@ test "an answer is refused once its question changed kind or fields" {
 
 test "form writes go to their owner with its location" {
     let location = FormLocation { directory: "D:/répo (1)", workspace_id: .Some("wrk") }
-    let call = try answer_call("http://h/", "ws1", "s", "frm", value(r#"{"q0":"A"}"#), .Global(.Some(location.clone())))
+    let call = try answer_request(server(), "frm", value(r#"{"q0":"A"}"#), .Global(.Some(location.clone())))
     assert call.is_ok()
     if call is .Ok(sent) {
-        assert sent.url == "http://h/workspaces/ws1/instance/api/session/global/form/frm/reply"
-        assert sent.body == r#"{"answer":{"q0":"A"}}"#
+        assert sent.path == "workspaces/ws1/instance/api/session/global/form/frm/reply"
+        assert body(sent) == r#"{"answer":{"q0":"A"}}"#
         assert header(sent, "x-opencode-directory") == .Some("D%3A%2Fr%C3%A9po%20(1)")
         assert header(sent, "x-codenomad-location") == .Some("%7B%22directory%22%3A%22D%3A%2Fr%C3%A9po%20(1)%22%2C%22workspaceID%22%3A%22wrk%22%7D")
     }
-    assert try { let _ = cancel_call("http://h/", "ws1", "s", "frm", .OtherSession("../x"))? } is .Err(_)
+    assert try { let _ = cancel_request(server(), "frm", .OtherSession("../x"))? } is .Err(_)
     assert form_reply_outcome(204, []) == .Ok
     assert form_reply_outcome(422, std.bytes.of_str("  no  ").view_of()) == .ValidationRejected(.Some("no"))
     assert form_reply_outcome(400, []) == .ValidationRejected(.None)
@@ -200,8 +203,6 @@ test "the model catalogue lists enabled models and their variants once" {
         assert found[0].included && found[0].reference.encode() == r#"{"id":"m","providerID":"p"}"#
         assert match found[0].limit { .Some(l) => l.available() == .Some(200000), .None => false }
         assert match found[1].limit { .Some(l) => l.available() == .Some(1000), .None => false }
-        assert try { offered(found.view_of(), value(r#"{"providerID":"p","id":"m"}"#))? } is .Ok(_)
-        assert try { offered(found.view_of(), value(r#"{"id":"off","providerID":"p"}"#))? } is .Err(_)
     }
     for bad in ["{}", r#"{"data":[{"id":"","providerID":"p","name":"n","enabled":true}]}"#] {
         assert try { let _ = models(value(bad), Map.new<str, str>())? } is .Err(_)
@@ -216,18 +217,5 @@ test "a session record gives the dock its model, agent and state" {
     assert got.agent == .Some("build") && got.directory == .Some("/repo") && got.root_directory == .Some("/repo")
     assert match got.current { .Some(m) => m.encode() == r#"{"id":"m","providerID":"p"}"#, .None => false }
     assert !session_snapshot(.None, "s").session_known
-    let idle = value(r#"{"data":{"id":"s","location":{"directory":"/repo/"},"time":{"busy":4,"idle":4}}}"#)
-    assert inactive(value(r#"{"data":{}}"#), idle, "s", "/repo")
-    assert !inactive(value(r#"{"data":{"s":{}}}"#), idle, "s", "/repo")
-    assert !inactive(value(r#"{"data":{}}"#), record, "s", "/repo")
-    assert notifiable("ses_1") && !notifiable("ses_cn_schedule_1")
-    assert notification_title("  ", "ses_1") == "ses_1"
-}
-
-test "server paths compare as the server spells them" {
-    assert same_path(r"D:\CodeNomad\", "d:/codenomad")
-    assert same_path(r"\\Server\Share\Project\", r"\\server/SHARE/project")
-    assert same_path("/project/", "/project")
-    assert !same_path("/Project", "/project") && !same_path(r"/project\child", "/project/child")
-    assert !same_path("//server/share", r"\\server\share") && !same_path("relative", "relative")
+    assert notification_title(.Some("  "), "ses_1") == "ses_1"
 }

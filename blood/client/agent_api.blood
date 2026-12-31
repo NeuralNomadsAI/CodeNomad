@@ -12,67 +12,6 @@ pub const CONTROL_WRITE_MS: u64 = 30000
 /// Limit of a model, agent or interrupt write.
 pub const CONTROL_POST_MS: u64 = 10000
 
-@derive(Copy, Eq, Show)
-pub enum ControlError {
-    InvalidString,
-    InvalidCatalogue,
-    EmptyModel,
-    CatalogueBound,
-    InvalidFields,
-    InvalidIdentity,
-    PendingBound,
-    ForeignQuestion,
-    InvalidForms,
-    CatalogueChanged,
-    ModelUnconfirmed,
-    InvalidAgent,
-    AgentCatalogueChanged,
-    AgentUnconfirmed,
-    InvalidReply,
-    ReviewUnsupported,
-    NotPending,
-    ReviewChanged,
-    ProtocolChanged,
-    ReviewUnavailable,
-    DiffUnavailable,
-    QuestionChanged,
-    QuestionGone,
-    Unconfirmed,
-    InvalidPermissionId,
-    InvalidSessionId,
-}
-
-pub fn ControlError.text(e: ControlError) -> str {
-    match e {
-        .InvalidString => "invalid control string",
-        .InvalidCatalogue => "invalid model catalogue",
-        .EmptyModel => "empty model identity",
-        .CatalogueBound => "model catalogue bound reached",
-        .InvalidFields => "invalid question fields",
-        .InvalidIdentity => "invalid question identity",
-        .PendingBound => "pending request bound reached",
-        .ForeignQuestion => "foreign question",
-        .InvalidForms => "invalid workspace forms",
-        .CatalogueChanged => "model catalogue changed",
-        .ModelUnconfirmed => "model change is unconfirmed",
-        .InvalidAgent => "invalid agent selection",
-        .AgentCatalogueChanged => "agent catalogue changed",
-        .AgentUnconfirmed => "agent change is unconfirmed",
-        .InvalidReply => "invalid permission reply",
-        .ReviewUnsupported => "permission review protocol unsupported",
-        .NotPending => "permission is no longer pending",
-        .ReviewChanged => "permission review changed",
-        .ProtocolChanged => "permission review protocol changed",
-        .ReviewUnavailable => "permission review unavailable",
-        .DiffUnavailable => "permission diff unavailable",
-        .QuestionChanged => "question changed",
-        .QuestionGone => "question is no longer pending",
-        .Unconfirmed => "unconfirmed control response",
-        .InvalidPermissionId => "invalid permission id",
-        .InvalidSessionId => "invalid session id",
-    }
-}
-
 @derive(Eq, Show)
 pub struct ModelLimit {
     pub input: Option<u64> = .None,
@@ -132,7 +71,7 @@ pub enum PermissionDiff {
 }
 
 /// What a reply's proof says of the patch the user saw.
-pub fn diff_fingerprint(diff: Option<PermissionDiff>) -> str fails { ControlError } {
+pub fn diff_fingerprint(diff: Option<PermissionDiff>) -> str fails { cn.client.Error } {
     let .Some(present) = diff else { return "none" }
     match present {
         .Source { text, path } => {
@@ -140,7 +79,7 @@ pub fn diff_fingerprint(diff: Option<PermissionDiff>) -> str fails { ControlErro
             let name = if path is .Some(p) { p.fingerprint.clone() } else { "-" }
             "$digest:$name"
         },
-        .Deferred | .Unavailable => fail .DiffUnavailable,
+        .Deferred | .Unavailable => fail cn.client.invalid("permission diff unavailable"),
     }
 }
 
@@ -306,25 +245,9 @@ fn copy_form(f: Form) -> Form {
     }
 }
 
-// What `server_path.rs` compares; to be replaced by the client's shared path module.
-fn comparison_key(path: str) -> Option<(bool, str)> {
-    if !cn.client.apis.absolute(path) { return .None }
-    let windows = path.starts_with("\\\\") || !path.starts_with("/")
-    let out = if windows { path.replace("\\", "/") } else { path.clone() }
-    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
-    .Some((windows, if windows { out.lower() } else { out }))
-}
-
-/// Whether two server paths are spelled as the same place.
-pub fn same_path(left: str, right: str) -> bool {
-    let .Some(a) = comparison_key(left) else { return false }
-    let .Some(b) = comparison_key(right) else { return false }
-    a.0 == b.0 && a.1 == b.1
-}
-
 fn listed(directories: [str], directory: str) -> bool {
     for d in directories {
-        if same_path(d, directory) { return true }
+        if cn.client.apis.same_path(d, directory) { return true }
     }
     false
 }

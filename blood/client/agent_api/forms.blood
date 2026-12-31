@@ -1,0 +1,302 @@
+/// Pending questions: the session's own, then the workspace's global and other sessions' ones.
+namespace cn.client.agent_api
+
+fn session_forms(b: cn.client.Backend, ms: u64) -> Vec<Form> needs { cn.client.Api } fails { cn.client.Error } {
+    forms(read_within(b, "session/${b.session}/form", ms)?, b.session)?
+}
+
+/// The active session's questions alone, never held up by the workspace sweep.
+pub fn session_forms_snapshot(b: cn.client.Backend) -> Option<Vec<Form>> needs { cn.client.Api } {
+    let .Ok(found) = try session_forms(b, CONTROL_READ_MS) else { return .None }
+    .Some(found)
+}
+
+struct GlobalRead { forms: Vec<Form>, location: Option<FormLocation>, complete: bool }
+
+/// One `/form` read, unscoped or for a location.
+fn global_forms_at(b: cn.client.Backend, location: Option<FormLocation>, include_others: bool, deadline: u64) -> GlobalRead needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let ms = left_ms(deadline)
+    if ms == 0 { fail .Timeout }
+    let r = cn.client.get(b.instance("form")).timeout(ms)
+    let asked: Option<str> = .None
+    if location is .Some(l) {
+        asked = .Some(l.directory.clone())
+        r = r.query("location[directory]", l.directory)
+        for h in l.request_headers() {
+            if h.0 == "x-codenomad-location" { r = r.header(h.0, h.1) }
+        }
+    }
+    let body = cn.client.ask_json(b, r)?
+    let .Some(rows) = body.get_view("data") else { fail cn.client.invalid("invalid workspace forms") }
+    if !rows.is_array() { fail cn.client.invalid("invalid workspace forms") }
+    let named: Option<std.json.Value> = if body.get_view("location") is .Some(l) { .Some(l.to_owned()) } else { .None }
+    let resolved = form_location(named, asked)
+    let seen: Set<str> = Set.new<str>()
+    let out: Vec<Form> = []
+    let decoded = workspace_form_rows(rows.to_owned(), b.session, include_others, resolved.clone(), mut seen, mut out)
+    GlobalRead { forms: out, location: resolved, complete: decoded && cn.client.apis.flag_of(body, "complete") != .Some(false) }
+}
+
+/// The directories of the workspace's worktrees, and whether all of them were usable.
+fn workspace_directories(b: cn.client.Backend, deadline: u64) -> Option<(Vec<str>, bool)> needs { cn.client.Api, std.sys.Clock } {
+    let ms = left_ms(deadline)
+    if ms == 0 { return .None }
+    let r = cn.client.get(b.api("worktrees")).timeout(ms).max(8 * 1024 * 1024)
+    let .Ok(body) = try cn.client.ask_json(b, r) else { return .None }
+    let .Some(trees) = body.get_view("worktrees") else { return .None }
+    if !trees.is_array() || trees.len() > 4096 { return .None }
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    let all_fit = true
+    for i in 0..trees.len() {
+        let .Some(tree) = trees.at_view(i) else { continue }
+        if cn.client.apis.flag_of(tree, "nestedFolderMissing") == .Some(true) { continue }
+        let served = cn.client.apis.text_of(tree, "serviceDirectory")
+        let named = if served.is_some() { served } else { cn.client.apis.text_of(tree, "directory") }
+        if named is .Some(d) && !d.trim().is_empty() && !d.contains("\0") && d.len() <= 4096 {
+            if seen.insert(d.clone()) { out.push(d.clone()) }
+        } else {
+            all_fit = false
+        }
+    }
+    .Some((out, all_fit))
+}
+
+/// Adds the forms not already listed; true when some did not fit.
+fn add_forms(mut out: Vec<Form>, mut seen: Set<str>, move found: Vec<Form>) -> bool {
+    for form in move found {
+        if out.len() >= MAX_PENDING { return true }
+        if seen.insert(form.id.clone()) { out.push(form) }
+    }
+    false
+}
+
+fn ids(found: [Form]) -> Set<str> {
+    let seen: Set<str> = Set.new<str>()
+    for form in found { seen.insert(form.id.clone()) }
+    seen
+}
+
+/// The single unscoped read of a workspace whose worktrees are unknown or none. `all_fit` is
+/// false when they are unknown: the other worktrees' forms must then be kept.
+fn unscoped(b: cn.client.Backend, all_fit: bool, deadline: u64) -> FormsSnapshot needs { cn.client.Api, std.sys.Clock } {
+    let .Ok(read) = try global_forms_at(b, .None, true, deadline) else { return FormsSnapshot {} }
+    let out = FormsSnapshot { global_complete: all_fit && read.complete, scanned_unscoped_global: read.complete }
+    if read.location is .Some(l) {
+        if read.complete { add_directory(mut out.scanned_global_directories, l.directory) }
+        for form in read.forms {
+            if form.owner is .OtherSession(_) { out.external_item_directories.push((form.id.clone(), l.directory.clone())) }
+        }
+    }
+    out.forms = std.mem.take(mut read.forms)
+    out
+}
+
+/// A server without `pending-requests`: 16 directories per sweep, one `/form` read each.
+fn rotate(b: cn.client.Backend, directories: [str], all_fit: bool, mut saved: ScanState, deadline: u64) -> FormsSnapshot needs { cn.client.Api, std.sys.Clock } {
+    let total = directories.len()
+    let start = saved.cursor % total
+    let out = FormsSnapshot { global_complete: all_fit && total <= 16 }
+    let seen: Set<str> = Set.new<str>()
+    let tried: u64 = 0
+    for k in 0..std.num.min<u64>(total, 16) {
+        let directory = directories[(start + k) % total].clone()
+        // A directory the expired budget never queried is neither attempted nor passed.
+        if left_ms(deadline) == 0 {
+            out.global_complete = false
+            break
+        }
+        out.attempted_global_directories.push(directory.clone())
+        let truncated = false
+        match try global_forms_at(b, .Some(FormLocation { directory: directory.clone(), workspace_id: .None }), true, deadline) {
+            .Err(_) => out.global_complete = false,
+            .Ok(read) => {
+                for form in move std.mem.take(mut read.forms) {
+                    if out.forms.len() >= MAX_PENDING {
+                        truncated = true
+                        break
+                    }
+                    if seen.insert(form.id.clone()) {
+                        if form.owner is .OtherSession(_) { out.external_item_directories.push((form.id.clone(), directory.clone())) }
+                        out.forms.push(form)
+                    }
+                }
+                if read.complete && !truncated {
+                    add_directory(mut out.scanned_global_directories, directory)
+                    if read.location is .Some(l) { add_directory(mut out.scanned_global_directories, l.directory) }
+                } else {
+                    out.global_complete = false
+                }
+            },
+        }
+        // The next sweep resumes at the first directory whose results did not fit.
+        if truncated { break }
+        tried += 1
+    }
+    if out.global_complete {
+        saved = ScanState {}
+    } else if tried > 0 && total > 1 {
+        saved.cursor = (start + tried) % total
+        if saved.cursor == 0 { clear_splits(mut saved) }
+    }
+    out
+}
+
+fn global_forms_within(b: cn.client.Backend, mut saved: ScanState, deadline: u64) -> FormsSnapshot needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(workspace) = workspace_directories(b, deadline) else { return unscoped(b, false, deadline) }
+    let (directories, all_fit) = workspace
+    if directories.is_empty() { return unscoped(b, all_fit, deadline) }
+    match move sweep_pending(b, directories.view_of(), all_fit, mut saved, deadline) {
+        .Read(snapshot) => snapshot,
+        .Failed => FormsSnapshot {},
+        .Unsupported => rotate(b, directories.view_of(), all_fit, mut saved, deadline),
+    }
+}
+
+fn merge_global(b: cn.client.Backend, move own: Vec<Form>, mut saved: ScanState, budget_ms: u64) -> FormsSnapshot needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let seen = ids(own.view_of())
+    let found = global_forms_within(b, mut saved, deadline_in(budget_ms))
+    let forms = own
+    if add_forms(mut forms, mut seen, std.mem.take(mut found.forms)) {
+        found.global_complete = false
+        found.scanned_global_directories = []
+        found.scanned_unscoped_global = false
+    }
+    found.forms = forms
+    found
+}
+
+/// The workspace sweep alone, for a caller that reads the session's questions apart.
+pub fn global_forms_only_snapshot(b: cn.client.Backend, mut saved: ScanState) -> FormsSnapshot needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    merge_global(b, [], mut saved, GLOBAL_FORMS_MS)
+}
+
+pub fn forms_snapshot_within(b: cn.client.Backend, mut saved: ScanState, session_ms: u64, global_ms: u64) -> Option<FormsSnapshot> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let .Ok(own) = try session_forms(b, session_ms) else { return .None }
+    .Some(merge_global(b, own, mut saved, global_ms))
+}
+
+pub fn forms_snapshot(b: cn.client.Backend, mut saved: ScanState) -> Option<FormsSnapshot> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    forms_snapshot_within(b, mut saved, CONTROL_READ_MS, GLOBAL_FORMS_MS)
+}
+
+/// The global forms of one location, through `pending-requests` when `/form` shows none for a
+/// workspace location. `.None` when neither read covers it.
+fn location_forms(b: cn.client.Backend, location: FormLocation, include_others: bool, deadline: u64) -> Option<FormsSnapshot> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let only: Vec<str> = [location.directory.clone()]
+    // A targeted read leaves the workspace sweep where it was.
+    let apart = ScanState {}
+    let .Read(found) = sweep_pending(b, only.view_of(), true, mut apart, deadline) else { return .None }
+    let covered = found.global_complete
+    for d in found.scanned_global_directories {
+        if cn.client.apis.same_path(d, location.directory) { covered = true }
+    }
+    if !include_others && !covered { return .None }
+    .Some(found)
+}
+
+fn in_workspace(location: Option<FormLocation>) -> bool {
+    if location is .Some(l) { l.workspace_id.is_some() } else { false }
+}
+
+/// The questions a write to `owner` must still find.
+pub fn pending_forms(b: cn.client.Backend, owner: FormOwner) -> Vec<Form> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } fails { cn.client.Error } {
+    let location = match owner {
+        .Session => return forms(read_within(b, "session/${b.session}/form", CONTROL_READ_MS)?, b.session)?,
+        .OtherSession(session) => {
+            if !cn.client.apis.valid_id(session) { fail cn.client.invalid("invalid session id") }
+            return forms(read_within(b, "session/$session/form", CONTROL_READ_MS)?, session)?
+        },
+        .Global(location) => location.clone(),
+    }
+    let deadline = deadline_in(CONTROL_READ_MS)
+    let read = try global_forms_at(b, location.clone(), false, deadline)
+    let listed = if read is .Ok(found) { !found.forms.is_empty() || !in_workspace(location.clone()) } else { false }
+    if !listed && location is .Some(l) && l.workspace_id.is_some() && location_forms(b, l, false, deadline) is .Some(found) {
+        let out: Vec<Form> = []
+        for form in move std.mem.take(mut found.forms) {
+            if form.owner == owner { out.push(form) }
+        }
+        return out
+    }
+    match move read {
+        .Ok(found) => std.mem.take(mut found.forms),
+        .Err(e) => fail e,
+    }
+}
+
+/// The session's questions plus those of `owner` alone, without a workspace sweep. `.None` when
+/// the owner could not be read; `.Err` when it left this workspace, which retires only this
+/// occurrence's rows.
+pub fn form_owner_read(b: cn.client.Backend, owner: FormOwner) -> Option<Result<FormsSnapshot, OwnerAbsence>> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let own = session_forms_snapshot(b)?
+    let seen = ids(own.view_of())
+    let out = FormsSnapshot { forms: own }
+    let deadline = deadline_in(CONTROL_READ_MS)
+    match owner {
+        .Session => {},
+        .OtherSession(session) => {
+            if cn.client.apis.valid_id(session) {
+                let r = cn.client.get(b.instance("session/$session/form")).timeout(CONTROL_READ_MS)
+                if (try cn.client.Api.send(b, r)) is .Ok(reply) {
+                    if reply.status == 403 || reply.status == 404 {
+                        let .Some(absence) = absence_of(reply, session) else { return .None }
+                        if absence != .Deleted { return .Some(.Err(absence)) }
+                        out.scanned_other_sessions.push(session.clone())
+                    } else if reply.is_ok() {
+                        if (try { forms(reply.json()?, session)? }) is .Ok(found) {
+                            if session != b.session {
+                                for form in mut found { form.owner = .OtherSession(session.clone()) }
+                            }
+                            if !add_forms(mut out.forms, mut seen, found) { out.scanned_other_sessions.push(session.clone()) }
+                        }
+                    }
+                }
+            }
+            if out.scanned_other_sessions.is_empty() { return .None }
+        },
+        .Global(location) => {
+            let reconciled = false
+            if (try global_forms_at(b, location.clone(), true, deadline)) is .Ok(read)
+                && (!read.forms.is_empty() || !in_workspace(location.clone())) {
+                let truncated = add_forms(mut out.forms, mut seen, std.mem.take(mut read.forms))
+                if read.complete && !truncated {
+                    if location is .Some(l) {
+                        add_directory(mut out.scanned_global_directories, l.directory)
+                    } else {
+                        out.scanned_unscoped_global = true
+                    }
+                    if read.location is .Some(l) { add_directory(mut out.scanned_global_directories, l.directory) }
+                    reconciled = true
+                }
+            }
+            if !reconciled && location is .Some(l) && l.workspace_id.is_some()
+                && location_forms(b, l, true, deadline) is .Some(found) {
+                if !add_forms(mut out.forms, mut seen, std.mem.take(mut found.forms)) {
+                    for d in found.scanned_global_directories {
+                        if cn.client.apis.same_path(d, l.directory) { reconciled = true }
+                        add_directory(mut out.scanned_global_directories, d)
+                    }
+                    if found.global_complete { reconciled = true }
+                }
+            }
+            if !reconciled { return .None }
+        },
+    }
+    .Some(.Ok(out))
+}
+
+pub fn reconcile_form_owner(b: cn.client.Backend, owner: FormOwner) -> Option<FormsSnapshot> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(read) = form_owner_read(b, owner) else { return .None }
+    let .Ok(snapshot) = move read else { return .None }
+    .Some(snapshot)
+}
+
+/// What to show after a failed action: its form owner alone, else everything.
+pub fn reconcile_action(b: cn.client.Backend, action: Action, mut saved: ScanState) -> Option<FormsSnapshot> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    match action {
+        .Answer { owner, .. } => reconcile_form_owner(b, owner),
+        .Cancel { owner, .. } => reconcile_form_owner(b, owner),
+        _ => forms_snapshot(b, mut saved),
+    }
+}

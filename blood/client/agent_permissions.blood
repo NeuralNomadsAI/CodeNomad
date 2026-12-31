@@ -8,13 +8,6 @@ const SINGLE_PAGE_BYTES: u64 = 3 * cn.client.agent_api.DIFF_PAGE_UNITS
 /// Hard wire ceiling of a permission read, and so of one selected patch.
 pub const STREAM_MAX_BYTES: u64 = 134217728
 
-@derive(Copy, Eq, Show)
-pub enum PermissionsError {
-    Invalid,
-    Foreign,
-    UnexpectedDetail,
-}
-
 pub struct PermissionList {
     pub rows: Vec<cn.client.agent_api.Permission> = [],
     /// Omitted requests may still be pending; only the returned rows are confirmed.
@@ -50,7 +43,7 @@ pub fn nonempty(text: str) -> bool {
 
 /// The patch of `metadata.files`, as raw JSON: one file keeps its path, several are joined under
 /// `Index:` lines. Fails on a patch or path that is not sound text.
-pub fn files_patch(files: str) -> Option<(str, Option<str>)> fails { PermissionsError, std.json.Bad } {
+pub fn files_patch(files: str) -> Option<(str, Option<str>)> fails { cn.client.Error, std.json.Bad } {
     if !files.starts_with("[") { return .None }
     let patches: Vec<(str, Option<str>)> = []
     let rows = std.json.Cursor.new(files)
@@ -58,11 +51,11 @@ pub fn files_patch(files: str) -> Option<(str, Option<str>)> fails { Permissions
         if row.kind()? != .Object { continue }
         let patch = member(row, "patch")?
         if !patch.starts_with("\"") { continue }
-        let .Some(text) = json_string(patch) else { fail .Invalid }
+        let .Some(text) = json_string(patch) else { fail cn.client.invalid("invalid pending permissions") }
         if !nonempty(text) { continue }
         let file = member(row, "file")?
         let path: Option<str> = if file.starts_with("\"") {
-            let .Some(name) = json_string(file) else { fail .Invalid }
+            let .Some(name) = json_string(file) else { fail cn.client.invalid("invalid pending permissions") }
             .Some(name)
         } else {
             .None
@@ -99,63 +92,63 @@ fn text_of_raw(raw: [u8]) -> str {
 }
 
 /// The whole body as one JSON value, with nothing after it, ready for a cursor.
-fn document(body: str) -> str fails { PermissionsError } {
+fn document(body: str) -> str fails { cn.client.Error } {
     let parsed = try std.json.Value.parse(body)
-    if parsed is .Err(_) { fail .Invalid }
+    if parsed is .Err(_) { fail cn.client.invalid("invalid pending permissions") }
     body.trim().clone()
 }
 
 /// `{ "data": [rows] }` of one session; a row of another session refuses the whole page.
-pub fn parse_page(body: str, session: str) -> PermissionList fails { PermissionsError } {
+pub fn parse_page(body: str, session: str) -> PermissionList fails { cn.client.Error } {
     let text = document(body)?
     try {
         let root = std.json.Cursor.new(text)
-        if root.kind()? != .Object { fail .Invalid }
+        if root.kind()? != .Object { fail cn.client.invalid("invalid pending permissions") }
         let data = member(root, "data")?
-        if data == "" { fail .Invalid }
+        if data == "" { fail cn.client.invalid("invalid pending permissions") }
         rows_of(data, .Some(session.clone()), .None)?
     } catch {
-        std.json.Bad { .. } => fail .Invalid,
+        std.json.Bad { .. } => fail cn.client.invalid("invalid pending permissions"),
         e => fail e,
     }
 }
 
 /// The permissions of a workspace scan: every session's but `active`, whose queue has its own read
 /// and must not spend these budgets.
-pub fn parse_external(rows: str, active: str) -> PermissionList fails { PermissionsError } {
+pub fn parse_external(rows: str, active: str) -> PermissionList fails { cn.client.Error } {
     let text = document(rows)?
     try { rows_of(text, .None, .Some(active.clone()))? } catch {
-        std.json.Bad { .. } => fail .Invalid,
+        std.json.Bad { .. } => fail cn.client.invalid("invalid pending permissions"),
         e => fail e,
     }
 }
 
 /// `{ "data": row }` of one selected request.
-pub fn parse_detail(body: str, session: str, id: str) -> cn.client.agent_api.Permission fails { PermissionsError } {
+pub fn parse_detail(body: str, session: str, id: str) -> cn.client.agent_api.Permission fails { cn.client.Error } {
     let text = document(body)?
     try {
         let root = std.json.Cursor.new(text)
-        if root.kind()? != .Object { fail .UnexpectedDetail }
+        if root.kind()? != .Object { fail cn.client.invalid("unexpected permission detail") }
         let data = ""
         let fields = root.clone()
         while fields.next_field()? is .Some(f) {
             if data == "" && f.key_str()? == "data" { data = text_of_raw(f.value.raw()?) }
         }
-        if data == "" { fail .UnexpectedDetail }
+        if data == "" { fail cn.client.invalid("unexpected permission detail") }
         let row = row_of(std.json.Cursor.new(data), .Some(session.clone()), false, STREAM_MAX_BYTES)?
         match move row {
             .Entry(permission) if permission.id == id => permission,
-            _ => fail .UnexpectedDetail,
+            _ => fail cn.client.invalid("unexpected permission detail"),
         }
     } catch {
-        std.json.Bad { .. } => fail .Invalid,
+        std.json.Bad { .. } => fail cn.client.invalid("invalid pending permissions"),
         e => fail e,
     }
 }
 
-fn rows_of(data: str, session: Option<str>, skipped: Option<str>) -> PermissionList fails { PermissionsError, std.json.Bad } {
+fn rows_of(data: str, session: Option<str>, skipped: Option<str>) -> PermissionList fails { cn.client.Error, std.json.Bad } {
     let root = std.json.Cursor.new(data)
-    if root.kind()? != .Array { fail .Invalid }
+    if root.kind()? != .Array { fail cn.client.invalid("invalid pending permissions") }
     let out: Vec<cn.client.agent_api.Permission> = []
     let truncated = false
     let seen: Map<str, u64> = Map.new<str, u64>()
@@ -356,7 +349,7 @@ fn first_named(move a: CallId, move b: CallId) -> CallId {
     match a { .Absent => b, _ => a }
 }
 
-fn row_of(row: std.json.Cursor, expected: Option<str>, capped: bool, diff_budget: u64) -> Row fails { PermissionsError, std.json.Bad } {
+fn row_of(row: std.json.Cursor, expected: Option<str>, capped: bool, diff_budget: u64) -> Row fails { cn.client.Error, std.json.Bad } {
     if row.kind()? != .Object { return .Skip }
     let session: Option<str> = .None
     let id: Option<str> = .None
@@ -375,7 +368,7 @@ fn row_of(row: std.json.Cursor, expected: Option<str>, capped: bool, diff_budget
         let key = f.key_str()?
         if key == "sessionID" {
             if expected is .Some(want) {
-                if f.value.kind()? != .Str || f.value.as_str()? != want { fail .Foreign }
+                if f.value.kind()? != .Str || f.value.as_str()? != want { fail cn.client.invalid("foreign permission") }
                 session = .Some(want.clone())
             } else {
                 session = id_of(f.value)?
@@ -409,7 +402,7 @@ fn row_of(row: std.json.Cursor, expected: Option<str>, capped: bool, diff_budget
         }
     }
     let .Some(session_id) = session else {
-        if expected.is_some() { fail .Foreign }
+        if expected.is_some() { fail cn.client.invalid("foreign permission") }
         return .Skip
     }
     let .Some(id_text) = id else { return .Skip }

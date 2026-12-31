@@ -1,2 +1,2 @@
-- `agent_api.Snapshot` has no context usage: `content.Usage` is another area's; its owner reads it from the same session record.
-- `agent_api.same_path` repeats `server_path.rs`'s comparison until `cn.client` has a shared server-path module.
+- `agent_api`'s notification label is not ported: it binds the session through the catalogue (`catalog/binding.rs`), which has not landed.
+- The sweep tests that exhaust a time budget are not ported: the fake server cannot hang.

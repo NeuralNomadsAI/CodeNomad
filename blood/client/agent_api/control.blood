@@ -1,246 +1,144 @@
-/// What a session's controls send, and the checks their replies must pass.
+/// A session's controls: model and agent, permission replies, question answers, interruption.
 namespace cn.client.agent_api
 
-/// A write: address, headers and JSON body.
-@derive(Eq, Show)
-pub struct Call {
-    pub url: str,
-    pub headers: Vec<(str, str)> = [],
-    pub body: str = "",
+fn read_within(b: cn.client.Backend, path: str, ms: u64) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    if ms == 0 { fail .Timeout }
+    cn.client.ask_json(b, cn.client.get(b.instance(path)).timeout(ms))?
 }
 
-/// `{base}workspaces/{workspace}/instance/api/{path}`; `base` ends with a slash.
-pub fn control_url(base: str, workspace: str, path: str) -> str {
-    "${base}workspaces/$workspace/instance/api/$path"
+fn session_read(b: cn.client.Backend, tail: str) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    read_within(b, "session/${b.session}$tail", CONTROL_READ_MS)?
 }
 
-fn confirmed_status(status: u16) -> bool { status >= 200 && status < 300 }
-
-/// A redirect leaves a write unconfirmed like a refusal does.
-pub fn confirm_control(status: u16) fails { ControlError } {
-    if !confirmed_status(status) { fail .Unconfirmed }
+/// A write is confirmed by a 2xx answer only; a redirect leaves it unconfirmed like a refusal.
+fn confirm(b: cn.client.Backend, move r: cn.client.Request) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, r)?
 }
 
-fn post(base: str, workspace: str, path: str, name: str, value: std.json.Value) -> Call {
+fn post(b: cn.client.Backend, tail: str, name: str, value: std.json.Value) -> cn.client.Request {
     let body = std.json.object()
     body.push(name, value)
-    Call { url: control_url(base, workspace, path), body: body.finish().encode() }
+    cn.client.post(b.instance("session/${b.session}$tail")).json(body.finish().encode()).timeout(CONTROL_POST_MS)
 }
 
-pub fn model_call(base: str, workspace: str, session: str, reference: std.json.Value) -> Call {
-    post(base, workspace, "session/$session/model", "model", reference.clone())
+/// The nanosecond clock reading `ms` from now.
+fn deadline_in(ms: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + ms * 1000000 }
+
+fn left_ms(deadline: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if deadline > now { (deadline - now) / 1000000 } else { 0 }
 }
 
-/// The model is offered by the catalogue of the session's directory.
-pub fn offered(catalogue: [Model], reference: std.json.Value) fails { ControlError } {
+fn directory_query(b: cn.client.Backend, route: str, directory: str, ms: u64) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    if ms == 0 { fail .Timeout }
+    cn.client.ask_json(b, cn.client.get(b.instance(route)).query("location[directory]", directory).timeout(ms))?
+}
+
+fn catalogue_within(b: cn.client.Backend, directory: str, ms: u64) -> Option<Vec<Model>> needs { cn.client.Api } {
+    let .Ok(reply) = try directory_query(b, "model", directory, ms) else { return .None }
+    let .Ok(found) = try models(reply, Map.new<str, str>()) else { return .None }
+    .Some(found)
+}
+
+pub fn model_catalog(b: cn.client.Backend, directory: str) -> Option<Vec<Model>> needs { cn.client.Api } {
+    catalogue_within(b, directory, CONTROL_READ_MS)
+}
+
+pub fn read_provider_names(b: cn.client.Backend, directory: str) -> Map<str, str> needs { cn.client.Api } {
+    let .Ok(reply) = try directory_query(b, "provider", directory, CONTROL_READ_MS) else { return Map.new<str, str>() }
+    provider_names(reply)
+}
+
+/// The session's snapshot, and the directory its record names.
+pub fn read_session(b: cn.client.Backend) -> (Snapshot, Option<str>) needs { cn.client.Api } {
+    let .Ok(record) = try session_read(b, "") else { return (session_snapshot(.None, b.session), .None) }
+    (session_snapshot(.Some(record.clone()), b.session), session_directory(record))
+}
+
+fn changed_catalogue() -> cn.client.Error { cn.client.invalid("model catalogue changed") }
+
+/// Switches the session to a model its directory offers, and reads the switch back.
+pub fn apply_model(b: cn.client.Backend, reference: std.json.Value) -> Snapshot needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error } {
+    let deadline = deadline_in(CONTROL_READ_MS)
+    let .Ok(record) = try session_read(b, "") else { fail changed_catalogue() }
+    let .Some(directory) = session_directory(record) else { fail changed_catalogue() }
+    let .Some(catalogue) = catalogue_within(b, directory, left_ms(deadline)) else { fail changed_catalogue() }
+    let offered = false
     for model in catalogue {
-        if same_json(model.reference, reference) { return }
+        if same_json(model.reference, reference) { offered = true }
     }
-    fail .CatalogueChanged
-}
-
-/// The re-read session runs the model that was asked for.
-pub fn model_confirmed(record: std.json.Value, session: str, reference: std.json.Value) -> Snapshot fails { ControlError } {
-    let snapshot = session_snapshot(.Some(record.clone()), session)
+    if !offered { fail changed_catalogue() }
+    confirm(b, post(b, "/model", "model", reference.clone()))?
+    let snapshot = session_snapshot(.Some(session_read(b, "")?), b.session)
     if snapshot.current is .Some(model) && same_json(model, reference) { return snapshot }
-    fail .ModelUnconfirmed
+    fail cn.client.invalid("model change is unconfirmed")
 }
 
-pub fn valid_agent(agent: str) fails { ControlError } {
-    if agent.trim().is_empty() || agent.len() > 256 { fail .InvalidAgent }
-}
+/// An agent of the session directory's catalogue.
+pub struct AgentChoice { pub id: str, pub name: str, pub primary: bool }
 
-pub struct AgentChoice { pub id: str, pub primary: bool }
+/// The id a session's `agent` stands for: an id, else the only agent of that name.
+fn agent_id(catalogue: [AgentChoice], value: str) -> str {
+    let named: Vec<str> = []
+    for entry in catalogue {
+        if entry.id == value { return value.clone() }
+        if entry.name == value { named.push(entry.id.clone()) }
+    }
+    if named.len() == 1 { named[0].clone() } else { value.clone() }
+}
 
 /// A subagent session takes any agent; a root one a primary agent, or the one it already has.
-pub fn agent_offered(catalogue: [AgentChoice], agent: str, is_child: bool, current: Option<str>) fails { ControlError } {
+/// `load` reads the agents of the session's directory.
+pub fn apply_agent(b: cn.client.Backend, agent: str, load: str -> Option<Vec<AgentChoice>>) -> Snapshot needs { cn.client.Api } fails { cn.client.Error } {
+    if agent.trim().is_empty() || agent.len() > 256 { fail cn.client.invalid("invalid agent selection") }
+    let changed = cn.client.invalid("agent catalogue changed")
+    let .Ok(record) = try session_read(b, "") else { fail changed }
+    let .Some(directory) = session_directory(record) else { fail changed }
+    let is_child = cn.client.value.present(record, "data.parentID")
+    let .Some(catalogue) = load(directory) else { fail changed }
+    let current: Option<str> = if cn.client.str_at(record, "data.agent") is .Some(value) {
+        .Some(agent_id(catalogue.view_of(), value.to_owned()))
+    } else {
+        .None
+    }
+    let allowed = false
     for entry in catalogue {
-        if entry.id == agent && (is_child || entry.primary || current == .Some(entry.id.clone())) { return }
+        if entry.id == agent && (is_child || entry.primary || current == .Some(entry.id.clone())) { allowed = true }
     }
-    fail .AgentCatalogueChanged
+    if !allowed { fail changed }
+    confirm(b, post(b, "/agent", "agent", .Str(agent.clone())))?
+    let fresh = session_read(b, "")?
+    if !cn.client.is_at(fresh, "data.agent", agent) { fail cn.client.invalid("agent change is unconfirmed") }
+    session_snapshot(.Some(fresh), b.session)
 }
 
-pub fn agent_call(base: str, workspace: str, session: str, agent: str) -> Call {
-    post(base, workspace, "session/$session/agent", "agent", .Str(agent.clone()))
+/// The permissions a relay answered, marked with the review protocol it speaks.
+fn permission_get(b: cn.client.Backend, path: str, summary: bool, ms: u64) -> cn.client.Reply needs { cn.client.Api } fails { cn.client.Error } {
+    if ms == 0 { fail .Timeout }
+    let r = cn.client.get(b.instance(path)).timeout(ms).max(cn.client.agent_permissions.STREAM_MAX_BYTES)
+    let sent = if summary { r.header("x-codenomad-permission-diff", "summary-v1") } else { r }
+    cn.client.Api.send(b, sent)?
 }
 
-pub fn agent_confirmed(record: std.json.Value, session: str, agent: str) -> Snapshot fails { ControlError } {
-    let .Some(row) = record.get_view("data") else { fail .AgentUnconfirmed }
-    if cn.client.apis.text_of(row, "agent") != .Some(agent.clone()) { fail .AgentUnconfirmed }
-    session_snapshot(.Some(record.clone()), session)
-}
-
-/// OpenCode reads `resume` from the query only; without it a message steered before the stop stays
-/// in the inbox until the next send.
-pub fn interrupt_call(base: str, workspace: str, session: str) -> Call {
-    Call { url: control_url(base, workspace, "session/$session/interrupt?resume=true"), body: "{}" }
-}
-
-/// One answer to a permission request. `session` is the request's own when another asked.
-pub struct Reply {
-    pub id: str,
-    pub decision: str,
-    pub message: str = "",
-    /// What the user saw; a denial needs none.
-    pub expected: Option<PermissionReview> = .None,
-    pub session: str,
-}
-
-fn guarded_diff(diff: Option<PermissionDiff>) -> bool {
-    if diff is .Some(d) { d is .Deferred | .Unavailable } else { false }
-}
-
-fn guarded_detail(detail: Option<cn.client.agent_permissions.PermissionReviewDetail>) -> bool {
-    if detail is .Some(d) { d is .Deferred | .Unavailable } else { false }
-}
-
-/// Refuses a reply before anything is read or sent.
-pub fn check_reply(reply: Reply) fails { ControlError } {
-    let decision = reply.decision.clone()
-    if !(decision == "once" || decision == "always" || decision == "reject") || !cn.client.apis.valid_id(reply.id)
-        || !cn.client.apis.valid_id(reply.session) || utf16_len(reply.message) > 4096 {
-        fail .InvalidReply
-    }
-    if decision == "reject" { return }
-    let .Some(expected) = reply.expected else { fail .InvalidReply }
-    if decision == "always" && !expected.save.view_of().any({ s => !s.trim().is_empty() }) { fail .InvalidReply }
-    if guarded_diff(expected.diff.clone()) || guarded_detail(expected.detail.clone()) { fail .InvalidReply }
-    if expected.detail.is_some() && !expected.review_v2 { fail .ReviewUnsupported }
-}
-
-fn utf16_len(text: str) -> u64 {
-    let n: u64 = 0
-    for c in text.chars() {
-        let code: u32 = c
-        n += if code >= 0x10000 { 2 } else { 1 }
-    }
-    n
-}
-
-/// Checks an approval against the pending queue; true when the request's detail must be read too:
-/// its patch or projection is deferred, or the relay predates review v2.
-pub fn check_pending(reply: Reply, pending: [Permission]) -> bool fails { ControlError } {
-    let .Some(expected) = reply.expected else { fail .InvalidReply }
-    for permission in pending {
-        if permission.id != reply.id { continue }
-        if !permission.supported || permission.target_session(reply.session) != reply.session { fail .InvalidReply }
-        if expected.detail.is_some() && !permission.review_v2 { fail .ReviewUnsupported }
-        let deferred_diff = if permission.diff is .Some(d) { d is .Deferred } else { false }
-        let deferred_detail = if permission.detail is .Some(d) { d is .Deferred } else { false }
-        return deferred_diff || deferred_detail || expected.detail.is_some() || !permission.review_v2
-    }
-    fail .NotPending
-}
-
-/// The request's current content, pending row or detail, still reads as the user saw it.
-pub fn check_current(reply: Reply, current: Permission) fails { ControlError } {
-    let .Some(expected) = reply.expected else { fail .InvalidReply }
-    if !current.supported || current.target_session(reply.session) != reply.session { fail .InvalidReply }
-    if reply.decision == "always" && !current.can_save { fail .ReviewChanged }
-    if (expected.detail.is_some() || current.detail.is_some()) && !(expected.review_v2 && current.review_v2) {
-        fail .ReviewUnsupported
-    }
-    if expected.review_v2 && !current.review_v2 { fail .ProtocolChanged }
-    if current.action != expected.action || current.resources != expected.resources || current.save != expected.save
-        || current.diff != expected.diff || current.detail != expected.detail {
-        fail .ReviewChanged
-    }
-}
-
-/// The reply itself. An approval carries the proof of what was reviewed, in the protocol the
-/// current request speaks (`review_v2`); a denial needs only the relay's pending-request check.
-pub fn reply_call(base: str, workspace: str, reply: Reply, review_v2: bool) -> Call fails { ControlError } {
-    let body = std.json.object()
-    body.push("decision", .Str(reply.decision.clone()))
-    body.push("message", .Str(reply.message.clone()))
-    let headers: Vec<(str, str)> = []
-    if reply.decision == "reject" {
-        headers.push(("x-codenomad-permission-review", "v1"))
-    } else if reply.expected is .Some(expected) {
-        let patch = diff_fingerprint(expected.diff.clone())?
-        if review_v2 {
-            let proof = cn.client.agent_permissions.review_proof_v2(reply.session, reply.id, expected.action,
-                expected.resources.view_of(), expected.save.view_of(), patch, expected.detail.clone())
-            let .Some(digest) = proof else { fail .ReviewUnavailable }
-            headers.push(("x-codenomad-permission-review", cn.client.agent_permissions.REVIEW_V2_HEADER))
-            headers.push(("x-codenomad-permission-diff", digest.clone()))
-        } else {
-            let bound = "${reply.session}\0${reply.id}\0$patch"
-            headers.push(("x-codenomad-permission-review", "v1"))
-            headers.push(("x-codenomad-permission-diff", std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(bound).view_of()))))
-        }
-    }
-    Call {
-        url: control_url(base, workspace, "session/${reply.session}/permission/${reply.id}/reply"),
-        headers,
-        body: body.finish().encode(),
-    }
-}
-
-/// Whether a permission response's `x-codenomad-permission-review` values name review v2.
-pub fn speaks_review_v2(values: [str]) -> bool {
+fn review_v2(reply: cn.client.Reply) -> bool {
+    let values = reply.headers.get_all("x-codenomad-permission-review")
     values.len() == 1 && values[0] == cn.client.agent_permissions.REVIEW_V2_HEADER
 }
 
-fn form_session(owner: FormOwner, current: str) -> str fails { ControlError } {
-    let session = owner.session_id(current)
-    if !cn.client.apis.valid_id(session) { fail .InvalidSessionId }
-    session
+fn permission_list(move reply: cn.client.Reply, session: str) -> cn.client.agent_permissions.PermissionList fails { cn.client.Error } {
+    let v2 = review_v2(reply)
+    let list = cn.client.agent_permissions.parse_page(reply.text()?, session)?
+    for row in mut list.rows { row.review_v2 = v2 }
+    list
 }
 
-fn form_headers(owner: FormOwner) -> Vec<(str, str)> {
-    if owner is .Global(location) && location is .Some(l) { return l.request_headers() }
-    []
+fn permissions_within(b: cn.client.Backend, session: str, ms: u64) -> cn.client.agent_permissions.PermissionList needs { cn.client.Api } fails { cn.client.Error } {
+    permission_list(permission_get(b, "session/$session/permission", true, ms)?.ok()?, session)?
 }
 
-/// The question the user answered is still pending, unchanged.
-pub fn check_answer(pending: [Form], id: str, fields: [std.json.Value], kind: Option<FormKind>) fails { ControlError } {
-    for form in pending {
-        if form.id != id || form.kind != kind || form.fields.len() != fields.len() { continue }
-        let same = true
-        for i in 0..fields.len() {
-            if !same_json(form.fields[i], fields[i]) { same = false }
-        }
-        if same { return }
-    }
-    fail .QuestionChanged
-}
-
-pub fn answer_call(base: str, workspace: str, current: str, id: str, answer: std.json.Value, owner: FormOwner) -> Call fails { ControlError } {
-    let session = form_session(owner, current)?
-    let call = post(base, workspace, "session/$session/form/$id/reply", "answer", answer.clone())
-    call.headers = form_headers(owner)
-    call
-}
-
-pub fn check_cancel(pending: [Form], id: str) fails { ControlError } {
-    for form in pending {
-        if form.id == id { return }
-    }
-    fail .QuestionGone
-}
-
-/// A `DELETE` of one pending form.
-pub fn cancel_call(base: str, workspace: str, current: str, id: str, owner: FormOwner) -> Call fails { ControlError } {
-    let session = form_session(owner, current)?
-    Call { url: control_url(base, workspace, "session/$session/form/$id"), headers: form_headers(owner) }
-}
-
-@derive(Eq, Show)
-pub enum FormReplyOutcome {
-    Ok,
-    ValidationRejected(Option<str>),
-    Failed,
-}
-
-/// What an answer's status and body say: a 400 or 422 carries the server's words.
-pub fn form_reply_outcome(status: u16, body: [u8]) -> FormReplyOutcome {
-    if confirmed_status(status) { return .Ok }
-    if status != 400 && status != 422 { return .Failed }
-    let kept = if body.len() > 16384 { 16384 } else { body.len() }
-    let text = std.text.from_utf8_lossy(body[0..kept])
-    let words = text.trim().clone()
-    .ValidationRejected(if words.is_empty() { .None } else { .Some(words) })
+pub fn permissions_snapshot(b: cn.client.Backend) -> Option<cn.client.agent_permissions.PermissionList> needs { cn.client.Api } {
+    let .Ok(list) = try permissions_within(b, b.session, CONTROL_READ_MS) else { return .None }
+    .Some(list)
 }
 
 /// Why a session's owner no longer lists it: deleted for good, or only gone from this workspace.
@@ -270,14 +168,273 @@ pub fn owner_absence(status: u16, body: std.json.Value, session: str) -> Option<
     .None
 }
 
-/// Whether a session can raise a notification: scheduled runs never do.
-pub fn notifiable(session: str) -> bool {
-    cn.client.apis.valid_id(session) && !session.starts_with("ses_cn_schedule_")
+fn absence_of(reply: cn.client.Reply, session: str) -> Option<OwnerAbsence> {
+    if reply.body.len() > 4096 { return .None }
+    let .Ok(body) = try reply.json() else { return .None }
+    owner_absence(reply.status, body, session)
+}
+
+/// Only a successful list or a matching native deletion proves absence across occurrences; a
+/// local departure (`Err`) can retire this occurrence's rows only.
+pub fn permission_owner_read(b: cn.client.Backend, session: str) -> Option<Result<cn.client.agent_permissions.PermissionList, OwnerAbsence>> needs { cn.client.Api } {
+    if !cn.client.apis.valid_id(session) { return .None }
+    let .Ok(reply) = try permission_get(b, "session/$session/permission", true, CONTROL_READ_MS) else { return .None }
+    if reply.status == 403 || reply.status == 404 {
+        let .Some(absence) = absence_of(reply, session) else { return .None }
+        if absence == .Deleted { return .Some(.Ok(cn.client.agent_permissions.PermissionList {})) }
+        return .Some(.Err(absence))
+    }
+    if !reply.is_ok() { return .None }
+    let .Ok(list) = try permission_list(move reply, session) else { return .None }
+    .Some(.Ok(list))
+}
+
+pub fn permissions_snapshot_for(b: cn.client.Backend, session: str) -> Option<cn.client.agent_permissions.PermissionList> needs { cn.client.Api } {
+    let .Some(read) = permission_owner_read(b, session) else { return .None }
+    match move read {
+        .Ok(list) => .Some(list),
+        .Err(_) => .Some(cn.client.agent_permissions.PermissionList {}),
+    }
+}
+
+/// One selected request with its full patch and review projection.
+pub fn permission_detail(b: cn.client.Backend, session: str, id: str) -> Permission needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(id) || !cn.client.apis.valid_id(session) { fail cn.client.invalid("invalid permission id") }
+    let reply = permission_get(b, "session/$session/permission/$id", false, CONTROL_READ_MS)?.ok()?
+    let v2 = review_v2(reply)
+    let permission = cn.client.agent_permissions.parse_detail(reply.text()?, session, id)?
+    permission.review_v2 = v2
+    permission
+}
+
+/// One answer to a permission request. `session` is the request's own when another asked.
+pub struct PermissionReply {
+    pub id: str,
+    pub decision: str,
+    pub message: str = "",
+    /// What the user saw; a denial needs none.
+    pub expected: Option<PermissionReview> = .None,
+    pub session: str,
+}
+
+fn invalid_reply() -> cn.client.Error { cn.client.invalid("invalid permission reply") }
+fn unsupported() -> cn.client.Error { cn.client.invalid("permission review protocol unsupported") }
+fn changed_review() -> cn.client.Error { cn.client.invalid("permission review changed") }
+
+fn utf16_len(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() {
+        let code: u32 = c
+        n += if code >= 0x10000 { 2 } else { 1 }
+    }
+    n
+}
+
+/// Refuses a reply before anything is read or sent.
+pub fn check_reply(reply: PermissionReply) fails { cn.client.Error } {
+    let decision = reply.decision.clone()
+    if !(decision == "once" || decision == "always" || decision == "reject") || !cn.client.apis.valid_id(reply.id)
+        || !cn.client.apis.valid_id(reply.session) || utf16_len(reply.message) > 4096 {
+        fail invalid_reply()
+    }
+    if decision == "reject" { return }
+    let .Some(expected) = reply.expected else { fail invalid_reply() }
+    if decision == "always" && !expected.save.view_of().any({ s => !s.trim().is_empty() }) { fail invalid_reply() }
+    if expected.diff is .Some(diff) && diff is .Deferred | .Unavailable { fail invalid_reply() }
+    if expected.detail is .Some(detail) && detail is .Deferred | .Unavailable { fail invalid_reply() }
+    if expected.detail.is_some() && !expected.review_v2 { fail unsupported() }
+}
+
+/// Checks an approval against the pending queue; true when the request's detail must be read too:
+/// its patch or projection is deferred, or the relay predates review v2.
+pub fn check_pending(reply: PermissionReply, pending: [Permission]) -> bool fails { cn.client.Error } {
+    let .Some(expected) = reply.expected else { fail invalid_reply() }
+    for permission in pending {
+        if permission.id != reply.id { continue }
+        if !permission.supported || permission.target_session(reply.session) != reply.session { fail invalid_reply() }
+        if expected.detail.is_some() && !permission.review_v2 { fail unsupported() }
+        let deferred_diff = if permission.diff is .Some(d) { d is .Deferred } else { false }
+        let deferred_detail = if permission.detail is .Some(d) { d is .Deferred } else { false }
+        return deferred_diff || deferred_detail || expected.detail.is_some() || !permission.review_v2
+    }
+    fail cn.client.invalid("permission is no longer pending")
+}
+
+/// The request's current content, pending row or detail, still reads as the user saw it.
+pub fn check_current(reply: PermissionReply, current: Permission) fails { cn.client.Error } {
+    let .Some(expected) = reply.expected else { fail invalid_reply() }
+    if !current.supported || current.target_session(reply.session) != reply.session { fail invalid_reply() }
+    if reply.decision == "always" && !current.can_save { fail changed_review() }
+    if (expected.detail.is_some() || current.detail.is_some()) && !(expected.review_v2 && current.review_v2) {
+        fail unsupported()
+    }
+    if expected.review_v2 && !current.review_v2 { fail cn.client.invalid("permission review protocol changed") }
+    if current.action != expected.action || current.resources != expected.resources || current.save != expected.save
+        || current.diff != expected.diff || current.detail != expected.detail {
+        fail changed_review()
+    }
+}
+
+/// The reply itself. An approval carries the proof of what was reviewed, in the protocol the
+/// current request speaks (`review_v2`); a denial needs only the relay's pending-request check.
+pub fn reply_request(b: cn.client.Backend, reply: PermissionReply, review_v2: bool) -> cn.client.Request fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("decision", .Str(reply.decision.clone()))
+    body.push("message", .Str(reply.message.clone()))
+    let headers: Vec<(str, str)> = []
+    if reply.decision == "reject" {
+        headers.push(("x-codenomad-permission-review", "v1"))
+    } else if reply.expected is .Some(expected) {
+        let patch = diff_fingerprint(expected.diff.clone())?
+        if review_v2 {
+            let proof = cn.client.agent_permissions.review_proof_v2(reply.session, reply.id, expected.action,
+                expected.resources.view_of(), expected.save.view_of(), patch, expected.detail.clone())
+            let .Some(digest) = proof else { fail cn.client.invalid("permission review unavailable") }
+            headers.push(("x-codenomad-permission-review", cn.client.agent_permissions.REVIEW_V2_HEADER))
+            headers.push(("x-codenomad-permission-diff", digest.clone()))
+        } else {
+            let bound = "${reply.session}\0${reply.id}\0$patch"
+            headers.push(("x-codenomad-permission-review", "v1"))
+            headers.push(("x-codenomad-permission-diff", std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(bound).view_of()))))
+        }
+    }
+    let r = cn.client.post(b.instance("session/${reply.session}/permission/${reply.id}/reply"))
+        .json(body.finish().encode()).timeout(CONTROL_WRITE_MS)
+    r.headers = headers
+    r
+}
+
+/// Re-reads the request before an approval, then posts the reply once.
+pub fn reply_permission(b: cn.client.Backend, reply: PermissionReply) needs { cn.client.Api } fails { cn.client.Error } {
+    check_reply(reply)?
+    let v2 = false
+    if reply.decision != "reject" {
+        let pending = permissions_within(b, reply.session, CONTROL_READ_MS)?
+        if check_pending(reply, pending.rows.view_of())? {
+            let detail = permission_detail(b, reply.session, reply.id)?
+            check_current(reply, detail)?
+            v2 = detail.review_v2
+        } else {
+            for row in pending.rows {
+                if row.id != reply.id { continue }
+                check_current(reply, row)?
+                v2 = row.review_v2
+                break
+            }
+        }
+    }
+    confirm(b, reply_request(b, reply, v2)?)?
+}
+
+fn form_session(b: cn.client.Backend, owner: FormOwner) -> str fails { cn.client.Error } {
+    let session = owner.session_id(b.session)
+    if !cn.client.apis.valid_id(session) { fail cn.client.invalid("invalid session id") }
+    session
+}
+
+fn located(move r: cn.client.Request, owner: FormOwner) -> cn.client.Request {
+    if owner is .Global(location) && location is .Some(l) { r.headers = l.request_headers() }
+    r
+}
+
+/// The question the user answered is still pending, unchanged.
+pub fn check_answer(pending: [Form], id: str, fields: [std.json.Value], kind: Option<FormKind>) fails { cn.client.Error } {
+    for form in pending {
+        if form.id != id || form.kind != kind || form.fields.len() != fields.len() { continue }
+        let same = true
+        for i in 0..fields.len() {
+            if !same_json(form.fields[i], fields[i]) { same = false }
+        }
+        if same { return }
+    }
+    fail cn.client.invalid("question changed")
+}
+
+pub fn answer_request(b: cn.client.Backend, id: str, answer: std.json.Value, owner: FormOwner) -> cn.client.Request fails { cn.client.Error } {
+    let session = form_session(b, owner)?
+    let body = std.json.object()
+    body.push("answer", answer.clone())
+    located(cn.client.post(b.instance("session/$session/form/$id/reply")).json(body.finish().encode()).timeout(CONTROL_WRITE_MS), owner)
+}
+
+pub fn cancel_request(b: cn.client.Backend, id: str, owner: FormOwner) -> cn.client.Request fails { cn.client.Error } {
+    let session = form_session(b, owner)?
+    located(cn.client.delete(b.instance("session/$session/form/$id")).timeout(CONTROL_WRITE_MS), owner)
+}
+
+@derive(Eq, Show)
+pub enum FormReplyOutcome {
+    Ok,
+    ValidationRejected(Option<str>),
+    Failed,
+}
+
+/// What an answer's status and body say: a 400 or 422 carries the server's words.
+pub fn form_reply_outcome(status: u16, body: [u8]) -> FormReplyOutcome {
+    if status >= 200 && status < 300 { return .Ok }
+    if status != 400 && status != 422 { return .Failed }
+    let kept = if body.len() > 16384 { 16384 } else { body.len() }
+    let text = std.text.from_utf8_lossy(body[0..kept])
+    let words = text.trim().clone()
+    .ValidationRejected(if words.is_empty() { .None } else { .Some(words) })
+}
+
+pub enum Action {
+    Model(std.json.Value),
+    Agent(str),
+    AgentModel { agent: str, reference: std.json.Value },
+    Permission(PermissionReply),
+    Answer { id: str, answer: std.json.Value, fields: Vec<std.json.Value>, owner: FormOwner, kind: Option<FormKind> },
+    Cancel { id: str, owner: FormOwner },
+}
+
+pub fn agent_action(b: cn.client.Backend, action: Action, load: str -> Option<Vec<AgentChoice>>) needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } fails { cn.client.Error } {
+    match action {
+        .Model(reference) => { let _ = apply_model(b, reference)? },
+        .Agent(agent) => { let _ = apply_agent(b, agent, load)? },
+        .AgentModel { agent, reference } => {
+            let _ = apply_agent(b, agent, load)?
+            let _ = apply_model(b, reference)?
+        },
+        .Permission(reply) => reply_permission(b, reply)?,
+        .Answer { id, answer, fields, owner, kind } => {
+            check_answer(pending_forms(b, owner)?.view_of(), id, fields.view_of(), kind)?
+            confirm(b, answer_request(b, id, answer, owner)?)?
+        },
+        .Cancel { id, owner } => {
+            let pending = pending_forms(b, owner)?
+            let found = false
+            for form in pending {
+                if form.id == id { found = true }
+            }
+            if !found { fail cn.client.invalid("question is no longer pending") }
+            confirm(b, cancel_request(b, id, owner)?)?
+        },
+    }
+}
+
+/// An answer keeps a validation refusal's words; other actions only succeed or fail.
+pub fn agent_form_action(b: cn.client.Backend, action: Action, load: str -> Option<Vec<AgentChoice>>) -> FormReplyOutcome needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    if action is .Answer { id, answer, fields, owner, kind } {
+        let .Ok(pending) = try pending_forms(b, owner) else { return .Failed }
+        if (try check_answer(pending.view_of(), id, fields.view_of(), kind)) is .Err(_) { return .Failed }
+        let .Ok(request) = try answer_request(b, id, answer, owner) else { return .Failed }
+        let .Ok(reply) = try cn.client.Api.send(b, request) else { return .Failed }
+        return form_reply_outcome(reply.status, reply.body.view_of())
+    }
+    if (try agent_action(b, action, load)) is .Ok(_) { .Ok } else { .Failed }
+}
+
+/// OpenCode reads `resume` from the query only; without it a message steered before the stop stays
+/// in the inbox until the next send.
+pub fn interrupt(b: cn.client.Backend) needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.post(b.instance("session/${b.session}/interrupt?resume=true")).json("{}").timeout(CONTROL_POST_MS)
+    confirm(b, r)?
 }
 
 /// The title of a notification: the session's, else its id, at most 256 characters.
-pub fn notification_title(title: str, session: str) -> str {
-    let trimmed = title.trim().clone()
+fn notification_title(title: Option<str>, session: str) -> str {
+    let trimmed = if title is .Some(t) { t.trim().clone() } else { "" }
     let full = if trimmed.is_empty() { session.clone() } else { trimmed }
     let out = ""
     let n: u64 = 0
@@ -289,16 +446,54 @@ pub fn notification_title(title: str, session: str) -> str {
     out
 }
 
-/// Whether `active` (the `session/active` reply for `directory`) and the record read after it both
-/// say the session is idle: the relay can omit a member it could not scope from the list.
-pub fn inactive(active: std.json.Value, record: std.json.Value, session: str, directory: str) -> bool {
+/// Whether the active list for `directory` and the record read after it both say the session is
+/// idle: the relay can omit a member it could not scope from the list.
+fn inactive_within(b: cn.client.Backend, directory: str, ms: u64) -> bool needs { cn.client.Api, std.sys.Clock } {
+    if !cn.client.apis.absolute(directory) || ms == 0 { return false }
+    let deadline = deadline_in(ms)
+    let r = cn.client.get(b.instance("session/active")).query("directory", directory).timeout(ms)
+    let .Ok(active) = try cn.client.ask_json(b, r) else { return false }
     let .Some(running) = active.get_view("data") else { return false }
-    if !running.is_object() || running.get_view(session).is_some() { return false }
-    let .Some(current) = root_directory(record, session) else { return false }
-    if !same_path(current, directory) { return false }
-    let .Some(row) = record.get_view("data") else { return false }
-    let .Some(time) = row.get_view("time") else { return false }
-    let .Some(busy) = cn.client.apis.num_of(time, "busy") else { return false }
-    let .Some(idle) = cn.client.apis.num_of(time, "idle") else { return false }
+    if !running.is_object() || running.get_view(b.session).is_some() { return false }
+    let .Ok(record) = try read_within(b, "session/${b.session}", left_ms(deadline)) else { return false }
+    let .Some(current) = root_directory(record, b.session) else { return false }
+    if !cn.client.apis.same_path(current, directory) { return false }
+    let .Some(busy) = cn.client.u64_at(record, "data.time.busy") else { return false }
+    let .Some(idle) = cn.client.u64_at(record, "data.time.idle") else { return false }
     busy <= idle
+}
+
+pub fn session_inactive_at(b: cn.client.Backend, directory: str) -> bool needs { cn.client.Api, std.sys.Clock } {
+    inactive_within(b, directory, CONTROL_READ_MS)
+}
+
+/// The notification's title when what it would announce still holds: a pending question
+/// (`(true, id)`) or permission (`(false, id)`), else an idle session. Scheduled runs never notify.
+pub fn notification_session(b: cn.client.Backend, pending: Option<(bool, str)>) -> Option<str> needs { cn.client.Api, std.sys.Clock } {
+    if !cn.client.apis.valid_id(b.session) || b.session.starts_with("ses_cn_schedule_") { return .None }
+    let deadline = deadline_in(CONTROL_READ_MS)
+    let .Ok(record) = try session_read(b, "") else { return .None }
+    let .Some(directory) = root_directory(record, b.session) else { return .None }
+    let present = if pending is .Some(what) {
+        let id = what.1.clone()
+        let found = false
+        if what.0 {
+            let .Ok(reply) = try read_within(b, "session/${b.session}/form", left_ms(deadline)) else { return .None }
+            let .Ok(asked) = try forms(reply, b.session) else { return .None }
+            for form in asked {
+                if form.id == id { found = true }
+            }
+        } else {
+            let .Ok(list) = try permissions_within(b, b.session, left_ms(deadline)) else { return .None }
+            for permission in list.rows {
+                if permission.id == id { found = true }
+            }
+        }
+        found
+    } else {
+        inactive_within(b, directory, left_ms(deadline))
+    }
+    if !present { return .None }
+    let title: Option<str> = if cn.client.str_at(record, "data.title") is .Some(t) { .Some(t.to_owned()) } else { .None }
+    .Some(notification_title(title, b.session))
 }

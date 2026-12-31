@@ -1,0 +1,542 @@
+/// The sweep of a workspace's pending questions and permissions through `pending-requests`.
+namespace cn.client.agent_api
+
+const BATCH_DIRS: u64 = 16
+const QUERY_BYTES: u64 = 6000
+const SPLIT_REQUESTS: u64 = 32
+const SINGLETON_FAILURES: u64 = 4
+const CONCURRENCY: u64 = 4
+
+/// Where the next sweep of a workspace resumes. The caller keeps one per workspace.
+pub struct ScanState {
+    pub cursor: u64 = 0,
+    /// Parts of batches too slow or too large to read, not read yet.
+    pub pending_splits: Vec<Vec<str>> = [],
+    /// The batch size the server is known to answer.
+    pub max_batch_size: Option<u64> = .None,
+}
+
+pub enum Sweep {
+    Read(FormsSnapshot),
+    /// The server has no `pending-requests`.
+    Unsupported,
+    Failed,
+}
+
+/// Groups of at most `max` (16) directories whose worst-case query stays short.
+pub fn split_batches(directories: [str], max: Option<u64>) -> Vec<Vec<str>> {
+    let limit = std.num.min<u64>(std.num.max<u64>(max ?? BATCH_DIRS, 1), BATCH_DIRS)
+    let batches: Vec<Vec<str>> = []
+    let current: Vec<str> = []
+    let bytes: u64 = 0
+    for directory in directories {
+        // `directories=`, every byte percent-encoded, then `&`.
+        let encoded = 13 + directory.len() * 3
+        if !current.is_empty() && (current.len() >= limit || bytes + encoded > QUERY_BYTES) {
+            batches.push(std.mem.take(mut current))
+            bytes = 0
+        }
+        current.push(directory.clone())
+        bytes += encoded
+    }
+    if !current.is_empty() { batches.push(current) }
+    batches
+}
+
+/// One batch still to read: its place in the sweep's order, and whether it is part of a split.
+struct Work { at: u64, directories: Vec<str>, split: bool }
+
+enum Answer {
+    Entries(std.json.Value),
+    Unsupported,
+    /// `server`: the server ran out of time itself.
+    Failed { timed_out: bool, server: bool },
+}
+
+fn failed(timed_out: bool) -> Answer { .Failed { timed_out, server: false } }
+
+fn fetch(b: cn.client.Backend, directories: [str], deadline: u64) -> Answer needs { cn.client.Api, std.sys.Clock } {
+    let ms = left_ms(deadline)
+    if ms == 0 { return failed(true) }
+    let r = cn.client.get(b.api("pending-requests")).timeout(ms).max(4 * 1024 * 1024)
+    for directory in directories { r = r.query("directories", directory) }
+    let reply = match try cn.client.Api.send(b, r) {
+        .Ok(reply) => reply,
+        .Err(e) => return failed(e == .Timeout || left_ms(deadline) == 0),
+    }
+    if reply.status == 404 || reply.status == 405 || reply.status == 501 { return .Unsupported }
+    if reply.status == 503 {
+        let timed_out = reply.body.len() <= 4096
+            && if (try reply.json()) is .Ok(body) { cn.client.apis.text_of(body, "code") == .Some("timeout") } else { false }
+        return .Failed { timed_out, server: timed_out }
+    }
+    if !reply.is_ok() { return failed(false) }
+    let .Ok(body) = try reply.json() else { return failed(left_ms(deadline) == 0) }
+    let supported = cn.client.apis.flag_of(body, "supported")
+    if supported == .Some(false) { return .Unsupported }
+    if supported != .Some(true) { return failed(false) }
+    if body.get_view("directories") is .Some(entries) && entries.is_array() { return .Entries(entries.to_owned()) }
+    failed(false)
+}
+
+fn fetch_wave(b: cn.client.Backend, wave: [Work], deadline: u64) -> Vec<Answer> needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    std.tasks.par_map(wave, { work => fetch(b, work.directories.view_of(), deadline) })
+}
+
+/// What the answered batches said.
+struct Gathered {
+    forms: Vec<Form>,
+    seen: Set<str>,
+    permissions: Vec<Permission>,
+    seen_permissions: Set<str>,
+    permissions_truncated: bool,
+    scanned: Vec<str>,
+    attempted: Vec<str>,
+    external: Vec<(str, str)>,
+    any_ok: bool,
+    all_ok: bool,
+    first_incomplete: Option<u64>,
+    truncated_directory: Option<str>,
+}
+
+fn Gathered.incomplete(mut g: Gathered, at: u64) {
+    g.all_ok = false
+    g.first_incomplete = .Some(std.num.min<u64>(g.first_incomplete ?? at, at))
+}
+
+fn Gathered.attempt(mut g: Gathered, directories: [str]) {
+    for directory in directories {
+        if g.attempted.len() >= 4096 { break }
+        g.attempted.push(directory.clone())
+    }
+}
+
+/// A batch that could not be read.
+fn Gathered.miss(mut g: Gathered, work: Work) {
+    g.attempt(work.directories.view_of())
+    g.all_ok = false
+    if g.first_incomplete.is_none() { g.first_incomplete = .Some(work.at) }
+}
+
+fn Gathered.ingest(mut g: Gathered, work: Work, entries: std.json.Value, session: str) {
+    g.attempt(work.directories.view_of())
+    g.any_ok = true
+    let batch_ok = entries.len() <= 64
+    for i in 0..std.num.min<u64>(entries.len(), 64) {
+        let .Some(entry) = entries.at_view(i) else { continue }
+        if !g.entry(entry, session) { batch_ok = false }
+    }
+    if !batch_ok {
+        g.all_ok = false
+        if g.first_incomplete.is_none() { g.first_incomplete = .Some(work.at) }
+    }
+}
+
+/// One directory's entry; false unless all of it was read.
+fn Gathered.entry(mut g: Gathered, entry: std.json.Value, session: str) -> bool {
+    if cn.client.apis.text_of(entry, "status") != .Some("ok") { return false }
+    let .Some(locations) = entry.get_view("locations") else { return false }
+    let .Some(directory) = cn.client.apis.text_of(entry, "directory") else { return false }
+    if !locations.is_array() || directory.trim().is_empty() { return false }
+    let complete = locations.len() <= 64
+    let found: Vec<str> = []
+    for i in 0..std.num.min<u64>(locations.len(), 64) {
+        let .Some(row) = locations.at_view(i) else { continue }
+        let named: Option<std.json.Value> = if row.get_view("location") is .Some(l) { .Some(l.to_owned()) } else { .None }
+        let location = form_location(named, .Some(directory.clone()))
+        let at: str = if location is .Some(l) {
+            found.push(l.directory.clone())
+            l.directory.clone()
+        } else {
+            directory.clone()
+        }
+        if !g.add_permissions(row, directory, at, session) { complete = false }
+        if !g.add_forms(row, directory, at, location, session) { complete = false }
+    }
+    if complete {
+        add_directory(mut g.scanned, directory)
+        for other in found { add_directory(mut g.scanned, other) }
+    }
+    complete
+}
+
+fn Gathered.add_permissions(mut g: Gathered, row: std.json.Value, directory: str, at: str, session: str) -> bool {
+    let rows: Option<str> = if row.get_view("permissions") is .Some(p) { .Some(p.encode()) } else { .None }
+    let .Some(text) = rows else {
+        g.permissions_truncated = true
+        return false
+    }
+    let .Ok(parsed) = try cn.client.agent_permissions.parse_external(text, session) else {
+        g.permissions_truncated = true
+        return false
+    }
+    let complete = !parsed.truncated
+    if parsed.truncated { g.permissions_truncated = true }
+    for permission in move std.mem.take(mut parsed.rows) {
+        if g.permissions.len() >= MAX_PENDING {
+            g.permissions_truncated = true
+            if g.truncated_directory.is_none() { g.truncated_directory = .Some(directory.clone()) }
+            return false
+        }
+        if g.seen_permissions.insert(permission.id.clone()) {
+            g.external.push((permission.id.clone(), at.clone()))
+            g.permissions.push(permission)
+        }
+    }
+    complete
+}
+
+fn Gathered.add_forms(mut g: Gathered, row: std.json.Value, directory: str, at: str, location: Option<FormLocation>, session: str) -> bool {
+    let .Some(rows) = row.get_view("forms") else { return false }
+    if !rows.is_array() { return false }
+    let before = g.forms.len()
+    let complete = workspace_form_rows(rows.to_owned(), session, true, location, mut g.seen, mut g.forms)
+    if !complete && g.forms.len() >= MAX_PENDING && g.truncated_directory.is_none() {
+        g.truncated_directory = .Some(directory.clone())
+    }
+    for i in before..g.forms.len() {
+        if g.forms[i].owner is .OtherSession(_) { g.external.push((g.forms[i].id.clone(), at.clone())) }
+    }
+    complete
+}
+
+fn clear_splits(mut saved: ScanState) {
+    saved.pending_splits = []
+    saved.max_batch_size = .None
+}
+
+/// The next batch's limit: a third of what is left when others wait, so one cannot starve them.
+fn request_deadline(deadline: u64, others: bool) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !others || deadline <= now { return deadline }
+    let left = deadline - now
+    let third = std.num.max<u64>(left / 3, 250 * 1000000)
+    now + std.num.min<u64>(std.num.min<u64>(third, 5000 * 1000000), left)
+}
+
+fn shift(mut queue: Vec<Work>) -> Option<Work> { (try queue.remove(0)).ok() }
+
+fn last(mut stack: Vec<Work>) -> Option<Work> { (try stack.pop()).ok() }
+
+fn chunked(at: u64, directories: [str], limit: Option<u64>, split: bool, mut out: Vec<Work>) {
+    let offset = at
+    for batch in move split_batches(directories, limit) {
+        let n = batch.len()
+        out.push(Work { at: offset, directories: batch, split })
+        offset += n
+    }
+}
+
+fn index_of(directories: [str], directory: str) -> Option<u64> {
+    for i in 0..directories.len() {
+        if cn.client.apis.same_path(directories[i], directory) { return .Some(i) }
+    }
+    .None
+}
+
+/// The sweep's batches: what the last one left unfinished, taking turns with the rest, from the
+/// saved cursor on.
+fn plan(ordered: [str], saved: ScanState) -> Vec<Work> {
+    let carried_directories: Vec<str> = []
+    let carried: Vec<Work> = []
+    for split in saved.pending_splits {
+        let kept: Vec<str> = []
+        for directory in split {
+            let .Some(i) = index_of(ordered, directory) else { continue }
+            if index_of(carried_directories.view_of(), ordered[i]).is_none() {
+                carried_directories.push(ordered[i].clone())
+                kept.push(ordered[i].clone())
+            }
+        }
+        for batch in move split_batches(kept.view_of(), saved.max_batch_size) {
+            let at = index_of(ordered, batch[0]) ?? 0
+            carried.push(Work { at, directories: batch, split: true })
+        }
+    }
+    let places: Vec<u64> = []
+    let rest: Vec<str> = []
+    for i in 0..ordered.len() {
+        if index_of(carried_directories.view_of(), ordered[i]).is_none() {
+            places.push(i)
+            rest.push(ordered[i].clone())
+        }
+    }
+    let fresh: Vec<Work> = []
+    let taken: u64 = 0
+    for batch in move split_batches(rest.view_of(), saved.max_batch_size) {
+        let n = batch.len()
+        fresh.push(Work { at: places[taken], directories: batch, split: false })
+        taken += n
+    }
+    let fresh_first = saved.max_batch_size.is_none()
+    let out: Vec<Work> = []
+    while !carried.is_empty() || !fresh.is_empty() {
+        if fresh_first {
+            if shift(mut fresh) is .Some(work) { out.push(work) }
+            if shift(mut carried) is .Some(work) { out.push(work) }
+        } else {
+            if shift(mut carried) is .Some(work) { out.push(work) }
+            if shift(mut fresh) is .Some(work) { out.push(work) }
+        }
+    }
+    out
+}
+
+/// Reads `directories` in concurrent batches, halving those that fail, and records in `saved`
+/// where the next sweep resumes.
+pub fn sweep_pending(b: cn.client.Backend, directories: [str], all_fit: bool, mut saved: ScanState, deadline: u64) -> Sweep needs { cn.client.Api, std.sys.Clock, std.tasks.Tasks } {
+    let total = directories.len()
+    if total == 0 { return .Unsupported }
+    let until = deadline
+    let start = saved.cursor % total
+    let learned = saved.max_batch_size
+    let ordered: Vec<str> = []
+    for k in 0..total { ordered.push(directories[(start + k) % total].clone()) }
+    let queue = plan(ordered.view_of(), saved)
+    let .Some(first) = shift(mut queue) else { return .Unsupported }
+
+    let g = Gathered {
+        forms: [], seen: Set.new<str>(), permissions: [], seen_permissions: Set.new<str>(), permissions_truncated: false,
+        scanned: [], attempted: [], external: [], any_ok: false, all_ok: all_fit,
+        first_incomplete: .None, truncated_directory: .None,
+    }
+    // Failed batches, halved depth-first so that one is drilled down to a readable size.
+    let stack: Vec<Work> = []
+    let carried_unsplit: Vec<Work> = []
+    let split_requests: u64 = 0
+    let singletons: u64 = 0
+    // The smallest size at which both halves failed: a payload limit, not one broken directory.
+    let both_failed: Option<u64> = .None
+    let stopped_early = false
+    let defer_splits = false
+
+    let first_length = first.directories.len()
+    let first_split = first.split
+    let others = !queue.is_empty() || first_length > 1
+    let answer = fetch(b, first.directories.view_of(), request_deadline(until, others))
+    // A server out of time would not answer a smaller batch sooner: the sweep ends there.
+    if answer is .Failed { server: true, .. } { until = std.sys.Clock.now() }
+    let exhausted = left_ms(until) == 0
+    match move answer {
+        .Unsupported => {
+            clear_splits(mut saved)
+            return .Unsupported
+        },
+        .Entries(entries) => g.ingest(first, entries, b.session),
+        .Failed { timed_out, .. } => {
+            if timed_out && exhausted {
+                stopped_early = true
+                g.incomplete(first.at)
+                if first.split { carried_unsplit.push(first) }
+            } else if first.directories.len() > 1 {
+                if timed_out && !queue.is_empty() { defer_splits = true }
+                stack.push(first)
+            } else {
+                singletons += 1
+                g.miss(first)
+            }
+        },
+    }
+
+    let run_main = !stopped_early
+    loop {
+        while !defer_splits && !stack.is_empty() && split_requests + 2 <= SPLIT_REQUESTS
+            && singletons < SINGLETON_FAILURES && g.forms.len() < MAX_PENDING && left_ms(until) > 0 {
+            let .Some(batch) = last(mut stack) else { break }
+            let mid = batch.directories.len() / 2
+            let halves: Vec<Work> = [
+                Work { at: batch.at, directories: batch.directories[..mid].to_vec(), split: true },
+                Work { at: batch.at + mid, directories: batch.directories[mid..].to_vec(), split: true },
+            ]
+            split_requests += 2
+            let after = !queue.is_empty() || !stack.is_empty() || mid > 1
+            let answers = fetch_wave(b, halves.view_of(), request_deadline(until, after))
+            for a in answers {
+                if a is .Failed { server: true, .. } { until = std.sys.Clock.now() }
+            }
+            let spent = left_ms(until) == 0
+            let failures: Vec<Work> = []
+            let failed_count: u64 = 0
+            let any_timed_out = false
+            let longest_failed: u64 = 0
+            let shortest_ok: Option<u64> = .None
+            for reply in move answers {
+                let .Some(half) = shift(mut halves) else { break }
+                match move reply {
+                    .Unsupported => {
+                        clear_splits(mut saved)
+                        return .Unsupported
+                    },
+                    .Entries(entries) => {
+                        singletons = 0
+                        let n = half.directories.len()
+                        shortest_ok = .Some(std.num.min<u64>(shortest_ok ?? n, n))
+                        g.ingest(half, entries, b.session)
+                    },
+                    .Failed { timed_out, .. } => {
+                        if timed_out && spent {
+                            stopped_early = true
+                            g.all_ok = false
+                            any_timed_out = true
+                            carried_unsplit.push(half)
+                        } else {
+                            failed_count += 1
+                            any_timed_out = any_timed_out || timed_out
+                            longest_failed = std.num.max<u64>(longest_failed, half.directories.len())
+                            if half.directories.len() > 1 {
+                                failures.push(half)
+                            } else {
+                                singletons += 1
+                                g.miss(half)
+                            }
+                        }
+                    },
+                }
+            }
+            if failed_count == 2 && !any_timed_out && longest_failed > 1 {
+                both_failed = .Some(std.num.min<u64>(both_failed ?? longest_failed, longest_failed))
+            }
+            let tightened: Option<u64> = .None
+            if shortest_ok is .Some(ok) && both_failed is .Some(limit) && ok < limit
+                && (if learned is .Some(previous) { ok < previous } else { true }) {
+                learned = .Some(ok)
+                tightened = .Some(ok)
+            }
+            // Right then left, so that the left half comes first.
+            while last(mut failures) is .Some(work) { stack.push(work) }
+            if tightened is .Some(limit) {
+                let resized: Vec<Work> = []
+                while last(mut stack) is .Some(work) { chunked(work.at, work.directories.view_of(), .Some(limit), true, mut resized) }
+                for work in std.mem.take(mut queue) { chunked(work.at, work.directories.view_of(), .Some(limit), work.split, mut resized) }
+                queue = resized
+            }
+            if any_timed_out && !queue.is_empty() { defer_splits = true }
+        }
+
+        if !run_main { break }
+        if queue.is_empty() {
+            if defer_splits && !stack.is_empty() {
+                defer_splits = false
+                run_main = false
+                continue
+            }
+            break
+        }
+        if g.forms.len() >= MAX_PENDING || left_ms(until) == 0 {
+            stopped_early = true
+            g.all_ok = false
+            if g.first_incomplete.is_none() { g.first_incomplete = .Some(queue[0].at) }
+            break
+        }
+
+        let wave: Vec<Work> = []
+        while wave.len() < CONCURRENCY && shift(mut queue) is .Some(work) { wave.push(work) }
+        let others_wait = !queue.is_empty() || !stack.is_empty() || wave.view_of().any({ w => w.directories.len() > 1 })
+        let answers = fetch_wave(b, wave.view_of(), request_deadline(until, others_wait))
+        for a in answers {
+            if a is .Failed { server: true, .. } { until = std.sys.Clock.now() }
+        }
+        let spent = left_ms(until) == 0
+        let failures: Vec<Work> = []
+        let timed_out_here = false
+        for reply in move answers {
+            let .Some(work) = shift(mut wave) else { break }
+            match move reply {
+                .Unsupported => {
+                    clear_splits(mut saved)
+                    return .Unsupported
+                },
+                .Entries(entries) => {
+                    singletons = 0
+                    g.ingest(work, entries, b.session)
+                },
+                .Failed { timed_out, .. } => {
+                    if timed_out && spent {
+                        stopped_early = true
+                        g.incomplete(work.at)
+                        if work.split { carried_unsplit.push(work) }
+                    } else if work.directories.len() > 1 {
+                        timed_out_here = timed_out_here || timed_out
+                        failures.push(work)
+                    } else {
+                        singletons += 1
+                        g.miss(work)
+                    }
+                },
+            }
+        }
+        while last(mut failures) is .Some(work) { stack.push(work) }
+        if timed_out_here && !queue.is_empty() { defer_splits = true }
+        if queue.is_empty() {
+            defer_splits = false
+            run_main = false
+        }
+    }
+
+    // Unfinished splits go to the next sweep, unless single directories themselves keep failing:
+    // those are recorded as tried rather than retried forever.
+    let bailed = singletons >= SINGLETON_FAILURES
+    let next_splits: Vec<Vec<str>> = []
+    for work in carried_unsplit {
+        g.incomplete(work.at)
+        next_splits.push(work.directories.clone())
+    }
+    while last(mut stack) is .Some(work) {
+        g.incomplete(work.at)
+        if bailed {
+            g.attempt(work.directories.view_of())
+        } else if work.directories.len() > 1 {
+            let mid = work.directories.len() / 2
+            next_splits.push(work.directories[..mid].to_vec())
+            next_splits.push(work.directories[mid..].to_vec())
+        } else {
+            next_splits.push(work.directories.clone())
+        }
+    }
+    let first_unread: Option<u64> = .None
+    for work in queue {
+        if work.split {
+            g.incomplete(work.at)
+            next_splits.push(work.directories.clone())
+        } else if first_unread.is_none() {
+            first_unread = .Some(work.at)
+        }
+    }
+
+    let all_scanned = directories.all({ d => index_of(g.scanned.view_of(), d).is_some() })
+    let complete = g.any_ok && g.all_ok && all_scanned && next_splits.is_empty()
+    if complete {
+        saved = ScanState {}
+    } else {
+        let truncated_at: Option<u64> = if g.truncated_directory is .Some(d) { index_of(ordered.view_of(), d) } else { .None }
+        // A partly collected directory is retried first, but a full one is rotated past.
+        let advance: u64 = if truncated_at is .Some(at) {
+            std.num.max<u64>(at, 1)
+        } else if !g.any_ok && stopped_early {
+            first_unread ?? 0
+        } else if g.first_incomplete is .Some(at) {
+            if at > 0 { at } else if !first_split && total > first_length { first_length } else { 0 }
+        } else {
+            0
+        }
+        let kept: Vec<Vec<str>> = []
+        let kept_directories: u64 = 0
+        for split in next_splits {
+            if split.is_empty() || kept_directories >= 4096 { continue }
+            kept_directories += split.len()
+            kept.push(split.clone())
+        }
+        saved = ScanState { cursor: (start + advance) % total, pending_splits: kept, max_batch_size: learned }
+    }
+    if !g.any_ok && !stopped_early { return .Failed }
+    .Read(FormsSnapshot {
+        forms: std.mem.take(mut g.forms),
+        global_complete: complete,
+        scanned_global_directories: std.mem.take(mut g.scanned),
+        attempted_global_directories: std.mem.take(mut g.attempted),
+        external_item_directories: std.mem.take(mut g.external),
+        external_permissions: std.mem.take(mut g.permissions),
+        external_permissions_known: g.any_ok,
+        external_permissions_complete: complete && !g.permissions_truncated,
+    })
+}
