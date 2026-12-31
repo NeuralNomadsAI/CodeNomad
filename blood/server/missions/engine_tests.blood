@@ -1,18 +1,6 @@
 /// A relaunch is never lost or doubled, ported from `engine/tests.rs`.
 namespace cn.server.missions
 
-/// Runs `body` with a fresh server around one project.
-priv fn served<T>(body: |Missions, std.sync.Shared<std.sync.Mutex<World>>| -> T fails E) -> T
-    needs { std.sys.Fs, std.sys.Env, std.sys.Random, cn.server.fs_util.Native, cn.sqlite.Sqlite } fails { std.sys.IoError, E } {
-    let t = std.r#test.TempDir.with_prefix("cn-missions")?
-    defer t.close_quiet()
-    let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
-    defer std.sync.Shared.release_mutex(move cell)
-    let m = Missions.new(t.path(), "")
-    defer m.close()
-    body(m, cell)?
-}
-
 test "each stop gets one turn, even when the answer is lost and the server restarts" {
     provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
         let id = working(m, cell)?
@@ -363,5 +351,35 @@ test "a conversation at work brings the tools to its folder" {
         std.sync.Shared.with_mutex(cell, { mut w => w.lately = [] })
         e.tick(m)
         assert see(cell, { mut w => w.links.is_empty() })
+    } }? }
+}
+
+test "a due calendar launches once, whoever saw it" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let dir = see(cell, { mut w => w.directory.clone() })
+        let rule = cn.missions.Rule {
+            id: "r", name: "Hourly", kind: .Mission, enabled: true, trigger: .Every { every: "1 hour", tz: .None },
+            conditions: [parsed("{\"type\":\"git\"}")],
+        }
+        let id = m.with({ s => s.create(cn.missions.NewMission { project: "prj", directory: dir.clone(), calendar: [rule.clone()] }, 1)?.id.clone() })?
+        let first = m.with({ s => s.due(now_ms())? })?
+        assert first.len() == 1
+        // Switched off while its conditions were read, it stays due.
+        switch_off(m.data, "")?
+        m.launch_from(first[0].0, first[0].1)
+        switch_on(m.data)?
+        let e = Engine.new()
+        restart(m, mut e)?
+        assert m.with({ s => s.due(now_ms())?.len() })? == 1
+        // The first look at a condition only sets the starting point.
+        m.launch_from(first[0].0, first[0].1)
+        assert m.with({ s => s.due(now_ms())?.is_empty() && s.current_pass(id)?.is_none() })?
+        // It changed since.
+        let later = now_ms() + 7_200_000
+        let next = m.with({ s => s.due(later)? })?
+        std.sync.Shared.with_mutex(cell, { mut w => w.shown = "changed" })
+        for _ in 0u64..2 { m.launch_from(next[0].0, next[0].1) }
+        assert m.with({ s => s.passes(id)?.len() })? == 1 && state_of(m, id)? == "running"
     } }? }
 }

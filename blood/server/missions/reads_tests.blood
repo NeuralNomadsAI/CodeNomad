@@ -1,0 +1,62 @@
+/// The map and the directory rows, ported from `v3_reads.rs`, `v3_routes.rs` and `completion_sequence_tests.rs`.
+namespace cn.server.missions
+
+priv fn text_of(doc: std.json.Value, kind: str, field: str, step: str, report: str) -> Option<str> {
+    if body_of(doc, kind, field, step, report) is .Some(body) { .Some(body.text.clone()) } else { .None }
+}
+
+test "a map names every text without carrying it" {
+    let long = std.text.repeat("x", 5000)
+    let doc = parsed("{\"id\":\"msn_1\",\"title\":\"T\",\"objective\":\"$long\",\"notes\":\"\",\"status\":\"running\",\"sessionID\":\"ses_1\",\"revision\":3,\"updatedAt\":9,\"createdAt\":1,\"template\":\"custom\",\"runs\":[{\"status\":\"running\"}],\"schedules\":[{\"id\":\"sch_0\",\"name\":\"Schedule 1\",\"kind\":\"mission\",\"enabled\":true,\"trigger\":{\"type\":\"cron\",\"cron\":\"0 8 * * *\",\"tz\":\"Europe/Paris\"}}],\"nodes\":[{\"id\":\"a\",\"key\":\"a\",\"kind\":\"task\",\"title\":\"A\",\"brief\":\"$long\",\"status\":\"completed\",\"summary\":\"$long\",\"createdAt\":1,\"updatedAt\":5,\"blockedBy\":[]},{\"id\":\"b\",\"key\":\"b\",\"kind\":\"task\",\"title\":\"B\",\"brief\":\"\",\"status\":\"ready\",\"createdAt\":1,\"updatedAt\":1,\"blockedBy\":[\"a\"]}],\"reports\":[{\"id\":\"att_1\",\"nodeKey\":\"a\",\"sessionID\":\"ses_2\",\"outcome\":\"completed\",\"summary\":\"$long\",\"evidence\":[\"seen\"],\"next\":[],\"createdAt\":5}]}")
+    let mission = map(doc)
+    assert std.json.encode(mission).len() < 3000
+    assert differs(mission, "{\"steps\":2,\"scheduled\":true,\"texts\":{\"objective\":5000,\"notes\":null},\"plan\":[{\"texts\":{\"brief\":5000},\"results\":[{\"sessionID\":\"ses_2\",\"texts\":{\"summary\":5000,\"evidence\":8,\"next\":null}}]},{\"texts\":{\"brief\":null},\"results\":[]}]}") == ""
+    assert is(rows(look(mission, "launch"), "when")[0], "expression", "0 8 * * *")
+    let report = said(rows(rows(mission, "plan")[0], "results")[0], "id")
+    assert text_of(doc, "report", "evidence", "", report) == Option<str>.Some("[\"seen\"]")
+}
+
+test "a map shows what became of each step and prompt" {
+    let doc = parsed("{\"id\":\"msn_1\",\"title\":\"T\",\"objective\":\"Obj\",\"notes\":\"\",\"status\":\"running\",\"sessionID\":\"ses_1\",\"revision\":4,\"updatedAt\":12,\"createdAt\":1,\"template\":\"debug\",\"runs\":[{\"status\":\"running\"}],\"planNote\":{\"plan\":4,\"reason\":\"Round 2\",\"at\":12},\"nodes\":[{\"id\":\"a\",\"key\":\"a\",\"kind\":\"task\",\"title\":\"A\",\"brief\":\"New brief\",\"status\":\"completed\",\"verdict\":\"changes-required\",\"retired\":true,\"effect\":\"fx-a\",\"assignment\":\"Initial prompt\",\"assignmentState\":\"delivered\",\"createdAt\":1,\"updatedAt\":5,\"blockedBy\":[]},{\"id\":\"b\",\"key\":\"b\",\"kind\":\"task\",\"title\":\"B\",\"brief\":\"Old\",\"status\":\"completed\",\"assignmentState\":\"unrecorded\",\"createdAt\":1,\"updatedAt\":6,\"blockedBy\":[]},{\"id\":\"c\",\"key\":\"c\",\"kind\":\"task\",\"title\":\"C\",\"brief\":\"Ready brief\",\"status\":\"ready\",\"assignment\":\"Live prompt\",\"assignmentState\":\"upcoming\",\"createdAt\":2,\"updatedAt\":4,\"blockedBy\":[]}],\"reports\":[{\"id\":\"att_1\",\"nodeKey\":\"a\",\"sessionID\":\"ses_a\",\"outcome\":\"completed\",\"brief\":\"Initial brief\",\"assignment\":\"Initial prompt\",\"assignmentState\":\"delivered\",\"summary\":\"Done\",\"evidence\":[],\"next\":[],\"createdAt\":5},{\"id\":\"att_2\",\"nodeKey\":\"b\",\"sessionID\":\"ses_b\",\"outcome\":\"completed\",\"brief\":\"Old\",\"assignmentState\":\"unrecorded\",\"summary\":\"Done\",\"evidence\":[],\"next\":[],\"createdAt\":6}]}")
+    assert differs(map(doc), "{\"steps\":2,\"planNote\":{\"reason\":\"Round 2\"},\"plan\":[{\"retired\":true,\"verdict\":\"changes-required\",\"effect\":\"fx-a\",\"assignmentState\":\"delivered\",\"texts\":{\"assignment\":14},\"results\":[{\"texts\":{\"brief\":13,\"assignment\":14}}]},{\"assignmentState\":\"unrecorded\",\"texts\":{\"assignment\":null}},{\"assignmentState\":\"upcoming\"}]}") == ""
+    for (kind, field, step, report, wanted) in [
+        ("task", "assignment", "a", "", "Initial prompt"), ("task", "assignment", "c", "", "Live prompt"),
+        ("report", "brief", "", "att_1", "Initial brief"), ("report", "assignment", "", "att_1", "Initial prompt"),
+    ] { assert text_of(doc, kind, field, if step.is_empty() { "" } else { step_key(step) }, report) == Option<str>.Some(wanted.clone()) }
+    assert text_of(doc, "task", "assignment", step_key("b"), "").is_none() && text_of(doc, "report", "assignment", "", "att_2").is_none()
+}
+
+test "a row tells the open launch from the last ended one" {
+    let doc = parsed("{\"id\":\"msn_1\",\"parentID\":null,\"title\":\"T\",\"objective\":\"${std.text.repeat("O", 2000)}\",\"status\":\"paused\",\"scheduled\":true,\"launches\":40,\"taskCount\":3,\"sessionID\":\"ses_1\",\"revision\":7,\"updatedAt\":9,\"runs\":[{\"status\":\"failed\"},{\"status\":\"skipped\"},{\"status\":\"running\"}]}")
+    let row = brief(doc)
+    assert differs(row, "{\"parentID\":null,\"status\":\"paused\",\"scheduled\":true,\"open\":true,\"lastOutcome\":\"failed\",\"passes\":40,\"steps\":3,\"revision\":7}") == ""
+    assert said(row, "excerpt").len() == 1004 && has(row, "parentID")
+    let draft = brief(put(put(doc, "runs", "[{\"status\":\"skipped\"}]"), "launches", "null"))
+    assert differs(draft, "{\"passes\":0,\"open\":false,\"lastOutcome\":null}") == ""
+    let books = rows(playbook_summaries(), "playbooks")
+    assert [said(book, "id") for book in books] == ["custom", "debug", "wayfinder", "delivery", "compare"]
+    assert words(books[4], "roles") == ["model-a", "model-b", "comparator"]
+}
+
+priv fn finish(doc: std.json.Value) -> Option<u64> { count(summary(doc), "finishSequence") }
+
+priv fn runs(from: u64) -> str {
+    let all: Vec<str> = []
+    for n in from..from + 30 { all.push("{\"id\":\"run_$n\",\"trigger\":\"schedule\",\"status\":\"completed\",\"startedAt\":${2000 + n * 10},\"endedAt\":${2001 + n * 10}}") }
+    "[${std.text.join(all, ",")}]"
+}
+
+test "each finished launch is announced once" {
+    // Only the last thirty launches stay in the document.
+    let doc = put(put(put(child_draft(), "status", "\"idle\""), "runs", runs(1)), "launches", "30")
+    assert is(summary(doc), "status", "completed") && finish(doc) == Option<u64>.Some(30)
+    assert finish(put(put(doc, "title", "\"Renamed\""), "revision", "63")) == Option<u64>.Some(30)
+    assert finish(put(put(doc, "runs", runs(2)), "launches", "31")) == Option<u64>.Some(31)
+
+    // Without a total, the same number as once it is counted.
+    assert finish(child_draft()).is_none()
+    let counted = put(put(child_draft(), "status", "\"idle\""), "runs", "[{\"id\":\"run_1\",\"status\":\"completed\",\"startedAt\":1500,\"endedAt\":1600},{\"id\":\"run_2\",\"status\":\"skipped\",\"startedAt\":1700}]")
+    assert finish(counted) == Option<u64>.Some(1) && finish(put(counted, "launches", "1")) == Option<u64>.Some(1)
+    assert finish(put(put(child_draft(), "status", "\"completed\""), "launches", "0")).is_none()
+    for status in ["running", "failed", "stopped"] { assert finish(put(put(child_draft(), "status", "\"$status\""), "launches", "1")).is_none() }
+}

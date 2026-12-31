@@ -1,0 +1,183 @@
+/// Which project a Mission belongs to, ported from `project_scope_tests.rs`. The fake server says what Git registers.
+namespace cn.server.missions
+
+/// Shows the project of this folder in the window.
+priv fn show(cell: std.sync.Shared<std.sync.Mutex<World>>, dir: str) {
+    std.sync.Shared.with_mutex(cell, { mut w => w.directory = dir.clone(); w.place = dir.clone() })
+}
+/// A checkout of a Git folder.
+priv fn repo(cell: std.sync.Shared<std.sync.Mutex<World>>, dir: str, common: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sync.Shared.with_mutex(cell, { mut w => w.commons.insert(folder_key(dir), common.clone()) })
+}
+priv fn seed(m: Missions, project: str, dir: str, title: str, parent: Option<str>, calendar: Vec<cn.missions.Rule>) -> str
+    needs { cn.sqlite.Sqlite } fails { cn.missions.Error } {
+    let new = cn.missions.NewMission {
+        project: project.clone(), directory: dir.clone(), title: title.clone(), objective: "O", playbook: "custom", parent: parent.clone(),
+        calendar: calendar.clone(),
+    }
+    m.with({ s => s.create(new, 10)?.id.clone() })?
+}
+priv fn hourly() -> Vec<cn.missions.Rule> {
+    [cn.missions.Rule { id: "r_hourly", name: "Hourly", kind: .Mission, enabled: true, trigger: .Every { every: "1 hour", tz: .None } }]
+}
+priv fn project_of(m: Missions, id: str) -> str needs { cn.sqlite.Sqlite } fails { cn.missions.Error } { m.with({ s => s.mission(id)?.project.clone() })? }
+
+test "Missions follow their folder when OpenCode renames the project" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let dir = see(cell, { mut w => w.directory.clone() })
+        repo(cell, dir, "$dir/.git")?
+        let root = seed(m, "old_267", dir, "Root", .None, hourly())?
+        m.with({ s => let _ = s.open_pass(root, manual(), 20)? })?
+        // Its worktree was deleted.
+        let child = seed(m, "old_267", cn.server.fs_util.join(dir, ".codenomad/worktrees/gone"), "Child", .Some(root.clone()), [])?
+        let (before, pass) = m.with({ s => (s.mission(root)?, pass_of(s, root)?) })?
+
+        let o = opened(cell, "new_270")
+        for (method, input, wanted) in [("summaries", "{}", 2u64), ("list", "{}", 2), ("inventory", "{\"view\":\"calendars\"}", 1)] {
+            assert ids(rpc(m, o, method, input).1, "missions").len() == wanted
+        }
+        assert rpc(m, o, "get", "{\"missionID\":\"$root\"}").0 == 200
+        // It keeps running as if nothing changed.
+        let (after, same) = m.with({ s => (s.mission(root)?, pass_of(s, root)?) })?
+        assert after.project == "new_270" && after.revision == before.revision && after.updated == before.updated && same == pass
+        assert project_of(m, child)? == "new_270"
+        assert is(rpc(m, o, "update", "{\"missionID\":\"$root\",\"title\":\"Renamed\"}").1, "title", "Renamed")
+
+        // Back to the earlier OpenCode, those made meanwhile follow as well.
+        let fresh = seed(m, "new_270", dir, "Fresh", .None, [])?
+        assert ids(rpc(m, opened(cell, "old_267"), "summaries", "{}").1, "missions").len() == 3
+        for id in [root, child, fresh] { assert project_of(m, id)? == "old_267" }
+    } }? }
+}
+
+test "two clones of one remote do not share their Missions" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let a_dir = see(cell, { mut w => w.directory.clone() })
+        let b_dir = "$a_dir-b"
+        repo(cell, a_dir, "$a_dir/.git")?
+        repo(cell, b_dir, "$b_dir/.git")?
+        let (a, b) = (seed(m, "shared", a_dir, "A", .None, hourly())?, seed(m, "shared", b_dir, "B", .None, hourly())?)
+        let o = opened(cell, "shared")
+        for (method, input) in [("summaries", "{}"), ("list", "{}"), ("inventory", "{\"view\":\"calendars\"}")] {
+            assert ids(rpc(m, o, method, input).1, "missions") == [a.clone()]
+        }
+        std.sync.Shared.with_mutex(cell, { mut w => w.place = b_dir.clone() })
+        for (method, input, status, why) in [
+            ("get", "{\"missionID\":\"$b\"}", 404u16, ""), ("update", "{\"missionID\":\"$b\",\"title\":\"Steal\"}", 404, ""),
+            ("create", "{\"title\":\"S\",\"objective\":\"O\",\"parentID\":\"$b\"}", 409, "parent"),
+            ("update", "{\"missionID\":\"$a\",\"parentID\":\"$b\"}", 409, "parent"),
+            ("create", "{\"title\":\"S\",\"objective\":\"O\",\"sessionID\":\"$SESSION\"}", 400, "another project"),
+        ] {
+            let got = rpc(m, o, method, input)
+            assert got.0 == status && said(got.1, "error").contains(why)
+        }
+    } }? }
+}
+
+test "a project owns its worktrees, deleted ones too, and no nested repository" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let main = see(cell, { mut w => w.directory.clone() })
+        let (common, other) = ("$main/.git", "$main-sibling/.git")
+        let (live, outside, nested) = (cn.server.fs_util.join(main, ".codenomad/worktrees/live"), "$main-wt", cn.server.fs_util.join(main, "nested"))
+        for dir in [main.clone(), live.clone(), outside.clone(), cn.server.fs_util.join(main, "packages/app")] { repo(cell, dir, common)? }
+        for dir in [nested.clone(), "$main-sibling", "$main-sibling-wt", "$main-replaced"] { repo(cell, dir, other)? }
+        let gone_outside = "$main-gone"
+        std.sync.Shared.with_mutex(cell, { mut w => w.checkouts = [main.clone(), live.clone(), outside.clone(), gone_outside.clone()] })
+        let gone = cn.server.fs_util.join(main, ".codenomad/worktrees/gone")
+        for from in [main.clone(), outside.clone()] {
+            let scope = Scope.of(from, from)
+            for folder in [main.clone(), live.clone(), outside.clone(), cn.server.fs_util.join(main, "packages/app"), gone_outside.clone()] {
+                assert scope.holds(folder)
+            }
+            for folder in [nested.clone(), "$main-sibling-wt", "$main-replaced", "$main/.codenomad/worktrees/../secret", "$main-moved"] {
+                assert !scope.holds(folder)
+            }
+            for share in ["\\\\foreign-server\\share\\repo", "//foreign-server/share/repo"] { assert !scope.holds(share) }
+        }
+        let scope = Scope.of(main, main)
+        assert scope.holds(gone)
+        scope.learn([outside.clone(), nested.clone()])
+        assert scope.owns(outside) && !scope.owns(nested)
+
+        // Without Git, only the folder itself.
+        std.sync.Shared.with_mutex(cell, { mut w => w.commons = Map.new(); w.checkouts = [] })
+        let plain = Scope.of(main, main)
+        assert plain.holds(main) && !plain.holds(nested)
+    } }? }
+}
+
+test "one folder has one key, however it is written" {
+    for (raw, key) in [
+        ("D:\\CodeNomad", "d:/codenomad"), ("d:/codenomad/", "d:/codenomad"), ("D:\\CODENOMAD\\", "d:/codenomad"),
+        ("D:\\\\CodeNomad\\\\", "d:/codenomad"), ("\\\\?\\D:\\CodeNomad", "d:/codenomad"), ("//?/D:/CodeNomad/", "d:/codenomad"),
+        ("D:\\", "d:/"), ("d:/", "d:/"), ("\\\\?\\D:\\", "d:/"), ("//?/D:", "d:/"),
+        ("\\\\?\\UNC\\Server\\Share\\Repo\\", "//server/share/repo"), ("\\\\server\\share\\repo\\", "//server/share/repo"), ("", ""), ("   ", ""),
+    ] { assert folder_key(raw) == key }
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let dir = see(cell, { mut w => w.directory.clone() })
+        let id = seed(m, "old", if std.os.windows() { std.text.lower(dir.replace("\\", "/")) } else { "$dir///" }, "Variant", .None, [])?
+        assert ids(rpc(m, opened(cell, "new"), "summaries", "{}").1, "missions") == [id.clone()]
+        assert project_of(m, id)? == "new"
+    } }? }
+}
+
+priv fn partial(id: str, profiles: str) -> str { "{\"missionID\":\"$id\",\"partialProfiles\":true,\"profiles\":$profiles}" }
+
+test "a Mission of a playbook that is gone can still be changed" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let dir = see(cell, { mut w => w.directory.clone() })
+        let kept = "{\"coordinator\":{\"agent\":\"coord\"},\"roles\":{\"removed_role\":{\"agent\":\"old\"}}}"
+        let made: Vec<str> = []
+        for (title, playbook) in [("Legacy", "removed_playbook"), ("Choices", "removed_playbook"), ("Empty", "")] {
+            let old = cn.missions.Profiles { coordinator: cn.missions.Execution { agent: .Some("coord") } }
+            old.roles.insert("removed_role", cn.missions.Execution { agent: .Some("old") })
+            let new = cn.missions.NewMission {
+                project: "prj", directory: dir.clone(), title: title.clone(), objective: "O", playbook: playbook.clone(),
+                profiles: if playbook.is_empty() { cn.missions.Profiles {} } else { old },
+            }
+            made.push(m.with({ s => s.create(new, 10)?.id.clone() })?)
+        }
+        let (id, choices, empty) = (made[0].clone(), made[1].clone(), made[2].clone())
+        let o = opened(cell, "prj")
+        let state = "{\"template\":\"removed_playbook\",\"profiles\":{\"roles\":{\"removed_role\":{\"agent\":\"old\"}}}}"
+
+        assert differs(rpc(m, o, "update", "{\"missionID\":\"$id\",\"title\":\"Renamed\"}").1, state) == ""
+        let hour = "{\"name\":\"H\",\"kind\":\"mission\",\"trigger\":{\"type\":\"every\",\"every\":\"1 hour\"}}"
+        assert differs(rpc(m, o, "update", "{\"missionID\":\"$id\",\"schedules\":[$hour],\"scheduleEnabled\":false}").1, state) == ""
+        assert state_of(m, id)? == "paused"
+        let session = m.with({ s =>
+            let _ = s.open_pass(id, manual(), 12)?
+            let pass = pass_of(s, id)?
+            s.give_session(pass, cn.missions.session_id(pass))?
+            cn.missions.session_id(pass)
+        })?
+        std.sync.Shared.with_mutex(cell, { mut w => w.session = session.clone(); w.agent = "coord" })
+        // Older forms send back the profiles they were given.
+        for more in ["\"title\":\"Again\"", "\"expectedCoordinator\":{\"agent\":\"coord\"}"] {
+            let got = rpc(m, o, "update", "{\"missionID\":\"$id\",\"profiles\":$kept,\"preserveUnchangedProfiles\":true,$more}")
+            assert got.0 == 200 && differs(got.1, state) == ""
+        }
+        for profiles in [kept, "{\"coordinator\":{\"agent\":\"plan\"},\"roles\":{\"removed_role\":{\"agent\":\"old\"}}}"] {
+            let got = rpc(m, o, "update", "{\"missionID\":\"$id\",\"profiles\":$profiles,\"preserveUnchangedProfiles\":true,\"expectedCoordinator\":{\"agent\":\"drifted\"}}")
+            assert got.0 == 409 && is(got.1, "code", "session-selection-stale")
+        }
+        for bad in ["nonexistent", "", "removed_playbook"] {
+            let got = rpc(m, o, "update", "{\"missionID\":\"$id\",\"template\":\"$bad\"}")
+            assert got.0 == 400 && said(got.1, "error").contains("Playbook")
+        }
+        assert differs(rpc(m, o, "update", partial(id, "{\"coordinator\":{\"agent\":\"build\"}}")).1,
+            "{\"template\":\"removed_playbook\",\"profiles\":{\"coordinator\":{\"agent\":\"build\"},\"roles\":{\"removed_role\":{\"agent\":\"old\"}}}}") == ""
+        assert rpc(m, o, "update", partial(id, "{\"roles\":{\"removed_role\":{\"agent\":\"x\"}}}")).0 == 400
+        assert differs(rpc(m, o, "update", partial(id, "{\"roles\":{\"specialist\":{\"agent\":\"spec\"}}}")).1,
+            "{\"template\":\"custom\",\"profiles\":{\"roles\":{\"specialist\":{\"agent\":\"spec\"},\"removed_role\":null}}}") == ""
+        assert is(rpc(m, o, "update", "{\"missionID\":\"$choices\",\"profileChoices\":{}}").1, "template", "custom")
+        assert is(rpc(m, o, "update", "{\"missionID\":\"$empty\",\"title\":\"Named\"}").1, "template", "")
+        assert differs(rpc(m, o, "update", partial(empty, "{\"coordinator\":{\"agent\":\"build\"}}")).1,
+            "{\"template\":\"custom\",\"profiles\":{\"coordinator\":{\"agent\":\"build\"}}}") == ""
+    } }? }
+}

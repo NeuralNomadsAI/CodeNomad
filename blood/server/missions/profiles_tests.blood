@@ -1,0 +1,203 @@
+/// The agent and model of a coordinator reach its conversation, ported from `profile_tests.rs`.
+namespace cn.server.missions
+
+priv const MODEL: str = "{\"providerID\":\"p\",\"id\":\"m1\",\"variant\":\"low\"}"
+
+/// What OpenCode offers in these tests.
+priv fn stock(cell: std.sync.Shared<std.sync.Mutex<World>>) {
+    let variants = "\"variants\":[{\"id\":\"low\"},{\"id\":\"high\"}]"
+    std.sync.Shared.with_mutex(cell, { mut w =>
+        w.agents = "[{\"id\":\"build\",\"mode\":\"primary\"},{\"id\":\"plan\",\"mode\":\"primary\"},{\"id\":\"general\",\"mode\":\"subagent\"},{\"id\":\"ghost\",\"mode\":\"primary\",\"hidden\":true}]"
+        w.models = "[{\"providerID\":\"p\",\"id\":\"m1\",\"enabled\":true,\"status\":\"active\",$variants},{\"providerID\":\"p\",\"id\":\"m2\",\"enabled\":true,\"status\":\"active\",$variants},{\"providerID\":\"p\",\"id\":\"novar\",\"enabled\":true,\"status\":\"active\",\"variants\":[{\"id\":\"low\"}]}]"
+    })
+}
+/// The coordinator every playbook gets by default.
+priv fn by_default(cell: std.sync.Shared<std.sync.Mutex<World>>, agent: str, model: str, variant: str, roles: str) {
+    std.sync.Shared.with_mutex(cell, { mut w =>
+        w.defaults = "[{\"template\":\"all\",\"profiles\":{\"coordinator\":{\"agent\":\"$agent\",\"model\":{\"providerID\":\"p\",\"id\":\"$model\"},\"variant\":\"$variant\"}$roles}}]"
+    })
+}
+priv fn chosen(cell: std.sync.Shared<std.sync.Mutex<World>>) -> Vec<str> { see(cell, { mut w => w.selected.clone() }) }
+priv fn waits_sync(m: Missions, id: str) -> bool needs { cn.sqlite.Sqlite } fails { cn.missions.Error } { m.with({ s => s.coordinator_sync(id)?.is_some() })? }
+
+/// A started Mission whose conversation OpenCode has, with this agent and model.
+priv fn conversing(m: Missions, cell: std.sync.Shared<std.sync.Mutex<World>>, o: Opened, title: str, agent: str, model: str) -> str
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } fails { cn.missions.Error } {
+    let id = said(rpc(m, o, "create", "{\"title\":\"$title\",\"objective\":\"O\",\"profileChoices\":{},\"start\":true}").1, "id")
+    let session = m.with({ s =>
+        let pass = pass_of(s, id)?
+        s.give_session(pass, cn.missions.session_id(pass))?
+        cn.missions.session_id(pass)
+    })?
+    std.sync.Shared.with_mutex(cell, { mut w => w.session = session.clone(); w.agent = agent.clone(); w.model = model.clone() })
+    id
+}
+
+test "a creation takes the defaults, and a change keeps what it does not name" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let o = opened(cell, "prj")
+        by_default(cell, "build", "m1", "low", ",\"roles\":{\"specialist\":{\"agent\":\"general\",\"model\":{\"providerID\":\"p\",\"id\":\"m1\"},\"variant\":\"high\"}}")
+        let created = rpc(m, o, "create", "{\"title\":\"T\",\"objective\":\"O\",\"template\":\"debug\",\"fromAgent\":true,\"start\":false,\"profiles\":{\"roles\":{\"implementer\":{\"agent\":\"plan\"}}}}").1
+        assert differs(look(created, "profiles"), "{\"coordinator\":{\"agent\":\"build\",\"model\":$MODEL},\"roles\":{\"implementer\":{\"agent\":\"plan\",\"model\":{\"providerID\":\"p\",\"id\":\"m1\",\"variant\":\"high\"}}}}") == ""
+        // Another model forgets the variant of the earlier one.
+        let updated = rpc(m, o, "update", "{\"missionID\":\"${said(created, "id")}\",\"partialProfiles\":true,\"profiles\":{\"roles\":{\"implementer\":{\"model\":{\"providerID\":\"p\",\"id\":\"m2\"}}}}}").1
+        assert differs(look(updated, "profiles"), "{\"coordinator\":{\"agent\":\"build\",\"model\":$MODEL},\"roles\":{\"implementer\":{\"agent\":\"plan\",\"model\":{\"providerID\":\"p\",\"id\":\"m2\",\"variant\":null}}}}") == ""
+        // Whole profiles from an older application inherit nothing.
+        let older = rpc(m, o, "create", "{\"title\":\"L\",\"objective\":\"O\",\"start\":false,\"profiles\":{\"coordinator\":{\"agent\":\"plan\"}}}").1
+        assert !has(older, "profileChoices") && differs(look(older, "profiles"), "{\"coordinator\":{\"agent\":\"plan\",\"model\":null}}") == ""
+    } }? }
+}
+
+test "new choices reach the conversation of the Mission once it rests" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        stock(cell)
+        let o = opened(cell, "prj")
+        by_default(cell, "build", "m1", "low", "")
+        let id = conversing(m, cell, o, "M", "build", MODEL)?
+        by_default(cell, "plan", "m2", "high", "")
+        let next = "{\"agent\":\"plan\",\"model\":{\"providerID\":\"p\",\"id\":\"m2\",\"variant\":\"high\"}}"
+        let old = "{\"agent\":\"build\",\"model\":$MODEL}"
+        // The defaults, or the conversation, changed since the form opened.
+        for (more, code) in [
+            ("\"expectedResolvedCoordinator\":$old", "profiles-stale"),
+            ("\"expectedCoordinator\":{\"agent\":\"plan\"},\"expectedResolvedCoordinator\":$next", "session-selection-stale"),
+        ] {
+            let got = rpc(m, o, "update", "{\"missionID\":\"$id\",\"profileChoices\":{},$more}")
+            assert got.0 == 409 && is(got.1, "code", code)
+        }
+        let saved = rpc(m, o, "update", "{\"missionID\":\"$id\",\"profileChoices\":{},\"expectedCoordinator\":$old,\"expectedResolvedCoordinator\":$next}").1
+        assert yes(saved, "coordinatorDedicated") && yes(saved, "coordinatorSyncPending")
+        let shown = look(http(m, "map", [id.clone()], "null").1, "mission")
+        assert differs(shown, "{\"coordinatorDedicated\":true,\"coordinatorSyncPending\":true,\"profileChoices\":{},\"profiles\":{\"profileChoices\":null}}") == ""
+
+        let e = Engine.new()
+        std.sync.Shared.with_mutex(cell, { mut w => w.active = true })
+        e.sync_coordinators(m, 1)
+        assert chosen(cell).is_empty()
+        // The model fails: after a restart, only the model is asked again.
+        std.sync.Shared.with_mutex(cell, { mut w => w.active = false; w.fail_model = true })
+        e.sync_coordinators(m, 1)
+        assert chosen(cell).len() == 2 && waits_sync(m, id)?
+        std.sync.Shared.with_mutex(cell, { mut w => w.fail_model = false })
+        restart(m, mut e)?
+        e.sync_coordinators(m, 1)
+        let model = "{\"model\":{\"providerID\":\"p\",\"id\":\"m2\",\"variant\":\"high\"}}"
+        assert chosen(cell) == ["{\"agent\":\"plan\"}", model.clone(), model] && !waits_sync(m, id)?
+
+        // A conversation the user already had stays as they set it.
+        std.sync.Shared.with_mutex(cell, { mut w => w.session = "ses_user" })
+        let mine = rpc(m, o, "create", "{\"title\":\"R\",\"objective\":\"O\",\"sessionID\":\"ses_user\",\"profileChoices\":{},\"start\":false}").1
+        assert differs(mine, "{\"coordinatorDedicated\":false}") == ""
+        let again = rpc(m, o, "update", "{\"missionID\":\"${said(mine, "id")}\",\"profileChoices\":{}}").1
+        assert differs(again, "{\"coordinatorSyncPending\":false}") == "" && chosen(cell).len() == 3
+    } }? }
+}
+
+test "a variant the model does not have is left out" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        stock(cell)
+        let own = cn.missions.Execution { agent: .Some("build"), model: .Some(cn.missions.Model { provider: "p", id: "novar", variant: .Some("xhigh") }) }
+        let id = launched(m, cell, cn.missions.NewMission { project: "prj", profiles: cn.missions.Profiles { coordinator: own } })?
+        let e = Engine.new()
+        stop_at(cell, "", "")
+        tick(mut e, m, cell)
+        assert differs(look(see(cell, { mut w => w.created[0].clone() }), "model"), "{\"providerID\":\"p\",\"id\":\"novar\",\"variant\":null}") == ""
+        std.sync.Shared.with_mutex(cell, { mut w => w.agent = "build"; w.model = MODEL.clone() })
+        m.with({ s => let _ = s.edit(id, .None, cn.missions.Edit { sync_coordinator: .Some(true) }, 3)? })?
+        e.sync_coordinators(m, 1)
+        assert chosen(cell) == ["{\"model\":{\"providerID\":\"p\",\"id\":\"novar\"}}"]
+    } }? }
+}
+
+test "renaming from an older form keeps the inherited choices" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let o = opened(cell, "prj")
+        let id = conversing(m, cell, o, "M", "build", "null")?
+        let profiles = "{\"coordinator\":{\"agent\":\"plan\"}}"
+        let edit = "{\"title\":\"Renamed\",\"template\":\"custom\",\"profiles\":$profiles}"
+        let replace = "{\"profiles\":$profiles,\"profileChoices\":null}"
+        for (route, body, keeps) in [
+            ("old-update", edit.clone(), true), ("save-calendar", "{\"configuration\":$edit}", true), ("save-calendar", "{\"configuration\":$replace}", false),
+            ("old-update", replace, false), ("update", edit.clone(), false), ("old-update", "{\"profiles\":{\"coordinator\":{}}}", false),
+            ("old-update", "{\"profiles\":$profiles,\"template\":\"debug\"}", false),
+        ] {
+            let rule = "{\"name\":\"D\",\"kind\":\"mission\",\"trigger\":{\"type\":\"cron\",\"cron\":\"0 4 * * *\"}}"
+            assert rpc(m, o, "update", "{\"missionID\":\"$id\",\"profileChoices\":$profiles,\"schedules\":[$rule]}").0 == 200
+            let before = m.with({ s => s.profile_choices(id)? })?
+            assert before.is_some() && waits_sync(m, id)?
+            assert http(m, route, [id.clone()], body).0 == 200
+            let after = m.with({ s => s.profile_choices(id)? })?
+            assert (if keeps { after == before } else { after.is_none() }) && waits_sync(m, id)? == keeps
+        }
+    } }? }
+}
+
+priv fn coordinator(agent: str, model: Option<cn.missions.Model>) -> cn.missions.Edit {
+    cn.missions.Edit {
+        profiles: .Some(cn.missions.Profiles { coordinator: cn.missions.Execution { agent: .Some(agent.clone()), model: model.clone() } }),
+        sync_coordinator: .Some(true),
+    }
+}
+
+test "choices wait for the right conversation, commands and agents" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        stock(cell)
+        let o = opened(cell, "prj")
+        by_default(cell, "build", "m1", "low", "")
+        let id = conversing(m, cell, o, "M1", "build", MODEL)?
+        let session = m.with({ s =>
+            let pass = pass_of(s, id)?
+            let turn = s.prepare_opening(pass, cn.missions.session_id(pass), "msg_1", 1000)?
+            s.confirm_turn(turn.message, 1001)?
+            cn.missions.session_id(pass)
+        })?
+        by_default(cell, "plan", "m2", "high", "")
+        let e = Engine.new()
+        let save = "{\"missionID\":\"$id\",\"profileChoices\":{}}"
+        let _ = rpc(m, o, "update", save)
+        // A second Mission in this conversation: it is not only this one's anymore.
+        let second = said(rpc(m, o, "create", "{\"title\":\"M2\",\"objective\":\"O\",\"sessionID\":\"$session\",\"start\":false}").1, "id")
+        e.sync_coordinators(m, 1)
+        assert chosen(cell).is_empty() && !waits_sync(m, id)?
+        m.with({ s => let _ = s.remove(second, 2)? })?
+
+        let _ = rpc(m, o, "update", save)
+        let _ = rpc(m, o, "update", "{\"missionID\":\"$id\",\"partialProfiles\":true,\"profiles\":{\"roles\":{\"specialist\":{\"agent\":\"general\"}}}}")
+        assert waits_sync(m, id)?
+        let _ = rpc(m, o, "update", "{\"missionID\":\"$id\",\"profiles\":{\"coordinator\":{\"agent\":\"plan\"}}}")
+        assert !waits_sync(m, id)?
+
+        // A command of this pass holds the change, an earlier one does not.
+        let _ = rpc(m, o, "update", save)
+        for (started, sent) in [(1000i64, 0u64), (999, 2)] {
+            jobs_are(cell, ["{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":$started}}"])
+            e.sync_coordinators(m, 1)
+            assert chosen(cell).len() == sent
+        }
+        assert !waits_sync(m, id)?
+        jobs_are(cell, [])
+
+        for wrong in ["general", "ghost"] {
+            let other = conversing(m, cell, o, wrong, "build", "{\"providerID\":\"p\",\"id\":\"m1\"}")?
+            m.with({ s => let _ = s.edit(other, .None, coordinator(wrong, .None), 3)? })?
+            let before = chosen(cell).len()
+            e.sync_coordinators(m, 1)
+            let reads = see(cell, { mut w => w.agent_reads })
+            // It waits before asking OpenCode again, unless the user changed it.
+            assert !e.sync_for(m, 1, other, .None)? && chosen(cell).len() == before && see(cell, { mut w => w.agent_reads }) == reads
+            m.with({ s => let _ = s.edit(other, .None, coordinator("plan", .None), 4)? })?
+            assert e.sync_for(m, 1, other, .None)? && !waits_sync(m, other)?
+        }
+
+        // Already there: nothing to look up, even for a model OpenCode does not list anymore.
+        let last = conversing(m, cell, o, "Kept", "plan", "{\"providerID\":\"p\",\"id\":\"deprecated\"}")?
+        m.with({ s => let _ = s.edit(last, .None, coordinator("plan", .Some(cn.missions.Model { provider: "p", id: "deprecated" })), 4)? })?
+        let (reads, before) = (see(cell, { mut w => w.model_reads }), chosen(cell).len())
+        e.sync_coordinators(m, 1)
+        assert see(cell, { mut w => w.model_reads }) == reads && chosen(cell).len() == before && !waits_sync(m, last)?
+    } }? }
+}

@@ -39,8 +39,13 @@ struct World {
     lately: Vec<str> = []
     closed: bool = false
     stopping: bool = false
-    /// `agent` and `model` of the conversation, as JSON members.
-    selection: str = ""
+    /// Of the conversation. The model is JSON.
+    agent: str = ""
+    model: str = "null"
+    /// The conversation is in the middle of a turn.
+    active: bool = false
+    agent_reads: u64 = 0
+    model_reads: u64 = 0
     /// The changes of agent and model.
     selected: Vec<str> = []
     fail_model: bool = false
@@ -49,10 +54,24 @@ struct World {
     defaults: str = "{}"
     warnings: Vec<str> = []
     told: Vec<str> = []
+    /// What a launch condition shows.
+    shown: str = "first"
     /// Of the project, as OpenCode answers for a folder.
     project: str = "prj"
     commons: Map<str, str> = Map.new()
     checkouts: Vec<str> = []
+    /// The database OpenCode writes, where the plugin keeps its Missions.
+    database: str = ""
+    /// Why it cannot be told.
+    unproven: str = ""
+    older: bool = false
+    /// The Missions the plugin was asked to pause.
+    paused: Vec<str> = []
+    /// Why the plugin cannot be removed.
+    stuck: str = ""
+    left: bool = false
+    /// The automations of OpenCode, as JSON.
+    rules: Vec<str> = []
 }
 
 priv fn reply(status: u64, body: str) -> Option<cn.server.direct.Answer> { .Some(cn.server.direct.Answer { status, body: body.clone() }) }
@@ -74,8 +93,16 @@ priv fn serve(mut w: World, call: cn.server.direct.Call) -> Option<cn.server.dir
     if path == "/api/location" {
         return reply(200, "{\"directory\":${quoted(w.directory)},\"project\":{\"id\":\"${w.project}\",\"canonical\":${quoted(w.directory)}}}")
     }
-    if path == "/api/model" { return data(w.models) }
-    if path == "/api/agent" { return data(w.agents) }
+    if path == "/api/config" { return reply(200, "[{\"type\":\"directory\",\"path\":\"/configuration\"}]") }
+    if path == "/api/plugin" { return data(if w.left { "[]" } else { "[{\"id\":\"$PLUGIN\"}]" }) }
+    if path == "/api/experimental/automation" { return data("[${std.text.join(w.rules, ",")}]") }
+    if path.starts_with("/api/experimental/automation/") {
+        let id = path["/api/experimental/automation/".len()..path.len()].clone()
+        w.rules.retain({ rule => !rule.contains("\"$id\"") })
+        return data("{}")
+    }
+    if path == "/api/model" { w.model_reads += 1; return data(w.models) }
+    if path == "/api/agent" { w.agent_reads += 1; return data(w.agents) }
     if path.ends_with("/instructions/entries/missions") {
         w.guide = if method == "PUT" { word(parsed(call.body), "value") } else { .None }
         return reply(204, "")
@@ -95,7 +122,7 @@ priv fn serve(mut w: World, call: cn.server.direct.Call) -> Option<cn.server.dir
     if !above.is_empty() && path == "/api/session/$above" {
         return data("{\"id\":\"$above\",\"time\":{\"created\":1},\"location\":{\"directory\":${quoted(w.directory)}}}")
     }
-    if path == "/api/session/active" { return data("{}") }
+    if path == "/api/session/active" { return data(if w.active { "{\"$session\":{}}" } else { "{}" }) }
     if path == "/api/experimental/job" {
         assert call.query.any({ q => q.0 == "status" && q.1 == "running" })
         return data("[${std.text.join(w.jobs, ",")}]")
@@ -103,16 +130,22 @@ priv fn serve(mut w: World, call: cn.server.direct.Call) -> Option<cn.server.dir
     match path.replace("/api/session/$session", "") {
         "" => {
             let parent = if above.is_empty() { "null" } else { quoted(above) }
-            data("{\"id\":\"$session\",\"parentID\":$parent,\"time\":{\"created\":1},\"location\":{\"directory\":${quoted(w.place)}},\"tokens\":{\"input\":10,\"output\":5}${w.selection}}")
+            data("{\"id\":\"$session\",\"parentID\":$parent,\"time\":{\"created\":1},\"location\":{\"directory\":${quoted(w.place)}},\"tokens\":{\"input\":10,\"output\":5},\"projectID\":\"prj\",\"agent\":${if w.agent.is_empty() { "null" } else { quoted(w.agent) }},\"model\":${w.model}}")
         }
         "/message" => data(if stop.0.is_empty() { "[]" } else {
             "[{\"id\":\"${stop.0}\",\"type\":\"idle\",\"outcome\":\"${stop.1}\",\"time\":{\"created\":${w.stopped}}}]"
         })
         "/inbox" => data("[]")
         "/environment" => data("{}")
-        "/agent" | "/model" => {
-            if path.ends_with("/model") && w.fail_model { return reply(503, "") }
+        "/agent" => {
             w.selected.push(call.body.clone())
+            w.agent = said(parsed(call.body), "agent")
+            data("{}")
+        }
+        "/model" => {
+            w.selected.push(call.body.clone())
+            if w.fail_model { return reply(503, "") }
+            w.model = std.json.encode(look(parsed(call.body), "model"))
             data("{}")
         }
         "/synthetic" => {
@@ -170,7 +203,8 @@ layer OpenCode(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.server.dir
 
 layer Around(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host {
     fn stopping() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.stopping }) }
-    fn pause(ns: u64) -> bool { std.sync.Shared.with_mutex(cell, { mut w => !w.stopping }) }
+    /// The loops of the server end after one round.
+    fn pause(ns: u64) -> bool { false }
     fn principal() -> cn.server.direct.Caller { cn.server.direct.Caller { id: 0 } }
     fn connected() -> Option<u64> { .Some(1) }
     fn window(id: str) -> Option<Window> {
@@ -195,16 +229,50 @@ layer Around(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host {
     fn tell(event: str) { std.sync.Shared.with_mutex(cell, { mut w => w.told.push(event.clone()) }) }
     fn defaults() -> std.json.Value { parsed(std.sync.Shared.with_mutex(cell, { mut w => w.defaults.clone() })) }
     fn look(directory: str, condition: std.json.Value, seen: Option<std.json.Value>) -> Result<Shown, str> {
-        .Ok(Shown { seen: condition.clone(), event: if seen.is_some() && seen != Option<std.json.Value>.Some(condition.clone()) { .Some("changed") } else { .None } })
+        let now = text(std.sync.Shared.with_mutex(cell, { mut w => w.shown.clone() }))
+        let event: Option<str> = if seen is .Some(before) { if before == now { .None } else { .Some("changed") } } else { .None }
+        .Ok(Shown { seen: now, event })
     }
     fn refuses(condition: std.json.Value) -> Option<str> { .None }
-    fn common_directory(folder: str) -> Option<str> { std.sync.Shared.with_mutex(cell, { mut w => w.commons.lookup(folder) }) }
+    fn common_directory(folder: str) -> Option<str> { std.sync.Shared.with_mutex(cell, { mut w => w.commons.lookup(folder_key(folder)) }) }
     fn checkouts(common: str) -> Vec<str> { std.sync.Shared.with_mutex(cell, { mut w => w.checkouts.clone() }) }
     fn warn(text: str) { std.sync.Shared.with_mutex(cell, { mut w => w.warnings.push(text.clone()) }) }
     fn info(text: str) {}
 }
 
+layer Left(move cell: std.sync.Shared<std.sync.Mutex<World>>): Installed {
+    fn takes() -> bool { true }
+    fn older_runs() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.older }) }
+    fn database(endpoint: u64) -> Result<str, str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if w.unproven.is_empty() { Result<str, str>.Ok(w.database.clone()) } else { Result<str, str>.Err(w.unproven.clone()) }
+        })
+    }
+    fn leave(endpoint: u64, missions: bool) -> Result<str, str> {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            if !w.stuck.is_empty() { return Result<str, str>.Err(w.stuck.clone()) }
+            if missions { w.left = true }
+            Result<str, str>.Ok("/configuration")
+        })
+    }
+    fn leave_local(missions: bool) -> Result<Vec<str>, str> { .Ok([]) }
+    fn returned(folders: Vec<str>, missions: bool) -> bool { false }
+    fn opened() -> Vec<str> { std.sync.Shared.with_mutex(cell, { mut w => [w.directory.clone()] }) }
+}
+
 // ---- What the tests do with them
+
+/// Runs `body` with a fresh server around one project.
+fn served<T>(body: |Missions, std.sync.Shared<std.sync.Mutex<World>>| -> T fails E) -> T
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, cn.server.fs_util.Native, cn.sqlite.Sqlite } fails { std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("cn-missions")?
+    defer t.close_quiet()
+    let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+    defer std.sync.Shared.release_mutex(move cell)
+    let m = Missions.new(t.path(), "")
+    defer m.close()
+    body(m, cell)?
+}
 
 /// A world whose project is a real folder of `root`.
 fn world_at(root: str) -> World needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
@@ -296,3 +364,27 @@ fn http(m: Missions, name: str, params: Vec<str>, body: str) -> (u16, std.json.V
         .Err(cn.server.fs_util.Refusal { status, message, code }) => (status, object([("error", text(message)), ("code", text(code))]))
     }
 }
+
+/// The project of `cell`, as a request sees it.
+fn opened(cell: std.sync.Shared<std.sync.Mutex<World>>, project: str) -> Opened needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let dir = see(cell, { mut w => w.directory.clone() })
+    Opened {
+        window: WINDOW.clone(), path: dir.clone(), created: "2026", project: project.clone(), canonical: dir.clone(), at: 1,
+        initial: cn.server.fs_util.host_identity(dir) ?? "", dir, display: cn.server.worktrees.Display { since: 1 },
+    }
+}
+
+/// The status and body of one method of the record.
+fn rpc(m: Missions, o: Opened, method: str, input: str) -> (u16, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    match try m.call(o, [], method, parsed(input)) {
+        .Ok(answer) => (200u16, answer.clone())
+        .Err(cn.server.fs_util.Refusal { status, message, code }) => (status, object([("error", text(message)), ("code", text(code))]))
+    }
+}
+
+/// The IDs of a list of Missions.
+fn ids(answer: std.json.Value, key: str) -> Vec<str> { [word(row, "id") ?? said(look(row, "mission"), "id") for row in rows(answer, key)] }
+
+/// The first row of a panel page.
+fn panel_row(page: std.json.Value) -> std.json.Value { parsed(said(rows(look(page, "page"), "pieces")[0], "text")) }

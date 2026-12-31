@@ -131,11 +131,10 @@ priv fn apply(m: Missions, at: u64, item: cn.missions.CoordinatorSync, opened: O
             let record = fetch(at, item.session, "/api/session/${item.session}", [], CATALOG_MS)?
             if !switch_to(m, at, item, record)? { return false }
         } catch {
-            Unread.Gone => (),
-            Unread.Stopped => return false,
-            Unread.Failed(why) => fail waits(why),
+            Unread.Gone => ()
+            Unread.Stopped => return false
+            Unread.Failed(why) => fail waits(why)
             _ => ?
-            
         }
     }
     m.with({ s => s.clear_coordinator_sync(item.mission, item.generation)? })?

@@ -79,7 +79,7 @@ priv fn running_jobs(at: u64, session: str) -> Vec<std.json.Value> needs { Host,
     items(found)
 }
 
-priv fn holds_pass(job: std.json.Value, opened: Option<i64>) -> bool {
+fn holds_pass(job: std.json.Value, opened: Option<i64>) -> bool {
     if (word(job, "status") ?? "running") != "running" { return false }
     if !is(job, "kind", "shell") { return true }
     let .Some(since) = opened else { return false }

@@ -1,0 +1,195 @@
+/// The Missions of the plugin arrive once, and what was running goes on, even when the server stops halfway.
+namespace cn.server.missions
+
+/// The plugin saves the pause before it answers.
+priv fn pause_in(database: str, id: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(database, .Write)?
+    defer db.close()
+    let _ = db.run("UPDATE kv SET value = json_set(value, '$$.status', 'paused') WHERE value ->> 'id' = ?1", [.Text(id.clone())])?
+}
+
+/// OpenCode with the plugin in it.
+priv layer Pausing(move cell: std.sync.Shared<std.sync.Mutex<World>>): cn.server.direct.Host needs { cn.server.direct.Host, cn.sqlite.Sqlite } {
+    fn opencode(endpoint: u64, call: cn.server.direct.Call) -> Option<cn.server.direct.Answer> {
+        if call.path != "/api/rpc/$PLUGIN/control" { return cn.server.direct.Host.opencode(endpoint, call) }
+        let id = said(look(parsed(call.body), "input"), "missionID")
+        let database = std.sync.Shared.with_mutex(cell, { mut w => w.paused.push(id.clone()); w.database.clone() })
+        let status: u64 = if (try pause_in(database, id)) is .Ok(_) { 200 } else { 500 }
+        .Some(cn.server.direct.Answer { status, body: "{\"output\":{}}" })
+    }
+    fn emit(event: str) { cn.server.direct.Host.emit(event) }
+    fn caller_live(caller: cn.server.direct.Caller) -> bool { cn.server.direct.Host.caller_live(caller) }
+    fn endpoint() -> Option<u64> { cn.server.direct.Host.endpoint() }
+    fn current(endpoint: u64) -> bool { cn.server.direct.Host.current(endpoint) }
+    fn resolve(directory: str) -> Option<cn.server.direct.Target> { cn.server.direct.Host.resolve(directory) }
+    fn admit(session_id: str, checkout: str) -> Result<u64, str> { cn.server.direct.Host.admit(session_id, checkout) }
+    fn release(guard: u64) { cn.server.direct.Host.release(guard) }
+    fn changed(target: cn.server.direct.Target) -> Option<str> { cn.server.direct.Host.changed(target) }
+    fn environment() -> Option<cn.server.direct.Environment> { cn.server.direct.Host.environment() }
+    fn await_tools(directory: str) { cn.server.direct.Host.await_tools(directory) }
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) {}
+    fn permissions_stale(record: std.json.Value) -> bool { false }
+    fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "" }
+    fn push(thread_id: str, session_id: str, message_id: str) {}
+    fn mirror(thread_id: str, message_id: str) {}
+    fn text(key: str) -> str { key.clone() }
+    fn queue_follow_ups() -> bool { false }
+}
+
+/// Gives OpenCode a database with these rows of the plugin.
+priv fn plugin_holds(cell: std.sync.Shared<std.sync.Mutex<World>>, m: Missions, documents: Vec<(str, str)>)
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let path = std.path.join(m.data, "opencode.db")
+    let db = cn.sqlite.Db.open(path, .Create)?
+    defer db.close()
+    db.exec("CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT)")?
+    for (key, value) in documents { let _ = db.run("INSERT INTO kv VALUES (?1, ?2)", [.Text(plugin_key(key)), .Text(value.clone())])? }
+    std.sync.Shared.with_mutex(cell, { mut w => w.database = path.clone() })
+}
+
+/// A Mission of the plugin in the project of `cell`, with an open run and a coordinator unless it is a draft.
+priv fn kept(cell: std.sync.Shared<std.sync.Mutex<World>>, id: str, status: str) -> (str, str) {
+    let home = std.json.encode(text(see(cell, { mut w => w.directory.clone() })))
+    let work = if status != "draft" {
+        "\"sessionID\":\"${if status == "running" { SESSION } else { "ses_held" }}\",\"launches\":1,\"runs\":[{\"id\":\"run_$id\",\"trigger\":\"manual\",\"status\":\"running\",\"startedAt\":10}]"
+    } else { "\"runs\":[]" }
+    ("missions-v3/prj/$id", "{\"version\":3,\"id\":\"$id\",\"projectID\":\"prj\",\"projectCanonical\":$home,\"parentID\":null,\"rootID\":\"$id\",\"title\":\"$id\",\"objective\":\"O\",\"template\":\"debug\",\"status\":\"$status\",\"autoReport\":false,\"nodes\":[],\"schedules\":[],\"reports\":[],\"revision\":7,\"createdAt\":5,\"updatedAt\":30,$work}")
+}
+
+priv fn owner(m: Missions) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(std.path.join(m.data, "opencode.codenomad-missions")) catch { _ => "" } }
+
+test "the plugin pauses its Missions, leaves, and they go on here" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } {
+        let t = std.r#test.TempDir.with_prefix("cn-missions")?
+        defer t.close_quiet()
+        let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+        defer std.sync.Shared.release_mutex(move cell)
+        let m = Missions.new(t.path(), "")
+        defer m.close()
+        provide { OpenCode(cell.share()), Pausing(cell.share()), Around(cell.share()), Left(cell.share()) } {
+        plugin_holds(cell, m, [kept(cell, "msn_run", "running"), kept(cell, "msn_held", "paused"), kept(cell, "msn_new", "draft")])?
+        let ticks = "{\"id\":\"aut_1\",\"action\":{\"type\":\"code\",\"code\":\"return { state: { last: await tools.codenomad.mission_tick(args) } }\"}}"
+        std.sync.Shared.with_mutex(cell, { mut w => w.rules = [ticks.clone(), "{\"id\":\"aut_user\",\"action\":{\"type\":\"prompt\"}}"] })
+        m.move_here(1)?
+        assert see(cell, { mut w => w.paused.clone() }) == ["msn_run"] && see(cell, { mut w => w.left })
+        assert see(cell, { mut w => w.rules.len() == 1 && w.rules[0].contains("aut_user") })
+        assert present(m.data) && switched_on(m.data) && !halfway(m.data) && there(std.path.join(m.data, DONE)) && owner(m) == m.data
+        m.open()?
+        assert state_of(m, "msn_run")? == "running" && state_of(m, "msn_held")?.starts_with("paused") && state_of(m, "msn_new")? == "draft"
+        let e = Engine.new()
+        tick(mut e, m, cell)
+        assert see(cell, { mut w => w.sends.len() == 1 && is(look(w.sends[0], "metadata"), "missionID", "msn_run") })
+        // Nothing moves twice.
+        m.move_here(1)?
+        assert see(cell, { mut w => w.paused.len() }) == 1
+        }
+    }
+}
+
+test "the server takes them, sends each turn once, and goes on after a restart" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("cn-missions")?
+        defer t.close_quiet()
+        let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+        defer std.sync.Shared.release_mutex(move cell)
+        provide { OpenCode(cell.share()), Pausing(cell.share()), Around(cell.share()), Left(cell.share()) } {
+            for round in 0u64..3 {
+                let m = Missions.new(t.path(), "")
+                defer m.close()
+                if round == 0 { plugin_holds(cell, m, [kept(cell, "msn_run", "running")])? }
+                // The answer of the second round is lost: the third one sends the same turn again.
+                if round == 1 { lose_next(cell) }
+                m.run()
+                assert see(cell, { mut w => w.paused.len() }) == 1 && see(cell, { mut w => w.links.len() }) == 1
+            }
+            // The third round answers the stop of the second turn, never the first one again.
+            let ids = see(cell, { mut w => [said(sent, "id") for sent in w.sends] })
+            assert ids.len() == 3 && see(cell, { mut w => w.accepted.clone() }) == ids
+        }
+    }
+}
+
+test "a server that stops halfway finds again what was running" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } {
+        let t = std.r#test.TempDir.with_prefix("cn-missions")?
+        defer t.close_quiet()
+        let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+        defer std.sync.Shared.release_mutex(move cell)
+        let m = Missions.new(t.path(), "")
+        defer m.close()
+        provide { OpenCode(cell.share()), Pausing(cell.share()), Around(cell.share()), Left(cell.share()) } {
+        plugin_holds(cell, m, [kept(cell, "msn_run", "running"), kept(cell, "msn_held", "paused")])?
+        std.sync.Shared.with_mutex(cell, { mut w => w.stuck = "the file is in use" })
+        assert (try m.move_here(1)) is .Err(_)
+        // The plugin paused it, and nothing else tells that it was running.
+        assert !present(m.data) && halfway(m.data) && see(cell, { mut w => w.paused.len() }) == 1
+        std.sync.Shared.with_mutex(cell, { mut w => w.stuck = "" })
+        m.move_here(1)?
+        m.open()?
+        assert state_of(m, "msn_run")? == "running" && state_of(m, "msn_held")?.starts_with("paused") && !halfway(m.data)
+        }
+    }
+}
+
+test "Missions move only from the database OpenCode writes, and with no older CodeNomad" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } {
+        let t = std.r#test.TempDir.with_prefix("cn-missions")?
+        defer t.close_quiet()
+        let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+        defer std.sync.Shared.release_mutex(move cell)
+        let m = Missions.new(t.path(), "")
+        defer m.close()
+        provide { OpenCode(cell.share()), Pausing(cell.share()), Around(cell.share()), Left(cell.share()) } {
+        plugin_holds(cell, m, [])?
+        // An empty database left where OpenCode usually keeps it would give an empty record, for good.
+        std.sync.Shared.with_mutex(cell, { mut w => w.unproven = "database_not_proven" })
+        let refused = try m.move_here(1)
+        assert (if refused is .Err(e) { e.message().contains("database_not_proven") } else { false })
+        std.sync.Shared.with_mutex(cell, { mut w => w.unproven = ""; w.older = true })
+        assert (try m.move_here(1)) is .Err(_)
+        assert !present(m.data) && !halfway(m.data) && owner(m) == ""
+        std.sync.Shared.with_mutex(cell, { mut w => w.older = false })
+        m.move_here(1)?
+        assert present(m.data)
+        }
+    }
+}
+
+test "Missions another data folder already runs stay there" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } {
+        let t = std.r#test.TempDir.with_prefix("cn-missions")?
+        defer t.close_quiet()
+        let cell = std.sync.Shared.new_mutex(world_at(t.path())?)
+        defer std.sync.Shared.release_mutex(move cell)
+        let m = Missions.new(t.path(), "")
+        defer m.close()
+        provide { OpenCode(cell.share()), Pausing(cell.share()), Around(cell.share()), Left(cell.share()) } {
+        plugin_holds(cell, m, [kept(cell, "msn_run", "running")])?
+        let other = see(cell, { mut w => w.directory.clone() })
+        let claim = std.path.join(m.data, "opencode.codenomad-missions")
+        std.sys.write_text(claim, other)?
+        // It stopped halfway: only it knows which ones were running.
+        std.sys.write_text(std.path.join(other, "missions-live.json"), "{}")?
+        assert (try m.move_here(1)) is .Err(_)
+        assert !present(m.data)
+        std.sys.write_text(std.path.join(other, FILE), "")?
+        m.move_here(1)?
+        assert present(m.data) && !switched_on(m.data) && off_reason(m.data).contains(other) && owner(m) == other
+        m.open()?
+        assert m.with({ s => s.missions("prj")?.is_empty() })? && see(cell, { mut w => w.paused.is_empty() })
+        }
+    }
+}
+
+test "the rules of the configuration switch the plugin off, the last one first" {
+    let global = "{\"type\":\"document\",\"path\":\"/cfg/opencode.json\",\"info\":{\"plugins\":[\"-codenomad.missions\"]}}"
+    let own = "{\"type\":\"document\",\"path\":\"/work/app/.opencode/opencode.json\",\"info\":{\"plugins\":[\"codenomad.*\"]}}"
+    let other = "{\"type\":\"document\",\"path\":\"/work/app/opencode.json\",\"info\":{\"plugins\":[\"-*\"]}}"
+    for (raw, here, project, elsewhere) in [
+        ("[$global]", true, false, true), ("[$global,$own]", false, false, true), ("[$other]", true, true, false), ("[]", false, false, false),
+    ] {
+        let off = off_in(items(parsed(raw)), "/cfg", "/work/app/part", .Posix)
+        assert off.here == here && off.project == project && off.elsewhere == elsewhere
+    }
+    assert selects_plugin("codenomad.missions") && selects_plugin("codenomad.*") && !selects_plugin("codenomad.missions.*") && !selects_plugin("codenomad")
+}

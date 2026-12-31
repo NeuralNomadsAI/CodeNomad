@@ -1,0 +1,216 @@
+/// What the applications ask, current and 1.x ones, answered from the real record.
+namespace cn.server.missions
+
+priv const DAILY: str = "{\"id\":\"cal:cal_daily\",\"name\":\"D\",\"kind\":\"mission\",\"trigger\":{\"type\":\"cron\",\"cron\":\"0 4 * * *\"}}"
+
+priv fn mission_of(m: Missions, id: str) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    look(http(m, "get", [id.clone()], "null").1, "mission")
+}
+priv fn revision(m: Missions, id: str) -> u64
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    count(mission_of(m, id), "revision") ?? 0
+}
+priv fn head_of(m: Missions, id: str) -> std.json.Value
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    panel_row(http(m, "panel", [], "{\"source\":\"mission\",\"missionID\":\"$id\",\"header\":true}").1)
+}
+/// A control of an older application.
+priv fn older(m: Missions, id: str, request: str, action: str, revision: u64, more: str) -> (u16, std.json.Value)
+    needs { Host, cn.server.direct.Host, cn.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, cn.server.fs_util.Native } {
+    http(m, "old-control", [id.clone()], "{\"requestId\":\"$request\",\"action\":\"$action\",\"expectedRevision\":$revision$more}")
+}
+
+test "the application creates, controls and deletes a Mission" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let e = Engine.new()
+        let elsewhere = see(cell, { mut w => "${w.directory}-other" })
+        let other = m.with({ s => s.create(cn.missions.NewMission { project: "prj", directory: elsewhere.clone() }, 1)?.id.clone() })?
+        let (status, created) = http(m, "old-create", [], "{\"objective\":\"OBJECTIVE\",\"start\":true,\"requestId\":\"req-1\"}")
+        assert status == 200
+        let (id, session) = (said(created, "missionID"), said(created, "coordinatorSessionId"))
+
+        // A Mission of another directory with the same project ID is not shown, and cannot be read.
+        assert ids(http(m, "list", [], "null").1, "missions") == [id.clone()]
+        assert http(m, "get", [other], "null").0 == 404
+
+        // The newest first, and the calendars only of the Missions that have one.
+        let planned = said(http(m, "old-create", [], "{\"objective\":\"O\"}").1, "missionID")
+        let _ = http(m, "old-update", [planned.clone()], "{\"schedules\":[$DAILY]}")
+        let all = rows(http(m, "summaries", [], "null").1, "missions")
+        assert [said(row, "id") for row in all] == [planned.clone(), id.clone()]
+        assert [yes(row, "scheduled") for row in all] == [true, false]
+        let blank = said(http(m, "old-create", [], "{\"objective\":\"O\"}").1, "missionID")
+        // A disabled rule without dates does not hide the calendars of the others.
+        assert http(m, "old-update", [blank], "{\"schedules\":[{\"name\":\"B\",\"kind\":\"mission\",\"enabled\":false,\"trigger\":{\"type\":\"cron\",\"cron\":\"\"}}]}").0 == 200
+        let shown = rows(http(m, "calendars", [], "null").1, "calendars")
+        assert [said(row, "missionID") for row in shown] == [planned.clone()]
+
+        // Stopped before its conversation exists.
+        let early = http(m, "old-create", [], "{\"objective\":\"O\",\"start\":true}").1
+        let gone = said(early, "missionID")
+        let stopped = older(m, gone, "req-early", "stop", revision(m, gone), "")
+        assert stopped.0 == 200 && look(look(stopped.1, "mission"), "coordinatorSessionId") == look(early, "coordinatorSessionId")
+
+        stop_at(cell, "", "")
+        tick(mut e, m, cell)
+        assert is(see(cell, { mut w => w.created[0].clone() }), "id", session) && sends(cell) == 1
+        let _ = tool(m, session, "plan", "{\"set\":[{\"key\":\"a\",\"title\":\"A\",\"role\":\"r\",\"brief\":\"BRIEF\"}]}")
+        let _ = tool(m, session, "start", "{\"step\":\"a\"}")
+        let before = mission_of(m, id)
+        assert differs(before, "{\"sessionID\":\"$session\",\"nodes\":[{\"status\":\"running\",\"brief\":\"BRIEF\"}]}") == ""
+        let seen = count(before, "revision") ?? 0
+        assert is(older(m, id, "req-old", "pause", 1, "").1, "code", "revision-conflict")
+
+        jobs_are(cell, ["{\"id\":\"job_1\",\"status\":\"running\"}"])
+        let paused = look(older(m, id, "req-pause", "pause", seen, "").1, "mission")
+        assert is(paused, "runState", "paused")
+        assert ended(cell) == ["POST /api/session/$session/interrupt", "POST /api/experimental/job/job_1/cancel"]
+        jobs_are(cell, [])
+        tick(mut e, m, cell)
+        assert sends(cell) == 1
+        // Paused again, it shows the pause that counted.
+        let now = count(paused, "revision") ?? 0
+        let again = look(older(m, id, "req-again", "pause", now, "").1, "mission")
+        assert count(again, "revision") == Option<u64>.Some(now)
+        let control = look(look(http(m, "map", [id.clone()], "null").1, "mission"), "control")
+        assert count(control, "expectedRevision") == Option<u64>.Some(seen)
+
+        // The interruption came from the pause: resuming must not stop on it.
+        assert is(look(older(m, id, "req-resume", "resume", now, "").1, "mission"), "runState", "running")
+        tick(mut e, m, cell)
+        assert sends(cell) == 2
+        assert is(look(http(m, "old-update", [id.clone()], "{\"title\":\"New\"}").1, "mission"), "title", "New")
+        let done = look(older(m, id, "req-stop", "stop", revision(m, id), "").1, "mission")
+        assert is(done, "status", "stopped")
+        let removed = http(m, "old-delete", [id.clone()],
+            "{\"requestId\":\"req-delete\",\"expectedRevision\":${revision(m, id)},\"deleteManagedSessions\":true}")
+        assert removed.0 == 200 && words(removed.1, "affectedIDs") == [id.clone()]
+        let last = ended(cell)
+        assert last[last.len() - 1] == "DELETE /api/session/$session"
+        assert http(m, "get", [id], "null").0 == 404
+    } }? }
+}
+
+test "a request asked again after a lost answer changes nothing more" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let body = "{\"objective\":\"O\",\"requestId\":\"req-once\"}"
+        let (first, again) = (http(m, "old-create", [], body).1, http(m, "old-create", [], body).1)
+        let id = said(first, "missionID")
+        assert is(again, "missionID", id) && is(again, "acknowledgement", "replayed")
+        let other = http(m, "old-create", [], "{\"objective\":\"Other\",\"requestId\":\"req-once\"}")
+        assert other.0 == 409 && is(other.1, "code", "request-conflict")
+        assert m.with({ s => s.missions("prj")?.len() })? == 1
+
+        // Its first conversation appears with this start: the application keeps the coordinator it asked with.
+        let at = revision(m, id)
+        let started = older(m, id, "req-start", "start", at, "")
+        assert started.0 == 200 && is(look(started.1, "mission"), "coordinatorSessionId", "pending:$id")
+        assert older(m, id, "req-start", "start", at, "") == started
+        assert older(m, id, "req-other", "start", at, "").0 == 409
+
+        let seen = revision(m, id)
+        let stopped = older(m, id, "req-stop", "stop", seen, "")
+        assert stopped.0 == 200 && older(m, id, "req-stop", "stop", seen, "") == stopped
+        // Or it reads the Mission again.
+        let control = look(head_of(m, id), "control")
+        assert differs(control, "{\"id\":\"req-stop\",\"requestID\":\"req-stop\",\"action\":\"stop\",\"expectedRevision\":$seen,\"completedRevision\":${revision(m, id)},\"pending\":0,\"receipts\":0,\"unconfirmedReceipts\":0,\"partialDescendants\":0}") == ""
+        assert look(look(http(m, "map", [id], "null").1, "mission"), "control") == control
+    } }? }
+}
+
+test "an older revision deletes nothing, and only a missing Mission settles a deletion" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let ask = "{\"requestId\":\"req-delete\",\"deleteManagedSessions\":true,\"expectedRevision\":"
+        let stale = http(m, "old-delete", [id.clone()], "$ask${revision(m, id) + 1}}")
+        assert stale.0 == 409 && is(stale.1, "code", "revision-conflict") && http(m, "get", [id.clone()], "null").0 == 200
+        assert is(http(m, "old-delete", ["msn_absent"], "${ask}1}").1, "code", "mission-not-found")
+        // The user gave this conversation: deleting the ones made for its steps keeps it.
+        assert http(m, "old-delete", [id.clone()], "$ask${revision(m, id)}}").0 == 200
+        assert !ended(cell).any({ call => call == "DELETE /api/session/$SESSION" })
+    } }? }
+}
+
+test "a graceful pause lets the agent finish" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let at = revision(m, id)
+        let paused = older(m, id, "req-pause", "pause", at, ",\"graceful\":true")
+        assert paused.0 == 200 && yes(look(look(paused.1, "mission"), "control"), "graceful")
+        assert ended(cell).is_empty() && yes(look(head_of(m, id), "root"), "gracefulPause")
+        // The panel shows no receipt once something else changed the Mission.
+        let _ = http(m, "old-update", [id.clone()], "{\"title\":\"New\"}")
+        assert look(head_of(m, id), "control").is_null()
+        assert older(m, id, "req-pause", "pause", at, ",\"graceful\":true").0 == 409
+    } }? }
+}
+
+test "a failed coordinator starts again once, in its conversation" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let id = working(m, cell)?
+        let _ = tool(m, SESSION, "finish", "{\"outcome\":\"failed\",\"summary\":\"\"}")
+        let ask = "{\"expectedRevision\":${revision(m, id)},\"target\":\"coordinator\"}"
+        let done = http(m, "recover", [id.clone()], ask)
+        assert done.0 == 200 && yes(done.1, "admitted")
+        assert differs(look(done.1, "mission"), "{\"status\":\"active\",\"coordinatorSessionId\":\"$SESSION\"}") == ""
+        assert http(m, "recover", [id], ask).0 == 409
+    } }? }
+}
+
+test "a calendar changes only the Mission the application saw" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        m.open()?
+        let id = said(http(m, "old-create", [], "{\"objective\":\"O\"}").1, "missionID")
+        let _ = http(m, "old-update", [id.clone()], "{\"schedules\":[$DAILY]}")
+        let at = revision(m, id)
+        for (body, status) in [
+            ("{\"missionID\":\"$id\",\"expectedRevision\":${at - 1}}", 409u16), ("{\"missionID\":\"msn_other\",\"expectedRevision\":$at}", 409),
+            ("{\"missionID\":\"$id\"}", 400), ("{\"expectedRevision\":$at}", 400),
+        ] { assert http(m, "calendar-action", ["cal_daily", "pause"], body).0 == status && revision(m, id) == at }
+        let paused = http(m, "calendar-action", ["cal_daily", "pause"], "{\"missionID\":\"$id\",\"expectedRevision\":$at}")
+        assert paused.0 == 200 && yes(rows(paused.1, "calendars")[0], "paused")
+        // The application then pauses the Mission itself, with the revision it saw.
+        assert older(m, id, "req-pause", "pause", at - 1, ",\"graceful\":true").0 == 409
+        assert older(m, id, "req-pause", "pause", at, ",\"graceful\":true").0 == 200
+        let resumed = http(m, "calendar-action", ["cal_daily", "resume"], "{}")
+        assert resumed.0 == 200 && !yes(rows(resumed.1, "calendars")[0], "paused")
+
+        let one = Request { name: "calendars", params: [WINDOW.clone()], calendar_mission: .Some(std.enc.base64_str(std.bytes.of_str(id), .UrlNoPad)), body: .Null }
+        assert rows(m.serve(one)?, "calendars").len() == 1
+        assert http(m, "delete-calendar", ["cal_daily"], "null").0 == 200
+        assert rows(m.serve(one)?, "calendars").is_empty() && http(m, "delete-calendar", ["cal_daily"], "null").0 == 404
+    } }? }
+}
+
+test "another disk behind the same path is another project" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        let o = opened(cell, "prj")
+        let .Some(window) = Host.window(WINDOW) else { return }
+        m.remember(o)
+        assert m.known(1, window, o.initial) == Option<(str, str)>.Some(("prj", o.dir.clone()))
+        assert m.known(1, window, "other").is_none() && m.known(1, window, o.initial).is_none()
+    } }? }
+}
+
+priv fn shell(started: u64, more: str) -> std.json.Value { parsed("{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":$started}$more}") }
+
+test "a server that stays running does not hold the turn, and stops with the Mission" {
+    let since = Option<i64>.Some(2)
+    assert !holds_pass(shell(10, ",\"persistent\":true"), since) && !holds_pass(shell(10, ",\"persistent\":true"), .None)
+    // OpenCode 2.6.7 omits `persistent`.
+    assert holds_pass(shell(10, ""), since) && holds_pass(shell(10, ",\"persistent\":false"), since) && !holds_pass(shell(1, ""), since)
+    for kind in ["subagent", "codemode"] {
+        assert holds_pass(parsed("{\"kind\":\"$kind\",\"status\":\"running\",\"persistent\":true,\"time\":{\"started\":1}}"), since)
+    }
+    for status in ["completed", "error", "cancelled"] {
+        assert !holds_pass(parsed("{\"kind\":\"shell\",\"status\":\"$status\",\"time\":{\"started\":10}}"), since)
+    }
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
+        jobs_are(cell, ["{\"id\":\"job_srv\",\"kind\":\"shell\",\"status\":\"running\",\"persistent\":true,\"time\":{\"started\":10}}"])
+        assert rest(1, SESSION, .None, since)?.jobs == 0
+        assert interrupt(1, SESSION, []) && ended(cell).contains("POST /api/experimental/job/job_srv/cancel")
+    } }? }
+}

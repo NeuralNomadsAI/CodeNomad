@@ -19,7 +19,7 @@ fn Missions.known(m: Missions, at: u64, w: Window, initial: str) -> Option<(str,
     }
 }
 
-priv fn Missions.remember(m: Missions, o: Opened) needs { std.sys.Clock } {
+fn Missions.remember(m: Missions, o: Opened) needs { std.sys.Clock } {
     let read = std.sys.Clock.now()
     m.projects.with { mut all =>
         all.retain({ k => k.at != o.at || k.dir != o.dir })
