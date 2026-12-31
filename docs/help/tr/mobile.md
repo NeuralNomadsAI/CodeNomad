@@ -42,6 +42,7 @@ Mikrofon ve diğer özellikler için tarayıcının, tam ad veya IP adresiyle e�
 
 - **Sol panel** ve **Sağ panel**, gezinmeyi ve araçları konuşmanın üzerinde birer birer açar.
 - Sığmayan eylemler menülere taşınır.
+- Telefonlarda, dikey tabletlerde ve dar ekranlarda üstteki proje sekmeleri **+** ve sekme eylemlerini koruyarak açılır listeye dönüşür.
 - Göndermek ekran klavyesini yeniden açmaz. Tekrar yazmak için mesaj alanına dokunun.
 - Ajan çalışırken [**Diğer eylemler**](conversations.md#follow-ups) ile mesajınızı kuyruğa alabilir veya yönlendirebilirsiniz.
 

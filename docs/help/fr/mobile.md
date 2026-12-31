@@ -42,6 +42,7 @@ Un navigateur a besoin d’un HTTPS de confiance, correspondant au nom ou à l�
 
 - **Volet gauche** et **Volet droit** ouvrent la navigation et les outils par-dessus la conversation, un à la fois.
 - Les actions qui ne tiennent pas à l’écran passent dans des menus.
+- Sur téléphone, tablette en portrait et écran étroit, les onglets de projet deviennent une liste déroulante en haut tout en gardant **+** et les actions.
 - Envoyer ne rouvre pas le clavier à l’écran. Touchez le champ de message pour écrire de nouveau.
 - Pendant qu’un agent travaille, [**Plus d’actions**](conversations.md#follow-ups) permet de mettre votre message en file d’attente ou de l’injecter dans le travail en cours.
 

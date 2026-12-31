@@ -21,6 +21,10 @@ pub(crate) const COMPACT_TOOL_STATUS_WIDTH: f32 = 600.0;
 /// (`width > 0 && width < 640`).
 pub(crate) const TAB_STRIP_ACTIONS_COLLAPSE_WIDTH: f32 = 640.0;
 
+/// Maximum shell viewport width on portrait touch devices (phones and portrait tablets) where
+/// the top project tab bar switches to a compact dropdown selector.
+pub(crate) const COMPACT_PROJECT_TABS_PORTRAIT_MAX_WIDTH: f32 = 900.0;
+
 pub(crate) fn is_narrow_viewport(width: f32) -> bool {
     width > 0.0 && width < NARROW_VIEWPORT
 }
@@ -39,4 +43,9 @@ pub(crate) fn is_compact_tool_status_width(width: f32) -> bool {
 
 pub(crate) fn tab_strip_actions_collapsed(width: f32) -> bool {
     width > 0.0 && width < TAB_STRIP_ACTIONS_COLLAPSE_WIDTH
+}
+
+pub(crate) fn compact_project_tabs(width: f32, touch: bool, portrait: bool) -> bool {
+    is_narrow_viewport(width)
+        || (touch && portrait && width > 0.0 && width <= COMPACT_PROJECT_TABS_PORTRAIT_MAX_WIDTH)
 }

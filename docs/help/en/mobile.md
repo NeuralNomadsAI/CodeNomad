@@ -42,6 +42,7 @@ A browser needs trusted HTTPS, matching the exact name or IP address, for the mi
 
 - **Left panel** and **Right panel** open navigation and tools over the conversation, one at a time.
 - Actions that do not fit move into menus.
+- On phones, portrait tablets, and narrow screens, project tabs switch to a dropdown selector at the top while keeping **+** and tab actions.
 - Sending does not reopen the on-screen keyboard. Tap the message field to write again.
 - While an agent works, [**More actions**](conversations.md#follow-ups) lets you queue or steer your message.
 

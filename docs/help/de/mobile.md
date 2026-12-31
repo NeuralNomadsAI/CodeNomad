@@ -42,6 +42,7 @@ Für das Mikrofon und andere Funktionen braucht ein Browser vertrauenswürdiges 
 
 - **Linke Seitenleiste** und **Rechte Seitenleiste** öffnen Navigation und Werkzeuge über der Unterhaltung, jeweils nur eine.
 - Aktionen, die nicht passen, wandern in Menüs.
+- Auf Smartphones, Tablets im Hochformat und schmalen Bildschirmen wechseln die Projekt-Tabs oben in eine Auswahlliste; **+** und die Tab-Aktionen bleiben erhalten.
 - Beim Senden wird die Bildschirmtastatur nicht erneut geöffnet. Tippen Sie auf das Eingabefeld, um wieder zu schreiben.
 - Während ein Agent arbeitet, können Sie über [**Weitere Aktionen**](conversations.md#follow-ups) Ihre Nachricht einreihen oder einschieben.
 

@@ -120,6 +120,68 @@ pub fn tab<S: 'static>(
     )
 }
 
+pub(super) fn tab_kind_icon(kind: TabKind) -> Option<&'static rune::Icon> {
+    match kind {
+        TabKind::Blank => None,
+        TabKind::Folder => Some(&FOLDER),
+        TabKind::Server => Some(&crate::launcher::SERVER),
+        TabKind::SideCar => Some(&crate::launcher::SIDECAR),
+        TabKind::Temporary => Some(&crate::shell::icons::HOURGLASS),
+    }
+}
+
+pub(super) fn status_indicator(t: &crate::Tokens, status: Status) -> El {
+    let color = t.color(status.color());
+    match status {
+        Status::Permission => rune::icon(&crate::shell::icons::SHIELD_ALERT, 14.0)
+            .color(color)
+            .a11y_hidden(),
+        Status::Working | Status::Compacting => rune::icon(&crate::shell::icons::ACTIVITY, 14.0)
+            .color(color)
+            .a11y_hidden(),
+        Status::Idle | Status::Unavailable => crate::status_dot::StatusDot::color(color).build(),
+    }
+}
+
+pub(super) fn tab_help<'a>(locale: &str, tab: &ProjectTab<'a>) -> Option<&'a str> {
+    if tab.kind == TabKind::Temporary {
+        catalogue::message(locale, "instanceTab.temporary.title")
+    } else {
+        tab.help
+    }
+}
+
+pub(super) fn tab_a11y_description(locale: &str, tab: &ProjectTab<'_>) -> Option<String> {
+    let temporary_aria = (tab.kind == TabKind::Temporary)
+        .then(|| catalogue::message(locale, "instanceTab.temporary.ariaLabel").unwrap());
+    let status_aria = tab.status.map(|status| {
+        catalogue::format(
+            locale,
+            "instanceTab.status.ariaLabel",
+            &[("status", catalogue::message(locale, status.key()).unwrap())],
+        )
+    });
+    match (temporary_aria, status_aria) {
+        (Some(temp), Some(status)) => Some(format!("{temp}, {status}")),
+        (Some(temp), None) => Some(temp.to_owned()),
+        (None, Some(status)) => Some(status),
+        (None, None) => None,
+    }
+}
+
+pub(super) fn tab_close_description(
+    locale: &str,
+    tab: &ProjectTab<'_>,
+    close_help: &str,
+) -> String {
+    let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
+    if close_help == label {
+        tab.title.to_owned()
+    } else {
+        format!("{}, {close_help}", tab.title)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tab_with_interaction<S: 'static>(
     locale: &str,
@@ -158,13 +220,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
     let action = select.clone();
     let title = tab.title.to_owned();
     let rtl = catalogue::direction(locale) == "rtl";
-    let glyph = match tab.kind {
-        TabKind::Blank => None,
-        TabKind::Folder => Some(&FOLDER),
-        TabKind::Server => Some(&crate::launcher::SERVER),
-        TabKind::SideCar => Some(&crate::launcher::SIDECAR),
-        TabKind::Temporary => Some(&crate::shell::icons::HOURGLASS),
-    };
+    let glyph = tab_kind_icon(tab.kind);
     let mut select_button = Button::new(tab.title)
         .variant(ButtonVariant::Ghost)
         .label_with(move |_, _| {
@@ -206,35 +262,14 @@ pub(super) fn tab_with_interaction<S: 'static>(
         .shrink()
         .min_w(0.0)
         .no_focus_ring();
-    if tab.kind == TabKind::Temporary {
-        select_button =
-            select_button.help(catalogue::message(locale, "instanceTab.temporary.title").unwrap());
-    } else if let Some(help) = tab.help {
+    if let Some(help) = tab_help(locale, tab) {
         select_button = select_button.help(help);
     }
     if on_context.is_some() {
         select_button = select_button.has_popup(rune::HasPopup::Menu);
     }
-    let temporary_aria = (tab.kind == TabKind::Temporary)
-        .then(|| catalogue::message(locale, "instanceTab.temporary.ariaLabel").unwrap());
-    let status_aria = tab.status.map(|status| {
-        catalogue::format(
-            locale,
-            "instanceTab.status.ariaLabel",
-            &[("status", catalogue::message(locale, status.key()).unwrap())],
-        )
-    });
-    match (temporary_aria, status_aria) {
-        (Some(temp), Some(status)) => {
-            select_button = select_button.description(format!("{temp}, {status}"));
-        }
-        (Some(temp), None) => {
-            select_button = select_button.description(temp);
-        }
-        (None, Some(status)) => {
-            select_button = select_button.description(status);
-        }
-        (None, None) => {}
+    if let Some(description) = tab_a11y_description(locale, tab) {
+        select_button = select_button.description(description);
     }
     if let Some(wiring) = drag.as_ref()
         && let Some(on_drag) = wiring.on_drag.clone()
@@ -302,21 +337,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         slot = slot.on_middle_press(move |s: &mut S, tx: &mut rune::Tx| middle_close(s, &id, tx));
     }
     if let Some(status) = tab.status {
-        let color = t.color(status.color());
-        let indicator = match status {
-            Status::Permission => rune::icon(&crate::shell::icons::SHIELD_ALERT, 14.0)
-                .color(color)
-                .a11y_hidden(),
-            Status::Working | Status::Compacting => {
-                rune::icon(&crate::shell::icons::ACTIVITY, 14.0)
-                    .color(color)
-                    .a11y_hidden()
-            }
-            Status::Idle | Status::Unavailable => {
-                crate::status_dot::StatusDot::color(color).build()
-            }
-        };
-        slot = slot.child(indicator);
+        slot = slot.child(status_indicator(t, status));
     }
     use crate::window_control::{CloseKind, close_button, project_tab_close_side};
     if !tab.closable {
@@ -328,11 +349,7 @@ pub(super) fn tab_with_interaction<S: 'static>(
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);
         // Its name is the same on every tab: the description says which one, then the shortcut.
-        let which = if close_help == label {
-            tab.title.to_owned()
-        } else {
-            format!("{}, {close_help}", tab.title)
-        };
+        let which = tab_close_description(locale, tab, close_help);
         let mut close_button =
             close_button(CloseKind::ProjectTab, label, move |s, tx| close(s, &id, tx))
                 .key(close_key)

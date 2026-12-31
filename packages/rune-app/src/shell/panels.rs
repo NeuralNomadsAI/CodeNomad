@@ -42,6 +42,7 @@ pub struct Panels {
     resizing: Option<ActivePanelResize>,
     pub(crate) header_menu_open: bool,
     pub(crate) tab_strip_menu_open: bool,
+    pub(crate) project_picker_open: bool,
     pub(crate) pending_header_palette: bool,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) direct: Box<super::direct::Host>,
@@ -79,6 +80,7 @@ impl Default for Panels {
             resizing: None,
             header_menu_open: false,
             tab_strip_menu_open: false,
+            project_picker_open: false,
             pending_header_palette: false,
             directory_browser: Box::default(),
             direct: Box::default(),
@@ -101,6 +103,10 @@ impl Default for Panels {
 impl Panels {
     pub(crate) fn width(&self) -> f32 {
         self.width
+    }
+
+    pub(crate) fn is_portrait(&self) -> bool {
+        self.portrait
     }
 
     pub(crate) fn panel_width(&self, index: usize) -> f32 {
@@ -332,6 +338,9 @@ impl Panels {
             self.portrait_width = None;
             self.screen_portrait = None;
         }
+        if !crate::breakpoints::compact_project_tabs(width, touch, self.portrait) {
+            self.project_picker_open = false;
+        }
         self.dock_floating();
         if sessions_were_visible
             && !self.visible(0)
@@ -361,12 +370,13 @@ impl Panels {
     }
 
     pub(crate) fn has_menu_open(&self) -> bool {
-        self.header_menu_open || self.tab_strip_menu_open
+        self.header_menu_open || self.tab_strip_menu_open || self.project_picker_open
     }
 
     fn toggle(&mut self, index: usize, tx: &mut Tx) {
         self.header_menu_open = false;
         self.tab_strip_menu_open = false;
+        self.project_picker_open = false;
         self.pending_header_palette = false;
         if self.floating == Some(index) {
             self.close_floating(tx);
@@ -416,6 +426,7 @@ impl Panels {
         self.resizing = None;
         self.header_menu_open = false;
         self.tab_strip_menu_open = false;
+        self.project_picker_open = false;
         self.pending_header_palette = false;
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
@@ -429,6 +440,9 @@ impl Panels {
             changed = true;
         }
         if std::mem::take(&mut s.shell.tab_strip_menu_open) {
+            changed = true;
+        }
+        if std::mem::take(&mut s.shell.project_picker_open) {
             changed = true;
         }
         if s.titlebar_menu.dismiss() {

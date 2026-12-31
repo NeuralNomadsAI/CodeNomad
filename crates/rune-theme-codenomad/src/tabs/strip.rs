@@ -117,6 +117,76 @@ pub fn strip_interactive<S: 'static>(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn new_tab_button<S: 'static>(
+    touch: bool,
+    compact: bool,
+    locale: &str,
+    new_help: &str,
+    new_size: f32,
+    skip_tab: bool,
+    on_new_context: Option<fn(&mut S, &mut Tx)>,
+    on_new: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let word = |key| catalogue::message(locale, key).expect("generated tab catalogue key");
+    let mut new = bar_button(
+        &PLUS,
+        word("instanceTabs.new.ariaLabel"),
+        new_help,
+        new_size,
+        on_new,
+    )
+    .key("project-tabs-new")
+    .tab_index(if skip_tab { -1 } else { 0 });
+    if compact {
+        new = new.fill(Color::TRANSPARENT);
+    }
+    if let Some(on_context) = on_new_context {
+        new = new
+            .has_popup(rune::HasPopup::Dialog)
+            .on_secondary_press(move |s, _, tx| on_context(s, tx));
+        new = rune::row()
+            .key("project-tabs-new-group")
+            .size(new_size, new_size)
+            .child(new)
+            .child(super::actions::new_tab_menu(
+                word("newInstanceLauncher.recentTitle"),
+                touch,
+                on_context,
+            ));
+    }
+    if compact {
+        new = new.mx(t.space(crate::Space::Xs).px());
+    }
+    new
+}
+
+pub(super) fn trailing_actions_row(actions: Vec<El>, divider_height: f32) -> El {
+    let t = tokens(layout::dark());
+    if actions.is_empty() {
+        rune::row().key("project-tabs-actions").items_center()
+    } else {
+        rune::row()
+            .key("project-tabs-actions")
+            .items_center()
+            .gap(t.space(crate::Space::Sm).px())
+            .child(
+                crate::primitives::vertical_divider_with("border-base")
+                    .key("project-tabs-actions-divider")
+                    .w(t.metric("tabActive", "borderTopWidth").px())
+                    .h(divider_height)
+                    .a11y_hidden(),
+            )
+            .child(
+                rune::row()
+                    .items_center()
+                    .gap(t.space(crate::Space::Xs).px())
+                    .children(actions),
+            )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn strip_inner<S: 'static>(
     touch: bool,
     compact_on_touch: bool,
@@ -144,34 +214,16 @@ pub(super) fn strip_inner<S: 'static>(
     } else {
         t.length(Length::TouchCompact).px()
     };
-    let mut new = bar_button(
-        &PLUS,
-        word("instanceTabs.new.ariaLabel"),
+    let new = new_tab_button(
+        touch,
+        compact,
+        locale,
         new_help,
         new_size,
+        skip_tab,
+        interaction.as_ref().and_then(|ix| ix.on_new_context),
         on_new,
-    )
-    .key("project-tabs-new")
-    .tab_index(if skip_tab { -1 } else { 0 });
-    if compact {
-        new = new.fill(Color::TRANSPARENT);
-    }
-    if let Some(on_context) = interaction.as_ref().and_then(|ix| ix.on_new_context) {
-        new = new
-            .has_popup(rune::HasPopup::Dialog)
-            .on_secondary_press(move |s, _, tx| on_context(s, tx));
-        new = rune::row()
-            .size(new_size, new_size)
-            .child(new)
-            .child(super::actions::new_tab_menu(
-                word("newInstanceLauncher.recentTitle"),
-                touch,
-                on_context,
-            ));
-    }
-    if compact {
-        new = new.mx(t.space(crate::Space::Xs).px());
-    }
+    );
     let raw_select = Rc::new(on_select);
     let select: Rc<dyn Fn(&mut S, &str, &mut Tx)> = if let Some(ref ix) = interaction {
         let state_mut = ix.state_mut;
@@ -306,28 +358,7 @@ pub(super) fn strip_inner<S: 'static>(
     } else {
         height
     };
-    let actions: Vec<El> = actions.into_iter().collect();
-    let actions_row = if actions.is_empty() {
-        rune::row().key("project-tabs-actions").items_center()
-    } else {
-        rune::row()
-            .key("project-tabs-actions")
-            .items_center()
-            .gap(t.space(crate::Space::Sm).px())
-            .child(
-                crate::primitives::vertical_divider_with("border-base")
-                    .key("project-tabs-actions-divider")
-                    .w(t.metric("tabActive", "borderTopWidth").px())
-                    .h(divider_height)
-                    .a11y_hidden(),
-            )
-            .child(
-                rune::row()
-                    .items_center()
-                    .gap(t.space(crate::Space::Xs).px())
-                    .children(actions),
-            )
-    };
+    let actions_row = trailing_actions_row(actions.into_iter().collect(), divider_height);
     let bar_rect = interaction.as_ref().map(|ix| ix.state.bar_rect().clone());
     let lane = scroll::scrollbar_lane(dark);
     let scroller_height = strip_height + lane;
@@ -375,7 +406,13 @@ pub(super) fn strip_inner<S: 'static>(
         } else {
             (height - new_size) / 2.0
         }))
-        .child(rune::el().grow(1.0).shrink().min_w(0.0))
+        .child(
+            rune::el()
+                .key("project-tabs-spacer")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
         .child(if compact {
             actions_row.mb(touch_margin)
         } else {
