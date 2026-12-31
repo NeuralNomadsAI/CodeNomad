@@ -1,0 +1,97 @@
+/// Calls that follow each other and only look around, or only run commands, fold into one line.
+namespace cn.app.chat.tools
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Exploration, Shell }
+
+pub fn group_kind(tool: cn.client.content.Tool) -> Option<Kind> {
+    match std.text.lower(tool.name)[..] {
+        "read" | "glob" | "grep" => .Some(.Exploration)
+        "bash" | "shell" => .Some(.Shell)
+        _ => .None
+    }
+}
+
+pub struct Group {
+    /// Names the group in `State`; the first call's.
+    key: str
+    kind: Kind
+    /// The transcript steps it covers, `from..to`.
+    from: u64
+    to: u64
+    count: u64 = 0
+    reads: u64 = 0
+    running: bool = false
+    /// Something shown follows it, so it takes no more calls.
+    closed: bool = false
+}
+
+/// Walks a transcript in order: `call` for each tool call, `stop` for anything else that is shown,
+/// including a call that waits for a permission or an answer, then `finish`.
+pub struct Grouper {
+    done: Vec<Group> = []
+    run: Option<Group> = .None
+}
+
+pub fn Grouper.call(mut g: Grouper, prefs: std.json.Value, step: u64, message: str, tool: cn.client.content.Tool) {
+    // A hidden call neither joins a group nor splits one.
+    if !visible(prefs, tool) { return }
+    let kind = group_kind(tool)
+    let .Some(kind) = kind else { g.stop(); return }
+    if mode(prefs, "groups") == "hidden" { return }
+    let other = g.run is .Some(r) && r.kind != kind
+    if other { g.stop() }
+    let run = std.mem.replace(mut g.run, .None) ?? Group { key: "group-${key_of(message, tool.id)}", kind, from: step, to: step }
+    run.to = step + 1
+    run.count += 1
+    if std.text.eq_ignore_ascii_case(tool.name, "read") { run.reads += 1 }
+    if tool.status == "running" { run.running = true }
+    g.run = .Some(run)
+}
+
+pub fn Grouper.stop(mut g: Grouper) {
+    if std.mem.replace(mut g.run, .None) is .Some(run) && run.count > 1 {
+        run.closed = true
+        g.done.push(run)
+    }
+}
+
+/// The groups, in order. A single call stays on its own.
+pub fn Grouper.finish(move g: Grouper) -> Vec<Group> {
+    let Grouper { done, run } = move g
+    if move run is .Some(last) && last.count > 1 { done.push(last) }
+    done
+}
+
+pub fn group_open(s: State, prefs: std.json.Value, g: Group) -> bool { s.is_open(g.key, mode(prefs, "groups") == "expanded") }
+
+pub fn group_label(t: cn.theme.Theme, g: Group, message_completed: bool) -> str {
+    let done = (message_completed || g.closed) && !g.running
+    if g.kind == .Shell {
+        return t.fill(if done { "messageBlock.shell.completed" } else { "messageBlock.shell.active" }, [("count", "${g.count}")])
+    }
+    let what = ""
+    if g.reads > 0 { what.push(t.count("messageBlock.exploration.read", g.reads)) }
+    if g.count > g.reads {
+        if !what.is_empty() { what.push(", ") }
+        what.push(t.count("messageBlock.exploration.search", g.count - g.reads))
+    }
+    t.fill(if done { "messageBlock.exploration.completed" } else { "messageBlock.exploration.active" }, [("tools", what)])
+}
+
+/// The line of a group. Open, the transcript draws its cards under it.
+pub fn group_head(s: State, cx: cn.app.Cx, g: Group, message_completed: bool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let open = group_open(s, cx.prefs, g)
+    let label = group_label(t, g, message_completed)
+    let row = v.style(ui.Style { bg: .Some(t.c.message_assistant_bg), hover_bg: .Some(t.c.surface_hover), pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("group", ui.Box { min_h: t.target(26.0), gap: 6.0, align: .Center, style: row }) { mut v =>
+        v.on_click(.Open { key: g.key.clone(), open: !open })
+        v.describe_click_label(label)
+        let muted = text_style(mut v, .Small, t.c.text_muted)
+        let words = text_style(mut v, .SmallMedium, t.c.text_primary)
+        v.text_box("chevron", chevron(open, t.rtl()), .Fixed(10.0), .Hug, muted)
+        v.text_box("label", label, .Fill, .Fixed(16.0), words)
+        if g.kind == .Shell && g.running { action(t, "background", "⇲", t.tr("promptInput.background.title"), .Background, mut v) }
+    }
+}

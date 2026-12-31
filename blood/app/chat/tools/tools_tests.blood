@@ -93,3 +93,19 @@ test "a failed call opens by itself, and the user's choice stays" {
     let _ = update(mut s, p, .Open { key: key_of("m", failed.id), open: false })
     assert !expanded(s, none, "m", failed)
 }
+
+test "calls of one kind that follow each other fold into a group" {
+    let none: std.json.Value = .Null
+    let g = Grouper {}
+    g.call(none, 0, "m", call("read", "completed", "{}"))
+    g.call(none, 1, "m", call("grep", "completed", "{}"))
+    g.call(none, 2, "m", call("bash", "running", "{}"))
+    g.stop()
+    g.call(none, 3, "m", call("shell", "completed", "{}"))
+    g.call(none, 4, "m", call("shell", "running", "{}"))
+    let groups = (move g).finish()
+    assert groups.len() == 2
+    assert groups[0].from == 0 && groups[0].to == 2 && groups[0].closed
+    assert group_label(theme(), groups[0], false) == "Explored: 1 read, 1 search"
+    assert group_label(theme(), groups[1], false) == "Shell: 2"
+}
