@@ -160,13 +160,13 @@ test "the catalogue admits runnable entries and follows only GitHub's asset redi
     assert (try chosen(entries, "no.one", package.digest)) is .Err(.Missing)
     assert (try listing(std.bytes.of_str(" ".repeat(CATALOG_LIMIT + 1)))) is .Err(.Limit)
     let from = "https://github.com/a/b/releases/download/v1/a.zip"
-    assert may_follow(from, 1, "https://release-assets.githubusercontent.com/x?sig=1")
+    assert may_redirect(from, 1, "https://release-assets.githubusercontent.com/x?sig=1")
     for target in [
         "http://github.com/x", "https://example.com/x", "https://github.com:8443/x", "https://u@github.com/x",
         "https://github.com/x#y",
     ] {
-        assert !may_follow(from, 1, target)
+        assert !may_redirect(from, 1, target)
     }
-    assert !may_follow(from, 4, "https://github.com/x")
-    assert !may_follow("https://example.com/a", 1, "https://github.com/x")
+    assert !may_redirect(from, 4, "https://github.com/x")
+    assert !may_redirect("https://example.com/a", 1, "https://github.com/x")
 }

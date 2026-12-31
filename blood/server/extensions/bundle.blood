@@ -1,0 +1,161 @@
+/// Panels bundled by active OpenCode integrations, served by their `<plugin>/panelBundle` RPC: validated as a ZIP
+/// package is, listed for review, and followed only for updates the user already consented to. The host performs the
+/// RPCs (4 s each when probing, 4 MiB at most).
+namespace cn.server.extensions
+
+pub const BUNDLE_LIMIT: u64 = 4 * 1024 * 1024
+/// As many as the store holds panels, so a follow-up never leaves an installed one out.
+pub const PROBES: u64 = STORE_RECORDS
+const DESCRIPTION_CHARS: u64 = 280
+
+/// Whether a third-party plugin is forbidden from claiming a reserved `neuralnomads.*` manifest id.
+priv fn bundle_allowed_for_plugin(rpc_id: str, manifest_id: str) -> bool {
+    rpc_id.starts_with("neuralnomads.") || !manifest_id.starts_with("neuralnomads.")
+}
+
+pub struct Bundle { pub record: Script, pub description: str }
+
+/// Validates and hashes a `{manifest, files, description?}` panel bundle.
+pub fn parse_panel_bundle(value: std.json.Value) -> Bundle fails { Refusal } {
+    let .Some(raw) = value.get_view("manifest") else { fail Refusal.Manifest }
+    let manifest = Manifest.parse(raw.encode())?
+    if !valid_script_manifest(manifest) { fail Refusal.Manifest }
+    let .Some(.Object { keys, values }) = value.get_view("files") else { fail Refusal.Invalid }
+    if keys.len() == 0 || keys.len() > MODULES { fail Refusal.Invalid }
+    let files: Map<str, str> = Map.new()
+    let total: u64 = 0
+    for i in 0..keys.len() {
+        if !is_module_name(keys[i]) { fail Refusal.Invalid }
+        let text = values[i].as_str() ?? fail Refusal.Invalid
+        total += text.len()
+        if total > ZIP_LIMIT { fail Refusal.Limit }
+        files.insert(keys[i].clone(), move text)
+    }
+    if !valid_files(manifest, files) { fail Refusal.Invalid }
+    let text: str = match value.get_view("description") { .Some(d) => d.as_str() ?? "", .None => "" }
+    let description = first_chars(trim_text(text), DESCRIPTION_CHARS)
+    let digest = package_digest("codenomad-panel-bundle-v1\0", manifest, files)
+    Bundle { record: new_script(move manifest, move files, move digest), description }
+}
+
+/// The bundle a plugin answered, bound to it.
+pub fn plugin_bundle(rpc_id: str, answer: [u8]) -> Bundle fails { Refusal } {
+    if answer.len() > BUNDLE_LIMIT { fail Refusal.Limit }
+    let body = std.json.Value.parse_bytes(answer) catch { _ => fail Refusal.Unavailable }
+    let out: std.json.Value = match body.get_view("output") { .Some(o) => o.to_owned(), .None => body.clone() }
+    let bundle = parse_panel_bundle(out)?
+    if !bundle_allowed_for_plugin(rpc_id, bundle.record.manifest.id) { fail Refusal.Invalid }
+    bundle.record.plugin_id = .Some(rpc_id.clone())
+    bundle
+}
+
+/// The plugin to ask for the panel `manifest_id` of an install request naming `integration`: older clients pass the
+/// short integration id (`usd` for `neuralnomads.usd`), current ones the exact plugin id.
+pub fn bundle_plugin(integration: str, manifest_id: str) -> str fails { Refusal } {
+    let full = "neuralnomads.$integration"
+    let rpc_id: str = if valid_integration_id(integration) && manifest_id == full { full.clone() } else { integration.clone() }
+    if !bundle_allowed_for_plugin(rpc_id, manifest_id) { fail Refusal.Invalid }
+    rpc_id
+}
+
+/// An explicitly reviewed install of a bundled panel.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+pub struct BundleInstall {
+    pub instance_id: str
+    pub integration_id: str
+    pub id: str
+    pub digest: str
+    pub manifest: Manifest
+    pub installed: Option<str> = .None
+    pub acknowledged: bool
+}
+
+/// The request's shape, before anything is asked of OpenCode.
+pub fn check_bundle_install(p: BundleInstall) fails { Refusal } {
+    let installed = match p.installed { .Some(d) => valid_digest(d), .None => true }
+    if !p.acknowledged || !valid_plugin_id(p.integration_id) || !valid_digest(p.digest) || !installed {
+        fail Refusal.Invalid
+    }
+}
+
+/// The package to store: the plugin must still serve exactly what was reviewed.
+pub fn reviewed_bundle(p: BundleInstall, move bundle: Bundle, enable: bool) -> Script fails { Refusal } {
+    let Bundle { record, .. } = move bundle
+    if record.manifest.id != p.id || record.digest != p.digest
+        || !Manifest.same(record.manifest, Manifest.trimmed(p.manifest.clone())) {
+        fail Refusal.Conflict
+    }
+    let out = move record
+    out.enabled = enable
+    out
+}
+
+/// `GET /api/panel-scripts/integrations`' entry, offered beside the catalogue's.
+pub fn bundle_entry(integration: str, bundle: Bundle) -> std.json.Value {
+    let out = std.json.object()
+    out.push("integrationId", .Str(integration.clone()))
+    out.push("manifest", std.json.Value.parse(std.json.encode(bundle.record.manifest)) catch { _ => .Null })
+    out.push("description", .Str(bundle.description.clone()))
+    out.push("digest", .Str(bundle.record.digest.clone()))
+    out.finish()
+}
+
+/// A plugin OpenCode runs at the location: its id, whether it is active and whether it serves RPCs.
+pub struct RuntimePlugin { pub id: str, pub active: bool, pub rpc: bool }
+
+/// The plugins to ask for a bundle, in order and once each; only those in `only` when given.
+pub fn bundle_targets(runtime: [RuntimePlugin], only: Option<Set<str>>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for plugin in runtime {
+        if !plugin.active || out.len() >= PROBES { continue }
+        let admitted = if plugin.id.starts_with("neuralnomads.") {
+            valid_integration_id(plugin.id[13..].clone())
+        } else {
+            plugin.rpc && valid_plugin_id(plugin.id)
+        }
+        let asked = match only { .Some(set) => set.contains(plugin.id), .None => true }
+        if admitted && asked && seen.insert(plugin.id.clone()) { out.push(plugin.id.clone()) }
+    }
+    out
+}
+
+/// The plugins whose installed panel may follow them: only `neuralnomads.*` panels and panels installed from a plugin
+/// (ZIP and catalogue panels never auto-follow), and only the active ones when known.
+pub fn follow_wanted(installed: [Script], active: Option<Set<str>>) -> Set<str> {
+    let wanted: Set<str> = Set.new()
+    for row in installed {
+        if row.plugin_id is .None && !row.manifest.id.starts_with("neuralnomads.") { continue }
+        let rpc_id = row.effective_plugin_id()
+        let running = match active {
+            .Some(ids) => ids.contains(rpc_id)
+                || (rpc_id.starts_with("neuralnomads.") && ids.contains(rpc_id[13..].clone())),
+            .None => true,
+        }
+        if running { let _ = wanted.insert(move rpc_id) }
+    }
+    wanted
+}
+
+/// Whether `update`, shipped by `rpc_id`, may replace the installed `current` without a new review: that exact plugin's
+/// own panel, from the same author and repository, newer, runnable by the store, and asking for no new permission.
+/// Apply it with [[follow_script]], retrying five times 200 ms apart while the store is busy.
+pub fn may_follow(rpc_id: str, current: Script, update: Script) -> bool {
+    let newer = is_newer(current.manifest.version, update.manifest.version)
+    let same_plugin = update.manifest.id == current.manifest.id
+        && (current.plugin_id is .Some(_) || current.manifest.id.starts_with("neuralnomads."))
+        && bundle_allowed_for_plugin(rpc_id, update.manifest.id)
+        && (match update.plugin_id { .Some(id) => id == rpc_id, .None => false })
+        && current.effective_plugin_id() == rpc_id
+    let new_permission = false
+    for p in update.manifest.permissions { new_permission = new_permission || !current.manifest.holds(p) }
+    same_plugin && newer && current.manifest.author == update.manifest.author
+        && current.manifest.repository == update.manifest.repository && !new_permission && runnable(update)
+}
+
+priv fn is_newer(current: str, update: str) -> bool {
+    let old = semver.Version.parse(current) catch { _ => return false }
+    let new = semver.Version.parse(update) catch { _ => return false }
+    new > old
+}

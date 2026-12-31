@@ -1,0 +1,111 @@
+/// `POST /api/panel-scripts/{id}/viewport-frame`: the binary live frame of a trusted OpenCode integration. Desktop
+/// loopback takes raw RGBA from the integration's authenticated local endpoint; otherwise the encoded frame is decoded
+/// once. The host performs the RPC and the fetch (5 s, no redirects), and checks the grant again before answering.
+namespace cn.server.extensions
+
+pub const RGBA_LIMIT: u64 = 16 * 1024 * 1024
+const ENCODED_FRAME_LIMIT: u64 = 12 * 1024 * 1024
+const FRAME_SIDE: u64 = 4096
+pub const FRAME_TOKEN_HEADER: str = "x-usd-frame-token"
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+pub struct FrameRequest {
+    pub instance_id: str
+    pub digest: str
+    @std.Json(rename: "sessionID")
+    pub session_id: Option<str> = .None
+    pub input: std.json.Value = std.json.Value.Null
+    pub prefer_rgba: bool = false
+}
+
+pub fn valid_local_rgba_path(path: str) -> bool {
+    if !path.starts_with("/api/") || path.len() > 128 || path.contains("..") { return false }
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '/' || b == '_' || b == '-' || b == '.' || b == '?' || b == '=' || b == '&') {
+            return false
+        }
+    }
+    true
+}
+
+priv fn valid_frame_token(token: str) -> bool {
+    if token.is_empty() || token.len() > 128 { return false }
+    for i in 0..token.len() { let b = token.byte(i); if b <= ' ' || b >= 127 { return false } }
+    true
+}
+
+/// The integration's loopback endpoint of one raw frame.
+pub struct LocalFrame { pub url: str, pub token: str }
+
+@derive(Eq, Show)
+pub struct FrameSize { pub width: u64, pub height: u64, pub seq: u64 }
+
+priv fn count_at(v: std.json.Value, key: str) -> Option<u64> {
+    let found = v.get_view(key) ?? return .None
+    found.as_u64()
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> Option<str> {
+    let found = v.get_view(key) ?? return .None
+    found.as_str()
+}
+
+/// What the integration answered; `.None` without a frame (204).
+pub fn frame_output(body: std.json.Value) -> Option<(std.json.Value, FrameSize)> {
+    let out: std.json.Value = match body.get_view("output") { .Some(o) => o.to_owned(), .None => body.clone() }
+    if text_at(out, "status") is .Some(status) && status == "unavailable" { return .None }
+    let size = FrameSize {
+        width: (count_at(out, "width") ?? 0) & 0xffffffff,
+        height: (count_at(out, "height") ?? 0) & 0xffffffff,
+        seq: count_at(out, "frame_seq") ?? 0,
+    }
+    .Some((move out, move size))
+}
+
+/// The raw frame to fetch from the descriptor `local_rgba`, on 127.0.0.1 only and never on a privileged port.
+pub fn local_frame(out: std.json.Value) -> Option<LocalFrame> {
+    let local = out.get_view("local_rgba") ?? return .None
+    let port = count_at(local, "port") ?? return .None
+    if port < 1024 || port > 65535 { return .None }
+    let path = text_at(local, "path") ?? return .None
+    let token = text_at(local, "token") ?? return .None
+    if !valid_local_rgba_path(path) || !valid_frame_token(token) { return .None }
+    .Some(LocalFrame { url: "http://127.0.0.1:$port$path", token: move token })
+}
+
+/// Whether `bytes` of RGBA8 are the frame the fetch's `x-width` and `x-height` (else `fallback`) describe.
+pub fn rgba_frame(bytes: u64, width: Option<str>, height: Option<str>, seq: Option<str>, fallback: FrameSize) -> Option<FrameSize> {
+    let size = FrameSize {
+        width: header_number(width) ?? fallback.width,
+        height: header_number(height) ?? fallback.height,
+        seq: header_number(seq) ?? fallback.seq,
+    }
+    if size.width == 0 || size.height == 0 || size.width > FRAME_SIDE || size.height > FRAME_SIDE
+        || size.width * size.height * 4 != bytes { return .None }
+    .Some(move size)
+}
+
+priv fn header_number(value: Option<str>) -> Option<u64> {
+    let text = value ?? return .None
+    .Some(std.num.parse_u64(text) catch { _ => return .None })
+}
+
+pub struct EncodedFrame { pub bytes: Vec<u8>, pub mime: str }
+
+/// The `data_base64` frame; `.None` without one.
+pub fn encoded_frame(out: std.json.Value) -> Option<EncodedFrame> fails { Refusal } {
+    let data = text_at(out, "data_base64") ?? return .None
+    if data.len() > (ENCODED_FRAME_LIMIT + 2) / 3 * 4 { fail Refusal.Limit }
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(data), .Standard, .Strict) catch {
+        _ => fail Refusal.Unavailable
+    }
+    let named: str = text_at(out, "mime") ?? ""
+    let mime: str = if named == "image/png" || named == "image/jpeg" || named == "image/webp" {
+        move named
+    } else {
+        "application/octet-stream"
+    }
+    .Some(EncodedFrame { bytes, mime })
+}

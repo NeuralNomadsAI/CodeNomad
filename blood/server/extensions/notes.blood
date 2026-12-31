@@ -57,17 +57,7 @@ priv fn save_notes(data: str, id: str, project: str, text: str) needs { std.sys.
 }
 
 /// A conversation's title, at most 256 characters.
-pub fn note_title(title: str) -> str {
-    let chars: u64 = 0
-    for i in 0..title.len() {
-        if title.is_char_boundary(i) {
-            if chars == TITLE_CHARS { return title[..i].clone() }
-            chars += 1
-        }
-    }
-    title.clone()
-}
-
+pub fn note_title(title: str) -> str { first_chars(title, TITLE_CHARS) }
 priv fn Notes.at(notes: Notes, session: str) -> Option<u64> {
     for i in 0..notes.notes.len() { if notes.notes[i].session_id == session { return .Some(i) } }
     .None

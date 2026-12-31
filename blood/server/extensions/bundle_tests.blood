@@ -1,0 +1,103 @@
+namespace cn.server.extensions
+
+priv fn bundle(id: str, version: str, author: str, permissions: str) -> str {
+    "{\"manifest\":{\"id\":\"$id\",\"name\":\"USD RTX\",\"version\":\"$version\",\"apiVersion\":1,\"author\":\"$author\",\"license\":\"MIT\",\"repository\":\"https://github.com/NeuralNomadsAI/opencode-integrations\",\"permissions\":$permissions},\"description\":\" USD viewport \",\"files\":{\"init.js\":\"module.exports = '$version';\"}}"
+}
+
+const USUAL: str = r#"["session.context","integration.viewport"]"#
+
+priv fn served(rpc_id: str, text: str) -> Script fails { Refusal } {
+    let Bundle { record, .. } = plugin_bundle(rpc_id, std.bytes.of_str(text))?
+    record
+}
+
+priv fn update(version: str, author: str, permissions: str) -> Script fails { Refusal } {
+    served("neuralnomads.usd", bundle("neuralnomads.usd", version, author, permissions))?
+}
+
+test "an integration bundle is validated, hashed and starts disabled" {
+    let text = "{\"output\":${bundle("neuralnomads.usd", "0.1.0", "NeuralNomadsAI", USUAL)}}"
+    let first = plugin_bundle("neuralnomads.usd", std.bytes.of_str(text))?
+    assert first.description == "USD viewport" && !first.record.enabled
+    assert first.record.digest == update("0.1.0", "NeuralNomadsAI", USUAL)?.digest
+    assert first.record.plugin_id == Option.Some("neuralnomads.usd")
+    let escaping = bundle("neuralnomads.usd", "0.1.0", "A", USUAL).replace("\"init.js\"", "\"../escape.js\"")
+    assert (try served("neuralnomads.usd", escaping)) is .Err(.Invalid)
+    assert (try served("usd", bundle("neuralnomads.usd", "0.1.0", "A", USUAL))) is .Err(.Invalid)
+    assert (try served("x", "{")) is .Err(.Unavailable)
+    assert bundle_plugin("usd", "neuralnomads.usd")? == "neuralnomads.usd"
+    assert bundle_plugin("acme.docs", "acme.docs")? == "acme.docs"
+    assert (try bundle_plugin("usd", "neuralnomads.other")) is .Err(.Invalid)
+}
+
+test "a reviewed bundle is installed only as reviewed" {
+    let found = plugin_bundle("neuralnomads.usd", std.bytes.of_str(bundle("neuralnomads.usd", "0.1.0", "A", USUAL)))?
+    let p = BundleInstall {
+        instance_id: "w", integration_id: "usd", id: "neuralnomads.usd", digest: found.record.digest.clone(),
+        manifest: found.record.manifest.clone(), acknowledged: true,
+    }
+    check_bundle_install(p)?
+    let again = plugin_bundle("neuralnomads.usd", std.bytes.of_str(bundle("neuralnomads.usd", "0.2.0", "A", USUAL)))?
+    assert (try reviewed_bundle(p, move again, true)) is .Err(.Conflict)
+    assert reviewed_bundle(p, move found, true)?.enabled
+    p.acknowledged = false
+    assert (try check_bundle_install(p)) is .Err(.Invalid)
+}
+
+test "an update is followed only from the same publisher without new permissions" {
+    let installed = update("0.1.0", "NeuralNomadsAI", USUAL)?
+    installed.plugin_id = .None
+    let newer = update("0.2.2", "NeuralNomadsAI", USUAL)?
+    assert may_follow("neuralnomads.usd", installed, newer)
+    assert may_follow("neuralnomads.usd", installed, update("0.2.2", "NeuralNomadsAI", r#"["session.context"]"#)?)
+    let renamed = newer.clone()
+    renamed.plugin_id = .Some("usd")
+    assert !may_follow("usd", installed, renamed)
+    assert !may_follow("neuralnomads.fyrox", installed, newer)
+    assert !may_follow("neuralnomads.usd", installed, update("0.1.0", "NeuralNomadsAI", USUAL)?)
+    assert !may_follow("neuralnomads.usd", newer, installed)
+    assert !may_follow("neuralnomads.usd", installed, update("0.2.2", "Someone else", USUAL)?)
+    let wider = r#"["session.context","integration.viewport","panel.notes"]"#
+    assert !may_follow("neuralnomads.usd", installed, update("0.2.2", "NeuralNomadsAI", wider)?)
+    // A ZIP or catalogue panel never follows a third-party RPC bundle.
+    let zipped = served("acme.docs", bundle("acme.docs", "0.1.0", "A", USUAL))?
+    zipped.plugin_id = .None
+    let rogue = served("acme.docs", bundle("acme.docs", "0.2.0", "A", USUAL))?
+    assert !may_follow("acme.docs", zipped, rogue)
+    assert follow_wanted([zipped.clone(), installed.clone()], .None).len() == 1
+    let active: Set<str> = Set.new()
+    let _ = active.insert("fyrox")
+    assert follow_wanted([installed.clone()], .Some(active.clone())).is_empty()
+    let _ = active.insert("usd")
+    assert follow_wanted([installed.clone()], .Some(move active)).contains("neuralnomads.usd")
+}
+
+test "only active RPC plugins are asked for a bundle" {
+    let runtime: [RuntimePlugin; 6] = [
+        RuntimePlugin { id: "neuralnomads.usd", active: true, rpc: false },
+        RuntimePlugin { id: "neuralnomads.usd", active: true, rpc: false },
+        RuntimePlugin { id: "neuralnomads.off", active: false, rpc: true },
+        RuntimePlugin { id: "acme.docs", active: true, rpc: true },
+        RuntimePlugin { id: "acme.silent", active: true, rpc: false },
+        RuntimePlugin { id: "../x", active: true, rpc: true },
+    ]
+    let found = bundle_targets(runtime, .None)
+    assert found.len() == 2 && found[0] == "neuralnomads.usd" && found[1] == "acme.docs"
+}
+
+test "a live frame is fetched on loopback only and checked" {
+    assert valid_local_rgba_path("/api/link/frame.rgba?before=true")
+    for path in ["/etc/passwd", "/api/../secret", "/api/foo@evil.com"] { assert !valid_local_rgba_path(path) }
+    let body = std.json.Value.parse(r#"{"output":{"width":2,"height":2,"frame_seq":7,"local_rgba":{"port":49153,"path":"/api/frame","token":"t"},"data_base64":"aGk=","mime":"text/html"}}"#)?
+    let .Some((out, size)) = frame_output(body) else { fail Refusal.Missing }
+    assert size == FrameSize { width: 2, height: 2, seq: 7 }
+    let .Some(local) = local_frame(out) else { fail Refusal.Missing }
+    assert local.url == "http://127.0.0.1:49153/api/frame"
+    assert rgba_frame(16, .None, .None, .Some("9"), size) == Option.Some(FrameSize { width: 2, height: 2, seq: 9 })
+    assert rgba_frame(15, .None, .None, .None, size) is .None
+    assert rgba_frame(16, .Some("5000"), .None, .None, size) is .None
+    let .Some(encoded) = encoded_frame(out)? else { fail Refusal.Missing }
+    assert encoded.bytes.len() == 2 && encoded.mime == "application/octet-stream"
+    assert local_frame(std.json.Value.parse(r#"{"local_rgba":{"port":80,"path":"/api/x","token":"t"}}"#)?) is .None
+    assert frame_output(std.json.Value.parse(r#"{"status":"unavailable"}"#)?) is .None
+}

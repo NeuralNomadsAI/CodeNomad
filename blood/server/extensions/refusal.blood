@@ -102,3 +102,15 @@ priv fn is_slug(value: str, min: u64, max: u64, underscore: bool) -> bool {
     }
     true
 }
+
+/// The first `max` characters of `text`.
+pub fn first_chars(text: str, max: u64) -> str {
+    let chars: u64 = 0
+    for i in 0..text.len() {
+        if text.is_char_boundary(i) {
+            if chars == max { return text[..i].clone() }
+            chars += 1
+        }
+    }
+    text.clone()
+}

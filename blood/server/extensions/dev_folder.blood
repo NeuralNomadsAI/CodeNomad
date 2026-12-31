@@ -95,24 +95,6 @@ priv fn has_dot_segment(path: str) -> bool {
     false
 }
 
-priv fn push_sized(mut out: std.bytes.Bytes, text: str) {
-    let n = text.len()
-    for i in 0..8 { out.push_byte(((n >> (i * 8)) & 0xff).to_u8()) }
-    out.push_str(text)
-}
-
-/// A folder's package digest: its manifest and files, each with its length.
-priv fn folder_digest(manifest: Manifest, files: Map<str, str>) -> str {
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    out.push_str("codenomad-panel-dev-folder-v1\0")
-    push_sized(mut out, std.json.encode(manifest))
-    for name in sorted_names(files) {
-        push_sized(mut out, name)
-        if files.get_view(name) is .Some(text) { push_sized(mut out, text.to_owned()) }
-    }
-    sha256_hex(out.view_of())
-}
-
 /// The package in the folder `raw`, which must be a local folder inside `scope` (empty: unrestricted).
 pub fn read_dev_folder(scope: str, raw: str) -> Script
     needs { std.sys.Fs, cn.server.fs_util.Native } fails { Refusal } {
@@ -145,7 +127,7 @@ pub fn read_dev_folder(scope: str, raw: str) -> Script
     }
     let Collected { files, .. } = move c
     if !valid_files(manifest, files) { fail Refusal.Invalid }
-    let digest = folder_digest(manifest, files)
+    let digest = package_digest("codenomad-panel-dev-folder-v1\0", manifest, files)
     new_script(move manifest, move files, move digest)
 }
 

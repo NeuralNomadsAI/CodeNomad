@@ -54,7 +54,7 @@ pub fn Entry.url(e: Entry, releases: str) -> str { "$releases/${e.release.tag}/$
 
 /// Where a release download may be redirected: GitHub and its asset hosts over HTTPS, three hops at most, and only
 /// from a request to github.com.
-pub fn may_follow(first: str, hops: u64, target: str) -> bool {
+pub fn may_redirect(first: str, hops: u64, target: str) -> bool {
     let from = std.url.parse(first) catch { _ => return false }
     let to = std.url.parse(target) catch { _ => return false }
     from.host == "github.com" && hops <= 3 && to.scheme == "https"
