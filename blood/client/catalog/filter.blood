@@ -1,0 +1,145 @@
+/// Session filtering across a project's checkouts, one read per call.
+namespace cn.client.catalog
+
+priv const FILTER_DIRECTORY_CONCURRENCY: u64 = 8
+/// Next pages one search may follow.
+priv const FILTER_MAX_PAGES: u64 = 999
+
+/// One stream left to read, with the cursor of its next page.
+priv struct Stream { source: Source, cursor: Option<str> }
+
+pub struct FilterCursor {
+    priv streams: Vec<Stream> = []
+    /// Set after the first folder: the project's other streams are still to be worked out.
+    priv expand: bool = false
+    priv seen: Set<str> = Set.new<str>()
+}
+
+pub struct FilterPage { pub rows: Vec<Member>, pub next: Option<FilterCursor> }
+
+/// What is left to read once the first folder's page is in: `first` holds its next one.
+priv fn other_streams(b: cn.client.Backend, project: Project, directory: Option<str>, move first: Vec<Stream>) -> Vec<Stream> needs { cn.client.Api } fails { cn.client.Error } {
+    let (folders, git) = checkouts(b, project, false)?
+    let native: Option<str> = if git { native_project(b, project)? } else { .None }
+    let folder: str = if directory is .Some(d) { d.clone() } else { project.path.clone() }
+    let out: Vec<Stream> = []
+    let .Some(id) = native else {
+        if directory.is_none() {
+            for other in folders {
+                if !cn.client.server_path.same(other, folder) { out.push(Stream { source: .Directory(other.clone()), cursor: .None }) }
+            }
+        }
+        for s in first { out.push(s.clone()) }
+        return out
+    }
+    // One project-wide read reaches every checkout and its subfolders. It holds the rest of the
+    // first folder, but for what OpenCode files under no project, which it does not hold for any
+    // other checkout either: those are read last.
+    if !first.is_empty() { out.push(Stream { source: .Unfiled(folder.clone()), cursor: .None }) }
+    let selected: Option<str> = directory.clone()
+    out.push(Stream { source: .Project { id: id.clone(), checkouts: folders.clone(), selected }, cursor: .None })
+    if directory.is_none() {
+        for other in folders {
+            if !cn.client.server_path.same(other, folder) { out.push(Stream { source: .Unfiled(other.clone()), cursor: .None }) }
+        }
+    }
+    out
+}
+
+/// Whether a refused folder is a checkout Git no longer lists.
+priv fn removed(b: cn.client.Backend, project: Project, source: Source, mut fresh: Option<Vec<str>>) -> bool needs { cn.client.Api } {
+    let .Directory(directory) = source else { return false }
+    if cn.client.server_path.same(directory, project.path) { return false }
+    if fresh.is_none() {
+        let .Ok(found) = try checkouts(b, project, true) else { return false }
+        fresh = .Some(found.0.clone())
+    }
+    let .Some(known) = fresh else { return false }
+    !has_folder(known, directory)
+}
+
+/// One read of a search: the selected folder, or the project's own, comes first so that rows show
+/// at once. Call again with `next` until there is none.
+pub fn filter_sessions(
+    b: cn.client.Backend,
+    project: Project,
+    query: Option<str>,
+    directory: Option<str>,
+    archived: Option<bool>,
+    move continuation: Option<FilterCursor>,
+) -> FilterPage needs { cn.client.Api, std.tasks.Tasks } fails { cn.client.Error, Refusal } {
+    if query is .Some(q) && (q.is_empty() || q.len() > 4096) { fail cn.client.invalid("invalid session search query") }
+    let first = continuation.is_none()
+    let next = match move continuation {
+        .Some(cursor) => cursor,
+        .None => {
+            let folder: str = if directory is .Some(d) { d.clone() } else { project.path.clone() }
+            FilterCursor { streams: [Stream { source: .Directory(folder), cursor: .None }] }
+        }
+    }
+    if next.expand {
+        next.expand = false
+        let rest = std.mem.replace(mut next.streams, [])
+        next.streams = other_streams(b, project, directory, move rest)?
+    }
+    // Folders read one by one go a wave at a time; the project-wide read goes alone.
+    let folders = 0u64
+    while folders < next.streams.len() && folders < FILTER_DIRECTORY_CONCURRENCY && !(next.streams[folders].source is .Project { .. }) {
+        folders += 1
+    }
+    let wave = std.num.max<u64>(folders, std.num.min<u64>(next.streams.len(), 1))
+    let batch: Vec<Stream> = [next.streams[i].clone() for i in 0..wave]
+    let left: Vec<Stream> = [next.streams[i].clone() for i in wave..next.streams.len()]
+    next.streams = left
+    let pages = read_wave(b, project, batch, query, archived)
+    let rows: Vec<Member> = []
+    let ids = Set.new<str>()
+    let fresh: Option<Vec<str>> = .None
+    let ahead: Vec<Stream> = []
+    for i in 0..batch.len() {
+        let page = match pages[i] {
+            .Ok(page) => page.clone(),
+            .Err(e) => fail e.clone(),
+        }
+        let .Some(page) = page else {
+            // An extra look for unfiled sessions: refused, the rest still stands.
+            if batch[i].source is .Unfiled(_) { continue }
+            if directory.is_none() && removed(b, project, batch[i].source, mut fresh) { continue }
+            fail Refusal.Location
+        }
+        for r in page.members {
+            if !r.session.id.starts_with("ses_cn_schedule_") && ids.insert(r.session.id.clone()) { rows.push(r.clone()) }
+        }
+        let .Some(cursor) = page.next else { continue }
+        if next.seen.len() >= FILTER_MAX_PAGES || !next.seen.insert(cursor.clone()) {
+            fail cn.client.invalid("invalid or excessive session search cursors")
+        }
+        let again = Stream { source: batch[i].source.clone(), cursor: .Some(cursor.clone()) }
+        // A stream read alone is finished before the next one starts.
+        if wave == 1 { ahead.push(again) } else { next.streams.push(again) }
+    }
+    for s in next.streams { ahead.push(s.clone()) }
+    next.streams = ahead
+    next.expand = first
+    let more: Option<FilterCursor> = if next.expand || !next.streams.is_empty() { .Some(next) } else { .None }
+    FilterPage { rows, next: more }
+}
+
+/// Reads the streams of a wave together, in their order.
+priv fn read_wave(
+    b: cn.client.Backend,
+    project: Project,
+    batch: Vec<Stream>,
+    query: Option<str>,
+    archived: Option<bool>,
+) -> Vec<Result<Option<InventoryPage>, cn.client.Error>> needs { cn.client.Api, std.tasks.Tasks } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<Option<InventoryPage>, cn.client.Error>>()
+        for i in 0..batch.len() {
+            tasks.push_linear(fork { read_session_page(b, project, batch[i].source, query, batch[i].cursor, false, archived)? })
+        }
+        let out: Vec<Result<Option<InventoryPage>, cn.client.Error>> = []
+        tasks.drain_with { move t => out.push(t.join()) }
+        out
+    }
+}

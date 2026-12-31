@@ -1,0 +1,4 @@
+- `catalog` keeps no per-connection records (session times, archive flags, children, workspace names, interrupted runs, staged undo cuts): the Rust client stores them in `http/` and the stream hub. The pages return what they need.
+- No server attestation or relayed 502 handling around `api/meta` (`http/attestation.rs`).
+- Binding proves no history read (`backend/fence.rs`); `Bound.row` holds the record the stamp is made from.
+- `confirm_missing_sessions` is left to the caller: loop `probe_session_absence`.

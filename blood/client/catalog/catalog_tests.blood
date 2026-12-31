@@ -1,0 +1,165 @@
+namespace cn.client.catalog
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn here(path: str) -> Project { Project { id: "workspace", path: path.clone() } }
+
+priv fn record(directory: str, extra: str) -> std.json.Value {
+    let d = std.json.Value.Str(directory.clone()).encode()
+    json("{\"id\":\"session\",\"location\":{\"directory\":$d$extra}}")
+}
+
+test "locations follow the server's path rules" {
+    for path in ["D:\\Project", "\\\\Server\\Share\\Project", "/Project"] {
+        assert (try session_at(record(path, ""), path)) is .Ok(_)
+    }
+    assert (try session_at(record("d:/PROJECT/", ""), "D:\\Project")) is .Ok(_)
+    for path in ["/project", "/Project/nested", "/other", "C:\\Project", "relative"] {
+        assert (try session_at(record(path, ""), "/Project")) is .Err(_)
+    }
+    assert (try session_at(record("/Project", ",\"workspaceID\":null"), "/Project")) is .Err(_)
+    assert (try project_of(json("{\"id\":\"w\",\"location\":{\"directory\":\"/p\",\"workspaceID\":\"x\"}}"))) is .Err(_)
+    assert (try project_of(json("{\"id\":\"w\",\"location\":{\"directory\":\"relative\"}}"))) is .Err(_)
+    assert project_of(json("{\"id\":\"w\",\"location\":{\"directory\":\"/p\"},\"temporary\":\"yes\"}"))?.temporary == false
+    assert project_of(json("{\"id\":\"w\",\"location\":{\"directory\":\"/p\"},\"temporary\":true}"))?.temporary
+}
+
+test "an inventory page keeps activity times, archives and unread interruptions" {
+    let rows: Vec<str> = []
+    for (id, rest) in [
+        ("a", "\"time\":{\"created\":100,\"updated\":200,\"busy\":900,\"idle\":950}"),
+        ("b", "\"parentID\":\"a\",\"time\":{\"created\":150,\"archived\":500}"),
+        ("c", "\"outcome\":\"interrupted\",\"status\":\"idle\",\"time\":{\"updated\":250,\"idle\":555}"),
+        ("d", "\"outcome\":\"interrupted\",\"status\":\"busy\",\"time\":{\"idle\":555}"),
+    ] { rows.push("{\"id\":\"$id\",\"location\":{\"directory\":\"/p\"},$rest}") }
+    let page = decode_page(json("{\"data\":[${std.text.join(rows, ",")}],\"cursor\":{\"next\":\"more\"}}"))?
+    assert page.next == .Some("more")
+    assert [(m.updated, m.created, m.archived, m.interrupted_idle) for m in page.members] == [
+        (200, 100, false, .None), (150, 150, true, .None), (250, 0, false, .Some(555)), (0, 0, false, .None),
+    ]
+    assert page.members[1].parent == .Some("a")
+    let row = "{\"id\":\"a\",\"location\":{\"directory\":\"/p\"}}"
+    for bad in [
+        "{}", "{\"data\":[$row,$row]}", "{\"data\":[{\"id\":\"a\"}]}", "{\"data\":[],\"cursor\":1}",
+        "{\"data\":[],\"cursor\":{\"next\":\"\"}}",
+    ] { assert (try decode_page(json(bad))) is .Err(_) }
+}
+
+test "root sessions are listed by activity then id" {
+    let row = "\"location\":{\"directory\":\"/p\"}"
+    let body = "{\"data\":[{\"id\":\"ses_long\",$row,\"time\":{\"created\":1}},{\"id\":\"ses_short\",$row,\"time\":{\"created\":1}},{\"id\":\"ses_recent\",$row,\"time\":{\"updated\":500}},{\"id\":\"ses_child\",\"parentID\":\"ses_long\",$row},{\"id\":\"ses_cn_schedule_x\",$row}]}"
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: std.bytes.of_str(body) })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let page = sessions(b, here("/p"), .None)?
+        assert [s.id.clone() for s in page.rows] == ["ses_recent", "ses_short", "ses_long"]
+        assert http.ClientStubCtrl.requests()[0].url.ends_with("session?directory=%2Fp&parentID=null&limit=200&order=desc")
+    }
+}
+
+test "only refusals made before publication are final" {
+    for (status, body, final) in [
+        (400u16, "Too many open workspaces", true), (400, "disk full", false), (500, "Too many open workspaces", false),
+        (426, "{\"error\":\"opencode_update_required\",\"reason\":\"missing\"}", true),
+    ] {
+        let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status, body: std.bytes.of_str(body) })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let refused = false
+            try { let _ = create_project(b, "/p", "claim")? } catch {
+                Refusal.Creation { .. } => refused = true,
+                _ => {}
+            }
+            assert refused == final
+        }
+    }
+    let fake = http.ClientStubConfig.empty()
+        .with_default_reply(.Ok { status: 426, body: b"{\"error\":\"opencode_update_required\",\"reason\":\"crash\",\"actualVersion\":\"1.0\",\"minimumVersion\":\"2.0\"}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let minimum: Option<str> = .Some("unset")
+        try { let _ = create_project(b, "/p", "claim")? } catch {
+            Refusal.Creation { opencode } => if opencode is .Some(.Outdated { minimum: m, .. }) { minimum = m.clone() },
+            _ => {}
+        }
+        assert minimum == .None
+    }
+}
+
+test "a refused model is left out unless the choice was strict" {
+    for (strict, sent) in [(false, 2u64), (true, 1u64)] {
+        let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 400, body: b"{}" })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let rejected = false
+            try { let _ = create_untitled_session(b, here("/p"), "/p/tree", .None, .Some(json("{\"id\":\"m\"}")), strict)? } catch {
+                Refusal.Create => rejected = true,
+                _ => {}
+            }
+            let requests = http.ClientStubCtrl.requests()
+            assert rejected && requests.len() == sent && requests[0].url.ends_with("session?directory=%2Fp%2Ftree")
+        }
+    }
+}
+
+test "only an acknowledged, finished read proves which sessions are idle" {
+    for (body, complete, ids) in [
+        ("{\"paginated\":true,\"data\":{\"ses_a\":{},\"ses_cn_schedule_x\":{}}}", true, 1u64),
+        ("{\"data\":{\"ses_a\":{}}}", false, 1),
+        ("{\"paginated\":true,\"incomplete\":\"yes\",\"data\":{}}", false, 0),
+        ("{\"paginated\":true,\"nextCursor\":\"\",\"data\":{}}", false, 0),
+        // The same cursor again: the server loops.
+        ("{\"paginated\":true,\"nextCursor\":\"again\",\"data\":{}}", false, 0),
+    ] {
+        let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: std.bytes.of_str(body) })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let active = active_sessions(b, here("/p"), .None)?
+            assert active.complete == complete && active.ids.len() == ids && active.next_cursor.is_none()
+        }
+    }
+}
+
+test "only a confirmed answer retires a session" {
+    for (status, body, absent) in [
+        (404u16, "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_a\"}", 1u64),
+        (403, "{\"reason\":\"session_located_elsewhere\"}", 2),
+        (404, "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"other\"}", 0),
+        (500, "{}", 0),
+    ] {
+        let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status, body: std.bytes.of_str(body) })
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let b = cn.client.Api.open("http://127.0.0.1:4000")?
+            let found = match probe_session_absence(b, here("/p"), "ses_a") {
+                .Some(.Some(.NotFound)) => 1,
+                .Some(.Some(.LocatedElsewhere)) => 2,
+                .Some(.None) => 3,
+                .None => 0,
+            }
+            assert found == absent
+        }
+    }
+}
+
+test "a linked session needs the server's placement or a listed checkout" {
+    let record = "{\"data\":{\"id\":\"ses_a\",\"location\":{\"directory\":\"/tree\"},\"listWorktreeSlug\":\"tree\",\"revert\":{\"messageID\":\"msg_1\"}}}"
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: std.bytes.of_str(record) })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let bound = bind_session(b, here("/p"), "ses_a", false)?
+        assert bound.slug == "tree" && bound.revert == .Some("msg_1") && bound.backend.directory == .Some("/tree")
+        assert bound.backend.client_id != b.client_id
+        // A fresh or checkout-verified binding does not take the placement's word.
+        let fresh: Option<Bound> = try bind_session(b, here("/p"), "ses_a", true)
+        let listed: Option<Bound> = try bind_at(b, here("/p"), "ses_a", .None, false)
+        let carrier: Option<Session> = try bind_root_session(b, here("/p"), "ses_cn_schedule_a")
+        assert fresh.is_none() && listed.is_none() && carrier.is_none()
+    }
+}
+
+test "a server identity needs the contract this client speaks" {
+    assert server_id(json("{\"serverId\":\"abc\",\"apiContract\":1}"))? == "abc"
+    for bad in ["{\"serverId\":\"abc\",\"apiContract\":2}", "{\"serverId\":\" \",\"apiContract\":1}", "{\"apiContract\":1}"] {
+        assert (try server_id(json(bad))) is .Err(_)
+    }
+}

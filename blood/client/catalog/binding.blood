@@ -1,0 +1,140 @@
+/// Session binding and targeted absence verification.
+namespace cn.client.catalog
+
+/// A conversation that was read and admitted.
+pub struct Bound {
+    pub backend: cn.client.Backend
+    pub session: Session
+    /// Which checkout the server lists it under.
+    pub slug: str
+    /// Where a staged undo cuts the conversation.
+    pub revert: Option<str>
+    /// The native record.
+    pub row: std.json.Value
+}
+
+priv struct Rules {
+    expected: Option<str> = .None
+    fresh: bool = false
+    /// A linked folder must be one of the project's checkouts, not only placed by the server.
+    verify_directory: bool = false
+    require_root: bool = false
+    allow_linked_fresh: bool = false
+    timeout_ms: u64 = cn.client.REQUEST_TIMEOUT_MS
+}
+
+priv fn refused_id(id: str) -> bool { !cn.client.apis.valid_id(id) || id.starts_with("ses_cn_schedule_") }
+
+priv fn record_request(project: Project, id: str) -> cn.client.Request {
+    cn.client.get(instance(project, "session/$id")).header("x-codenomad-session-placement", "1")
+}
+
+/// The backend to show a session before it is bound.
+pub fn history_selection_candidate(b: cn.client.Backend, project: Project, id: str) -> Option<cn.client.Backend> {
+    if !cn.client.apis.valid_id(project.id) || refused_id(id) { return .None }
+    .Some(b.in_workspace(project.id).in_session(id, .None))
+}
+
+/// Confirmed presence (`.Some(.None)`), confirmed absence, or nothing known (`.None`).
+pub fn probe_session_absence(b: cn.client.Backend, project: Project, id: str) -> Option<Option<SessionAbsence>>
+    needs { cn.client.Api, std.sys.Random } {
+    let found: Option<Option<SessionAbsence>> = .None
+    // A session can move across a live cursor without leaving the workspace.
+    try {
+        let _ = bind_placed(b, project, id, Rules { timeout_ms: 1000 })?
+        found = .Some(.None)
+    } catch {
+        Refusal.SessionMissing { absence } => found = .Some(.Some(absence)),
+        _ => {}
+    }
+    found
+}
+
+pub fn bind_session(b: cn.client.Backend, project: Project, id: str, fresh: bool) -> Bound
+    needs { cn.client.Api, std.sys.Random } fails { cn.client.Error, Refusal } {
+    bind_placed(b, project, id, Rules { fresh })?
+}
+
+/// Binds a session expected in `directory`, or anywhere in the project's checkouts.
+pub fn bind_at(b: cn.client.Backend, project: Project, id: str, expected: Option<str>, fresh: bool) -> Bound
+    needs { cn.client.Api, std.sys.Random } fails { cn.client.Error, Refusal } {
+    bind_placed(b, project, id, Rules { expected: expected.clone(), fresh, verify_directory: true })?
+}
+
+pub fn bind_created_session(b: cn.client.Backend, project: Project, id: str, directory: str) -> Bound
+    needs { cn.client.Api, std.sys.Random } fails { cn.client.Error, Refusal } {
+    let rules = Rules { expected: .Some(directory.clone()), fresh: true, verify_directory: true, allow_linked_fresh: true }
+    bind_placed(b, project, id, rules)?
+}
+
+pub fn bind_root_session(b: cn.client.Backend, project: Project, id: str) -> Session
+    needs { cn.client.Api, std.sys.Random } fails { cn.client.Error, Refusal } {
+    bind_placed(b, project, id, Rules { require_root: true })?.session.clone()
+}
+
+/// The folder a session works in, checked to be the project's.
+pub fn session_directory(b: cn.client.Backend, project: Project, id: str) -> str needs { cn.client.Api } fails { cn.client.Error } {
+    if refused_id(id) { fail cn.client.invalid("invalid session") }
+    let data = cn.client.ask_json(b, record_request(project, id))?
+    let directory = cn.client.value.text(data, "data.location.directory")
+    if !cn.client.apis.absolute(directory) { fail cn.client.invalid("missing session directory") }
+    // A placement is the server's proof; "root" covers a subfolder of the project.
+    let placed = cn.client.apis.valid_id(cn.client.value.text(data, "data.listWorktreeSlug"))
+    if !cn.client.server_path.same(project.path, directory) && !placed && !has_folder(checkouts(b, project, false)?.0, directory) {
+        fail cn.client.invalid("foreign session location")
+    }
+    directory
+}
+
+priv fn bind_placed(b: cn.client.Backend, project: Project, id: str, rules: Rules) -> Bound
+    needs { cn.client.Api, std.sys.Random } fails { cn.client.Error, Refusal } {
+    if refused_id(id) { fail cn.client.invalid("invalid session") }
+    let reply = cn.client.Api.send(b, record_request(project, id).timeout(rules.timeout_ms))?
+    let status = reply.status
+    if status == 404 || status == 403 {
+        if reply.body.len() > 4096 { fail cn.client.invalid("session request unavailable") }
+        let data = reply.json()?
+        if status == 404 && cn.client.is_at(data, "_tag", "SessionNotFoundError") && cn.client.is_at(data, "sessionID", id) {
+            fail Refusal.SessionMissing { absence: .NotFound }
+        }
+        if status == 403 && cn.client.is_at(data, "reason", "session_located_elsewhere") {
+            fail Refusal.SessionMissing { absence: .LocatedElsewhere }
+        }
+        fail cn.client.invalid("session request unavailable")
+    }
+    let data = reply.ok()?.json()?
+    let .Some(row) = cn.client.at(data, "data") else { fail cn.client.invalid("missing session directory") }
+    if rules.require_root && cn.client.value.present(row, "parentID") { fail cn.client.invalid("not a root conversation") }
+    let directory = cn.client.value.text(row, "location.directory")
+    if !cn.client.apis.absolute(directory) { fail cn.client.invalid("missing session directory") }
+    if cn.client.at(row, "location.workspaceID") is .Some(_) { fail cn.client.invalid("foreign session location") }
+    let slug = cn.client.value.text(row, "listWorktreeSlug")
+    let placed = cn.client.apis.valid_id(slug)
+    let linked = !cn.client.server_path.same(project.path, directory)
+    if (rules.expected is .Some(d) && !cn.client.server_path.same(d, directory)) || (!rules.allow_linked_fresh && linked && rules.fresh) {
+        fail cn.client.invalid("foreign session location")
+    }
+    if linked {
+        let owned = if rules.allow_linked_fresh {
+            (placed && slug != "root") || has_folder(checkouts(b, project, false)?.0, directory)
+        } else if rules.verify_directory {
+            has_folder(checkouts(b, project, false)?.0, directory)
+        } else {
+            placed
+        }
+        if !owned { fail cn.client.invalid("foreign session location") }
+    }
+    let session = session_at(row, directory)?
+    if session.id != id { fail cn.client.invalid("session response identity mismatch") }
+    let revert = cn.client.value.text(row, "revert.messageID")
+    let backend = b.in_workspace(project.id).in_session(id, .Some(directory.clone()))
+    backend.fresh = rules.fresh
+    backend.client_id = cn.client.client_id()?
+    Bound {
+        backend,
+        session,
+        slug: if placed { slug.clone() } else { "root" },
+        revert: if cn.client.apis.valid_id(revert) { .Some(revert.clone()) } else { .None },
+        row: row.to_owned(),
+    }
+}

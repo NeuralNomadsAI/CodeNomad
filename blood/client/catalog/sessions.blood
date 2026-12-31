@@ -1,0 +1,141 @@
+/// Session pages and worktree directory discovery.
+namespace cn.client.catalog
+
+priv const MAX_WORKTREE_INVENTORY: u64 = 4096
+priv const WORKTREE_INVENTORY_BYTES: u64 = 8388608
+
+/// What one stream of session pages lists.
+pub enum Source {
+    Directory(str),
+    /// Those of a folder of a Git project that OpenCode files under no project.
+    Unfiled(str),
+    /// The native project's, from one read whatever their folder. Rows outside its checkouts, or
+    /// outside the `selected` one, are left out.
+    Project { id: str, checkouts: Vec<str>, selected: Option<str> },
+}
+
+/// Holds a page to what this stream may list.
+priv fn hold(source: Source, mut members: Vec<Member>) fails { cn.client.Error } {
+    match source {
+        .Directory(directory) | .Unfiled(directory) => {
+            for member in members {
+                if !cn.client.server_path.same(member.directory, directory) { fail cn.client.invalid("foreign session location") }
+            }
+        }
+        // The server also admits a link to a checkout, so a folder spelled outside the project is
+        // left out rather than failing the whole read.
+        .Project { checkouts, selected, .. } => members.retain { member => listed(member.directory, checkouts, selected) },
+    }
+}
+
+priv fn listed(directory: str, checkouts: Vec<str>, selected: Option<str>) -> bool {
+    // Worktrees can live inside another checkout: the deepest one holds the folder.
+    let deepest = ""
+    for root in checkouts {
+        if root.len() > deepest.len() && cn.client.server_path.within(directory, root) { deepest = root.clone() }
+    }
+    if deepest.is_empty() { return false }
+    if selected is .Some(want) { cn.client.server_path.same(deepest, want) } else { true }
+}
+
+/// The page after `cursor`, or the first one. `.None`: the location isn't the workspace's.
+priv fn read_session_page(
+    b: cn.client.Backend,
+    project: Project,
+    source: Source,
+    search: Option<str>,
+    cursor: Option<str>,
+    roots_only: bool,
+    archived: Option<bool>,
+) -> Option<InventoryPage> needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get(instance(project, "session"))
+    if cursor is .Some(cursor) {
+        request = request.query("cursor", cursor).query("limit", "200")
+        // The proxy authorizes the location before forwarding the cursor.
+        match source {
+            .Directory(directory) | .Unfiled(directory) if !cn.client.server_path.same(directory, project.path) => {
+                request = request.query("directory", directory)
+            }
+            _ => {}
+        }
+    } else {
+        match source {
+            .Directory(directory) => request = request.query("directory", directory),
+            .Unfiled(directory) => request = request.query("project", "global").query("directory", directory),
+            .Project { id, .. } => request = request.query("project", id),
+        }
+        if roots_only && search.is_none() { request = request.query("parentID", "null") }
+        request = request.query("limit", "200").query("order", "desc")
+        if search is .Some(search) { request = request.query("search", search) }
+        if archived is .Some(archived) { request = request.query("archived", if archived { "true" } else { "false" }) }
+    }
+    let reply = cn.client.Api.send(b, request)?
+    if reply.status == 403 { return .None }
+    let page = decode_page(reply.ok()?.json()?)?
+    hold(source, mut page.members)?
+    .Some(page)
+}
+
+/// A page of the root sessions of the workspace folder.
+pub fn sessions(b: cn.client.Backend, project: Project, cursor: Option<str>) -> Sessions needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    session_page(b, project, project.path, cursor)?
+}
+
+pub fn linked_session_page(b: cn.client.Backend, project: Project, directory: str, cursor: Option<str>) -> Sessions needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    session_page(b, project, directory, cursor)?
+}
+
+priv fn session_page(b: cn.client.Backend, project: Project, directory: str, cursor: Option<str>) -> Sessions needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    // Desktop hosts follow page 1 with a full inventory; browsers stay on directory pages, so
+    // they ask for children too.
+    let roots_only = !(std.os.target() is .Wasm)
+    let .Some(page) = read_session_page(b, project, .Directory(directory.clone()), .None, cursor, roots_only, .None)?
+    else { fail Refusal.Location }
+    let roots: Vec<Member> = []
+    for member in page.members {
+        if member.parent.is_none() && !member.session.id.starts_with("ses_cn_schedule_") { roots.push(member.clone()) }
+    }
+    sort_roots(mut roots)
+    Sessions { rows: [Session { id: m.session.id.clone(), title: m.session.title.clone() } for m in roots], next: page.next.clone() }
+}
+
+/// Activity order: updated then id, both descending.
+priv fn sort_roots(mut roots: Vec<Member>) {
+    roots.sort_by { a, b => b.updated.cmp(a.updated).then(b.session.id.cmp(a.session.id)) }
+}
+
+pub fn linked_session_directories(b: cn.client.Backend, project: Project) -> Vec<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let all = checkouts(b, project, false)?.0
+    [all[i].clone() for i in 1..all.len()]
+}
+
+/// The folders of the project's checkouts, its own first, and whether Git lists them.
+pub fn checkouts(b: cn.client.Backend, project: Project, fresh: bool) -> (Vec<str>, bool) needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("api/workspaces/${project.id}/worktrees").max(WORKTREE_INVENTORY_BYTES)
+    if fresh { request = request.query("fresh", "true") }
+    let data = cn.client.ask_json(b, request)?
+    let repo = cn.client.bool_at(data, "isGitRepo") == .Some(true)
+    let no_git = cn.client.bool_at(data, "gitAvailable") == .Some(false)
+    if fresh && (!repo || no_git) { fail cn.client.invalid("inconclusive worktree inventory") }
+    let .Some(trees) = cn.client.at(data, "worktrees") else { fail cn.client.invalid("invalid worktree inventory") }
+    if !trees.is_array() || trees.len() > MAX_WORKTREE_INVENTORY { fail cn.client.invalid("invalid worktree inventory") }
+    let folders: Vec<str> = [project.path.clone()]
+    for i in 0..trees.len() {
+        let .Some(tree) = trees.at_view(i) else { continue }
+        if cn.client.bool_at(tree, "nestedFolderMissing") == .Some(true) { continue }
+        let named = cn.client.str_at(tree, "serviceDirectory")
+        let .Some(directory) = (if named is .Some(_) { named } else { cn.client.str_at(tree, "directory") })
+        else { fail cn.client.invalid("invalid worktree directory") }
+        if !cn.client.apis.absolute(directory) { fail cn.client.invalid("invalid worktree directory") }
+        let directory: str = directory.to_owned()
+        if !has_folder(folders, directory) { folders.push(directory) }
+    }
+    (folders, repo && !no_git)
+}
+
+priv fn has_folder(folders: Vec<str>, directory: str) -> bool {
+    for known in folders {
+        if cn.client.server_path.same(known, directory) { return true }
+    }
+    false
+}

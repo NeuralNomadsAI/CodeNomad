@@ -1,0 +1,18 @@
+/// Which server answers.
+namespace cn.client.catalog
+
+/// The server's opaque identity, under the API contract this client consumes.
+pub fn server_id(meta: std.json.Value) -> str fails { cn.client.Error } {
+    let .Some(id) = cn.client.str_at(meta, "serverId") else { fail cn.client.invalid("invalid server identity") }
+    if cn.client.u64_at(meta, "apiContract") != .Some(1) || id.trim().is_empty() || !cn.client.within_utf16_units(id.to_owned(), 512)
+        || cn.client.apis.has_control(id.to_owned()) {
+        fail cn.client.invalid("invalid server identity")
+    }
+    id.to_owned()
+}
+
+/// `api/meta` and the identity it states.
+pub fn server_meta(b: cn.client.Backend) -> (str, std.json.Value) needs { cn.client.Api } fails { cn.client.Error } {
+    let meta = cn.client.ask_json(b, cn.client.get("api/meta").header("Cache-Control", "no-store"))?
+    (server_id(meta)?, meta)
+}

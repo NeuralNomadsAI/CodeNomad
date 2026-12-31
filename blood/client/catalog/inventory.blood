@@ -1,0 +1,119 @@
+namespace cn.client.catalog
+
+pub struct Member {
+    pub session: Session
+    pub directory: str
+    pub parent: Option<str>
+    pub updated: u64
+    pub created: u64
+    pub archived: bool
+    pub interrupted_idle: Option<u64>
+}
+
+pub struct InventoryPage { pub members: Vec<Member>, pub next: Option<str> }
+
+/// The project selector only discovers candidates; the caller projects local families.
+pub enum InventoryScope {
+    Directory(str),
+    GlobalDirectory(str),
+    NativeProject(str),
+    Continue(str),
+}
+
+/// OpenCode's own project of the workspace folder; `.None` outside any.
+pub fn native_project(b: cn.client.Backend, project: Project) -> Option<str> needs { cn.client.Api } fails { cn.client.Error } {
+    let body = cn.client.ask_json(b, cn.client.get(instance(project, "location")).query("location[directory]", project.path))?
+    let location: view std.json.Value = if cn.client.at(body, "data") is .Some(data) { data } else { body }
+    let .Some(directory) = cn.client.str_at(location, "directory") else { fail cn.client.invalid("invalid native project location") }
+    if !cn.client.apis.absolute(directory) { fail cn.client.invalid("invalid native project location") }
+    let .Some(id) = cn.client.at(location, "project.id") else { return .None }
+    if id.is_null() { return .None }
+    let .Some(id) = id.as_str_view() else { fail cn.client.invalid("invalid native project id") }
+    if id == "global" { return .None }
+    if !cn.client.apis.valid_id(id) { fail cn.client.invalid("invalid native project id") }
+    .Some(id.to_owned())
+}
+
+pub fn session_inventory(b: cn.client.Backend, project: Project, scope: InventoryScope) -> InventoryPage needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get(instance(project, "session"))
+    let request = match scope {
+        .Directory(dir) if cn.client.apis.absolute(dir) => request.query("directory", dir).query("limit", "200").query("order", "desc"),
+        .GlobalDirectory(dir) if cn.client.apis.absolute(dir) =>
+            request.query("project", "global").query("directory", dir).query("limit", "200").query("order", "desc"),
+        .NativeProject(id) if cn.client.apis.valid_id(id) && id != "global" =>
+            request.query("project", id).query("limit", "200").query("order", "desc"),
+        .Continue(cursor) if !cursor.is_empty() && cursor.len() <= 65536 => request.query("cursor", cursor).query("limit", "200"),
+        _ => fail cn.client.invalid("invalid session inventory scope"),
+    }
+    decode_page(cn.client.ask_json(b, request)?)?
+}
+
+pub fn decode_page(value: std.json.Value) -> InventoryPage fails { cn.client.Error } {
+    let .Some(rows) = cn.client.at(value, "data") else { fail cn.client.invalid("invalid session inventory") }
+    if !rows.is_array() || rows.len() > 200 { fail cn.client.invalid("invalid session inventory") }
+    let ids = Set.new<str>()
+    let members: Vec<Member> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let .Some(id) = cn.client.str_at(row, "id") else { fail cn.client.invalid("invalid session id") }
+        if !cn.client.apis.valid_id(id) { fail cn.client.invalid("invalid session id") }
+        if !ids.insert(id.to_owned()) { fail cn.client.invalid("duplicate session") }
+        let .Some(directory) = cn.client.str_at(row, "location.directory") else { fail cn.client.invalid("invalid session directory") }
+        if !cn.client.apis.absolute(directory) { fail cn.client.invalid("invalid session directory") }
+        if cn.client.at(row, "location.workspaceID") is .Some(_) { fail cn.client.invalid("invalid session location") }
+        let parent: Option<str> = .None
+        if cn.client.value.present(row, "parentID") {
+            let .Some(p) = cn.client.str_at(row, "parentID") else { fail cn.client.invalid("invalid session parent") }
+            if !cn.client.apis.valid_id(p) { fail cn.client.invalid("invalid session parent") }
+            parent = .Some(p.to_owned())
+        }
+        let title = cn.client.value.text(row, "title")
+        if title.len() > 4096 { fail cn.client.invalid("oversized session title") }
+        members.push(Member {
+            session: Session { id: id.to_owned(), title },
+            directory: directory.to_owned(),
+            parent,
+            updated: session_updated(row),
+            created: session_created(row),
+            archived: cn.client.value.present(row, "time.archived"),
+            interrupted_idle: interrupted_idle(row),
+        })
+    }
+    let next: Option<str> = .None
+    if cn.client.value.present(value, "cursor") {
+        let .Some(cursor) = cn.client.at(value, "cursor") else { fail cn.client.invalid("invalid session cursor") }
+        if !cursor.is_object() { fail cn.client.invalid("invalid session cursor") }
+        if cn.client.value.present(value, "cursor.next") {
+            let .Some(v) = cn.client.str_at(value, "cursor.next") else { fail cn.client.invalid("invalid session cursor") }
+            if v.is_empty() || v.len() > 65536 { fail cn.client.invalid("invalid session cursor") }
+            next = .Some(v.to_owned())
+        }
+    }
+    InventoryPage { members, next }
+}
+
+priv fn time_of(row: std.json.Value, path: str) -> Option<u64> {
+    if cn.client.u64_at(row, path) is .Some(n) { return .Some(n) }
+    let .Some(x) = cn.client.value.real(row, path) else { return .None }
+    if x >= 0.0 && x < 1.8e19 { .Some(x.to_u64()) } else { .None }
+}
+
+/// Activity order: `time.updated`, else `time.created`, so `idle` and `busy` times never move a row.
+priv fn session_updated(row: std.json.Value) -> u64 {
+    if time_of(row, "time.updated") is .Some(t) { t } else { session_created(row) }
+}
+
+priv fn session_created(row: std.json.Value) -> u64 { time_of(row, "time.created") ?? 0 }
+
+/// When the last run was interrupted and nothing has happened since.
+priv fn interrupted_idle(row: std.json.Value) -> Option<u64> {
+    if !cn.client.is_at(row, "outcome", "interrupted") { return .None }
+    for busy in ["busy", "running", "compacting", "retrying"] {
+        if cn.client.is_at(row, "status", busy) { return .None }
+    }
+    if cn.client.bool_at(row, "pendingPermission") == .Some(true) || cn.client.bool_at(row, "pendingForm") == .Some(true)
+        || cn.client.value.present(row, "retry") {
+        return .None
+    }
+    .Some(time_of(row, "time.idle") ?? 0)
+}

@@ -1,0 +1,126 @@
+/// Default model resolution and native session creation.
+namespace cn.client.catalog
+
+priv fn scoped(project: Project, route: str, directory: Option<str>) -> cn.client.Request {
+    let request = cn.client.get(instance(project, route)).timeout(1000)
+    if directory is .Some(dir) && !cn.client.server_path.same(project.path, dir) { return request.query("directory", dir) }
+    request
+}
+
+priv fn primary_agent_model(b: cn.client.Backend, project: Project, directory: Option<str>) -> Option<std.json.Value> needs { cn.client.Api } {
+    let .Ok(body) = try cn.client.ask_json(b, scoped(project, "agent", directory).max(524288)) else { return .None }
+    let agents: view std.json.Value = if cn.client.at(body, "data") is .Some(data) { data } else { body }
+    if !agents.is_array() { return .None }
+    for i in 0..agents.len() {
+        let .Some(agent) = agents.at_view(i) else { continue }
+        if cn.client.is_at(agent, "mode", "subagent") || (cn.client.bool_at(agent, "hidden") ?? false) { continue }
+        let .Some(model) = cn.client.at(agent, "model") else { return .None }
+        return model_reference(model)
+    }
+    .None
+}
+
+pub fn default_model_only(b: cn.client.Backend, project: Project, directory: Option<str>) -> Option<std.json.Value> needs { cn.client.Api } {
+    let .Ok(body) = try cn.client.ask_json(b, scoped(project, "model/default", directory).max(262144)) else { return .None }
+    let data: view std.json.Value = if cn.client.at(body, "data") is .Some(data) { data } else { body }
+    model_reference(data)
+}
+
+/// The primary agent's model, else OpenCode's default.
+pub fn default_model(b: cn.client.Backend, project: Project, directory: Option<str>) -> Option<std.json.Value> needs { cn.client.Api } {
+    if primary_agent_model(b, project, directory) is .Some(model) { return .Some(model.clone()) }
+    default_model_only(b, project, directory)
+}
+
+priv fn model_reference(data: std.json.Value) -> Option<std.json.Value> {
+    let id = cn.client.value.text(data, "id")
+    let provider = cn.client.value.text(data, "providerID")
+    if id.is_empty() || id.len() > 512 || provider.is_empty() || provider.len() > 256 { return .None }
+    let out = std.json.object()
+    out.push("providerID", .Str(provider))
+    out.push("id", .Str(id))
+    let variant = cn.client.value.text(data, "variant")
+    if !variant.is_empty() && variant != "default" && variant.len() <= 128 { out.push("variant", .Str(variant)) }
+    .Some(out.finish())
+}
+
+/// The session of a native record, which must be in `directory`.
+pub fn session_at(data: std.json.Value, directory: str) -> Session fails { cn.client.Error } {
+    let .Some(id) = cn.client.str_at(data, "id") else { fail cn.client.invalid("invalid session id") }
+    if !cn.client.apis.valid_id(id) { fail cn.client.invalid("invalid session id") }
+    let here = cn.client.value.text(data, "location.directory")
+    if !cn.client.server_path.same(here, directory) || cn.client.at(data, "location.workspaceID") is .Some(_) {
+        fail cn.client.invalid("foreign session location")
+    }
+    let title = cn.client.value.text(data, "title")
+    if title.len() > 4096 { fail cn.client.invalid("oversized session title") }
+    Session { id: id.to_owned(), title }
+}
+
+priv struct Creating {
+    title: Option<str>
+    directory: str
+    /// Said again in the query when it is not the workspace's own.
+    queried: bool
+    agent: Option<str>
+    model: Option<std.json.Value>
+}
+
+priv fn creation_request(project: Project, c: Creating, with_model: bool) -> cn.client.Request {
+    let location = std.json.object()
+    location.push("directory", .Str(c.directory.clone()))
+    let body = std.json.object()
+    if c.title is .Some(title) { body.push("title", .Str(title.clone())) }
+    body.push("location", location.finish())
+    if c.agent is .Some(agent) {
+        let agent: str = agent.trim().clone()
+        if !agent.is_empty() { body.push("agent", .Str(agent)) }
+    }
+    if with_model && c.model is .Some(model) { body.push("model", model.clone()) }
+    let request = cn.client.post(instance(project, "session")).json(body.finish().encode())
+    if c.queried { request.query("directory", c.directory) } else { request }
+}
+
+priv fn create(b: cn.client.Backend, project: Project, c: Creating, strict: bool) -> Session needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    let reply = cn.client.Api.send(b, creation_request(project, c, true))?
+    if !strict && c.model.is_some() && reply.status == 400 {
+        reply = cn.client.Api.send(b, creation_request(project, c, false))?
+    }
+    if reply.status == 400 || reply.status == 403 { fail Refusal.Create }
+    let data = reply.ok()?.json()?
+    let .Some(row) = cn.client.at(data, "data") else { fail cn.client.invalid("invalid session id") }
+    session_at(row, c.directory)?
+}
+
+/// `strict`: a refused model fails the creation instead of being left out.
+pub fn create_session(
+    b: cn.client.Backend,
+    project: Project,
+    title: str,
+    agent: Option<str>,
+    model: Option<std.json.Value>,
+    strict: bool,
+) -> Session needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    if title.trim().is_empty() || title.len() > 512 { fail cn.client.invalid("session title required") }
+    let c = Creating {
+        title: .Some(title.trim().clone()), directory: project.path.clone(), queried: false,
+        agent: agent.clone(), model: model.clone(),
+    }
+    create(b, project, c, strict)?
+}
+
+pub fn create_untitled_session(
+    b: cn.client.Backend,
+    project: Project,
+    directory: str,
+    agent: Option<str>,
+    model: Option<std.json.Value>,
+    strict: bool,
+) -> Session needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    let own = cn.client.server_path.same(project.path, directory)
+    let c = Creating {
+        title: .None, directory: if own { project.path.clone() } else { directory.clone() }, queried: !own,
+        agent: agent.clone(), model: model.clone(),
+    }
+    create(b, project, c, strict)?
+}

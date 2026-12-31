@@ -1,0 +1,37 @@
+/// Workspaces and their sessions, as CodeNomad's server and OpenCode list them.
+namespace cn.client.catalog
+
+pub struct Project { pub id: str, pub path: str, pub temporary: bool = false }
+
+pub struct Session { pub id: str, pub title: str }
+
+pub struct Sessions { pub rows: Vec<Session>, pub next: Option<str> }
+
+pub enum SessionAbsence { NotFound, LocatedElsewhere }
+
+pub enum RefusedOpenCode {
+    Missing,
+    /// Must be updated, with the minimum release when its own is what is refused.
+    Outdated { installed: str, minimum: Option<str> },
+}
+
+/// The answers the interface handles on its own. Everything else is a `cn.client.Error`.
+pub enum Refusal {
+    /// The workspace was refused before anything was published. `opencode`: deal with it first.
+    Creation { opencode: Option<RefusedOpenCode> },
+    /// The session was rejected before admission.
+    Create,
+    SessionMissing { absence: SessionAbsence },
+    /// The worktree location does not belong to the workspace.
+    Location,
+    /// The continuation of the active sessions is gone.
+    ActiveCursor,
+}
+
+/// Whether OpenCode was too slow to answer: nothing is known about what was asked.
+pub fn unanswered(e: cn.client.Error) -> bool {
+    let status = e.status()
+    e is .Timeout || status == 408 || (status >= 502 && status <= 504)
+}
+
+priv fn instance(project: Project, route: str) -> str { "workspaces/${project.id}/instance/api/$route" }

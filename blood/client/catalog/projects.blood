@@ -1,0 +1,126 @@
+/// Workspace lifecycle requests and creation claims.
+namespace cn.client.catalog
+
+/// Refusals the server states before it publishes a record.
+priv const UNPUBLISHED: [str; 7] = [
+    "Workspace directory is not authorized",
+    "OpenCode location is unavailable",
+    "Workspace folder changed during opening",
+    "Too many open workspaces",
+    "Too many workspace creations are already in progress",
+    "Workspace directory is being removed",
+    "Workspace manager is shutting down",
+]
+
+priv fn creation_answer(move reply: cn.client.Reply) -> std.json.Value fails { cn.client.Error, Refusal } {
+    let uncertain = "workspace creation rejected with uncertain ownership"
+    // 426: an OpenCode the server cannot work with.
+    if reply.status == 426 {
+        let data = reply.json()?
+        if !cn.client.is_at(data, "error", "opencode_update_required") { fail cn.client.invalid(uncertain) }
+        let opencode: Option<RefusedOpenCode> = .None
+        if cn.client.is_at(data, "reason", "missing") {
+            opencode = .Some(.Missing)
+        } else if version_of(data, "actualVersion") is .Some(installed) && version_of(data, "minimumVersion") is .Some(minimum) {
+            let by_release = cn.client.str_at(data, "reason") is .None || cn.client.is_at(data, "reason", "native_contract")
+            let named: Option<str> = if by_release { .Some(minimum.clone()) } else { .None }
+            opencode = .Some(.Outdated { installed: installed.clone(), minimum: named })
+        }
+        fail Refusal.Creation { opencode }
+    }
+    if reply.status != 400 { return reply.ok()?.json()? }
+    if reply.body.len() > 512 { fail cn.client.invalid("workspace creation rejection unavailable") }
+    let said = reply.text()?
+    for known in UNPUBLISHED {
+        if said == known { fail Refusal.Creation { opencode: .None } }
+    }
+    fail cn.client.invalid(uncertain)
+}
+
+priv fn version_of(data: std.json.Value, key: str) -> Option<str> {
+    let .Some(v) = cn.client.str_at(data, key) else { return .None }
+    if v.is_empty() || v.len() > 64 || cn.client.apis.has_control(v) { .None } else { .Some(v.to_owned()) }
+}
+
+priv fn claim_of(request_id: str) -> str fails { cn.client.Error } {
+    let id = request_id.trim().clone()
+    if id.is_empty() || !cn.client.within_utf16_units(id, 128) { fail cn.client.invalid("invalid workspace creation request") }
+    id
+}
+
+priv fn claim_body(request_id: str) -> str {
+    let body = std.json.object()
+    body.push("requestId", .Str(request_id.clone()))
+    body.finish().encode()
+}
+
+priv fn no_content(move reply: cn.client.Reply) fails { cn.client.Error } {
+    let reply = reply.ok()?
+    if reply.status != 204 { fail cn.client.invalid("invalid workspace release acknowledgement") }
+}
+
+/// Creates an independent occurrence; the request keeps cleanup ownership until released.
+pub fn create_project(b: cn.client.Backend, path: str, request_id: str) -> Project needs { cn.client.Api } fails { cn.client.Error, Refusal } {
+    if !cn.client.apis.absolute(path) { fail Refusal.Creation { opencode: .None } }
+    let request_id = claim_of(request_id)?
+    let body = std.json.object()
+    body.push("path", .Str(path.clone()))
+    body.push("requestId", .Str(request_id.clone()))
+    let data = creation_answer(cn.client.Api.send(b, cn.client.post("api/workspaces").json(body.finish().encode()))?)?
+    if !cn.client.is_at(data, "requestId", request_id) { fail cn.client.invalid("workspace creation claim mismatch") }
+    project_of(data)?
+}
+
+pub fn cancel_project_creation(b: cn.client.Backend, request_id: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.post("api/workspaces/creation/cancel").json(claim_body(claim_of(request_id)?))
+    no_content(cn.client.Api.send(b, request)?)?
+}
+
+pub fn release_project_creation(b: cn.client.Backend, workspace: str, request_id: str) needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.invalid("invalid workspace id") }
+    let request = cn.client.post("api/workspaces/$workspace/creation/release").json(claim_body(claim_of(request_id)?))
+    no_content(cn.client.Api.send(b, request)?)?
+}
+
+/// Removes only the logical record: the folder stays.
+pub fn release_project(b: cn.client.Backend, workspace: str) needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(workspace) { fail cn.client.invalid("invalid workspace id") }
+    no_content(cn.client.Api.send(b, cn.client.delete("api/workspaces/$workspace"))?)?
+}
+
+pub fn projects(b: cn.client.Backend) -> Vec<Project> needs { cn.client.Api } fails { cn.client.Error } {
+    let data = cn.client.ask_json(b, cn.client.get("api/workspaces"))?
+    if !data.is_array() || data.len() > 128 { fail cn.client.invalid("invalid workspace inventory") }
+    let out: Vec<Project> = []
+    for i in 0..data.len() {
+        if data.at_view(i) is .Some(item) { out.push(project_of(item)?) }
+    }
+    out
+}
+
+pub fn open_project(b: cn.client.Backend, path: str) -> Project needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.absolute(path) { fail cn.client.invalid("absolute folder required") }
+    // An already open folder is reused rather than given a second occurrence.
+    for found in projects(b)? {
+        if cn.client.server_path.same(found.path, path) { return found.clone() }
+    }
+    let body = std.json.object()
+    body.push("path", .Str(path.clone()))
+    project_of(cn.client.ask_json(b, cn.client.post("api/workspaces").json(body.finish().encode()))?)?
+}
+
+pub fn workspace_missing(b: cn.client.Backend, id: str) -> bool needs { cn.client.Api } fails { cn.client.Error } {
+    for w in projects(b)? {
+        if w.id == id { return false }
+    }
+    true
+}
+
+pub fn project_of(data: std.json.Value) -> Project fails { cn.client.Error } {
+    let .Some(id) = cn.client.str_at(data, "id") else { fail cn.client.invalid("invalid workspace id") }
+    if !cn.client.apis.valid_id(id) { fail cn.client.invalid("invalid workspace id") }
+    let .Some(path) = cn.client.str_at(data, "location.directory") else { fail cn.client.invalid("invalid workspace location") }
+    if !cn.client.apis.absolute(path) { fail cn.client.invalid("invalid workspace location") }
+    if cn.client.at(data, "location.workspaceID") is .Some(_) { fail cn.client.invalid("foreign workspace location") }
+    Project { id: id.to_owned(), path: path.to_owned(), temporary: cn.client.bool_at(data, "temporary") ?? false }
+}

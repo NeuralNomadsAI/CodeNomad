@@ -1,0 +1,109 @@
+/// Paginated polling of a workspace's running sessions.
+namespace cn.client.catalog
+
+priv const MAX_ACTIVE_SESSIONS: u64 = 4096
+priv const ACTIVE_BUDGET_NS: u64 = 45_000_000_000
+priv const ACTIVE_MAX_PAGES: u64 = 16
+
+pub struct ActiveSessions {
+    pub ids: Set<str>
+    pub complete: bool
+    pub next_cursor: Option<str>
+    pub had_unresolved: bool
+}
+
+/// The running session ids of `project`, after an optional server continuation.
+pub fn active_sessions(b: cn.client.Backend, project: Project, after: Option<str>) -> ActiveSessions
+    needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error, Refusal } {
+    let deadline = std.sys.Clock.now() + ACTIVE_BUDGET_NS
+    let ids = Set.new<str>()
+    let seen = Set.new<str>()
+    let unresolved = false
+    let after: Option<str> = after.clone()
+    if after is .Some(c) { let _ = seen.insert(c.clone()) }
+    let resume: Option<str> = .None
+    for page in 0..ACTIVE_MAX_PAGES {
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            if page == 0 { fail cn.client.Error.Timeout }
+            resume = after.clone()
+            break
+        }
+        let request = cn.client.get(instance(project, "session/active")).query("paginated", "1")
+            .timeout(std.num.max<u64>((deadline - now) / 1_000_000, 1))
+        if after is .Some(c) { request = request.query("after", c) }
+        // A later page that fails keeps its cursor, so the caller goes on from there.
+        let answer = try cn.client.Api.send(b, request)
+        let reply = match move answer {
+            .Ok(reply) => reply,
+            .Err(e) => {
+                if page == 0 { fail e }
+                resume = after.clone()
+                break
+            }
+        }
+        if reply.status == 400 && after.is_some() {
+            if page == 0 { fail Refusal.ActiveCursor }
+            // The server dropped the cursor: the next pass starts over.
+            unresolved = true
+            break
+        }
+        let read = try { reply.ok()?.json()? }
+        let body = match move read {
+            .Ok(body) => body,
+            .Err(e) => {
+                if page == 0 { fail e }
+                resume = after.clone()
+                break
+            }
+        }
+        let active: view std.json.Value = if cn.client.at(body, "data") is .Some(data) { data } else { body }
+        if !active.is_object() {
+            if page == 0 { fail cn.client.invalid("invalid active session map") }
+            unresolved = true
+            break
+        }
+        // Only an acknowledged page may prove a session absent: a proxy that ignores
+        // `paginated` stays positive-only.
+        let acknowledged = cn.client.bool_at(body, "paginated") == .Some(true)
+        if !acknowledged { unresolved = true }
+        if cn.client.value.present(body, "incomplete") && cn.client.bool_at(body, "incomplete") != .Some(false) { unresolved = true }
+        let next: Option<str> = .None
+        let malformed = false
+        if cn.client.value.present(body, "nextCursor") {
+            let c = cn.client.value.text(body, "nextCursor")
+            if c.is_empty() || c.len() > 256 {
+                malformed = true
+                unresolved = true
+            } else {
+                next = .Some(c)
+            }
+        }
+        let overflowed = false
+        if active is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                let id: str = keys[i].clone()
+                if !cn.client.apis.valid_id(id) || id.starts_with("ses_cn_schedule_") { continue }
+                if !ids.contains(id) && ids.len() >= MAX_ACTIVE_SESSIONS {
+                    overflowed = true
+                    unresolved = true
+                    break
+                }
+                let _ = ids.insert(id)
+            }
+        }
+        if overflowed || !acknowledged || malformed { break }
+        let .Some(cursor) = next else { break }
+        if !seen.insert(cursor.clone()) {
+            unresolved = true
+            break
+        }
+        if page + 1 >= ACTIVE_MAX_PAGES {
+            resume = .Some(cursor.clone())
+            break
+        }
+        after = .Some(cursor.clone())
+    }
+    let complete = !unresolved && resume.is_none()
+    ActiveSessions { ids, complete, next_cursor: resume, had_unresolved: unresolved }
+}
