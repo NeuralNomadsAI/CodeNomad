@@ -775,6 +775,16 @@ pub fn mirrored(mut s: Store, thread: str, direct: str) -> Option<Mirrored> need
     .None
 }
 
+/// The Direct messages of a thread that the chat shows.
+pub fn mirrored_ids_of(mut s: Store, thread: str) -> Vec<str> needs { Vault, std.sys.Fs } {
+    let out: Vec<str> = Vec.new()
+    let d = try { current(mut s)? } catch { _ => return out }
+    for pair in d.mirrored_ids {
+        if pair.0 == thread { out.push(pair.1.clone()) }
+    }
+    out
+}
+
 /// Whether work of `epoch` may still write for a place.
 priv fn still(s: Store, d: Doc, epoch: u64, place: str) -> bool {
     s.epoch == epoch && !s.stopped && d.enabled && is_paired(d, place)
