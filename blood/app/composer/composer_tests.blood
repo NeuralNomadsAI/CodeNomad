@@ -1,0 +1,230 @@
+namespace cn.app.composer.tests
+
+priv fn node(key: str) -> ui.Id { cn.app.testing.at(.Composer).child("area").child(key) }
+priv fn input() -> ui.Id { node("slot").child("input") }
+priv fn button(key: str) -> ui.Id { node("bar").child(key) }
+
+priv fn json(text: str) -> std.json.Value { if (try std.json.Value.parse(text)) is .Ok(v) { v } else { .Null } }
+
+priv const AGENTS: str = "{\"data\":[{\"id\":\"build\",\"name\":\"build\",\"mode\":\"primary\"},{\"id\":\"plan\",\"mode\":\"all\",\"model\":{\"providerID\":\"openai\",\"id\":\"gpt\"}},{\"id\":\"scout\",\"mode\":\"subagent\"},{\"id\":\"secret\",\"mode\":\"primary\",\"hidden\":true}]}"
+priv const MODELS: str = "{\"data\":[{\"id\":\"opus\",\"providerID\":\"anthropic\",\"name\":\"Opus\",\"providerName\":\"Anthropic\",\"enabled\":true,\"variants\":[{\"id\":\"high\"},{\"id\":\"max\"}]},{\"id\":\"gpt\",\"providerID\":\"openai\",\"name\":\"GPT\",\"providerName\":\"OpenAI\",\"enabled\":true}]}"
+
+priv fn lists() -> cn.app.composer.Lists {
+    let models = if (try cn.client.agent_api.models(json(MODELS), Map.new<str, str>())) is .Ok(m) { m } else { [] }
+    cn.app.composer.Lists { directory: "/repo/demo", agents: cn.app.composer.agents_of(json(AGENTS)), models }
+}
+
+priv fn snap(running: bool) -> cn.client.agent_api.Snapshot {
+    cn.client.agent_api.Snapshot { session_known: true, running, agent: .Some("build"), current: .Some(json("{\"providerID\":\"anthropic\",\"id\":\"opus\"}")), directory: .Some("/repo/demo") }
+}
+
+/// Answers the last read.
+priv fn answer(mut r: cn.app.testing.Rig, running: bool, seen: [str]) needs { ui.WindowHost } {
+    say(mut r, .Read { read: r.tab().composer.read, snap: snap(running), lists: .Some(lists()), seen: seen.to_vec() })
+}
+
+priv fn say(mut r: cn.app.testing.Rig, move msg: cn.app.composer.Msg) needs { ui.WindowHost } {
+    r.tell(r.tab().project.tab, .Composer { msg })
+    r.lay()
+}
+
+/// A conversation read once, its field focused.
+priv fn open(session: str) -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    if !session.is_empty() { r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: session.clone() } }) }
+    answer(mut r, false, [])
+    r.input(.Focus { id: input() })
+    r.lay()
+    r.app.work.clear()
+    r
+}
+
+priv fn write(mut r: cn.app.testing.Rig, text: str) needs { ui.WindowHost } {
+    r.input(.Commit { text: text.clone() })
+    r.lay()
+}
+
+priv fn press(mut r: cn.app.testing.Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { ui.WindowHost } {
+    r.key(key, mods)
+    r.lay()
+}
+
+/// The texts on their way to the server.
+priv fn sent(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in r.app.work { if w.job is .Composer { job: .Send { draft, .. } } { out.push(draft.text.clone()) } }
+    out
+}
+
+priv fn shown(r: cn.app.testing.Rig) -> str { r.tab().composer.field.text() }
+
+test "Enter sends what was typed once, Shift+Enter breaks the line" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        press(mut r, .Enter)
+        assert sent(r).is_empty()
+        write(mut r, "one")
+        press(mut r, .Enter, ui.Mods { shift: true })
+        write(mut r, "two")
+        assert shown(r) == "one\ntwo"
+        press(mut r, .Enter)
+        assert sent(r) == ["one\ntwo"] && shown(r).is_empty()
+        // Neither the same key again nor a new text leaves before the answer.
+        press(mut r, .Enter)
+        write(mut r, "next")
+        press(mut r, .Enter)
+        assert sent(r).len() == 1 && shown(r) == "next"
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Confirmed })
+        press(mut r, .Enter)
+        assert sent(r) == ["one\ntwo", "next"]
+    }
+}
+
+test "the user can swap the two keys" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        r.app.cx.prefs = json("{\"promptSubmitOnEnter\":false}")
+        write(mut r, "one")
+        press(mut r, .Enter)
+        assert sent(r).is_empty() && shown(r) == "one\n"
+        press(mut r, .Enter, ui.Mods { cmd: true })
+        assert sent(r).len() == 1
+    }
+}
+
+test "a refused prompt is back in the field, and says so until the next key" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "one")
+        r.click(button("send"))
+        r.lay()
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Rejected })
+        assert shown(r) == "one" && r.shows(node("failed"))
+        write(mut r, "!")
+        assert shown(r) == "one!" && !r.shows(node("failed"))
+    }
+}
+
+test "an uncertain prompt holds only its conversation, and its proof clears it" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "one")
+        press(mut r, .Enter)
+        say(mut r, .Named { session: "ses_a", n: 1, id: "msg_1", last: 7 })
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Unconfirmed })
+        assert shown(r) == "one" && r.shows(node("held"))
+        press(mut r, .Enter)
+        assert sent(r).len() == 1
+        // The next read asks for it by its ID.
+        assert r.app.work[r.app.work.len() - 1].job is .Composer { job: .Read { ids, .. } } && ids == ["msg_1"]
+        // Elsewhere, sending goes on; here the text waits.
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
+        answer(mut r, false, [])
+        assert shown(r).is_empty()
+        r.input(.Focus { id: input() })
+        write(mut r, "other")
+        press(mut r, .Enter)
+        assert sent(r) == ["one", "other"]
+        r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_a" } })
+        r.lay()
+        assert shown(r) == "one" && r.shows(node("held"))
+        answer(mut r, false, ["msg_1"])
+        assert shown(r).is_empty() && !r.shows(node("held"))
+    }
+}
+
+test "Keep as draft frees the text only when the server is idle without it" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        write(mut r, "one")
+        press(mut r, .Enter)
+        say(mut r, .Named { session: "ses_a", n: 1, id: "msg_1", last: 7 })
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Unconfirmed })
+        for found in [cn.app.composer.Check.Failed, .Running, .Missing] {
+            assert r.shows(node("held"))
+            r.app.work.clear()
+            r.click(node("held").child("keep"))
+            r.click(node("held").child("keep"))
+            assert r.app.work.len() == 1 && r.app.work[0].job is .Composer { job: .Check { id: "msg_1", .. } }
+            say(mut r, .Checked { session: "ses_a", id: "msg_1", found })
+        }
+        assert !r.shows(node("held")) && shown(r) == "one"
+        press(mut r, .Enter)
+        assert sent(r) == ["one"]
+    }
+}
+
+test "Stop works while the conversation runs" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        r.click(button("stop"))
+        assert r.app.work.is_empty()
+        answer(mut r, true, [])
+        r.click(button("stop"))
+        assert r.app.work.len() == 1 && r.app.work[0].job is .Composer { job: .Stop { session: "ses_a" } }
+    }
+}
+
+test "a first prompt creates its conversation once and what is typed meanwhile follows" {
+    provide { ui.WindowHost } {
+        let r = open("")
+        write(mut r, "one")
+        press(mut r, .Enter)
+        assert r.app.work[0].job is .Composer { job: .Send { session: "", fresh: .Some(f), .. } } && f.directory == "/repo/demo"
+        write(mut r, "next")
+        press(mut r, .Enter)
+        assert sent(r).len() == 1
+        say(mut r, .Created { n: 1, session: "ses_new" })
+        assert r.tab().project.session == .Some("ses_new") && shown(r) == "next"
+        press(mut r, .Enter)
+        assert sent(r).len() == 1
+        say(mut r, .Done { session: "ses_new", n: 1, outcome: .Confirmed })
+        press(mut r, .Enter)
+        assert sent(r) == ["one", "next"]
+    }
+}
+
+test "the lists choose an agent with its model, a model, a thinking level" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        let choices = button("choices")
+        let popup = cn.app.testing.popup(0, "composer")
+        r.click(choices.child("agent"))
+        // Neither a subagent nor a hidden one.
+        assert r.tab().composer.rows(r.app.cx).len() == 2 && r.shows(popup.child("rows"))
+        say(mut r, .Query { text: "PLA" })
+        r.key(.Enter, ui.Mods {})
+        assert !r.shows(popup.child("rows"))
+        assert r.app.work[0].job is .Composer { job: .Choose { agent: .Some(a), model: .Some(m), .. } } && a == "plan" && cn.app.composer.pair(m) == ("openai", "gpt")
+        // A prompt would not know which one it runs with.
+        write(mut r, "one")
+        press(mut r, .Enter)
+        assert sent(r).is_empty()
+        say(mut r, .Chosen { session: "ses_a", snap: .Some(snap(false)), ok: true })
+        r.app.work.clear()
+        r.click(choices.child("thinking"))
+        r.key(.Down, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert r.app.work[0].job is .Composer { job: .Choose { agent: .None, model: .Some(m), .. } } && cn.app.composer.variant(m) == "high"
+    }
+}
+
+// ---------------------------------------------------------------- what the server says
+
+priv fn backend() -> cn.client.Backend needs { cn.client.Api } fails { cn.client.Error } { cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1") }
+
+test "only an answer that proves it settles a prompt, and nothing sends it again" {
+    for (status, body, want) in [
+        (200u16, "{\"data\":{\"sessionID\":\"ses_a\"}}", cn.app.composer.Outcome.Confirmed)
+        (200, "<html>", .Unconfirmed), (200, "{\"data\":{\"sessionID\":\"ses_b\"}}", .Unconfirmed)
+        (502, "", .Unconfirmed), (500, "{}", .Unconfirmed), (404, "", .Unconfirmed)
+    ] {
+        let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post, .Exact("/workspaces/ws1/instance/api/session/ses_a/prompt"), status, body))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let end: Option<cn.app.composer.Outcome> = .None
+            let draft = cn.app.composer.Draft { text: "hello" }
+            cn.app.composer.work(.Send { session: "ses_a", n: 1, last: 0, draft, fresh: .None }, backend()?) { move m => if m is .Done { outcome, .. } { end = .Some(outcome) } }
+            assert end == .Some(want) && http.ClientStubCtrl.requests().len() == 1
+        }
+    }
+}

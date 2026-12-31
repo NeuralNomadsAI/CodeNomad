@@ -183,6 +183,9 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(centre.child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
+    if scene.rect_of(centre.child("prompt")) is .Some(room) {
+        if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
+    }
     out
 }
 
@@ -214,6 +217,16 @@ priv fn trim(mut a: App) {
 }
 
 priv fn App.is_hidden(a: App, i: u64) -> bool { !a.wins.any({ w => w.tab == a.tabs[i].project.tab }) }
+
+/// Applies what was typed, which takes the window's text measures. Follows every `update`, before the picture.
+pub fn App.catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    for i in 0..a.tabs.len() {
+        let out = Fx.new<Msg, Work>()
+        let tab = a.tabs[i].project.tab
+        catch_up_tab(mut a.tabs[i], a.cx, mut out)
+        settle(mut a, tab, .Composer, move out, mut cmds)
+    }
+}
 
 /// Tells an event to every area, or to those of the project it is about.
 pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {

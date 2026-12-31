@@ -1,24 +1,308 @@
 /// The prompt: text, attachments, agent and model pickers, sending.
+///
+/// `delivery` says what becomes of an attempt, `draft` what it is made of, `controls` what can be
+/// chosen, `requests` asks the server and `view` draws.
 namespace cn.app.composer
 
-/// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
+/// Between two reads of a conversation that works or whose last prompt has no proof yet.
+/// To be replaced by the server's events once areas receive them.
+const POLL_MS: i64 = 2000
+/// Reads after a prompt, for a conversation that takes a while to start.
+const WATCH: u64 = 5
+const MIN_H: f32 = 104.0
 
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+pub struct State {
+    slots: Vec<Slot> = []
+    field: cn.richtext.Input = cn.richtext.Input {}
+    /// Typed and not applied yet: `catch_up` does it before the next picture.
+    typed: Vec<ui.InputEvent> = []
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    /// The slot the field shows, and its `reset` then.
+    shown: Option<(str, u64)> = .None
+    /// The last attempt, and the last message ID given out.
+    n: u64 = 0
+    last: u64 = 0
+    ctl: Controls = Controls {}
+    /// Chosen before there is a conversation.
+    agent: Option<str> = .None
+    model: Option<std.json.Value> = .None
+    read: u64 = 0
+    watch: u64 = 0
+    pick: Pick = .Agent
+    query: str = ""
+    at: u64 = 0
+    /// What Keep as draft found, for an attempt.
+    check: Option<(str, Check)> = .None
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub enum Msg {
+    Nothing
+    Typing { ev: ui.InputEvent }
+    Send
+    Stop
+    Open { pick: Pick, at: ui.Id }
+    Query { text: str }
+    Move { at: u64 }
+    Choose { key: str }
+    KeepDraft
+    // From `work`.
+    Read { read: u64, snap: cn.client.agent_api.Snapshot, lists: Option<Lists>, seen: Vec<str> }
+    Poll { read: u64 }
+    Created { n: u64, session: str }
+    Named { session: str, n: u64, id: str, last: u64 }
+    Done { session: str, n: u64, outcome: Outcome }
+    Chosen { session: str, snap: Option<cn.client.agent_api.Snapshot>, ok: bool }
+    Stopped { session: str, ok: bool }
+    Checked { session: str, id: str, found: Check }
+}
 
-pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+priv fn here(p: cn.app.Project) -> str { if p.session is .Some(id) { id.clone() } else { "" } }
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+pub fn State.find(s: State, session: str) -> Option<u64> { s.slots.find_index { x => x.session == session } }
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+priv fn State.slot(mut s: State, session: str) -> u64 {
+    if s.find(session) is .Some(i) { return i }
+    s.slots.push(Slot { session: session.clone() })
+    s.slots.len() - 1
+}
+
+pub fn State.can_send(s: State, cx: cn.app.Cx, p: cn.app.Project) -> bool {
+    let .Some(i) = s.find(here(p)) else { return false }
+    cx.link == .Online && !s.ctl.changing && !s.slots[i].blocks(.Prompt) && s.slots[i].draft.sendable()
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Nothing => ()
+        .Typing { ev } => s.typed.push(ev)
+        .Send => s.send(cx, p, mut fx)
+        .Stop => if s.ctl.running && p.session is .Some(session) { fx.run(.Stop { session: session.clone() }) }
+        .Stopped { session, .. } => if session == here(p) { s.refresh(p, mut fx) }
+        .Open { pick, at } => {
+            s.pick = pick
+            s.query = ""
+            s.at = 0
+            let rows = s.rows(cx)
+            for i in 0..rows.len() { if rows[i].on { s.at = i } }
+            fx.popup("pick", .At { id: at })
+            if pick != .Thinking { fx.focus(search_id()) }
+        }
+        .Query { text } => {
+            s.query = text
+            s.at = 0
+        }
+        .Move { at } => s.at = at
+        .Choose { key } => {
+            fx.act(.ClosePopup)
+            s.choose(p, key, mut fx)
+        }
+        .Chosen { session, snap, ok: _ } => if session == here(p) {
+            s.ctl.changing = false
+            if move snap is .Some(now) { s.ctl.snap = now }
+            s.refresh(p, mut fx)
+        }
+        .Read { read, snap, lists, seen } => if read == s.read {
+            let session = here(p)
+            if move lists is .Some(l) {
+                s.ctl.directory = l.directory.clone()
+                s.ctl.agents = l.agents.clone()
+                s.ctl.models = l.models.clone()
+            }
+            if snap.session_known || session.is_empty() {
+                s.ctl.running = snap.running || (s.watch > 0 && s.ctl.running)
+                s.ctl.snap = snap
+            }
+            if session.is_empty() {
+                if s.agent is .Some(a) { s.ctl.snap.agent = .Some(a.clone()) }
+                if s.model is .Some(m) { s.ctl.snap.current = .Some(m.clone()) }
+            }
+            let i = s.slot(session)
+            for id in seen { let _ = s.slots[i].seen(id) }
+            let more = s.ctl.running || s.watch > 0 || !s.slots[i].holds.is_empty()
+            s.watch = s.watch.saturating_sub(1)
+            if more { fx.after(POLL_MS, .Poll { read }) }
+        }
+        .Poll { read } => if read == s.read { s.refresh(p, mut fx) }
+        .Created { n, session } => {
+            let i = s.slot("")
+            if s.slots[i].out is .Some(o) && o.n == n {
+                let j = s.slot(session)
+                s.slots[j].out = std.mem.replace(mut s.slots[i].out, .None)
+                if p.session is .None {
+                    // What was typed since goes along.
+                    s.slots[j].draft = std.mem.replace(mut s.slots[i].draft, Draft {})
+                    s.slots[i].reset += 1
+                    s.agent = .None
+                    s.model = .None
+                    fx.act(.OpenSession { tab: p.tab, session: .Some(session) })
+                }
+            }
+        }
+        .Named { session, n, id, last } => {
+            s.last = std.num.max(s.last, last)
+            let i = s.slot(session)
+            s.slots[i].name(n, id)
+        }
+        .Done { session, n, outcome } => {
+            let i = s.slot(session)
+            if s.slots[i].settle(n, outcome) && session == here(p) && !session.is_empty() {
+                if outcome == .Confirmed {
+                    s.ctl.running = true
+                    s.watch = WATCH
+                }
+                s.refresh(p, mut fx)
+            }
+        }
+        .KeepDraft => if s.find(here(p)) is .Some(i) && s.slots[i].held() is .Some(h) && !(s.check is .Some(c) && c.1 == .Checking) {
+            let id = h.id.clone()
+            s.check = .Some((id.clone(), .Checking))
+            fx.run(.Check { session: here(p), id })
+        }
+        .Checked { session, id, found } => {
+            let i = s.slot(session)
+            s.check = if found == .Missing { .None } else { .Some((id.clone(), found)) }
+            if found == .Missing { s.slots[i].release(id) }
+            if found == .Found { let _ = s.slots[i].seen(id) }
+        }
+    }
+    // The field shows this conversation, even before anything is typed.
+    let _ = s.slot(here(p))
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.ctl.directory = ""
+            s.refresh(p, mut fx)
+        }
+        .Session => {
+            // The lists stay: most conversations of a project share its folder.
+            s.ctl = Controls { session: here(p), agents: s.ctl.agents.clone(), models: s.ctl.models.clone(), directory: s.ctl.directory.clone() }
+            s.watch = 0
+            if s.find(here(p)) is .Some(i) && s.slots[i].out is .Some(_) {
+                s.ctl.running = true
+                s.watch = WATCH
+            }
+            s.check = .None
+            s.slots.retain { x => !x.draft.is_empty() || x.out is .Some(_) || !x.holds.is_empty() }
+            s.refresh(p, mut fx)
+        }
+        _ => ()
+    }
+    // The field shows this conversation, even before anything is typed.
+    let _ = s.slot(here(p))
+}
+
+priv fn State.refresh(mut s: State, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    s.read += 1
+    let ids: Vec<str> = if s.find(here(p)) is .Some(i) { [h.id.clone() for h in s.slots[i].holds] } else { [] }
+    fx.run(.Read { read: s.read, session: here(p), directory: p.path.clone(), known: s.ctl.directory.clone(), ids })
+}
+
+priv fn State.send(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.can_send(cx, p) { return }
+    let session = here(p)
+    let i = s.slot(session)
+    s.n += 1
+    let draft = s.slots[i].draft.clone()
+    s.slots[i].begin(s.n, .Prompt)
+    let fresh: Option<Fresh> = if session.is_empty() { .Some(Fresh { directory: p.path.clone(), agent: s.agent.clone(), model: s.model.clone() }) } else { .None }
+    fx.run(.Send { session, n: s.n, last: s.last, draft, fresh })
+}
+
+pub fn State.rows(s: State, cx: cn.app.Cx) -> Vec<Choice> { s.ctl.choices(s.pick, s.query, cx.theme.tr("thinkingSelector.variant.default")) }
+
+priv fn State.choose(mut s: State, p: cn.app.Project, key: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.ctl.changing { return }
+    let (agent, model) = s.ctl.asked(s.pick, key)
+    if agent is .None && model is .None { return }
+    if agent is .Some(a) { s.ctl.snap.agent = .Some(a.clone()) }
+    if model is .Some(m) { s.ctl.snap.current = .Some(m.clone()) }
+    // Reads under way still tell the previous choice.
+    s.read += 1
+    if p.session is .Some(session) {
+        s.ctl.changing = true
+        fx.run(.Choose { session: session.clone(), agent, model })
+    } else {
+        if agent is .Some(_) { s.agent = agent }
+        if model is .Some(_) { s.model = model }
+    }
+}
+
+// ---------------------------------------------------------------- the field
+
+priv fn State.typing(mut s: State, cx: cn.app.Cx, p: cn.app.Project, ev: ui.InputEvent, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    let .Some(f) = s.fonts else { return }
+    let i = s.slot(here(p))
+    match s.field.input(f, ev) {
+        .Changed => s.edited(i)
+        .Copy { text, cut } => {
+            fx.act(.CopyText { text })
+            if cut { s.edited(i) }
+        }
+        .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) {
+            let shown = s.slots[i].draft.paste(text)
+            s.field.insert(f, shown)
+            s.edited(i)
+        }
+        .Enter { mods } => {
+            // Enter sends and Shift+Enter breaks the line, unless the user chose the reverse.
+            let plain = !mods.shift && !mods.cmd && !mods.ctrl && !mods.opt
+            if if cx.pref_bool("promptSubmitOnEnter", true) { plain } else { mods.cmd } { s.send(cx, p, mut fx) } else {
+                s.field.insert(f, "\n")
+                s.edited(i)
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn State.edited(mut s: State, i: u64) {
+    s.slots[i].draft.edit(s.field.text())
+    s.slots[i].touched()
+}
+
+/// Applies what was typed, brings the field up to date with the conversation on screen, and lays it out.
+pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    let typed = std.mem.replace(mut s.typed, [])
+    let stale = !typed.is_empty()
+    for ev in typed { s.typing(cx, p, ev, mut fx) }
+    let i = s.slot(here(p))
+    let reset = s.slots[i].reset
+    if !(s.shown is .Some(x) && x.0 == s.slots[i].session && x.1 == reset) {
+        s.shown = .Some((here(p), reset))
+        s.field.set(s.slots[i].draft.text)
+        stale = true
+    }
+    if stale { s.lay() }
+}
+priv fn State.lay(mut s: State) needs { ui.WindowHost } {
+    if s.fonts is .Some(f) && s.field.width > 0.0 {
+        s.field.pad.bottom = 8.0
+        s.field.layout(f, s.field.width)
+        // The room under a short text is part of the field.
+        if s.field.height < MIN_H {
+            s.field.pad.bottom += MIN_H - s.field.height
+            s.field.height = MIN_H
+        }
+    }
+}
+
+/// Lays the field out for the room it has. `host` is the window's text host. Says whether to draw again.
+pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.WindowHost } {
+    let first = s.fonts is .None || s.host != host
+    if first {
+        s.host = host
+        s.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
+    }
+    let max_h = std.f32.max(std.f32.floor((room.y + room.h) * 0.6), MIN_H)
+    // Borders are outside the field.
+    if !first && s.field.width == room.w - 2.0 && s.field.max_h == max_h { return false }
+    s.field.width = room.w - 2.0
+    s.field.max_h = max_h
+    s.lay()
+    true
 }

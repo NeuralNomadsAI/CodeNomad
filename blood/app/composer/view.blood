@@ -1,0 +1,161 @@
+/// What the composer looks like: what a send needs said, the field, then one bar of choices and buttons.
+namespace cn.app.composer
+
+/// Narrower, the choices drop their "Agent:" and the like.
+const PREFIX_W: f32 = 640.0
+
+pub fn faces() -> cn.richtext.Faces {
+    let body = cn.theme.font(.Body)
+    let mono = cn.theme.font(.MonoSmall)
+    cn.richtext.Faces {
+        body, strong: body, em: body, strong_em: body, inline: body, small: cn.theme.font(.Small), code: mono, code_strong: mono
+        h1: body, h2: body, h3: body, h4: body, h5: body, h6: body
+    }
+}
+
+priv fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
+    let c = t.c
+    cn.richtext.Inks {
+        text: c.text_primary, strong: c.text_primary, heading: c.text_primary, code: c.text_primary, link: c.accent
+        quote: c.text_secondary, marker: c.text_secondary, select: c.accent.with_alpha(0.30)
+        inline_back: c.surface_code, panel_back: c.surface_code, panel_line: c.border_base
+        quote_back: c.surface_secondary, quote_bar: c.border_base, rule: c.border_base
+        table_line: c.border_base, table_head: c.surface_secondary, tints: []
+    }
+}
+
+/// The search field of an open list.
+fn search_id() -> ui.Id { cn.app.testing.popup(0, "composer").child("search").child("text") }
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(i) = s.find(here(p)) else { return }
+    let slot: view Slot = s.slots[i]
+    v.col("area", ui.Box { style: v.style(ui.Style { bg: .Some(t.c.surface_field) }) }) { mut v =>
+        notice(s, slot, t, mut v)
+        let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if s.field.focused { t.c.accent } else { t.c.border_base }) })
+        v.col("slot", ui.Box { style: edge, min_h: MIN_H + 2.0, pad: ui.Insets.all(1.0) }) { mut v =>
+            if s.fonts is .Some(f) {
+                s.field.draw(mut v, "input", t.tr("rune.prompt"), t.tr("promptInput.placeholder.default"), f, inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+            }
+        }
+        bar(s, cx, p, mut v)
+    }
+}
+
+/// Why the last send did not go through, or what is known of one that may have.
+priv fn notice(s: State, slot: Slot, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    if slot.held() is .Some(h) {
+        let state: Option<Check> = if s.check is .Some(c) && c.0 == h.id { .Some(c.1) } else { .None }
+        let text = match state {
+            .Some(.Checking) => "promptInput.send.keepDraftChecking"
+            .Some(.Running) => "promptInput.send.keepDraftRunning"
+            .Some(.Found) => "promptInput.send.keepDraftFound"
+            .Some(.Failed) => "promptInput.send.keepDraftFailed"
+            _ => "promptInput.send.keepDraftWarning"
+        }
+        cn.theme.note(mut v, t, "held", t.tr(text), .Warning, .Banner) { mut v =>
+            cn.theme.button(mut v, t, "keep", t.tr("promptInput.send.keepDraft"), cn.theme.ButtonLook { size: .Small, disabled: state == .Some(.Checking) }, .KeepDraft)
+        }
+    } else if slot.failed {
+        cn.theme.note(mut v, t, "failed", t.tr("promptInput.send.errorTitle"), .Danger, .Banner) { mut _v => }
+    }
+}
+
+priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let h = t.target(cn.theme.CONTROL_H)
+    let prefix = s.field.width >= PREFIX_W
+    let (model, there) = s.ctl.model_name()
+    let level = if s.ctl.snap.current is .Some(now) { variant(now) } else { "" }
+    v.row("bar", ui.Box { h: .Fixed(h), align: .Center, style: v.style(ui.Style { bg: .Some(t.c.surface_chrome) }) }) { mut v =>
+        v.grid("choices", ui.Box { h: .Fill }, [.Fr { n: 0.85 }, .Fr { n: 1.35 }, .Fr { n: 0.8 }]) { mut v =>
+            selector(s, t, "agent", .Agent, "agentSelector.trigger.primary", "agent", or(s.ctl.agent_name(), t.tr("agentSelector.none")), prefix, mut v)
+            let name = if model.is_empty() { t.tr("modelSelector.none").to_owned() } else if there { model } else { t.fill("modelSelector.unavailableModel", [("model", model)]) }
+            selector(s, t, "model", .Model, "modelSelector.trigger.primary", "model", name, prefix, mut v)
+            selector(s, t, "thinking", .Thinking, "thinkingSelector.label", "variant", or(level, t.tr("thinkingSelector.variant.default")), prefix, mut v)
+        }
+        upright(t, "before-stop", mut v)
+        square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !s.ctl.running, .Stop, mut v)
+        upright(t, "before-send", mut v)
+        square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !s.can_send(cx, p), .Send, mut v)
+    }
+}
+
+priv fn or(text: str, otherwise: view str) -> str { if text.is_empty() { otherwise.to_owned() } else { text.clone() } }
+
+priv fn upright(t: cn.theme.Theme, key: str, mut v: ui.View<Msg>) {
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.c.border_divider) }) })
+}
+
+/// `label` is a message like "Agent: {agent}", whose words around the value go in a quieter ink.
+priv fn selector(s: State, t: cn.theme.Theme, key: str, pick: Pick, label: str, arg: str, value: str, prefix: bool, mut v: ui.View<Msg>) {
+    let off = s.ctl.changing || s.ctl.models.is_empty() && s.ctl.agents.is_empty()
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 0.0)
+        hover_bg: if off { .None } else { .Some(t.c.surface_hover_overlay) }
+        opacity: if off { cn.theme.DISABLED_OPACITY } else { 1.0 }
+    })
+    v.row(key, ui.Box { h: .Fill, align: .Center, gap: 4.0, style: st }) { mut v =>
+        if !off { v.on_click(.Open { pick, at: v.scope_id() }) }
+        v.describe_label(t.fill(label, [(arg.clone(), value.clone())]))
+        if off { v.describe(ui.DISABLED, "") }
+        if prefix {
+            v.text_box("prefix", t.fill(label, [(arg.clone(), "")]).trim(), .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(t.c.text_muted) }))
+            v.decorative()
+        }
+        cn.theme.cut_label(mut v, "value", value, .Label, t.c.text_primary)
+        v.decorative()
+        cn.theme.icon(mut v, "open", .ChevronDown, 12.0, t.c.text_muted)
+    }
+}
+
+/// Stop, red at all times, fades less than the others when nothing runs.
+const STOP_OFF: f32 = 0.6
+
+/// A filled button as high as the bar.
+priv fn square(t: cn.theme.Theme, key: str, name: str, glyph: cn.theme.Icon, fill: ui.Color, hover: ui.Color, ink: ui.Color, off: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    let side = t.target(cn.theme.CONTROL_H)
+    let st = v.style(ui.Style { bg: .Some(fill), hover_bg: .Some(if off { fill } else { hover }), opacity: if off { if key == "stop" { STOP_OFF } else { cn.theme.DISABLED_OPACITY } } else { 1.0 } })
+    v.stack(key, ui.Box { w: .Fixed(side), h: .Fill, style: st }) { mut v =>
+        if off { v.describe(ui.DISABLED, "") } else { v.on_click(move msg) }
+        v.describe_label(name)
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => cn.theme.icon(mut v, "icon", glyph, 14.0, ink) }
+        cn.theme.tip(mut v, t, name)
+    }
+}
+
+/// The list of agents, models or thinking levels.
+pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let rows = s.rows(cx)
+    let n = rows.len()
+    if n > 0 {
+        let at = std.num.min<u64>(s.at, n - 1)
+        v.key(.Down, ui.Mods {}, .Move { at: (at + 1) % n })
+        v.key(.Up, ui.Mods {}, .Move { at: (at + n - 1) % n })
+        v.key(.Enter, ui.Mods {}, .Choose { key: rows[at].key.clone() })
+    }
+    if s.pick != .Thinking {
+        let hint = t.tr(if s.pick == .Agent { "agentSelector.placeholder" } else { "modelSelector.placeholder.search" })
+        cn.theme.search_field(mut v, t, "search", hint, s.query, "", cn.theme.SearchLook { band: true }, { move text => .Query { text } })
+        cn.theme.divider(mut v, t, "line")
+    }
+    v.scroll("rows", ui.Box { w: .Fixed(if s.pick == .Thinking { 220.0 } else { 380.0 }), max_h: 360.0 }) { mut v =>
+        if n == 0 { v.row("empty", ui.Box { pad: ui.Insets.all(12.0) }) { mut v => cn.theme.label(mut v, "text", t.tr("unifiedPicker.empty"), .Small, t.c.text_muted) } }
+        for i in 0..n {
+            let r: view Choice = rows[i]
+            if !r.section.is_empty() && (i == 0 || rows[i - 1].section != r.section) {
+                v.row_at("section", i, ui.Box { pad: ui.Insets { left: 12.0, right: 12.0, top: 8.0, bottom: 2.0 } }) { mut v => cn.theme.label(mut v, "text", r.section, .Section, t.c.text_muted) }
+            }
+            let st = v.style(ui.Style { bg: .Some(if i == s.at { t.c.menu_item_hover } else if r.on { t.c.menu_item_selected } else { ui.Color.clear() }), hover_bg: .Some(t.c.menu_item_hover) })
+            v.row_at("row", i, ui.Box { min_h: t.target(cn.theme.CONTROL_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 4.0), style: st }) { mut v =>
+                v.on_click(.Choose { key: r.key.clone() })
+                v.describe_label(r.label)
+                v.describe(ui.SELECTABLE | (if r.on { ui.SELECTED } else { 0 }), "")
+                cn.theme.row_text(mut v, t, r.label, r.detail)
+                if r.on { cn.theme.icon(mut v, "on", .Check, cn.theme.ICON, t.c.accent) }
+            }
+        }
+    }
+}

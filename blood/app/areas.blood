@@ -166,6 +166,12 @@ pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.event(mut t.status, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
 }
 
+pub fn catch_up_tab(mut t: Tab, cx: Cx, mut out: Fx<Msg, Work>) needs { ui.WindowHost } {
+    let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>()
+    cn.app.composer.catch_up(mut t.composer, cx, t.project, mut f)
+    out.take(move f, t.project.tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } })
+}
+
 /// Draws an area where the caller is. Its nodes are under the caller's id and the area's name.
 pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
     let cx: view Cx = a.cx

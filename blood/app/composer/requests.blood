@@ -1,0 +1,141 @@
+/// What the composer asks the server, away from the window's thread.
+namespace cn.app.composer
+
+/// The conversation to create for a first prompt.
+pub struct Fresh { directory: str, agent: Option<str>, model: Option<std.json.Value> }
+
+/// What became of an attempt that may have arrived.
+@derive(Copy, Eq, Show)
+pub enum Check { Checking, Found, Running, Missing, Failed }
+
+pub enum Job {
+    /// The conversation as it is now, the lists of `directory` unless they are `known`, and which of `ids` arrived.
+    Read { read: u64, session: str, directory: str, known: str, ids: Vec<str> }
+    Send { session: str, n: u64, last: u64, draft: Draft, fresh: Option<Fresh> }
+    Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
+    Stop { session: str }
+    Check { session: str, id: str }
+}
+
+pub struct Lists { directory: str, agents: Vec<Agent>, models: Vec<cn.client.agent_api.Model> }
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+    match move job {
+        .Read { read, session, directory, known, ids } => {
+            let at = b.in_session(session, .None)
+            let snap = cn.client.agent_api.Snapshot {}
+            let folder = directory
+            if session.is_empty() {
+                snap.current = cn.client.catalog.default_model(b, cn.client.catalog.Project { id: b.workspace.clone(), path: folder.clone() }, .None)
+            } else {
+                let (now, dir) = cn.client.agent_api.read_session(at)
+                snap = now
+                if dir is .Some(d) { folder = d }
+            }
+            let lists: Option<Lists> = .None
+            if folder != known {
+                let agents = try cn.client.ask_json(b, cn.client.get(b.instance("agent")).query("location[directory]", folder))
+                let models = cn.client.agent_api.model_catalog(b, folder)
+                if agents is .Ok(a) && models is .Some(m) { lists = .Some(Lists { directory: folder, agents: agents_of(a), models: m }) }
+            }
+            let seen = if ids.is_empty() { [] } else { arrived(at, ids) }
+            tell(.Read { read, snap, lists, seen })
+        }
+        .Send { session, n, last, draft, fresh } => {
+            let id = session
+            if fresh is .Some(f) {
+                let project = cn.client.catalog.Project { id: b.workspace.clone(), path: f.directory.clone() }
+                let made: Option<cn.client.catalog.Session> = try cn.client.catalog.create_untitled_session(b, project, f.directory, f.agent, f.model, false)
+                // Without a conversation nothing was sent, whatever became of its creation.
+                let .Some(s) = made else {
+                    tell(.Done { session: "", n, outcome: .Rejected })
+                    return
+                }
+                id = s.id.clone()
+                tell(.Created { n, session: id.clone() })
+            }
+            let ids = cn.client.prompt.Ids { last }
+            let .Ok(name) = try ids.next() else {
+                tell(.Done { session: id, n, outcome: .Rejected })
+                return
+            }
+            tell(.Named { session: id.clone(), n, id: name.clone(), last: ids.last })
+            tell(.Done { session: id.clone(), n, outcome: send(b.in_session(id, .None), draft, name) })
+        }
+        .Choose { session, agent, model } => {
+            let at = b.in_session(session, .None)
+            let snap: Option<cn.client.agent_api.Snapshot> = .None
+            let ok = true
+            if agent is .Some(id) {
+                let done = try cn.client.agent_api.apply_agent(at, id, { folder => agent_choices(b, folder) })
+                if move done is .Ok(now) { snap = .Some(now) } else { ok = false }
+            }
+            if ok && model is .Some(reference) {
+                let done = try cn.client.agent_api.apply_model(at, reference)
+                if move done is .Ok(now) { snap = .Some(now) } else { ok = false }
+            }
+            tell(.Chosen { session, snap, ok })
+        }
+        .Stop { session } => {
+            let done = try cn.client.agent_api.interrupt(b.in_session(session, .None))
+            tell(.Stopped { session, ok: done is .Ok(_) })
+        }
+        .Check { session, id } => {
+            let found = check(b.in_session(session, .None), id)
+            tell(.Checked { session, id, found })
+        }
+    }
+}
+
+priv fn agent_choices(b: cn.client.Backend, folder: str) -> Option<Vec<cn.client.agent_api.AgentChoice>> needs { cn.client.Api } {
+    let .Ok(v) = try cn.client.ask_json(b, cn.client.get(b.instance("agent")).query("location[directory]", folder)) else { return .None }
+    .Some([cn.client.agent_api.AgentChoice { id: a.id.clone(), name: a.name.clone(), primary: a.primary } for a in agents_of(v)])
+}
+
+/// Sends the prompt once.
+priv fn send(b: cn.client.Backend, d: Draft, id: str) -> Outcome needs { cn.client.Api } {
+    let .Some(text) = d.resolved() else { return .Rejected }
+    match try cn.client.prompt.send(b, cn.client.prompt.Prompt { id: .Some(id.clone()), text, delivery: .Some(.Steer) }) {
+        .Ok(_) => .Confirmed
+        .Err(.Rejected) | .Err(.AuthenticationRequired { before_dispatch: true }) => .Rejected
+        .Err(_) => .Unconfirmed
+    }
+}
+
+/// The attempts the conversation or its queue holds.
+priv fn arrived(b: cn.client.Backend, ids: [str]) -> Vec<str> needs { cn.client.Api } {
+    let waiting: std.json.Value = .Null
+    if (try cn.client.ask_json(b, cn.client.get(b.instance("session/${b.session}/inbox")).max(64 * 1024 * 1024))) is .Ok(v) { waiting = v }
+    let out: Vec<str> = []
+    for id in ids {
+        let here = false
+        if waiting.get_view("data") is .Some(rows) {
+            for i in 0..rows.len() { if rows.at_view(i) is .Some(row) && cn.client.is_at(row, "id", id) { here = true } }
+        }
+        if here || look(b, id) == .Some(true) { out.push(id.clone()) }
+    }
+    out
+}
+
+/// Whether the conversation has the message. `.None` when the answer proves neither.
+priv fn look(b: cn.client.Backend, id: str) -> Option<bool> needs { cn.client.Api } {
+    // The answer can carry the prompt's files back.
+    let r = cn.client.get(b.instance("session/${b.session}/message/$id")).max(2 * cn.client.prompt.MAX_BODY_BYTES)
+    let .Ok(reply) = try cn.client.Api.send(b, r) else { return .None }
+    let .Ok(v) = try reply.json() else { return .None }
+    if reply.status == 200 {
+        let row: view std.json.Value = if v.get_view("data") is .Some(data) { data } else { v }
+        return if cn.client.is_at(row, "type", "user") && cn.client.is_at(row, "id", id) { .Some(true) } else { .None }
+    }
+    let absent = reply.status == 404 && cn.client.is_at(v, "_tag", "MessageNotFoundError")
+        && cn.client.is_at(v, "sessionID", b.session) && cn.client.is_at(v, "messageID", id)
+    if absent { .Some(false) } else { .None }
+}
+
+/// Reads the message, then the activity: work that started in between shows.
+priv fn check(b: cn.client.Backend, id: str) -> Check needs { cn.client.Api } {
+    if arrived(b, [id.clone()]).len() > 0 { return .Found }
+    if look(b, id) != .Some(false) { return .Failed }
+    let (now, _) = cn.client.agent_api.read_session(b)
+    if !now.session_known || now.directory is .None { .Failed } else if now.running { .Running } else { .Missing }
+}

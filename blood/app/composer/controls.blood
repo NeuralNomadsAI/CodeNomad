@@ -1,0 +1,182 @@
+/// The agent, the model and the thinking level of a conversation, and what can be chosen instead.
+namespace cn.app.composer
+
+pub struct Agent {
+    id: str
+    name: str
+    detail: str = ""
+    primary: bool = true
+    /// Provider and model it runs by default.
+    model: Option<(str, str)> = .None
+}
+
+pub struct Controls {
+    /// The conversation they were read for; empty for the one to come.
+    session: str = ""
+    snap: cn.client.agent_api.Snapshot = cn.client.agent_api.Snapshot {}
+    agents: Vec<Agent> = []
+    models: Vec<cn.client.agent_api.Model> = []
+    /// The folder the two lists were read in.
+    directory: str = ""
+    /// A choice is on its way: a prompt sent now could run with either.
+    changing: bool = false
+    running: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Pick { Agent, Model, Thinking }
+
+pub struct Choice { key: str, label: str, detail: str = "", section: str = "", on: bool = false }
+
+/// Provider and model of a reference.
+pub fn pair(r: std.json.Value) -> (str, str) { ((cn.client.str_at(r, "providerID") ?? "").to_owned(), (cn.client.str_at(r, "id") ?? "").to_owned()) }
+
+/// The thinking level of a reference, empty for the default one.
+pub fn variant(r: std.json.Value) -> str { (cn.client.str_at(r, "variant") ?? "").to_owned() }
+
+/// The agents a catalogue lists, without the hidden ones.
+pub fn agents_of(reply: std.json.Value) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    let .Some(rows) = reply.get_view("data") else { return out }
+    for i in 0..std.num.min<u64>(rows.len(), 4096) {
+        let .Some(row) = rows.at_view(i) else { continue }
+        if cn.client.bool_at(row, "hidden") ?? false { continue }
+        let named = cn.client.apis.words_of(row, "name")
+        let id = cn.client.apis.words_of(row, "id") ?? named.clone() ?? ""
+        if id.is_empty() || id.len() > 512 || out.find_index({ a => a.id == id }) is .Some(_) { continue }
+        let provider = (cn.client.str_at(row, "model.providerID") ?? "").to_owned()
+        let model = (cn.client.str_at(row, "model.id") ?? cn.client.str_at(row, "model.modelID") ?? "").to_owned()
+        out.push(Agent {
+            name: named ?? id.clone()
+            id
+            detail: cn.client.apis.words_of(row, "description") ?? ""
+            primary: cn.client.is_at(row, "mode", "primary") || cn.client.is_at(row, "mode", "all")
+            model: if provider.is_empty() || model.is_empty() { .None } else { .Some((provider, model)) }
+        })
+    }
+    out
+}
+
+/// The agent the conversation runs: the one it names, by ID or by a name only one has, else the first that can lead.
+pub fn Controls.agent(c: Controls) -> Option<str> {
+    if c.snap.agent is .Some(value) {
+        if c.agents.find_index({ a => a.id == value }) is .Some(_) { return .Some(value.clone()) }
+        let named: Vec<str> = [a.id.clone() for a in c.agents if a.name == value]
+        return .Some(if named.len() == 1 { named[0].clone() } else { value.clone() })
+    }
+    for a in c.agents { if a.primary { return .Some(a.id.clone()) } }
+    .None
+}
+
+pub fn Controls.agent_name(c: Controls) -> str {
+    let .Some(id) = c.agent() else { return "" }
+    if c.agents.find_index({ a => a.id == id }) is .Some(i) { capital(c.agents[i].name) } else { capital(id) }
+}
+
+priv fn capital(name: str) -> str {
+    if name.is_empty() || !std.text.is_ascii_lower(name.byte(0)) { return name.clone() }
+    "${name[..1].upper()}${name[1..]}"
+}
+
+/// The parts of a catalogue label: provider, model, thinking level.
+priv fn part(label: str, i: u64) -> str {
+    let n = 0u64
+    for p in label.split(" · ") {
+        if n == i { return p.clone() }
+        n += 1
+    }
+    ""
+}
+
+/// The name of the current model, and whether the catalogue still has it.
+pub fn Controls.model_name(c: Controls) -> (str, bool) {
+    let .Some(now) = c.snap.current else { return ("", true) }
+    let id = pair(now)
+    for m in c.models { if pair(m.reference) == id { return (part(m.label, 1), true) } }
+    (id.1.clone(), c.models.is_empty())
+}
+
+/// What `id` runs with when it is chosen: the current reference if it is that model, else its default level.
+pub fn Controls.reference(c: Controls, id: (str, str)) -> Option<std.json.Value> {
+    if c.snap.current is .Some(now) && pair(now) == id {
+        for m in c.models { if cn.client.agent_api.same_json(m.reference, now) { return .Some(now.clone()) } }
+    }
+    let first: Option<std.json.Value> = .None
+    for m in c.models {
+        if pair(m.reference) != id { continue }
+        if variant(m.reference).is_empty() { return .Some(m.reference.clone()) }
+        if first is .None { first = .Some(m.reference.clone()) }
+    }
+    first
+}
+
+/// The rows of a list, those `query` keeps. `level` names the default thinking level.
+pub fn Controls.choices(c: Controls, pick: Pick, query: str, level: view str) -> Vec<Choice> {
+    let q = query.trim().lower()
+    let out: Vec<Choice> = []
+    match pick {
+        .Agent => {
+            let now = c.agent()
+            for a in c.agents {
+                if !(a.primary || c.snap.is_child || now == .Some(a.id.clone())) { continue }
+                if !finds(q, [a.id.clone(), a.name.clone(), a.detail.clone()]) { continue }
+                out.push(Choice { key: a.id.clone(), label: capital(a.name), detail: a.detail.clone(), on: now == .Some(a.id.clone()) })
+            }
+        }
+        .Model => {
+            let now = if c.snap.current is .Some(r) { pair(r) } else { ("", "") }
+            let seen = Set.new<str>()
+            for m in c.models {
+                let id = pair(m.reference)
+                let key = "${id.0}/${id.1}"
+                if !seen.insert(key.clone()) { continue }
+                let provider = part(m.label, 0)
+                let name = part(m.label, 1)
+                if !finds(q, [name.clone(), provider.clone(), key.clone()]) { continue }
+                out.push(Choice { key, label: name, detail: "", section: provider, on: id == now })
+            }
+            out.sort_by { (x: Choice, y: Choice) -> Ordering => x.section.lower().cmp(y.section.lower()).then(x.label.lower().cmp(y.label.lower())).then(x.key.cmp(y.key)) }
+        }
+        .Thinking => {
+            let .Some(now) = c.snap.current else { return out }
+            let id = pair(now)
+            out.push(Choice { key: "", label: level.to_owned(), on: variant(now).is_empty() })
+            for m in c.models {
+                let v = variant(m.reference)
+                if v.is_empty() || pair(m.reference) != id { continue }
+                out.push(Choice { on: v == variant(now), label: v.clone(), key: v })
+            }
+        }
+    }
+    out
+}
+
+priv fn finds(q: str, among: [str]) -> bool {
+    if q.is_empty() { return true }
+    for a in among { if a.lower().contains(q) { return true } }
+    false
+}
+
+/// What choosing row `key` asks for: an agent, a model reference. An agent brings its own model along.
+pub fn Controls.asked(c: Controls, pick: Pick, key: str) -> (Option<str>, Option<std.json.Value>) {
+    match pick {
+        .Agent => {
+            let model: Option<std.json.Value> = .None
+            for a in c.agents { if a.id == key && a.model is .Some(id) { model = c.reference(id) } }
+            if model is .Some(m) && c.snap.current is .Some(now) && cn.client.agent_api.same_json(m, now) { model = .None }
+            (.Some(key.clone()), model)
+        }
+        .Model => {
+            for m in c.models {
+                let id = pair(m.reference)
+                if "${id.0}/${id.1}" == key { return (.None, c.reference(id)) }
+            }
+            (.None, .None)
+        }
+        .Thinking => {
+            let .Some(now) = c.snap.current else { return (.None, .None) }
+            for m in c.models { if pair(m.reference) == pair(now) && variant(m.reference) == key { return (.None, .Some(m.reference.clone())) } }
+            (.None, .None)
+        }
+    }
+}
