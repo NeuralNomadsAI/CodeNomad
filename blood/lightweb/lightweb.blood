@@ -1,0 +1,165 @@
+/// Reads a page without showing it: Markdown, HTML, text, a script's answer, a picture.
+namespace cn.lightweb
+
+/// The release this package speaks to, and its files with their SHA-256.
+pub const VERSION: str = "0.1.14"
+pub const RELEASE: str = "https://github.com/context-dot-dev/blood-browser/releases/download/v0.1.14/"
+pub const FILES: [(str, str); 4] = [
+    ("blood-browser-windows-x64.exe", "a74897d5076d1636c3333e40a01f2fd25e486b1813a38a1840d026a4bfe3762b")
+    ("blood-browser-macos-arm64.gz", "3b7034b0e16f6c9f7e8e8435f79a1896b282276b3d7fa11f0331a3e1addcfe70")
+    ("blood-browser-linux-x64.gz", "415e7da0b603b87ada0b6d73ee000b3125f3924b2be27360ba12cc6a5bdd13cd")
+    ("blood-browser-linux-arm64.gz", "f3b0df5dc4b78b1e15170cfdef8dfdad90ca0632b6ed51c59e82dc6a634d992d")
+]
+
+@derive(Copy, Eq, Show) pub enum Want { Markdown, Html, Text, Screenshot }
+
+/// What to do on the page before reading it. Targets are CSS selectors, distances CSS pixels.
+pub enum Step {
+    Click { target: str }
+    /// Types through key events, after what the field holds.
+    Type { target: str, text: str }
+    /// Replaces what the field holds.
+    Fill { target: str, text: str }
+    Press { key: str }
+    Choose { target: str, value: str }
+    Scroll { x: f64, y: f64 }
+    WaitFor { target: str }
+    Wait { ms: u64 }
+}
+
+pub struct Ask {
+    /// `http:` or `https:`.
+    url: str
+    wants: Vec<Want> = [.Markdown]
+    steps: Vec<Step> = []
+    /// JavaScript whose value comes back in `Page.data`.
+    script: str = ""
+    width: u32 = 1280
+    height: u32 = 720
+    full_page: bool = false
+    dark: bool = false
+    timeout_ms: u64 = 30000
+    /// When set, the page contacts only these origins.
+    origins: Vec<str> = []
+}
+
+pub struct Shot { width: u32, height: u32, png: Vec<u8> }
+
+pub struct Page {
+    url: str
+    status: u32
+    title: str
+    markdown: Option<str> = .None
+    html: Option<str> = .None
+    text: Option<str> = .None
+    data: std.json.Value = .Null
+    shot: Option<Shot> = .None
+}
+
+/// Why there is no page. `code` is the engine's (`timeout`, `dns_failed`, `script_error`...) or one of `invalid_url`,
+/// `not_started`, `stopped`.
+@derive(Eq, Show) pub struct Failed { code: str, message: str }
+
+priv fn failed(code: str, message: str) -> Failed { Failed { code: code.clone(), message: message.clone() } }
+
+priv fn Want.name(w: Want) -> str {
+    match w { .Markdown => "markdown", .Html => "html", .Text => "text", .Screenshot => "screenshot" }
+}
+
+/// `{"<key>": <value>, "<other>": <more>}`.
+priv fn pair(key: str, value: str, other: str, more: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push(key, .Str(value.clone()))
+    if !other.is_empty() { o.push(other, .Str(more.clone())) }
+    o.finish()
+}
+
+priv fn Step.json(s: Step) -> std.json.Value {
+    match s {
+        .Click { target } => pair("click", target, "", "")
+        .Type { target, text } => pair("type", target, "text", text)
+        .Fill { target, text } => pair("fill", target, "value", text)
+        .Press { key } => pair("press", key, "", "")
+        .Choose { target, value } => pair("select", target, "value", value)
+        .Scroll { x, y } => {
+            let by = std.json.object()
+            by.push("x", std.json.Value.from_f64(x))
+            by.push("y", std.json.Value.from_f64(y))
+            let o = std.json.object()
+            o.push("scroll", by.finish())
+            o.finish()
+        }
+        .WaitFor { target } => pair("wait_for", target, "", "")
+        .Wait { ms } => {
+            let o = std.json.object()
+            o.push("delay_ms", std.json.Value.from_u64(ms))
+            o.finish()
+        }
+    }
+}
+
+/// The engine's arguments. Each value is glued to its option, so none can be read as another option.
+fn arguments(a: Ask) -> Vec<str> fails { Failed } {
+    if !a.url.starts_with("http://") && !a.url.starts_with("https://") { fail failed("invalid_url", "only http and https pages can be read") }
+    let outputs = ""
+    for w in a.wants {
+        if !outputs.is_empty() { outputs.push(",") }
+        outputs.push(w.name())
+    }
+    if !a.script.is_empty() { outputs.push(if outputs.is_empty() { "data" } else { ",data" }) }
+    let out: Vec<str> = ["render", "--json", "--outputs=$outputs", "--viewport=${a.width}x${a.height}", "--timeout=${a.timeout_ms}"]
+    // A leading `@` would name a file to read.
+    if !a.script.is_empty() { out.push("--script= ${a.script}") }
+    if !a.steps.is_empty() {
+        let items = std.buf.new<std.json.Value>()
+        for s in a.steps { items.push(s.json()) }
+        let steps: std.json.Value = .List { items }
+        out.push("--actions=${steps.encode()}")
+    }
+    for o in a.origins { out.push("--allow-origin=$o") }
+    if a.full_page { out.push("--full-page") }
+    if a.dark { out.push("--dark") }
+    out.push(a.url.clone())
+    out
+}
+
+/// Runs the engine at `exe` once and waits for it: call it from a worker. Its process ends with the read, so a page that
+/// crashes or hangs it costs this read only.
+pub fn read(exe: str, a: Ask) -> Page needs { std.sys.Process } fails { Failed } {
+    let cmd = std.sys.command(exe)
+    cmd.args = arguments(a)?
+    // The engine keeps `timeout_ms` itself; this is for one that no longer answers.
+    std.sys.timeout(mut cmd, (a.timeout_ms + 5000) * 1000000)
+    let out = try { std.sys.Process.run_status(cmd)? } catch { e => fail failed("not_started", "$e") }
+    if out.timed_out { fail failed("timeout", "the engine no longer answered") }
+    parse(out.stdout) catch { e => fail if e.code == "stopped" && !out.stderr.is_empty() { failed("stopped", out.stderr) } else { e } }
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) { x.as_str() } else { .None }
+}
+
+priv fn number_at(v: std.json.Value, key: str) -> u32 {
+    if v.get_view(key) is .Some(x) { (x.as_u64() ?? 0).to_u32() } else { 0 }
+}
+
+/// Reads the engine's JSON answer.
+fn parse(answer: str) -> Page fails { Failed } {
+    let v = std.json.Value.parse(answer) catch { _ => fail failed("stopped", "the engine stopped without an answer") }
+    if v.get_view("error") is .Some(e) { fail failed(text_at(e, "code") ?? "failed", text_at(e, "message") ?? "") }
+    let .Some(data) = v.get_view("data") else { fail failed("stopped", "the engine answered without a page") }
+    let page = Page {
+        url: text_at(v, "url") ?? ""
+        status: number_at(v, "status")
+        title: text_at(v, "title") ?? ""
+        markdown: text_at(data, "markdown")
+        html: text_at(data, "html")
+        text: text_at(data, "text")
+    }
+    if data.get_view("data") is .Some(d) { page.data = d.to_owned() }
+    if data.get_view("screenshot") is .Some(s) {
+        let png = std.enc.base64_decode_vec(std.bytes.of_str(text_at(s, "base64") ?? ""), .Standard) catch { _ => fail failed("stopped", "the picture is damaged") }
+        page.shot = .Some(Shot { width: number_at(s, "width"), height: number_at(s, "height"), png })
+    }
+    page
+}

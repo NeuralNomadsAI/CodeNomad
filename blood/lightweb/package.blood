@@ -1,0 +1,6 @@
+/// Hidden reads of a web page by a separate blood-browser process.
+Package {
+    name: "cn.lightweb"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+}

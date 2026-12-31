@@ -1,0 +1,48 @@
+namespace cn.lightweb
+
+test "nothing an agent writes becomes another option or names a file" {
+    let a = Ask {
+        url: "http://127.0.0.1:5173/", wants: [.Markdown, .Screenshot], script: "@C:/secret.txt"
+        steps: [.Type { target: "--output=x", text: "say \"hi\"" }, .Scroll { x: 0.0, y: 300.0 }, .Wait { ms: 50 }], origins: ["http://127.0.0.1:5173"]
+    }
+    let out = arguments(a)?
+    assert out[2] == "--outputs=markdown,screenshot,data"
+    assert out[5] == "--script= @C:/secret.txt"
+    assert out[6].starts_with("--actions=[{\"type\":\"--output=x\",\"text\":\"say \\\"hi\\\"\"},{\"scroll\":")
+    assert out[7] == "--allow-origin=http://127.0.0.1:5173" && out[8] == "http://127.0.0.1:5173/"
+    for url in ["--output=x", "file:///C:/x", "@list", ""] {
+        assert (try arguments(Ask { url: url.clone() })) is .Err(e) && e.code == "invalid_url"
+    }
+}
+
+test "an answer is a page or the engine's reason" {
+    let p = parse("{\"url\":\"http://x/\",\"status\":200,\"title\":\"T\",\"data\":{\"markdown\":\"# A\",\"data\":[1],\"screenshot\":{\"width\":2,\"height\":1,\"base64\":\"AAEC\"}}}")?
+    assert p.status == 200 && p.title == "T" && p.markdown == .Some("# A") && p.html is .None && p.data.encode() == "[1]"
+    assert p.shot is .Some(s) && s.width == 2 && s.height == 1 && s.png == [0, 1, 2]
+    assert (try parse("{\"error\":{\"code\":\"dns_failed\",\"message\":\"no\"}}")) is .Err(e) && e == Failed { code: "dns_failed", message: "no" }
+    assert (try parse("")) is .Err(e) && e.code == "stopped"
+}
+
+test "an engine that is not there is said so" {
+    provide { std.sys.Host } {
+        assert (try read("no-such-engine", Ask { url: "http://127.0.0.1/" })) is .Err(e) && e.code == "not_started"
+    }
+}
+
+/// Needs `CN_LIGHTWEB_EXE`, the engine, and `CN_LIGHTWEB_URL`, a page with an `h1`.
+test "a real page is read, clicked and drawn" {
+    provide { std.sys.Host } {
+        let .Some(exe) = std.sys.Env.var("CN_LIGHTWEB_EXE") else { return }
+        let .Some(url) = std.sys.Env.var("CN_LIGHTWEB_URL") else { return }
+        let p = read(exe, Ask {
+            url: url.clone(), wants: [.Markdown, .Html, .Text, .Screenshot], width: 640, height: 400
+            steps: [.WaitFor { target: "h1" }, .Click { target: "h1" }, .Scroll { x: 0.0, y: 10.0 }], script: "document.querySelector(\"h1\").textContent + ' é \"q\"'"
+        })?
+        let title = p.data.as_str() ?? ""
+        assert title.ends_with(" é \"q\"") && title.len() > 7
+        assert p.status == 200 && (p.markdown ?? "").contains("# ") && (p.html ?? "").contains("<h1") && !(p.text ?? "").is_empty()
+        assert p.shot is .Some(s) && s.width == 640 && s.height == 400 && s.png[1] == 'P'
+        assert (try read(exe, Ask { url: url.clone(), timeout_ms: 1500, steps: [.Click { target: "#never" }] })) is .Err(e) && e.code == "timeout"
+        assert (try read(exe, Ask { url, origins: ["http://127.0.0.1:9"] })) is .Err(e) && e.code == "blocked"
+    }
+}
