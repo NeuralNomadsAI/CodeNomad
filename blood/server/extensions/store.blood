@@ -1,0 +1,217 @@
+/// The panel scripts' store, `panel-scripts.json`: grants, installs and preferences. A record this version cannot run
+/// (older or newer) is not listed but stays on disk, so that it never takes the other packages down with it. A `true`
+/// answer means the store changed: publish `storage.stateChanged` for `panelScripts` and reconcile OpenCode's files.
+namespace cn.server.extensions
+
+pub const SCRIPT_STORE: str = "panel-scripts.json"
+const SCRIPT_LOCK: str = "panel-scripts.lock"
+const PREFERENCES_LIMIT: u64 = 4096
+
+/// Every stored record as written.
+priv fn stored_records(data: str) -> buf<std.json.Value> needs { std.sys.Fs } fails { Refusal } {
+    let text = read_bounded("$data/$SCRIPT_STORE", STORE_LIMIT)? ?? return std.buf.new()
+    let store = std.json.Value.parse(text) catch { _ => fail Refusal.Unavailable }
+    let version: Option<u64> = match store.get_view("version") { .Some(v) => v.as_u64(), .None => .None }
+    let .Some(.List { items }) = store.get_view("records") else { fail Refusal.Unavailable }
+    if !(version is .Some(1)) || items.len() > STORE_RECORDS { fail Refusal.Unavailable }
+    items.clone()
+}
+
+priv fn known(raw: std.json.Value) -> Option<Script> {
+    let row = std.json.decode<Script>(raw.encode()) catch { _ => return .None }
+    if runnable(row) { .Some(move row) } else { .None }
+}
+
+/// The installed packages this version runs.
+// Every read reparses the store: cache the records by the file's bytes if panel calls show the cost.
+pub fn read_scripts(data: str) -> Vec<Script> needs { std.sys.Fs } fails { Refusal } {
+    let rows: Vec<Script> = []
+    let ids: Set<str> = Set.new()
+    let stored = stored_records(data)?
+    for i in 0..stored.len() {
+        if known(stored[i]) is .Some(row) {
+            if !ids.insert(row.manifest.id.clone()) { fail Refusal.Unavailable }
+            rows.push(move row)
+        }
+    }
+    rows
+}
+
+priv fn record_id(raw: std.json.Value) -> Option<str> {
+    let manifest = raw.get_view("manifest") ?? return .None
+    let id = manifest.get_view("id") ?? return .None
+    id.as_str()
+}
+
+/// Writes `rows` beside the stored records this version cannot run, except one a row of the same id replaces.
+priv fn persist(data: str, rows: Vec<Script>) needs { std.sys.Fs } fails { Refusal } {
+    let ids: Set<str> = Set.new()
+    for row in rows { let _ = ids.insert(row.manifest.id.clone()) }
+    let all: buf<std.json.Value> = std.buf.new()
+    let stored = stored_records(data)?
+    for i in 0..stored.len() {
+        let replaced = match record_id(stored[i]) { .Some(id) => ids.contains(id), .None => false }
+        if known(stored[i]) is .None && !replaced { all.push(stored[i].clone()) }
+    }
+    for row in rows { all.push(std.json.Value.parse(std.json.encode(row)) catch { _ => fail Refusal.Unavailable }) }
+    if all.len() > STORE_RECORDS { fail Refusal.Limit }
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("records", .List { items: all })
+    let text = out.finish().encode()
+    if text.len() > STORE_LIMIT { fail Refusal.Limit }
+    write_store("$data/$SCRIPT_STORE", text)?
+}
+
+priv fn position(rows: Vec<Script>, id: str) -> Option<u64> {
+    for i in 0..rows.len() { if rows[i].manifest.id == id { return .Some(i) } }
+    .None
+}
+
+/// Puts the reviewed `record` among `rows`. A replacement respects a previous opt-out. `seen` is the installed digest
+/// the review was opened over (`.Some(.None)`: not installed; `.None`: nothing to compare); another digest by now means
+/// the package changed meanwhile. `false`: these exact bytes are already installed.
+pub fn place(mut rows: Vec<Script>, move record: Script, seen: Option<Option<str>>) -> bool fails { Refusal } {
+    let at = position(rows, record.manifest.id)
+    let held: Option<str> = match at { .Some(i) => .Some(rows[i].digest.clone()), .None => .None }
+    if seen is .Some(expected) && expected != held { fail Refusal.Conflict }
+    let added = move record
+    if at is .Some(i) {
+        if rows[i].digest == added.digest {
+            if rows[i].plugin_id == added.plugin_id { return false }
+            // Naming the plugin a record without one is already bound to keeps the trust binding; another plugin is
+            // a replacement.
+            let same = match added.plugin_id { .Some(id) => id == rows[i].effective_plugin_id(), .None => false }
+            if rows[i].plugin_id is .None && same {
+                rows[i].plugin_id = added.plugin_id.clone()
+                return true
+            }
+        }
+        if (try rows.remove(i)) is .Ok(previous) {
+            added.enabled = added.enabled && previous.enabled
+            added.preferences = previous.preferences.clone()
+        }
+    }
+    rows.push(move added)
+    true
+}
+
+/// Stores the reviewed `record` (see [[place]]).
+pub fn install_script(data: str, move record: Script, seen: Option<Option<str>>) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let lock = lock_file("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_scripts(data)?
+    let changed = place(mut rows, move record, seen)?
+    if changed { persist(data, rows)? }
+    changed
+}
+
+/// Replaces the package of `record`'s id, still at exactly `seen`, in place and with its enabled state and preferences:
+/// an update already consented to. Never waits for the lock.
+pub fn follow_script(data: str, move record: Script, seen: str) needs { std.sys.Fs } fails { Refusal } {
+    let lock = try_lock("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_scripts(data)?
+    let .Some(at) = position(rows, record.manifest.id) else { fail Refusal.Conflict }
+    if rows[at].digest != seen { fail Refusal.Conflict }
+    let next = move record
+    next.enabled = rows[at].enabled
+    next.preferences = rows[at].preferences.clone()
+    if next.plugin_id is .None { next.plugin_id = rows[at].plugin_id.clone() }
+    rows[at] = move next
+    persist(data, rows)?
+}
+
+/// What leaving the store took with it: the caller drops the package's notes and, when no other package is bound to
+/// its plugin, that plugin's snapshots.
+pub struct Removed { pub id: str, pub orphan_plugin: Option<str> }
+
+/// Enables or disables (`.Some`), or removes (`.None`), the package installed at exactly `digest`.
+pub fn change_script(data: str, id: str, digest: str, enabled: Option<bool>) -> Option<Removed>
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    if !valid_digest(digest) { fail Refusal.Invalid }
+    let lock = lock_file("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_scripts(data)?
+    let .Some(at) = position(rows, id) else { fail Refusal.Missing }
+    if rows[at].digest != digest { fail Refusal.Conflict }
+    if enabled is .Some(enabled) {
+        rows[at].enabled = enabled
+        persist(data, rows)?
+        return .None
+    }
+    let plugin = rows[at].effective_plugin_id()
+    let _ = try rows.remove(at)
+    persist(data, rows)?
+    let shared = false
+    for row in rows { shared = shared || row.effective_plugin_id() == plugin }
+    let orphan_plugin: Option<str> = if shared { .None } else { .Some(move plugin) }
+    .Some(Removed { id: id.clone(), orphan_plugin })
+}
+
+/// The enabled package `id`, still at exactly `digest`.
+pub fn granted(data: str, id: str, digest: str) -> Script needs { std.sys.Fs } fails { Refusal } {
+    let rows = read_scripts(data)?
+    let .Some(at) = position(rows, id) else { fail Refusal.Missing }
+    if rows[at].digest != digest { fail Refusal.Conflict }
+    if !rows[at].enabled { fail Refusal.Disabled }
+    rows[at].clone()
+}
+
+/// [[granted]], holding `permission`.
+pub fn granted_permission(data: str, id: str, digest: str, permission: str) -> Script
+    needs { std.sys.Fs } fails { Refusal } {
+    let row = granted(data, id, digest)?
+    if !row.manifest.holds(permission) { fail Refusal.Disabled }
+    row
+}
+
+/// The script's own modules: OpenCode files are OpenCode's, never the panel's.
+pub fn sources(data: str, id: str, digest: str) -> Map<str, str> needs { std.sys.Fs } fails { Refusal } {
+    let row = granted(data, id, digest)?
+    let out: Map<str, str> = Map.new()
+    for name in row.files.keys_view() {
+        if is_module_name(name) {
+            if row.files.get_view(name) is .Some(text) { out.insert(name.clone(), text.to_owned()) }
+        }
+    }
+    out
+}
+
+/// `GET /api/panel-scripts`.
+pub fn listed(rows: [Script]) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for row in rows {
+        let item = std.json.object()
+        item.push("manifest", std.json.Value.parse(std.json.encode(row.manifest)) catch { _ => .Null })
+        item.push("digest", .Str(row.digest.clone()))
+        item.push("enabled", .Bool(row.enabled))
+        if row.plugin_id is .Some(id) { item.push("pluginId", .Str(id.clone())) }
+        items.push(item.finish())
+    }
+    .List { items }
+}
+
+/// The package's preferences object, empty when it holds none.
+pub fn preferences_of(row: Script) -> std.json.Value {
+    if row.preferences.is_object() { row.preferences.clone() } else { std.json.object().finish() }
+}
+
+/// `preferences.set`, answering `saved`, `invalid` or `too-large`.
+pub fn set_preferences(data: str, id: str, digest: str, input: std.json.Value) -> str
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    if !input.is_object() { return "invalid" }
+    if input.encode().len() > PREFERENCES_LIMIT { return "too-large" }
+    let lock = lock_file("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = read_scripts(data)?
+    let .Some(at) = position(rows, id) else { fail Refusal.Missing }
+    if rows[at].digest != digest { fail Refusal.Missing }
+    if !rows[at].enabled { fail Refusal.Disabled }
+    rows[at].preferences = input.clone()
+    match try persist(data, rows) {
+        .Ok(_) => "saved",
+        .Err(e) => if e is .Limit { "too-large" } else { fail e },
+    }
+}

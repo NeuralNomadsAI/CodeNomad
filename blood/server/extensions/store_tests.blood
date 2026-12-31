@@ -1,0 +1,172 @@
+namespace cn.server.extensions
+
+priv fn script(id: str, permissions: str, module: str) -> Script fails { Refusal, zip.Error } {
+    let manifest = "{\"id\":\"$id\",\"name\":\"N\",\"version\":\"1.0.0\",\"apiVersion\":1,\"author\":\"A\",\"license\":\"MIT\",\"repository\":\"https://github.com/a/b\",\"permissions\":$permissions}"
+    let archive = zip.Archive.new()
+    archive.put("manifest.json", std.bytes.of_str(manifest), .Deflated)?
+    archive.put("init.js", std.bytes.of_str(module), .Deflated)?
+    if permissions.contains(AGENTS) {
+        archive.put("opencode/agents/design.md", std.bytes.of_str("agent"), .Deflated)?
+        archive.put("opencode/NOTICE.md", std.bytes.of_str("notice"), .Deflated)?
+    }
+    read_script_archive(archive.to_bytes())?
+}
+
+priv fn design(module: str) -> Script fails { Refusal, zip.Error } {
+    script("neuralnomads.design", r#"["session.context","opencode.agents","panel.preferences","panel.notes"]"#, module)?
+}
+
+const ID: str = "neuralnomads.design"
+
+test "a replacement starts disabled and a stale review is refused" {
+    let first = design("module.exports = 1;")?
+    let second = design("module.exports = 2;")?
+    let old = first.digest.clone()
+    let new = second.digest.clone()
+    first.enabled = true
+    first.preferences = std.json.Value.parse(r#"{"columns":3}"#)?
+    let rows: Vec<Script> = [move first]
+    assert (try place(mut rows, second.clone(), .Some(.None))) is .Err(.Conflict)
+    assert (try place(mut rows, second.clone(), .Some(.Some(new.clone())))) is .Err(.Conflict)
+    assert rows[0].enabled && rows[0].digest == old
+    assert place(mut rows, second.clone(), .Some(.Some(old.clone())))?
+    assert rows.len() == 1 && rows[0].digest == new && !rows[0].enabled
+    assert rows[0].preferences.encode() == r#"{"columns":3}"#
+    assert !place(mut rows, second.clone(), .Some(.Some(new.clone())))?
+    // Naming the plugin keeps the binding; another one replaces the record.
+    let bound = second.clone()
+    bound.plugin_id = .Some(ID)
+    rows[0].enabled = true
+    assert place(mut rows, move bound, .None)?
+    assert rows[0].enabled && rows[0].plugin_id is .Some(_)
+}
+
+test "the script store" {
+    provide { std.sys.Host } { grants_and_records()? }
+}
+
+fn grants_and_records() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Refusal, std.sys.IoError, zip.Error, std.json.Bad } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let data = dir.path().clone()
+    // A record from a newer version is neither listed nor lost.
+    let newer = r#"{"manifest":{"id":"neuralnomads.newer","permissions":["future.permission"]},"future":1.50}"#
+    std.sys.Fs.write("$data/panel-scripts.json", std.bytes.of_str("{\"version\":1,\"records\":[$newer]}"))?
+    assert read_scripts(data)?.is_empty()
+    let record = design("module.exports = 1;")?
+    let digest = record.digest.clone()
+    assert install_script(data, move record, .Some(.None))?
+    assert read_scripts(data)?.len() == 1
+    assert (try std.sys.Fs.read("$data/panel-scripts.json")) is .Ok(_)
+    assert stored_text(data)?.contains(newer)
+    assert (try granted(data, ID, digest)) is .Err(.Disabled)
+    assert (try granted(data, ID, "a".repeat(64))) is .Err(.Conflict)
+    assert (try granted(data, "no.one", digest)) is .Err(.Missing)
+    assert agent_files_for(read_scripts(data)?).is_empty()
+    assert change_script(data, ID, digest, .Some(true))? is .None
+    let lent = agent_files_for(read_scripts(data)?)
+    assert lent.len() == 1 && lent.contains("agents/design.md")
+    let served = sources(data, ID, digest)?
+    assert served.len() == 1 && served.contains("init.js")
+    assert (try granted_permission(data, ID, digest, "panel.links")) is .Err(.Disabled)
+    assert set_preferences(data, ID, digest, std.json.Value.parse("[1]")?)? == "invalid"
+    let huge = std.json.Value.parse("{\"a\":\"${"x".repeat(PREFERENCES_LIMIT)}\"}")?
+    assert set_preferences(data, ID, digest, huge)? == "too-large"
+    assert set_preferences(data, ID, digest, std.json.Value.parse(r#"{"columns":3}"#)?)? == "saved"
+    assert preferences_of(granted(data, ID, digest)?).encode() == r#"{"columns":3}"#
+
+    // Notes are filed per project and go with the package, not with its disabling.
+    let (saved, changed) = set_note(data, ID, digest, "p1", "ses_1", "T", "Plan", 0, 10)?
+    assert changed && saved.encode() == r#"{"status":"saved","revision":10}"#
+    assert get_note(data, ID, "p1", .Some("ses_1")).encode()? == r#"{"note":{"text":"Plan","revision":10}}"#
+    assert get_note(data, ID, "p2", .Some("ses_1"))?.encode() == r#"{"note":null}"#
+    assert has_note(data, ID, "p1", "ses_1")?
+    assert change_script(data, ID, digest, .Some(false))? is .None
+    assert (try set_note(data, ID, digest, "p1", "ses_1", "T", "x", 10, 11)) is .Err(.Disabled)
+    assert std.sys.Fs.exists(notes_folder(data, ID))?
+    let .Some(removed) = change_script(data, ID, digest, .None)? else { fail Refusal.Invalid }
+    assert removed.orphan_plugin is .Some(_)
+    assert read_scripts(data)?.is_empty()
+    assert stored_text(data)?.contains(newer)
+
+    std.sys.Fs.write("$data/panel-scripts.json", std.bytes.of_str("{"))?
+    assert (try read_scripts(data)) is .Err(.Unavailable)
+}
+
+priv fn stored_text(data: str) -> str needs { std.sys.Fs } fails { Refusal } {
+    read_bounded("$data/panel-scripts.json", STORE_LIMIT)? ?? ""
+}
+
+test "each call method needs its own permission" {
+    for (method, needed) in [
+        ("images.read", "session.images.read"), ("preferences.set", "panel.preferences"), ("notes.set", "panel.notes"),
+        ("notes.open", "panel.notes"), ("conversation.open", "images.conversation"),
+        ("viewport.state", "integration.viewport"), ("viewport.frame", "integration.viewport"),
+        ("viewport.input", "integration.viewport"),
+    ] {
+        assert permission(method) == Option.Some(needed.clone())
+    }
+    assert permission("process.run") is .None
+    assert valid_integration_id("usd") && !valid_integration_id("../usd")
+    let answer = std.json.Value.parse(r#"{"status":"ready","width":800,"direct_stream":{"port":1},"local_rgba":{"port":2}}"#)?
+    assert strip_host_loopback_endpoints(answer).encode() == r#"{"status":"ready","width":800}"#
+}
+
+test "only a note or a plugin action may be a large call" {
+    let body = "{\"instanceId\":\"w\",\"digest\":\"d\",\"method\":\"METHOD\",\"input\":\"${"x".repeat(32 * 1024)}\"}"
+    assert (try read_call(std.bytes.of_str(body.replace("METHOD", "notes.set")))) is .Ok(_)
+    assert (try read_call(std.bytes.of_str(body.replace("METHOD", "plugin.action")))) is .Ok(_)
+    assert (try read_call(std.bytes.of_str(body.replace("METHOD", "images.read")))) is .Err(.Limit)
+    assert (try read_call(std.bytes.of_str(r#"{"instanceId":"w","digest":"d","method":"m","extra":1}"#))) is .Err(.Invalid)
+}
+
+test "a note is written over its own revision only and revisions never come back" {
+    let file = Notes {}
+    assert file.set("s1", "T", "Plan", 0, 10).0.encode() == r#"{"status":"saved","revision":10}"#
+    let (stale, written) = file.set("s1", "T", "Other", 0, 11)
+    assert !written
+    assert stale.encode() == r#"{"status":"conflict","note":{"text":"Plan","revision":10}}"#
+    // A clock behind the last revision still issues a greater one.
+    assert file.set("s1", "T", "Plan 2", 10, 5).0.encode() == r#"{"status":"saved","revision":11}"#
+    let (gone, changed) = file.set("s1", "T", "", 11, 12)
+    assert changed && gone.encode() == r#"{"status":"saved","revision":0}"# && file.notes.is_empty()
+    assert file.set("s1", "T", "Again", 0, 3).0.encode() == r#"{"status":"saved","revision":12}"#
+    assert !file.delete("s1", 11)
+    assert file.delete("s1", 12)
+}
+
+test "a project holds at most its notes and a note its bytes" {
+    let file = Notes {}
+    assert file.set("s", "T", "x".repeat(NOTE_BYTES + 1), 0, 1).0.encode() == r#"{"status":"too-large"}"#
+    for i in 0..256 {
+        let _ = file.set("s$i", "T", "n", 0, 1)
+    }
+    assert file.set("one-more", "T", "n", 0, 1).0.encode() == r#"{"status":"full"}"#
+    let revision = file.notes[0].revision
+    assert file.set("s0", "T", "edit", revision, 1).1
+    assert note_title("é".repeat(300)) == "é".repeat(256)
+}
+
+test "the catalogue admits runnable entries and follows only GitHub's asset redirects" {
+    for part in ["1", "v1.2.3-rc_1", "a".repeat(100)] { assert valid_release_part(part) }
+    for part in ["", ".tag", "-tag", "_tag", "a".repeat(101), "v1.2\n", "a/b"] { assert !valid_release_part(part) }
+    let package = design("module.exports = 1;")?
+    let manifest = std.json.encode(package.manifest)
+    let entry = "{\"manifest\":$manifest,\"digest\":\"${package.digest}\",\"release\":{\"tag\":\"v1\",\"asset\":\"a.zip\"}}"
+    let bad = entry.replace("\"tag\":\"v1\"", "\"tag\":\"../v1\"")
+    let entries = listing(std.bytes.of_str("{\"extensions\":[$entry,$bad]}"))?
+    assert entries.len() == 1 && entries[0].url("https://x") == "https://x/v1/a.zip"
+    assert (try chosen(entries, ID, "a".repeat(64))) is .Err(.Conflict)
+    assert (try chosen(entries, "no.one", package.digest)) is .Err(.Missing)
+    assert (try listing(std.bytes.of_str(" ".repeat(CATALOG_LIMIT + 1)))) is .Err(.Limit)
+    let from = "https://github.com/a/b/releases/download/v1/a.zip"
+    assert may_follow(from, 1, "https://release-assets.githubusercontent.com/x?sig=1")
+    for target in [
+        "http://github.com/x", "https://example.com/x", "https://github.com:8443/x", "https://u@github.com/x",
+        "https://github.com/x#y",
+    ] {
+        assert !may_follow(from, 1, target)
+    }
+    assert !may_follow(from, 4, "https://github.com/x")
+    assert !may_follow("https://example.com/a", 1, "https://github.com/x")
+}

@@ -1,0 +1,83 @@
+/// The published catalogue of panel scripts and its release archives. The host performs the requests; everything it
+/// receives is judged here.
+namespace cn.server.extensions
+
+pub const CATALOG: str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Panels/main/catalog.json"
+pub const RELEASES: str = "https://github.com/NeuralNomadsAI/CodeNomad-Panels/releases/download"
+pub const CATALOG_LIMIT: u64 = 256 * 1024
+
+@derive(std.Json)
+pub struct Release {
+    pub tag: str
+    pub asset: str
+}
+
+@derive(std.Json)
+pub struct Entry {
+    pub manifest: Manifest
+    pub description: str = ""
+    pub digest: str
+    pub release: Release
+}
+
+@derive(std.Json)
+struct Listing {
+    extensions: Vec<Entry>
+}
+
+priv fn valid_release_part(value: str) -> bool {
+    if value.len() < 1 || value.len() > 100 || !std.text.is_ascii_alnum(value.byte(0)) { return false }
+    for i in 1..value.len() {
+        let b = value.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+/// The catalogue's installable entries, 64 at most.
+pub fn listing(bytes: [u8]) -> Vec<Entry> fails { Refusal } {
+    if bytes.len() > CATALOG_LIMIT { fail Refusal.Limit }
+    let parsed = std.json.decode_bytes<Listing>(bytes) catch { _ => fail Refusal.Unavailable }
+    let out: Vec<Entry> = []
+    for entry in parsed.extensions {
+        let manifest = Manifest.trimmed(entry.manifest.clone())
+        if out.len() < 64 && valid_script_manifest(manifest) && valid_digest(entry.digest)
+            && valid_release_part(entry.release.tag) && valid_release_part(entry.release.asset)
+        {
+            out.push(Entry { manifest, description: entry.description.clone(), digest: entry.digest.clone(), release: entry.release.clone() })
+        }
+    }
+    out
+}
+
+pub fn Entry.url(e: Entry, releases: str) -> str { "$releases/${e.release.tag}/${e.release.asset}" }
+
+/// Where a release download may be redirected: GitHub and its asset hosts over HTTPS, three hops at most, and only
+/// from a request to github.com.
+pub fn may_follow(first: str, hops: u64, target: str) -> bool {
+    let from = std.url.parse(first) catch { _ => return false }
+    let to = std.url.parse(target) catch { _ => return false }
+    from.host == "github.com" && hops <= 3 && to.scheme == "https"
+        && (to.host == "github.com" || to.host == "release-assets.githubusercontent.com" || to.host == "objects.githubusercontent.com")
+        && to.port is .None && to.userinfo.is_empty() && to.fragment is .None
+}
+
+/// The entry chosen from the listing, at the digest the user was shown.
+pub fn chosen(entries: [Entry], id: str, digest: str) -> Entry fails { Refusal } {
+    for entry in entries {
+        if entry.manifest.id == id {
+            if entry.digest != digest { fail Refusal.Conflict }
+            return entry.clone()
+        }
+    }
+    fail Refusal.Missing
+}
+
+/// The package in a downloaded release. The catalogue names the exact bytes; their manifest must be the one it lists
+/// and the one the user `reviewed`, or they agreed to something else.
+pub fn verified_release(entry: Entry, bytes: [u8], reviewed: Option<Manifest>) -> Script fails { Refusal } {
+    let record = read_script_archive(bytes)?
+    if record.digest != entry.digest || !Manifest.same(record.manifest, entry.manifest) { fail Refusal.Conflict }
+    if reviewed is .Some(seen) && !Manifest.same(Manifest.trimmed(seen.clone()), record.manifest) { fail Refusal.Conflict }
+    record
+}

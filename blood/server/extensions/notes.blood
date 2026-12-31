@@ -1,0 +1,195 @@
+/// `panel.notes`: one note per conversation, one file per package and project beside the panel-script store. The
+/// project is the agent-memory identity of the conversation's folder, which the caller resolves. Revisions only grow,
+/// deleted notes' included, so a recreated note never takes a stale writer's. A `true` change means: publish
+/// `storage.stateChanged` for `panelScriptNotes` with the package id.
+namespace cn.server.extensions
+
+pub const NOTE_BYTES: u64 = 32 * 1024
+/// JSON can use six bytes to represent a single control character.
+pub const NOTE_REQUEST_BYTES: u64 = NOTE_BYTES * 6 + 4096
+const NOTES: u64 = 256
+const NOTES_BYTES: u64 = NOTES * (NOTE_BYTES + 4096)
+const NOTE_PAGE: u64 = 50
+const TITLE_CHARS: u64 = 256
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Note {
+    @std.Json(rename: "sessionID")
+    pub session_id: str
+    pub title: str
+    pub text: str
+    pub revision: u64
+    pub updated: u64
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Notes {
+    pub version: u8 = 1
+    /// The highest revision this project issued, kept after deletions.
+    pub revision: u64 = 0
+    pub notes: Vec<Note> = []
+}
+
+/// The folder of a package's notes: removing the package deletes it, replacing it keeps it.
+pub fn notes_folder(data: str, id: str) -> str { "$data/panel-script-notes/$id" }
+
+priv fn notes_file(data: str, id: str, project: str) -> str { "${notes_folder(data, id)}/$project.json" }
+
+/// An inconsistent file (a conversation twice, a revision above the mark) fails closed, like a corrupt one, and is
+/// kept.
+pub fn load_notes(data: str, id: str, project: str) -> Notes needs { std.sys.Fs } fails { Refusal } {
+    let text = read_bounded(notes_file(data, id, project), NOTES_BYTES)? ?? return Notes {}
+    let notes = std.json.decode<Notes>(text) catch { _ => fail Refusal.Unavailable }
+    let sessions: Set<str> = Set.new()
+    let sound = notes.version == 1 && notes.notes.len() <= NOTES
+    for note in notes.notes {
+        sound = sound && note.revision <= notes.revision && sessions.insert(note.session_id.clone())
+    }
+    if !sound { fail Refusal.Unavailable }
+    notes
+}
+
+priv fn save_notes(data: str, id: str, project: str, text: str) needs { std.sys.Fs } fails { Refusal } {
+    std.sys.Fs.make_dir_all(notes_folder(data, id)) catch { _ => fail Refusal.Unavailable }
+    write_store(notes_file(data, id, project), text)?
+}
+
+/// A conversation's title, at most 256 characters.
+pub fn note_title(title: str) -> str {
+    let chars: u64 = 0
+    for i in 0..title.len() {
+        if title.is_char_boundary(i) {
+            if chars == TITLE_CHARS { return title[..i].clone() }
+            chars += 1
+        }
+    }
+    title.clone()
+}
+
+priv fn Notes.at(notes: Notes, session: str) -> Option<u64> {
+    for i in 0..notes.notes.len() { if notes.notes[i].session_id == session { return .Some(i) } }
+    .None
+}
+
+priv fn answer(status: str) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("status", .Str(status.clone()))
+    out
+}
+
+priv fn saved(revision: u64) -> std.json.Value {
+    let out = answer("saved")
+    out.push("revision", std.json.Value.from_u64(revision))
+    out.finish()
+}
+
+/// `{text, revision}`, or `null` without a note.
+priv fn held_note(notes: Notes, at: Option<u64>) -> std.json.Value {
+    let .Some(i) = at else { return .Null }
+    let note = std.json.object()
+    note.push("text", .Str(notes.notes[i].text.clone()))
+    note.push("revision", std.json.Value.from_u64(notes.notes[i].revision))
+    note.finish()
+}
+
+/// Replaces `session`'s note when its revision is `revision` (0 without one); empty text deletes it. The flag tells
+/// whether the file must be written.
+pub fn Notes.set(mut notes: Notes, session: str, title: str, text: str, revision: u64, now_ms: u64) -> (std.json.Value, bool) {
+    if text.len() > NOTE_BYTES { return (answer("too-large").finish(), false) }
+    let current = notes.at(session)
+    let held: u64 = match current { .Some(i) => notes.notes[i].revision, .None => 0 }
+    if held != revision {
+        let out = answer("conflict")
+        out.push("note", held_note(notes, current))
+        return (out.finish(), false)
+    }
+    if text.is_empty() {
+        let changed = false
+        if current is .Some(i) { changed = (try notes.notes.remove(i)).is_ok() }
+        return (saved(0), changed)
+    }
+    if current is .None && notes.notes.len() >= NOTES { return (answer("full").finish(), false) }
+    let next = std.num.max(now_ms, notes.revision + 1)
+    let note = Note { session_id: session.clone(), title: title.clone(), text: text.clone(), revision: next, updated: now_ms }
+    match current {
+        .Some(i) => notes.notes[i] = move note,
+        .None => notes.notes.push(move note)
+    }
+    notes.revision = next
+    (saved(next), true)
+}
+
+/// Deletes `session`'s note if it is still at `revision`.
+pub fn Notes.delete(mut notes: Notes, session: str, revision: u64) -> bool {
+    let .Some(i) = notes.at(session) else { return false }
+    if notes.notes[i].revision != revision { return false }
+    (try notes.notes.remove(i)).is_ok()
+}
+
+/// `notes.get`: wrapped, so that a missing answer (a failure) never reads as "no note" and lets a draft overwrite one.
+pub fn get_note(data: str, id: str, project: str, session: Option<str>) -> std.json.Value
+    needs { std.sys.Fs } fails { Refusal } {
+    let note: std.json.Value = std.json.Value.Null
+    if session is .Some(session) {
+        let notes = load_notes(data, id, project)?
+        note = held_note(notes, notes.at(session))
+    }
+    let out = std.json.object()
+    out.push("note", note)
+    out.finish()
+}
+
+/// `notes.set`, under the store lock and only while the package is still granted.
+pub fn set_note(data: str, id: str, digest: str, project: str, session: str, title: str, text: str, revision: u64,
+    now_ms: u64) -> (std.json.Value, bool) needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let lock = lock_file("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let _ = granted(data, id, digest)?
+    let notes = load_notes(data, id, project)?
+    let (out, changed) = notes.set(session, note_title(title), text, revision, now_ms)
+    if changed {
+        let text = std.json.encode(notes)
+        if text.len() > NOTES_BYTES { return (answer("full").finish(), false) }
+        save_notes(data, id, project, text)?
+    }
+    (move out, changed)
+}
+
+/// `notes.delete`, under the store lock and only while the package is still granted.
+pub fn delete_note(data: str, id: str, digest: str, project: str, session: str, revision: u64) -> (std.json.Value, bool)
+    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+    let lock = lock_file("$data/$SCRIPT_LOCK")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let _ = granted(data, id, digest)?
+    let notes = load_notes(data, id, project)?
+    if !notes.delete(session, revision) { return (answer("conflict").finish(), false) }
+    save_notes(data, id, project, std.json.encode(notes))?
+    (answer("deleted").finish(), true)
+}
+
+/// One page of `notes.list`, latest first. The caller marks each note `orphan` when its conversation is gone.
+pub struct NotePage { pub notes: Vec<Note>, pub cursor: Option<str> }
+
+pub fn list_notes(data: str, id: str, project: str, cursor: Option<str>) -> NotePage
+    needs { std.sys.Fs } fails { Refusal } {
+    let Notes { notes, .. } = load_notes(data, id, project)?
+    let all = move notes
+    all.sort_by_key({ n => (u64.MAX - n.updated, u64.MAX - n.revision) })
+    let start: u64 = 0
+    if cursor is .Some(c) { start = std.num.parse_u64(c) ?? 0 }
+    let page: Vec<Note> = []
+    let at = start
+    while at < all.len() && page.len() < NOTE_PAGE {
+        page.push(all[at].clone())
+        at += 1
+    }
+    let next: Option<str> = if at < all.len() { .Some("$at") } else { .None }
+    NotePage { notes: page, cursor: next }
+}
+
+/// `notes.open` only opens a conversation with a note in this project.
+pub fn has_note(data: str, id: str, project: str, session: str) -> bool needs { std.sys.Fs } fails { Refusal } {
+    load_notes(data, id, project)?.at(session) is .Some(_)
+}

@@ -1,0 +1,78 @@
+/// `POST /api/panel-scripts/{id}/call`: what a running panel script may ask for.
+namespace cn.server.extensions
+
+const CALL_BYTES: u64 = 16 * 1024
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+pub struct Call {
+    pub instance_id: str
+    pub digest: str
+    pub method: str
+    @std.Json(rename: "sessionID")
+    pub session_id: Option<str> = .None
+    pub input: std.json.Value = std.json.Value.Null
+}
+
+/// Each method's permission.
+pub fn permission(method: str) -> Option<str> {
+    let needed = match method {
+        "images.list" | "images.read" | "images.status" => "session.images.read",
+        "conversation.status" | "conversation.open" | "conversation.startNew" => "images.conversation",
+        "composer.references" => "composer.prefill",
+        "preferences.get" | "preferences.set" => "panel.preferences",
+        "workItems.list" | "workItems.open" => "repository.workItems.read",
+        "worktrees.list" => "repository.worktrees.read",
+        "worktrees.prepare" => "repository.worktrees.write",
+        "notes.get" | "notes.set" | "notes.list" | "notes.delete" | "notes.open" => "panel.notes",
+        "viewport.state" | "viewport.frame" | "viewport.input" => "integration.viewport",
+        "plugin.getData" => "plugin.data",
+        "plugin.action" => "plugin.actions",
+        _ => return .None,
+    }
+    .Some(needed)
+}
+
+/// The call in a request body; only a note or a plugin action may be large.
+pub fn read_call(bytes: [u8]) -> Call fails { Refusal } {
+    if bytes.len() > NOTE_REQUEST_BYTES { fail Refusal.Limit }
+    let call = std.json.decode_bytes<Call>(bytes) catch {
+        _ => if bytes.len() > CALL_BYTES { fail Refusal.Limit } else { fail Refusal.Invalid }
+    }
+    let limit = match call.method {
+        "notes.set" => NOTE_REQUEST_BYTES,
+        "plugin.action" => ACTION_REQUEST_BYTES + 4096,
+        _ => CALL_BYTES,
+    }
+    if bytes.len() > limit { fail Refusal.Limit }
+    call
+}
+
+/// The enabled package the call speaks for, holding its method's permission.
+pub fn call_grant(data: str, id: str, call: Call) -> Script needs { std.sys.Fs } fails { Refusal } {
+    let record = granted(data, id, call.digest)?
+    let .Some(needed) = permission(call.method) else { fail Refusal.Invalid }
+    if !record.manifest.holds(needed) { fail Refusal.Disabled }
+    record
+}
+
+/// An integration named by a viewport call.
+pub fn valid_integration_id(raw: str) -> bool {
+    if raw.len() < 1 || raw.len() > 32 || !std.text.is_ascii_lower(raw.byte(0)) { return false }
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-') { return false }
+    }
+    true
+}
+
+/// Removes host-local loopback viewport descriptors from an answer sent over remote HTTPS or a saved-server relay, so
+/// that remote clients stay on `/viewport-frame` and never learn loopback ports or tokens.
+pub fn strip_host_loopback_endpoints(output: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = output else { return output.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] != "direct_stream" && keys[i] != "local_rgba" { out.push(keys[i].clone(), values[i].clone()) }
+    }
+    out.finish()
+}
