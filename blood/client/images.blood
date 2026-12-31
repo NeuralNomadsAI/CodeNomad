@@ -1,0 +1,43 @@
+/// What a Markdown picture may ask for, before anything is fetched or decoded.
+namespace cn.client.images
+
+pub const MAX_SIDE: u64 = 8192
+pub const MAX_TRANSCRIPT_PIXELS: u64 = 8388608
+const MAX_SOURCE: u64 = 8192
+
+/// The address to fetch, with no credential. Only `http(s)`, naming a host and no user: a local
+/// path is a label, never a request, and never one carrying the app's authorization.
+pub fn source_url(base: str, source: str) -> Option<str> {
+    let text = source.trim().clone()
+    if text.len() > MAX_SOURCE || text.contains("\\") || cn.client.apis.has_control(text) { return .None }
+    let full = text
+    if full.starts_with("//") {
+        let parsed = try std.url.parse(base)
+        let .Ok(from) = parsed else { return .None }
+        full = "${from.scheme}:$full"
+    }
+    let parsed = try std.url.parse(full)
+    let .Ok(url) = parsed else { return .None }
+    if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() || !url.userinfo.is_empty() {
+        return .None
+    }
+    .Some(url.href())
+}
+
+/// Whether the transcript decodes a picture of these dimensions.
+pub fn transcript_dimensions(width: u64, height: u64) -> bool {
+    width != 0 && height != 0 && width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_TRANSCRIPT_PIXELS
+}
+
+/// Whether the bytes are gzip: a decoder would inflate them before applying its own SVG limit.
+pub fn compressed(bytes: [u8]) -> bool { bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b }
+
+test "Markdown picture sources never become file or authorized requests" {
+    let base = "https://host.invalid/app/"
+    assert source_url(base, "//images.invalid/sample.png") == .Some("https://images.invalid/sample.png")
+    for source in [
+        "./private.png", "/api/private.png", "file:///C:/secret.png", r"\\host\private.png",
+        "data:text/html,<script>", "https://name:token@host.invalid/image.png", "javascript:alert(1)",
+    ] { assert source_url(base, source).is_none() }
+    assert transcript_dimensions(8192, 1024) && !transcript_dimensions(8193, 1) && !transcript_dimensions(8192, 1025)
+}
