@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
 import {request} from './mobile-html.mjs'
-import {focusLauncher, previewFrame} from './mobile-preview.mjs'
+import {focusLauncher, previewFrame, tapTab} from './mobile-preview.mjs'
 
 const head = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
 const form = `${head}<title>Sign in</title><input aria-label="Draft">
@@ -70,7 +70,11 @@ export async function exercisePopup(port, browser, capture) {
     )
   })
   const tap = async (key, next) => {
-    await request(port, 'input', {type: 'tap', key, awaitFrame: true})
+    if (key.startsWith('t-tab-')) {
+      await tapTab(port, key)
+    } else {
+      await request(port, 'input', {type: 'tap', key, awaitFrame: true})
+    }
     assert((await request(port, 'wait', {key: next, timeout: 35})).matched, next)
   }
   try {

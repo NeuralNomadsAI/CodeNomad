@@ -152,7 +152,8 @@ fn is_palette_internal_focus(key: &str) -> bool {
 }
 
 pub(super) fn capture_return_focus(s: &mut State, tab_key: &str, tx: &Tx) -> Option<String> {
-    s.temporary
+    let candidate = s
+        .temporary
         .pending_return_focus
         .take()
         .filter(|key| !is_palette_internal_focus(key))
@@ -160,8 +161,10 @@ pub(super) fn capture_return_focus(s: &mut State, tab_key: &str, tx: &Tx) -> Opt
             tx.focused()
                 .filter(|key| !is_palette_internal_focus(key))
                 .map(str::to_owned)
-        })
-        .or_else(|| Some(format!("t-{tab_key}")))
+        });
+    Some(crate::shell::tab_strip::tab_return_focus(
+        s, candidate, tab_key,
+    ))
 }
 
 pub(super) fn same_abandon_target(current: &Backend, orig: &Backend) -> bool {

@@ -316,7 +316,13 @@ pub(crate) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx, repeat: boo
     let browse_home = can_browse_home(s, tx);
     let rename_tab = tx
         .focused()
-        .and_then(|key| key.strip_prefix("t-"))
+        .and_then(|key| {
+            if key == rune_theme_codenomad::tabs::PICKER_TRIGGER {
+                workspace::active_workspace(s).map(|(tab_key, _)| tab_key)
+            } else {
+                key.strip_prefix("t-")
+            }
+        })
         .filter(|tab_key| workspace::tab_rename_seed(s, tab_key).is_some())
         .map(str::to_owned);
     let can_open_workspace = super::workspace_open::can_open(s);

@@ -42,6 +42,7 @@ Un navegador necesita HTTPS de confianza, que coincida con el nombre o la direcc
 
 - **Panel izquierdo** y **Panel derecho** abren la navegación y las herramientas sobre la conversación, de uno en uno.
 - Las acciones que no caben pasan a menús.
+- En teléfonos, tabletas en vertical y pantallas estrechas, las pestañas de proyecto pasan a un selector desplegable arriba, conservando **+** y las acciones de pestaña.
 - Enviar no vuelve a abrir el teclado en pantalla. Toca el campo de mensaje para escribir de nuevo.
 - Mientras un agente trabaja, [**Más acciones**](conversations.md#follow-ups) te permite poner tu mensaje en cola o intervenir.
 

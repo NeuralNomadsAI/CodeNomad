@@ -73,6 +73,14 @@ export async function focusLauncher(port) {
   }
 }
 
+export async function tapTab(port, key) {
+  if ((await request(port, 'find', {key: 'project-tabs-picker-trigger'})).matched) {
+    await request(port, 'input', {type: 'tap', key: 'project-tabs-picker-trigger', awaitFrame: true})
+    assert((await request(port, 'wait', {key, timeout: 35})).matched, key)
+  }
+  await request(port, 'input', {type: 'tap', key, awaitFrame: true})
+}
+
 export async function exerciseHiddenPreview(port, browser, save, sample = () => {}) {
   const site = createServer((_, res) => res.writeHead(200, {'content-type': 'text/html'}).end(page))
   const wait = async key => assert((await request(port, 'wait', {key, timeout: 35})).matched, key)
@@ -163,7 +171,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
     assert.equal(stopped.hidden, 1)
     assert((await request(port, 'find', {key: 'launcher-browse-card'})).matched, 'Preview took over the screen')
     assert.equal(await paste('def'), 'abcdef')
-    await tap('t-tab-0')
+    await tapTab(port, 't-tab-0')
     await wait('web-preview-close')
     const restored = await outline()
     assert.match(restored, /Field 42/)
@@ -192,7 +200,7 @@ export async function exerciseHiddenPreview(port, browser, save, sample = () => 
           return png
         }),
         delay(75).then(async () => {
-          await tap(tab)
+          await tapTab(port, tab)
           console.log(`[mobile-preview] ${stage} tab frame at ${Date.now() - start} ms`)
         }),
       ])

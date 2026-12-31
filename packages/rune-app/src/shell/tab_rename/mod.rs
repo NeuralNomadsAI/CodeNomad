@@ -141,7 +141,7 @@ pub(crate) fn open_for_tab_with_return_focus(
         match (prior.as_deref(), floating_fallback) {
             (Some(theme::TRIGGER), _) => prior,
             (_, Some(toggle_key)) => Some(toggle_key),
-            _ => prior.or_else(|| Some(format!("t-{tab_key}"))),
+            _ => Some(super::tab_strip::tab_return_focus(s, prior, tab_key)),
         }
     };
     super::Panels::dismiss_outside(s, tx);
@@ -213,12 +213,11 @@ pub(crate) fn open_for_folder(
 }
 
 fn close_with_focus(s: &mut State, tx: &mut Tx) {
-    let fallback = s
-        .tab_rename
-        .tab_key
-        .as_deref()
-        .map(|key| format!("t-{key}"));
-    let target = s.tab_rename.return_focus.take().or(fallback);
+    let return_focus = s.tab_rename.return_focus.take();
+    let target = match s.tab_rename.tab_key.as_deref() {
+        Some(key) => Some(super::tab_strip::tab_return_focus(s, return_focus, key)),
+        None => return_focus,
+    };
     s.tab_rename.dismiss();
     if let Some(target) = target {
         tx.return_focus(target, tx.focus_visible());

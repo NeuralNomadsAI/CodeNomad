@@ -24,7 +24,7 @@ mod trigger;
 pub use combobox::{Combobox, combobox};
 pub(crate) use overlay::{
     DISABLED_OPTION_OPACITY, anchor_overlay, empty_row, option_check_slot, option_row_colors,
-    overlay_surface, section_heading,
+    overlay_surface, scroll_viewport, section_heading,
 };
 pub use rune_kit::headless::{SelectEvent, SelectPhase, SelectState};
 pub(crate) use trigger::{

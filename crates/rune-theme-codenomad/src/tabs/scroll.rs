@@ -146,6 +146,7 @@ pub struct TabStripState {
     content_layout_w: f32,
     tab_rects: RefCell<BTreeMap<String, DrawnRect>>,
     close_rects: RefCell<BTreeMap<String, DrawnRect>>,
+    more_rects: RefCell<BTreeMap<String, DrawnRect>>,
     known_offset: f32,
     drag: Option<ActiveDrag>,
     suppress_press: RefCell<Option<String>>,
@@ -173,6 +174,7 @@ impl TabStripState {
             content_layout_w: 0.0,
             tab_rects: RefCell::new(BTreeMap::new()),
             close_rects: RefCell::new(BTreeMap::new()),
+            more_rects: RefCell::new(BTreeMap::new()),
             known_offset: 0.0,
             drag: None,
             suppress_press: RefCell::new(None),
@@ -232,11 +234,22 @@ impl TabStripState {
             .clone()
     }
 
+    pub(super) fn more_rect(&self, id: &str) -> DrawnRect {
+        let mut rects = self.more_rects.borrow_mut();
+        rects
+            .entry(id.to_owned())
+            .or_insert_with(|| DrawnRect::new([0.0; 4]))
+            .clone()
+    }
+
     pub(crate) fn retain_tabs(&self, ids: &[&str]) {
         self.tab_rects
             .borrow_mut()
             .retain(|key, _| ids.contains(&key.as_str()));
         self.close_rects
+            .borrow_mut()
+            .retain(|key, _| ids.contains(&key.as_str()));
+        self.more_rects
             .borrow_mut()
             .retain(|key, _| ids.contains(&key.as_str()));
     }

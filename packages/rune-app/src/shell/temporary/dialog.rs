@@ -65,10 +65,8 @@ pub(super) fn open_dialog(
 }
 
 fn close_dialog_with_focus(s: &mut State, tx: &mut Tx) {
-    let target = s.temporary.dialog.take().and_then(|dialog| {
-        dialog
-            .return_focus
-            .or_else(|| Some(format!("t-{}", dialog.tab_key)))
+    let target = s.temporary.dialog.take().map(|dialog| {
+        crate::shell::tab_strip::tab_return_focus(s, dialog.return_focus, &dialog.tab_key)
     });
     if let Some(target) = target {
         tx.return_focus(target, tx.focus_visible());
