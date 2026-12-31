@@ -101,7 +101,7 @@ pub fn list(b: cn.client.Backend, scope: Scope, project: Option<Project>) -> Lis
     let .Some(p) = project else { return list_at(b, scope, .None)? }
     let directory: Option<str> = .None
     if p.session is .Some(session) {
-        directory = .Some(folder(b, p.workspace, session) catch {
+        directory = .Some(session_folder(b, p.workspace, session) catch {
             e => {
                 if scope != .Global { fail e }
                 return list_at(b, scope, .None)?
@@ -111,7 +111,8 @@ pub fn list(b: cn.client.Backend, scope: Scope, project: Option<Project>) -> Lis
     list_at(b, scope, .Some(Context { workspace: p.workspace.clone(), directory }))?
 }
 
-fn folder(b: cn.client.Backend, workspace: str, session: str) -> str
+/// The folder a session works in, as its instance says.
+pub fn session_folder(b: cn.client.Backend, workspace: str, session: str) -> str
     needs { cn.client.Api }
     fails { cn.client.Error, cn.client.settings.SettingsError }
 {

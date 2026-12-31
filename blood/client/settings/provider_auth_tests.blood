@@ -1,0 +1,138 @@
+namespace cn.client.settings.provider_auth
+
+priv fn json(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(v) = parsed else { return .Null }
+    v.clone()
+}
+
+priv fn catalog(integrations: str, providers: str, models: str, search: str) -> Vec<ListedProvider> fails { AuthError } {
+    parse_catalog(json(integrations), json(providers), json(models), json(search))?
+}
+
+priv fn row(rows: Vec<ListedProvider>, id: str) -> u64 {
+    for i in 0..rows.len() { if rows[i].id == id { return i } }
+    rows.len()
+}
+
+test "an unknown first connection never promotes a saved account" {
+    let rows = catalog(r#"[{"id":"demo","connections":[{"type":"unrecognized"},{"type":"credential","id":"c2","label":"Secondary"}]}]"#,
+        r#"[{"id":"demo"}]"#, "[]", "[]")?
+    assert rows[0].connections.is_empty()
+}
+
+test "rows are configured, configurable or hidden when search only" {
+    let rows = catalog(
+        r#"[{"id":"openai","name":"OpenAI","methods":[{"type":"env","names":["OPENAI_API_KEY"]},{"type":"key","label":"API key"},{"id":"codex","type":"oauth","label":"ChatGPT"}],
+             "connections":[{"type":"credential","id":"cred_1","label":"default","method":"oauth"},{"type":"env","name":"OPENAI_API_KEY"}]},
+            {"id":"anthropic","name":"Anthropic","methods":[{"type":"key","label":"API key"}],"connections":[]},
+            {"id":"search-only","name":"SearchOnly","methods":[{"type":"key"}],"connections":[]}]"#,
+        r#"[{"id":"openai","integrationID":"openai","name":"OpenAI"}]"#,
+        r#"[{"id":"gpt-5","providerID":"openai"}]"#,
+        r#"[{"id":"search-only"}]"#)?
+    assert rows.len() == 2
+    let anthropic = row(rows, "anthropic")
+    assert rows[anthropic].is_configurable() && !rows[anthropic].is_configured()
+    let openai = row(rows, "openai")
+    assert rows[openai].is_configured() && rows[openai].model_count() == 1 && rows[openai].methods.len() == 2
+    assert rows[openai].connections.len() == 2 && rows[openai].method_summary_key() == "settings.providers.method.mixed"
+}
+
+test "models follow their provider's integration, and the rest are listed apart" {
+    let rows = catalog(
+        r#"[{"id":"int-a","name":"Integration A"},{"id":"int-b","name":"Integration B"}]"#,
+        r#"[{"id":"prov-a1","integrationID":"int-a"},{"id":"prov-a2","integrationID":"int-a"},{"id":"int-b"},{"id":"alone","name":"Standalone"}]"#,
+        r#"[{"id":"m1","providerID":"prov-a1"},{"id":"m2","providerID":"prov-a1"},{"id":"m3","providerID":"prov-a2"},{"id":"m4","providerID":"int-b"},{"id":"m5","providerID":"alone"},{"id":"m6","providerID":"orphan"}]"#,
+        "[]")?
+    assert rows.len() == 4
+    let a = row(rows, "int-a")
+    assert rows[a].source == .Config && [m.id.clone() for m in rows[a].models] == ["m1", "m2", "m3"]
+    assert rows[row(rows, "int-b")].model_count() == 1
+    assert rows[row(rows, "alone")].source == .Custom && rows[row(rows, "orphan")].source == .Unknown
+}
+
+test "a form hides, completes and answers as its schema says" {
+    let fields = form_fields(json(r#"{"form":[
+        {"key":"mode","type":"string","required":true,"default":"cloud","options":[{"value":"cloud"},{"value":"enterprise"}]},
+        {"key":"host","type":"string","required":true,"format":"uri","when":[{"key":"mode","op":"eq","value":"enterprise"}]},
+        {"key":"protocol","type":"string","hidden":true,"default":"v2"},
+        {"key":"hidden_req","type":"string","hidden":true,"required":true},
+        {"key":"tags","type":"multiselect","default":[],"options":[{"value":"a"}]},
+        {"key":"born","type":"string","format":"date"},
+        {"key":"at","type":"string","format":"date-time"},
+        {"key":"docs","type":"external","url":"https://example.test/docs"},
+        {"key":"bad","type":"external","url":"javascript:alert(1)"},
+        {"key":"tier","type":"number","default":1.0},
+        {"key":"extra","type":"string","required":true,"when":[{"key":"tier","op":"eq","value":1}]},
+        {"key":"accept","type":"boolean","required":true}]}"#), "form")
+    assert fields.len() == 11
+    let answers = initial_form_answers(fields.view_of())
+    assert !is_field_visible(fields[1], answers) && !is_field_visible(fields[3], answers) && is_field_visible(fields[9], answers)
+    assert !is_field_complete(fields[10], answers)
+    answers.insert("accept", .Bool { value: false })
+    assert is_field_complete(fields[10], answers)
+    let cases: [(u64, str, bool); 8] = [
+        (5, "2025-02-29", false), (5, "2024-02-29", true), (6, "2024-02-29T25:00:00Z", false),
+        (6, "2024-02-29T12:30:00Z", true), (6, "2024-02-29T12:30+02:00", true), (1, "not a url", true),
+        (0, "other", false), (0, "enterprise", true),
+    ]
+    for case in cases {
+        answers.insert(fields[case.0].key.clone(), cn.client.value.string(case.1))
+        assert is_field_complete(fields[case.0], answers) == case.2
+    }
+    assert is_field_visible(fields[1], answers) && !is_field_complete(fields[1], answers)
+    answers.insert("host", cn.client.value.string("https://corp.example.test"))
+    assert is_field_complete(fields[1], answers)
+    let .Some(built) = build_form_answer(fields.view_of(), answers) else { assert false ; return }
+    assert built.encode() == r#"{"mode":"enterprise","host":"https://corp.example.test","protocol":"v2","tags":[],"born":"2024-02-29","at":"2024-02-29T12:30+02:00","tier":1.0,"accept":false}"#
+}
+
+test "a sign-in address is http or https" {
+    let cases: [(str, bool); 5] = [
+        ("https://auth.example.test/authorize?x=1", true), ("http://127.0.0.1:8080/callback", true),
+        ("javascript:alert(1)", false), ("file:///etc/passwd", false), ("https://bad.example/\nnewline", false),
+    ]
+    for case in cases { assert is_http_url(case.0) == case.1 }
+}
+
+test "a refusal says whether the route is missing or why" {
+    let cases: [(u16, str, AuthError); 7] = [
+        (404, r#"{"data":{"message":"Attempt expired"}}"#, .Message("Attempt expired")),
+        (404, r#"{"data":{"message":"Not found"}}"#, .Message("Not found")),
+        (404, r#"{"error":{"message":"Not found"}}"#, .Message("Not found")),
+        (404, r#"{"error":"Not found"}"#, .Unsupported),
+        (404, r#"{"message":"Route POST:/x not found"}"#, .Unsupported),
+        (404, "null", .Unsupported),
+        (501, "null", .Unsupported),
+    ]
+    for case in cases { assert classify(case.0, .Some(json(case.1))) == case.2 }
+}
+
+test "the catalog names one Location and asks the accounts of default labels only" {
+    let row = r#"{"id":"demo","name":"Demo","methods":[{"type":"key"}],"connections":[{"type":"credential","id":"c1","label":"default"}]}"#
+    let at = r#""location":{"directory":"/repo"}"#
+    let api = "/workspaces/w/instance/api"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/integration"), 200, "{$at,\"data\":[$row]}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/provider"), 200, "{$at,\"data\":[]}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/model"), 200, "{$at,\"data\":[]}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("$api/websearch/provider"), 200, "{$at,\"data\":[]}"))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/meta"), 200, r#"{"capabilities":["integrations"]}"#))
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/workspaces/w/provider-accounts/demo"), 200,
+            r#"{"supported":true,"enabled":false,"logins":{"c1":"me@example.test","x":"nobody"}}"#))
+        .with_route(http.StubRoute.text(.Post, .Exact("$api/integration/demo/connect/oauth"), 200, "{$at,\"data\":{\"attemptID\":\"a1\",\"mode\":\"else\"}}"))
+        .with_route(http.StubRoute.text(.Delete, .Exact("$api/integration/demo/connect/oauth/a1"), 204, ""))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live, std.tasks.Tasks.Deterministic } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let snapshot = load_catalog(b, "w", .None)?
+        assert snapshot.directory == "/repo" && snapshot.providers.len() == 1
+        assert snapshot.providers[0].connection_label(snapshot.providers[0].connections[0]) == "me@example.test"
+        assert snapshot.providers[0].account_selection.logins.len() == 1
+        let attempt = try { let _ = oauth_connect(b, "w", "/repo", "demo", "m", .None)? }
+        assert attempt is .Err(.Failed)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[sent.len() - 1].method is .Delete
+        assert try { verify_location(json(r#"{"location":{"directory":"/repo/b"}}"#), "/repo/a")? } is .Err(_)
+        assert try { verify_location(json(r#"{"data":{}}"#), "/repo/a")? } is .Err(_)
+    }
+}

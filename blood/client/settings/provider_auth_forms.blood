@@ -1,0 +1,336 @@
+/// The fields a sign-in method asks for: defaults, visibility, checks and the answer sent back.
+namespace cn.client.settings.provider_auth
+
+pub struct FieldOption { pub value: str, pub label: str, pub description: Option<str> }
+
+pub struct FieldCondition { pub key: str, pub equal: bool, pub value: std.json.Value }
+
+pub enum FieldKind {
+    Text {
+        required: bool, placeholder: Option<str>, fallback: Option<str>, format: Option<str>,
+        min_length: Option<u64>, max_length: Option<u64>, options: Vec<FieldOption>, custom: bool,
+    },
+    Number { integer: bool, required: bool, fallback: Option<f64>, min: Option<f64>, max: Option<f64> },
+    Boolean { required: bool, fallback: Option<bool> },
+    Multiselect {
+        required: bool, fallback: Option<Vec<str>>, min_items: Option<u64>, max_items: Option<u64>,
+        options: Vec<FieldOption>, custom: bool,
+    },
+    External { url: str },
+}
+
+pub struct FormField {
+    pub key: str
+    pub title: str
+    pub description: Option<str>
+    pub hidden: bool
+    pub when: Vec<FieldCondition>
+    pub kind: FieldKind
+}
+
+pub enum AuthMethod {
+    Key { label: Option<str>, form: Vec<FormField> },
+    OAuth { id: str, label: str, form: Vec<FormField> },
+    Command { id: str, label: str, command: Vec<str> },
+    External { id: str, label: str, form: Vec<FormField> },
+}
+
+pub fn AuthMethod.display_label(m: AuthMethod, fallback_api: str, fallback_oauth: str) -> str {
+    match m {
+        .Key { label, .. } => if label is .Some(l) && !l.is_empty() { l.clone() } else { fallback_api.clone() },
+        .OAuth { label, .. } => if label.is_empty() { fallback_oauth.clone() } else { label.clone() },
+        .Command { label, .. } | .External { label, .. } => label.clone(),
+    }
+}
+
+pub fn is_http_url(url: str) -> bool {
+    let trimmed = url.trim()
+    if trimmed.is_empty() { return false }
+    for c in trimmed.chars() {
+        let code: u32 = c
+        if code <= 32 || (code >= 127 && code <= 160) || code == 8232 || code == 8233 || code == 12288 { return false }
+    }
+    let parsed = try std.url.parse(trimmed)
+    let .Ok(u) = parsed else { return false }
+    u.scheme == "http" || u.scheme == "https"
+}
+
+fn options(entry: std.json.Value) -> Vec<FieldOption> {
+    let out: Vec<FieldOption> = []
+    for item in each(entry, "options", 128) {
+        let .Some(value) = cn.client.apis.text_of(item, "value") else { continue }
+        out.push(FieldOption { label: label(item, "label") ?? value.clone(), value, description: said(item, "description") })
+    }
+    out
+}
+
+fn finite(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    let n = found.as_f64()?
+    if n.is_finite() { .Some(n) } else { .None }
+}
+
+fn kind_of(entry: std.json.Value) -> Option<FieldKind> {
+    let required = cn.client.apis.flag_of(entry, "required") ?? false
+    let custom = cn.client.apis.flag_of(entry, "custom") ?? false
+    let kind = cn.client.apis.text_of(entry, "type") ?? ""
+    match kind {
+        "string" => .Some(.Text {
+            required,
+            placeholder: said(entry, "placeholder"),
+            fallback: cn.client.apis.text_of(entry, "default"),
+            format: cn.client.apis.text_of(entry, "format"),
+            min_length: cn.client.apis.num_of(entry, "minLength"),
+            max_length: cn.client.apis.num_of(entry, "maxLength"),
+            options: options(entry),
+            custom,
+        }),
+        "number" | "integer" => .Some(.Number {
+            integer: kind == "integer",
+            required,
+            fallback: finite(entry, "default"),
+            min: finite(entry, "minimum"),
+            max: finite(entry, "maximum"),
+        }),
+        "boolean" => .Some(.Boolean { required, fallback: cn.client.apis.flag_of(entry, "default") }),
+        "multiselect" => {
+            let fallback: Option<Vec<str>> = if entry.get_view("default") is .Some(list) && list.is_array() {
+                let items: Vec<str> = []
+                for item in each(entry, "default", list.len()) { if item.as_str() is .Some(s) { items.push(s) } }
+                .Some(items)
+            } else {
+                .None
+            }
+            .Some(.Multiselect {
+                required,
+                fallback,
+                min_items: cn.client.apis.num_of(entry, "minItems"),
+                max_items: cn.client.apis.num_of(entry, "maxItems"),
+                options: options(entry),
+                custom,
+            })
+        }
+        "external" => {
+            let url = cn.client.apis.text_of(entry, "url")?
+            if is_http_url(url) { .Some(.External { url }) } else { .None }
+        }
+        _ => .None,
+    }
+}
+
+/// The fields of the form under `key`; a field of an unknown type is left out.
+pub fn form_fields(v: std.json.Value, key: str) -> Vec<FormField> {
+    let out: Vec<FormField> = []
+    for entry in each(v, key, 64) {
+        let .Some(name) = label(entry, "key") else { continue }
+        let when: Vec<FieldCondition> = []
+        for cond in each(entry, "when", MAX_ITEMS) {
+            let .Some(on) = label(cond, "key") else { continue }
+            let op = cn.client.apis.text_of(cond, "op") ?? ""
+            if op != "eq" && op != "neq" { continue }
+            when.push(FieldCondition { key: on, equal: op == "eq", value: cn.client.value.copy_of(cond, "value") })
+        }
+        let .Some(kind) = kind_of(entry) else { continue }
+        out.push(FormField {
+            title: label(entry, "title") ?? label(entry, "label") ?? name.clone(),
+            key: name,
+            description: said(entry, "description"),
+            hidden: cn.client.apis.flag_of(entry, "hidden") ?? false,
+            when,
+            kind,
+        })
+    }
+    out
+}
+
+fn fallback_of(kind: FieldKind) -> Option<std.json.Value> {
+    match kind {
+        .Text { fallback, .. } => if fallback is .Some(s) { .Some(cn.client.value.string(s)) } else { .None },
+        .Number { fallback, integer, .. } => {
+            if fallback is .Some(n) && n.is_finite() {
+                .Some(if integer { std.json.Value.from_i64(n.to_i64()) } else { std.json.Value.from_f64(n) })
+            } else {
+                .None
+            }
+        }
+        .Boolean { fallback, .. } => if fallback is .Some(b) { .Some(.Bool { value: b }) } else { .None },
+        .Multiselect { fallback, .. } => {
+            if fallback is .Some(list) {
+                let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+                for s in list { items.push(cn.client.value.string(s)) }
+                .Some(.List { items })
+            } else {
+                .None
+            }
+        }
+        .External { .. } => .None,
+    }
+}
+
+pub fn initial_form_answers(fields: [FormField]) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = []
+    for field in fields {
+        if fallback_of(field.kind) is .Some(value) { out.insert(field.key.clone(), value.clone()) }
+    }
+    out
+}
+
+fn equal(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.as_f64() is .Some(x) && b.as_f64() is .Some(y) { x == y } else { a.encode() == b.encode() }
+}
+
+pub fn is_field_active(field: FormField, values: Map<str, std.json.Value>) -> bool {
+    if field.kind is .External { .. } { return true }
+    for cond in field.when {
+        let .Some(current) = values.get_view(cond.key) else { return false }
+        let found = false
+        if current.is_array() {
+            let target = if cond.value.as_str() is .Some(s) { s } else { cond.value.encode() }
+            for i in 0..current.len() {
+                if current.at_view(i) is .Some(item) && item.as_str() == .Some(target.clone()) { found = true }
+            }
+        } else {
+            found = equal(current, cond.value)
+        }
+        if found != cond.equal { return false }
+    }
+    true
+}
+
+pub fn is_field_visible(field: FormField, values: Map<str, std.json.Value>) -> bool {
+    (field.kind is .External { .. } || !field.hidden) && is_field_active(field, values)
+}
+
+fn listed(options: Vec<FieldOption>, value: str) -> bool { options.any { o => o.value == value } }
+
+fn bounded<T: std.Ord + std.Copy>(n: T, min: Option<T>, max: Option<T>) -> bool {
+    !(min is .Some(lo) && n < lo) && !(max is .Some(hi) && n > hi)
+}
+
+/// Whether the answer to a field lets the form be sent. `pattern` is left to the server.
+pub fn is_field_complete(field: FormField, values: Map<str, std.json.Value>) -> bool {
+    if !is_field_visible(field, values) || field.kind is .External { .. } { return true }
+    let found = values.get_view(field.key)
+    let .Some(value) = found else {
+        return match field.kind {
+            .Text { required, .. } | .Number { required, .. } | .Boolean { required, .. } | .Multiselect { required, .. } => !required,
+            .External { .. } => true,
+        }
+    }
+    match field.kind {
+        .External { .. } => true,
+        .Boolean { .. } => value.as_bool().is_some(),
+        .Text { required, format, min_length, max_length, options, custom, .. } => {
+            let .Some(s) = value.as_str() else { return false }
+            if required && s.trim().is_empty() { return false }
+            let len = 0u64
+            for _ in s.chars() { len += 1 }
+            if !bounded(len, min_length, max_length) { return false }
+            if format is .Some(f) && !matches_format(s, f) { return false }
+            options.is_empty() || custom || listed(options, s)
+        }
+        .Number { integer, min, max, .. } => {
+            let .Some(n) = value.as_f64() else { return false }
+            if !n.is_finite() || integer && n != std.f64.trunc(n) { return false }
+            !(min is .Some(lo) && n < lo) && !(max is .Some(hi) && n > hi)
+        }
+        .Multiselect { required, min_items, max_items, options, custom, .. } => {
+            if !value.is_array() { return false }
+            let count = value.len()
+            if required && count == 0 || !bounded(count, min_items, max_items) { return false }
+            for i in 0..count {
+                let .Some(item) = value.at_view(i) else { return false }
+                let .Some(s) = item.as_str() else { return false }
+                if !custom && !listed(options, s) { return false }
+            }
+            true
+        }
+    }
+}
+
+/// The answer object; `.None` when the method has no form. Hidden fields send their default.
+pub fn build_form_answer(fields: [FormField], values: Map<str, std.json.Value>) -> Option<std.json.Value> {
+    if fields.is_empty() { return .None }
+    let out = std.json.object()
+    for field in fields {
+        if field.kind is .External { .. } || !is_field_active(field, values) { continue }
+        if values.get_view(field.key) is .Some(value) {
+            out.push(field.key.clone(), value.to_owned())
+        } else if field.hidden && fallback_of(field.kind) is .Some(value) {
+            out.push(field.key.clone(), value.clone())
+        }
+    }
+    .Some(out.finish())
+}
+
+fn digits(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    !text.is_empty()
+}
+
+fn calendar_date(text: str) -> bool {
+    if text.len() != 10 || text.byte(4) != '-' || text.byte(7) != '-' { return false }
+    let parsed = try std.time.parse_date(text)
+    parsed is .Ok(_)
+}
+
+/// `HH:MM` (or `HH:MM:SS`, with a fraction) within the day.
+fn clock(text: str) -> bool {
+    let parts = text.split(".")
+    let fraction = parts.len() > 1
+    if parts.len() > 2 || fraction && !digits(parts[1].clone()) { return false }
+    let hms = parts[0].clone()
+    let short = hms.len() == 5 && !fraction
+    if !short && hms.len() != 8 { return false }
+    for i in 0..hms.len() {
+        let c = hms.byte(i)
+        if i == 2 || i == 5 { if c != ':' { return false } }
+        else if !std.text.is_ascii_digit(c) { return false }
+    }
+    two(hms, 0) <= 23 && two(hms, 3) <= 59 && (short || two(hms, 6) <= 59)
+}
+
+fn two(text: str, at: u64) -> u8 {
+    let tens: u8 = text.byte(at) - '0'
+    let ones: u8 = text.byte(at + 1) - '0'
+    tens * 10 + ones
+}
+
+/// A date, `T`, a time and an optional `Z` or `+HH:MM`.
+fn date_time(text: str) -> bool {
+    if text.len() < 16 || text.byte(10) != 'T' || !text.is_char_boundary(10) || !calendar_date(text[..10].clone()) { return false }
+    let rest = text[11..].clone()
+    if rest.ends_with("Z") { return clock(rest[..rest.len() - 1].clone()) }
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c != '+' && c != '-' { continue }
+        let zone = rest[i + 1..].clone()
+        if zone.len() != 5 || zone.byte(2) != ':' || !digits(zone[..2].clone()) || !digits(zone[3..].clone())
+            || two(zone, 0) > 23 || two(zone, 3) > 59 {
+            return false
+        }
+        return clock(rest[..i].clone())
+    }
+    clock(rest)
+}
+
+fn matches_format(value: str, format: str) -> bool {
+    match format {
+        "uri" => {
+            let parsed = try std.url.parse(value)
+            parsed is .Ok(_)
+        }
+        "email" => {
+            let parts = value.split("@")
+            if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+            for c in value.chars() {
+                let code: u32 = c
+                if code == 32 || (code >= 9 && code <= 13) || code == 133 || code == 160 || code == 12288 { return false }
+            }
+            true
+        }
+        "date" => calendar_date(value),
+        "date-time" => date_time(value),
+        _ => true,
+    }
+}

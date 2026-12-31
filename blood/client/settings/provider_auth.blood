@@ -1,0 +1,332 @@
+/// The providers of a Location as Settings offers them: their sign-in methods, connections and
+/// saved accounts.
+namespace cn.client.settings.provider_auth
+
+const MAX_ITEMS: u64 = 2048
+const MAX_LABEL: u64 = 256
+const MAX_ERROR_LEN: u64 = 512
+
+@derive(Eq, Show)
+pub enum AuthError {
+    /// This server or OpenCode has no such route.
+    Unsupported
+    Message { text: str }
+    Failed
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProviderSource { Api, Env, Config, Custom, Unknown }
+
+pub fn ProviderSource.i18n_key(s: ProviderSource) -> str {
+    let name = match s {
+        .Api => "api",
+        .Env => "env",
+        .Config => "config",
+        .Custom => "custom",
+        .Unknown => "unknown",
+    }
+    "settings.providers.source.$name"
+}
+
+@derive(Eq)
+pub enum Connection {
+    Credential { id: str, label: str, method: str, needs_auth: Option<str> }
+    Env { name: str, needs_auth: Option<str> }
+}
+
+pub fn Connection.identity_key(c: Connection) -> str {
+    match c { .Credential { id, .. } => "credential:$id", .Env { name, .. } => "env:$name" }
+}
+
+pub fn Connection.credential_id(c: Connection) -> Option<str> {
+    match c { .Credential { id, .. } => .Some(id.clone()), .Env { .. } => .None }
+}
+
+pub struct AccountSelection {
+    pub supported: bool = false
+    pub enabled: bool = false
+    pub logins: Map<str, str> = []
+}
+
+pub struct ProviderModel { pub id: str, pub name: str, pub provider_id: str }
+
+pub struct ListedProvider {
+    pub id: str
+    pub name: str
+    pub models: Vec<ProviderModel> = []
+    pub source: ProviderSource
+    pub methods: Vec<AuthMethod> = []
+    pub connections: Vec<Connection> = []
+    pub account_selection: AccountSelection = AccountSelection {}
+}
+
+pub fn ListedProvider.model_count(p: ListedProvider) -> u64 { p.models.len() }
+pub fn ListedProvider.can_connect(p: ListedProvider) -> bool { !p.methods.is_empty() }
+pub fn ListedProvider.is_configured(p: ListedProvider) -> bool { p.source != .Unknown }
+pub fn ListedProvider.is_configurable(p: ListedProvider) -> bool { p.source == .Unknown && p.can_connect() }
+
+pub fn ListedProvider.active_connection(p: ListedProvider) -> Option<view Connection> { p.connections.get_view(0) }
+
+pub fn ListedProvider.credential_count(p: ListedProvider) -> u64 {
+    let count = 0u64
+    for c in p.connections { if c is .Credential { .. } { count += 1 } }
+    count
+}
+
+/// A credential still labelled `default` shows its login.
+pub fn ListedProvider.connection_label(p: ListedProvider, c: Connection) -> str {
+    match c {
+        .Credential { id, label, .. } => {
+            if label == "default" && p.account_selection.logins.get_view(id) is .Some(login) { return login.to_owned() }
+            label.clone()
+        }
+        .Env { name, .. } => name.clone(),
+    }
+}
+
+pub fn ListedProvider.method_summary_key(p: ListedProvider) -> str {
+    if p.methods.is_empty() { return p.source.i18n_key() }
+    let key = false
+    let oauth = false
+    let command = false
+    for m in p.methods {
+        match m {
+            .Key { .. } | .External { .. } => key = true,
+            .OAuth { .. } => oauth = true,
+            .Command { .. } => command = true,
+        }
+    }
+    let kinds = [key, oauth, command]
+    let count = 0u64
+    for k in kinds { if k { count += 1 } }
+    let name = if count > 1 { "mixed" } else if oauth { "oauth" } else if command { "command" } else { "api" }
+    "settings.providers.method.$name"
+}
+
+pub struct CatalogSnapshot { pub directory: str, pub providers: Vec<ListedProvider> }
+
+fn valid_segment(value: str) -> bool {
+    !value.is_empty() && value != "." && value != ".." && value.len() <= 256 && !value.contains("/")
+        && !value.contains("\\") && !value.contains("?") && !value.contains("#") && !cn.client.apis.has_control(value)
+}
+
+fn chars_within(text: str, max: u64) -> bool {
+    let count = 0u64
+    for _ in text.chars() {
+        count += 1
+        if count > max { return false }
+    }
+    true
+}
+
+fn clean_text(text: str) -> Option<str> {
+    if text.is_empty() || !chars_within(text, MAX_LABEL) || cn.client.apis.has_control(text) { .None } else { .Some(text.clone()) }
+}
+
+fn label(v: std.json.Value, key: str) -> Option<str> { clean_text(cn.client.apis.text_of(v, key)?) }
+
+fn token(v: std.json.Value, key: str) -> Option<str> {
+    let text = cn.client.apis.text_of(v, key)?
+    if valid_segment(text) { .Some(text) } else { .None }
+}
+
+/// Text to show: control characters dropped except newlines, clipped and trimmed.
+fn sanitize(text: str) -> Option<str> {
+    let out = ""
+    let count = 0u64
+    for c in text.chars() {
+        let code: u32 = c
+        if code != 10 && (code < 32 || (code >= 127 && code < 160)) { continue }
+        if count == MAX_ERROR_LEN { break }
+        std.text.push_char(mut out, c)
+        count += 1
+    }
+    let trimmed = out.trim().clone()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+fn said(v: std.json.Value, key: str) -> Option<str> { sanitize(cn.client.apis.text_of(v, key)?) }
+
+fn each(v: std.json.Value, key: str, limit: u64) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(list) = v.get_view(key) else { return out }
+    if !list.is_array() { return out }
+    for i in 0..std.num.min<u64>(list.len(), limit) {
+        if list.at_view(i) is .Some(row) { out.push(row.to_owned()) }
+    }
+    out
+}
+
+/// The account choice of an integration; `.None` when the answer doesn't say.
+pub fn parse_account_selection(v: std.json.Value) -> Option<AccountSelection> {
+    let supported = cn.client.apis.flag_of(v, "supported")?
+    let enabled = cn.client.apis.flag_of(v, "enabled")?
+    let logins: Map<str, str> = []
+    if v.get_view("logins") is .Some(.Object { keys, values }) {
+        for i in 0..std.num.min<u64>(keys.len(), MAX_ITEMS) {
+            if valid_segment(keys[i]) && cn.client.settings.providers.email(values[i]) is .Some(mail) {
+                logins.insert(keys[i].clone(), mail)
+            }
+        }
+    }
+    .Some(AccountSelection { supported, enabled, logins })
+}
+
+fn connections(integration: std.json.Value) -> Vec<Connection> {
+    let out: Vec<Connection> = []
+    for entry in each(integration, "connections", MAX_ITEMS) {
+        let needs_auth: Option<str> = if cn.client.str_at(entry, "status.status") == .Some("needs_auth") {
+            if entry.get_view("status") is .Some(status) { said(status, "message") } else { .None }
+        } else {
+            .None
+        }
+        match cn.client.apis.text_of(entry, "type") ?? "" {
+            "credential" => {
+                // An invalid first account must never promote a secondary one.
+                let .Some(name) = label(entry, "label") else {
+                    if out.is_empty() { return out }
+                    continue
+                }
+                out.push(.Credential {
+                    id: token(entry, "id") ?? "",
+                    label: name,
+                    method: cn.client.apis.text_of(entry, "method") ?? "key",
+                    needs_auth,
+                })
+            }
+            "env" => {
+                let .Some(name) = label(entry, "name") else {
+                    if out.is_empty() { return out }
+                    continue
+                }
+                out.push(.Env { name, needs_auth })
+            }
+            _ => if out.is_empty() { break },
+        }
+    }
+    out
+}
+
+fn methods(integration: std.json.Value) -> Vec<AuthMethod> {
+    let out: Vec<AuthMethod> = []
+    for entry in each(integration, "methods", 64) {
+        let kind = cn.client.apis.text_of(entry, "type") ?? ""
+        if kind == "key" {
+            out.push(.Key { label: label(entry, "label"), form: form_fields(entry, "form") })
+            continue
+        }
+        let .Some(id) = token(entry, "id") else { continue }
+        let name = label(entry, "label") ?? ""
+        if kind == "oauth" {
+            out.push(.OAuth { id, label: name, form: form_fields(entry, "form") })
+        } else if kind == "external" {
+            out.push(.External { id, label: name, form: form_fields(entry, "form") })
+        } else if kind == "command" {
+            let command: Vec<str> = []
+            for part in each(entry, "command", MAX_ITEMS) {
+                if part.as_str() is .Some(text) && sanitize(text) is .Some(clean) { command.push(clean) }
+            }
+            out.push(.Command { id, label: name, command })
+        }
+    }
+    out
+}
+
+fn add_model(mut models: Map<str, Vec<ProviderModel>>, row: std.json.Value) {
+    let .Some(provider) = cn.client.apis.text_of(row, "providerID") else { return () }
+    let .Some(id) = label(row, "id") else { return () }
+    let name = label(row, "name") ?? id.clone()
+    models.push_entry(provider.clone(), ProviderModel { id, name, provider_id: provider })
+}
+
+fn models_of(models: Map<str, Vec<ProviderModel>>, provider: str) -> Vec<ProviderModel> {
+    let out: Vec<ProviderModel> = []
+    if models.get_view(provider) is .Some(list) {
+        for m in list { out.push(ProviderModel { id: m.id.clone(), name: m.name.clone(), provider_id: m.provider_id.clone() }) }
+    }
+    out
+}
+
+/// Joins the answers of `integration`, `provider`, `model` and `websearch/provider`: every
+/// integration, then providers without one, then models without a provider. Search-only rows stay out.
+pub fn parse_catalog(integrations: std.json.Value, providers: std.json.Value, models: std.json.Value, search: std.json.Value)
+    -> Vec<ListedProvider> fails { AuthError }
+{
+    if !integrations.is_array() || integrations.len() > MAX_ITEMS || !providers.is_array() || providers.len() > MAX_ITEMS
+        || !models.is_array() || !search.is_array() {
+        fail .Failed
+    }
+    let searching: Set<str> = []
+    for i in 0..search.len() {
+        if search.at_view(i) is .Some(row) && cn.client.apis.text_of(row, "id") is .Some(id) { let _ = searching.insert(id) }
+    }
+    let by_provider: Map<str, Vec<ProviderModel>> = []
+    for i in 0..models.len() {
+        if models.at_view(i) is .Some(row) { add_model(mut by_provider, row) }
+    }
+    let of_integration: Map<str, Vec<str>> = []
+    for i in 0..providers.len() {
+        let .Some(row) = providers.at_view(i) else { continue }
+        let .Some(id) = label(row, "id") else { continue }
+        let key = label(row, "integrationID") ?? id.clone()
+        of_integration.push_entry(key, id)
+    }
+    let matched: Set<str> = []
+    let listed_ids: Set<str> = []
+    let rows: Vec<ListedProvider> = []
+    for i in 0..integrations.len() {
+        let .Some(integration) = integrations.at_view(i) else { continue }
+        let .Some(id) = label(integration, "id") else { continue }
+        let owned: Vec<ProviderModel> = []
+        let entry = false
+        if of_integration.get_view(id) is .Some(ids) {
+            entry = !ids.is_empty()
+            for provider in ids {
+                let _ = matched.insert(provider.clone())
+                owned.append_move(models_of(by_provider, provider))
+            }
+        }
+        let saved = connections(integration)
+        let credential = saved.any { c => c is .Credential { .. } }
+        let environment = saved.any { c => c is .Env { .. } }
+        let source: ProviderSource = if credential {
+            .Api
+        } else if environment {
+            .Env
+        } else if entry {
+            .Config
+        } else {
+            .Unknown
+        }
+        if searching.contains(id) && owned.is_empty() { continue }
+        let _ = listed_ids.insert(id.clone())
+        rows.push(ListedProvider {
+            name: label(integration, "name") ?? id.clone(),
+            id,
+            models: owned,
+            source,
+            methods: methods(integration),
+            connections: saved,
+        })
+    }
+    for i in 0..providers.len() {
+        let .Some(row) = providers.at_view(i) else { continue }
+        let .Some(id) = label(row, "id") else { continue }
+        if matched.contains(id) || listed_ids.contains(id) { continue }
+        let owned = models_of(by_provider, id)
+        if searching.contains(id) && owned.is_empty() { continue }
+        let _ = listed_ids.insert(id.clone())
+        rows.push(ListedProvider { name: label(row, "name") ?? id.clone(), id, models: owned, source: .Custom })
+    }
+    for provider in by_provider.keys_view() {
+        if matched.contains(provider) || listed_ids.contains(provider) { continue }
+        let .Some(id) = clean_text(provider) else { continue }
+        let _ = listed_ids.insert(id.clone())
+        rows.push(ListedProvider { name: id.clone(), id, models: models_of(by_provider, provider), source: .Unknown })
+    }
+    rows.sort_by { a, b =>
+        let by_name = std.text.lower(a.name).cmp(std.text.lower(b.name))
+        if by_name == .Equal { std.text.lower(a.id).cmp(std.text.lower(b.id)) } else { by_name }
+    }
+    rows
+}

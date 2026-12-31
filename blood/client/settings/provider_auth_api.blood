@@ -1,0 +1,354 @@
+/// The catalog, the sign-in flows and the saved accounts over the workspace's OpenCode. A closed
+/// dialog cancels the task that waits here.
+namespace cn.client.settings.provider_auth
+
+const LOCATION_HEADER: str = "x-codenomad-location"
+
+pub enum OAuthMode { Auto, Code }
+
+pub struct OAuthAttempt { pub attempt_id: str, pub url: str, pub instructions: str, pub mode: OAuthMode }
+
+@derive(Eq, Show)
+pub enum AttemptPoll {
+    Pending { message: Option<str> }
+    Complete
+    Failed { message: Option<str> }
+    Expired
+}
+
+fn send(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { AuthError } {
+    cn.client.Api.send(b, r) catch { _ => fail AuthError.Failed }
+}
+
+fn body_of(reply: cn.client.Reply) -> std.json.Value fails { AuthError } {
+    reply.json() catch { _ => fail AuthError.Failed }
+}
+
+fn refused(reply: cn.client.Reply) -> AuthError {
+    if (try std.json.Value.parse_bytes(reply.body)) is .Ok(body) { return classify(reply.status, .Some(body.clone())) }
+    classify(reply.status, .None)
+}
+
+/// What a refusal means: a missing route, the server's words, or nothing usable.
+fn classify(status: u16, body: Option<std.json.Value>) -> AuthError {
+    if status == 405 || status == 501 { return .Unsupported }
+    if body is .Some(v) {
+        if status == 404 && v is .Object { keys, .. } && keys.len() == 1
+            && cn.client.str_at(v, "error") is .Some(text) && std.text.eq_ignore_ascii_case(text.to_owned(), "not found") {
+            return .Unsupported
+        }
+        for path in ["data.message", "error.data.message", "error.message", "message", "error"] {
+            let .Some(found) = cn.client.str_at(v, path) else { continue }
+            let .Some(text) = sanitize(found.to_owned()) else { break }
+            if status == 404 && text.starts_with("Route ") && text.ends_with(" not found") { return .Unsupported }
+            return .Message(text)
+        }
+    }
+    if status == 404 { .Unsupported } else { .Failed }
+}
+
+fn accepted(b: cn.client.Backend, r: cn.client.Request) needs { cn.client.Api } fails { AuthError } {
+    let reply = send(b, r)?
+    if reply.status != 200 && reply.status != 204 { fail refused(reply) }
+}
+
+fn answered(b: cn.client.Backend, r: cn.client.Request) -> std.json.Value needs { cn.client.Api } fails { AuthError } {
+    let reply = send(b, r)?
+    if !reply.is_ok() { fail refused(reply) }
+    body_of(reply)?
+}
+
+/// `workspaces/<id>/instance/api/<segments>`.
+fn route(workspace: str, segments: [str]) -> str fails { AuthError } {
+    if !cn.client.apis.valid_id(workspace) { fail .Failed }
+    let out = "workspaces/$workspace/instance/api"
+    for segment in segments {
+        if !valid_segment(segment) { fail .Failed }
+        out.push("/")
+        std.url.encode_component(mut out, segment)
+    }
+    out
+}
+
+fn located(move r: cn.client.Request, directory: str) -> cn.client.Request { r.query("location[directory]", directory) }
+
+fn headed(move r: cn.client.Request, directory: str) -> cn.client.Request {
+    r.header(LOCATION_HEADER, cn.client.settings.providers.encode_location_header(directory))
+}
+
+fn verify_location(v: std.json.Value, expected: str) fails { AuthError } {
+    let .Some(directory) = cn.client.settings.providers.location_of(v) else { fail .Failed }
+    if !cn.client.apis.same_path(directory, expected) { fail .Failed }
+}
+
+fn body_with(pairs: [(str, str)], answer: Option<std.json.Value>) -> str {
+    let body = std.json.object()
+    for pair in pairs { body.push(pair.0.clone(), cn.client.value.string(pair.1)) }
+    if answer is .Some(v) { body.push("answer", v.clone()) }
+    body.finish().encode()
+}
+
+pub fn connect_key(b: cn.client.Backend, workspace: str, directory: str, integration: str, key: str,
+    answer: Option<std.json.Value>) needs { cn.client.Api } fails { AuthError }
+{
+    let r = cn.client.post(route(workspace, ["integration", integration.clone(), "connect", "key"])?)
+    accepted(b, located(r, directory).json(body_with([("key", key.clone())], answer)))?
+}
+
+pub fn connect_external(b: cn.client.Backend, workspace: str, directory: str, integration: str, method: str,
+    answer: Option<std.json.Value>) needs { cn.client.Api } fails { AuthError }
+{
+    let r = cn.client.post(route(workspace, ["integration", integration.clone(), "connect", "external"])?)
+    accepted(b, located(r, directory).json(body_with([("methodID", method.clone())], answer)))?
+}
+
+pub fn oauth_connect(b: cn.client.Backend, workspace: str, directory: str, integration: str, method: str,
+    answer: Option<std.json.Value>) -> OAuthAttempt needs { cn.client.Api } fails { AuthError }
+{
+    let r = cn.client.post(route(workspace, ["integration", integration.clone(), "connect", "oauth"])?)
+    let value = answered(b, located(r, directory).json(body_with([("methodID", method.clone())], answer)))?
+    verify_location(value, directory)?
+    let data = cn.client.value.copy_of(value, "data")
+    let .Some(attempt_id) = token(data, "attemptID") else { fail .Failed }
+    let mode: OAuthMode = match cn.client.apis.text_of(data, "mode") ?? "" {
+        "code" => .Code,
+        "auto" => .Auto,
+        _ => {
+            oauth_cancel(b, workspace, directory, integration, attempt_id)
+            fail .Failed
+        }
+    }
+    OAuthAttempt {
+        url: cn.client.value.text(data, "url").trim().clone(),
+        instructions: said(data, "instructions") ?? "",
+        attempt_id,
+        mode,
+    }
+}
+
+fn poll(b: cn.client.Backend, flow: str, workspace: str, directory: str, integration: str, attempt: str) -> AttemptPoll
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    let path = route(workspace, ["integration", integration.clone(), "connect", flow.clone(), attempt.clone()])?
+    let value = answered(b, located(cn.client.get(path), directory))?
+    verify_location(value, directory)?
+    let data = cn.client.value.copy_of(value, "data")
+    match cn.client.apis.text_of(data, "status") ?? "" {
+        "pending" => .Pending(said(data, "message")),
+        "complete" => .Complete,
+        "failed" => .Failed(said(data, "message")),
+        "expired" => .Expired,
+        _ => fail .Failed,
+    }
+}
+
+pub fn oauth_status(b: cn.client.Backend, workspace: str, directory: str, integration: str, attempt: str) -> AttemptPoll
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    poll(b, "oauth", workspace, directory, integration, attempt)?
+}
+
+pub fn command_status(b: cn.client.Backend, workspace: str, directory: str, integration: str, attempt: str) -> AttemptPoll
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    poll(b, "command", workspace, directory, integration, attempt)?
+}
+
+pub fn oauth_complete(b: cn.client.Backend, workspace: str, directory: str, integration: str, attempt: str, code: str)
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    let r = cn.client.post(route(workspace, ["integration", integration.clone(), "connect", "oauth", attempt.clone(), "complete"])?)
+    accepted(b, located(r, directory).json(body_with([("code", code.clone())], .None)))?
+}
+
+/// Best effort: a failed cancel leaves the attempt to expire.
+fn cancel(b: cn.client.Backend, flow: str, workspace: str, directory: str, integration: str, attempt: str)
+    needs { cn.client.Api }
+{
+    let done = try {
+        let path = route(workspace, ["integration", integration.clone(), "connect", flow.clone(), attempt.clone()])?
+        let _ = send(b, located(cn.client.delete(path), directory))?
+    }
+    let _ = done
+}
+
+pub fn oauth_cancel(b: cn.client.Backend, workspace: str, directory: str, integration: str, attempt: str)
+    needs { cn.client.Api }
+{
+    cancel(b, "oauth", workspace, directory, integration, attempt)
+}
+
+pub fn command_cancel(b: cn.client.Backend, workspace: str, directory: str, integration: str, attempt: str)
+    needs { cn.client.Api }
+{
+    cancel(b, "command", workspace, directory, integration, attempt)
+}
+
+pub fn command_connect(b: cn.client.Backend, workspace: str, directory: str, integration: str, method: str) -> str
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    let r = cn.client.post(route(workspace, ["integration", integration.clone(), "connect", "command"])?)
+    let value = answered(b, located(r, directory).json(body_with([("methodID", method.clone())], .None)))?
+    verify_location(value, directory)?
+    let data = cn.client.value.copy_of(value, "data")
+    let .Some(attempt) = token(data, "attemptID") else { fail .Failed }
+    attempt
+}
+
+pub fn activate_credential(b: cn.client.Backend, workspace: str, directory: str, credential: str)
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    let r = cn.client.post(route(workspace, ["credential", credential.clone(), "activate"])?)
+    accepted(b, headed(r, directory))?
+}
+
+pub fn credential_label(text: str) -> Option<str> {
+    let trimmed = text.trim().clone()
+    if trimmed.is_empty() || !cn.client.within_utf16_units(trimmed, MAX_LABEL) || cn.client.apis.has_control(trimmed) {
+        return .None
+    }
+    .Some(trimmed)
+}
+
+pub fn rename_credential(b: cn.client.Backend, workspace: str, directory: str, credential: str, name: str)
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    let .Some(trimmed) = credential_label(name) else { fail .Failed }
+    let r = cn.client.patch(route(workspace, ["credential", credential.clone()])?)
+    accepted(b, headed(r, directory).json(body_with([("label", trimmed)], .None)))?
+}
+
+pub fn remove_credential(b: cn.client.Backend, workspace: str, directory: str, credential: str)
+    needs { cn.client.Api }
+    fails { AuthError }
+{
+    let r = cn.client.delete(route(workspace, ["credential", credential.clone()])?)
+    accepted(b, headed(r, directory))?
+}
+
+fn accounts_route(workspace: str, integration: str) -> str fails { AuthError } {
+    if !cn.client.apis.valid_id(workspace) || !valid_segment(integration) { fail .Failed }
+    let out = "api/workspaces/$workspace/provider-accounts/"
+    std.url.encode_component(mut out, integration)
+    out
+}
+
+pub fn set_account_auto_select(b: cn.client.Backend, workspace: str, directory: str, integration: str, enabled: bool)
+    -> AccountSelection needs { cn.client.Api } fails { AuthError }
+{
+    let body = std.json.object()
+    body.push("directory", cn.client.value.string(directory))
+    body.push("enabled", .Bool { value: enabled })
+    let r = cn.client.put(accounts_route(workspace, integration)?).json(body.finish().encode())
+    let value = answered(b, r)?
+    let .Some(selection) = parse_account_selection(value) else { fail .Failed }
+    selection
+}
+
+/// An integration's saved accounts; nothing when it can't say.
+fn selection_of(b: cn.client.Backend, workspace: str, integration: str, directory: str) -> Option<AccountSelection>
+    needs { cn.client.Api }
+{
+    let found = try {
+        let r = cn.client.get(accounts_route(workspace, integration)?).query("directory", directory)
+        answered(b, r)?
+    }
+    let .Ok(value) = found else { return .None }
+    parse_account_selection(value)
+}
+
+fn accounts_available(b: cn.client.Backend) -> bool needs { cn.client.Api } {
+    let found = try { answered(b, cn.client.get("api/meta"))? }
+    let .Ok(meta) = found else { return false }
+    each(meta, "capabilities", MAX_ITEMS).any { c => c.as_str() == .Some("integrations") }
+}
+
+/// Only a `default` label or a second account is worth a lookup.
+fn needs_selection(row: ListedProvider) -> bool {
+    let count = 0u64
+    let unnamed = false
+    for c in row.connections {
+        if c is .Credential { id, label, .. } && !id.is_empty() {
+            count += 1
+            if label == "default" { unnamed = true }
+        }
+    }
+    unnamed || count > 1
+}
+
+/// The catalog of one Location (the session's folder, or the instance's own), whose four answers
+/// must all name it, with the saved accounts of the providers that need them.
+pub fn load_catalog(b: cn.client.Backend, workspace: str, session: Option<str>) -> CatalogSnapshot
+    needs { cn.client.Api, std.tasks.Tasks }
+    fails { AuthError }
+{
+    if !cn.client.apis.valid_id(workspace) { fail .Failed }
+    let location: Option<str> = .None
+    if session is .Some(id) {
+        location = .Some(cn.client.settings.memory.session_folder(b, workspace, id) catch { _ => fail AuthError.Failed })
+    }
+    let (integrations, providers, models, search) = all {
+        load(b, workspace, "integration", location),
+        load(b, workspace, "provider", location),
+        load(b, workspace, "model", location),
+        load(b, workspace, "websearch/provider", location),
+    }
+    let integrations = unwrap(integrations)?
+    let providers = unwrap(providers)?
+    let models = unwrap(models)?
+    let search = unwrap(search)?
+    let .Some(received) = cn.client.settings.providers.location_of(integrations) else { fail .Failed }
+    for other in [cn.client.settings.providers.location_of(providers), cn.client.settings.providers.location_of(models),
+        cn.client.settings.providers.location_of(search)] {
+        if other != .Some(received.clone()) { fail .Failed }
+    }
+    if location is .Some(asked) && !cn.client.apis.same_path(asked, received) { fail .Failed }
+    let rows = parse_catalog(cn.client.value.copy_of(integrations, "data"), cn.client.value.copy_of(providers, "data"),
+        cn.client.value.copy_of(models, "data"), cn.client.value.copy_of(search, "data"))?
+    let pending: Vec<u64> = []
+    for i in 0..rows.len() { if needs_selection(rows[i]) { pending.push(i) } }
+    if !pending.is_empty() && accounts_available(b) {
+        look_up(b, workspace, received, mut rows, pending)
+    }
+    CatalogSnapshot { directory: received, providers: rows }
+}
+
+fn load(b: cn.client.Backend, workspace: str, kind: str, location: Option<str>) -> std.Result<std.json.Value, AuthError>
+    needs { cn.client.Api }
+{
+    let r = cn.client.get("workspaces/$workspace/instance/api/$kind")
+    if location is .Some(directory) { r = located(r, directory) }
+    try {
+        let reply = send(b, r)?
+        if !reply.is_ok() { fail if reply.status == 403 { AuthError.Unsupported } else { refused(reply) } }
+        body_of(reply)?
+    }
+}
+
+fn unwrap(move answer: std.Result<std.json.Value, AuthError>) -> std.json.Value fails { AuthError } {
+    match move answer { .Ok(v) => v, .Err(e) => fail e }
+}
+
+/// The account lookups, `ACCOUNT_LOOKUP_CONCURRENCY` at a time; a failed one leaves its row as is.
+fn look_up(b: cn.client.Backend, workspace: str, directory: str, mut rows: Vec<ListedProvider>, pending: Vec<u64>)
+    needs { cn.client.Api, std.tasks.Tasks }
+{
+    let names: Vec<str> = [rows[i].id.clone() for i in pending]
+    let found = std.tasks.all_n<Option<AccountSelection>, std.tasks.NoError>(
+        names.len(), cn.client.settings.providers.ACCOUNT_LOOKUP_CONCURRENCY,
+        { i => .Ok(selection_of(b, workspace, names[i], directory)) },
+    )
+    let .Ok(selections) = move found else { return () }
+    let at = 0u64
+    for selection in move selections {
+        if selection is .Some(value) { rows[pending[at]].account_selection = value }
+        at += 1
+    }
+}

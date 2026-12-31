@@ -1,0 +1,1 @@
+- Provider accounts: `api/meta` is read at each catalog load to know the server's capabilities, because `Api` keeps no attested identity yet; an attestation in `cn.client` would remove the request.
