@@ -24,7 +24,7 @@ test "a picker opens its list, a choice is saved, and leaving the section ends a
 
     let mode = cn.app.testing.page(.Voice, "voice").child("playback").child("mode-row").child("control").child("controls").child("mode")
     r.click(mode)
-    r.click(cn.app.testing.popup(0, "settings").child("voice").child("menu").child("lines").index(1))
+    r.click(cn.app.testing.popup(0, "settings").child("voice").child("menu").child("lines").index(1).child("item"))
     assert saved(r) == [r#"{"speech":{"playbackMode":"buffered"}}"#]
 
     tell(mut r, .TestInput)
