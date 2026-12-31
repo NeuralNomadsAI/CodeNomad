@@ -34,12 +34,13 @@ pub struct State {
     pub form: Option<Form> = .None
     pub reader: Option<Reader> = .None
     pub briefs: Option<Briefs> = .None
+    pub seen: Seen = Seen {}
     pub brief_seq: u64 = 0
 }
 
 pub enum Msg {
     Refresh
-    Listed { read: u64, rows: Vec<cn.client.missions.Summary>, project: str, calendars: Vec<cn.client.missions.CalendarView>, now: u64, offset: i64 }
+    Listed { read: u64, rows: Vec<cn.client.missions.Summary>, project: str, calendars: Vec<cn.client.missions.CalendarView>, now: u64 }
     Unreadable { read: u64, why: cn.client.missions.ListError }
     Filter { text: str }
     Select { id: str }
@@ -63,6 +64,9 @@ pub enum Msg {
     Form { msg: FormMsg }
     Read { msg: ReaderMsg }
     Brief { msg: BriefMsg }
+    /// The finished task was looked at.
+    Acknowledge { id: str }
+    Remembered { seen: Seen }
 }
 
 pub enum Job {
@@ -75,17 +79,23 @@ pub enum Job {
     Form { job: FormJob }
     Reader { job: ReaderJob }
     Brief { job: BriefJob }
+    Remember { store: Option<cn.app.platform.storage.Store>, project: str, add: Seen }
 }
 
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Refresh => refresh(mut s, mut fx)
-        .Listed { read, rows, project, calendars, now, offset } => if read == s.read {
+        .Listed { read, rows, project, calendars, now } => if read == s.read {
             s.rows = rows
             s.project = project
             s.calendars = calendars
             s.now = now
-            s.offset = offset
+            s.offset = cx.utc_offset
+            if s.seen.through.is_none() {
+                let through = 0u64
+                for r in s.rows { through = std.num.max(through, r.updated_at.to_u64()) }
+                keep(mut s, cx, Seen { through: .Some(through) }, mut fx)
+            }
             s.loading = false
             s.loaded = true
             s.error = .None
@@ -188,9 +198,39 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.run(.Form { job: .Texts { id } })
         }
         .Form { msg } => form_update(mut s, p, move msg, mut fx)
-        .Read { msg } => reader_update(mut s, p, move msg, mut fx)
+        .Read { msg } => {
+            if msg is .Step { id } { acknowledge(mut s, cx, id, mut fx) }
+            if msg is .Focus { id } { acknowledge(mut s, cx, id, mut fx) }
+            reader_update(mut s, p, move msg, mut fx)
+        }
+        .Acknowledge { id } => acknowledge(mut s, cx, id, mut fx)
+        .Remembered { seen } => {
+            let held = std.mem.replace(mut s.seen, seen)
+            s.seen.merge(held)
+        }
         .Brief { msg } => brief_update(mut s, move msg, mut fx)
     }
+}
+
+/// Keeps marks on screen at once and on the device after.
+priv fn keep(mut s: State, cx: cn.app.Cx, move add: Seen, mut fx: cn.app.Fx<Msg, Job>) {
+    let store: Option<cn.app.platform.storage.Store> = if cx.store is .Some(st) {
+        .Some(cn.app.platform.storage.Store { dir: st.dir.clone() })
+    } else {
+        .None
+    }
+    fx.run(.Remember { store, project: s.project.clone(), add })
+}
+
+priv fn acknowledge(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(d) = s.detail else { return }
+    let .Some(i) = d.tasks.find_index({ x => x.id == id }) else { return }
+    let mission = d.header.root.id.clone()
+    if !s.seen.unseen(mission, d.tasks[i]) { return }
+    let mark = mark_of(mission, d.tasks[i])
+    s.seen.marks.push(mark.clone())
+    let through = s.seen.through
+    keep(mut s, cx, Seen { through, marks: [mark] }, mut fx)
 }
 
 /// The selected Mission, when no action is already under way.
@@ -252,14 +292,15 @@ pub fn event(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, e: cn.app.Event, 
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     match move job {
+        .Remember { store, project, add } => tell(.Remembered { seen: remember(store, project, move add) })
         .List { read } => match try cn.client.missions.summaries(b) {
             .Ok(page) => {
                 let wall = std.sys.Clock.wall()
                 tell(.Listed {
                     read, rows: page.rows.clone(), project: page.project_id.clone(), calendars: calendars(b)
-                    now: (wall.ns / 1_000_000).to_u64(), offset: (try std.sys.Clock.zone_offset(wall)).ok() ?? 0
+                    now: (wall.ns / 1_000_000).to_u64()
                 })
             }
             .Err(why) => tell(.Unreadable { read, why })

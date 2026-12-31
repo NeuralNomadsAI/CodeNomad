@@ -18,7 +18,7 @@ priv fn loaded() -> cn.app.testing.Rig {
     r.send(.Panel { win, area: .Missions })
     r.tell(tab, .Missions { msg: .Refresh })
     let read = r.tab().missions.read
-    r.tell(tab, .Missions { msg: .Listed { read, rows: rows(), project: "p", calendars: [], now: 1, offset: 0 } })
+    r.tell(tab, .Missions { msg: .Listed { read, rows: rows(), project: "p", calendars: [], now: 1 } })
     r
 }
 
@@ -29,7 +29,7 @@ test "an older answer never replaces a newer list" {
     let tab = r.tab().project.tab
     let read = r.tab().missions.read
     r.tell(tab, .Missions { msg: .Refresh })
-    r.tell(tab, .Missions { msg: .Listed { read, rows: [], project: "p", calendars: [], now: 1, offset: 0 } })
+    r.tell(tab, .Missions { msg: .Listed { read, rows: [], project: "p", calendars: [], now: 1 } })
     assert r.tab().missions.rows.len() == 2
 }
 
@@ -115,4 +115,12 @@ test "a configuration is replaced only once confirmed, and its own lost save is 
     assert cn.app.missions.plan_save(saved.view_of(), "Old", "new", .Some(old.clone())) == .Write { id: old.clone() }
     assert cn.app.missions.plan_save(saved.view_of(), "Old", old, .None) == .Write { id: old.clone() }
     assert cn.app.missions.plan_save(saved.view_of(), "Other", "new", .None) == .Write { id: "new" }
+}
+
+test "a finished task is marked until looked at, and results from before are not" {
+    let tasks = map("{\"key\":\"a\",\"status\":\"completed\",\"updatedAt\":20},{\"key\":\"old\",\"status\":\"completed\",\"updatedAt\":5}")?.tasks
+    let seen = cn.app.missions.Seen { through: .Some(10) }
+    assert seen.unseen("m", tasks[0]) && !seen.unseen("m", tasks[1])
+    seen.merge(cn.app.missions.Seen { through: .Some(99), marks: [cn.app.missions.mark_of("m", tasks[0])] })
+    assert !seen.unseen("m", tasks[0]) && seen.through == .Some(10)
 }

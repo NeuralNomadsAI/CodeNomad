@@ -112,7 +112,7 @@ priv fn detail_view(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, 
         if s.detail is .Some(d) && d.header.root.id == r.id {
             actions(s, t, r, d, mut v)
             if calendar_of(s.calendars, r.id) is .Some(i) { schedule(t, s.calendars[i], s.offset, mut v) }
-            for task in d.tasks { step_row(t, task, mut v) }
+            for task in d.tasks { step_row(t, task, s.seen.unseen(r.id, task), mut v) }
         } else if s.detail_failed {
             v.text("failed", t.tr("missionsPanel.pages.failed"), note)
             button(mut v, t, "retry", t.tr("missionsPanel.reader.retry"), .Reload)
@@ -216,7 +216,7 @@ priv fn schedule(t: cn.theme.Theme, calendar: cn.client.missions.CalendarView, o
     }
 }
 
-priv fn step_row(t: cn.theme.Theme, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+priv fn step_row(t: cn.theme.Theme, task: cn.client.missions.Task, unseen: bool, mut v: ui.View<Msg>) {
     let c = t.c
     let state = step_state(task)
     let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(if task.retired { c.text_muted } else { c.text_primary }) })
@@ -226,9 +226,14 @@ priv fn step_row(t: cn.theme.Theme, task: cn.client.missions.Task, mut v: ui.Vie
         v.on_click(.Read { msg: .Step { id: task.id.clone() } })
         v.describe_click_label(task.title)
         cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON, state_ink(c, state))
-        v.col("text", ui.Box {}) { mut v =>
+        v.col("text", ui.Box { w: .Fill }) { mut v =>
             v.text("title", task.title, title)
             v.text("meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", muted)
+        }
+        if unseen {
+            let dot = ui.Style { font: cn.theme.font(.Label), color: .Some(c.accent) }
+            cn.app.press(mut v, "seen", "●", .Fixed(20.0), .Fixed(24.0), dot, .Acknowledge { id: task.id.clone() })
+            v.describe_click_label(t.tr("sessionList.expand.markRead"))
         }
     }
 }

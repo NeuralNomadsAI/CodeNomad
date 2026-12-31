@@ -1,0 +1,64 @@
+/// Which finished tasks the user has looked at, kept on this device per project.
+namespace cn.app.missions
+
+const SEEN_LIMIT: u64 = 262_144
+const SEEN_MARKS: u64 = 680
+
+pub struct Seen {
+    /// Results up to then are old news; none until the first list.
+    pub through: Option<u64> = .None
+    pub marks: Vec<str> = []
+}
+
+/// One result: a later one of the same task is new again.
+pub fn mark_of(mission: str, task: cn.client.missions.Task) -> str { "$mission/${task.id}@${task.updated_at}" }
+
+pub fn Seen.unseen(s: Seen, mission: str, task: cn.client.missions.Task) -> bool {
+    let .Some(through) = s.through else { return false }
+    step_state(task) == .Done && task.updated_at > through && !s.marks.contains(mark_of(mission, task))
+}
+
+/// Both sets of marks, oldest first dropped; the first baseline stays.
+pub fn Seen.merge(mut s: Seen, move other: Seen) {
+    if s.through.is_none() { s.through = other.through }
+    for mark in other.marks {
+        if s.marks.contains(mark) { continue }
+        if s.marks.len() >= SEEN_MARKS { let _ = try s.marks.remove(0) }
+        s.marks.push(mark.clone())
+    }
+}
+
+/// The baseline on the first line, then one mark a line.
+fn encode(s: Seen) -> str { "${s.through ?? 0}\n${std.text.join(s.marks, "\n")}" }
+
+fn decode(bytes: [u8]) -> Seen {
+    let out = Seen {}
+    let owned: Vec<u8> = [b for b in bytes]
+    let .Ok(text) = try std.text.from_utf8(owned) else { return out }
+    let first = true
+    for line in std.text.split_views(text, "\n") {
+        if first {
+            let at = (try line.parse_u64()).ok() ?? 0
+            if at > 0 { out.through = .Some(at) }
+            first = false
+        } else if !line.is_empty() {
+            out.marks.push(line.to_owned())
+        }
+    }
+    out
+}
+
+/// Adds `add` to what the device holds and returns the whole. A device that cannot write keeps it for this launch.
+fn remember(store: Option<cn.app.platform.storage.Store>, project: str, move add: Seen) -> Seen needs { std.sys.Fs } {
+    let .Some(store) = store else { return add }
+    let name = "mission-seen-${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(project).view_of()))}"
+    try {
+        store.update(name, SEEN_LIMIT, { old =>
+            let kept = if old is .Some(bytes) { decode(bytes) } else { Seen {} }
+            kept.merge(Seen { through: add.through, marks: add.marks.clone() })
+            std.bytes.of_str(encode(kept))
+        })?
+    } catch { _ => return add }
+    if (try store.load(name, SEEN_LIMIT)) is .Ok(.Some(bytes)) { return decode(bytes) }
+    add
+}

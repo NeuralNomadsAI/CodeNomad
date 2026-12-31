@@ -1,5 +1,6 @@
-- The panel has no calendar creation or editing (only pause, resume, stop, next wake and past runs), launch scheduling or "seen" marks.
+- The panel has no calendar creation or editing (only pause, resume, stop, next wake and past runs), or launch scheduling.
 - The form has no agent, model or thinking choice (`cn.app.composer` has no picker yet), hence no Compare playbook, no workspace choice and no launch date.
 - The reader shows no activity, earlier or late results, sub-Mission groups, camera (zoom, pan) or "ask the coordinator".
 - Long texts are one-line fields in the form and the step editor (`cn.richtext.Input` is not wired).
 - A remote server with no saved configurations does not offer the host's.
+- Unread marks show on the steps of the open Mission only (not on node view cards), and Rune's earlier marks are not imported.
