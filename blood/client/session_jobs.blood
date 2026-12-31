@@ -1,0 +1,215 @@
+/// A conversation's background jobs other than shells, read on demand:
+/// `/api/workspaces/{id}/sessions/{session}/jobs`.
+namespace cn.client.session_jobs
+
+pub const UPDATED_EVENT: str = "experimental.job.updated"
+pub const MAX_JOBS: u64 = 256
+pub const MAX_JOBS_BYTES: u64 = 2 * 1024 * 1024
+const MAX_EPOCH_MS: u64 = 8_640_000_000_000_000
+const TIMEOUT_MS: u64 = 15_000
+
+@derive(Copy, Eq, Show)
+pub enum JobKind { Subagent, Image, Video, CodeMode }
+
+@derive(Copy, Eq, Show)
+pub enum JobStatus { Running, Completed, Error, Cancelled }
+
+pub struct Progress {
+    pub progress: Option<f64>
+    pub total: Option<f64>
+    pub phase: Option<str>
+    pub message: Option<str>
+    pub eta_seconds: Option<f64>
+}
+
+pub struct Job {
+    pub id: str
+    pub session: str
+    pub kind: JobKind
+    pub status: JobStatus
+    pub title: Option<str>
+    pub started_ms: u64
+    pub completed_ms: Option<u64>
+    pub progress: Option<Progress>
+}
+
+pub struct Jobs {
+    pub jobs: Vec<Job>
+    /// The server and OpenCode offer `cancel`.
+    pub can_cancel: bool
+}
+
+@derive(Eq, Show)
+pub enum JobsError {
+    /// No such route on this server or OpenCode.
+    Unavailable
+    Unauthorized
+    WorkspaceUnavailable
+    SessionUnavailable
+    Forbidden
+    /// Over 2 MiB or 256 jobs; never cut short.
+    TooLarge
+    InvalidRequest { why: str }
+    TemporaryUnavailable
+    UnexpectedResponse
+    Transport { why: str }
+}
+
+/// The session a native event says to read the jobs of again; shells are listed elsewhere.
+pub fn invalidated_session(native: std.json.Value) -> Option<str> {
+    if !cn.client.is_at(native, "type", UPDATED_EVENT) { return .None }
+    let kind = cn.client.str_at(native, "data.info.kind") ?? ""
+    if kind != "subagent" && kind != "image" && kind != "video" && kind != "codemode" { return .None }
+    let .Some(session) = cn.client.str_at(native, "data.info.sessionID") else { return .None }
+    let id = session.to_owned()
+    if !cn.client.history.valid_id(id) || id.starts_with("ses_cn_schedule_") { return .None }
+    .Some(id)
+}
+
+priv fn chars(text: str) -> u64 {
+    let n = 0u64
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+priv fn valid_job_id(id: str) -> bool {
+    !id.is_empty() && id == id.trim() && chars(id) <= 256 && !cn.client.apis.has_control(id)
+}
+
+priv fn route(b: cn.client.Backend, action: str) -> str fails { JobsError } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) {
+        fail JobsError.InvalidRequest("invalid workspace or session id")
+    }
+    if b.session.starts_with("ses_cn_schedule_") { fail .Forbidden }
+    b.api("sessions/${b.session}/jobs$action")
+}
+
+priv fn classify(status: u16, message: str) -> JobsError {
+    match status {
+        401 => .Unauthorized,
+        403 => .Forbidden,
+        404 => match message {
+            "Workspace not found" => .WorkspaceUnavailable,
+            "Session not found" => .SessionUnavailable,
+            _ => .Unavailable,
+        },
+        405 | 501 => .Unavailable,
+        413 => .TooLarge,
+        400 | 422 => .InvalidRequest("Invalid session jobs request"),
+        502 => .UnexpectedResponse,
+        _ => .TemporaryUnavailable,
+    }
+}
+
+priv fn send(b: cn.client.Backend, move request: cn.client.Request) -> cn.client.Reply needs { cn.client.Api } fails { JobsError } {
+    let reply = cn.client.Api.send(b, request.timeout(TIMEOUT_MS)) catch {
+        cn.client.Error.TooLarge { .. } => fail JobsError.TooLarge,
+        _ => fail .Transport("Session jobs request failed"),
+    }
+    if reply.is_ok() { return reply }
+    let message = ""
+    if reply.status == 404 && reply.body.len() <= 16 * 1024 && (try reply.json()) is .Ok(v) { message = cn.client.value.text(v, "error") }
+    fail classify(reply.status, message)
+}
+
+priv fn bad() -> JobsError { .UnexpectedResponse }
+
+/// A member that may be absent or `null`.
+priv fn optional(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v.get_view(key) {
+        .None | .Some(.Null) => .None,
+        .Some(found) => .Some(found.to_owned()),
+    }
+}
+
+priv fn text(v: std.json.Value, key: str, max: u64) -> Option<str> fails { JobsError } {
+    let .Some(found) = optional(v, key) else { return .None }
+    let .Some(s) = found.as_str() else { fail bad() }
+    if s.is_empty() || chars(s) > max || cn.client.apis.has_control(s) { fail bad() }
+    .Some(s)
+}
+
+priv fn number(v: std.json.Value, key: str) -> Option<f64> fails { JobsError } {
+    let .Some(found) = optional(v, key) else { return .None }
+    let .Some(n) = found.as_f64() else { fail bad() }
+    .Some(n)
+}
+
+priv fn time(value: Option<std.json.Value>) -> Option<u64> fails { JobsError } {
+    let .Some(found) = value else { return .None }
+    let .Some(ms) = found.as_u64() else { fail bad() }
+    if ms > MAX_EPOCH_MS { fail bad() }
+    .Some(ms)
+}
+
+priv fn progress(v: std.json.Value) -> Progress fails { JobsError } {
+    if !v.is_object() { fail bad() }
+    let eta = number(v, "etaSeconds")?
+    if eta is .Some(s) && s < 0.0 { fail bad() }
+    Progress {
+        progress: number(v, "progress")?,
+        total: number(v, "total")?,
+        phase: text(v, "phase", 64)?,
+        message: text(v, "message", 256)?,
+        eta_seconds: eta,
+    }
+}
+
+priv fn job(v: std.json.Value, session: str) -> Job fails { JobsError } {
+    let id = cn.client.value.text(v, "id")
+    if !valid_job_id(id) || !cn.client.is_at(v, "sessionId", session) { fail bad() }
+    let kind = match cn.client.str_at(v, "kind") ?? "" {
+        "subagent" => JobKind.Subagent,
+        "image" => JobKind.Image,
+        "video" => JobKind.Video,
+        "codemode" => JobKind.CodeMode,
+        _ => fail bad(),
+    }
+    let status = match cn.client.str_at(v, "status") ?? "" {
+        "running" => JobStatus.Running,
+        "completed" => JobStatus.Completed,
+        "error" => JobStatus.Error,
+        "cancelled" => JobStatus.Cancelled,
+        _ => fail bad(),
+    }
+    let .Some(started_ms) = time(optional(v, "startedMs"))? else { fail bad() }
+    let found: Option<Progress> = .None
+    if optional(v, "progress") is .Some(p) { found = .Some(progress(p)?) }
+    Job {
+        id,
+        session: session.clone(),
+        kind,
+        status,
+        title: text(v, "title", 256)?,
+        started_ms,
+        completed_ms: time(optional(v, "completedMs"))?,
+        progress: found,
+    }
+}
+
+pub fn list(b: cn.client.Backend) -> Jobs needs { cn.client.Api } fails { JobsError } {
+    let reply = send(b, cn.client.get(route(b, "")?).max(MAX_JOBS_BYTES + 4096))?
+    let v = std.json.Value.parse_bytes(reply.body) catch { _ => fail bad() }
+    let .Some(rows) = v.get_view("jobs") else { fail bad() }
+    if !rows.is_array() { fail bad() }
+    if rows.len() > MAX_JOBS { fail .TooLarge }
+    let jobs: Vec<Job> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { fail bad() }
+        jobs.push(job(row.to_owned(), b.session)?)
+    }
+    let can_cancel = false
+    if v.get_view("canCancel") is .Some(flag) {
+        let .Some(value) = flag.as_bool() else { fail bad() }
+        can_cancel = value
+    }
+    Jobs { jobs, can_cancel }
+}
+
+/// Stops a running job. One that ended meanwhile succeeds too: read the jobs again for its state.
+pub fn cancel(b: cn.client.Backend, id: str) needs { cn.client.Api } fails { JobsError } {
+    if !valid_job_id(id) { fail JobsError.InvalidRequest("invalid job id") }
+    let body = std.json.object()
+    body.push("id", .Str(id.clone()))
+    let _ = send(b, cn.client.post(route(b, "/cancel")?).json(body.finish().encode()))?
+}

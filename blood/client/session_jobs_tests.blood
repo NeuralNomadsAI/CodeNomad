@@ -1,0 +1,57 @@
+namespace cn.client.session_jobs
+
+priv fn jobs_call(session: str) -> str { "GET api/workspaces/ws/sessions/$session/jobs" }
+
+test "jobs keep their optional progress, and cancelling is offered only when said" {
+    let body = r#"{"jobs":[{"id":"job_1","sessionId":"ses_1","kind":"subagent","status":"running","title":"Audit","startedMs":1700000001000,"progress":{"progress":0.25,"phase":"scanning","etaSeconds":4.5}},{"id":"job_2","sessionId":"ses_1","kind":"codemode","status":"completed","startedMs":1,"completedMs":3}]}"#
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(jobs_call("ses_1"), 200, body),
+        cn.client.scripted.ok("POST api/workspaces/ws/sessions/ses_1/jobs/cancel", r#"{"id":"job_1"}"#, "{}"),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend().in_session("ses_1", .None)
+        let listed = list(b)?
+        assert !listed.can_cancel && listed.jobs.len() == 2
+        let first = listed.jobs[0].clone()
+        assert first.kind == .Subagent && first.status == .Running && first.title == .Some("Audit") && first.completed_ms == .None
+        if first.progress is .Some(p) { assert p.progress == .Some(0.25) && p.total == .None && p.phase == .Some("scanning") && p.eta_seconds == .Some(4.5) }
+        assert listed.jobs[1].kind == .CodeMode && listed.jobs[1].completed_ms == .Some(3)
+        cancel(b, "job_1")?
+        assert cn.client.scripted.Seen.left() == 0
+    }
+}
+
+test "refusals are told apart, and nothing is cut short" {
+    let many = std.text.join(["{\"id\":\"job_$i\",\"sessionId\":\"ses_many\",\"kind\":\"video\",\"status\":\"running\",\"startedMs\":1}" for i in 0..257], ",")
+    let cases: [(str, u16, str, JobsError); 8] = [
+        ("ses_unauth", 401, "{}", .Unauthorized),
+        ("ses_ws", 404, r#"{"error":"Workspace not found"}"#, .WorkspaceUnavailable),
+        ("ses_gone", 404, r#"{"error":"Session not found"}"#, .SessionUnavailable),
+        ("ses_route", 404, "{}", .Unavailable),
+        ("ses_unsup", 501, "{}", .Unavailable),
+        ("ses_large", 413, "{}", .TooLarge),
+        ("ses_mismatch", 200, r#"{"jobs":[{"id":"j","sessionId":"other","kind":"image","status":"running","startedMs":1}]}"#, .UnexpectedResponse),
+        ("ses_many", 200, "{\"jobs\":[$many]}", .TooLarge),
+    ]
+    let steps: Vec<cn.client.scripted.Step> = []
+    for case in cases { steps.push(cn.client.scripted.step(jobs_call(case.0), case.1, case.2)) }
+    provide { cn.client.scripted.Script(move steps) } {
+        for case in cases {
+            let got = try list(cn.client.scripted.backend().in_session(case.0, .None))
+            assert match got { .Err(e) => e == case.3, _ => false }
+        }
+        let carrier = try list(cn.client.scripted.backend().in_session("ses_cn_schedule_1", .None))
+        assert carrier is .Err(.Forbidden)
+        assert cn.client.scripted.Seen.calls().len() == 8
+    }
+}
+
+priv fn event(session: str, kind: str) -> std.json.Value {
+    std.json.Value.parse("{\"type\":\"experimental.job.updated\",\"data\":{\"info\":{\"sessionID\":\"$session\",\"kind\":\"$kind\"}}}") ?? .Null
+}
+
+test "only other jobs than shells, of real conversations, ask for a new read" {
+    assert invalidated_session(event("ses_1", "subagent")) == .Some("ses_1")
+    assert invalidated_session(event("ses_1", "shell")) == .None
+    assert invalidated_session(event("ses_cn_schedule_1", "image")) == .None
+}

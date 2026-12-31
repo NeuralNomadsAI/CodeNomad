@@ -1,0 +1,75 @@
+namespace cn.client.session_transfer
+
+priv fn export_call(sanitize: str) -> str { "GET api/workspaces/ws/sessions/ses_1/export?sanitize=$sanitize" }
+
+test "an export is the server's exact bytes, with the chosen redaction" {
+    let payload = r#"{"info":{"id":"ses_1","unknownExtra":123.450},"messages":[{"id":"msg_1","custom":true}],"futureRoot":"kept"}"#
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(export_call("true"), 200, payload),
+        cn.client.scripted.step(export_call("false"), 200, payload),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend().in_session("ses_1", .None)
+        assert std.text.from_utf8_lossy(export(b, true)?) == payload
+        assert std.text.from_utf8_lossy(export(b, false)?) == payload
+        assert (try export(b.in_session("", .None), true)) is .Err(.InvalidRequest { .. })
+        assert (try export(b.in_session("ses_cn_schedule_1", .None), true)) is .Err(.Forbidden)
+        assert cn.client.scripted.Seen.calls().len() == 2
+    }
+}
+
+test "a refused export is told apart and never retried in clear" {
+    let cases: [(u16, str, TransferError); 9] = [
+        (404, r#"{"message":"Not Found"}"#, .Unavailable),
+        (404, r#"{"error":"Workspace not found"}"#, .WorkspaceUnavailable),
+        (404, r#"{"error":"Session not found"}"#, .SessionUnavailable),
+        (405, "{}", .Unavailable),
+        (401, "{}", .Unauthorized),
+        (403, r#"{"error":"SECRET_PATH"}"#, .Forbidden),
+        (413, "{}", .TooLarge),
+        (400, r#"{"error":"SECRET_QUERY"}"#, .InvalidRequest("Invalid session export request")),
+        (503, r#"{"error":"SECRET_TRACE"}"#, .TemporaryUnavailable),
+    ]
+    let steps: Vec<cn.client.scripted.Step> = []
+    for case in cases { steps.push(cn.client.scripted.step(export_call("true"), case.0, case.1)) }
+    provide { cn.client.scripted.Script(move steps) } {
+        for case in cases {
+            let got = try export(cn.client.scripted.backend().in_session("ses_1", .None), true)
+            assert match got { .Err(e) => e == case.2, _ => false }
+        }
+        assert cn.client.scripted.Seen.calls().len() == 9
+    }
+}
+
+test "a file that is not this conversation's export is refused" {
+    let bad = [
+        r#"{"data":{"info":{"id":"ses_1"},"messages":[]},"info":{"id":"ses_1"},"messages":[]}"#,
+        r#"{"data":{"info":{"id":"ses_1"},"messages":[]}}"#,
+        r#"{"info":{"id":"ses_other"},"messages":[]}"#,
+        r#"{"info":{"id":"ses_1"},"messages":{}}"#,
+        r#"{"info":{"id":"ses_1"},"messages":[]} {}"#,
+        r#"{"info":{"id":"ses_1"},"messages":[],"tail":}"#,
+        "not-json",
+    ]
+    for body in bad { assert (try validate_export(std.bytes.of_str(body), "ses_1")) is .Err(.UnexpectedResponse) }
+    assert (try validate_export(std.bytes.of_str(r#" {"info":{"id":"ses_1"},"messages":[],"data":null} "#), "ses_1")) is .Ok(_)
+}
+
+test "an import returns the new id or says why nothing was imported" {
+    let call = "POST api/workspaces/ws/sessions/import"
+    let steps: Vec<cn.client.scripted.Step> = [
+        cn.client.scripted.step(call, 201, r#"{"sessionID":"ses_1"}"#),
+        cn.client.scripted.step(call, 409, r#"{"code":"exists","sessionID":"ses_1","openable":true}"#),
+        cn.client.scripted.step(call, 201, r#"{"sessionID":"ses_1","recorded":false}"#),
+        cn.client.scripted.step(call, 409, r#"{"code":"conflict"}"#),
+    ]
+    provide { cn.client.scripted.Script(move steps) } {
+        let b = cn.client.scripted.backend()
+        assert import(b, std.bytes.of_str("{}"))? == "ses_1"
+        let wanted: [TransferError; 3] = [.AlreadyPresent { session: "ses_1", openable: true }, .Unrecorded { session: "ses_1" }, .MessagesPresent]
+        for want in wanted {
+            let got = try import(b, std.bytes.of_str("{}"))
+            assert match got { .Err(e) => e == want, _ => false }
+        }
+    }
+}

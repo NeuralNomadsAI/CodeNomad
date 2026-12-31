@@ -1,0 +1,113 @@
+/// Session JSON export and import through CodeNomad's server. The export is the CLI's
+/// `{ "info", "messages" }` bytes, untouched: never rebuilt from the transcript, never cached, and a
+/// refused redacted export is never retried in clear.
+namespace cn.client.session_transfer
+
+pub const MAX_EXPORT_BYTES: u64 = 32 * 1024 * 1024
+const EXPORT_TIMEOUT_MS: u64 = 35_000
+/// Above the server's own reads and its 60 s write.
+const IMPORT_TIMEOUT_MS: u64 = 100_000
+
+@derive(Eq, Show)
+pub enum TransferError {
+    /// No such route on this server or OpenCode.
+    Unavailable
+    Unauthorized
+    WorkspaceUnavailable
+    SessionUnavailable
+    Forbidden
+    /// Over 32 MiB; never partial.
+    TooLarge
+    InvalidRequest { why: str }
+    TemporaryUnavailable
+    UnexpectedResponse
+    Transport { why: str }
+    /// OpenCode already has the conversation; `openable` when this project may show it.
+    AlreadyPresent { session: str, openable: bool }
+    /// Another conversation already holds these messages.
+    MessagesPresent
+    /// Imported, but the server could not record the rules it gave the conversation.
+    Unrecorded { session: str }
+}
+
+priv fn classify(status: u16, message: str) -> TransferError {
+    match status {
+        401 => .Unauthorized,
+        403 => .Forbidden,
+        404 => match message {
+            "Workspace not found" => .WorkspaceUnavailable,
+            "Session not found" => .SessionUnavailable,
+            _ => .Unavailable,
+        },
+        405 | 501 => .Unavailable,
+        413 => .TooLarge,
+        400 | 422 => .InvalidRequest("Invalid session export request"),
+        _ => if status >= 500 && status < 600 { .TemporaryUnavailable } else { .Transport("HTTP $status") },
+    }
+}
+
+/// `info.id` is this session, `messages` an array and nothing wraps them in `data`.
+priv fn check(bytes: [u8], session: str) -> bool fails { std.json.Bad } {
+    let whole = std.json.Cursor.new(bytes)
+    whole.skip_value()?
+    let root = std.json.Cursor.new(bytes)
+    if root.kind()? != .Object || !std.text.from_utf8_lossy(bytes[whole.offset()..]).trim().is_empty() { return false }
+    if root.get_field("data")? is .Some(data) && data.kind()? != .Null { return false }
+    let .Some(info) = root.get_field("info")? else { return false }
+    let .Some(messages) = root.get_field("messages")? else { return false }
+    info.opt_str("id")? == .Some(session.clone()) && messages.kind()? == .Array
+}
+
+pub fn validate_export(bytes: [u8], session: str) fails { TransferError } {
+    if bytes.len() > MAX_EXPORT_BYTES { fail TransferError.TooLarge }
+    if !std.bytes.is_valid_utf8(bytes) { fail .UnexpectedResponse }
+    let good = check(bytes, session) catch { _ => false }
+    if !good { fail .UnexpectedResponse }
+}
+
+/// The bound session as a file. `sanitize` redacts titles, text, file data, paths and metadata
+/// (identifiers, permissions and subpath may remain); pass `false` only when the user chose it.
+pub fn export(b: cn.client.Backend, sanitize: bool) -> Vec<u8> needs { cn.client.Api } fails { TransferError } {
+    if !cn.client.history.valid_id(b.workspace) || !cn.client.history.valid_id(b.session) {
+        fail TransferError.InvalidRequest("invalid workspace or session id")
+    }
+    if b.session.starts_with("ses_cn_schedule_") { fail .Forbidden }
+    let request = cn.client.get(b.api("sessions/${b.session}/export")).query("sanitize", "$sanitize")
+    let reply = cn.client.Api.send(b, request.timeout(EXPORT_TIMEOUT_MS).max(MAX_EXPORT_BYTES)) catch {
+        cn.client.Error.TooLarge { .. } => fail TransferError.TooLarge,
+        _ => fail .Transport("Session export request failed"),
+    }
+    if !reply.is_ok() {
+        let message = ""
+        if reply.status == 404 && reply.body.len() <= 4096 && (try reply.json()) is .Ok(v) {
+            message = cn.client.apis.refusal_text(v) ?? ""
+        }
+        fail classify(reply.status, message)
+    }
+    validate_export(reply.body, b.session)?
+    reply.body.clone()
+}
+
+/// Imports an exported conversation into the project and returns its ID. The server decides which of
+/// the file's settings survive. Never retried.
+pub fn import(b: cn.client.Backend, move file: Vec<u8>) -> str needs { cn.client.Api } fails { TransferError } {
+    if !cn.client.history.valid_id(b.workspace) { fail TransferError.InvalidRequest("invalid workspace id") }
+    if file.len() > MAX_EXPORT_BYTES { fail .TooLarge }
+    let request = cn.client.post(b.api("sessions/import")).header("Content-Type", "application/json").bytes(move file)
+    let reply = cn.client.Api.send(b, request.timeout(IMPORT_TIMEOUT_MS)) catch { _ => fail TransferError.Transport("Session import request failed") }
+    let body: std.json.Value = .Null
+    if reply.body.len() <= 4096 && (try reply.json()) is .Ok(v) { body = v.clone() }
+    let id = cn.client.value.text(body, "sessionID")
+    let known = cn.client.history.valid_id(id)
+    if reply.is_ok() {
+        if !known { fail .UnexpectedResponse }
+        if cn.client.bool_at(body, "recorded") == .Some(false) { fail .Unrecorded { session: id } }
+        return id
+    }
+    let code = cn.client.value.text(body, "code")
+    if reply.status == 409 && code == "exists" && known {
+        fail .AlreadyPresent { session: id, openable: cn.client.bool_at(body, "openable") == .Some(true) }
+    }
+    if reply.status == 409 && code == "conflict" { fail .MessagesPresent }
+    fail classify(reply.status, cn.client.value.text(body, "error"))
+}
