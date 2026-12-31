@@ -446,6 +446,18 @@ fn notification_title(title: Option<str>, session: str) -> str {
     out
 }
 
+/// The notification's title of this root session, admitted through the workspace catalogue.
+pub fn notification_label(b: cn.client.Backend) -> Option<str> needs { cn.client.Api, std.sys.Random } {
+    if !cn.client.apis.valid_id(b.session) || b.session.starts_with("ses_cn_schedule_") { return .None }
+    let .Ok(projects) = try cn.client.catalog.projects(b) else { return .None }
+    for project in projects {
+        if project.id != b.workspace { continue }
+        let session = cn.client.catalog.bind_root_session(b, project.clone(), b.session) catch { _ => return .None }
+        return .Some(notification_title(.Some(session.title.clone()), b.session))
+    }
+    .None
+}
+
 /// Whether the active list for `directory` and the record read after it both say the session is
 /// idle: the relay can omit a member it could not scope from the list.
 fn inactive_within(b: cn.client.Backend, directory: str, ms: u64) -> bool needs { cn.client.Api, std.sys.Clock } {

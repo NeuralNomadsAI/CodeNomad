@@ -1,2 +1,2 @@
-- `agent_api`'s notification label is not ported: it binds the session through the catalogue (`catalog/binding.rs`), which has not landed.
+- `agent_api.apply_agent` takes the directory's agent catalogue from its caller: `prompt_catalogue.rs` has not landed.
 - The sweep tests that exhaust a time budget are not ported: the fake server cannot hang.
