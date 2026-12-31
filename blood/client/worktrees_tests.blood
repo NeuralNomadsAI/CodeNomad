@@ -1,0 +1,54 @@
+namespace cn.client.worktrees
+
+test "create posts the slug and its source, and rejects root" {
+    let (url, body) = create_request("http://h/", "ws_1", "feat-wt", "dev-wt")?
+    assert url == "http://h/api/workspaces/ws_1/worktrees"
+    assert body == r#"{"slug":"feat-wt","fromSlug":"dev-wt"}"#
+    let got = created(std.json.Value.parse(r#"{"slug":"feat-wt","directory":"/repo/w","branch":"feat-wt"}"#)?)?
+    assert got.slug == "feat-wt" && got.directory == "/repo/w" && got.branch == .Some("feat-wt")
+    let root = try create_request("http://h/", "ws_1", "root", "root")
+    assert match root { .Err(e) => e.code == .Some("invalid_request"), _ => false }
+    let refused = ActionError.from_reply(409, "Conflict", r#"{"code":"nested_folder_unavailable","error":"Nested folder missing"}"#)
+    assert refused.nested_folder_unavailable() && refused.message == "Nested folder missing"
+    assert ActionError.from_reply(502, "Bad Gateway", " ").message == "Bad Gateway"
+}
+
+test "delete forces only when asked and never the root" {
+    assert delete_url("http://h/", "ws_1", "wt-1", false)? == "http://h/api/workspaces/ws_1/worktrees/wt-1"
+    assert delete_url("http://h/", "ws_1", "wt-1", true)? == "http://h/api/workspaces/ws_1/worktrees/wt-1?force=true"
+    assert try { delete_url("http://h/", "ws_1", "root", false)? } is .Err(_)
+}
+
+test "delete refusals are classified whatever their case" {
+    let cases: [(str, DeleteErrorKind); 12] = [
+        ("Worktree has uncommitted changes", .LocalChanges),
+        ("Érreur: Contains UNCOMMITTED CHANGES - impossible", .LocalChanges),
+        ("A running terminal blocks deletion", .InUse),
+        ("A running persistent terminal blocks deletion", .InUse),
+        ("A session still owns the checkout", .InUse),
+        ("Worktree is open in another workspace", .InUse),
+        ("Active sessions block this operation", .InUse),
+        ("A session request is in progress", .InUse),
+        ("Worktree is locked or not removable", .InUse),
+        ("Dossier – NOT FOUND – é", .NotFound),
+        ("Échec: ACCESS IS DENIED!", .PermissionDenied),
+        ("erreur inconnue éè", .Unknown),
+    ]
+    for case in cases { assert classify_delete_error(case.0) == case.1 }
+}
+
+test "messages hide drive paths and user names" {
+    let cases: [(str, str); 10] = [
+        ("   \t\n  ", ""),
+        ("  erreur éè  ", "erreur éè"),
+        ("éC:\\Users\\pascàl\\repo\nok", "é[path]\nok"),
+        ("open \"d:/projets/é/app\" failed", "open \"[path]\" failed"),
+        ("path 'C:\\Users\\alice\\repo'\r\nnext", "path '[path]'\r\nnext"),
+        ("/Users/pascàl/repo", "/Users/[user]/repo"),
+        ("at /home/", "at /home/[user]"),
+        (r#"locked at \Users\alice\repo and Users/bob/work"#, r#"locked at \Users\[user]\repo and Users/[user]/work"#),
+        (r#"C:\Users\alice and /home/bób/repo"#, "[path]"),
+        ("C:\\Users\\alice\n/home/bób/repo", "[path]\n/home/[user]/repo"),
+    ]
+    for case in cases { assert sanitize_error_message(case.0) == case.1 }
+}

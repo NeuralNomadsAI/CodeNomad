@@ -1,0 +1,122 @@
+namespace cn.client.git
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+test "routes encode each segment and refuse what is not a checkout" {
+    let url = tree_route("http://h/api/backends/build/", "w", "link % #", ["git-status"], [("hideWhitespace", "1")])?
+    assert url == "http://h/api/backends/build/api/workspaces/w/worktrees/link%20%25%20%23/git-status?hideWhitespace=1"
+    for slug in ["", ".", "..", "a\nb"] {
+        assert try { tree_route("http://h/", "w", slug, [], [])? } is .Err(_)
+    }
+    assert try { route("http://h/", "bad workspace", [], [])? } is .Err(_)
+    assert move_route(.Unstaged, ["a + b.rs"], "D:/repo")? == ["git-stage"]
+    assert move_route(.Staged, [" a + b.rs"], "D:/repo")? == ["git-unstage", "literal"]
+    assert try { move_route(.Staged, ["../a"], "D:/repo")? } is .Err(_)
+    assert commit_message(" message\n")? == "message"
+    assert try { commit_message("   ")? } is .Err(_)
+}
+
+test "status keeps both sides, flags whitespace and refuses duplicates and foreign paths" {
+    let reply = value(r#"[{"path":"a + b.rs","stagedStatus":"added","stagedAdditions":3,"stagedDeletions":0,
+        "unstagedStatus":"modified","unstagedAdditions":2,"unstagedDeletions":1,"unstagedWhitespaceOnly":true}]"#)
+    let inventory = status(reply, "D:/repo", false)?
+    assert inventory.rows.len() == 1 && inventory.rows[0].whitespace_only && inventory.rows[0].staged.is_some()
+    for bad in [r#"[{"path":"a"},{"path":"a"}]"#, r#"[{"path":"../a"}]"#,
+        r#"[{"path":"a","stagedStatus":"gone","stagedAdditions":1,"stagedDeletions":0}]"#, "{}"] {
+        assert try { status(value(bad), "D:/repo", false)? } is .Err(_)
+    }
+}
+
+test "history stays on the head it was opened at" {
+    let sha = "1111111111111111111111111111111111111111"
+    let page = value("{\"head\":\"$sha\",\"commits\":[],\"hasMore\":false}")
+    let anchored: Option<(str, u64)> = .Some((sha.clone(), 50))
+    assert history(page, anchored)?.commits.is_empty()
+    assert try { history(value(r#"{"head":null,"commits":[],"hasMore":true}"#), .None)? } is .Err(_)
+    assert try { history(page, .None)? } is .Err(_)
+    assert history_query(.Some((sha.clone(), 50)))? == [("offset", "50"), ("head", sha.clone())]
+    assert try { history_query(.Some(("HEAD", 50)))? } is .Err(_)
+}
+
+test "image sides are exact and binary does not require text" {
+    let reply = value(r#"{"path":"a.png","isBinary":true,"image":{"mime":"image/png","before":null,"after":"AQID"}}"#)
+    let got = diff(reply, "a.png")?
+    assert match got {
+        .Image { mime, before, after } => mime == "image/png" && before.is_none() && after == .Some([1u8, 2, 3].to_vec()),
+        _ => false,
+    }
+    assert try { diff(value(r#"{"path":"foreign","isBinary":true}"#), "wanted")? } is .Err(_)
+    assert match diff(value(r#"{"path":"blob","isBinary":true}"#), "blob")? { .Binary => true, _ => false }
+    let bad = try diff(value(r#"{"path":"a.bin","image":{"mime":"application/octet-stream"}}"#), "a.bin")
+    assert match bad { .Err(e) => e == .UnsupportedImageType, _ => false }
+}
+
+test "bulk path batches keep the order and both server bounds" {
+    let paths: Vec<str> = []
+    for i in 0u64..280 { paths.push("$i.txt") }
+    assert path_batches(paths.view_of()) == [(0u64, 256u64), (256u64, 280u64)]
+    let long: Vec<str> = []
+    let tail = ""
+    for i in 0u64..1000 { tail.push("é") }
+    for i in 0u64..12 { long.push("$i-$tail.txt") }
+    let next = 0u64
+    for batch in path_batches(long.view_of()) {
+        assert batch.0 == next
+        let bytes = 0u64
+        for i in batch.0..batch.1 { bytes = bytes + long[i].len() }
+        assert bytes <= 16000
+        next = batch.1
+    }
+    assert next == 12
+}
+
+test "a gateway failure cannot settle a placement, a refusal with words does" {
+    let body = value(r#"{"error":"  Native worktree operation could not be verified  "}"#)
+    for status in [408u16, 500, 502, 503, 504] {
+        assert !Refusal.from_reply(status, body).placement_answered()
+    }
+    assert Refusal.from_reply(409, body).placement_answered()
+    let fallback = Refusal.from_reply(409, value(r#"{"error":"   ","message":"  Repository locked  "}"#))
+    assert fallback.text() == "Repository locked"
+    assert Refusal.from_reply(500, value(r#"{"error":"   "}"#)).text() == "HTTP 500"
+}
+
+test "worktrees need their root and tell what may be removed" {
+    let reply = value(r#"{"isGitRepo":true,"worktrees":[{"slug":"root","directory":"D:/repo"},
+        {"slug":"link % #","directory":"D:/link","serviceDirectory":"/mnt/d/link"},
+        {"slug":"kept","directory":"D:/kept","removable":false}]}"#)
+    let got = worktrees(reply)?
+    assert got.repository == .Git
+    assert !got.removable(got.trees[0]) && got.removable(got.trees[1]) && !got.removable(got.trees[2])
+    for bad in [r#"{"worktrees":[]}"#, r#"{"worktrees":[{"slug":"root","directory":"repo"}]}"#,
+        r#"{"worktrees":[{"slug":"root","directory":"D:/r"},{"slug":"root","directory":"D:/r"}]}"#] {
+        assert try { worktrees(value(bad))? } is .Err(_)
+    }
+}
+
+test "a placement names its root and the placed session" {
+    let reply = value(r#"{"rootSessionId":"a","sessionIds":["a","b"]}"#)
+    assert placement_members(reply, "b")? == ["a", "b"]
+    assert try { placement_members(reply, "c")? } is .Err(_)
+    assert try { placement_members(value(r#"{"rootSessionId":"a","sessionIds":["a","a"]}"#), "a")? } is .Err(_)
+}
+
+test "discard and amend send what the server validates" {
+    let (url, body) = cn.client.git_ops.discard_request("http://h/", "ws_1", "root", "/repo",
+        ["src/a.rs", " file.txt"], true, [])?
+    assert url == "http://h/api/workspaces/ws_1/worktrees/root/git-discard/confirmed"
+    assert body == r#"{"paths":["src/a.rs"," file.txt"],"staged":true,"alsoUnstaged":[]}"#
+    let expected = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let amend = cn.client.git_ops.amend_request("http://h/", "ws_1", "root", expected, "refs/heads/main", "amend msg")?
+    assert amend.0 == "http://h/api/workspaces/ws_1/worktrees/root/git-commit-amend/$expected"
+    assert amend.1 == r#"{"message":"amend msg","reference":"refs/heads/main"}"#
+    let many: Vec<str> = []
+    for i in 0u64..8193 { many.push("f$i.txt") }
+    assert try { cn.client.git_ops.discard_request("http://h/", "ws_1", "root", "/repo", many.view_of(), false, [])? } is .Err(_)
+    assert try { cn.client.git_ops.amended(value(r#"{"ok":true,"commitSha":"x"}"#))? } is .Err(_)
+}

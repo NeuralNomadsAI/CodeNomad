@@ -1,0 +1,5 @@
+/// CodeNomad's HTTP and event client: requests, live streams and recovery.
+Package {
+    name: "cn.client"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+}

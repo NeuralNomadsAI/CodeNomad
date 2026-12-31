@@ -1,0 +1,58 @@
+/// Git discard and commit amend on CodeNomad's owned worktrees.
+namespace cn.client.git_ops
+
+/// The URL and body discarding the changes of `paths`, sent as one request so that the server
+/// validates every path before it mutates any file.
+pub fn discard_request(
+    base: str,
+    workspace: str,
+    slug: str,
+    directory: str,
+    paths: [str],
+    include_staged: bool,
+    also_unstaged: [str],
+) -> (str, str) fails { cn.client.git.GitError } {
+    if paths.is_empty() || paths.len() > 8192 { fail .InvalidRequest }
+    for path in paths { cn.client.git.exact_path(path, directory)? }
+    let url = cn.client.git.tree_route(base, workspace, slug, ["git-discard", "confirmed"], [])?
+    let body = std.json.object()
+    body.push("paths", strings(paths))
+    body.push("staged", .Bool { value: include_staged })
+    body.push("alsoUnstaged", strings(also_unstaged))
+    (url, body.finish().encode())
+}
+
+fn strings(values: [str]) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for value in values { items.push(.Str { value: value.clone() }) }
+    .List { items }
+}
+
+/// The URL and body amending the displayed `head`.
+pub fn amend_request(
+    base: str,
+    workspace: str,
+    slug: str,
+    head: str,
+    reference: str,
+    message: str,
+) -> (str, str) fails { cn.client.git.GitError } {
+    let text = cn.client.git.commit_message(message)?
+    if !cn.client.git.valid_sha(head) { fail .InvalidRequest }
+    let url = cn.client.git.tree_route(base, workspace, slug, ["git-commit-amend", head.clone()], [])?
+    let body = std.json.object()
+    body.push("message", .Str { value: text })
+    body.push("reference", .Str { value: reference.clone() })
+    (url, body.finish().encode())
+}
+
+/// The new commit of an acknowledged amend, when the server names it.
+pub fn amended(reply: std.json.Value) -> Option<str> fails { cn.client.git.GitError } {
+    cn.client.git.acknowledged(reply)?
+    let .Some(member) = reply.get_view("commitSha") else { return .None }
+    match member {
+        .Null => .None,
+        .Str { value } if cn.client.git.valid_sha(value) => .Some(value.clone()),
+        _ => fail .UnconfirmedMutation,
+    }
+}

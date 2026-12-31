@@ -1,0 +1,95 @@
+namespace cn.client.files
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+test "a listing holds the children of the asked folder only" {
+    let rows = r#"[{"name":"a.rs","path":"src/a.rs","type":"file","size":3},{"name":"b","path":"src/b","type":"directory"}]"#
+    let got = entries(value(rows), "D:/repo", "src")?
+    assert got.len() == 2 && got[0].kind == .File && got[0].size == .Some(3) && got[1].kind == .Directory
+    for bad in [r#"[{"name":"a","path":"other/a","type":"file"}]"#, r#"[{"name":"a","path":"src/../a","type":"file"}]"#,
+        r#"[{"name":"a","path":"src/a","type":"link"}]"#,
+        r#"[{"name":"a","path":"src/a","type":"file","absolutePath":"rel"}]"#] {
+        assert try { entries(value(bad), "D:/repo", "src")? } is .Err(_)
+    }
+    // A POSIX server may name a file with a backslash, which older servers would misread.
+    let odd = r#"[{"name":"a\\b","path":"a\\b","type":"file"}]"#
+    let skipped = entries(value(odd), "/repo", ".")?
+    assert skipped.is_empty()
+}
+
+test "reads and writes are scoped before they leave" {
+    assert list_url("http://h/", "w", "D:/repo", ".")? == "http://h/api/workspaces/w/files?path=.&directory=D%3A%2Frepo"
+    for path in ["", "../a", "/etc/passwd", "a\\b", "D:/x", "a//b"] {
+        assert try { preview_url("http://h/", "w", "D:/repo", path)? } is .Err(_)
+    }
+    assert try { write_request("http://h/", "w", "D:/repo", "a", "x", "")? } is .Err(_)
+    assert try { write_request("http://h/", "w", "D:/repo", "a", "x\0", "v1")? } is .Err(_)
+    let save = write_request("http://h/", "w", "D:/repo", "a", "x", "v1")?
+    assert save.1 == r#"{"contents":"x","expectedVersion":"v1"}"#
+    assert write_conflict(value(r#"{"error":"File changed on disk"}"#)) == .ChangedOnDisk
+    assert host_path("D:/repo", "E:/x") && host_path("/repo", "/x") && !host_path("/repo", "D:/x")
+}
+
+test "a preview answers the file that was asked" {
+    let reply = value(r#"{"workspaceId":"w","relativePath":"a","encoding":"base64","contents":"AQID","version":"v1"}"#)
+    let got = preview(reply, "w", "a")?
+    assert got.bytes == [1u8, 2, 3].to_vec() && got.version == .Some("v1")
+    assert try { preview(reply, "w", "b")? } is .Err(_)
+    assert try { preview(reply, "x", "a")? } is .Err(_)
+}
+
+test "refusals keep the reason the server gave" {
+    let cases: [(u16, str, FileError); 9] = [
+        (401, "", .Unauthorized),
+        (403, "", .AccessDenied),
+        (404, "Workspace not found", .WorkspaceUnavailable),
+        (404, "", .NotFound),
+        (413, "", .TooLarge),
+        (400, "Directory is not owned by this workspace", .AccessDenied),
+        (400, "Selected path is unavailable", .Unavailable),
+        (500, "", .Server),
+        (302, "", .UnexpectedResponse),
+    ]
+    for case in cases { assert classify_status(case.0, .Some(case.1.clone())) == case.2 }
+    assert host_refusal(400, "ENOENT: gone") == .NotFound
+    assert host_refusal(400, "EPERM: no") == .AccessDenied
+    let missing = value(r#"{"error":"Not Found"}"#)
+    assert content_search_refusal(404, missing) == .Unavailable
+    assert content_search_refusal(503, value("{}")) == .Unavailable
+}
+
+test "content search validates paths, lines and submatch boundaries" {
+    let valid = value(r#"{"items":[{"path":"src/lib.rs","line":7,"text":"Un CAFÉ et café",
+        "submatches":[{"start":3,"end":8},{"start":12,"end":17}]}],"truncated":true}"#)
+    let got = content_search(valid, "/trial", 10)?
+    assert got.truncated && got.items.len() == 1 && got.items[0].line == 7
+    assert got.items[0].submatches == [(3u64, 8u64), (12u64, 17u64)]
+    for bad in [r#"{"items":[],"truncated":"false"}"#,
+        r#"{"items":[{"path":"../e.rs","line":1,"text":"x","submatches":[{"start":0,"end":1}]}],"truncated":false}"#,
+        r#"{"items":[{"path":"a.rs","line":0,"text":"x","submatches":[{"start":0,"end":1}]}],"truncated":false}"#,
+        r#"{"items":[{"path":"a.rs","line":1,"text":"a\nb","submatches":[{"start":0,"end":1}]}],"truncated":false}"#,
+        r#"{"items":[{"path":"a.rs","line":1,"text":"abc","submatches":[]}],"truncated":false}"#,
+        r#"{"items":[{"path":"a.rs","line":1,"text":"abc","submatches":[{"start":0,"end":2},{"start":1,"end":3}]}],"truncated":false}"#,
+        r#"{"items":[{"path":"a.rs","line":1,"text":"é","submatches":[{"start":0,"end":1}]}],"truncated":false}"#] {
+        assert try { content_search(value(bad), "/trial", 10)? } is .Err(_)
+    }
+    let url = content_search_url("http://h/", "workspace", "/trial", " needle ", true, 25)?
+    assert url == "http://h/api/workspaces/workspace/files/content-search?directory=%2Ftrial&q=+needle+&case_sensitive=true&limit=25"
+    for case in [("relative", "ok", 10u64), ("/trial", "", 10), ("/trial", "a\nb", 10), ("/trial", "ok", 0), ("/trial", "ok", 201)] {
+        assert try { content_search_url("http://h/", "workspace", case.0, case.1, false, case.2)? } is .Err(_)
+    }
+}
+
+test "videos are known by their extension, and a block must be the one asked" {
+    assert video_mime("clip.MP4") == .Some("video/mp4") && video_mime("a.3gPP") == .Some("video/3gpp")
+    for unknown in ["noext", "a.mp", "a.png", "a."] { assert video_mime(unknown).is_none() }
+    assert block_bounds(206, "bytes 0-524287/600000", 0)? == (600000u64, 524288u64)
+    assert block_bounds(206, "bytes 524288-599999/600000", 524288)? == (600000u64, 75712u64)
+    assert try { block_bounds(206, "bytes 0-1/600000", 0)? } is .Err(_)
+    assert try { block_bounds(200, "bytes 0-524287/600000", 0)? } is .Err(_)
+}

@@ -1,0 +1,96 @@
+/// What the request modules of the screens share: JSON members, route spelling and ids.
+namespace cn.client.apis
+
+pub fn text_of(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) { x.as_str() } else { .None }
+}
+
+pub fn num_of(v: std.json.Value, key: str) -> Option<u64> {
+    if v.get_view(key) is .Some(x) { x.as_u64() } else { .None }
+}
+
+pub fn flag_of(v: std.json.Value, key: str) -> Option<bool> {
+    if v.get_view(key) is .Some(x) { x.as_bool() } else { .None }
+}
+
+/// Whether the member is absent or JSON null.
+pub fn absent(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) { x.is_null() } else { true }
+}
+
+/// The member text, trimmed; nothing when it is blank.
+pub fn words_of(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(text) = text_of(v, key) else { return .None }
+    let trimmed = text.trim().clone()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+/// What a server says of its refusal: `error`, else `message`.
+pub fn refusal_text(v: std.json.Value) -> Option<str> {
+    if words_of(v, "error") is .Some(text) { .Some(text) } else { words_of(v, "message") }
+}
+
+/// `base` followed by each segment, percent-encoded, then the query in form encoding.
+pub fn url(base: str, segments: [str], query: [(str, str)]) -> str {
+    let out = base.clone()
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    for segment in segments {
+        out.push("/")
+        std.url.encode_component(mut out, segment)
+    }
+    let mark = "?"
+    for pair in query {
+        out.push(mark)
+        std.url.encode_form(mut out, pair.0)
+        out.push("=")
+        std.url.encode_form(mut out, pair.1)
+        mark = "&"
+    }
+    out
+}
+
+pub fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 256 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !alnum && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+/// Whether a server spells `path` as absolute (server_path.rs): a drive, a `\\server\share` or a
+/// slash root, whatever the client runs on.
+pub fn absolute(path: str) -> bool {
+    if path.is_empty() || path.len() > 32768 { return false }
+    for i in 0..path.len() {
+        if path.byte(i) < 32 || path.byte(i) == 127 { return false }
+    }
+    if path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\') {
+        let drive = std.text.ascii_lower(path.byte(0))
+        if drive >= 'a' && drive <= 'z' { return true }
+    }
+    if path.starts_with("\\\\") {
+        let parts: Vec<str> = []
+        let tail: str = path[2..path.len()].clone()
+        let rest: str = tail.replace("\\", "/").clone()
+        for part in rest.split("/") {
+            if !part.is_empty() { parts.push(part.clone()) }
+        }
+        if parts.len() < 2 { return false }
+        for i in 0u64..2 {
+            let part = parts[i].clone()
+            if part == "." || part == ".." || part == "?" || part.contains(":") { return false }
+        }
+        return true
+    }
+    path.starts_with("/")
+}
+
+pub fn has_control(text: str) -> bool {
+    for c in text.chars() {
+        let code: u32 = c
+        if code < 32 || (code >= 127 && code < 160) { return true }
+    }
+    false
+}

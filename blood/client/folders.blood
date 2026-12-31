@@ -1,0 +1,108 @@
+/// The connected server's folders (`GET /api/filesystem`), for choosing a project from a machine
+/// whose own folder picker cannot name them: a phone, a browser.
+namespace cn.client.folders
+
+pub struct Folder { pub name: str, pub path: str }
+
+pub struct CreatedFolder { pub path: str, pub absolute_path: Option<str> }
+
+pub struct Folders {
+    /// The server's `metadata.currentPath`: relative in restricted mode, absolute or `__drives__`.
+    pub current: str,
+    /// Its absolute path there, to open it as a project. A Windows server's drive list has none.
+    pub absolute: Option<str>,
+    pub parent: Option<str>,
+    /// The home folder of a server that serves more than its root.
+    pub home: Option<str>,
+    pub folders: Vec<Folder>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum FolderError { InvalidListing, InvalidCreated }
+
+/// An empty `includeFiles` is how the server is asked for folders alone.
+pub fn list_url(base: str, path: Option<str>) -> str {
+    let query: Vec<(str, str)> = [("includeFiles", "")]
+    if path is .Some(p) { query.push(("path", p.clone())) }
+    cn.client.apis.url(base, ["api", "filesystem"], query.view_of())
+}
+
+pub fn create_request(base: str, parent_path: Option<str>, name: str) -> (str, str) {
+    let body = std.json.object()
+    body.push("name", .Str { value: name.clone() })
+    if parent_path is .Some(p) && !p.is_empty() { body.push("parentPath", .Str { value: p.clone() }) }
+    (cn.client.apis.url(base, ["api", "filesystem", "folders"], []), body.finish().encode())
+}
+
+/// The absolute path of `relative` under the server's `root`, in the root's spelling.
+fn under(root: str, relative: str) -> str {
+    if relative == "" || relative == "." || relative == "./" { return root.clone() }
+    let windows = !root.starts_with("/")
+    let separator: str = "/"
+    for i in 0..root.len() {
+        if root.byte(i) == '/' { break }
+        if windows && root.byte(i) == '\\' { separator = "\\"; break }
+    }
+    let rest = relative.clone()
+    if windows { rest = rest.replace("\\", "/") }
+    while rest.starts_with("/") { rest = rest[1..rest.len()].clone() }
+    rest = rest.replace("/", separator)
+    if root.ends_with(separator) { "$root$rest" } else { "$root$separator$rest" }
+}
+
+fn filled(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(text) = cn.client.apis.text_of(v, key) else { return .None }
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+pub fn parse(reply: std.json.Value) -> Folders fails { FolderError } {
+    let .Some(metadata) = reply.get_view("metadata") else { fail .InvalidListing }
+    let .Some(current) = filled(metadata, "currentPath") else { fail .InvalidListing }
+    let root = cn.client.apis.text_of(metadata, "rootPath") ?? ""
+    let kind = cn.client.apis.text_of(metadata, "pathKind") ?? ""
+    let absolute: Option<str> = if kind == "drives" { .None }
+        else if kind == "relative" { .Some(under(root, current)) }
+        else { filled(metadata, "displayPath") }
+    let relative_posix = kind == "relative" && root.starts_with("/")
+    let .Some(entries) = reply.get_view("entries") else { fail .InvalidListing }
+    if !entries.is_array() || entries.len() > 4096 { fail .InvalidListing }
+    let folders: Vec<Folder> = []
+    for i in 0..entries.len() {
+        let .Some(entry) = entries.at_view(i) else { fail .InvalidListing }
+        if cn.client.apis.text_of(entry, "type") != .Some("directory") { continue }
+        let .Some(name) = filled(entry, "name") else { continue }
+        let .Some(path) = filled(entry, "path") else { continue }
+        // A rewritten POSIX name could navigate to a different, nested folder.
+        let parts = path.split("/")
+        if relative_posix && parts[parts.len() - 1] != name { continue }
+        folders.push(Folder { name, path })
+    }
+    let unrestricted = cn.client.apis.text_of(metadata, "scope") == .Some("unrestricted")
+    let home: Option<str> = if unrestricted { filled(metadata, "homePath") } else { .None }
+    Folders { current, absolute, parent: filled(metadata, "parentPath"), home, folders }
+}
+
+pub fn parse_created(reply: std.json.Value) -> CreatedFolder fails { FolderError } {
+    let .Some(path) = filled(reply, "path") else { fail .InvalidCreated }
+    if cn.client.apis.has_control(path) { fail .InvalidCreated }
+    let absolute_path: Option<str> = if filled(reply, "absolutePath") is .Some(p) && !cn.client.apis.has_control(p) {
+        .Some(p.clone())
+    } else {
+        .None
+    }
+    CreatedFolder { path, absolute_path }
+}
+
+/// What a server says when it refuses to create a folder: JSON `message`/`error`, else its text.
+pub fn refusal_message(status: u16, body: str) -> str {
+    let trimmed = body.trim().clone()
+    if !trimmed.is_empty() {
+        let parsed = try std.json.Value.parse(trimmed)
+        if parsed is .Ok(value) {
+            let said = cn.client.apis.words_of(value, "message") ?? (cn.client.apis.words_of(value, "error") ?? "")
+            if !said.is_empty() && !cn.client.apis.has_control(said) { return said }
+        }
+        if !cn.client.apis.has_control(trimmed) { return trimmed }
+    }
+    "HTTP $status"
+}

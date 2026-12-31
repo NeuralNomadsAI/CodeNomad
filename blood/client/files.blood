@@ -1,0 +1,374 @@
+/// Scoped workspace files; directory ownership and physical paths stay with the server.
+namespace cn.client.files
+
+// Shared files and previews cap bytes at 5 MiB; base64 expands each three bytes to four.
+pub const MAX_FILE_BYTES: u64 = 5242880
+pub const MAX_ENTRIES: u64 = 4096
+pub const MAX_CONTENTS: u64 = 6990508
+pub const MAX_PREVIEW_JSON: u64 = 7056044
+pub const MAX_WRITE_JSON: u64 = 33554432
+pub const MAX_CONTENT_SEARCH_QUERY_BYTES: u64 = 512
+pub const MAX_CONTENT_SEARCH_LIMIT: u64 = 200
+pub const MAX_CONTENT_SEARCH_RESPONSE_BYTES: u64 = 1048576
+/// The bytes one media read asks for: a native decoder asks for many small adjacent reads.
+pub const MEDIA_BLOCK: u64 = 524288
+
+@derive(Copy, Eq, Show)
+pub enum FileError {
+    NotFound,
+    WorkspaceUnavailable,
+    Unavailable,
+    AccessDenied,
+    Unauthorized,
+    TooLarge,
+    ListingTooLarge,
+    Conflict,
+    InvalidRequest,
+    InvalidEncoding,
+    UnexpectedResponse,
+    Transport,
+    Server,
+}
+
+pub fn FileError.code(e: FileError) -> str {
+    match e {
+        .NotFound => "file_not_found",
+        .WorkspaceUnavailable => "file_workspace_unavailable",
+        .Unavailable => "file_unavailable",
+        .AccessDenied => "file_access_denied",
+        .Unauthorized => "file_unauthorized",
+        .TooLarge => "file_too_large",
+        .ListingTooLarge => "Directory listing too large",
+        .Conflict => "file_conflict",
+        .InvalidRequest => "file_invalid_request",
+        .InvalidEncoding => "file_invalid_encoding",
+        .UnexpectedResponse => "file_unexpected_response",
+        .Transport => "file_transport",
+        .Server => "file_server",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum EntryKind { File, Directory }
+
+pub struct Entry {
+    pub name: str,
+    pub path: str,
+    pub kind: EntryKind,
+    pub absolute_path: Option<str>,
+    pub directory_identity: Option<str>,
+    pub size: Option<u64>,
+    pub modified_at: Option<str>,
+}
+
+pub struct Preview { pub workspace_id: str, pub path: str, pub bytes: Vec<u8>, pub version: Option<str> }
+
+@derive(Copy, Eq, Show)
+pub enum WriteConflict { ChangedOnDisk, WorktreeDeleting, Other }
+
+pub enum WriteResult { Saved(Option<str>), Conflict(WriteConflict) }
+
+/// Whether `path` is a relative slash path under `directory`; the server owns OS-specific admission.
+/// Git takes a backslash literally on a POSIX server.
+pub fn relative_path(path: str, listing: bool, directory: str, literal_backslash: bool) -> bool {
+    if listing && path == "." { return true }
+    if path.is_empty() || path.len() > 4096 || path.starts_with("/")
+        || (!directory.starts_with("/") && cn.client.apis.absolute(path))
+        || path.contains("\0") || (!literal_backslash && path.contains("\\")) {
+        return false
+    }
+    for part in path.split("/") {
+        if part == "" || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+fn relative(path: str, listing: bool, directory: str) -> bool {
+    relative_path(path, listing, directory, false)
+}
+
+/// Whether a preview `path` under `directory` is absolute, naming a file of the server's computer
+/// rather than one of that directory.
+pub fn host_path(directory: str, path: str) -> bool {
+    path.starts_with("/") || (!directory.starts_with("/") && cn.client.apis.absolute(path))
+}
+
+/// Refuses a scoped request before it leaves.
+pub fn admit(workspace: str, directory: str, path: str, listing: bool) fails { FileError } {
+    if !cn.client.apis.valid_id(workspace) || !cn.client.apis.absolute(directory)
+        || !relative(path, listing, directory) {
+        fail .InvalidRequest
+    }
+}
+
+fn workspace_url(base: str, workspace: str, tail: [str], query: [(str, str)]) -> str {
+    let segments: Vec<str> = ["api", "workspaces", workspace.clone()]
+    for s in tail { segments.push(s.clone()) }
+    cn.client.apis.url(base, segments.view_of(), query)
+}
+
+pub fn list_url(base: str, workspace: str, directory: str, path: str) -> str fails { FileError } {
+    admit(workspace, directory, path, true)?
+    workspace_url(base, workspace, ["files"], [("path", path.clone()), ("directory", directory.clone())])
+}
+
+pub fn preview_url(base: str, workspace: str, directory: str, path: str) -> str fails { FileError } {
+    admit(workspace, directory, path, false)?
+    workspace_url(base, workspace, ["files", "preview"], [("path", path.clone()), ("directory", directory.clone())])
+}
+
+/// Any file of the server's computer, named by its absolute path there.
+pub fn host_preview_url(base: str, path: str) -> str {
+    cn.client.apis.url(base, ["api", "filesystem", "files", "content"],
+        [("path", path.clone()), ("encoding", "base64")])
+}
+
+/// The URL and body of a save that requires the version the file was read at.
+pub fn write_request(
+    base: str,
+    workspace: str,
+    directory: str,
+    path: str,
+    contents: str,
+    expected_version: str,
+) -> (str, str) fails { FileError } {
+    admit(workspace, directory, path, false)?
+    if contents.len() > MAX_FILE_BYTES { fail .TooLarge }
+    if expected_version.is_empty() || contents.contains("\0") { fail .InvalidRequest }
+    let body = std.json.object()
+    body.push("contents", .Str { value: contents.clone() })
+    body.push("expectedVersion", .Str { value: expected_version.clone() })
+    let encoded = body.finish().encode()
+    if encoded.len() > MAX_WRITE_JSON { fail .TooLarge }
+    let url = workspace_url(base, workspace, ["files", "content"],
+        [("path", path.clone()), ("directory", directory.clone())])
+    (url, encoded)
+}
+
+/// Why a save was refused with `409`, from the reply's `error`.
+pub fn write_conflict(body: std.json.Value) -> WriteConflict {
+    let reason = cn.client.apis.words_of(body, "error") ?? ""
+    if reason == "File changed on disk" { .ChangedOnDisk }
+    else if reason == "Worktree deletion is in progress" { .WorktreeDeleting }
+    else { .Other }
+}
+
+pub fn classify_status(status: u16, message: Option<str>) -> FileError {
+    let said = message ?? ""
+    if status == 401 { .Unauthorized }
+    else if status == 403 { .AccessDenied }
+    else if status == 404 {
+        if said == "Workspace not found" { .WorkspaceUnavailable } else { .NotFound }
+    }
+    else if status == 409 { .Conflict }
+    else if status == 413 { .TooLarge }
+    else if status == 400 {
+        if said == "Selected file is too large to attach" { .TooLarge }
+        else if said == "Access outside of root is not allowed" || said == "Directory is not owned by this workspace" { .AccessDenied }
+        else if said == "Selected path is unavailable" { .Unavailable }
+        else { .InvalidRequest }
+    }
+    else if status >= 500 && status < 600 { .Server }
+    else if status >= 400 && status < 500 { .InvalidRequest }
+    else { .UnexpectedResponse }
+}
+
+/// A refused request, from its status and JSON body (`Null` when it has none).
+pub fn refusal(status: u16, body: std.json.Value, listing: bool) -> FileError {
+    let message = cn.client.apis.refusal_text(body)
+    if listing && status == 400 && message == .Some("Directory listing too large") { return .ListingTooLarge }
+    classify_status(status, message)
+}
+
+/// The filesystem route refuses in plain text.
+pub fn host_refusal(status: u16, text: str) -> FileError {
+    if text.starts_with("ENOENT") { .NotFound }
+    else if text.starts_with("EPERM") { .AccessDenied }
+    else { classify_status(status, .Some(text.clone())) }
+}
+
+fn text_member(row: std.json.Value, key: str) -> str fails { FileError } {
+    let .Some(value) = cn.client.apis.text_of(row, key) else { fail .UnexpectedResponse }
+    value
+}
+
+fn optional(row: std.json.Value, key: str) -> Option<str> fails { FileError } {
+    if row.get_view(key) is .None { return .None }
+    .Some(text_member(row, key)?)
+}
+
+/// One folder listing; `path` is the folder that was asked for.
+pub fn entries(reply: std.json.Value, directory: str, path: str) -> Vec<Entry> fails { FileError } {
+    if !reply.is_array() { fail .UnexpectedResponse }
+    if reply.len() > MAX_ENTRIES { fail .ListingTooLarge }
+    let seen: Set<str> = Set.new<str>()
+    let posix = directory.starts_with("/")
+    let out: Vec<Entry> = []
+    for i in 0..reply.len() {
+        let .Some(row) = reply.at_view(i) else { fail .UnexpectedResponse }
+        // Older servers read a literal backslash as a separator on preview and save.
+        let odd = if cn.client.apis.text_of(row, "name") is .Some(n) { n.contains("\\") } else { false }
+        if posix && odd { continue }
+        let name = text_member(row, "name")?
+        let key = text_member(row, "path")?
+        if !relative(key, false, directory) { fail .UnexpectedResponse }
+        let parts = key.split("/")
+        let leaf = parts[parts.len() - 1].clone()
+        let parent: str = if parts.len() == 1 { "." } else { key[0..key.len() - leaf.len() - 1].clone() }
+        if parent != path || leaf != name || !seen.insert(key.clone()) { fail .UnexpectedResponse }
+        let absolute_path = optional(row, "absolutePath")?
+        if absolute_path is .Some(p) && !cn.client.apis.absolute(p) { fail .UnexpectedResponse }
+        let kind_name = text_member(row, "type")?
+        let kind: EntryKind = if kind_name == "file" { .File }
+            else if kind_name == "directory" { .Directory }
+            else { fail .UnexpectedResponse }
+        let size: Option<u64> = .None
+        if row.get_view("size") is .Some(member) {
+            let .Some(n) = member.as_u64() else { fail .UnexpectedResponse }
+            size = .Some(n)
+        }
+        out.push(Entry {
+            name, path: key, kind, absolute_path, size,
+            directory_identity: optional(row, "directoryIdentity")?,
+            modified_at: optional(row, "modifiedAt")?,
+        })
+    }
+    out
+}
+
+/// A workspace preview reply, which must name the asked workspace and path.
+pub fn preview(reply: std.json.Value, workspace: str, path: str) -> Preview fails { FileError } {
+    if cn.client.apis.text_of(reply, "workspaceId") != .Some(workspace.clone())
+        || cn.client.apis.text_of(reply, "relativePath") != .Some(path.clone()) {
+        fail .UnexpectedResponse
+    }
+    decode_preview(reply, workspace, path)?
+}
+
+pub fn host_preview(reply: std.json.Value, workspace: str, path: str) -> Preview fails { FileError } {
+    if cn.client.apis.text_of(reply, "path") != .Some(path.clone()) { fail .UnexpectedResponse }
+    decode_preview(reply, workspace, path)?
+}
+
+fn decode_preview(reply: std.json.Value, workspace: str, path: str) -> Preview fails { FileError } {
+    if cn.client.apis.text_of(reply, "encoding") != .Some("base64") { fail .InvalidEncoding }
+    let contents = text_member(reply, "contents")?
+    if contents.len() > MAX_CONTENTS { fail .TooLarge }
+    let bytes = try { std.enc.base64_decode_vec_with(contents, .Standard, .Strict)? }
+        catch { std.Malformed { .. } => fail .InvalidEncoding }
+    if bytes.len() > MAX_FILE_BYTES { fail .TooLarge }
+    Preview { workspace_id: workspace.clone(), path: path.clone(), bytes, version: optional(reply, "version")? }
+}
+
+pub struct ContentMatch {
+    pub path: str,
+    pub line: u64,
+    pub text: str,
+    /// Byte ranges `[start, end)` of `text`, in order and apart.
+    pub submatches: Vec<(u64, u64)>,
+}
+
+pub struct ContentSearchResult { pub items: Vec<ContentMatch>, pub truncated: bool }
+
+pub fn content_search_url(
+    base: str,
+    workspace: str,
+    directory: str,
+    q: str,
+    case_sensitive: bool,
+    limit: u64,
+) -> str fails { FileError } {
+    if !cn.client.apis.valid_id(workspace) || !cn.client.apis.absolute(directory) || q.is_empty()
+        || q.len() > MAX_CONTENT_SEARCH_QUERY_BYTES || q.contains("\r") || q.contains("\n")
+        || q.contains("\0") || limit == 0 || limit > MAX_CONTENT_SEARCH_LIMIT {
+        fail .InvalidRequest
+    }
+    let case_text: str = if case_sensitive { "true" } else { "false" }
+    workspace_url(base, workspace, ["files", "content-search"],
+        [("directory", directory.clone()), ("q", q.clone()), ("case_sensitive", case_text), ("limit", "$limit")])
+}
+
+pub fn content_search_refusal(status: u16, body: std.json.Value) -> FileError {
+    let message = cn.client.apis.refusal_text(body)
+    if status == 404 {
+        return if message == .Some("Workspace not found") { .WorkspaceUnavailable } else { .Unavailable }
+    }
+    if status == 503 || status == 501 { return .Unavailable }
+    classify_status(status, message)
+}
+
+pub fn content_search(reply: std.json.Value, directory: str, limit: u64) -> ContentSearchResult fails { FileError } {
+    let .Some(truncated) = cn.client.apis.flag_of(reply, "truncated") else { fail .UnexpectedResponse }
+    let .Some(rows) = reply.get_view("items") else { fail .UnexpectedResponse }
+    if !rows.is_array() || rows.len() > limit { fail .UnexpectedResponse }
+    let items: Vec<ContentMatch> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { fail .UnexpectedResponse }
+        let path = text_member(row, "path")?
+        if !relative(path, false, directory) { fail .UnexpectedResponse }
+        let line = cn.client.apis.num_of(row, "line") ?? 0
+        let text = text_member(row, "text")?
+        if line == 0 || text.contains("\r") || text.contains("\n") || text.contains("\0") { fail .UnexpectedResponse }
+        let .Some(ranges) = row.get_view("submatches") else { fail .UnexpectedResponse }
+        if !ranges.is_array() || ranges.len() == 0 { fail .UnexpectedResponse }
+        let submatches: Vec<(u64, u64)> = []
+        let previous = 0u64
+        for j in 0..ranges.len() {
+            let .Some(range) = ranges.at_view(j) else { fail .UnexpectedResponse }
+            let .Some(start) = cn.client.apis.num_of(range, "start") else { fail .UnexpectedResponse }
+            let .Some(end) = cn.client.apis.num_of(range, "end") else { fail .UnexpectedResponse }
+            if start < previous || start >= end || end > text.len() || !text.is_char_boundary(start)
+                || !text.is_char_boundary(end) {
+                fail .UnexpectedResponse
+            }
+            previous = end
+            submatches.push((start, end))
+        }
+        items.push(ContentMatch { path, line, text, submatches })
+    }
+    ContentSearchResult { items, truncated }
+}
+
+pub fn video_mime(path: str) -> Option<str> {
+    let parts = path.split(".")
+    if parts.len() < 2 { return .None }
+    let ext = std.text.ascii_lower_str(parts[parts.len() - 1])
+    if ext == "mp4" || ext == "m4v" { .Some("video/mp4") }
+    else if ext == "webm" { .Some("video/webm") }
+    else if ext == "mov" { .Some("video/quicktime") }
+    else if ext == "mpg" || ext == "mpeg" { .Some("video/mpeg") }
+    else if ext == "avi" { .Some("video/x-msvideo") }
+    else if ext == "flv" { .Some("video/x-flv") }
+    else if ext == "wmv" { .Some("video/x-ms-wmv") }
+    else if ext == "3gp" || ext == "3gpp" { .Some("video/3gpp") }
+    else if ext == "ogv" { .Some("video/ogg") }
+    else if ext == "mkv" { .Some("video/x-matroska") }
+    else { .None }
+}
+
+/// The stream a player reads: of the workspace, or of the server's computer for an absolute path.
+pub fn media_url(base: str, workspace: str, directory: str, path: str, version: Option<str>) -> str fails { FileError } {
+    let query: Vec<(str, str)> = [("path", path.clone()), ("directory", directory.clone())]
+    if version is .Some(v) { query.push(("version", v.clone())) }
+    if host_path(directory, path) {
+        return cn.client.apis.url(base, ["api", "filesystem", "files", "media"], query.view_of())
+    }
+    admit(workspace, directory, path, false)?
+    workspace_url(base, workspace, ["files", "media"], query.view_of())
+}
+
+/// The `Range` header asking for the block at `start`.
+pub fn block_range(start: u64) -> str {
+    "bytes=$start-${std.num.min<u64>(start, std.u64.MAX - MEDIA_BLOCK) + MEDIA_BLOCK - 1}"
+}
+
+/// Checks a `206` answer against the block asked at `start`: the file's size and the block's length.
+pub fn block_bounds(status: u16, content_range: str, start: u64) -> (u64, u64) fails { FileError } {
+    let parts = content_range.split("/")
+    if status != 206 || parts.len() != 2 { fail .UnexpectedResponse }
+    let size = try { std.num.parse_u64(parts[1])? } catch { _ => fail .UnexpectedResponse }
+    if start >= size { fail .UnexpectedResponse }
+    let end = std.num.min<u64>(start + MEDIA_BLOCK - 1, size - 1)
+    if content_range != "bytes $start-$end/$size" { fail .UnexpectedResponse }
+    (size, std.num.min<u64>(size - start, MEDIA_BLOCK))
+}

@@ -1,0 +1,177 @@
+/// Linked worktree creation and removal.
+namespace cn.client.worktrees
+
+pub const RESPONSE_LIMIT: u64 = 65536
+pub const ERROR_LIMIT: u64 = 16384
+pub const MUTATION_TIMEOUT_MS: u64 = 30000
+
+pub struct CreatedWorktree { pub slug: str, pub directory: str, pub branch: Option<str> }
+
+@derive(Copy, Eq, Show)
+pub enum DeleteErrorKind { LocalChanges, InUse, NotFound, PermissionDenied, Unknown }
+
+@derive(Eq, Show)
+pub struct ActionError {
+    pub status: Option<u16>,
+    pub code: Option<str>,
+    pub message: str,
+    pub unauthorized: bool,
+}
+
+pub fn ActionError.invalid(message: str) -> ActionError {
+    ActionError { status: .None, code: .Some("invalid_request"), message: message.clone(), unauthorized: false }
+}
+
+/// From a refused request: its status, reason phrase and the first `ERROR_LIMIT` bytes of its body.
+pub fn ActionError.from_reply(status: u16, reason: str, body: str) -> ActionError {
+    let raw = body.trim().clone()
+    let fallback = if raw.is_empty() { reason.clone() } else { raw.clone() }
+    let code: Option<str> = .None
+    let message = fallback.clone()
+    let parsed = try std.json.Value.parse(raw)
+    if parsed is .Ok(value) {
+        code = cn.client.apis.words_of(value, "code")
+        let member = if value.get_view("error") is .Some(_) { "error" } else { "message" }
+        if cn.client.apis.words_of(value, member) is .Some(said) { message = said.clone() }
+    }
+    ActionError { status: .Some(status), code, message, unauthorized: status == 401 }
+}
+
+pub fn ActionError.nested_folder_unavailable(e: ActionError) -> bool {
+    e.code == .Some("nested_folder_unavailable")
+}
+
+pub fn ActionError.delete_kind(e: ActionError) -> DeleteErrorKind {
+    classify_delete_error(e.message)
+}
+
+pub fn valid_new_slug(raw: str) -> bool {
+    let slug = raw.trim().clone()
+    !slug.is_empty() && slug != "root" && !slug.starts_with("-") && slug.len() <= 120
+        && !cn.client.apis.has_control(slug)
+}
+
+fn valid_route_slug(slug: str) -> bool {
+    !slug.is_empty() && slug.len() <= 256 && slug != "." && slug != ".." && !slug.contains("/")
+        && !slug.contains("\\") && !cn.client.apis.has_control(slug)
+}
+
+fn mentions(message: str, needles: [str]) -> bool {
+    for needle in needles {
+        if message.contains(needle) { return true }
+    }
+    false
+}
+
+pub fn classify_delete_error(message: str) -> DeleteErrorKind {
+    let lower = std.text.ascii_lower_str(message)
+    if mentions(lower, ["modified or untracked files", "contains modified", "contains untracked",
+        "uncommitted changes", "use --force to delete it"]) {
+        return .LocalChanges
+    }
+    if mentions(lower, ["in use", "resource busy", "device or resource busy", "ebusy", "file is being used",
+        "process cannot access the file", "directory not empty", "running terminal",
+        "running persistent terminal", "session still owns", "open in another workspace",
+        "active sessions block", "session request is in progress", "worktree is locked"]) {
+        return .InUse
+    }
+    if mentions(lower, ["not found", "no such file", "cannot find"]) { return .NotFound }
+    if mentions(lower, ["permission denied", "access is denied", "eperm"]) { return .PermissionDenied }
+    .Unknown
+}
+
+fn matches_at(text: str, at: u64, part: str) -> bool {
+    if at + part.len() > text.len() { return false }
+    for i in 0..part.len() {
+        if text.byte(at + i) != part.byte(i) { return false }
+    }
+    true
+}
+
+/// Where the segment starting at `at` ends: the next of the given ASCII bytes, or the end.
+fn skip_until(text: str, at: u64, stops: str) -> u64 {
+    let i = at
+    while i < text.len() {
+        for s in 0..stops.len() {
+            if text.byte(i) == stops.byte(s) { return i }
+        }
+        i = i + 1
+    }
+    i
+}
+
+/// Hides drive paths and user names in a message before it is shown. Every byte it cuts at is ASCII.
+pub fn sanitize_error_message(input: str) -> str {
+    let text = input.trim().clone()
+    let out = ""
+    let from = 0u64
+    let i = 0u64
+    while i < text.len() {
+        let drive = std.text.ascii_lower(text.byte(i))
+        if i + 2 < text.len() && drive >= 'a' && drive <= 'z' && text.byte(i + 1) == ':'
+            && (text.byte(i + 2) == '\\' || text.byte(i + 2) == '/') {
+            out.push(text[from..i])
+            out.push("[path]")
+            i = skip_until(text, i + 3, "\r\n\"'")
+            from = i
+            continue
+        }
+        let prefix = if matches_at(text, i, "/Users/") || matches_at(text, i, "\\Users\\") {
+            7u64
+        } else if matches_at(text, i, "/home/") || matches_at(text, i, "Users/") {
+            6u64
+        } else {
+            0u64
+        }
+        if prefix > 0 {
+            out.push(text[from..i + prefix])
+            out.push("[user]")
+            i = skip_until(text, i + prefix, "/\\\r\n\"'")
+            from = i
+            continue
+        }
+        i = i + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+fn route(base: str, workspace: str, extra: [str], query: [(str, str)]) -> str fails { ActionError } {
+    if !cn.client.apis.valid_id(workspace) { fail ActionError.invalid("Invalid workspace identifier") }
+    let segments: Vec<str> = ["api", "workspaces", workspace.clone(), "worktrees"]
+    for s in extra { segments.push(s.clone()) }
+    cn.client.apis.url(base, segments.view_of(), query)
+}
+
+/// The URL and JSON body that create worktree `slug` from the checkout `from_slug`.
+pub fn create_request(base: str, workspace: str, slug: str, from_slug: str) -> (str, str) fails { ActionError } {
+    let name = slug.trim().clone()
+    if !valid_new_slug(name) { fail ActionError.invalid("Invalid worktree name") }
+    let source = from_slug.trim().clone()
+    if source.is_empty() { source = "root" }
+    if !valid_route_slug(source) { fail ActionError.invalid("Invalid source worktree") }
+    let url = route(base, workspace, [], [])?
+    let body = std.json.object()
+    body.push("slug", .Str { value: name })
+    body.push("fromSlug", .Str { value: source })
+    (url, body.finish().encode())
+}
+
+pub fn created(reply: std.json.Value) -> CreatedWorktree fails { ActionError } {
+    let .Some(slug) = cn.client.apis.words_of(reply, "slug") else {
+        fail ActionError.invalid("Missing created worktree slug")
+    }
+    let .Some(directory) = cn.client.apis.words_of(reply, "directory") else {
+        fail ActionError.invalid("Missing created worktree directory")
+    }
+    CreatedWorktree { slug, directory, branch: cn.client.apis.words_of(reply, "branch") }
+}
+
+/// The URL that deletes worktree `slug`.
+pub fn delete_url(base: str, workspace: str, slug: str, force: bool) -> str fails { ActionError } {
+    let name = slug.trim().clone()
+    if name == "root" || !valid_route_slug(name) { fail ActionError.invalid("Invalid worktree slug") }
+    let query: Vec<(str, str)> = []
+    if force { query.push(("force", "true")) }
+    route(base, workspace, [name], query.view_of())?
+}

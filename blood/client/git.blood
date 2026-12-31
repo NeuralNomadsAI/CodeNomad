@@ -1,0 +1,422 @@
+/// Display reads and explicit mutations for CodeNomad's owned Git checkouts.
+namespace cn.client.git
+
+pub const INVENTORY_BYTES: u64 = 8388608
+pub const DIFF_BYTES: u64 = 33554432
+/// Limit of a mutation's or refusal's body.
+pub const REPLY_BYTES: u64 = 65536
+
+@derive(Copy, Eq, Show)
+pub enum Repository { Git, Uninitialized, NoGit, Unknown }
+
+pub struct Worktree {
+    pub slug: str,
+    pub label: Option<str>,
+    pub directory: str,
+    pub service_directory: Option<str>,
+    pub branch: Option<str>,
+    pub head: Option<str>,
+    pub missing: bool,
+}
+
+pub struct Worktrees {
+    pub repository: Repository,
+    pub trees: Vec<Worktree>,
+    pub default_directory: Option<str>,
+    pub non_removable: Set<str>,
+}
+
+pub fn Worktrees.removable(w: Worktrees, tree: Worktree) -> bool {
+    w.repository == .Git && tree.slug != "root" && !w.non_removable.contains(tree.slug)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Section { Staged, Unstaged }
+
+pub fn Section.key(s: Section) -> str {
+    match s { .Staged => "staged", .Unstaged => "unstaged" }
+}
+
+@derive(Eq, Show)
+pub struct Change { pub kind: str, pub additions: u64, pub deletions: u64 }
+
+pub struct Status {
+    pub path: str,
+    pub original_path: Option<str>,
+    pub staged: Option<Change>,
+    pub unstaged: Option<Change>,
+    pub whitespace_only: bool,
+}
+
+pub struct StatusInventory { pub rows: Vec<Status>, pub truncated: bool }
+
+pub struct Commit { pub id: str, pub subject: str, pub author: str, pub date: str, pub refs: str }
+
+pub struct Page { pub head: Option<str>, pub commits: Vec<Commit>, pub has_more: bool }
+
+pub struct CommitFile { pub path: str, pub original_path: Option<str>, pub kind: str }
+
+pub struct Details { pub id: str, pub message: str, pub files: Vec<CommitFile> }
+
+pub enum Diff {
+    Text { before: str, after: str },
+    Image { mime: str, before: Option<Vec<u8>>, after: Option<Vec<u8>> },
+    Binary,
+}
+
+@derive(Copy, Eq, Show)
+pub enum GitError {
+    CheckoutUnavailable,
+    UnconfirmedMutation,
+    OversizedContent,
+    UnsupportedImageType,
+    InvalidRequest,
+    UnexpectedResponse,
+}
+
+pub fn GitError.code(e: GitError) -> str {
+    match e {
+        .CheckoutUnavailable => "git_checkout_unavailable",
+        .UnconfirmedMutation => "git_unconfirmed_mutation",
+        .OversizedContent => "git_oversized_content",
+        .UnsupportedImageType => "git_unsupported_image_type",
+        .InvalidRequest => "git_invalid_request",
+        .UnexpectedResponse => "git_unexpected_response",
+    }
+}
+
+/// A server's refusal of a Git request.
+pub struct Refusal { pub status: u16, pub code: Option<str>, pub message: Option<str> }
+
+/// From a refused request's status and body (`Null` when it is not readable JSON).
+pub fn Refusal.from_reply(status: u16, body: std.json.Value) -> Refusal {
+    Refusal {
+        status,
+        code: cn.client.apis.text_of(body, "code"),
+        message: cn.client.apis.refusal_text(body),
+    }
+}
+
+pub fn Refusal.text(r: Refusal) -> str {
+    if r.message is .Some(message) { message.clone() } else { "HTTP ${r.status}" }
+}
+
+/// Whether a refused session placement is certainly not happening: a gateway failure is not.
+pub fn Refusal.placement_answered(r: Refusal) -> bool {
+    r.status >= 400 && r.status < 500 && r.status != 408 && r.message.is_some()
+}
+
+pub fn valid_slug(slug: str) -> bool {
+    slug != "" && slug != "." && slug != ".." && slug.len() <= 200 && !cn.client.apis.has_control(slug)
+}
+
+pub fn valid_sha(value: str) -> bool {
+    (value.len() == 40 || value.len() == 64) && std.enc.is_lower_hex(value)
+}
+
+/// `api/workspaces/{workspace}/{segments}`.
+pub fn route(base: str, workspace: str, segments: [str], query: [(str, str)]) -> str fails { GitError } {
+    if !cn.client.apis.valid_id(workspace) { fail .InvalidRequest }
+    let all: Vec<str> = ["api", "workspaces", workspace.clone()]
+    for s in segments { all.push(s.clone()) }
+    cn.client.apis.url(base, all.view_of(), query)
+}
+
+/// A route under one worktree.
+pub fn tree_route(base: str, workspace: str, slug: str, tail: [str], query: [(str, str)]) -> str fails { GitError } {
+    if !valid_slug(slug) { fail .InvalidRequest }
+    let segments: Vec<str> = ["worktrees", slug.clone()]
+    for s in tail { segments.push(s.clone()) }
+    route(base, workspace, segments.view_of(), query)?
+}
+
+/// The success body of a mutation.
+pub fn acknowledged(reply: std.json.Value) fails { GitError } {
+    if cn.client.apis.flag_of(reply, "ok") != .Some(true) { fail .UnconfirmedMutation }
+}
+
+/// Whether `path` names a file of the checkout at `directory` for Git, spelled as Git spells it.
+pub fn exact_path(path: str, directory: str) fails { GitError } {
+    if !cn.client.files.relative_path(path, false, directory, directory.starts_with("/")) {
+        fail .InvalidRequest
+    }
+}
+
+fn response_relative(path: str, directory: str) fails { GitError } {
+    if !cn.client.files.relative_path(path, false, directory, directory.starts_with("/")) {
+        fail .UnexpectedResponse
+    }
+}
+
+fn optional(v: std.json.Value, name: str) -> Option<str> fails { GitError } {
+    let .Some(member) = v.get_view(name) else { return .None }
+    match member {
+        .Null => .None,
+        .Str { value } => .Some(value.clone()),
+        _ => fail .UnexpectedResponse,
+    }
+}
+
+fn field(v: std.json.Value, name: str) -> str fails { GitError } {
+    let .Some(value) = optional(v, name)? else { fail .UnexpectedResponse }
+    value
+}
+
+fn flag(v: std.json.Value, name: str) -> bool fails { GitError } {
+    let .Some(member) = v.get_view(name) else { return false }
+    match member {
+        .Null => false,
+        .Bool { value } => value,
+        _ => fail .UnexpectedResponse,
+    }
+}
+
+fn row_count(v: std.json.Value, limit: u64) -> u64 fails { GitError } {
+    if !v.is_array() || v.len() > limit { fail .UnexpectedResponse }
+    v.len()
+}
+
+fn original_path(row: std.json.Value, directory: str) -> Option<str> fails { GitError } {
+    let path = optional(row, "originalPath")?
+    if path is .Some(p) { response_relative(p, directory)? }
+    path
+}
+
+fn change(row: std.json.Value, name: str, additions: str, deletions: str) -> Option<Change> fails { GitError } {
+    let .Some(kind) = optional(row, name)? else { return .None }
+    if !(kind == "added" || kind == "modified" || kind == "deleted" || kind == "renamed"
+        || kind == "copied" || kind == "untracked" || kind == "unmerged") {
+        fail .UnexpectedResponse
+    }
+    let .Some(added) = cn.client.apis.num_of(row, additions) else { fail .UnexpectedResponse }
+    let .Some(deleted) = cn.client.apis.num_of(row, deletions) else { fail .UnexpectedResponse }
+    .Some(Change { kind, additions: added, deletions: deleted })
+}
+
+/// `hideDiffWhitespaceChanges` of the UI configuration; on unless the user turned it off.
+pub fn hide_whitespace(reply: std.json.Value) -> bool fails { GitError } {
+    let .Some(settings) = reply.get_view("settings") else { return true }
+    let .Some(value) = settings.get_view("hideDiffWhitespaceChanges") else { return true }
+    match value {
+        .Bool { value: hide } => hide,
+        .Null => true,
+        _ => fail .UnexpectedResponse,
+    }
+}
+
+/// `git-status` of a checkout; `truncated` comes from the `x-codenomad-git-status-truncated` header.
+pub fn status(reply: std.json.Value, directory: str, truncated: bool) -> StatusInventory fails { GitError } {
+    let seen: Set<str> = Set.new<str>()
+    let rows: Vec<Status> = []
+    for i in 0..row_count(reply, 8192)? {
+        let .Some(row) = reply.at_view(i) else { fail .UnexpectedResponse }
+        let path = field(row, "path")?
+        response_relative(path, directory)?
+        if !seen.insert(path.clone()) { fail .UnexpectedResponse }
+        let staged = change(row, "stagedStatus", "stagedAdditions", "stagedDeletions")?
+        let unstaged = change(row, "unstagedStatus", "unstagedAdditions", "unstagedDeletions")?
+        let modified = if unstaged is .Some(c) { c.kind == "modified" } else { false }
+        let unmerged = if staged is .Some(c) { c.kind == "unmerged" } else { false }
+        let whitespace_only = flag(row, "unstagedWhitespaceOnly")? && modified && !unmerged
+        rows.push(Status { path, original_path: original_path(row, directory)?, staged, unstaged, whitespace_only })
+    }
+    StatusInventory { rows, truncated }
+}
+
+/// The query of a history page: the first, or the one `offset` commits past an anchored `head`.
+pub fn history_query(previous: Option<(str, u64)>) -> Vec<(str, str)> fails { GitError } {
+    let .Some(page) = previous else { return [("offset", "0")] }
+    if !valid_sha(page.0) { fail .InvalidRequest }
+    [("offset", "${page.1}"), ("head", page.0.clone())]
+}
+
+pub fn history(reply: std.json.Value, previous: Option<(str, u64)>) -> Page fails { GitError } {
+    let head = optional(reply, "head")?
+    if head is .Some(h) && !valid_sha(h) { fail .UnexpectedResponse }
+    let .Some(list) = reply.get_view("commits") else { fail .UnexpectedResponse }
+    let ids: Set<str> = Set.new<str>()
+    let commits: Vec<Commit> = []
+    for i in 0..row_count(list, 50)? {
+        let .Some(row) = list.at_view(i) else { fail .UnexpectedResponse }
+        let id = field(row, "id")?
+        if !valid_sha(id) || !ids.insert(id.clone()) { fail .UnexpectedResponse }
+        commits.push(Commit {
+            id,
+            subject: field(row, "subject")?,
+            author: field(row, "author")?,
+            date: field(row, "date")?,
+            refs: field(row, "refs")?,
+        })
+    }
+    let .Some(has_more) = cn.client.apis.flag_of(reply, "hasMore") else { fail .UnexpectedResponse }
+    let anchor_moved = if previous is .Some(page) {
+        head != .Some(page.0.clone())
+    } else {
+        let first: Option<str> = if commits.is_empty() { .None } else { .Some(commits[0].id.clone()) }
+        first != head
+    }
+    let empty = commits.is_empty()
+    if (head.is_none() && (!empty || has_more)) || (has_more && empty) || anchor_moved {
+        fail .UnexpectedResponse
+    }
+    Page { head, commits, has_more }
+}
+
+pub fn details(reply: std.json.Value, commit: str, directory: str) -> Details fails { GitError } {
+    if cn.client.apis.text_of(reply, "id") != .Some(commit.clone()) { fail .UnexpectedResponse }
+    let .Some(list) = reply.get_view("files") else { fail .UnexpectedResponse }
+    let seen: Set<str> = Set.new<str>()
+    let files: Vec<CommitFile> = []
+    for i in 0..row_count(list, 8192)? {
+        let .Some(row) = list.at_view(i) else { fail .UnexpectedResponse }
+        let path = field(row, "path")?
+        response_relative(path, directory)?
+        if !seen.insert(path.clone()) { fail .UnexpectedResponse }
+        files.push(CommitFile { path, original_path: original_path(row, directory)?, kind: field(row, "status")? })
+    }
+    Details { id: commit.clone(), message: field(reply, "message")?, files }
+}
+
+/// A local diff must answer the section and original path that were asked.
+pub fn local_diff(reply: std.json.Value, section: Section, path: str, original: Option<str>) -> Diff fails { GitError } {
+    let asked: Option<str> = if original is .Some(o) { .Some(o.clone()) } else { .None }
+    if cn.client.apis.text_of(reply, "scope") != .Some(section.key())
+        || optional(reply, "originalPath")? != asked {
+        fail .UnexpectedResponse
+    }
+    diff(reply, path)?
+}
+
+fn image_side(image: std.json.Value, side: str) -> Option<Vec<u8>> fails { GitError } {
+    let .Some(encoded) = optional(image, side)? else { return .None }
+    let maximum = cn.client.files.MAX_FILE_BYTES
+    if encoded.len() > (maximum + 2) / 3 * 4 { fail .OversizedContent }
+    let bytes = try { std.enc.base64_decode_vec_with(encoded, .Standard, .Strict)? }
+        catch { std.Malformed { .. } => fail .UnexpectedResponse }
+    if bytes.len() > maximum { fail .OversizedContent }
+    .Some(bytes)
+}
+
+pub fn diff(reply: std.json.Value, path: str) -> Diff fails { GitError } {
+    if cn.client.apis.text_of(reply, "path") != .Some(path.clone()) { fail .UnexpectedResponse }
+    if !cn.client.apis.absent(reply, "image") {
+        let .Some(image) = reply.get_view("image") else { fail .UnexpectedResponse }
+        let mime = field(image, "mime")?
+        if !(mime == "image/png" || mime == "image/jpeg" || mime == "image/gif" || mime == "image/webp"
+            || mime == "image/avif" || mime == "image/bmp" || mime == "image/x-icon" || mime == "image/svg+xml") {
+            fail .UnsupportedImageType
+        }
+        return .Image { mime, before: image_side(image, "before")?, after: image_side(image, "after")? }
+    }
+    if flag(reply, "isBinary")? { return .Binary }
+    let before = field(reply, "before")?
+    let after = field(reply, "after")?
+    // Lossy UTF-8 can expand each source byte to the replacement character.
+    if before.len() > 6291456 || after.len() > 6291456 { fail .OversizedContent }
+    .Text { before, after }
+}
+
+/// The batches `paths` are staged or unstaged in: an acknowledged prefix is never replayed.
+/// Each result is a `[start, end)` range of `paths`.
+pub fn path_batches(paths: [str]) -> Vec<(u64, u64)> {
+    let batches: Vec<(u64, u64)> = []
+    let start = 0u64
+    while start < paths.len() {
+        let end = start
+        let bytes = 0u64
+        while end < paths.len() && end - start < 256 && bytes + paths[end].len() <= 16000 {
+            bytes = bytes + paths[end].len()
+            end = end + 1
+        }
+        if end == start { break }
+        batches.push((start, end))
+        start = end
+    }
+    batches
+}
+
+/// The route segment moving `paths` out of section `from`. Ambiguous names need a server that
+/// takes them literally.
+pub fn move_route(from: Section, paths: [str], directory: str) -> Vec<str> fails { GitError } {
+    if paths.is_empty() || paths.len() > 8192 { fail .InvalidRequest }
+    let literal = false
+    for path in paths {
+        exact_path(path, directory)?
+        literal = literal || path.contains("\\") || path.trim() != path
+    }
+    let name: str = match from { .Staged => "git-unstage", .Unstaged => "git-stage" }
+    if literal { [name, "literal"] } else { [name] }
+}
+
+/// A commit message as the server takes it.
+pub fn commit_message(message: str) -> str fails { GitError } {
+    let trimmed = message.trim().clone()
+    if trimmed.is_empty() || trimmed.len() > 16384 || trimmed.contains("\0") { fail .InvalidRequest }
+    trimmed
+}
+
+/// The members of a session's family after it is placed in a worktree.
+pub fn placement_members(reply: std.json.Value, session: str) -> Vec<str> fails { GitError } {
+    let .Some(root) = cn.client.apis.text_of(reply, "rootSessionId") else { fail .UnexpectedResponse }
+    if !cn.client.apis.valid_id(root) { fail .UnexpectedResponse }
+    let .Some(list) = reply.get_view("sessionIds") else { fail .UnexpectedResponse }
+    if !list.is_array() { fail .UnexpectedResponse }
+    let seen: Set<str> = Set.new<str>()
+    let members: Vec<str> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { fail .UnexpectedResponse }
+        let .Some(id) = item.as_str() else { fail .UnexpectedResponse }
+        if !cn.client.apis.valid_id(id) || !seen.insert(id.clone()) { fail .UnexpectedResponse }
+        members.push(id)
+    }
+    if !seen.contains(root) || !seen.contains(session) { fail .UnexpectedResponse }
+    members
+}
+
+/// The repository state and checkouts of a workspace.
+pub fn worktrees(reply: std.json.Value) -> Worktrees fails { GitError } {
+    let available = cn.client.apis.flag_of(reply, "gitAvailable")
+    let repository: Repository = if available == .Some(false) {
+        .NoGit
+    } else {
+        match cn.client.apis.flag_of(reply, "isGitRepo") {
+            .Some(true) => .Git,
+            .Some(false) => .Uninitialized,
+            .None => .Unknown,
+        }
+    }
+    let .Some(list) = reply.get_view("worktrees") else { fail .UnexpectedResponse }
+    let seen: Set<str> = Set.new<str>()
+    let non_removable: Set<str> = Set.new<str>()
+    let trees: Vec<Worktree> = []
+    for i in 0..row_count(list, 4096)? {
+        let .Some(row) = list.at_view(i) else { fail .UnexpectedResponse }
+        let slug = field(row, "slug")?
+        let directory = field(row, "directory")?
+        if !valid_slug(slug) || !cn.client.apis.absolute(directory) || !seen.insert(slug.clone()) {
+            fail .UnexpectedResponse
+        }
+        let service_directory = optional(row, "serviceDirectory")?
+        if service_directory is .Some(d) && !cn.client.apis.absolute(d) { fail .UnexpectedResponse }
+        let head = optional(row, "head")?
+        if head is .Some(h) && !valid_sha(h) { fail .UnexpectedResponse }
+        if cn.client.apis.flag_of(row, "removable") == .Some(false) { let _ = non_removable.insert(slug.clone()) }
+        trees.push(Worktree {
+            slug,
+            label: optional(row, "label")?,
+            directory,
+            service_directory,
+            branch: optional(row, "branch")?,
+            head,
+            missing: flag(row, "nestedFolderMissing")?,
+        })
+    }
+    if !seen.contains("root") { fail .UnexpectedResponse }
+    let fallback = optional(reply, "defaultDirectory")?
+    let default_directory: Option<str> = if fallback is .Some(d) && cn.client.apis.absolute(d) {
+        .Some(d.clone())
+    } else {
+        .None
+    }
+    Worktrees { repository, trees, default_directory, non_removable }
+}

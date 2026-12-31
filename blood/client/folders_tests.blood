@@ -1,0 +1,68 @@
+namespace cn.client.folders
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn listing(text: str) -> Folders fails { FolderError } {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parse(parsed.ok() ?? .Null)?
+}
+
+test "an unrestricted server lists absolute folders with a parent and a home" {
+    let got = listing(r#"{"entries":[{"name":"app","path":"D:\\work\\app","type":"directory"},
+        {"name":"notes.txt","path":"D:\\work\\notes.txt","type":"file"}],
+        "metadata":{"scope":"unrestricted","currentPath":"D:\\work","rootPath":"D:\\","homePath":"C:\\Users\\me",
+        "displayPath":"D:\\work","pathKind":"absolute","parentPath":"D:\\"}}"#)?
+    assert got.current == "D:\\work" && got.absolute == .Some("D:\\work") && got.parent == .Some("D:\\")
+    assert got.home == .Some("C:\\Users\\me")
+    assert got.folders.len() == 1 && got.folders[0].name == "app" && got.folders[0].path == "D:\\work\\app"
+}
+
+test "a restricted server lists relative folders under its root" {
+    let got = listing(r#"{"entries":[{"name":"api","path":"src/api","type":"directory"}],
+        "metadata":{"scope":"restricted","currentPath":"src","rootPath":"/srv/root","homePath":"/srv/root",
+        "pathKind":"relative","parentPath":"."}}"#)?
+    assert got.absolute == .Some("/srv/root/src") && got.parent == .Some(".") && got.home.is_none()
+    let root = listing(r#"{"entries":[],"metadata":{"currentPath":".","rootPath":"D:\\served","pathKind":"relative"}}"#)?
+    assert root.absolute == .Some("D:\\served") && root.parent.is_none()
+    let literal = listing(r#"{"entries":[],"metadata":{"currentPath":"src","rootPath":"/srv/team\\tools","pathKind":"relative"}}"#)?
+    assert literal.absolute == .Some("/srv/team\\tools/src")
+}
+
+test "literal POSIX names are kept and rewritten aliases skipped" {
+    let got = listing(r#"{"entries":[{"name":"a\\b","path":"\\src/a\\b","type":"directory"},
+        {"name":"c\\d","path":"\\src/c/d","type":"directory"}],
+        "metadata":{"currentPath":"\\src","rootPath":"/srv/","pathKind":"relative"}}"#)?
+    assert got.absolute == .Some("/srv/\\src")
+    assert got.folders.len() == 1 && got.folders[0].name == "a\\b"
+}
+
+test "the list of Windows drives is no folder to open" {
+    let got = listing(r#"{"entries":[{"name":"C:","path":"C:\\","type":"directory"}],
+        "metadata":{"currentPath":"__drives__","rootPath":"D:\\","displayPath":"Drives","pathKind":"drives"}}"#)?
+    assert got.absolute.is_none() && got.folders.len() == 1
+}
+
+test "a reply without metadata or with too many folders is refused" {
+    assert try { listing(r#"{"entries":[]}"#)? } is .Err(_)
+    let entries = ""
+    for i in 0u64..4097 { entries.push("{\"name\":\"$i\",\"path\":\"/$i\",\"type\":\"directory\"},") }
+    let body = "{\"entries\":[${entries[0..entries.len() - 1]}],\"metadata\":{\"currentPath\":\"/\"}}"
+    assert try { listing(body)? } is .Err(_)
+}
+
+test "creating posts the name and parent, and keeps the server's words" {
+    let (url, body) = create_request("http://h/", .Some("/work"), "demo")
+    assert url == "http://h/api/filesystem/folders"
+    assert body == r#"{"name":"demo","parentPath":"/work"}"#
+    assert create_request("http://h/", .None, "bad").1 == r#"{"name":"bad"}"#
+    assert list_url("http://h/", .None) == "http://h/api/filesystem?includeFiles="
+    let created = parse_created(std.json.Value.parse(r#"{"path":"src/new","absolutePath":"/srv/root/src/new"}"#)?)?
+    assert created.path == "src/new" && created.absolute_path == .Some("/srv/root/src/new")
+    for bad in [r#"{"path":""}"#, r#"{"path":"bad\npath"}"#] {
+        let refused = std.json.Value.parse(bad)?
+        assert try { parse_created(refused)? } is .Err(_)
+    }
+    assert refusal_message(409, "Folder already exists") == "Folder already exists"
+    assert refusal_message(500, r#"{"message":"Invalid folder creation request"}"#) == "Invalid folder creation request"
+    assert refusal_message(500, "") == "HTTP 500"
+}
