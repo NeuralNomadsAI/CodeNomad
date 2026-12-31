@@ -1,0 +1,16 @@
+namespace cn.app.preview.tests
+
+test "a SideCar path cannot leave the SideCar" {
+    let car = cn.client.sidecars.SideCar {
+        id: "docs", name: "Docs", port: 4000, insecure: true, prefix_mode: .Preserve, running: true, created_at: "", updated_at: "",
+    }
+    let s = cn.app.preview.SideCarView.new(car, "http://127.0.0.1:9898/")
+    let root = "http://127.0.0.1:9898/sidecars/docs"
+    assert s.url == "$root/" && s.locked_label() == "Docs:4000/sidecars/docs"
+    let cases: Vec<(str, str)> = [
+        ("", "/"), ("a/b/", "/a/b/"), ("../../etc", "/etc"), ("a/%2e%2E/.%2e/b", "/b"),
+        ("\\a\\..\\b?x=../y#../z", "/b?x=../y#../z"), ("/a/./.%2E", "/"), ("..%2f..", "/..%2f.."),
+    ]
+    for c in cases { assert s.resolve(c.0) == "$root${c.1}" }
+    assert s.path_of("$root/guide?q") == "/guide?q" && s.path_of("${root}2/x") == "/" && s.path_of("$root?q") == "/?q"
+}

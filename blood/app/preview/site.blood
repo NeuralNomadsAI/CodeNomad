@@ -1,0 +1,79 @@
+/// The two addresses of a relayed page, the content one and the site it stands for, and paths kept
+/// inside one origin.
+namespace cn.app.preview
+
+/// `scheme://authority` and what follows.
+priv fn split_origin(u: std.url.Url) -> (str, str) {
+    let href = u.href()
+    let start = (href.find("://") catch { _ => 0 }) + 3
+    let end = std.text.find_byte_from(href, start) { c => c == '/' || c == '?' || c == '#' } ?? href.len()
+    (href[..end].clone(), href[end..].clone())
+}
+
+priv fn url(text: str) -> Option<std.url.Url> {
+    let .Ok(u) = try std.url.parse(text) else { return .None }
+    .Some(u)
+}
+
+/// `path` on the origin of `base`; nothing when it would leave it.
+pub fn path_url(base: str, path: str) -> Option<str> {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") { return .None }
+    for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) == 127 { return .None } }
+    let u = url(base)?
+    let .Ok(t) = try std.url.resolve(u.href(), path) else { return .None }
+    if split_origin(t).0 == split_origin(u).0 { .Some(t.href()) } else { .None }
+}
+
+/// The grant of a relayed preview, kept together even while the reader visits another site.
+@derive(Eq)
+pub struct Site {
+    /// `http://relay/previews/<token>`
+    content: str
+    /// The site the content stands for.
+    origin: str
+    /// A public site the browser loads itself.
+    direct: str = ""
+}
+
+pub fn Site.new(resolved: str, target: str, token: str) -> Option<Site> {
+    let r = url(resolved)?
+    let t = url(target)?
+    .Some(Site { content: "${split_origin(r).0}/previews/$token", origin: split_origin(t).0 })
+}
+
+pub fn Site.set_direct(mut s: Site, address: str) {
+    if url(address) is .Some(u) { s.direct = split_origin(u).0 }
+}
+
+/// The site's own path of a page the relay serves.
+pub fn Site.served(s: Site, observed: str) -> Option<str> {
+    if !observed.starts_with(s.content) { return .None }
+    let rest = observed[s.content.len()..].clone()
+    if rest.is_empty() || rest.starts_with("/") || rest.starts_with("?") || rest.starts_with("#") { .Some(rest) } else { .None }
+}
+
+/// The project's own content, or the public site the browser opened directly.
+pub fn Site.serves(s: Site, observed: str) -> bool {
+    if s.served(observed) is .Some(_) { return true }
+    !s.direct.is_empty() && url(observed) is .Some(u) && split_origin(u).0 == s.direct
+}
+
+/// The address the page has for its reader. `.None` withholds the content address of another
+/// preview, which only its own view may name.
+pub fn Site.logical(s: Site, observed: str) -> Option<str> {
+    if s.served(observed) is .Some(rest) {
+        let slash: str = if rest.starts_with("/") { "" } else { "/" }
+        return path_url(s.origin, "$slash$rest")
+    }
+    let content = url(s.content)?
+    let seen = url(observed)?
+    let (seen_origin, seen_path) = split_origin(seen)
+    let (content_origin, content_path) = split_origin(content)
+    let tail_private = seen_path.starts_with(content_path) && (seen_path.len() == content_path.len() || seen_path.byte(content_path.len()) == '/')
+    let host = std.text.trim_bytes(seen.host, { c => c == '.' })
+    if seen_origin == content_origin || tail_private || host.ends_with(".preview.localhost") { return .None }
+    .Some(observed.clone())
+}
+
+/// Page output with every content address rewritten to the site's.
+pub fn Site.text(s: Site, raw: str) -> str { raw.replace(s.content, s.origin) }

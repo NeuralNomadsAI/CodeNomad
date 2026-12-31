@@ -1,0 +1,76 @@
+/// The journals kept between two runs: `{"version":1,"sessions":{key:{entries,index,updatedAt}}}`.
+namespace cn.app.preview
+
+pub const MAX_BYTES: u64 = 131_072
+const MAX_SESSIONS: u64 = 64
+const MAX_KEY: u64 = 256
+
+pub struct Saved { pub key: str, pub history: History, pub updated: u64 = 0 }
+
+priv fn valid_key(key: str) -> bool {
+    if key.is_empty() || key.len() > MAX_KEY { return false }
+    for i in 0..key.len() { if key.byte(i) < 32 || key.byte(i) == 127 { return false } }
+    true
+}
+
+/// Newest first, then by key.
+priv fn order(mut all: Vec<Saved>) {
+    all.sort_by { (a: Saved, b: Saved) -> Ordering => b.updated.cmp(a.updated).then(a.key.cmp(b.key)) }
+}
+
+priv fn entry_json(s: Saved) -> std.json.Value {
+    let urls = std.buf.new<std.json.Value>()
+    for u in s.history.urls { std.buf.push(mut urls, .Str { value: u.clone() }) }
+    let o = std.json.object()
+    o.push("entries", .List { items: urls })
+    o.push("index", std.json.Value.from_u64(s.history.index))
+    o.push("updatedAt", std.json.Value.from_u64(s.updated))
+    o.finish()
+}
+
+/// The file's text, with as many of the newest sessions as fit.
+pub fn encode(move all: Vec<Saved>) -> str {
+    order(mut all)
+    let out = "{\"version\":1,\"sessions\":{"
+    let seen: Vec<str> = []
+    for s in all {
+        if seen.len() == MAX_SESSIONS { break }
+        if !valid_key(s.key) || s.history.urls.is_empty() || seen.contains(s.key) { continue }
+        let key: std.json.Value = .Str { value: s.key.clone() }
+        let item = "${key.encode()}:${entry_json(s).encode()}"
+        if out.len() + item.len() + 3 > MAX_BYTES { break }
+        if !seen.is_empty() { out.push(",") }
+        out.push(item)
+        seen.push(s.key.clone())
+    }
+    out.push("}}")
+    out
+}
+
+pub fn decode(text: str) -> Vec<Saved> {
+    let out: Vec<Saved> = []
+    if text.is_empty() || text.len() > MAX_BYTES { return out }
+    let .Ok(root) = try std.json.Value.parse(text) else { return out }
+    if cn.client.u64_at(root, "version") != .Some(1) { return out }
+    let .Some(sessions) = root.get_view("sessions") else { return out }
+    let .Object { keys, values } = sessions else { return out }
+    for i in 0..keys.len() {
+        let key: str = keys[i].clone()
+        let raw: view std.json.Value = values[i]
+        if !valid_key(key) { continue }
+        let .Some(index) = cn.client.u64_at(raw, "index") else { continue }
+        let .Some(list) = raw.get_view("entries") else { continue }
+        // Keeps the cursor's coordinates until `from_urls` filters the invalid ones.
+        let urls: Vec<str> = []
+        for j in 0..list.len() {
+            let url = if list.at_view(j) is .Some(x) { x.as_str() ?? "" } else { "" }
+            urls.push(url)
+        }
+        if History.from_urls(urls, index) is .Some(history) {
+            out.push(Saved { key, history: history.clone(), updated: cn.client.u64_at(raw, "updatedAt") ?? 0 })
+        }
+    }
+    order(mut out)
+    if out.len() > MAX_SESSIONS { out.truncate(MAX_SESSIONS) }
+    out
+}

@@ -1,0 +1,48 @@
+/// The device sizes a preview can take.
+namespace cn.app.preview
+
+@derive(Copy, Eq, Show)
+pub enum Preset { Responsive, Desktop, Tablet, TabletLandscape, Mobile, MobileLandscape }
+
+pub const PRESETS: [Preset; 6] = [.Responsive, .Desktop, .Tablet, .TabletLandscape, .Mobile, .MobileLandscape]
+
+/// CSS pixels; `.None` takes the room there is.
+pub fn Preset.size(p: Preset) -> Option<(f32, f32)> {
+    match p {
+        .Responsive => .None
+        .Desktop => .Some((1440.0, 900.0))
+        .Tablet => .Some((768.0, 1024.0))
+        .TabletLandscape => .Some((1024.0, 768.0))
+        .Mobile => .Some((390.0, 844.0))
+        .MobileLandscape => .Some((844.0, 390.0))
+    }
+}
+
+/// The phone the engine emulates.
+pub fn Preset.mobile(p: Preset) -> Option<(u32, u32)> {
+    match p {
+        .Mobile => .Some((390, 844))
+        .MobileLandscape => .Some((844, 390))
+        _ => .None
+    }
+}
+
+pub fn Preset.label(p: Preset) -> str {
+    match p {
+        .Responsive => "browserFrame.viewport.responsive"
+        .Desktop => "browserFrame.viewport.desktop"
+        .Tablet => "browserFrame.viewport.tablet"
+        .TabletLandscape => "browserFrame.viewport.tabletLandscape"
+        .Mobile => "browserFrame.viewport.mobile"
+        .MobileLandscape => "browserFrame.viewport.mobileLandscape"
+    }
+}
+
+/// Where the page goes in the room there is, and the zoom that fits it there. Never enlarged,
+/// centred, against the top. `.None` without room.
+pub fn Preset.fit(p: Preset, room: ui.Rect) -> Option<(ui.Rect, f32)> {
+    if !(room.w >= 1.0 && room.h >= 1.0) { return .None }
+    let (w, h) = p.size() ?? (room.w, room.h)
+    let scale = std.num.min<f32>(std.num.min<f32>(room.w / w, room.h / h), 1.0)
+    .Some((ui.Rect { x: room.x + (room.w - w * scale) / 2.0, y: room.y, w: w * scale, h: h * scale }, scale))
+}

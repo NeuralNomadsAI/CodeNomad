@@ -1,0 +1,64 @@
+/// A SideCar shown in the preview: its pages stay under `/sidecars/<id>/`.
+namespace cn.app.preview
+
+pub struct SideCarView {
+    pub car: cn.client.sidecars.SideCar
+    /// The server's root.
+    pub base: str
+    pub url: str
+    /// The path being typed.
+    pub draft: Option<str> = .None
+    pub history: History
+}
+
+pub fn SideCarView.new(car: cn.client.sidecars.SideCar, base: str) -> SideCarView {
+    let url = cn.client.sidecars.shell_url(base, car.id)
+    SideCarView { car: car.clone(), base: base.clone(), history: History.new(url), url }
+}
+
+/// The part of the address that cannot be edited.
+pub fn SideCarView.locked_label(s: SideCarView) -> str {
+    let host = "${s.car.name}:${s.car.port}"
+    if s.car.prefix_mode == .Preserve { "$host${cn.client.sidecars.proxy_base_path(s.car.id)}" } else { host }
+}
+
+priv fn SideCarView.root(s: SideCarView) -> str {
+    "${std.text.trim_bytes(s.base, { c => c == '/' })}${cn.client.sidecars.proxy_base_path(s.car.id)}"
+}
+
+/// A typed path, which can never leave the SideCar: `.` and `..`, however spelled, are resolved
+/// and clamped at its root; query and fragment stay.
+pub fn SideCarView.resolve(s: SideCarView, raw: str) -> str {
+    let text = raw.trim()
+    let end = std.text.find_byte_from(text, 0) { c => c == '?' || c == '#' } ?? text.len()
+    let before = text[..end].clone()
+    let path = before.replace("\\", "/")
+    let kept: Vec<str> = []
+    for segment in path.split("/") {
+        let low = std.text.ascii_lower_str(segment)
+        if segment.is_empty() || segment == "." || low == "%2e" { continue }
+        if segment == ".." || low == "%2e%2e" || low == ".%2e" || low == "%2e." {
+            if !kept.is_empty() { kept.truncate(kept.len() - 1) }
+            continue
+        }
+        kept.push(segment.clone())
+    }
+    let out = "${s.root()}/${std.text.join(kept, "/")}"
+    if path.ends_with("/") && !kept.is_empty() { out.push("/") }
+    out.push(text[end..])
+    out
+}
+
+/// The path the address bar shows; a sibling SideCar with a longer ID is not this one.
+pub fn SideCarView.path_of(s: SideCarView, url: str) -> str {
+    let root = s.root()
+    if !url.starts_with(root) { return "/" }
+    let tail = url[root.len()..].clone()
+    if tail.starts_with("/") { tail } else if tail.starts_with("?") || tail.starts_with("#") { "/$tail" } else { "/" }
+}
+
+pub fn SideCarView.go(mut s: SideCarView, raw: str) {
+    s.url = s.resolve(raw)
+    s.history.visit(s.url)
+    s.draft = .None
+}

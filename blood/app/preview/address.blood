@@ -1,0 +1,59 @@
+/// What may be typed in the address bar.
+namespace cn.app.preview
+
+priv fn loopback_host(host: str) -> bool {
+    if std.text.eq_ignore_ascii_case(host, "localhost") || host == "0.0.0.0" || host == "[::1]" || host == "::1" { return true }
+    let parts = host.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return false }
+    for p in parts { if p.len() > 3 || !digits(p) || (std.num.parse_u64(p) ?? 256) > 255 { return false } }
+    true
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+/// `javascript:alert(1)` or `file:///x`, unlike `localhost:3000`.
+priv fn other_scheme(raw: str) -> bool {
+    let colon = raw.find(":") catch { _ => return false }
+    if colon == 0 || !std.text.is_ascii_alpha(raw.byte(0)) { return false }
+    for i in 1..colon {
+        let c = raw.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '.' && c != '-' { return false }
+    }
+    let after = colon + 1
+    if after < raw.len() && raw.byte(after) == '/' && after + 1 < raw.len() && raw.byte(after + 1) == '/' { return true }
+    let end = std.text.find_byte_from(raw, after) { c => c == '/' || c == '?' || c == '#' } ?? raw.len()
+    !(end > after && digits(raw[after..end].clone()))
+}
+
+priv fn web(u: std.url.Url) -> bool {
+    (u.scheme == "http" || u.scheme == "https") && !u.host.is_empty() && u.userinfo.is_empty()
+}
+
+priv fn parsed(text: str) -> Option<std.url.Url> {
+    let .Ok(u) = try std.url.parse(text) else { return .None }
+    .Some(u)
+}
+
+/// The address a typed text stands for: a bare local host is `http`, any other `https`.
+pub fn normalize_url(raw: str) -> Option<str> {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > MAX_URL { return .None }
+    let low = std.text.ascii_lower_str(text)
+    let explicit = low.starts_with("http://") || low.starts_with("https://")
+    if !explicit && other_scheme(text) { return .None }
+    let u = if explicit {
+        parsed(text)?
+    } else {
+        let probe = parsed("http://$text")?
+        if loopback_host(probe.host) { probe } else { parsed("https://$text")? }
+    }
+    if web(u) { .Some(u.href()) } else { .None }
+}
+
+pub fn is_allowed_url(raw: str) -> bool {
+    if parsed(raw) is .Some(u) { web(u) } else { false }
+}

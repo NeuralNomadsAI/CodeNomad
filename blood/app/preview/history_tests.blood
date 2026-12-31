@@ -1,0 +1,56 @@
+namespace cn.app.preview.tests
+
+test "a typed address becomes an HTTP(S) one; other schemes and credentials do not" {
+    let ok: Vec<(str, str)> = [
+        ("localhost:3000", "http://localhost:3000/"),
+        (" 127.0.0.1:8080/a?b=1 ", "http://127.0.0.1:8080/a?b=1"),
+        ("[::1]:5173", "http://[::1]:5173/"),
+        ("example.com/docs", "https://example.com/docs"),
+        ("HTTP://Example.com", "http://example.com/"),
+    ]
+    for c in ok { assert cn.app.preview.normalize_url(c.0) == .Some(c.1.clone()) }
+    for bad in ["", "javascript:alert(1)", "file:///etc/hosts", "ftp://host/", "https://user:pw@example.com/", "data:text/html,x"] {
+        assert cn.app.preview.normalize_url(bad) is .None
+    }
+}
+
+priv fn journal() -> cn.app.preview.History {
+    let h = cn.app.preview.History.new("http://a.test/1")
+    h.visit("http://a.test/2")
+    h.visit("http://a.test/3")
+    h
+}
+
+test "a visit after Back drops the branch ahead, and the journal keeps 64 pages" {
+    let h = journal()
+    assert h.back() == .Some("http://a.test/2")
+    h.visit("http://a.test/4")
+    assert !h.can_forward() && h.len() == 3
+    for i in 0..100 { h.visit("http://a.test/p$i") }
+    assert h.len() == 64 && h.current() == .Some("http://a.test/p99")
+}
+
+test "a step the engine took moves the cursor instead of adding a page" {
+    let h = journal()
+    // Back: the engine can now go forward.
+    assert h.reconcile("http://a.test/2", true, false)
+    assert h.can_forward()
+    // Forward onto the last page exhausts the engine's history.
+    assert h.reconcile("http://a.test/3", false, true)
+    assert !h.can_forward()
+    assert !h.reconcile("http://a.test/new", false, false)
+}
+
+test "a saved journal drops unreadable entries and keeps the cursor on a page before them" {
+    let urls: Vec<str> = [
+        "http://localhost:5173/start", "", "javascript:alert(1)", "http://localhost:5173/next",
+        "http://localhost:5173/later", "https://user:pass@example.com/nope",
+    ]
+    let h = cn.app.preview.History.from_urls(urls, 3) ?? cn.app.preview.History {}
+    assert h.len() == 3 && h.current() == .Some("http://localhost:5173/next")
+    assert h.can_back() && h.can_forward()
+    // The selected entry is invalid: the last valid one before it.
+    let g = cn.app.preview.History.from_urls(urls, 2) ?? cn.app.preview.History {}
+    assert g.current() == .Some("http://localhost:5173/start")
+    assert cn.app.preview.History.from_urls(["file:///x"], 0) is .None
+}

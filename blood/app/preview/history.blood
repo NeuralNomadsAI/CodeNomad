@@ -1,0 +1,93 @@
+/// The bounded linear journal of the addresses a preview went through.
+namespace cn.app.preview
+
+pub const DEFAULT_URL: str = "http://localhost:3000"
+pub const MAX_URL: u64 = 2048
+const MAX_ENTRIES: u64 = 64
+
+@derive(Eq, Show)
+pub struct History {
+    urls: Vec<str> = []
+    index: u64 = 0
+}
+
+pub fn History.new(url: str) -> History { History { urls: [url.clone()] } }
+
+pub fn History.current(h: History) -> Option<str> {
+    if h.index < h.urls.len() { .Some(h.urls[h.index].clone()) } else { .None }
+}
+
+pub fn History.len(h: History) -> u64 { h.urls.len() }
+pub fn History.can_back(h: History) -> bool { h.index > 0 && !h.urls.is_empty() }
+pub fn History.can_forward(h: History) -> bool { h.index + 1 < h.urls.len() }
+
+/// What a saved journal restores: the unreadable entries go, the cursor stays on the same page or
+/// the last readable one before it. `.None` when nothing is left.
+pub fn History.from_urls(urls: [str], index: u64) -> Option<History> {
+    if urls.is_empty() { return .None }
+    let target = std.num.min(index, urls.len() - 1)
+    let kept: Vec<str> = []
+    let at = 0
+    for i in 0..urls.len() {
+        if urls[i].len() > MAX_URL || !is_allowed_url(urls[i]) { continue }
+        if i <= target { at = kept.len() }
+        kept.push(urls[i].clone())
+    }
+    if kept.is_empty() { return .None }
+    if kept.len() > MAX_ENTRIES {
+        let start = std.num.min(if at > MAX_ENTRIES / 2 { at - MAX_ENTRIES / 2 } else { 0 }, kept.len() - MAX_ENTRIES)
+        kept = kept[start..start + MAX_ENTRIES].to_vec()
+        at -= start
+    }
+    .Some(History { urls: kept, index: at })
+}
+
+pub fn History.visit(mut h: History, url: str) {
+    if h.current() == .Some(url.clone()) { return }
+    h.discard_forward()
+    h.urls.push(url.clone())
+    if h.urls.len() > MAX_ENTRIES { let _ = h.urls.remove(0) ?? "" }
+    h.index = h.urls.len() - 1
+}
+
+pub fn History.discard_forward(mut h: History) {
+    if !h.urls.is_empty() { h.urls.truncate(h.index + 1) }
+}
+
+pub fn History.replace_current(mut h: History, url: str) {
+    if h.index < h.urls.len() { h.urls[h.index] = url.clone() } else { h.visit(url) }
+}
+
+/// Follows a step the engine took through its own history. False when `url` is a new page.
+pub fn History.reconcile(mut h: History, url: str, can_forward: bool, could_forward: bool) -> bool {
+    if h.current() == .Some(url.clone()) { return true }
+    if can_forward {
+        let i = h.index
+        while i > 0 {
+            i -= 1
+            if h.urls[i] == url {
+                h.index = i
+                return true
+            }
+        }
+    }
+    // A real Forward step can exhaust the engine's history only at the journal's last entry.
+    let next_is_last = h.index + 2 == h.urls.len()
+    if (can_forward || (could_forward && next_is_last)) && h.index + 1 < h.urls.len() && h.urls[h.index + 1] == url {
+        h.index += 1
+        return true
+    }
+    false
+}
+
+pub fn History.back(mut h: History) -> Option<str> {
+    if !h.can_back() { return .None }
+    h.index -= 1
+    h.current()
+}
+
+pub fn History.forward(mut h: History) -> Option<str> {
+    if !h.can_forward() { return .None }
+    h.index += 1
+    h.current()
+}

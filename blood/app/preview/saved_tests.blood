@@ -1,0 +1,34 @@
+namespace cn.app.preview.tests
+
+priv fn saved(key: str, urls: [str], index: u64, updated: u64) -> cn.app.preview.Saved {
+    let history = cn.app.preview.History.from_urls(urls, index) ?? cn.app.preview.History {}
+    cn.app.preview.Saved { key: key.clone(), history, updated }
+}
+
+test "what is written is read back, newest first" {
+    let text = cn.app.preview.encode([
+        saved("ses_1", ["http://localhost:3000/", "http://localhost:3000/docs"], 0, 1),
+        saved("ses_2", ["https://example.com/"], 0, 2),
+    ])
+    let back = cn.app.preview.decode(text)
+    assert back.len() == 2 && back[0].key == "ses_2" && back[1].updated == 1
+    assert back[1].history.current() == .Some("http://localhost:3000/") && back[1].history.can_forward()
+}
+
+test "at most 64 sessions and 128 KiB are kept, the newest" {
+    let many: Vec<cn.app.preview.Saved> = []
+    for i in 0..80 { many.push(saved("ses_${1000 + i}", ["http://localhost:3000/$i"], 0, i)) }
+    let back = cn.app.preview.decode(cn.app.preview.encode(many))
+    assert back.len() == 64 && back[0].key == "ses_1079" && back[63].key == "ses_1016"
+
+    let long = std.text.repeat("a", 1800)
+    let huge: Vec<cn.app.preview.Saved> = []
+    for i in 0..20 {
+        let urls: Vec<str> = []
+        for j in 0..20 { urls.push("http://localhost:3000/$i/$j/$long") }
+        huge.push(saved("ses_${100 + i}", urls, 0, i))
+    }
+    let text = cn.app.preview.encode(huge)
+    let read = cn.app.preview.decode(text)
+    assert text.len() <= cn.app.preview.MAX_BYTES && !read.is_empty() && read.len() < 20 && read[0].key == "ses_119"
+}

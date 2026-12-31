@@ -1,0 +1,27 @@
+namespace cn.app.preview.tests
+
+test "reported paths cannot replace the logical origin" {
+    for path in ["//other.test/", "/\\other.test/", "/\t/other.test/", "https://other.test"] {
+        assert cn.app.preview.path_url("http://localhost:3000/", path) is .None
+    }
+    assert cn.app.preview.path_url("http://localhost:3000/", "/items?q=1#top") == .Some("http://localhost:3000/items?q=1#top")
+}
+
+test "a proxied page reports its site and withholds other content addresses" {
+    let content = "http://cap.preview.localhost:4999/previews/tok"
+    let s = cn.app.preview.Site.new("$content/start", "http://localhost:3000/start", "tok") ?? cn.app.preview.Site { content: "", origin: "" }
+    assert s.logical("$content/a?b=1#c") == .Some("http://localhost:3000/a?b=1#c")
+    assert s.logical(content) == .Some("http://localhost:3000/")
+    // Where the page went on its own is its reader's business.
+    assert s.logical("https://accounts.example/login") == .Some("https://accounts.example/login")
+    for withheld in [
+        "http://cap.preview.localhost:4999/previews/token/a",
+        "http://cap.preview.localhost:4999/elsewhere",
+        "http://old.preview.localhost:4999/previews/old/",
+    ] {
+        assert s.logical(withheld) is .None
+    }
+    assert s.text("{\"url\":\"$content/a\"}") == "{\"url\":\"http://localhost:3000/a\"}"
+    s.set_direct("https://public.test/x")
+    assert s.serves("https://public.test/y") && !s.serves("https://else.test/")
+}

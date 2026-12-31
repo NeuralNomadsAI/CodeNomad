@@ -1,0 +1,14 @@
+namespace cn.app.preview.tests
+
+test "a fixed size keeps its proportions inside the room and is never enlarged" {
+    let room = ui.Rect { x: 48.0, y: 96.0, w: 320.0, h: 410.0 }
+    for p in cn.app.preview.PRESETS {
+        let (at, scale) = p.fit(room) ?? (room, 2.0)
+        let (w, h) = p.size() ?? (320.0, 410.0)
+        assert scale <= 1.0 && at.y == 96.0 && at.x >= 48.0 && at.x + at.w <= 368.01 && at.h <= 410.01
+        assert std.f32.abs(at.w - w * scale) < 0.01 && std.f32.abs(at.h - h * scale) < 0.01
+    }
+    let (_, scale) = cn.app.preview.Preset.Mobile.fit(ui.Rect { x: 0.0, y: 0.0, w: 500.0, h: 900.0 }) ?? (room, 0.0)
+    assert scale == 1.0
+    assert cn.app.preview.Preset.Mobile.fit(ui.Rect { x: 0.0, y: 0.0, w: 500.0, h: 0.0 }) is .None
+}
