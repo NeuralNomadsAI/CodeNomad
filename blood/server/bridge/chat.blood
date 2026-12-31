@@ -1,0 +1,491 @@
+/// The conversation the three bridges share: Direct messages go out, a paired sender's messages
+/// and button presses come back.
+namespace cn.server.bridge
+
+/// A Direct message as the bridges read it. `speaker` is the catalogue key of the label above it,
+/// or empty; `text` falls back to the file names; `source` is its source reference as JSON.
+pub struct Message {
+    id: str,
+    agent: bool,
+    speaker: str,
+    expects_reply: bool,
+    text: str,
+    device: str,
+    delivered: bool,
+    in_reply_to: str,
+    client_id: str,
+    source: str,
+    form: bool,
+    pending_form: bool,
+    choices: Vec<(str, str)>,
+}
+
+pub struct Thread { id: str, title: str, messages: Vec<Message> }
+
+pub struct Summary { id: str, title: str, needs_reply: bool, unread: bool }
+
+pub struct Reply {
+    thread: str,
+    text: str,
+    in_reply_to: str,
+    choice: str,
+    source: str,
+    client_id: str,
+    device: str,
+}
+
+pub enum Delivery { Delivered, NotDelivered, Refused }
+
+pub struct FormButton { label: str, action: str }
+
+pub struct Screen { text: str, buttons: Vec<FormButton> }
+
+/// One step of a question form. `screen` is absent once the form is settled; `before` restores the
+/// draft when the step could not be shown.
+pub struct Turn { screen: Option<Screen>, notice: str, before: str }
+
+/// What the bridges need from the `direct` area. `chat` names the messenger and `limit` bounds a
+/// question in UTF-16 units; `who` must still be `live` when a reply is accepted.
+pub shareable service Direct {
+    fn thread(id: str) -> Option<Thread>
+    fn summaries() -> Option<Vec<Summary>>
+    fn reply(who: Principal, reply: Reply) -> Delivery
+    /// A catalogue text in the language saved in the app.
+    fn text(key: str) -> str
+    fn screen(chat: str, limit: u64, thread: str, message: str) -> Screen
+    fn press(who: Principal, chat: str, limit: u64, thread: str, message: str, action: str) -> Turn
+    /// The question a typed text answers, among those `shown` in the chat, or empty.
+    fn awaiting_text(chat: str, limit: u64, thread: str, in_reply_to: str, shown: Vec<str>) -> str
+    fn type_text(who: Principal, chat: str, limit: u64, thread: str, message: str, text: str) -> Turn
+    fn undo(chat: str, thread: str, message: str, before: str)
+    /// Publishes an event to the application's readers.
+    fn emit(event: std.json.Value)
+}
+
+/// A button of a posted message. `data` is `<token>` or `<token>:<action>`.
+pub struct Button { label: str, data: str }
+
+/// A failed call to a messenger. `message` never holds a token.
+pub struct ApiError { unauthorized: bool, message: str }
+
+pub shareable service Messenger {
+    /// Posts to a place and returns the message's id. `reply_to` quotes a message where the
+    /// messenger can; `sub` is the topic or thread.
+    fn post(token: str, place: str, sub: str, reply_to: str, text: str, buttons: Vec<Button>) -> str
+        fails { ApiError }
+    fn edit(token: str, place: str, message: str, text: str, buttons: Vec<Button>) fails { ApiError }
+    /// Removes a message's buttons; `text` is what it showed.
+    fn clear_buttons(token: str, place: str, message: str, text: str) fails { ApiError }
+}
+
+const CHOICE_LIMIT: u64 = 25
+const MAX_TEXT_CHARS: u64 = 4000
+
+priv fn message_limit(kind: Kind) -> u64 {
+    match kind { Kind.Telegram => 4000, Kind.Discord => 2000, Kind.Slack => 3900 }
+}
+
+priv fn clipped(kind: Kind, text: str) -> str {
+    if kind == Kind.Telegram { truncate_utf16(text, 4000) } else { truncate_chars(text, message_limit(kind)) }
+}
+
+priv fn prefix(kind: Kind) -> str {
+    match kind { Kind.Telegram => "tg", Kind.Discord => "dc", Kind.Slack => "sl" }
+}
+
+/// Tells the application the bridge's status changed.
+pub fn publish(mut s: Store, now: u64) needs { Direct, Vault, std.sys.Fs } {
+    let shown = try { status(mut s, now)? } catch { _ => return }
+    let name = keys(s.kind).name
+    let paired = keys(s.kind).paired
+    let o = std.json.object()
+    o.push("type", .Str { value: "$name.statusUpdated" })
+    for key in ["configured", "enabled", "running"] {
+        if shown.get_view(key) is .Some(v) { o.push(key, v.to_owned()) }
+    }
+    let count = match shown.get_view(paired) { .Some(v) => v.len(), .None => 0 }
+    o.push("pairedCount", std.json.Value.from_u64(count))
+    Direct.emit(o.finish())
+}
+
+/// Posts a text of the bridge itself; a failure changes nothing.
+pub fn say(token: str, place: str, sub: str, reply_to: str, text: str) needs { Messenger } {
+    try { let _ = Messenger.post(token, place, sub, reply_to, text, Vec.new())? } catch { _ => {} }
+}
+
+/// A mirrored message under its thread's header.
+pub fn mirrored_text(thread: Thread, message: Message) -> str needs { Direct } {
+    let label = if message.speaker == "" { "" } else { " \u{b7} ${Direct.text(message.speaker)}" }
+    "[${thread.title}$label]\n${message.text}"
+}
+
+/// The answer to the `threads` command.
+pub fn thread_list() -> str needs { Direct } {
+    let .Some(threads) = Direct.summaries() else { return Direct.text("bridges.threads.unavailable") }
+    if threads.len() == 0 { return Direct.text("bridges.threads.none") }
+    let lines: Vec<str> = Vec.new()
+    lines.push(Direct.text("bridges.threads.title"))
+    for i in 0..std.num.min(threads.len(), 20) {
+        let t = threads[i]
+        let marker = if t.needs_reply {
+            " [${Direct.text("bridges.threads.needsReply")}]"
+        } else if t.unread {
+            " [${Direct.text("bridges.threads.unread")}]"
+        } else {
+            ""
+        }
+        lines.push("- ${t.title}$marker")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn find(thread: Thread, id: str) -> Option<Message> {
+    for m in thread.messages {
+        if m.id == id { return .Some(m.clone()) }
+    }
+    .None
+}
+
+/// A reply written by a messenger is never mirrored again, to the same one or another.
+priv fn from_messenger(device: str) -> bool {
+    device.starts_with("telegram:") || device.starts_with("discord:") || device.starts_with("slack:")
+}
+
+/// The latest question a plain message answers; a form waits for its own answer instead.
+priv fn unanswered(thread: Thread) -> Option<Message> {
+    for i in 0..thread.messages.len() {
+        let m = thread.messages[thread.messages.len() - 1 - i]
+        if !m.agent || !m.expects_reply || m.form { continue }
+        let answered = false
+        for r in thread.messages {
+            if !r.agent && r.in_reply_to == m.id && r.delivered { answered = true }
+        }
+        if !answered { return .Some(m.clone()) }
+    }
+    .None
+}
+
+priv fn failed(mut s: Store, epoch: u64, error: str) { let _ = set_error(mut s, epoch, error) }
+
+priv fn screen_buttons(token: str, screen: Screen) -> Vec<Button> {
+    screen.buttons.map(|b| Button { label: b.label.clone(), data: "$token:${b.action}" })
+}
+
+/// Posts a question of a form with buttons bound to a fresh token.
+priv fn post_screen(mut s: Store, target: Target, thread: str, message: str, screen: Screen) -> bool
+    needs { Messenger, Vault, std.sys.Fs, std.sys.Random }
+{
+    let token = try { callback_token()? } catch { _ => return false }
+    if screen.buttons.len() > 0 {
+        let items: Vec<Callback> = Vec.new()
+        items.push(Callback {
+            token: token.clone(), place: target.place.clone(), sub: target.sub.clone(), thread: thread.clone(),
+            direct: message.clone(), choice: "", choice_label: "", source: "",
+        })
+        let kept = try { register(mut s, target.epoch, target.place, items)? } catch { _ => return false }
+        if !kept { return false }
+    }
+    let buttons = screen_buttons(token, screen)
+    let posted = try {
+        Messenger.post(target.token, target.place, target.sub, "", screen.text, buttons)?
+    } catch {
+        ApiError { message: reason, .. } => {
+            let tokens: Vec<str> = Vec.new()
+            tokens.push(token.clone())
+            forget(mut s, tokens)
+            failed(mut s, target.epoch, reason)
+            return false
+        }
+    }
+    let entry = Mirrored {
+        place: target.place.clone(), message: posted, sub: target.sub.clone(), thread: thread.clone(),
+        direct: message.clone(), agent: true, source: "",
+    }
+    try { record(mut s, target.epoch, entry)? } catch { _ => {} }
+    true
+}
+
+/// Sends a Direct message to the chat it belongs to, once.
+pub fn mirror(mut s: Store, thread_id: str, message_id: str)
+    needs { Direct, Messenger, Vault, std.sys.Fs, std.sys.Random }
+{
+    let .Some(target) = outbound_target(mut s, thread_id) else { return }
+    let .Some(thread) = Direct.thread(thread_id) else { return }
+    let .Some(message) = find(thread, message_id) else { return }
+    let name = keys(s.kind).name
+    if message.form {
+        let screen = Direct.screen(name, message_limit(s.kind), thread_id, message_id)
+        if message.pending_form {
+            if !was_mirrored(mut s, thread_id, message_id) {
+                let _ = post_screen(mut s, target, thread_id, message_id, screen)
+            }
+        } else if mirrored(mut s, thread_id, message_id) is .Some(sent) {
+            try { Messenger.edit(target.token, sent.place, sent.message, screen.text, Vec.new())? } catch { _ => {} }
+        }
+        return
+    }
+    if was_mirrored(mut s, thread_id, message_id) || from_messenger(message.device) { return }
+    if !message.agent && !message.delivered { return }
+
+    let text = clipped(s.kind, mirrored_text(thread, message))
+    let buttons: Vec<Button> = Vec.new()
+    let items: Vec<Callback> = Vec.new()
+    if message.agent && message.expects_reply {
+        // Telegram takes any number of rows; the others stop at 25 buttons.
+        for choice in message.choices {
+            if s.kind != Kind.Telegram && buttons.len() == CHOICE_LIMIT { break }
+            let token = try { callback_token()? } catch { _ => continue }
+            buttons.push(Button { label: choice.1.clone(), data: token.clone() })
+            items.push(Callback {
+                token, place: target.place.clone(), sub: target.sub.clone(), thread: thread.id.clone(),
+                direct: message.id.clone(), choice: choice.0.clone(), choice_label: choice.1.clone(),
+                source: message.source.clone(),
+            })
+        }
+    }
+    let tokens: Vec<str> = items.map(|c| c.token.clone())
+    if items.len() > 0 {
+        let kept = try { register(mut s, target.epoch, target.place, items)? } catch { _ => return }
+        if !kept { return }
+    }
+    let posted = try {
+        Messenger.post(target.token, target.place, target.sub, "", text, buttons)?
+    } catch {
+        ApiError { message: reason, .. } => {
+            forget(mut s, tokens)
+            failed(mut s, target.epoch, reason)
+            return
+        }
+    }
+    let entry = Mirrored {
+        place: target.place.clone(), message: posted, sub: target.sub.clone(), thread: thread.id.clone(),
+        direct: message.id.clone(), agent: message.agent, source: message.source.clone(),
+    }
+    try { record(mut s, target.epoch, entry)? } catch { _ => {} }
+}
+
+@derive(Copy)
+pub enum Command {
+    /// A message of the conversation.
+    Plain,
+    Threads,
+    Unpair,
+    /// A command the bridge does not know.
+    Unknown,
+}
+
+/// A text message as a bridge read it.
+pub struct Incoming {
+    place: str,
+    sub: str,
+    sender: str,
+    text: str,
+    id: str,
+    /// The message it replies to and where that one is, when the messenger says.
+    reply_to: str,
+    reply_place: str,
+    /// The pairing code it offers, normalised.
+    code: Option<str>,
+    /// A code that fails ends here instead of being read as part of the conversation.
+    code_only: bool,
+    /// How `place` is recorded if the code pairs it.
+    paired: Paired,
+    command: Command,
+}
+
+/// Where a reply in an unrouted place goes, when the place's single conversation says so.
+priv fn unique(mut s: Store, place: str, sub: str, route: Route) -> Route needs { Direct, Vault, std.sys.Fs } {
+    let candidate = match route {
+        Route.Sole { thread } => thread.clone(),
+        Route.Dedicated { thread } => if sub == "" { thread.clone() } else { "" },
+        _ => "",
+    }
+    if candidate == "" { return route.clone() }
+    let .Some(all) = Direct.summaries() else { return .Ambiguous }
+    let matching: Vec<str> = Vec.new()
+    for t in all {
+        if outbound_target(mut s, t.id) is .Some(target) && target.place == place && target.sub == sub {
+            matching.push(t.id.clone())
+        }
+    }
+    if matching.len() == 1 && matching[0] == candidate { route.clone() } else { .Ambiguous }
+}
+
+/// The answer to a form typed as text; false leaves the message to the conversation.
+priv fn typed(mut s: Store, who: Principal, thread: str, in_reply_to: str, m: Incoming) -> bool
+    needs { Direct, Messenger, Vault, std.sys.Fs, std.sys.Random }
+{
+    let name = keys(s.kind).name
+    let limit = message_limit(s.kind)
+    let shown: Vec<str> = Vec.new()
+    if s.doc is .Some(d) {
+        for pair in d.mirrored_ids {
+            if pair.0 == thread { shown.push(pair.1.clone()) }
+        }
+    }
+    let question = Direct.awaiting_text(name, limit, thread, in_reply_to, shown)
+    if question == "" { return false }
+    let .Some(target) = outbound_target(mut s, thread) else { return false }
+    let before = Direct.screen(name, limit, thread, question)
+    let turn = Direct.type_text(who, name, limit, thread, question, m.text)
+    if turn.notice != "" {
+        let sub = if s.kind == Kind.Slack { m.sub.clone() } else { target.sub.clone() }
+        say(target.token, target.place, sub, m.id, turn.notice)
+    } else if turn.screen is .Some(screen) {
+        // The next question goes below the answer instead of changing a message above it.
+        let old = mirrored(mut s, thread, question)
+        if !post_screen(mut s, target, thread, question, screen) {
+            Direct.undo(name, thread, question, turn.before)
+        } else if old is .Some(sent) {
+            try { Messenger.clear_buttons(target.token, sent.place, sent.message, before.text)? } catch { _ => {} }
+        }
+    }
+    true
+}
+
+/// Valid text of a message: bounded, and no control characters but line breaks and tabs.
+pub fn clean(raw: str) -> Option<str> {
+    let t = raw.trim()
+    let n: u64 = 0
+    for c in t.chars() {
+        let u: u32 = c
+        if (u < 0x20 && u != 10 && u != 13 && u != 9) || (u >= 0x7F && u <= 0x9F) { return .None }
+        n += 1
+    }
+    if n == 0 || n > MAX_TEXT_CHARS { return .None }
+    .Some(t)
+}
+
+/// Handles one message of the connection opened with `token` in `epoch`. Only a paired place's
+/// pairing user gets past the pairing step.
+pub fn receive(mut s: Store, epoch: u64, token: str, m: Incoming, now: u64)
+    needs { Direct, Messenger, Vault, std.sys.Fs, std.sys.Random }
+{
+    if m.code is .Some(code) {
+        let outcome: Option<PairingOutcome> = try { Option.Some(pair(mut s, .Some(epoch), code, m.paired.clone(), now)?) } catch { _ => Option.None }
+        match outcome {
+            .Some(PairingOutcome.Done) => {
+                publish(mut s, now)
+                say(token, m.place, m.sub, m.id, Direct.text("bridges.paired"))
+                return
+            }
+            .Some(PairingOutcome.TooMany) => {
+                say(token, m.place, m.sub, m.id, Direct.text("bridges.pairingLimit"))
+                return
+            }
+            _ => if m.code_only { return },
+        }
+    }
+    let .Some(who) = principal(mut s, m.place, m.sender) else { return }
+    match m.command {
+        Command.Threads => {
+            say(token, m.place, m.sub, m.id, clipped(s.kind, thread_list()))
+            return
+        }
+        Command.Unpair => {
+            let done = try { let _ = unpair(mut s, m.place, now)?; true } catch { _ => false }
+            if done {
+                publish(mut s, now)
+                say(token, m.place, m.sub, m.id, Direct.text("bridges.unpaired"))
+            }
+            return
+        }
+        Command.Unknown => return,
+        Command.Plain => {}
+    }
+
+    let found = route(mut s, m.place, m.sub, m.reply_to, m.reply_place)
+    let (thread, in_reply_to, source) = match unique(mut s, m.place, m.sub, found) {
+        Route.Exact { thread, in_reply_to, source } => (thread.clone(), in_reply_to.clone(), source.clone()),
+        Route.Dedicated { thread } | Route.Sole { thread } => (thread.clone(), "", ""),
+        Route.Ambiguous => {
+            let key = if s.kind == Kind.Slack { "bridges.replyInSlackThread" } else { "bridges.replyDirectly" }
+            say(token, m.place, m.sub, m.id, Direct.text(key))
+            return
+        }
+    }
+    if typed(mut s, who.clone(), thread, in_reply_to, m) { return }
+    if in_reply_to == "" && Direct.thread(thread) is .Some(t) && unanswered(t) is .Some(question) {
+        in_reply_to = question.id.clone()
+        source = question.source.clone()
+    }
+    let .Some(text) = clean(m.text) else {
+        say(token, m.place, m.sub, m.id, Direct.text("bridges.badLength"))
+        return
+    }
+    let p = prefix(s.kind)
+    let name = keys(s.kind).name
+    let device = if s.kind == Kind.Telegram { m.place.clone() } else { m.sender.clone() }
+    let reply = Reply {
+        thread, text, in_reply_to, choice: "", source, client_id: "${p}_msg_${m.place}_${m.id}",
+        device: "$name:$device",
+    }
+    match Direct.reply(who, reply) {
+        Delivery.Delivered => {}
+        Delivery.NotDelivered => say(token, m.place, m.sub, m.id, Direct.text("bridges.notDelivered")),
+        Delivery.Refused => say(token, m.place, m.sub, m.id, Direct.text("bridges.notAccepted")),
+    }
+}
+
+/// What a pressed button stands for.
+pub enum Click {
+    /// No such token.
+    Expired,
+    /// The token belongs to another chat or thread: ignore the press.
+    Elsewhere,
+    Form { callback: Callback, action: str },
+    /// Someone already answered that question elsewhere.
+    Answered,
+    Choice { callback: Callback },
+}
+
+/// Reads a button's `<token>[:<action>]` pressed in `place`. Slack also checks the thread.
+pub fn click(mut s: Store, data: str, place: str, sub: str) -> Click needs { Direct, Vault, std.sys.Fs } {
+    let parts = data.split(":")
+    let .Some(found) = callback(mut s, if parts.len() == 0 { "" } else { parts[0].clone() }) else {
+        return .Expired
+    }
+    if found.place != place || s.kind == Kind.Slack && found.sub != sub { return .Elsewhere }
+    if parts.len() > 1 {
+        let action = data.replace("${parts[0]}:", "")
+        return .Form { callback: found, action }
+    }
+    let p = prefix(s.kind)
+    let own = "${p}_choice_${found.token}"
+    if Direct.thread(found.thread) is .Some(t) {
+        for m in t.messages {
+            if !m.agent && m.in_reply_to == found.direct && m.client_id != own && m.delivered { return .Answered }
+        }
+    }
+    .Choice { callback: found }
+}
+
+/// Sends the choice a button stands for. `user` is who pressed it.
+pub fn choose(mut s: Store, who: Principal, found: Callback, user: str) -> Delivery needs { Direct } {
+    let p = prefix(s.kind)
+    let name = keys(s.kind).name
+    let device = if s.kind == Kind.Telegram { found.place.clone() } else { user.clone() }
+    Direct.reply(who, Reply {
+        thread: found.thread.clone(), text: found.choice_label.clone(), in_reply_to: found.direct.clone(),
+        choice: found.choice.clone(), source: found.source.clone(), client_id: "${p}_choice_${found.token}",
+        device: "$name:$device",
+    })
+}
+
+/// A press on a form's button: moves the dialogue and redraws `message`. Returns the notice to show
+/// and the turn's screen could not be shown, in which case the draft is restored.
+pub fn press_form(mut s: Store, who: Principal, token: str, found: Callback, action: str, message: str) -> str
+    needs { Direct, Messenger }
+{
+    let name = keys(s.kind).name
+    let .Some(thread) = Direct.thread(found.thread) else { return "" }
+    let .Some(card) = find(thread, found.direct) else { return "" }
+    if !card.form { return "" }
+    let turn = Direct.press(who, name, message_limit(s.kind), found.thread, found.direct, action)
+    if turn.screen is .Some(screen) && message != "" {
+        try {
+            Messenger.edit(token, found.place, message, screen.text, screen_buttons(found.token, screen))?
+        } catch { _ => Direct.undo(name, found.thread, found.direct, turn.before) }
+    }
+    turn.notice.clone()
+}
