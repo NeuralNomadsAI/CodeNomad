@@ -1,0 +1,238 @@
+/// `automation-bridges/`: one file per running server, written atomically and owner-only after pruning those of dead
+/// ones. Its shape, a loopback URL and a token, is the one every CodeNomad version recognises.
+namespace cn.server.automation
+
+const MAX_FILES: u64 = 4096
+const MAX_BYTES: u64 = 4 * 1024
+const MOST: u64 = 64
+pub const BRIDGE_PATH: str = "/api/opencode-plugin/automation"
+
+/// This server's registration; `withdraw` it on a graceful stop.
+pub struct Record { pub path: str }
+
+/// Removes the registration, retrying three times. False leaves it to a later call.
+pub fn Record.withdraw(r: Record) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for attempt in 0..4 {
+        try { std.sys.Fs.remove(r.path)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .NotFound { return true }
+                if attempt < 3 { std.sys.Clock.sleep(std.time.millis(250)) }
+                continue
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// Publishes a server listening on `port`. `token` is 43 URL-safe characters of fresh randomness.
+pub fn publish(dir: str, port: u16, token: str) -> Record
+    needs { cn.server.memory.Native, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    prune(dir)
+    let started = now_ms()
+    let pid = std.sys.Process.pid()
+    let target = std.path.join(dir, "$started-$pid-${token[..12]}.json")
+    let text = "${body("http://127.0.0.1:$port$BRIDGE_PATH", token, pid, started).encode()}\n"
+    cn.server.fs_util.write_private(target, std.bytes.of_str(text).view_of())?
+    Record { path: target }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// `plugins: false` marks a server that installs no plugin in OpenCode. An older one does not say it.
+priv fn body(url: str, token: str, pid: u32, started: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("url", std.json.Value.Str(url.clone()))
+    out.push("token", std.json.Value.Str(token.clone()))
+    out.push("pid", std.json.Value.from_u64(pid.to_u64()))
+    out.push("startedAt", std.json.Value.from_u64(started))
+    out.push("plugins", std.json.Value.Bool(false))
+    out.finish()
+}
+
+/// Out of range is absent; an unconfirmed probe stays alive.
+priv fn alive(pid: u64) -> bool needs { cn.server.memory.Native, std.sys.Fs } {
+    if pid < 1 || pid > 0x7fff_ffff { return false }
+    cn.server.memory.lookup(pid.to_i64()) != .Dead
+}
+
+/// Whether the holder of `pid` is known to have started after `unix_ms`, a minute aside for a corrected clock.
+/// Windows and Linux tell.
+pub fn started_after(pid: u64, unix_ms: u64) -> bool needs { cn.server.memory.Native, std.sys.Fs } {
+    if pid > 0x7fff_ffff { return false }
+    let .Live(identity) = cn.server.memory.lookup(pid.to_i64()) else { return false }
+    let started = started_ms(identity) ?? return false
+    started > std.num.min(unix_ms, 1 << 60) + 60_000
+}
+
+priv fn started_ms(identity: str) -> Option<u64> needs { std.sys.Fs } {
+    if identity.starts_with("win32:") {
+        // .NET ticks of 100 ns; this many at the Unix epoch.
+        let ticks = std.text.parse_u64(identity["win32:".len()..].clone()) ?? return .None
+        if ticks < 621_355_968_000_000_000 { return .None }
+        return .Some((ticks - 621_355_968_000_000_000) / 10_000)
+    }
+    if !identity.starts_with("linux:") { return .None }
+    let parts = identity.split(":")
+    let ticks = std.text.parse_u64(parts[parts.len() - 1]) ?? return .None
+    let stat = try { std.sys.Fs.read_text("/proc/stat")? } catch { _ => return .None }
+    for line in stat.split("\n") {
+        if line.starts_with("btime ") {
+            let boot = std.text.parse_u64(line["btime ".len()..].clone().trim()) ?? return .None
+            // USER_HZ is 100 on every Linux CodeNomad runs on; sysconf would be needed for another.
+            return .Some((boot + ticks / 100) * 1000)
+        }
+    }
+    .None
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+/// `<startedAt>-<pid>-<token prefix>.json`: its two numbers.
+pub fn registration_name(file: str) -> Option<(u64, u64)> {
+    if !file.ends_with(".json") { return .None }
+    let stem: str = file[..file.len() - 5].clone()
+    let first = stem.find("-") ?? return .None
+    let rest: str = stem[first + 1..].clone()
+    let second = rest.find("-") ?? return .None
+    let started: str = stem[..first].clone()
+    let pid: str = rest[..second].clone()
+    let tail: str = rest[second + 1..].clone()
+    if !digits(started) || !digits(pid) || tail.is_empty() { return .None }
+    for i in 0..tail.len() {
+        let b = tail.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '-') { return .None }
+    }
+    .Some((std.text.parse_u64(started) ?? std.u64.MAX, std.text.parse_u64(pid) ?? std.u64.MAX))
+}
+
+/// A well-formed registration: its publisher and port, and whether it installs no plugin.
+pub struct Registration { pub pid: u64, pub port: u64, pub plugins_free: bool }
+
+/// The port of `http://127.0.0.1[:port]` followed by the bridge's path.
+priv fn bridge_port(url: str) -> Option<u64> {
+    let head = "http://127.0.0.1"
+    if !url.starts_with(head) { return .None }
+    let rest: str = url[head.len()..].clone()
+    let slash = rest.find("/") ?? return .None
+    let port: u64 = 80
+    if slash > 0 {
+        if rest.byte(0) != ':' { return .None }
+        port = std.text.parse_u64(rest[1..slash].clone()) ?? return .None
+        if port > 65_535 { return .None }
+    }
+    let path: str = rest[slash..].clone()
+    let end = std.num.min(path.find("?") ?? path.len(), path.find("#") ?? path.len())
+    if path[..end].clone() != BRIDGE_PATH { return .None }
+    .Some(port)
+}
+
+priv fn positive(v: std.json.Value, key: str) -> Option<u64> {
+    let found = v.get_view(key) ?? return .None
+    let n = found.as_u64() ?? return .None
+    if n < 1 || n > 9_007_199_254_740_991 { return .None }
+    .Some(n)
+}
+
+pub fn parse_registration(bytes: [u8]) -> Option<Registration> {
+    if bytes.len() > MAX_BYTES { return .None }
+    let value = std.json.Value.parse_bytes(bytes) catch { _ => return .None }
+    let version = value.get_view("version") ?? return .None
+    if (version.as_u64() ?? 0) != 1 { return .None }
+    let token = value.get_view("token") ?? return .None
+    if token.as_str() is .None { return .None }
+    if positive(value, "startedAt") is .None { return .None }
+    let url_value = value.get_view("url") ?? return .None
+    let url = url_value.as_str() ?? return .None
+    let port = bridge_port(url) ?? return .None
+    let pid = positive(value, "pid") ?? return .None
+    let plugins_free = match value.get_view("plugins") { .Some(p) => (p.as_bool() ?? true) == false, .None => false }
+    .Some(Registration { pid, port, plugins_free })
+}
+
+enum Found { Well { registration: Registration }, Other, Unreadable }
+
+priv fn registration(path: str) -> Found needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { .Other } else { .Unreadable }
+    }
+    if parse_registration(bytes.view_of()) is .Some(r) { return .Well { registration: r } }
+    .Other
+}
+
+/// Whether no other running server advertises a bridge. An unreadable or overfull registry does not say so.
+pub fn alone(dir: str) -> bool needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, std.sys.Net } {
+    !another(dir, false)
+}
+
+/// Whether a running server that works through a plugin in OpenCode advertises a bridge: CodeNomad 2.0.x or 1.x.
+/// An unreadable or overfull registry counts as one.
+pub fn older_runs(dir: str) -> bool needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, std.sys.Net } {
+    another(dir, true)
+}
+
+/// Whether something accepts a connection on the port: after a crash, a registration stays and its process ID can
+/// belong to anything.
+priv fn answers(port: u64) -> bool needs { std.sys.Net } {
+    let address = std.sys.SocketAddr.localhost(port.to_u16())
+    let fd = try { std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 0, nsec: 500_000_000 }))? } catch {
+        std.sys.IoError { .. } => return false
+    }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+priv fn another(dir: str, older_only: bool) -> bool
+    needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, std.sys.Net } {
+    let own = std.sys.Process.pid().to_u64()
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { kind, .. } => return !(kind is .NotFound)
+    }
+    let registrations: Vec<(u64, str)> = []
+    for entry in entries {
+        if registration_name(entry.name) is .Some((started, _)) {
+            registrations.push((started, std.path.join(dir, entry.name)))
+            if registrations.len() > MOST { return true }
+        }
+    }
+    for i in 0..registrations.len() {
+        let (since, path) = registrations[i].clone()
+        match registration(path) {
+            .Well { registration: r } => {
+                // A process younger than its registration was given the ID of a server that is gone.
+                if r.pid != own && alive(r.pid) && !started_after(r.pid, since)
+                    && (!older_only || !r.plugins_free && answers(r.port)) { return true }
+            }
+            .Other => {}
+            // It is there and says nothing.
+            .Unreadable => return true,
+        }
+    }
+    false
+}
+
+priv fn prune(dir: str) needs { cn.server.memory.Native, std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    let found: Vec<(u64, u64, str)> = []
+    for entry in entries {
+        if entry.kind != std.sys.FileKind.File { continue }
+        if registration_name(entry.name) is .Some((started, pid)) {
+            found.push((started, pid, std.path.join(dir, entry.name)))
+        }
+    }
+    let files = move found
+    // Newest first.
+    files.sort_by_key({ f => std.u64.MAX - f.0 })
+    for i in 0..std.num.min(files.len(), MAX_FILES) {
+        let (_, pid, path) = files[i].clone()
+        let dead = !alive(pid)
+            || match registration(path) { .Well { registration: r } => !alive(r.pid), _ => false }
+        if dead { try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} } }
+    }
+}

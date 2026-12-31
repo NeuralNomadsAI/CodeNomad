@@ -1,0 +1,237 @@
+/// The `inspect`, `act` and `screenshot` tools: one window per conversation, the words and the results.
+namespace cn.server.automation
+
+pub const STALE_INSPECTION: str = "stale-inspection: A newer inspection selected the window"
+pub const BAD_TARGET: str = "Use a window identifier returned by inspect({targets:true})"
+const COLLAPSED: str = "A line ending in (+N hidden) collapses that element: inspect its ref to expand it. (+N more) stands for omitted siblings: inspect their parent's ref, or use query to find them."
+
+/// The latest inspection of a conversation; `pin` is its receipt.
+pub struct Inspected { pub target: Target, pub pin: Option<str> }
+
+struct Choosing { session: str, ticket: u64 }
+struct Chosen { session: str, inspected: Inspected }
+
+/// The window each conversation inspected. The host keeps one behind a lock.
+pub struct Selections {
+    priv sequence: u64 = 0
+    /// The newest choice of a window under way.
+    priv choosing: Vec<Choosing> = []
+    /// Oldest first and forgotten first, as pins are.
+    priv inspected: Vec<Chosen> = []
+}
+
+pub fn Selections.get(s: Selections, session: str) -> Option<Inspected> {
+    for c in s.inspected { if c.session == session { return .Some(c.inspected.clone()) } }
+    .None
+}
+
+priv fn without_choosing(move list: Vec<Choosing>, session: str) -> Vec<Choosing> {
+    let kept: Vec<Choosing> = []
+    for c in list { if c.session != session { kept.push(c.clone()) } }
+    kept
+}
+
+priv fn without_chosen(move list: Vec<Chosen>, session: str) -> Vec<Chosen> {
+    let kept: Vec<Chosen> = []
+    for c in list { if c.session != session { kept.push(c.clone()) } }
+    kept
+}
+
+pub fn Selections.forget(mut s: Selections, session: str) {
+    let held = s.inspected.clone()
+    s.inspected = without_chosen(move held, session)
+}
+
+/// The user moved to another tab: neither an inspection nor a choice under way allows an action any more.
+pub fn Selections.follow(mut s: Selections, session: str) {
+    s.abandon_choices(session)
+    s.forget(session)
+}
+
+priv fn Selections.abandon_choices(mut s: Selections, session: str) {
+    let held = s.choosing.clone()
+    s.choosing = without_choosing(move held, session)
+}
+
+/// Starts choosing a window. The host calls `done` however the call ends, a cancelled one included.
+pub fn Selections.choose(mut s: Selections, session: str) -> u64 {
+    s.sequence += 1
+    s.abandon_choices(session)
+    s.choosing.push(Choosing { session: session.clone(), ticket: s.sequence })
+    s.sequence
+}
+
+pub fn Selections.newest(s: Selections, session: str, ticket: u64) -> bool {
+    for c in s.choosing { if c.session == session { return c.ticket == ticket } }
+    false
+}
+
+pub fn Selections.publish(mut s: Selections, session: str, ticket: u64, inspected: Inspected) -> bool {
+    if !s.newest(session, ticket) { return false }
+    s.forget(session)
+    s.inspected.push(Chosen { session: session.clone(), inspected: inspected.clone() })
+    if s.inspected.len() > SESSIONS {
+        try { s.inspected.remove(0)? } catch { std.NotFound { .. } => return false }
+    }
+    true
+}
+
+pub fn Selections.done(mut s: Selections, session: str, ticket: u64) {
+    if s.newest(session, ticket) { s.abandon_choices(session) }
+}
+
+priv fn rank_of(name: str) -> u64 {
+    match name { "visible" => 0, "open" => 1, "elsewhere" => 2, "unknown" => 3, _ => 4 }
+}
+
+/// A window this conversation can be shown in, with its identifier.
+pub struct Listed { pub target: str, pub row: std.json.Value }
+
+/// The windows of a probe's answer. None when there is none to drive.
+pub fn listed_windows(found: std.json.Value) -> Vec<Listed> {
+    let out: Vec<Listed> = []
+    let native = text_at(found, "nativeIdentity") ?? return out
+    let run = text_at(found, "runId") ?? return out
+    if !(value_at(found, "available").as_bool() ?? false) { return out }
+    let rows = value_at(found, "windows")
+    let .List { items } = rows else { return out }
+    for i in 0..items.len() {
+        let row = items[i].clone()
+        let id = text_at(row, "windowId") ?? continue
+        let session = text_at(row, "session") ?? continue
+        if rank_of(session) > 3 { continue }
+        let instance = if text_at(row, "windowInstance") is .Some(found_instance) { "/$found_instance" } else { "".clone() }
+        let target = text_at(row, "target") ?? "$native/$run/$id$instance"
+        out.push(Listed { target: move target, row: move row })
+    }
+    out
+}
+
+/// On the tab the last message came from; else where the conversation shows, else is open, on this computer before
+/// another.
+priv fn rank(row: std.json.Value, last_tab: Option<str>) -> u64 {
+    let noted = match last_tab {
+        .Some(tab) => text_at(row, "workspaceId") is .Some(workspace) && workspace == tab,
+        .None => false,
+    }
+    let shown = rank_of(text_at(row, "session") ?? "")
+    let remote = value_at(row, "remote").as_bool() ?? false
+    (if noted { 0u64 } else { 100u64 }) + shown + (if remote { 4u64 } else { 0u64 })
+}
+
+/// The window to inspect when the conversation names none, or the words of the refusal.
+pub fn best_window(windows: [Listed], last_tab: Option<str>) -> Result<Target, str> {
+    if windows.len() == 0 { return .Err("no-window: No ready CodeNomad window for this session".clone()) }
+    let chosen: u64 = 0
+    for i in 1..windows.len() {
+        if rank(windows[i].row, last_tab) < rank(windows[chosen].row, last_tab) { chosen = i }
+    }
+    let target = parse_target(windows[chosen].target) ?? return .Err(BAD_TARGET.clone())
+    let least = rank(windows[chosen].row, last_tab)
+    for i in 0..windows.len() {
+        if rank(windows[i].row, last_tab) != least { continue }
+        // Windows of one application share its run; the first is the main one.
+        let same = match parse_target(windows[i].target) { .Some(other) => other.run_id == target.run_id, .None => false }
+        if !same { return .Err("ambiguous-target: Several CodeNomad windows match; choose one in inspect({targets:true})".clone()) }
+    }
+    .Ok(move target)
+}
+
+/// `{"targets": [...]}` as `JSON.stringify(value, null, 2)` writes it, `target` first.
+pub fn listing(windows: [Listed]) -> str {
+    let rows: Vec<str> = []
+    for i in 0..windows.len() {
+        let fields: Vec<str> = []
+        fields.push("      \"target\": ${quoted(windows[i].target).encode()}")
+        // The other members in name order, as the reference writes them.
+        let others: Vec<str> = []
+        if windows[i].row is .Object { keys, values } {
+            for n in 0..keys.len() {
+                if keys[n] == "target" { continue }
+                others.push("      ${quoted(keys[n]).encode()}: ${values[n].encode()}")
+            }
+        }
+        others.sort()
+        for line in others { fields.push(line.clone()) }
+        rows.push("    {\n${std.text.join(fields, ",\n")}\n    }")
+    }
+    if rows.is_empty() { return "{\n  \"targets\": []\n}".clone() }
+    "{\n  \"targets\": [\n${std.text.join(rows, ",\n")}\n  ]\n}"
+}
+
+/// MCP content holding one text.
+pub fn text_content(text: str) -> std.json.Value {
+    // OpenCode hands a script an object for a text that starts like JSON.
+    let pad = if text.starts_with("{") || text.starts_with("[") { " " } else { "" }
+    let item = std.json.object()
+    item.push("type", quoted("text"))
+    item.push("text", quoted("$pad$text"))
+    let items: Vec<std.json.Value> = []
+    items.push(item.finish())
+    .List { items: move items.items }
+}
+
+/// The bridge's result as MCP content.
+pub fn result_content(result: std.json.Value) -> std.json.Value {
+    if outline(result) is .Some(text) { return text_content(text) }
+    let image = value_at(result, "image")
+    if image.is_null() { return text_content(std.json.encode_pretty(result)) }
+    let words = std.json.object()
+    words.push("type", quoted("text"))
+    words.push("text", quoted("Captured the connected CodeNomad build."))
+    let picture = std.json.object()
+    picture.push("type", quoted("image"))
+    picture.push("data", value_at(image, "data"))
+    picture.push("mimeType", value_at(image, "mime"))
+    let items: Vec<std.json.Value> = []
+    items.push(words.finish())
+    items.push(picture.finish())
+    .List { items: move items.items }
+}
+
+priv fn shown(v: std.json.Value) -> str { v.as_str() ?? v.encode() }
+
+priv fn or_none(v: std.json.Value) -> str { if v.is_null() { "none".clone() } else { shown(v) } }
+
+/// An indented outline reads far cheaper than the same tree as indented JSON.
+priv fn outline(result: std.json.Value) -> Option<str> {
+    let snapshot = text_at(result, "snapshot") ?? return .None
+    let target = value_at(result, "target")
+    let context = value_at(result, "context")
+    if target.is_null() || context.is_null() { return .None }
+    let diagnostics = value_at(result, "diagnostics")
+    let .List { items } = diagnostics else { return .None }
+    let window = "CodeNomad window ${shown(value_at(context, "windowId"))}"
+    if text_at(result, "computer") is .Some(computer) && !computer.is_empty() {
+        window = "$window on another computer ($computer)"
+    }
+    if text_at(context, "tabId") is .Some(tab) && !tab.is_empty() { window = "$window · tab $tab" }
+    let workspace = or_none(value_at(context, "instanceId"))
+    let conversation = or_none(value_at(context, "sessionId"))
+    window = "$window · workspace $workspace · conversation $conversation"
+    let lines: Vec<str> = []
+    lines.push(move window)
+    lines.push("${shown(value_at(target, "title"))} — ${shown(value_at(target, "url"))}")
+    lines.push("".clone())
+    lines.push(move snapshot)
+    if (value_at(result, "collapsed").as_f64() ?? 0.0) > 0.0 {
+        lines.push("".clone())
+        lines.push(COLLAPSED.clone())
+    }
+    if items.len() > 0 {
+        lines.push("".clone())
+        lines.push("Runtime diagnostics:".clone())
+        for i in 0..items.len() {
+            let item = items[i].clone()
+            lines.push("- ${shown(value_at(item, "level"))}: ${shown(value_at(item, "text"))}")
+        }
+    }
+    .Some(std.text.join(lines, "\n"))
+}
+
+/// The words of a bridge answer that is not a success.
+pub fn failure_words(what: str, status: u64, body: std.json.Value) -> str {
+    let message = text_at(body, "error") ?? ""
+    if message.is_empty() { message = "$what ($status)" }
+    if text_at(body, "code") is .Some(code) { "$code: $message" } else { message }
+}

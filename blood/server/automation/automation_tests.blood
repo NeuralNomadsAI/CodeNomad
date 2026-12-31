@@ -1,0 +1,349 @@
+namespace cn.server.automation
+
+const MAIN: str = "rune:fixture/run/main/m1"
+const SOURCE: str = "11111111-1111-1111-1111-111111111111"
+
+priv fn json_of(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+}
+
+priv fn command_of(text: str) -> str {
+    let out = developer(json_of(text)) catch { r => return r.message.clone() }
+    out.encode()
+}
+
+test "commands normalize like the reference" {
+    assert command_of("{\"action\":\"inspect\",\"ref\":\"\",\"query\":\"  \"}") == "{\"action\":\"inspect\"}"
+    assert command_of("{\"action\":\"inspect\",\"ref\":\"e1\",\"query\":\"Save\"}") == "{\"action\":\"inspect\",\"ref\":\"e1\",\"query\":\"Save\"}"
+    assert command_of("{\"action\":\"click\",\"ref\":\"e1\",\"button\":\"left\"}") == "{\"action\":\"click\",\"ref\":\"e1\"}"
+    assert command_of("{\"action\":\"click\",\"ref\":\"e1\",\"button\":\"right\"}").contains("\"button\":\"right\"")
+    assert command_of("{\"action\":\"type\",\"ref\":\"e2\",\"text\":\"x\"}") == "{\"action\":\"type\",\"ref\":\"e2\",\"text\":\"x\",\"clear\":true}"
+    assert command_of("{\"action\":\"scroll\",\"direction\":\"down\",\"amount\":null}") == "{\"action\":\"scroll\",\"direction\":\"down\",\"amount\":600}"
+    assert command_of("{\"action\":\"scroll\",\"direction\":\"up\",\"amount\":1e3,\"ref\":\"e3\"}").contains("\"amount\":1000")
+    assert command_of("{\"action\":\"wait\",\"text\":\"Done\"}") == "{\"action\":\"wait\",\"text\":\"Done\",\"gone\":false,\"timeout\":5000}"
+    for key in ["Enter", "enter", "Shift+Tab", "Mod+K", "ctrl + shift + k", "+", "F12", "f1", "Esc", "Space", "?", "~", "Alt+0"] {
+        assert command_of("{\"action\":\"press\",\"key\":\"$key\"}") == "{\"action\":\"press\",\"key\":\"$key\"}"
+    }
+}
+
+test "refusals keep the reference texts" {
+    assert command_of("\"x\"") == "Native automation input must be an object"
+    assert command_of("[1]") == "Unsupported native automation action"
+    assert command_of("{\"action\":\"restart\"}") == "Unsupported native automation action"
+    assert command_of("{\"action\":\"inspect\",\"ref\":null}") == "inspect ref must be a ref from the latest inspection"
+    let long = std.text.repeat("x", 201)
+    assert command_of("{\"action\":\"inspect\",\"query\":\"$long\"}") == "inspect query must be text of at most 200 characters"
+    assert command_of("{\"action\":\"click\"}") == "click requires ref: a ref from the latest inspection"
+    assert command_of("{\"action\":\"click\",\"ref\":\"e1\",\"button\":\"middle\"}") == "click button must be left or right"
+    assert command_of("{\"action\":\"type\",\"ref\":\"e1\"}") == "type requires ref and text"
+    assert command_of("{\"action\":\"type\",\"ref\":\"e1\",\"text\":\"\",\"clear\":1}") == "type clear must be true or false"
+    assert command_of("{\"action\":\"select\",\"ref\":\"e1\",\"values\":[1]}") == "select requires ref and values: the option labels or values to choose"
+    assert command_of("{\"action\":\"drag\",\"ref\":\"e1\"}") == "drag requires to: a ref from the latest inspection"
+    assert command_of("{\"action\":\"scroll\",\"direction\":\"sideways\"}") == "scroll requires direction: up, down, left or right"
+    assert command_of("{\"action\":\"scroll\",\"direction\":\"up\",\"amount\":1.5}") == "scroll amount must be a whole number of pixels from 1 to 10000"
+    assert command_of("{\"action\":\"scroll\",\"direction\":\"up\",\"ref\":null}") == "scroll requires ref: a ref from the latest inspection"
+    assert command_of("{\"action\":\"press\",\"key\":\"\"}") == "press requires key, such as Enter, Escape, Tab, ArrowDown or Control+K"
+    assert command_of("{\"action\":\"press\",\"key\":\"Hyper+K\"}") == "Unknown modifier \"Hyper\" in \"Hyper+K\"; use Control, Shift, Alt, Meta or Mod"
+    assert command_of("{\"action\":\"press\",\"key\":\"Shift++\"}") == "Unknown key \"Shift++\""
+    let hint = "; use a character or a key name such as Enter, Escape, Tab or ArrowDown"
+    assert command_of("{\"action\":\"press\",\"key\":\"space\"}") == "Unknown key \"space\"$hint"
+    assert command_of("{\"action\":\"press\",\"key\":\"é\"}") == "Unknown key \"é\"$hint"
+    assert command_of("{\"action\":\"wait\",\"text\":\" \"}") == "wait requires text of at most 200 characters"
+    assert command_of("{\"action\":\"wait\",\"text\":\"x\",\"gone\":null}") == "wait gone must be true or false"
+    assert command_of("{\"action\":\"wait\",\"text\":\"x\",\"timeout\":15001}") == "wait timeout must be a whole number of milliseconds from 0 to 15000"
+    assert command_of("{\"action\":\"nope\"}") == "Unsupported native automation action"
+}
+
+test "an exact target includes the native run and window incarnation" {
+    let target = parse_target("tauri:test/run-1/window_1/incarnation.1") ?? parse_target("a/b/c") ?? Target { native_identity: "", run_id: "", window_id: "" }
+    assert target.native_params().encode() == "{\"windowId\":\"window_1\",\"windowInstance\":\"incarnation.1\",\"runId\":\"run-1\"}"
+    assert target.selector() == "tauri:test/run-1/window_1/incarnation.1"
+    assert ready_as(target, "tauri:test", "run-1", "window_1", "incarnation.1")
+    assert !ready_as(target, "tauri:other", "run-1", "window_1", "incarnation.1")
+    assert !ready_as(target, "tauri:test", "run-2", "window_1", "incarnation.1")
+    assert !ready_as(target, "tauri:test", "run-1", "window_2", "incarnation.1")
+    assert !ready_as(target, "tauri:test", "run-1", "window_1", "replacement")
+    assert !target.matches(json_of("{\"windowId\":\"window_1\"}"))
+    for bad in ["tauri/run/window/", "/run/window", "tauri/run/w%2Fa", "tauri/run/w/ü", "tauri/run/w/i/extra"] {
+        assert parse_target(bad) is .None
+    }
+}
+
+priv fn ready_as(target: Target, identity: str, run: str, window: str, instance: str) -> bool {
+    let native = json_of("{\"status\":{\"state\":\"ready\",\"nativeIdentity\":\"$identity\",\"runId\":\"$run\",\"windowId\":\"$window\",\"windowInstance\":\"$instance\"}}")
+    let found = ready_target(native) ?? return false
+    found == target
+}
+
+priv fn window_of(selector: str) -> Target {
+    parse_target(selector) ?? Target { native_identity: "", run_id: "", window_id: "" }
+}
+
+priv fn row_for(context: Option<std.json.Value>) -> str {
+    inventory_row(window_of("tauri:test/r/w/i"), true, "caller", context, .None, .None, false).encode()
+}
+
+test "the inventory distinguishes where the invoking conversation shows" {
+    assert row_for(.Some(json_of("{\"instanceId\":\"local\",\"sessionId\":\"caller\",\"tabId\":\"tab\"}")))
+        == "{\"windowId\":\"w\",\"windowInstance\":\"i\",\"focused\":true,\"workspaceId\":\"local\",\"tabId\":\"tab\",\"session\":\"visible\"}"
+    assert row_for(.Some(json_of("{\"instanceId\":\"host~remote\",\"sessionId\":\"caller\"}"))).contains("\"session\":\"elsewhere\"")
+    assert row_for(.Some(json_of("{\"sessionId\":\"other\",\"sessionOpen\":true}"))).contains("\"session\":\"open\"")
+    assert row_for(.None).contains("\"session\":\"unknown\"")
+}
+
+priv fn checked(done: str, document: Option<str>) -> str {
+    let out = inspection_document(window_of(MAIN), json_of(done), document) catch {
+        Failure.Gone { message } => return message.clone(),
+        Failure.Document { message } => return message.clone(),
+        Failure.Action { message } => return message.clone(),
+    }
+    out.done.encode()
+}
+
+test "an inspection is checked against its window and document" {
+    let context = "\"context\":{\"windowId\":\"main\",\"windowInstance\":\"m1\",\"sessionOpen\":true}"
+    let done = "{$context,\"snapshot\":\"- a\",\"diagnostics\":[],\"document\":\"d1\"}"
+    let kept = checked(done, .None)
+    assert !kept.contains("document") && !kept.contains("sessionOpen")
+    assert checked(done, .Some("d2".clone())) == "The selected window document changed; inspect again"
+    assert checked("{$context,\"snapshot\":\"- a\",\"diagnostics\":[]}", .None) == "CodeNomad page has no valid document context"
+    assert checked("{$context}", .None) == "CodeNomad returned an invalid inspection"
+    assert checked("{\"context\":{\"windowId\":\"other\"}}", .None) == TARGET_GONE
+}
+
+priv fn pin_of(run: str) -> Pin {
+    Pin { target: window_of("tauri:test/$run/window/instance"), document: .Some("epoch".clone()) }
+}
+
+priv fn selected(mut pins: Pins, session: str, order: Option<str>) -> u64 { pins.begin(session, order) ?? 0 }
+
+priv fn issue(mut pins: Pins, session: str, run: str, token: str) {
+    let ticket = selected(mut pins, session, .None)
+    let access = pins.access(run, false) ?? 0
+    assert pins.publish(session, ticket, access, pin_of(run), token)
+}
+
+test "order fences late publication and receipts stay scoped and bounded" {
+    let pins = Pins {}
+    issue(mut pins, "mine", "run", "old")
+    assert pins.get("other", "old") is .None
+    let first = selected(mut pins, "mine", .Some("$SOURCE/000000000010"))
+    let second = selected(mut pins, "mine", .Some("$SOURCE/11"))
+    assert pins.begin("mine", .Some("$SOURCE/10")) is .None
+    assert !pins.publish("mine", first, 0, pin_of("run"), "first")
+    assert pins.publish("mine", second, 0, pin_of("run"), "second")
+    assert pins.get("mine", "old") is .Some(_)
+    let unordered = selected(mut pins, "mine", .Some("malformed".clone()))
+    assert pins.begin("mine", .Some("$SOURCE/10")) is .None
+    assert pins.publish("mine", unordered, 0, pin_of("run"), "third")
+    for n in 0..8 { issue(mut pins, "mine", "run", "more-$n") }
+    assert pins.get("mine", "old") is .None
+    let ticket = selected(mut pins, "mine", .None)
+    for i in 0..SESSIONS { let _ = selected(mut pins, "other-$i", .None) }
+    assert !pins.publish("mine", ticket, 0, pin_of("run"), "late")
+}
+
+test "the restarted run's inspection immediately authorizes the same conversation" {
+    let old = Pins {}
+    issue(mut old, "ses", "run", "old-receipt")
+    if old.restart("ses", "old-receipt", "run", 0, "restart") is .Some(restart) { old.finish(move restart, true) }
+    let successor = Pins {}
+    let ticket = successor.begin_reconnect("ses", .None, "relaunch-id") ?? 0
+    let access = successor.access("successor", false) ?? 9
+    assert successor.publish("ses", ticket, access, pin_of("successor"), "new-receipt")
+    assert successor.get("ses", "new-receipt") is .Some(pin) && pin.target.run_id == "successor"
+    assert successor.get("other", "new-receipt") is .None
+    assert successor.get("ses", "old-receipt") is .None
+}
+
+priv fn refused_restart(mut pins: Pins, session: str, token: str, version: u64) -> bool {
+    if pins.restart(session, token, "run", version, "restart") is .Some(restart) {
+        pins.abandon(move restart)
+        return false
+    }
+    true
+}
+
+test "a restart forgets the conversation's pins and retires the run when unconfirmed" {
+    let pins = Pins {}
+    issue(mut pins, "mine", "run", "mine")
+    issue(mut pins, "other", "run", "other")
+    issue(mut pins, "mine", "different-run", "other-run")
+    issue(mut pins, "mine", "run", "newer")
+    assert refused_restart(mut pins, "mine", "mine", 0)
+    if pins.restart("mine", "newer", "run", 0, "restart") is .Some(restart) {
+        // In flight: neither recovered nor replayed.
+        assert pins.access("run", true) is .None
+        assert refused_restart(mut pins, "other", "other", 0)
+        pins.finish(move restart, false)
+    } else {
+        assert false
+    }
+    assert pins.get("mine", "mine") is .None
+    assert pins.get("other", "other") is .Some(_)
+    let version = pins.access("run", false) ?? 999
+    assert !refused_restart(mut pins, "other", "other", version)
+    assert pins.get("other", "other") is .None
+    assert pins.get("mine", "other-run") is .Some(_)
+    assert pins.access("run", false) is .None
+    let ticket = selected(mut pins, "mine", .None)
+    let access = pins.access("run", true) ?? 999
+    assert pins.publish("mine", ticket, access, pin_of("run"), "recovered")
+    assert pins.access("run", false) is .Some(_)
+    if pins.restart("mine", "recovered", "run", access, "restart") is .Some(restart) { pins.finish(move restart, true) }
+    assert pins.access("run", true) is .None
+}
+
+test "an ordinary selection supersedes a reconnection" {
+    let pins = Pins {}
+    let reconnect = pins.begin_reconnect("mine", .None, "handoff") ?? 0
+    assert pins.begin_reconnect("mine", .None, "other-handoff") is .None
+    assert pins.is_selected("mine", reconnect)
+    let _ = selected(mut pins, "mine", .None)
+    assert !pins.is_selected("mine", reconnect)
+    assert !pins.publish("mine", reconnect, 0, pin_of("run"), "late")
+    assert pins.begin_reconnect("mine", .None, "handoff") is .None
+}
+
+test "a finished choice is forgotten and the oldest inspections too" {
+    let selections = Selections {}
+    let cancelled = selections.choose("ses_cancelled")
+    selections.done("ses_cancelled", cancelled)
+    assert !selections.publish("ses_cancelled", cancelled, Inspected { target: window_of(MAIN), pin: .None })
+    for n in 0..SESSIONS + 1 {
+        let ticket = selections.choose("ses_$n")
+        assert selections.publish("ses_$n", ticket, Inspected { target: window_of(MAIN), pin: .None })
+    }
+    assert selections.get("ses_0") is .None
+    assert selections.get("ses_1") is .Some(_)
+    selections.follow("ses_1")
+    assert selections.get("ses_1") is .None
+}
+
+const PROBE: str = "{\"available\":true,\"nativeIdentity\":\"rune:fixture\",\"runId\":\"run\",\"windows\":[{\"windowId\":\"main\",\"windowInstance\":\"m1\",\"focused\":false,\"session\":\"visible\",\"state\":\"open\",\"target\":\"rune:fixture/run/main/m1\"},{\"windowId\":\"settings\",\"windowInstance\":\"s1\",\"focused\":true,\"session\":\"elsewhere\"}]}"
+
+priv fn chosen(found: str) -> str {
+    let windows = listed_windows(json_of(found))
+    let view: Vec<Listed> = []
+    for w in windows { view.push(w.clone()) }
+    match best_window(view, .None) { .Ok(t) => t.selector(), .Err(words) => words.clone() }
+}
+
+test "the best window shows the conversation, and twins are ambiguous" {
+    assert chosen(PROBE) == MAIN
+    assert chosen("{\"available\":false}").starts_with("no-window:")
+    let twins = "{\"available\":true,\"nativeIdentity\":\"n\",\"runId\":\"r\",\"windows\":[{\"windowId\":\"a\",\"session\":\"open\",\"target\":\"n/r1/a\"},{\"windowId\":\"b\",\"session\":\"open\",\"target\":\"n/r2/b\"}]}"
+    assert chosen(twins).starts_with("ambiguous-target:")
+}
+
+test "targets are listed target first then by name" {
+    let windows = listed_windows(json_of(PROBE))
+    let view: Vec<Listed> = []
+    for w in windows { view.push(w.clone()) }
+    assert listing(view).starts_with(
+        "{\n  \"targets\": [\n    {\n      \"target\": \"rune:fixture/run/main/m1\",\n      \"focused\": false,\n      \"session\": \"visible\",\n      \"state\": \"open\",\n      \"windowId\": \"main\""
+    )
+    let none: Vec<Listed> = []
+    assert listing(none) == "{\n  \"targets\": []\n}"
+}
+
+test "results read as an outline, a capture or JSON text" {
+    let inspected = "{\"context\":{\"windowId\":\"main\",\"tabId\":\"t1\",\"instanceId\":\"w1\",\"sessionId\":\"ses_shown\"},\"target\":{\"title\":\"CodeNomad\",\"url\":\"codenomad://app\"},\"snapshot\":\"- main\",\"collapsed\":1,\"diagnostics\":[{\"level\":\"error\",\"text\":\"boom\"}]}"
+    let words = result_content(json_of(inspected)).encode()
+    assert words.contains("CodeNomad window main · tab t1 · workspace w1 · conversation ses_shown\\nCodeNomad — codenomad://app\\n\\n- main\\n\\nA line ending in")
+    assert words.contains("Runtime diagnostics:\\n- error: boom")
+    let shot = result_content(json_of("{\"image\":{\"data\":\"main\",\"mime\":\"image/png\"}}")).encode()
+    assert shot.contains("Captured the connected CodeNomad build.") && shot.contains("\"mimeType\":\"image/png\"")
+    assert result_content(json_of("{}")).encode() == "[{\"type\":\"text\",\"text\":\" {}\"}]"
+    assert failure_words("Native automation failed", 409, json_of("{\"code\":\"stale-document\",\"error\":\"changed\"}")) == "stale-document: changed"
+    assert failure_words("Native restart failed", 500, std.json.Value.Null) == "Native restart failed (500)"
+}
+
+test "the definitions are those the plugin registered" {
+    let all = definitions()
+    assert all.len() == 3
+    assert all[1].encode().contains("\"required\":[\"action\"]")
+}
+
+priv fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(std.path.join(dir, name), text)?
+}
+
+priv fn entry_text(pid: u64) -> str {
+    "{\"version\":1,\"url\":\"http://127.0.0.1:1$BRIDGE_PATH\",\"token\":\"t\",\"pid\":$pid,\"startedAt\":1}"
+}
+
+priv fn present(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(std.path.join(dir, name))? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn publication() needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let temp = std.r#test.TempDir.with_prefix("cn-bridges")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.r#test.TempDir.path(temp).clone()
+    let token = std.text.repeat("A", 43)
+    let live = std.sys.Process.pid().to_u64()
+    write(dir, "1-4294967295-dead.json", entry_text(live))?
+    write(dir, "2-$live-livename.json", entry_text(4_294_967_295))?
+    write(dir, "3-$live-kept.json", entry_text(live))?
+    write(dir, "4-$live-foreign.json", "{\"version\":1,\"url\":\"http://localhost:1/x\",\"pid\":4294967295}")?
+    write(dir, "notes.txt", "{}")?
+    let record = publish(dir, 4567, token)?
+    assert !present(dir, "1-4294967295-dead.json") && !present(dir, "2-$live-livename.json")
+    assert present(dir, "3-$live-kept.json") && present(dir, "4-$live-foreign.json") && present(dir, "notes.txt")
+    let text = std.sys.Fs.read_text(record.path)?
+    assert text.ends_with("}\n")
+    assert text.contains("\"url\":\"http://127.0.0.1:4567$BRIDGE_PATH\"")
+    // What tells this server from one that works through a plugin.
+    assert text.contains("\"plugins\":false")
+    let found = parse_registration(std.bytes.of_str(text).view_of()) ?? Registration { pid: 0, port: 0, plugins_free: false }
+    assert found.pid == live && found.port == 4567 && found.plugins_free
+    assert record.withdraw()
+    assert !present(dir, record.path)
+}
+
+test "publication prunes dead publishers and leaves the rest" {
+    provide { std.sys.Host, cn.server.memory.Native } { publication()? }
+}
+
+priv fn older() needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("cn-bridges")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.r#test.TempDir.path(temp).clone()
+    // Another process that surely runs: the system's first one.
+    let pid: u64 = if std.os.windows() { 4 } else { 1 }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    // Nothing may fail while the listener is held.
+    let port = try { std.sys.Net.local_port(listener)? } catch { std.sys.IoError { .. } => 0u16 }
+    let started = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    // As CodeNomad 2.0.7 writes it.
+    let written = try {
+        write(dir, "$started-$pid-abcdefghijkl.json",
+            "{\"version\":1,\"url\":\"http://127.0.0.1:$port$BRIDGE_PATH\",\"token\":\"t\",\"pid\":$pid,\"startedAt\":$started}\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    let seen = !alone(dir) && older_runs(dir)
+    std.sys.Net.close_quiet(move listener)
+    assert written && seen
+    // Left by a crash, its process ID given to another program: nothing answers.
+    assert !older_runs(dir)
+    // One that is there and cannot be read may be a running server.
+    std.sys.Fs.create_dir(std.path.join(dir, "$started-$pid-unreadable00.json"))?
+    assert older_runs(dir)
+}
+
+test "a running older server is seen" {
+    provide { std.sys.Host, cn.server.memory.Native } { older()? }
+}
+
+priv fn younger() needs { cn.server.memory.Native, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if std.os.macos() { return }
+    let own = std.sys.Process.pid().to_u64()
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    assert started_after(own, now - 3_600_000)
+    assert !started_after(own, now)
+}
+
+test "a process is younger than a date only when it started after it" {
+    provide { std.sys.Host, cn.server.memory.Native } { younger() }
+}

@@ -1,0 +1,198 @@
+/// Tool commands as the bridge receives them, validated again with the reference's texts.
+namespace cn.server.automation
+
+const PAGE_TEXT: u64 = 200
+/// US-layout punctuation with its shifted character, shifted digits.
+const PUNCTUATION: str = "`~-_=+[{]}\\|;:'\",<.>/?)!@#$$%^&*("
+
+/// Why a command is refused, in the words the model reads.
+pub struct Refused { pub message: str }
+
+priv fn refused(message: str) -> Refused { Refused { message: message.clone() } }
+
+priv fn units(s: str) -> u64 { cn.server.extensions.utf16_len(s) }
+
+priv fn quote(s: str) -> str { std.json.Value.Str(s.clone()).encode() }
+
+priv fn text_value(s: str) -> std.json.Value { std.json.Value.Str(s.clone()) }
+
+/// The member, `.None` when absent.
+priv fn get(input: std.json.Value, name: str) -> Option<std.json.Value> {
+    let found = input.get_view(name) ?? return .None
+    .Some(found.to_owned())
+}
+
+priv fn string(input: std.json.Value, name: str) -> Option<str> {
+    let found = input.get_view(name) ?? return .None
+    found.as_str()
+}
+
+/// A JSON integer within `min..=max`; absent or null takes `fallback`.
+priv fn whole(input: std.json.Value, name: str, fallback: i64, min: i64, max: i64) -> Option<i64> {
+    let x: f64 = fallback.to_f64()
+    if get(input, name) is .Some(v) && !v.is_null() { x = v.as_f64() ?? return .None }
+    if x < min.to_f64() || x > max.to_f64() { return .None }
+    let n = x.to_i64()
+    if n.to_f64() != x { return .None }
+    .Some(n)
+}
+
+pub fn developer(input: std.json.Value) -> std.json.Value fails { Refused } {
+    // As JavaScript's `typeof input === "object"`: arrays pass without fields.
+    if !input.is_object() && !input.is_array() { fail refused("Native automation input must be an object") }
+    let action = string(input, "action") ?? ""
+    if action == "inspect" { return inspection_scope(input, "inspect")? }
+    if action == "screenshot" {
+        let out = std.json.object()
+        out.push("action", text_value("screenshot"))
+        return out.finish()
+    }
+    page(input, action, "inspection")?
+}
+
+/// An optional ref and a non-blank query.
+priv fn inspection_scope(input: std.json.Value, action: str) -> std.json.Value fails { Refused } {
+    let out = std.json.object()
+    out.push("action", text_value(action))
+    if get(input, "ref") is .Some(v) {
+        let reference = v.as_str() ?? fail refused("$action ref must be a ref from the latest inspection")
+        if !reference.is_empty() { out.push("ref", text_value(reference)) }
+    }
+    if get(input, "query") is .Some(v) {
+        let query = v.as_str() ?? fail refused("$action query must be text of at most $PAGE_TEXT characters")
+        if units(query) > PAGE_TEXT { fail refused("$action query must be text of at most $PAGE_TEXT characters") }
+        if !cn.server.extensions.js_trim(query).is_empty() { out.push("query", text_value(query)) }
+    }
+    out.finish()
+}
+
+priv fn field(input: std.json.Value, action: str, name: str) -> std.json.Value fails { Refused } {
+    let value = string(input, name) ?? ""
+    if value.is_empty() { fail refused("$action requires $name: a ref from the latest inspection") }
+    text_value(value)
+}
+
+priv fn not_flag(input: std.json.Value, name: str) -> bool {
+    match get(input, name) { .Some(v) => !v.is_bool(), .None => false }
+}
+
+priv fn flag_is(input: std.json.Value, name: str, value: bool) -> bool {
+    match get(input, name) { .Some(v) => (v.as_bool() ?? !value) == value, .None => false }
+}
+
+priv fn strings(value: std.json.Value) -> bool {
+    let .List { items } = value else { return false }
+    if items.len() > 64 { return false }
+    for i in 0..items.len() { if !items[i].is_str() { return false } }
+    true
+}
+
+priv fn page(input: std.json.Value, action: str, inspect: str) -> std.json.Value fails { Refused } {
+    let out = std.json.object()
+    out.push("action", text_value(action))
+    match action {
+        "click" => {
+            let right = false
+            if get(input, "button") is .Some(v) {
+                let button = v.as_str() ?? ""
+                if button != "left" && button != "right" { fail refused("click button must be left or right") }
+                right = button == "right"
+            }
+            out.push("ref", field(input, action, "ref")?)
+            if right { out.push("button", text_value("right")) }
+        }
+        "type" => {
+            let text = string(input, "text") ?? fail refused("type requires ref and text")
+            if not_flag(input, "clear") { fail refused("type clear must be true or false") }
+            out.push("ref", field(input, action, "ref")?)
+            out.push("text", text_value(text))
+            out.push("clear", std.json.Value.Bool(!flag_is(input, "clear", false)))
+        }
+        "select" => {
+            let values = get(input, "values") ?? std.json.Value.Null
+            if !strings(values) { fail refused("select requires ref and values: the option labels or values to choose") }
+            out.push("ref", field(input, action, "ref")?)
+            out.push("values", values)
+        }
+        "hover" => out.push("ref", field(input, action, "ref")?),
+        "drag" => {
+            out.push("ref", field(input, action, "ref")?)
+            out.push("to", field(input, action, "to")?)
+        }
+        "scroll" => {
+            let direction = string(input, "direction") ?? ""
+            if direction != "up" && direction != "down" && direction != "left" && direction != "right" {
+                fail refused("scroll requires direction: up, down, left or right")
+            }
+            let amount = whole(input, "amount", 600, 1, 10_000)
+                ?? fail refused("scroll amount must be a whole number of pixels from 1 to 10000")
+            if get(input, "ref") is .Some(_) { out.push("ref", field(input, action, "ref")?) }
+            out.push("direction", text_value(direction))
+            out.push("amount", std.json.Value.from_i64(amount))
+        }
+        "press" => {
+            let key = string(input, "key") ?? ""
+            if key.is_empty() { fail refused("press requires key, such as Enter, Escape, Tab, ArrowDown or Control+K") }
+            chord(key)?
+            out.push("key", text_value(key))
+            if get(input, "ref") is .Some(_) { out.push("ref", field(input, action, "ref")?) }
+        }
+        "wait" => {
+            let text = string(input, "text") ?? ""
+            if cn.server.extensions.js_trim(text).is_empty() || units(text) > PAGE_TEXT {
+                fail refused("wait requires text of at most $PAGE_TEXT characters")
+            }
+            if not_flag(input, "gone") { fail refused("wait gone must be true or false") }
+            let timeout = whole(input, "timeout", 5_000, 0, 15_000)
+                ?? fail refused("wait timeout must be a whole number of milliseconds from 0 to 15000")
+            out.push("text", text_value(text))
+            out.push("gone", std.json.Value.Bool(flag_is(input, "gone", true)))
+            out.push("timeout", std.json.Value.from_i64(timeout))
+        }
+        _ => fail refused("Unsupported native automation action"),
+    }
+    out.finish()
+}
+
+priv fn one_of_names(value: str, names: [str]) -> bool {
+    for name in names { if name == value { return true } }
+    false
+}
+
+priv fn modifier(value: str) -> bool {
+    let names: [str; 9] = ["mod", "alt", "option", "control", "ctrl", "meta", "cmd", "command", "shift"]
+    one_of_names(value, names)
+}
+
+priv fn named_key(main: str) -> bool {
+    // `Space` is named by its key " ": only its exact name matches.
+    if main == "Space" { return true }
+    let lower = std.text.lower(main)
+    let names: [str; 24] = [
+        "enter", "tab", "escape", "backspace", "delete", "arrowup", "arrowdown", "arrowleft", "arrowright", "home",
+        "end", "pageup", "pagedown", "insert", "contextmenu", "esc", "return", "del", "up", "down", "left", "right",
+        "pgup", "pgdn"
+    ]
+    if one_of_names(lower, names) { return true }
+    for n in 1..13 { if lower == "f$n" { return true } }
+    false
+}
+
+/// A chord is modifiers then one key or character.
+priv fn chord(chord: str) fails { Refused } {
+    let parts: Vec<str> = []
+    if chord == "+" { parts.push("+".clone()) }
+    else { for part in chord.split("+") { parts.push(cn.server.extensions.js_trim(part)) } }
+    let empty = false
+    for p in parts { empty = empty || p.is_empty() }
+    if empty || units(chord) > 64 { fail refused("Unknown key ${quote(chord)}") }
+    for i in 0..parts.len() - 1 {
+        if !modifier(std.text.lower(parts[i])) {
+            fail refused("Unknown modifier ${quote(parts[i])} in ${quote(chord)}; use Control, Shift, Alt, Meta or Mod")
+        }
+    }
+    let main = parts[parts.len() - 1].clone()
+    let character = main.len() == 1 && (std.text.is_ascii_alnum(main.byte(0)) || PUNCTUATION.contains(main))
+    if named_key(main) || character { return }
+    fail refused("Unknown key ${quote(main)}; use a character or a key name such as Enter, Escape, Tab or ArrowDown")
+}

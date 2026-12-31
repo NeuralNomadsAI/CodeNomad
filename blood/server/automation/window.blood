@@ -1,0 +1,179 @@
+/// The exact window a command addresses, and how the windows of a computer are listed to a conversation.
+namespace cn.server.automation
+
+/// One window of one run of one application.
+@derive(Eq)
+pub struct Target {
+    pub native_identity: str
+    pub run_id: str
+    pub window_id: str
+    pub window_instance: Option<str> = .None
+}
+
+priv fn selector_part(s: str) -> bool {
+    if s.is_empty() || s.len() > 128 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == ':' || b == '-') { return false }
+    }
+    true
+}
+
+/// `identity/run/window[/instance]`.
+pub fn parse_target(selector: str) -> Option<Target> {
+    let parts = selector.split("/")
+    if parts.len() < 3 || parts.len() > 4 { return .None }
+    for p in parts { if !selector_part(p.clone()) { return .None } }
+    let instance: Option<str> = if parts.len() == 4 { .Some(parts[3].clone()) } else { .None }
+    .Some(Target {
+        native_identity: parts[0].clone(), run_id: parts[1].clone(), window_id: parts[2].clone(),
+        window_instance: move instance
+    })
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> Option<str> {
+    let found = v.get_view(key) ?? return .None
+    found.as_str()
+}
+
+priv fn value_at(v: std.json.Value, key: str) -> std.json.Value {
+    let found = v.get_view(key) ?? return std.json.Value.Null
+    found.to_owned()
+}
+
+priv fn quoted(s: str) -> std.json.Value { std.json.Value.Str(s.clone()) }
+
+/// The window a `developer.status` object describes.
+pub fn target_of(status: std.json.Value) -> Option<Target> {
+    let native_identity = text_at(status, "nativeIdentity") ?? return .None
+    let run_id = text_at(status, "runId") ?? return .None
+    let window_id = text_at(status, "windowId") ?? return .None
+    let held = value_at(status, "windowInstance")
+    if !held.is_null() && held.as_str() is .None { return .None }
+    .Some(Target { native_identity, run_id, window_id, window_instance: held.as_str() })
+}
+
+/// The window of a native answer whose status is ready.
+pub fn ready_target(native: std.json.Value) -> Option<Target> {
+    let status = value_at(native, "status")
+    if (text_at(status, "state") ?? "") != "ready" { return .None }
+    target_of(status)
+}
+
+priv fn Target.push_window(t: Target, mut out: std.json.ObjectBuilder) {
+    out.push("windowId", quoted(t.window_id))
+    if t.window_instance is .Some(instance) { out.push("windowInstance", quoted(instance)) }
+}
+
+pub fn Target.native_params(t: Target) -> std.json.Value {
+    let out = std.json.object()
+    t.push_window(mut out)
+    out.push("runId", quoted(t.run_id))
+    out.finish()
+}
+
+pub fn Target.selector(t: Target) -> str {
+    let base = "${t.native_identity}/${t.run_id}/${t.window_id}"
+    if t.window_instance is .Some(instance) { "$base/$instance" } else { base }
+}
+
+/// Whether a page context belongs to this window.
+pub fn Target.matches(t: Target, context: std.json.Value) -> bool {
+    let id = text_at(context, "windowId") ?? return false
+    if id != t.window_id { return false }
+    match context.get_view("windowInstance") {
+        .None => t.window_instance is .None,
+        .Some(value) => value.as_str() is .Some(instance) && t.window_instance is .Some(held) && instance == held,
+    }
+}
+
+/// An inspection without a ref chooses the window.
+pub fn selects_window(command: std.json.Value) -> bool {
+    if (text_at(command, "action") ?? "") != "inspect" { return false }
+    match command.get_view("ref") { .None => true, .Some(r) => r.as_str() is .Some(text) && text.is_empty() }
+}
+
+/// Why the answer of a window cannot be used.
+pub enum Failure { Gone { message: str }, Document { message: str }, Action { message: str } }
+
+pub const TARGET_GONE: str = "The selected window is unavailable; choose a window in inspect({targets:true})"
+const STALE_DOCUMENT: str = "The selected window document changed; inspect again"
+
+pub struct Inspection {
+    /// The answer for the model, without the document identifier.
+    pub done: std.json.Value
+    pub document: Option<str>
+}
+
+/// Checks an inspection against the window and the document it was to read.
+pub fn inspection_document(target: Target, done: std.json.Value, document: Option<str>) -> Inspection fails { Failure } {
+    let context = value_at(done, "context")
+    if !target.matches(context) { fail Failure.Gone { message: TARGET_GONE.clone() } }
+    if !value_at(done, "snapshot").is_str() || !value_at(done, "diagnostics").is_array() {
+        fail Failure.Action { message: "CodeNomad returned an invalid inspection".clone() }
+    }
+    let captured: Option<str> = .None
+    if text_at(done, "document") is .Some(found) && !found.is_empty() { captured = .Some(move found) }
+    if document is .Some(expected) {
+        let same = match captured { .Some(found) => found == expected, .None => false }
+        if !same { fail Failure.Document { message: STALE_DOCUMENT.clone() } }
+    }
+    if target.window_instance is .Some(_) && captured is .None {
+        fail Failure.Action { message: "CodeNomad page has no valid document context".clone() }
+    }
+    let out = std.json.object()
+    if done is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "document" { continue }
+            if keys[i] != "context" {
+                out.push(keys[i].clone(), values[i].clone())
+                continue
+            }
+            let held = values[i].clone()
+            let kept = std.json.object()
+            if held is .Object { keys: names, values: items } {
+                for n in 0..names.len() { if names[n] != "sessionOpen" { kept.push(names[n].clone(), items[n].clone()) } }
+            }
+            out.push("context", kept.finish())
+        }
+    }
+    Inspection { done: out.finish(), document: captured }
+}
+
+/// One window of `inspect({targets:true})`: where this conversation shows in it, from its page context.
+pub fn inventory_row(target: Target, focused: bool, session: str, context: Option<std.json.Value>,
+    computer: Option<str>, title: Option<str>, open: bool) -> std.json.Value {
+    let out = std.json.object()
+    target.push_window(mut out)
+    if computer is .Some(name) {
+        out.push("remote", std.json.Value.Bool(true))
+        out.push("computer", quoted(name))
+    }
+    out.push("focused", std.json.Value.Bool(focused))
+    let shown = "unknown"
+    if context is .Some(c) {
+        // `~` marks another server's conversation; for a remote window, that server is this one.
+        let instance = text_at(c, "instanceId")
+        let ours = computer is .Some(_) || match instance { .Some(id) => !id.contains("~"), .None => true }
+        if ours && text_at(c, "sessionId") is .Some(found) && found == session {
+            // The workspace of the tab on screen, without a saved server's `~` prefix.
+            if instance is .Some(id) {
+                let parts = id.split("~")
+                out.push("workspaceId", quoted(parts[parts.len() - 1]))
+            }
+            if text_at(c, "tabId") is .Some(tab) && !tab.is_empty() { out.push("tabId", quoted(tab)) }
+            shown = "visible"
+        } else if value_at(c, "sessionOpen").as_bool() ?? false {
+            shown = "open"
+        } else {
+            shown = "elsewhere"
+        }
+    }
+    out.push("session", quoted(shown))
+    if title is .Some(name) { out.push("title", quoted(name)) }
+    if open {
+        out.push("state", quoted("open"))
+        out.push("target", quoted(target.selector()))
+    }
+    out.finish()
+}
