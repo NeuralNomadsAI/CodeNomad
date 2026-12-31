@@ -1,0 +1,12 @@
+/// One check or install sequence at a time.
+namespace cn.updater
+
+/// The application keeps one and passes it to whoever updates.
+pub struct Gate { priv busy: std.sync.Atomic<bool> }
+
+pub fn Gate.new() -> Gate { Gate { busy: std.sync.Atomic.new(false) } }
+
+/// False when a sequence is already running.
+pub fn Gate.acquire(g: Gate) -> bool { g.busy.compare_exchange(false, true, .AcqRel, .Acquire).1 }
+
+pub fn Gate.release(g: Gate) { g.busy.store(false, .Release) }

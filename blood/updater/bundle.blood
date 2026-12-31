@@ -1,0 +1,367 @@
+/// The macOS `.app.tar.gz` and Linux AppImage replacements: fail-closed extraction, atomic swap
+/// and rollback.
+namespace cn.updater
+
+pub const MAX_UNPACKED_BYTES: u64 = 1_073_741_824
+priv const MAX_ENTRIES: u64 = 100_000
+priv const MAX_LINK_HOPS: u64 = 16
+
+pub fn unsafe_install(reason: str) -> Error { Error.InstallOption { reason: reason.clone() } }
+
+/// The last separator of `path`, or `.None`.
+priv fn last_separator(path: str) -> Option<u64> {
+    let windows = std.os.target() is .Windows
+    let at: Option<u64> = .None
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c == '/' || (windows && c == '\\') { at = Option.Some(i) }
+    }
+    at
+}
+
+pub fn parent_of(path: str) -> str {
+    let .Some(at) = last_separator(path) else { return "" }
+    path[0..at].clone()
+}
+
+pub fn name_of(path: str) -> str {
+    let .Some(at) = last_separator(path) else { return path.clone() }
+    path[at + 1..path.len()].clone()
+}
+
+/// The `<App>.app` holding `<App>.app/Contents/MacOS/<binary>`.
+pub fn app_bundle_of(exe: str) -> Option<str> {
+    let macos = parent_of(exe)
+    let contents = parent_of(macos)
+    let app = parent_of(contents)
+    let name = name_of(app)
+    if name_of(macos) != "MacOS" || name_of(contents) != "Contents" || name.len() <= 4 || !name.ends_with(".app") { return .None }
+    .Some(app)
+}
+
+/// The path of an archive entry, split, all of it inside one `.app`.
+pub fn app_segments(raw: str) -> Vec<str> fails { Error } {
+    if raw.is_empty() || raw.starts_with("/") || raw.contains("\\") { fail unsafe_install("invalid archive entry path: $raw") }
+    let trimmed = if raw.starts_with("./") { raw[2..raw.len()].clone() } else { raw.clone() }
+    while trimmed.ends_with("/") { trimmed = trimmed[0..trimmed.len() - 1].clone() }
+    let segments: Vec<str> = []
+    for part in trimmed.split("/") {
+        let bad = part.is_empty() || part == "." || part == ".." || part.contains(":")
+        for i in 0..part.len() {
+            if part.byte(i) < 32 || part.byte(i) == 127 { bad = true }
+        }
+        if bad { fail unsafe_install("unsafe archive path component in $raw") }
+        segments.push(part.clone())
+    }
+    if segments[0].len() <= 4 || !segments[0].ends_with(".app") {
+        fail unsafe_install("archive top-level entry must be a .app bundle, got ${segments[0]}")
+    }
+    segments
+}
+
+/// A link's own target stays inside the bundle.
+pub fn check_link(segments: [str], target: str) fails { Error } {
+    if target.is_empty() || target.starts_with("/") || target.contains("\\") || target.contains(":") {
+        fail unsafe_install("unsafe symlink target in archive: $target")
+    }
+    let depth = segments.len() - 1
+    for part in target.split("/") {
+        if part == ".." {
+            if depth <= 1 { fail unsafe_install("symlink target escapes .app bundle: $target") }
+            depth -= 1
+        } else if !part.is_empty() && part != "." {
+            depth += 1
+        }
+    }
+    if depth == 0 { fail unsafe_install("symlink target leaves .app root: $target") }
+}
+
+/// Follows every chain of links (`path` to target, both `/`-separated): none may leave the
+/// bundle, loop or run deeper than sixteen hops.
+pub fn check_link_chains(root: str, links: Map<str, str>) fails { Error } {
+    let paths: Vec<str> = []
+    for path in links.keys() { paths.push(path.clone()) }
+    for link in paths {
+        let stack: Vec<str> = []
+        for part in link.split("/") { stack.push(part.clone()) }
+        stack.truncate(stack.len() - 1)
+        let pending: Vec<str> = []
+        push_reversed(mut pending, target_of(links, link))
+        let hops = 0u64
+        loop {
+            let part = pending.pop() catch { NotFound => break }
+            if part == ".." {
+                if stack.len() <= 1 { fail unsafe_install("chained symlink escapes .app bundle from $link") }
+                stack.truncate(stack.len() - 1)
+                continue
+            }
+            stack.push(move part)
+            if stack[0] != root { fail unsafe_install("chained symlink leaves .app root from $link") }
+            let next = target_of(links, std.text.join(stack, "/"))
+            if next.is_empty() { continue }
+            hops += 1
+            if hops > MAX_LINK_HOPS { fail unsafe_install("symlink chain exceeds maximum depth from $link") }
+            stack.truncate(stack.len() - 1)
+            push_reversed(mut pending, next)
+        }
+    }
+}
+
+priv fn target_of(links: Map<str, str>, path: str) -> str {
+    let target = links.get(path) catch { NotFound => return "" }
+    target.clone()
+}
+
+priv fn push_reversed(mut pending: Vec<str>, target: str) {
+    let parts = target.split("/")
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if !parts[i].is_empty() && parts[i] != "." { pending.push(parts[i].clone()) }
+    }
+}
+
+priv struct Unpack {
+    into: str,
+    max: u64,
+    root: str = "",
+    entries: u64 = 0,
+    bytes: u64 = 0,
+    /// The file receiving data.
+    file: str = "",
+    links: Map<str, str>,
+}
+
+/// Every parent is a real folder, made when missing.
+priv fn real_folders(base: str, segments: [str]) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let cursor = base.clone()
+    for segment in segments {
+        cursor = std.path.join(cursor, segment)
+        match kind_of(cursor) {
+            .None => std.sys.Fs.create_dir(cursor)?,
+            .Some(kind) => if kind != .Dir { fail unsafe_install("archive path traverses a link or a file at $cursor") },
+        }
+    }
+    cursor
+}
+
+priv fn create_file(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    std.sys.Fs.close(move fd)?
+}
+
+priv fn append(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+priv fn Unpack.entry(mut u: Unpack, path: str, link: str, kind: tar.Kind, size: u64, mode: u32) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    u.entries += 1
+    if u.entries > MAX_ENTRIES { fail unsafe_install("archive exceeds $MAX_ENTRIES entries") }
+    let segments = app_segments(path)?
+    if u.root.is_empty() { u.root = segments[0].clone() }
+    if u.root != segments[0] { fail unsafe_install("archive must contain a single .app bundle") }
+    u.file = ""
+    let name = segments[segments.len() - 1].clone()
+    let parents = segments[0..segments.len() - 1].to_vec()
+    match kind {
+        .Directory => {
+            if size != 0 { fail unsafe_install("tar directory entry has a payload") }
+            let folder = std.path.join(real_folders(u.into, parents)?, name)
+            match kind_of(folder) {
+                .None => std.sys.Fs.create_dir_mode(folder, (mode & 511) | 448)?,
+                .Some(at) => if at != .Dir { fail unsafe_install("archive path traverses a link or a file at $folder") },
+            }
+        },
+        .Regular => {
+            if segments.len() < 2 { fail unsafe_install("archive root must be a .app directory") }
+            if size > u.max - u.bytes { fail Error.TooLarge { limit: u.max } }
+            u.bytes += size
+            u.file = std.path.join(real_folders(u.into, parents)?, name)
+            // Owner write, so data can be appended.
+            create_file(u.file, (mode & 511) | 128)?
+        },
+        .Symlink => {
+            if size != 0 { fail unsafe_install("tar symlink entry has a payload") }
+            if segments.len() < 2 { fail unsafe_install("archive root must not be a symlink") }
+            check_link(segments, link)?
+            let at = std.path.join(real_folders(u.into, parents)?, name)
+            std.sys.Fs.symlink(link, at)?
+            let _ = u.links.insert(std.text.join(segments, "/"), link.clone())
+        },
+        .Hardlink => fail unsafe_install("hard links are not allowed"),
+    }
+}
+
+/// Consumes what `reader` holds; true at the end of the archive.
+priv fn pump(mut reader: tar.Reader, mut u: Unpack) -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    loop {
+        let step = reader.next() catch { _ => fail unsafe_install("invalid tar archive") }
+        match step {
+            .NeedMore => break false,
+            .End => break true,
+            .EntryEnd => u.file = "",
+            .Data { at, len } => {
+                if u.file.is_empty() { fail unsafe_install("tar entry has an unexpected payload") }
+                append(u.file, reader.buffer()[at..at + len])?
+            },
+            .Entry { header } => u.entry(header.path, header.link, header.kind, header.size, header.mode)?,
+        }
+    }
+}
+
+priv fn unpack(archive: str, mut u: Unpack) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let fd = std.sys.Fs.open(archive, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let gzip = std.compress.gzip.Decoder.new()
+    let reader = tar.Reader.new()
+    let chunk = std.bytes.Bytes.with_capacity(65536)
+    let out: Vec<u8> = []
+    let done = false
+    while !done {
+        chunk.clear()
+        if std.sys.Fs.read_some(fd, mut chunk)? == 0 { break }
+        let fed = false
+        loop {
+            out.clear()
+            let input: [u8] = if fed { chunk.view_of()[0..0] } else { chunk.view_of() }
+            let (_, produced) = gzip.push_bounded(input, 1_048_576, mut out) catch { _ => fail unsafe_install("invalid gzip stream") }
+            fed = true
+            if produced == 0 { break }
+            reader.push(out)
+            if pump(mut reader, mut u)? {
+                done = true
+                break
+            }
+        }
+    }
+    if !done {
+        reader.finish()
+        if !pump(mut reader, mut u)? { fail unsafe_install("truncated archive") }
+    }
+}
+
+/// Extracts a verified archive into `into`, which must not exist, and answers the `.app`.
+/// Nothing is left behind on failure.
+pub fn extract_app(archive: str, into: str, max_bytes: u64 = 1_073_741_824) -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    plain_absolute(into, "extract_dir")?
+    std.sys.Fs.create_dir(into)?
+    errdefer remove_tree_quietly(into)
+    let u = Unpack { into: into.clone(), max: max_bytes, links: Map.new() }
+    unpack(archive, mut u)?
+    if u.root.is_empty() { fail unsafe_install("archive did not contain a .app bundle") }
+    check_link_chains(u.root, u.links)?
+    let app = std.path.join(into, u.root)
+    if kind_of(app) != Option.Some(std.sys.FileKind.Dir) { fail unsafe_install("extracted .app root must be a real directory") }
+    app
+}
+
+/// What an installable bundle holds: its plist, the application and the server.
+pub fn check_bundle(app: str) needs { std.sys.Fs } fails { Error } {
+    for (path, mode) in [("Contents/Info.plist", 256u64), ("Contents/MacOS/codenomad-rs", 320u64), ("Contents/MacOS/codenomad", 320u64)] {
+        let valid = try {
+            let stat = std.sys.Fs.lstat(std.path.join(app, path))?
+            let modes = std.os.target() is .Windows || (stat.mode.to_u64() & mode) == mode
+            stat.kind == .File && stat.len > 0 && modes
+        } catch { std.sys.IoError { .. } => false }
+        if !valid { fail unsafe_install("missing or invalid macOS bundle file: $path") }
+    }
+}
+
+priv fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir(to)?
+    for entry in std.sys.Fs.list(from)? {
+        let source = std.path.join(from, entry.name)
+        let target = std.path.join(to, entry.name)
+        match entry.kind {
+            .Dir => copy_tree(source, target)?,
+            .Symlink => std.sys.Fs.symlink(std.sys.Fs.read_link(source)?, target)?,
+            _ => { let _ = std.sys.Fs.copy_file_with(source, target, std.sys.CopyOptions {})? },
+        }
+    }
+}
+
+priv fn is_real_folder(path: str) -> bool needs { std.sys.Fs } { kind_of(path) == Option.Some(std.sys.FileKind.Dir) }
+
+/// Puts `staged` where `target` is, by sibling renames; the original comes back on failure.
+pub fn swap_folder(staged: str, target: str) needs { std.sys.Fs, std.sys.Random } fails { Error, std.sys.IoError } {
+    plain_absolute(staged, "staged_new")?
+    plain_absolute(target, "target")?
+    if !is_real_folder(target) { fail unsafe_install("target must be a real directory") }
+    let parent = parent_of(target)
+    let next = unique(parent, ".codenomad-blood-next", ".app")?
+    let previous = unique(parent, ".codenomad-blood-prev", ".app")?
+    {
+        errdefer remove_tree_quietly(next)
+        // Onto the target's file system, so the swap itself is a rename.
+        try { std.sys.Fs.rename(staged, next)? } catch { std.sys.IoError { .. } => copy_tree(staged, next)? }
+        std.sys.Fs.rename(target, previous)?
+    }
+    try { std.sys.Fs.rename(next, target)? } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Fs.rename(previous, target)?
+            remove_tree_quietly(next)
+            fail std.sys.IoError { kind, path: path.clone() }
+        },
+    }
+    remove_tree_quietly(previous)
+}
+
+/// A plain path to a regular executable file in a real folder.
+pub fn check_appimage(path: str) needs { std.sys.Fs } fails { Error } {
+    plain_absolute(path, "APPIMAGE")?
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail unsafe_install("AppImage path is unavailable") }
+    if stat.kind != .File { fail unsafe_install("APPIMAGE must point to a regular file") }
+    if std.os.target() is .Linux && (stat.mode.to_u64() & 73) == 0 { fail unsafe_install("APPIMAGE must be executable") }
+    if !is_real_folder(parent_of(path)) { fail unsafe_install("APPIMAGE parent must be a real directory") }
+}
+
+/// The mounted AppImage this program runs from. A terminal inside another AppImage passes its own
+/// `APPIMAGE` and `APPDIR`, so the program must live under the mount.
+pub fn mounted_appimage(exe: str, appdir: str, image: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        plain_absolute(appdir, "APPDIR")?
+        let mount = std.sys.Fs.resolve(appdir)?
+        let program = std.sys.Fs.resolve(exe)?
+        if !is_real_folder(mount) || !program.starts_with("$mount/") && !program.starts_with("$mount\\") { return .None }
+        check_appimage(image)?
+        Option.Some(image.clone())
+    } catch { _ => .None }
+}
+
+/// A synced executable copy of `staged` beside `target`, ready for one rename.
+pub fn stage_beside(staged: str, target: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Error, std.sys.IoError } {
+    plain_absolute(staged, "staged_file")?
+    check_appimage(target)?
+    let copy = unique(parent_of(target), ".codenomad-blood-update", ".tmp")?
+    let out = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(copy), .CreateNew, 493)?
+    errdefer remove_quietly(copy)
+    defer std.sys.Fs.close_quiet(move out)
+    let source = std.sys.Fs.open(staged, .Read)?
+    defer std.sys.Fs.close_quiet(move source)
+    let chunk = std.bytes.Bytes.with_capacity(65536)
+    loop {
+        chunk.clear()
+        if std.sys.Fs.read_some(source, mut chunk)? == 0 { break }
+        std.sys.Fs.write_all(out, chunk.view_of())?
+    }
+    std.sys.Fs.sync(out, .Stable)?
+    copy
+}
+
+pub fn commit_beside(copy: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    errdefer remove_quietly(copy)
+    std.sys.Fs.rename(copy, target)?
+}
+
+/// Whether a file can be created in this real folder; leaves nothing.
+pub fn writable_folder(folder: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if !is_real_folder(folder) { return false }
+    try {
+        let probe = unique(folder, ".codenomad-blood-write-probe", "")?
+        create_file(probe, 384)?
+        remove_quietly(probe)
+        true
+    } catch { _ => false }
+}

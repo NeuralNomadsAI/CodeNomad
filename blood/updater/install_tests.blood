@@ -1,0 +1,284 @@
+namespace cn.updater
+
+/// One ustar entry, written raw so hostile names and types can be expressed.
+fn entry(mut tar_bytes: Vec<u8>, name: str, flag: u8, link: str, payload: [u8]) {
+    let header: Vec<u8> = []
+    for _ in 0..512u64 { header.push(0u8) }
+    put(mut header, 0, name)
+    put(mut header, 100, if flag == '5' { "0000755" } else { "0000644" })
+    put(mut header, 108, "0000000")
+    put(mut header, 116, "0000000")
+    put(mut header, 124, octal(payload.len(), 11))
+    put(mut header, 136, "00000000000")
+    put(mut header, 148, "        ")
+    header[156] = flag
+    put(mut header, 157, link)
+    put(mut header, 257, "ustar")
+    put(mut header, 263, "00")
+    let sum = 0u64
+    for b in header { sum += b.to_u64() }
+    put(mut header, 148, octal(sum, 6))
+    header[154] = 0u8
+    tar_bytes.append_copy(header)
+    tar_bytes.append_copy(payload.to_vec())
+    while tar_bytes.len() % 512 != 0 { tar_bytes.push(0u8) }
+}
+
+fn put(mut header: Vec<u8>, at: u64, text: str) {
+    for i in 0..text.len() { header[at + i] = text.byte(i) }
+}
+
+fn octal(value: u64, width: u64) -> str {
+    let out = ""
+    let rest = value
+    for _ in 0..width {
+        out = "${rest % 8}$out"
+        rest = rest / 8
+    }
+    out
+}
+
+struct Item { name: str, flag: u8, link: str = "", body: str = "" }
+
+fn dir(name: str) -> Item { Item { name: name.clone(), flag: '5' } }
+
+fn file(name: str, body: str) -> Item { Item { name: name.clone(), flag: '0', body: body.clone() } }
+
+fn archive(path: str, items: [Item]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tar_bytes: Vec<u8> = []
+    for item in items { entry(mut tar_bytes, item.name, item.flag, item.link, std.bytes.of_str(item.body)) }
+    for _ in 0..1024u64 { tar_bytes.push(0u8) }
+    std.sys.Fs.write(path, std.compress.gzip.compress(tar_bytes))?
+}
+
+fn put_file(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_of(path))?
+    std.sys.write_text(path, body)?
+}
+
+fn bundle(app: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_file(std.path.join(app, "Contents/Info.plist"), version)?
+    for name in ["codenomad", "codenomad-rs"] {
+        let path = std.path.join(app, "Contents/MacOS/$name")
+        executable(path, version)?
+    }
+}
+
+fn executable(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_of(path))?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 493)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(body))?
+}
+
+/// `refused` when the call raises.
+fn extraction(path: str, into: str, max: u64 = 1_048_576) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let outcome = try { extract_app(path, into, max)? } catch { _ => "refused" }
+    if outcome == "refused" { assert !std.sys.Fs.exists(into)? }
+    outcome
+}
+
+test "a bundle archive extracts, binary PAX attributes ignored, and swaps into place" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let packed = std.path.join(root, "good.app.tar.gz")
+        // As macOS tar writes it: a value that is not UTF-8.
+        let value = std.bytes.of_str("46 SCHILY.xattr.com.apple.provenance=")
+        for b in [1u8, 2u8, 255u8, 254u8, 128u8, 0u8, 7u8, 9u8, 10u8] { value.push(b) }
+        let tar_bytes: Vec<u8> = []
+        entry(mut tar_bytes, "CodeNomad.app/", '5', "", std.bytes.of_str(""))
+        entry(mut tar_bytes, "PaxHeader/Info.plist", 'x', "", value)
+        entry(mut tar_bytes, "CodeNomad.app/Contents/Info.plist", '0', "", std.bytes.of_str("new"))
+        entry(mut tar_bytes, "CodeNomad.app/Contents/MacOS/codenomad", '0', "", std.bytes.of_str("app"))
+        entry(mut tar_bytes, "./CodeNomad.app/Contents/MacOS/codenomad-rs", '0', "", std.bytes.of_str("server"))
+        for _ in 0..1024u64 { tar_bytes.push(0u8) }
+        std.sys.Fs.write(packed, std.compress.gzip.compress(tar_bytes))?
+
+        let staged = extraction(packed, std.path.join(root, "out"))?
+        assert staged != "refused"
+        assert std.sys.Fs.read_text(std.path.join(staged, "Contents/Info.plist"))? == "new"
+
+        let target = std.path.join(root, "CodeNomad.app")
+        bundle(target, "old")?
+        swap_folder(staged, target)?
+        assert std.sys.Fs.read_text(std.path.join(target, "Contents/Info.plist"))? == "new"
+        assert !std.sys.Fs.exists(staged)?
+        for left in std.sys.Fs.list(root)? { assert !left.name.starts_with(".codenomad-blood") }
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "a hostile or oversized archive is refused and leaves nothing" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let packed = std.path.join(root, "bad.app.tar.gz")
+        let into = std.path.join(root, "out")
+        let inside = file("A.app/Contents/x", "x")
+        let cases: Vec<Vec<Item>> = [
+            [file("A.app/../evil", "x")].to_vec(),
+            [file("/A.app/Contents/x", "x")].to_vec(),
+            [file("bin/x", "x")].to_vec(),
+            [file("A.app", "x")].to_vec(),
+            [file("A.app/Contents/x", "x"), file("B.app/Contents/y", "y")].to_vec(),
+            [dir("A.app/"), Item { name: "A.app/Contents/l", flag: '1', link: "A.app/Contents/x" }].to_vec(),
+            [dir("A.app/"), Item { name: "A.app/Contents/l", flag: '2', link: "../../outside" }].to_vec(),
+            [dir("A.app/"), Item { name: "A.app/Contents/l", flag: '3' }].to_vec(),
+        ].to_vec()
+        for items in cases {
+            archive(packed, items)?
+            assert extraction(packed, into)? == "refused"
+        }
+        archive(packed, [inside])?
+        assert extraction(packed, into, 0)? == "refused"
+        std.sys.write_text(packed, "not gzip")?
+        assert extraction(packed, into)? == "refused"
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+fn linked(pairs: [(str, str)]) -> bool {
+    let links: Map<str, str> = Map.new()
+    for pair in pairs { let _ = links.insert(pair.0.clone(), pair.1.clone()) }
+    try { check_link_chains("A.app", links)?; true } catch { _ => false }
+}
+
+test "links stay inside the bundle, alone and chained" {
+    let at = ["A.app".clone(), "Contents".clone(), "link".clone()].to_vec()
+    for row in [("x", true), ("../x", true), ("./y/z", true), ("../../x", false), ("/etc/passwd", false), ("..\\x", false), ("", false)] {
+        let accepted = try { check_link(at, row.0)?; true } catch { _ => false }
+        assert accepted == row.1
+    }
+    assert linked([("A.app/Versions/Current", "A"), ("A.app/Lib", "Versions/Current/Lib")])
+    // Each target looks local; together they climb out.
+    assert !linked([("A.app/d/up", ".."), ("A.app/d/out", "up/../x")])
+    assert !linked([("A.app/a", "b"), ("A.app/b", "a")])
+}
+
+test "a bundle needs its plist, application and server" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let app = std.path.join(root, "A.app")
+        bundle(app, "1")?
+        check_bundle(app)?
+        for missing in ["Contents/Info.plist", "Contents/MacOS/codenomad", "Contents/MacOS/codenomad-rs"] {
+            let path = std.path.join(app, missing)
+            let held = "$path.held"
+            std.sys.Fs.rename(path, held)?
+            let accepted = try { check_bundle(app)?; true } catch { _ => false }
+            assert !accepted
+            std.sys.Fs.rename(held, path)?
+        }
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "an AppImage is replaced only when it is the one mounted" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let target = std.path.join(root, "CodeNomad.AppImage")
+        let staged = std.path.join(root, "staged.AppImage")
+        executable(target, "old")?
+        std.sys.write_text(staged, "new")?
+        for bad in ["relative.AppImage".clone(), root.clone(), std.path.join(root, "missing.AppImage")] {
+            let accepted = try { check_appimage(bad)?; true } catch { _ => false }
+            assert !accepted
+        }
+        let mount = std.path.join(root, "mount")
+        let exe = std.path.join(mount, "codenomad")
+        put_file(exe, "app")?
+        assert mounted_appimage(exe, mount, target) == Option.Some(target.clone())
+        assert mounted_appimage(staged, mount, target).is_none()
+
+        let copy = stage_beside(staged, target)?
+        assert std.sys.Fs.read_text(target)? == "old"
+        commit_beside(copy, target)?
+        assert std.sys.Fs.read_text(target)? == "new"
+        assert !std.sys.Fs.exists(copy)?
+        assert writable_folder(root)
+        assert std.sys.Fs.list(root)?.len() == 3
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+fn options(root: str, log: str = "") -> LaunchOptions {
+    LaunchOptions { current_version: "1.2.0", install_root: root.clone(), log_path: log.clone() }
+}
+
+test "setup flags and open arguments" {
+    let base = if std.os.target() is .Windows { "C:/Users/me" } else { "/home/me" }
+    let args = installer_args(options("$base/CodeNomad", "$base/setup.log"))?
+    assert std.text.join(args, " ") == "--silent --launch --dir $base/CodeNomad --log $base/setup.log"
+    for bad in ["relative/path".clone(), "$base/../x", "//?/C:/x"] {
+        let accepted = try { let _ = installer_args(options(bad))?; true } catch { _ => false }
+        assert !accepted || (std.os.target() != .Windows && bad.starts_with("//"))
+    }
+    let env = [("CLI_CONFIG".clone(), "/c.yaml".clone())].to_vec()
+    assert std.text.join(open_args("/Applications/CodeNomad.app", env), " ") == "-n --env CLI_CONFIG=/c.yaml /Applications/CodeNomad.app"
+}
+
+layer Installation.Fixed(move root: str): Installation {
+    fn installed_root(version: str) -> Option<str> { if root.is_empty() { .None } else { .Some(root.clone()) } }
+}
+
+fn staged_at(directory: str, artifact: str) -> Staged {
+    let info = Info { version: "2.0.0", target: "windows-x86_64-blood", url: "", signature: "" }
+    Staged { info, directory: directory.clone(), artifact: artifact.clone(), sha256: "", size: 1 }
+}
+
+/// The setup arguments, or why `prepare` refused.
+fn planned(artifact: str, stage: str, move registered: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Process } {
+    provide { Installation.Fixed(move registered) } {
+        try {
+            let prepared = prepare(staged_at(stage, artifact), LaunchOptions { current_version: "1.2.0" })?
+            match prepared.plan {
+                .Setup { args, .. } => std.text.join(args, " "),
+                _ => "other",
+            }
+        } catch { _ => "refused" }
+    }
+}
+
+test "Windows prepares the setup for the registered install" {
+    provide { std.sys.Host } {
+        if std.os.target() is .Windows {
+            let root = std.r#test.TempDir.new()?.keep()
+            let setup = std.path.join(root, "setup.exe")
+            std.sys.write_text(setup, "setup")?
+            assert planned(setup, root, "C:/Apps/CodeNomad".clone()) == "--silent --launch --dir C:/Apps/CodeNomad"
+            assert planned(setup, root, "") == "refused"
+            assert planned(std.path.join(root, "missing.exe"), root, "C:/Apps".clone()) == "refused"
+            std.sys.Fs.remove_tree(root)?
+        }
+    }
+}
+
+test "the relaunched application gets the kept environment only" {
+    provide { std.sys.Host } {
+        let env = [("CODENOMAD_PROFILE".clone(), "work".clone())].to_vec()
+        let lines = relaunch_environment(["PATH".clone()], env, ["TEMP".clone()])?
+        assert lines.contains("CODENOMAD_PROFILE=work")
+        for line in lines { assert !line.upper().starts_with("PATH=") && !line.upper().starts_with("TEMP=") }
+    }
+}
+
+test "only old stages of dead producers holding their own payload are swept" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?.keep()
+        let now = std.sys.Clock.wall().ns
+        let dead = 2_000_000_000u64
+        let obsolete = std.path.join(root, "stage-$dead-0-$now")
+        let running = std.path.join(root, "stage-${std.os.current_pid()}-1-$now")
+        let unrelated = std.path.join(root, "stage-$dead-2-$now")
+        put_file(std.path.join(obsolete, "codenomad-blood-update-2.0.0.exe"), "x")?
+        put_file(std.path.join(running, "payload.part"), "x")?
+        put_file(std.path.join(unrelated, "mine.txt"), "x")?
+
+        cleanup_stale_stages(root, now)
+        assert std.sys.Fs.exists(obsolete)?
+        cleanup_stale_stages(root, now + 3_700_000_000_000)
+        assert !std.sys.Fs.exists(obsolete)?
+        assert std.sys.Fs.exists(std.path.join(running, "payload.part"))?
+        assert std.sys.Fs.exists(std.path.join(unrelated, "mine.txt"))?
+        std.sys.Fs.remove_tree(root)?
+    }
+}

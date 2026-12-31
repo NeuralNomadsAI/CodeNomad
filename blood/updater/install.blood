@@ -1,0 +1,239 @@
+/// Handing a verified stage to the platform: `prepare` does everything that can fail while the
+/// application still runs, `execute` the rest after it has stopped.
+namespace cn.updater
+
+/// Where the Windows setup registered this build; the platform host provides it.
+pub service Installation {
+    fn installed_root(version: str) -> Option<str>;
+}
+
+pub struct LaunchOptions {
+    pub current_version: str,
+    /// Absolute install folder, `.app` or AppImage; empty for the one running.
+    pub install_root: str = "",
+    pub relaunch: bool = true,
+    pub log_path: str = "",
+    /// Kept on, and removed from, the relaunched application.
+    pub env: Vec<(str, str)> = [],
+    pub env_remove: Vec<str> = [],
+}
+
+pub enum Plan {
+    Setup { program: str, args: Vec<str> },
+    Bundle { extracted: str, app: str },
+    AppImage { copy: str, target: str },
+}
+
+pub struct Prepared {
+    pub stage: str,
+    pub plan: Plan,
+    pub relaunch: bool,
+    pub env: Vec<(str, str)>,
+    pub env_remove: Vec<str>,
+}
+
+pub fn installer_args(o: LaunchOptions) -> Vec<str> fails { Error } {
+    let args: Vec<str> = ["--silent".clone()].to_vec()
+    if o.relaunch { args.push("--launch".clone()) }
+    for (flag, path, field) in [("--dir", o.install_root.clone(), "install_root"), ("--log", o.log_path.clone(), "log_path")] {
+        if path.is_empty() { continue }
+        plain_absolute(path, field)?
+        args.push(flag.clone())
+        args.push(path.clone())
+    }
+    args
+}
+
+priv fn check_env(o: LaunchOptions) fails { Error } {
+    for (key, value) in o.env {
+        check_env_key(key)?
+        if value.contains("\0") { fail unsafe_install("relaunch environment value contains a NUL") }
+    }
+    for key in o.env_remove { check_env_key(key)? }
+}
+
+priv fn check_env_key(key: str) fails { Error } {
+    if key.is_empty() || key.contains("=") || key.contains("\0") { fail unsafe_install("invalid environment name: $key") }
+}
+
+/// `open -n` with the kept environment.
+pub fn open_args(app: str, env: [(str, str)]) -> Vec<str> {
+    let args: Vec<str> = ["-n".clone()].to_vec()
+    for (key, value) in env {
+        args.push("--env".clone())
+        args.push("$key=$value")
+    }
+    args.push(app.clone())
+    args
+}
+
+priv fn mounted() -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(appdir) = std.sys.Env.var("APPDIR") else { return .None }
+    let .Some(image) = std.sys.Env.var("APPIMAGE") else { return .None }
+    mounted_appimage(std.sys.Process.self_path()?, appdir, image)
+}
+
+priv fn normal(path: str) -> str needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    let text = real.replace("\\", "/")
+    while text.ends_with("/") { text = text[0..text.len() - 1].clone() }
+    if std.os.target() is .Windows { text.lower() } else { text }
+}
+
+/// Whether this program runs from an installation that can be replaced silently: a registered
+/// Windows install, a writable `.app` or AppImage. Unpacked and local builds cannot.
+pub fn in_place_supported(current_version: str) -> bool needs { Installation, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } {
+    try {
+        match std.os.target() {
+            .Windows => {
+                let .Some(root) = Installation.installed_root(current_version) else { return false }
+                normal(parent_of(std.sys.Process.self_path()?)) == normal(root)
+            },
+            .MacOs => {
+                let .Some(app) = app_bundle_of(std.sys.Process.self_path()?) else { return false }
+                writable_folder(app) && writable_folder(parent_of(app))
+            },
+            .Linux => {
+                let .Some(image) = mounted()? else { return false }
+                writable_folder(parent_of(image))
+            },
+            _ => false,
+        }
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn ends_with_ignoring_case(name: str, suffix: str) -> bool { name.lower().ends_with(suffix) }
+
+priv fn setup_plan(artifact: str, o: LaunchOptions) -> Plan needs { Installation } fails { Error } {
+    if !ends_with_ignoring_case(artifact, ".exe") { fail unsafe_install("Windows installer artifact must be an .exe") }
+    let root = o.install_root.clone()
+    if root.is_empty() {
+        let .Some(registered) = Installation.installed_root(o.current_version) else {
+            fail unsafe_install("no registered Windows installation root; pass install_root")
+        }
+        root = registered
+    }
+    let resolved = LaunchOptions { current_version: o.current_version.clone(), install_root: root, relaunch: o.relaunch, log_path: o.log_path.clone() }
+    let args = installer_args(resolved)?
+    Plan.Setup { program: artifact.clone(), args }
+}
+
+priv fn bundle_plan(artifact: str, stage: str, o: LaunchOptions) -> Plan needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    if !ends_with_ignoring_case(artifact, ".app.tar.gz") { fail unsafe_install("macOS updater artifact must be an .app.tar.gz") }
+    let app = o.install_root.clone()
+    if app.is_empty() {
+        let .Some(running) = app_bundle_of(std.sys.Process.self_path()?) else { fail unsafe_install("running executable is not inside a .app bundle") }
+        app = running
+    }
+    plain_absolute(app, "install_root")?
+    let name = name_of(app)
+    if name.len() <= 4 || !name.ends_with(".app") { fail unsafe_install("macOS install target must be a .app bundle") }
+    let into = std.path.join(stage, "extracted")
+    let extracted = extract_app(artifact, into)?
+    errdefer remove_tree_quietly(into)
+    check_bundle(extracted)?
+    Plan.Bundle { extracted, app }
+}
+
+priv fn appimage_plan(artifact: str, o: LaunchOptions) -> Plan needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    if !ends_with_ignoring_case(artifact, ".appimage") { fail unsafe_install("Linux updater artifact must be an .AppImage") }
+    let target = o.install_root.clone()
+    if target.is_empty() {
+        let .Some(running) = mounted()? else { fail unsafe_install("running executable does not belong to a valid AppImage") }
+        target = running
+    }
+    let copy = stage_beside(artifact, target)?
+    Plan.AppImage { copy, target }
+}
+
+/// Everything fallible before shutdown: the flags, the extracted and checked bundle, or the copy
+/// beside the AppImage.
+pub fn prepare(staged: Staged, o: LaunchOptions) -> Prepared needs { Installation, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    check_env(o)?
+    if kind_of(staged.artifact) != Option.Some(std.sys.FileKind.File) { fail unsafe_install("staged artifact must be a regular file") }
+    let plan = match std.os.target() {
+        .Windows => setup_plan(staged.artifact, o)?,
+        .MacOs => bundle_plan(staged.artifact, staged.directory, o)?,
+        .Linux => appimage_plan(staged.artifact, o)?,
+        _ => fail Error.Unsupported { detail: "installer handoff" },
+    }
+    Prepared { stage: staged.directory.clone(), plan, relaunch: o.relaunch, env: o.env.clone(), env_remove: o.env_remove.clone() }
+}
+
+/// Gives up a prepared install, removing what preparation wrote.
+pub fn discard(move p: Prepared) needs { std.sys.Fs } {
+    match p.plan {
+        .Setup { .. } => {},
+        .Bundle { .. } => remove_tree_quietly(std.path.join(p.stage, "extracted")),
+        .AppImage { copy, .. } => remove_quietly(copy),
+    }
+}
+
+/// This process's environment without `removed`, with `set`.
+pub fn relaunch_environment(removed: [str], env: [(str, str)], env_remove: [str]) -> Vec<str> needs { std.sys.Env } fails { Error } {
+    let map = std.sys.Env.snapshot()
+    for key in removed { map = std.sys.EnvMap.unset(move map, key) }
+    for key in env_remove { map = std.sys.EnvMap.unset(move map, key) }
+    for (key, value) in env {
+        map = std.sys.EnvMap.set(move map, key, value) catch { std.Malformed { .. } => fail unsafe_install("invalid environment entry: $key") }
+    }
+    let out: Vec<str> = []
+    for entry in std.sys.EnvMap.entries_bytes(map) {
+        try {
+            let line = "${entry.key.to_str()?}=${entry.value.to_str()?}"
+            out.push(line)
+        } catch { std.Malformed { .. } => {} }
+    }
+    out
+}
+
+/// Starts a program that outlives this one.
+priv fn start(program: str, args: [str], cwd: str, move env: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program.clone())
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.cwd = cwd.clone()
+    cmd.env = Option.Some(move env)
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false, detached: true })?
+    match std.sys.IoChild.detach(move child) {
+        .Ok { .. } => {},
+        .Err { error } => {
+            let std.sys.IoDetachError { child: kept, error: reason } = move error
+            std.sys.IoChild.abort(move kept)
+            fail reason
+        },
+    }
+}
+
+/// The handoff. Windows starts the staged setup, whose stage stays; macOS and Linux swap, remove
+/// the stage and relaunch.
+pub fn execute(move p: Prepared) needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    match p.plan {
+        .Setup { program, args } => {
+            let env = relaunch_environment(["__COMPAT_LAYER".clone()], p.env, p.env_remove)?
+            // From the stage, so the setup never holds the install folder open.
+            start(program, args, p.stage, move env)?
+        },
+        .Bundle { extracted, app } => {
+            {
+                defer remove_tree_quietly(p.stage)
+                swap_folder(extracted, app)?
+            }
+            if p.relaunch {
+                let none: Vec<str> = []
+                let env = relaunch_environment(none, [], none)?
+                start("/usr/bin/open", open_args(app, p.env), "", move env)?
+            }
+        },
+        .AppImage { copy, target } => {
+            {
+                defer remove_tree_quietly(p.stage)
+                commit_beside(copy, target)?
+            }
+            if p.relaunch {
+                let env = relaunch_environment(["APPIMAGE".clone(), "APPDIR".clone(), "ARGV0".clone(), "OWD".clone()], p.env, p.env_remove)?
+                let none: Vec<str> = []
+                start(target, none, parent_of(target), move env)?
+            }
+        },
+    }
+}

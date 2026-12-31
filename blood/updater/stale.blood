@@ -1,0 +1,48 @@
+/// Removes stages a detached Windows setup left behind.
+namespace cn.updater
+
+priv const STALE_NS: i64 = 3_600_000_000_000
+
+/// Only `ESRCH` proves the process gone.
+priv fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    try { std.sys.Process.kill(pid, 0)?; true } catch { std.os.Errno { code } => code != std.os.ESRCH }
+}
+
+/// The producer of `stage-<pid>-<random>-<nanos>`, when the folder is over an hour old.
+priv fn stale_owner(name: str, path: str, now: i64) -> Option<u64> needs { std.sys.Fs } {
+    let parts = name.split("-")
+    if parts.len() != 4 || parts[0] != "stage" { return .None }
+    let pid = std.num.parse_u64(parts[1]) ?? 0
+    let created = std.num.parse_i64(parts[3]) ?? 0
+    let _ = std.num.parse_u64(parts[2]) catch { _ => return .None }
+    if pid == 0 || created <= 0 { return .None }
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .None }
+    if stat.kind != .Dir || now - created < STALE_NS || now - stat.modified.ns < STALE_NS { return .None }
+    .Some(pid)
+}
+
+/// A stage holding nothing but its own payload; a running setup refuses deletion, so its stage
+/// stays.
+priv fn remove_stage(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(path)?
+    if entries.len() > 1 { return }
+    for entry in entries {
+        let ours = entry.name == "payload.part" || entry.name.starts_with("codenomad-blood-update-") && entry.name.ends_with(".exe")
+        if !ours || entry.kind != .File { return }
+        std.sys.Fs.remove(std.path.join(path, entry.name))?
+    }
+    if kind_of(path) == Option.Some(std.sys.FileKind.Dir) { std.sys.Fs.remove_tree(path)? }
+}
+
+/// Best effort over `root`; `now` is wall-clock nanoseconds.
+pub fn cleanup_stale_stages(root: str, now: i64) needs { std.sys.Fs, std.sys.Process } {
+    if kind_of(root) != Option.Some(std.sys.FileKind.Dir) { return }
+    try {
+        for entry in std.sys.Fs.list(root)? {
+            let path = std.path.join(root, entry.name)
+            let .Some(pid) = stale_owner(entry.name, path, now) else { continue }
+            if alive(pid) { continue }
+            try { remove_stage(path)? } catch { std.sys.IoError { .. } => {} }
+        }
+    } catch { std.sys.IoError { .. } => {} }
+}
