@@ -183,6 +183,7 @@ priv fn actions(s: State, t: cn.theme.Theme, r: cn.client.missions.Summary, d: c
             if root.edit is .Some(_) { button(mut v, t, "edit", t.tr("missions.control.edit"), .Edit) }
             button(mut v, t, "delete", t.tr("missions.control.delete"), .Delete)
         }
+        button(mut v, t, "brief", t.tr("missions.create.brief.saveAs"), .Brief { msg: .SaveMission })
     }
 }
 
@@ -251,6 +252,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     let t: view cn.theme.Theme = cx.theme
     if which == "parent" { parent_popup(s, t, mut v) }
     if which == "reader" { reader_draw(s, cx, mut v) }
+    if which == "briefs" { briefs_popup(s, t, mut v) }
     if which != "delete" { return }
     let c = t.c
     let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })

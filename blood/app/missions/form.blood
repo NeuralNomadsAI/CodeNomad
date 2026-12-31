@@ -14,6 +14,9 @@ pub struct Form {
     pub playbook: cn.client.missions.Template = .Custom
     pub parent: Option<str> = .None
     pub autostart: bool = false
+    /// The models of the saved configuration applied, kept with its playbook.
+    pub profiles: Option<cn.client.settings.missions.Profiles> = .None
+    pub task_mode: Option<cn.client.settings.missions.TaskMode> = .None
     pub busy: bool = false
     /// Editing waits for the whole texts.
     pub loading: bool = false
@@ -99,7 +102,8 @@ pub fn Form.create_request(f: Form, directory: str) -> cn.client.missions.Create
         title
         notes
         template: f.playbook
-        task_mode: .Some(.Native)
+        profiles: if f.profiles is .Some(p) { .Some(client_profiles(p)) } else { .None }
+        task_mode: .Some(if f.task_mode == .Some(.Independent) { .Independent } else { .Native })
         directory: .Some(directory.clone())
         parent_id: f.parent.clone()
     }
@@ -114,6 +118,7 @@ pub fn Form.update_request(f: Form) -> cn.client.missions.UpdateRequest {
     if f.playbook != was.playbook { r.template = .Some(f.playbook) }
     if f.notes != was.notes { r.notes = .Some(f.notes.clone()) }
     if f.parent != was.parent { r.parent_id = .Some(f.parent.clone()) }
+    if f.profiles is .Some(p) { r.profiles = .Some(client_profiles(p)) }
     r
 }
 
@@ -123,7 +128,11 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         .Title { text } => f.title = text
         .Objective { text } => f.objective = text
         .Notes { text } => f.notes = text
-        .Playbook { id } => f.playbook = id
+        .Playbook { id } => if id != f.playbook {
+            f.playbook = id
+            // Its roles are another playbook's.
+            f.profiles = .None
+        }
         .Parent { id } => {
             f.parent = id
             fx.act(.ClosePopup)
@@ -282,6 +291,7 @@ fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     let card = v.style(ui.Style { bg: .Some(c.surface_canvas), border_w: 1.0, border: .Some(c.border_base), pad: ui.Insets.all(10.0) })
     v.col("form", ui.Box { gap: 6.0, style: card }) { mut v =>
         v.text("head", t.tr(if f.editing is .Some(_) { "missions.control.edit" } else { "missions.control.create" }), head)
+        button(mut v, t, "brief", t.tr("missions.models.none"), .Brief { msg: .Choose })
         v.text("objectiveLabel", t.tr("missions.create.objective"), label)
         cn.theme.text_field(mut v, t, "objective", t.tr("missions.create.objective"), "", f.objective, cn.theme.FieldLook {}, { move text => .Form { msg: .Objective { text } } })
         v.text("titleLabel", t.tr("missions.create.title"), label)
@@ -293,8 +303,18 @@ fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             for id in PLAYBOOKS {
                 cn.theme.radio(mut v, t, id.key(), t.tr(id.label_key()), f.playbook == id, cn.theme.ChoiceLook {}, .Form { msg: .Playbook { id } })
             }
+            // Only a saved configuration can bring a comparison, with its two models.
+            if f.playbook == .Compare {
+                cn.theme.radio(mut v, t, "compare", t.tr(f.playbook.label_key()), true, cn.theme.ChoiceLook {}, .Form { msg: .Playbook { id: .Compare } })
+            }
         }
         v.text("about", t.tr("${f.playbook.label_key()}.description"), label)
+        for group in cn.client.settings.missions.summary_groups(f.profiles.clone(), library_template(f.playbook)) {
+            if cn.client.settings.missions.execution_label(group.execution.clone(), { _ => .None }) is .Some(said) {
+                let roles = [role_name(t, r) for r in group.roles]
+                v.text("models${group.roles[0]}", "${std.text.join(roles, ", ")} · $said", label)
+            }
+        }
         v.text("parentLabel", t.tr("missions.create.parent"), label)
         let parent = if f.parent is .Some(id) && s.rows.find_index({ r => r.id == id }) is .Some(i) {
             name(s.rows[i].title.clone(), s.rows[i].objective)
@@ -307,6 +327,9 @@ fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             cn.theme.checkbox(mut v, t, "start", t.tr("missions.scheduling.startOnCreation"), f.autostart, cn.theme.ChoiceLook {}, .Form { msg: .Autostart })
         }
         if f.error is .Some(key) { v.text("error", t.tr(key), bad) }
+        if !f.loading && !f.objective.trim().is_empty() {
+            button(mut v, t, "save", t.tr("missions.create.brief.saveAs"), .Brief { msg: .SaveForm })
+        }
         v.row("buttons", ui.Box { gap: 6.0, justify: .End }) { mut v =>
             button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Form { msg: .Cancel })
             if f.uncertain is .Some(_) {

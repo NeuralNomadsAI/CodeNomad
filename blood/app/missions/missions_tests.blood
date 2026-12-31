@@ -105,3 +105,14 @@ test "a title is the objective's first sentence" {
     assert cn.app.missions.short_title("Ship v1.2 today\nnotes") == "Ship v1.2 today"
     assert cn.app.missions.date(1_798_751_045_000) == "2026-12-31 21:04"
 }
+
+test "a configuration is replaced only once confirmed, and its own lost save is not doubled" {
+    let saved = cn.client.settings.missions.normalize_mission_models(.Some(std.json.Value.parse(
+        "[{\"version\":1,\"id\":\"004633fb-53c4-477c-8b01-4cc5c177724b\",\"name\":\"Old\",\"objective\":\"o\",\"notes\":\"\",\"template\":\"custom\"}]"
+    )?))
+    let old = "004633fb-53c4-477c-8b01-4cc5c177724b"
+    assert cn.app.missions.plan_save(saved.view_of(), "Old", "new", .None) == .Ask { id: old.clone() }
+    assert cn.app.missions.plan_save(saved.view_of(), "Old", "new", .Some(old.clone())) == .Write { id: old.clone() }
+    assert cn.app.missions.plan_save(saved.view_of(), "Old", old, .None) == .Write { id: old.clone() }
+    assert cn.app.missions.plan_save(saved.view_of(), "Other", "new", .None) == .Write { id: "new" }
+}

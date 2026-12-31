@@ -1,0 +1,367 @@
+/// Saved Mission configurations: choose one for the form, or save the form or a Mission as one.
+namespace cn.app.missions
+
+pub struct Briefs {
+    /// Tells this popup's answers from an earlier one's.
+    pub seq: u64
+    /// Saving a configuration rather than choosing one.
+    pub saving: bool
+    pub models: Vec<cn.client.settings.missions.UserModel> = []
+    /// What is saved, once its texts are read.
+    pub brief: Option<cn.client.settings.missions.Brief> = .None
+    pub name: str = ""
+    /// Kept from one try to the next, so a lost answer is not saved twice.
+    pub id: Option<str> = .None
+    /// The saved configuration this name would replace.
+    pub confirm: Option<str> = .None
+    pub busy: bool = false
+    pub error: Option<str> = .None
+}
+
+pub enum BriefMsg {
+    Choose
+    SaveForm
+    /// The selected Mission's instructions.
+    SaveMission
+    Listed { seq: u64, models: Vec<cn.client.settings.missions.UserModel> }
+    Read { seq: u64, brief: cn.client.settings.missions.Brief }
+    Pick { id: str }
+    Name { text: str }
+    Submit
+    Confirm { seq: u64, id: str, draw: str }
+    Saved { seq: u64 }
+    Failed { seq: u64, key: str, id: Option<str> }
+    Retry
+    Close
+}
+
+pub enum BriefJob {
+    List { seq: u64 }
+    Read { seq: u64, mission: str, brief: cn.client.settings.missions.Brief }
+    Save { seq: u64, brief: cn.client.settings.missions.Brief, name: str, id: Option<str>, confirmed: Option<str> }
+}
+
+/// What saving under a name does to the library.
+@derive(Eq, Show)
+pub enum Plan {
+    Write { id: str }
+    /// Another configuration holds the name: ask first.
+    Ask { id: str }
+    Refuse { key: str }
+}
+
+/// `id` is the new configuration's own; a configuration already holding it is a save whose answer was lost.
+pub fn plan_save(models: [cn.client.settings.missions.UserModel], name: str, id: str, confirmed: Option<str>) -> Plan {
+    let found: Option<str> = .None
+    for m in models {
+        if m.name != name { continue }
+        if found.is_some() { return .Refuse { key: "missions.models.ambiguousName" } }
+        found = .Some(m.id.clone())
+    }
+    let .Some(other) = found else {
+        if models.len() >= cn.client.settings.missions.MAX_MISSION_MODELS && !models.any({ m => m.id == id }) {
+            return .Refuse { key: "missions.models.existingNameRequired" }
+        }
+        return .Write { id: id.clone() }
+    }
+    if other == id || confirmed == .Some(other.clone()) { .Write { id: other } } else { .Ask { id: other } }
+}
+
+/// A configuration's name holds 80 UTF-16 units on one line.
+priv fn configuration_name(text: str) -> str {
+    let name = ""
+    for c in text.trim().chars() {
+        let code: u32 = c
+        if code == '\n' || code == '\r' { break }
+        let next = name.clone()
+        std.text.push_char(mut next, c)
+        if !cn.client.within_utf16_units(next, 80) { break }
+        name = next
+    }
+    name
+}
+
+fn library_template(t: cn.client.missions.Template) -> cn.client.settings.missions.Template {
+    cn.client.settings.missions.parse_template(t.key()) ?? .Custom
+}
+
+fn client_template(t: cn.client.settings.missions.Template) -> cn.client.missions.Template {
+    match t {
+        .Custom => .Custom
+        .Debug => .Debug
+        .Wayfinder => .Wayfinder
+        .Delivery => .Delivery
+        .Compare => .Compare
+    }
+}
+
+fn client_execution(e: cn.client.settings.missions.Execution) -> cn.client.missions.Execution {
+    let model: Option<cn.client.missions.Model> = if e.model is .Some(m) {
+        .Some(cn.client.missions.Model { provider: m.provider_id.clone(), id: m.id.clone(), variant: m.variant.clone() })
+    } else {
+        .None
+    }
+    cn.client.missions.Execution { agent: e.agent.clone(), model }
+}
+
+fn client_profiles(p: cn.client.settings.missions.Profiles) -> cn.client.missions.Profiles {
+    let coordinator: Option<cn.client.missions.Execution> =
+        if p.coordinator is .Some(c) { .Some(client_execution(c)) } else { .None }
+    let out = cn.client.missions.Profiles { coordinator }
+    p.roles.for_each { role, e => out.roles.insert(role.clone(), client_execution(e)) }
+    out
+}
+
+fn library_execution(e: cn.client.missions.Execution) -> cn.client.settings.missions.Execution {
+    let model: Option<cn.client.settings.missions.ModelRef> = if e.model is .Some(m) {
+        .Some(cn.client.settings.missions.ModelRef { provider_id: m.provider.clone(), id: m.id.clone(), variant: m.variant.clone() })
+    } else {
+        .None
+    }
+    cn.client.settings.missions.Execution { agent: e.agent.clone(), model }
+}
+
+fn library_profiles(p: cn.client.missions.Profiles) -> cn.client.settings.missions.Profiles {
+    let coordinator: Option<cn.client.settings.missions.Execution> =
+        if p.coordinator is .Some(c) { .Some(library_execution(c)) } else { .None }
+    let out = cn.client.settings.missions.Profiles { coordinator }
+    p.roles.for_each { role, e => out.roles.insert(role.clone(), library_execution(e)) }
+    out
+}
+
+priv fn open_briefs(mut s: State, saving: bool, mut fx: cn.app.Fx<Msg, Job>) -> Briefs {
+    s.brief_seq += 1
+    fx.popup("briefs", .Dialog)
+    Briefs { seq: s.brief_seq, saving, busy: true }
+}
+
+fn brief_update(mut s: State, move msg: BriefMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Choose => {
+            let b = open_briefs(mut s, false, mut fx)
+            fx.run(.Brief { job: .List { seq: b.seq } })
+            s.briefs = .Some(b)
+        }
+        .SaveForm => {
+            let .Some(f) = s.form else { return }
+            if f.objective.trim().is_empty() { return }
+            let brief = cn.client.settings.missions.Brief {
+                objective: f.objective.clone()
+                notes: f.notes.clone()
+                template: library_template(f.playbook)
+                profiles: f.profiles.clone()
+                task_mode: f.task_mode.clone()
+                start_on_creation: if f.editing is .None { .Some(f.autostart) } else { .None }
+            }
+            let name = configuration_name(if f.title.trim().is_empty() { f.objective } else { f.title })
+            let b = open_briefs(mut s, true, mut fx)
+            b.brief = .Some(brief)
+            b.name = name
+            b.busy = false
+            s.briefs = .Some(b)
+        }
+        .SaveMission => {
+            let .Some(d) = s.detail else { return }
+            let root: view cn.client.missions.Header = d.header.root
+            if s.selected != .Some(root.id.clone()) { return }
+            let brief = cn.client.settings.missions.Brief {
+                objective: ""
+                notes: ""
+                template: library_template(root.template)
+                profiles: if root.profiles is .Some(p) { .Some(library_profiles(p)) } else { .None }
+            }
+            let name = configuration_name(root.title.clone() ?? root.excerpt.clone())
+            let mission = root.id.clone()
+            let b = open_briefs(mut s, true, mut fx)
+            b.name = name
+            fx.run(.Brief { job: .Read { seq: b.seq, mission, brief } })
+            s.briefs = .Some(b)
+        }
+        .Close => {
+            s.briefs = .None
+            fx.act(.ClosePopup)
+        }
+        msg => {
+            let .Some(b) = std.mem.replace(mut s.briefs, .None) else { return }
+            match move msg {
+                .Listed { seq, models } => if seq == b.seq {
+                    b.models = models
+                    b.busy = false
+                }
+                .Read { seq, brief } => if seq == b.seq {
+                    b.brief = .Some(brief)
+                    b.busy = false
+                }
+                .Name { text } => {
+                    b.name = text
+                    b.confirm = .None
+                    b.error = .None
+                }
+                .Submit => if !b.busy && !configuration_name(b.name).is_empty() {
+                    if b.brief is .Some(brief) {
+                        b.busy = true
+                        b.error = .None
+                        fx.run(.Brief {
+                            job: .Save {
+                                seq: b.seq, brief: brief.clone(), name: configuration_name(b.name), id: b.id.clone()
+                                confirmed: b.confirm.clone()
+                            }
+                        })
+                    }
+                }
+                .Confirm { seq, id, draw } => if seq == b.seq {
+                    b.confirm = .Some(id)
+                    b.id = .Some(draw)
+                    b.busy = false
+                }
+                .Saved { seq } => if seq == b.seq {
+                    fx.act(.ClosePopup)
+                    return
+                }
+                .Failed { seq, key, id } => if seq == b.seq {
+                    b.error = .Some(key)
+                    if id.is_some() { b.id = id }
+                    b.busy = false
+                }
+                .Retry => if !b.saving {
+                    b.busy = true
+                    b.error = .None
+                    fx.run(.Brief { job: .List { seq: b.seq } })
+                }
+                .Pick { id } => if b.models.find_index({ m => m.id == id }) is .Some(i) {
+                    if s.form is .Some(_) { apply(mut s.form, b.models[i]) }
+                    fx.act(.ClosePopup)
+                    return
+                }
+                _ => ()
+            }
+            s.briefs = .Some(b)
+        }
+    }
+}
+
+priv fn apply(mut held: Option<Form>, model: cn.client.settings.missions.UserModel) {
+    let .Some(f) = std.mem.replace(mut held, .None) else { return }
+    f.title = model.configuration_title()
+    f.objective = model.brief.objective.clone()
+    f.notes = model.brief.notes.clone()
+    f.playbook = client_template(model.brief.template)
+    f.profiles = model.brief.profiles.clone()
+    f.task_mode = model.brief.task_mode.clone()
+    // While editing, the choice to start belongs to the Mission.
+    if f.editing is .None && model.brief.start_on_creation is .Some(start) { f.autostart = start }
+    held = .Some(f)
+}
+
+/// The library as saved, or `.None` when it cannot be read or is not sound.
+priv fn library(b: cn.client.Backend) -> Option<std.json.Value> needs { cn.client.Api } {
+    let .Ok(config) = try cn.client.missions.ui_config(b) else { return .None }
+    let raw: Option<std.json.Value> =
+        if config.get_view("settings") is .Some(settings) && settings.get_view("missionModels") is .Some(found) {
+            .Some(found.to_owned())
+        } else {
+            .None
+        }
+    if !cn.client.settings.missions.valid_mission_models(raw.clone()) { return .None }
+    .Some(config.clone())
+}
+
+priv fn models_of(config: std.json.Value) -> Vec<cn.client.settings.missions.UserModel> {
+    if config.get_view("settings") is .Some(settings) && settings.get_view("missionModels") is .Some(found) {
+        return cn.client.settings.missions.normalize_mission_models(.Some(found.to_owned()))
+    }
+    []
+}
+
+fn brief_work(move job: BriefJob, b: cn.client.Backend, tell: |move BriefMsg| -> ()) needs { cn.client.Api, std.sys.Random } {
+    let error = "missions.models.error"
+    match move job {
+        .List { seq } => match library(b) {
+            .Some(config) => tell(.Listed { seq, models: models_of(config) })
+            .None => tell(.Failed { seq, key: error, id: .None })
+        }
+        .Read { seq, mission, brief } => {
+            let objective = read_text(b, mission, .Mission { field: "objective" })
+            let notes = read_text(b, mission, .Mission { field: "notes" })
+            match (move objective, move notes) {
+                (.Some(objective), .Some(notes)) => {
+                    let full = brief
+                    full.objective = objective
+                    full.notes = notes
+                    tell(.Read { seq, brief: full })
+                }
+                _ => tell(.Failed { seq, key: "missions.control.reader.unavailable", id: .None })
+            }
+        }
+        .Save { seq, brief, name, id, confirmed } => {
+            let draw: str = match move id {
+                .Some(id) => id
+                .None => {
+                    let .Ok(drawn) = try cn.client.missions.request_id() else {
+                        tell(.Failed { seq, key: error, id: .None })
+                        return
+                    }
+                    drawn.clone()
+                }
+            }
+            let .Some(config) = library(b) else {
+                tell(.Failed { seq, key: error, id: .Some(draw) })
+                return
+            }
+            let models = models_of(config)
+            match plan_save(models.view_of(), name, draw, confirmed) {
+                .Refuse { key } => tell(.Failed { seq, key, id: .Some(draw) })
+                .Ask { id } => tell(.Confirm { seq, id, draw })
+                .Write { id } => {
+                    let .Some(next) = cn.client.settings.missions.upsert_mission_model_value(models.view_of(), id, name, brief) else {
+                        tell(.Failed { seq, key: error, id: .Some(draw) })
+                        return
+                    }
+                    let patch = std.json.object()
+                    patch.push("missionModels", next)
+                    let expected = [cn.client.settings.missions.expectation_from_ui_config(.Some(config.clone()), "missionModels")]
+                    match cn.client.settings.missions.patch_mission_preferences(b, patch.finish(), expected) {
+                        .Applied(_) => tell(.Saved { seq })
+                        _ => tell(.Failed { seq, key: error, id: .Some(draw) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn briefs_popup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let .Some(b) = s.briefs else { return }
+    let c = t.c
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let bad = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) })
+    v.col("briefs", ui.Box { gap: 8.0, pad: ui.Insets.all(16.0), min_w: 280.0, max_w: 420.0 }) { mut v =>
+        v.text("head", t.tr(if b.saving { "missions.create.brief.saveAs" } else { "missions.models.none" }), head)
+        if b.saving {
+            cn.theme.text_field(mut v, t, "name", t.tr("missions.models.name"), "", b.name, cn.theme.FieldLook {}, { move text => .Brief { msg: .Name { text } } })
+            if b.confirm is .Some(_) {
+                v.text("confirm", t.fill("missions.models.replaceConfirm", [("name", configuration_name(b.name))]), muted)
+            }
+        } else {
+            v.scroll("list", ui.Box { max_h: 320.0, gap: 2.0 }) { mut v =>
+                for m in b.models {
+                    button(mut v, t, m.id, m.name, .Brief { msg: .Pick { id: m.id.clone() } })
+                }
+            }
+            if b.models.is_empty() && !b.busy && b.error is .None { v.text("none", t.tr("missions.create.brief.none"), muted) }
+        }
+        if b.busy { v.text("busy", t.tr(if b.saving { "missions.models.saving" } else { "missions.models.reloading" }), muted) }
+        if b.error is .Some(key) { v.text("error", t.tr(key), bad) }
+        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Brief { msg: .Close })
+            if !b.saving && b.error.is_some() {
+                button(mut v, t, "reload", t.tr("missions.models.reload"), .Brief { msg: .Retry })
+            }
+            if b.saving && !b.busy && b.brief.is_some() {
+                let key = if b.confirm is .Some(_) { "missions.models.replace" } else { "missions.models.save" }
+                cn.theme.button(mut v, t, "save", t.tr(key), cn.theme.ButtonLook { size: .Small, kind: .Primary }, .Brief { msg: .Submit })
+            }
+        }
+    }
+}
