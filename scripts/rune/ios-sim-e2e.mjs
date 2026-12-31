@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
 import {realpathSync} from 'node:fs'
-import {access, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises'
+import {access, copyFile, mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import {request as httpRequest} from 'node:http'
 import {request as httpsRequest} from 'node:https'
 import os from 'node:os'
@@ -302,6 +302,7 @@ async function startFixtureServer(profileRoot) {
   const password = randomUUID()
   const nativePassword = randomUUID()
   const requestsLog = path.join(profileRoot, 'native-requests.log')
+  const serverLog = path.join(profileRoot, 'server.log')
   const upstream = await syntheticOpenCode({project, password: nativePassword, requests: requestsLog, root: profileRoot, preview: true})
   let server
   let closed = Promise.resolve()
@@ -317,6 +318,7 @@ async function startFixtureServer(profileRoot) {
         } catch {}
       }
     }
+    await copyFile(serverLog, path.join(SHOTS_DIR, 'server.log')).catch(() => {})
     await upstream.close()
   }
 
@@ -351,6 +353,7 @@ async function startFixtureServer(profileRoot) {
       OPENCODE_DB: upstream.database,
       CNRS_FIXTURE_PASSWORD: nativePassword,
       CNRS_FIXTURE_STDIN_STOP: '1',
+      CLI_LOG_DESTINATION: serverLog,
     }
     authorizeFixtureEndpoint(env, profileRoot)
     const args = [path.dirname(project), path.join(profileRoot, 'identity.json'), '0', 'synthetic-only', profileRoot]

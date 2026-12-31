@@ -175,7 +175,7 @@ async fn attempt(
             while let Some(control) = inbox.recv().await {
                 match control {
                     Control::Attached => {
-                        if let Some(owners) = connection.owners(&mut live_holders).await {
+                        if let Ok(owners) = connection.owners(&mut live_holders).await {
                             let _ = connection.publish(tab, &owners).await;
                         } else { break; }
                     }
@@ -189,7 +189,7 @@ async fn attempt(
                         if !keep { break; }
                     }
                     Control::Explicit(request) => {
-                        if let Some(owners) = connection.owners(&mut live_holders).await {
+                        if let Ok(owners) = connection.owners(&mut live_holders).await {
                             connection.explicit(tab, &owners, request).await;
                         } else { break; }
                     }
@@ -245,16 +245,20 @@ struct Connection<'a> {
 }
 
 impl Connection<'_> {
-    async fn owners(&self, holders: &mut watch::Receiver<Vec<String>>) -> Option<Vec<String>> {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            if directory(self.app, self.source, self.session).await.as_deref() != Some(self.directory) {
-                return None;
+    /// The verified owners, or why there are none, for the server log.
+    async fn owners(&self, holders: &mut watch::Receiver<Vec<String>>) -> Result<Vec<String>, &'static str> {
+        let mut late = "reading the conversation's directory timed out";
+        let read = tokio::time::timeout(Duration::from_secs(5), async {
+            match directory(self.app, self.source, self.session).await {
+                None => return Err("the conversation's directory was unreadable or remote"),
+                Some(directory) if directory != self.directory => return Err("the conversation moved"),
+                Some(_) => late = "checking the open projects timed out",
             }
-            Some(current(self.app, holders, self.directory).await).filter(|owners| !owners.is_empty())
+            let owners = current(self.app, holders, self.directory).await;
+            if owners.is_empty() { Err("no open project owns the directory") } else { Ok(owners) }
         })
-        .await
-        .ok()
-        .flatten()
+        .await;
+        read.unwrap_or(Err(late))
     }
 
     async fn rpc(&self, method: &str, mut input: Value) -> Result<Value, String> {
@@ -328,37 +332,40 @@ impl Connection<'_> {
         let mut keep = true;
         let outcome = match result {
             Ok(command) => {
-                if self.app.native_browser.view(self.session).await
-                    && let Some(owners) = self.owners(holders).await
-                {
-                    let mut outcome = tab.run(&command, &owners).await;
-                    let Some(owners) = self.owners(holders).await else {
-                        let failure = tab::failure(
-                            "operation_failed",
-                            "No connected project on this computer owns this conversation's browser.",
-                        );
-                        let _ = self.rpc("result", json!({ "requestID": id, "outcome": failure })).await;
-                        return false;
-                    };
-                    let claim = tab.claim(&command, &outcome);
-                    if self.publish(tab, &owners).await.is_err() && outcome["type"] == "success" {
-                        outcome = tab::failure(
-                            "operation_failed",
-                            "The action ran, but the browser tabs could not be published. Call browser.tabs.list({}).",
-                        );
-                    } else if claim.is_some_and(|claim| !tab.retains(claim)) {
-                        outcome = tab::failure(
-                            "document_changed",
-                            "The tab or its page changed while it was read. Call browser.tabs.list({}).",
-                        );
-                    }
-                    outcome
+                let owners = if self.app.native_browser.view(self.session).await {
+                    self.owners(holders).await
                 } else {
-                    keep = false;
-                    tab::failure(
-                        "operation_failed",
-                        "No connected project on this computer owns this conversation's browser.",
-                    )
+                    Err("no window shows the conversation")
+                };
+                match owners {
+                    Ok(owners) => {
+                        let mut outcome = tab.run(&command, &owners).await;
+                        let owners = match self.owners(holders).await {
+                            Ok(owners) => owners,
+                            Err(reason) => {
+                                let failure = unowned("after", reason);
+                                let _ = self.rpc("result", json!({ "requestID": id, "outcome": failure })).await;
+                                return false;
+                            }
+                        };
+                        let claim = tab.claim(&command, &outcome);
+                        if self.publish(tab, &owners).await.is_err() && outcome["type"] == "success" {
+                            outcome = tab::failure(
+                                "operation_failed",
+                                "The action ran, but the browser tabs could not be published. Call browser.tabs.list({}).",
+                            );
+                        } else if claim.is_some_and(|claim| !tab.retains(claim)) {
+                            outcome = tab::failure(
+                                "document_changed",
+                                "The tab or its page changed while it was read. Call browser.tabs.list({}).",
+                            );
+                        }
+                        outcome
+                    }
+                    Err(reason) => {
+                        keep = false;
+                        unowned("before", reason)
+                    }
                 }
             }
             Err(_) => tab::failure("operation_failed", "The browser command could not be read."),
@@ -369,6 +376,12 @@ impl Connection<'_> {
         }
         keep
     }
+}
+
+/// One answer for every cause; the log tells them apart.
+fn unowned(when: &str, reason: &str) -> Value {
+    crate::host::log_file::warn("browser", &format!("Browser command refused {when} it ran: {reason}"));
+    tab::failure("operation_failed", "No connected project on this computer owns this conversation's browser.")
 }
 
 struct Registration<'a>(&'a super::Holds, Uuid);
