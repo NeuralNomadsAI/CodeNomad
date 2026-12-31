@@ -133,6 +133,35 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
+        let (actions_changed, step_effect, ask_sent) = self.reader.poll_workflow_actions();
+        changed |= actions_changed;
+        match step_effect {
+            crate::missions::reader::workflow::step_edit::StepEditEffect::None => {}
+            crate::missions::reader::workflow::step_edit::StepEditEffect::Saved {
+                mission_id,
+                ..
+            } => {
+                self.reader.evict_mission_bodies(&mission_id);
+                self.reader.invalidate();
+                self.reader.workflow.invalidate_sub_mission(&mission_id);
+                self.detail.refresh();
+                self.refresh();
+                changed = true;
+            }
+            crate::missions::reader::workflow::step_edit::StepEditEffect::Refresh {
+                mission_id,
+            } => {
+                self.reader.workflow.invalidate_sub_mission(&mission_id);
+                self.detail.refresh();
+                self.refresh();
+                changed = true;
+            }
+        }
+        if ask_sent {
+            self.detail.refresh();
+            self.refresh();
+            changed = true;
+        }
         self.sync_workflow_now();
         let prev_cal_missions: Vec<(String, Option<String>)> = if self.calendars.has_incoming() {
             self.calendars

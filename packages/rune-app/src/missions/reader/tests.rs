@@ -2,6 +2,7 @@ mod body_fetching;
 mod coordinator_goals;
 mod node_view;
 mod runtime_views;
+mod workflow_actions;
 
 use crate::{files::test_http::Http, missions::detail::Snapshot};
 use codenomad_client::{

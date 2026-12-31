@@ -13,19 +13,41 @@ use codenomad_client::{
     Wake, bounded,
     missions::{Status, Summary},
 };
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
 use rune_theme_codenomad::missions::workflow::{WorkflowNodeKind, workflow_node_key};
 use serde_json::json;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    ops::{Deref, DerefMut},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
-fn node_key(id: &str) -> String {
+pub(super) struct TestState {
+    panel: Panel,
+    fallback: TextEdit,
+}
+
+impl Deref for TestState {
+    type Target = Panel;
+
+    fn deref(&self) -> &Self::Target {
+        &self.panel
+    }
+}
+
+impl DerefMut for TestState {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.panel
+    }
+}
+
+pub(super) fn node_key(id: &str) -> String {
     workflow_node_key("mission-workflow-graph", id)
 }
 
-fn press(rt: &mut Runtime<Panel>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<TestState>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is not shown"));
     crate::strings::with_locale("en", || {
         rt.pointer_down(x, y);
@@ -36,16 +58,19 @@ fn press(rt: &mut Runtime<Panel>, key: &str) {
     });
 }
 
-fn runtime(panel: Panel) -> Runtime<Panel> {
+pub(super) fn runtime(panel: Panel) -> Runtime<TestState> {
     Runtime::new(
-        panel,
-        |p, _| {
+        TestState {
+            panel,
+            fallback: TextEdit::new(""),
+        },
+        |s, _| {
             crate::strings::with_locale("en", || {
                 crate::missions::reader_view(
-                    p,
-                    |p: &mut Panel| Some(p),
-                    |p: &mut Panel, _| {
-                        p.close_reader();
+                    &s.panel,
+                    |s: &mut TestState| (Some(&mut s.panel), &mut s.fallback),
+                    |s: &mut TestState, _| {
+                        s.panel.close_reader();
                     },
                 )
             })

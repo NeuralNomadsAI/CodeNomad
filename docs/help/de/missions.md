@@ -25,7 +25,7 @@ Kann CodeNomad eine Erstellung nicht bestätigen, wählen Sie **Status prüfen**
 Die Liste zeigt die neuesten Missionen zuerst; mit **Missionen filtern** finden Sie eine. Klicken Sie auf eine Mission, um ihre Aufgaben zu sehen. Ist sie ausgewählt:
 
 - **Zusammenfassung** zeigt, was erreicht wurde, die Hindernisse und den Schlussbericht des Koordinators.
-- **Knotenansicht**, oben in der Zusammenfassung, zeigt Mission, Aufgaben, Schleifen und Untermissionen in einem zoombaren Graphen (Ziehen zum Verschieben, **Bereich zoomen** mit Umschalt+Ziehen, **Graphen einpassen**). Mehrstufige Schleifen lassen sich **Zugeklappt** oder **Aufgeklappt** anzeigen; Untermissionen lassen sich direkt im Graphen aufklappen oder über die Navigationsleiste öffnen. Ein Klick öffnet den seitlichen oder unteren Inspektor mit Status, Urteil, Profil und genauer Zuweisung; Enter oder Doppelklick öffnet die vollständige Aufgabenseite.
+- **Knotenansicht**, oben in der Zusammenfassung, zeigt Mission, Aufgaben, Schleifen und Untermissionen in einem zoombaren Graphen (Ziehen zum Verschieben, **Bereich zoomen** mit Umschalt+Ziehen, **Graphen einpassen**). Mehrstufige Schleifen lassen sich **Zugeklappt** oder **Aufgeklappt** anzeigen; Untermissionen lassen sich direkt im Graphen aufklappen oder über die Navigationsleiste öffnen. Ein Klick öffnet den seitlichen oder unteren Inspektor mit Status, Urteil, Profil und genauer Zuweisung; dort lassen sich anstehende Schritte (Titel, Beschreibung und Rolle) bearbeiten und kurze Anweisungen an den Koordinator senden. Enter oder Doppelklick öffnet die vollständige Aufgabenseite.
 - **Unterhaltung öffnen** zeigt den Koordinator. Dort können Sie ihm schreiben.
 - Wählen Sie bei einer Aufgabe **Unterhaltung der Aufgabe öffnen**.
 
