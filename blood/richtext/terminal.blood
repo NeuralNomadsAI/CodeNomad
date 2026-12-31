@@ -1,0 +1,199 @@
+/// Terminal output with its colours, as it arrives: tool output, background shells.
+///
+/// Colours, bold, faint, italic, underlined, struck, reversed and hidden text are kept; a carriage
+/// return starts its line again; other control sequences are dropped.
+namespace cn.richtext
+
+pub struct Terminal {
+    fg: u32 = 0u32
+    bg: u32 = 0u32
+    flags: u8 = 0u8
+    reverse: bool = false
+    hidden: bool = false
+    /// The end of the last piece when it stops inside a sequence.
+    held: str = ""
+    /// A carriage return came: the next character starts the line again.
+    back: bool = false
+}
+
+/// The 16 terminal colours follow the syntax tones in `Inks.tints`: black, red, green, yellow,
+/// blue, magenta, cyan, white, then the bright ones.
+pub const TERMINAL_INKS: u64 = 16u64
+
+/// A page holding one empty block for `Terminal.push` to fill.
+pub fn terminal_page(panel: bool, wrap: bool) -> Page {
+    Page { blocks: [Block { role: .Code, panel, wrap, runs: [Run { end: 0u32 }] }] }
+}
+
+pub fn has_escapes(s: str) -> bool { s.contains("\u{1b}") || s.contains("\\u001b[") || s.contains("\\x1b[") || s.contains("\\033[") }
+
+/// Adds output to the last block of `p`.
+pub fn Terminal.push(mut t: Terminal, mut p: Page, piece: str) {
+    let n = p.blocks.len()
+    if n == 0u64 { return }
+    let s = t.held.clone()
+    s.push(piece)
+    t.held = ""
+    let i = 0u64
+    let from = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        if c >= 32u8 && c != 92u8 && c != 127u8 || c == 9u8 || c == 10u8 { i += 1u64; continue }
+        let skip: u64 = if c == 27u8 { 1u64 } else if c == 92u8 { written_escape(s, i) } else { 0u64 }
+        if c == 92u8 && skip == 0u64 {
+            if s.len() - i < 6u64 && ("\\u001b".starts_with(s[i..s.len()]) || "\\x1b".starts_with(s[i..s.len()]) || "\\033".starts_with(s[i..s.len()])) { break }
+            i += 1u64
+            continue
+        }
+        t.write(mut p.blocks[n - 1u64], s[from..i])
+        from = i
+        if skip == 0u64 {
+            if c == 13u8 {
+                if i + 1u64 == s.len() { break }
+                t.back = s.byte(i + 1u64) != 10u8
+            }
+            i += 1u64
+            from = i
+            continue
+        }
+        let end = t.sequence(s, i, i + skip)
+        if end == 0u64 { break }
+        // A written-out escape that is not a colour is text.
+        if c == 92u8 && s.byte(end - 1u64) != 109u8 { i += 1u64; continue }
+        i = end
+        from = i
+    }
+    t.write(mut p.blocks[n - 1u64], s[from..i])
+    // A sequence that never ends is given up.
+    if s.len() - i < 4096u64 { t.held = s[i..s.len()].clone() }
+    p.touch()
+}
+
+/// The length of an escape character written out, as in a JSON log.
+fn written_escape(s: str, i: u64) -> u64 {
+    let r = s[i..std.num.min(i + 6u64, s.len())]
+    if r == "\\u001b" || r == "\\u001B" { 6u64 } else if r.starts_with("\\x1b") || r.starts_with("\\x1B") || r.starts_with("\\033") { 4u64 } else { 0u64 }
+}
+
+/// Reads the sequence whose escape character ends at `at`; answers its end, or 0 when it is not
+/// all there yet.
+fn Terminal.sequence(mut t: Terminal, s: str, start: u64, at: u64) -> u64 {
+    if at >= s.len() { return 0u64 }
+    let c = s.byte(at)
+    let i = at + 1u64
+    if c == 91u8 {
+        while i < s.len() && s.byte(i) < 64u8 && s.byte(i) >= 32u8 { i += 1u64 }
+        if i >= s.len() { return 0u64 }
+        if s.byte(i) == 109u8 { t.colors(s[at + 1u64..i]) }
+        return i + 1u64
+    }
+    // A title or a link runs to a bell or to an escape and a backslash.
+    if s.byte(start) == 27u8 && (c == 93u8 || c == 80u8 || c == 95u8 || c == 94u8 || c == 88u8) {
+        while i < s.len() {
+            if s.byte(i) == 7u8 { return i + 1u64 }
+            if s.byte(i) == 27u8 { return if i + 1u64 >= s.len() { 0u64 } else if s.byte(i + 1u64) == 92u8 { i + 2u64 } else { i } }
+            i += 1u64
+        }
+        return 0u64
+    }
+    if c >= 32u8 && c < 48u8 { return if i < s.len() { i + 1u64 } else { 0u64 } }
+    if c < 128u8 { i } else { at }
+}
+
+fn Terminal.colors(mut t: Terminal, args: str) {
+    let a: Vec<u32> = []
+    let v = 0u32
+    for i in 0u64..args.len() {
+        let c = args.byte(i)
+        if c >= 48u8 && c <= 57u8 { v = std.num.min(v * 10u32 + (c - 48u8).to_u32(), 9999u32) }
+        else if c == 59u8 || c == 58u8 { a.push(v); v = 0u32 }
+        else { return }
+    }
+    a.push(v)
+    let i = 0u64
+    while i < a.len() {
+        let c = a[i]
+        match c {
+            0u32 => { t.fg = 0u32; t.bg = 0u32; t.flags = 0u8; t.reverse = false; t.hidden = false }
+            1u32 => { t.flags |= STRONG }
+            2u32 => { t.flags |= FAINT }
+            3u32 => { t.flags |= EM }
+            4u32 | 21u32 => { t.flags |= UNDER }
+            7u32 => { t.reverse = true }
+            8u32 => { t.hidden = true }
+            9u32 => { t.flags |= STRIKE }
+            22u32 => { t.flags &= 255u8 - STRONG - FAINT }
+            23u32 => { t.flags &= 255u8 - EM }
+            24u32 => { t.flags &= 255u8 - UNDER }
+            27u32 => { t.reverse = false }
+            28u32 => { t.hidden = false }
+            29u32 => { t.flags &= 255u8 - STRIKE }
+            39u32 => { t.fg = 0u32 }
+            49u32 => { t.bg = 0u32 }
+            38u32 | 48u32 | 58u32 => {
+                let (color, used) = wide_color(a, i + 1u64)
+                if c == 38u32 { t.fg = color } else if c == 48u32 { t.bg = color }
+                i += used
+            }
+            _ => {
+                if c >= 30u32 && c < 38u32 { t.fg = named(c - 30u32) }
+                else if c >= 40u32 && c < 48u32 { t.bg = named(c - 40u32) }
+                else if c >= 90u32 && c < 98u32 { t.fg = named(c - 82u32) }
+                else if c >= 100u32 && c < 108u32 { t.bg = named(c - 92u32) }
+            }
+        }
+        i += 1u64
+    }
+}
+
+fn part(x: u32) -> u8 { std.num.min(x, 255u32).to_u8() }
+
+fn named(i: u32) -> u32 { ink(TONES + i.to_u64()) }
+
+/// `5;n` or `2;r;g;b` from place `i`, and how many places it takes.
+fn wide_color(a: Vec<u32>, i: u64) -> (u32, u64) {
+    if i + 1u64 < a.len() && a[i] == 5u32 {
+        let n = std.num.min(a[i + 1u64], 255u32)
+        if n < 16u32 { return (named(n), 2u64) }
+        if n >= 232u32 { let g = (8u32 + (n - 232u32) * 10u32).to_u8(); return (rgb(g, g, g), 2u64) }
+        let steps: [u8; 6] = [0u8, 95u8, 135u8, 175u8, 215u8, 255u8]
+        let k = (n - 16u32).to_u64()
+        return (rgb(steps[k / 36u64], steps[k / 6u64 % 6u64], steps[k % 6u64]), 2u64)
+    }
+    if i + 3u64 < a.len() && a[i] == 2u32 {
+        return (rgb(part(a[i + 1u64]), part(a[i + 2u64]), part(a[i + 3u64])), 4u64)
+    }
+    (0u32, a.len())
+}
+
+fn Terminal.write(mut t: Terminal, mut b: Block, s: str) {
+    if s.len() == 0u64 { return }
+    if t.back { b.drop_line(); t.back = false }
+    let at = b.text.len()
+    b.text.push(s)
+    let (tint, back) = if t.reverse { (if t.bg == 0u32 { BACK_INK } else { t.bg }, if t.fg == 0u32 { TEXT_INK } else { t.fg }) } else { (t.fg, t.bg) }
+    let run = Run { end: b.text.len().to_u32(), flags: t.flags, tint: if t.hidden { NO_INK } else { tint }, back }
+    let n = b.runs.len()
+    if n > 0u64 && (b.runs[n - 1u64].end.to_u64() == 0u64 || b.runs[n - 1u64].flags == run.flags && b.runs[n - 1u64].tint == run.tint && b.runs[n - 1u64].back == back) { b.runs[n - 1u64] = run }
+    else { b.runs.push(run) }
+    b.unmeasure(at)
+}
+
+/// Takes the last line away.
+fn Block.drop_line(mut b: Block) {
+    let at = b.text.len()
+    while at > 0u64 && b.text.byte(at - 1u64) != 10u8 { at -= 1u64 }
+    b.text = b.text[0u64..at].clone()
+    while b.runs.len() > 1u64 && b.runs[b.runs.len() - 2u64].end.to_u64() >= at { let _ = b.runs.try_pop() }
+    let n = b.runs.len()
+    if n > 0u64 { b.runs[n - 1u64].end = at.to_u32() }
+    b.unmeasure(at)
+}
+
+/// Forgets the measures from the line holding byte `at`: the text changed there.
+fn Block.unmeasure(mut b: Block, at: u64) {
+    let from = std.num.min(at, b.text.len())
+    while from > 0u64 && b.text.byte(from - 1u64) != 10u8 { from -= 1u64 }
+    if b.stops.len() > from { b.stops.truncate(from) }
+    b.at_w = -1.0
+}

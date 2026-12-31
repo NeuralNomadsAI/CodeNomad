@@ -1,0 +1,323 @@
+/// Patches as one column or as two side by side, with coloured code and the changed words marked.
+namespace cn.richtext
+
+pub struct DiffLine {
+    /// For a `Skip`, `old` is how many lines are not shown and `text` the heading of the hunk.
+    row: Row
+    text: str
+    /// The bytes that differ from the line it replaces, or that replaces it.
+    words: Vec<(u64, u64)> = []
+}
+
+pub struct FileDiff {
+    path: str = ""
+    old_path: str = ""
+    lines: Vec<DiffLine> = []
+    added: u64 = 0u64
+    removed: u64 = 0u64
+}
+
+/// Longer lines are not compared word by word.
+const WORD_BYTES: u64 = 1024u64
+/// How many pairs of lines are, in one file.
+const WORD_PAIRS: u64 = 2_000u64
+
+/// Reads a patch: unified, inside a Markdown fence, or in the `*** Update File:` form of the patch
+/// tool. Empty when a hunk does not hold the lines it announces, so that nothing is left out
+/// silently: show its text instead. `path` names the file of a patch that starts at a hunk.
+pub fn parse_patch(patch: str, path: str = "") -> Vec<FileDiff> {
+    let src = plain_patch(patch, path)
+    let files: Vec<FileDiff> = []
+    let cur = FileDiff {}
+    let started = false
+    // Lines the open hunk still owes, and where the old file stands.
+    let (need_old, need_new) = (0u64, 0u64)
+    let next_old = 1u64
+    let rows = diff.patch_rows(src)
+    while rows.next() is .Some(row) {
+        if need_old + need_new > 0u64 && !(row is .Context { .. } || row is .Add { .. } || row is .Delete { .. } || row is .NoNewline { .. }) { return [] }
+        match row {
+            .OldFile { label, .. } => {
+                if started { files.push(move cur); cur = FileDiff {} }
+                started = true
+                next_old = 1u64
+                cur.old_path = file_name(std.text.from_utf8_lossy(label.slice(src)))
+                cur.path = cur.old_path.clone()
+            }
+            .NewFile { label, .. } => {
+                let name = file_name(std.text.from_utf8_lossy(label.slice(src)))
+                if name.len() > 0u64 { cur.path = name }
+            }
+            .HunkHeader { header, section, .. } => {
+                started = true
+                need_old = header.a_count
+                need_new = header.b_count
+                let first = header.a_start + (if header.a_count == 0u64 { 1u64 } else { 0u64 })
+                let hidden = first - std.num.min(next_old, first)
+                let text = std.text.from_utf8_lossy(section.slice(src))
+                if hidden > 0u64 || text.len() > 0u64 { cur.lines.push(DiffLine { row: Row { old: hidden.to_u32(), kind: .Skip }, text }) }
+                next_old = first + header.a_count
+            }
+            .Context { old_line, new_line, text, .. } => {
+                need_old -= 1u64
+                need_new -= 1u64
+                cur.lines.push(DiffLine { row: Row { old: old_line.to_u32(), new: new_line.to_u32() }, text: std.text.from_utf8_lossy(text.slice(src)) })
+            }
+            .Add { new_line, text, .. } => {
+                need_new -= 1u64
+                cur.added += 1u64
+                cur.lines.push(DiffLine { row: Row { new: new_line.to_u32(), kind: .Added }, text: std.text.from_utf8_lossy(text.slice(src)) })
+            }
+            .Delete { old_line, text, .. } => {
+                need_old -= 1u64
+                cur.removed += 1u64
+                cur.lines.push(DiffLine { row: Row { old: old_line.to_u32(), kind: .Removed }, text: std.text.from_utf8_lossy(text.slice(src)) })
+            }
+            .Meta { text, .. } => {
+                let s = std.text.from_utf8_lossy(text.slice(src))
+                if s.starts_with("@@") || s.starts_with("*** ") || s.starts_with("+") || s.starts_with("-") { return [] }
+            }
+            .NoNewline { .. } => (),
+        }
+    }
+    if need_old + need_new > 0u64 { return [] }
+    if started { files.push(move cur) }
+    for i in 0u64..files.len() { files[i].mark_words() }
+    files
+}
+
+/// What changed from `old` to `new`, with `context` lines around each change.
+pub fn compare(old: str, new: str, path: str, context: u64 = 3u64) -> FileDiff {
+    let out = diff.format_unified(old, new, path, path, context)
+    let files = parse_patch(std.text.from_utf8_lossy(out.view_of()))
+    files.try_pop() ?? FileDiff { path: path.clone(), old_path: path.clone() }
+}
+
+/// `a/src/x.rs` and `src/x.rs<tab>date` are `src/x.rs`; `/dev/null` is nothing.
+fn file_name(label: str) -> str {
+    let end = std.text.find_byte_in(label, 0u64, label.len(), 9u8)
+    let s = label[0u64..end].trim()
+    if s == "/dev/null" { return "" }
+    if s.starts_with("a/") || s.starts_with("b/") { s[2u64..s.len()].clone() } else { s }
+}
+
+fn lines_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    while at < s.len() {
+        let end = std.text.find_byte_in(s, at, s.len(), 10u8)
+        let to = if end > at && s.byte(end - 1u64) == 13u8 { end - 1u64 } else { end }
+        out.push(s[at..to].clone())
+        at = end + 1u64
+    }
+    out
+}
+
+/// The patch in unified form, with every hunk numbered.
+fn plain_patch(patch: str, path: str) -> str {
+    let lines = lines_of(patch.trim_start())
+    let from = 0u64
+    let to = lines.len()
+    if to > 1u64 && lines[0].starts_with("```") {
+        from = 1u64
+        while to > 1u64 && !lines[to - 1u64].starts_with("```") { to -= 1u64 }
+        if to == 1u64 { from = 0u64; to = lines.len() } else { to -= 1u64 }
+    }
+    if from < to && lines[from] == "*** Begin Patch" { from += 1u64 }
+    while from < to && lines[from].trim().len() == 0u64 { from += 1u64 }
+    let out = ""
+    if from < to && lines[from].starts_with("@@ ") && path.len() > 0u64 { out.push("--- $path\n+++ $path\n") }
+    let (old, new) = (1u64, 1u64)
+    let i = from
+    while i < to {
+        let line = lines[i].clone()
+        i += 1u64
+        if line.starts_with("*** Update File: ") {
+            let name = line[17u64..line.len()].trim()
+            out.push("--- $name\n+++ $name\n")
+            old = 1u64
+            new = 1u64
+        } else if line == "*** End Patch" { continue }
+        else if (line == "@@" || line.starts_with("@@ ")) && !line.starts_with("@@ -") {
+            // Only what the hunk shows is known: number it as if nothing stood between hunks.
+            let (removed, added) = (0u64, 0u64)
+            let j = i
+            while j < to && lines[j].len() > 0u64 && (lines[j].byte(0u64) == 32u8 || lines[j].byte(0u64) == 43u8 || lines[j].byte(0u64) == 45u8 || lines[j].byte(0u64) == 92u8) {
+                let c = lines[j].byte(0u64)
+                if c == 32u8 || c == 45u8 { removed += 1u64 }
+                if c == 32u8 || c == 43u8 { added += 1u64 }
+                j += 1u64
+            }
+            let a = if removed == 0u64 { old - 1u64 } else { old }
+            let b = if added == 0u64 { new - 1u64 } else { new }
+            out.push("@@ -$a,$removed +$b,$added @@\n")
+            old += removed
+            new += added
+        } else {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// Compares each removed line with the added one at the same place of the same change.
+fn FileDiff.mark_words(mut d: FileDiff) {
+    let pairs = 0u64
+    let i = 0u64
+    let n = d.lines.len()
+    while i < n {
+        if !(d.lines[i].row.kind is .Removed) { i += 1u64; continue }
+        let mid = i
+        while mid < n && d.lines[mid].row.kind is .Removed { mid += 1u64 }
+        let end = mid
+        while end < n && d.lines[end].row.kind is .Added { end += 1u64 }
+        for k in 0u64..std.num.min(mid - i, end - mid) {
+            if pairs >= WORD_PAIRS { return }
+            pairs += 1u64
+            let (a, b) = changed_words(d.lines[i + k].text, d.lines[mid + k].text)
+            d.lines[i + k].words = a
+            d.lines[mid + k].words = b
+        }
+        i = end
+    }
+}
+
+/// Splits into words, spaces and single other characters.
+fn words_of(s: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let last = 0u8
+    for i in 0u64..s.len() {
+        let c = s.byte(i)
+        let kind: u8 = if is_alnum(c) || c == 95u8 { 1u8 } else if is_space(c) { 2u8 } else { 3u8 }
+        let n = out.len()
+        if n > 0u64 && kind == last && kind != 3u8 { out[n - 1u64].1 = i + 1u64 } else { out.push((i, i + 1u64)) }
+        last = kind
+    }
+    out
+}
+
+/// The stretches of each line the other does not have; changes with only spaces between are one.
+fn changed_words(a: str, b: str) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
+    let (outs_a, outs_b): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([], [])
+    if a.len() > WORD_BYTES || b.len() > WORD_BYTES || a.len() == 0u64 || b.len() == 0u64 { return (outs_a, outs_b) }
+    let (wa, wb) = (words_of(a), words_of(b))
+    // One word a line, for the line comparison.
+    let (ta, tb) = ("", "")
+    for w in wa { ta.push(a[w.0..w.1]); ta.push("\n") }
+    for w in wb { tb.push(b[w.0..w.1]); tb.push("\n") }
+    for e in diff.diff_lines(ta, tb) {
+        match e.op {
+            .Equal => (),
+            .Delete => join_words(mut outs_a, a, wa[e.a_start].0, wa[e.a_start + e.a_len - 1u64].1),
+            .Insert => join_words(mut outs_b, b, wb[e.b_start].0, wb[e.b_start + e.b_len - 1u64].1),
+        }
+    }
+    (outs_a, outs_b)
+}
+
+fn join_words(mut out: Vec<(u64, u64)>, s: str, from: u64, to: u64) {
+    let n = out.len()
+    if n > 0u64 && s[out[n - 1u64].1..from].trim().len() == 0u64 { out[n - 1u64].1 = to } else { out.push((from, to)) }
+}
+
+/// One side of a diff being written.
+struct Sheet { b: Block, old: syntax.Lexer, new: syntax.Lexer }
+
+fn sheet(lang: str, wrap: bool) -> Sheet {
+    Sheet { b: Block { role: .Code, panel: true, wrap, lang: lang.clone() }, old: syntax.start(lang), new: syntax.start(lang) }
+}
+
+fn Sheet.add(mut s: Sheet, row: Row, text: str, words: Vec<(u64, u64)>) {
+    if s.b.rows.len() > 0u64 { s.b.text.push("\n") }
+    let base = s.b.text.len()
+    s.b.text.push(text)
+    s.b.rows.push(row)
+    let spans: Vec<syntax.Span> = []
+    match row.kind {
+        .Skip => { s.old.reset(); s.new.reset() }
+        .Removed => syntax.lex_line(mut s.old, text, mut spans),
+        .Added => syntax.lex_line(mut s.new, text, mut spans),
+        // An unchanged line belongs to both files; its colours are the new one's.
+        .Same => { syntax.lex_line(mut s.old, text, mut spans); spans.clear(); syntax.lex_line(mut s.new, text, mut spans) }
+        .Blank => (),
+    }
+    let mark = if row.kind is .Removed { REMOVED_WORD } else { ADDED_WORD }
+    let (at, i, j) = (0u64, 0u64, 0u64)
+    while at < text.len() {
+        while i < spans.len() && spans[i].end <= at { i += 1u64 }
+        while j < words.len() && words[j].1 <= at { j += 1u64 }
+        let stop = text.len()
+        let (tint, back) = (0u32, 0u32)
+        if i < spans.len() { if spans[i].start <= at { tint = tone_ink(spans[i].tone); stop = std.num.min(stop, spans[i].end) } else { stop = std.num.min(stop, spans[i].start) } }
+        if j < words.len() { if words[j].0 <= at { back = mark; stop = std.num.min(stop, words[j].1) } else { stop = std.num.min(stop, words[j].0) } }
+        let end = (base + stop).to_u32()
+        let n = s.b.runs.len()
+        if n > 0u64 && s.b.runs[n - 1u64].tint == tint && s.b.runs[n - 1u64].back == back && back == 0u32 { s.b.runs[n - 1u64].end = end }
+        else {
+            // The line end before a marked word is not part of it.
+            if back != 0u32 && at == 0u64 && base > 0u64 { s.b.runs.push(Run { end: base.to_u32() }) }
+            s.b.runs.push(Run { end, tint, back })
+        }
+        at = stop
+    }
+}
+
+/// Sets the diff on a page. `split` puts the old file left and the new one right, always wrapped.
+/// `skipped` says how many lines are not shown, `{}` being the number.
+pub fn FileDiff.page(d: FileDiff, split: bool, wrap: bool, skipped: str) -> Page {
+    let lang = language_of(d.path)
+    let left = sheet(lang, wrap || split)
+    let right = sheet(lang, true)
+    let none: Vec<(u64, u64)> = []
+    let i = 0u64
+    let n = d.lines.len()
+    while i < n {
+        let row = d.lines[i].row
+        if row.kind is .Skip {
+            let text = if row.old > 0u32 { skipped.replace("{}", "${row.old}") } else { "" }
+            if text.len() > 0u64 && d.lines[i].text.len() > 0u64 { text.push("  ") }
+            text.push(d.lines[i].text)
+            left.add(Row { kind: .Skip }, text, none)
+            if split { right.add(Row { kind: .Skip }, "", none) }
+            i += 1u64
+        } else if !split {
+            left.add(row, d.lines[i].text, d.lines[i].words)
+            i += 1u64
+        } else if row.kind is .Same {
+            left.add(Row { new: 0u32, ..row }, d.lines[i].text, none)
+            right.add(Row { old: 0u32, ..row }, d.lines[i].text, none)
+            i += 1u64
+        } else {
+            let mid = i
+            while mid < n && d.lines[mid].row.kind is .Removed { mid += 1u64 }
+            let end = mid
+            while end < n && d.lines[end].row.kind is .Added { end += 1u64 }
+            for k in 0u64..std.num.max(mid - i, end - mid) {
+                if i + k < mid { left.add(d.lines[i + k].row, d.lines[i + k].text, d.lines[i + k].words) } else { left.add(Row { kind: .Blank }, "", none) }
+                if mid + k < end { right.add(d.lines[mid + k].row, d.lines[mid + k].text, d.lines[mid + k].words) } else { right.add(Row { kind: .Blank }, "", none) }
+            }
+            i = end
+        }
+    }
+    let p = Page {}
+    if split {
+        p.tables.push(Table { first: 0u64, cols: 2u64, rows: 1u64, split: true })
+        p.blocks.push(Block { table: 1u32, ..left.b })
+        p.blocks.push(Block { table: 1u32, join: .Para, ..right.b })
+    } else { p.blocks.push(left.b) }
+    p
+}
+
+/// A patch as a tool shows it: its first file as a diff, or its text, cut at `TOOL_UNITS`, when it
+/// is longer than that or cannot be read. The number is the UTF-16 units left out.
+pub fn patch_page(patch: str, path: str, split: bool, wrap: bool, skipped: str) -> (Page, u64) {
+    if units(patch) <= TOOL_UNITS {
+        let files = parse_patch(patch, path)
+        if files.len() == 1u64 && files[0].lines.len() > 0u64 { return (files[0].page(split, wrap, skipped), 0u64) }
+    }
+    let end = clip(patch, TOOL_UNITS)
+    let b = Block { panel: true, wrap, lang: "diff", ..Block.plain(.Code, patch[0u64..end].clone()) }
+    b.color()
+    (Page { blocks: [b] }, units(patch[end..patch.len()]))
+}

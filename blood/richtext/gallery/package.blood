@@ -1,0 +1,11 @@
+/// Pictures of every kind of block, and the benchmark. Not part of the application.
+Package {
+    name: "cn.richtext.gallery"
+    entry: "cn.richtext.gallery.main"
+    caps: []
+    deps: [
+        Dep { name: "cn.richtext", allow_ffi: true }
+        Dep { name: "mermaid", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

@@ -1,0 +1,153 @@
+/// Timings of a long transcript and of a streamed answer, without a window, written to `bench.png`:
+/// `gallery.ps1 -Bench`.
+namespace cn.richtext.gallery.bench
+
+const W: f32 = 900.0
+const H: f32 = 1000.0
+
+fn prose(p: cn.richtext.Page) -> cn.richtext.Page {
+    let p = p.clone()
+    p.pad = ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0 }
+    p
+}
+
+fn code(lines: u64) -> str { "    let value = compute(input, \"text\", 42); // a comment\n".repeat(lines) }
+
+/// `n` messages: questions, and answers with prose, a list and 60 lines of code.
+fn transcript(n: u64) -> Vec<cn.richtext.Page> {
+    let out: Vec<cn.richtext.Page> = []
+    let body = code(60u64)
+    for i in 0u64..n {
+        let s = if i % 4u64 == 0u64 { "Question $i: why is the frame slow?" }
+            else { "## Answer $i\n\nIt has **strong** text and `code`, then a list that explains it at some length, over more than one line of the page.\n\n- one\n- two\n\n```rust\nfn step_$i() {\n$body}\n```\n\nAnd a last word about [the file](src/a.rs)." }
+        out.push(prose(cn.richtext.markdown(s)))
+    }
+    out
+}
+
+/// The middle and the worst of some times.
+fn report(mut out: str, what: str, move times: Vec<u64>) {
+    let n = times.len()
+    if n == 0u64 { return }
+    times.sort_by_key(|t| t)
+    out.push("$what: median ${times[n / 2u64] / 1000u64} us, p99 ${times[n * 99u64 / 100u64] / 1000u64} us, worst ${times[n - 1u64] / 1000u64} us ($n times)\n")
+}
+
+fn once(mut out: str, what: str, since: u64) {
+    out.push("$what: ${(std.perf.now_ns() - since) / 1000u64} us\n")
+}
+
+/// Draws and hands over one frame. The scene skips a frame nothing asked for: ask.
+fn show(a: cn.richtext.gallery.App, mut w: ui.Scene<cn.richtext.gallery.Msg>, mut sh: ui.Window) needs { ui.WindowHost } {
+    w.invalidate()
+    let kind = w.step_host_with(a, mut sh, cn.richtext.gallery.draw)
+    let _ = sh.flush_offscreen(w.slab.v.decl.bytes.view_of(), kind, false)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(W, H, "richtext", .Dark, .Headless { scale: .Retina2x })
+        defer sh.close()
+        let host = sh.host_text().handle
+        let out = ""
+        let t0 = std.perf.now_ns()
+        let pages = transcript(2_000u64)
+        once(mut out, "reading 2,000 messages", t0)
+        let a = cn.richtext.gallery.App { doc: cn.richtext.Doc.new(pages), fonts: cn.richtext.Fonts.new(host, cn.richtext.gallery.faces()), inks: cn.richtext.gallery.inks() }
+        let w = ui.Scene.open<cn.richtext.gallery.Msg>(4096, W, H)
+        w.prefer(.Instant)
+        let t1 = std.perf.now_ns()
+        a.doc.follow = true
+        a.doc.layout(a.fonts, W, H)
+        show(a, mut w, mut sh)
+        once(mut out, "first frame, at the end", t1)
+
+        a.doc.follow = false
+        let (layout, frame): (Vec<u64>, Vec<u64>) = ([], [])
+        for _ in 0u64..600u64 {
+            let t = std.perf.now_ns()
+            let _ = a.doc.scroll_by(-120.0)
+            a.doc.layout(a.fonts, W, H)
+            layout.push(std.perf.now_ns() - t)
+            show(a, mut w, mut sh)
+            frame.push(std.perf.now_ns() - t)
+        }
+        report(mut out, "scrolling, layout", layout)
+        report(mut out, "scrolling, layout and drawing", frame)
+        let still: Vec<u64> = []
+        a.doc.select_all()
+        for i in 0u64..200u64 {
+            let t = std.perf.now_ns()
+            a.doc.over_link = i % 2u64 == 0u64
+            a.doc.layout(a.fonts, W, H)
+            show(a, mut w, mut sh)
+            still.push(std.perf.now_ns() - t)
+        }
+        report(mut out, "same place, all selected", still)
+        let jump: Vec<u64> = []
+        for i in 0u64..200u64 {
+            let t = std.perf.now_ns()
+            let _ = a.doc.scroll_by(if i % 2u64 == 0u64 { -400_000.0 } else { 300_000.0 })
+            a.doc.layout(a.fonts, W, H)
+            show(a, mut w, mut sh)
+            jump.push(std.perf.now_ns() - t)
+        }
+        report(mut out, "jumping far", jump)
+        let t2 = std.perf.now_ns()
+        let all = a.doc.selected()
+        once(mut out, "copying it all, ${all.len() / 1024u64} KiB", t2)
+
+        // An answer of prose and code arriving 24 characters at a time after those messages.
+        a.doc.sel = .None
+        a.doc.follow = true
+        let part = "A paragraph of the answer, with **strong** words, `code` and [a link](https://example.com), long enough to wrap over two lines.\n\n```rust\n${code(40u64)}```\n\n| a | b |\n|---|---|\n| one | two |\n\n"
+        stream(mut out, mut a, mut w, mut sh, "streaming prose, code and tables", part.repeat(12u64))
+        stream(mut out, mut a, mut w, mut sh, "streaming one block of code", "```rust\n${code(800u64)}")
+
+        show(a, mut w, mut sh)
+        let _ = sh.screenshot("bench-last.png")
+
+        let m = cn.richtext.Input { max_h: 300.0 }
+        m.set("A line of a long prompt that wraps when the window is narrow.\n".repeat(800u64))
+        m.layout(a.fonts, W)
+        let typed: Vec<u64> = []
+        for _ in 0u64..200u64 {
+            let t = std.perf.now_ns()
+            m.insert(a.fonts, "x")
+            m.layout(a.fonts, W)
+            typed.push(std.perf.now_ns() - t)
+        }
+        report(mut out, "typing in a 49 KB prompt", typed)
+        let t3 = std.perf.now_ns()
+        let file = cn.richtext.source_page("fn line() { let a = \"text\"; }\n".repeat(33_000u64), "a.rs", false)
+        let doc = cn.richtext.Doc.new([file])
+        doc.layout(a.fonts, W, H)
+        once(mut out, "opening a 1 MB source", t3)
+        cn.richtext.gallery.picture(host, cn.richtext.source_page(out, "", true), "bench.png", H, .None, mut sh)
+    }
+    0u8
+}
+
+fn stream(mut out: str, mut a: cn.richtext.gallery.App, mut w: ui.Scene<cn.richtext.gallery.Msg>, mut sh: ui.Window, what: str, text: str) needs { ui.WindowHost } {
+    a.doc.push(prose(cn.richtext.Page {}))
+    let r = a.doc.pages.len() - 1u64
+    let m = cn.richtext.Markdown {}
+    let (read, frame): (Vec<u64>, Vec<u64>) = ([], [])
+    let at = 0u64
+    while at < text.len() {
+        let to = std.num.min(at + 24u64, text.len())
+        let t = std.perf.now_ns()
+        m.push(mut a.doc.pages[r], text[at..to])
+        read.push(std.perf.now_ns() - t)
+        a.doc.layout(a.fonts, W, H)
+        show(a, mut w, mut sh)
+        frame.push(std.perf.now_ns() - t)
+        at = to
+    }
+    report(mut out, "$what (${text.len() / 1024u64} KiB), reading", read)
+    report(mut out, "$what, whole frame", frame)
+    let t = std.perf.now_ns()
+    m.finish(mut a.doc.pages[r])
+    a.doc.layout(a.fonts, W, H)
+    once(mut out, "$what, settling", t)
+}

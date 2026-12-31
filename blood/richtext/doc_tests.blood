@@ -11,7 +11,7 @@ fn test_fonts() -> Fonts needs { ui.WindowHost } {
     })
 }
 
-fn lines_of(b: Block) -> str {
+fn line_texts(b: Block) -> str {
     let out = ""
     for l in b.lines { out.push(b.text[l.start.to_u64()..l.end.to_u64()]); out.push("|") }
     out
@@ -21,7 +21,7 @@ fn wrapped(text: str, width: f32) -> str needs { ui.WindowHost } {
     let f = test_fonts()
     let b = Block.plain(.Body, text.clone())
     b.layout(f, width)
-    lines_of(b)
+    line_texts(b)
 }
 
 test "text breaks at spaces, hyphens, slashes and between CJK characters, and long words anywhere" {
@@ -45,7 +45,7 @@ test "code keeps its lines, and a tab reaches the next stop" {
         let f = test_fonts()
         let b = Block.plain(.Code, "a\tbc\n\tx")
         b.layout(f, 30.0)
-        assert lines_of(b) == "a\tbc|\tx|"
+        assert line_texts(b) == "a\tbc|\tx|"
         assert b.wide == 60.0
         assert b.caret(2u64).0 == 40.0
         assert b.caret(6u64).0 == 40.0
@@ -60,7 +60,7 @@ test "a new width breaks the lines again without measuring" {
         b.layout(f, 500.0)
         assert b.h == 20.0
         b.layout(f, 60.0)
-        assert lines_of(b) == "one |two |three|" && b.h == 60.0
+        assert line_texts(b) == "one |two |three|" && b.h == 60.0
     }
 }
 
@@ -225,7 +225,7 @@ fn probe_on(mut a: Probe, move msg: Heard, move cmds: ui.Cmds<Heard>) -> ui.Cmds
 
 test "the window's events reach the text through the list, and its buttons keep theirs" {
     provide { ui.WindowHost } {
-        let a = Probe { doc: sample(), fonts: test_fonts(), inks: cn.richtext.gallery.inks() }
+        let a = Probe { doc: sample(), fonts: test_fonts(), inks: test_inks() }
         let w = ui.Scene.open<Heard>(256, 400.0, 600.0)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
@@ -308,5 +308,13 @@ test "a new width keeps the line at the top of the view" {
         d.layout(f, 320.0, 300.0)
         let now = d.hit(0.0, 0.0)
         assert now.page == at.page && now.byte <= at.byte && at.byte < now.byte + 40u64
+    }
+}
+
+fn test_inks() -> Inks {
+    let c = ui.Color.from_rgb(0x808080u32, 1.0)
+    Inks {
+        text: c, strong: c, heading: c, code: c, link: c, quote: c, marker: c, select: c, inline_back: c, panel_back: c, panel_line: c
+        quote_back: c, quote_bar: c, rule: c, table_line: c, table_head: c, tints: []
     }
 }

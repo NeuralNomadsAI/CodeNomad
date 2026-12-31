@@ -75,6 +75,20 @@ pub const FAINT: u8 = 64u8
 /// A heading of a table: the strong face in the usual colour.
 pub const HEAD: u8 = 128u8
 
+/// The words a diff marks, and what reversed or hidden terminal text takes.
+const ADDED_WORD: u32 = 0x0200_0000u32
+const REMOVED_WORD: u32 = 0x0200_0001u32
+const TEXT_INK: u32 = 0x0200_0002u32
+const BACK_INK: u32 = 0x0200_0003u32
+const NO_INK: u32 = 0x0200_0004u32
+
+@derive(Copy, Eq, Show)
+pub enum RowKind { Same, Added, Removed, Skip, Blank }
+
+/// The numbers and the mark in front of a line of a diff; 0 shows none.
+@derive(Copy, Eq, Show)
+pub struct Row { old: u32 = 0u32, new: u32 = 0u32, kind: RowKind = .Same }
+
 /// A run's colour is 0 for its usual one, `ink(i)` for `Inks.tints[i]`, `rgb(..)` for its own.
 pub fn ink(i: u64) -> u32 { i.to_u32() + 1u32 }
 pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -97,7 +111,7 @@ pub struct Run {
 pub enum Join { Para, Line, Cell }
 
 @derive(Copy)
-pub struct Line { start: u32, end: u32, y: f32, h: f32, base: f32 }
+pub struct Line { start: u32, end: u32, y: f32, h: f32, base: f32, row: u32 }
 
 pub struct Block {
     role: Role = .Body
@@ -123,6 +137,12 @@ pub struct Block {
     table: u32 = 0u32
     align: ui.TextAlign = ui.TextAlign.Left
     rule: bool = false
+    /// One for each line of the text of a diff.
+    rows: Vec<Row> = []
+    /// Shows each line's number, from 1: a file.
+    numbered: bool = false
+    /// Drawn instead of the text, which stays what is copied.
+    scene: Option<mermaid.Scene> = .None
 
     // Set by layout, in page points.
     x: f32 = 0.0
@@ -133,6 +153,8 @@ pub struct Block {
     above: f32 = 0.0
     below: f32 = 0.0
     wide: f32 = 0.0
+    /// The width of the line numbers, left of `x`.
+    gutter: f32 = 0.0
     scroll: f32 = 0.0
     stops: Vec<f32> = []
     lines: Vec<Line> = []
@@ -280,7 +302,7 @@ fn can_break(s: str, i: u64) -> bool {
 
 /// Breaks the text at `width` and sets `h` and `wide`. Does nothing when already done.
 pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } {
-    let width = if b.wrap { std.f32.max(width, 24.0) } else { 0.0 }
+    let width = if b.wrap || b.scene is .Some(_) { std.f32.max(width, 24.0) } else { 0.0 }
     let n = b.text.len()
     b.measured(f)
     if b.at_w == width { return }
@@ -291,10 +313,20 @@ pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } 
     let start = 0u64
     let i = 0u64
     let last = 0u64
+    let row = 0u32
+    if b.scene is .Some(s) {
+        let size = std.f32.min(1.0, width / std.f32.max(s.width, 1.0))
+        b.push_line(f, 0u64, n, 0.0, 0u32)
+        b.lines[0].h = s.height * size
+        b.h = s.height * size
+        b.wide = 0.0
+        return
+    }
     loop {
         let hard = i >= n || b.text.byte(i) == 10u8
         if hard {
-            y = b.push_line(f, start, i, y)
+            y = b.push_line(f, start, i, y, row)
+            row += 1u32
             if i >= n { break }
             i += 1u64
             start = i
@@ -307,7 +339,7 @@ pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } 
             if i > start && can_break(b.text, i) { last = i }
             if !is_space(b.text.byte(i)) && i > start && b.stops[next] - b.stops[start] > width {
                 let cut = if last > start { last } else { i }
-                y = b.push_line(f, start, cut, y)
+                y = b.push_line(f, start, cut, y, row)
                 start = cut
                 last = cut
                 i = std.num.max(cut, i)
@@ -319,7 +351,28 @@ pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } 
     b.h = y
 }
 
-fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32) -> f32 {
+fn Block.gutter_of(b: Block, f: Fonts) -> f32 {
+    if b.rows.len() == 0u64 && !b.numbered { return 0.0 }
+    let (num, mark, n) = b.columns(f)
+    num * n + mark
+}
+
+/// The width of one column of line numbers, the mark's, and how many columns there are.
+fn Block.columns(b: Block, f: Fonts) -> (f32, f32, f32) {
+    let step = std.f32.max(f.cut(.Code, 0u8).step, 1.0)
+    let most = if b.numbered { b.text.count("\n") + 1u64 } else { 0u64 }
+    let (old, new) = (false, false)
+    for r in b.rows {
+        most = std.num.max(most, std.num.max(if r.kind is .Skip { 0u32 } else { r.old }, r.new).to_u64())
+        old = old || r.old > 0u32 && !(r.kind is .Skip)
+        new = new || r.new > 0u32
+    }
+    let digits = std.num.max(std.text.decimal_len(most), 3u64).to_f32()
+    let n: f32 = (if old { 1.0 } else { 0.0 }) + (if new || b.numbered { 1.0 } else { 0.0 })
+    (digits * step + 10.0, if b.rows.len() > 0u64 { 2.0 * step + 4.0 } else { 6.0 }, n)
+}
+
+fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32, row: u32) -> f32 {
     let line = f.line(b.role)
     let cut = f.cut(b.role, 0u8)
     let base = line / 2.0 + cut.rise
@@ -340,7 +393,7 @@ fn Block.push_line(mut b: Block, f: Fonts, start: u64, end: u64, y: f32) -> f32 
     let ink_end = end
     while ink_end > start && is_space(b.text.byte(ink_end - 1u64)) { ink_end -= 1u64 }
     b.wide = std.f32.max(b.wide, b.stops[ink_end] - b.stops[start])
-    b.lines.push(Line { start: start.to_u32(), end: end.to_u32(), y, h: base + below, base })
+    b.lines.push(Line { start: start.to_u32(), end: end.to_u32(), y, h: base + below, base, row })
     y + base + below
 }
 

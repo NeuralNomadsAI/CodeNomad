@@ -1,0 +1,144 @@
+namespace cn.richtext
+
+/// One line a row: numbers, mark, text with the changed words in brackets.
+fn diff_shape(d: FileDiff) -> str {
+    let out = "${d.old_path} > ${d.path} +${d.added} -${d.removed}"
+    for l in d.lines {
+        let mark = match l.row.kind { .Same => " ", .Added => "+", .Removed => "-", .Skip => "~", .Blank => "?" }
+        out.push("\n${l.row.old},${l.row.new}$mark")
+        let at = 0u64
+        for w in l.words { out.push(l.text[at..w.0]); out.push("["); out.push(l.text[w.0..w.1]); out.push("]"); at = w.1 }
+        out.push(l.text[at..l.text.len()])
+    }
+    out
+}
+
+const PATCH: str = "diff --git a/src/x.rs b/src/x.rs\nindex 1..2 100644\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -10,4 +10,5 @@ fn main() {\n let a = 1;\n-let alpha = old(1, 2);\n+let beta = old(1, 3);\n+let more = 2;\n }\n \n@@ -30 +31 @@\n-gone\n+here\n\\ No newline at end of file\n"
+
+test "a patch is read into numbered lines with its changed words" {
+    let files = parse_patch(PATCH)
+    assert files.len() == 1u64
+    same(diff_shape(files[0]), "src/x.rs > src/x.rs +3 -2\n9,0~fn main() {\n10,10 let a = 1;\n11,0-let [alpha] = old(1, [2]);\n0,11+let [beta] = old(1, [3]);\n0,12+let more = 2;\n12,13 }\n13,14 \n16,0~\n30,0-[gone]\n0,31+[here]")
+}
+
+test "patches in the tool's own form, in a fence or without file names are read too" {
+    let tool = parse_patch("*** Begin Patch\n*** Update File: a.py\n@@ def f():\n x\n-y\n+z\n@@\n-q\n*** End Patch")
+    assert tool.len() == 1u64
+    same(diff_shape(tool[0]), "a.py > a.py +1 -2\n1,1 x\n2,0-[y]\n0,2+[z]\n3,0-q")
+    assert parse_patch("```diff\n$PATCH```").len() == 1u64
+    let bare = parse_patch("@@ -1 +1 @@\n-a\n+b\n", "dir/c.txt")
+    assert bare.len() == 1u64 && bare[0].path == "dir/c.txt" && bare[0].added == 1u64
+    assert parse_patch("--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n").len() == 2u64
+}
+
+test "a patch whose hunks do not add up is refused rather than shown in part" {
+    assert parse_patch("--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n-b\n+c\n").len() == 0u64
+    assert parse_patch("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-b\n+c\n+extra\n").len() == 0u64
+    let (page, left) = patch_page("@@ -1,9 +1 @@\n-b\n", "x", false, true, "{} lines")
+    assert left == 0u64 && page.text() == "@@ -1,9 +1 @@\n-b\n"
+    let (big, more) = patch_page("+0123456789\n".repeat(1_000u64), "x", false, true, "{} lines")
+    assert more == 2_004u64 && big.blocks[0].text.len() == 9_996u64
+}
+
+test "two versions of a file are compared with the lines around each change" {
+    let old = "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+    same(diff_shape(compare(old, "1\n2\n3\n4\n5\n6\n7\nX\n9\n", "f", 1u64)), "f > f +1 -1\n6,0~\n7,7 7\n8,0-[8]\n0,8+[X]\n9,9 9")
+    assert compare(old, old, "f").lines.len() == 0u64
+}
+
+test "side by side, both files keep line against line even when one side wraps" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let p = parse_patch("--- a/x\n+++ b/x\n@@ -1,3 +1,2 @@\n-one two three four five six seven\n-gone\n+one\n end\n")[0].page(true, false, "{}")
+        let _ = p.layout(f, Space {}, 400.0)
+        let (l, r) = (p.blocks[0].clone(), p.blocks[1].clone())
+        assert l.text == "one two three four five six seven\ngone\nend" && r.text == "one\n\nend"
+        assert l.lines.len() > 3u64 && r.lines.len() == 3u64 && l.h == r.h
+        assert l.lines[l.lines.len() - 1u64].y == r.lines[2].y && r.lines[1].y > r.lines[0].y + r.lines[0].h
+        assert r.rows[1].kind is .Blank
+        // Laying it out again changes nothing.
+        p.touch()
+        let _ = p.layout(f, Space {}, 400.0)
+        assert p.blocks[1].lines[2].y == r.lines[2].y
+    }
+}
+
+fn runs_of(p: Page) -> str {
+    let out = ""
+    let from = 0u64
+    let b = p.blocks[0].clone()
+    for r in b.runs {
+        out.push("[${b.text[from..r.end.to_u64()].clone().replace("\n", "/")}|${r.flags}|${r.tint}|${r.back}]")
+        from = r.end.to_u64()
+    }
+    out
+}
+
+test "terminal colours and styles are read whatever the pieces they come in" {
+    let s = "a \u{1b}[1;31mred\u{1b}[0m \u{1b}[48;5;21mblue\u{1b}[49m \u{1b}[38;2;1;2;3mrgb\u{1b}[m\n\u{1b}]0;title\u{7}\u{1b}[2Kend\\u001b[4mu\\n"
+    let red = named(1u32)
+    let want = "[a |0|0|0][red|1|$red|0][ |0|0|0][blue|0|0|${rgb(0u8, 0u8, 255u8)}][ |0|0|0][rgb|0|${rgb(1u8, 2u8, 3u8)}|0][/end|0|0|0][u\\n|8|0|0]"
+    for step in [1u64, 2u64, 5u64, 500u64] {
+        let t = Terminal {}
+        let p = terminal_page(true, true)
+        let at = 0u64
+        while at < s.len() {
+            let to = std.num.min(at + step, s.len())
+            t.push(mut p, s[at..to])
+            at = to
+        }
+        same(runs_of(p), want)
+    }
+}
+
+test "a carriage return writes the line again, and the measures follow" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = Terminal {}
+        let p = terminal_page(true, true)
+        t.push(mut p, "first\r\n 10%")
+        let _ = p.layout(f, Space {}, 300.0)
+        t.push(mut p, "\r 100% ")
+        t.push(mut p, "done\r")
+        t.push(mut p, "\nnext")
+        assert p.text() == "first\n 100% done\nnext"
+        let _ = p.layout(f, Space {}, 300.0)
+        let whole = Block.plain(.Code, "first\n 100% done\nnext")
+        whole.layout(f, 300.0)
+        assert p.blocks[0].stops == whole.stops && p.blocks[0].lines.len() == 3u64
+    }
+}
+
+test "reversed and hidden terminal text keep their letters" {
+    let t = Terminal {}
+    let p = terminal_page(true, true)
+    t.push(mut p, "\u{1b}[7mrev\u{1b}[27;8msecret\u{1b}[0m.")
+    same(runs_of(p), "[rev|0|$BACK_INK|$TEXT_INK][secret|0|$NO_INK|0][.|0|0|0]")
+}
+
+test "a source file is numbered and coloured by its name" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        assert language_of("src/a.RS") == "rs" && language_of("C:\\x\\Makefile") == "" && language_of("a.b/c") == ""
+        let p = source_page("fn a() {}\n\n", "x.rs", false)
+        let _ = p.layout(f, Space {}, 300.0)
+        assert p.blocks[0].runs.len() > 1u64 && p.blocks[0].lines[2].row == 2u32
+        // Three digits of 10 points, 10 after them, 6 before the text.
+        assert p.blocks[0].gutter == 46.0 && p.blocks[0].x == 46.0
+    }
+}
+
+test "a Mermaid block becomes a drawing once closed, and still copies its source" {
+    provide { ui.WindowHost } {
+        let m = Markdown { diagrams: .Some(mermaid.Style.dark()) }
+        let p = Page {}
+        m.push(mut p, "```mermaid\ngraph TD\n  A-->B\n```\n")
+        assert p.blocks[0].scene is .None
+        m.push(mut p, "after")
+        assert p.blocks[0].scene is .Some(_) && p.blocks[0].text == "graph TD\n  A-->B"
+        m.push(mut p, "\n\n```mermaid\nnonsense\n```")
+        m.finish(mut p)
+        let _ = p.layout(test_fonts(), Space {}, 300.0)
+        assert p.blocks[0].h > 60.0 && p.blocks[2].scene is .None
+    }
+}

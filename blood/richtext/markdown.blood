@@ -75,6 +75,8 @@ pub struct Markdown {
     shown_units: u64 = 0u64
     full: bool = false
     mark: Mark = Mark {}
+    /// The colours Mermaid drawings take; without them their source is shown.
+    diagrams: Option<mermaid.Style> = .None
     /// Link definitions met before `mark`.
     defs: str = ""
 }
@@ -166,6 +168,13 @@ fn Markdown.set(mut m: Markdown, mut p: Page) {
     while old.try_pop() is .Some(b) {
         if i < p.blocks.len() { p.blocks[i].adopt(move b) }
         i += 1u64
+    }
+    // A drawing waits for its last line.
+    if m.diagrams is .Some(style) {
+        let end = p.blocks.len()
+        for i in m.mark.blocks..(if m.live && end > 0u64 { end - 1u64 } else { end }) {
+            if p.blocks[i].lang == "mermaid" && p.blocks[i].scene is .None { let _ = p.blocks[i].diagram(style) }
+        }
     }
     if m.live {
         definitions(m.source[m.mark.at..last.at], mut m.defs)

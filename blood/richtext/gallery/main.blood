@@ -25,9 +25,16 @@ pub fn inks() -> cn.richtext.Inks {
         inline_back: hex(0x33363Bu32), panel_back: hex(0x17191Cu32), panel_line: hex(0x3A3D42u32)
         quote_back: hex(0x2A2D31u32), quote_bar: hex(0x5A5E66u32), rule: hex(0x44474Du32)
         table_line: hex(0x44474Du32), table_head: hex(0x2A2D31u32), box_line: hex(0x6A6E76u32), done: hex(0x3D7BFFu32), tick: hex(0xFFFFFFu32)
+        diff: cn.richtext.DiffInks {
+            number: hex(0x6A6E76u32), added: hex(0x6CC070u32), removed: hex(0xE57373u32), skip: hex(0x8A8F98u32)
+            added_back: hex(0x1B2E20u32), removed_back: hex(0x35201Fu32), added_word: hex(0x2F6B3Au32), removed_word: hex(0x7A3330u32)
+            skip_back: hex(0x24272Cu32), blank_back: hex(0x1B1D20u32)
+        }
         tints: [
             hex(0xC792EAu32), hex(0xA5D6A7u32), hex(0x7F848Eu32), hex(0xF78C6Cu32), hex(0xFFCB6Bu32), hex(0x82AAFFu32), hex(0x9CDCFEu32),
             hex(0xE6E6E6u32), hex(0x89DDFFu32), hex(0xB0B6C0u32), hex(0x81C784u32), hex(0xE57373u32), hex(0x7F848Eu32),
+            hex(0x000000u32), hex(0xBB0000u32), hex(0x00BB00u32), hex(0xBBBB00u32), hex(0x0000BBu32), hex(0xFF00FFu32), hex(0x00BBBBu32), hex(0xEEEEEEu32),
+            hex(0x555555u32), hex(0xFF5555u32), hex(0x00FF00u32), hex(0xFFFF55u32), hex(0x5555FFu32), hex(0xFF55FFu32), hex(0x55FFFFu32), hex(0xFFFFFFu32),
         ]
     }
 }
@@ -36,7 +43,7 @@ pub enum Msg { Text { ev: ui.InputEvent } }
 
 pub struct App { doc: cn.richtext.Doc, fonts: cn.richtext.Fonts, inks: cn.richtext.Inks }
 
-fn draw(a: App, mut v: ui.View<Msg>) {
+pub fn draw(a: App, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(hex(0x1E2024u32)) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: page }, |mut v| {
         a.doc.draw(mut v, "doc", a.fonts, a.inks, |_, mut v| { let _ = v.is_probe }, |_, _, mut v| { let _ = v.is_probe }, |move ev| Msg.Text { ev })
@@ -82,9 +89,39 @@ fn page() -> cn.richtext.Page {
 /// A Markdown answer with one of everything.
 const ANSWER: str = "## A streamed answer\nIt has **strong**, *light*, ~~struck~~ text, `code`, [a link](https://example.com) and H<sub>2</sub>O.\n\n1. First, with $$x_i^2 + \\alpha$$ in the line\n2. Second\n   - nested\n   - [x] done\n   - [ ] to do\n\n```rust\n// Adds one.\npub fn next(x: u32) -> u32 {\n    let name = \"text\";\n    x + 1\n}\n```\n\n$$$$\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a} \\qquad \\sum_{i=0}^{n} \\int_0^1 f(t)\\,dt\n$$$$\n\n| Name | Value | Note |\n|:--|--:|:-:|\n| `a` | 10 | first |\n| b | 2 000 | second |\n\n> A quotation\n> on two lines"
 
+const PATCH: str = "--- a/src/next.rs\n+++ b/src/next.rs\n@@ -10,5 +10,6 @@ impl Counter\n     /// Adds one.\n-    pub fn next(&self, x: u32) -> u32 {\n-        x + 1\n+    pub fn next(&mut self, x: u64) -> u64 {\n+        self.count += 1; // a long comment that has to wrap when the two files are side by side\n+        x + 1\n     }\n \n@@ -40,2 +41,1 @@\n-    old\n     same\n"
+
+const FLOW: str = "Before\n\n```mermaid\ngraph LR\n  A[Prompt] --> B{Tool?}\n  B -->|yes| C(Run it)\n  B -.->|no| D[Answer]\n  C --> D\n```\n\nafter"
+
+fn terminal() -> cn.richtext.Page {
+    let t = cn.richtext.Terminal {}
+    let p = cn.richtext.terminal_page(true, true)
+    t.push(mut p, "$$ cargo test\n\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m app v0.1.0\n\u{1b}[33mwarning\u{1b}[0m: unused \u{1b}[4mvariable\u{1b}[0m\n\u{1b}[41m\u{1b}[97m FAIL \u{1b}[0m \u{1b}[7m reversed \u{1b}[0m \u{1b}[2mfaint\u{1b}[0m \u{1b}[38;5;208morange\u{1b}[0m \u{1b}[9mstruck\u{1b}[0m\n")
+    p
+}
+
+/// Everything a tool shows, one under the other.
+fn tools() -> cn.richtext.Page {
+    let d = cn.richtext.parse_patch(PATCH)
+    let all = cn.richtext.Page {}
+    let style = mermaid.Style.dark()
+    let pages: Vec<cn.richtext.Page> = [
+        d[0].page(false, false, "{} unmodified lines"), terminal(),
+        cn.richtext.source_page("fn main() {\n    println!(\"a file with numbers\");\n}\n", "a.rs", true),
+        cn.richtext.markdown(FLOW),
+    ]
+    for p in pages { for b in p.blocks { all.blocks.push(cn.richtext.Block { gap: 12.0, ..b.clone() }) } }
+    for i in 0u64..all.blocks.len() { if all.blocks[i].lang == "mermaid" { let _ = all.blocks[i].diagram(style) } }
+    let side = d[0].page(true, true, "{} unmodified lines")
+    let first = all.blocks.len()
+    all.tables.push(cn.richtext.Table { first, cols: 2u64, rows: 1u64, split: true, gap: 12.0 })
+    for b in side.blocks { all.blocks.push(b.clone()) }
+    all
+}
+
 fn pos(block: u64, byte: u64) -> cn.richtext.Pos { cn.richtext.Pos { page: 0u64, block, byte } }
 
-fn picture(host: u64, move p: cn.richtext.Page, name: str, h: f32, sel: Option<cn.richtext.Sel>, mut sh: ui.Window) needs { ui.WindowHost } {
+pub fn picture(host: u64, move p: cn.richtext.Page, name: str, h: f32, sel: Option<cn.richtext.Sel>, mut sh: ui.Window) needs { ui.WindowHost } {
     p.pad = ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 12.0 }
     let app = App { doc: cn.richtext.Doc.new([p]), fonts: cn.richtext.Fonts.new(host, faces()), inks: inks() }
     app.doc.layout(app.fonts, 560.0, h)
@@ -97,12 +134,16 @@ fn picture(host: u64, move p: cn.richtext.Page, name: str, h: f32, sel: Option<c
     let _ = dbg("$name $ok, height ${app.doc.pages[0].h}")
 }
 
-pub fn main() -> u8 needs { ui.WindowHost } {
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
     let sh = ui.Window.open(560.0, 560.0, "richtext", .Dark, .Headless { scale: .Retina2x })
     defer sh.close()
     let host = sh.host_text().handle
     picture(host, page(), "blocks.png", 560.0, .Some(cn.richtext.Sel { anchor: pos(1u64, 60u64), head: pos(3u64, 20u64) }), mut sh)
     sh.set_logical_size(560u32, 800u32)
     picture(host, cn.richtext.markdown(ANSWER), "answer.png", 800.0, .None, mut sh)
+    sh.set_logical_size(560u32, 1000u32)
+    picture(host, tools(), "tools.png", 1000.0, .None, mut sh)
+    }
     0u8
 }

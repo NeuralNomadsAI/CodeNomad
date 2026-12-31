@@ -36,7 +36,7 @@ test "an edit measures its own line and leaves the same layout as measuring ever
             b.layout(f, 200.0)
             let whole = Block.plain(.Body, b.text.clone())
             whole.layout(f, 200.0)
-            assert b.stops == whole.stops && lines_of(b) == lines_of(whole)
+            assert b.stops == whole.stops && line_texts(b) == line_texts(whole)
             assert b.runs[b.runs.len() - 1u64].end.to_u64() == b.text.len()
         }
     }
@@ -179,7 +179,7 @@ fn desk_on(mut a: Desk, move msg: Heard, move cmds: ui.Cmds<Heard>) -> ui.Cmds<H
 test "a click gives the input the window's keyboard, composition included" {
     provide { ui.WindowHost } {
         let f = test_fonts()
-        let a = Desk { t: fresh(f, ""), fonts: test_fonts(), inks: cn.richtext.gallery.inks() }
+        let a = Desk { t: fresh(f, ""), fonts: test_fonts(), inks: test_inks() }
         let w = ui.Scene.open<Heard>(64, 200.0, 200.0)
         let sh = ui.FakeShell {}
         let text = ui.OutlineText {}

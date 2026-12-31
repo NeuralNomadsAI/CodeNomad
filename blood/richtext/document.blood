@@ -1,0 +1,91 @@
+/// Files as pages: numbered source, Markdown and Mermaid drawings.
+namespace cn.richtext
+
+/// A file's source with its line numbers, coloured by its name up to 100,000 UTF-16 units.
+pub fn source_page(move text: str, path: str, wrap: bool) -> Page {
+    let b = Block { numbered: true, wrap, lang: language_of(path), ..Block.plain(.Code, text) }
+    if units(b.text) <= COLOR_UNITS { b.color() }
+    Page { blocks: [b] }
+}
+
+/// The language of a file, as a fence would name it; empty when it has no colours.
+pub fn language_of(path: str) -> str {
+    let at = path.len()
+    while at > 0u64 && path.byte(at - 1u64) != 46u8 && path.byte(at - 1u64) != 47u8 && path.byte(at - 1u64) != 92u8 { at -= 1u64 }
+    if at == 0u64 || path.byte(at - 1u64) != 46u8 { return "" }
+    let ext = std.text.ascii_lower_str(path[at..path.len()].clone())
+    if syntax.lang_from_name(ext) is .Plain { "" } else { ext }
+}
+
+/// Draws a block of Mermaid source; false when it cannot be read, and the source stays.
+/// `style` holds the caller's colours.
+pub fn Block.diagram(mut b: Block, style: mermaid.Style) -> bool {
+    if !mermaid.may_draw(b.text) { return false }
+    let d = mermaid.parse(b.text) catch { _ => return false }
+    let scene = mermaid.layout(d, style) catch { _ => return false }
+    if scene.width <= 0.0 || scene.height <= 0.0 { return false }
+    b.scene = .Some(scene)
+    b.at_w = -1.0
+    true
+}
+
+fn rgba(c: color.Rgba) -> ui.Color { ui.Color { r: c.r, g: c.g, b: c.b, a: c.a } }
+
+/// Strokes one canvas holds.
+const STROKES: u64 = 256u64
+
+/// Paints a drawing `size` times its own, its top left at (`x`, `y`) of the open box.
+fn paint_scene<Msg>(mut v: ui.View<Msg>, s: mermaid.Scene, font: ui.Font, x: f32, y: f32, size: f32) {
+    for f in s.fills {
+        if f is .Rect { x: rx, y: ry, w, h, radius, corners, color: c, .. } {
+            let r = match corners { .Rounded => radius, .Sharp => 0.0, _ => std.f32.min(w, h) / 2.0 }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + rx * size, y + ry * size, w * size, h * size), fill: rgba(c), radius: r * size })
+        }
+    }
+    let area = ui.Size { w: x + s.width * size, h: y + s.height * size }
+    let tris: Vec<ui.engine.TriInst> = []
+    for f in s.fills {
+        if f is .Tris { from, len, color: c, .. } { push_tris(mut tris, s, from, len, rgba(c), x, y, size) }
+    }
+    if tris.len() > 0u64 { v.tris(tris) }
+    let k = 0u64
+    while k * STROKES < s.strokes.len() {
+        v.canvas("lines-$k", area, |mut c, _| {
+            for i in k * STROKES..std.num.min((k + 1u64) * STROKES, s.strokes.len()) {
+                let l = s.strokes[i]
+                let p0 = ui.canvas.Pt.new(x + l.p0.x * size, y + l.p0.y * size)
+                let caps = (if l.round_cap { ui.CAP_ROUND } else { 0u32 }) | (if l.dash_period > 0.0 { ui.CAP_DASH } else { 0u32 })
+                let st = ui.canvas.StrokeStyle { width: l.width * size, ink: rgba(l.color), dash_period: l.dash_period * size, dash_duty: l.dash_duty, caps }
+                match l.kind {
+                    .Line => c.line(p0, ui.canvas.Pt.new(x + l.p1.x * size, y + l.p1.y * size), st),
+                    .QuadBezier => c.quad_bezier(p0, ui.canvas.Pt.new(x + l.ctrl.x * size, y + l.ctrl.y * size), ui.canvas.Pt.new(x + l.p1.x * size, y + l.p1.y * size), st),
+                    .Arc => c.arc(p0, l.p1.x * size, l.ctrl.x, l.ctrl.y, st),
+                }
+            }
+        })
+        k += 1u64
+    }
+    // In a box of their own, declared last: a box's own text is under what it holds.
+    v.stack("labels", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+        for l in s.labels {
+            let pt = l.font.size_pt * size
+            let align = match l.align { .Left => ui.TextAlign.Left, .Center => ui.TextAlign.Center, .Right => ui.TextAlign.Right }
+            // Room on both sides: the drawing was measured without the window's fonts.
+            let slack: f32 = 24.0
+            let left = match l.align { .Left => 0.0, .Center => slack / 2.0, .Right => slack }
+            let lines = lines_of(l.text)
+            let tall = l.h * size / std.num.max(lines.len(), 1u64).to_f32()
+            for i in 0u64..lines.len() {
+                let at = ui.Rect.new(x + l.x * size - left, y + l.y * size + tall * i.to_f32(), l.w * size + slack, tall)
+                let _ = v.paint_text(lines[i], ui.PaintText { at, color: rgba(l.color), font: ui.Font { size_pt: pt, line_height: 0.0, align, ..font } })
+            }
+        }
+    })
+}
+
+fn push_tris(mut out: Vec<ui.engine.TriInst>, s: mermaid.Scene, from: u32, len: u32, ink: ui.Color, x: f32, y: f32, size: f32) {
+    for i in from.to_u64()..std.num.min((from + len).to_u64(), s.tris.len()) {
+        let t = s.tris[i]
+        out.push(ui.engine.tri_solid(x + t.a.x * size, y + t.a.y * size, x + t.b.x * size, y + t.b.y * size, x + t.c.x * size, y + t.c.y * size, ink, 1.0, ui.engine.NO_CLIP, t.sharp_bits))
+    }
+}

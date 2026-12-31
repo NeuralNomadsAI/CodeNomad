@@ -15,6 +15,8 @@ pub struct Table {
     wide: f32 = 0.0
     scroll: f32 = 0.0
     at_w: f32 = -1.0
+    /// Its two cells are the two sides of a diff: equal halves, line against line.
+    split: bool = false
     /// Column and row edges, from the table's top left.
     xs: Vec<f32> = []
     ys: Vec<f32> = []
@@ -79,12 +81,14 @@ pub fn Page.layout(mut p: Page, f: Fonts, s: Space, width: f32) -> bool needs { 
         } else {
             let panel = p.blocks[i].panel
             let quoted = p.quoted(i)
+            let gutter = p.blocks[i].gutter_of(f)
             let px: f32 = if panel { s.panel_x } else { 0.0 }
+            p.blocks[i].gutter = gutter
             let above: f32 = (if panel { s.panel_y + s.panel_head } else { 0.0 }) + (if quoted && !(i > 0u64 && p.quoted(i - 1u64)) { s.quote_y } else { 0.0 })
             let below: f32 = (if panel { s.panel_y } else { 0.0 }) + (if quoted && !p.quoted(i + 1u64) { s.quote_y } else { 0.0 })
-            let inner = std.f32.max(w - x - 2.0 * px, 24.0)
+            let inner = std.f32.max(w - x - 2.0 * px - gutter, 24.0)
             p.blocks[i].layout(f, inner)
-            p.blocks[i].x = x + px
+            p.blocks[i].x = x + px + gutter
             p.blocks[i].y = top + above
             p.blocks[i].above = above
             p.blocks[i].below = below
@@ -114,6 +118,27 @@ fn Page.layout_table(mut p: Page, t: u64, f: Fonts, s: Space, w: f32, y: f32) ->
         return top + p.tables[t].h
     }
     p.tables[t].at_w = room
+    if p.tables[t].split {
+        let half = room / 2.0
+        for i in first..first + 2u64 {
+            let gutter = p.blocks[i].gutter_of(f)
+            let inner = std.f32.max(half - gutter - 2.0 * s.panel_x, 24.0)
+            p.blocks[i].gutter = gutter
+            p.blocks[i].layout(f, inner)
+            p.blocks[i].w = inner
+            p.blocks[i].x = left + half * (i - first).to_f32() + s.panel_x + gutter
+            p.blocks[i].y = top + s.panel_y
+        }
+        p.level(first, first + 1u64)
+        p.tables[t].x = left
+        p.tables[t].y = top
+        p.tables[t].w = room
+        p.tables[t].wide = room
+        p.tables[t].h = p.blocks[first].h + 2.0 * s.panel_y
+        p.tables[t].xs = [0.0, half, room]
+        p.tables[t].ys = [0.0, p.tables[t].h]
+        return top + p.tables[t].h
+    }
     let pad = 2.0 * s.cell_x
     // What each column wants on one line, then a fair share for those that want too much.
     let widths: Vec<f32> = []
@@ -167,6 +192,22 @@ fn Page.layout_table(mut p: Page, t: u64, f: Fonts, s: Space, w: f32, y: f32) ->
     p.tables[t].xs = xs
     p.tables[t].ys = ys
     top + bottom
+}
+
+/// Puts each row of two blocks at the same height, the taller side deciding.
+fn Page.level(mut p: Page, a: u64, z: u64) {
+    let (i, j) = (0u64, 0u64)
+    let y: f32 = 0.0
+    let (n, m) = (p.blocks[a].lines.len(), p.blocks[z].lines.len())
+    while i < n || j < m {
+        let row = std.num.min(if i < n { p.blocks[a].lines[i].row } else { std.u32.MAX }, if j < m { p.blocks[z].lines[j].row } else { std.u32.MAX })
+        let (l, r) = (y, y)
+        while i < n && p.blocks[a].lines[i].row == row { p.blocks[a].lines[i].y = l; l += p.blocks[a].lines[i].h; i += 1u64 }
+        while j < m && p.blocks[z].lines[j].row == row { p.blocks[z].lines[j].y = r; r += p.blocks[z].lines[j].h; j += 1u64 }
+        y = std.f32.max(l, r)
+    }
+    p.blocks[a].h = y
+    p.blocks[z].h = y
 }
 
 /// Frees what layout measured, keeping every height.

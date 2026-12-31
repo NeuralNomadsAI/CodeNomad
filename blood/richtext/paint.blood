@@ -19,16 +19,40 @@ pub struct Inks {
     rule: ui.Color
     table_line: ui.Color
     table_head: ui.Color
-    /// The box of a task: its line, and once done its fill and tick.
-    box_line: ui.Color
-    done: ui.Color
-    tick: ui.Color
-    /// What `ink(i)` names: the syntax tones first (`tone_ink`), then what the caller adds.
+    /// The box of a task: its line, and once done its fill and tick. Not drawn when left out.
+    box_line: ui.Color = ui.Color.clear()
+    done: ui.Color = ui.Color.clear()
+    tick: ui.Color = ui.Color.clear()
+    diff: DiffInks = DiffInks {}
+    /// What `ink(i)` names: the `TONES` of code first (`tone_ink`), then the `TERMINAL_INKS`, then
+    /// what the caller adds.
     tints: Vec<ui.Color>
+}
+
+/// The colours of a diff. One left out is not drawn.
+@derive(Copy)
+pub struct DiffInks {
+    /// Line numbers, and the marks of the lines.
+    number: ui.Color = ui.Color.clear()
+    added: ui.Color = ui.Color.clear()
+    removed: ui.Color = ui.Color.clear()
+    skip: ui.Color = ui.Color.clear()
+    /// Behind a line, and behind its changed words.
+    added_back: ui.Color = ui.Color.clear()
+    removed_back: ui.Color = ui.Color.clear()
+    added_word: ui.Color = ui.Color.clear()
+    removed_word: ui.Color = ui.Color.clear()
+    skip_back: ui.Color = ui.Color.clear()
+    /// Where the other side has a line this one has not.
+    blank_back: ui.Color = ui.Color.clear()
 }
 
 fn Inks.tint(k: Inks, t: u32, usual: ui.Color) -> ui.Color {
     if t == 0u32 { return usual }
+    if t >= ADDED_WORD {
+        return if t == ADDED_WORD { k.diff.added_word } else if t == REMOVED_WORD { k.diff.removed_word }
+            else if t == TEXT_INK { k.code } else if t == BACK_INK { k.panel_back } else { ui.Color.clear() }
+    }
     if t >= 0x0100_0000u32 { return ui.Color.from_rgb(t & 0xFF_FFFFu32, 1.0) }
     let i = t.to_u64() - 1u64
     if i < k.tints.len() { k.tints[i] } else { usual }
@@ -76,6 +100,13 @@ fn Block.paint<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, ox: f32, o
         // Only the characters in view of a line that may be far wider than its box.
         let from = start
         let to = end
+        if b.rows.len() > 0u64 && b.rows[l.row.to_u64()].kind is .Skip {
+            let cut = f.cut(b.role, 0u8)
+            let at = ui.Rect.new(x0 + zero, y + l.base - cut.rise - l.h / 2.0, b.stops[end] - zero + 20.0, l.h)
+            let _ = v.paint_text(b.text[start..end], ui.PaintText { at, color: k.diff.skip, font: cut.font })
+            i += 1u64
+            continue
+        }
         if !b.wrap && b.stops[end] - zero > clip.x1 - clip.x0 {
             from = b.byte_at(i, clip.x0)
             from = if from > start { ui.prev_utf8_cluster(b.text, 0u64, from) } else { from }
@@ -166,6 +197,41 @@ fn paint_task<Msg>(mut v: ui.View<Msg>, k: Inks, cut: Cut, done: bool, right: f3
     if done { let _ = v.paint_text("✓", ui.PaintText { at, color: k.tick, font: ui.Font { size_pt: 10.0, align: ui.TextAlign.Center, ..cut.font } }) }
 }
 
+/// The backgrounds, numbers and marks of the lines in `clip`; the text starts at (`ox`, `oy`).
+fn Block.paint_rows<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, left: f32, right: f32, ox: f32, oy: f32, clip: Clip) {
+    let cut = f.cut(.Code, 0u8)
+    let (num, mark, n) = b.columns(f)
+    let d = k.diff
+    let i = b.line_at_y(clip.y0)
+    while i < b.lines.len() && b.lines[i].y < clip.y1 {
+        let l = b.lines[i]
+        let r = if b.numbered { Row { new: l.row + 1u32 } } else { b.rows.get(l.row.to_u64()) ?? Row {} }
+        let bottom = if i + 1u64 < b.lines.len() { b.lines[i + 1u64].y } else { b.h }
+        let back = match r.kind { .Same => ui.Color.clear(), .Added => d.added_back, .Removed => d.removed_back, .Skip => d.skip_back, .Blank => d.blank_back }
+        if !(r.kind is .Same) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, oy + l.y, right - left, bottom - l.y), fill: back }) }
+        if i == 0u64 || b.lines[i - 1u64].row != l.row {
+            let top = oy + l.y + l.base - cut.rise - cut.line / 2.0
+            let x = ox - b.gutter
+            let font = ui.Font { align: ui.TextAlign.Right, ..cut.font }
+            if r.old > 0u32 && !(r.kind is .Skip) { let _ = v.paint_text("${r.old}", ui.PaintText { at: ui.Rect.new(x, top, num - 10.0, cut.line), color: d.number, font }) }
+            if r.new > 0u32 { let _ = v.paint_text("${r.new}", ui.PaintText { at: ui.Rect.new(x + num * (n - 1.0), top, num - 10.0, cut.line), color: d.number, font }) }
+            let sign = match r.kind { .Added => "+", .Removed => "−", _ => "" }
+            if sign.len() > 0u64 { let _ = v.paint_text(sign, ui.PaintText { at: ui.Rect.new(ox - mark, top, mark, cut.line), color: if r.kind is .Added { d.added } else { d.removed }, font: cut.font }) }
+        }
+        i += 1u64
+    }
+}
+
+/// The text beside its line numbers, cut where they start.
+fn Block.paint_beside<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, ox: f32, oy: f32, room: f32, clip: Clip, part: Option<(u64, u64)>) {
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack("beside", ui.Box { h: .Fill, pad: ui.Insets { left: ox - 4.0 } }, |mut v| {
+        v.stack("code", ui.Box { w: fixed(room + 4.0), h: .Fill, style: cut }, |mut v| {
+            b.paint(mut v, f, k, 4.0 - b.scroll, oy, clip, part)
+        })
+    })
+}
+
 fn covered(sel: Option<Sel>, page: u64, block: u64, b: Block) -> Option<(u64, u64)> {
     match sel { .Some(s) => s.part(page, block, b.text.len()), .None => .None }
 }
@@ -189,6 +255,7 @@ pub fn Page.draw<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space,
                     if t > 0u64 { p.draw_table(mut v, f, k, s, t - 1u64, page, at, y0, y1, sel) }
                     else { p.draw_block(mut v, f, k, s, i, page, at, y0, y1, sel, over) }
                 })
+                v.describe(0u8, p.spoken(i, last, y0, y1))
             } else {
                 v.stack_ix(i, ui.Box { h: fixed(bottom - at) }, |mut v| { let _ = v.is_probe })
             }
@@ -196,6 +263,19 @@ pub fn Page.draw<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space,
             i = last
         }
     })
+}
+
+/// What a screen reader says of the blocks `i..last`: a table, or the lines of a block in view.
+fn Page.spoken(p: Page, i: u64, last: u64, y0: f32, y1: f32) -> str {
+    let out = ""
+    if last > i + 1u64 { p.write_text(i, 0u64, last - 1u64, std.u64.MAX, mut out); return out }
+    let .Some(b) = p.blocks.get_view(i) else { return out }
+    if b.rule || b.lines.len() == 0u64 { return out }
+    if b.marker.len() > 0u64 { out.push(b.marker); out.push(" ") }
+    let from = b.lines[b.line_at_y(y0 - b.y)].start.to_u64()
+    let to = b.lines[b.line_at_y(y1 - b.y)].end.to_u64()
+    out.push(b.text[from..std.num.max(from, to)])
+    out
 }
 
 fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Space, i: u64, page: u64, at: f32, y0: f32, y1: f32, sel: Option<Sel>, over: (u64, u64, mut ui.View<Msg>) -> ()) {
@@ -220,23 +300,37 @@ fn Page.draw_block<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
         }
     }
     if !b.panel {
+        if b.numbered || b.rows.len() > 0u64 {
+            let clip = Clip { x0: b.scroll, x1: b.scroll + b.w, y0: y0 - b.y, y1: y1 - b.y }
+            b.paint_rows(mut v, f, k, b.x - b.gutter, b.x + b.w, b.x, b.y - at, clip)
+            b.paint_beside(mut v, f, k, b.x, b.y - at, b.w, clip, part)
+            return
+        }
         b.paint(mut v, f, k, b.x, b.y - at, Clip { x0: 0.0, x1: b.w, y0: y0 - b.y, y1: y1 - b.y }, part)
         return
     }
     let box = v.style(ui.Style { bg: .Some(k.panel_back), border: .Some(k.panel_line), border_w: 1.0, clip_children: true })
     let top = b.y - at - s.panel_y - s.panel_head
-    let x = b.x - s.panel_x
+    let x = b.x - s.panel_x - b.gutter
+    let ox = s.panel_x + b.gutter
     v.stack("in", ui.Box { h: .Fill, pad: ui.Insets { left: x, top } }, |mut v| {
-        v.stack("panel", ui.Box { w: fixed(b.w + 2.0 * s.panel_x), h: fixed(b.h + 2.0 * s.panel_y + s.panel_head), style: box }, |mut v| {
+        v.stack("panel", ui.Box { w: fixed(b.w + 2.0 * s.panel_x + b.gutter), h: fixed(b.h + 2.0 * s.panel_y + s.panel_head), style: box }, |mut v| {
             let clip = Clip { x0: b.scroll - s.panel_x, x1: b.scroll + b.w + s.panel_x, y0: y0 - b.y, y1: y1 - b.y }
-            b.paint(mut v, f, k, s.panel_x - b.scroll, s.panel_head + s.panel_y, clip, part)
+            let beside = b.rows.len() > 0u64 || b.numbered
+            if b.scene is .Some(scene) {
+                let size = std.f32.min(1.0, b.w / std.f32.max(scene.width, 1.0))
+                paint_scene(mut v, scene, f.cut(.Body, 0u8).font, ox + (b.w - scene.width * size) / 2.0, s.panel_head + s.panel_y, size)
+            }
+            else if beside { b.paint_rows(mut v, f, k, 0.0, b.w + 2.0 * s.panel_x + b.gutter, ox, s.panel_head + s.panel_y, clip) }
+            else { b.paint(mut v, f, k, ox - b.scroll, s.panel_head + s.panel_y, clip, part) }
             if b.wide > b.w {
-                let room = b.w + 2.0 * s.panel_x - 4.0
+                let room = b.w + 2.0 * s.panel_x + b.gutter - 4.0
                 let _ = v.paint_rect(ui.PaintRect {
                     at: ui.Rect.new(2.0 + room * b.scroll / b.wide, b.h + 2.0 * s.panel_y + s.panel_head - 6.0, room * b.w / b.wide, 4.0)
                     fill: k.panel_line, radius: 2.0
                 })
             }
+            if beside { b.paint_beside(mut v, f, k, ox, s.panel_head + s.panel_y, b.w + s.panel_x, clip, part) }
             over(page, i, mut v)
         })
     })
@@ -247,6 +341,18 @@ fn Page.draw_table<Msg>(p: Page, mut v: ui.View<Msg>, f: Fonts, k: Inks, s: Spac
     let box = v.style(ui.Style { border: .Some(k.table_line), border_w: 1.0, clip_children: true })
     v.stack("in", ui.Box { h: .Fill, pad: ui.Insets { left: t.x, top: t.y - at } }, |mut v| {
         v.stack("table", ui.Box { w: fixed(t.w), h: fixed(t.h), style: box }, |mut v| {
+            if t.split {
+                for i in t.first..t.first + 2u64 {
+                    let .Some(b) = p.blocks.get_view(i) else { break }
+                    let left = t.xs[i - t.first]
+                    let clip = Clip { x0: 0.0, x1: b.w, y0: y0 - b.y, y1: y1 - b.y }
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, 0.0, t.w / 2.0, t.h), fill: k.panel_back })
+                    b.paint_rows(mut v, f, k, left, left + t.w / 2.0, b.x - t.x, b.y - t.y, clip)
+                    b.paint(mut v, f, k, b.x - t.x, b.y - t.y, clip, covered(sel, page, i, b))
+                }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.xs[1], 0.0, 1.0, t.h), fill: k.table_line })
+                return
+            }
             if t.rows > 0u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, t.w, t.ys[1]), fill: k.table_head }) }
             for r in 1u64..t.rows { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, t.ys[r], t.w, 1.0), fill: k.table_line }) }
             for c in 1u64..t.cols { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.xs[c] - t.scroll, 0.0, 1.0, t.h), fill: k.table_line }) }
