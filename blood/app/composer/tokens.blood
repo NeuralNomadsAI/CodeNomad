@@ -122,3 +122,13 @@ pub fn moved(spans: [Span], was: str, now: str) -> Vec<Span> {
     }
     out
 }
+
+/// The first `token` outside `taken`, as a prompt points at it: in UTF-16 units.
+pub fn mention(text: str, token: str, taken: [Span]) -> Option<(Span, cn.client.prompt.Mention)> {
+    for at in token_spans(text, token) {
+        if !free(at, taken) { continue }
+        let start = utf16_len(text[..at.a])
+        return .Some((at, cn.client.prompt.Mention { start, end: start + utf16_len(token), text: token.clone() }))
+    }
+    .None
+}

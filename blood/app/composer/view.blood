@@ -24,6 +24,8 @@ priv fn inks(t: cn.theme.Theme) -> cn.richtext.Inks {
     }
 }
 
+fn field_id() -> ui.Id { cn.app.testing.at(.Composer).child("area").child("slot").child("input") }
+
 /// The search field of an open list.
 fn search_id() -> ui.Id { cn.app.testing.popup(0, "composer").child("search").child("text") }
 
@@ -32,11 +34,15 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let .Some(i) = s.find(here(p)) else { return }
     let slot: view Slot = s.slots[i]
     v.col("area", ui.Box { style: v.style(ui.Style { bg: .Some(t.c.surface_field) }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.key(.Enter, ui.Mods { opt: true }, .Send { other: true })
+        list(s, t, mut v)
         notice(s, slot, t, mut v)
-        let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if s.field.focused { t.c.accent } else { t.c.border_base }) })
+        parts(slot.draft, t, s.field.width, mut v)
+        let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if slot.draft.shell { t.c.warning } else if s.field.focused { t.c.accent } else { t.c.border_base }) })
         v.col("slot", ui.Box { style: edge, min_h: MIN_H + 2.0, pad: ui.Insets.all(1.0) }) { mut v =>
             if s.fonts is .Some(f) {
-                s.field.draw(mut v, "input", t.tr("rune.prompt"), t.tr("promptInput.placeholder.default"), f, inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+                s.field.draw(mut v, "input", t.tr("rune.prompt"), t.tr(if slot.draft.shell { "promptInput.placeholder.shell" } else { "promptInput.placeholder.default" }), f, inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
             }
         }
         bar(s, cx, p, mut v)
@@ -57,9 +63,75 @@ priv fn notice(s: State, slot: Slot, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         cn.theme.note(mut v, t, "held", t.tr(text), .Warning, .Banner) { mut v =>
             cn.theme.button(mut v, t, "keep", t.tr("promptInput.send.keepDraft"), cn.theme.ButtonLook { size: .Small, disabled: state == .Some(.Checking) }, .KeepDraft)
         }
+    } else if !s.why.is_empty() {
+        cn.theme.note(mut v, t, "why", s.why, .Danger, .Banner) { mut _v => }
     } else if slot.failed {
         cn.theme.note(mut v, t, "failed", t.tr("promptInput.send.errorTitle"), .Danger, .Banner) { mut _v => }
     }
+}
+
+/// What goes with the text, each with a cross to take it away.
+priv fn parts(d: Draft, t: cn.theme.Theme, width: f32, mut v: ui.View<Msg>) {
+    if d.count() == 0 { return }
+    let cols: Vec<ui.GridTrack> = [.Fr { n: 1.0 }]
+    // A chip is at most 260 points wide.
+    for _ in 1..std.num.max<u64>((width / 268.0).to_u64(), 1) { cols.push(.Fr { n: 1.0 }) }
+    v.grid("parts", ui.Box { gap: cn.theme.SPACE_XS, pad: ui.Insets.xy(8.0, 6.0) }, cols) { mut v =>
+        for i in 0..d.parts.len() {
+            let x: view Part = d.parts[i]
+            if !d.active(x) { continue }
+            let (name, glyph): (str, cn.theme.Icon) = match x {
+                .Pasted { id, .. } => ("${t.tr("messagePart.pastedText.summary")} #$id", .FileText)
+                .Agent { name } => ("@$name", .Bot)
+                .Skill { name, .. } => (name.clone(), .SkillSpark)
+                .Project { path, directory, .. } => (path.clone(), if directory { .Folder } else { .FileText })
+                .Path { path } => (path.clone(), .FileText)
+                .Device { name, .. } => (name.clone(), .Paperclip)
+            }
+            // Opening a long paste puts it back in the text.
+            let open: Msg = if x is .Pasted { id, .. } { .Unpaste { id } } else { .Nothing }
+            let gone: Msg = .Unpart { at: i }
+            cn.theme.attachment(mut v, t, "part$i", name, glyph, .None, t.tr("sessionView.attachments.removeAriaLabel"), true, open, gone)
+        }
+    }
+}
+
+/// The list for the command or the mention at the caret, over the field.
+priv fn list(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let m: view Menu = s.menu
+    if !m.open() { return }
+    v.stack("list", ui.Box { h: .Fixed(0.0) }) { mut v => v.col("up", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        let st = v.style(ui.Style { overlay: true, bg: .Some(t.c.surface_overlay), border_w: 1.0, border: .Some(t.c.border_base), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.24 })
+        v.scroll("rows", ui.Box { style: st, max_h: 320.0 }) { mut v =>
+            v.describe_label(t.tr(if m.slash() { "unifiedPicker.title.command" } else { "unifiedPicker.title.mention" }))
+            if m.rows.is_empty() || m.busy {
+                let text = if m.busy { "unifiedPicker.loading.searching" } else if m.failed { "promptInput.skills.error" } else { "unifiedPicker.empty" }
+                v.row("state", ui.Box { pad: ui.Insets.xy(12.0, 6.0) }) { mut v => cn.theme.label(mut v, "text", t.tr(text), .Small, t.c.text_muted) }
+            }
+            for i in 0..m.rows.len() {
+                let r: view Item = m.rows[i]
+                let head = r.section()
+                if i == 0 || m.rows[i - 1].section() != head {
+                    v.row_at("section", i, ui.Box { pad: ui.Insets { left: 12.0, right: 12.0, top: 8.0, bottom: 2.0 } }) { mut v => cn.theme.label(mut v, "text", t.tr(head), .Section, t.c.text_muted) }
+                }
+                let (name, detail, glyph): (str, str, cn.theme.Icon) = match r {
+                    .Command { name, detail, .. } => ("/$name", detail.clone(), .Terminal)
+                    .File { path, folder } => (if path == "." { "./ ${t.tr("unifiedPicker.sections.workspaceRoot")}" } else { path.clone() }, "", if folder { .Folder } else { .FileText })
+                    .Lines { path, a, z } => (if a == z { "$path#$a" } else { "$path#$a-$z" }, "", .FileText)
+                    .Agent { name, detail, .. } => (name.clone(), detail.clone(), .Bot)
+                    .Skill { name, detail, .. } => (name.clone(), detail.clone(), .SkillSpark)
+                }
+                let back = v.style(ui.Style { bg: .Some(if i == m.at { t.c.menu_item_hover } else { ui.Color.clear() }), hover_bg: .Some(t.c.menu_item_hover) })
+                v.row_at("row", i, ui.Box { min_h: t.target(cn.theme.CONTROL_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 4.0), style: back }) { mut v =>
+                    v.on_click(.Take { at: i })
+                    v.describe_label(name)
+                    v.describe(ui.SELECTABLE | (if i == m.at { ui.SELECTED } else { 0 }), "")
+                    cn.theme.icon(mut v, "icon", glyph, cn.theme.ICON, t.c.text_muted)
+                    cn.theme.row_text(mut v, t, name, detail)
+                }
+            }
+        }
+    } }
 }
 
 priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
@@ -78,7 +150,7 @@ priv fn bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         upright(t, "before-stop", mut v)
         square(t, "stop", t.tr("promptInput.stopSession.title"), .StopSquare, t.c.error, t.c.error, if t.dark { ui.Color.from_rgb(0x000000, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) }, !s.ctl.running, .Stop, mut v)
         upright(t, "before-send", mut v)
-        square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !s.can_send(cx, p), .Send, mut v)
+        square(t, "send", t.tr("promptInput.send.ariaLabel"), .SendPlay, t.c.accent, t.c.accent_hover, t.c.text_on_accent, !s.can_send(cx, p), .Send { other: false }, mut v)
     }
 }
 

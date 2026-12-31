@@ -135,6 +135,24 @@ priv fn Draft.cut(mut d: Draft, at: Span) {
     d.edit(text)
 }
 
+/// Puts a long paste back in the text, where it means only itself.
+pub fn Draft.unpaste(mut d: Draft, id: u64) -> bool {
+    let body: Option<str> = .None
+    for p in d.parts { if p is .Pasted { id: n, text } && n == id { body = .Some(text.clone()) } }
+    let .Some(text) = body else { return false }
+    for m in d.markers() {
+        if m.1 != id { continue }
+        let out = d.text[..m.0.a].clone()
+        out.push(text)
+        out.push(d.text[m.0.z..])
+        d.edit(out)
+        d.literal.push(Span { a: m.0.a, z: m.0.a + text.len() })
+        d.literal.sort_by_key { x => x.a }
+        return true
+    }
+    false
+}
+
 /// Deleting next to a mention, or over it, deletes it whole and detaches it. Returns what to delete.
 pub fn Draft.unmention(mut d: Draft, sel: Span, backwards: bool) -> Option<Span> {
     for i in 0..d.parts.len() {
@@ -277,3 +295,31 @@ pub fn Draft.args(d: Draft, from: u64) -> Option<str> {
 
 /// The prompt's whole text, as the history of prompts keeps it.
 pub fn Draft.resolved(d: Draft) -> Option<str> { d.args(0) }
+
+/// The prompt as it is sent.
+pub fn Draft.prompt(d: Draft, id: str, delivery: cn.client.prompt.Delivery) -> Option<cn.client.prompt.Prompt> {
+    let .Some(b) = d.build(0, true, MAX_PASTE) else { return .None }
+    let taken = b.spans.clone()
+    let p = cn.client.prompt.Prompt { id: .Some(id.clone()), text: b.text.clone(), delivery: .Some(delivery) }
+    if delivery == .Queue { p.resume = .Some(false) }
+    for x in d.parts {
+        match x {
+            .Agent { name } => {
+                let at: Option<cn.client.prompt.Mention> = if mention(b.text, "@$name", taken) is .Some(m) { .Some(m.1.clone()) } else { .None }
+                p.agents.push(cn.client.prompt.Agent { name: name.clone(), mention: at })
+            }
+            .Skill { id, .. } => p.skills.push(cn.client.prompt.Skill { id: id.clone() })
+            .Project { name, uri, .. } => p.files.push(cn.client.prompt.File { uri: uri.clone(), name: .Some(name.clone()) })
+            .Device { name, mime, bytes, token } => {
+                let at: Option<cn.client.prompt.Mention> = .None
+                if token is .Some(t) && mention(b.text, t, taken) is .Some(m) {
+                    taken.push(m.0)
+                    at = .Some(m.1.clone())
+                }
+                p.files.push(cn.client.prompt.File { uri: cn.client.prompt.inline_uri(mime, bytes), name: .Some(name.clone()), mention: at })
+            }
+            _ => ()
+        }
+    }
+    .Some(p)
+}

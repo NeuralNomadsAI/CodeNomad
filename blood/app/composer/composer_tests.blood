@@ -223,8 +223,186 @@ test "only an answer that proves it settles a prompt, and nothing sends it again
         provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
             let end: Option<cn.app.composer.Outcome> = .None
             let draft = cn.app.composer.Draft { text: "hello" }
-            cn.app.composer.work(.Send { session: "ses_a", n: 1, last: 0, draft, fresh: .None }, backend()?) { move m => if m is .Done { outcome, .. } { end = .Some(outcome) } }
+            cn.app.composer.work(.Send { session: "ses_a", n: 1, last: 0, draft, kind: .Prompt, delivery: .Steer, fresh: .None }, backend()?) { move m => if m is .Done { outcome, .. } { end = .Some(outcome) } }
             assert end == .Some(want) && http.ClientStubCtrl.requests().len() == 1
         }
+    }
+}
+
+test "a prompt carries its files, agents and skills, and points at a mention in UTF-16" {
+    let d = cn.app.composer.Draft { text: "é😀 ask @scout", parts: [
+        .Agent { name: "scout" }, .Skill { id: "pdf", name: "pdf" }
+        .Project { name: "main.rs", path: "./main.rs", uri: "file:///repo/main.rs", directory: false }
+    ] }
+    let p = d.prompt("msg_1", .Queue) ?? cn.client.prompt.Prompt {}
+    assert p.text == "é😀 ask @scout" && p.resume == .Some(false)
+    assert p.agents.len() == 1 && p.agents[0].mention == .Some(cn.client.prompt.Mention { start: 8, end: 14, text: "@scout" })
+    assert p.skills.len() == 1 && p.files.len() == 1 && p.files[0].uri == "file:///repo/main.rs"
+}
+
+test "a refused command says why, and only the server's own mark proves that nothing was sent" {
+    for (mark, want) in [("1", cn.app.composer.Outcome.Rejected), ("0", .Unconfirmed)] {
+        let marked = http.ClientHeaders.new()
+        marked.set("x-codenomad-before-dispatch", mark)?
+        let fake = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post, .Exact("/workspaces/ws1/instance/api/session/ses_a/command"), 400, move marked, b"{\"message\":\"No such branch\"}"))
+        provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+            let end: Option<cn.app.composer.Outcome> = .None
+            let why = ""
+            let kind: cn.app.composer.Kind = .Slash { name: "review", args: "x" }
+            cn.app.composer.work(.Send { session: "ses_a", n: 1, last: 0, draft: cn.app.composer.Draft { text: "/review x" }, kind, delivery: .Steer, fresh: .None }, backend()?) { move m =>
+                match m {
+                    .Done { outcome, .. } => end = .Some(outcome)
+                    .Refused { text, .. } => why = text.clone()
+                    _ => ()
+                }
+            }
+            assert end == .Some(want) && http.ClientStubCtrl.requests().len() == 1
+            assert why == "No such branch"
+        }
+    }
+}
+
+// ---------------------------------------------------------------- commands, mentions, shell
+
+priv fn named(name: str) -> cn.client.prompt_catalogue.Named { cn.client.prompt_catalogue.Named { id: name.clone(), name: name.clone() } }
+
+/// A conversation whose checkout offers `/review`, `/compact` of its own, the agent `scout`, the skill `pdf`.
+priv fn offered() -> cn.app.testing.Rig needs { ui.WindowHost } {
+    let r = open("ses_a")
+    write(mut r, "/")
+    assert r.app.work.any { w => w.job is .Composer { job: .Offers { directory, .. } } && directory == "/repo/demo" }
+    say(mut r, .Offered { session: "ses_a", offers: cn.app.composer.Offers {
+        directory: "/repo/demo", commands: [named("review"), named("compact")], agents: [named("scout")], skills: [named("pdf")]
+    } })
+    press(mut r, .Backspace)
+    r.app.work.clear()
+    r
+}
+
+priv fn names(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in r.tab().composer.menu.rows {
+        out.push(match i { .Command { name, .. } | .Agent { name, .. } | .Skill { name, .. } => name.clone(), .File { path, .. } | .Lines { path, .. } => path.clone() })
+    }
+    out
+}
+
+/// Runs the search that waits for a pause in typing, and answers it.
+priv fn find(mut r: cn.app.testing.Rig, files: [str]) needs { ui.WindowHost } {
+    let read = r.tab().composer.menu.read
+    say(mut r, .Search { read })
+    let found = [cn.client.prompt_catalogue.ProjectMatch { path: f.clone(), kind: if f.ends_with("/") { .Directory } else { .File } } for f in files]
+    say(mut r, .Found { session: "ses_a", read, files: .Some(found) })
+}
+
+test "a command picked from the list runs with its arguments, once" {
+    provide { ui.WindowHost } {
+        let r = offered()
+        write(mut r, "/rev")
+        assert names(r) == ["review"]
+        // The first Enter picks, the second sends.
+        press(mut r, .Enter)
+        assert shown(r) == "/review " && r.app.work.is_empty()
+        write(mut r, "the diff")
+        press(mut r, .Enter)
+        press(mut r, .Enter)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Send { kind, .. } } && kind == .Slash { name: "review", args: "the diff" } }) == 1
+        // It may have run: the same one waits, another may go.
+        say(mut r, .Done { session: "ses_a", n: 1, outcome: .Unconfirmed })
+        assert shown(r) == "/review the diff"
+        r.app.work.clear()
+        press(mut r, .Enter)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Send { .. } } }) == 0
+        write(mut r, " again")
+        press(mut r, .Enter)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Send { .. } } }) == 1
+    }
+}
+
+test "/compact is CodeNomad's own, whatever the project defines" {
+    provide { ui.WindowHost } {
+        let r = offered()
+        write(mut r, "/compact ")
+        press(mut r, .Enter)
+        press(mut r, .Enter)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Compact { session: "ses_a" } } }) == 1 && sent(r).is_empty() && shown(r).is_empty()
+        say(mut r, .Compacted { session: "ses_a", ok: false })
+        assert r.shows(node("why"))
+    }
+}
+
+test "a mention offers files, agents and skills, and attaches what is picked" {
+    provide { ui.WindowHost } {
+        let r = offered()
+        write(mut r, "see @ma")
+        assert names(r).is_empty() && r.tab().composer.menu.busy
+        find(mut r, ["src/main.rs", "man/"])
+        assert names(r) == ["src/main.rs", "man/"]
+        press(mut r, .Down)
+        press(mut r, .Up)
+        press(mut r, .Enter)
+        assert shown(r) == "see @./src/main.rs "
+        assert r.tab().composer.slots[0].draft.parts == [cn.app.composer.Part.Project { name: "main.rs", path: "./src/main.rs", uri: "file:///repo/demo/src/main.rs", directory: false }]
+        // One Backspace after the space, the next takes the mention and the file away.
+        press(mut r, .Backspace)
+        press(mut r, .Backspace)
+        assert shown(r) == "see " && r.tab().composer.slots[0].draft.parts.is_empty()
+        // An answer to an older search changes nothing.
+        write(mut r, "@sc")
+        let old = r.tab().composer.menu.read
+        write(mut r, "o")
+        say(mut r, .Found { session: "ses_a", read: old, files: .Some([]) })
+        assert r.tab().composer.menu.busy && names(r) == ["scout"]
+        press(mut r, .Escape)
+        assert !r.tab().composer.menu.open() && shown(r) == "see @sco"
+    }
+}
+
+test "! runs one shell command, and what it can't carry waits" {
+    provide { ui.WindowHost } {
+        let r = offered()
+        write(mut r, "@pdf")
+        find(mut r, [])
+        press(mut r, .Enter)
+        write(mut r, "!")
+        assert r.tab().composer.slots[0].draft.shell && shown(r).is_empty()
+        press(mut r, .Backspace)
+        assert !r.tab().composer.slots[0].draft.shell
+        write(mut r, "!")
+        write(mut r, "ls /tmp @x")
+        press(mut r, .Enter)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Send { kind, .. } } && kind == .Shell { command: "ls /tmp @x" } }) == 1
+        let d = r.tab().composer.slots[0].draft.clone()
+        assert !d.shell && d.parts == [cn.app.composer.Part.Skill { id: "pdf", name: "pdf" }]
+    }
+}
+
+test "while it runs, a prompt steers or queues as preferred, and the other key does the reverse" {
+    provide { ui.WindowHost } {
+        for (queues, other, want) in [(false, false, cn.client.prompt.Delivery.Steer), (false, true, .Queue), (true, false, .Queue), (true, true, .Steer)] {
+            let r = open("ses_a")
+            r.app.cx.prefs = json(if queues { "{\"followUpBehavior\":\"queue\"}" } else { "{}" })
+            answer(mut r, true, [])
+            r.app.work.clear()
+            write(mut r, "one")
+            press(mut r, .Enter, ui.Mods { cmd: other, shift: other })
+            assert r.app.work.any { w => w.job is .Composer { job: .Send { delivery, .. } } && delivery == want }
+        }
+    }
+}
+
+test "Escape stops only when pressed twice within a second" {
+    provide { ui.WindowHost } {
+        let r = open("ses_a")
+        answer(mut r, true, [])
+        r.app.work.clear()
+        r.app.cx.now = 10_000
+        say(mut r, .Escape)
+        r.app.cx.now = 12_000
+        say(mut r, .Escape)
+        assert r.app.work.is_empty()
+        r.app.cx.now = 12_900
+        say(mut r, .Escape)
+        assert r.app.work.count({ w => w.job is .Composer { job: .Stop { .. } } }) == 1
     }
 }

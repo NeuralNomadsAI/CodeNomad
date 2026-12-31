@@ -1,0 +1,262 @@
+/// The list open while a command or a mention is typed: `/` offers commands; `@` files, agents and skills.
+namespace cn.app.composer
+
+@derive(Eq)
+pub enum Item {
+    /// `own`: CodeNomad runs it itself.
+    Command { name: str, detail: str, own: bool }
+    File { path: str, folder: bool }
+    Lines { path: str, a: u64, z: u64 }
+    Agent { name: str, detail: str, primary: bool }
+    Skill { id: str, name: str, detail: str }
+}
+
+/// What the checkout offers besides its files.
+pub struct Offers {
+    directory: str = ""
+    commands: Vec<cn.client.prompt_catalogue.Named> = []
+    agents: Vec<cn.client.prompt_catalogue.Named> = []
+    skills: Vec<cn.client.prompt_catalogue.Named> = []
+}
+
+pub struct Menu {
+    query: Option<Query> = .None
+    /// What follows the `/` or the `@`.
+    text: str = ""
+    rows: Vec<Item> = []
+    at: u64 = 0
+    /// The arrows chose `at`: rows that arrive later keep it.
+    moved: bool = false
+    offers: Offers = Offers {}
+    files: Vec<cn.client.prompt_catalogue.ProjectMatch> = []
+    /// Counts the searches: the answer to an older one is dropped.
+    read: u64 = 0
+    /// The words searched last.
+    asked: Option<str> = .None
+    busy: bool = false
+    failed: bool = false
+    /// Closed on this token: it opens again once the token changes.
+    closed: Option<(Query, str)> = .None
+    /// A path completed with Tab may hold spaces: the mention goes on after them.
+    done: Option<(u64, str)> = .None
+}
+
+/// What choosing a row does to the field and the draft.
+pub struct Chosen { at: Span, text: str, part: Option<Part> = .None, stay: bool = false }
+
+/// Names a server's own command can't take.
+fn is_own(name: str) -> bool { name == "btw" || name == "compact" || name == "undo" || name == "redo" }
+
+pub fn Menu.open(m: Menu) -> bool { m.query is .Some(_) }
+pub fn Menu.slash(m: Menu) -> bool { m.query is .Some(.Command { .. }) }
+
+pub fn Query.span(q: Query) -> Span { match q { .Command { at } | .Mention { at } => at } }
+
+pub fn Menu.close(mut m: Menu) {
+    if m.query is .Some(q) { m.closed = .Some((q, m.text.clone())) }
+    m.query = .None
+    m.rows.clear()
+    m.files.clear()
+    m.asked = .None
+    m.busy = false
+    m.done = .None
+    m.read += 1
+}
+
+priv fn Menu.token(m: Menu, text: str, caret: u64) -> Option<Query> {
+    if m.done is .Some(d) {
+        let z = d.0 + d.1.len()
+        if z <= caret && text.len() >= z && std.text.is_char_boundary(text, z) && text[d.0..z] == d.1 && mention_start(text, d.0) {
+            let plain = true
+            for c in text[z..caret].chars() { if blank(c) { plain = false } }
+            if plain { return .Some(.Mention { at: Span { a: d.0, z: caret } }) }
+        }
+    }
+    query(text, caret)
+}
+
+/// Follows the field. Returns the words to search the files for, when that is needed.
+pub fn Menu.follow(mut m: Menu, t: cn.theme.Theme, text: str, caret: u64) -> Option<str> {
+    let .Some(q) = m.token(text, caret) else {
+        m.close()
+        m.closed = .None
+        return .None
+    }
+    let at = q.span()
+    let words = text[at.a + 1..at.z].clone()
+    if m.closed is .Some(c) && c.0 == q && c.1 == words { return .None }
+    m.closed = .None
+    if m.query == .Some(q) && m.text == words { return .None }
+    let fresh = !m.open() || m.slash() != (q is .Command { .. })
+    if fresh {
+        m.files.clear()
+        m.asked = .None
+        m.failed = false
+    }
+    m.query = .Some(q)
+    m.text = words
+    m.at = 0
+    m.moved = false
+    let search: Option<str> = .None
+    if q is .Mention { .. } {
+        let wanted = searched(m.text)
+        if !(m.asked is .Some(a) && a == wanted && !m.failed) {
+            m.asked = .Some(wanted.clone())
+            m.busy = true
+            m.read += 1
+            search = .Some(wanted)
+        }
+    }
+    m.fill(t)
+    search
+}
+
+pub fn Menu.offered(mut m: Menu, t: cn.theme.Theme, move offers: Offers) {
+    m.offers = offers
+    if m.open() { m.refill(t) }
+}
+
+/// The answer to search `read`; `.None` when it failed.
+pub fn Menu.found(mut m: Menu, t: cn.theme.Theme, read: u64, move files: Option<Vec<cn.client.prompt_catalogue.ProjectMatch>>) {
+    if read != m.read || !m.open() { return }
+    m.busy = false
+    m.failed = files is .None
+    m.files = files ?? []
+    m.refill(t)
+}
+
+priv fn Menu.refill(mut m: Menu, t: cn.theme.Theme) {
+    let was: Option<Item> = if m.moved && m.at < m.rows.len() { .Some(m.rows[m.at].clone()) } else { .None }
+    m.fill(t)
+    m.at = 0
+    if was is .Some(w) { m.at = m.rows.find_index({ r => r == w }) ?? 0 }
+}
+
+priv fn Menu.fill(mut m: Menu, t: cn.theme.Theme) {
+    let out: Vec<Item> = []
+    if m.slash() {
+        let all: Vec<Item> = []
+        for c in m.offers.commands { if !is_own(c.name) { all.push(.Command { name: c.name.clone(), detail: c.description.clone(), own: false }) } }
+        all.push(.Command { name: "compact", detail: t.tr("commands.compactSession.description").to_owned(), own: true })
+        // Names that start with the words, then names that hold them, then descriptions.
+        let q: str = m.text.trim().lower()
+        for rank in 0u64..3 {
+            for c in all {
+                if c is .Command { name, detail, .. } {
+                    let low = name.lower()
+                    let r: u64 = if low.starts_with(q) { 0 } else if low.contains(q) { 1 } else if detail.lower().contains(q) { 2 } else { 3 }
+                    if r == rank { out.push(c.clone()) }
+                }
+            }
+        }
+        m.rows = out
+        return
+    }
+    let words = m.text.trim().clone()
+    let root = words == "." || words == "./"
+    if root { out.push(.File { path: ".", folder: true }) }
+    if !m.busy { for f in m.files { push_file(mut out, f, m.text) } }
+    if !root {
+        let q = words.lower()
+        for a in m.offers.agents { if holds(a, q) { out.push(.Agent { name: a.name.clone(), detail: a.description.clone(), primary: a.primary }) } }
+        for s in m.offers.skills { if holds(s, q) { out.push(.Skill { id: s.id.clone(), name: s.name.clone(), detail: s.description.clone() }) } }
+    }
+    if m.busy {
+        // Until the search answers, what is known of the files comes last.
+        let q = bare(searched(m.text)).lower()
+        for f in m.files { if f.path.lower().contains(q) { push_file(mut out, f, m.text) } }
+    }
+    m.rows = out
+}
+
+priv fn holds(n: cn.client.prompt_catalogue.Named, q: str) -> bool { n.name.lower().contains(q) || n.description.lower().contains(q) }
+
+priv fn push_file(mut out: Vec<Item>, f: cn.client.prompt_catalogue.ProjectMatch, words: str) {
+    let folder = f.kind == .Directory
+    let file: Item = .File { path: f.path.clone(), folder }
+    if !folder && lines_of(words) is .Some(l) {
+        // `#12` can also belong to the name itself.
+        let named = f.path.lower().contains(bare(words.trim().clone()).lower())
+        out.push(.Lines { path: f.path.clone(), a: l.1, z: l.2 })
+        if named { out.push(file) }
+        return
+    }
+    out.push(file)
+}
+
+/// `src/a.rs#3-7` as its path and lines.
+pub fn lines_of(words: str) -> Option<(str, u64, u64)> {
+    let .Ok(at) = try words.rfind("#") else { return .None }
+    let path = words[..at].clone()
+    let shape = bare(path.trim().clone())
+    if shape.is_empty() || shape == "." || shape.ends_with("/") { return .None }
+    let tail = words[at + 1..].clone()
+    let (a, z) = if (try tail.find("-")) is .Ok(d) { (line(tail[..d]), line(tail[d + 1..])) } else { (line(tail), line(tail)) }
+    if a is .Some(x) && z is .Some(y) && x <= y { .Some((path, x, y)) } else { .None }
+}
+
+priv fn line(s: view str) -> Option<u64> {
+    if s.is_empty() || s.len() > 9 || s.starts_with("0") || !all_digits(s) { return .None }
+    let n: Option<u64> = try std.text.parse_u64(s)
+    n
+}
+
+priv fn searched(words: str) -> str { if lines_of(words) is .Some(l) { l.0.clone() } else { words.clone() } }
+
+/// `tab` completes the path and goes on; `path` names a file without attaching what is in it.
+pub fn Menu.choose(m: Menu, text: str, i: u64, tab: bool, path: bool) -> Option<Chosen> {
+    let .Some(q) = m.query else { return .None }
+    let at = q.span()
+    if i >= m.rows.len() || at.z > text.len() || text[at.a + 1..at.z] != m.text { return .None }
+    match m.rows[i] {
+        .Command { name, .. } => {
+            // A space already there is reused.
+            let z = if at.z < text.len() && text.byte(at.z) == ' ' { at.z + 1 } else { at.z }
+            .Some(Chosen { at: Span { a: at.a, z }, text: "/$name " })
+        }
+        .File { path: found, folder } => {
+            let short = found.clone()
+            while short.ends_with("/") { short = short[..short.len() - 1].clone() }
+            let end = if folder { "/" } else { "" }
+            if tab { return .Some(Chosen { at, text: "@$short$end", stay: true }) }
+            let whole = if short == "." { "./" } else { "./$short" }
+            let part: Part = if path { .Path { path: whole } } else {
+                let dir = m.offers.directory.clone()
+                while dir.ends_with("/") || (!dir.starts_with("/") && dir.ends_with("\\")) { dir = dir[..dir.len() - 1].clone() }
+                let .Ok(uri) = try cn.client.server_path.file_uri("$dir/${if short == "." { "" } else { short }}") else { return .None }
+                let label = cn.client.server_path.basename(short)
+                .Project { name: "$label$end", path: whole, uri, directory: folder }
+            }
+            .Some(Chosen { at, text: if short == "." { "@./ " } else if folder { "@$short/ " } else { "@./$short " }, part: .Some(part) })
+        }
+        .Lines { path: found, a, z } => {
+            let lines = if a == z { "#$a" } else { "#$a-$z" }
+            if tab { return .Some(Chosen { at, text: "@$found$lines", stay: true }) }
+            .Some(Chosen { at, text: "@./$found$lines ", part: .Some(.Path { path: "./$found$lines" }) })
+        }
+        .Agent { name, .. } => .Some(Chosen { at, text: "@$name ", part: .Some(.Agent { name: name.clone() }) })
+        .Skill { id, name, .. } => .Some(Chosen { at, text: "", part: .Some(.Skill { id: id.clone(), name: name.clone() }) })
+    }
+}
+
+/// `/name args`: the name, and where the arguments start.
+pub fn command_parts(text: str) -> Option<(str, u64)> {
+    let a = 0u64
+    while a < text.len() && blank(std.text.scalar_at(text, a)) { a += std.text.scalar_len(text.byte(a)) }
+    if a >= text.len() || text.byte(a) != '/' { return .None }
+    let body = trimmed(text[a + 1..], false, true)
+    let n = if (try body.find(" ")) is .Ok(at) { at } else { body.len() }
+    let from = a + 1 + n
+    while from < text.len() && blank(std.text.scalar_at(text, from)) { from += std.text.scalar_len(text.byte(from)) }
+    .Some((body[..n].clone(), from))
+}
+
+/// The heading a row stands under.
+pub fn Item.section(r: Item) -> str {
+    match r {
+        .Command { .. } => "unifiedPicker.sections.commands"
+        .File { .. } | .Lines { .. } => "unifiedPicker.sections.files"
+        .Agent { .. } => "unifiedPicker.sections.agents"
+        .Skill { .. } => "unifiedPicker.sections.skills"
+    }
+}

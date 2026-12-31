@@ -11,7 +11,11 @@ pub enum Check { Checking, Found, Running, Missing, Failed }
 pub enum Job {
     /// The conversation as it is now, the lists of `directory` unless they are `known`, and which of `ids` arrived.
     Read { read: u64, session: str, directory: str, known: str, ids: Vec<str> }
-    Send { session: str, n: u64, last: u64, draft: Draft, fresh: Option<Fresh> }
+    Send { session: str, n: u64, last: u64, draft: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, fresh: Option<Fresh> }
+    /// What `/` and `@` offer in `directory`, the files apart.
+    Offers { session: str, directory: str }
+    Files { session: str, read: u64, directory: str, words: str }
+    Compact { session: str }
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
     Stop { session: str }
     Check { session: str, id: str }
@@ -41,7 +45,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let seen = if ids.is_empty() { [] } else { arrived(at, ids) }
             tell(.Read { read, snap, lists, seen })
         }
-        .Send { session, n, last, draft, fresh } => {
+        .Send { session, n, last, draft, kind, delivery, fresh } => {
             let id = session
             if fresh is .Some(f) {
                 let project = cn.client.catalog.Project { id: b.workspace.clone(), path: f.directory.clone() }
@@ -60,7 +64,9 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 return
             }
             tell(.Named { session: id.clone(), n, id: name.clone(), last: ids.last })
-            tell(.Done { session: id.clone(), n, outcome: send(b.in_session(id, .None), draft, name) })
+            let (outcome, why) = send(b.in_session(id, .None), draft, kind, delivery, name)
+            if why is .Some(text) { tell(.Refused { session: id.clone(), text: text.clone() }) }
+            tell(.Done { session: id.clone(), n, outcome })
         }
         .Choose { session, agent, model } => {
             let at = b.in_session(session, .None)
@@ -80,6 +86,24 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let done = try cn.client.agent_api.interrupt(b.in_session(session, .None))
             tell(.Stopped { session, ok: done is .Ok(_) })
         }
+        .Offers { session, directory } => {
+            let offers = Offers { directory: directory.clone() }
+            // A list that can't be read leaves the two others.
+            if (try cn.client.prompt_catalogue.list(b, directory, .Commands)) is .Ok(l) { offers.commands = l }
+            if (try cn.client.prompt_catalogue.list(b, directory, .Agents)) is .Ok(l) { offers.agents = l }
+            if (try cn.client.prompt_catalogue.list(b, directory, .Skills)) is .Ok(l) { offers.skills = l }
+            tell(.Offered { session, offers })
+        }
+        .Files { session, read, directory, words } => {
+            let found = try cn.client.prompt_catalogue.files(b, directory, bare(words.trim().clone()))
+            let files: Option<Vec<cn.client.prompt_catalogue.ProjectMatch>> = .None
+            if move found is .Ok(l) { files = .Some(l) }
+            tell(.Found { session, read, files })
+        }
+        .Compact { session } => {
+            let done = try cn.client.btw.compact(b.in_session(session, .None))
+            tell(.Compacted { session, ok: done is .Ok(_) })
+        }
         .Check { session, id } => {
             let found = check(b.in_session(session, .None), id)
             tell(.Checked { session, id, found })
@@ -92,16 +116,21 @@ priv fn agent_choices(b: cn.client.Backend, folder: str) -> Option<Vec<cn.client
     .Some([cn.client.agent_api.AgentChoice { id: a.id.clone(), name: a.name.clone(), primary: a.primary } for a in agents_of(v)])
 }
 
-/// Sends the prompt once.
-priv fn send(b: cn.client.Backend, d: Draft, id: str) -> Outcome needs { cn.client.Api } {
-    let .Some(text) = d.resolved() else { return .Rejected }
-    match try cn.client.prompt.send(b, cn.client.prompt.Prompt { id: .Some(id.clone()), text, delivery: .Some(.Steer) }) {
-        .Ok(_) => .Confirmed
-        .Err(.Rejected) | .Err(.AuthenticationRequired { before_dispatch: true }) => .Rejected
-        .Err(_) => .Unconfirmed
-    }
+priv fn end_of(e: cn.client.prompt.PromptError) -> Outcome {
+    if e is .Rejected || e is .AuthenticationRequired { before_dispatch: true } { .Rejected } else { .Unconfirmed }
 }
 
+/// Sends the attempt once. A command that is refused says why.
+priv fn send(b: cn.client.Backend, d: Draft, kind: Kind, delivery: cn.client.prompt.Delivery, id: str) -> (Outcome, Option<str>) needs { cn.client.Api } {
+    match kind {
+        .Prompt => {
+            let .Some(p) = d.prompt(id, delivery) else { return (.Rejected, .None) }
+            match try cn.client.prompt.send(b, p) { .Ok(_) => (.Confirmed, .None), .Err(e) => (end_of(e), .None) }
+        }
+        .Slash { name, args } => match try cn.client.prompt_command.run(b, name, args) { .Ok(_) => (.Confirmed, .None), .Err(e) => (end_of(e.kind), e.message.clone()) }
+        .Shell { command } => match try cn.client.prompt_shell.run(b, id, command) { .Ok(_) => (.Confirmed, .None), .Err(e) => (end_of(e), .None) }
+    }
+}
 /// The attempts the conversation or its queue holds.
 priv fn arrived(b: cn.client.Backend, ids: [str]) -> Vec<str> needs { cn.client.Api } {
     let waiting: std.json.Value = .Null
@@ -125,7 +154,9 @@ priv fn look(b: cn.client.Backend, id: str) -> Option<bool> needs { cn.client.Ap
     let .Ok(v) = try reply.json() else { return .None }
     if reply.status == 200 {
         let row: view std.json.Value = if v.get_view("data") is .Some(data) { data } else { v }
-        return if cn.client.is_at(row, "type", "user") && cn.client.is_at(row, "id", id) { .Some(true) } else { .None }
+        // A shell command is a row of its own, even while it runs.
+        let ours = cn.client.is_at(row, "type", "user") || cn.client.is_at(row, "type", "shell")
+        return if ours && cn.client.is_at(row, "id", id) { .Some(true) } else { .None }
     }
     let absent = reply.status == 404 && cn.client.is_at(v, "_tag", "MessageNotFoundError")
         && cn.client.is_at(v, "sessionID", b.session) && cn.client.is_at(v, "messageID", id)
