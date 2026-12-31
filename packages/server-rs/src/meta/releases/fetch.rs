@@ -4,7 +4,7 @@ use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
 use super::version::{is_rune_stable_tag, listed, tag, timestamp, version};
-use super::{OfferResult, compare_versions, is_alpha};
+use super::{OfferResult, REPO, USER_AGENT, compare_versions, counted, is_alpha};
 use crate::release_sources::{self as free, preview_commit_time};
 
 const MAX_RELEASE_PAGES: usize = 20;
@@ -18,6 +18,11 @@ fn free_download_base(api_base: &Url) -> Option<Url> {
         "https" => Some(Url::parse("https://github.com/").ok()?),
         _ => None,
     }
+}
+
+/// Forks and fixtures are not counted.
+fn take_check(api_base: &Url, repo: &str, feed: &str) -> Option<Url> {
+    (api_base.host_str() == Some("api.github.com") && repo == REPO).then(|| counted::take_check(feed)).flatten()
 }
 
 /// Fetch failure, carrying the rate-limit reset hint when GitHub answered 403 or 429.
@@ -163,8 +168,8 @@ pub(super) async fn latest_stable_only(
     // Free path first (spec Stage 1): zero api.github.com requests on the happy path; every
     // miss falls back silently to the API walk below.
     if let Some(download) = free_download_base(&base)
-        && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
-        && let Some(tag) = free.stable_redirect_tag(repo).await
+        && let Ok(free) = free::FreeSources::new(download, &USER_AGENT)
+        && let Some(tag) = counted::stable_tag(&free, take_check(&base, repo, "stable"), repo).await
         && let Some(rune_offer) = free_stable_rune_offer(&free, repo, &tag, installed).await
     {
         let release = json!({"tag_name": tag, "draft": false, "prerelease": false});
@@ -402,14 +407,15 @@ pub(super) async fn latest(
     // the happy path. A walk with no probe-complete channel match is a whole-branch miss and the
     // API page loop below runs exactly as before.
     if let Some(download) = free_download_base(&origin)
-        && let Ok(free) = free::FreeSources::new(download, "CodeNomad-CLI")
+        && let Ok(free) = free::FreeSources::new(download, &USER_AGENT)
         && let Some(entries) = free.atom_feed(repo).await
     {
         let mut free_walk =
             Walk { primary: None, compatible: None, known: None, known_rune: None, stable: None, stable_rune: None };
         // Stable side outputs (§6) ride the Stage-1 free path instead of the feed walk.
         // Preserve a decided rejection so `reduce_page` cannot replace it from `releases.atom`.
-        let free_stable_rune = if let Some(stable_tag) = free.stable_redirect_tag(repo).await
+        let free_stable_rune = if let Some(stable_tag) =
+            counted::stable_tag(&free, take_check(&origin, repo, feed), repo).await
             && let Some(rune_offer) = free_stable_rune_offer(&free, repo, &stable_tag, installed).await
         {
             let release = json!({"tag_name": stable_tag, "draft": false, "prerelease": false});

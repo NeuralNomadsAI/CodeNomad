@@ -54,19 +54,14 @@ impl FreeRoute {
         Self {
             status: "302 Found",
             location: Some(location.into()),
-            last_modified: None,
-            body: Vec::new(),
-            delay: None,
+            ..Self::ok(b"")
         }
     }
 
     fn not_found() -> Self {
         Self {
             status: "404 Not Found",
-            location: None,
-            last_modified: None,
-            body: Vec::new(),
-            delay: None,
+            ..Self::ok(b"")
         }
     }
 
@@ -74,10 +69,8 @@ impl FreeRoute {
     fn stalling_not_found(delay: Duration) -> Self {
         Self {
             status: "404 Not Found",
-            location: None,
-            last_modified: None,
-            body: Vec::new(),
             delay: Some(delay),
+            ..Self::ok(b"")
         }
     }
 }
@@ -238,6 +231,46 @@ fn stable_free_redirect_path_discovers_candidate_with_zero_api_requests() {
             0,
             "stable free path must not touch the API"
         );
+    });
+}
+
+#[test]
+fn counted_check_gives_the_tag_and_falls_back_to_github() {
+    run_async(async {
+        let tag_page = |tag: &str| format!("/NeuralNomadsAI/CodeNomad/releases/tag/{tag}");
+        let routes = BTreeMap::from([
+            (
+                "/counted".to_string(),
+                FreeRoute::redirect(tag_page("v1.4.0")),
+            ),
+            (
+                "/elsewhere".to_string(),
+                FreeRoute::redirect("/other/tag/v9.9.9"),
+            ),
+            ("/other/tag/v9.9.9".to_string(), FreeRoute::ok(b"")),
+            (
+                "/NeuralNomadsAI/CodeNomad/releases/latest".to_string(),
+                FreeRoute::redirect(tag_page("v1.3.0")),
+            ),
+            (tag_page("v1.3.0"), FreeRoute::ok(b"")),
+            (tag_page("v1.4.0"), FreeRoute::ok(b"")),
+        ]);
+        let (base, hits) = start_free_server(routes).await;
+        let origin = url::Url::parse(&base).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (check, expected) in [
+            (Some("/counted"), "v1.4.0"),
+            (Some("/unavailable"), "v1.3.0"),
+            (Some("/elsewhere"), "v1.3.0"),
+            (None, "v1.3.0"),
+        ] {
+            let check = check.map(|path| origin.join(path).unwrap());
+            let tag =
+                free::latest_tag(&client, check, &origin, "NeuralNomadsAI", "CodeNomad", true)
+                    .await;
+            assert_eq!(tag.as_deref(), Some(expected));
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     });
 }
 

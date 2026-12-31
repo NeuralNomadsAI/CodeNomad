@@ -98,10 +98,14 @@ impl FreeSources {
         Some(url)
     }
 
-    /// Tag from GET {download}/{repo_path}/releases/latest (redirects followed, final
-    /// URL strictly validated) — None on any miss.
+    /// Tag from GET {download}/{repo_path}/releases/latest — None on any miss.
     pub(crate) async fn stable_redirect_tag(&self, repo_path: &str) -> Option<String> {
-        let url = self.url(repo_path, &["releases", "latest"])?;
+        self.redirect_tag(self.url(repo_path, &["releases", "latest"])?, repo_path).await
+    }
+
+    /// Tag of the release page `url` redirects to (redirects followed, final URL strictly
+    /// validated) — None on any miss.
+    pub(crate) async fn redirect_tag(&self, url: Url, repo_path: &str) -> Option<String> {
         let response = self.client.get(url).send().await.ok()?;
         // Status-only: the redirect's final URL is the signal; the body is never read. A miss
         // status (an error page landing) is no tag at all.

@@ -25,6 +25,10 @@ Si la conexión es lenta, deja que el equipo termine la descarga. Si se corta, c
 - En iPhone y iPad, la aplicación comprueba en el canal elegido las versiones con el IPA sin firmar y abre la página de la versión para reinstalarlo manualmente.
 - En Linux, la AppImage y su carpeta deben permitir escritura y no ser enlaces simbólicos.
 
+### Qué envía la búsqueda de actualizaciones {#update-privacy}
+
+Al iniciarse, y después como máximo una vez al día, CodeNomad busca una versión nueva a través de `updates.neuralnomadsai.org`, un servicio de NeuralNomadsAI alojado en Cloudflare. Envía la versión de CodeNomad, el canal de actualizaciones, el sistema operativo y si pregunta la aplicación o el servidor. Solo sirven para contar las versiones en uso: no se envía ningún identificador, cookie, proyecto ni conversación, y el servicio no guarda tu dirección IP, que Cloudflare ve como en cualquier sitio web. Las demás búsquedas, y esta si el servicio no responde, van directamente a GitHub.
+
 ## Elegir el canal de versiones {#feed}
 
 En **Configuración → Info → Actualizaciones**, pon **Canal de actualizaciones** en **Versiones estables**, **Versiones preliminares y estables** o **Versiones alfa (Rune)**, y elige **Actualizar**. Tus datos no cambian.

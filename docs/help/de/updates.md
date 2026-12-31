@@ -25,6 +25,10 @@ Lassen Sie den Computer bei einer langsamen Verbindung den Download abschließen
 - Auf iPhone und iPad prüft die App den gewählten Kanal auf Releases mit dem unsignierten IPA und öffnet die Release-Seite für die manuelle Installation.
 - Unter Linux müssen das AppImage und sein Ordner beschreibbar sein und dürfen keine symbolischen Links sein.
 
+### Was die Update-Suche sendet {#update-privacy}
+
+Beim Start und danach höchstens einmal am Tag sucht CodeNomad über `updates.neuralnomadsai.org` nach einer neuen Version, einen Dienst von NeuralNomadsAI, der bei Cloudflare läuft. Gesendet werden die CodeNomad-Version, der Update-Kanal, das Betriebssystem und ob die App oder der Server fragt. Damit zählen wir nur die genutzten Versionen: Es werden keine Kennung, kein Cookie, kein Projekt und keine Unterhaltung gesendet, und der Dienst speichert Ihre IP-Adresse nicht, die Cloudflare wie bei jeder Website sieht. Andere Suchen, und diese, wenn der Dienst nicht antwortet, gehen direkt an GitHub.
+
 ## Den Release-Kanal wählen {#feed}
 
 Stellen Sie unter **Einstellungen → Info → Updates** den **Update-Kanal** auf **Stabile Releases**, **Vorschau- und stabile Releases** oder **Alpha-Releases (Rune)** und wählen Sie dann **Aktualisieren**. Ihre Daten ändern sich nicht.

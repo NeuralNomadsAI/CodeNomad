@@ -48,6 +48,16 @@ proven not newer (equal to or older than the installed version, or predating
 the installed preview) is a decided no-offer with zero API requests, not a
 fallback. The happy path spends zero `api.github.com` requests and the offer
 omits `publishedAt` and notes.
+
+The first stable check of a run, then one a day, asks
+`https://updates.neuralnomadsai.org/releases/latest` instead, from the application
+(`latest_tag` in `free.rs`) and from the server's monitor
+(`packages/server-rs/src/meta/releases/counted.rs`). That Cloudflare Worker redirects to the
+same GitHub release page, checked the same way, and counts the version, feed, system and
+client in the query. Any failure falls back to GitHub. The application's Preview and Alpha
+checks, forks, fixtures and `codenomad-rs upgrade` do not use it. The daily limit keeps the
+Worker within the 100,000 requests a day of its free plan.
+
 Preview and Alpha sort `releases.atom` entries newest-first by `<updated>`
 publication timestamp (missing or unparseable timestamps last) before walking
 with status-only asset probes, taking publication timestamps from the entries

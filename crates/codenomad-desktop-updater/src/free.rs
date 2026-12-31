@@ -3,7 +3,10 @@
 //! manifest stays the verification authority; this module only decides which release the
 //! existing verified paths should fetch.
 
-use std::time::Duration;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use semver::Version;
 use url::Url;
@@ -12,8 +15,8 @@ use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, UpdateError, UpdateFeed,
     free_atom::{atom_release, fetch_atom},
     github::{
-        DiscoveredRelease, ReleaseAssetFilter, discovered_release, fetch_installed_by_tag,
-        finish_discovery,
+        DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DiscoveredRelease, ReleaseAssetFilter,
+        discovered_release, fetch_installed_by_tag, finish_discovery,
     },
     manifest::{
         ReleaseCandidate, android_apk_names, ios_ipa_name, is_alpha_label, is_valid_utc_timestamp,
@@ -54,6 +57,67 @@ impl ProbeDeadline {
 
 /// Production free-source origin: the non-API host serving releases and their assets.
 const GITHUB_RELEASES_ORIGIN: &str = "https://github.com";
+
+/// Answers like GitHub's `releases/latest`, and counts the versions in use without identifying
+/// anyone. Asked at most once a day per run, which also keeps it within its free request quota.
+const UPDATE_CHECK_URL: &str = "https://updates.neuralnomadsai.org/releases/latest";
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+static UPDATE_CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The counted check, when one is due for the official repository. Taking it spends the day, even
+/// if the service does not answer.
+fn take_update_check(api_base: &Url, owner: &str, repo: &str, version: &str) -> Option<Url> {
+    let official = api_base.as_str().trim_end_matches('/') == DEFAULT_GITHUB_API_BASE
+        && format!("{owner}/{repo}") == DEFAULT_GITHUB_REPOSITORY;
+    let mut last = UPDATE_CHECKED.lock().unwrap();
+    if !official || last.is_some_and(|at| at.elapsed() < UPDATE_CHECK_INTERVAL) {
+        return None;
+    }
+    *last = Some(Instant::now());
+    Url::parse_with_params(
+        UPDATE_CHECK_URL,
+        [
+            ("client", "rune-updater"),
+            ("v", version.trim()),
+            ("feed", UpdateFeed::Stable.as_str()),
+            ("os", std::env::consts::OS),
+        ],
+    )
+    .ok()
+}
+
+/// The newest stable tag, from the counted check when one is due, else from GitHub. Both must
+/// land on this repository's release page.
+pub(crate) async fn latest_tag(
+    client: &reqwest::Client,
+    check: Option<Url>,
+    free_origin: &Url,
+    owner: &str,
+    repo: &str,
+    allow_loopback_http: bool,
+) -> Option<String> {
+    let read = async |url: Url| {
+        let response = client.get(url).send().await.ok()?;
+        // The redirect's final URL is the signal only on a 2xx landing: an error page landing is
+        // no tag at all (the monitor's stable check does the same).
+        if !response.status().is_success() {
+            return None;
+        }
+        validate_latest_target(
+            response.url(),
+            free_origin,
+            owner,
+            repo,
+            allow_loopback_http,
+        )
+    };
+    if let Some(check) = check
+        && let Some(tag) = read(check).await
+    {
+        return Some(tag);
+    }
+    read(free_url(free_origin, &[owner, repo, "releases", "latest"])?).await
+}
 
 /// Outcome of the API-free discovery attempt.
 pub(crate) enum FreeDiscovery {
@@ -140,25 +204,16 @@ async fn discover_stable(
     allow_loopback_http: bool,
     filter: ReleaseAssetFilter,
 ) -> FreeDiscovery {
-    let Some(latest_url) = free_url(free_origin, &[owner, repo, "releases", "latest"]) else {
-        return FreeDiscovery::Miss;
-    };
-    let response = match free_client.get(latest_url).send().await {
-        Ok(response) => response,
-        Err(_) => return FreeDiscovery::Miss,
-    };
-    // The redirect's final URL is the signal only on a 2xx landing: an error page landing is
-    // no tag at all (the monitor's stable check does the same).
-    if !response.status().is_success() {
-        return FreeDiscovery::Miss;
-    }
-    let Some(tag) = validate_latest_target(
-        response.url(),
+    let Some(tag) = latest_tag(
+        free_client,
+        take_update_check(api_base, owner, repo, current_version),
         free_origin,
         owner,
         repo,
         allow_loopback_http,
-    ) else {
+    )
+    .await
+    else {
         return FreeDiscovery::Miss;
     };
     let Some(version) = tag_version(&tag) else {
