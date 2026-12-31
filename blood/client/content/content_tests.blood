@@ -336,3 +336,22 @@ test "inputs are trimmed before patches, and only an oversized patch goes" {
     let row = exec("{}")
     assert apply(mut row, "progress", "{\"id\":\"e\",\"metadata\":\"$big$big\"}", .None) is .Repair
 }
+
+test "deferred pictures are read only from their own conversation" {
+    let digest = std.text.repeat("b", 64)
+    let path = "/api/workspaces/ws/session-media/ses/msg/0/1/$digest"
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Type", "image/png; charset=binary")?
+    let fake = http.ClientStubConfig.empty()
+        .with_default_reply(.Ok { status: 200, headers: move headers, body: std.bytes.of_str("png") })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws").in_session("ses", .None)
+        let source = PictureSource.Deferred(path.clone())
+        assert source.bytes(.Some(b.clone()), "image/png")? == std.bytes.of_str("png")
+        assert http.ClientStubCtrl.requests()[0].url == "http://127.0.0.1:4000$path"
+        let other: Option<Vec<u8>> = try source.bytes(.Some(b.in_session("other", .None)), "image/png")
+        let wrong: Option<Vec<u8>> = try source.bytes(.Some(b.clone()), "image/jpeg")
+        assert other.is_none() && wrong.is_none() && http.ClientStubCtrl.request_count() == 2
+        assert PictureSource.Inline("bm90ZXM=").bytes(.None, "text/plain")? == std.bytes.of_str("notes")
+    }
+}

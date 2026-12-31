@@ -1,0 +1,43 @@
+/// A transcript picture's bytes, fetched when it is shown.
+namespace cn.client.content
+
+/// server-rs `session-media`: 8 MiB of base64.
+priv const DEFERRED_IMAGE_MAX_BYTES: u64 = 6 * 1024 * 1024
+
+priv fn icon(mime: str) -> bool {
+    std.text.eq_ignore_ascii_case(mime, "image/x-icon") || std.text.eq_ignore_ascii_case(mime, "image/vnd.microsoft.icon")
+}
+
+priv fn deferred_bytes(b: cn.client.Backend, path: str, mime: str) -> Vec<u8> needs { cn.client.Api } fails { cn.client.Error } {
+    if !cn.client.apis.valid_id(b.workspace) || !cn.client.apis.valid_id(b.session)
+        || !path.starts_with("/api/workspaces/${b.workspace}/session-media/${b.session}/") {
+        fail cn.client.invalid("image belongs to another conversation")
+    }
+    let reply = cn.client.ask(b, cn.client.get(path[1..].clone()).max(DEFERRED_IMAGE_MAX_BYTES))?
+    let kind: str = (reply.headers.get("content-type") ?? "").split(";")[0].trim().clone()
+    if reply.status != 200 || !(std.text.eq_ignore_ascii_case(kind, mime) || (icon(mime) && icon(kind))) {
+        fail cn.client.invalid("unavailable deferred image")
+    }
+    reply.body.clone()
+}
+
+/// `b` is needed for what the server keeps: deferred images and attachments.
+pub fn PictureSource.bytes(s: PictureSource, b: Option<cn.client.Backend>, mime: str) -> Vec<u8> needs { cn.client.Api } fails { cn.client.Error } {
+    match s {
+        .Inline(encoded) => {
+            if !inline_fits(encoded) { fail cn.client.invalid("oversized transcript image") }
+            std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard) catch { _ => fail cn.client.invalid("invalid transcript image") }
+        }
+        .Deferred(path) => {
+            let .Some(b) = b else { fail cn.client.invalid("attachment connection unavailable") }
+            deferred_bytes(b, path, mime)?
+        }
+        .Attachment(reference) => {
+            let .Some(b) = b else { fail cn.client.invalid("attachment connection unavailable") }
+            cn.client.attachments.bytes(b, reference)?
+        }
+        // See gaps/client-content.md.
+        .Http(_) => fail cn.client.invalid("external images are not fetched"),
+        .Unavailable => fail cn.client.invalid("image unavailable"),
+    }
+}
