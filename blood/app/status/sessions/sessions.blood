@@ -122,9 +122,7 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             .Nothing => ()
             .Rename { id: _, text, saving, error } => {
                 v.text("title", cx.theme.tr("sessionRenameDialog.title"), label)
-                let st = v.style(ui.Style { bg: .Some(cx.theme.c.surface_field), color: .Some(cx.theme.c.text_primary), border_w: 1.0, border: .Some(cx.theme.c.border_base), radius: 4.0, pad: ui.Insets.xy(6.0, 0.0) })
-                let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
-                v.field("name", cx.theme.tr("sessionRenameDialog.input.label"), text, ui.FieldSpec { w: .Fill, h, style: st, font: .Some(cn.theme.font(.Label)) }) { move t => Msg.Text { text: t.clone() } }
+                cn.theme.text_field(mut v, cx.theme, "name", cx.theme.tr("sessionRenameDialog.input.label"), cx.theme.tr("sessionRenameDialog.input.label"), text, cn.theme.FieldLook {}, { move t => Msg.Text { text: t.clone() } })
                 if !error.is_empty() { v.text_box("error", error, .Fill, .Hug, bad) }
                 v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                     cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionRenameDialog.actions.cancel"), true, .Close)

@@ -68,4 +68,6 @@ In an area of the application, open popups through its frame and draw only their
 
 Icon buttons show their name as a tooltip; `tip(mut v, t, text)`, called inside any other control, gives it one. The window draws it with `hint_box` and asks `pointer(scene)` for the pointer's shape: the application's frame does both.
 
+After a change here, test `app` too: its tests find controls by their ids.
+
 `theme/gallery` draws every control: `pwsh -File theme\gallery\gallery.ps1 mist dark forms out.png -Build`; `rtl-forms` draws the page right to left and `touch-forms` at the finger size. Icons come from the Rust ones: `node blood/theme/icons.generate.mjs`.

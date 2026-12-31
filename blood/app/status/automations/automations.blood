@@ -289,11 +289,9 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 priv fn field(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, name: str, value: str, send: |str| -> Msg) {
     let muted = cn.app.status.muted(cx, mut v)
-    let st = v.style(ui.Style { bg: .Some(cx.theme.c.surface_field), color: .Some(cx.theme.c.text_primary), border_w: 1.0, border: .Some(cx.theme.c.border_base), radius: 4.0, pad: ui.Insets.xy(6.0, 0.0) })
-    let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
     v.col(key, ui.Box { gap: 2.0 }) { mut v =>
         v.text("name", name, muted)
-        v.field("value", name, value, ui.FieldSpec { w: .Fill, h, style: st, font: .Some(cn.theme.font(.Label)) }) { move s => send(s) }
+        cn.theme.text_field(mut v, cx.theme, "value", name, name, value, cn.theme.FieldLook {}, { move s => send(s) })
     }
 }
 

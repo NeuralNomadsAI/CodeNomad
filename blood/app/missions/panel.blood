@@ -231,9 +231,7 @@ priv fn step_row(t: cn.theme.Theme, task: cn.client.missions.Task, unseen: bool,
             v.text("meta", "${t.tr(state.key())} · ${role_name(t, task.role)}", muted)
         }
         if unseen {
-            let dot = ui.Style { font: cn.theme.font(.Label), color: .Some(c.accent) }
-            cn.app.press(mut v, "seen", "●", .Fixed(20.0), .Fixed(24.0), dot, .Acknowledge { id: task.id.clone() })
-            v.describe_click_label(t.tr("sessionList.expand.markRead"))
+            cn.theme.icon_button(mut v, t, "seen", t.tr("sessionList.expand.markRead"), .CircleDot, cn.theme.IconButtonLook { side: 20.0, glyph: 12.0, ink: .Some(c.accent) }, .Acknowledge { id: task.id.clone() })
         }
     }
 }

@@ -250,8 +250,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
 
 priv fn filter(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, variant: Option<Variant>) {
     let on = s.filter == variant
-    let name = if on { "● ${cx.theme.tr(key)}" } else { cx.theme.tr(key).to_owned() }
-    cn.app.status.button(cx, mut v, key, name, true, .Filter { variant })
+    cn.theme.button(mut v, cx.theme, key, cx.theme.tr(key), cn.theme.ButtonLook { size: cx.theme.sized(.Small), icon: if on { .Some(.Check) } else { .None }, on: .Some(on) }, .Filter { variant })
 }
 
 pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
