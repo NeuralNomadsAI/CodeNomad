@@ -34,7 +34,7 @@ El proveedor puede cobrar por estas pruebas.
 2. Tócalo para empezar y vuelve a tocarlo para parar, o mantenlo pulsado mientras hablas. `Ctrl+Shift+D` (`Cmd+Shift+D` en macOS) hace lo mismo.
 3. Revisa el texto y envíalo. El dictado no lo envía por ti, salvo que pulses tu tecla de envío mientras todavía está escuchando.
 
-Pulsa **Esc** para cancelar. Cambiar de conversación o salir de la ventana también cancela. En un navegador, el micrófono necesita [HTTPS](mobile.md#secure-context).
+Pulsa **Esc** para cancelar. Cambiar de conversación o salir de la ventana también cancela la grabación, mientras que el **Modo de dictado** permanece seleccionado entre conversaciones, pestañas y reinicios hasta que lo desactives. En un navegador, el micrófono necesita [HTTPS](mobile.md#secure-context).
 
 ### Detalles y límites {#dictate-details}
 
@@ -85,7 +85,7 @@ Habla sobre la conversación en la que estás. Elige una modalidad en **Configur
 
 Después, en la conversación:
 
-1. Abre **Más acciones** y marca **Modo de conversación**.
+1. Abre **Más acciones** y marca **Modo de conversación**. Permanece seleccionado entre conversaciones, pestañas y reinicios hasta que lo desactives.
 2. Usa el botón que aparece junto a **Más acciones** para empezar.
 3. Con un asistente en vivo, elige **Aceptar y empezar** y permite el micrófono.
 

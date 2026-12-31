@@ -80,13 +80,14 @@ pub(crate) use accessors::{
     invalidate_project_visibility, invalidate_slack_status, invalidate_telegram_status,
     is_model_visible, keep_unseen_subagent_idle_status, match_shortcut, message_usage_visibility,
     mission_preferences_snapshot, multi_backend, queues_follow_ups, recent_models,
-    remote_servers_snapshot, scroll_controls_in_timeline_corner, session_sort, set_session_sort,
-    show_prompt_voice_input, show_provider_usage_credit_balance, show_timeline,
-    speech_playback_mode, speech_tts_format, state_loaded, stop_confirming_mission_delete,
+    remote_servers_snapshot, scroll_controls_in_timeline_corner, session_sort,
+    set_composer_voice_mode, set_session_sort, show_prompt_voice_input,
+    show_provider_usage_credit_balance, show_timeline, speech_playback_mode, speech_tts_format,
+    state_loaded, stop_confirming_mission_delete, take_saved_composer_voice_mode_change,
     timeline_mask, transcript_mode, transcript_visibility_mask, window_filter_header,
 };
 #[cfg(test)]
-pub(crate) use accessors::{set_model_favorites_only, toggle_favorite_model};
+pub(crate) use accessors::{composer_voice_mode, set_model_favorites_only, toggle_favorite_model};
 #[cfg(mobile)]
 use android_unconfirmed::sync_android_unconfirmed;
 #[cfg(all(test, not(any(target_arch = "wasm32", mobile))))]
@@ -327,6 +328,7 @@ pub(crate) struct Host {
     last_transcript: Option<[&'static str; transcript_preset::ROW_COUNT]>,
     last_timeline_mask: Option<u32>,
     last_window_filter: Option<Option<String>>,
+    last_composer_voice_mode: Option<&'static str>,
     transcript_filters: transcript_filters::Filters,
     memory_cleanup: Option<memory::cleanup::Run>,
     workspace_suspended: u8,
@@ -361,6 +363,7 @@ impl Host {
             last_transcript: None,
             last_timeline_mask: None,
             last_window_filter: None,
+            last_composer_voice_mode: None,
             transcript_filters: Default::default(),
             memory_cleanup: None,
             workspace_suspended: 0,

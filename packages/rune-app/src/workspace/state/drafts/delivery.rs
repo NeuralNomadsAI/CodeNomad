@@ -74,6 +74,7 @@ pub fn bound_with_adopt_and_checkout(
         adopt_recovered_draft(s, &backend.session);
     }
     if !same_session {
+        let voice_mode = s.composer.voice.mode;
         s.composer.voice.cancel_dictation();
         s.composer.live_voice.dismiss();
         s.composer.device.cancel();
@@ -84,6 +85,7 @@ pub fn bound_with_adopt_and_checkout(
             (composer.agent_picker, search, composer.thinking_picker)
         });
         s.composer = Default::default();
+        s.composer.voice.mode = voice_mode;
         if let Some((agent, search, thinking)) = menu {
             s.composer.agent_picker = agent;
             s.composer.agent_search = search;

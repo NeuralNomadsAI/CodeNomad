@@ -18,8 +18,36 @@ fn backend_identity(s: &State) -> Option<(String, String)> {
     Some((backend.base.clone(), backend.client_id.clone()))
 }
 
+pub(crate) fn sync_persisted_mode(s: &mut State) -> bool {
+    if s.composer.voice.is_recording()
+        || s.composer.voice.is_transcribing()
+        || s.composer.live_voice.is_open()
+    {
+        return false;
+    }
+    let Some(raw) = crate::settings::take_saved_composer_voice_mode_change(s) else {
+        return false;
+    };
+    let Some(next) = Mode::from_str(raw) else {
+        return false;
+    };
+    if s.composer.voice.mode == next {
+        return false;
+    }
+    if s.composer.voice.mode == Mode::Conversation && crate::chat::speech::is_conversation_mode(s) {
+        s.transcript_display
+            .messages
+            .speech
+            .disable_conversation_mode();
+    } else if s.composer.voice.mode == Mode::Dictation {
+        s.composer.voice.set_error(None);
+    }
+    s.composer.voice.mode = next;
+    true
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = sync_persisted_mode(s);
     let current = backend_identity(s);
     let epoch = crate::settings::voice_capabilities_change_epoch(s);
     if s.composer.voice.backend_key != current {

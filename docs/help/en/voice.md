@@ -34,7 +34,7 @@ The provider may charge for these tests.
 2. Tap it to start and tap again to stop, or hold it while you speak. `Ctrl+Shift+D` (`Cmd+Shift+D` on macOS) does the same.
 3. Check the text, then send it. Dictation does not send it for you, unless you press your send key while it is still listening.
 
-Press **Esc** to cancel. Changing conversation or leaving the window also cancels. In a browser, the microphone needs [HTTPS](mobile.md#secure-context).
+Press **Esc** to cancel. Changing conversation or leaving the window also cancels the recording, while **Dictation mode** stays selected across conversations, tabs and restarts until you turn it off. In a browser, the microphone needs [HTTPS](mobile.md#secure-context).
 
 ### Details and limits {#dictate-details}
 
@@ -85,7 +85,7 @@ Talk about the conversation you are in. Choose one in **Settings → Voice → C
 
 Then, in the conversation:
 
-1. Open **More actions** and check **Conversation mode**.
+1. Open **More actions** and check **Conversation mode**. It stays selected across conversations, tabs and restarts until you turn it off.
 2. Use the button that appears next to **More actions** to start.
 3. For a live assistant, choose **Agree and start** and allow the microphone.
 

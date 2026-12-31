@@ -38,6 +38,7 @@ pub(in crate::settings::preferences) enum Choice {
     LastCloneParent,
     LastConfigFileId,
     SessionSort,
+    ComposerVoiceMode,
 }
 
 fn env_key_eq(a: &str, b: &str) -> bool {
@@ -208,6 +209,7 @@ impl Choice {
                 patch["settings"]["newConversationPermissions"] = json!(value)
             }
             Self::SessionSort => patch["settings"]["sessionSort"] = json!(value),
+            Self::ComposerVoiceMode => patch["composerVoiceMode"] = json!(value),
             Self::TranscriptPreset => (),
             Self::TranscriptRow(row) => {
                 row.put(&mut patch["settings"], &snapshot["settings"], value, atomic)
@@ -390,6 +392,7 @@ impl Choice {
                 snapshot["settings"]["newConversationPermissions"] == value
             }
             Self::SessionSort => snapshot["settings"]["sessionSort"] == value,
+            Self::ComposerVoiceMode => snapshot["composerVoiceMode"] == value,
             Self::TranscriptPreset => transcript_preset::confirmed(
                 &transcript_preset::patch(value),
                 &snapshot["settings"],

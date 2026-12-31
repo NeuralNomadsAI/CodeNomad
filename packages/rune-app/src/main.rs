@@ -574,6 +574,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= settings::poll(s, tx)
         | settings::limit_blank(s, now, tx)
         | settings::poll_window_actions(s, tx);
+    changed |= composer::speech::sync_persisted_mode(s);
     shell::notifications::publish_icon_status(s);
     // After Settings drained the host's SideCar events, so a queued update counts.
     changed |= workspace::close_unlisted_sidecar_tabs(s, tx);

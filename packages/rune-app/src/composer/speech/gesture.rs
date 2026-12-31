@@ -179,7 +179,7 @@ pub(crate) fn shortcut_pressed(s: &mut State, event: &KeyEvent, tx: &mut Tx) {
     if reason.is_some_and(|reason| !dictation_opens_settings(reason)) {
         return;
     }
-    s.composer.voice.mode = Mode::Dictation;
+    super::set_mode(s, Mode::Dictation);
     if reason.is_some() {
         crate::settings::open_voice(s);
         return;

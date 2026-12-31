@@ -34,7 +34,7 @@ Sağlayıcı bu testler için ücret alabilir.
 2. Başlatmak için dokunun, durdurmak için yeniden dokunun ya da konuşurken basılı tutun. `Ctrl+Shift+D` (macOS'ta `Cmd+Shift+D`) aynı işi yapar.
 3. Metni kontrol edip gönderin. Dikte hâlâ dinlerken gönderme tuşunuza basmadığınız sürece metin kendiliğinden gönderilmez.
 
-İptal etmek için **Esc** tuşuna basın. Konuşma değiştirmek veya pencereden ayrılmak da iptal eder. Tarayıcıda mikrofon için [HTTPS](mobile.md#secure-context) gerekir.
+İptal etmek için **Esc** tuşuna basın. Konuşma değiştirmek veya pencereden ayrılmak da kaydı iptal eder, ancak **Dikte modu** siz kapatana kadar konuşmalar, sekmeler ve yeniden başlatmalar boyunca seçili kalır. Tarayıcıda mikrofon için [HTTPS](mobile.md#secure-context) gerekir.
 
 ### Ayrıntılar ve sınırlar {#dictate-details}
 
@@ -85,7 +85,7 @@ Bir sağlayıcı için ayrıca **Ses**, **Oynatma modu** (varsayılan **Streamin
 
 Sonra konuşmada:
 
-1. **Diğer eylemler** menüsünü açın ve **Konuşma modu** seçeneğini işaretleyin.
+1. **Diğer eylemler** menüsünü açın ve **Konuşma modu** seçeneğini işaretleyin. Siz kapatana kadar konuşmalar, sekmeler ve yeniden başlatmalar boyunca seçili kalır.
 2. Başlatmak için **Diğer eylemler** yanında beliren düğmeyi kullanın.
 3. Canlı asistan için **Kabul et ve başlat** seçeneğini seçin ve mikrofona izin verin.
 

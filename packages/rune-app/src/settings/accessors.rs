@@ -355,6 +355,27 @@ pub(crate) fn set_session_sort(s: &mut State, sort: &'static str) {
     s.settings.shared.borrow_mut().set_session_sort(sort);
 }
 
+#[cfg(test)]
+pub(crate) fn composer_voice_mode(s: &State) -> Option<&'static str> {
+    s.settings.shared.borrow().composer_voice_mode()
+}
+
+pub(crate) fn take_saved_composer_voice_mode_change(s: &mut State) -> Option<&'static str> {
+    let prefs = s.settings.shared.borrow();
+    let saved = prefs.saved_composer_voice_mode();
+    if saved == s.settings.last_composer_voice_mode {
+        return None;
+    }
+    let pending = prefs.composer_voice_mode_pending();
+    drop(prefs);
+    s.settings.last_composer_voice_mode = saved;
+    (!pending).then_some(saved).flatten()
+}
+
+pub(crate) fn set_composer_voice_mode(s: &mut State, mode: &'static str) {
+    s.settings.shared.borrow_mut().set_composer_voice_mode(mode);
+}
+
 pub(crate) fn auto_expand_active_subsessions(s: &State) -> bool {
     s.settings
         .shared
