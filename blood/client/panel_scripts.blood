@@ -1,0 +1,336 @@
+/// Panel scripts (`/api/panel-scripts`): the right-panel extensions the backend stores, their
+/// modules, the calls a running one makes and the online catalogue.
+namespace cn.client.panel_scripts
+
+pub const ZIP_BYTES: u64 = 2097152
+pub const LIST_BYTES: u64 = 524288
+pub const INSPECT_BYTES: u64 = 8192
+pub const SOURCES_BYTES: u64 = 4194304
+pub const CALL_BYTES: u64 = 12582912
+pub const FRAME_BYTES: u64 = 16777216
+pub const TIMEOUT_MS: u64 = 20000
+
+/// One live frame of `/api/panel-scripts/{id}/viewport-frame`.
+pub enum Frame {
+    /// Raw straight-alpha sRGB RGBA8, `width * height * 4` bytes.
+    Rgba { width: u32, height: u32, seq: u64, bytes: Vec<u8> },
+    /// A PNG, JPEG or WebP file.
+    Encoded { width: u32, height: u32, seq: u64, bytes: Vec<u8> },
+    Unavailable,
+}
+
+/// One package, installed or listed by the catalogue.
+@derive(Eq, Show)
+pub struct Package {
+    pub id: str,
+    pub name: str,
+    pub version: str,
+    pub author: str = "",
+    pub license: str = "",
+    pub repository: str = "",
+    pub api_version: u64 = 0,
+    pub description: str = "",
+    pub permissions: Vec<str> = [],
+    pub digest: str,
+    pub enabled: bool = false,
+    /// Set when an active OpenCode integration of this name bundles the package.
+    pub integration_id: Option<str> = .None,
+    /// The OpenCode plugin that supplied an installed package.
+    pub plugin_id: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ZipError { Invalid, Manifest, TooLarge, Conflict, Unavailable }
+
+@derive(Copy, Eq, Show)
+pub enum Installation { Complete, SeparateActivation }
+
+pub fn installation(reply: std.json.Value) -> Option<Installation> {
+    if cn.client.apis.flag_of(reply, "installed") != .Some(true) { return .None }
+    let .Some(handled) = reply.get_view("activationHandled") else { return .Some(.SeparateActivation) }
+    if handled.as_bool() == .Some(true) { .Some(.Complete) } else { .None }
+}
+
+/// Whether an inventory read is worth another try.
+pub fn transient_inventory_error(e: cn.client.Error) -> bool {
+    let status = e.status()
+    status == 0 || status >= 500 || status == 408 || status == 429
+}
+
+priv fn encode_zip(bytes: [u8]) -> str fails { ZipError } {
+    if bytes.len() > ZIP_BYTES { fail .TooLarge }
+    if bytes.is_empty() { fail .Invalid }
+    std.enc.base64_str(bytes, .Standard)
+}
+
+pub fn package(row: std.json.Value) -> Option<Package> {
+    let .Some(manifest) = row.get_view("manifest") else { return .None }
+    let .Some(id) = cn.client.apis.text_of(manifest, "id") else { return .None }
+    let .Some(name) = cn.client.apis.text_of(manifest, "name") else { return .None }
+    let .Some(version) = cn.client.apis.text_of(manifest, "version") else { return .None }
+    let .Some(digest) = cn.client.apis.text_of(row, "digest") else { return .None }
+    let .Some(listed) = manifest.get_view("permissions") else { return .None }
+    if !listed.is_array() { return .None }
+    let permissions: Vec<str> = []
+    for i in 0..listed.len() {
+        if listed.at_view(i) is .Some(x) && x.as_str() is .Some(permission) { permissions.push(permission) }
+    }
+    .Some(Package {
+        id,
+        name,
+        version,
+        author: cn.client.apis.text_of(manifest, "author") ?? "",
+        license: cn.client.apis.text_of(manifest, "license") ?? "",
+        repository: cn.client.apis.text_of(manifest, "repository") ?? "",
+        api_version: cn.client.apis.num_of(manifest, "apiVersion") ?? 0,
+        description: cn.client.apis.text_of(row, "description") ?? "",
+        permissions,
+        digest,
+        enabled: cn.client.apis.flag_of(row, "enabled") == .Some(true),
+        integration_id: cn.client.apis.text_of(row, "integrationId"),
+        plugin_id: cn.client.apis.text_of(row, "pluginId"),
+    })
+}
+
+priv fn route(rest: str) -> str { "api/panel-scripts$rest" }
+
+priv fn rows(b: cn.client.Backend, move r: cn.client.Request) -> Vec<Package> needs { cn.client.Api } fails { cn.client.Error } {
+    let body = cn.client.ask_json(b, r.max(LIST_BYTES))?
+    if !body.is_array() { fail cn.client.invalid("unexpected panel scripts response") }
+    let out: Vec<Package> = []
+    for i in 0..body.len() {
+        if body.at_view(i) is .Some(row) && package(row) is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+/// The installed packages.
+pub fn installed(b: cn.client.Backend) -> Vec<Package> needs { cn.client.Api } fails { cn.client.Error } {
+    rows(b, cn.client.get(route("")).timeout(TIMEOUT_MS))?
+}
+
+/// The packages the online catalogue lists.
+pub fn catalog(b: cn.client.Backend) -> Vec<Package> needs { cn.client.Api } fails { cn.client.Error } {
+    rows(b, cn.client.get(route("/catalog")).timeout(TIMEOUT_MS))?
+}
+
+/// The panels bundled by active OpenCode integrations in this workspace.
+pub fn integrations(b: cn.client.Backend) -> Vec<Package> needs { cn.client.Api } fails { cn.client.Error } {
+    if b.workspace.is_empty() { return [] }
+    rows(b, cn.client.get(route("/integrations")).query("instanceId", b.workspace).timeout(15000))?
+}
+
+priv fn str_value(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+priv fn optional_value(text: Option<str>) -> std.json.Value {
+    if text is .Some(t) { str_value(t) } else { .Null }
+}
+
+priv fn manifest_of(p: Package) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", str_value(p.id))
+    out.push("name", str_value(p.name))
+    out.push("version", str_value(p.version))
+    out.push("author", str_value(p.author))
+    out.push("license", str_value(p.license))
+    out.push("repository", str_value(p.repository))
+    out.push("apiVersion", std.json.Value.from_u64(p.api_version))
+    let permissions: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for permission in p.permissions { permissions.push(str_value(permission)) }
+    out.push("permissions", .List { items: permissions })
+    out.finish()
+}
+
+/// The end of a reviewed installation's body: what was installed at review, and the consent.
+priv fn reviewed_body(mut body: std.json.ObjectBuilder, installed: Option<str>) {
+    body.push("installed", optional_value(installed))
+    body.push("acknowledged", .Bool { value: true })
+}
+
+priv fn install_reviewed(
+    b: cn.client.Backend,
+    path: str,
+    body: str,
+    timeout: u64,
+) -> Installation needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.post(route(path)).query("enableByDefault", "true").json(body).timeout(timeout).max(INSPECT_BYTES)
+    let .Some(done) = installation(cn.client.ask_json(b, r)?) else {
+        fail cn.client.invalid("unexpected panel installation reply")
+    }
+    done
+}
+
+/// Installs an explicitly reviewed panel bundled by an active OpenCode integration.
+pub fn install_integration(
+    b: cn.client.Backend,
+    integration_id: str,
+    p: Package,
+    installed: Option<str>,
+) -> Installation needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("instanceId", str_value(b.workspace))
+    body.push("integrationId", str_value(integration_id))
+    body.push("id", str_value(p.id))
+    body.push("digest", str_value(p.digest))
+    body.push("manifest", manifest_of(p))
+    reviewed_body(mut body, installed)
+    install_reviewed(b, "/integrations/install", body.finish().encode(), 30000)?
+}
+
+/// Installs the catalogue's package, the user having read its manifest over `installed`, the
+/// digest installed then. The backend refuses another manifest or a changed installation.
+pub fn install(b: cn.client.Backend, p: Package, installed: Option<str>) -> Installation needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("id", str_value(p.id))
+    body.push("digest", str_value(p.digest))
+    body.push("manifest", manifest_of(p))
+    reviewed_body(mut body, installed)
+    install_reviewed(b, "/catalog/install", body.finish().encode(), 40000)?
+}
+
+priv fn zip_reply(b: cn.client.Backend, move r: cn.client.Request) -> std.json.Value needs { cn.client.Api } fails { ZipError } {
+    let .Ok(reply) = try cn.client.Api.send(b, r.timeout(TIMEOUT_MS).max(INSPECT_BYTES)) else { fail .Unavailable }
+    match reply.status {
+        200 => {
+            let .Ok(body) = try reply.json() else { fail .Unavailable }
+            body
+        }
+        400 => {
+            let .Ok(body) = try reply.json() else { fail .Invalid }
+            if cn.client.apis.text_of(body, "error") == .Some("panel-extension-manifest") { fail .Manifest }
+            fail .Invalid
+        }
+        409 => fail .Conflict,
+        413 => fail .TooLarge,
+        _ => fail .Unavailable,
+    }
+}
+
+/// Validates a local ZIP and answers its manifest and byte digest for review.
+pub fn inspect_zip(b: cn.client.Backend, bytes: [u8]) -> Package needs { cn.client.Api } fails { ZipError } {
+    let body = std.json.object()
+    body.push("archiveBase64", .Str { value: encode_zip(bytes)? })
+    let reply = zip_reply(b, cn.client.post(route("/inspect")).json(body.finish().encode()))?
+    let .Some(p) = package(reply) else { fail .Unavailable }
+    p
+}
+
+/// Installs the exact reviewed ZIP, comparing the package installed at the time of review.
+pub fn install_zip(
+    b: cn.client.Backend,
+    bytes: [u8],
+    reviewed: Package,
+    installed: Option<str>,
+) -> Installation needs { cn.client.Api } fails { ZipError } {
+    let body = std.json.object()
+    body.push("archiveBase64", .Str { value: encode_zip(bytes)? })
+    body.push("digest", str_value(reviewed.digest))
+    reviewed_body(mut body, installed)
+    let r = cn.client.post(route("")).query("enableByDefault", "true").json(body.finish().encode())
+    let .Some(done) = installation(zip_reply(b, move r)?) else { fail .Unavailable }
+    done
+}
+
+/// Enables or disables the installed package, or removes it with `.None`.
+pub fn change(b: cn.client.Backend, id: str, digest: str, enabled: Option<bool>) needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("digest", str_value(digest))
+    let path = route("/${cn.client.seg(id)}")
+    let r = cn.client.delete(path)
+    if enabled is .Some(on) {
+        body.push("enabled", .Bool { value: on })
+        r = cn.client.patch(path)
+    }
+    let _ = cn.client.ask(b, r.json(body.finish().encode()).timeout(TIMEOUT_MS))?
+}
+
+/// An enabled package's modules as `(file name, text)`.
+pub fn sources(b: cn.client.Backend, id: str, digest: str) -> Vec<(str, str)> needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get(route("/${cn.client.seg(id)}/sources")).query("digest", digest)
+        .timeout(TIMEOUT_MS).max(SOURCES_BYTES)
+    let body = cn.client.ask_json(b, r)?
+    let .Some(files) = body.get_view("files") else { fail cn.client.invalid("unexpected panel script sources") }
+    let .Object { keys, values } = files else { fail cn.client.invalid("unexpected panel script sources") }
+    let out: Vec<(str, str)> = []
+    for i in 0..keys.len() {
+        if values[i].as_str() is .Some(text) { out.push((keys[i].clone(), text)) }
+    }
+    out
+}
+
+/// One method of a running package, answered by the backend under the package's permissions.
+pub fn call(
+    b: cn.client.Backend,
+    id: str,
+    digest: str,
+    method: str,
+    session: Option<str>,
+    input: std.json.Value,
+) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("instanceId", str_value(b.workspace))
+    body.push("digest", str_value(digest))
+    body.push("method", str_value(method))
+    body.push("input", input.clone())
+    if session is .Some(s) { body.push("sessionID", str_value(s)) }
+    let r = cn.client.post(route("/${cn.client.seg(id)}/call")).json(body.finish().encode())
+        .timeout(TIMEOUT_MS).max(CALL_BYTES)
+    cn.client.ask_json(b, r)?
+}
+
+/// Commits the worktree plan accepted in the native window.
+pub fn confirm_worktree(
+    b: cn.client.Backend,
+    id: str,
+    digest: str,
+    session: str,
+    target: std.json.Value,
+    plan: std.json.Value,
+) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("instanceId", str_value(b.workspace))
+    body.push("digest", str_value(digest))
+    body.push("sessionId", str_value(session))
+    body.push("target", target.clone())
+    body.push("plan", plan.clone())
+    let r = cn.client.post(route("/${cn.client.seg(id)}/worktree")).json(body.finish().encode())
+        .timeout(180000).max(CALL_BYTES)
+    cn.client.ask_json(b, r)?
+}
+
+priv fn header_number(reply: cn.client.Reply, name: str) -> u64 {
+    let .Some(text) = reply.headers.get(name) else { return 0 }
+    std.num.parse_u64(text) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+/// The next viewport frame, in binary.
+pub fn viewport_frame(
+    b: cn.client.Backend,
+    id: str,
+    digest: str,
+    session: Option<str>,
+    input: std.json.Value,
+    prefer_rgba: bool,
+) -> Frame needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("instanceId", str_value(b.workspace))
+    body.push("digest", str_value(digest))
+    body.push("input", input.clone())
+    body.push("preferRgba", .Bool { value: prefer_rgba })
+    if session is .Some(s) { body.push("sessionID", str_value(s)) }
+    let r = cn.client.post(route("/${cn.client.seg(id)}/viewport-frame")).json(body.finish().encode())
+        .timeout(TIMEOUT_MS).max(FRAME_BYTES)
+    let reply = cn.client.Api.send(b, r)?
+    if reply.status == 204 { return .Unavailable }
+    let reply = reply.ok()?
+    let rgba = reply.headers.get("x-frame-format") == .Some("rgba8")
+    let width = header_number(reply, "x-frame-width").to_u32()
+    let height = header_number(reply, "x-frame-height").to_u32()
+    let seq = header_number(reply, "x-frame-seq")
+    let cn.client.Reply { body: bytes, .. } = move reply
+    if rgba && width > 0 && height > 0 { return .Rgba { width, height, seq, bytes } }
+    if bytes.is_empty() { .Unavailable } else { .Encoded { width, height, seq, bytes } }
+}

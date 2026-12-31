@@ -1,0 +1,40 @@
+namespace cn.client.panel_scripts
+
+// A fixture that is not JSON traps, so that it cannot pass for a refusal.
+fn value(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+test "a listed row reads as a package, and an incomplete one does not" {
+    let row = value(r#"{"manifest":{"id":"neuralnomads.design","name":"Design","version":"2.0.0","author":"NeuralNomadsAI",
+        "permissions":["session.context","session.images.read"]},"digest":"ab","enabled":true,"description":"A light table"}"#)
+    let design = package(row)
+    assert design.is_some()
+    if design is .Some(p) { assert p.id == "neuralnomads.design" && p.enabled && p.permissions.len() == 2 }
+    assert package(value(r#"{"manifest":{"id":"x"}}"#)) == .None
+    assert installation(value(r#"{"installed":true,"activationHandled":true}"#)) == .Some(.Complete)
+    assert installation(value(r#"{"installed":true}"#)) == .Some(.SeparateActivation)
+    assert installation(value(r#"{"installed":true,"activationHandled":false}"#)) == .None
+    assert installation(value(r#"{"installed":false}"#)) == .None
+}
+
+test "a ZIP refusal says why, and frames are read in binary" {
+    let h = http.ClientHeaders.new()
+    h.set("x-frame-format", "rgba8")?
+    h.set("x-frame-width", "1")?
+    h.set("x-frame-height", "1")?
+    h.set("x-frame-seq", "7")?
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/panel-scripts/inspect"), 400, r#"{"error":"panel-extension-manifest"}"#))
+        .with_route(http.StubRoute.ok(.Post, .Exact("/api/panel-scripts/p/viewport-frame"), 200, move h, b"rgba"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert try { inspect_zip(b, b"PK")? } is .Err(.Manifest)
+        assert try { inspect_zip(b, b"")? } is .Err(.Invalid)
+        assert http.ClientStubCtrl.request_count() == 1
+        let frame = viewport_frame(b, "p", "d", .None, .Null, true)?
+        assert frame is .Rgba { width: 1, height: 1, seq: 7, .. }
+    }
+}
