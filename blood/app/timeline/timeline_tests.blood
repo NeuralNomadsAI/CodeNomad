@@ -79,6 +79,29 @@ test "an index is taken page by page, and refused when its rows do not match its
     }
 }
 
+test "the server gets the reads it serves, stamped as it stamps them" {
+    let session = "{\"data\":{\"id\":\"s1\",\"projectID\":\"p1\",\"location\":{\"directory\":\"/d\"},\"revert\":{\"messageID\":\"msg_2\",\"a\":1}}}"
+    // SHA-256 of `["s1","p1","/d",{"a":1,"messageID":"msg_2"}]`, computed outside the code under test.
+    assert cn.app.timeline.placement_stamp(prefs(session).get("data") ?? .Null) == "2d462eff371632429c8e194727d9c9f60f7467450fe525bbb89322e656539284"
+    let digest = "a".repeat(64)
+    let outline = "{\"status\":\"outline\",\"total\":1,\"entries\":[${row("msg_a", 1)}],\"checkpoints\":[{\"after\":-1,\"through\":1,\"digest\":\"$digest\",\"changed\":true}]}"
+    let page = "{\"status\":\"page\",\"hits\":[{\"sessionID\":\"s1\",\"messageID\":\"msg_a\",\"role\":\"user\",\"partIndex\":0,\"kind\":\"text\",\"excerpt\":\"needle\"}],\"scanned\":1,\"skipped\":0,\"cursor\":null}"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/workspaces/ws1/instance/api/session/s1"), 200, session))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/outline"), 200, outline))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/outlinePreview"), 200, "{\"status\":\"previews\",\"entries\":[{\"id\":\"msg_a\",\"text\":\"hi\",\"tools\":\"\"}]}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/workspaces/ws1/session-history/query"), 200, page))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("ws1")
+        assert cn.app.timeline.read_outline(b, "s1", .None)?.entries.len() == 1
+        assert cn.app.timeline.read_excerpts(b, "s1", ["msg_a"])?.len() == 1
+        assert cn.app.timeline.search(b, "s1", " needle ", false, false, .None)?.hits.len() == 1
+        let sent = http.ClientStubCtrl.requests()
+        // Session, outline, session again: an unattested page is checked by a second read.
+        assert sent.len() == 5 && sent[1].headers.get("x-codenomad-history-placement") == .Some("1")
+    }
+}
+
 priv fn loaded(move entries: Vec<cn.app.timeline.Entry>) -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     let tab = r.tab().project.tab
