@@ -15,6 +15,17 @@ gesture or lost view authority cancels the old request. Missing targets offer
 retry; hidden targets report the message-content filter. Search shares the
 anchor path and centers its selected match.
 
+`packages/rune-app/src/timeline/rail.rs` projects source markers onto the
+fixed-geometry rail (`kept: Option<Vec<usize>>`) without moving markers on
+scroll or adding temporary rows. Core markers (`User`, `Assistant`,
+`Compaction`) and pending tools always stay; a collapsed tool group keeps its
+head marker when any folded member is enabled on the timeline. When the
+active marker is filtered off the rail, highlight, preview `"Current"`
+description, and auto-reveal fall back to a visible marker in the same
+message, or the nearest earlier visible marker. `timeline/search/markers.rs`
+keys `MarkerIndex` on `rail_version()` and scans visible rail markers so
+`MARK_FALLBACK` follows filter changes.
+
 `packages/rune-app/src/chat/reader/` owns historical and live windows.
 Historical windows keep their reading anchor while live work continues.
 Paging or jumping into older history preserves the composer's selected model
@@ -400,7 +411,9 @@ visible fixed-height bands of 64 markers through `crates/rune-theme-codenomad/sr
 previews and transcript measurements leave its extent unchanged.
 
 A click holds the active marker until a transcript gesture. Otherwise the
-reading line selects from drawn blocks. Manual rail browsing suspends
+reading line selects the last drawn block above the composer while at the live
+bottom of the conversation, and the first drawn block near the top when
+scrolled earlier or detached. Manual rail browsing suspends
 automatic reveals until a transcript gesture. A conversation narrower than
 420 layout units hides the rail. The saved timeline preference governs
 visibility on wider conversations; the optional scroll corner

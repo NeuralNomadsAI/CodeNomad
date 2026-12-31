@@ -41,13 +41,14 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let aligned = apply_alignment(s, tx);
-    let rail_mounted = demanded(s) && !s.transcript_display.timeline.markers.is_empty();
+    let rail_mounted = demanded(s) && s.transcript_display.timeline.has_rail();
     if !rail_mounted {
         owner(s).jump.reading_line_due = None;
         return moved || halted || aligned;
     }
     let bounds = s.tool_diff_preferences.history_bounds.get();
     let now = tx.clock();
+    let follow_bottom = super::super::view::following_bottom(s);
     let t = owner(s);
     let active_scroll = transcript_moved
         && matches!(
@@ -70,7 +71,11 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         false
     } else {
         t.jump.reading_line_due = None;
-        let next = t.reading_line.first(bounds);
+        let next = if follow_bottom {
+            t.reading_line.last(bounds)
+        } else {
+            t.reading_line.first(bounds)
+        };
         if next != t.jump.requested_active || t.jump.active_version != Some(t.version) {
             t.jump.requested_active = next;
             t.jump.active_version = Some(t.version);
@@ -81,7 +86,8 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 .and_then(|id| filters::visible_id(t, id));
             let changed = t.jump.active != marker;
             t.jump.active = marker;
-            changed
+            let highlight_changed = t.sync_highlight();
+            changed || highlight_changed
         } else {
             false
         }
@@ -90,7 +96,7 @@ pub(in crate::timeline) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn poll_reveal(s: &mut State, tx: &mut Tx, commit_pending: bool) {
-    let rail_mounted = demanded(s) && !s.transcript_display.timeline.markers.is_empty();
+    let rail_mounted = demanded(s) && s.transcript_display.timeline.has_rail();
     if !rail_mounted || s.transcript_display.timeline.jump.browse {
         return;
     }
@@ -136,28 +142,9 @@ const RAIL_GLIDE_WATCHDOG: std::time::Duration = std::time::Duration::from_milli
 pub(in crate::timeline) fn reveal_active(s: &mut State, tx: &mut Tx, input_waiting: bool) -> bool {
     let t = owner(s);
     let at = t.scroll.get().at;
-    let index = match t.jump.active.as_deref() {
-        None => {
-            t.jump.active_index = None;
-            halt_obsolete_glide(t, at, tx);
-            return false;
-        }
-        Some(active) => {
-            let cached = t
-                .jump
-                .active_index
-                .filter(|&(version, idx)| {
-                    version == t.version && t.markers.get(idx).is_some_and(|m| m.id == active)
-                })
-                .map(|(_, idx)| idx);
-            let Some(idx) = cached.or_else(|| t.markers.iter().position(|m| m.id == active)) else {
-                t.jump.active_index = None;
-                halt_obsolete_glide(t, at, tx);
-                return false;
-            };
-            t.jump.active_index = Some((t.version, idx));
-            idx
-        }
+    let Some(index) = t.highlighted_rail_index() else {
+        halt_obsolete_glide(t, at, tx);
+        return false;
     };
     let Some(target) = rune_theme_codenomad::timeline::reveal_target(index, at) else {
         halt_obsolete_glide(t, at, tx);

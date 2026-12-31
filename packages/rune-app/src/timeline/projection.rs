@@ -22,7 +22,10 @@ pub(super) fn reproject(s: &mut State) -> bool {
                     {
                         let id = Marker::from(b.marker).id;
                         if let Some(head) = heads.get(group) {
-                            folded_tools.insert(id, head.clone());
+                            let tool_key = crate::settings::TranscriptRow::tool_key(
+                                b.marker.tool_name.unwrap_or_default(),
+                            );
+                            folded_tools.insert(id, (head.clone(), tool_key));
                             return None;
                         }
                         heads.insert(group, id);
@@ -102,7 +105,10 @@ pub(super) fn reproject(s: &mut State) -> bool {
                 t.markers = markers;
                 t.folded = folded;
                 t.version = t.version.wrapping_add(1);
-                filters::reselect(s);
+                t.rail.reset_kept();
+                filters::reselect_active(t);
+                let mask = crate::settings::timeline_mask(s);
+                owner(s).sync_rail(mask);
                 changed = true;
             }
             changed
@@ -127,7 +133,10 @@ pub(super) fn reproject(s: &mut State) -> bool {
                 t.markers = markers;
                 t.folded = folded;
                 t.version = t.version.wrapping_add(1);
-                filters::reselect(s);
+                t.rail.reset_kept();
+                filters::reselect_active(t);
+                let mask = crate::settings::timeline_mask(s);
+                owner(s).sync_rail(mask);
                 changed = true;
             }
             changed

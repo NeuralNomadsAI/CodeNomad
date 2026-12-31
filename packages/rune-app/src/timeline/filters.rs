@@ -368,6 +368,11 @@ mod tests {
 
 pub(super) fn reselect(s: &mut State) {
     let t = owner(s);
+    reselect_active(t);
+    t.sync_highlight();
+}
+
+pub(super) fn reselect_active(t: &mut super::Timeline) {
     t.jump.active_version = Some(t.version);
     t.jump.active = t
         .jump
@@ -377,7 +382,12 @@ pub(super) fn reselect(s: &mut State) {
 }
 
 pub(super) fn visible_id(t: &super::Timeline, active: &str) -> Option<String> {
-    if let Some(first) = t.folded_tools.get(active).or_else(|| t.folded.get(active)) {
+    if let Some(first) = t
+        .folded_tools
+        .get(active)
+        .map(|(head, _)| head)
+        .or_else(|| t.folded.get(active))
+    {
         return Some(first.clone());
     }
     if t.markers.iter().any(|marker| marker.id == active) {

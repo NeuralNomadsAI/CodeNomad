@@ -275,6 +275,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         s.settings.last_transcript = transcript;
         s.revision += 1;
     }
+    let timeline_mask = Some(shared.timeline_mask());
+    let timeline_changed = s.settings.last_timeline_mask != timeline_mask;
+    if timeline_changed {
+        s.settings.last_timeline_mask = timeline_mask;
+    }
     let window_filter = window_filter_from_shared(&shared);
     let window_filter_changed = s
         .settings
@@ -470,6 +475,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | pictures_unbound
         | filters_changed
         | transcript_changed
+        | timeline_changed
         | diff_changed
         | display_changed
         | fonts_changed
