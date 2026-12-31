@@ -88,11 +88,12 @@ pub fn sidecar_url_allowed(raw: &str, allowed_origin: &str, allowed_prefix: &str
     if !is_allowed_navigation_url(raw) {
         return false;
     }
-    let origin = extract_origin(raw).map(|origin| match origin.strip_prefix("http://localhost:") {
+    // Both sides: a view rebuilt after such a redirect starts from `localhost`.
+    let same_host = |origin: &str| match origin.strip_prefix("http://localhost:") {
         Some(port) if allowed_prefix.is_empty() => format!("http://127.0.0.1:{port}"),
-        _ => origin,
-    });
-    if origin.as_deref() != Some(allowed_origin) {
+        _ => origin.to_owned(),
+    };
+    if extract_origin(raw).map(|origin| same_host(&origin)) != Some(same_host(allowed_origin)) {
         return false;
     }
     let Some((_, rest)) = raw.trim().split_once("://") else {
@@ -322,6 +323,11 @@ mod tests {
         assert!(direct("http://localhost:4000/"));
         assert!(!direct("http://127.0.0.1:9898/"));
         assert!(!direct("http://localhost:9898/"));
+        assert!(sidecar_url_allowed(
+            "http://localhost:4000/",
+            "http://localhost:4000",
+            ""
+        ));
         assert!(!sidecar_url_allowed(
             "http://evil.example/sidecars/docs/",
             "http://127.0.0.1:9898",
