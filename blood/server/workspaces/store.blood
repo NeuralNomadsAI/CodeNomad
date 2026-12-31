@@ -1,0 +1,261 @@
+// `workspaces.rs` and `app::Inventory`: the open workspaces, their creation claims and the
+// events each change emits. One per server, held behind a lock; the holder drains `events`.
+namespace cn.server.workspaces
+
+pub const MAX_OPEN: u64 = 128
+pub const MAX_PENDING: u64 = 16
+const EARLY_KEPT: u64 = 1024
+const EARLY_MS: u64 = 30_000
+
+pub struct Workspace {
+    pub id: str
+    pub request_id: Option<str>
+    pub path: str
+    pub name: Option<str>
+    pub status: str
+    pub binary: str
+    pub created_at: str
+    pub updated_at: str
+    pub location: std.json.Value
+    pub temporary: bool
+}
+
+pub struct Refused {
+    pub message: str
+}
+
+priv fn refused(message: str) -> Refused { Refused { message: message.clone() } }
+
+/// What a creation asks to register, once its folder is authorized and located by OpenCode.
+pub struct Opening {
+    pub id: str
+    pub path: str
+    pub name: Option<str> = Option.None
+    pub request_id: Option<str> = Option.None
+    pub binary: str
+    pub location: std.json.Value
+    pub temporary: bool = false
+}
+
+priv struct Early {
+    key: str
+    until: u64
+}
+
+pub struct Store {
+    pub workspaces: Vec<Workspace>
+    /// Claimed request IDs; `true` once cancelled, which the creation reads before registering.
+    priv pending: Map<str, bool>
+    /// Workspace ID to the request ID its creator released.
+    priv released: Map<str, str>
+    priv early: Vec<Early>
+    pub events: Vec<std.json.Value>
+}
+
+pub fn Store.new() -> Store { Store { workspaces: [], pending: Map.new(), released: Map.new(), early: [], events: [] } }
+
+pub fn request_id_valid(key: str) -> bool {
+    if key.is_empty() { return false }
+    let n: u64 = 0
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if b < 0x80 || b >= 0xC0 { n += 1 }
+    }
+    n <= 128
+}
+
+/// JavaScript `String.prototype.trim`.
+pub fn js_trim(text: str) -> str {
+    let start: u64 = 0
+    let end: u64 = 0
+    let at: u64 = 0
+    let any = false
+    for c in text.chars() {
+        let u: u32 = c
+        let next = at + if u < 0x80 { 1 } else if u < 0x800 { 2 } else if u < 0x10000 { 3 } else { 4 }
+        if !js_space(u) {
+            if !any { start = at }
+            any = true
+            end = next
+        }
+        at = next
+    }
+    if any { text[start..end].clone() } else { "".clone() }
+}
+
+priv fn js_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+/// `Date.prototype.toISOString`.
+pub fn iso_millis(t: std.time.Timestamp) -> str {
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: t.ns - t.ns % 1_000_000 })
+    let body = text[..text.len() - 1].clone()
+    let dot = body.find(".") catch {
+        _ => {
+            body.push(".")
+            body.len() - 1
+        }
+    }
+    while body.len() < dot + 4 { body.push("0") }
+    body.push("Z")
+    body
+}
+
+/// Claims a request ID for a creation under way; pair with `finish`.
+pub fn Store.claim(mut s: Store, key: str, now_ms: u64) fails { Refused } {
+    if s.early.any({ e => e.key == key && e.until > now_ms }) {
+        fail refused("Workspace creation request $key was cancelled")
+    }
+    s.early.retain { e => e.key != key }
+    if s.pending.contains(key) || s.released_by(key) || s.workspaces.any({ w => holds(w, key) }) {
+        fail refused("Workspace creation request $key is already in use")
+    }
+    if s.pending.len() >= MAX_PENDING { fail refused("Too many workspace creations are already in progress") }
+    s.pending.insert(key.clone(), false)
+}
+
+pub fn Store.finish(mut s: Store, key: str) {
+    let _ = s.pending.shift_remove(key)
+}
+
+pub fn Store.cancelled(s: Store, key: str) -> bool { s.pending.lookup(key) ?? false }
+
+priv fn holds(w: Workspace, key: str) -> bool {
+    match w.request_id {
+        .Some(id) => id == key,
+        .None => false,
+    }
+}
+
+priv fn Store.released_by(s: Store, key: str) -> bool {
+    for id in s.released.keys_view() {
+        if s.released.lookup(id) == .Some(key.clone()) { return true }
+    }
+    false
+}
+
+pub fn Store.index(s: Store, id: str) -> Option<u64> {
+    for i in 0..s.workspaces.len() {
+        if s.workspaces[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// The caller holds the folder's deletion-fence check in the same critical section.
+pub fn Store.register(mut s: Store, move opening: Opening, at: str) fails { Refused } {
+    if s.workspaces.len() >= MAX_OPEN { fail refused("Too many open workspaces") }
+    if opening.request_id is .Some(key) {
+        if s.cancelled(key) { fail refused("Workspace creation request $key was cancelled") }
+    }
+    let Opening { id, path, name, request_id, binary, location, temporary } = opening
+    let workspace = Workspace {
+        id,
+        request_id,
+        path,
+        name,
+        status: "starting".clone(),
+        binary,
+        created_at: at.clone(),
+        updated_at: at.clone(),
+        location,
+        temporary,
+    }
+    s.emit_workspace("workspace.created", workspace)
+    workspace.status = "ready".clone()
+    s.emit_workspace("workspace.started", workspace)
+    s.workspaces.push(move workspace)
+}
+
+/// The record as the client reads it.
+pub fn wire(w: Workspace) -> std.json.Value {
+    let out = std.json.Value.parse("{}") ?? .Null
+    put(mut out, "id", cn.server.settings.jstr(w.id))
+    if w.request_id is .Some(key) { put(mut out, "requestId", cn.server.settings.jstr(key)) }
+    put(mut out, "path", cn.server.settings.jstr(w.path))
+    if w.name is .Some(name) { put(mut out, "name", cn.server.settings.jstr(name)) }
+    put(mut out, "status", cn.server.settings.jstr(w.status))
+    put(mut out, "proxyPath", cn.server.settings.jstr("/workspaces/${w.id}/instance"))
+    put(mut out, "binaryId", cn.server.settings.jstr(w.binary))
+    let label = std.path.file_name_in(std.path.host_flavor(), w.binary) catch { _ => "".clone() }
+    put(mut out, "binaryLabel", cn.server.settings.jstr(label))
+    put(mut out, "createdAt", cn.server.settings.jstr(w.created_at))
+    put(mut out, "updatedAt", cn.server.settings.jstr(w.updated_at))
+    put(mut out, "location", w.location.clone())
+    if w.temporary { put(mut out, "temporary", cn.server.settings.jbool(true)) }
+    out
+}
+
+priv fn put(mut o: std.json.Value, key: str, move value: std.json.Value) { cn.server.settings.put(mut o, key, value) }
+
+priv fn event(kind: str) -> std.json.Value {
+    let out = std.json.Value.parse("{}") ?? .Null
+    put(mut out, "type", cn.server.settings.jstr(kind))
+    out
+}
+
+priv fn Store.emit_workspace(mut s: Store, kind: str, w: Workspace) {
+    let out = event(kind)
+    put(mut out, "workspace", wire(w))
+    s.events.push(move out)
+}
+
+/// Closes the tab. `temporary_retained`: its temporary folder stays registered.
+pub fn Store.remove(mut s: Store, index: u64, temporary_retained: bool) {
+    let workspace = s.workspaces.remove(index) catch { _ => return }
+    let _ = s.released.shift_remove(workspace.id)
+    let stopped = event("workspace.stopped")
+    put(mut stopped, "workspaceId", cn.server.settings.jstr(workspace.id))
+    put(mut stopped, "reason", cn.server.settings.jstr("deleted"))
+    if temporary_retained { put(mut stopped, "temporaryRetained", cn.server.settings.jbool(true)) }
+    s.events.push(move stopped)
+}
+
+/// `DELETE /api/workspaces/{id}`.
+pub fn Store.close(mut s: Store, id: str) {
+    if s.index(id) is .Some(at) {
+        s.remove(at, true)
+    }
+}
+
+/// Cancels a pending creation and closes what it already opened. A departing client's keepalive
+/// can arrive before its creation request: that one is refused for 30 seconds.
+pub fn Store.cancel(mut s: Store, key: str, now_ms: u64) {
+    if s.pending.contains(key) {
+        s.pending.insert(key.clone(), true)
+    } else if !s.released_by(key) && !s.workspaces.any({ w => holds(w, key) }) {
+        s.early.retain { e => e.key != key }
+        s.early.push(Early { key: key.clone(), until: now_ms + EARLY_MS })
+        if s.early.len() > EARLY_KEPT {
+            let _ = try s.early.remove(0)
+        }
+    }
+    for i in 0..s.workspaces.len() {
+        if holds(s.workspaces[i], key) {
+            s.remove(i, true)
+            break
+        }
+    }
+}
+
+/// The creator stops claiming `key`; repeating it is accepted.
+pub fn Store.release(mut s: Store, id: str, key: str) -> bool {
+    if s.released.lookup(id) == .Some(key.clone()) { return true }
+    let .Some(at) = s.index(id) else { return false }
+    if !holds(s.workspaces[at], key) { return false }
+    s.workspaces[at].request_id = .None
+    s.released.insert(id.clone(), key.clone())
+    true
+}
+
+/// The folder a creation may open: canonical, in scope, a directory. `input` is relative to
+/// `root`; `--unrestricted-root` admits any local drive folder or Windows share.
+pub fn authorize_dir(root: str, scope: str, unrestricted: bool, input: str) -> Option<str>
+    needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let flavor = std.path.host_flavor()
+    let candidate = if std.path.is_abs_in(flavor, input) { input.clone() } else { std.path.join_in(flavor, root, input) }
+    if unrestricted { candidate = std.path.normalize_in(flavor, candidate) }
+    let .Some(resolved) = cn.server.fs_util.resolve_workspace_dir(scope, candidate) else { return .None }
+    if cn.server.fs_util.is_dir(resolved) { .Some(resolved.clone()) } else { .None }
+}

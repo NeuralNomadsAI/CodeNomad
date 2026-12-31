@@ -1,0 +1,112 @@
+namespace cn.server.workspaces
+
+priv fn opening(id: str, move request_id: Option<str>) -> Opening {
+    Opening {
+        id: id.clone(),
+        path: "/repo".clone(),
+        request_id,
+        binary: "/bin/opencode".clone(),
+        location: .Null,
+    }
+}
+
+priv fn refusal_of(mut s: Store, key: str, now: u64) -> str {
+    try { s.claim(key, now)? } catch { Refused { message } => return message }
+    "claimed".clone()
+}
+
+priv fn registered(mut s: Store, move o: Opening) -> str {
+    try { s.register(move o, "2026-01-01T00:00:00.000Z")? } catch { Refused { message } => return message }
+    "registered".clone()
+}
+
+test "claims are trimmed as JavaScript and bounded to 128 characters" {
+    std.test.assert_eq("bom", js_trim("\u{feff} request \u{feff}"), "request")
+    std.test.assert_eq("nel stays", js_trim("\u{85}r\u{85}"), "\u{85}r\u{85}")
+    std.test.assert_eq("blank", js_trim("\u{feff} \t\u{feff}"), "")
+    assert request_id_valid("x".repeat(128)) && !request_id_valid("x".repeat(129))
+    assert request_id_valid("é".repeat(128)) && !request_id_valid("é".repeat(129))
+    assert !request_id_valid("")
+}
+
+test "a claimed request is exclusive, cancellable and refused after an early cancel" {
+    let s = Store.new()
+    std.test.assert_eq("first", refusal_of(mut s, "a", 0), "claimed")
+    std.test.assert_eq("twice", refusal_of(mut s, "a", 0), "Workspace creation request a is already in use")
+    s.cancel("a", 0)
+    assert s.cancelled("a")
+    std.test.assert_eq("register", registered(mut s, opening("1", .Some("a"))), "Workspace creation request a was cancelled")
+    s.finish("a")
+    s.cancel("early", 1000)
+    std.test.assert_eq("early", refusal_of(mut s, "early", 30_999), "Workspace creation request early was cancelled")
+    std.test.assert_eq("expired", refusal_of(mut s, "early", 31_000), "claimed")
+    for i in 0..MAX_PENDING - 1 { std.test.assert_eq("fill", refusal_of(mut s, "k$i", 0), "claimed") }
+    std.test.assert_eq("full", refusal_of(mut s, "z", 0), "Too many workspace creations are already in progress")
+}
+
+test "opening emits both states, releasing drops the claim, closing keeps the folder" {
+    let s = Store.new()
+    std.test.assert_eq("claim", refusal_of(mut s, "r", 0), "claimed")
+    std.test.assert_eq("register", registered(mut s, opening("1", .Some("r"))), "registered")
+    s.finish("r")
+    std.test.assert_eq("events", s.events.len(), 2)
+    std.test.assert_eq(
+        "wire",
+        s.events[1].encode(),
+        "{\"type\":\"workspace.started\",\"workspace\":{\"id\":\"1\",\"requestId\":\"r\",\"path\":\"/repo\",\"status\":\"ready\",\"proxyPath\":\"/workspaces/1/instance\",\"binaryId\":\"/bin/opencode\",\"binaryLabel\":\"opencode\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"location\":null}}",
+    )
+    assert s.release("1", "r") && s.release("1", "r")
+    assert !s.release("1", "other") && !s.release("2", "r")
+    assert s.workspaces[0].request_id.is_none()
+    std.test.assert_eq("released", refusal_of(mut s, "r", 0), "Workspace creation request r is already in use")
+    s.close("1")
+    assert s.workspaces.is_empty()
+    std.test.assert_eq(
+        "stopped",
+        s.events[2].encode(),
+        "{\"type\":\"workspace.stopped\",\"workspaceId\":\"1\",\"reason\":\"deleted\",\"temporaryRetained\":true}",
+    )
+}
+
+test "cancelling an opened creation closes its tab" {
+    let s = Store.new()
+    std.test.assert_eq("register", registered(mut s, opening("1", .Some("r"))), "registered")
+    s.cancel("r", 0)
+    assert s.workspaces.is_empty()
+}
+
+test "timestamps have exactly three fraction digits" {
+    for (ns, want) in [
+        (0i64, "1970-01-01T00:00:00.000Z"),
+        (1_700_000_000_123_987_654, "2023-11-14T22:13:20.123Z"),
+        (1_700_000_000_100_000_000, "2023-11-14T22:13:20.100Z"),
+    ] {
+        std.test.assert_eq("iso", iso_millis(std.time.Timestamp { ns }), want)
+    }
+}
+
+test "a folder opens by its canonical path, never through a link out of scope" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let t = std.r#test.TempDir.with_prefix("cn-open")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let flavor = std.path.host_flavor()
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let scope = std.path.join_in(flavor, base, "root")
+        let project = std.path.join_in(flavor, scope, "project")
+        let outside = std.path.join_in(flavor, base, "outside")
+        std.sys.Fs.make_dir_all(project)?
+        std.sys.Fs.make_dir_all(outside)?
+        std.sys.write_text(std.path.join_in(flavor, scope, "file.txt"), "x")?
+        let alias = std.path.join_in(flavor, base, "alias")
+        cn.server.temporary_workspaces.link_dir(alias, scope)?
+        cn.server.temporary_workspaces.link_dir(std.path.join_in(flavor, scope, "escape"), outside)?
+        let want: Option<str> = .Some(project.clone())
+        assert authorize_dir(scope, scope, false, std.path.join_in(flavor, alias, "project")) == want
+        assert authorize_dir(scope, scope, false, "project") == want
+        for refused in ["escape", "missing", "file.txt", "project/../../outside", outside.clone()] {
+            assert authorize_dir(scope, scope, false, refused).is_none()
+        }
+        assert authorize_dir(scope, "", true, outside) == .Some(outside.clone())
+        assert authorize_dir(scope, "", true, std.path.join_in(flavor, scope, "file.txt")).is_none()
+    }
+}

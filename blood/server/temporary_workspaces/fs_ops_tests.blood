@@ -1,7 +1,7 @@
 namespace cn.server.temporary_workspaces
 
 /// A symbolic link, or on Windows a junction, which needs no privilege.
-priv fn link_dir(link: str, target: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+pub fn link_dir(link: str, target: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     if std.os.windows() {
         let cmd = std.sys.command("cmd")
         for a in ["/c", "mklink", "/J", link.replace("/", "\\"), target.replace("/", "\\")] { std.sys.arg(mut cmd, a) }
