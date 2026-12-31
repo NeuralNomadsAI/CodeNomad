@@ -1,0 +1,65 @@
+/// Which stored session directories belong to the searched checkout (`history-ranked-ownership.ts`).
+/// Anything Git discovery cannot settle gets no answer.
+namespace cn.server.sessions.history
+
+pub shareable service Checkouts {
+    /// The physical common Git directory of the checkout holding `directory`, read from files alone;
+    /// `.None` when it is proven to be in none. Fails on any doubt: an incomplete `.git`, a bare or
+    /// separate one, or a variable that moves Git's discovery (`GIT_DIR`, `GIT_CEILING_DIRECTORIES`...).
+    fn common(directory: str) -> Option<str> fails { Stop };
+}
+
+const MAX_DIRECTORIES: u64 = 600
+
+@derive(Eq, Copy)
+pub enum Verdict { Owned, Foreign, Unknown, Limit }
+
+@derive(Eq)
+struct Root { directory: str, identity: str, common: Option<str>, common_identity: Option<str> }
+
+priv fn doubt() -> Stop { .Fallback("search_ownership") }
+
+priv fn Root.read(path: str) -> Root needs { std.sys.Fs, cn.server.fs_util.Native, Checkouts } fails { Stop } {
+    let directory = cn.server.fs_util.canonicalize(path) ?? fail doubt()
+    let common = Checkouts.common(directory)?
+    let common_identity: Option<str> = .None
+    if common is .Some(at) { common_identity = .Some(cn.server.fs_util.directory_identity(at) ?? fail doubt()) }
+    Root { identity: cn.server.fs_util.directory_identity(directory) ?? fail doubt(), directory, common, common_identity }
+}
+
+pub struct Ownership { path: str, root: Root, known: Map<str, Verdict> = Map.new(), replaced: bool = false }
+
+pub fn Ownership.new(path: str) -> Ownership needs { std.sys.Fs, cn.server.fs_util.Native, Checkouts } fails { Stop } {
+    Ownership { path: path.clone(), root: Root.read(path)? }
+}
+
+/// Reads the searched directory again; false once it names another checkout.
+pub fn Ownership.root_current(mut o: Ownership) -> bool needs { std.sys.Fs, cn.server.fs_util.Native, Checkouts } fails { Stop } {
+    if Root.read(o.path)? != o.root { o.replaced = true }
+    !o.replaced
+}
+
+pub fn Ownership.verdict(mut o: Ownership, directory: str, fresh: bool) -> Verdict
+    needs { std.sys.Fs, cn.server.fs_util.Native, Checkouts } fails { Stop } {
+    if o.replaced || (fresh && !o.root_current()?) { return .Unknown }
+    let known = o.known.get_cloned(directory)
+    if known is .None && o.known.len() == MAX_DIRECTORIES { return .Limit }
+    if !fresh && known is .Some(v) { return v }
+    let v = o.read(directory)?
+    let _ = o.known.insert(directory.clone(), v)
+    v
+}
+
+priv fn Ownership.read(o: Ownership, directory: str) -> Verdict needs { std.sys.Fs, cn.server.fs_util.Native, Checkouts } fails { Stop } {
+    let physical = match (try cn.server.fs_util.canonicalize(directory)) {
+        .Ok(real) => real
+        .Err(e) => if e.kind == .NotFound { return .Unknown } else { fail doubt() }
+    }
+    if !cn.server.fs_util.is_dir(physical) { return .Unknown }
+    let common = Checkouts.common(physical)?
+    if o.root.common is .Some(root) {
+        let .Some(found) = common else { return .Unknown }
+        return if found == root { .Owned } else { .Foreign }
+    }
+    if common.is_some() || !cn.server.fs_util.under(o.root.directory, physical) { .Foreign } else { .Owned }
+}

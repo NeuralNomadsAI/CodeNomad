@@ -47,9 +47,9 @@ test "words are judged whole, by Unicode letters and numbers" {
 }
 
 test "the longest distinct words drive the search" {
-    let class = WordClass { letters: Class.of("L"), numbers: Class.of("N") }
+    let class = WordClass { letters: unicode_class("L"), numbers: unicode_class("N") }
     assert words("a bb Ccc ccc dddd BB \u{212a}elvin kelvin e_1", class) == ["\u{212a}elvin", "dddd", "Ccc", "e_1", "bb"]
     assert words("a1 b2 c3 d4 e5 f6 g7", class).len() == 6
-    assert idf_weights([1, 1, 3], 2) == [std.math.ln(2.0), std.math.ln(4.0)]
+    assert idf_weights([1, 1, 3], 2) == [std.f64.ln(2.0), std.f64.ln(4.0)]
     assert term_score(2, [1.0, 2.5]) == 2.5
 }

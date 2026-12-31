@@ -1,0 +1,155 @@
+/// Literal search: one page of `queryHistoryPage` (`history-store.ts`), with the plugin's cursor.
+namespace cn.server.sessions.history
+
+const LITERAL_ROWS: u64 = 1024
+const LITERAL_OWNERS: u64 = 32
+const LITERAL_HITS: u64 = 32
+const LITERAL_SLICE_NS: u64 = 40000000
+
+/// The rows a search reads: those of one session, or of a directory and those below it.
+pub struct SearchScope {
+    /// As OpenCode names it.
+    pub directory: str
+    pub project: str
+    pub session: Option<str> = .None
+}
+
+/// The condition on `session_v2 s`, undone messages included.
+priv fn SearchScope.sessions(s: SearchScope) -> (str, Vec<cn.sqlite.Value>) {
+    let directory = storage_directory(s.directory, std.os.windows())
+    if s.session is .Some(session) {
+        return ("s.directory = ? AND s.workspace_id IS NULL AND s.id = ? AND s.project_id = ?", [.Text(directory), .Text(session.clone()), .Text(s.project.clone())])
+    }
+    let prefix = if directory.ends_with("/") { directory.clone() } else { "$directory/" }
+    ("(s.directory = ? OR substr(s.directory,1,length(?)) = ?) AND s.workspace_id IS NULL AND s.project_id IN (?, 'global')",
+        [.Text(directory), .Text(prefix.clone()), .Text(prefix), .Text(s.project.clone())])
+}
+
+pub fn SearchScope.filter(s: SearchScope) -> (str, Vec<cn.sqlite.Value>) {
+    let (condition, args) = s.sessions()
+    ("$condition$BEFORE_SESSION_REVERT", args)
+}
+
+pub fn SearchScope.has_messages(s: SearchScope, db: cn.sqlite.Db) -> bool needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let (condition, args) = s.sessions()
+    db.one("SELECT EXISTS(SELECT 1 FROM session_v2 s WHERE $condition AND EXISTS(SELECT 1 FROM session_message m WHERE m.session_id = s.id))", args) { r => r.bool(0)? }?
+}
+
+struct Position { after: Option<i64>, through: i64 }
+
+/// The hash the plugin binds its cursor to: `JSON.stringify` of its scope and query.
+priv fn literal_binding(s: SearchScope, query: str, technical: bool) -> str {
+    let session = if s.session is .Some(id) { ",\"sessionID\":${json_str(id)}" } else { "" }
+    let newest = if s.session.is_some() { ",\"newest-first\"" } else { "" }
+    sha_hex("[{\"directory\":${json_str(s.directory)},\"projectID\":${json_str(s.project)}$session},${json_str(query)},$technical,\"search\"$newest]")
+}
+
+pub fn sha_hex(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) }
+
+priv fn read_position(token: str, binding: str, newest: bool) -> Option<Position> {
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(token), .UrlNoPad) ?? return .None
+    let doc = parse_doc(raw) ?? return .None
+    let after = (doc.root().get("after") ?? return .None).as_i64() ?? return .None
+    let through = (doc.root().get("through") ?? return .None).as_i64() ?? return .None
+    if str_at(doc.root(), "binding") != .Some(binding.clone()) || through < 0 || after < 0 || (!newest && after > through) { return .None }
+    .Some(Position { after: .Some(after), through })
+}
+
+struct Owner { session: str, directory: str, scanned: u64 = 0, skipped: u64 = 0, counts: PartCounts = PartCounts {} }
+
+priv fn Owner.json(o: Owner) -> str {
+    "{\"sessionID\":${json_str(o.session)},\"directory\":${json_str(o.directory)},\"scanned\":${o.scanned},\"tools\":${o.counts.tools},\"reasoning\":${o.counts.reasoning},\"skipped\":${o.skipped}}"
+}
+
+/// One page of the messages holding `query`, or of all of them when it is empty.
+pub fn search_literal(db: cn.sqlite.Db, split: bool, scope: SearchScope, query: str, technical: bool, token: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Clock, Cancel } fails { cn.sqlite.Error, Stop } {
+    let newest = scope.session.is_some()
+    let binding = literal_binding(scope, query, technical)
+    let (filter, args) = scope.filter()
+    let tables = "session_message raw JOIN session_v2 s ON s.id=raw.session_id"
+    let at = Position { after: if newest { .None } else { .Some(0) }, through: 0 }
+    if token is .Some(token) {
+        at = read_position(token, binding, newest) ?? fail Stop.Fallback("search_cursor")
+    } else { at.through = db.one("SELECT coalesce(max(raw.rowid),0) FROM $tables WHERE $filter", args) { r => r.int(0)? }? }
+
+    let position = if newest { "raw.seq" } else { "raw.rowid" }
+    let seek = if at.after.is_none() { "" } else if newest { " AND raw.seq < ?" } else { " AND raw.rowid > ?" }
+    let order = if newest { "DESC" } else { "ASC" }
+    let rows = db.prepare("SELECT $position, raw.id, raw.session_id, raw.type, s.directory, CASE WHEN ${bytes_sql(split)} <= $MESSAGE_LIMIT THEN raw.data END
+        FROM $tables WHERE $filter AND raw.rowid <= ?$seek ORDER BY $position $order LIMIT $LITERAL_ROWS")?
+    defer rows.finalize()
+    let bound = args.clone()
+    bound.push(.Int(at.through))
+    if at.after is .Some(after) { bound.push(.Int(after)) }
+    rows.bind(bound)?
+    let reader = Reader.open(db, split)?
+    defer reader.close()
+
+    let words = literal_query(query)
+    let started = std.sys.Clock.now()
+    let owners: Vec<Owner> = []
+    let hits: Vec<str> = []
+    let scanned: u64 = 0
+    while rows.step()? {
+        stop_if_cancelled()?
+        let session = rows.text(2)?
+        let i = position_of(owners, session)
+        if i == owners.len() {
+            if i == LITERAL_OWNERS { break }
+            owners.push(Owner { session: session.clone(), directory: rows.text(4)? })
+        }
+        at.after = .Some(rows.int(0)?)
+        scanned += 1
+        owners[i].scanned += 1
+        let (id, kind) = (rows.text(1)?, rows.text(3)?)
+        let json: Option<str> = .None
+        if rows.opt_text(5)? is .Some(raw) { json = searchable(db, reader, session, kind, id, raw.clone())? }
+        let counts: Option<PartCounts> = .None
+        if json is .Some(json) {
+            let hit: Option<str> = .None
+            counts = each_text(db, json, kind, !technical, technical) { source =>
+                if words.is_empty() { return false }
+                let excerpt = literal_excerpt(source.text, words) ?? return true
+                if altered(json, excerpt) { fail Stop.Fallback("search_surrogate") }
+                hit = .Some("{\"sessionID\":${json_str(session)},\"messageID\":${json_str(id)},\"role\":${json_str(kind)},\"partIndex\":${source.index},\"kind\":\"${source.kind}\",\"excerpt\":${json_str(excerpt)}}")
+                false
+            }?
+            if altered(json, words) { fail Stop.Fallback("search_surrogate") }
+            if hit is .Some(hit) { hits.push(hit.clone()) }
+        }
+        if counts is .Some(c) {
+            owners[i].counts.tools += c.tools
+            owners[i].counts.reasoning += c.reasoning
+        } else { owners[i].skipped += 1 }
+        if hits.len() == LITERAL_HITS || std.sys.Clock.now() - started >= LITERAL_SLICE_NS { break }
+    }
+
+    let more = false
+    if scanned > 0 && at.after is .Some(after) {
+        more = after < at.through
+        if newest {
+            args.push(.Int(at.through))
+            args.push(.Int(after))
+            more = db.first("SELECT 1 FROM $tables WHERE $filter AND raw.rowid <= ? AND raw.seq < ? LIMIT 1", args) { r => r.int(0)? }?.is_some()
+        }
+    }
+    let cursor = "null"
+    if more && at.after is .Some(after) {
+        let next = "{\"after\":$after,\"through\":${at.through},\"binding\":\"$binding\"}"
+        cursor = "\"${std.enc.base64_str(std.bytes.of_str(next), .UrlNoPad)}\""
+    }
+    let (tools, reasoning, skipped): (u64, u64, u64) = (0, 0, 0)
+    for o in owners {
+        tools += o.counts.tools
+        reasoning += o.counts.reasoning
+        skipped += o.skipped
+    }
+    let listed = std.text.join([o.json() for o in owners], ",")
+    "{\"status\":\"page\",\"scanned\":$scanned,\"tools\":$tools,\"reasoning\":$reasoning,\"skipped\":$skipped,\"hits\":[${std.text.join(hits, ",")}],\"candidates\":[],\"cursor\":$cursor,\"sessions\":[$listed]}"
+}
+
+priv fn position_of(owners: Vec<Owner>, session: str) -> u64 {
+    for i in 0..owners.len() { if owners[i].session == session { return i } }
+    owners.len()
+}

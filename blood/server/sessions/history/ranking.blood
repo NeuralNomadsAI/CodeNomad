@@ -108,7 +108,10 @@ priv fn unfolded_at(text: str, fold: str, at: u64) -> u64 {
 /// Unicode's letters or numbers, as sorted ranges.
 struct Class { ranges: Vec<(u32, u32)> }
 
-priv fn Class.of(name: str) -> Class { Class { ranges: [(r.lo, r.hi) for r in regex.ucd.general_ranges(name)] } }
+priv fn unicode_class(name: str) -> Class {
+    let found = regex.ucd.general_ranges(name)
+    Class { ranges: [(found[i].lo.to_u32(), found[i].hi.to_u32()) for i in 0..found.len()] }
+}
 
 priv fn Class.has(c: Class, x: u32) -> bool {
     let (low, high): (u64, u64) = (0, c.ranges.len())
@@ -214,6 +217,8 @@ priv fn may_escape(raw: [u8], technical: bool) -> bool {
     false
 }
 
+priv fn bit(term: u64) -> u32 { 1u32 << term.to_u32() }
+
 /// What one text holds of the query; terms are bits.
 pub struct Match {
     pub terms: u32
@@ -228,7 +233,7 @@ pub struct Terms { each: Vec<str>, phrase: str, anchors: Option<Anchors>, techni
 
 /// `.None` for a query without a word.
 pub fn Terms.new(query: str, technical: bool) -> Option<Terms> {
-    let class = WordClass { letters: Class.of("L"), numbers: Class.of("N") }
+    let class = WordClass { letters: unicode_class("L"), numbers: unicode_class("N") }
     let found = words(query, class)
     if found.is_empty() { return .None }
     .Some(Terms { each: [folded(w) for w in found], phrase: folded(js_trim(query)), anchors: anchors(found, technical, class), technical, class })
@@ -240,7 +245,7 @@ pub fn Terms.len(t: Terms) -> u64 { t.each.len() }
 pub fn Terms.mask(t: Terms, text: str) -> u32 {
     let fold = folded(text)
     let mask: u32 = 0
-    for i in 0..t.each.len() { if fold.contains(t.each[i]) { mask = mask | (1 << i) } }
+    for i in 0..t.each.len() { if fold.contains(t.each[i]) { mask = mask | bit(i) } }
     mask
 }
 
@@ -270,7 +275,7 @@ pub fn Terms.judge(t: Terms, text: str, weights: [f64]) -> Option<Match> {
     let best: Option<(u64, u64)> = .None
     for i in 0..t.each.len() {
         let .Some(at) = t.whole(t.each[i], fold) else { continue }
-        terms = terms | (1 << i)
+        terms = terms | bit(i)
         let rarer = if best is .Some(held) { weights[i] > weights[held.0] } else { true }
         if rarer { best = .Some((i, at)) }
     }
@@ -285,12 +290,12 @@ pub fn idf_weights(known: [u32], terms: u64) -> Vec<f64> {
 
 priv fn idf(known: [u32], term: u64) -> f64 {
     let holding: u64 = 0
-    for mask in known { if mask & (1 << term) != 0 { holding += 1 } }
-    std.math.ln(1.0 + known.len().to_f64() / std.num.max(holding, 1).to_f64())
+    for mask in known { if mask & bit(term) != 0 { holding += 1 } }
+    std.f64.ln(1.0 + known.len().to_f64() / std.num.max(holding, 1).to_f64())
 }
 
 pub fn term_score(matched: u32, weights: [f64]) -> f64 {
     let sum = 0.0
-    for i in 0..weights.len() { if matched & (1 << i) != 0 { sum += weights[i] } }
+    for i in 0..weights.len() { if matched & bit(i) != 0 { sum += weights[i] } }
     sum
 }

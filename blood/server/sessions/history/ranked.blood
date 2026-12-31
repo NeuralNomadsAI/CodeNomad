@@ -1,0 +1,467 @@
+/// Ranked search (`history-ranked-store.ts`): a bounded newest-first scan picks candidates, the best
+/// of them are read again and judged.
+namespace cn.server.sessions.history
+
+const RANKED_CHUNK: i64 = 128
+const RANKED_MESSAGES: u64 = 16384
+const RANKED_CANDIDATES: u64 = 30000
+const RANKED_SESSIONS: u64 = 600
+const RANKED_JUDGED: u64 = 600
+const SCAN_NS: u64 = 1500000000
+const TOTAL_NS: u64 = 2000000000
+
+pub struct RankedRequest {
+    pub query: str
+    pub technical: bool = false
+    /// Real `YYYY-MM-DD` dates, both included.
+    pub since: Option<str> = .None
+    pub until: Option<str> = .None
+    pub limit: u64 = 10
+}
+
+/// A cursor signed with a key of this process, bound to the request it continues.
+pub fn seal(key: [u8], binding: str, value: str) -> str {
+    let body = std.enc.base64_str(std.bytes.of_str("[${json_str(binding)},$value]"), .UrlNoPad)
+    "$body.${std.enc.base64_str(std.crypto.hmac_sha256(key, std.bytes.of_str(body))[..], .UrlNoPad)}"
+}
+
+/// The value `seal` was given for the same `binding`.
+pub fn unseal(key: [u8], binding: str, token: str) -> Option<str> {
+    let dot = token.find(".") ?? return .None
+    let (body, tag) = (token[..dot].clone(), token[dot + 1..].clone())
+    let signature = std.enc.base64_decode_vec(std.bytes.of_str(tag), .UrlNoPad) ?? return .None
+    if signature.len() != 32 || !std.crypto.hmac_sha256_verify(key, std.bytes.of_str(body), signature) { return .None }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(body), .UrlNoPad) ?? return .None
+    let doc = parse_doc(raw) ?? return .None
+    let pair = doc.root()
+    if (pair.at(0) ?? return .None).as_str() != .Some(binding.clone()) { return .None }
+    .Some(std.text.from_utf8_lossy((pair.at(1) ?? return .None).raw_bytes()))
+}
+
+struct Continuation { through: i64, before: i64, examined: u64, sentinel: str }
+
+priv fn Continuation.from_json(text: str) -> Option<Continuation> {
+    let doc = parse_doc(text) ?? return .None
+    let n = doc.root()
+    let c = Continuation {
+        through: (n.get("through") ?? return .None).as_i64() ?? return .None, before: (n.get("before") ?? return .None).as_i64() ?? return .None,
+        examined: (n.get("examined") ?? return .None).as_u64() ?? return .None, sentinel: str_at(n, "sentinel") ?? return .None,
+    }
+    if c.before > c.through { .None } else { .Some(c) }
+}
+
+struct FoundIn {
+    id: str, directory: str, title: str
+    owned: bool = true
+    scanned: u64 = 0, skipped: u64 = 0, candidates: u64 = 0, judged: u64 = 0, matched: u64 = 0, bypassed: u64 = 0
+}
+
+/// `mask` is unknown when the text is too large to scan.
+struct Candidature { position: i64, message: str, session: u64, created: i64, mask: Option<u32>, score: f64 = 0.0 }
+
+struct Best { prose: bool, rarity: f64, score: f64, part: u64, kind: str, excerpt: str }
+
+struct Judged { session: u64, message: str, created: i64, unknown: bool, role: str, best: Best }
+
+enum Mask { Unsupported, Unknown, Present { terms: u32 } }
+
+priv fn note(mut reasons: Vec<str>, reason: str) { if !reasons.contains(reason) { reasons.push(reason.clone()) } }
+
+priv fn exclusion(v: Verdict) -> str { if v == .Foreign { "foreign_directory" } else { "unknown_directory" } }
+
+/// The terms a message's readable text holds, without judging word boundaries.
+priv fn mask_of(db: cn.sqlite.Db, r: Reader, terms: Terms, session: str, kind: str, id: str, raw: str, bytes: i64) -> Mask
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    // A large message is read as the SQL text projection, which drops more.
+    let projected = !terms.technical && bytes > PREFILTER_BYTES.to_i64()
+    let json = searchable(db, r, session, kind, id, raw.clone())? ?? return .Unsupported
+    if !projected && json.len() == raw.len() && json == raw {
+        let trimmed = json.trim()
+        if !trimmed.starts_with("{") || !trimmed.ends_with("}") { return .Unsupported }
+        if !terms.possible(std.bytes.of_str(json)) {
+            return if kind == "assistant" && !json.contains("\"content\"") { .Unsupported } else { .Present(0) }
+        }
+    }
+    let (total, present, swelled): (u64, u32, u64) = (0, 0, 0)
+    let read = each_text(db, json, kind, projected, terms.technical) { source =>
+        total += source.text.len()
+        // The SQL projection reads a lone surrogate as three replacement characters.
+        if projected && altered(json, source.text) { swelled += 6 * source.text.count("\u{fffd}") }
+        if total <= PREFILTER_BYTES { present = present | terms.mask(source.text) }
+        total <= PREFILTER_BYTES
+    }?
+    if read.is_none() { return .Unsupported }
+    if total > PREFILTER_BYTES { return .Unknown }
+    if total + swelled > PREFILTER_BYTES { fail Stop.Fallback("search_surrogate") }
+    .Present(present)
+}
+
+priv fn total_of(weights: [f64]) -> f64 {
+    let sum = 0.0
+    for w in weights { sum += w }
+    sum
+}
+
+/// The best readable text of a candidate. `supported` is false for a row to skip.
+struct Verified { supported: bool, best: Option<Best> }
+
+priv fn judge_message(db: cn.sqlite.Db, r: Reader, terms: Terms, session: str, kind: str, id: str, raw: str, weights: Vec<f64>) -> Verified
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let json = searchable(db, r, session, kind, id, raw.clone())? ?? return Verified { supported: false, best: .None }
+    let best: Option<Best> = .None
+    let (matched, phrase): (u32, bool) = (0, false)
+    let read = each_text(db, json, kind, !terms.technical, terms.technical) { source =>
+        let found = terms.judge(source.text, weights) ?? return true
+        let prose = source.kind == "text"
+        let held = if best is .Some(b) { b.prose } else { false }
+        if held && !prose { return true }
+        if prose && !held {
+            best = .None
+            matched = 0
+            phrase = false
+        }
+        matched = matched | found.terms
+        phrase = phrase || found.phrase
+        let own = term_score(found.terms, weights) + if found.phrase { total_of(weights) } else { 0.0 }
+        let better = if best is .Some(b) { found.rarity > b.rarity || (found.rarity == b.rarity && own > b.score) } else { true }
+        if better {
+            best = .Some(Best { prose, rarity: found.rarity, score: own, part: source.index, kind: source.kind.clone(), excerpt: ranked_excerpt(source.text, found.at) })
+        }
+        true
+    }?
+    if best is .Some(b) {
+        if altered(json, b.excerpt) { fail Stop.Fallback("search_surrogate") }
+        let whole = b.clone()
+        whole.score = term_score(matched, weights) + if phrase { total_of(weights) } else { 0.0 }
+        best = .Some(whole)
+    }
+    Verified { supported: read.is_some(), best }
+}
+
+/// The messages of the scope and dates, and how their rows are selected.
+struct Range { filter: str, args: Vec<cn.sqlite.Value>, bytes: str }
+
+priv fn day_ms(date: str) -> i64 fails { Stop } { std.time.days_from_civil(std.time.parse_date(date) ?? fail Stop.Fallback("search_date")) * 86400000 }
+
+priv fn Range.new(scope: SearchScope, req: RankedRequest, split: bool) -> Range fails { Stop } {
+    let (filter, args) = scope.filter()
+    if req.since is .Some(since) {
+        filter.push(" AND raw.time_created >= ?")
+        args.push(.Int(day_ms(since)?))
+    }
+    if req.until is .Some(until) {
+        filter.push(" AND raw.time_created < ?")
+        args.push(.Int(day_ms(until)? + 86400000))
+    }
+    Range { filter, args, bytes: bytes_sql(split) }
+}
+
+/// The newest first `RANKED_CHUNK` of its rows between two row IDs. The message table is the outer loop.
+priv fn Range.chunk(r: Range, columns: str) -> str {
+    "SELECT $columns FROM session_message raw CROSS JOIN session_v2 s ON s.id=raw.session_id WHERE ${r.filter} AND raw.rowid > ? AND raw.rowid <= ? ORDER BY raw.rowid DESC LIMIT $RANKED_CHUNK"
+}
+
+priv fn Range.data(r: Range) -> str { "CASE WHEN ${r.bytes} <= $MESSAGE_LIMIT THEN raw.data END" }
+
+priv fn Range.with(r: Range, more: [cn.sqlite.Value]) -> Vec<cn.sqlite.Value> {
+    let out = r.args.clone()
+    for v in more { out.push(v.clone()) }
+    out
+}
+
+/// The newest row ID at or below `before`, 0 without one: seeking it skips the holes deletions leave.
+priv fn row_below(db: cn.sqlite.Db, before: i64) -> i64 needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one("SELECT coalesce(max(rowid),0) FROM session_message WHERE rowid <= ?", [.Int(before)]) { r => r.int(0)? }?
+}
+
+struct Gathered {
+    sessions: Vec<FoundIn> = []
+    by_id: Map<str, u64> = Map.new()
+    candidates: Vec<Candidature> = []
+    scanned: u64 = 0
+    excluded: Vec<str> = []
+    caps: Vec<str> = []
+}
+
+/// Counts the row `s` is on; false when the session or directory limit refuses it.
+priv fn Gathered.add(mut g: Gathered, db: cn.sqlite.Db, s: cn.sqlite.Stmt, r: Reader, terms: Terms, mut ownership: Ownership) -> bool
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, Checkouts, Cancel } fails { cn.sqlite.Error, Stop } {
+    let directory = s.text(4)?
+    let verdict = ownership.verdict(directory, false)?
+    let (id, session) = (s.text(1)?, s.text(2)?)
+    let known = g.by_id.get_cloned(session)
+    if verdict == .Limit || (verdict == .Owned && known is .None && g.sessions.len() == RANKED_SESSIONS) {
+        note(mut g.caps, "session_limit")
+        return false
+    }
+    if verdict != .Owned {
+        note(mut g.excluded, exclusion(verdict))
+        return true
+    }
+    let at = known ?? g.sessions.len()
+    if at == g.sessions.len() {
+        let _ = g.by_id.insert(session.clone(), at)
+        g.sessions.push(FoundIn { id: session.clone(), directory: directory.clone(), title: slice_utf16(s.opt_text(5)? ?? "", 0, 4096) })
+    }
+    g.scanned += 1
+    g.sessions[at].scanned += 1
+    let mask = if s.opt_text(8)? is .Some(raw) { mask_of(db, r, terms, session, s.text(6)?, id, raw, s.int(7)?)? } else { Mask.Unsupported }
+    let found: Option<u32> = .None
+    match mask {
+        .Unsupported => {
+            g.sessions[at].skipped += 1
+            return true
+        }
+        .Unknown => g.sessions[at].bypassed += 1
+        .Present { terms } => {
+            if terms == 0 { return true }
+            found = .Some(terms)
+        }
+    }
+    g.sessions[at].candidates += 1
+    g.candidates.push(Candidature { position: s.int(0)?, message: id, session: at, created: s.int(3)?, mask: found })
+    true
+}
+
+/// Reads rows newest first from `before`; returns where the next page starts.
+priv fn Gathered.scan(mut g: Gathered, db: cn.sqlite.Db, range: Range, r: Reader, terms: Terms, mut ownership: Ownership, from: i64, started: u64) -> i64
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, Checkouts, Cancel } fails { cn.sqlite.Error, Stop } {
+    let chunk = db.prepare(range.chunk("raw.rowid, raw.id, raw.session_id, raw.time_created, s.directory, s.title, raw.type, ${range.bytes}, ${range.data()}"))?
+    defer chunk.finalize()
+    let before = from
+    while before > 0 {
+        stop_if_cancelled()?
+        if std.sys.Clock.now() - started >= SCAN_NS {
+            note(mut g.caps, "scan_time")
+            break
+        }
+        let top = row_below(db, before)?
+        if top == 0 { break }
+        let low = std.num.max(top - RANKED_CHUNK, 0)
+        chunk.bind(range.with([.Int(low), .Int(top)]))?
+        while chunk.step()? {
+            stop_if_cancelled()?
+            let position = chunk.int(0)?
+            if !g.add(db, chunk, r, terms, mut ownership)? { return position }
+            before = position - 1
+            if before == 0 { continue }
+            let cap = if g.candidates.len() == RANKED_CANDIDATES { "candidate_limit" }
+                else if g.scanned == RANKED_MESSAGES { "message_limit" }
+                else if std.sys.Clock.now() - started >= SCAN_NS { "scan_time" } else { continue }
+            note(mut g.caps, cap)
+            return before
+        }
+        before = low
+    }
+    before
+}
+
+/// Keeps the sessions whose directory is still owned.
+priv fn Gathered.validate(mut g: Gathered, mut ownership: Ownership)
+    needs { std.sys.Fs, cn.server.fs_util.Native, Checkouts, Cancel } fails { Stop } {
+    let verdicts: Map<str, bool> = Map.new()
+    for i in 0..g.sessions.len() {
+        if !g.sessions[i].owned { continue }
+        let directory = g.sessions[i].directory.clone()
+        if verdicts.get_cloned(directory) is .None {
+            stop_if_cancelled()?
+            let verdict = ownership.verdict(directory, true)?
+            if verdict != .Owned { note(mut g.excluded, exclusion(verdict)) }
+            let _ = verdicts.insert(directory.clone(), verdict == .Owned)
+        }
+        g.sessions[i].owned = verdicts.get_cloned(directory) ?? false
+    }
+}
+
+/// Orders the candidates of owned sessions and returns the term weights.
+priv fn Gathered.rank(mut g: Gathered, terms: u64) -> Vec<f64> {
+    let kept: Vec<Candidature> = []
+    let known: Vec<u32> = []
+    for c in g.candidates {
+        if !g.sessions[c.session].owned { continue }
+        if c.mask is .Some(mask) { known.push(mask) }
+        kept.push(c.clone())
+    }
+    let weights = idf_weights(known, terms)
+    for i in 0..kept.len() { if kept[i].mask is .Some(mask) { kept[i].score = term_score(mask, weights) } }
+    kept.sort_by({ a, b =>
+        if a.mask.is_none() != b.mask.is_none() { return if a.mask.is_none() { .Greater } else { .Less } }
+        if a.score != b.score { return if a.score > b.score { .Less } else { .Greater } }
+        if a.created != b.created { b.created.cmp(a.created) } else { b.position.cmp(a.position) }
+    })
+    g.candidates = move kept
+    weights
+}
+
+/// Reads the best candidates again and judges their words, until `deadline`.
+priv fn Gathered.judge(mut g: Gathered, db: cn.sqlite.Db, range: Range, r: Reader, terms: Terms, weights: Vec<f64>, deadline: u64) -> Vec<Judged>
+    needs { cn.sqlite.Sqlite, std.sys.Clock, Cancel } fails { cn.sqlite.Error, Stop } {
+    if g.candidates.len() > RANKED_JUDGED { note(mut g.caps, "judge_limit") }
+    let body = db.prepare("SELECT raw.type, raw.time_created, s.directory, ${range.data()} FROM session_message raw JOIN session_v2 s ON s.id=raw.session_id WHERE ${range.filter} AND raw.rowid=? AND raw.id=? AND raw.session_id=?")?
+    defer body.finalize()
+    let out: Vec<Judged> = []
+    for i in 0..std.num.min(g.candidates.len(), RANKED_JUDGED) {
+        stop_if_cancelled()?
+        if std.sys.Clock.now() >= deadline {
+            note(mut g.caps, "total_time")
+            break
+        }
+        let c = g.candidates[i].clone()
+        let session = g.sessions[c.session].id.clone()
+        g.sessions[c.session].judged += 1
+        body.bind(range.with([.Int(c.position), .Text(c.message.clone()), .Text(session.clone())]))?
+        if !body.step()? || body.text(2)? != g.sessions[c.session].directory { continue }
+        let role = body.text(0)?
+        let found = if body.opt_text(3)? is .Some(raw) { judge_message(db, r, terms, session, role, c.message, raw, weights)? } else { Verified { supported: false, best: .None } }
+        if !found.supported { g.sessions[c.session].skipped += 1 }
+        let .Some(best) = found.best else { continue }
+        g.sessions[c.session].matched += 1
+        out.push(Judged { session: c.session, message: c.message.clone(), created: body.int(1)?, unknown: c.mask.is_none(), role, best: best.clone() })
+    }
+    out
+}
+
+/// The order of ICU's root collation for the characters of a message ID: case only breaks a tie, and
+/// punctuation comes before digits, then letters. Other characters go by code point.
+pub fn collate(a: str, b: str) -> std.Ordering {
+    let (x, y) = (std.text.ascii_lower_str(a), std.text.ascii_lower_str(b))
+    let n = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        let (p, q) = (collation_rank(x.byte(i)), collation_rank(y.byte(i)))
+        if p != q { return p.cmp(q) }
+    }
+    if x.len() != y.len() { return x.len().cmp(y.len()) }
+    // Lower case first.
+    b.cmp(a)
+}
+
+priv fn collation_rank(b: u8) -> u64 {
+    if std.text.is_ascii_alnum(b) || b >= 128 { return 256 + b.to_u64() }
+    "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$".find(std.text.from_scalar(b.to_u32())) ?? b.to_u64()
+}
+
+priv fn descending(a: f64, b: f64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+
+/// The best hit of each owned session comes before any session's second one.
+priv fn Gathered.hits(g: Gathered, move judged: Vec<Judged>, limit: u64) -> str {
+    judged.sort_by({ a, b =>
+        if a.unknown != b.unknown { return if a.unknown { .Greater } else { .Less } }
+        if a.best.prose != b.best.prose { return if a.best.prose { .Less } else { .Greater } }
+        if a.best.score != b.best.score { return descending(a.best.score, b.best.score) }
+        if a.created != b.created { b.created.cmp(a.created) } else { collate(a.message, b.message) }
+    })
+    let (first, rest): (Vec<str>, Vec<str>) = ([], [])
+    let seen: Set<u64> = Set.new()
+    for j in judged {
+        let s = g.sessions[j.session].clone()
+        if !s.owned { continue }
+        let hit = "{\"sessionID\":${json_str(s.id)},\"messageID\":${json_str(j.message)},\"role\":${json_str(j.role)},\"createdAt\":${j.created},\"partIndex\":${j.best.part},\"kind\":\"${j.best.kind}\",\"excerpt\":${json_str(j.best.excerpt)}}"
+        if seen.insert(j.session) { first.push(hit) } else { rest.push(hit) }
+    }
+    first.append_move(move rest)
+    first.truncate(std.num.min(limit, first.len()))
+    std.text.join(first, ",")
+}
+
+/// Whether an owned row older than `before` remains for a continuation.
+priv fn older_remains(db: cn.sqlite.Db, range: Range, mut ownership: Ownership, before: i64, started: u64) -> bool
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, Checkouts, Cancel } fails { cn.sqlite.Error, Stop } {
+    let older = db.prepare(range.chunk("s.directory"))?
+    defer older.finalize()
+    let peek = before
+    while peek > 0 {
+        stop_if_cancelled()?
+        // Past the scan time, the next request settles a sparse foreign tail.
+        if std.sys.Clock.now() - started >= SCAN_NS { return true }
+        let top = row_below(db, peek)?
+        if top == 0 { break }
+        let low = std.num.max(top - RANKED_CHUNK, 0)
+        older.bind(range.with([.Int(low), .Int(top)]))?
+        while older.step()? {
+            stop_if_cancelled()?
+            let verdict = ownership.verdict(older.text(0)?, false)?
+            if verdict == .Owned || verdict == .Limit { return true }
+        }
+        peek = low
+    }
+    false
+}
+
+const RESTART: str = "{\"status\":\"restart_required\"}"
+
+/// Searches `scope`, on from `token`. `key` signs the cursors; `terms` are those of the request.
+pub fn search_ranked(db: cn.sqlite.Db, split: bool, scope: SearchScope, req: RankedRequest, terms: Option<Terms>, token: Option<str>, key: [u8]) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, Checkouts, Cancel } fails { cn.sqlite.Error, Stop } {
+    let started = std.sys.Clock.now()
+    let binding = sha_hex("[${json_str(scope.directory)},${json_str(scope.project)},${json_str(req.query)},${req.technical},${json_str(req.since ?? "")},${json_str(req.until ?? "")},${req.limit}]")
+    let held: Option<Continuation> = .None
+    if token is .Some(token) {
+        held = .Some(Continuation.from_json(unseal(key, binding, token) ?? fail Stop.Fallback("search_foreign_cursor")) ?? fail Stop.Fallback("search_foreign_cursor"))
+    }
+    let examined = if held is .Some(c) { c.examined } else { 0 }
+    let g = Gathered {}
+    let .Some(terms) = terms else { return g.page("", examined, "null") }
+    let ownership = Ownership.new(scope.directory)?
+    let range = Range.new(scope, req, split)?
+
+    // The newest row's identity, which a continuation must still find: SQLite can reuse the row IDs of
+    // deleted rows.
+    let start = Continuation { through: 0, before: 0, examined, sentinel: sha_hex("undefined") }
+    if held is .Some(c) {
+        let id = db.first("SELECT id FROM session_message WHERE rowid=?", [.Int(c.through)]) { r => r.text(0)? }?
+        if c.through != 0 && sha_hex(id ?? "undefined") != c.sentinel { return RESTART }
+        start = c.clone()
+    } else {
+        let newest = db.first("SELECT rowid,id FROM session_message ORDER BY rowid DESC LIMIT 1", []) { r => (r.int(0)?, r.text(1)?) }?
+        if newest is .Some(row) { start = Continuation { through: row.0, before: row.0, examined, sentinel: sha_hex(row.1) } }
+    }
+    let reader = Reader.open(db, split)?
+    defer reader.close()
+    let (before, older): (i64, bool) = (0, false)
+    if scope.has_messages(db)? {
+        before = g.scan(db, range, reader, terms, mut ownership, start.before, started)?
+        older = older_remains(db, range, mut ownership, before, started)?
+    }
+
+    // Ownership reads are not counted against the judge's time.
+    let validating = std.sys.Clock.now()
+    g.validate(mut ownership)?
+    let deadline = started + TOTAL_NS + (std.sys.Clock.now() - validating)
+    let weights = g.rank(terms.len())
+    let judged = g.judge(db, range, reader, terms, weights, deadline)?
+    g.validate(mut ownership)?
+    let owned = ownership.root_current()?
+    if !owned {
+        note(mut g.excluded, "unknown_directory")
+        for i in 0..g.sessions.len() { g.sessions[i].owned = false }
+    }
+    let cursor = "null"
+    if older && owned {
+        if held is .Some(c) && c.before == before { return RESTART }
+        let shown = examined
+        for s in g.sessions { if s.owned { shown += s.scanned } }
+        cursor = "\"${seal(key, binding, "{\"through\":${start.through},\"before\":$before,\"examined\":$shown,\"sentinel\":\"${start.sentinel}\"}")}\""
+    }
+    let hits = g.hits(move judged, req.limit)
+    g.page(hits, examined, cursor)
+}
+
+priv fn quoted_list(list: Vec<str>) -> str { std.text.join([json_str(x) for x in list], ",") }
+
+/// The answer; its counts cover the sessions still owned.
+priv fn Gathered.page(g: Gathered, hits: str, examined: u64, cursor: str) -> str {
+    let sum = FoundIn { id: "", directory: "", title: "" }
+    let with_match: u64 = 0
+    let listed: Vec<str> = []
+    for s in g.sessions {
+        if !s.owned { continue }
+        sum.scanned += s.scanned
+        sum.candidates += s.candidates
+        sum.judged += s.judged
+        sum.skipped += s.skipped
+        sum.bypassed += s.bypassed
+        if s.matched > 0 { with_match += 1 }
+        listed.push("{\"sessionID\":${json_str(s.id)},\"directory\":${json_str(s.directory)},\"title\":${json_str(s.title)},\"scanned\":${s.scanned},\"tools\":0,\"reasoning\":0,\"skipped\":${s.skipped},\"candidates\":${s.candidates},\"judged\":${s.judged},\"matchedMessages\":${s.matched},\"prefilterBypassed\":${s.bypassed}}")
+    }
+    "{\"version\":1,\"status\":\"ranked\",\"scanned\":${sum.scanned},\"candidates\":${sum.candidates},\"judged\":${sum.judged},\"skipped\":${sum.skipped},\"prefilterBypassed\":${sum.bypassed},\"matchedSessions\":$with_match,\"capped\":${!g.caps.is_empty()},\"caps\":[${quoted_list(g.caps)}],\"exclusions\":[${quoted_list(g.excluded)}],\"hits\":[$hits],\"sessions\":[${std.text.join(listed, ",")}],\"examinedBefore\":$examined,\"cursor\":$cursor}"
+}

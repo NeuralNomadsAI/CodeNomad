@@ -1,0 +1,163 @@
+namespace cn.server.sessions.history
+
+/// No checkout, except a folder named `clone`.
+layer Checkouts.Named: Checkouts {
+    fn common(directory: str) -> Option<str> fails { Stop } { if directory.ends_with("clone") { .Some(directory.clone()) } else { .None } }
+}
+
+priv fn search_store() -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(":memory:", .Create)?
+    errdefer db.close()
+    db.exec("CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, directory TEXT NOT NULL, title TEXT, revert TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+        CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+        CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);")?
+    db
+}
+
+priv fn add_session(db: cn.sqlite.Db, id: str, directory: str, title: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let _ = db.run("INSERT INTO session_v2 VALUES(?,'prj_1',NULL,?,?,NULL,100,200)", [.Text(id.clone()), .Text(storage_directory(directory, std.os.windows())), .Text(title.clone())])?
+}
+
+priv fn say(db: cn.sqlite.Db, session: str, id: str, seq: i64, text: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    insert_message(db, session, id, "user", seq, 101, "{\"time\":{\"created\":101},\"text\":${json_str(text)}}")?
+}
+
+priv fn cursor_of(reply: str) -> Option<str> fails { std.json.Bad } { str_at(parse_doc(reply)?.root(), "cursor") }
+
+priv fn field_of(reply: str, key: str) -> str fails { std.json.Bad } {
+    let doc = parse_doc(reply)?
+    let n = doc.root().get(key) ?? return ""
+    std.text.from_utf8_lossy(n.raw_bytes())
+}
+
+/// The messages hit, with the start of their excerpts.
+priv fn hits_of(reply: str) -> str fails { std.json.Bad } {
+    let doc = parse_doc(reply)?
+    let hits = doc.root().get("hits") ?? return ""
+    let out: Vec<str> = []
+    let it = hits.elems()
+    while it.next(hits) is .Some(h) { out.push("${str_at(h, "messageID") ?? ""}:${str_at(h, "excerpt") ?? ""}") }
+    std.text.join(out, "|")
+}
+
+test "a literal search follows its cursor through a conversation, newest first" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = search_store()?
+        defer db.close()
+        add_session(db, "s1", "/repo", "One")?
+        for i in 1i64..41 { say(db, "s1", "m$i", i, "Needle $i")? }
+        insert_message(db, "s1", "m41", "assistant", 41, 1, "{\"content\":[{\"type\":\"text\",\"text\":\"no\"},{\"type\":\"tool\",\"name\":\"grep\",\"state\":{\"input\":{\"q\":\"NEEDLE\"}}}]}")?
+        insert_message(db, "s1", "m42", "assistant", 42, 1, "{\"content\":7}")?
+        let scope = SearchScope { directory: "/repo", project: "prj_1", session: .Some("s1") }
+        let first = search_literal(db, false, scope, " needle ", true, .None)?
+        assert hits_of(first)?.starts_with("m41:{\"q\":\"NEEDLE\"}|m40:Needle 40|m39") && field_of(first, "scanned")? == "33"
+        assert field_of(first, "sessions")? == "[{\"sessionID\":\"s1\",\"directory\":\"/repo\",\"scanned\":33,\"tools\":1,\"reasoning\":0,\"skipped\":1}]"
+        let second = search_literal(db, false, scope, " needle ", true, cursor_of(first)?)?
+        assert hits_of(second)?.ends_with("m2:Needle 2|m1:Needle 1") && cursor_of(second)? == .None
+        let foreign: Option<str> = try search_literal(db, false, scope, "other", true, cursor_of(first)?)
+        assert foreign == .None
+        // Tools count and match only when asked for.
+        let prose = search_literal(db, false, scope, "needle", false, .None)?
+        assert hits_of(prose)?.starts_with("m40") && field_of(prose, "tools")? == "0"
+        let undone = search_literal(db, false, scope, "", true, .None)?
+        assert field_of(undone, "scanned")? == "42" && field_of(undone, "hits")? == "[]"
+        db.exec("UPDATE session_v2 SET revert='{\"messageID\":\"m3\"}'")?
+        assert hits_of(search_literal(db, false, scope, "needle", false, .None)?)? == "m2:Needle 2|m1:Needle 1"
+    }
+}
+
+test "a literal search of a directory covers those below it, oldest first" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let db = search_store()?
+        defer db.close()
+        for (id, directory) in [("s1", "/repo"), ("s2", "/repo/sub"), ("s3", "/repository")] {
+            add_session(db, id, directory, "")?
+            say(db, id, "m-$id", 1, "a needle")?
+        }
+        let found = search_literal(db, false, SearchScope { directory: "/repo", project: "prj_1" }, "needle", false, .None)?
+        assert hits_of(found)? == "m-s1:a needle|m-s2:a needle" && cursor_of(found)? == .None
+    }
+}
+
+const KEY: str = "0123456789abcdef"
+
+priv fn ranked(db: cn.sqlite.Db, directory: str, req: RankedRequest, token: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, Checkouts, Cancel } fails { cn.sqlite.Error, Stop } {
+    let scope = SearchScope { directory: directory.clone(), project: "prj_1" }
+    search_ranked(db, false, scope, req, Terms.new(req.query, req.technical), token, std.bytes.of_str(KEY))?
+}
+
+priv fn refused(db: cn.sqlite.Db, directory: str, req: RankedRequest, token: Option<str>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, Checkouts, Cancel } {
+    let _ = ranked(db, directory, req, token) catch { Stop.Fallback { cause } => return cause.clone(), _ => return "other" }
+    ""
+}
+
+test "a ranked search takes the best message of each owned session first" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, cn.server.fs_util.Native, Checkouts.Named, Cancel.Never } {
+        let dir = std.r#test.TempDir.with_prefix("ranked")?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = cn.server.fs_util.canonicalize(dir.path())?
+        for name in ["one", "clone"] { std.sys.Fs.create_dir(std.path.join(root, name))? }
+        let db = search_store()?
+        defer db.close()
+        add_session(db, "s1", root, "Root")?
+        add_session(db, "s2", std.path.join(root, "one"), "Below")?
+        add_session(db, "s3", std.path.join(root, "clone"), "Foreign")?
+        add_session(db, "s4", std.path.join(root, "gone"), "Gone")?
+        for (session, id, seq, text) in [("s1", "m1", 1i64, "needle in the haystack"), ("s1", "m2", 2, "the needle haystack, needle haystack"), ("s1", "m3", 3, "needles only"),
+            ("s2", "m4", 1, "one needle"), ("s3", "m5", 1, "needle haystack"), ("s4", "m6", 1, "needle haystack"), ("s2", "m7", 2, "nothing")] { say(db, session, id, seq, text)? }
+        let req = RankedRequest { query: "needle haystack" }
+        let found = ranked(db, root, req, .None)?
+        assert hits_of(found)? == "m2:the needle haystack, needle haystack|m4:one needle|m1:needle in the haystack"
+        assert field_of(found, "exclusions")? == "[\"unknown_directory\",\"foreign_directory\"]"
+        assert (field_of(found, "scanned")?, field_of(found, "candidates")?, field_of(found, "matchedSessions")?, field_of(found, "capped")?) == ("5", "4", "2", "false")
+        assert hits_of(ranked(db, root, RankedRequest { query: "needle haystack", limit: 1 }, .None)?)? == "m2:the needle haystack, needle haystack"
+        assert field_of(ranked(db, root, RankedRequest { query: "!" }, .None)?, "status")? == "\"ranked\""
+        assert refused(db, std.path.join(root, "missing"), req, .None) == "search_ownership"
+    }
+}
+
+test "a ranked search goes on from its cursor, and starts again when its horizon is gone" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, cn.server.fs_util.Native, Checkouts.Named, Cancel.Never } {
+        let dir = std.r#test.TempDir.with_prefix("ranked-cursor")?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = cn.server.fs_util.canonicalize(dir.path())?
+        std.sys.Fs.create_dir(std.path.join(root, "empty"))?
+        let db = search_store()?
+        defer db.close()
+        add_session(db, "s1", root, "Root")?
+        say(db, "s1", "first", 1, "needle one")?
+        db.exec("WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i<16390) INSERT INTO session_message SELECT 'm'||i,'s1','user',i,101,101,'{\"text\":\"filler\"}' FROM n")?
+        let req = RankedRequest { query: "needle" }
+        let page = ranked(db, root, req, .None)?
+        // The time cap may end a page early on a busy machine; the walk still reaches the oldest message.
+        let pages: u64 = 1
+        while cursor_of(page)? is .Some(next) && pages < 200 {
+            assert field_of(page, "capped")? == "true" && hits_of(page)? == ""
+            let after = ranked(db, root, req, .Some(next.clone()))?
+            assert field_of(after, "examinedBefore")?.parse_u64()? == field_of(page, "examinedBefore")?.parse_u64()? + field_of(page, "scanned")?.parse_u64()?
+            page = after
+            pages += 1
+        }
+        assert pages > 1 && hits_of(page)? == "first:needle one"
+
+        let empty = std.path.join(root, "empty")
+        assert field_of(ranked(db, empty, req, .None)?, "scanned")? == "0"
+        let start = cursor_of(ranked(db, root, req, .None)?)? ?? ""
+        for (token, directory, query) in [("foreign-cursor", root.clone(), "needle"), (start.clone(), empty, "needle"), (start.clone(), root.clone(), "other"), ("$start.", root.clone(), "needle")] {
+            assert refused(db, directory, RankedRequest { query: query.clone() }, .Some(token.clone())) == "search_foreign_cursor"
+        }
+        db.exec("DELETE FROM session_message WHERE id='m16390'")?
+        assert ranked(db, root, req, .Some(start.clone()))? == RESTART
+        assert refused(db, root, RankedRequest { query: "needle", since: .Some("2026-13-45") }, .None) == "search_date"
+        let dated = ranked(db, root, RankedRequest { query: "needle", since: .Some("1970-01-02") }, .None)?
+        assert field_of(dated, "scanned")? == "0"
+    }
+}
+
+test "message IDs sort as ICU's root collation sorts them" {
+    let ids: Vec<str> = ["msg_b", "msg_A", "msg_a", "msg_1", "msg-1", "MSG_a", "msg", "msg_ab"]
+    ids.sort_by({ a, b => collate(a, b) })
+    assert ids == ["msg", "msg_1", "msg_a", "msg_A", "MSG_a", "msg_ab", "msg_b", "msg-1"]
+}

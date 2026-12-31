@@ -1,0 +1,115 @@
+/// The searchable texts of a stored message (`history-content.ts`).
+namespace cn.server.sessions.history
+
+/// The JSON of a message for a search. `.None` for one the plugin reads no data from.
+pub fn searchable(db: cn.sqlite.Db, r: Reader, session: str, kind: str, id: str, move raw: str) -> Option<str>
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let text = merged(db, r, session, kind, id, .Some(move raw)) catch {
+        Stop.Blocked { .. } => return .None
+        _ => ?
+    }
+    .Some(text)
+}
+
+/// Whether `text`, read from `json`, holds a character that stands for an unpaired surrogate. It cannot
+/// be written back, or searched for, as the plugin does.
+pub fn altered(json: str, text: str) -> bool { text.contains("\u{fffd}") && without_lone_surrogates(json).is_some() }
+
+/// One searchable text, at a position of the message's content.
+pub struct SearchText { pub index: u64, pub kind: str, pub text: str }
+
+/// The parts the message counts.
+pub struct PartCounts { pub tools: u64 = 0, pub reasoning: u64 = 0 }
+
+/// Whether a flag hides a part. The SQL projection drops any that is not null, false or zero.
+priv fn is_hiding(flag: Option<std.json.DocNode>, projected: bool) -> bool {
+    let .Some(n) = flag else { return false }
+    if projected && n.as_str_bytes().is_some() { true } else { truthy(n) }
+}
+
+/// Gives `visit` the texts of `json` in the plugin's order until it answers false. `projected` reads as
+/// the SQL text projection does. `.None` where the plugin throws or projects no data.
+pub fn each_text(db: cn.sqlite.Db, json: str, role: str, projected: bool, technical: bool, visit: |SearchText| -> bool fails E) -> Option<PartCounts>
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop, E } {
+    let doc = parse_doc(json) catch { _ => {
+        if refused_json(db, json)? is .Blocked(_) { return .None }
+        fail Stop.Fallback("search_json_parse")
+    } }
+    let root = doc.root()
+    if !root.is_object() && (projected || !root.is_array()) { return .None }
+    let counts = PartCounts {}
+    let content = root.get("content")
+    let listed = if content is .Some(list) { list.is_array() } else { false }
+    if !listed {
+        if role == "assistant" { return .None }
+        let flat: Vec<str> = []
+        for key in ["text", "summary", "command"] { if str_at(root, key) is .Some(text) { flat.push(text) } }
+        if root.get("output") is .Some(output) && str_at(output, "output") is .Some(text) { flat.push(text) }
+        if role == "system" && str_at(root, "description") is .Some(text) { flat.push(text) }
+        if role == "compaction" && root.get("error") is .Some(error) && str_at(error, "message") is .Some(text) { flat.push(text) }
+        for i in 0..flat.len() { if !visit(SearchText { index: i, kind: "text", text: flat[i].clone() })? { break } }
+        return .Some(counts)
+    }
+    let .Some(list) = content else { return .None }
+    let done = if root.get("time") is .Some(time) && time.get("completed") is .Some(at) { !at.is_null() } else { false }
+    let going = true
+    let index: u64 = 0
+    let it = list.elems()
+    while it.next(list) is .Some(part) {
+        let at = index
+        index += 1
+        let kind = str_at(part, "type") ?? continue
+        if kind == "text" {
+            if role == "assistant" && done && (is_hiding(part.get("synthetic"), projected) || is_hiding(part.get("ignored"), projected)) { continue }
+        } else if !technical || (kind != "tool" && kind != "reasoning") { continue }
+        if kind == "tool" { counts.tools += 1 }
+        if kind == "reasoning" { counts.reasoning += 1 }
+        if !going { continue }
+        if kind != "tool" {
+            if str_at(part, "text") is .Some(text) { going = visit(SearchText { index: at, kind, text })? }
+            continue
+        }
+        for text in tool_texts(json, part)? {
+            if !visit(SearchText { index: at, kind: "tool", text: text.clone() })? {
+                going = false
+                break
+            }
+        }
+    }
+    .Some(counts)
+}
+
+priv fn tool_texts(json: str, part: std.json.DocNode) -> Vec<str> fails { Stop } {
+    let out: Vec<str> = []
+    for key in ["tool", "name"] { if str_at(part, key) is .Some(text) { out.push(text) } }
+    let state = part.get("state")
+    let input = set_at(part, "input")
+    if input.is_none() && state is .Some(state) { input = state.get("input") }
+    if input is .Some(input) {
+        let written = std.bytes.Bytes.new()
+        stringify(input, mut written)
+        let text = written.into_str_lossy()
+        if altered(json, text) { fail Stop.Fallback("search_surrogate") }
+        out.push(text)
+    }
+    let .Some(state) = state else { return out }
+    if state.get("error") is .Some(error) {
+        let message = set_at(error, "message")
+        let text = if message is .Some(message) { message.as_str() } else { error.as_str() }
+        if text is .Some(text) { out.push(text) }
+    }
+    if state.get("content") is .Some(blocks) && blocks.is_array() {
+        let it = blocks.elems()
+        while it.next(blocks) is .Some(block) {
+            if str_at(block, "type") == .Some("text") && str_at(block, "text") is .Some(text) { out.push(text) }
+        }
+    }
+    if state.get("metadata") is .Some(metadata) {
+        if str_at(metadata, "diff") is .Some(diff) { out.push(diff) }
+        if metadata.get("files") is .Some(files) && files.is_array() {
+            let it = files.elems()
+            while it.next(files) is .Some(file) { if str_at(file, "patch") is .Some(patch) { out.push(patch) } }
+        }
+    }
+    out
+}
