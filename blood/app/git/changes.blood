@@ -1,0 +1,233 @@
+/// The staged and unstaged lists of one checkout: rows, selection, what stays revealed.
+namespace cn.app.git
+
+pub const ROW_LIMIT: u64 = 200
+
+pub struct Row {
+    /// `staged:path` or `unstaged:path`.
+    pub id: str
+    pub section: cn.client.git.Section
+    pub path: str
+    pub original: Option<str>
+    pub kind: str
+    pub additions: u64
+    pub deletions: u64
+}
+
+pub struct Changes {
+    inventory: Vec<cn.client.git.Status> = []
+    pub loaded: bool = false
+    pub truncated: bool = false
+    /// Files listed, a file in both sections counted once.
+    pub count: u64 = 0
+    /// Staged first, then unstaged.
+    pub rows: Vec<Row> = []
+    pub current: str = ""
+    pub bulk: Set<str> = Set.new<str>()
+    /// Bumped by every selection gesture, so a finished request only clears the selection it was for.
+    pub revision: u64 = 0
+    anchor: str = ""
+    pins: Set<str> = Set.new<str>()
+    shown: [u64; 2] = [ROW_LIMIT, ROW_LIMIT]
+}
+
+pub fn row_id(section: cn.client.git.Section, path: str) -> str { "${section.key()}:$path" }
+
+pub fn index_of(section: cn.client.git.Section) -> u64 { if section == .Unstaged { 1 } else { 0 } }
+
+priv fn hidden(e: cn.client.git.Status, hide: bool) -> bool { hide && e.whitespace_only }
+
+/// Takes a new inventory; `false` when it says nothing new.
+pub fn Changes.replace(mut c: Changes, move entries: Vec<cn.client.git.Status>, hide: bool) -> bool {
+    entries.sort_by { (a: cn.client.git.Status, b: cn.client.git.Status) -> Ordering => std.text.ascii_lower_str(a.path).cmp(std.text.ascii_lower_str(b.path)).then(a.path.cmp(b.path)) }
+    if c.loaded && same(c.inventory, entries) { return false }
+    c.inventory = move entries
+    c.loaded = true
+    c.project(hide)
+    true
+}
+
+priv fn same(a: Vec<cn.client.git.Status>, b: Vec<cn.client.git.Status>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let x: view cn.client.git.Status = a[i]
+        let y: view cn.client.git.Status = b[i]
+        if x.path != y.path || x.original_path != y.original_path || x.staged != y.staged || x.unstaged != y.unstaged || x.whitespace_only != y.whitespace_only { return false }
+    }
+    true
+}
+
+/// Lists the inventory again, keeping what of the selection still exists.
+pub fn Changes.project(mut c: Changes, hide: bool) {
+    let rows: Vec<Row> = []
+    c.count = 0
+    for e in c.inventory { if e.staged is .Some(_) || (e.unstaged is .Some(_) && !hidden(e, hide)) { c.count += 1 } }
+    for section in [cn.client.git.Section.Staged, cn.client.git.Section.Unstaged] {
+        for e in c.inventory {
+            if section == .Unstaged && hidden(e, hide) { continue }
+            let change = if section == .Staged { e.staged.clone() } else { e.unstaged.clone() }
+            let .Some(x) = change else { continue }
+            rows.push(Row {
+                id: row_id(section, e.path), section, path: e.path.clone(), original: e.original_path.clone()
+                kind: x.kind.clone(), additions: x.additions, deletions: x.deletions
+            })
+        }
+    }
+    let valid: Set<str> = Set.new<str>()
+    for r in rows { let _ = valid.insert(r.id.clone()) }
+    c.rows = move rows
+    c.pins = kept(c.pins, valid)
+    c.bulk = kept(c.bulk, valid)
+    if !valid.contains(c.anchor) { c.anchor = "" }
+    // The current file follows a move to the other section; without one, the largest change.
+    let current = if c.find(c.current) is .Some(i) { c.rows[i].id.clone() } else if c.equivalent(c.current) is .Some(i) { c.rows[i].id.clone() } else { "" }
+    if current.is_empty() {
+        let best: Option<u64> = .None
+        for i in 0..c.rows.len() {
+            if c.rows[i].kind == "deleted" { continue }
+            let better = if best is .Some(b) {
+                let x = c.rows[i].additions + c.rows[i].deletions
+                let y = c.rows[b].additions + c.rows[b].deletions
+                x > y || (x == y && c.rows[i].id < c.rows[b].id)
+            } else { true }
+            if better { best = .Some(i) }
+        }
+        if best is .Some(b) { current = c.rows[b].id.clone() }
+    }
+    c.current = move current
+    if !c.current.is_empty() { let _ = c.pins.insert(c.current.clone()) }
+}
+
+priv fn kept(set: Set<str>, valid: Set<str>) -> Set<str> {
+    let out: Set<str> = Set.new<str>()
+    for id in set.items_view() { if valid.contains(id) { let _ = out.insert(id.clone()) } }
+    out
+}
+
+pub fn Changes.find(c: Changes, id: str) -> Option<u64> { c.rows.find_index { r => r.id == id } }
+
+/// The row of `id`, or else the same file in the other section.
+pub fn Changes.equivalent(c: Changes, id: str) -> Option<u64> {
+    if c.find(id) is .Some(i) { return .Some(i) }
+    let at = id.find(":") ?? return .None
+    let path: view str = id[at + 1..]
+    c.rows.find_index { r => r.path == path }
+}
+
+pub fn Changes.section_len(c: Changes, section: cn.client.git.Section) -> u64 {
+    let n: u64 = 0
+    for r in c.rows { if r.section == section { n += 1 } }
+    n
+}
+
+/// Row numbers a section lists: its first `shown` and the pinned ones.
+pub fn Changes.visible(c: Changes, section: cn.client.git.Section) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    let most = c.shown[index_of(section)]
+    for i in 0..c.rows.len() {
+        if c.rows[i].section != section { continue }
+        if at < most || c.pins.contains(c.rows[i].id) { out.push(i) }
+        at += 1
+    }
+    out
+}
+
+/// Reveals the next rows of a section; the first of them.
+pub fn Changes.show_more(mut c: Changes, section: cn.client.git.Section) -> Option<str> {
+    let k = index_of(section)
+    let at: u64 = 0
+    let first: Option<str> = .None
+    let revealed: u64 = 0
+    for i in 0..c.rows.len() {
+        if c.rows[i].section != section { continue }
+        if at >= c.shown[k] && !c.pins.contains(c.rows[i].id) {
+            if first is .None { first = .Some(c.rows[i].id.clone()) }
+            revealed += 1
+            if revealed == ROW_LIMIT { c.shown[k] = at + 1; return first }
+        }
+        at += 1
+    }
+    if first is .Some(_) { c.shown[k] = at }
+    first
+}
+
+pub fn Changes.select(mut c: Changes, id: str, toggle: bool, range: bool) {
+    if c.find(id) is .None { return }
+    c.revision += 1
+    if range {
+        let listed: Vec<str> = []
+        for section in [cn.client.git.Section.Staged, cn.client.git.Section.Unstaged] {
+            for i in c.visible(section) { listed.push(c.rows[i].id.clone()) }
+        }
+        let from = if c.anchor.is_empty() { c.current.clone() } else { c.anchor.clone() }
+        let a = listed.find_index { x => x == from }
+        let b = listed.find_index { x => x == id }
+        if a is .Some(x) && b is .Some(y) {
+            for i in std.num.min(x, y)..=std.num.max(x, y) { let _ = c.bulk.insert(listed[i].clone()) }
+            c.anchor = from
+        } else {
+            let _ = c.bulk.insert(id.clone())
+            if c.anchor.is_empty() { c.anchor = id.clone() }
+        }
+    } else if toggle {
+        if c.bulk.len() == 0 && c.current != id && c.find(c.current) is .Some(_) { let _ = c.bulk.insert(c.current.clone()) }
+        if !c.bulk.remove(id) { let _ = c.bulk.insert(id.clone()) }
+        c.anchor = id.clone()
+    } else {
+        c.current = id.clone()
+        c.anchor = id.clone()
+        c.bulk = Set.new<str>()
+    }
+    let _ = c.pins.insert(id.clone())
+    for x in c.bulk.items_view() { let _ = c.pins.insert(x.clone()) }
+}
+
+pub fn Changes.clear_bulk(mut c: Changes) -> bool {
+    if c.bulk.len() == 0 { return false }
+    c.revision += 1
+    c.bulk = Set.new<str>()
+    c.anchor = c.current.clone()
+    true
+}
+
+pub fn Changes.finish_bulk(mut c: Changes, revision: u64) {
+    if c.revision == revision {
+        c.bulk = Set.new<str>()
+        c.anchor = ""
+    }
+}
+
+pub fn Changes.pin(mut c: Changes, id: str) { let _ = c.pins.insert(id.clone()) }
+
+pub fn Changes.is_selected(c: Changes, id: str) -> bool {
+    if c.bulk.len() == 0 { c.current == id } else { c.bulk.contains(id) }
+}
+
+/// Row numbers of a section a bulk button acts on.
+pub fn Changes.selected(c: Changes, section: cn.client.git.Section) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..c.rows.len() { if c.rows[i].section == section && c.is_selected(c.rows[i].id) { out.push(i) } }
+    out
+}
+
+/// What an action on `id` acts on: the selection of its section when it is part of it, else itself.
+pub fn Changes.targets(c: Changes, id: str) -> Vec<u64> {
+    let .Some(i) = c.find(id) else { return [] }
+    if c.bulk.contains(id) { c.selected(c.rows[i].section) } else { [i] }
+}
+
+/// The paths a request on these rows names: a rename also names where it came from.
+pub fn Changes.paths(c: Changes, rows: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    for i in rows {
+        let r: view Row = c.rows[i]
+        if r.kind == "renamed" && r.original is .Some(old) && seen.insert(old.clone()) { out.push(old.clone()) }
+        if seen.insert(r.path.clone()) { out.push(r.path.clone()) }
+    }
+    out
+}
+
+/// Whether the inventory says `path` has unstaged changes, hidden ones included.
+pub fn Changes.has_unstaged(c: Changes, path: str) -> bool { c.inventory.any { e => e.path == path && e.unstaged is .Some(_) } }

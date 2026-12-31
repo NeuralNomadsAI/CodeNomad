@@ -45,6 +45,7 @@ pub enum Msg {
     NewWindow
     CloseWindow { win: u64 }
     TogglePreferences
+    Focus { id: ui.Id }
 }
 
 pub struct Work { pub tab: u64, pub job: AreaJob, pub backend: Option<cn.client.Backend> }
@@ -79,13 +80,18 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)
-        .SelectTab { win, tab } => if a.win_at(win) is .Some(w) { a.wins[w].tab = tab }
+        .SelectTab { win, tab } => if a.win_at(win) is .Some(w) {
+            a.wins[w].tab = tab
+            shown(mut a, w, mut cmds)
+        }
         .ToggleLeft { win } => if a.win_at(win) is .Some(w) { a.wins[w].left = !a.wins[w].left }
         .ToggleRight { win } => if a.win_at(win) is .Some(w) { a.wins[w].right = !a.wins[w].right }
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
             a.wins[w].panel = area
             a.wins[w].right = true
+            shown(mut a, w, mut cmds)
         }
+        .Focus { id } => cmds.focus(id)
         .ClosePopup { win } => if a.win_at(win) is .Some(w) { close_popup(mut a, w, mut cmds) }
         .NewWindow => {
             let id = a.fresh()
@@ -114,6 +120,12 @@ priv fn toggle_preferences(mut a: App, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn drop_preview(mut a: App, w: u64) { a.wins[w].popups.retain { p => !(p.place is .Hover) } }
+
+/// Tells the tab on screen which panel it shows.
+priv fn shown(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
+    if !a.wins[w].right { return }
+    if a.tab_at(a.wins[w].tab) is .Some(i) { tell_one(mut a, i, .Shown { area: a.wins[w].panel }, mut cmds) }
+}
 
 priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     let n = a.wins[w].popups.len()
@@ -237,6 +249,18 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .ClosePreview => drop_preview(mut a, w)
         .ClosePopup => close_popup(mut a, w, mut cmds)
+        .Dismiss { name } => for i in 0..a.wins.len() { a.wins[i].popups.retain { p => p.area != area || p.tab != tab || p.name != name } }
+        .FocusPopup { name, path } => {
+            let level = a.wins[w].popups.find_index { p => p.area == area && p.tab == tab && p.name == name }
+            if level is .Some(i) {
+                // The area's scope is its own name in small letters; the derived one is `Area.Git`.
+                let full = std.text.ascii_lower_str("$area")
+                let id = ui.key("window").child("popup").index(i).child("place").child("panel").child(full[(full.rfind(".") ?? 0) + 1..].clone())
+                for step in path { id = id.child(step) }
+                // The popup is drawn by the time this comes back.
+                cmds.after(std.time.millis(0), .Focus { id })
+            }
+        }
         .OpenProject { workspace, name, path } => {
             let win = a.wins[w].id
             let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.win == win }
@@ -271,6 +295,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .ShowPanel { area: panel } => {
             a.wins[w].panel = panel
             a.wins[w].right = true
+            shown(mut a, w, mut cmds)
         }
         .Tell { msg } => cmds.send(.In { tab, msg })
         .Notify { text } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text } } })

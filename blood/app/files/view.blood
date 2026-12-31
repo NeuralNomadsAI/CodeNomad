@@ -1,0 +1,158 @@
+/// The panel. Every list declares only the rows on screen, whatever the repository holds.
+namespace cn.app.files
+
+/// Rows realised beyond each edge.
+const OVER: u64 = 8
+
+struct Look { text: ui.StyleId, muted: ui.StyleId, note: ui.StyleId, code: ui.StyleId, number: ui.StyleId }
+
+priv fn look(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Look {
+    let c = cx.theme.c
+    Look {
+        text: v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
+        muted: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+        note: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
+        code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary) })
+        number: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_muted) })
+    }
+}
+
+/// The rows of `count`, each `h` tall, that the scroll shows, and the space above the first.
+pub fn shown(s: State, count: u64, h: f32) -> (u64, u64, f32) {
+    let most = std.f32.max(0.0, count.to_f32() * h - s.view_h)
+    let at = std.f32.min(std.f32.max(s.scroll, 0.0), most)
+    let top = (at / h).to_u64()
+    let first = top.saturating_sub(OVER)
+    let end = std.num.min(count, top + (s.view_h / h).to_u64() + OVER)
+    (first, end, first.to_f32() * h - at)
+}
+
+/// A clipped list scrolled by the area: the wheel and the arrows move it.
+priv fn scroller(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+            if e.kind is .Wheel { dy, .. } { .Send(.Scroll { by: dy, view: e.rect.h }) } else { .Pass }
+        }
+        body(mut v)
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let l = look(cx, mut v)
+    v.col("panel", ui.Box.fill()) { mut v =>
+        if !s.reader.path.is_empty() {
+            viewer(s, cx, l, mut v)
+        } else {
+            v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                let field = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base), pad: ui.Insets.xy(8.0, 4.0) })
+                v.field("search", t.tr("files.contentSearch.placeholder"), s.query, ui.FieldSpec { h: .Fixed(t.target(cn.theme.CONTROL_H)), style: field }) { move text => .Query { text: text.clone() } }
+                v.on_key(.Enter, ui.Mods {}, .Search)
+                let side = t.target(cn.theme.CONTROL_H)
+                cn.app.press(mut v, "refresh", "↻", .Fixed(side), .Fixed(side), ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), hover_bg: .Some(c.surface_hover) }, .Refresh)
+                v.describe_click_label(t.tr("instanceShell.rightPanel.actions.refresh"))
+            }
+            if s.searched || s.searching != 0 || s.search_failed is .Some(_) {
+                hits(s, cx, l, mut v)
+            } else {
+                tree(s, cx, l, mut v)
+            }
+        }
+    }
+}
+
+priv fn tree(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    scroller(mut v) { mut v =>
+        let h = t.target(ROW_H)
+        let at = shown(s, s.tree.lines.len(), h)
+        v.col("rows", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: at.2, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in at.0..at.1 {
+                let line: view cn.app.files.Line = s.tree.lines[i]
+                let on = line.path == s.selected
+                let st = v.style(ui.Style { bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(if on { c.session_active } else { c.surface_hover }) })
+                let indent = 8.0 + line.depth.to_f32() * 14.0
+                let key: str = if line.kind == .Loading || line.kind == .Failed { "state:${line.path}" } else { line.path.clone() }
+                v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
+                    match line.kind {
+                        .Loading => v.text_box("name", t.tr("instanceInfo.loading"), .Fill, .Hug, l.muted)
+                        .Failed => {
+                            v.on_click(.Retry { path: line.path.clone() })
+                            v.text_box("name", "${line.name} ↻", .Fill, .Hug, l.muted)
+                        }
+                        _ => {
+                            let folder = line.kind != .File
+                            if folder { v.on_click(.Toggle { path: line.path.clone() }) } else { v.on_click(.Open { path: line.path.clone() }) }
+                            v.on_right_click(.Menu { path: line.path.clone(), at: v.scope_id() })
+                            v.describe_click_label(line.name)
+                            let mark: view str = if line.kind == .Open { "▾" } else if folder { "▸" } else { " " }
+                            v.text_box("mark", mark, .Fixed(10.0), .Hug, l.muted)
+                            v.text_box("name", line.name, .Fill, .Hug, l.text)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn hits(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    if s.searching != 0 { v.text("searching", t.tr("files.contentSearch.searching"), l.note) }
+    if s.search_failed is .Some(why) { v.text("failed", t.tr(why), l.note) }
+    if s.searched && s.hits.is_empty() { v.text("empty", t.tr("files.contentSearch.empty"), l.note) }
+    if s.truncated && s.searched { v.text("truncated", t.tr("files.contentSearch.truncated"), l.note) }
+    scroller(mut v) { mut v =>
+        let h = t.target(ROW_H) * 2.0
+        let at = shown(s, s.hits.len(), h)
+        v.col("rows", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: at.2, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in at.0..at.1 {
+                let hit: view cn.client.files.ContentMatch = s.hits[i]
+                let st = v.style(ui.Style { hover_bg: .Some(c.surface_hover) })
+                v.col_at("hit", i, ui.Box { h: .Fixed(h), justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+                    v.on_click(.Open { path: hit.path.clone() })
+                    v.describe_click_label(hit.path)
+                    v.text_box("path", "${hit.path}:${hit.line}", .Fill, .Hug, l.muted)
+                    v.text_box("text", hit.text.trim(), .Fill, .Hug, l.code)
+                }
+            }
+        }
+    }
+}
+
+priv fn viewer(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    v.row("title", ui.Box { h: .Fixed(t.target(32.0)), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let side = t.target(cn.theme.CONTROL_SMALL_H)
+        cn.app.press(mut v, "back", "←", .Fixed(side), .Fixed(side), ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), hover_bg: .Some(c.surface_hover) }, .CloseFile)
+        v.describe_click_label(t.tr("instanceShell.rightPanel.tabs.files"))
+        v.text_box("path", s.reader.path, .Fill, .Hug, l.text)
+        let more = v.scope_id().child("more")
+        cn.app.press(mut v, "more", "⋯", .Fixed(side), .Fixed(side), ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), hover_bg: .Some(c.surface_hover) }, .Menu { path: s.reader.path.clone(), at: more })
+    }
+    if s.reader.failed is .Some(why) { v.text("failed", t.tr(why), l.note) }
+    if s.reader.loading && s.reader.lines.is_empty() { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+    scroller(mut v) { mut v =>
+        let at = shown(s, s.reader.lines.len(), LINE_H)
+        v.col("rows", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: at.2, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in at.0..at.1 {
+                v.row_at("line", i, ui.Box { h: .Fixed(LINE_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.text_box("number", "${i + 1}", .Fixed(40.0), .Hug, l.number)
+                    v.text_box("text", s.reader.lines[i], .Fill, .Hug, l.code)
+                }
+            }
+        }
+    }
+}
+
+pub fn popup(_s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let item = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.menu_item_hover) }
+    let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
+    cn.app.press(mut v, "relative", cx.theme.tr("instanceShell.filesShell.actions.copyPath"), .Fill, h, item, .CopyPath)
+}

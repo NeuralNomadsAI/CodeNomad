@@ -1,0 +1,98 @@
+namespace cn.app.files.tests
+
+priv fn entry(path: str, folder: bool) -> cn.client.files.Entry {
+    let parts = path.split("/")
+    cn.client.files.Entry {
+        name: parts[parts.len() - 1].clone(), path: path.clone(), kind: if folder { .Directory } else { .File }
+        absolute_path: .None, directory_identity: .None, size: .None, modified_at: .None
+    }
+}
+
+priv fn files(mut r: cn.app.testing.Rig, move msg: cn.app.files.Msg) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Files { msg })
+}
+
+/// Answers the read of `path` under way.
+priv fn listed(mut r: cn.app.testing.Rig, path: str, move entries: Vec<cn.client.files.Entry>) {
+    let read = if r.tab().files.tree.dirs.get_view(path) is .Some(d) { d.read } else { 0 }
+    files(mut r, .Listed { path: path.clone(), read, entries })
+}
+
+priv fn opened() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let win = r.app.wins[0].id
+    r.send(.Panel { win, area: .Files })
+    listed(mut r, ".", [entry("zeta.txt", false), entry("src", true), entry("a.md", false)])
+    r.app.work.clear()
+    r
+}
+
+priv fn row(path: str) -> ui.Id { cn.app.testing.at(.Files).child("panel").child("list").child("rows").child(path) }
+
+priv fn names(r: cn.app.testing.Rig) -> str {
+    let out: str = ""
+    for i in 0..r.tab().files.tree.lines.len() {
+        out.push(" ")
+        out.push(r.tab().files.tree.lines[i].path[..])
+    }
+    out
+}
+
+/// The folders asked for.
+priv fn lists(r: cn.app.testing.Rig) -> str {
+    let out: str = ""
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Files { job: .List { path, .. } } {
+            out.push(" ")
+            out.push(path[..])
+        }
+    }
+    out
+}
+
+test "folders come first and are listed once, when first opened" {
+    let r = opened()
+    assert names(r) == " src a.md zeta.txt"
+    r.click(row("src"))
+    assert lists(r) == " src"
+    listed(mut r, "src", [entry("src/main.rs", false)])
+    assert names(r) == " src src/main.rs a.md zeta.txt"
+    r.app.work.clear()
+    r.click(row("src"))
+    r.click(row("src"))
+    assert names(r) == " src src/main.rs a.md zeta.txt" && lists(r) == ""
+}
+
+test "a huge folder only declares the rows on screen" {
+    let r = opened()
+    let many: Vec<cn.client.files.Entry> = []
+    for i in 0..4000 { many.push(entry("f${10000 + i}", false)) }
+    files(mut r, .Refresh)
+    listed(mut r, ".", many)
+    assert r.shows(row("f10000")) && !r.shows(row("f13999"))
+    files(mut r, .Scroll { by: 1000000.0, view: 600.0 })
+    assert r.shows(row("f13999")) && !r.shows(row("f10000"))
+}
+
+test "a changed file reads its folder again, and another checkout starts over" {
+    let r = opened()
+    r.click(row("src"))
+    listed(mut r, "src", [entry("src/a", false), entry("src/deep", true)])
+    r.click(row("src/deep"))
+    listed(mut r, "src/deep", [entry("src/deep/b", false)])
+    r.app.work.clear()
+    let data = try std.json.Value.parse(r#"{"changes":[{"directory":"/repo/demo","path":"src/a"},{"directory":"/elsewhere","path":"other"}]}"#)
+    let .Ok(value) = data else { assert false; return }
+    r.send(.Event { event: .Server { topic: "workspace.filesChanged", workspace: "ws1", data: value.clone() } })
+    assert lists(r) == " src"
+    // A folder gone from its parent's listing is forgotten with what was under it.
+    listed(mut r, "src", [entry("src/a", false)])
+    assert names(r) == " src src/a a.md zeta.txt" && r.tab().files.tree.dirs.get_view("src/deep") is .None
+
+    files(mut r, .Refresh)
+    let old = if r.tab().files.tree.dirs.get_view(".") is .Some(d) { d.read } else { 0 }
+    files(mut r, .SessionAt { directory: "/repo/feat" })
+    files(mut r, .Listed { path: ".", read: old, entries: [entry("stale", false)] })
+    assert r.tab().files.directory == "/repo/feat" && r.tab().files.tree.lines.len() == 1
+}

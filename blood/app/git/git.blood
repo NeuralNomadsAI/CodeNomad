@@ -1,24 +1,499 @@
-/// The Git panel: changes, history, worktrees.
+/// The Git panel: the changes of one checkout, staging, discarding, committing, its history.
 namespace cn.app.git
 
-/// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
+/// Passive refreshes after the first are this far apart.
+priv const COOL_MS: i64 = 5000
 
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+/// A failure as worded at draw time.
+@derive(Eq, Show)
+pub enum Why {
+    Key { key: str }
+    Raw { text: str }
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub fn Why.text(w: Why, t: cn.theme.Theme) -> str {
+    match w {
+        .Key { key } => t.tr(key).to_owned()
+        .Raw { text } => text.clone()
+    }
+}
 
-pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+/// The one change in flight.
+pub enum Write {
+    Move { from: cn.client.git.Section, paths: Vec<str>, revision: u64 }
+    Discard { d: cn.app.git.Discard }
+    Commit { message: str, draft: str }
+    Amend { head: str, branch: str, message: str, draft: str }
+    Init { directory: str }
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+/// Which request an answer or a failure belongs to.
+@derive(Copy, Eq, Show)
+pub enum Ticket {
+    Trees { read: u64 }
+    Status { read: u64 }
+    Write { epoch: u64 }
+    Session
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub struct State {
+    pub online: bool = false
+    /// The panel has been on screen: it keeps itself up to date from then on.
+    wanted: bool = false
+    pub inventory: Option<cn.client.git.Worktrees> = .None
+    trees_read: u64 = 0
+    pub trees_loading: bool = false
+    pub trees_failed: Option<Why> = .None
+    /// The checkout on screen.
+    pub slug: str = "root"
+    /// The checkout the open conversation works in.
+    pub session_slug: str = "root"
+    session_directory: str = ""
+    /// Bumps when the checkout on screen changes.
+    pub epoch: u64 = 0
+    pub changes: cn.app.git.Changes = cn.app.git.Changes {}
+    status_read: u64 = 0
+    pub reading: bool = false
+    /// The list on screen answers the index as last known.
+    pub checked: bool = false
+    pub status_failed: Option<Why> = .None
+    /// A file changed since the last read.
+    hinted: bool = false
+    cooling: bool = false
+    pub busy: bool = false
+    pub error: Option<Why> = .None
+    /// The commit message.
+    pub draft: str = ""
+    /// Messages of the checkouts left, by directory.
+    drafts: Map<str, str> = Map.new<str, str>()
+    pub amend: bool = false
+    prefilled: Option<str> = .None
+    pub discard: Option<cn.app.git.Discard> = .None
+    /// The row whose menu is open.
+    pub menu: str = ""
+    pub dialogs: cn.app.git.Dialogs = cn.app.git.Dialogs {}
+}
+
+pub enum Msg {
+    Refresh
+    Trees { read: u64, trees: cn.client.git.Worktrees }
+    SessionAt { directory: str }
+    Status { read: u64, status: cn.client.git.StatusInventory }
+    Wrote { epoch: u64, write: Write }
+    Failed { ticket: Ticket, why: Why }
+    /// A wait after a file change is over.
+    Due
+    Select { id: str, toggle: bool, range: bool }
+    ClearBulk
+    More { section: cn.client.git.Section }
+    /// Stages or unstages the row, with the selection it is part of.
+    Stage { id: str }
+    AskDiscard { id: str }
+    CancelDiscard
+    ConfirmDiscard
+    Draft { text: str }
+    ToggleAmend
+    Commit
+    Init
+    Browse { at: ui.Id }
+    Pick { slug: str }
+    Menu { id: str, at: ui.Id }
+    CopyPath
+    Dialog { msg: cn.app.git.DialogMsg }
+}
+
+pub enum Job {
+    Trees { read: u64, fresh: bool }
+    SessionAt { session: str }
+    Status { read: u64, tree: cn.client.git.Worktree, hide: bool }
+    Write { epoch: u64, tree: cn.client.git.Worktree, write: Write }
+    Dialog { job: cn.app.git.DialogJob }
+}
+
+pub fn hide_whitespace(cx: cn.app.Cx) -> bool { cx.pref_bool("hideDiffWhitespaceChanges", true) }
+
+pub fn State.tree(s: State) -> Option<cn.client.git.Worktree> {
+    let .Some(list) = s.inventory else { return .None }
+    for i in 0..list.trees.len() {
+        if list.trees[i].slug == s.slug && !list.trees[i].missing { return .Some(list.trees[i].clone()) }
+    }
+    .None
+}
+
+pub fn State.repository(s: State) -> cn.client.git.Repository {
+    if s.inventory is .Some(list) { list.repository } else { .Unknown }
+}
+
+/// Whether rows may be staged and unstaged.
+pub fn State.can_change_index(s: State, p: cn.app.Project) -> bool {
+    s.online && !s.busy && s.tree() is .Some(_) && p.session is .Some(_) && s.repository() == .Git && s.changes.loaded && !s.changes.truncated
+}
+
+/// Whether the list on screen may authorise a change that cannot be undone or covers the whole index.
+pub fn State.can_use_checked_index(s: State, p: cn.app.Project) -> bool {
+    s.can_change_index(p) && s.checked && !s.reading && !s.hinted && s.status_failed is .None
+}
+
+/// HEAD and its branch, when the displayed commit can be amended.
+pub fn State.amend_target(s: State) -> Option<(str, str)> {
+    let tree = s.tree()?
+    let .Some(head) = tree.head else { return .None }
+    let .Some(branch) = tree.branch else { return .None }
+    if head.is_empty() { return .None }
+    .Some((head.clone(), branch.clone()))
+}
+
+pub fn State.can_commit(s: State, p: cn.app.Project) -> bool {
+    let target = if s.amend { s.amend_target() is .Some(_) } else { s.changes.section_len(.Staged) > 0 }
+    s.can_use_checked_index(p) && !s.trees_loading && s.trees_failed is .None && target && !s.draft.trim().is_empty()
+}
+
+fn State.drop_discard(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.discard is .Some(_) {
+        s.discard = .None
+        fx.act(.Dismiss { name: "discard" })
+    }
+}
+
+fn State.read_trees(mut s: State, fresh: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    s.trees_read += 1
+    s.trees_loading = true
+    fx.run(.Trees { read: s.trees_read, fresh })
+}
+
+/// Starts a status read that supersedes any other.
+fn State.read_status(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(tree) = s.tree() else { return }
+    if !s.online || s.repository() != .Git { return }
+    s.status_read += 1
+    s.reading = true
+    s.hinted = false
+    fx.run(.Status { read: s.status_read, tree, hide: hide_whitespace(cx) })
+}
+
+/// The index may differ from the list: nothing destructive until it is read again.
+fn State.invalidate(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    s.checked = false
+    s.drop_discard(mut fx)
+    s.read_status(cx, mut fx)
+}
+
+/// A file changed: read after 100 ms, then at most every five seconds.
+fn State.hint(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.drop_discard(mut fx)
+    s.hinted = true
+    if !s.cooling {
+        s.cooling = true
+        fx.after(100, .Due)
+    }
+}
+
+/// Shows another checkout; its commit message waits with it.
+fn State.switch(mut s: State, cx: cn.app.Cx, slug: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if slug == s.slug { return }
+    let previous = s.tree()
+    if previous is .Some(tree) && !s.draft.is_empty() && s.prefilled != .Some(s.draft.clone()) {
+        let _ = s.drafts.insert(tree.directory.clone(), s.draft.clone())
+    }
+    s.slug = slug.clone()
+    s.epoch += 1
+    s.drop_discard(mut fx)
+    s.changes = cn.app.git.Changes {}
+    s.draft = ""
+    if s.tree() is .Some(tree) && s.drafts.remove(tree.directory) is .Some(kept) { s.draft = kept }
+    s.amend = false
+    s.prefilled = .None
+    s.error = .None
+    s.status_failed = .None
+    s.reading = false
+    s.checked = false
+    s.status_read += 1
+    s.read_status(cx, mut fx)
+}
+
+/// The checkout holding the conversation's directory.
+fn State.follow_session(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let found: str = "root"
+    if s.inventory is .Some(list) {
+        for tree in list.trees {
+            let service = tree.service_directory ?? tree.directory
+            if cn.client.apis.same_path(tree.directory, s.session_directory) || cn.client.apis.same_path(service, s.session_directory) { found = tree.slug.clone() }
+        }
+    }
+    let was = s.session_slug.clone()
+    s.session_slug = found.clone()
+    // A half-written message keeps its checkout on screen.
+    if was != found && s.draft.is_empty() { s.switch(cx, found, mut fx) }
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => {
+            s.read_trees(true, mut fx)
+            s.invalidate(cx, mut fx)
+        }
+        .Trees { read, trees } => if read == s.trees_read {
+            s.trees_loading = false
+            s.trees_failed = .None
+            let before = s.tree()
+            s.inventory = .Some(move trees)
+            cn.app.git.observe_trees(mut s, mut fx)
+            if s.tree() is .None && s.slug != "root" {
+                s.switch(cx, "root", mut fx)
+            } else {
+                s.follow_session(cx, mut fx)
+            }
+            let same = if before is .Some(a) && s.tree() is .Some(b) { a.directory == b.directory && a.head == b.head } else { false }
+            if !same || !s.changes.loaded { s.invalidate(cx, mut fx) }
+        }
+        .SessionAt { directory } => {
+            s.session_directory = directory
+            s.follow_session(cx, mut fx)
+        }
+        .Status { read, status } => if read == s.status_read {
+            s.reading = false
+            s.status_failed = .None
+            s.checked = !s.hinted
+            s.changes.truncated = status.truncated
+            let _ = s.changes.replace(move status.rows, hide_whitespace(cx))
+            if s.discard is .Some(d) && (status.truncated || !s.changes.still(d)) { s.drop_discard(mut fx) }
+        }
+        .Wrote { epoch, write } => {
+            s.busy = false
+            let here = epoch == s.epoch
+            match move write {
+                .Move { revision, .. } => if here { s.changes.finish_bulk(revision) }
+                .Discard { d } => if here { s.changes.finish_bulk(d.revision) }
+                .Commit { draft, .. } => if here { s.committed(draft) }
+                .Amend { draft, .. } => if here { s.committed(draft) }
+                .Init { .. } => fx.act(.Notify { text: cx.theme.tr("filesPanel.gitInit.success").to_owned() })
+            }
+            // The head moved: the inventory names the new one.
+            s.read_trees(true, mut fx)
+            s.invalidate(cx, mut fx)
+        }
+        .Failed { ticket, why } => match ticket {
+            .Trees { read } => if read == s.trees_read {
+                s.trees_loading = false
+                s.trees_failed = .Some(why)
+                cn.app.git.trees_unread(mut s)
+            }
+            .Status { read } => if read == s.status_read {
+                s.reading = false
+                s.checked = false
+                s.status_failed = .Some(why)
+                s.drop_discard(mut fx)
+            }
+            .Write { epoch } => {
+                s.busy = false
+                if epoch == s.epoch { s.error = .Some(why) }
+                s.read_trees(true, mut fx)
+                s.invalidate(cx, mut fx)
+            }
+            .Session => ()
+        }
+        .Due => {
+            if s.hinted {
+                s.checked = false
+                s.read_status(cx, mut fx)
+                s.hinted = false
+                fx.after(COOL_MS, .Due)
+            } else {
+                s.cooling = false
+            }
+        }
+        .Select { id, toggle, range } => s.changes.select(id, toggle, range)
+        .ClearBulk => { let _ = s.changes.clear_bulk() }
+        .More { section } => { let _ = s.changes.show_more(section) }
+        .Stage { id } => {
+            if !s.can_change_index(p) { return }
+            let rows = s.changes.targets(id)
+            if rows.is_empty() { return }
+            let from = s.changes.rows[rows[0]].section
+            let paths = s.changes.paths(rows.view_of())
+            s.write(.Move { from, paths, revision: s.changes.revision }, mut fx)
+        }
+        .AskDiscard { id } => {
+            if !s.can_use_checked_index(p) { return }
+            s.discard = s.changes.discard_of(id, s.epoch)
+            if s.discard is .None { return }
+            fx.act(.Dismiss { name: "discard" })
+            fx.popup("discard", .Dialog)
+            fx.act(.FocusPopup { name: "discard", path: ["discard", "buttons", "cancel"] })
+        }
+        .CancelDiscard => s.drop_discard(mut fx)
+        .ConfirmDiscard => {
+            let holds = if s.discard is .Some(d) { d.epoch == s.epoch && s.can_use_checked_index(p) && s.changes.still(d) } else { false }
+            if !holds { return }
+            let .Some(d) = std.mem.replace(mut s.discard, .None) else { return }
+            fx.act(.Dismiss { name: "discard" })
+            s.write(.Discard { d }, mut fx)
+        }
+        .Draft { text } => s.draft = text
+        .ToggleAmend => {
+            if s.amend {
+                s.amend = false
+                if s.prefilled == .Some(s.draft.clone()) { s.draft = "" }
+                s.prefilled = .None
+            } else if s.can_change_index(p) && s.amend_target() is .Some(_) {
+                s.amend = true
+                s.error = .None
+            }
+        }
+        .Commit => {
+            if !s.can_commit(p) { return }
+            let draft = s.draft.clone()
+            let message = draft.trim().clone()
+            if !s.amend {
+                s.write(.Commit { message, draft }, mut fx)
+            } else if s.amend_target() is .Some(target) {
+                s.write(.Amend { head: target.0.clone(), branch: target.1.clone(), message, draft }, mut fx)
+            }
+        }
+        .Init => {
+            if !s.busy && s.repository() == .Uninitialized && s.tree() is .Some(tree) && tree.slug == "root" && cn.client.apis.same_path(tree.directory, p.path) {
+                s.write(.Init { directory: p.path.clone() }, mut fx)
+            }
+        }
+        .Browse { at } => {
+            s.read_trees(true, mut fx)
+            fx.popup("trees", .At { id: at })
+        }
+        .Pick { slug } => {
+            fx.act(.ClosePopup)
+            s.switch(cx, slug, mut fx)
+        }
+        .Menu { id, at } => {
+            s.menu = id
+            fx.popup("row", .At { id: at })
+        }
+        .CopyPath => {
+            fx.act(.ClosePopup)
+            if s.changes.find(s.menu) is .Some(i) { fx.act(.CopyText { text: s.changes.rows[i].path.clone() }) }
+        }
+        .Dialog { msg } => cn.app.git.dialog_update(mut s, cx, p, move msg, mut fx)
+    }
+}
+
+fn State.committed(mut s: State, draft: str) {
+    if s.draft == draft { s.draft = "" }
+    s.amend = false
+    s.prefilled = .None
+}
+
+fn State.write(mut s: State, move write: Write, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(tree) = s.tree() else { return }
+    if !s.online || s.busy { return }
+    s.busy = true
+    s.error = .None
+    s.checked = false
+    // An older read must not answer for the index after this change.
+    s.status_read += 1
+    s.reading = false
+    fx.run(.Write { epoch: s.epoch, tree, write: move write })
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.online = true
+            if s.wanted || p.session is .Some(_) {
+                s.read_trees(false, mut fx)
+                s.invalidate(cx, mut fx)
+            }
+            if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
+        }
+        .Shown { area: .Git } => {
+            s.wanted = true
+            if s.online {
+                s.read_trees(false, mut fx)
+                s.invalidate(cx, mut fx)
+            }
+        }
+        .Offline => {
+            s.online = false
+            s.checked = false
+            s.reading = false
+            s.status_read += 1
+            s.drop_discard(mut fx)
+        }
+        .Session => if p.session is .Some(session) {
+            if s.online && s.inventory is .None && !s.trees_loading { s.read_trees(false, mut fx) }
+            fx.run(.SessionAt { session: session.clone() })
+        } else {
+            s.session_directory = ""
+            s.follow_session(cx, mut fx)
+        }
+        .Prefs => {
+            s.changes.project(hide_whitespace(cx))
+            s.invalidate(cx, mut fx)
+        }
+        .Server { topic, data, .. } => match topic[..] {
+            "workspace.filesChanged" => if touches(s, data) { s.hint(mut fx) }
+            "workspace.nativeFilesystemChanged" => s.hint(mut fx)
+            "workspace.worktreesChanged" => if s.wanted || p.session is .Some(_) {
+                s.read_trees(false, mut fx)
+                s.invalidate(cx, mut fx)
+            }
+            _ => ()
+        }
+        _ => ()
+    }
+}
+
+priv fn touches(s: State, data: std.json.Value) -> bool {
+    let .Some(tree) = s.tree() else { return false }
+    let .Some(changes) = data.get_view("changes") else { return false }
+    for i in 0..changes.len() {
+        if changes.at_view(i) is .Some(c) && cn.client.str_at(c, "directory") is .Some(d) && cn.client.apis.same_path(d.to_owned(), tree.directory) { return true }
+    }
+    false
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    if job is .Dialog { .. } {
+        let .Dialog { job } = move job else { return }
+        cn.app.git.dialog_work(move job, b, { move m => tell(.Dialog { msg: m }) })
+        return
+    }
+    let ticket: Ticket = match job {
+        .Trees { read, .. } => .Trees { read }
+        .Status { read, .. } => .Status { read }
+        .Write { epoch, .. } => .Write { epoch }
+        _ => .Session
+    }
+    tell(try { answer(move job, b)? } catch {
+        cn.client.git.Refusal { status, code, message } => .Failed { ticket, why: .Raw { text: message ?? "HTTP $status" } }
+        cn.client.git.GitError.CheckoutUnavailable => .Failed { ticket, why: .Key { key: "gitPanel.error.checkoutUnavailable" } }
+        cn.client.git.GitError.UnconfirmedMutation => .Failed { ticket, why: .Key { key: "gitPanel.error.unconfirmedMutation" } }
+        cn.client.git.GitError.OversizedContent => .Failed { ticket, why: .Key { key: "toolCall.output.tooLarge" } }
+        cn.client.git.GitError.UnsupportedImageType => .Failed { ticket, why: .Key { key: "filesPanel.binary" } }
+        cn.client.git.GitError.InvalidRequest | cn.client.git.GitError.UnexpectedResponse => .Failed { ticket, why: .Key { key: "settings.info.actions.failed" } }
+        e => .Failed { ticket, why: .Raw { text: e.message() ?? "$e" } }
+    })
+}
+
+priv fn answer(move job: Job, b: cn.client.Backend) -> Msg needs { cn.client.Api } fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal } {
+    match move job {
+        .Trees { read, fresh } => .Trees { read, trees: cn.client.git.worktrees_of(b, fresh)? }
+        .SessionAt { session } => {
+            let reply = cn.client.ask_json(b, cn.client.get(b.instance("session/$session")))?
+            let directory = try { cn.client.settings.session_directory(reply, session)? } catch { _ => fail cn.client.git.GitError.UnexpectedResponse }
+            .SessionAt { directory }
+        }
+        .Status { read, tree, hide } => .Status { read, status: cn.client.git.status_of(b, tree, hide)? }
+        .Write { epoch, tree, write } => {
+            match write {
+                .Move { from, paths, .. } => cn.client.git.move_paths(b, tree, from, paths.view_of())?
+                .Discard { d } => cn.client.worktrees.discard(b, tree.slug, tree.directory, d.paths.view_of(), d.section == .Staged, d.also_unstaged.view_of())?
+                .Commit { message, .. } => cn.client.git.commit(b, tree.slug, message)?
+                .Amend { head, branch, message, .. } => { let _ = cn.client.worktrees.amend(b, tree.slug, head, "refs/heads/$branch", message)? }
+                .Init { directory } => cn.client.git.init(b, directory)?
+            }
+            .Wrote { epoch, write: move write }
+        }
+        .Dialog { .. } => fail cn.client.git.GitError.InvalidRequest
+    }
 }

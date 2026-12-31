@@ -1,0 +1,55 @@
+/// What a discard confirmation says it destroys, and whether that is still true.
+namespace cn.app.git
+
+/// Captured when the confirmation opens. Confirming sends exactly this, or nothing.
+pub struct Discard {
+    /// The checkout it was opened on.
+    pub epoch: u64
+    pub section: cn.client.git.Section
+    /// The rows listed to the user.
+    pub ids: Vec<str>
+    pub paths: Vec<str>
+    /// Paths of a staged discard whose unstaged edits go too, hidden whitespace edits included.
+    pub also_unstaged: Vec<str>
+    /// Paths whose file disappears.
+    pub deleted: Vec<str>
+    pub revision: u64
+}
+
+priv fn deletes(r: Row) -> bool {
+    if r.section == .Unstaged { return r.kind == "untracked" }
+    r.kind == "added" || r.kind == "renamed" || r.kind == "copied" || r.kind == "untracked"
+}
+
+priv fn warnings(c: Changes, section: cn.client.git.Section, rows: [u64], paths: [str]) -> (Vec<str>, Vec<str>) {
+    let also: Vec<str> = []
+    if section == .Staged { for p in paths { if c.has_unstaged(p) { also.push(p.clone()) } } }
+    let deleted: Vec<str> = []
+    for i in rows { if deletes(c.rows[i]) { deleted.push(c.rows[i].path.clone()) } }
+    (also, deleted)
+}
+
+/// The discard an action on `id` would confirm.
+pub fn Changes.discard_of(c: Changes, id: str, epoch: u64) -> Option<Discard> {
+    let rows = c.targets(id)
+    if rows.is_empty() { return .None }
+    let section = c.rows[rows[0]].section
+    let paths = c.paths(rows.view_of())
+    let (also_unstaged, deleted) = warnings(c, section, rows.view_of(), paths.view_of())
+    let ids: Vec<str> = []
+    for i in rows { ids.push(c.rows[i].id.clone()) }
+    .Some(Discard { epoch, section, ids, paths, also_unstaged, deleted, revision: c.revision })
+}
+
+/// Whether the list still shows what `d` warned about: same rows, same paths, same losses.
+pub fn Changes.still(c: Changes, d: Discard) -> bool {
+    if d.paths.is_empty() || d.ids.is_empty() { return false }
+    let rows: Vec<u64> = []
+    for id in d.ids {
+        let .Some(i) = c.find(id) else { return false }
+        rows.push(i)
+    }
+    let paths = c.paths(rows.view_of())
+    let (also, deleted) = warnings(c, d.section, rows.view_of(), paths.view_of())
+    paths == d.paths && also == d.also_unstaged && deleted == d.deleted
+}

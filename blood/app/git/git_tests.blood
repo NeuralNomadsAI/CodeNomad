@@ -1,0 +1,246 @@
+namespace cn.app.git.tests
+
+priv fn change(kind: str) -> Option<cn.client.git.Change> {
+    if kind.is_empty() { .None } else { .Some(cn.client.git.Change { kind: kind.clone(), additions: 3, deletions: 1 }) }
+}
+
+priv fn entry(path: str, staged: str, unstaged: str) -> cn.client.git.Status {
+    cn.client.git.Status {
+        path: path.clone()
+        original_path: if staged == "renamed" { .Some("old.rs") } else { .None }
+        staged: change(staged), unstaged: change(unstaged), whitespace_only: false
+    }
+}
+
+priv fn files() -> Vec<cn.client.git.Status> {
+    [entry("src/a.rs", "", "modified"), entry("new.txt", "", "untracked"), entry("src/b.rs", "modified", "modified"), entry("moved.rs", "renamed", "")]
+}
+
+priv fn checkout(slug: str, directory: str) -> cn.client.git.Worktree {
+    cn.client.git.Worktree { slug: slug.clone(), label: .None, directory: directory.clone(), service_directory: .None, branch: .Some(slug.clone()), head: .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), missing: false }
+}
+
+priv fn inventory() -> cn.client.git.Worktrees {
+    cn.client.git.Worktrees {
+        repository: .Git
+        trees: [checkout("root", "/repo/demo"), checkout("feat", "/repo/feat"), checkout("fix", "/repo/fix")]
+        default_directory: .None, non_removable: Set.new<str>()
+    }
+}
+
+priv fn git(mut r: cn.app.testing.Rig, move msg: cn.app.git.Msg) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Git { msg })
+}
+
+/// Answers the last status read with `rows`.
+priv fn answer(mut r: cn.app.testing.Rig, move rows: Vec<cn.client.git.Status>, truncated: bool) {
+    let read = r.tab().git.status_read
+    git(mut r, .Status { read, status: cn.client.git.StatusInventory { rows, truncated } })
+}
+
+/// The Git panel of a conversation, with the list read.
+priv fn loaded() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 900.0)
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    r.send(.Panel { win, area: .Git })
+    git(mut r, .Trees { read: r.tab().git.trees_read, trees: inventory() })
+    answer(mut r, files(), false)
+    r.app.work.clear()
+    r
+}
+
+priv fn panel() -> ui.Id { cn.app.testing.at(.Git).child("panel") }
+priv fn row(section: str, path: str) -> ui.Id { panel().child("list").child(section).child("$section:$path") }
+priv fn dialog(name: str) -> ui.Id { cn.app.testing.popup(0, "git").child(name) }
+
+priv fn list(items: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(items[i])
+    }
+    out
+}
+
+/// Lets the dialog that just opened take the focus.
+priv fn settle(mut r: cn.app.testing.Rig) { r.input(.Tick { now_ns: 1_000_000 }) }
+
+/// The changes the area asked the server for.
+priv fn writes(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Git { job: .Write { write, .. } } {
+            match write {
+                .Move { from, paths, .. } => out.push("${from.key()} ${list(paths)}")
+                .Discard { d } => out.push("discard ${d.section.key()} ${list(d.paths)} also=${list(d.also_unstaged)}")
+                .Commit { message, .. } => out.push("commit $message")
+                _ => out.push("other")
+            }
+        }
+    }
+    out
+}
+
+test "a discard only runs once confirmed: Cancel, Escape and Enter keep the files" {
+    let cases: [str; 3] = ["cancel", "escape", "enter"]
+    for i in 0..3 {
+        let r = loaded()
+        r.click(row("unstaged", "src/a.rs").child("discard"))
+        settle(mut r)
+        assert r.scene.focused() == dialog("discard").child("buttons").child("cancel") && writes(r).is_empty()
+        match cases[i] {
+            "cancel" => r.click(dialog("discard").child("buttons").child("cancel"))
+            "escape" => r.key(.Escape, ui.Mods {})
+            _ => r.key(.Enter, ui.Mods {})
+        }
+        assert writes(r).is_empty()
+    }
+    let r = loaded()
+    r.click(row("unstaged", "src/a.rs").child("discard"))
+    r.click(dialog("discard").child("buttons").child("confirm"))
+    assert writes(r) == ["discard unstaged src/a.rs also="] && !r.shows(dialog("discard"))
+}
+
+test "a staged discard names the old path of a rename and the unstaged edits it takes with it" {
+    let r = loaded()
+    git(mut r, .Select { id: "staged:src/b.rs", toggle: false, range: false })
+    git(mut r, .Select { id: "staged:moved.rs", toggle: true, range: false })
+    git(mut r, .AskDiscard { id: "staged:src/b.rs" })
+    let .Some(d) = r.tab().git.discard.clone() else { assert false; return }
+    assert d.paths == ["old.rs", "moved.rs", "src/b.rs"] && d.also_unstaged == ["src/b.rs"] && d.deleted == ["moved.rs"]
+}
+
+test "a confirmation never outlives what it described" {
+    // What happens while it is open, and whether it survives.
+    let cases: [(str, bool); 7] = [("same", true), ("other file", true), ("row gone", false), ("now staged too", true), ("truncated", false), ("file changed", false), ("offline", false)]
+    for i in 0..7 {
+        let r = loaded()
+        r.click(row("unstaged", "src/a.rs").child("discard"))
+        let tab = r.tab().project.tab
+        git(mut r, .Refresh)
+        match cases[i].0 {
+            "same" => answer(mut r, files(), false)
+            "other file" => answer(mut r, [entry("src/a.rs", "", "modified"), entry("z.rs", "", "modified")], false)
+            "row gone" => answer(mut r, [entry("new.txt", "", "untracked")], false)
+            "now staged too" => answer(mut r, [entry("src/a.rs", "modified", "modified")], false)
+            "truncated" => answer(mut r, files(), true)
+            "file changed" => r.tell(tab, .Git { msg: .Failed { ticket: .Status { read: r.tab().git.status_read }, why: .Raw { text: "gone" } } })
+            _ => r.send(.In { tab: 0, msg: .Link { msg: .Down { why: "lost" } } })
+        }
+        // A refresh by hand closes it at once: the list is being read again.
+        assert !r.shows(dialog("discard")) && r.tab().git.discard is .None
+    }
+    // A read that was not asked for by hand keeps it only while its rows are unchanged.
+    for i in 0..4 {
+        let r = loaded()
+        r.click(row("unstaged", "src/a.rs").child("discard"))
+        match cases[i].0 {
+            "same" => answer(mut r, files(), false)
+            "other file" => answer(mut r, [entry("src/a.rs", "", "modified")], false)
+            "row gone" => answer(mut r, [entry("new.txt", "", "untracked")], false)
+            _ => answer(mut r, [entry("src/a.rs", "", "untracked")], false)
+        }
+        assert r.shows(dialog("discard")) == (i < 2)
+    }
+}
+
+test "nothing is discarded without a conversation, a complete list, or a read that answers the index" {
+    for case in 0..4 {
+        let r = loaded()
+        let tab = r.tab().project.tab
+        match case {
+            0 => r.tell(tab, .Sidebar { msg: .New })
+            1 => { git(mut r, .Refresh); answer(mut r, files(), true) }
+            2 => git(mut r, .Refresh)
+            _ => git(mut r, .Stage { id: "unstaged:new.txt" })
+        }
+        git(mut r, .AskDiscard { id: "unstaged:src/a.rs" })
+        assert r.tab().git.discard is .None
+    }
+}
+
+test "staging takes the selection of its section, and a commit needs staged files and a message" {
+    let r = loaded()
+    git(mut r, .Select { id: "unstaged:new.txt", toggle: false, range: false })
+    git(mut r, .Select { id: "unstaged:src/a.rs", toggle: true, range: false })
+    r.click(row("unstaged", "src/a.rs").child("stage"))
+    assert writes(r) == ["unstaged new.txt,src/a.rs"]
+
+    let r = loaded()
+    let submit = panel().child("list").child("staged").child("commit").child("submit")
+    git(mut r, .Commit)
+    assert writes(r).is_empty()
+    git(mut r, .Draft { text: "  fix: it  " })
+    r.click(submit)
+    assert writes(r) == ["commit fix: it"]
+}
+
+test "a commit message waits with its checkout" {
+    let r = loaded()
+    git(mut r, .Draft { text: "root work" })
+    git(mut r, .Pick { slug: "feat" })
+    assert r.tab().git.draft == "" && r.tab().git.slug == "feat"
+    git(mut r, .Pick { slug: "root" })
+    assert r.tab().git.draft == "root work"
+}
+
+priv fn removal(mut r: cn.app.testing.Rig, slug: str) { git(mut r, .Dialog { msg: .OpenRemove { slug: slug.clone() } }) }
+
+priv fn removals(r: cn.app.testing.Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..r.app.work.len() {
+        if r.app.work[i].job is .Git { job: .Dialog { job: .Remove { slug, force } } } { out.push("$slug force=$force") }
+    }
+    out
+}
+
+test "removing a worktree: never the root, confirmed by its button only, forced only where the server takes it" {
+    let r = loaded()
+    removal(mut r, "root")
+    assert !r.shows(dialog("remove-tree"))
+    removal(mut r, "feat")
+    settle(mut r)
+    assert r.scene.focused() == dialog("remove-tree").child("buttons").child("cancel")
+    r.key(.Enter, ui.Mods {})
+    assert removals(r).is_empty()
+
+    removal(mut r, "feat")
+    git(mut r, .Dialog { msg: .ToggleForce })
+    assert !r.tab().git.dialogs.remove.force
+    git(mut r, .Dialog { msg: .CanForce { yes: true } })
+    git(mut r, .Dialog { msg: .ToggleForce })
+    assert r.tab().git.dialogs.remove.force
+    // Another target starts unforced, and a confirmation of the previous one does nothing.
+    git(mut r, .Dialog { msg: .Target { slug: "fix" } })
+    git(mut r, .Dialog { msg: .ConfirmRemove { slug: "feat" } })
+    assert !r.tab().git.dialogs.remove.force && removals(r).is_empty()
+    r.click(dialog("remove-tree").child("buttons").child("confirm"))
+    assert removals(r) == ["fix force=false"]
+}
+
+priv fn only_root() -> cn.client.git.Worktrees {
+    cn.client.git.Worktrees { repository: .Git, trees: [checkout("root", "/repo/demo")], default_directory: .None, non_removable: Set.new<str>() }
+}
+
+test "a removal whose target disappears closes, unless its outcome is still to be read" {
+    let r = loaded()
+    removal(mut r, "feat")
+    git(mut r, .Refresh)
+    git(mut r, .Trees { read: r.tab().git.trees_read, trees: only_root() })
+    assert !r.shows(dialog("remove-tree"))
+
+    let r = loaded()
+    removal(mut r, "feat")
+    git(mut r, .Dialog { msg: .ConfirmRemove { slug: "feat" } })
+    // Even hidden by Escape meanwhile, a failure comes back on screen.
+    r.key(.Escape, ui.Mods {})
+    git(mut r, .Dialog { msg: .RemoveFailed { error: cn.client.worktrees.ActionError.invalid("contains modified or untracked files") } })
+    git(mut r, .Trees { read: r.tab().git.trees_read, trees: only_root() })
+    assert r.shows(dialog("remove-tree").child("error")) && r.tab().git.dialogs.remove.gone
+    r.app.work.clear()
+    git(mut r, .Dialog { msg: .ConfirmRemove { slug: "feat" } })
+    assert removals(r).is_empty()
+}

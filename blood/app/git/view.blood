@@ -1,0 +1,371 @@
+/// The panel and its dialogs.
+namespace cn.app.git
+
+const DIALOG_W: f32 = 420.0
+
+/// The looks of one draw.
+struct Look { title: ui.StyleId, text: ui.StyleId, muted: ui.StyleId, note: ui.StyleId, bad: ui.StyleId, plus: ui.StyleId, minus: ui.StyleId }
+
+priv fn line(color: ui.Color, role: cn.theme.Role) -> ui.Style { ui.Style { font: cn.theme.font(role), color: .Some(color) } }
+
+priv fn look(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Look {
+    let c = cx.theme.c
+    Look {
+        title: v.style(line(c.text_primary, .Section))
+        text: v.style(line(c.text_primary, .Label))
+        muted: v.style(line(c.text_muted, .Small))
+        note: v.style(ui.Style { pad: ui.Insets.all(12.0), ..line(c.text_muted, .Small) })
+        bad: v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0), ..line(c.error, .Small) })
+        plus: v.style(line(c.success, .MonoSmall))
+        minus: v.style(line(c.error, .MonoSmall))
+    }
+}
+
+/// A button: filled when it is the main action, dimmed and inert when `on` is false.
+fn button(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, label: str, primary: bool, on: bool, move msg: Msg) {
+    let c = cx.theme.c
+    let st = ui.Style {
+        font: cn.theme.font(.Button)
+        pad: ui.Insets.xy(10.0, 0.0)
+        color: .Some(if !on { c.text_muted } else if primary { c.text_on_accent } else { c.text_primary })
+        bg: .Some(if primary && on { c.accent } else { c.surface_control })
+        hover_bg: if on { .Some(if primary { c.accent_hover } else { c.surface_interactive_hover }) } else { .None }
+    }
+    let h: ui.Sizing = .Fixed(cx.theme.target(cn.theme.CONTROL_H))
+    if on {
+        cn.app.press(mut v, key, label, .Hug, h, st, move msg)
+    } else {
+        let box = v.style(st)
+        let ink = v.style(ui.Style { font: st.font, color: st.color })
+        v.row(key, ui.Box { w: .Hug, h, align: .Center, pad: st.pad, style: box }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            v.text_box("label", label, .Hug, .Hug, ink)
+        }
+    }
+}
+
+/// A small square button of a row or a header; `label` is what it is called.
+fn glyph(cx: cn.app.Cx, mut v: ui.View<Msg>, key: str, mark: str, label: str, on: bool, move msg: Msg) {
+    let c = cx.theme.c
+    let st = v.style(ui.Style { hover_bg: if on { .Some(c.surface_interactive_hover) } else { .None } })
+    let ink = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(if on { c.text_secondary } else { c.text_muted }) })
+    let side = cx.theme.target(cn.theme.CONTROL_SMALL_H)
+    v.row(key, ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: st }) { mut v =>
+        if on { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+        v.describe_click_label(label)
+        v.text_box("mark", mark, .Hug, .Hug, ink)
+    }
+}
+
+fn name_of(path: str) -> str {
+    let end = path.rfind("/") ?? return path.clone()
+    path[end + 1..].clone()
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let l = look(cx, mut v)
+    v.col("panel", ui.Box.fill()) { mut v =>
+        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            let tree = s.tree()
+            let label: str = if tree is .Some(at) {
+                if at.branch is .Some(b) && b != label(at) { "${label(at)} · $b" } else { label(at) }
+            } else {
+                t.tr("gitPanel.worktree").to_owned()
+            }
+            let at = v.scope_id().child("tree")
+            button(cx, mut v, "tree", "$label ▾", false, s.inventory is .Some(_), .Browse { at })
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            glyph(cx, mut v, "refresh", "↻", t.tr("instanceShell.rightPanel.actions.refresh"), s.online, .Refresh)
+        }
+        if s.trees_failed is .Some(why) { v.text("trees-failed", why.text(cx.theme), l.bad) }
+        match s.repository() {
+            .NoGit => v.text("no-git", t.tr("filesPanel.gitInit.gitRequired"), l.note)
+            .Uninitialized => {
+                v.text("not-repository", t.tr("filesPanel.gitInit.notRepository"), l.note)
+                if s.error is .Some(why) { v.text("error", why.text(cx.theme), l.bad) }
+                v.row("init-row", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    button(cx, mut v, "init", t.tr(if s.busy { "filesPanel.gitInit.pending" } else { "filesPanel.gitInit.action" }), true, s.online && !s.busy, .Init)
+                }
+            }
+            .Unknown => if s.trees_failed is .None { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+            .Git => changes(s, cx, p, l, mut v)
+        }
+    }
+}
+
+priv fn changes(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c: view cn.app.git.Changes = s.changes
+    if p.session is .None { v.text("no-session", t.tr("instanceShell.gitChanges.noSessionSelected"), l.note) }
+    if s.status_failed is .Some(why) { v.text("status-failed", why.text(cx.theme), l.bad) }
+    if s.error is .Some(why) { v.text("error", why.text(cx.theme), l.bad) }
+    if c.truncated {
+        v.text("truncated", t.tr("backgroundProcessOutputDialog.truncatedNotice"), l.note)
+    } else if c.count == 0 && s.reading {
+        v.text("loading", t.tr("instanceInfo.loading"), l.note)
+    } else if c.count == 0 && c.loaded && s.status_failed is .None {
+        v.text("empty", t.tr("instanceShell.gitChanges.empty"), l.note)
+    }
+    v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+        section(s, cx, p, l, .Staged, mut v)
+        section(s, cx, p, l, .Unstaged, mut v)
+    }
+}
+
+priv fn section(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, section: cn.client.git.Section, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c: view cn.app.git.Changes = s.changes
+    let staged = section == .Staged
+    let count = c.section_len(section)
+    v.col(section.key(), ui.Box { h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.text_box("name", t.tr(if staged { "instanceShell.gitChanges.sections.staged" } else { "instanceShell.gitChanges.sections.unstaged" }), .Fill, .Hug, l.title)
+            v.text_box("count", "$count", .Hug, .Hug, l.muted)
+        }
+        if staged { commit_box(s, cx, p, l, mut v) }
+        let chosen = c.selected(section)
+        if !chosen.is_empty() && (chosen.len() > 1 || c.rows[chosen[0]].id == c.current) {
+            let id = c.rows[chosen[0]].id.clone()
+            let label: str = if chosen.len() > 1 {
+                t.fill(if staged { "instanceShell.gitChanges.actions.unstageSelected" } else { "instanceShell.gitChanges.actions.stageSelected" }, [("count", "${chosen.len()}")])
+            } else {
+                t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" }).to_owned()
+            }
+            v.row("bulk", ui.Box { h: .Hug, pad: ui.Insets.xy(12.0, 2.0) }) { mut v =>
+                button(cx, mut v, "act", label, false, s.can_change_index(p), .Stage { id })
+            }
+        }
+        let shown = c.visible(section)
+        for i in shown { row(s, cx, p, l, c.rows[i], mut v) }
+        let hidden = count - shown.len()
+        if hidden > 0 {
+            v.row("hidden", ui.Box { h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+                v.text_box("count", t.count("instanceShell.gitChanges.hiddenRows", hidden), .Fill, .Hug, l.muted)
+                button(cx, mut v, "show", t.fill("instanceShell.gitChanges.hiddenRows.show", [("count", "${std.num.min(hidden, cn.app.git.ROW_LIMIT)}")]), false, true, .More { section })
+            }
+        }
+    }
+}
+
+priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, r: cn.app.git.Row, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let on = s.changes.is_selected(r.id)
+    let st = v.style(ui.Style { bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(if on { c.session_active } else { c.surface_hover }) })
+    let staged = r.section == .Staged
+    v.row(r.id, ui.Box { h: .Fixed(t.target(28.0)), align: .Center, gap: 6.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: st }) { mut v =>
+        let id = r.id.clone()
+        v.on_click(.Select { id: id.clone(), toggle: false, range: false })
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            if e.mods.shift {
+                .Send(.Select { id: id.clone(), toggle: false, range: true })
+            } else if e.mods.cmd || e.mods.ctrl {
+                .Send(.Select { id: id.clone(), toggle: true, range: false })
+            } else {
+                .Pass
+            }
+        }
+        v.describe_click_label(r.path)
+        let kind: view str = if r.kind == "untracked" { "U" } else if r.kind == "added" { "A" } else if r.kind == "deleted" { "D" } else if r.kind == "renamed" { "R" } else if r.kind == "copied" { "C" } else if r.kind == "unmerged" { "!" } else { "M" }
+        v.text_box("kind", kind, .Fixed(10.0), .Hug, if r.kind == "deleted" || r.kind == "unmerged" { l.minus } else if r.kind == "added" || r.kind == "untracked" { l.plus } else { l.muted })
+        v.text_box("name", name_of(r.path), .Fill, .Hug, l.text)
+        if r.additions > 0 { v.text_box("plus", "+${r.additions}", .Hug, .Hug, l.plus) }
+        if r.deletions > 0 { v.text_box("minus", "-${r.deletions}", .Hug, .Hug, l.minus) }
+        glyph(cx, mut v, "stage", if staged { "−" } else { "+" }, t.tr(if staged { "instanceShell.gitChanges.actions.unstage" } else { "instanceShell.gitChanges.actions.stage" }), s.can_change_index(p), .Stage { id: r.id.clone() })
+        glyph(cx, mut v, "discard", "↶", t.tr("instanceShell.gitChanges.discard.title"), s.can_use_checked_index(p), .AskDiscard { id: r.id.clone() })
+        let more = v.scope_id().child("more")
+        glyph(cx, mut v, "more", "⋯", t.tr("gitPanel.actions"), true, .Menu { id: r.id.clone(), at: more })
+    }
+}
+
+priv fn commit_box(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    v.col("commit", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+        if s.changes.section_len(.Staged) > 0 || s.amend {
+            let replace: str = t.tr("missions.models.replace").to_owned()
+            let label: str = if s.amend_target() is .Some(target) {
+                let short = target.0[..std.num.min(7, target.0.len())].clone()
+                "$replace · ${target.1} · ${t.fill("instanceServiceStatus.plugins.sources.commit", [("commit", short)])}"
+            } else {
+                replace
+            }
+            let on = s.can_change_index(p) && (s.amend || s.amend_target() is .Some(_))
+            v.row("amend", ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_SMALL_H)), align: .Center, gap: 6.0 }) { mut v =>
+                if on { v.on_click(.ToggleAmend) } else { v.describe(ui.DISABLED, "") }
+                v.describe_click_label(label)
+                v.text_box("mark", if s.amend { "☑" } else { "☐" }, .Hug, .Hug, l.text)
+                v.text_box("label", label, .Fill, .Hug, l.muted)
+            }
+        }
+        let field = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base), pad: ui.Insets.xy(8.0, 4.0) })
+        v.field("message", t.tr("instanceShell.gitChanges.commit.placeholder"), s.draft, ui.FieldSpec { h: .Fixed(t.target(cn.theme.CONTROL_H)), style: field }) { move text => .Draft { text: text.clone() } }
+        v.on_key(.Enter, ui.Mods {}, .Commit)
+        let key = if s.busy { "instanceShell.gitChanges.commit.submitting" } else if s.amend { "missions.models.replace" } else { "instanceShell.gitChanges.commit.submit" }
+        button(cx, mut v, "submit", t.tr(key), true, s.can_commit(p), .Commit)
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    let l = look(cx, mut v)
+    match name[..] {
+        "discard" => discard_dialog(s, cx, p, l, mut v)
+        "trees" => tree_menu(s, cx, l, mut v)
+        "row" => {
+            let c = cx.theme.c
+            let item = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.menu_item_hover) }
+            cn.app.press(mut v, "copy", cx.theme.tr("instanceShell.filesShell.actions.copyPath"), .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), item, .CopyPath)
+        }
+        "create-tree" => create_dialog(s, cx, l, mut v)
+        "remove-tree" => remove_dialog(s, cx, l, mut v)
+        _ => ()
+    }
+}
+
+priv fn section_name(t: cn.theme.Theme, section: cn.client.git.Section) -> str {
+    t.tr(if section == .Staged { "instanceShell.gitChanges.sections.staged" } else { "instanceShell.gitChanges.sections.unstaged" }).clone()
+}
+
+priv fn discard_dialog(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(d) = s.discard else { return }
+    let both = "${section_name(t, .Staged)} + ${section_name(t, .Unstaged)}"
+    let sections = if d.also_unstaged.is_empty() { section_name(t, d.section) } else { both.clone() }
+    let scope = "$sections · ${t.count("gitPanel.files", d.ids.len())}"
+    let deleted: view str = t.tr("window.menu.native.delete")
+    v.col("discard", ui.Box { w: .Fixed(DIALOG_W), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", t.tr("instanceShell.gitChanges.discard.title"), l.title)
+        v.text("message", t.fill("instanceShell.gitChanges.discard.confirmMessage", [("label", scope)]), l.text)
+        v.scroll("paths", ui.Box { h: .Hug, max_h: 240.0 }) { mut v =>
+            for i in 0..d.paths.len() {
+                let path: view str = d.paths[i]
+                let line: str = path.to_owned()
+                if d.also_unstaged.contains(path.to_owned()) { line.push(" · $both") }
+                if d.deleted.contains(path.to_owned()) { line.push(" · $deleted") }
+                v.col_at("path", i, ui.Box { h: .Hug }) { mut v => v.text("text", line, l.muted) }
+            }
+        }
+        v.row("buttons", ui.Box { h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
+            button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, true, .CancelDiscard)
+            button(cx, mut v, "confirm", t.tr("temporaryInstance.close.discard"), true, s.can_use_checked_index(p) && s.changes.still(d), .ConfirmDiscard)
+        }
+    }
+}
+
+priv fn tree_menu(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let .Some(list) = s.inventory else { return }
+    let item = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.menu_item_hover) }
+    let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
+    let removable = s.removable()
+    v.col("trees", ui.Box { w: .Fixed(300.0), h: .Hug, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        v.scroll("list", ui.Box { h: .Hug, max_h: 320.0 }) { mut v =>
+            for tree in list.trees {
+                let name = label(tree)
+                v.row(tree.slug, ui.Box { h: .Hug, align: .Center }) { mut v =>
+                    let mark: view str = if tree.slug == s.slug { "• " } else { "  " }
+                    v.col("open", ui.Box { w: .Fill }) { mut v =>
+                        if tree.missing {
+                            v.text_box("missing", "$mark$name · ${t.tr("instanceShell.worktree.unavailable")}", .Fill, h, l.muted)
+                        } else {
+                            cn.app.press(mut v, "pick", "$mark$name", .Fill, h, item, .Pick { slug: tree.slug.clone() })
+                        }
+                    }
+                    if removable.contains(tree.slug) {
+                        glyph(cx, mut v, "remove", "✕", t.tr("instanceShell.worktree.delete.action"), s.online, .Dialog { msg: .OpenRemove { slug: tree.slug.clone() } })
+                    }
+                }
+            }
+        }
+        if s.can_create() {
+            cn.app.press(mut v, "create", t.tr("instanceShell.worktree.create"), .Fill, h, item, .Dialog { msg: .OpenCreate })
+        }
+    }
+}
+
+priv fn create_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let d: view cn.app.git.Create = s.dialogs.create
+    if !d.open { return }
+    v.col("create-tree", ui.Box { w: .Fixed(DIALOG_W), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", t.tr("instanceShell.worktree.create.fromCurrentBranch"), l.title)
+        v.text("about", t.tr("instanceShell.worktree.create.description"), l.muted)
+        v.text("from", t.fill("sessionList.worktree.tooltip", [("worktree", s.label_of(s.session_slug))]), l.muted)
+        let field = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base), pad: ui.Insets.xy(8.0, 4.0) })
+        v.field("name", t.tr("instanceShell.worktree.create.name"), d.name, ui.FieldSpec { h: .Fixed(t.target(cn.theme.CONTROL_H)), style: field }) { move text => .Dialog { msg: .Name { text: text.clone() } } }
+        v.on_key(.Enter, ui.Mods {}, .Dialog { msg: .SubmitCreate })
+        if d.error is .Some(why) { v.text("error", why.text(cx.theme), l.bad) }
+        v.row("buttons", ui.Box { h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
+            button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, !d.submitting, .Dialog { msg: .Close })
+            button(cx, mut v, "confirm", t.tr("instanceShell.worktree.create.action"), true, !d.submitting && cn.client.worktrees.valid_new_slug(d.name), .Dialog { msg: .SubmitCreate })
+        }
+    }
+}
+
+/// The messages naming why a removal failed and what to do.
+pub fn delete_advice(kind: cn.client.worktrees.DeleteErrorKind, can_force: bool) -> (str, str) {
+    let base = "instanceShell.worktree.delete.error"
+    let word = match kind {
+        .LocalChanges => "localChanges"
+        .InUse => "inUse"
+        .NotFound => "notFound"
+        .PermissionDenied => "permissionDenied"
+        .Unknown => "unknown"
+    }
+    let next = if kind == .LocalChanges && !can_force { "unknown" } else { word }
+    ("$base.cause.$word", "$base.nextStep.$next")
+}
+
+priv fn remove_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let d: view cn.app.git.Remove = s.dialogs.remove
+    if !d.open { return }
+    let removable = s.removable()
+    let item = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(c.menu_item_hover) }
+    let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
+    v.col("remove-tree", ui.Box { w: .Fixed(DIALOG_W), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("title", t.tr("instanceShell.worktree.delete.action"), l.title)
+        v.text("about", t.tr("instanceShell.worktree.delete.description"), l.muted)
+        v.text("target", t.fill("instanceShell.worktree.delete.target", [("slug", s.label_of(d.target))]), l.text)
+        if removable.len() > 1 {
+            v.scroll("targets", ui.Box { h: .Hug, max_h: 160.0 }) { mut v =>
+                for slug in removable {
+                    let mark: view str = if slug == d.target { "• " } else { "  " }
+                    v.col(slug, ui.Box { h: .Hug }) { mut v =>
+                        cn.app.press(mut v, "pick", "$mark${s.label_of(slug)}", .Fill, h, item, .Dialog { msg: .Target { slug: slug.clone() } })
+                    }
+                }
+            }
+        }
+        if d.can_force && !d.gone {
+            v.row("force", ui.Box { h, align: .Center, gap: 6.0 }) { mut v =>
+                v.on_click(.Dialog { msg: .ToggleForce })
+                v.describe_click_label(t.tr("instanceShell.worktree.delete.force"))
+                v.text_box("mark", if d.force { "☑" } else { "☐" }, .Hug, .Hug, l.text)
+                v.text_box("label", t.tr("instanceShell.worktree.delete.force"), .Fill, .Hug, l.text)
+            }
+        }
+        if d.error is .Some(error) {
+            let advice = delete_advice(error.delete_kind(), d.can_force)
+            v.col("error", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("title", t.tr("instanceShell.worktree.delete.error.title"), l.title)
+                v.text("cause", "${t.tr("instanceShell.worktree.delete.error.causeLabel")} ${t.tr(advice.0)}", l.text)
+                v.text("next", "${t.tr("instanceShell.worktree.delete.error.nextStepLabel")} ${t.tr(advice.1)}", l.text)
+                let raw: view str = if error.message.trim().is_empty() { t.tr("instanceShell.worktree.delete.error.fallback") } else { error.message[..] }
+                v.scroll("raw", ui.Box { h: .Hug, max_h: 96.0 }) { mut v => v.text("text", raw, l.muted) }
+                v.row("copy", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+                    button(cx, mut v, "raw", t.tr("instanceShell.worktree.delete.error.copyRaw"), false, true, .Dialog { msg: .CopyError { sanitized: false } })
+                    button(cx, mut v, "clean", t.tr("instanceShell.worktree.delete.error.copySanitized"), false, true, .Dialog { msg: .CopyError { sanitized: true } })
+                }
+            }
+        }
+        v.row("buttons", ui.Box { h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
+            button(cx, mut v, "cancel", t.tr("alertDialog.actions.cancel"), false, !d.submitting, .Dialog { msg: .Close })
+            button(cx, mut v, "confirm", t.tr("instanceShell.worktree.delete.action"), true, s.online && !d.submitting && !d.gone && removable.contains(d.target), .Dialog { msg: .ConfirmRemove { slug: d.target.clone() } })
+        }
+    }
+}

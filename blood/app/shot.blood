@@ -1,5 +1,5 @@
 /// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN]]`: draws a sample of the application, of a Settings section, of Direct or a
-/// start screen (`launcher`), to a picture, without a window.
+/// start screen (`launcher`) or of a right panel (`git`, `files`), to a picture, without a window.
 namespace cn.app.shot
 
 pub fn main() -> u8 {
@@ -28,6 +28,8 @@ pub fn main() -> u8 {
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
+        if section == "git" { git_sample(mut r) }
+        if section == "files" { files_sample(mut r) }
         if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
         if section == "status" || section == "notices" {
             r.key(.Escape, ui.Mods {})
@@ -143,4 +145,46 @@ priv fn bridges(mut r: cn.app.testing.Rig) {
 
 priv fn bridge(mut r: cn.app.testing.Rig, move msg: cn.app.settings.bridges.Msg) {
     r.tell(0, .Settings { msg: .Page { msg: .Bridges { msg } } })
+}
+
+priv fn change(kind: str, plus: u64, minus: u64) -> Option<cn.client.git.Change> { .Some(cn.client.git.Change { kind: kind.clone(), additions: plus, deletions: minus }) }
+
+priv fn entry(path: str, folder: bool) -> cn.client.files.Entry {
+    let parts = path.split("/")
+    cn.client.files.Entry { name: parts[parts.len() - 1].clone(), path: path.clone(), kind: if folder { .Directory } else { .File }, absolute_path: .None, directory_identity: .None, size: .None, modified_at: .None }
+}
+
+priv fn answer(mut r: cn.app.testing.Rig, path: str, move entries: Vec<cn.client.files.Entry>) {
+    let read = if r.tab().files.tree.dirs.get_view(path) is .Some(d) { d.read } else { 0 }
+    r.tell(r.tab().project.tab, .Files { msg: .Listed { path: path.clone(), read, entries } })
+}
+
+priv fn git_sample(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.send(.Panel { win, area: .Git })
+    r.key(.Escape, ui.Mods {})
+    let main = cn.client.git.Worktree { slug: "root", label: .None, directory: "/repo/demo", service_directory: .None, branch: .Some("main"), head: .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), missing: false }
+    let trees = cn.client.git.Worktrees { repository: .Git, trees: [main], default_directory: .None, non_removable: Set.new<str>() }
+    r.tell(tab, .Git { msg: .Trees { read: r.tab().git.trees_read, trees } })
+    let rows: Vec<cn.client.git.Status> = [
+        cn.client.git.Status { path: "blood/app/git/git.blood", original_path: .None, staged: change("added", 412, 0), unstaged: .None, whitespace_only: false }
+        cn.client.git.Status { path: "blood/app/contract.blood", original_path: .None, staged: .None, unstaged: change("modified", 6, 1), whitespace_only: false }
+        cn.client.git.Status { path: "docs/help/git.md", original_path: .None, staged: .None, unstaged: change("deleted", 0, 38), whitespace_only: false }
+        cn.client.git.Status { path: "notes.txt", original_path: .None, staged: .None, unstaged: change("untracked", 3, 0), whitespace_only: false }
+    ]
+    r.tell(tab, .Git { msg: .Status { read: r.tab().git.status_read, status: cn.client.git.StatusInventory { rows, truncated: false } } })
+    r.tell(tab, .Git { msg: .Draft { text: "feat(blood): port the Git panel" } })
+}
+
+priv fn files_sample(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.send(.Panel { win, area: .Files })
+    r.key(.Escape, ui.Mods {})
+    answer(mut r, ".", [entry("blood", true), entry("docs", true), entry("packages", true), entry("AGENTS.md", false), entry("Cargo.toml", false), entry("README.md", false)])
+    r.tell(tab, .Files { msg: .Toggle { path: "blood" } })
+    answer(mut r, "blood", [entry("blood/app", true), entry("blood/client", true), entry("blood/PORTING.md", false)])
+    r.tell(tab, .Files { msg: .Toggle { path: "blood/app" } })
+    answer(mut r, "blood/app", [entry("blood/app/app.blood", false), entry("blood/app/frame.blood", false)])
 }

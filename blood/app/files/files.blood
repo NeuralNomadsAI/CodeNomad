@@ -1,24 +1,315 @@
-/// The Files panel, the viewer and the editor.
+/// The files of the conversation's checkout: tree, content search, viewer.
 namespace cn.app.files
 
-/// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
+/// The height of a tree row, a search hit and a line of the viewer.
+pub const ROW_H: f32 = 24.0
+pub const LINE_H: f32 = 18.0
+/// Hits one search asks for.
+priv const HITS: u64 = 200
 
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+/// The open file, as text.
+pub struct Reader {
+    pub path: str = ""
+    pub lines: Vec<str> = []
+    pub loading: bool = false
+    /// A message key: binary, too large, unreadable.
+    pub failed: Option<str> = .None
+    read: u64 = 0
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub struct State {
+    pub online: bool = false
+    /// The panel has been on screen: it keeps itself up to date from then on.
+    wanted: bool = false
+    /// The checkout listed; empty until known.
+    pub directory: str = ""
+    pub tree: cn.app.files.Tree = cn.app.files.Tree {}
+    pub selected: str = ""
+    /// Numbers reads, so a late answer is dropped.
+    next: u64 = 0
+    /// Where the lists are scrolled and how tall they were last seen.
+    pub scroll: f32 = 0.0
+    pub view_h: f32 = 600.0
+    pub reader: Reader = Reader {}
+    pub query: str = ""
+    pub hits: Vec<cn.client.files.ContentMatch> = []
+    pub truncated: bool = false
+    /// The number of the search under way, 0 when none.
+    pub searching: u64 = 0
+    pub searched: bool = false
+    pub search_failed: Option<str> = .None
+    /// The row whose menu is open.
+    pub menu: str = ""
+}
 
-pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+pub enum Msg {
+    Refresh
+    SessionAt { directory: str }
+    Listed { path: str, read: u64, entries: Vec<cn.client.files.Entry> }
+    ListFailed { path: str, read: u64, why: str }
+    Toggle { path: str }
+    Retry { path: str }
+    Open { path: str }
+    CloseFile
+    Read { read: u64, lines: Vec<str> }
+    ReadFailed { read: u64, why: str }
+    Query { text: str }
+    Search
+    Found { read: u64, hits: Vec<cn.client.files.ContentMatch>, truncated: bool }
+    SearchFailed { read: u64, why: str }
+    Scroll { by: f32, view: f32 }
+    Menu { path: str, at: ui.Id }
+    CopyPath
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+pub enum Job {
+    SessionAt { session: str }
+    List { directory: str, path: str, read: u64 }
+    Read { directory: str, path: str, read: u64 }
+    Search { directory: str, query: str, read: u64 }
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+fn State.list(mut s: State, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.online || s.directory.is_empty() { return }
+    s.next += 1
+    let dir = if s.tree.dirs.remove(path) is .Some(d) { d } else { cn.app.files.Dir {} }
+    let kept = cn.app.files.Dir { read: s.next, failed: .None, ..dir }
+    let _ = s.tree.dirs.insert(path.clone(), move kept)
+    s.tree.flatten()
+    fx.run(.List { directory: s.directory.clone(), path: path.clone(), read: s.next })
+}
+
+/// Lists the root and every open folder again.
+fn State.reload(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let folders: Vec<str> = ["."]
+    for path in s.tree.open.items_view() { folders.push(path.clone()) }
+    for path in folders { s.list(path, mut fx) }
+}
+
+fn State.read(mut s: State, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.online { return }
+    s.next += 1
+    let lines = if s.reader.path == path { std.mem.replace(mut s.reader.lines, []) } else { [] }
+    s.reader = Reader { path: path.clone(), lines: move lines, loading: true, read: s.next }
+    fx.run(.Read { directory: s.directory.clone(), path: path.clone(), read: s.next })
+}
+
+/// Shows another checkout from its root.
+fn State.rebase(mut s: State, directory: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if directory == s.directory { return }
+    s.directory = directory.clone()
+    s.tree = cn.app.files.Tree {}
+    s.reader = Reader {}
+    s.selected = ""
+    s.hits = []
+    s.searched = false
+    s.searching = 0
+    s.scroll = 0.0
+    if s.wanted { s.reload(mut fx) }
+}
+
+/// Still being listed with this number.
+fn State.expects(s: State, path: str, read: u64) -> bool {
+    if s.tree.dirs.get_view(path) is .Some(d) { d.read == read } else { false }
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => {
+            s.reload(mut fx)
+            if !s.reader.path.is_empty() { s.read(s.reader.path.clone(), mut fx) }
+        }
+        .SessionAt { directory } => s.rebase(directory, mut fx)
+        .Listed { path, read, entries } => {
+            if !s.expects(path, read) { return }
+            s.tree.listed(path, move entries)
+            s.tree.flatten()
+        }
+        .ListFailed { path, read, why } => {
+            if !s.expects(path, read) { return }
+            let dir = s.tree.dirs.remove(path) ?? cn.app.files.Dir {}
+            let failed = cn.app.files.Dir { read: 0, failed: .Some(cx.theme.tr(why).to_owned()), ..dir }
+            let _ = s.tree.dirs.insert(path.clone(), move failed)
+            s.tree.flatten()
+        }
+        .Toggle { path } => {
+            s.selected = path.clone()
+            if s.tree.open.remove(path) {
+                s.tree.flatten()
+            } else {
+                let _ = s.tree.open.insert(path.clone())
+                if s.tree.dirs.get_view(path) is .None { s.list(path, mut fx) } else { s.tree.flatten() }
+            }
+        }
+        .Retry { path } => s.list(path, mut fx)
+        .Open { path } => {
+            s.selected = path.clone()
+            s.scroll = 0.0
+            s.read(path, mut fx)
+        }
+        .CloseFile => {
+            s.reader = Reader {}
+            s.scroll = 0.0
+        }
+        .Read { read, lines } => if read == s.reader.read {
+            s.reader.lines = move lines
+            s.reader.loading = false
+            s.reader.failed = .None
+        }
+        .ReadFailed { read, why } => if read == s.reader.read {
+            s.reader.lines = []
+            s.reader.loading = false
+            s.reader.failed = .Some(why)
+        }
+        .Query { text } => {
+            s.query = text
+            // The answer to an earlier query is no longer wanted.
+            s.searching = 0
+            s.searched = false
+            s.hits = []
+            s.scroll = 0.0
+        }
+        .Search => {
+            let query: str = s.query.trim().clone()
+            if !s.online || query.is_empty() || query.len() > cn.client.files.MAX_CONTENT_SEARCH_QUERY_BYTES { return }
+            s.next += 1
+            s.searching = s.next
+            s.search_failed = .None
+            fx.run(.Search { directory: s.directory.clone(), query, read: s.next })
+        }
+        .Found { read, hits, truncated } => if read == s.searching {
+            s.searching = 0
+            s.searched = true
+            s.hits = move hits
+            s.truncated = truncated
+        }
+        .SearchFailed { read, why } => if read == s.searching {
+            s.searching = 0
+            s.search_failed = .Some(why)
+        }
+        .Scroll { by, view } => {
+            s.view_h = view
+            let rows = if !s.reader.path.is_empty() { s.reader.lines.len().to_f32() * LINE_H } else if s.searched { s.hits.len().to_f32() * ROW_H * 2.0 } else { s.tree.lines.len().to_f32() * ROW_H }
+            s.scroll = std.f32.max(0.0, std.f32.min(s.scroll + by, rows - view))
+        }
+        .Menu { path, at } => {
+            s.menu = path
+            fx.popup("row", .At { id: at })
+        }
+        .CopyPath => {
+            fx.act(.ClosePopup)
+            fx.act(.CopyText { text: s.menu.clone() })
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.online = true
+            if s.directory.is_empty() { s.directory = p.path.clone() }
+            if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
+            if s.wanted { s.reload(mut fx) }
+        }
+        .Offline => {
+            s.online = false
+            // Answers of the lost connection never come.
+            s.next += 1
+            s.searching = 0
+            s.reader.loading = false
+        }
+        .Session => if p.session is .Some(session) {
+            fx.run(.SessionAt { session: session.clone() })
+        } else {
+            s.rebase(p.path, mut fx)
+        }
+        .Shown { area: .Files } => {
+            if !s.wanted {
+                s.wanted = true
+                s.reload(mut fx)
+            }
+        }
+        .Server { topic, data, .. } => {
+            if !s.wanted { return }
+            match topic[..] {
+                "workspace.filesChanged" => changed(mut s, data, mut fx)
+                "workspace.nativeFilesystemChanged" => {
+                    s.reload(mut fx)
+                    if !s.reader.path.is_empty() { s.read(s.reader.path.clone(), mut fx) }
+                }
+                _ => ()
+            }
+        }
+        _ => ()
+    }
+}
+
+/// Reads again the listed folders, and the open file, that the changes touch.
+priv fn changed(mut s: State, data: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(changes) = data.get_view("changes") else { return }
+    let folders: Set<str> = Set.new<str>()
+    let open = false
+    for i in 0..changes.len() {
+        let .Some(change) = changes.at_view(i) else { continue }
+        let .Some(directory) = cn.client.str_at(change, "directory") else { continue }
+        let .Some(path) = cn.client.str_at(change, "path") else { continue }
+        if !cn.client.apis.same_path(directory.to_owned(), s.directory) { continue }
+        let path = path.to_owned()
+        let parent = cn.app.files.parent_of(path)
+        if s.tree.dirs.get_view(parent) is .Some(_) { let _ = folders.insert(parent) }
+        if s.tree.dirs.get_view(path) is .Some(_) { let _ = folders.insert(path.clone()) }
+        if path == s.reader.path { open = true }
+    }
+    for folder in folders.items_view() { s.list(folder.clone(), mut fx) }
+    if open { s.read(s.reader.path.clone(), mut fx) }
+}
+
+/// The message key of a file failure.
+priv fn words(e: cn.client.files.FileError) -> str {
+    match e {
+        .TooLarge | .ListingTooLarge => "toolCall.output.tooLarge"
+        .InvalidEncoding => "filesPanel.binary"
+        _ => "settings.info.actions.failed"
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .SessionAt { session } => {
+            let found = try {
+                let reply = cn.client.ask_json(b, cn.client.get(b.instance("session/$session")))?
+                cn.client.settings.session_directory(reply, session)?
+            } catch { cn.client.settings.SettingsError.InvalidLocation => "", _ => "" }
+            if !found.is_empty() { tell(.SessionAt { directory: found }) }
+        }
+        .List { directory, path, read } => tell(try {
+            .Listed { path: path.clone(), read, entries: cn.client.files.list(b, directory, path)? }
+        } catch { e => .ListFailed { path: path.clone(), read, why: words(e) } })
+        .Read { directory, path, read } => tell(try {
+            let file = cn.client.files.preview_path(b, directory, path)?
+            if text_lines(file.bytes.view_of()) is .Some(lines) {
+                .Read { read, lines }
+            } else {
+                .ReadFailed { read, why: "filesPanel.binary" }
+            }
+        } catch { e => .ReadFailed { read, why: words(e) } })
+        .Search { directory, query, read } => tell(try {
+            let found = cn.client.files.search_contents(b, directory, query, false, HITS)?
+            .Found { read, hits: found.items.clone(), truncated: found.truncated }
+        } catch { e => .SearchFailed { read, why: words(e) } })
+    }
+}
+
+/// The lines of a text file; `.None` for a binary one.
+pub fn text_lines(bytes: [u8]) -> Option<Vec<str>> {
+    for i in 0..bytes.len() { if bytes[i] == 0 { return .None } }
+    let text = std.text.from_utf8_lossy(bytes)
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        out.push(line.replace("\r", "").replace("\t", "    "))
+    }
+    if out.len() > 1 && out[out.len() - 1].is_empty() { let _ = out.pop() ?? "" }
+    .Some(out)
 }

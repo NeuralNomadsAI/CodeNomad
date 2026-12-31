@@ -83,6 +83,8 @@ pub enum Event {
     Session
     /// `Cx.prefs` changed.
     Prefs
+    /// The right panel now shows `area` of this tab.
+    Shown { area: Area }
     /// Sent by the server. Areas of another project never see it.
     Server { topic: str, workspace: str, data: std.json.Value }
 }
@@ -106,6 +108,10 @@ pub enum Act {
     ClosePopup
     /// Removes the hover preview, if any.
     ClosePreview
+    /// Closes this area's popup `name` wherever it is open; nothing when the user already closed it.
+    Dismiss { name: str }
+    /// Focuses the node at `path` inside this area's popup `name`.
+    FocusPopup { name: str, path: Vec<str> }
     OpenProject { workspace: str, name: str, path: str }
     CloseTab { tab: u64 }
     OpenSession { tab: u64, session: Option<str> }

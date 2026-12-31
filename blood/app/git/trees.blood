@@ -1,0 +1,234 @@
+/// Creating and removing linked worktrees.
+namespace cn.app.git
+
+pub struct Create {
+    pub open: bool = false
+    pub name: str = ""
+    pub submitting: bool = false
+    pub error: Option<Why> = .None
+}
+
+pub struct Remove {
+    pub open: bool = false
+    pub target: str = ""
+    /// The target left the inventory while its removal or its error is on screen.
+    pub gone: bool = false
+    /// The server takes `?force=true`.
+    pub can_force: bool = false
+    pub force: bool = false
+    pub submitting: bool = false
+    pub error: Option<cn.client.worktrees.ActionError> = .None
+}
+
+pub struct Dialogs {
+    pub create: Create = Create {}
+    pub remove: Remove = Remove {}
+}
+
+pub enum DialogMsg {
+    OpenCreate
+    Name { text: str }
+    SubmitCreate
+    Created { name: str, placed: bool }
+    CreateFailed { error: cn.client.worktrees.ActionError }
+    OpenRemove { slug: str }
+    CanForce { yes: bool }
+    Target { slug: str }
+    ToggleForce
+    /// Confirms the removal of exactly this checkout.
+    ConfirmRemove { slug: str }
+    Removed { slug: str }
+    RemoveFailed { error: cn.client.worktrees.ActionError }
+    CopyError { sanitized: bool }
+    Close
+}
+
+pub enum DialogJob {
+    Create { slug: str, from: str, session: Option<str>, directory: str }
+    Capabilities
+    Remove { slug: str, force: bool }
+}
+
+pub fn label(tree: cn.client.git.Worktree) -> str {
+    if tree.label is .Some(l) && !l.trim().is_empty() { return l.clone() }
+    if tree.branch is .Some(b) && !b.trim().is_empty() { return b.clone() }
+    tree.slug.clone()
+}
+
+pub fn State.label_of(s: State, slug: str) -> str {
+    if s.inventory is .Some(list) { for tree in list.trees { if tree.slug == slug { return label(tree) } } }
+    slug.clone()
+}
+
+/// Slugs of the checkouts that may be removed; never the root one.
+pub fn State.removable(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.inventory is .Some(list) { for tree in list.trees { if list.removable(tree) { out.push(tree.slug.clone()) } } }
+    out
+}
+
+pub fn State.can_create(s: State) -> bool { s.online && s.repository() == .Git }
+
+/// A new inventory: a removal whose target vanished closes, unless its outcome is still to be read.
+pub fn observe_trees(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let removable = s.removable()
+    if !s.dialogs.remove.open || removable.contains(s.dialogs.remove.target) { return }
+    if s.dialogs.remove.submitting || s.dialogs.remove.error is .Some(_) {
+        s.dialogs.remove.gone = true
+        s.dialogs.remove.force = false
+    } else {
+        s.dialogs.remove = Remove {}
+        fx.act(.Dismiss { name: "remove-tree" })
+    }
+}
+
+pub fn trees_unread(mut _s: State) {}
+
+pub fn dialog_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: DialogMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .OpenCreate => {
+            if !s.can_create() { return }
+            // A creation still running keeps its dialog.
+            if !s.dialogs.create.submitting { s.dialogs.create = Create { open: true } }
+            s.read_trees(true, mut fx)
+            fx.act(.Dismiss { name: "trees" })
+            fx.act(.Dismiss { name: "create-tree" })
+            fx.popup("create-tree", .Dialog)
+        }
+        .Name { text } => if !s.dialogs.create.submitting {
+            s.dialogs.create.name = text
+            s.dialogs.create.error = .None
+        }
+        .SubmitCreate => {
+            if !s.online || !s.dialogs.create.open || s.dialogs.create.submitting || !cn.client.worktrees.valid_new_slug(s.dialogs.create.name) { return }
+            s.dialogs.create.submitting = true
+            s.dialogs.create.error = .None
+            let slug = s.dialogs.create.name.trim().clone()
+            fx.run(.Dialog { job: .Create { slug, from: s.session_slug.clone(), session: p.session.clone(), directory: p.path.clone() } })
+        }
+        .Created { name, placed } => {
+            s.dialogs.create = Create {}
+            fx.act(.Dismiss { name: "create-tree" })
+            fx.act(.Notify { text: cx.theme.fill("instanceShell.worktree.create.success", [("slug", name)]) })
+            if !placed { fx.act(.Notify { text: cx.theme.tr("sessionList.worktreeMove.error").to_owned() }) }
+            s.read_trees(true, mut fx)
+            if p.session is .Some(session) { fx.run(.SessionAt { session: session.clone() }) }
+        }
+        .CreateFailed { error } => {
+            s.dialogs.create.submitting = false
+            s.dialogs.create.error = .Some(if error.nested_folder_unavailable() {
+                .Key { key: "instanceShell.worktree.create.nestedFolderUnavailable" }
+            } else if error.message.trim().is_empty() {
+                .Key { key: "instanceShell.worktree.create.error" }
+            } else {
+                .Raw { text: error.message.clone() }
+            })
+            // Escape may have hidden it while the request ran.
+            fx.act(.Dismiss { name: "create-tree" })
+            fx.popup("create-tree", .Dialog)
+        }
+        .OpenRemove { slug } => {
+            if !s.online || !s.removable().contains(slug) { return }
+            if !s.dialogs.remove.submitting { s.dialogs.remove = Remove { open: true, target: slug } }
+            s.read_trees(true, mut fx)
+            fx.run(.Dialog { job: .Capabilities })
+            fx.act(.Dismiss { name: "trees" })
+            fx.act(.Dismiss { name: "remove-tree" })
+            fx.popup("remove-tree", .Dialog)
+            fx.act(.FocusPopup { name: "remove-tree", path: ["remove-tree", "buttons", "cancel"] })
+        }
+        .CanForce { yes } => s.dialogs.remove.can_force = yes
+        .Target { slug } => {
+            if !s.removable().contains(slug) { return }
+            if !s.dialogs.remove.submitting && (s.dialogs.remove.target != slug || s.dialogs.remove.gone) {
+                s.dialogs.remove = Remove { open: true, target: slug, can_force: s.dialogs.remove.can_force }
+            }
+        }
+        .ToggleForce => if s.dialogs.remove.can_force && !s.dialogs.remove.gone && !s.dialogs.remove.submitting { s.dialogs.remove.force = !s.dialogs.remove.force }
+        .ConfirmRemove { slug } => {
+            if !s.online || !s.removable().contains(slug) { return }
+            if !s.dialogs.remove.open || s.dialogs.remove.submitting || s.dialogs.remove.gone || s.dialogs.remove.target != slug { return }
+            s.dialogs.remove.submitting = true
+            s.dialogs.remove.error = .None
+            fx.run(.Dialog { job: .Remove { slug: slug.clone(), force: s.dialogs.remove.can_force && s.dialogs.remove.force } })
+        }
+        .Removed { slug } => {
+            let name = s.label_of(slug)
+            s.dialogs.remove = Remove {}
+            fx.act(.Dismiss { name: "remove-tree" })
+            fx.act(.Notify { text: cx.theme.fill("instanceShell.worktree.delete.success", [("slug", name)]) })
+            s.read_trees(true, mut fx)
+        }
+        .RemoveFailed { error } => {
+            s.dialogs.remove.submitting = false
+            s.dialogs.remove.error = .Some(error)
+            fx.act(.Dismiss { name: "remove-tree" })
+            fx.popup("remove-tree", .Dialog)
+            s.read_trees(true, mut fx)
+        }
+        .CopyError { sanitized } => {
+            let .Some(error) = s.dialogs.remove.error else { return }
+            let raw: str = if error.message.trim().is_empty() {
+                cx.theme.tr("instanceShell.worktree.delete.error.fallback").to_owned()
+            } else {
+                error.message.clone()
+            }
+            let text = if sanitized { cn.client.worktrees.sanitize_error_message(raw) } else { raw }
+            if text.trim().is_empty() {
+                fx.act(.Notify { text: cx.theme.tr("instanceShell.worktree.delete.error.copyFailure").to_owned() })
+            } else {
+                fx.act(.CopyText { text })
+                fx.act(.Notify { text: cx.theme.tr(if sanitized { "instanceShell.worktree.delete.error.copySanitizedSuccess" } else { "instanceShell.worktree.delete.error.copySuccess" }).to_owned() })
+            }
+        }
+        .Close => {
+            if !s.dialogs.create.submitting {
+                s.dialogs.create = Create {}
+                fx.act(.Dismiss { name: "create-tree" })
+            }
+            if !s.dialogs.remove.submitting {
+                s.dialogs.remove = Remove {}
+                fx.act(.Dismiss { name: "remove-tree" })
+            }
+        }
+    }
+}
+
+pub fn dialog_work(move job: DialogJob, b: cn.client.Backend, tell: |move DialogMsg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Create { slug, from, session, directory } => tell(try {
+            let created = cn.client.worktrees.create(b, slug, from)?
+            let placed = if session is .Some(id) { place(b.clone(), id, directory, created.slug) } else { true }
+            let name = if created.branch is .Some(branch) && !branch.trim().is_empty() { branch.clone() } else { slug.clone() }
+            .Created { name, placed }
+        } catch { error => .CreateFailed { error } })
+        .Capabilities => tell(.CanForce { yes: supports_force(b) })
+        .Remove { slug, force } => tell(try {
+            cn.client.worktrees.remove(b, slug, force)?
+            .Removed { slug: slug.clone() }
+        } catch { error => .RemoveFailed { error } })
+    }
+}
+
+/// Moves the conversation into the new worktree. A running one stays where it is.
+priv fn place(move b: cn.client.Backend, session: str, directory: str, slug: str) -> bool needs { cn.client.Api } {
+    b.session = session.clone()
+    try {
+        let active = cn.client.git.placement_activity(b, directory)?
+        let data = active.get_view("data") ?? active
+        if data.get_view(session) is .Some(_) { return false }
+        let _ = cn.client.git.place_session(b, slug)?
+        true
+    } catch { _ => false }
+}
+
+priv fn supports_force(b: cn.client.Backend) -> bool needs { cn.client.Api } {
+    try {
+        let meta = cn.client.ask_json(b, cn.client.get("api/meta"))?
+        let .Some(list) = meta.get_view("capabilities") else { return false }
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(x) && x.as_str() is .Some(name) && name == "force-worktree-delete" { return true }
+        }
+        false
+    } catch { _ => false }
+}

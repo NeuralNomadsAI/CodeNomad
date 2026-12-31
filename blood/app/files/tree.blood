@@ -1,0 +1,80 @@
+/// The folders listed so far and the flat rows the open ones make.
+namespace cn.app.files
+
+/// One folder as last listed. A reload keeps its entries until the new ones arrive.
+pub struct Dir {
+    pub entries: Vec<cn.client.files.Entry> = []
+    pub loaded: bool = false
+    /// The number of the read under way, 0 when none.
+    pub read: u64 = 0
+    pub failed: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Folder, Open, File, Loading, Failed }
+
+pub struct Line { pub path: str, pub name: str, pub depth: u64, pub kind: Kind }
+
+pub fn parent_of(path: str) -> str {
+    let at = path.rfind("/") ?? return "."
+    path[0..at].clone()
+}
+
+pub struct Tree {
+    pub dirs: Map<str, Dir> = Map.new<str, Dir>()
+    pub open: Set<str> = Set.new<str>()
+    pub lines: Vec<Line> = []
+}
+
+/// Lists the rows again, depth first from the root, folders before files.
+pub fn Tree.flatten(mut t: Tree) {
+    let lines: Vec<Line> = []
+    walk(t, ".", 0, mut lines)
+    t.lines = move lines
+}
+
+priv fn walk(t: Tree, path: str, depth: u64, mut out: Vec<Line>) {
+    let .Some(dir) = t.dirs.get_view(path) else {
+        out.push(Line { path: path.clone(), name: "", depth, kind: .Loading })
+        return
+    }
+    if dir.failed is .Some(why) { out.push(Line { path: path.clone(), name: why.clone(), depth, kind: .Failed }) }
+    if !dir.loaded {
+        if dir.failed is .None { out.push(Line { path: path.clone(), name: "", depth, kind: .Loading }) }
+        return
+    }
+    for folders in [true, false] {
+        for e in dir.entries {
+            if (e.kind == .Directory) != folders { continue }
+            let open = folders && t.open.contains(e.path)
+            let kind: Kind = if !folders { .File } else if open { .Open } else { .Folder }
+            out.push(Line { path: e.path.clone(), name: e.name.clone(), depth, kind })
+            if open { walk(t, e.path, depth + 1, mut out) }
+        }
+    }
+}
+
+/// Takes a listing, sorted as shown; folders that vanished from it are forgotten.
+pub fn Tree.listed(mut t: Tree, path: str, move entries: Vec<cn.client.files.Entry>) {
+    entries.sort_by { (a: cn.client.files.Entry, b: cn.client.files.Entry) -> Ordering => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name)).then(a.name.cmp(b.name)) }
+    let kept: Set<str> = Set.new<str>()
+    for e in entries { if e.kind == .Directory { let _ = kept.insert(e.path.clone()) } }
+    let gone: Vec<str> = []
+    for known in t.dirs.keys_view() {
+        if known != "." && parent_of(known) == path && !kept.contains(known) { gone.push(known.clone()) }
+    }
+    for folder in gone { t.forget(folder) }
+    let _ = t.dirs.insert(path.clone(), Dir { entries: move entries, loaded: true })
+}
+
+/// Drops a folder and everything listed under it.
+pub fn Tree.forget(mut t: Tree, path: str) {
+    let under = "$path/"
+    let gone: Vec<str> = []
+    for known in t.dirs.keys_view() { if known == path || known.starts_with(under) { gone.push(known.clone()) } }
+    for folder in gone {
+        let _ = t.dirs.remove(folder)
+        let _ = t.open.remove(folder)
+    }
+    let _ = t.open.remove(path.clone())
+}
