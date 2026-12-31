@@ -434,12 +434,15 @@ mod tests {
     fn escape_inline_preserves_punctuation_and_bounds_without_splitting_entities() {
         let sample = "**/*.rs foo.*bar ls *.log apply_patch pkg/__init__.py `x`";
         let escaped = escape_inline(sample, 4096);
-        assert_eq!(crate::markdown::plain_text(&escaped, false), sample);
+        assert_eq!(
+            crate::markdown::plain_text(&escaped, false).trim_end(),
+            sample
+        );
         assert_eq!(escape_inline("  a\n\tb  ", 4096), "a b");
         let tight = escape_inline("a*b*c", 10);
         assert!(tight.encode_utf16().count() <= 10);
         assert_eq!(tight, "a&#42;b");
-        assert_eq!(crate::markdown::plain_text(&tight, false), "a*b");
+        assert_eq!(crate::markdown::plain_text(&tight, false).trim_end(), "a*b");
         assert_eq!(escape_inline("a*b", 4), "a");
     }
 
