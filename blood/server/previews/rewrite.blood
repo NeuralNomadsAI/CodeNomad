@@ -1,0 +1,491 @@
+/// Bounded preview document rewriting: root-relative URLs take the preview prefix and HTML
+/// receives the runtime bridge. A document keeps its own charset or is refused.
+namespace cn.server.previews
+
+pub const REWRITE_LIMIT: u64 = 16 * 1024 * 1024
+
+pub enum Kind { Html, Css, Js }
+
+const SCRIPT_TYPES: str = " application/ecmascript application/javascript application/x-ecmascript application/x-javascript text/ecmascript text/javascript text/javascript1.0 text/javascript1.1 text/javascript1.2 text/javascript1.3 text/javascript1.4 text/javascript1.5 text/jscript text/livescript text/x-ecmascript text/x-javascript "
+const SVG_URL_ATTRS: str = " fill stroke filter mask clip-path cursor color-profile marker marker-start marker-mid marker-end "
+
+/// Whether `word` is one of the space-separated words of `list`, ignoring ASCII case.
+priv fn listed(list: str, word: str) -> bool {
+    !word.is_empty() && !word.contains(" ") && list.contains(" ${word.lower()} ")
+}
+
+priv fn same(a: str, b: str) -> bool { a.lower() == b }
+
+/// The rewritable kind of a `Content-Type`.
+pub fn kind(value: str) -> Option<Kind> {
+    let semi = value.find(";") ?? value.len()
+    let mime = cn.server.sidecars.js_trim(value[0..semi].clone())
+    if same(mime, "text/html") || same(mime, "application/xhtml+xml") { return .Some(.Html) }
+    if same(mime, "text/css") { return .Some(.Css) }
+    if listed(SCRIPT_TYPES, mime) { .Some(.Js) } else { .None }
+}
+
+/// The patterns, compiled once and shared by every document.
+pub struct Patterns {
+    charset: regex.Matcher,
+    import: regex.Matcher,
+    quote: regex.Matcher,
+    url: regex.Matcher,
+    attribute: regex.Matcher,
+    tag: regex.Matcher,
+    script_end: regex.Matcher,
+    style_end: regex.Matcher,
+    title_end: regex.Matcher,
+    textarea_end: regex.Matcher,
+}
+
+priv fn compiled(pattern: str) -> regex.Matcher {
+    try { regex.Matcher.compile(pattern, regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => {
+            assert false
+            compiled("x")
+        },
+    }
+}
+
+pub fn Patterns.new() -> Patterns {
+    Patterns {
+        charset: compiled(r#"(?i);\s*charset\s*=\s*(?:"([^"]*)"|([^;\s]*))"#),
+        import: compiled(r"(?:^|[^A-Za-z0-9_$.])(?:import\s*(?:\(\s*)?|from\s*)$"),
+        quote: compiled(r"&(?:(quot|QUOT|#0*34|#[xX]0*22)|apos|#0*39|#[xX]0*27);"),
+        url: compiled(r#"(?is)/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\burl\(\s*|@import\s*)(?:"(/[^"]*)"|'(/[^']*)')|\burl\(\s*(/[^"')\s]*)"#),
+        attribute: compiled(r#"\s+([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#),
+        tag: compiled(r#"(?is)<!--.*?-->|<!doctype\s[^>]*>|(?-i:<!\[CDATA\[)|<(/?[a-z][^\s/>]*)(?:[^>"']|"[^"]*"|'[^']*')*>"#),
+        script_end: compiled(r"(?i)</script\s*>"),
+        style_end: compiled(r"(?i)</style\s*>"),
+        title_end: compiled(r"(?i)</title\s*>"),
+        textarea_end: compiled(r"(?i)</textarea\s*>"),
+    }
+}
+
+priv enum Encoding { Utf8, Le, Be, Latin1 }
+
+priv fn wide(encoding: Encoding) -> bool {
+    match encoding {
+        .Le | .Be => true,
+        .Utf8 | .Latin1 => false,
+    }
+}
+
+priv fn utf8(bytes: [u8]) -> Option<str> {
+    try { .Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn first_group(found: regex.Captures, from: u64, to: u64) -> Option<(u64, u64)> {
+    for i in from..to + 1 {
+        if found.group(i) is .Some(span) { return .Some(span) }
+    }
+    .None
+}
+
+priv fn top(context: Vec<bool>) -> Option<bool> {
+    if context.is_empty() { .None } else { .Some(context[context.len() - 1]) }
+}
+
+/// `None` refuses a charset this rewriter cannot keep; `Some(None)` names none.
+priv fn named_charset(p: Patterns, mime: str) -> Option<Option<Encoding>> {
+    if !mime.contains(";") { return .Some(.None) }
+    let .Some(found) = p.charset.captures(mime) else { return .Some(.None) }
+    let .Some(name) = first_group(found, 1, 2) else { return .Some(.None) }
+    let lower = mime[name.0..name.1].lower()
+    if lower == "utf8" || lower == "utf-8" {
+        .Some(.Some(.Utf8))
+    } else if lower == "utf-16" || lower == "utf-16le" {
+        .Some(.Some(.Le))
+    } else if lower == "utf-16be" {
+        .Some(.Some(.Be))
+    } else if lower == "windows-1252" || lower == "iso-8859-1" || lower == "latin1" || lower == "us-ascii" {
+        .Some(.Some(.Latin1))
+    } else {
+        .None
+    }
+}
+
+/// The charset of a document: a byte order mark wins over the header, UTF-32 is refused.
+priv fn select(p: Patterns, bytes: [u8], mime: str) -> Option<Encoding> {
+    let named = named_charset(p, mime)?
+    let n = bytes.len()
+    if n >= 4 && ((bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0xfe && bytes[3] == 0xff)
+        || (bytes[0] == 0xff && bytes[1] == 0xfe && bytes[2] == 0 && bytes[3] == 0)) {
+        return .None
+    }
+    if n >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff { return .Some(.Be) }
+    if n >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe { return .Some(.Le) }
+    if n >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { return .Some(.Utf8) }
+    if named is .Some(encoding) { return .Some(encoding) }
+    .Some(if utf8(bytes).is_some() { .Utf8 } else { .Latin1 })
+}
+
+priv fn decode(bytes: [u8], encoding: Encoding) -> Option<str> {
+    match encoding {
+        .Utf8 => utf8(bytes),
+        .Latin1 => {
+            let out = std.text.Builder.new()
+            for b in bytes { out.push_char(std.text.Char(b.to_u32())) }
+            .Some(out.finish())
+        },
+        .Le | .Be => {
+            if bytes.len() % 2 != 0 { return .None }
+            let units: Vec<u16> = []
+            let little = encoding is .Le
+            for i in 0..bytes.len() / 2 {
+                let a = bytes[i * 2].to_u16()
+                let b = bytes[i * 2 + 1].to_u16()
+                units.push(if little { a | (b << 8) } else { (a << 8) | b })
+            }
+            try { .Some(std.utf16.utf16_to_utf8_strict(units)?) } catch { std.Malformed { .. } => .None }
+        },
+    }
+}
+
+priv fn encode(text: str, encoding: Encoding) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    match encoding {
+        .Utf8 => {
+            let bytes: [u8] = text
+            for b in bytes { out.push(b) }
+        },
+        .Latin1 => {
+            let at: u64 = 0
+            while at < text.len() {
+                let d = std.text.decode_char(text, at)
+                if d.c > 255 { return .None }
+                out.push(d.c.to_u8())
+                at += d.len
+            }
+        },
+        .Le | .Be => {
+            let little = encoding is .Le
+            for unit in std.utf16.utf8_to_utf16(text) {
+                let low = (unit & 0xff).to_u8()
+                let high = (unit >> 8).to_u8()
+                out.push(if little { low } else { high })
+                out.push(if little { high } else { low })
+            }
+        },
+    }
+    .Some(out)
+}
+
+/// A remote source already rewrote the document: swap its equal-width prefix in place.
+pub fn replace_prefix(p: Patterns, bytes: Vec<u8>, mime: str, from: str, to: str) -> Option<Vec<u8>> {
+    let encoding = select(p, bytes.view_of(), mime)?
+    let old = encode(from, encoding)?
+    let new = encode(to, encoding)?
+    if old.is_empty() || old.len() != new.len() { return .None }
+    let two_bytes = wide(encoding)
+    let out = bytes.clone()
+    let at: u64 = 0
+    while at + old.len() <= out.len() {
+        let hit = !(two_bytes && at % 2 == 1) && matches_at(out.view_of(), at, old.view_of())
+        if !hit {
+            at += 1
+            continue
+        }
+        for i in 0..new.len() { out[at + i] = new[i] }
+        at += new.len()
+    }
+    .Some(out)
+}
+
+priv fn matches_at(bytes: [u8], at: u64, needle: [u8]) -> bool {
+    if at + needle.len() > bytes.len() { return false }
+    for i in 0..needle.len() {
+        if bytes[at + i] != needle[i] { return false }
+    }
+    true
+}
+
+priv struct TooLarge {}
+
+/// `base` is the public prefix, `left` the UTF-16 units the document may still grow by.
+priv struct Rewrite {
+    base: str,
+    left: u64,
+}
+
+priv fn root(url: str) -> bool { url.starts_with("/") && !url.starts_with("//") }
+
+priv fn grow(mut r: Rewrite, added: u64) fails { TooLarge } {
+    if added > r.left { fail TooLarge {} }
+    r.left -= added
+}
+
+/// Prefixes the specifiers of static and dynamic imports.
+priv fn module(p: Patterns, mut r: Rewrite, source: str) -> str fails { TooLarge } {
+    let bytes: [u8] = source
+    let n = bytes.len()
+    let out = std.text.Builder.new()
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        if bytes[i] == '/' && i + 1 < n && bytes[i + 1] == '/' {
+            i += 2
+            while i < n && bytes[i] != '\n' { i += 1 }
+            continue
+        }
+        if bytes[i] == '/' && i + 1 < n && bytes[i + 1] == '*' {
+            i += 2
+            while i + 1 < n && !(bytes[i] == '*' && bytes[i + 1] == '/') { i += 1 }
+            if i + 1 >= n { break }
+            i += 2
+            continue
+        }
+        let quote = bytes[i]
+        if quote != '"' && quote != '\'' && quote != '`' {
+            i += 1
+            continue
+        }
+        let start = i
+        i += 1
+        while i < n && bytes[i] != quote {
+            i += if bytes[i] == '\\' { 2 } else { 1 }
+        }
+        if quote != '`' && start + 1 < n && bytes[start + 1] == '/' && !(start + 2 < n && bytes[start + 2] == '/') {
+            let low = if start > 640 { start - 640 } else { 0 }
+            while !source.is_char_boundary(low) { low += 1 }
+            if regex.is_match(p.import, source[low..start].clone()) {
+                grow(mut r, r.base.len())?
+                out.push_str(source[copied..start + 1])
+                out.push_str(r.base)
+                copied = start + 1
+            }
+        }
+        i += 1
+    }
+    if copied == 0 { return source.clone() }
+    out.push_str(source[copied..])
+    out.finish()
+}
+
+/// Prefixes the root-relative strings of an import map; anything unreadable stays as it is.
+priv fn import_map(mut r: Rewrite, text: str) -> str fails { TooLarge } {
+    let value = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return text.clone() }
+    let mapped = map_value(mut r, value)?
+    cn.server.sidecars.stringify(mapped)
+}
+
+priv fn map_value(mut r: Rewrite, value: std.json.Value) -> std.json.Value fails { TooLarge } {
+    match value {
+        .Str { value: s } => {
+            if !root(s) { return value.clone() }
+            grow(mut r, r.base.len())?
+            std.json.Value.Str { value: "${r.base}$s" }
+        },
+        .List { items } => {
+            let out: buf<std.json.Value> = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { out.push(map_value(mut r, items.get(i))?) }
+            std.json.Value.List { items: move out }
+        },
+        .Object { keys, values } => {
+            let out = std.json.object()
+            for i in 0..keys.len() { out.push(keys.get(i), map_value(mut r, values.get(i))?) }
+            out.finish()
+        },
+        _ => value.clone(),
+    }
+}
+
+/// Prefixes `url()` and `@import` targets outside comments and strings. In an attribute, HTML
+/// decodes the quotes first, so they are matched decoded and inserted into the original text.
+priv fn css(p: Patterns, mut r: Rewrite, text: str, attribute: bool) -> str fails { TooLarge } {
+    if !text.contains("/") { return text.clone() }
+    let entities = if attribute && text.contains("&") { regex.find_all(p.quote, text) } else { std.buf.new<regex.Span>() }
+    let decoded = std.text.Builder.new()
+    let taken: u64 = 0
+    for i in 0..entities.len() {
+        let span = entities[i]
+        decoded.push_str(text[taken..span.lo])
+        let entity = text[span.lo..span.hi].lower()
+        decoded.push_str(if entity.starts_with("&quot") || entity.ends_with("34;") || entity.ends_with("22;") { "\"" } else { "'" })
+        taken = span.hi
+    }
+    decoded.push_str(text[taken..])
+    let source = decoded.finish()
+    let out = std.text.Builder.new()
+    let copied: u64 = 0
+    let next_entity: u64 = 0
+    let extra: u64 = 0
+    let from: u64 = 0
+    while p.url.captures_at(source, from) is .Some(found) {
+        let .Some(whole) = found.group(0) else { break }
+        from = whole.1
+        let .Some(url) = first_group(found, 1, 3) else { continue }
+        if !root(source[url.0..url.1].clone()) { continue }
+        grow(mut r, r.base.len())?
+        while next_entity < entities.len() && entities[next_entity].lo < url.0 + extra {
+            extra += entities[next_entity].hi - entities[next_entity].lo - 1
+            next_entity += 1
+        }
+        let at = url.0 + extra
+        out.push_str(text[copied..at])
+        out.push_str(r.base)
+        copied = at
+    }
+    if copied == 0 { return text.clone() }
+    out.push_str(text[copied..])
+    out.finish()
+}
+
+@derive(Copy, Eq)
+priv enum ScriptKind { Module, ImportMap, Other }
+
+/// Writes one tag with its URL attributes prefixed; returns the kind its first `type` names.
+priv fn attributes(p: Patterns, mut r: Rewrite, tag: str, mut out: std.text.Builder, svg: bool) -> Option<ScriptKind> fails { TooLarge } {
+    let copied: u64 = 0
+    let kind: Option<ScriptKind> = .None
+    let from: u64 = 0
+    while p.attribute.captures_at(tag, from) is .Some(found) {
+        let .Some(whole) = found.group(0) else { break }
+        from = whole.1
+        let .Some(name) = found.group(1) else { continue }
+        let .Some(span) = first_group(found, 2, 4) else { continue }
+        out.push_str(tag[copied..span.0])
+        copied = span.1
+        let attr = tag[name.0..name.1].lower()
+        let value = tag[span.0..span.1].clone()
+        if attr == "type" {
+            if kind.is_none() {
+                let word = cn.server.sidecars.js_trim(value).lower()
+                kind = .Some(if word == "module" { .Module } else if word == "importmap" { .ImportMap } else { .Other })
+            }
+        } else if attr == "style" || (svg && listed(SVG_URL_ATTRS, attr)) {
+            out.push_str(css(p, mut r, value, true)?)
+            continue
+        } else if attr == "srcset" {
+            let at: u64 = 0
+            while at < value.len() {
+                let comma = try { at + value[at..].find(",")? + 1 } catch { std.NotFound { .. } => value.len() }
+                let entry = value[at..comma].clone()
+                let url = cn.server.sidecars.js_trim_start(entry)
+                out.push_str(entry[0..entry.len() - url.len()])
+                if root(url) {
+                    grow(mut r, r.base.len())?
+                    out.push_str(r.base)
+                }
+                out.push_str(url)
+                at = comma
+            }
+            continue
+        } else if (attr == "src" || attr == "href" || (svg && attr == "xlink:href") || attr == "action"
+            || attr == "poster" || attr == "data") && root(value) {
+            grow(mut r, r.base.len())?
+            out.push_str(r.base)
+        }
+        out.push_str(value)
+    }
+    out.push_str(tag[copied..])
+    kind
+}
+
+priv fn html(p: Patterns, mut r: Rewrite, document: str, origin: str) -> str fails { TooLarge } {
+    let out = std.text.Builder.new()
+    let insert: u64 = if document.starts_with("\u{feff}") { 3 } else { 0 }
+    let prolog = true
+    // Nested SVGs enter foreign content; `foreignObject` children return to HTML.
+    let svg_context: Vec<bool> = []
+    let text = document.clone()
+    while p.tag.captures(text) is .Some(found) {
+        let .Some(whole) = found.group(0) else { break }
+        out.push_str(text[0..whole.0])
+        let tag = text[whole.0..whole.1].clone()
+        let name_span = found.group(1)
+        let name = if name_span is .Some(s) { text[s.0..s.1].lower() } else { "" }
+        text = text[whole.1..].clone()
+        if name_span.is_none() {
+            out.push_str(tag)
+            if tag == "<![CDATA[" {
+                let end = if top(svg_context) == .Some(true) { "]]>" } else { ">" }
+                let len = try { text.find(end)? + end.len() } catch { std.NotFound { .. } => text.len() }
+                out.push_str(text[0..len])
+                text = text[len..].clone()
+            } else if prolog && !tag.starts_with("<!--") {
+                insert = out.len()
+            }
+            continue
+        }
+        if name.starts_with("/") {
+            if (top(svg_context) == .Some(true) && name == "/svg") || (top(svg_context) == .Some(false) && name == "/foreignobject") {
+                let _ = svg_context.pop() ?? false
+            }
+            out.push_str(tag)
+            continue
+        }
+        let is_svg = name == "svg"
+        let svg = is_svg || top(svg_context) == .Some(true)
+        let kind = attributes(p, mut r, tag, mut out, svg)?
+        if prolog {
+            let is_html = name == "html"
+            if is_html || name == "head" { insert = out.len() }
+            prolog = is_html
+        }
+        if svg {
+            if tag.ends_with("/>") { continue }
+            if is_svg { svg_context.push(true) } else if name == "foreignobject" { svg_context.push(false) }
+        }
+        // Raw text belongs to the embedded language, even when it resembles markup.
+        let found_end = if name == "script" {
+            regex.find(p.script_end, text)
+        } else if name == "style" {
+            regex.find(p.style_end, text)
+        } else if name == "title" {
+            regex.find(p.title_end, text)
+        } else if name == "textarea" {
+            regex.find(p.textarea_end, text)
+        } else {
+            continue
+        }
+        let stop = if found_end is .Some(span) { span.lo } else { text.len() }
+        let body = text[0..stop].clone()
+        if name == "style" {
+            out.push_str(css(p, mut r, body, false)?)
+        } else if name == "script" && kind == .Some(.Module) {
+            out.push_str(module(p, mut r, body)?)
+        } else if name == "script" && kind == .Some(.ImportMap) {
+            out.push_str(import_map(mut r, body)?)
+        } else {
+            out.push_str(body)
+        }
+        text = text[stop..].clone()
+    }
+    out.push_str(text)
+    let bridge = RUNTIME.replace("__CN_PREVIEW_BASE__", r.base).replace("__CN_PREVIEW_ORIGIN__", origin)
+    grow(mut r, bridge.len())?
+    let all = out.finish()
+    "${all[0..insert]}$bridge${all[insert..]}"
+}
+
+priv fn utf16_length(text: str) -> u64 {
+    let bytes: [u8] = text
+    let units: u64 = 0
+    for b in bytes {
+        if b < 0x80 || b >= 0xc0 { units += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    units
+}
+
+/// The rewritten document in its own charset, or `None` when it cannot be rewritten within bounds.
+pub fn rewrite(p: Patterns, kind: Kind, mime: str, bytes: [u8], base: str, origin: str) -> Option<Vec<u8>> {
+    let encoding = select(p, bytes, mime)?
+    let text = decode(bytes, encoding)?
+    let limit = if wide(encoding) { REWRITE_LIMIT / 2 } else { REWRITE_LIMIT }
+    let used = utf16_length(text)
+    if used > limit { return .None }
+    let r = Rewrite { base: base.clone(), left: limit - used }
+    let next = try {
+        match kind {
+            .Html => html(p, mut r, text, origin)?,
+            .Css => css(p, mut r, text, false)?,
+            .Js => module(p, mut r, text)?,
+        }
+    } catch {
+        TooLarge { .. } => return .None,
+    }
+    let out = encode(next, encoding)?
+    if out.len() <= REWRITE_LIMIT { .Some(out) } else { .None }
+}

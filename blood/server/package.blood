@@ -5,6 +5,7 @@ Package {
         Dep { name: "semver", source: .Blood }
         Dep { name: "yaml", source: .Blood }
         Dep { name: "zip", source: .Blood }
+        Dep { name: "regex", source: .Blood }
     ]
     ffi: Ffi {
         symbols: ["cn_realpath", "cn_private_dir"]

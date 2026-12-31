@@ -1,0 +1,147 @@
+namespace cn.server.previews
+
+priv const BASE: str = "/previews/token"
+
+priv fn text_of(bytes: Option<Vec<u8>>) -> str {
+    if bytes is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "refused" }
+}
+
+priv fn page(p: Patterns, input: str) -> str {
+    let bytes: [u8] = input
+    text_of(rewrite(p, .Html, "text/html", bytes, BASE, "http://site.test"))
+}
+
+priv fn tail(p: Patterns, input: str) -> str {
+    let out = page(p, input)
+    let at = out.find("</head>") ?? 0
+    let rest = out[at + 7..].clone()
+    try { rest[rest.find("</head>")? + 7..].clone() } catch { std.NotFound { .. } => rest.clone() }
+}
+
+priv fn styled(p: Patterns, kind: Kind, mime: str, input: str, base: str) -> str {
+    let bytes: [u8] = input
+    text_of(rewrite(p, kind, mime, bytes, base, ""))
+}
+
+test "documents keep their prolog and application text" {
+    let p = Patterns.new()
+    assert page(p, "<!doctype html><title>Page</title><p>Preview</p>").starts_with("<!doctype html>")
+    let script = r#"<script>const data="/literal"; const html=`<img src="/literal">url(/icon)`;</script>"#
+    assert page(p, "<head></head>$script").ends_with(script)
+    let spaced = page(p, r#"<head></head><img src = "/image.png">"#)
+    assert spaced.contains("/previews/token/image.png")
+    let mixed = page(p, r#"<head><script type="module">import x from "/app.js"; const a="/as-is";</script></head>
+<img src="/img.jpg" srcset="/a.png 1x, //elsewhere/b.png 2x"><link href='/sheet.css'>"#)
+    let expected = [
+        r#"from "/previews/token/app.js""#, r#"const a="/as-is""#, r#"src="/previews/token/img.jpg""#,
+        r#"srcset="/previews/token/a.png 1x, //elsewhere/b.png 2x""#, "href='/previews/token/sheet.css'",
+        "codenomad-preview-location",
+    ]
+    for part in expected { assert mixed.contains(part) }
+}
+
+test "inline SVG, raw text and nested languages keep their own URL context" {
+    let p = Patterns.new()
+    let rewritten = [
+        (r#"<svg><use xlink:href="/icons.svg#star" data-href="/literal"/><image xlink:href='/photo.png'/></svg>"#,
+            r#"<svg><use xlink:href="/previews/token/icons.svg#star" data-href="/literal"/><image xlink:href='/previews/token/photo.png'/></svg>"#),
+        (r#"<svg filter="url(/filters.svg#shadow)"><path fill="url('/paint.svg#ink') red" stroke="url(/paint.svg#line)" mask='url("/mask.svg#m")' clip-path="url(/clip.svg#c)" marker-end="url(/markers.svg#arrow)"/></svg>"#,
+            r#"<svg filter="url(/previews/token/filters.svg#shadow)"><path fill="url('/previews/token/paint.svg#ink') red" stroke="url(/previews/token/paint.svg#line)" mask='url("/previews/token/mask.svg#m")' clip-path="url(/previews/token/clip.svg#c)" marker-end="url(/previews/token/markers.svg#arrow)"/></svg>"#),
+        (r#"<svg><text><![CDATA[<image href="/literal.png"/></svg>]]></text><path fill="url(/paint.svg#ink)"/></svg>"#,
+            r#"<svg><text><![CDATA[<image href="/literal.png"/></svg>]]></text><path fill="url(/previews/token/paint.svg#ink)"/></svg>"#),
+        (r#"<svg filter="url(&quot;/été.svg#a&quot;) url(&#39;/été.svg#b&#39;)"/>"#,
+            r#"<svg filter="url(&quot;/previews/token/été.svg#a&quot;) url(&#39;/previews/token/été.svg#b&#39;)"/>"#),
+        (r#"<svg><path fill="url(&apos;/paint.svg#ink&apos;) red"/></svg>"#, r#"<svg><path fill="url(&apos;/previews/token/paint.svg#ink&apos;) red"/></svg>"#),
+        (r#"<svg><path fill="url(&#x27;/paint.svg#ink&#x27;) red"/></svg>"#, r#"<svg><path fill="url(&#x27;/previews/token/paint.svg#ink&#x27;) red"/></svg>"#),
+        (r#"<svg><title/></svg><img src="/after.png">"#, r#"<svg><title/></svg><img src="/previews/token/after.png">"#),
+        (r#"<svg><style /></svg><img src="/after.png">"#, r#"<svg><style /></svg><img src="/previews/token/after.png">"#),
+        (r#"<svg><script/></svg><img src="/after.png">"#, r#"<svg><script/></svg><img src="/previews/token/after.png">"#),
+        (r#"<style>@import '/theme.css' screen; p{content:"url(/literal)"}</style><script title="a > b" src = '/app.js'></script><p style="background:url(/bg)">"#,
+            r#"<style>@import '/previews/token/theme.css' screen; p{content:"url(/literal)"}</style><script title="a > b" src = '/previews/token/app.js'></script><p style="background:url(/previews/token/bg)">"#),
+        (r#"<SVG><PATH FILL="url(/paint.svg#ink)" XLINK:HREF="/icon.svg"/></SVG><SCRIPT TYPE="text/plain" TYPE="module">import x from "/stay.js";</SCRIPT><SCRIPT TYPE="MODULE">import y from "/go.js";</SCRIPT>"#,
+            r#"<SVG><PATH FILL="url(/previews/token/paint.svg#ink)" XLINK:HREF="/previews/token/icon.svg"/></SVG><SCRIPT TYPE="text/plain" TYPE="module">import x from "/stay.js";</SCRIPT><SCRIPT TYPE="MODULE">import y from "/previews/token/go.js";</SCRIPT>"#),
+        (r#"<script type="importmap">{"imports":{"a":"/a.js","b":"https://x/b.js"}}</script>"#,
+            r#"<script type="importmap">{"imports":{"a":"/previews/token/a.js","b":"https://x/b.js"}}</script>"#),
+    ]
+    for case in rewritten { assert tail(p, "<head></head>${case.0}") == case.1 }
+    let untouched = [
+        r#"<svg data-filter="url(/literal)" aria-label="url(/text)"><path fill="url(#ink)" mask="url(//cdn.test/mask.svg#m)" stroke="url(paint.svg#line)"/><foreignObject><div fill="url(/literal)"></div></foreignObject></svg><div filter="url(/literal)"></div><script>const sample = `<svg fill="url(/literal)"/>`;</script>"#,
+        r#"<svg data-fill="url(&quot;/literal&quot;)"><path fill="url(&quot;#ink&quot;)" stroke="url(&apos;//cdn.test/paint.svg#line&apos;)"/></svg><div style="--label:&apos;url(&quot;/literal&quot;)&apos;"></div><style>p{background:url(&quot;/literal&quot;)}</style><script>const text = 'url(&quot;/literal&quot;)';</script>"#,
+        r#"<svg><foreignObject><svg><title/></svg><script/>const html = '<img src="/literal">';</script></foreignObject></svg><script/>const html = '<img src="/literal">';</script>"#,
+    ]
+    for input in untouched { assert page(p, input).ends_with(input) }
+}
+
+test "stylesheets and modules rewrite imports and leave comments alone" {
+    let p = Patterns.new()
+    let css = [
+        (r#"@import "/theme.css";"#, r#"@import "/pub/theme.css";"#),
+        ("p{color:red}", "p{color:red}"),
+        ("/* url(/a) */p{b:url(/b)}", "/* url(/a) */p{b:url(/pub/b)}"),
+    ]
+    for case in css { assert styled(p, .Css, "text/css", case.0, "/pub") == case.1 }
+    let js = [
+        ("// import \"/ignored.js\"\n/* import \"/also.js\" */\nconst x = 1;", "// import \"/ignored.js\"\n/* import \"/also.js\" */\nconst x = 1;"),
+        ("// import \"/a.js\"\n/* import \"/b.js\" */\nimport x from \"/c.js\";", "// import \"/a.js\"\n/* import \"/b.js\" */\nimport x from \"/pub/c.js\";"),
+        ("await import( '/d.js')", "await import( '/pub/d.js')"),
+        ("x.from '/e.js'", "x.from '/e.js'"),
+    ]
+    for case in js { assert styled(p, .Js, "text/javascript", case.0, "/pub") == case.1 }
+}
+
+test "a charset is kept or the document is refused" {
+    let p = Patterns.new()
+    let latin: Vec<u8> = []
+    let head: [u8] = "p{background:url('/"
+    for b in head { latin.push(b) }
+    latin.push(0xe9)
+    let rest: [u8] = ".png')}"
+    for b in rest { latin.push(b) }
+    let .Some(out) = rewrite(p, .Css, "text/css", latin.view_of(), "/public", "") else {
+        assert false
+        return
+    }
+    assert out.len() == latin.len() + 7 && out[out.len() - 8] == 0xe9
+    assert rewrite(p, .Css, "text/css; charset=utf-8", latin.view_of(), "/public", "").is_none()
+    assert rewrite(p, .Css, "text/css; charset=utf-32", latin.view_of(), "/public", "").is_none()
+    assert styled(p, .Css, "text/css; charset=iso-8859-1", "p{color:blue}", "/pub") == "p{color:blue}"
+    for little in [true, false] {
+        let charset = if little { "text/css; charset=utf-16le" } else { "text/css; charset=utf-16be" }
+        let input = wide_bytes("p{background:url('/a.png')}", little)
+        let expected = wide_bytes("p{background:url('/pub/a.png')}", little)
+        let got = rewrite(p, .Css, charset, input.view_of(), "/pub", "")
+        assert got == .Some(expected)
+        let swapped = replace_prefix(p, wide_bytes("/old/x", little), charset, "/old", "/new")
+        assert swapped == .Some(wide_bytes("/new/x", little))
+    }
+    let utf8_in: Vec<u8> = []
+    let path: [u8] = "/old/path"
+    for b in path { utf8_in.push(b) }
+    assert text_of(replace_prefix(p, utf8_in, "text/html; charset=utf-8", "/old", "/new")) == "/new/path"
+}
+
+priv fn wide_bytes(text: str, little: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let bytes: [u8] = text
+    for b in bytes {
+        out.push(if little { b } else { 0 })
+        out.push(if little { 0 } else { b })
+    }
+    out
+}
+
+test "kinds match case-insensitively with parameters" {
+    let cases = [
+        ("TEXT/HTML; charset=UTF-8", "html"), ("Application/XHTML+XML", "html"), (" Text/CSS ; charset=utf-8 ", "css"),
+        ("APPLICATION/JavaScript; charset=iso-8859-1", "js"), ("text/javascript1.5", "js"), ("text/plain", ""), ("application/json", ""),
+    ]
+    for case in cases {
+        let got = match kind(case.0) {
+            .Some(.Html) => "html",
+            .Some(.Css) => "css",
+            .Some(.Js) => "js",
+            .None => "",
+        }
+        assert got == case.1
+    }
+}

@@ -1,6 +1,12 @@
 // JavaScript text semantics the proxies need; `shared/` of the server core supersedes these once it lands.
 namespace cn.server.sidecars
 
+/// `String.prototype.trimStart`.
+pub fn js_trim_start(s: str) -> str {
+    let trimmed = js_trim("${s}x")
+    trimmed[0..trimmed.len() - 1].clone()
+}
+
 priv fn js_space(c: u32) -> bool {
     (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
 }
