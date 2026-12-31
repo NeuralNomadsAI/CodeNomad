@@ -1,0 +1,57 @@
+/// An application window answering the `developer.*` and `preview.*` requests of a server it is
+/// connected to.
+namespace cn.client.native_developer
+
+/// Outlasts the server's ten-second long poll.
+pub const POLL_TIMEOUT_MS: u64 = 20000
+
+/// `window` is the `runId` the server names in the commands meant for this window; `computer`
+/// names this computer to a server running on another one.
+fn channel(move request: cn.client.Request, window: str, computer: Option<str>) -> cn.client.Request {
+    let named = request.query("window", window)
+    if computer is .Some(name) { named.query("computer", name) } else { named }
+}
+
+pub fn next_request(
+    b: cn.client.Backend,
+    window: str,
+    computer: Option<str>,
+    desktop_update: bool,
+) -> Option<std.json.Value> needs { cn.client.Api } fails { cn.client.Error } {
+    let request = channel(cn.client.get("api/native-developer/channel"), window, computer).timeout(POLL_TIMEOUT_MS)
+    if desktop_update { request = request.query("desktopUpdate", "true") }
+    let reply = cn.client.ask(b, request)?
+    if reply.status == 204 { .None } else { .Some(reply.json()?) }
+}
+
+fn post_reply(
+    b: cn.client.Backend,
+    request_id: str,
+    reply: std.json.Value,
+    timeout_ms: u64,
+) needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.post("api/native-developer/channel/${cn.client.seg(request_id)}/reply")
+        .json(reply.encode())
+        .timeout(timeout_ms)
+    let _ = cn.client.ask(b, request)?
+}
+
+pub fn answer(
+    b: cn.client.Backend,
+    request_id: str,
+    result: Result<std.json.Value, str>,
+    timeout_ms: u64,
+) needs { cn.client.Api } fails { cn.client.Error } {
+    post_reply(b, request_id, cn.client.native_browser.reply_value(result), timeout_ms)?
+}
+
+/// Keeps a desktop install pending; only the final answer can authorize the handoff.
+pub fn report_download(b: cn.client.Backend, request_id: str, timeout_ms: u64) needs { cn.client.Api } fails { cn.client.Error } {
+    let reply = std.json.object()
+    reply.push("type", .Str { value: "downloading" })
+    post_reply(b, request_id, reply.finish(), timeout_ms)?
+}
+
+pub fn detach(b: cn.client.Backend, window: str, computer: Option<str>) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.ask(b, channel(cn.client.delete("api/native-developer/channel"), window, computer))?
+}

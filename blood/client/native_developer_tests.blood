@@ -1,0 +1,18 @@
+namespace cn.client.native_developer
+
+test "a window polls, answers and leaves under its own names" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 204, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert next_request(b, "run 1", .Some("desk"), true)? is .None
+        answer(b, "r1", .Ok(.Bool { value: true }), 5000)?
+        report_download(b, "r1", 5000)?
+        detach(b, "run 1", .None)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url == "http://127.0.0.1:4000/api/native-developer/channel?window=run+1&computer=desk&desktopUpdate=true"
+        assert sent[1].url == "http://127.0.0.1:4000/api/native-developer/channel/r1/reply"
+        assert sent[1].body == .Json(r#"{"type":"ok","value":true}"#)
+        assert sent[2].body == .Json(r#"{"type":"downloading"}"#)
+        assert sent[3].url == "http://127.0.0.1:4000/api/native-developer/channel?window=run+1"
+    }
+}

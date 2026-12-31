@@ -1,0 +1,53 @@
+namespace cn.client.native_browser
+
+const ID: str = "0d4c1c1e-9b3a-4a6f-8f54-1a2b3c4d5e6f"
+
+fn at(base: str) -> cn.client.Backend { cn.client.Backend { conn: 1, base: base.clone(), client_id: "c" } }
+
+fn relayed() -> cn.client.Backend {
+    let base = "http://127.0.0.1:9/api/backends/a/"
+    cn.client.Backend { relay: .Some(cn.client.Relay { base: base.clone(), proof: "p" }), ..at(base) }
+}
+
+test "only a local server, a relay or HTTPS is held" {
+    let held = "api/native-browser/holds/$ID"
+    for base in ["http://127.0.0.1:9/", "http://localhost:9/", "https://desk.example:9898/"] {
+        assert endpoint(at(base), false, ID)? == held
+    }
+    assert endpoint(relayed(), false, ID)? == held && remote(relayed(), false)
+    // A paired server keeps HTTPS through a loopback forward.
+    for base in ["https://127.0.0.1:9898/", "https://localhost:9898/", "https://[::1]:9898/"] {
+        assert remote(at(base), true) && endpoint(at(base), true, ID)? == held
+    }
+    assert !remote(at("http://127.0.0.1:9898/"), false)
+    for base in ["http://desk.example:9898/", "https://127.0.0.1:9/", "http://127.0.0.1:9/proxy/"] {
+        assert try { endpoint(at(base), false, ID)? } is .Err(_)
+    }
+    assert try { endpoint(at("http://127.0.0.1:9/"), false, "../x")? } is .Err(_)
+}
+
+test "a hold is renewed, answered and released on its own routes" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact("/api/native-browser/holds/$ID/channel"), 200, r#"{"id":"r1"}"#))
+        .with_default_reply(.Ok { status: 204, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?.in_workspace("workspace").in_session("ses_test", .None)
+        hold(b, false, ID, Hold { idle: false, has_preview: true, window_instance: .Some("win-1"), tab: .Some("tab-0") })?
+        assert next_request(b, false, ID)?.is_some()
+        answer(b, false, ID, "r1", .Err("no"))?
+        release(b, false, ID)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == .Json(r#"{"workspaceId":"workspace","sessionId":"ses_test","idle":false,"hasPreview":true,"windowInstance":"win-1","tab":"tab-0"}"#)
+        assert sent[0].headers.get("x-codenomad-preview-channel") == .Some("1")
+        assert sent[2].body == .Json(r#"{"id":"r1","reply":{"type":"error","message":"no"}}"#)
+        assert sent[3].url == "http://127.0.0.1:4000/api/native-browser/holds/$ID"
+    }
+}
+
+test "an answer that is not 204 leaves the hold unacknowledged" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: [] })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert try { release(b, false, ID)? } is .Err(.Invalid { .. })
+    }
+}

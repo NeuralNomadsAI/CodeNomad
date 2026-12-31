@@ -1,0 +1,119 @@
+/// Requests of a window that holds browsers to its server, over its authenticated connection.
+namespace cn.client.native_browser
+
+pub const TIMEOUT_MS: u64 = 5000
+pub const CHANNEL_TIMEOUT_MS: u64 = 12000
+/// Uploads carry up to 5 MiB of file bytes as base64 through the owned hold channel.
+pub const CHANNEL_BYTES: u64 = 8388608
+
+/// A paired connection can reach another computer through a loopback port forward.
+pub fn remote(b: cn.client.Backend, paired: bool) -> bool {
+    b.relay.is_some() || paired || (cn.client.loopback_origin(b.base) is .None && !b.base.starts_with("http://0.0.0.0"))
+}
+
+fn uuid(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !std.text.is_ascii_hexdigit(c) {
+            return false
+        }
+    }
+    true
+}
+
+/// The hold's address on the local server, behind its relay for a saved server, or on the server
+/// a phone reaches directly over HTTPS.
+fn endpoint(b: cn.client.Backend, paired: bool, hold: str) -> str fails { cn.client.Error } {
+    let url = std.url.parse(b.base) catch { std.Malformed { .. } => fail cn.client.invalid("A local desktop browser connection is required") }
+    let loopback = url.host == "127.0.0.1" || url.host == "localhost"
+    let supported = (url.scheme == "http" && loopback) || (url.scheme == "https" && (!loopback || remote(b, paired)))
+    if !supported || !(url.path == "/" || (b.relay.is_some() && url.path.ends_with("/")))
+        || url.query.is_some() || url.fragment.is_some() || !url.userinfo.is_empty() {
+        fail cn.client.invalid("A local desktop browser connection is required")
+    }
+    if !uuid(hold) { fail cn.client.invalid("Invalid browser hold ID") }
+    "api/native-browser/holds/$hold"
+}
+
+fn acknowledged(b: cn.client.Backend, request: cn.client.Request) needs { cn.client.Api } fails { cn.client.Error } {
+    let timed = request.clone().timeout(TIMEOUT_MS)
+    if cn.client.ask(b, timed)?.status != 204 { fail cn.client.invalid("The browser hold was not acknowledged") }
+}
+
+/// What a window tells of a hold. `window_instance` and `computer` name the holding window, as
+/// `developer.targets` does, and `tab` its project tab.
+pub struct Hold {
+    pub idle: bool,
+    pub has_preview: bool,
+    pub window_instance: Option<str> = .None,
+    pub computer: Option<str> = .None,
+    pub tab: Option<str> = .None,
+}
+
+pub fn hold(
+    b: cn.client.Backend,
+    paired: bool,
+    hold_id: str,
+    state: Hold,
+) needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("workspaceId", .Str { value: b.workspace.clone() })
+    body.push("sessionId", .Str { value: b.session.clone() })
+    body.push("idle", .Bool { value: state.idle })
+    body.push("hasPreview", .Bool { value: state.has_preview })
+    if state.window_instance is .Some(name) { body.push("windowInstance", .Str { value: name.clone() }) }
+    if state.computer is .Some(name) { body.push("computer", .Str { value: name.clone() }) }
+    if state.tab is .Some(name) { body.push("tab", .Str { value: name.clone() }) }
+    let request = cn.client.put(endpoint(b, paired, hold_id)?)
+        .header("x-codenomad-preview-channel", "1")
+        .json(body.finish().encode())
+    acknowledged(b, request)?
+}
+
+pub fn release(b: cn.client.Backend, paired: bool, hold_id: str) needs { cn.client.Api } fails { cn.client.Error } {
+    acknowledged(b, cn.client.delete(endpoint(b, paired, hold_id)?))?
+}
+
+/// The next request for the held browser, when one came within the long poll.
+pub fn next_request(
+    b: cn.client.Backend,
+    paired: bool,
+    hold_id: str,
+) -> Option<std.json.Value> needs { cn.client.Api } fails { cn.client.Error } {
+    let request = cn.client.get("${endpoint(b, paired, hold_id)?}/channel").timeout(CHANNEL_TIMEOUT_MS).max(CHANNEL_BYTES)
+    let reply = cn.client.ask(b, request)?
+    if reply.status == 204 { .None } else { .Some(reply.json()?) }
+}
+
+/// `{"type":"ok","value"}` or `{"type":"error","message"}`: the answer of either native channel.
+pub fn reply_value(result: Result<std.json.Value, str>) -> std.json.Value {
+    let reply = std.json.object()
+    match result {
+        .Ok(value) => {
+            reply.push("type", .Str { value: "ok" })
+            reply.push("value", value.clone())
+        }
+        .Err(message) => {
+            reply.push("type", .Str { value: "error" })
+            reply.push("message", .Str { value: message.clone() })
+        }
+    }
+    reply.finish()
+}
+
+pub fn answer(
+    b: cn.client.Backend,
+    paired: bool,
+    hold_id: str,
+    request_id: str,
+    result: Result<std.json.Value, str>,
+) needs { cn.client.Api } fails { cn.client.Error } {
+    let body = std.json.object()
+    body.push("id", .Str { value: request_id.clone() })
+    body.push("reply", reply_value(result))
+    let request = cn.client.post("${endpoint(b, paired, hold_id)?}/channel").json(body.finish().encode())
+    acknowledged(b, request)?
+}
