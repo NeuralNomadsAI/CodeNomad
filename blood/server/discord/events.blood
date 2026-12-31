@@ -1,0 +1,131 @@
+/// Gateway events: what a paired user writes or presses goes to the shared conversation.
+namespace cn.server.discord
+
+const CUSTOM_PREFIX: str = "c:"
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value { cn.server.direct.json_at(v, key) }
+
+priv fn said(key: str) -> str needs { cn.server.direct.Host } { cn.server.direct.Host.text(key) }
+
+/// The message without a leading mention of the bot.
+pub fn strip_mention(text: str, bot_id: str) -> str {
+    let t = text.trim()
+    if bot_id == "" { return t }
+    for mention in ["<@$bot_id>", "<@!$bot_id>"] {
+        if t.starts_with(mention) { return t.replace(mention, "").trim() }
+    }
+    t
+}
+
+/// The code of `!pair`, `/pair` or `pair`; while a code is out, also a full code on its own.
+pub fn pairing_command(text: str, allow_raw: bool) -> Option<str> {
+    let words = std.text.split_whitespace(text)
+    if words.len() == 0 { return .None }
+    let verb = std.text.ascii_lower_str(words[0])
+    if verb == "!pair" || verb == "/pair" || verb == "pair" {
+        if words.len() < 2 || words.len() > 4 { return .None }
+        let code = std.bytes.Bytes.new()
+        for i in 1..words.len() { code.push_str(words[i]) }
+        return cn.server.bridge.normalize_code(code.into_str_lossy())
+    }
+    if !allow_raw || words.len() > 3 { return .None }
+    let .Some(code) = cn.server.bridge.normalize_code(std.text.join(words, "")) else { return .None }
+    if code.starts_with("CN") && code.len() == 12 { .Some(code) } else { .None }
+}
+
+pub fn command_of(text: str) -> cn.server.bridge.Command {
+    let words = std.text.split_whitespace(text)
+    if words.len() == 0 { return .Plain }
+    let first = std.text.ascii_lower_str(words[0])
+    if first == "!unpair" || first == "/unpair" {
+        .Unpair
+    } else if first == "!threads" || first == "/threads" {
+        .Threads
+    } else {
+        .Plain
+    }
+}
+
+/// Handles a `MESSAGE_CREATE`.
+pub fn on_message(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, m: std.json.Value, now: u64)
+    needs { cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random,
+        std.sys.Stdio, std.sys.Clock }
+{
+    if st.with(|mut s| s.epoch) != snap.epoch { return }
+    let author = member(m, "author")
+    let user = cn.server.direct.json_text(author, "id")
+    if user == "" || cn.server.direct.json_flag(author, "bot") || user == snap.bot_id { return }
+    if cn.server.direct.json_text(m, "webhook_id") != "" { return }
+    let text = strip_mention(cn.server.direct.json_text(m, "content"), snap.bot_id)
+    let channel = cn.server.direct.json_text(m, "channel_id")
+    let id = cn.server.direct.json_text(m, "id")
+    if text == "" || channel == "" || id == "" { return }
+    let allow_raw = st.with(|mut s| cn.server.bridge.has_pairing(mut s, now))
+    let guild = cn.server.direct.json_text(m, "guild_id")
+    let info: Vec<(str, str)> = []
+    info.push(("channelType", if guild == "" { "dm" } else { "guild_text" }))
+    if guild != "" { info.push(("guildId", guild.clone())) }
+    let name = cn.server.bridge.label(cn.server.direct.json_text(author, "username"), cn.server.bridge.MAX_LABEL_CHARS)
+    if name is .Some(n) { info.push(("pairedByUsername", n.clone())) }
+    let reference = member(m, "message_reference")
+    let incoming = cn.server.bridge.Incoming {
+        place: channel.clone(), sub: "", sender: user.clone(), text, id,
+        reply_to: cn.server.direct.json_text(reference, "message_id"),
+        reply_place: cn.server.direct.json_text(reference, "channel_id"),
+        code: pairing_command(text, allow_raw), code_only: true,
+        paired: cn.server.bridge.Paired { place: channel, by: user, at: now, info }, command: command_of(text),
+    }
+    cn.server.bridge.receive(st, d, snap.epoch, snap.token, incoming, now)
+}
+
+/// Handles an `INTERACTION_CREATE`: a button press. `application` is the one `READY` named.
+pub fn on_press(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, application: str, i: std.json.Value)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    if st.with(|mut s| s.epoch) != snap.epoch { return }
+    if cn.server.bridge.int_at(i, "type") != .Some(3) { return }
+    let direct_user = member(i, "user")
+    let actor = if direct_user.is_null() { member(member(i, "member"), "user") } else { move direct_user }
+    let user = cn.server.direct.json_text(actor, "id")
+    if user == "" || cn.server.direct.json_flag(actor, "bot") { return }
+    let message = member(i, "message")
+    let message_id = cn.server.direct.json_text(message, "id")
+    let channel = cn.server.direct.json_str(i, "channel_id") ?? cn.server.direct.json_text(message, "channel_id")
+    if channel == "" { return }
+    let .Some(who) = st.with(|mut s| cn.server.bridge.principal(mut s, channel, user)) else { return }
+    let id = cn.server.direct.json_text(i, "id")
+    let secret = cn.server.direct.json_text(i, "token")
+    let data = cn.server.direct.json_text(member(i, "data"), "custom_id")
+    if data == "" { respond(id, secret, .Ephemeral { text: said("bridges.actionInvalid") }); return }
+    if !data.starts_with(CUSTOM_PREFIX) { respond(id, secret, .Ephemeral { text: said("bridges.actionUnknown") }); return }
+    let parts = data.split(":")
+    let tail: Vec<str> = []
+    for n in 1..parts.len() { tail.push(parts[n].clone()) }
+    let pressed = cn.server.bridge.click(st, d, std.text.join(tail, ":"), channel, "")
+    match pressed {
+        .Expired => respond(id, secret, .Ephemeral { text: said("bridges.actionExpired") }),
+        .Elsewhere => return,
+        .Answered => respond(id, secret, .ClearButtons),
+        _ => respond(id, secret, .Deferred),
+    }
+    let app = cn.server.direct.json_str(i, "application_id")
+        ?? if application == "" { snap.bot_id.clone() } else { application.clone() }
+    let token = snap.token
+    match pressed {
+        .Form { callback, action } => {
+            let notice = cn.server.bridge.press_form(st, d, who, token, callback, action, message_id)
+            if notice != "" { followup(app, secret, notice) }
+        }
+        .Choice { callback } => match cn.server.bridge.choose(st, d, who, callback, user) {
+            .Delivered => if message_id != "" {
+                try { cn.server.bridge.Messenger.clear_buttons(token, channel, message_id, "")? } catch { _ => {} }
+            },
+            .NotDelivered => followup(app, secret, said("bridges.notDelivered")),
+            .Refused => followup(app, secret, said("bridges.notAccepted")),
+        },
+        _ => {}
+    }
+}

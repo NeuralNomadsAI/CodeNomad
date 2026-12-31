@@ -1,0 +1,175 @@
+/// The gateway protocol, without the socket: hello, identify or resume, heartbeats, close codes.
+namespace cn.server.discord
+
+/// Guild messages and direct messages.
+const INTENTS: u64 = 4608
+const MIN_BEAT_MS: u64 = 1000
+const MAX_BEAT_MS: u64 = 120000
+
+/// What a new connection needs to continue a session.
+pub struct Resume { session: str, url: str, seq: Option<i64>, application: str }
+
+/// One connection.
+pub struct Link {
+    /// The address this connection was opened with.
+    url: str,
+    resume: Option<Resume>,
+    seq: Option<i64>,
+    /// Zero until `HELLO`.
+    beat_ms: u64,
+    identified: bool,
+    awaiting_ack: bool,
+}
+
+/// Why a connection is over.
+pub enum Exit {
+    Reconnect { resumable: bool, reason: str },
+    /// A refused token, or a configuration Discord will keep refusing.
+    Refused { reason: str },
+}
+
+pub enum Step {
+    Send { frame: str },
+    Ready { application: str },
+    Resumed,
+    Acked,
+    Message { data: std.json.Value },
+    Press { data: std.json.Value },
+    End { exit: Exit },
+}
+
+pub fn new_link(url: str, move resume: Option<Resume>) -> Link {
+    let seq = match resume { .Some(r) => r.seq, .None => Option<i64>.None }
+    Link { url: url.clone(), resume, seq, beat_ms: 0, identified: false, awaiting_ack: false }
+}
+
+priv fn reconnect(resumable: bool, reason: str) -> Exit { .Reconnect { resumable, reason: reason.clone() } }
+
+priv fn seq_value(seq: Option<i64>) -> std.json.Value {
+    match seq { .Some(n) => std.json.Value.from_i64(n), .None => .Null }
+}
+
+priv fn frame(op: u64, move data: std.json.Value) -> Step {
+    let o = std.json.object()
+    o.push("op", std.json.Value.from_u64(op))
+    o.push("d", data)
+    .Send { frame: o.finish().encode() }
+}
+
+priv fn authenticate(link: Link, token: str) -> Step {
+    let d = std.json.object()
+    d.push("token", cn.server.direct.js(token))
+    if link.resume is .Some(r) {
+        d.push("session_id", cn.server.direct.js(r.session))
+        d.push("seq", seq_value(r.seq))
+        return frame(6, d.finish())
+    }
+    let properties = std.json.object()
+    properties.push("os", cn.server.direct.js(if std.os.windows() { "windows" } else { "linux" }))
+    properties.push("browser", cn.server.direct.js("CodeNomad"))
+    properties.push("device", cn.server.direct.js("CodeNomad"))
+    d.push("intents", std.json.Value.from_u64(INTENTS))
+    d.push("properties", properties.finish())
+    frame(2, d.finish())
+}
+
+/// The delay before the first heartbeat: Discord asks for a random part of the interval.
+pub fn first_beat_ms(beat_ms: u64, random: u8) -> u64 {
+    beat_ms * (150 + random.to_u64() * 700 / 255) / 1000
+}
+
+/// The heartbeat timer fired.
+pub fn beat(mut link: Link) -> Step {
+    if link.awaiting_ack {
+        return .End { exit: reconnect(link.resume is .Some(_), "Discord gateway heartbeat ACK timed out") }
+    }
+    link.awaiting_ack = true
+    frame(1, seq_value(link.seq))
+}
+
+/// One text frame of the gateway.
+pub fn receive_frame(mut link: Link, token: str, text: str) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let .Some(payload) = cn.server.direct.parse_json(text) else { return out }
+    let .Some(op) = cn.server.bridge.int_at(payload, "op") else { return out }
+    if cn.server.bridge.int_at(payload, "s") is .Some(seq) {
+        link.seq = .Some(seq)
+        if link.resume is .Some(r) {
+            link.resume = .Some(Resume {
+                session: r.session.clone(), url: r.url.clone(), seq: .Some(seq), application: r.application.clone(),
+            })
+        }
+    }
+    let data = cn.server.direct.json_at(payload, "d")
+    if op == 10 {
+        let .Some(interval) = cn.server.bridge.int_at(data, "heartbeat_interval") else {
+            out.push(.End { exit: reconnect(false, "Discord gateway sent malformed Hello") })
+            return out
+        }
+        let asked = if interval < 0 { 0 } else { interval.to_u64() }
+        link.beat_ms = if asked < MIN_BEAT_MS { MIN_BEAT_MS } else if asked > MAX_BEAT_MS { MAX_BEAT_MS } else { asked }
+        link.awaiting_ack = false
+        if !link.identified {
+            link.identified = true
+            out.push(authenticate(link, token))
+        }
+    } else if op == 1 {
+        out.push(frame(1, seq_value(link.seq)))
+    } else if op == 11 {
+        link.awaiting_ack = false
+        out.push(.Acked)
+    } else if op == 7 {
+        out.push(.End { exit: reconnect(link.resume is .Some(_), "") })
+    } else if op == 9 {
+        let resumable = (data.as_bool() ?? false) && link.resume is .Some(_)
+        if !resumable { link.resume = .None }
+        out.push(.End { exit: reconnect(resumable, "Discord gateway invalidated session") })
+    } else if op == 0 {
+        let event = cn.server.direct.json_text(payload, "t")
+        if event == "READY" {
+            let session = cn.server.direct.json_text(data, "session_id")
+            if session == "" { return out }
+            let url = try { gateway_url(cn.server.direct.json_text(data, "resume_gateway_url"))? } catch {
+                _ => link.url.clone()
+            }
+            let application = cn.server.direct.json_text(cn.server.direct.json_at(data, "application"), "id")
+            link.resume = .Some(Resume { session, url, seq: link.seq, application: application.clone() })
+            out.push(.Ready { application })
+        } else if event == "RESUMED" {
+            out.push(.Resumed)
+        } else if event == "MESSAGE_CREATE" {
+            out.push(.Message { data })
+        } else if event == "INTERACTION_CREATE" {
+            out.push(.Press { data })
+        }
+    }
+    out
+}
+
+/// What a close frame means. A session that cannot resume is forgotten.
+pub fn closed(mut link: Link, token: str, code: u16, reason: str) -> Exit {
+    let text = if reason == "" { "Discord API request failed" } else { redact(token, reason) }
+    let refused = match code {
+        4004 => "authentication failed",
+        4010 => "invalid shard",
+        4011 => "requires sharding",
+        4012 => "invalid API version",
+        4013 => "invalid intents",
+        4014 => "disallowed intents",
+        _ => "",
+    }
+    if refused != "" { return .Refused { reason: "Discord gateway $refused ($code): $text" } }
+    if code == 4003 || code == 4007 || code == 4009 || code == 1000 || code == 1001 {
+        link.resume = .None
+        return reconnect(false, "Discord gateway closed ($code): $text")
+    }
+    reconnect(true, "Discord gateway disconnected ($code): $text")
+}
+
+/// The address with the protocol version and encoding Discord expects.
+pub fn versioned(url: str) -> str {
+    let out = url.clone()
+    if !out.contains("v=") { out = if out.contains("?") { "$out&v=10" } else { "$out?v=10" } }
+    if !out.contains("encoding=") { out = "$out&encoding=json" }
+    out
+}

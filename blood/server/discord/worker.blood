@@ -1,0 +1,162 @@
+/// The gateway connection: one socket, heartbeats, resume and reconnection.
+namespace cn.server.discord
+
+const HELLO_MS: u64 = 15000
+const MAX_FRAME_BYTES: u64 = 4194304
+
+priv struct Ran { exit: Exit, ready: bool, resume: Option<Resume> }
+
+priv fn report(st: std.sync.Mutex<cn.server.bridge.Store>, epoch: u64, running: bool, error: str)
+    needs { cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock }
+{
+    let ran = st.with(|mut s| cn.server.bridge.set_running(mut s, epoch, running))
+    let told = st.with(|mut s| cn.server.bridge.set_error(mut s, epoch, error))
+    if ran || told { cn.server.bridge.publish(st, cn.server.direct.now_ms()) }
+}
+
+/// Runs one connection until it is over, or `.None` when the configuration left `snap`'s.
+/// Events are handled on this task, between two reads.
+priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
+    snap: cn.server.bridge.Snapshot, mut conn: http.WsConn, mut link: Link, stopping: std.sync.WaitFlag)
+    -> Option<Ran>
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, tls.Tls }
+{
+    let opened = cn.server.bridge.now_ms_monotonic()
+    let due: u64 = 0
+    let ready = false
+    let application = match link.resume { .Some(r) => r.application.clone(), .None => "" }
+    while !stopping.is_set() {
+        if st.with(|mut s| s.epoch) != snap.epoch { return .None }
+        let now = cn.server.bridge.now_ms_monotonic()
+        let steps: Vec<Step> = []
+        if link.beat_ms == 0 && now - opened >= HELLO_MS {
+            steps.push(.End { exit: .Reconnect { resumable: false, reason: "Discord gateway Hello timed out" } })
+        } else if due != 0 && now >= due {
+            steps.push(beat(mut link))
+            due = now + link.beat_ms
+        } else {
+            let wait = if due != 0 && due - now < 1000 { due - now + 1 } else { 1000 }
+            match cn.server.bridge.read_frame(mut conn, wait) {
+                .Text { data } => for step in receive_frame(mut link, snap.token, data) { steps.push(step.clone()) },
+                .Closed { code, reason } => steps.push(.End { exit: closed(mut link, snap.token, code, reason) }),
+                .Lost => steps.push(.End { exit: .Reconnect {
+                    resumable: link.resume is .Some(_), reason: "Discord gateway closed unexpectedly",
+                } }),
+                .Alive | .Quiet => {}
+            }
+        }
+        if link.beat_ms != 0 && due == 0 {
+            let random = try { std.sys.Random.bytes(1)?[0] } catch { _ => 128u8 }
+            due = cn.server.bridge.now_ms_monotonic() + first_beat_ms(link.beat_ms, random)
+        }
+        for step in steps {
+            let wall = cn.server.direct.now_ms()
+            match step {
+                .Send { frame } => if !cn.server.bridge.send_frame(mut conn, frame) {
+                    let exit: Exit = .Reconnect { resumable: true, reason: "Discord gateway write failed" }
+                    return .Some(Ran { exit, ready, resume: link.resume.clone() })
+                },
+                .Ready { application: id } => {
+                    ready = true
+                    application = id.clone()
+                    st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, wall))
+                    report(st, snap.epoch, true, "")
+                }
+                .Resumed => {
+                    ready = true
+                    st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, wall))
+                    report(st, snap.epoch, true, "")
+                }
+                .Acked => { st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, wall)) }
+                .Message { data } => on_message(st, d, snap, data, wall),
+                .Press { data } => on_press(st, d, snap, application, data),
+                .End { exit } => return .Some(Ran { exit: exit.clone(), ready, resume: link.resume.clone() }),
+            }
+        }
+    }
+    .None
+}
+
+/// Listens until the server stops.
+pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup,
+        tls.Tls }
+{
+    let failures: u64 = 0
+    let resume: Option<Resume> = .None
+    let resume_epoch: u64 = 0
+    while !stopping.is_set() {
+        let epoch = st.with(|mut s| s.epoch)
+        if epoch != resume_epoch {
+            resume = .None
+            resume_epoch = epoch
+            failures = 0
+        }
+        let taken = try {
+            st.with(|mut s| cn.server.bridge.snapshot(mut s)?)
+        } catch {
+            e => {
+                report(st, epoch, false, cn.server.bridge.public_message(.Discord, e))
+                if !cn.server.bridge.wait_change(st, epoch, 5000, stopping) { break }
+                continue
+            }
+        }
+        let .Some(snap) = taken else {
+            report(st, epoch, false, "")
+            if !cn.server.bridge.wait_change(st, epoch, std.u64.MAX, stopping) { break }
+            continue
+        }
+        let address = match resume { .Some(r) => r.url.clone(), .None => "" }
+        let url = try { if address == "" { gateway_bot(snap.token)? } else { address } } catch {
+            cn.server.bridge.ApiError { unauthorized, message, .. } => {
+                report(st, epoch, false, message)
+                failures += 1
+                let wait = if unauthorized { std.u64.MAX } else { cn.server.bridge.backoff_ms(failures - 1) }
+                if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
+                continue
+            }
+        }
+        let held: Option<Resume> = resume.clone()
+        resume = .None
+        let link = new_link(url, move held)
+        let ran: Option<Ran> = try {
+            let conn = cn.server.bridge.open_socket(versioned(url), MAX_FRAME_BYTES)?
+            let ran = drive(st, d, snap, mut conn, mut link, stopping)
+            conn.close(http.WsClose.normal(), 250)
+            move ran
+        } catch {
+            http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => .Some(Ran {
+                exit: .Reconnect { resumable: false, reason: "Could not connect to Discord gateway" }, ready: false,
+                resume: .None,
+            })
+        }
+        let .Some(ended) = ran else { continue }
+        if st.with(|mut s| s.epoch) != epoch { continue }
+        let wait: u64 = match ended.exit {
+            .Refused { reason } => {
+                report(st, epoch, false, reason)
+                std.u64.MAX
+            }
+            .Reconnect { resumable, reason } => {
+                let again = resumable && ended.ready
+                if again { resume = ended.resume.clone() }
+                if reason == "" {
+                    let _ = st.with(|mut s| cn.server.bridge.set_running(mut s, epoch, false))
+                } else {
+                    report(st, epoch, false, reason)
+                }
+                if again {
+                    failures = 0
+                    250
+                } else {
+                    failures += 1
+                    cn.server.bridge.backoff_ms(failures - 1)
+                }
+            }
+        }
+        if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
+    }
+    st.with(|mut s| cn.server.bridge.stop(mut s))
+}

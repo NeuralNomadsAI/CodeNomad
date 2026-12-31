@@ -1,0 +1,151 @@
+namespace cn.server.discord
+
+const TOKEN: str = "AAAAbbbbCCCCddddEEEE.FFggHH.IIIIjjjjKKKKllllMMMM"
+const ME: str = "{\"id\":\"900\",\"username\":\"nomad\",\"bot\":true}"
+const SENT: str = "{\"id\":\"555\"}"
+
+priv fn parsed(json: str) -> std.json.Value { cn.server.direct.parse_json(json) ?? .Null }
+
+priv fn message(channel: str, user: str, id: str, content: str, extra: str) -> std.json.Value {
+    parsed("{\"id\":\"$id\",\"channel_id\":\"$channel\",\"content\":\"$content\",\"author\":{\"id\":\"$user\",\"username\":\"ana\"}$extra}")
+}
+
+priv fn press(user: str, data: str) -> std.json.Value {
+    parsed("{\"id\":\"777\",\"token\":\"itok\",\"type\":3,\"application_id\":\"888\",\"channel_id\":\"111\",\"user\":{\"id\":\"$user\"},\"data\":{\"custom_id\":\"$data\"},\"message\":{\"id\":\"555\",\"channel_id\":\"111\"}}")
+}
+
+/// Each step's name, or its frame.
+priv fn names(steps: Vec<Step>) -> str {
+    let out: Vec<str> = []
+    for step in steps {
+        out.push(match step {
+            .Send { frame } => frame.clone(),
+            .Ready { application } => "ready $application",
+            .Resumed => "resumed",
+            .Acked => "ack",
+            .Message { .. } => "message",
+            .Press { .. } => "press",
+            .End { exit } => match exit {
+                .Reconnect { resumable, .. } => "end $resumable",
+                .Refused { .. } => "refused",
+            },
+        })
+    }
+    std.text.join(out, " | ")
+}
+
+test "the gateway identifies, resumes, watches heartbeats and reads close codes" {
+    let link = new_link("wss://gateway.example", .None)
+    let hello = "{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}"
+    let identify = names(receive_frame(mut link, TOKEN, hello))
+    assert identify.contains("\"op\":2") && identify.contains("\"intents\":4608") && link.beat_ms == 41250
+    assert names(receive_frame(mut link, TOKEN, hello)) == ""
+    let ready = "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s1\",\"resume_gateway_url\":\"ws://evil.example\",\"application\":{\"id\":\"888\"}}}"
+    assert names(receive_frame(mut link, TOKEN, ready)) == "ready 888"
+    match link.resume {
+        .Some(r) => assert r.url == "wss://gateway.example",
+        .None => assert false,
+    }
+    assert names(receive_frame(mut link, TOKEN, "{\"op\":0,\"s\":9,\"t\":\"MESSAGE_CREATE\",\"d\":{}}")) == "message"
+    assert names([beat(mut link)]).contains("\"d\":9")
+    assert names([beat(mut link)]) == "end true"
+    assert names(receive_frame(mut link, TOKEN, "{\"op\":11}")) == "ack"
+
+    let again = new_link("wss://gateway.example", link.resume.clone())
+    let resume = names(receive_frame(mut again, TOKEN, hello))
+    assert resume.contains("\"op\":6") && resume.contains("\"session_id\":\"s1\"") && resume.contains("\"seq\":9")
+    assert names(receive_frame(mut again, TOKEN, "{\"op\":9,\"d\":false}")) == "end false" && again.resume is .None
+
+    for row in [(4004u16, "refused"), (4014u16, "refused"), (4009u16, "end false"), (1000u16, "end false"),
+        (4000u16, "end true")]
+    {
+        let exit = closed(mut link, TOKEN, row.0, "echo $TOKEN")
+        let shown = match exit { .Reconnect { reason, .. } | .Refused { reason } => reason.clone() }
+        assert !shown.contains("IIIIjjjj")
+        let step: Step = .End { exit: move exit }
+        assert names([move step]) == row.1
+    }
+    assert first_beat_ms(1000, 0) == 150 && first_beat_ms(1000, 255) == 850
+    assert versioned("wss://g.example") == "wss://g.example?v=10&encoding=json"
+}
+
+test "mentions, pairing and commands are read as typed" {
+    for row in [("<@900> hi", "hi"), ("<@!900>  hi ", "hi"), ("<@901> hi", "<@901> hi")] {
+        assert strip_mention(row.0, "900") == row.1
+    }
+    assert (pairing_command("!pair cn abcde fghjk", false) ?? "") == "CNABCDEFGHJK"
+    assert (pairing_command("CN-ABCDE-FGHJK", true) ?? "") == "CNABCDEFGHJK"
+    assert pairing_command("CN-ABCDE-FGHJK", false) is .None && pairing_command("hello there", true) is .None
+    assert command_of("!threads") is .Threads && command_of("/unpair") is .Unpair && command_of("!x") is .Plain
+}
+
+test "a paired channel gets questions with buttons and only its user answers" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-discord", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Discord.Messages, Discord.Setup } {
+                    let d = cn.server.direct.Direct.new(dir)
+                    defer cn.server.direct.Direct.close(move d)
+                    let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Discord, dir))
+                    defer cn.server.bridge.release(move st)
+
+                    for row in [(401u64, 400u16), (403u64, 400u16), (429u64, 502u16), (500u64, 502u16)] {
+                        cn.server.bridge.answers("/api/v10/", [("users/@me", row.0, "{\"message\":\"no $TOKEN\"}")])
+                        let (status, body) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"botToken\":\"$TOKEN\"}")
+                        assert status == row.1 && !body.contains("IIIIjjjj")
+                    }
+                    cn.server.bridge.answers("/api/v10/", [("users/@me", 200, ME),
+                        ("gateway/bot", 200, "{\"url\":\"wss://gateway.example\"}")])
+                    let (status, body) = cn.server.bridge.ask(st, d, "PUT", "config",
+                        "{\"botToken\":\"$TOKEN\",\"enabled\":true,\"autoMirrorNewThreads\":true}")
+                    assert status == 200 && !body.contains("IIIIjjjj")
+                    let (_, pairing) = cn.server.bridge.ask(st, d, "POST", "pairing", "")
+                    let code = cn.server.bridge.json_field(pairing, "code")
+                    let snapshot = st.with(|mut s| cn.server.bridge.snapshot(mut s)?)
+                    let .Some(snap) = snapshot else { assert false; return }
+
+                    cn.server.bridge.answers("/api/v10/", [("channels/111/messages", 200, SENT),
+                        ("channels/111/messages/555", 200, SENT), ("interactions/777/itok/callback", 204, "")])
+                    on_message(st, d, snap, message("111", "222", "1", code, ",\"webhook_id\":\"5\""), 1)
+                    assert cn.server.bridge.posted("messages").len() == 0
+                    on_message(st, d, snap, message("111", "222", "2", code, ""), cn.server.direct.now_ms())
+                    assert cn.server.bridge.last("messages").contains("bridges.paired")
+
+                    let choices: Vec<cn.server.direct.Choice> = []
+                    choices.push(cn.server.direct.Choice { id: "y", label: "Yes" })
+                    let (thread, question) = cn.server.bridge.agent_says(d, "Ship it?", .Question, choices)?
+                    cn.server.bridge.mirror(st, d, thread, question)
+                    let posted = cn.server.bridge.last("messages")
+                    let data = cn.server.bridge.quoted_after(posted, "\"custom_id\":\"")
+                    assert data.starts_with("c:") && data.len() == 24 && posted.contains("\"parse\":[]")
+
+                    on_press(st, d, snap, "888", press("333", data))
+                    on_message(st, d, snap, message("111", "333", "3", "rm", ""), 1)
+                    assert cn.server.bridge.replies(d, thread)?.len() == 0 && cn.server.bridge.posted("callback").len() == 0
+                    on_press(st, d, snap, "888", press("222", "c:nope"))
+                    assert cn.server.bridge.last("callback").contains("bridges.actionExpired")
+                    on_press(st, d, snap, "888", press("222", data))
+                    assert cn.server.bridge.last("callback") == "{\"type\":6}"
+                    assert cn.server.bridge.last("555").contains("\"components\":[]")
+                    let got = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
+                    assert got.contains("|discord:222") && got.contains("Yes|dc_choice_")
+
+                    on_message(st, d, snap, message("111", "222", "4", "<@900> go", ",\"message_reference\":{\"message_id\":\"555\",\"channel_id\":\"111\"}"), 1)
+                    let after = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
+                    assert after.contains("go|dc_msg_111_4|discord:222")
+
+                    let (bound, _) = cn.server.bridge.ask(st, d, "PUT", "bindings/$thread", "{\"channelId\":\"111\"}")
+                    let (unknown, _) = cn.server.bridge.ask(st, d, "PUT", "bindings/$thread", "{\"channelId\":\"abc\"}")
+                    let (tested, result) = cn.server.bridge.ask(st, d, "POST", "test", "{\"channelId\":\"111\"}")
+                    assert bound == 200 && unknown == 400 && tested == 200 && result.contains("\"messageId\":\"555\"")
+                    let (extra, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"enabeld\":false}")
+                    assert extra == 400
+                }
+            }
+        })?
+    }
+}

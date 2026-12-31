@@ -1,0 +1,33 @@
+/// What Discord's configuration and bindings need from Discord.
+namespace cn.server.discord
+
+pub layer Discord.Setup: cn.server.bridge.Setup needs { http.Client, std.sys.Clock } {
+    fn config(st: std.sync.Mutex<cn.server.bridge.Store>, body: std.json.Value) -> cn.server.bridge.Update
+        fails { cn.server.bridge.ApiError, cn.server.bridge.Refused, cn.server.bridge.StoreError }
+    {
+        let u = cn.server.bridge.common_update(.Discord, body)?
+        let .Some(raw) = cn.server.bridge.text_field(.Discord, body, "botToken")? else { return u }
+        let token = cn.server.bridge.check_token(.Discord, false, raw) catch {
+            cn.server.bridge.BadToken { message } => fail cn.server.bridge.bad(message)
+        }
+        let (id, name) = current_user(token)?
+        let _ = gateway_bot(token)?
+        u.token = .Some(token)
+        u.identity = .Some(cn.server.bridge.Identity {
+            bot_id: id, bot_name: cn.server.bridge.label(name, cn.server.bridge.MAX_LABEL_CHARS) ?? "", bot_user: "",
+            team: "", team_name: "",
+        })
+        u
+    }
+
+    fn binding(st: std.sync.Mutex<cn.server.bridge.Store>, thread: cn.server.direct.DirectThread, body: std.json.Value)
+        -> (cn.server.bridge.Binding, Option<u64>)
+        fails { cn.server.bridge.ApiError, cn.server.bridge.Refused, cn.server.bridge.StoreError }
+    {
+        let .Some(channel) = cn.server.bridge.place_field(.Discord, body, "channelId")? else {
+            fail cn.server.bridge.bad("Invalid Discord request payload")
+        }
+        let at = cn.server.direct.now_ms()
+        (cn.server.bridge.Binding { thread: thread.id.clone(), place: channel, sub: "", label: "", at }, Option<u64>.None)
+    }
+}

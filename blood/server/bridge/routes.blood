@@ -112,11 +112,26 @@ pub fn common_update(kind: Kind, body: std.json.Value) -> Update fails { Refused
     u
 }
 
-priv fn read_body(kind: Kind, body: str) -> std.json.Value fails { Refused } {
-    let title = keys(kind).title
+/// The body of `PUT config`, `PUT bindings/*` or `POST test`; a field the route does not know is refused.
+priv fn read_body(kind: Kind, route: str, body: str) -> std.json.Value fails { Refused } {
+    let k = keys(kind)
+    let title = k.title
+    let names = match route {
+        "config" => "botToken enabled autoMirrorNewThreads ${k.default_place}${if kind == Kind.Slack { " appToken" } else { "" }}",
+        "bindings" => match kind {
+            .Telegram => "chatId messageThreadId createTopic topicName",
+            .Slack => "channelId threadTs createThread threadLabel",
+            .Discord => "channelId",
+        },
+        _ => "threadId ${k.place}",
+    }
     if body.len() > MAX_BODY_BYTES { fail Refused { reply: refused(413, "Request body is too large") } }
     let value = std.json.Value.parse(body) catch { _ => fail bad("JSON request body is required") }
-    if !value.is_object() { fail bad("Invalid $title request payload") }
+    let known: u64 = 0
+    for name in names.split(" ") {
+        if value.get_view(name.clone()) is .Some(_) { known += 1 }
+    }
+    if !value.is_object() || value.len() != known { fail bad("Invalid $title request payload") }
     value
 }
 
@@ -152,7 +167,7 @@ priv fn test_message(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, call
 {
     let kind = kind_of(st)
     let k = st.with(|mut s| keys(s.kind))
-    let body = if raw == "" { std.json.object().finish() } else { read_body(kind, raw)? }
+    let body = if raw == "" { std.json.object().finish() } else { read_body(kind, "test", raw)? }
     let thread = text_field(kind, body, "threadId")? ?? ""
     if thread != "" && !cn.server.direct.valid_thread_id(thread) { fail bad("Invalid direct thread ID") }
     let place = place_field(kind, body, k.place)? ?? ""
@@ -202,7 +217,7 @@ priv fn serve(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, caller: cn.
         return .Some(Reply { status: 200, body: shown.encode() })
     }
     if route == "PUT config" {
-        let update_to = Setup.config(st, read_body(kind, body)?)?
+        let update_to = Setup.config(st, read_body(kind, "config", body)?)?
         still_live(caller)?
         let shown = st.with(|mut s| update(mut s, update_to, now)?)
         return .Some(status_reply(st, shown, now))
@@ -232,7 +247,7 @@ priv fn serve(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, caller: cn.
     }
     if route == "PUT bindings/*" {
         let thread = known_thread(d, id)?
-        let (binding, expected) = Setup.binding(st, thread, read_body(kind, body)?)?
+        let (binding, expected) = Setup.binding(st, thread, read_body(kind, "bindings", body)?)?
         still_live(caller)?
         let shown = st.with(|mut s| bind(mut s, binding, expected, now)?)
         return .Some(status_reply(st, shown, now))

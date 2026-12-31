@@ -1,0 +1,218 @@
+/// Discord's REST API. The bot token travels in a header; an interaction's token is part of its
+/// URL. No error carries either.
+namespace cn.server.discord
+
+const API: str = "https://discord.com/api/v10"
+const AGENT: str = "DiscordBot (https://codenomad.dev, 1.0)"
+const BUTTON_CHARS: u64 = 80
+const BUTTONS_PER_ROW: u64 = 5
+const ROWS: u64 = 5
+
+/// An error text without the token or its long segments.
+pub fn redact(token: str, text: str) -> str {
+    let secrets: Vec<str> = []
+    secrets.push(token.clone())
+    for part in token.split(".") {
+        if part.len() >= 8 { secrets.push(part.clone()) }
+    }
+    cn.server.bridge.redact("Discord", text, secrets)
+}
+
+priv fn send(move request: http.ClientRequest, token: str, secret: str) -> cn.server.bridge.Answered
+    needs { http.Client }
+    fails { cn.server.bridge.ApiError }
+{
+    let named = try {
+        let agent = request.with_header("User-Agent", AGENT)?
+        if token == "" { move agent } else { agent.with_header("Authorization", "Bot $token")? }
+    } catch { _ => fail cn.server.bridge.rejected("Discord token contains invalid characters") }
+    let got = cn.server.bridge.exchange("Discord", move named, cn.server.bridge.API_TIMEOUT_MS)?
+    let status = got.status
+    if status >= 200 && status < 300 { return move got }
+    let body = match got.body { .Some(v) => v.clone(), .None => std.json.Value.Null }
+    let description = match cn.server.direct.json_str(body, "message") {
+        .Some(m) => redact(secret, m),
+        .None => "Discord API request failed",
+    }
+    if status == 401 { fail cn.server.bridge.unauthorized("Discord rejected the bot token: $description") }
+    if status >= 400 && status < 500 && status != 429 {
+        let code = match cn.server.bridge.int_at(body, "code") { .Some(c) => " [code $c]", .None => "" }
+        fail cn.server.bridge.rejected("Discord API rejected request ($status$code): $description")
+    }
+    fail cn.server.bridge.transient("Discord API temporary error ($status): $description")
+}
+
+priv fn json_of(answered: cn.server.bridge.Answered) -> std.json.Value fails { cn.server.bridge.ApiError } {
+    match answered.body {
+        .Some(v) => v.clone(),
+        .None => fail cn.server.bridge.transient("Discord API returned unexpected JSON shape"),
+    }
+}
+
+priv fn get(token: str, path: str) -> std.json.Value needs { http.Client } fails { cn.server.bridge.ApiError } {
+    json_of(send(http.ClientRequest.get("$API$path"), token, token)?)?
+}
+
+priv fn valid_id(raw: str, error: str) -> str fails { cn.server.bridge.ApiError } {
+    if !cn.server.bridge.snowflake(raw) { fail cn.server.bridge.rejected(error) }
+    raw.clone()
+}
+
+/// The bot the token belongs to: its id and name.
+pub fn current_user(token: str) -> (str, str) needs { http.Client } fails { cn.server.bridge.ApiError } {
+    let user = get(token, "/users/@me")?
+    let id = cn.server.direct.json_text(user, "id")
+    if !cn.server.bridge.snowflake(id) { fail cn.server.bridge.transient("Discord returned an invalid bot user ID") }
+    if user.get_view("bot") is .Some(flag) && flag.as_bool() == .Some(false) {
+        fail cn.server.bridge.rejected("Discord token must belong to a bot application")
+    }
+    (id, cn.server.direct.json_text(user, "username"))
+}
+
+/// A gateway address the bridge may connect to.
+pub fn gateway_url(raw: str) -> str fails { cn.server.bridge.ApiError } {
+    let url = raw.trim()
+    if !url.starts_with("wss://") { fail cn.server.bridge.transient("Discord gateway URL must use wss://") }
+    url
+}
+
+pub fn gateway_bot(token: str) -> str needs { http.Client } fails { cn.server.bridge.ApiError } {
+    let info = get(token, "/gateway/bot")?
+    gateway_url(cn.server.direct.json_text(info, "url"))?
+}
+
+priv fn rows(buttons: Vec<cn.server.bridge.Button>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    let row: Vec<std.json.Value> = []
+    for i in 0..buttons.len() {
+        if out.len() == ROWS { break }
+        let button = std.json.object()
+        button.push("type", std.json.Value.from_u64(2))
+        button.push("style", std.json.Value.from_u64(2))
+        button.push("label", cn.server.direct.js(cn.server.bridge.truncate_chars(buttons[i].label, BUTTON_CHARS)))
+        button.push("custom_id", cn.server.direct.js("$CUSTOM_PREFIX${buttons[i].data}"))
+        row.push(button.finish())
+        if row.len() == BUTTONS_PER_ROW || i + 1 == buttons.len() {
+            let wrapper = std.json.object()
+            wrapper.push("type", std.json.Value.from_u64(1))
+            wrapper.push("components", cn.server.direct.json_list(row))
+            out.push(wrapper.finish())
+            row.clear()
+        }
+    }
+    cn.server.direct.json_list(out)
+}
+
+priv fn no_mentions() -> std.json.Value {
+    let none: Vec<std.json.Value> = []
+    let o = std.json.object()
+    o.push("parse", cn.server.direct.json_list(none))
+    o.finish()
+}
+
+priv fn message_url(channel: str, message: str) -> str fails { cn.server.bridge.ApiError } {
+    let c = valid_id(channel, "Invalid Discord channelId")?
+    let m = valid_id(message, "Invalid Discord messageId")?
+    "$API/channels/$c/messages/$m"
+}
+
+priv fn patch(token: str, url: str, body: std.json.Value) needs { http.Client } fails { cn.server.bridge.ApiError } {
+    let _ = send(http.ClientRequest.patch(url).with_json_body(body.encode()), token, token)?
+}
+
+pub layer Discord.Messages: cn.server.bridge.Messenger needs { http.Client } {
+    fn post(token: str, place: str, sub: str, reply_to: str, text: str, buttons: Vec<cn.server.bridge.Button>) -> str
+        fails { cn.server.bridge.ApiError }
+    {
+        let channel = valid_id(place, "Invalid Discord channelId")?
+        let body = std.json.object()
+        body.push("content", cn.server.direct.js(text))
+        body.push("allowed_mentions", no_mentions())
+        if reply_to != "" {
+            let reference = std.json.object()
+            reference.push("message_id", cn.server.direct.js(reply_to))
+            reference.push("fail_if_not_exists", .Bool { value: false })
+            body.push("message_reference", reference.finish())
+        }
+        if buttons.len() > 0 { body.push("components", rows(buttons)) }
+        let request = http.ClientRequest.post("$API/channels/$channel/messages").with_json_body(body.finish().encode())
+        let sent = json_of(send(move request, token, token)?)?
+        let id = cn.server.direct.json_text(sent, "id")
+        if !cn.server.bridge.snowflake(id) { fail cn.server.bridge.transient("Discord returned an invalid message ID") }
+        id
+    }
+
+    fn edit(token: str, place: str, message: str, text: str, buttons: Vec<cn.server.bridge.Button>)
+        fails { cn.server.bridge.ApiError }
+    {
+        let body = std.json.object()
+        body.push("content", cn.server.direct.js(text))
+        body.push("components", rows(buttons))
+        body.push("allowed_mentions", no_mentions())
+        patch(token, message_url(place, message)?, body.finish())?
+    }
+
+    fn clear_buttons(token: str, place: str, message: str, text: str) fails { cn.server.bridge.ApiError } {
+        let body = std.json.object()
+        body.push("components", rows(Vec.new()))
+        patch(token, message_url(place, message)?, body.finish())?
+    }
+}
+
+priv fn path_token(raw: str) -> str fails { cn.server.bridge.ApiError } {
+    let fine = raw.len() > 0 && raw.len() <= 512
+    for c in std.bytes.of_str(raw) {
+        if c <= ' ' || c > '~' || c == '/' || c == '\\' || c == '?' || c == '#' || c == '%' { fine = false }
+    }
+    if !fine { fail cn.server.bridge.rejected("Invalid Discord interaction token") }
+    raw.clone()
+}
+
+/// How a button press is acknowledged.
+pub enum Ack {
+    Deferred,
+    ClearButtons,
+    /// A notice only the presser sees.
+    Ephemeral { text: str },
+}
+
+/// Answers an interaction; a failure changes nothing.
+pub fn respond(id: str, token: str, ack: Ack) needs { http.Client } {
+    let body = std.json.object()
+    match ack {
+        Ack.Deferred => body.push("type", std.json.Value.from_u64(6)),
+        Ack.ClearButtons => {
+            let data = std.json.object()
+            data.push("components", rows(Vec.new()))
+            body.push("type", std.json.Value.from_u64(7))
+            body.push("data", data.finish())
+        }
+        Ack.Ephemeral { text } => {
+            body.push("type", std.json.Value.from_u64(4))
+            body.push("data", private_note(text))
+        }
+    }
+    try {
+        let interaction = valid_id(id, "Invalid Discord interaction ID")?
+        let secret = path_token(token)?
+        let url = "$API/interactions/$interaction/$secret/callback"
+        let _ = send(http.ClientRequest.post(url).with_json_body(body.finish().encode()), "", secret)?
+    } catch { _ => {} }
+}
+
+priv fn private_note(text: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("content", cn.server.direct.js(text))
+    o.push("flags", std.json.Value.from_u64(64))
+    o.finish()
+}
+
+/// A further notice after an interaction; a failure changes nothing.
+pub fn followup(application: str, token: str, text: str) needs { http.Client } {
+    try {
+        let app = valid_id(application, "Invalid Discord application ID")?
+        let secret = path_token(token)?
+        let url = "$API/webhooks/$app/$secret"
+        let _ = send(http.ClientRequest.post(url).with_json_body(private_note(text).encode()), "", secret)?
+    } catch { _ => {} }
+}
