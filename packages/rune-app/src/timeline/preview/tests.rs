@@ -429,6 +429,41 @@ fn tool_markers_select_only_the_requested_call_and_fall_back_to_cached_tools() {
     let cached = preview_content(&s, &selected).unwrap();
     assert!(cached.header.is_none());
     assert_eq!(cached.body.as_ref(), "**legacy**");
+
+    for subagent_tool in ["subagent", "task", "opencode_task", "opencode_subagent"] {
+        let mut sub_marker = marker(0, MarkerKind::Tool);
+        sub_marker.tool = Some(subagent_tool.into());
+        let cached_sub = preview_content(&s, &sub_marker).unwrap();
+        let header = cached_sub.header.as_ref().expect("subagent header");
+        assert!(std::ptr::eq(
+            header.icon,
+            &rune_theme_codenomad::timeline::icons::BOT
+        ));
+        assert_eq!(header.title, crate::strings::t("interruption.subagent"));
+        assert!(header.chip.is_none());
+        assert_eq!(cached_sub.body.as_ref(), "**legacy**");
+    }
+}
+
+#[test]
+fn resident_error_subagent_falls_back_to_error_output() {
+    let mut s = crate::init();
+    let row = crate::history::decode_message(&serde_json::json!({
+        "id":"message-0","type":"assistant","content":[
+            {"type":"tool","id":"err-sub","name":"subagent","state":{
+                "status":"error",
+                "input":{"agent":"explore","prompt":"Check logs"},
+                "error":{"message":"Timed out"}
+            }}
+        ]
+    }))
+    .unwrap();
+    s.messages = vec![row.into()];
+    let mut m = marker(0, MarkerKind::Tool);
+    m.tool = Some("subagent".into());
+    let content = preview_content(&s, &m).unwrap();
+    assert!(content.body.contains("Check logs"));
+    assert!(content.body.contains("Timed out"));
 }
 
 #[test]

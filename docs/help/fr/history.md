@@ -23,7 +23,7 @@ Activez **Inclure les outils et réflexions** pour les chercher aussi. Un résul
 La **Chronologie des messages** montre la conversation entière. Survolez un repère pour voir un extrait et cliquez dessus pour y aller. Les flèches mènent au premier et au dernier message.
 
 - Les repères d’outils suivent **Contenu des messages** : un outil masqué n’en a pas, sauf s’il attend une permission.
-- Les repères de sous-agents utilisent une icône de robot discrète. Survoler un repère d’outil ou de sous-agent chargé affiche les détails et la sortie disponible de cet appel.
+- Les repères de sous-agents utilisent une icône de robot discrète. Survoler un repère de sous-agent (chargé ou plus haut dans la conversation) affiche sa consigne et le résultat final disponible ; un repère d’outil chargé affiche ses détails et sa sortie.
 - Utilisez l’icône de chronologie à droite de chaque ligne de réflexion, système ou outil dans **Contenu des messages** pour afficher ou masquer ses repères. Elle est désactivée quand la ligne est masquée ou la chronologie désactivée dans les paramètres, tout en conservant votre choix.
 - Les messages utilisateur, les réponses de l’assistant, la compaction et les demandes en attente restent toujours sur la chronologie.
 - Un groupe d’outils replié a un seul repère si un de ses membres est actif ; les préréglages nommés activent tous les repères, et en modifier un passe à **Personnalisé**, qui enregistre et restaure vos choix.
