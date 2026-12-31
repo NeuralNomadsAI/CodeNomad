@@ -1,0 +1,28 @@
+/// The application's notices.
+namespace cn.app.notifications
+
+pub const READY: bool = true
+
+pub struct State { notices: Vec<str> = [] }
+
+pub enum Msg { Notice { text: str }, Clear }
+pub enum Job { Nothing }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Notice { text } => s.notices.push(text)
+        .Clear => s.notices.clear()
+    }
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+
+pub fn draw(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+
+pub fn toasts(_s: State, _cx: cn.app.Cx, mut _v: ui.View<Msg>) {}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match job { .Nothing => () }
+}

@@ -3,7 +3,7 @@ namespace cn.app
 
 /// The areas of the application. Each has its own folder and namespace, `cn.app.chat` for `.Chat`.
 @derive(Copy, Eq, Show)
-pub enum Area { Shell, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status }
+pub enum Area { Shell, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications }
 
 @derive(Eq, Show)
 pub enum Link { Offline, Connecting, Online, Failed { why: str } }
@@ -16,6 +16,8 @@ pub struct Cx {
     pub link: Link = .Offline
     /// `ui.settings` as the server stores it.
     pub prefs: std.json.Value = .Null
+    /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
+    pub held: Vec<str> = []
 }
 
 pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_at(cx.prefs, key) ?? otherwise }
@@ -36,6 +38,8 @@ pub struct Project {
     pub path: str
     /// The open conversation.
     pub session: Option<str> = .None
+    /// Sessions of this project holding work that isn't sent: the composer keeps it, cleanup spares them.
+    pub unsent: Vec<str> = []
     pub backend: Option<cn.client.Backend> = .None
 }
 

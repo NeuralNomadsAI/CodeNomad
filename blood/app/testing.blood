@@ -69,6 +69,7 @@ pub fn at(area: cn.app.Area) -> ui.Id {
         .Git => body.child("right").child("git")
         .Missions => body.child("right").child("missions")
         .Status => body.child("right").child("status")
+        .Notifications => ui.key("window").child("frame").child("bar").child("notifications")
         _ => body
     }
 }
