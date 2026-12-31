@@ -1,2 +1,2 @@
-- Image settings (`opencode_settings/images.rs`) are not ported.
-- Web search settings are ported but not routed: they need the OpenCode client and workspace ownership behind `subagent_depth.Host`.
+- Web search and image settings are ported but not routed: they need the OpenCode client and workspace ownership behind `subagent_depth.Host`; image settings also take `per_key` from the connected version.
+- The connection is not pinned: a replaced OpenCode service between the two media storage writes is not detected.

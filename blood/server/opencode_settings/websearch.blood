@@ -139,7 +139,7 @@ pub fn put(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>
     let .Some(change) = parse_change(body) else { return error_answer(400, INVALID) }
     try {
         edit_config(fence, id, change.directory, change.project,
-            { document => try edit_websearch(document, change.provider) })?
+            { document, _ => try { try { edit_websearch(document, change.provider)? } catch { e => fail file_fail(e) } } })?
         cn.server.usage.Answer { status: 204, body: .Null }
     } catch {
         e => failure(e)

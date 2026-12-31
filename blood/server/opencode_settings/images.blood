@@ -1,0 +1,390 @@
+/// `GET`/`PUT /api/workspaces/:id/image-settings`. Not routed yet, like web search. `per_key` is
+/// whether the connected OpenCode resolves `experimental` flags one by one (2.7.0 and later).
+namespace cn.server.opencode_settings
+
+priv const IMAGE_INVALID: str = "Invalid image settings request"
+
+priv fn changed() -> cn.server.subagent_depth.Fail {
+    refuse(409, "OpenCode configuration changed; refresh before saving")
+}
+
+pub struct ImageCapability {
+    pub generation: bool,
+    pub media_storage: bool,
+}
+
+pub enum ImageChange {
+    /// `true`, `false` or `{ model }`.
+    Generation(std.json.Value)
+    MediaStorage(bool)
+}
+
+/// `/^[^/#]+\/[^#]+(?:#[^#]+)?$/`.
+pub fn is_image_model_ref(value: str) -> bool {
+    let slash = value.find("/") ?? value.len()
+    if slash == 0 || slash >= value.len() { return false }
+    let provider = "${value[0..slash]}"
+    if provider.contains("#") { return false }
+    let rest = "${value[slash + 1..value.len()]}"
+    let hash = rest.find("#") ?? rest.len()
+    if hash == rest.len() { return !rest.is_empty() }
+    let variant = "${rest[hash + 1..rest.len()]}"
+    hash > 0 && !variant.is_empty() && !variant.contains("#")
+}
+
+priv fn truthy(value: std.json.Value) -> bool {
+    match value {
+        .Null => false,
+        .Bool { value: flag } => flag,
+        .Number { .. } => value.as_f64() != .Some(0.0),
+        .Str { value: text } => !text.is_empty(),
+        _ => true,
+    }
+}
+
+priv fn nested(value: std.json.Value, path: [str]) -> std.json.Value {
+    let found = value.clone()
+    for key in path { found = cn.server.settings.at(found, key) }
+    found
+}
+
+pub fn image_capability(contract: std.json.Value) -> ImageCapability {
+    let properties = nested(contract, ["components", "schemas", "Config.InfoEncoded", "properties", "experimental", "properties"])
+    ImageCapability {
+        generation: truthy(cn.server.settings.at(properties, "image_generate")),
+        media_storage: truthy(cn.server.settings.at(properties, "media_blob")),
+    }
+}
+
+/// `experimental.image_generate` as OpenCode reads it: only `false` disables it, unset means on.
+pub fn generation_selection(value: Option<std.json.Value>) -> std.json.Value {
+    let on = cn.server.settings.jbool(true)
+    let .Some(found) = value else { return on }
+    if found.as_bool() == .Some(false) { return cn.server.settings.jbool(false) }
+    let .Some(model) = cn.server.settings.field(found, "model") else { return on }
+    if cn.server.settings.text_of(found, "model") is .Some(reference) {
+        return if is_image_model_ref(reference) { cn.server.settings.jstr(reference) } else { on }
+    }
+    let .Some(provider) = cn.server.settings.text_of(model, "providerID") else { return on }
+    let .Some(id) = cn.server.settings.text_of(model, "model") else { return on }
+    if cn.server.settings.text_of(model, "variant") is .Some(variant) {
+        return cn.server.settings.jstr("$provider/$id#$variant")
+    }
+    cn.server.settings.jstr("$provider/$id")
+}
+
+/// `{ location: { directory } }` with one of `generation` or `mediaStorage`, strictly.
+pub fn parse_image_change(value: std.json.Value) -> Option<(str, ImageChange)> {
+    if !value.is_object() || value.len() != 2 { return .None }
+    let location = cn.server.settings.field(value, "location")?
+    if !location.is_object() || location.len() != 1 { return .None }
+    let directory = cn.server.subagent_depth.jsonc.js_trim(cn.server.settings.text_of(location, "directory")?)
+    let units = std.utf16.utf8_to_utf16(directory).len()
+    if units < 1 || units > 32_768 { return .None }
+    if cn.server.settings.field(value, "generation") is .Some(generation) {
+        if generation.as_bool() is .Some(_) { return .Some((directory.clone(), .Generation(generation))) }
+        let model = cn.server.settings.text_of(value, "generation")?
+        if std.utf16.utf8_to_utf16(model).len() > 512 || !is_image_model_ref(model) || has_control(model) { return .None }
+        return .Some((directory.clone(), .Generation(generation)))
+    }
+    let flag = cn.server.settings.field(value, "mediaStorage")?.as_bool()?
+    .Some((directory.clone(), .MediaStorage(flag)))
+}
+
+priv fn located(entry: std.json.Value) -> std.json.Value {
+    let out = cn.server.settings.obj()
+    if cn.server.subagent_depth.rules.path_of(entry) is .Some(path) {
+        cn.server.settings.put(mut out, "path", cn.server.settings.jstr(path))
+    }
+    out
+}
+
+priv fn same_file(entry: std.json.Value, target: str) -> bool {
+    let .Some(path) = cn.server.subagent_depth.rules.path_of(entry) else { return false }
+    cn.server.subagent_depth.rules.same_layer(path, target)
+}
+
+priv fn declares(entry: std.json.Value, per_key: bool) -> bool {
+    let .Some(block) = cn.server.settings.field(cn.server.settings.at(entry, "info"), "experimental") else { return false }
+    !per_key || cn.server.settings.has(block, "media_blob")
+}
+
+/// The highest document that decides `media_blob`, and the Project target it is, if it is one.
+priv fn media_layer(snapshot: Snapshot, per_key: bool) -> (Option<std.json.Value>, Option<cn.server.subagent_depth.Target>) {
+    let i = snapshot.entries.len()
+    while i > 0 {
+        i -= 1
+        let entry = snapshot.entries[i].clone()
+        if !cn.server.subagent_depth.rules.is_type(entry, "document") || !declares(entry, per_key) { continue }
+        for target in snapshot.targets {
+            if target.project && same_file(entry, target.path) {
+                return (.Some(entry.clone()), .Some(copy_target(target)))
+            }
+        }
+        return (.Some(move entry), .None)
+    }
+    (.None, .None)
+}
+
+priv fn copy_target(t: cn.server.subagent_depth.Target) -> cn.server.subagent_depth.Target {
+    cn.server.subagent_depth.Target { project: t.project, path: t.path.clone(), io: t.io.clone(), exists: t.exists }
+}
+
+priv fn target_of(snapshot: Snapshot, project: bool) -> Option<cn.server.subagent_depth.Target> {
+    for target in snapshot.targets {
+        if target.project == project { return .Some(copy_target(target)) }
+    }
+    .None
+}
+
+priv fn loaded(path: str) -> cn.server.subagent_depth.document.Document
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    try { cn.server.subagent_depth.fs.load(path)? } catch { e => fail file_fail(e) }
+}
+
+priv fn setting(document: cn.server.subagent_depth.document.Document, keys: [str]) -> Option<std.json.Value>
+    fails { cn.server.subagent_depth.Fail } {
+    try { cn.server.subagent_depth.document.read(document, keys)? } catch { e => fail file_fail(e) }
+}
+
+priv struct Context {
+    snapshot: Snapshot,
+    capability: ImageCapability,
+    global: Option<cn.server.subagent_depth.document.Document>,
+}
+
+priv fn context(id: str, directory: str) -> Context
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    // Document acquisition proves directory ownership before any native contract request.
+    let snapshot = read_context(id, directory)?
+    let global: Option<cn.server.subagent_depth.document.Document> = .None
+    for target in snapshot.targets {
+        let document = try { cn.server.subagent_depth.fs.load(target.io)? } catch { _ => fail cn.server.subagent_depth.Fail.Generic }
+        if !target.project { global = .Some(document) }
+    }
+    let .Some(contract) = cn.server.subagent_depth.Host.get("/openapi.json", 5, 8 * MIB) else {
+        fail cn.server.subagent_depth.Fail.Generic
+    }
+    Context { capability: image_capability(contract), snapshot, global }
+}
+
+/// The image models OpenCode lists there, or null when the catalog cannot be read.
+priv fn image_models(location: str) -> std.json.Value needs { cn.server.subagent_depth.Host } {
+    let query = "/api/model?location%5Bdirectory%5D="
+    let path = query.clone()
+    std.url.encode_component(mut path, location)
+    path.push("&types=image")
+    let .Some(body) = cn.server.subagent_depth.Host.get(path, 5, 16 * MIB) else { return .Null }
+    let data = cn.server.settings.at(body, "data")
+    if !data.is_array() { return .Null }
+    let models: Vec<std.json.Value> = []
+    for model in cn.server.settings.items_of(data) {
+        let .Some(provider) = cn.server.settings.text_of(model, "providerID") else { continue }
+        let .Some(id) = cn.server.settings.text_of(model, "id") else { continue }
+        let name = cn.server.settings.text_of(model, "name") ?? ""
+        let row = cn.server.settings.obj()
+        cn.server.settings.put(mut row, "ref", cn.server.settings.jstr("$provider/$id"))
+        cn.server.settings.put(mut row, "name", cn.server.settings.jstr(if name.is_empty() { id.clone() } else { name.clone() }))
+        models.push(row)
+    }
+    cn.server.settings.jlist(models)
+}
+
+/// The highest document that sets `experimental.image_generate`.
+priv fn generation_layer(entries: Vec<std.json.Value>) -> Option<std.json.Value> {
+    let i = entries.len()
+    while i > 0 {
+        i -= 1
+        if !cn.server.subagent_depth.rules.is_type(entries[i], "document") { continue }
+        let block = nested(entries[i], ["info", "experimental"])
+        if cn.server.settings.has(block, "image_generate") { return .Some(entries[i].clone()) }
+    }
+    .None
+}
+
+pub fn read_images(id: str, directory: str, per_key: bool) -> std.json.Value
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    let c = context(id, directory)?
+    let target = target_of(c.snapshot, false)
+    let generation: std.json.Value = .Null
+    let storage: std.json.Value = .Null
+    let blocked: Option<std.json.Value> = .None
+    if target is .Some(global) && c.global is .Some(document) {
+        if c.capability.generation {
+            let winner = generation_layer(c.snapshot.entries)
+            let effective: Option<std.json.Value> = .None
+            if winner is .Some(entry) {
+                effective = cn.server.settings.field(nested(entry, ["info", "experimental"]), "image_generate")
+            }
+            let group = cn.server.settings.obj()
+            cn.server.settings.put(mut group, "global",
+                generation_selection(setting(document, ["experimental", "image_generate"])?))
+            cn.server.settings.put(mut group, "effective", generation_selection(effective))
+            cn.server.settings.put(mut group, "models", image_models(c.snapshot.location))
+            if winner is .Some(entry) && !same_file(entry, global.path) {
+                cn.server.settings.put(mut group, "override", located(entry))
+            }
+            generation = group
+        }
+        if c.capability.media_storage {
+            let (winner, project) = media_layer(c.snapshot, per_key)
+            let group = cn.server.settings.obj()
+            let saved = setting(document, ["experimental", "media_blob"])?
+            let enabled = if saved is .Some(value) { value.as_bool() == .Some(true) } else { false }
+            cn.server.settings.put(mut group, "global", cn.server.settings.jbool(enabled))
+            let effective = if winner is .Some(entry) {
+                nested(entry, ["info", "experimental", "media_blob"]).as_bool() == .Some(true)
+            } else { false }
+            cn.server.settings.put(mut group, "effective", cn.server.settings.jbool(effective))
+            if project is .Some(found) {
+                let at = cn.server.settings.obj()
+                cn.server.settings.put(mut at, "path", cn.server.settings.jstr(found.path))
+                cn.server.settings.put(mut group, "project", at)
+            } else if winner is .Some(entry) && !same_file(entry, global.path) {
+                cn.server.settings.put(mut group, "override", located(entry))
+            }
+            storage = group
+        }
+        if (!generation.is_null() || !storage.is_null()) && setting(document, ["experimental"])? is .None {
+            if cn.server.subagent_depth.rules.masked_by(c.snapshot.entries, global.path) is .Some(index) {
+                blocked = .Some(located(c.snapshot.entries[index]))
+            }
+        }
+    }
+    let location = cn.server.settings.obj()
+    cn.server.settings.put(mut location, "directory", cn.server.settings.jstr(c.snapshot.location))
+    let out = cn.server.settings.obj()
+    cn.server.settings.put(mut out, "location", location)
+    cn.server.settings.put(mut out, "generation", generation)
+    cn.server.settings.put(mut out, "mediaStorage", storage)
+    if blocked is .Some(by) { cn.server.settings.put(mut out, "blockedBy", by) }
+    out
+}
+
+/// The Project edit of media storage, refused once the file no longer decides it.
+priv fn project_storage(document: cn.server.subagent_depth.document.Document, requested: str, value: bool,
+    per_key: bool) -> str fails { cn.server.subagent_depth.Fail } {
+    let present = if per_key { setting(document, ["experimental", "media_blob"])? }
+        else { setting(document, ["experimental"])? }
+    if document.requested != requested || present is .None { fail changed() }
+    try {
+        cn.server.subagent_depth.document.edit_setting(document, ["experimental", "media_blob"],
+            .Some(cn.server.settings.jbool(value)))?
+    } catch {
+        e => fail file_fail(e)
+    }
+}
+
+/// The Global edit, after checking under the lock that it decides what the user expects.
+priv fn global_edit(document: cn.server.subagent_depth.document.Document, current: Snapshot, global: str,
+    global_path: str, expected_project: Option<str>, change: ImageChange, per_key: bool) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
+    if document.requested != global { fail changed() }
+    if setting(document, ["experimental"])? is .None
+        && cn.server.subagent_depth.rules.masked_by(current.entries, global_path) is .Some(_) {
+        fail refuse(409, "Saving would hide inherited experimental OpenCode settings")
+    }
+    if change is .MediaStorage(flag) {
+        let (_, project) = media_layer(current, per_key)
+        let now: Option<str> = .None
+        if project is .Some(found) { now = .Some(found.io.clone()) }
+        if now != expected_project { fail changed() }
+        if expected_project is .Some(path) {
+            // Both edits are prepared before Global is published; Project is read and locked again below.
+            let text = loaded(path)?
+            let updated = project_storage(text, path, flag, per_key)?
+            try {
+                cn.server.subagent_depth.fs.prepare(text, updated)?.release()
+            } catch {
+                e => fail file_fail(e)
+            }
+        } else if target_of(current, true) is .Some(target) {
+            // Both native reads can lag a new Project setting that overrides Global storage.
+            let file = loaded(target.io)?
+            let present = if per_key { setting(file, ["experimental", "media_blob"])? }
+                else { setting(file, ["experimental"])? }
+            if present is .Some(_) {
+                let known = false
+                for i in 0..current.entries.len() {
+                    let entry = current.entries[i].clone()
+                    if cn.server.subagent_depth.rules.is_type(entry, "document") && same_file(entry, target.path)
+                        && declares(entry, per_key) { known = true }
+                }
+                if !known { fail changed() }
+            }
+        }
+    }
+    let (key, value) = match change {
+        .Generation(wanted) => {
+            let value: std.json.Value = if wanted.as_bool() is .Some(flag) {
+                cn.server.settings.jbool(flag)
+            } else {
+                let block = cn.server.settings.obj()
+                cn.server.settings.put(mut block, "model", wanted.clone())
+                block
+            }
+            ("image_generate", value)
+        }
+        .MediaStorage(flag) => ("media_blob", cn.server.settings.jbool(flag)),
+    }
+    try {
+        cn.server.subagent_depth.document.edit_setting(document, ["experimental", key.clone()], .Some(value))?
+    } catch {
+        e => fail file_fail(e)
+    }
+}
+
+pub fn update_images(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str,
+    directory: str, change: ImageChange, per_key: bool)
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
+    fails { cn.server.subagent_depth.Fail } {
+    let c = context(id, directory)?
+    let generation = change is .Generation(_)
+    let supported = if generation { c.capability.generation } else { c.capability.media_storage }
+    if !supported { fail refuse(503, "This OpenCode configuration has no such image setting") }
+    let .Some(global) = target_of(c.snapshot, false) else { fail changed() }
+    let project: Option<str> = .None
+    if !generation {
+        let (_, found) = media_layer(c.snapshot, per_key)
+        if found is .Some(target) { project = .Some(target.io.clone()) }
+    }
+    edit_config(fence, id, directory, false,
+        { document, current => try global_edit(document, current, global.io, global.path, project.clone(), change, per_key) })?
+    let .MediaStorage(flag) = change else { return }
+    let .Some(requested) = project else { return }
+    edit_config(fence, id, directory, true, { document, current =>
+        try {
+            let (_, found) = media_layer(current, per_key)
+            if found is .None { fail changed() }
+            project_storage(document, requested, flag, per_key)?
+        }
+    })?
+}
+
+priv fn image_failure(e: cn.server.subagent_depth.Fail) -> cn.server.usage.Answer {
+    match e {
+        .Status(status, message) => error_answer(status, message),
+        .Generic => error_answer(503, "Image settings are unavailable"),
+    }
+}
+
+/// `GET`, with the raw query string.
+pub fn get_images(id: str, raw: str, per_key: bool) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, cn.server.fs_util.Native } {
+    let .Some(directory) = cn.server.subagent_depth.query_directory(raw) else { return error_answer(400, IMAGE_INVALID) }
+    try { cn.server.usage.Answer { status: 200, body: read_images(id, directory, per_key)? } }
+    catch { e => image_failure(e) }
+}
+
+/// `PUT`, with a body the HTTP layer accepted as JSON.
+pub fn put_images(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str,
+    body: std.json.Value, per_key: bool) -> cn.server.usage.Answer
+    needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } {
+    let .Some((directory, change)) = parse_image_change(body) else { return error_answer(400, IMAGE_INVALID) }
+    try {
+        update_images(fence, id, directory, change, per_key)?
+        cn.server.usage.Answer { status: 204, body: .Null }
+    } catch {
+        e => image_failure(e)
+    }
+}

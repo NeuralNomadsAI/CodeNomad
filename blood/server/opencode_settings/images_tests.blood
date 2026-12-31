@@ -1,0 +1,84 @@
+namespace cn.server.opencode_settings
+
+priv const SCHEMA: str = "{\"components\":{\"schemas\":{\"Config.InfoEncoded\":{\"properties\":{\"experimental\":{\"properties\":{\"image_generate\":{},\"media_blob\":{}}}}}}}}"
+
+/// OpenCode reporting `config`, the image schema and one image model for the folder `root`.
+priv layer Catalog(root: str, config: str): cn.server.subagent_depth.Host {
+    fn ready(id: str) -> bool { true }
+    fn exists(id: str) -> bool { true }
+    fn owned(id: str, directory: str) -> Option<str> { .Some(root.clone()) }
+    fn checkout(id: str, location: str) -> Option<str> { .Some(location.clone()) }
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value> {
+        if path == "/openapi.json" { return .Some(cn.server.settings.json(SCHEMA)) }
+        if path.starts_with("/api/model") {
+            return .Some(cn.server.settings.json("{\"data\":[{\"providerID\":\"openai\",\"id\":\"gpt-image\"}]}"))
+        }
+        .Some(cn.server.settings.json(config))
+    }
+}
+
+priv fn entry(path: str, experimental: str) -> str {
+    "{\"type\":\"document\",\"path\":${std.json.encode(path)},\"info\":{\"experimental\":$experimental}}"
+}
+
+priv fn request(directory: str, member: str) -> std.json.Value {
+    cn.server.settings.json("{\"location\":{\"directory\":${std.json.encode(directory)}},$member}")
+}
+
+test "image choices go to Global, and media storage also to the Project file that decides it" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("images")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?
+        let global = std.path.join(base, "global")
+        let project = std.path.join(base, "project")
+        std.sys.Fs.make_dir_all(global)?
+        std.sys.Fs.make_dir_all(std.path.join(project, ".opencode"))?
+        let shared = std.path.join(global, "opencode.jsonc")
+        let local = std.path.join(std.path.join(project, ".opencode"), "opencode.jsonc")
+        std.sys.write_text(shared, "{\n  // preserved\n  \"experimental\": { \"media_blob\": false }\n}\n")?
+        std.sys.write_text(local, "{ \"experimental\": { \"media_blob\": false } }")?
+        let head = "{\"type\":\"directory\",\"path\":${std.json.encode(global)}}"
+        let config = "[$head,${entry(shared, "{\"media_blob\":false}")},${entry(local, "{\"media_blob\":false}")}]"
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        provide { Catalog(project, config) } {
+            let before = read_images("w", project, true)?.encode()
+            assert before.contains("\"generation\":{\"global\":true,\"effective\":true,\"models\":[{\"ref\":\"openai/gpt-image\",\"name\":\"gpt-image\"}]}")
+            assert before.contains("\"mediaStorage\":{\"global\":false,\"effective\":false,\"project\":{")
+            assert put_images(fence, "w", request(project, "\"generation\":\"openai/gpt-image\""), true).status == 204
+            let text = std.sys.Fs.read_text(shared)?
+            assert text.contains("// preserved") && text.contains("\"model\": \"openai/gpt-image\"")
+            assert put_images(fence, "w", request(project, "\"mediaStorage\":true"), true).status == 204
+            assert std.sys.Fs.read_text(shared)?.contains("\"media_blob\": true")
+            assert std.sys.Fs.read_text(local)?.contains("\"media_blob\": true")
+            assert put_images(fence, "w", request(project, "\"generation\":\"nope\""), true).status == 400
+        }
+    }
+}
+
+test "a save never hides experimental settings inherited from a lower file" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("images")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(std.r#test.TempDir.path(temp))?
+        let global = std.path.join(base, "global")
+        let project = std.path.join(base, "project")
+        std.sys.Fs.make_dir_all(global)?
+        std.sys.Fs.make_dir_all(project)?
+        let lower = std.path.join(global, "opencode.json")
+        let shared = std.path.join(global, "opencode.jsonc")
+        std.sys.write_text(lower, "{ \"experimental\": { \"subagent_depth\": 1 } }")?
+        std.sys.write_text(shared, "{ \"shell\": \"keep\" }")?
+        let head = "{\"type\":\"directory\",\"path\":${std.json.encode(global)}}"
+        let config = "[$head,${entry(lower, "{\"subagent_depth\":1}")},{\"type\":\"document\",\"path\":${std.json.encode(shared)},\"info\":{}}]"
+        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
+        defer std.sync.Shared.release_mutex(move fence)
+        provide { Catalog(project, config) } {
+            assert read_images("w", project, true)?.encode().contains("\"blockedBy\":{")
+            let refused = put_images(fence, "w", request(project, "\"generation\":false"), true)
+            assert refused.status == 409 && refused.body.encode().contains("hide inherited experimental")
+            assert std.sys.Fs.read_text(shared)? == "{ \"shell\": \"keep\" }"
+        }
+    }
+}

@@ -54,31 +54,28 @@ priv fn queue_key(id: str, directory: str, project: bool) -> str {
     "$id\nproject\n${std.text.lower(d[..end].clone())}"
 }
 
-priv fn file_fail(e: cn.server.subagent_depth.document.DocError) -> cn.server.subagent_depth.Fail {
+pub fn file_fail(e: cn.server.subagent_depth.document.DocError) -> cn.server.subagent_depth.Fail {
     cn.server.subagent_depth.mapped(e)
 }
 
 priv fn write_scope(snapshot: Snapshot, project: bool,
-    change: (cn.server.subagent_depth.document.Document) -> Result<str, cn.server.subagent_depth.document.DocError>)
+    change: (cn.server.subagent_depth.document.Document, Snapshot) -> Result<str, cn.server.subagent_depth.Fail>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } fails { cn.server.subagent_depth.Fail } {
     let io: Option<str> = .None
     for target in snapshot.targets {
         if target.project == project { io = .Some(target.io.clone()) }
     }
     let .Some(path) = io else { fail refuse(503, "OpenCode configuration scope is unavailable") }
-    try {
-        let document = cn.server.subagent_depth.fs.load(path)?
-        let text = match change(document) { .Ok(found) => found, .Err(e) => fail move e }
-        cn.server.subagent_depth.fs.replace(document, text)?
-    } catch {
-        e => fail file_fail(e)
-    }
+    let document = try { cn.server.subagent_depth.fs.load(path)? } catch { e => fail file_fail(e) }
+    let text = match change(document, snapshot) { .Ok(found) => found.clone(), .Err(e) => fail e.clone() }
+    try { cn.server.subagent_depth.fs.replace(document, text)? } catch { e => fail file_fail(e) }
 }
 
 /// `editConfigDocument`: the per-file queue, ownership and layers read again, then the
 /// worktree-deletion fence admits the write or refuses it at once.
 pub fn edit_config(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, directory: str,
-    project: bool, change: (cn.server.subagent_depth.document.Document) -> Result<str, cn.server.subagent_depth.document.DocError>)
+    project: bool,
+    change: (cn.server.subagent_depth.document.Document, Snapshot) -> Result<str, cn.server.subagent_depth.Fail>)
     needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
     let key = queue_key(id, directory, project)
