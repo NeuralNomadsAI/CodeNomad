@@ -1,0 +1,10 @@
+/// The card inside the Settings window.
+namespace cn.app.settings.memory
+
+test "the card is under General and takes the answer to its own read" {
+    let r = cn.app.testing.Rig.new(1000.0, 800.0)
+    r.settings(.General)
+    let id = r.app.own.settings.pages.memory.seq
+    r.tell(0, .Settings { msg: .Page { msg: .Memory { msg: .Read { id, enabled: .Some(true), entries: [], error: .None } } } })
+    assert r.app.own.settings.pages.memory.enabled == .Some(true)
+}

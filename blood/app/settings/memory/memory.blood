@@ -1,0 +1,184 @@
+/// The Memory card of Settings > General: the preference and what the agent remembers about the user.
+namespace cn.app.settings.memory
+
+pub struct State {
+    pub enabled: Option<bool> = .None
+    pub saving: bool = false
+    pub entries: Vec<cn.client.settings.memory.Entry> = []
+    pub loading: bool = false
+    /// A message key.
+    pub error: Option<str> = .None
+    /// The entry waiting for the user to confirm forgetting it.
+    pub forget: Option<str> = .None
+    pub seq: u64 = 0
+}
+
+pub enum Msg {
+    Read { id: u64, enabled: Option<bool>, entries: Vec<cn.client.settings.memory.Entry>, error: Option<str> }
+    Toggle
+    Saved { enabled: Option<bool> }
+    Forget { id: str }
+    Confirm { accept: bool }
+    Forgotten { error: Option<str> }
+    Retry
+}
+
+pub enum Job {
+    Read { id: u64 }
+    Save { on: bool }
+    Forget { id: str, revision: str }
+}
+
+priv fn read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.seq += 1
+    s.loading = true
+    fx.run(.Read { id: s.seq })
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        // An answer to an older read changes nothing.
+        .Read { id, enabled, entries, error } => if id == s.seq {
+            s.loading = false
+            s.enabled = enabled
+            s.entries = entries
+            if error is .Some(_) { s.error = error }
+        }
+        .Toggle => if !s.saving && s.enabled is .Some(on) {
+            s.saving = true
+            s.error = .None
+            fx.run(.Save { on: !on })
+        }
+        .Saved { enabled } => {
+            s.saving = false
+            if enabled is .None { s.error = .Some("settings.memory.error.unavailable") }
+            read(mut s, mut fx)
+        }
+        .Forget { id } => {
+            s.forget = .Some(id)
+            fx.popup("forget", .Dialog)
+        }
+        .Confirm { accept } => {
+            fx.act(.ClosePopup)
+            let asked = std.mem.take(mut s.forget)
+            if accept && asked is .Some(id) {
+                for i in 0..s.entries.len() {
+                    if s.entries[i].id == id {
+                        s.error = .None
+                        fx.run(.Forget { id: id.clone(), revision: s.entries[i].revision.clone() })
+                    }
+                }
+            }
+        }
+        .Forgotten { error } => {
+            s.error = error
+            read(mut s, mut fx)
+        }
+        .Retry => {
+            s.error = .None
+            read(mut s, mut fx)
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.error = .None
+            s.saving = false
+            read(mut s, mut fx)
+        }
+        _ => ()
+    }
+}
+
+priv fn kind_key(kind: cn.client.settings.memory.Kind) -> str { "settings.memory.type.${kind.key()}" }
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    cn.app.settings.card(mut v, t, "memory", t.tr("settings.memory.title")) { mut v =>
+        cn.app.settings.note(mut v, t, "info", t.tr("settings.memory.info"))
+        cn.app.settings.switch(mut v, t, "enabled", t.tr("settings.memory.title"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
+        if s.error is .Some(key) {
+            cn.app.settings.problem(mut v, t, "error", t.tr(key))
+            cn.app.settings.button(mut v, t, "retry", t.tr("settings.memory.retry"), .Plain, !s.loading, .Retry)
+        }
+        if s.enabled != .Some(true) { return }
+        let count = t.tr("settings.memory.count").to_owned()
+            .replace("{count}", "${s.entries.len()}")
+            .replace("{limit}", "${cn.client.settings.memory.Scope.Global.limit()}")
+        cn.app.settings.heading(mut v, t, "scope", "${t.tr("settings.memory.global")} \u{b7} $count")
+        if s.loading && s.entries.is_empty() {
+            cn.app.settings.note(mut v, t, "loading", t.tr("settings.memory.loading"))
+        } else if s.entries.is_empty() {
+            cn.app.settings.note(mut v, t, "empty", t.tr("settings.memory.empty"))
+        }
+        for i in 0..s.entries.len() {
+            let e: view cn.client.settings.memory.Entry = s.entries[i]
+            v.col("entry-$i", ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    cn.app.settings.line(mut v, t, "title", e.title.clone())
+                    cn.app.settings.button(mut v, t, "forget", t.tr("settings.memory.forget"), .Plain, true, .Forget { id: e.id.clone() })
+                }
+                cn.app.settings.note(mut v, t, "kind", t.tr(kind_key(e.kind)))
+                cn.app.settings.note(mut v, t, "text", e.text.clone())
+                if e.flagged { cn.app.settings.problem(mut v, t, "flagged", t.tr("settings.memory.warning")) }
+            }
+        }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name != "forget" { return }
+    let .Some(id) = s.forget else { return }
+    let title: str = ""
+    for i in 0..s.entries.len() {
+        if s.entries[i].id == id { title = s.entries[i].title.clone() }
+    }
+    v.col("forget", ui.Box { w: .Fixed(360.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        cn.app.settings.line(mut v, t, "question", t.tr("settings.memory.forgetConfirm").to_owned().replace("{title}", title))
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.settings.button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, true, .Confirm { accept: false })
+            cn.app.settings.button(mut v, t, "confirm", t.tr("settings.memory.forget"), .Danger, true, .Confirm { accept: true })
+        }
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Read { id } => {
+            let enabled: Option<bool> = try cn.client.settings.memory.enabled(b)
+            let entries: Vec<cn.client.settings.memory.Entry> = []
+            let error: Option<str> = if enabled is .None { .Some("settings.memory.error.unavailable") } else { .None }
+            if enabled == .Some(true) {
+                try {
+                    let listing = cn.client.settings.memory.list(b, .Global, .None)?
+                    let cn.client.settings.memory.Listing { entries: found, .. } = move listing
+                    entries = found
+                } catch {
+                    cn.client.settings.memory.Refused { label } => error = .Some(label.clone())
+                    _ => error = .Some("settings.memory.error.unavailable")
+                }
+            }
+            tell(.Read { id, enabled, entries, error })
+        }
+        .Save { on } => {
+            let enabled: Option<bool> = try cn.client.settings.memory.set_enabled(b, on)
+            tell(.Saved { enabled })
+        }
+        .Forget { id, revision } => {
+            let input = std.json.object()
+            input.push("action", .Str { value: "delete" })
+            input.push("id", .Str { value: id })
+            input.push("revision", .Str { value: revision })
+            try {
+                let _ = cn.client.settings.memory.operation(b, .Global, .None, input.finish())?
+                tell(.Forgotten { error: .None })
+            } catch {
+                cn.client.settings.memory.Refused { label } => tell(.Forgotten { error: .Some(label.clone()) })
+                _ => tell(.Forgotten { error: .Some("settings.memory.error.unavailable") })
+            }
+        }
+    }
+}

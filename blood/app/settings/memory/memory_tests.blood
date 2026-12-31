@@ -1,0 +1,37 @@
+namespace cn.app.settings.memory.page_tests
+
+priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online } }
+
+priv fn send(mut s: cn.app.settings.memory.State, move msg: cn.app.settings.memory.Msg) -> Vec<cn.app.settings.memory.Job> {
+    let fx = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>()
+    cn.app.settings.memory.update(mut s, cx(), move msg, mut fx)
+    std.mem.take(mut fx.jobs)
+}
+
+priv fn entry() -> cn.client.settings.memory.Entry {
+    cn.client.settings.memory.Entry {
+        id: "e1", title: "Editor", kind: .Preference, text: "Uses Helix", created: "2026-01-01T00:00:00Z",
+        updated: "2026-01-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
+    }
+}
+
+test "an entry is forgotten only once confirmed, with the revision that was shown" {
+    let s = cn.app.settings.memory.State {}
+    let jobs = send(mut s, .Retry)
+    let id = if jobs[0] is .Read { id } { id } else { 0 }
+    let _ = send(mut s, .Read { id, enabled: .Some(true), entries: [entry()], error: .None })
+    assert send(mut s, .Forget { id: "e1" }).is_empty()
+    assert send(mut s, .Confirm { accept: false }).is_empty()
+    assert send(mut s, .Confirm { accept: true }).is_empty()
+    let _ = send(mut s, .Forget { id: "e1" })
+    let done = send(mut s, .Confirm { accept: true })
+    assert done.len() == 1 && done[0] is .Forget { revision, .. } && revision == "a".repeat(64)
+}
+
+test "an older read does not replace a newer one" {
+    let s = cn.app.settings.memory.State {}
+    let _ = send(mut s, .Retry)
+    let _ = send(mut s, .Retry)
+    let _ = send(mut s, .Read { id: 1, enabled: .Some(true), entries: [entry()], error: .None })
+    assert s.enabled is .None && s.entries.is_empty()
+}
