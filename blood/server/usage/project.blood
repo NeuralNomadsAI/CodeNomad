@@ -1,0 +1,101 @@
+// The OpenCode project behind `scope=project`: always the workspace root Location (never a caller's `projectID`),
+// ordinary folders included; unknown, empty or `global` scopes are refused without falling back.
+namespace cn.server.usage
+
+pub struct Resolved {
+    pub id: str
+    pub directory: str
+    pub canonical: str
+    /// The project's directory and canonical, when they are shared Git checkouts rather than the folder.
+    pub shared: Option<(str, str)>
+}
+
+priv fn valid_project_id(value: str) -> bool {
+    if value.is_empty() || value != value.trim() || char_count(value) > MAX_ID_CHARS { return false }
+    for c in value.chars() {
+        let u: u32 = c
+        if u < 32 || (u >= 127 && u < 160) { return false }
+    }
+    true
+}
+
+priv fn failed(status: u64, error: str) -> Refusal { refusal(status, error) }
+
+/// `path` is `root` or below it.
+priv fn within(path: str, root: str) -> bool {
+    path == root || (path.starts_with(root) && (path[root.len()..].starts_with("/") || path[root.len()..].starts_with("\\")))
+}
+
+pub fn resolve_project(id: str, opened: Opened, endpoint: Endpoint) -> Resolved needs { Host } fails { Refusal } {
+    let unavailable = failed(503, "Project statistics unavailable")
+    let requested = text_of(opened.location, "directory")
+    if requested.is_empty() { fail unavailable }
+    let directory = ""
+    let canonical = ""
+    let expected = ""
+    match Host.owns(id, requested) {
+        .Root { directory: dir, path } => {
+            directory = dir.clone()
+            canonical = path.clone()
+        },
+        .Linked { directory: dir, path, project } => {
+            directory = dir.clone()
+            canonical = path.clone()
+            expected = project.clone()
+        },
+        .Foreign => fail failed(403, "Location does not belong to workspace"),
+        .Unavailable => fail unavailable,
+    }
+
+    let path = "/api/location?location%5Bdirectory%5D="
+    std.url.encode_component(mut path, directory)
+    let unreachable = failed(503, "Project statistics location unavailable")
+    let invalid = failed(502, "Invalid project statistics location response")
+    let bytes = match move Host.get(endpoint.key, path, MAX_LOCATION_BYTES) {
+        .Failed => fail unreachable,
+        .TooLarge => fail failed(502, "Invalid service usage response"),
+        .Answer { status, body } => if status >= 200 && status < 300 { body } else { fail unreachable },
+    }
+    let body = try { std.json.Value.parse_bytes(bytes)? } catch { std.json.Bad { .. } => fail invalid }
+    if !body.is_object() { fail invalid }
+    if body.get_view("workspaceID") is .Some(w) && !w.is_null() { fail invalid }
+    let returned = text_of(body, "directory")
+    let .Some(project) = body.get_view("project") else { fail invalid }
+    let project_dir = text_of(project, "directory")
+    let project_canon = text_of(project, "canonical")
+    if returned.is_empty() || project_dir.is_empty() || project_canon.is_empty() { fail invalid }
+
+    if Host.canonical(id, returned) != .Some(canonical.clone()) {
+        fail failed(502, "Project statistics location directory mismatch")
+    }
+    let mismatch = failed(502, "Project statistics location project mismatch")
+    let .Some(dir) = Host.canonical(id, project_dir) else { fail mismatch }
+    let .Some(canon) = Host.canonical(id, project_canon) else { fail mismatch }
+    let shared: Option<(str, str)> = .None
+    if dir != canonical || canon != canonical {
+        if !within(canonical, dir) || !Host.shares_git(canonical, dir) || !Host.shares_git(canonical, canon) {
+            fail mismatch
+        }
+        shared = .Some((dir.clone(), canon.clone()))
+    }
+
+    let found = text_of(project, "id")
+    if !valid_project_id(found) { fail failed(502, "Project statistics project identity unavailable") }
+    if !expected.is_empty() && found != expected { fail failed(403, "Location does not belong to workspace") }
+    if found == "global" {
+        fail Refusal {
+            status: 403,
+            error: "Project statistics are not available for shared global scope",
+            code: "global_scope_not_allowed",
+        }
+    }
+    Resolved { id: move found, directory: move directory, canonical: move canonical, shared: move shared }
+}
+
+pub fn revalidate_project(id: str, found: Resolved) needs { Host } fails { Refusal } {
+    let foreign = failed(403, "Location does not belong to workspace")
+    if !Host.owns_still(id, found.directory) { fail foreign }
+    if found.shared is .Some(paths) {
+        if !Host.shares_git(found.canonical, paths.0) || !Host.shares_git(found.canonical, paths.1) { fail foreign }
+    }
+}

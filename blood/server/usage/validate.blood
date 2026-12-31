@@ -1,0 +1,188 @@
+namespace cn.server.usage
+
+pub const MAX_TEXT_CHARS: u64 = 256
+pub const MAX_CACHE_MODELS: u64 = 256
+pub const MAX_LIVE_MODELS: u64 = 2000
+pub const MAX_LIVE_TOOLS: u64 = 2000
+pub const MAX_CACHE_ACTIVITY_DAYS: u64 = 366
+/// A 366-day `[from, to)` window starting late in the day and crossing DST can touch 368 local dates.
+pub const MAX_LIVE_ACTIVITY_DAYS: u64 = 368
+
+@derive(Copy, Eq, Show)
+pub enum Invalid {
+    Shape
+    TooLarge
+}
+
+pub struct Limits {
+    pub activity_days: u64
+    pub models: u64
+    pub tools: u64
+}
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value fails { Invalid } {
+    let .Some(found) = v.get_view(key) else { fail Invalid.Shape }
+    found.to_owned()
+}
+
+priv fn count(v: std.json.Value, key: str) -> std.json.Value fails { Invalid } {
+    let .Some(n) = member(v, key)?.as_u64() else { fail Invalid.Shape }
+    std.json.Value.from_u64(n)
+}
+
+priv fn cost(v: std.json.Value) -> std.json.Value fails { Invalid } {
+    let found = member(v, "cost")?
+    let .Some(n) = found.as_f64() else { fail Invalid.Shape }
+    if !std.f64.is_finite(n) || n < 0.0 { fail Invalid.Shape }
+    found
+}
+
+priv fn epoch_ms(v: std.json.Value, key: str) -> u64 fails { Invalid } {
+    let .Some(n) = member(v, key)?.as_f64() else { fail Invalid.Shape }
+    if !std.f64.is_finite(n) || std.f64.fract(n) != 0.0 || n < 0.0 || n > MAX_EPOCH_MS.to_f64() { fail Invalid.Shape }
+    n.to_u64()
+}
+
+priv fn text(v: std.json.Value, empty_allowed: bool) -> str fails { Invalid } {
+    let .Some(s) = v.as_str() else { fail Invalid.Shape }
+    if (!empty_allowed && s.is_empty()) || char_count(s) > MAX_TEXT_CHARS { fail Invalid.Shape }
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 32 || (u >= 127 && u < 160) { fail Invalid.Shape }
+    }
+    s
+}
+
+priv fn array(v: std.json.Value, key: str) -> Vec<std.json.Value> fails { Invalid } {
+    let found = member(v, key)?
+    let .List { items } = found else { fail Invalid.Shape }
+    let out: Vec<std.json.Value> = []
+    for i in 0..items.len() { out.push(std.buf.get(items, i).clone()) }
+    out
+}
+
+priv fn counts(mut out: std.json.ObjectBuilder, v: std.json.Value, keys: [str]) fails { Invalid } {
+    for key in keys { out.push(key, count(v, key)?) }
+}
+
+priv fn tokens(v: std.json.Value) -> std.json.Value fails { Invalid } {
+    let found = member(v, "tokens")?
+    let cache = member(found, "cache")?
+    let parts = std.json.object()
+    counts(mut parts, cache, ["read", "write"])?
+    let out = std.json.object()
+    counts(mut out, found, ["input", "output", "reasoning"])?
+    out.push("cache", std.json.ObjectBuilder.finish(move parts))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn totals(v: std.json.Value) -> std.json.Value fails { Invalid } {
+    let out = std.json.object()
+    counts(mut out, v, ["calls", "succeeded", "failed", "unfinished"])?
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn tools(v: std.json.Value, mode: ToolMode, max: u64) -> std.json.Value fails { Invalid } {
+    let found = member(v, "tools")?
+    let .Some(name) = member(found, "mode")?.as_str() else { fail Invalid.Shape }
+    if name != mode.name() { fail Invalid.Shape }
+    let out = std.json.object()
+    out.push("mode", std.json.Value.Str(move name))
+    if mode != ToolMode.None {
+        out.push("totals", totals(member(found, "totals")?)?)
+    }
+    if mode == ToolMode.Detail {
+        let rows = array(found, "usage")?
+        if rows.len() > max { fail Invalid.TooLarge }
+        let usage: Vec<std.json.Value> = []
+        for row in rows {
+            let item = std.json.object()
+            item.push("name", std.json.Value.Str(text(member(row, "name")?, false)?))
+            counts(mut item, row, ["calls", "succeeded", "failed", "unfinished"])?
+            if row.get_view("durationP50") is .Some(p50) && !p50.is_null() {
+                let .Some(d) = p50.as_f64() else { fail Invalid.Shape }
+                if !std.f64.is_finite(d) { fail Invalid.Shape }
+                item.push("durationP50", p50.clone())
+            }
+            usage.push(std.json.ObjectBuilder.finish(move item))
+        }
+        out.push("usage", list(move usage))
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// A JSON array of `items`.
+pub fn list(move items: Vec<std.json.Value>) -> std.json.Value {
+    match move items {
+        Vec { items: cells } => std.json.Value.List(move cells),
+    }
+}
+
+priv fn valid_date(day: str) -> bool {
+    if day.len() != 10 { return false }
+    for i in 0..10 {
+        let b = day.byte(i)
+        let ok = if i == 4 || i == 7 { b == '-' } else { b >= '0' && b <= '9' }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Validates a `SessionStats.Info` and drops unknown fields. With `range`, the returned one must match it.
+pub fn validate_stats(
+    s: std.json.Value,
+    range: Option<(u64, u64)>,
+    mode: ToolMode,
+    limits: Limits,
+) -> std.json.Value fails { Invalid } {
+    let bounds = member(s, "range")?
+    let from = epoch_ms(bounds, "from")?
+    let to = epoch_ms(bounds, "to")?
+    if to <= from || to - from > MAX_SPAN_DAYS * DAY { fail Invalid.Shape }
+    if range is .Some(expected) && (from != expected.0 || to != expected.1) { fail Invalid.Shape }
+    let tool_stats = tools(s, mode, limits.tools)?
+
+    let model_rows = array(s, "models")?
+    if model_rows.len() > limits.models { fail Invalid.TooLarge }
+    let models: Vec<std.json.Value> = []
+    for m in model_rows {
+        let model = member(m, "model")?
+        let id = std.json.object()
+        id.push("providerID", std.json.Value.Str(text(member(model, "providerID")?, true)?))
+        id.push("id", std.json.Value.Str(text(member(model, "id")?, true)?))
+        if model.get_view("variant") is .Some(variant) && !variant.is_null() {
+            id.push("variant", std.json.Value.Str(text(variant.clone(), true)?))
+        }
+        let row = std.json.object()
+        row.push("model", std.json.ObjectBuilder.finish(move id))
+        row.push("steps", count(m, "steps")?)
+        row.push("tokens", tokens(m)?)
+        row.push("cost", cost(m)?)
+        models.push(std.json.ObjectBuilder.finish(move row))
+    }
+
+    let activity_rows = array(s, "activity")?
+    if activity_rows.len() > limits.activity_days { fail Invalid.Shape }
+    let activity: Vec<std.json.Value> = []
+    for a in activity_rows {
+        let .Some(day) = member(a, "date")?.as_str() else { fail Invalid.Shape }
+        if !valid_date(day) { fail Invalid.Shape }
+        let row = std.json.object()
+        row.push("date", std.json.Value.Str(move day))
+        row.push("steps", count(a, "steps")?)
+        activity.push(std.json.ObjectBuilder.finish(move row))
+    }
+
+    let span = std.json.object()
+    span.push("from", std.json.Value.from_u64(from))
+    span.push("to", std.json.Value.from_u64(to))
+    let out = std.json.object()
+    out.push("range", std.json.ObjectBuilder.finish(move span))
+    out.push("tokens", tokens(s)?)
+    out.push("cost", cost(s)?)
+    out.push("tools", tool_stats)
+    out.push("models", list(move models))
+    out.push("activity", list(move activity))
+    counts(mut out, s, ["sessions", "subagents", "prompts", "steps", "activeDays", "streak"])?
+    std.json.ObjectBuilder.finish(move out)
+}

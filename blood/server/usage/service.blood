@@ -1,0 +1,408 @@
+// Settings › Stats (`GET /api/workspaces/{id}/service-usage`, `/owner` and `/cache`): bounded aggregate usage for
+// the OpenCode service, or with `scope=project` for the workspace root's OpenCode project, never cached.
+namespace cn.server.usage
+
+pub const MAX_STATS_BYTES: u64 = 8_388_608
+const MAX_CONFIG_BYTES: u64 = 2_097_152
+const MAX_LOCATION_BYTES: u64 = 131_072
+const MAX_ID_CHARS: u64 = 256
+const ADMITTED: u64 = 64
+
+/// The workspace record a read is bound to.
+pub struct Opened {
+    pub path: str
+    pub created: str
+    pub location: std.json.Value
+}
+
+/// One connection to the OpenCode service; `key` changes with each.
+pub struct Endpoint {
+    pub key: u64
+    pub password: std.Redacted<str>
+}
+
+pub enum Reply {
+    Answer { status: u64, body: Vec<u8> }
+    TooLarge
+    Failed
+}
+
+/// Whether a location belongs to a workspace: its root, or a linked worktree of `project`.
+pub enum Ownership {
+    Root { directory: str, path: str }
+    Linked { directory: str, path: str, project: str }
+    Foreign
+    Unavailable
+}
+
+/// What Stats reads need from the rest of the server.
+pub service Host {
+    fn principal_live() -> bool;
+    fn workspace(id: str) -> Option<Opened>;
+    fn acquire() -> Option<Endpoint>;
+    fn current(key: u64) -> bool;
+    /// An authenticated GET of `path`, bounded by `max` bytes and the read's deadline.
+    fn get(key: u64, path: str, max: u64) -> Reply;
+    fn owns(workspace: str, directory: str) -> Ownership;
+    fn owns_still(workspace: str, directory: str) -> bool;
+    fn shares_git(a: str, b: str) -> bool;
+    /// The canonical form of a path OpenCode reported, when the workspace admits it.
+    fn canonical(workspace: str, raw: str) -> Option<str>;
+    fn zone_valid(zone: str) -> bool;
+    fn new_key() -> str;
+    /// `state.yaml` › `ui.serviceUsage`.
+    fn saved() -> std.json.Value;
+    fn save(value: std.json.Value);
+}
+
+pub struct Admission {
+    pub order: u64
+    pub key: str
+}
+
+/// Per-connection keys and the latest admission of each owner and zone.
+pub struct Usage {
+    pub connection_of: u64 = 0
+    pub connection: str = ""
+    pub identity_of: u64 = 0
+    pub identity: str = ""
+    pub sequence: u64 = 0
+    pub retired: u64 = 0
+    pub admissions: Vec<Admission>
+}
+
+pub fn Usage.new() -> Usage { Usage { admissions: [] } }
+
+pub fn Usage.next_order(mut u: Usage) -> u64 {
+    u.sequence += 1
+    u.sequence
+}
+
+/// Whether this read is the newest of its owner and zone, remembering at most 64 of them.
+pub fn Usage.admit(mut u: Usage, key: str, order: u64) -> bool {
+    let at = u.admissions.len()
+    let previous: u64 = 0
+    for i in 0..u.admissions.len() {
+        if u.admissions[i].key == key {
+            at = i
+            previous = u.admissions[i].order
+        }
+    }
+    if order <= u.retired || order <= previous { return false }
+    if at < u.admissions.len() { let _ = u.admissions.remove(at) ?? Admission { order: 0, key: "" } }
+    u.admissions.push(Admission { order, key: key.clone() })
+    if u.admissions.len() > ADMITTED {
+        let oldest = u.admissions.remove(0) ?? Admission { order: 0, key: "" }
+        if oldest.order > u.retired { u.retired = oldest.order }
+    }
+    true
+}
+
+pub fn Usage.latest(u: Usage, key: str, order: u64) -> bool {
+    if order <= u.retired { return false }
+    for a in u.admissions {
+        if a.key == key && a.order == order { return true }
+    }
+    false
+}
+
+pub struct Answer {
+    pub status: u64
+    pub body: std.json.Value
+}
+
+pub fn refused(r: Refusal) -> Answer {
+    let out = std.json.object()
+    out.push("error", std.json.Value.Str(r.error.clone()))
+    if !r.code.is_empty() { out.push("code", std.json.Value.Str(r.code.clone())) }
+    Answer { status: r.status, body: std.json.ObjectBuilder.finish(move out) }
+}
+
+pub fn platform() -> str {
+    match std.os.target() {
+        .Windows => "win32",
+        .MacOs => "darwin",
+        _ => "linux",
+    }
+}
+
+priv fn digest(parts: Vec<std.json.Value>) -> str {
+    let text = list(parts.clone()).encode()
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text).view_of()))
+}
+
+priv fn auth(endpoint: Endpoint) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    out.push(std.json.Value.Str("basic"))
+    out.push(std.json.Value.Str("opencode"))
+    out.push(std.json.Value.Str(endpoint.password.expose().to_owned()))
+    list(move out)
+}
+
+/// Path style, host, opened folder and the channel's credentials, digested.
+pub fn owner_key(folder: str, endpoint: Endpoint) -> str {
+    let parts: Vec<std.json.Value> = []
+    parts.push(std.json.Value.Str(if std.os.target() is .Windows { "win32" } else { "posix" }))
+    parts.push(std.json.Value.Str("host:${platform()}"))
+    parts.push(std.json.Value.Str(folder.clone()))
+    parts.push(auth(endpoint))
+    digest(parts)
+}
+
+priv fn pair(first: str, second: str) -> str {
+    let parts: Vec<std.json.Value> = []
+    parts.push(std.json.Value.Str(first.clone()))
+    parts.push(std.json.Value.Str(second.clone()))
+    digest(parts)
+}
+
+priv fn connection_key(state: std.sync.Shared<std.sync.Mutex<Usage>>, endpoint: Endpoint) -> str needs { Host } {
+    let fresh = Host.new_key()
+    std.sync.Shared.with_mutex(state, { mut u =>
+        if u.connection_of != endpoint.key || u.connection.is_empty() {
+            u.connection_of = endpoint.key
+            u.connection = fresh.clone()
+        }
+        u.connection.clone()
+    })
+}
+
+priv fn known_identity(
+    state: std.sync.Shared<std.sync.Mutex<Usage>>,
+    endpoint: Endpoint,
+    folder: str,
+) -> Option<str> {
+    let root = std.sync.Shared.with_mutex(state, { mut u =>
+        if u.identity_of == endpoint.key { u.identity.clone() } else { "" }
+    })
+    if root.is_empty() { .None } else { .Some(pair(root, folder)) }
+}
+
+priv fn answer_json(reply: Reply) -> Option<std.json.Value> {
+    match reply {
+        .Answer { status, body } => if status != 200 {
+            .None
+        } else {
+            (try std.json.Value.parse_bytes(body)).ok()
+        },
+        _ => .None,
+    }
+}
+
+/// The daemon's discovery root for this channel, kept per connection, then the folder.
+priv fn identity(
+    state: std.sync.Shared<std.sync.Mutex<Usage>>,
+    endpoint: Endpoint,
+    folder: str,
+) -> Option<str> needs { Host } {
+    if known_identity(state, endpoint, folder) is .Some(known) { return .Some(known) }
+    let .Some(entries) = answer_json(Host.get(endpoint.key, "/api/config", MAX_CONFIG_BYTES)) else { return .None }
+    let root = ""
+    for i in 0..entries.len() {
+        if entries.at_view(i) is .Some(entry) && text_of(entry, "type") == "directory" {
+            root = text_of(entry, "path")
+            break
+        }
+    }
+    if !std.path.OsPath.from_str(root).is_absolute() || root.contains("\0") { return .None }
+    if std.os.target() is .Windows { root = std.text.lower(root.replace("/", "\\")) }
+    let parts: Vec<std.json.Value> = []
+    parts.push(std.json.Value.Str("host:${platform()}"))
+    parts.push(std.json.Value.Str(move root))
+    parts.push(auth(endpoint))
+    let value = digest(parts)
+    if !Host.current(endpoint.key) { return .None }
+    std.sync.Shared.with_mutex(state, { mut u =>
+        u.identity_of = endpoint.key
+        u.identity = value.clone()
+    })
+    known_identity(state, endpoint, folder)
+}
+
+priv fn gone() -> Refusal { refusal(404, "Workspace not found") }
+
+priv fn unavailable() -> Refusal { refusal(503, "Service usage unavailable") }
+
+/// The endpoint is current and the workspace record unchanged.
+priv fn still(id: str, opened: Opened, key: u64) needs { Host } fails { Refusal } {
+    if !Host.current(key) { fail unavailable() }
+    let .Some(now) = Host.workspace(id) else { fail gone() }
+    if now.created != opened.created || now.path != opened.path || now.location != opened.location {
+        fail refusal(403, "Workspace connection changed")
+    }
+}
+
+priv fn live() needs { Host } fails { Refusal } {
+    if !Host.principal_live() { fail refusal(401, "Unauthorized") }
+}
+
+priv fn open_unscoped(id: str) -> Option<(Opened, Endpoint)> needs { Host } {
+    let .Some(opened) = Host.workspace(id) else { return .None }
+    let .Some(endpoint) = Host.acquire() else { return .None }
+    let ok = try { still(id, opened, endpoint.key)? } catch { Refusal { .. } => return .None }
+    .Some((move opened, move endpoint))
+}
+
+priv fn set_text(mut out: std.json.ObjectBuilder, key: str, value: str) {
+    out.push(key, std.json.Value.Str(value.clone()))
+}
+
+/// `GET .../service-usage/owner`.
+pub fn owner(state: std.sync.Shared<std.sync.Mutex<Usage>>, id: str) -> Answer needs { Host } {
+    let .Some(context) = open_unscoped(id) else {
+        return refused(refusal(503, "Stats display owner unavailable"))
+    }
+    let out = std.json.object()
+    set_text(mut out, "owner", owner_key(context.0.path, context.1))
+    set_text(mut out, "connection", connection_key(state, context.1))
+    if known_identity(state, context.1, context.0.path) is .Some(known) { set_text(mut out, "identity", known) }
+    Answer { status: 200, body: std.json.ObjectBuilder.finish(move out) }
+}
+
+/// `GET .../service-usage/cache`.
+pub fn cached(state: std.sync.Shared<std.sync.Mutex<Usage>>, id: str, raw: str) -> Answer needs { Host } {
+    let invalid = refusal(400, "Invalid Stats display cache query")
+    let query = fields(raw)
+    if !strict(query, ["timezone", "days"]) { return refused(invalid) }
+    let days: Option<u64> = .None
+    if single(query, "days") is .Some(text) {
+        let .Some(n) = integer(text, 0) else { return refused(invalid) }
+        if !is_period(n) { return refused(invalid) }
+        days = .Some(n)
+    }
+    let zone = single(query, "timezone") ?? ""
+    if char_count(zone) > 128 || !Host.zone_valid(zone) { return refused(invalid) }
+    let failed = refusal(503, "Stats display cache unavailable")
+    let .Some(context) = open_unscoped(id) else { return refused(failed) }
+    let .Some(known) = identity(state, context.1, context.0.path) else { return refused(failed) }
+    let ok = try { still(id, context.0, context.1.key)? } catch { Refusal { .. } => return refused(failed) }
+    let owner = owner_key(context.0.path, context.1)
+    let saved = Host.saved()
+    let found = get(saved, known, zone, days, owner)
+    let connection = connection_key(state, context.1)
+    let out = std.json.object()
+    out.push("days", std.json.Value.from_u64(found.0))
+    set_text(mut out, "owner", owner)
+    set_text(mut out, "identity", known)
+    set_text(mut out, "connection", connection)
+    if found.1 is .Some(snapshot) {
+        let full = std.json.object()
+        set_text(mut full, "scope", "service")
+        if snapshot.get_view("stats") is .Some(stats) { full.push("stats", stats.clone()) }
+        set_text(mut full, "owner", owner)
+        set_text(mut full, "identity", known)
+        set_text(mut full, "connection", connection)
+        out.push("snapshot", std.json.ObjectBuilder.finish(move full))
+    }
+    Answer { status: 200, body: std.json.ObjectBuilder.finish(move out) }
+}
+
+/// `GET .../service-usage`. The answer carries `Cache-Control: no-store`.
+pub fn read(state: std.sync.Shared<std.sync.Mutex<Usage>>, id: str, raw: str) -> Answer needs { Host } {
+    try { read_stats(state, id, raw)? } catch {
+        Refusal { status, error, code } => refused(Refusal { status, error: error.clone(), code: code.clone() })
+    }
+}
+
+priv fn read_stats(
+    state: std.sync.Shared<std.sync.Mutex<Usage>>,
+    id: str,
+    raw: str,
+) -> Answer needs { Host } fails { Refusal } {
+    live()?
+    let parsed = parse_read(raw)?
+    let order: u64 = if parsed.filtered { 0 } else { std.sync.Shared.with_mutex(state, { mut u => u.next_order() }) }
+    let .Some(opened) = Host.workspace(id) else { fail gone() }
+    let .Some(endpoint) = Host.acquire() else { fail unavailable() }
+    still(id, opened, endpoint.key)?
+
+    let owner = owner_key(opened.path, endpoint)
+    let from = parsed.from
+    if parsed.restore {
+        let span = period(Host.saved(), owner, parsed.zone) * DAY
+        if span > parsed.to { fail refusal(422, "Restored Stats range starts before the supported epoch") }
+        from = parsed.to - span
+    }
+
+    let days = (parsed.to - from) / DAY
+    let whole = (parsed.to - from) % DAY == 0
+    let admission = ""
+    if order > 0 {
+        let parts: Vec<std.json.Value> = []
+        parts.push(std.json.Value.Str(owner.clone()))
+        parts.push(std.json.Value.Str(parsed.zone.clone()))
+        admission = list(move parts).encode()
+        let admitted = std.sync.Shared.with_mutex(state, { mut u => u.admit(admission, order) })
+        if admitted && whole {
+            if select(Host.saved(), owner, parsed.zone, days) is .Some(next) { Host.save(next) }
+        }
+    }
+
+    let project: Option<Resolved> = if parsed.project {
+        .Some(resolve_project(id, opened, endpoint)?)
+    } else {
+        .None
+    }
+
+    let path = "/api/experimental/session/stats?from="
+    path.push_u64(from)
+    path.push("&to=")
+    path.push_u64(parsed.to)
+    path.push("&timezone=")
+    std.url.encode_component(mut path, parsed.zone)
+    path.push("&tools=")
+    path.push(parsed.tools.name())
+    if project is .Some(found) {
+        path.push("&project=")
+        std.url.encode_component(mut path, found.id)
+    }
+    let invalid = refusal(502, "Invalid service usage response")
+    let too_large = Refusal { status: 413, error: "Service usage exceeds size limit", code: "too_large" }
+    let bytes = match move Host.get(endpoint.key, path, MAX_STATS_BYTES) {
+        .Failed => fail unavailable(),
+        .TooLarge => fail too_large,
+        .Answer { status, body } => match status {
+            200 => body,
+            413 => fail too_large,
+            404 | 405 | 501 => fail Refusal {
+                status: 501,
+                error: "Service usage is not supported by this OpenCode runtime",
+                code: "unsupported",
+            },
+            _ => fail unavailable(),
+        },
+    }
+    let body = try { std.json.Value.parse_bytes(bytes)? } catch { std.json.Bad { .. } => fail invalid }
+    let .Some(data) = body.get_view("data") else { fail invalid }
+    let limits = Limits { activity_days: MAX_LIVE_ACTIVITY_DAYS, models: MAX_LIVE_MODELS, tools: MAX_LIVE_TOOLS }
+    let stats = try {
+        validate_stats(data.clone(), .Some((from, parsed.to)), parsed.tools, limits)?
+    } catch {
+        Invalid.TooLarge => fail too_large,
+        Invalid.Shape => fail invalid,
+    }
+
+    // Revalidate after the I/O: principal, endpoint, workspace record and root project ownership.
+    live()?
+    still(id, opened, endpoint.key)?
+    if project is .Some(found) { revalidate_project(id, found)? }
+
+    let out = std.json.object()
+    set_text(mut out, "scope", if parsed.project { "project" } else { "service" })
+    out.push("stats", stats)
+    set_text(mut out, "owner", owner)
+    set_text(mut out, "connection", connection_key(state, endpoint))
+    if project is .Some(found) { set_text(mut out, "projectId", found.id) }
+    if known_identity(state, endpoint, opened.path) is .Some(known) { set_text(mut out, "identity", known) }
+    let snapshot = std.json.ObjectBuilder.finish(move out)
+
+    // Only the newest unfiltered read of its owner and zone is kept for display.
+    let keep = order > 0 && whole && std.sync.Shared.with_mutex(state, { mut u => u.latest(admission, order) })
+    if keep && identity(state, endpoint, opened.path) is .Some(known) {
+        let current = try { still(id, opened, endpoint.key)? } catch { Refusal { .. } => return Answer { status: 200, body: move snapshot } }
+        if std.sync.Shared.with_mutex(state, { mut u => u.latest(admission, order) }) {
+            if put(Host.saved(), known, parsed.zone, days, snapshot) is .Some(next) { Host.save(next) }
+        }
+    }
+    Answer { status: 200, body: move snapshot }
+}

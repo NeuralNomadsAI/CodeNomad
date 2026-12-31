@@ -1,0 +1,259 @@
+namespace cn.server.usage
+
+const TO: u64 = 1_800_000_000_000
+const FOLDER: str = "/work/usage"
+
+/// What the fake server holds and saw.
+priv struct World {
+    project: str = "proj_alpha"
+    stats_status: u64 = 200
+    stats: str = ""
+    live: bool = true
+    closes_on_stats: bool = false
+    closed: bool = false
+    locations: u64 = 0
+    reads: u64 = 0
+    query: str = ""
+    saved: str = "null"
+}
+
+priv layer Fake(move cell: std.sync.Shared<std.sync.Mutex<World>>): Host {
+    fn principal_live() -> bool { std.sync.Shared.with_mutex(cell, { mut w => w.live }) }
+    fn workspace(id: str) -> Option<Opened> {
+        if id != "w" || std.sync.Shared.with_mutex(cell, { mut w => w.closed }) { return .None }
+        let location = std.json.object()
+        location.push("directory", std.json.Value.Str(FOLDER.clone()))
+        .Some(Opened { path: FOLDER.clone(), created: "2026-12-21", location: std.json.ObjectBuilder.finish(move location) })
+    }
+    fn acquire() -> Option<Endpoint> {
+        .Some(Endpoint { key: 1, password: std.Redacted.new("secret-password") })
+    }
+    fn current(key: u64) -> bool { key == 1 }
+    fn get(key: u64, path: str, max: u64) -> Reply {
+        std.sync.Shared.with_mutex(cell, { mut w =>
+            let body = ""
+            let status: u64 = 200
+            if path == "/api/config" {
+                body = "[{\"type\":\"directory\",\"path\":\"${std.os.target() is .Windows}\"}]"
+                body = if std.os.target() is .Windows {
+                    "[{\"type\":\"directory\",\"path\":\"C:/opencode\"}]"
+                } else {
+                    "[{\"type\":\"directory\",\"path\":\"/opencode\"}]"
+                }
+            } else if path.starts_with("/api/location?") {
+                w.locations += 1
+                body = "{\"directory\":\"$FOLDER\",\"project\":{\"id\":\"${w.project}\",\"directory\":\"$FOLDER\",\"canonical\":\"$FOLDER\"}}"
+            } else {
+                w.reads += 1
+                w.query = path.clone()
+                if w.closes_on_stats { w.closed = true }
+                status = w.stats_status
+                body = w.stats.clone()
+            }
+            Reply.Answer { status, body: std.bytes.of_str(body) }
+        })
+    }
+    fn owns(workspace: str, directory: str) -> Ownership {
+        .Root { directory: directory.clone(), path: directory.clone() }
+    }
+    fn owns_still(workspace: str, directory: str) -> bool { true }
+    fn shares_git(a: str, b: str) -> bool { false }
+    fn canonical(workspace: str, raw: str) -> Option<str> { .Some(raw.clone()) }
+    fn zone_valid(zone: str) -> bool { zone == "UTC" || zone == "Europe/Paris" }
+    fn new_key() -> str { "key" }
+    fn saved() -> std.json.Value {
+        std.sync.Shared.with_mutex(cell, { mut w => std.json.Value.parse(w.saved) ?? std.json.Value.Null })
+    }
+    fn save(value: std.json.Value) {
+        std.sync.Shared.with_mutex(cell, { mut w => w.saved = value.encode() })
+    }
+}
+
+priv fn stats(from: u64, tools: str) -> str {
+    let tokens = "{\"input\":10,\"output\":5,\"reasoning\":0,\"cache\":{\"read\":1,\"write\":2},\"extra\":1}"
+    let model = "{\"model\":{\"providerID\":\"anthropic\",\"id\":\"claude\"},\"steps\":4,\"tokens\":$tokens,\"cost\":0.25}"
+    "{\"data\":{\"range\":{\"from\":$from,\"to\":$TO},\"sessions\":2,\"subagents\":1,\"prompts\":3,\"steps\":4,\"tokens\":$tokens,\"cost\":0.25,\"tools\":$tools,\"activeDays\":1,\"streak\":1,\"models\":[$model],\"activity\":[{\"date\":\"2026-12-21\",\"steps\":4}],\"projects\":[]}}"
+}
+
+priv fn week() -> u64 { TO - 7 * DAY }
+
+priv fn member_text(v: std.json.Value, path: str) -> str {
+    let found = v.clone()
+    for key in path.split(".") {
+        let .Some(next) = found.get_view(key) else { return "" }
+        let owned = next.to_owned()
+        found = owned
+    }
+    found.encode()
+}
+
+priv fn query(extra: str) -> str {
+    "from=${week()}&to=$TO&timezone=UTC$extra"
+}
+
+test "queries are strict and coerced" {
+    let q = fields("from=0x10&to=+20&timezone=Europe%2FParis")
+    assert strict(q, ["from", "to", "timezone"])
+    assert single(q, "from") == .Some("0x10")
+    assert single(q, "to") == .Some(" 20")
+    assert single(q, "timezone") == .Some("Europe/Paris")
+    assert !strict(fields("from=1&from=2"), ["from"])
+    assert !strict(fields("other=1"), ["from"])
+    assert integer("0x10", 0) == .Some(16)
+    assert integer(" 20", 0) == .Some(20)
+    assert integer("1.5", 0) == .None
+    assert integer("", 1) == .None
+}
+
+test "a saved snapshot keeps the schema's fields and spans its period" {
+    let world = std.sync.Shared.new_mutex(World {})
+    defer std.sync.Shared.release_mutex(move world)
+    provide { Fake(world.share()) } {
+        let body = std.json.Value.parse(stats(week(), "{\"mode\":\"none\"}"))?
+        let .Some(data) = body.get_view("data") else { fail std.Malformed { at: 0 } }
+        let raw = std.json.object()
+        raw.push("scope", std.json.Value.Str("service"))
+        raw.push("stats", data.to_owned())
+        raw.push("owner", std.json.Value.Str("x"))
+        let read = std.json.ObjectBuilder.finish(move raw)
+        let identity = "a".repeat(64)
+        let kept = put(std.json.Value.Null, identity, "UTC", 7, read, )
+        assert kept.is_some()
+        assert put(std.json.Value.Null, identity, "UTC", 30, read).is_none()
+        let saved = kept ?? std.json.Value.Null
+        assert !saved.encode().contains("extra")
+        assert !saved.encode().contains("projects")
+        assert !saved.encode().contains("\"owner\"")
+        assert get(saved, identity, "UTC", .Some(7), "o").1.is_some()
+    }
+    for broken in [
+        stats(week(), "{\"mode\":\"all\"}"),
+        stats(week(), "{\"mode\":\"summary\",\"totals\":{\"calls\":0,\"succeeded\":0,\"failed\":0,\"unfinished\":0}}"),
+        stats(week(), "{\"mode\":\"none\"}").replace("\"sessions\":2", "\"sessions\":1.5"),
+        stats(week(), "{\"mode\":\"none\"}").replace("\"cost\":0.25", "\"cost\":-1"),
+        stats(week(), "{\"mode\":\"none\"}").replace("2026-12-21", "2026-1-21"),
+    ] {
+        let body = std.json.Value.parse(broken)?
+        let .Some(data) = body.get_view("data") else { fail std.Malformed { at: 0 } }
+        let limits = Limits { activity_days: 366, models: 256, tools: 0 }
+        assert (try validate_stats(data.to_owned(), .None, ToolMode.None, limits)).is_err()
+    }
+}
+
+test "project reads resolve the root project and never take the caller's" {
+    let world = std.sync.Shared.new_mutex(World { project: "dir_hash_123", stats: stats(week(), "{\"mode\":\"detail\",\"totals\":{\"calls\":3,\"succeeded\":2,\"failed\":1,\"unfinished\":0},\"usage\":[{\"name\":\"read\",\"calls\":2,\"succeeded\":2,\"failed\":0,\"unfinished\":0,\"durationP50\":12.5}]}") })
+    defer std.sync.Shared.release_mutex(move world)
+    let state = std.sync.Shared.new_mutex(Usage.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Fake(world.share()) } {
+        for caller in [
+            "&project=other", "&scope=project&projectID=other", "&location%5Bproject_id%5D=other",
+            "&location[project][id]=other",
+        ] {
+            assert read(state, "w", query(caller)).status == 403
+        }
+        assert std.sync.Shared.with_mutex(world, { mut w => w.reads }) == 0
+        let answer = read(state, "w", query("&scope=project&tools=detail"))
+        assert answer.status == 200
+        assert member_text(answer.body, "projectId") == "\"dir_hash_123\""
+        assert member_text(answer.body, "stats.tools.totals.calls") == "3"
+    }
+    std.sync.Shared.with_mutex(world, { mut w =>
+        assert w.locations == 1
+        assert w.reads == 1
+        assert w.query.ends_with("&tools=detail&project=dir_hash_123")
+        // A filtered read never touches the display cache or the saved period.
+        assert w.saved == "null"
+    })
+}
+
+test "the shared global project is refused without falling back to the service" {
+    let world = std.sync.Shared.new_mutex(World { project: "global" })
+    defer std.sync.Shared.release_mutex(move world)
+    let state = std.sync.Shared.new_mutex(Usage.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Fake(world.share()) } {
+        let answer = read(state, "w", query("&scope=project"))
+        assert answer.status == 403
+        assert member_text(answer.body, "code") == "\"global_scope_not_allowed\""
+    }
+    std.sync.Shared.with_mutex(world, { mut w =>
+        assert w.locations == 1
+        assert w.reads == 0
+    })
+}
+
+test "zero tool totals differ from none, and too many tools are refused" {
+    let zero = "{\"mode\":\"summary\",\"totals\":{\"calls\":0,\"succeeded\":0,\"failed\":0,\"unfinished\":0}}"
+    let world = std.sync.Shared.new_mutex(World { stats: stats(week(), zero) })
+    defer std.sync.Shared.release_mutex(move world)
+    let state = std.sync.Shared.new_mutex(Usage.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Fake(world.share()) } {
+        let answer = read(state, "w", query("&scope=service&tools=summary"))
+        assert answer.status == 200
+        assert member_text(answer.body, "stats.tools.totals.calls") == "0"
+        assert member_text(answer.body, "projectId") == ""
+
+        let row = "{\"name\":\"t\",\"calls\":1,\"succeeded\":1,\"failed\":0,\"unfinished\":0}"
+        let rows = row.clone()
+        for _ in 0..MAX_LIVE_TOOLS {
+            rows.push(",")
+            rows.push(row)
+        }
+        let detail = "{\"mode\":\"detail\",\"totals\":{\"calls\":1,\"succeeded\":1,\"failed\":0,\"unfinished\":0},\"usage\":[$rows]}"
+        let many = stats(week(), detail)
+        std.sync.Shared.with_mutex(world, { mut w => w.stats = many.clone() })
+        let refused = read(state, "w", query("&scope=service&tools=detail"))
+        assert refused.status == 413
+        assert member_text(refused.body, "code") == "\"too_large\""
+    }
+}
+
+test "bad ranges, revoked callers, unsupported runtimes and closed workspaces" {
+    let world = std.sync.Shared.new_mutex(World { stats_status: 404 })
+    defer std.sync.Shared.release_mutex(move world)
+    let state = std.sync.Shared.new_mutex(Usage.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Fake(world.share()) } {
+        assert read(state, "w", "from=${TO - 366 * DAY - 1}&to=$TO&timezone=UTC").status == 400
+        assert read(state, "w", query("&restorePeriod=true&scope=project")).status == 400
+        std.sync.Shared.with_mutex(world, { mut w => w.live = false })
+        assert read(state, "w", query("")).status == 401
+        assert std.sync.Shared.with_mutex(world, { mut w => w.reads }) == 0
+        std.sync.Shared.with_mutex(world, { mut w => w.live = true })
+        let unsupported = read(state, "w", query(""))
+        assert unsupported.status == 501
+        assert member_text(unsupported.body, "code") == "\"unsupported\""
+        let fine = stats(week(), "{\"mode\":\"none\"}")
+        std.sync.Shared.with_mutex(world, { mut w =>
+            w.stats_status = 200
+            w.stats = fine.clone()
+            w.closes_on_stats = true
+        })
+        assert read(state, "w", query("")).status == 404
+    }
+}
+
+test "the newest unfiltered read is saved, restored and offered to the next display" {
+    let world = std.sync.Shared.new_mutex(World { stats: stats(week(), "{\"mode\":\"none\"}") })
+    defer std.sync.Shared.release_mutex(move world)
+    let state = std.sync.Shared.new_mutex(Usage.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Fake(world.share()) } {
+        assert read(state, "w", query("")).status == 200
+        // The chosen period is what a restore reads.
+        assert read(state, "w", "from=${TO - 30 * DAY}&to=$TO&timezone=UTC&restorePeriod=true").status == 200
+        let shown = cached(state, "w", "timezone=UTC")
+        assert shown.status == 200
+        assert member_text(shown.body, "days") == "7"
+        assert member_text(shown.body, "snapshot.stats.sessions") == "2"
+        assert member_text(shown.body, "snapshot.owner") == member_text(shown.body, "owner")
+        assert !shown.body.encode().contains("secret-password")
+        assert !owner(state, "w").body.encode().contains("secret-password")
+    }
+    std.sync.Shared.with_mutex(world, { mut w =>
+        assert w.query.starts_with("/api/experimental/session/stats?from=${week()}&")
+        assert !w.saved.contains("secret-password")
+    })
+}

@@ -1,0 +1,2 @@
+- Stats routes are not served: `cn.server.usage.Host` has no live layer yet (needs the HTTP core, workspaces, settings, OpenCode client and worktree ownership; its `get` also owns the 120 s deadline and the abort on a revoked caller or closed workspace).
+- The display cache is written before the answer returns, not by a background task; at most one per request, so the Rust cap of 32 pending writes is gone.

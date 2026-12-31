@@ -1,0 +1,182 @@
+namespace cn.server.usage
+
+pub const DAY: u64 = 86_400_000
+pub const MAX_SPAN_DAYS: u64 = 366
+pub const MAX_EPOCH_MS: u64 = 8_640_000_000_000_000
+
+@derive(Copy, Eq, Show)
+pub enum ToolMode {
+    None
+    Summary
+    Detail
+}
+
+pub fn ToolMode.name(mode: ToolMode) -> str {
+    match mode {
+        .None => "none",
+        .Summary => "summary",
+        .Detail => "detail",
+    }
+}
+
+pub struct ReadQuery {
+    pub from: u64
+    pub to: u64
+    pub zone: str
+    pub restore: bool
+    /// `scope=project`; the service otherwise.
+    pub project: bool
+    pub tools: ToolMode
+    /// An explicit `scope` or `tools`: such reads never touch the saved period or the display cache.
+    pub filtered: bool
+}
+
+/// The status, message and code a refused read answers.
+pub struct Refusal {
+    pub status: u64
+    pub error: str
+    pub code: str = ""
+}
+
+pub fn refusal(status: u64, error: str) -> Refusal {
+    Refusal { status, error: error.clone() }
+}
+
+priv fn decoded(text: str) -> str {
+    let spaced = text.replace("+", " ")
+    let out = ""
+    try { std.url.decode_component(spaced, mut out)? } catch {
+        std.Malformed { .. } => return spaced
+    }
+    if out.is_empty() { spaced } else { out }
+}
+
+/// Each key's values, decoded as Fastify parses the query.
+pub fn fields(raw: str) -> std.Map<str, Vec<str>> {
+    let out: std.Map<str, Vec<str>> = Map.new()
+    for segment in raw.split("&") {
+        if segment.is_empty() { continue }
+        let at = segment.find("=") ?? segment.len()
+        let head = ""
+        head.push(segment[..at])
+        let key = decoded(head)
+        let tail = ""
+        if at < segment.len() { tail.push(segment[at + 1..]) }
+        let value = decoded(tail)
+        let values: Vec<str> = out.get_cloned(key) ?? []
+        values.push(move value)
+        out.insert(move key, move values)
+    }
+    out
+}
+
+/// The query holds only `keys`, each at most once.
+pub fn strict(query: std.Map<str, Vec<str>>, keys: [str]) -> bool {
+    for key in query.keys_view() {
+        let known = false
+        for k in keys {
+            if k == key { known = true }
+        }
+        if !known { return false }
+        if query.get_view(key) is .Some(values) && values.len() > 1 { return false }
+    }
+    true
+}
+
+pub fn single(query: std.Map<str, Vec<str>>, key: str) -> Option<str> {
+    if query.get_view(key) is .Some(values) && values.len() > 0 { .Some(values[0].clone()) } else { .None }
+}
+
+/// An integer as JavaScript's `Number` reads it (decimal, `0x`, `0o`, `0b`, exponent), within `min..=MAX_EPOCH_MS`.
+pub fn integer(text: str, min: u64) -> Option<u64> {
+    let t = text.trim()
+    let radix: u64 = if t.starts_with("0x") || t.starts_with("0X") {
+        16
+    } else if t.starts_with("0o") || t.starts_with("0O") {
+        8
+    } else if t.starts_with("0b") || t.starts_with("0B") {
+        2
+    } else {
+        10
+    }
+    let n: u64 = 0
+    if radix == 10 {
+        let value = if t.is_empty() { 0.0 } else { std.num.parse_f64(t) ?? -1.0 }
+        if !std.f64.is_finite(value) || std.f64.fract(value) != 0.0 || value < 0.0 || value > MAX_EPOCH_MS.to_f64() {
+            return .None
+        }
+        n = value.to_u64()
+    } else {
+        if t.len() == 2 { return .None }
+        for i in 2..t.len() {
+            let c = t.byte(i)
+            let digit: u64 = if c >= '0' && c <= '9' {
+                (c - '0').to_u64()
+            } else if c >= 'a' && c <= 'f' {
+                (c - 'a').to_u64() + 10
+            } else if c >= 'A' && c <= 'F' {
+                (c - 'A').to_u64() + 10
+            } else {
+                16
+            }
+            if digit >= radix || n > MAX_EPOCH_MS { return .None }
+            n = n * radix + digit
+        }
+    }
+    if n >= min && n <= MAX_EPOCH_MS { .Some(n) } else { .None }
+}
+
+priv fn is_project_key(key: str) -> bool {
+    match key {
+        "project" | "projectID" | "projectId" | "project_id" => true,
+        _ => key.starts_with("location[project"),
+    }
+}
+
+priv fn bad() -> Refusal { refusal(400, "Invalid bounded service usage query") }
+
+/// The strict `service-usage` read query. `zone_valid` accepts what `Intl.DateTimeFormat` does.
+pub fn parse_read(raw: str) -> ReadQuery needs { Host } fails { Refusal } {
+    let query = fields(raw)
+    for key in query.keys_view() {
+        if is_project_key(key) { fail refusal(403, "Service usage does not accept a caller-supplied project") }
+    }
+    if !strict(query, ["from", "to", "timezone", "restorePeriod", "scope", "tools"]) { fail bad() }
+    let .Some(from) = integer(single(query, "from") ?? "x", 0) else { fail bad() }
+    let .Some(to) = integer(single(query, "to") ?? "x", 1) else { fail bad() }
+    let .Some(zone) = single(query, "timezone") else { fail bad() }
+    if char_count(zone) > 128 || !Host.zone_valid(zone) { fail bad() }
+    let restore = match single(query, "restorePeriod") {
+        .None => false,
+        .Some(v) => if v == "true" { true } else { fail bad() },
+    }
+    let scope = single(query, "scope")
+    let project = match scope {
+        .None => false,
+        .Some(v) => match v {
+            "service" => false,
+            "project" => true,
+            _ => fail bad(),
+        },
+    }
+    let wanted = single(query, "tools")
+    let tools = match wanted {
+        .None => ToolMode.None,
+        .Some(v) => match v {
+            "none" => ToolMode.None,
+            "summary" => ToolMode.Summary,
+            "detail" => ToolMode.Detail,
+            _ => fail bad(),
+        },
+    }
+    let filtered = scope.is_some() || wanted.is_some()
+    if filtered && restore { fail bad() }
+    if to <= from || to - from > MAX_SPAN_DAYS * DAY { fail bad() }
+    ReadQuery { from, to, zone, restore, project, tools, filtered }
+}
+
+pub fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}

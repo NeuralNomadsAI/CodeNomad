@@ -1,0 +1,208 @@
+// Eight validated service-wide `tools=none` snapshots and period choices, evicted oldest first, as
+// `state.yaml` › `ui.serviceUsage`. Filtered reads never reach it. Pure over the stored value.
+namespace cn.server.usage
+
+const LIMIT: u64 = 1_048_576
+const DEFAULT_DAYS: u64 = 30
+
+pub fn is_period(days: u64) -> bool {
+    days == 7 || days == 30 || days == 90 || days == 365
+}
+
+priv fn hex64(v: std.json.Value) -> bool {
+    let .Some(s) = v.as_str() else { return false }
+    if s.len() != 64 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+pub fn text_of(v: std.json.Value, key: str) -> str {
+    let .Some(found) = v.get_view(key) else { return "" }
+    found.as_str() ?? ""
+}
+
+priv fn number_of(v: std.json.Value, key: str) -> Option<u64> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    found.as_u64()
+}
+
+priv fn days_of(v: std.json.Value) -> Option<u64> {
+    let .Some(found) = v.get_view("days") else { return .None }
+    let .Some(n) = found.as_f64() else { return .None }
+    if std.f64.fract(n) != 0.0 || n < 0.0 || n > 365.0 || !is_period(n.to_u64()) { return .None }
+    .Some(n.to_u64())
+}
+
+/// The persisted snapshot's schema: unknown keys dropped, `None` when invalid.
+pub fn snapshot(v: std.json.Value) -> Option<std.json.Value> {
+    if text_of(v, "scope") != "service" { return .None }
+    if v.get_view("projectId") is .Some(p) && !p.is_null() { return .None }
+    let .Some(stats) = v.get_view("stats") else { return .None }
+    let limits = Limits { activity_days: MAX_CACHE_ACTIVITY_DAYS, models: MAX_CACHE_MODELS, tools: 0 }
+    let valid = try { validate_stats(stats.clone(), .None, ToolMode.None, limits)? } catch {
+        Invalid.Shape | Invalid.TooLarge => return .None
+    }
+    let out = std.json.object()
+    out.push("scope", std.json.Value.Str("service"))
+    out.push("stats", valid)
+    .Some(std.json.ObjectBuilder.finish(move out))
+}
+
+priv fn hex_text(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    if !hex64(found.clone()) { return .None }
+    found.as_str()
+}
+
+/// One saved read, when its range spans exactly its period.
+pub fn entry(v: std.json.Value) -> Option<std.json.Value> needs { Host } {
+    let .Some(identity) = hex_text(v, "identity") else { return .None }
+    let .Some(days) = days_of(v) else { return .None }
+    let zone = text_of(v, "timezone")
+    if char_count(zone) > 128 || !Host.zone_valid(zone) { return .None }
+    let .Some(raw) = v.get_view("snapshot") else { return .None }
+    let .Some(kept) = snapshot(raw.clone()) else { return .None }
+    let .Some(stats) = kept.get_view("stats") else { return .None }
+    let .Some(range) = stats.get_view("range") else { return .None }
+    let .Some(from) = number_of(range, "from") else { return .None }
+    let .Some(to) = number_of(range, "to") else { return .None }
+    if to - from != days * DAY { return .None }
+    let out = std.json.object()
+    out.push("identity", std.json.Value.Str(move identity))
+    out.push("days", std.json.Value.from_u64(days))
+    out.push("timezone", std.json.Value.Str(move zone))
+    out.push("snapshot", kept)
+    .Some(std.json.ObjectBuilder.finish(move out))
+}
+
+priv fn selection(v: std.json.Value) -> Option<std.json.Value> needs { Host } {
+    let .Some(owner) = hex_text(v, "owner") else { return .None }
+    let .Some(days) = days_of(v) else { return .None }
+    let zone = text_of(v, "timezone")
+    if char_count(zone) > 128 || !Host.zone_valid(zone) { return .None }
+    .Some(chosen(owner, zone, days))
+}
+
+priv fn chosen(owner: str, zone: str, days: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("owner", std.json.Value.Str(owner.clone()))
+    out.push("timezone", std.json.Value.Str(zone.clone()))
+    out.push("days", std.json.Value.from_u64(days))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn stored(saved: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(found) = saved.get_view(key) else { return out }
+    if found.len() > 8 { return out }
+    for i in 0..found.len() {
+        if found.at_view(i) is .Some(item) { out.push(item.to_owned()) }
+    }
+    out
+}
+
+priv fn entries(saved: std.json.Value) -> Vec<std.json.Value> needs { Host } {
+    let out: Vec<std.json.Value> = []
+    let .Some(version) = saved.get_view("version") else { return out }
+    if version.as_u64() != .Some(1) { return out }
+    let raw = stored(saved, "entries")
+    if list(raw.clone()).encode().len() > LIMIT { return out }
+    for item in raw {
+        if entry(item.clone()) is .Some(kept) { out.push(kept) }
+    }
+    out
+}
+
+/// The saved period choices; one bad row discards them all.
+priv fn selections(saved: std.json.Value) -> Vec<std.json.Value> needs { Host } {
+    let out: Vec<std.json.Value> = []
+    for item in stored(saved, "selections") {
+        let .Some(kept) = selection(item.clone()) else { return [] }
+        out.push(kept)
+    }
+    out
+}
+
+pub fn period(saved: std.json.Value, owner: str, zone: str) -> u64 needs { Host } {
+    for s in selections(saved) {
+        if text_of(s, "owner") == owner && text_of(s, "timezone") == zone { return days_of(s) ?? DEFAULT_DAYS }
+    }
+    DEFAULT_DAYS
+}
+
+priv fn document(move kept: Vec<std.json.Value>, move choices: Vec<std.json.Value>) -> std.json.Value {
+    let choices = list(move choices)
+    while kept.len() > 0 {
+        let size = list(kept.clone()).encode().len() + choices.encode().len()
+        if size + 26 <= LIMIT { break }
+        kept.truncate(kept.len() - 1)
+    }
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("entries", list(move kept))
+    out.push("selections", choices)
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// The value to store after choosing `days`, or `None` when nothing changes.
+pub fn select(saved: std.json.Value, owner: str, zone: str, days: u64) -> Option<std.json.Value> needs { Host } {
+    if !is_period(days) || !Host.zone_valid(zone) { return .None }
+    let previous = selections(saved)
+    if previous.len() > 0 {
+        let first = previous[0].clone()
+        if text_of(first, "owner") == owner && text_of(first, "timezone") == zone && days_of(first) == .Some(days) {
+            return .None
+        }
+    }
+    let choices: Vec<std.json.Value> = []
+    choices.push(chosen(owner, zone, days))
+    for p in previous {
+        if choices.len() < 8 && (text_of(p, "owner") != owner || text_of(p, "timezone") != zone) {
+            choices.push(p.clone())
+        }
+    }
+    .Some(document(entries(saved), move choices))
+}
+
+/// The period asked for (else the one chosen) and its saved snapshot.
+pub fn get(
+    saved: std.json.Value,
+    identity: str,
+    zone: str,
+    days: Option<u64>,
+    owner: str,
+) -> (u64, Option<std.json.Value>) needs { Host } {
+    let count = days ?? period(saved, owner, zone)
+    for e in entries(saved) {
+        if text_of(e, "identity") == identity && text_of(e, "timezone") == zone && days_of(e) == .Some(count) {
+            if e.get_view("snapshot") is .Some(found) { return (count, .Some(found.to_owned())) }
+        }
+    }
+    (count, .None)
+}
+
+/// The value to store with this read's snapshot first, or `None` when it does not fit the schema.
+pub fn put(
+    saved: std.json.Value,
+    identity: str,
+    zone: str,
+    days: u64,
+    read: std.json.Value,
+) -> Option<std.json.Value> needs { Host } {
+    let raw = std.json.object()
+    raw.push("identity", std.json.Value.Str(identity.clone()))
+    raw.push("days", std.json.Value.from_u64(days))
+    raw.push("timezone", std.json.Value.Str(zone.clone()))
+    raw.push("snapshot", read.clone())
+    let .Some(parsed) = entry(std.json.ObjectBuilder.finish(move raw)) else { return .None }
+    let kept: Vec<std.json.Value> = []
+    kept.push(move parsed)
+    for e in entries(saved) {
+        let same = text_of(e, "identity") == identity && text_of(e, "timezone") == zone && days_of(e) == .Some(days)
+        if kept.len() < 8 && !same { kept.push(e.clone()) }
+    }
+    .Some(document(move kept, selections(saved)))
+}
