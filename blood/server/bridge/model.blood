@@ -1,0 +1,139 @@
+/// The bridges' records. Ids are text in memory; Telegram writes them as numbers.
+namespace cn.server.bridge
+
+pub const MAX_PAIRED: u64 = 16
+pub const MAX_BINDINGS: u64 = 128
+pub const MAX_MIRRORED: u64 = 1024
+pub const MAX_MIRRORED_IDS: u64 = 2048
+pub const MAX_CALLBACKS: u64 = 1024
+pub const MAX_STORE_BYTES: u64 = 524288
+pub const PAIRING_TTL_MS: u64 = 600000
+pub const PAIRING_ATTEMPTS: u64 = 10
+pub const MAX_LABEL_CHARS: u64 = 120
+
+@derive(Copy, Eq)
+pub enum Kind { Telegram, Discord, Slack }
+
+/// How one bridge names things, on disk and in its messages.
+pub struct Keys {
+    name: str,
+    title: str,
+    place: str,
+    /// The part of a place a thread can own: a topic or a Slack thread. Empty on Discord.
+    sub: str,
+    label: str,
+    message: str,
+    paired: str,
+    default_place: str,
+    /// What an error calls a paired place.
+    noun: str,
+}
+
+pub fn keys(kind: Kind) -> Keys {
+    match kind {
+        Kind.Telegram => Keys {
+            name: "telegram", title: "Telegram", place: "chatId", sub: "messageThreadId", label: "topicName",
+            message: "telegramMessageId", paired: "pairedChats", default_place: "defaultChatId", noun: "Telegram chat",
+        },
+        Kind.Discord => Keys {
+            name: "discord", title: "Discord", place: "channelId", sub: "", label: "",
+            message: "discordMessageId", paired: "pairedChannels", default_place: "defaultChannelId",
+            noun: "Discord channel",
+        },
+        Kind.Slack => Keys {
+            name: "slack", title: "Slack", place: "channelId", sub: "threadTs", label: "threadLabel",
+            message: "messageTs", paired: "pairedChannels", default_place: "defaultChannelId", noun: "Slack DM channel",
+        },
+    }
+}
+
+/// A chat or channel that paired, and who paired it: the only sender it listens to.
+pub struct Paired {
+    place: str,
+    by: str,
+    at: u64,
+    /// The bridge's own text fields (`chatType`, `guildId`, `teamId`...), as written.
+    info: Vec<(str, str)>,
+}
+
+pub struct Binding { thread: str, place: str, sub: str, label: str, at: u64 }
+
+/// A Direct message as it was posted: `source` is its source reference as JSON, or empty.
+pub struct Mirrored { place: str, message: str, sub: str, thread: str, direct: str, agent: bool, source: str }
+
+/// What an opaque button token stands for.
+pub struct Callback {
+    token: str,
+    place: str,
+    sub: str,
+    thread: str,
+    direct: str,
+    choice: str,
+    choice_label: str,
+    source: str,
+}
+
+pub struct Pairing { salt: str, hash: str, expires: u64, attempts: u64 }
+
+pub enum Token {
+    Absent,
+    Open { plain: str, sealed: Option<Sealed> },
+    Locked { reason: str, sealed: Sealed },
+}
+
+/// The store's content. Text fields are empty when absent.
+pub struct Doc {
+    token: Token,
+    /// Slack's app-level token.
+    app: Token,
+    bot_id: str,
+    bot_name: str,
+    bot_user: str,
+    team: str,
+    team_name: str,
+    topics: bool,
+    enabled: bool,
+    auto_mirror: bool,
+    default_place: str,
+    pairing: Option<Pairing>,
+    paired: Vec<Paired>,
+    bindings: Vec<Binding>,
+    mirrored: Vec<Mirrored>,
+    mirrored_ids: Vec<(str, str)>,
+    callbacks: Vec<Callback>,
+    last_update: Option<i64>,
+}
+
+pub fn empty_doc() -> Doc {
+    Doc {
+        token: .Absent, app: .Absent, bot_id: "", bot_name: "", bot_user: "", team: "", team_name: "", topics: false,
+        enabled: false, auto_mirror: false, default_place: "", pairing: .None, paired: Vec.new(), bindings: Vec.new(),
+        mirrored: Vec.new(), mirrored_ids: Vec.new(), callbacks: Vec.new(), last_update: .None,
+    }
+}
+
+pub enum StoreError {
+    Invalid { message: str },
+    NotFound { message: str },
+    Secret { message: str },
+    Io { message: str },
+}
+
+/// What an HTTP answer may say: never a path or an operating system message.
+pub fn public_message(kind: Kind, e: StoreError) -> str {
+    match e {
+        StoreError.Invalid { message } | StoreError.NotFound { message } | StoreError.Secret { message } =>
+            message.clone(),
+        StoreError.Io { .. } => {
+            let title = keys(kind).title
+            "$title bridge storage unavailable"
+        }
+    }
+}
+
+pub fn is_paired(doc: Doc, place: str) -> bool {
+    for p in doc.paired {
+        if p.place == place { return true }
+    }
+    false
+}

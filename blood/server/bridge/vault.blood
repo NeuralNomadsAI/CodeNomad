@@ -1,0 +1,51 @@
+/// The operating system's protection of a bot token. The interface the bridges need from
+/// `direct`'s secret store: DPAPI on Windows, the Keychain on macOS, nothing elsewhere.
+namespace cn.server.bridge
+
+/// A protected token as the store file keeps it.
+@derive(std.Eq)
+pub enum Sealed {
+    Dpapi { ciphertext: str },
+    Keychain { service: str, account: str },
+}
+
+/// Which credential a token is: it cannot be opened as another one.
+pub struct Scope {
+    entropy: str,
+    service: str,
+    account: str,
+    label: str,
+}
+
+/// A message safe to show: never the token.
+pub struct VaultError { message: str }
+
+pub shareable service Vault {
+    /// Whether tokens can be sealed here. Without it they sit in an owner-only file.
+    fn protects() -> bool
+    fn seal(scope: Scope, plaintext: str) -> Sealed fails { VaultError }
+    fn open(scope: Scope, sealed: Sealed) -> str fails { VaultError }
+    fn discard(scope: Scope, sealed: Sealed) fails { VaultError }
+}
+
+/// Where the operating system offers no credential store.
+pub layer Vault.Unprotected: Vault {
+    fn protects() -> bool { false }
+
+    fn seal(scope: Scope, plaintext: str) -> Sealed fails { VaultError } {
+        fail VaultError { message: "System credential store protection is not implemented on this platform" }
+    }
+
+    fn open(scope: Scope, sealed: Sealed) -> str fails { VaultError } {
+        let scheme = match sealed {
+            Sealed.Dpapi { .. } => "Windows DPAPI",
+            Sealed.Keychain { .. } => "macOS Keychain",
+        }
+        let label = scope.label
+        fail VaultError {
+            message: "Stored $label uses $scheme and cannot be unlocked on this platform. Replace the token or remove the bot configuration."
+        }
+    }
+
+    fn discard(scope: Scope, sealed: Sealed) fails { VaultError } {}
+}

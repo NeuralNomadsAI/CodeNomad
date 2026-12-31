@@ -1,0 +1,110 @@
+/// What each bridge's credentials look like, and how they are shown: never whole.
+namespace cn.server.bridge
+
+pub struct BadToken { message: str }
+
+/// The credential a token is. `app` is Slack's app-level token.
+pub fn secret_scope(kind: Kind, app: bool) -> Scope {
+    let name = keys(kind).name
+    let title = keys(kind).title
+    let token = if app { "app-token" } else { "bot-token" }
+    Scope {
+        entropy: "codenomad.$name.$token.v1",
+        service: "ai.neuralnomads.codenomad.$name",
+        account: "$token:",
+        label: if app { "Slack app-level token" } else { "$title bot token" },
+    }
+}
+
+/// The trimmed token, or why it cannot be one.
+pub fn check_token(kind: Kind, app: bool, raw: str) -> str fails { BadToken } {
+    let t = raw.trim()
+    match kind {
+        Kind.Telegram => {
+            bounded(kind, app, t, 20, 128)?
+            let b = std.bytes.of_str(t)
+            let colon: u64 = 0
+            while colon < b.len() && b[colon] != ':' { colon += 1 }
+            if colon == b.len() {
+                fail BadToken { message: "Telegram bot token must have the form <bot_id>:<secret>" }
+            }
+            if colon < 5 || colon > 20 || !digits(b[0..colon]) {
+                fail BadToken { message: "Telegram bot token ID prefix is invalid" }
+            }
+            let rest = b.len() - colon - 1
+            let fine = rest >= 14 && rest <= 100
+            for i in colon + 1..b.len() {
+                let c = b[i]
+                if !(std.text.is_ascii_alnum(c) || c == '_' || c == '-') { fine = false }
+            }
+            if !fine { fail BadToken { message: "Telegram bot token secret format is invalid" } }
+        }
+        Kind.Discord => {
+            bounded(kind, app, t, 32, 256)?
+            graphic(kind, app, t)?
+        }
+        Kind.Slack => {
+            bounded(kind, app, t, 24, 256)?
+            let prefix = if app { "xapp-" } else { "xoxb-" }
+            if !t.starts_with(prefix) {
+                let label = secret_scope(kind, app).label
+                fail BadToken { message: "$label must start with $prefix" }
+            }
+            graphic(kind, app, t)?
+        }
+    }
+    t
+}
+
+priv fn bounded(kind: Kind, app: bool, t: str, min: u64, max: u64) fails { BadToken } {
+    if t.len() < min || t.len() > max {
+        let label = secret_scope(kind, app).label
+        fail BadToken { message: "$label length is invalid" }
+    }
+}
+
+priv fn graphic(kind: Kind, app: bool, t: str) fails { BadToken } {
+    for c in std.bytes.of_str(t) {
+        if c <= ' ' || c > '~' {
+            let label = secret_scope(kind, app).label
+            fail BadToken { message: "$label contains invalid characters" }
+        }
+    }
+}
+
+pub fn digits(b: [u8]) -> bool {
+    for c in b {
+        if !std.text.is_ascii_digit(c) { return false }
+    }
+    true
+}
+
+/// What status shows instead of the token.
+pub fn mask(kind: Kind, app: bool, token: str) -> str {
+    match kind {
+        Kind.Telegram => match cut(token, ':') { .Some(id) if id != "" => "$id:***", _ => "***" },
+        Kind.Discord => {
+            let t = token.trim()
+            if cut(t, '.') is .Some(prefix) && prefix.len() >= 4 {
+                let short = take_chars(prefix, 6)
+                return "$short:***"
+            }
+            if t.len() < 8 { return "***" }
+            let short = take_chars(t, 4)
+            "$short:***"
+        }
+        Kind.Slack => {
+            let prefix = if app { "xapp-" } else { "xoxb-" }
+            if token.starts_with(prefix) { "$prefix***" } else { "***" }
+        }
+    }
+}
+
+/// The text before the first `at`.
+priv fn cut(text: str, at: u8) -> Option<str> {
+    let b = std.bytes.of_str(text)
+    for i in 0..b.len() {
+        if b[i] == at { return .Some(std.text.from_utf8_lossy(b[0..i])) }
+    }
+    .None
+}

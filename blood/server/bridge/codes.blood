@@ -1,0 +1,110 @@
+/// What the three messenger bridges share. Who may write to the agent through them is a trust
+/// boundary: one-time pairing codes, opaque callback tokens and bounded labels live here.
+namespace cn.server.bridge
+
+const ALPHABET: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+/// `CN-XXXXX-XXXXX`, 50 bits of entropy, without look-alike characters.
+pub fn pairing_code() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(10)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("CN-")
+    for i in 0..10 {
+        if i == 5 { out.push_str("-") }
+        out.push_byte(std.bytes.of_str(ALPHABET)[(bytes[i] & 31).to_u64()])
+    }
+    out.into_str_lossy()
+}
+
+/// 16 random bytes, URL-safe: a button's opaque callback token.
+pub fn callback_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(16)?
+    let out: Vec<u8> = Vec.new()
+    let n = std.enc.base64_encoded_len(bytes.len(), .UrlNoPad)
+    for _ in 0..n { out.push(0u8) }
+    std.enc.base64_encode_into(bytes, .UrlNoPad, mut out)
+    std.bytes.Bytes.from_vec(move out).into_str_lossy()
+}
+
+pub fn salt() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(16)?
+    let out = std.bytes.Bytes.new()
+    for i in 0..bytes.len() {
+        out.push_byte(std.enc.hex_digit_lower((bytes[i] >> 4).to_u64()))
+        out.push_byte(std.enc.hex_digit_lower((bytes[i] & 15).to_u64()))
+    }
+    out.into_str_lossy()
+}
+
+/// Upper case without spaces or hyphens, or nothing when it cannot be a code.
+pub fn normalize_code(raw: str) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    for c in raw.chars() {
+        if std.text.is_whitespace(c) || c == '-' { continue }
+        let u: u32 = c
+        if u > 127 || !std.text.is_ascii_alnum(u.to_u8()) { return .None }
+        let b = u.to_u8()
+        out.push_byte(if std.text.is_ascii_lower(b) { b - 32 } else { b })
+    }
+    if out.len() < 6 || out.len() > 32 { return .None }
+    .Some(out.into_str_lossy())
+}
+
+pub fn hash_code(salt: str, normalized: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("$salt$normalized")))
+}
+
+/// Control characters removed, white space collapsed, at most `max` characters.
+pub fn label(raw: str, max: u64) -> Option<str> {
+    let kept = std.bytes.Bytes.new()
+    for c in raw.chars() {
+        if !is_control(c) { kept.push_scalar(c) }
+    }
+    let joined = std.text.join(std.text.split_whitespace(kept.into_str_lossy()), " ")
+    if joined.len() == 0 { return .None }
+    .Some(take_chars(joined, max))
+}
+
+pub fn take_chars(text: str, max: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == max { break }
+        out.push_scalar(c)
+        n += 1
+    }
+    out.into_str_lossy()
+}
+
+/// At most `max` characters, the last one a "." when something was cut.
+pub fn truncate_chars(text: str, max: u64) -> str {
+    let head = take_chars(text, max)
+    if head.len() == text.len() || max == 0 { return head }
+    let cut = take_chars(text, max - 1)
+    "$cut."
+}
+
+/// As `truncate_chars`, counting UTF-16 units as Telegram does.
+pub fn truncate_utf16(text: str, max: u64) -> str {
+    let units: u64 = 0
+    for c in text.chars() { units += utf16_len(c) }
+    if units <= max { return text.clone() }
+    if max == 0 { return "" }
+    let out = std.bytes.Bytes.new()
+    let used: u64 = 0
+    for c in text.chars() {
+        if used + utf16_len(c) > max - 1 { break }
+        used += utf16_len(c)
+        out.push_scalar(c)
+    }
+    out.push_str(".")
+    out.into_str_lossy()
+}
+
+priv fn is_control(c: std.text.Char) -> bool {
+    let n: u32 = c
+    n < 0x20 || n >= 0x7F && n <= 0x9F
+}
+
+priv fn utf16_len(c: std.text.Char) -> u64 { let n: u32 = c
+    if n > 0xFFFF { 2 } else { 1 } }

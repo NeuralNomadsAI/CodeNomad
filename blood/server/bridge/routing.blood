@@ -1,0 +1,109 @@
+/// Where a message goes. Inbound routing fails closed: anything two threads could claim is
+/// refused.
+namespace cn.server.bridge
+
+pub enum Route {
+    Exact { thread: str, in_reply_to: str, source: str },
+    Dedicated { thread: str },
+    Sole { thread: str },
+    Ambiguous,
+}
+
+/// The place and sub-place a thread's messages are mirrored to.
+pub fn outbound(doc: Doc, thread: str) -> Option<(str, str)> {
+    if !doc.enabled { return .None }
+    for b in doc.bindings {
+        if b.thread == thread && is_paired(doc, b.place) { return .Some((b.place.clone(), b.sub.clone())) }
+    }
+    if doc.auto_mirror && doc.default_place != "" && is_paired(doc, doc.default_place) {
+        return .Some((doc.default_place.clone(), ""))
+    }
+    .None
+}
+
+/// The thread a message from a paired place answers. `reply` is the message it replies to and
+/// `reply_place` where that message is, when the bridge says.
+pub fn inbound(kind: Kind, doc: Doc, place: str, sub: str, reply: str, reply_place: str) -> Route {
+    match kind {
+        Kind.Telegram => {
+            if reply != "" {
+                if exact(doc, place, sub, reply) is .Some(route) { return route }
+                for m in doc.mirrored {
+                    if m.place == place && m.message == reply { return .Ambiguous }
+                }
+                if reply != sub { return .Ambiguous }
+            }
+            by_place(doc, place, sub)
+        }
+        Kind.Discord => {
+            if reply != "" {
+                if reply_place != "" && reply_place != place { return .Ambiguous }
+                return match exact(doc, place, "", reply) { .Some(route) => route, .None => .Ambiguous }
+            }
+            by_place(doc, place, "")
+        }
+        Kind.Slack => if sub == "" { by_place(doc, place, "") } else { in_thread(doc, place, sub) },
+    }
+}
+
+priv fn exact(doc: Doc, place: str, sub: str, reply: str) -> Option<Route> {
+    for i in 0..doc.mirrored.len() {
+        let m = doc.mirrored[doc.mirrored.len() - 1 - i]
+        if m.place == place && m.sub == sub && m.message == reply { return .Some(answering(m)) }
+    }
+    .None
+}
+
+priv fn answering(m: Mirrored) -> Route {
+    Route.Exact {
+        thread: m.thread.clone(),
+        in_reply_to: if m.agent { m.direct.clone() } else { "" },
+        source: if m.agent { m.source.clone() } else { "" },
+    }
+}
+
+/// One binding wins, except where a conversation another thread also wrote in has no topic of its
+/// own. Without a binding, only a place a single thread wrote in is unambiguous.
+priv fn by_place(doc: Doc, place: str, sub: str) -> Route {
+    let bound: Vec<str> = Vec.new()
+    for b in doc.bindings {
+        if b.place == place && b.sub == sub { bound.push(b.thread.clone()) }
+    }
+    if bound.len() > 1 { return .Ambiguous }
+    if bound.len() == 1 {
+        if sub == "" {
+            for m in doc.mirrored {
+                if m.place == place && m.sub == "" && m.thread != bound[0] { return .Ambiguous }
+            }
+        }
+        return .Dedicated { thread: bound[0].clone() }
+    }
+    let sole = ""
+    for m in doc.mirrored {
+        if m.place != place || m.sub != sub { continue }
+        if sole != "" && sole != m.thread { return .Ambiguous }
+        sole = m.thread.clone()
+    }
+    if sole == "" { .Ambiguous } else { .Sole { thread: sole } }
+}
+
+/// A Slack thread: its binding, else the single thread of its root and replies.
+priv fn in_thread(doc: Doc, place: str, ts: str) -> Route {
+    let bound: Vec<str> = Vec.new()
+    for b in doc.bindings {
+        if b.place == place && b.sub == ts { bound.push(b.thread.clone()) }
+    }
+    if bound.len() > 1 { return .Ambiguous }
+    if bound.len() == 1 { return .Dedicated { thread: bound[0].clone() } }
+    let sole = ""
+    let root: Option<Route> = .None
+    for m in doc.mirrored {
+        let is_root = m.sub == "" && m.message == ts
+        if m.place != place || !(m.sub == ts || is_root) { continue }
+        if sole != "" && sole != m.thread { return .Ambiguous }
+        sole = m.thread.clone()
+        if is_root { root = .Some(answering(m)) }
+    }
+    if sole == "" { return .Ambiguous }
+    match move root { .Some(route) => route, .None => .Sole { thread: sole } }
+}

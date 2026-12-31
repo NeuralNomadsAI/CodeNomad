@@ -1,0 +1,859 @@
+/// One bridge's state: its owner-only file, its pairings, and the live permissions of paired
+/// senders. The caller serialises access.
+namespace cn.server.bridge
+
+pub struct Store {
+    kind: Kind,
+    path: str,
+    doc: Option<Doc>,
+    /// Bumped when the credentials or the switch change: work started before is dropped.
+    epoch: u64,
+    running: bool,
+    last_error: str,
+    last_seen: u64,
+    stopped: bool,
+    /// The permission each paired place currently holds.
+    principals: Map<str, u64>,
+    grants: u64,
+}
+
+/// A paired sender's permission to write, revoked by unpairing or reconfiguring.
+pub struct Principal { place: str, grant: u64 }
+
+pub fn live(s: Store, p: Principal) -> bool {
+    !s.stopped && match s.principals.get_view_str(p.place) { .Some(grant) => grant == p.grant, .None => false }
+}
+
+pub fn open_store(kind: Kind, data_dir: str) -> Store {
+    let name = keys(kind).name
+    Store {
+        kind, path: "$data_dir/$name-bridge.json", doc: .None, epoch: 1, running: false, last_error: "",
+        last_seen: 0, stopped: false, principals: Map.new(), grants: 0,
+    }
+}
+
+pub struct Identity { bot_id: str, bot_name: str, bot_user: str, team: str, team_name: str }
+
+/// A configuration change: absent members stay. An empty default place clears it.
+pub struct Update {
+    token: Option<str>,
+    app: Option<str>,
+    identity: Option<Identity>,
+    topics: Option<bool>,
+    enabled: Option<bool>,
+    auto_mirror: Option<bool>,
+    default_place: Option<str>,
+}
+
+pub fn no_change() -> Update {
+    Update {
+        token: .None, app: .None, identity: .None, topics: .None, enabled: .None, auto_mirror: .None,
+        default_place: .None,
+    }
+}
+
+pub enum PairingOutcome {
+    Done,
+    NoChallenge,
+    InvalidOrExpired,
+    TooMany,
+}
+
+/// Where to post, with the token of the epoch it was resolved in.
+pub struct Target { epoch: u64, token: str, place: str, sub: str }
+
+/// What a worker connects with.
+pub struct Snapshot {
+    epoch: u64,
+    token: str,
+    app: str,
+    bot_id: str,
+    bot_name: str,
+    bot_user: str,
+    team: str,
+    team_name: str,
+    last_update: Option<i64>,
+}
+
+pub fn plain(t: Token) -> str {
+    match t { Token.Open { plain, .. } => plain.clone(), _ => "" }
+}
+
+priv fn present(t: Token) -> bool {
+    match t { Token.Absent => false, _ => true }
+}
+
+priv fn locked(t: Token) -> str {
+    match t { Token.Locked { reason, .. } => reason.clone(), _ => "" }
+}
+
+priv fn sealed_of(t: Token) -> Option<Sealed> {
+    match t {
+        Token.Open { sealed, .. } => sealed.clone(),
+        Token.Locked { sealed, .. } => .Some(sealed.clone()),
+        Token.Absent => .None,
+    }
+}
+
+priv fn configured(kind: Kind, d: Doc) -> bool { present(d.token) && (kind != Kind.Slack || present(d.app)) }
+
+priv fn ready(kind: Kind, d: Doc) -> bool {
+    plain(d.token) != "" && (kind != Kind.Slack || plain(d.app) != "")
+}
+
+priv fn lock_reason(d: Doc) -> str {
+    let bot = locked(d.token)
+    if bot != "" { bot } else { locked(d.app) }
+}
+
+priv fn invalid(message: str) -> StoreError { .Invalid { message: message.clone() } }
+
+/// "Configure ... before <what>".
+priv fn configure_first(kind: Kind, what: str) -> StoreError {
+    if kind == Kind.Slack { return .Invalid { message: "Configure Slack tokens before $what" } }
+    let title = keys(kind).title
+    .Invalid { message: "Configure a $title bot token before $what" }
+}
+
+priv fn not_paired(kind: Kind, key: str) -> StoreError {
+    let noun = keys(kind).noun
+    .Invalid { message: "$key must reference a paired $noun" }
+}
+
+priv fn open_token(kind: Kind, app: bool, sealed: Sealed) -> Token needs { Vault } {
+    let into = secret_scope(kind, app)
+    let label = into.label.clone()
+    let opened = try { Vault.open(into, sealed.clone())? } catch {
+        VaultError { message } => return .Locked { reason: message, sealed: sealed.clone() }
+    }
+    let checked = try { check_token(kind, app, opened)? } catch {
+        _ => return .Locked {
+            reason: "Decrypted $label is malformed. Replace the token or remove the bot configuration.",
+            sealed: sealed.clone(),
+        }
+    }
+    .Open { plain: checked, sealed: .Some(sealed.clone()) }
+}
+
+priv fn seal_token(kind: Kind, app: bool, token: str, mut created: Vec<(bool, Sealed)>) -> Token
+    needs { Vault }
+    fails { StoreError }
+{
+    if !Vault.protects() { return .Open { plain: token.clone(), sealed: .None } }
+    let sealed = try { Vault.seal(secret_scope(kind, app), token.clone())? } catch {
+        VaultError { message } => fail StoreError.Secret { message }
+    }
+    created.push((app, sealed.clone()))
+    .Open { plain: token.clone(), sealed: .Some(sealed) }
+}
+
+/// Removes credentials from the operating system's store, best effort.
+priv fn discard(kind: Kind, created: Vec<(bool, Sealed)>) needs { Vault } {
+    for c in created {
+        try { Vault.discard(secret_scope(kind, c.0), c.1.clone())? } catch { _ => {} }
+    }
+}
+
+priv fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = try { std.path.parent(path)?.clone() } catch { _ => "" }
+    if dir != "" {
+        try { std.sys.Fs.create_dir(dir)? } catch { std.sys.IoError { kind, .. } => {} }
+    }
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    try { std.sys.AtomicFile.write_all(file, bytes)? } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.AtomicFile.abort(move file)
+            fail std.sys.IoError { path, kind }
+        }
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+/// Writes the file, forgetting the oldest history until it fits.
+priv fn persist(s: Store, mut d: Doc) needs { Vault, std.sys.Fs } fails { StoreError } {
+    let protects = Vault.protects()
+    while true {
+        let text = encode(s.kind, d, protects)?
+        if text.len() <= MAX_STORE_BYTES {
+            try { write_private(s.path, std.bytes.of_str(text))? } catch {
+                _ => fail StoreError.Io { message: "bridge store cannot be written" }
+            }
+            return
+        }
+        if d.mirrored_ids.len() > 0 {
+            drop_oldest(mut d.mirrored_ids, std.num.max(d.mirrored_ids.len() / 4, 1))
+        } else if d.mirrored.len() > 0 {
+            drop_oldest(mut d.mirrored, std.num.max(d.mirrored.len() / 4, 1))
+        } else if d.callbacks.len() > 0 {
+            drop_oldest(mut d.callbacks, std.num.max(d.callbacks.len() / 4, 1))
+        } else {
+            fail StoreError.Io { message: "bridge store exceeds size bound" }
+        }
+    }
+}
+
+priv fn drop_oldest<T: std.Storable>(mut v: Vec<T>, n: u64) {
+    let kept: Vec<T> = Vec.new()
+    let i: u64 = 0
+    for item in move std.mem.take(mut v) {
+        if i >= n { kept.push(item) }
+        i += 1
+    }
+    v = kept
+}
+
+priv fn cap<T: std.Storable>(mut v: Vec<T>, max: u64) {
+    if v.len() > max { drop_oldest(mut v, v.len() - max) }
+}
+
+/// The file's parsed content, or nothing when there is none.
+priv fn read_file(s: Store) -> Option<Raw> needs { std.sys.Fs } fails { StoreError } {
+    let bytes = try { std.sys.Fs.read_regular_bounded(s.path, MAX_STORE_BYTES + 1)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == std.sys.IoKind.NotFound { return .None }
+            fail StoreError.Io { message: "bridge store cannot be read" }
+        }
+    }
+    if bytes.len() > MAX_STORE_BYTES { fail StoreError.Io { message: "bridge store exceeds size bound" } }
+    try { .Some(decode(s.kind, bytes.view_of())?) } catch {
+        _ => fail StoreError.Io { message: "bridge store is corrupt or of an unsupported version" }
+    }
+}
+
+priv fn adopt(kind: Kind, app: bool, plaintext: str, sealed: Option<Sealed>, mut created: Vec<(bool, Sealed)>) -> Token
+    needs { Vault }
+    fails { StoreError }
+{
+    let label = secret_scope(kind, app).label
+    if sealed is .Some(s) {
+        if plaintext != "" {
+            fail StoreError.Io { message: "bridge store contains both plaintext and protected $label" }
+        }
+        return open_token(kind, app, s)
+    }
+    if plaintext == "" { return .Absent }
+    let checked = try { check_token(kind, app, plaintext)? } catch {
+        _ => fail StoreError.Io { message: "persisted $label is malformed" }
+    }
+    seal_token(kind, app, checked, mut created)?
+}
+
+priv fn first_load(s: Store, raw: Raw, mut created: Vec<(bool, Sealed)>) -> Doc
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let d = raw.doc.clone()
+    d.token = adopt(s.kind, false, raw.token, raw.token_sealed.clone(), mut created)?
+    d.app = adopt(s.kind, true, raw.app, raw.app_sealed.clone(), mut created)?
+    if created.len() > 0 { persist(s, mut d)? }
+    d
+}
+
+/// The content, loaded once. A plaintext token is sealed where that is possible, and a locked one
+/// is tried again each time.
+priv fn current(mut s: Store) -> Doc needs { Vault, std.sys.Fs } fails { StoreError } {
+    if s.doc is .Some(d) {
+        let next = d.clone()
+        if next.token is .Locked { sealed, .. } {
+            let again = sealed.clone()
+            next.token = open_token(s.kind, false, again)
+        }
+        if next.app is .Locked { sealed, .. } {
+            let again = sealed.clone()
+            next.app = open_token(s.kind, true, again)
+        }
+        s.doc = .Some(next.clone())
+        return next
+    }
+    let loaded = match read_file(s)? {
+        .None => empty_doc(),
+        .Some(raw) => {
+            let created: Vec<(bool, Sealed)> = Vec.new()
+            try { first_load(s, raw, mut created)? } catch {
+                e => {
+                    discard(s.kind, created)
+                    fail e
+                }
+            }
+        }
+    }
+    s.doc = .Some(loaded.clone())
+    loaded
+}
+
+priv fn unlocked(mut s: Store) -> Doc needs { Vault, std.sys.Fs } fails { StoreError } {
+    let d = current(mut s)?
+    let reason = lock_reason(d)
+    if reason != "" { fail StoreError.Secret { message: reason } }
+    d
+}
+
+priv fn commit(mut s: Store, move next: Doc) needs { Vault, std.sys.Fs } fails { StoreError } {
+    persist(s, mut next)?
+    s.doc = .Some(next)
+}
+
+priv fn revoke(mut s: Store, place: str) { let _ = s.principals.remove(place) }
+
+priv fn grant(mut s: Store, place: str) -> u64 {
+    s.grants += 1
+    let _ = s.principals.insert(place.clone(), s.grants)
+    s.grants
+}
+
+pub fn revoke_all(mut s: Store) {
+    s.principals = Map.new()
+    s.running = false
+}
+
+/// The server is stopping: no permission outlives it.
+pub fn stop(mut s: Store) {
+    revoke_all(mut s)
+    s.stopped = true
+}
+
+priv fn status_of(s: Store, d: Doc, now: u64) -> std.json.Value {
+    let k = keys(s.kind)
+    let o = std.json.object()
+    let done = configured(s.kind, d)
+    o.push("configured", .Bool { value: done })
+    o.push("enabled", .Bool { value: d.enabled && done })
+    o.push("running", .Bool { value: s.running && lock_reason(d) == "" })
+    if s.kind == Kind.Slack {
+        optional(mut o, "teamId", d.team)
+        optional(mut o, "teamName", d.team_name)
+        optional(mut o, "botUserId", d.bot_user)
+    }
+    if d.bot_id != "" {
+        o.push("botId", if s.kind == Kind.Telegram {
+            std.json.Value.from_i64(std.text.parse_i64(d.bot_id) ?? 0)
+        } else {
+            .Str { value: d.bot_id.clone() }
+        })
+    }
+    if s.kind == Kind.Slack {
+        optional(mut o, "maskedBotToken", masked(s.kind, false, d))
+        optional(mut o, "maskedAppToken", masked(s.kind, true, d))
+    } else {
+        optional(mut o, "botUsername", d.bot_name)
+        if s.kind == Kind.Telegram { o.push("botTopicsEnabled", .Bool { value: d.topics }) }
+        optional(mut o, "maskedToken", masked(s.kind, false, d))
+    }
+    o.push("autoMirrorNewThreads", .Bool { value: d.auto_mirror })
+    if d.default_place != "" {
+        o.push(k.default_place, if s.kind == Kind.Telegram {
+            std.json.Value.from_i64(std.text.parse_i64(d.default_place) ?? 0)
+        } else {
+            .Str { value: d.default_place.clone() }
+        })
+    }
+    if d.pairing is .Some(p) && now <= p.expires && p.attempts > 0 {
+        let q = std.json.object()
+        q.push("expiresAt", std.json.Value.from_u64(p.expires))
+        q.push("remainingAttempts", std.json.Value.from_u64(p.attempts))
+        o.push("activePairing", q.finish())
+    }
+    o.push(k.paired, list(d.paired.map(|p| paired_json(s.kind, p))))
+    o.push("bindings", list(d.bindings.map(|b| binding_json(s.kind, b))))
+    let reason = lock_reason(d)
+    optional(mut o, "lastError", if reason != "" { reason } else { s.last_error.clone() })
+    if s.last_seen != 0 {
+        o.push(if s.kind == Kind.Telegram { "lastPollAt" } else { "lastEventAt" },
+            std.json.Value.from_u64(s.last_seen))
+    }
+    o.finish()
+}
+
+priv fn optional(mut o: std.json.ObjectBuilder, key: str, value: str) {
+    if value != "" { o.push(key, .Str { value: value.clone() }) }
+}
+
+priv fn masked(kind: Kind, app: bool, d: Doc) -> str {
+    let token = if app { d.app.clone() } else { d.token.clone() }
+    match token {
+        Token.Absent => "",
+        Token.Open { plain, .. } => mask(kind, app, plain),
+        Token.Locked { .. } => match kind {
+            Kind.Slack => if app { "xapp-***" } else { "xoxb-***" },
+            _ => if d.bot_id == "" { "***" } else {
+                let id = d.bot_id.clone()
+                "$id:***"
+            },
+        },
+    }
+}
+
+pub fn status(mut s: Store, now: u64) -> std.json.Value needs { Vault, std.sys.Fs } fails { StoreError } {
+    let d = current(mut s)?
+    status_of(s, d, now)
+}
+
+/// What Slack's route refuses before it asks Slack to verify the bot.
+pub fn preflight(mut s: Store, has_bot: bool, has_app: bool, enable: bool)
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let d = current(mut s)?
+    if !has_bot && locked(d.token) != "" { fail StoreError.Secret { message: locked(d.token) } }
+    if !has_app && locked(d.app) != "" { fail StoreError.Secret { message: locked(d.app) } }
+    let bot = present(d.token) || has_bot
+    let app = present(d.app) || has_app
+    if bot != app { fail invalid("Configure both Slack bot token (xoxb-) and app-level token (xapp-)") }
+    if enable && !(bot && app) { fail configure_first(s.kind, "enabling the bridge") }
+}
+
+/// Replaces a credential when `token` differs. Returns whether work of the old one must stop.
+priv fn replace(kind: Kind, app: bool, mut slot: Token, token: str, mut created: Vec<(bool, Sealed)>) -> bool
+    needs { Vault }
+    fails { StoreError }
+{
+    let was_locked = locked(slot) != ""
+    if !was_locked && plain(slot) == token { return false }
+    slot = seal_token(kind, app, token, mut created)?
+    true
+}
+
+priv fn apply(kind: Kind, mut next: Doc, u: Update, mut created: Vec<(bool, Sealed)>) -> bool
+    needs { Vault }
+    fails { StoreError }
+{
+    let changed = false
+    let switched = false
+    if u.identity is .Some(who) {
+        switched = if kind == Kind.Slack {
+            next.team != "" && next.team != who.team || next.bot_user != "" && next.bot_user != who.bot_user
+        } else {
+            next.bot_id != "" && next.bot_id != who.bot_id
+        }
+    }
+    if u.token is .Some(token) {
+        if replace(kind, false, mut next.token, token, mut created)? || switched { changed = true }
+    }
+    if u.identity is .Some(who) {
+        next.bot_id = who.bot_id.clone()
+        next.bot_name = who.bot_name.clone()
+        next.bot_user = who.bot_user.clone()
+        next.team = who.team.clone()
+        next.team_name = who.team_name.clone()
+    }
+    if u.app is .Some(token) {
+        if replace(kind, true, mut next.app, token, mut created)? { changed = true }
+    }
+    if switched {
+        next.paired = Vec.new()
+        next.bindings = Vec.new()
+        next.default_place = ""
+        next.topics = false
+    }
+    if kind == Kind.Slack && present(next.token) != present(next.app) {
+        fail invalid("Configure both Slack bot token (xoxb-) and app-level token (xapp-)")
+    }
+    if changed {
+        next.last_update = .None
+        next.mirrored = Vec.new()
+        next.mirrored_ids = Vec.new()
+        next.callbacks = Vec.new()
+        next.pairing = .None
+    }
+    if u.topics is .Some(t) { next.topics = t }
+    if u.enabled is .Some(on) {
+        if on && !configured(kind, next) { fail configure_first(kind, "enabling the bridge") }
+        next.enabled = on
+    }
+    if u.auto_mirror is .Some(on) { next.auto_mirror = on }
+    if u.default_place is .Some(place) {
+        if place != "" && !is_paired(next, place) { fail not_paired(kind, keys(kind).default_place) }
+        next.default_place = place.clone()
+    }
+    changed
+}
+
+pub fn update(mut s: Store, u: Update, now: u64) -> std.json.Value
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let d = current(mut s)?
+    if u.token is .None && locked(d.token) != "" { fail StoreError.Secret { message: locked(d.token) } }
+    if u.app is .None && locked(d.app) != "" { fail StoreError.Secret { message: locked(d.app) } }
+    let next = d.clone()
+    let created: Vec<(bool, Sealed)> = Vec.new()
+    let changed = try {
+        let changed = apply(s.kind, mut next, u, mut created)?
+        persist(s, mut next)?
+        changed
+    } catch {
+        e => {
+            discard(s.kind, created)
+            fail e
+        }
+    }
+    let toggled = next.enabled != d.enabled
+    for c in created {
+        let old = if c.0 { sealed_of(d.app) } else { sealed_of(d.token) }
+        if old is .Some(sealed) && sealed != c.1 {
+            try { Vault.discard(secret_scope(s.kind, c.0), sealed.clone())? } catch { _ => {} }
+        }
+    }
+    s.doc = .Some(next.clone())
+    if changed || toggled { s.epoch += 1 }
+    if changed || !next.enabled {
+        let running = s.running
+        revoke_all(mut s)
+        // Telegram's poll loop reports its own stop.
+        if s.kind == Kind.Telegram { s.running = running }
+    }
+    if changed || toggled && next.enabled { s.last_error = "" }
+    status_of(s, next, now)
+}
+
+pub fn delete_config(mut s: Store) needs { Vault, std.sys.Fs } fails { StoreError } {
+    let token: Option<Sealed> = .None
+    let app: Option<Sealed> = .None
+    if s.doc is .Some(d) {
+        token = sealed_of(d.token)
+        app = sealed_of(d.app)
+    } else {
+        try {
+            if read_file(s)? is .Some(raw) {
+                token = raw.token_sealed.clone()
+                app = raw.app_sealed.clone()
+            }
+        } catch { _ => {} }
+    }
+    commit(mut s, empty_doc())?
+    let old: Vec<(bool, Sealed)> = Vec.new()
+    if token is .Some(sealed) { old.push((false, sealed.clone())) }
+    if app is .Some(sealed) { old.push((true, sealed.clone())) }
+    discard(s.kind, old)
+    s.epoch += 1
+    revoke_all(mut s)
+    s.last_error = ""
+    s.last_seen = 0
+}
+
+/// A new one-time code and when it expires. It replaces any earlier one.
+pub fn issue_code(mut s: Store, now: u64) -> (str, u64)
+    needs { Vault, std.sys.Fs, std.sys.Random }
+    fails { StoreError }
+{
+    let next = unlocked(mut s)?
+    if !ready(s.kind, next) { fail configure_first(s.kind, "creating a pairing code") }
+    let (code, salt) = try {
+        (pairing_code()?, if s.kind == Kind.Slack { salt()? } else { "" })
+    } catch {
+        _ => fail StoreError.Io { message: "Secure random source unavailable" }
+    }
+    let expires = now + PAIRING_TTL_MS
+    let normalized = normalize_code(code) ?? ""
+    next.pairing = .Some(Pairing { salt: salt.clone(), hash: hash_code(salt, normalized), expires, attempts: PAIRING_ATTEMPTS })
+    commit(mut s, move next)?
+    (code, expires)
+}
+
+pub fn cancel_pairing(mut s: Store) needs { Vault, std.sys.Fs } fails { StoreError } {
+    let next = unlocked(mut s)?
+    if next.pairing is .None { return }
+    next.pairing = .None
+    commit(mut s, move next)?
+}
+
+pub fn has_pairing(mut s: Store, now: u64) -> bool needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return false }
+    match d.pairing { .Some(p) => now <= p.expires && p.attempts > 0, .None => false }
+}
+
+/// Pairs `who` when `code` (normalised) answers the live challenge. Each wrong answer spends one of
+/// its attempts.
+pub fn pair(mut s: Store, epoch: Option<u64>, code: str, who: Paired, now: u64) -> PairingOutcome
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let next = current(mut s)?
+    if !next.enabled || !ready(s.kind, next) { return .NoChallenge }
+    if epoch is .Some(e) && e != s.epoch { return .NoChallenge }
+    if s.stopped { return .NoChallenge }
+    let (salt, hash, expires, attempts) = match next.pairing {
+        .Some(p) => (p.salt.clone(), p.hash.clone(), p.expires, p.attempts),
+        .None => return .NoChallenge,
+    }
+    // Slack's codes are salted: one without a salt is not one this server wrote.
+    if now > expires || attempts == 0 || s.kind == Kind.Slack && salt == "" {
+        next.pairing = .None
+        commit(mut s, move next)?
+        return .InvalidOrExpired
+    }
+    if !std.crypto.ct_eq(std.bytes.of_str(hash_code(salt, code)), std.bytes.of_str(hash)) {
+        next.pairing = if attempts <= 1 { .None } else { .Some(Pairing { salt, hash, expires, attempts: attempts - 1 }) }
+        commit(mut s, move next)?
+        return .InvalidOrExpired
+    }
+    let at: Option<u64> = .None
+    for i in 0..next.paired.len() {
+        if next.paired[i].place == who.place { at = .Some(i) }
+    }
+    if at is .None && next.paired.len() >= MAX_PAIRED { return .TooMany }
+    next.pairing = .None
+    match at {
+        .Some(i) => next.paired[i] = who.clone(),
+        .None => next.paired.push(who.clone()),
+    }
+    if next.default_place == "" { next.default_place = who.place.clone() }
+    commit(mut s, move next)?
+    revoke(mut s, who.place)
+    let _ = grant(mut s, who.place)
+    .Done
+}
+
+pub fn unpair(mut s: Store, place: str, now: u64) -> std.json.Value
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let next = unlocked(mut s)?
+    if !is_paired(next, place) {
+        let noun = keys(s.kind).noun
+        fail StoreError.NotFound { message: "Paired $noun not found" }
+    }
+    next.paired.retain(|p| p.place != place)
+    next.bindings.retain(|b| b.place != place)
+    next.mirrored.retain(|m| m.place != place)
+    next.callbacks.retain(|c| c.place != place)
+    if next.default_place == place {
+        next.default_place = if next.paired.len() == 0 { "" } else { next.paired[0].place.clone() }
+    }
+    commit(mut s, next.clone())?
+    revoke(mut s, place)
+    status_of(s, next, now)
+}
+
+/// The permission of a paired place's pairing user, and of nobody else.
+pub fn principal(mut s: Store, place: str, sender: str) -> Option<Principal> needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return .None }
+    if !d.enabled || !ready(s.kind, d) || s.stopped { return .None }
+    let authorized = false
+    for p in d.paired {
+        if p.place == place && p.by == sender { authorized = true }
+    }
+    if !authorized { return .None }
+    let held = match s.principals.get_view_str(place) { .Some(grant) => grant, .None => 0 }
+    .Some(Principal { place: place.clone(), grant: if held == 0 { grant(mut s, place) } else { held } })
+}
+
+/// Binds a thread to a place. `expected` is the epoch a topic was created in.
+pub fn bind(mut s: Store, binding: Binding, expected: Option<u64>, now: u64) -> std.json.Value
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let next = unlocked(mut s)?
+    if expected is .Some(e) && (!configured(s.kind, next) || s.epoch != e) {
+        let title = keys(s.kind).title
+        let what = if s.kind == Kind.Telegram { "topic" } else { "thread" }
+        fail StoreError.Invalid { message: "$title configuration changed while binding $what" }
+    }
+    if !is_paired(next, binding.place) { fail not_paired(s.kind, keys(s.kind).place) }
+    let at: Option<u64> = .None
+    for i in 0..next.bindings.len() {
+        if next.bindings[i].thread == binding.thread { at = .Some(i) }
+    }
+    match at {
+        .Some(i) => next.bindings[i] = binding.clone(),
+        .None => {
+            next.bindings.push(binding.clone())
+            cap(mut next.bindings, MAX_BINDINGS)
+        }
+    }
+    commit(mut s, next.clone())?
+    status_of(s, next, now)
+}
+
+pub fn unbind(mut s: Store, thread: str, now: u64) -> std.json.Value
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let next = unlocked(mut s)?
+    next.bindings.retain(|b| b.thread != thread)
+    commit(mut s, next.clone())?
+    status_of(s, next, now)
+}
+
+/// The token and state needed to create a topic or thread in a paired place.
+pub struct Creation { epoch: u64, token: str, private: bool, topics: bool }
+
+pub fn creation(mut s: Store, place: str) -> Creation needs { Vault, std.sys.Fs } fails { StoreError } {
+    let d = unlocked(mut s)?
+    if !ready(s.kind, d) {
+        let what = if s.kind == Kind.Slack { "creating a dedicated thread" } else { "creating a topic" }
+        fail configure_first(s.kind, what)
+    }
+    if !is_paired(d, place) { fail not_paired(s.kind, keys(s.kind).place) }
+    let private = false
+    for p in d.paired {
+        if p.place == place && p.info.len() > 0 && p.info[0].1 == "private" { private = true }
+    }
+    Creation { epoch: s.epoch, token: plain(d.token), private, topics: d.topics }
+}
+
+pub fn mark_topics(mut s: Store, epoch: u64, enabled: bool) needs { Vault, std.sys.Fs } fails { StoreError } {
+    let next = unlocked(mut s)?
+    if !configured(s.kind, next) || s.epoch != epoch {
+        fail invalid("Telegram configuration changed while updating topic settings")
+    }
+    if next.topics == enabled { return }
+    next.topics = enabled
+    commit(mut s, move next)?
+}
+
+/// Where a test message goes: the thread's binding, else `place`, else the default.
+pub fn test_target(mut s: Store, thread: str, place: str) -> Target
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    let d = unlocked(mut s)?
+    let k = keys(s.kind)
+    let title = k.title
+    let noun = k.noun
+    let short = if s.kind == Kind.Slack { "Slack DM" } else { noun }
+    if !ready(s.kind, d) { fail configure_first(s.kind, "testing") }
+    if !d.enabled { fail StoreError.Invalid { message: "Enable the $title bridge before sending a test message" } }
+    if thread == "" {
+        let to = if place == "" { d.default_place.clone() } else { place.clone() }
+        if to == "" { fail StoreError.Invalid { message: "Pair a $short before testing" } }
+        if !is_paired(d, to) { fail not_paired(s.kind, k.place) }
+        return Target { epoch: s.epoch, token: plain(d.token), place: to, sub: "" }
+    }
+    for b in d.bindings {
+        if b.thread != thread { continue }
+        if place != "" && place != b.place {
+            let key = k.place
+            fail StoreError.Invalid { message: "$key does not match the bound $short for this thread" }
+        }
+        if !is_paired(d, b.place) { fail StoreError.Invalid { message: "Bound $noun is no longer paired" } }
+        return Target { epoch: s.epoch, token: plain(d.token), place: b.place.clone(), sub: b.sub.clone() }
+    }
+    fail StoreError.NotFound { message: "Direct thread is not bound to $title" }
+}
+
+/// Nothing while the bridge is off, unconfigured or locked.
+pub fn snapshot(mut s: Store) -> Option<Snapshot> needs { Vault, std.sys.Fs } fails { StoreError } {
+    let d = current(mut s)?
+    if !d.enabled || s.stopped || !ready(s.kind, d) { return .None }
+    .Some(Snapshot {
+        epoch: s.epoch, token: plain(d.token), app: plain(d.app), bot_id: d.bot_id.clone(),
+        bot_name: d.bot_name.clone(), bot_user: d.bot_user.clone(), team: d.team.clone(),
+        team_name: d.team_name.clone(), last_update: d.last_update,
+    })
+}
+
+pub fn outbound_target(mut s: Store, thread: str) -> Option<Target> needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return .None }
+    if s.stopped || !ready(s.kind, d) { return .None }
+    let .Some((place, sub)) = outbound(d, thread) else { return .None }
+    .Some(Target { epoch: s.epoch, token: plain(d.token), place: place.clone(), sub: sub.clone() })
+}
+
+pub fn route(mut s: Store, place: str, sub: str, reply: str, reply_place: str) -> Route
+    needs { Vault, std.sys.Fs }
+{
+    let d = try { current(mut s)? } catch { _ => return .Ambiguous }
+    inbound(s.kind, d, place, sub, reply, reply_place)
+}
+
+pub fn was_mirrored(mut s: Store, thread: str, direct: str) -> bool needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return false }
+    for pair in d.mirrored_ids {
+        if pair.0 == thread && pair.1 == direct { return true }
+    }
+    false
+}
+
+/// The latest post that shows a Direct message.
+pub fn mirrored(mut s: Store, thread: str, direct: str) -> Option<Mirrored> needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return .None }
+    for i in 0..d.mirrored.len() {
+        let m = d.mirrored[d.mirrored.len() - 1 - i]
+        if m.thread == thread && m.direct == direct { return .Some(m.clone()) }
+    }
+    .None
+}
+
+/// Whether work of `epoch` may still write for a place.
+priv fn still(s: Store, d: Doc, epoch: u64, place: str) -> bool {
+    s.epoch == epoch && !s.stopped && d.enabled && is_paired(d, place)
+}
+
+/// Keeps what buttons stand for. Returns false when they would outlive their configuration.
+pub fn register(mut s: Store, epoch: u64, place: str, items: Vec<Callback>) -> bool
+    needs { Vault, std.sys.Fs }
+    fails { StoreError }
+{
+    if items.len() == 0 { return true }
+    let next = unlocked(mut s)?
+    if !still(s, next, epoch, place) { return false }
+    for c in items { next.callbacks.push(c.clone()) }
+    cap(mut next.callbacks, MAX_CALLBACKS)
+    commit(mut s, move next)?
+    true
+}
+
+pub fn forget(mut s: Store, tokens: Vec<str>) needs { Vault, std.sys.Fs } {
+    if tokens.len() == 0 { return }
+    try {
+        let next = unlocked(mut s)?
+        next.callbacks.retain(|c| !tokens.contains(c.token))
+        commit(mut s, move next)?
+    } catch { _ => {} }
+}
+
+pub fn callback(mut s: Store, token: str) -> Option<Callback> needs { Vault, std.sys.Fs } {
+    let d = try { current(mut s)? } catch { _ => return .None }
+    for c in d.callbacks {
+        if c.token == token { return .Some(c.clone()) }
+    }
+    .None
+}
+
+pub fn record(mut s: Store, epoch: u64, entry: Mirrored) needs { Vault, std.sys.Fs } fails { StoreError } {
+    let next = unlocked(mut s)?
+    if !still(s, next, epoch, entry.place) { return }
+    let known = false
+    for pair in next.mirrored_ids {
+        if pair.0 == entry.thread && pair.1 == entry.direct { known = true }
+    }
+    if !known {
+        next.mirrored_ids.push((entry.thread.clone(), entry.direct.clone()))
+        cap(mut next.mirrored_ids, MAX_MIRRORED_IDS)
+    }
+    next.mirrored.retain(|m| !(m.place == entry.place && m.message == entry.message))
+    next.mirrored.push(entry.clone())
+    cap(mut next.mirrored, MAX_MIRRORED)
+    commit(mut s, move next)?
+}
+
+/// The next poll starts after `update`.
+pub fn advance(mut s: Store, epoch: u64, update: i64) needs { Vault, std.sys.Fs } fails { StoreError } {
+    let next = unlocked(mut s)?
+    if s.epoch != epoch || s.stopped { return }
+    if next.last_update is .Some(last) && last >= update { return }
+    next.last_update = .Some(update)
+    commit(mut s, move next)?
+}
+
+/// Reports from a worker of `epoch`. Each returns whether the status changed.
+pub fn set_running(mut s: Store, epoch: u64, running: bool) -> bool {
+    if s.epoch != epoch || s.running == running { return false }
+    s.running = running
+    true
+}
+
+pub fn set_error(mut s: Store, epoch: u64, message: str) -> bool {
+    if s.epoch != epoch || s.last_error == message { return false }
+    s.last_error = message.clone()
+    true
+}
+
+pub fn set_seen(mut s: Store, epoch: u64, now: u64) -> bool {
+    if s.epoch != epoch { return false }
+    let cleared = s.last_error != ""
+    s.last_seen = now
+    s.last_error = ""
+    cleared
+}

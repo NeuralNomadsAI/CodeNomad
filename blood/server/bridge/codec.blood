@@ -1,0 +1,308 @@
+/// The store files: `<name>-bridge.json`, the same members the Rust server writes.
+namespace cn.server.bridge
+
+pub struct Corrupt {}
+
+priv fn number(text: str) -> std.json.Value {
+    std.json.Value.from_i64(std.text.parse_i64(text) ?? 0)
+}
+
+/// A place, message or user id as the file writes it.
+priv fn id(kind: Kind, text: str) -> std.json.Value {
+    if kind == Kind.Telegram { number(text) } else { .Str { value: text.clone() } }
+}
+
+priv fn put(mut o: std.json.ObjectBuilder, key: str, value: str) {
+    o.push(key, .Str { value: value.clone() })
+}
+
+/// Writes an optional member: absent when empty.
+priv fn put_some(mut o: std.json.ObjectBuilder, key: str, value: str) {
+    if value != "" { put(mut o, key, value) }
+}
+
+priv fn put_id(mut o: std.json.ObjectBuilder, kind: Kind, key: str, value: str) {
+    if key != "" && value != "" { o.push(key, id(kind, value)) }
+}
+
+priv fn put_source(mut o: std.json.ObjectBuilder, source: str) {
+    if source != "" { o.push("sourceRef", std.json.Value.parse(source) ?? .Null) }
+}
+
+pub fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: move items.items } }
+
+pub fn paired_json(kind: Kind, p: Paired) -> std.json.Value {
+    let k = keys(kind)
+    let o = std.json.object()
+    put_id(mut o, kind, k.place, p.place)
+    for field in p.info { put(mut o, field.0, field.1) }
+    o.push("pairedByUserId", id(kind, p.by))
+    o.push("pairedAt", std.json.Value.from_u64(p.at))
+    o.finish()
+}
+
+pub fn binding_json(kind: Kind, b: Binding) -> std.json.Value {
+    let k = keys(kind)
+    let o = std.json.object()
+    put(mut o, "threadId", b.thread)
+    put_id(mut o, kind, k.place, b.place)
+    put_id(mut o, kind, k.sub, b.sub)
+    if k.label != "" { put_some(mut o, k.label, b.label) }
+    o.push("createdAt", std.json.Value.from_u64(b.at))
+    o.finish()
+}
+
+priv fn mirrored_json(kind: Kind, m: Mirrored) -> std.json.Value {
+    let k = keys(kind)
+    let o = std.json.object()
+    put_id(mut o, kind, k.place, m.place)
+    put_id(mut o, kind, k.message, m.message)
+    put_id(mut o, kind, k.sub, m.sub)
+    put(mut o, "threadId", m.thread)
+    put(mut o, "directMessageId", m.direct)
+    o.push("isAgent", .Bool { value: m.agent })
+    put_source(mut o, m.source)
+    o.finish()
+}
+
+priv fn callback_json(kind: Kind, c: Callback) -> std.json.Value {
+    let k = keys(kind)
+    let o = std.json.object()
+    put(mut o, "token", c.token)
+    put_id(mut o, kind, k.place, c.place)
+    put_id(mut o, kind, k.sub, c.sub)
+    put(mut o, "threadId", c.thread)
+    put(mut o, "directMessageId", c.direct)
+    put(mut o, "choiceId", c.choice)
+    put(mut o, "choiceLabel", c.choice_label)
+    put_source(mut o, c.source)
+    o.finish()
+}
+
+priv fn sealed_json(sealed: Sealed) -> std.json.Value {
+    let o = std.json.object()
+    match sealed {
+        Sealed.Dpapi { ciphertext } => {
+            put(mut o, "scheme", "windows-dpapi")
+            put(mut o, "ciphertext", ciphertext)
+        }
+        Sealed.Keychain { service, account } => {
+            put(mut o, "scheme", "macos-keychain")
+            put(mut o, "service", service)
+            put(mut o, "account", account)
+        }
+    }
+    o.finish()
+}
+
+/// Writes one credential. A plaintext one only reaches the file where nothing can seal it.
+priv fn put_token(mut o: std.json.ObjectBuilder, key: str, token: Token, protects: bool, label: str)
+    fails { StoreError }
+{
+    match token {
+        Token.Absent => {}
+        Token.Locked { sealed, .. } => o.push("${key}Protected", sealed_json(sealed)),
+        Token.Open { plain, sealed } => {
+            if sealed is .Some(s) {
+                o.push("${key}Protected", sealed_json(s))
+            } else if protects {
+                fail StoreError.Secret {
+                    message: "Refusing to write plaintext $label on a platform with OS credential protection."
+                }
+            } else {
+                put(mut o, key, plain)
+            }
+        }
+    }
+}
+
+pub fn encode(kind: Kind, d: Doc, protects: bool) -> str fails { StoreError } {
+    let k = keys(kind)
+    let o = std.json.object()
+    o.push("version", std.json.Value.from_u64(1))
+    let label = if kind == Kind.Slack { "Slack bot token" } else {
+        let title = k.title
+        "$title bot token"
+    }
+    put_token(mut o, "botToken", d.token, protects, label)?
+    if kind == Kind.Slack {
+        put_token(mut o, "appToken", d.app, protects, "Slack app-level token")?
+        put_some(mut o, "teamId", d.team)
+        put_some(mut o, "teamName", d.team_name)
+        put_some(mut o, "botUserId", d.bot_user)
+    }
+    put_id(mut o, kind, "botId", d.bot_id)
+    put_some(mut o, "botUsername", d.bot_name)
+    if kind == Kind.Telegram { o.push("botTopicsEnabled", .Bool { value: d.topics }) }
+    o.push("enabled", .Bool { value: d.enabled })
+    o.push("autoMirrorNewThreads", .Bool { value: d.auto_mirror })
+    put_id(mut o, kind, k.default_place, d.default_place)
+    if d.pairing is .Some(p) {
+        let q = std.json.object()
+        put_some(mut q, "salt", p.salt)
+        put(mut q, "codeHash", p.hash)
+        q.push("expiresAt", std.json.Value.from_u64(p.expires))
+        q.push("remainingAttempts", std.json.Value.from_u64(p.attempts))
+        o.push("activePairing", q.finish())
+    }
+    o.push(k.paired, list(d.paired.map(|p| paired_json(kind, p))))
+    o.push("bindings", list(d.bindings.map(|b| binding_json(kind, b))))
+    o.push("mirroredMessages", list(d.mirrored.map(|m| mirrored_json(kind, m))))
+    o.push("mirroredDirectIds", list(d.mirrored_ids.map(|pair| {
+        let two: Vec<std.json.Value> = Vec.new()
+        two.push(.Str { value: pair.0.clone() })
+        two.push(.Str { value: pair.1.clone() })
+        list(two)
+    })))
+    o.push("callbackTokens", list(d.callbacks.map(|c| callback_json(kind, c))))
+    if d.last_update is .Some(n) { o.push("lastUpdateId", std.json.Value.from_i64(n)) }
+    o.finish().encode()
+}
+
+/// An optional text member, empty when absent or null.
+priv fn text(v: std.json.Value, key: str) -> str fails { Corrupt } {
+    let .Some(member) = v.get_view(key) else { return "" }
+    if member.is_null() { return "" }
+    let .Some(s) = member.as_str() else { fail Corrupt {} }
+    s
+}
+
+priv fn need(v: std.json.Value, key: str) -> str fails { Corrupt } {
+    let .Some(member) = v.get_view(key) else { fail Corrupt {} }
+    let .Some(s) = member.as_str() else { fail Corrupt {} }
+    s
+}
+
+/// An optional id member, as text.
+priv fn read_id(kind: Kind, v: std.json.Value, key: str) -> str fails { Corrupt } {
+    if key == "" { return "" }
+    if kind != Kind.Telegram { return text(v, key)? }
+    let .Some(member) = v.get_view(key) else { return "" }
+    if member.is_null() { return "" }
+    let .Some(n) = member.as_i64() else { fail Corrupt {} }
+    "$n"
+}
+
+priv fn need_id(kind: Kind, v: std.json.Value, key: str) -> str fails { Corrupt } {
+    let s = read_id(kind, v, key)?
+    if s == "" { fail Corrupt {} }
+    s
+}
+
+priv fn need_u64(v: std.json.Value, key: str) -> u64 fails { Corrupt } {
+    let .Some(member) = v.get_view(key) else { fail Corrupt {} }
+    let .Some(n) = member.as_u64() else { fail Corrupt {} }
+    n
+}
+
+priv fn flag(v: std.json.Value, key: str, absent: bool) -> bool fails { Corrupt } {
+    let .Some(member) = v.get_view(key) else { return absent }
+    let .Some(b) = member.as_bool() else { fail Corrupt {} }
+    b
+}
+
+priv fn source(v: std.json.Value) -> str {
+    let .Some(member) = v.get_view("sourceRef") else { return "" }
+    if member.is_null() { return "" }
+    member.encode()
+}
+
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> fails { Corrupt } {
+    let out: Vec<std.json.Value> = Vec.new()
+    let .Some(member) = v.get_view(key) else { return out }
+    if !member.is_array() { fail Corrupt {} }
+    for i in 0..member.len() {
+        if member.at_view(i) is .Some(item) { out.push(item.to_owned()) }
+    }
+    out
+}
+
+/// The bridge's own text members of a paired place; the first one is required.
+priv fn info_keys(kind: Kind) -> [str; 4] {
+    match kind {
+        Kind.Telegram => ["chatType", "title", "username", ""],
+        Kind.Discord => ["channelType", "guildId", "name", "pairedByUsername"],
+        Kind.Slack => ["teamId", "teamName", "label", ""],
+    }
+}
+
+priv fn read_token(v: std.json.Value, key: str) -> (str, Option<Sealed>) fails { Corrupt } {
+    let plain = text(v, key)?
+    let .Some(member) = v.get_view("${key}Protected") else { return (plain, .None) }
+    if member.is_null() { return (plain, .None) }
+    let m = member.clone()
+    let scheme = need(m, "scheme")?
+    if scheme == "windows-dpapi" { return (plain, .Some(.Dpapi { ciphertext: need(m, "ciphertext")? })) }
+    if scheme != "macos-keychain" { fail Corrupt {} }
+    (plain, .Some(.Keychain { service: need(m, "service")?, account: need(m, "account")? }))
+}
+
+/// A parsed file: its content without the credentials, which the store opens.
+pub struct Raw { doc: Doc, token: str, token_sealed: Option<Sealed>, app: str, app_sealed: Option<Sealed> }
+
+pub fn decode(kind: Kind, bytes: [u8]) -> Raw fails { Corrupt } {
+    let v = std.json.Value.parse_bytes(bytes) catch { _ => fail Corrupt {} }
+    let k = keys(kind)
+    if need_u64(v, "version")? != 1 { fail Corrupt {} }
+    let d = empty_doc()
+    let (token, token_sealed) = read_token(v, "botToken")?
+    let (app, app_sealed) = read_token(v, "appToken")?
+    d.bot_id = read_id(kind, v, "botId")?
+    d.bot_name = text(v, "botUsername")?
+    d.bot_user = text(v, "botUserId")?
+    d.team = text(v, "teamId")?
+    d.team_name = text(v, "teamName")?
+    d.topics = flag(v, "botTopicsEnabled", false)?
+    d.enabled = flag(v, "enabled", false)?
+    d.auto_mirror = flag(v, "autoMirrorNewThreads", kind == Kind.Telegram)?
+    d.default_place = read_id(kind, v, k.default_place)?
+    if v.get_view("activePairing") is .Some(member) && !member.is_null() {
+        let p = member.clone()
+        d.pairing = .Some(Pairing {
+            salt: text(p, "salt")?, hash: need(p, "codeHash")?, expires: need_u64(p, "expiresAt")?,
+            attempts: need_u64(p, "remainingAttempts")?,
+        })
+    }
+    if v.get_view("lastUpdateId") is .Some(member) { d.last_update = member.as_i64() }
+    for p in items(v, k.paired)? {
+        let info: Vec<(str, str)> = Vec.new()
+        let names = info_keys(kind)
+        for i in 0..4 {
+            if names[i] == "" { continue }
+            let value = if i == 0 { need(p, names[i])? } else { text(p, names[i])? }
+            if i == 0 || value != "" { info.push((names[i].clone(), value)) }
+        }
+        d.paired.push(Paired {
+            place: need_id(kind, p, k.place)?, by: need_id(kind, p, "pairedByUserId")?, at: need_u64(p, "pairedAt")?,
+            info,
+        })
+    }
+    for b in items(v, "bindings")? {
+        d.bindings.push(Binding {
+            thread: need(b, "threadId")?, place: need_id(kind, b, k.place)?, sub: read_id(kind, b, k.sub)?,
+            label: if k.label == "" { "" } else { text(b, k.label)? }, at: need_u64(b, "createdAt")?,
+        })
+    }
+    for m in items(v, "mirroredMessages")? {
+        d.mirrored.push(Mirrored {
+            place: need_id(kind, m, k.place)?, message: need_id(kind, m, k.message)?, sub: read_id(kind, m, k.sub)?,
+            thread: need(m, "threadId")?, direct: need(m, "directMessageId")?, agent: flag(m, "isAgent", false)?,
+            source: source(m),
+        })
+    }
+    for pair in items(v, "mirroredDirectIds")? {
+        let .Some(a) = pair.at_view(0) else { fail Corrupt {} }
+        let .Some(b) = pair.at_view(1) else { fail Corrupt {} }
+        let .Some(thread) = a.as_str() else { fail Corrupt {} }
+        let .Some(message) = b.as_str() else { fail Corrupt {} }
+        d.mirrored_ids.push((thread, message))
+    }
+    for c in items(v, "callbackTokens")? {
+        d.callbacks.push(Callback {
+            token: need(c, "token")?, place: need_id(kind, c, k.place)?, sub: read_id(kind, c, k.sub)?,
+            thread: need(c, "threadId")?, direct: need(c, "directMessageId")?, choice: need(c, "choiceId")?,
+            choice_label: need(c, "choiceLabel")?, source: source(c),
+        })
+    }
+    Raw { doc: d, token, token_sealed, app, app_sealed }
+}
