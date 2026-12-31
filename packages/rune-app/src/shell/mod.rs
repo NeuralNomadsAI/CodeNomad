@@ -530,11 +530,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if !tx.key_repeat()
         && event.mods == Mods::default()
         && event.key == Key::Escape
-        && s.agent.as_ref().is_some_and(|a| a.picker)
+        && crate::composer::view::model_selector_open(s)
     {
-        if let Some(agent) = s.agent.as_mut() {
-            agent.close_picker();
-        }
+        crate::composer::view::close_model_selector(s);
         s.composer.model_picker_active = None;
         tx.focus("composer-model-selector", true);
         tx.instant();

@@ -1,4 +1,5 @@
 //! The composer's model list: the session's deduplicated base models and what choosing one does.
+use super::pre_session::{SelectorSource, selector_source};
 use crate::{
     Phase, State,
     model_picker::{
@@ -26,13 +27,13 @@ pub(super) struct CatalogCache {
 impl CatalogCache {
     fn matches(
         &self,
-        agent: &crate::agent::Ui,
+        source: SelectorSource<'_>,
         fingerprint: u64,
         locale: &str,
         current_pair: Option<(&str, &str)>,
     ) -> bool {
-        self.models_len == agent.models.len()
-            && self.provider_names_len == agent.provider_names.len()
+        self.models_len == source.models.len()
+            && self.provider_names_len == source.provider_names.len()
             && self.fingerprint == fingerprint
             && self.locale == locale
             && self
@@ -43,7 +44,7 @@ impl CatalogCache {
             && self
                 .unavailable_ref
                 .as_ref()
-                .is_none_or(|r| Some(r) == agent.current.as_ref())
+                .is_none_or(|r| Some(r) == source.current)
     }
 }
 
@@ -54,10 +55,10 @@ fn ref_variant(reference: &serde_json::Value) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
-fn catalog_fingerprint(agent: &crate::agent::Ui) -> u64 {
+fn catalog_fingerprint(source: SelectorSource<'_>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    agent.models.len().hash(&mut hasher);
-    for model in &agent.models {
+    source.models.len().hash(&mut hasher);
+    for model in source.models {
         model.label.hash(&mut hasher);
         match ref_pair(&model.reference) {
             Some((provider, id)) => {
@@ -75,8 +76,8 @@ fn catalog_fingerprint(agent: &crate::agent::Ui) -> u64 {
             }
         }
     }
-    agent.provider_names.len().hash(&mut hasher);
-    for (k, v) in &agent.provider_names {
+    source.provider_names.len().hash(&mut hasher);
+    for (k, v) in source.provider_names {
         k.hash(&mut hasher);
         v.hash(&mut hasher);
     }
@@ -92,14 +93,14 @@ fn split_provider_and_name(label: &str, provider_id: &str) -> (String, String) {
     }
 }
 
-/// Deduplicates `agent.models` by `(providerID, id)`, preferring the base (variant-free) entry
+/// Deduplicates `source.models` by `(providerID, id)`, preferring the base (variant-free) entry
 /// so thinking levels never pollute the model picker as flat rows.
-fn build_base_models(agent: &crate::agent::Ui, locale: &str) -> (Vec<Entry>, bool) {
+fn build_base_models(source: SelectorSource<'_>, locale: &str) -> (Vec<Entry>, bool) {
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut has_variants: Vec<bool> = Vec::new();
     let mut index_by_pair: HashMap<(&str, &str), usize> =
-        HashMap::with_capacity(agent.models.len());
-    for model in &agent.models {
+        HashMap::with_capacity(source.models.len());
+    for model in source.models {
         let pair_key = match ref_pair(&model.reference) {
             Some((p, id)) => (p, id),
             None => ("", model.label.as_str()),
@@ -109,7 +110,7 @@ fn build_base_models(agent: &crate::agent::Ui, locale: &str) -> (Vec<Entry>, boo
             if has_variants[idx] && !has_variant {
                 let existing = &mut candidates[idx];
                 let (parsed_provider, name) = split_provider_and_name(&model.label, pair_key.0);
-                let provider_label = agent
+                let provider_label = source
                     .provider_names
                     .get(pair_key.0)
                     .cloned()
@@ -122,7 +123,7 @@ fn build_base_models(agent: &crate::agent::Ui, locale: &str) -> (Vec<Entry>, boo
             continue;
         }
         let (parsed_provider, name) = split_provider_and_name(&model.label, pair_key.0);
-        let provider_label = agent
+        let provider_label = source
             .provider_names
             .get(pair_key.0)
             .cloned()
@@ -140,16 +141,14 @@ fn build_base_models(agent: &crate::agent::Ui, locale: &str) -> (Vec<Entry>, boo
         index_by_pair.insert(pair_key, idx);
     }
     let mut added_unavailable = false;
-    if let Some((reference, (provider_id, model_id))) = agent
-        .current
-        .as_ref()
-        .and_then(|r| ref_pair(r).map(|p| (r, p)))
+    if let Some((reference, (provider_id, model_id))) =
+        source.current.and_then(|r| ref_pair(r).map(|p| (r, p)))
         && !index_by_pair.contains_key(&(provider_id, model_id))
     {
         candidates.push(Candidate {
             provider_id: provider_id.to_owned(),
             model_id: model_id.to_owned(),
-            provider_label: agent
+            provider_label: source
                 .provider_names
                 .get(provider_id)
                 .cloned()
@@ -167,24 +166,24 @@ fn build_base_models(agent: &crate::agent::Ui, locale: &str) -> (Vec<Entry>, boo
     (entries(candidates), added_unavailable)
 }
 
-fn cached_base_models(s: &State, agent: &crate::agent::Ui) -> Rc<Vec<Entry>> {
+fn cached_base_models(s: &State, source: SelectorSource<'_>) -> Rc<Vec<Entry>> {
     let locale = crate::strings::locale();
-    let current_pair = agent.current.as_ref().and_then(ref_pair);
-    let fingerprint = catalog_fingerprint(agent);
+    let current_pair = source.current.and_then(ref_pair);
+    let fingerprint = catalog_fingerprint(source);
     if let Some(cache) = s.composer.model_picker_cache.borrow().as_ref()
-        && cache.matches(agent, fingerprint, locale, current_pair)
+        && cache.matches(source, fingerprint, locale, current_pair)
     {
         return Rc::clone(&cache.models);
     }
-    let (models, added_unavailable) = build_base_models(agent, locale);
+    let (models, added_unavailable) = build_base_models(source, locale);
     let models = Rc::new(models);
     *s.composer.model_picker_cache.borrow_mut() = Some(CatalogCache {
-        models_len: agent.models.len(),
-        provider_names_len: agent.provider_names.len(),
+        models_len: source.models.len(),
+        provider_names_len: source.provider_names.len(),
         fingerprint,
         locale: locale.to_owned(),
         current_pair: current_pair.map(|(p, m)| (p.to_owned(), m.to_owned())),
-        unavailable_ref: added_unavailable.then(|| agent.current.clone()).flatten(),
+        unavailable_ref: added_unavailable.then(|| source.current.cloned()).flatten(),
         models: Rc::clone(&models),
     });
     models
@@ -192,25 +191,25 @@ fn cached_base_models(s: &State, agent: &crate::agent::Ui) -> Rc<Vec<Entry>> {
 
 /// Preserve the session variant only when reselecting its current model.
 pub(super) fn resolve_model_choice(
-    agent: &crate::agent::Ui,
+    source: SelectorSource<'_>,
     provider_id: &str,
     model_id: &str,
     fallback: &serde_json::Value,
 ) -> serde_json::Value {
     if !provider_id.is_empty() && !model_id.is_empty() {
-        if let Some(current) = &agent.current
+        if let Some(current) = source.current
             && ref_pair(current) == Some((provider_id, model_id))
-            && agent.models.iter().any(|m| m.reference == *current)
+            && source.models.iter().any(|m| m.reference == *current)
         {
             return current.clone();
         }
-        if let Some(base) = agent.models.iter().find(|m| {
+        if let Some(base) = source.models.iter().find(|m| {
             ref_pair(&m.reference) == Some((provider_id, model_id))
                 && ref_variant(&m.reference).is_none()
         }) {
             return base.reference.clone();
         }
-        if let Some(first) = agent
+        if let Some(first) = source
             .models
             .iter()
             .find(|m| ref_pair(&m.reference) == Some((provider_id, model_id)))
@@ -221,10 +220,30 @@ pub(super) fn resolve_model_choice(
     fallback.clone()
 }
 
-fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mut Tx) {
-    if let Some(agent) = s.agent.as_mut() {
+pub(super) fn is_open(s: &State) -> bool {
+    selector_source(s).is_some_and(|source| source.picker_open)
+}
+
+pub(super) fn close_open(s: &mut State) -> bool {
+    let mut closed = false;
+    if let Some(agent) = s.agent.as_mut()
+        && agent.picker
+    {
         agent.close_picker();
+        closed = true;
     }
+    if s.composer.pre_session.close_picker() {
+        closed = true;
+    }
+    closed
+}
+
+pub(super) fn search_composing(s: &State) -> bool {
+    selector_source(s).is_some_and(|source| source.picker_open && source.search.is_composing())
+}
+
+fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mut Tx) {
+    let _ = close_open(s);
     s.composer.model_picker_active = None;
     s.composer.model_picker_id = None;
     if focus_trigger {
@@ -233,14 +252,19 @@ fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mu
 }
 
 pub(super) fn can_open(s: &State) -> bool {
-    matches!(s.phase, Phase::Ready | Phase::Streaming)
-        && s.agent
-            .as_ref()
-            .is_some_and(|agent| agent.online && (!agent.busy || agent.model_pick_pending()))
+    if let Some(agent) = s.agent.as_ref() {
+        return matches!(s.phase, Phase::Ready | Phase::Streaming)
+            && agent.online
+            && (!agent.busy || agent.model_pick_pending());
+    }
+    s.composer.pre_session.can_open(s)
 }
 
 fn can_choose(s: &State) -> bool {
-    can_open(s) && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
+    if let Some(agent) = s.agent.as_ref() {
+        return can_open(s) && !agent.model_locked();
+    }
+    s.composer.pre_session.can_open(s)
 }
 
 fn choose_base(s: &mut State, choice: &Entry, focus_visible: bool, tx: &mut Tx) {
@@ -250,28 +274,32 @@ fn choose_base(s: &mut State, choice: &Entry, focus_visible: bool, tx: &mut Tx) 
     {
         return;
     }
-    let Some(agent) = s.agent.as_ref() else {
+    let Some(source) = selector_source(s) else {
         return;
     };
     let reference = resolve_model_choice(
-        agent,
+        source,
         &choice.provider_id,
         &choice.model_id,
         &choice.reference,
     );
-    let agent_id = super::selectors::effective_agent_id(s, agent).map(str::to_owned);
-    if let Some(result) = s
-        .agent
-        .as_mut()
-        .and_then(|agent| agent.pick_model(reference))
-    {
-        super::recall::remember_model_pick(
-            s,
-            &choice.provider_id,
-            &choice.model_id,
-            agent_id,
-            result,
-        );
+    let agent_id = super::selectors::effective_agent_id(source).map(str::to_owned);
+    if s.agent.is_some() {
+        if let Some(result) = s
+            .agent
+            .as_mut()
+            .and_then(|agent| agent.pick_model(reference))
+        {
+            super::recall::remember_model_pick(
+                s,
+                &choice.provider_id,
+                &choice.model_id,
+                agent_id,
+                result,
+            );
+            close_picker(s, true, focus_visible, tx);
+        }
+    } else if s.no_session_composer_active() && s.composer.pre_session.choose_model(reference) {
         close_picker(s, true, focus_visible, tx);
     }
 }
@@ -325,7 +353,7 @@ impl Host for ComposerHost {
 }
 
 pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
-    let Some(agent) = s.agent.as_ref().filter(|a| a.picker) else {
+    let Some(source) = selector_source(s).filter(|src| src.picker_open) else {
         return;
     };
     let host = ComposerHost {
@@ -335,9 +363,9 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
     model_picker::overlay(
         host,
         Listing {
-            entries: cached_base_models(s, agent),
-            search: &agent.search,
-            current: agent.current.as_ref(),
+            entries: cached_base_models(s, source),
+            search: source.search,
+            current: source.current,
             active: (
                 s.composer.model_picker_active,
                 s.composer.model_picker_id.as_ref(),

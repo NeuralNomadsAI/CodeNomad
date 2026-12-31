@@ -34,6 +34,9 @@ mod p95_composer_tests;
 #[cfg(test)]
 mod parity_batch3_tests;
 mod picker;
+pub(crate) mod pre_session;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod pre_session_tests;
 pub(crate) mod recall;
 mod selectors;
 #[cfg(test)]

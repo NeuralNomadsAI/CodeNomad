@@ -62,19 +62,28 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if trigger_models {
         if let Some(agent) = s.agent.as_mut() {
             agent.models_changed();
+        } else if s.no_session_composer_active() {
+            let wake = s.wake.clone();
+            s.composer.pre_session.models_changed(wake);
         }
         models_done = true;
     }
     let mut agents_done = false;
     // An open `@` list reads the agents too: its reply serves the selector.
-    if s.composer.agents_refresh.selector
-        && !s.composer.picker.reading_mentions()
-        && s.agent
-            .as_mut()
-            .is_none_or(|agent| agent.agents_changed(s.composer.picker.listed_agents()))
-    {
-        s.composer.agents_refresh.selector = false;
-        agents_done = true;
+    if s.composer.agents_refresh.selector && !s.composer.picker.reading_mentions() {
+        let handled = if let Some(agent) = s.agent.as_mut() {
+            agent.agents_changed(s.composer.picker.listed_agents())
+        } else {
+            if s.no_session_composer_active() {
+                let wake = s.wake.clone();
+                s.composer.pre_session.agents_changed(wake);
+            }
+            true
+        };
+        if handled {
+            s.composer.agents_refresh.selector = false;
+            agents_done = true;
+        }
     }
     agents_done || models_done
 }

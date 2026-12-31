@@ -32,7 +32,7 @@ Comprueba los adjuntos sobre tu texto antes de enviar. Si un archivo se rechaza,
 
 ## Cambiar el agente, el modelo o el razonamiento {#agent-model-thinking}
 
-Usa los selectores que hay bajo el campo de mensaje. Puedes cambiarlos en cualquier momento: la elección se aplica desde tu siguiente mensaje y la conversación continúa con su historial.
+Usa los selectores que hay bajo el campo de mensaje, incluso en una carpeta sin conversaciones todavía. Puedes cambiarlos en cualquier momento: antes del primer mensaje se aplican a la nueva conversación y, en una conversación existente, desde tu siguiente mensaje manteniendo su historial.
 
 - **Agente**: cómo trabaja. Plan y Build, por ejemplo, son agentes.
 - **Modelo**: solo aparecen los modelos que has dejado visibles en [Proveedores](providers.md#models).

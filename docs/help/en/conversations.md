@@ -32,7 +32,7 @@ Check the attachments above your text before sending. If a file is refused, a no
 
 ## Change the agent, model or thinking {#agent-model-thinking}
 
-Use the selectors below the message field. You can change them at any time: the choice applies from your next message, and the conversation continues with its history.
+Use the selectors below the message field, even in a folder with no conversations yet. You can change them at any time: before your first message they apply to the new conversation, and inside a conversation they apply from your next message while keeping its history.
 
 - **Agent**: how it works. Plan and Build, for example, are agents.
 - **Model**: only the models you kept visible in [Providers](providers.md#models) appear.

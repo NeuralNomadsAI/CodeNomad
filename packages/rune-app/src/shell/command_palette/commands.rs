@@ -451,7 +451,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
     }
 
     // Agent & Model commands (Solid order: Model, Variant, Agent)
-    if session_open {
+    if session_open || s.no_session_composer_active() {
         items.push(static_item(
             "open-model-selector",
             t("commands.openModelSelector.label"),

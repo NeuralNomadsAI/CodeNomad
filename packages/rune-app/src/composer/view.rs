@@ -22,6 +22,18 @@ pub(crate) fn can_open_model_selector(s: &State) -> bool {
     super::model_picker::can_open(s)
 }
 
+pub(crate) fn model_selector_open(s: &State) -> bool {
+    super::model_picker::is_open(s)
+}
+
+pub(crate) fn close_model_selector(s: &mut State) -> bool {
+    super::model_picker::close_open(s)
+}
+
+pub(crate) fn model_search_composing(s: &State) -> bool {
+    super::model_picker::search_composing(s)
+}
+
 pub(crate) fn can_open_agent_selector(s: &State) -> bool {
     super::selectors::agent_can_open(s)
 }
@@ -59,13 +71,13 @@ pub fn view(
         context = context.child(worktree);
         has_context = true;
     }
-    if let Some(agent) = s.agent.as_ref() {
+    if let Some(source) = super::pre_session::selector_source(s) {
         if has_context {
             context = context.child(theme_composer::context_divider());
         }
         context = context.child(super::selectors::agent_trigger(
             s,
-            agent,
+            source,
             show_prefix,
             compact,
         ));
@@ -75,7 +87,7 @@ pub fn view(
             .child(theme_composer::context_divider())
             .child(thinking::model_trigger(
                 s,
-                agent,
+                source,
                 &scope,
                 locale,
                 show_prefix,
@@ -84,7 +96,7 @@ pub fn view(
             .child(theme_composer::context_divider())
             .child(thinking::thinking_trigger(
                 s,
-                agent,
+                source,
                 &scope,
                 locale,
                 show_prefix,
