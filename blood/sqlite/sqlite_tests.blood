@@ -1,0 +1,211 @@
+namespace cn.sqlite.tests
+
+priv fn memory() -> cn.sqlite.Db needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    cn.sqlite.Db.open(":memory:", .Create)?
+}
+
+test "values keep their type, and reading another one fails" {
+    provide { cn.sqlite.Sqlite } {
+        let db = memory()?
+        defer db.close()
+        db.exec("CREATE TABLE t(a, b, c, d, e)")?
+        let row: Vec<cn.sqlite.Value> = [.Int(std.i64.MIN), .Real(1.5), .Text("é\u{0}😀"), .Blob([0, 255]), .Null]
+        assert db.run("INSERT INTO t VALUES (?, ?, ?, ?, ?)", row)? == 1
+        assert db.run("INSERT INTO t VALUES ('', x'', CAST(x'ff' AS TEXT), 2, 0)", [])? == 1
+        let s = db.prepare("SELECT a, b, c, d, e AS last FROM t ORDER BY rowid")?
+        defer s.finalize()
+        assert s.is_readonly() && s.columns() == 5 && s.column_name(4) == "last"
+        assert s.step()?
+        for i in 0..5 { assert s.value(i)? == row[i] }
+        assert s.int(0)? == std.i64.MIN && s.real(1)? == 1.5 && s.real(0)? < 0.0 && s.opt_text(4)? == .None
+        assert (try s.text(4)) == .Err(.Column { index: 4, found: .Null })
+        assert (try s.int(1)) == .Err(.Column { index: 1, found: .Real })
+        assert (try s.opt_int(5)) == .Err(.Column { index: 5, found: .Null })
+        assert s.step()?
+        assert s.text(0)? == "" && s.bytes(1)?.is_empty() && s.kind(1) == .Blob && s.bool(3)? && !s.bool(4)?
+        assert (try s.text(2)) == .Err(.Column { index: 2, found: .Text })
+        assert s.bytes(2)? == [255]
+        assert !s.step()?
+    }
+}
+
+test "a statement is one statement, with one value for each parameter" {
+    provide { cn.sqlite.Sqlite } {
+        let db = memory()?
+        defer db.close()
+        for sql in ["SELECT 1; SELECT 2", "", "-- nothing", "SELECT", "SELECT 1; nonsense"] {
+            assert (try db.run(sql, [])) is .Err(_)
+        }
+        assert db.one("SELECT 1; -- the end", []) { s => s.int(0)? }? == 1
+        assert (try db.run("SELECT ?, ?", [.Int(1)])) is .Err(_)
+        assert db.all("SELECT value FROM json_each(?)", [.Text("[3,1,2]")]) { s => s.int(0)? }? == [3, 1, 2]
+        assert db.first("SELECT 1 WHERE 0", []) { s => s.int(0)? }? == .None
+        assert (try db.one("SELECT 1 WHERE 0", []) { s => s.int(0)? }) == .Err(.NoRow)
+        db.exec("CREATE VIRTUAL TABLE f USING fts5(body); INSERT INTO f VALUES ('the quick fox')")?
+        assert db.one("SELECT count(*) FROM f WHERE f MATCH ?", [.Text("quick")]) { s => s.int(0)? }? == 1
+    }
+}
+
+test "a transaction is kept whole or not at all" {
+    provide { cn.sqlite.Sqlite } {
+        let db = memory()?
+        defer db.close()
+        db.exec("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(p REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)")?
+        db.transaction(.Immediate) {
+            assert !db.is_autocommit()
+            let _ = db.run("INSERT INTO p VALUES (7)", [])?
+        }?
+        assert db.last_rowid() == 7
+        let refused = try db.transaction(.Deferred) {
+            let _ = db.run("INSERT INTO p VALUES (8)", [])?
+            let _ = db.run("INSERT INTO p VALUES (7)", [])?
+        }
+        assert refused is .Err(e) && e.code() == 19
+        // Refused by the commit itself.
+        let orphan = try db.transaction(.Deferred) { let _ = db.run("INSERT INTO c VALUES (9)", [])? }
+        assert orphan is .Err(e) && e.code() == 19
+        assert db.is_autocommit()
+        assert db.one("SELECT (SELECT count(*) FROM p) * 10 + (SELECT count(*) FROM c)", []) { s => s.int(0)? }? == 10
+    }
+}
+
+test "changes are told in order" {
+    provide { cn.sqlite.Sqlite } {
+        let db = memory()?
+        defer db.close()
+        let long = "t".repeat(300)
+        db.exec("CREATE TABLE kv(k); CREATE TABLE $long(k)")?
+        db.record_changes(true)
+        db.exec("INSERT INTO kv VALUES (1); UPDATE kv SET k = 2; INSERT INTO $long VALUES (1); DELETE FROM kv WHERE k = 2")?
+        assert db.take_changes() == [
+            cn.sqlite.Change { op: .Insert, table: "kv", rowid: 1 }
+            cn.sqlite.Change { op: .Update, table: "kv", rowid: 1 }
+            cn.sqlite.Change { op: .Insert, table: long, rowid: 1 }
+            cn.sqlite.Change { op: .Delete, table: "kv", rowid: 1 }
+        ]
+        db.record_changes(false)
+        db.exec("INSERT INTO kv VALUES (3)")?
+        assert db.take_changes().is_empty()
+    }
+}
+
+priv fn closed() -> cn.sqlite.Interrupter needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = memory()?
+    defer db.close()
+    db.interrupter()
+}
+
+priv const ENDLESS: str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+
+test "a statement stops at its limit or when another thread says so" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.sqlite.Sqlite } {
+        let gone = closed()?
+        let db = memory()?
+        defer db.close()
+        db.limit(30)
+        assert (try db.run(ENDLESS, [])) is .Err(e) && e.is_busy()
+        assert db.was_cut()
+        db.unlimited()
+        assert db.one("SELECT 1", []) { s => s.int(0)? }? == 1
+
+        let stop = db.interrupter()
+        scope {
+            let other = fork {
+                std.tasks.sleep(std.time.millis(50)) ?? ()
+                stop.interrupt()
+            }
+            assert (try db.run(ENDLESS, [])) is .Err(e) && e.code() == 9
+            other.join_ok()
+        }
+        gone.interrupt()
+        assert db.one("SELECT 1", []) { s => s.int(0)? }? == 1
+    }
+}
+
+test "opening for reading neither creates nor writes, and a lock is waited for" {
+    provide { std.sys.Host, cn.sqlite.Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("cn-sqlite é")?
+        defer dir.close_quiet()
+        let path = dir.join("a b.db")?
+        for access in [cn.sqlite.Access.Read, .Write] {
+            match (try cn.sqlite.Db.open(path, access)) {
+                .Ok(db) => { db.close(); assert false }
+                .Err(e) => { assert e.code() == 14 }
+            }
+        }
+        assert !std.sys.Fs.exists(path)?
+        let writer = cn.sqlite.Db.open(path, .Create)?
+        defer writer.close()
+        writer.exec("PRAGMA journal_mode=WAL; CREATE TABLE t(a); INSERT INTO t VALUES (1)")?
+        let reader = cn.sqlite.Db.open(path, .Read)?
+        defer reader.close()
+        assert (try reader.run("INSERT INTO t VALUES (2)", [])) is .Err(e) && e.code() == 8
+        let second = cn.sqlite.Db.open(path, .Write)?
+        defer second.close()
+        second.busy_timeout(30)?
+        writer.transaction(.Immediate) {
+            let _ = writer.run("INSERT INTO t VALUES (2)", [])?
+            // The reader is not held up, and does not see what is not committed.
+            assert reader.one("SELECT count(*) FROM t", []) { s => s.int(0)? }? == 1
+            assert (try second.exec("BEGIN IMMEDIATE")) is .Err(e) && e.is_busy()
+        }?
+        assert reader.one("SELECT count(*) FROM t", []) { s => s.int(0)? }? == 2
+    }
+}
+
+priv fn peer(path: str, ms: u64) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("bun")
+    cmd.args = ["sqlite/peer.js", path.clone(), "$ms"]
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+}
+
+/// Reads whole snapshots while the other program commits, opening and closing a connection for each.
+/// Returns how many were read, and how many had grown.
+priv fn read_along(mut other: std.sys.IoChild, path: str, mut said: std.bytes.Bytes) -> (u64, u64)
+    needs { std.tasks.Tasks, cn.sqlite.Sqlite }
+    fails { std.sys.IoError, std.tasks.Cancelled, cn.sqlite.Error } {
+    while said.len() < 6 { let _ = other.read_stdout_within(mut said, 20_000_000_000)? }
+    let reads: u64 = 0
+    let grew: u64 = 0
+    let before: i64 = 0
+    while other.try_wait()? is .None {
+        let db = cn.sqlite.Db.open(path, .Read)?
+        defer db.close()
+        db.exec("PRAGMA query_only=ON; BEGIN")?
+        let seen = db.one("SELECT (SELECT n FROM total), count(*), sum(length(body)) FROM item", []) { s =>
+            assert s.int(0)? == s.int(1)? && (s.opt_int(2)? ?? 0) == s.int(1)? * 2000
+            s.int(0)?
+        }?
+        std.tasks.sleep(std.time.millis(15))?
+        assert db.one("SELECT n FROM total", []) { s => s.int(0)? }? == seen
+        db.exec("COMMIT")?
+        reads += 1
+        if seen > before { grew += 1 }
+        before = seen
+    }
+    (reads, grew)
+}
+
+test "readers here never hold up or damage a writer in another process" {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.sqlite.Sqlite } {
+        let dir = std.r#test.TempDir.with_prefix("cn-sqlite-live")?
+        defer dir.close_quiet()
+        let path = dir.join("live.db")?
+        let other = peer(path, 3000)?
+        let said = std.bytes.Bytes.new()
+        let read: Option<(u64, u64)> = try read_along(mut other, path, mut said)
+        let out = other.close()?
+        assert read is .Some(_)
+        let (reads, grew) = read ?? (0, 0)
+        said.push_str(out.stdout)
+        let line = said.to_str()?.lines()[1].split(" ")
+        let commits = std.num.parse_i64(line[0])?
+        std.sys.Stdio.eprintln("commits ${line[0]}, busy ${line[1]}, slowest ${line[2]} ms, reads $reads, grew $grew")
+        assert line[1] == "0" && commits > 100 && reads > 20 && grew > 10
+
+        let db = cn.sqlite.Db.open(path, .Write)?
+        defer db.close()
+        assert db.one("PRAGMA integrity_check", []) { s => s.text(0)? }? == "ok"
+        assert db.one("SELECT count(*) FROM item", []) { s => s.int(0)? }? == commits
+    }
+}

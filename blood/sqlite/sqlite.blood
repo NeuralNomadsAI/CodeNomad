@@ -1,0 +1,370 @@
+/// SQLite connections, statements and transactions. `README.md` shows how to use them.
+namespace cn.sqlite
+
+@derive(Copy) @repr(transparent) priv struct DbPtr { priv raw: u64 }
+@derive(Copy) @repr(transparent) priv struct StmtPtr { priv raw: u64 }
+
+/// The C library. The program's root provides it; every operation here needs it.
+pub shareable extern service Sqlite {
+    priv fn open(path: [u8], flags: i32, mut out: u64) -> i32 = "cn_sqlite_open"
+    priv fn close(db: DbPtr) = "cn_sqlite_close"
+    priv fn message(db: DbPtr, mut out: [u8]) -> u64 = "cn_sqlite_message"
+    priv fn exec(db: DbPtr, sql: [u8]) -> i32 = "cn_sqlite_exec"
+    priv fn busy_timeout(db: DbPtr, ms: u32) -> i32 = "cn_sqlite_busy_timeout"
+    priv fn no_checkpoint_on_close(db: DbPtr) -> i32 = "cn_sqlite_no_checkpoint_on_close"
+    priv fn autocommit(db: DbPtr) -> bool = "cn_sqlite_autocommit"
+    priv fn changes(db: DbPtr) -> i64 = "cn_sqlite_changes"
+    priv fn last_rowid(db: DbPtr) -> i64 = "cn_sqlite_last_rowid"
+    priv fn limit(db: DbPtr, on: bool, ms: u64) = "cn_sqlite_limit"
+    priv fn was_cut(db: DbPtr) -> bool = "cn_sqlite_was_cut"
+    priv fn id(db: DbPtr) -> u64 = "cn_sqlite_id"
+    priv fn interrupt(id: u64) = "cn_sqlite_interrupt"
+    priv fn record_changes(db: DbPtr, on: bool) = "cn_sqlite_record_changes"
+    priv fn next_change(db: DbPtr, mut rowid: i64, mut table: [u8], mut len: u64) -> i32 = "cn_sqlite_next_change"
+
+    priv fn prepare(db: DbPtr, sql: [u8], mut out: u64) -> i32 = "cn_sqlite_prepare"
+    priv fn finalize(s: StmtPtr) = "cn_sqlite_finalize"
+    priv fn reset(s: StmtPtr) -> i32 = "cn_sqlite_reset"
+    priv fn step(s: StmtPtr) -> i32 = "cn_sqlite_step"
+    priv fn params(s: StmtPtr) -> u32 = "cn_sqlite_params"
+    priv fn readonly(s: StmtPtr) -> bool = "cn_sqlite_readonly"
+    priv fn bind_null(s: StmtPtr, i: i32) -> i32 = "cn_sqlite_bind_null"
+    priv fn bind_int(s: StmtPtr, i: i32, v: i64) -> i32 = "cn_sqlite_bind_int"
+    priv fn bind_real(s: StmtPtr, i: i32, v: f64) -> i32 = "cn_sqlite_bind_real"
+    priv fn bind_text(s: StmtPtr, i: i32, v: [u8]) -> i32 = "cn_sqlite_bind_text"
+    priv fn bind_blob(s: StmtPtr, i: i32, v: [u8]) -> i32 = "cn_sqlite_bind_blob"
+    priv fn columns(s: StmtPtr) -> u32 = "cn_sqlite_columns"
+    priv fn row_width(s: StmtPtr) -> u32 = "cn_sqlite_row_width"
+    priv fn kind(s: StmtPtr, i: i32) -> i32 = "cn_sqlite_kind"
+    priv fn int(s: StmtPtr, i: i32) -> i64 = "cn_sqlite_int"
+    priv fn real(s: StmtPtr, i: i32) -> f64 = "cn_sqlite_real"
+    priv fn size(s: StmtPtr, i: i32) -> u64 = "cn_sqlite_size"
+    priv fn copy(s: StmtPtr, i: i32, mut out: [u8]) = "cn_sqlite_copy"
+    priv fn name(s: StmtPtr, i: i32, mut out: [u8]) -> u64 = "cn_sqlite_name"
+}
+
+@derive(Copy, Eq, Show) pub enum Kind { Int, Real, Text, Blob, Null }
+
+/// A value to bind, or one read with `Stmt.value`.
+@derive(Eq, Show)
+pub enum Value { Null, Int { v: i64 }, Real { v: f64 }, Text { v: str }, Blob { v: Vec<u8> } }
+
+/// `Text`, or `Null` for `.None`.
+pub fn opt_text(v: Option<str>) -> Value {
+    match v { .Some(s) => .Text(s.clone()), .None => .Null }
+}
+
+pub fn opt_int(v: Option<i64>) -> Value {
+    match v { .Some(n) => .Int(n), .None => .Null }
+}
+
+pub fn flag(v: bool) -> Value { .Int(if v { 1 } else { 0 }) }
+
+@derive(Eq, Show)
+pub enum Error {
+    /// `code` is SQLite's extended result code.
+    Sqlite { code: i32, message: str }
+    /// `Db.one` found no row.
+    NoRow
+    /// The column is absent, or holds another type than the one read.
+    Column { index: u64, found: Kind }
+}
+
+/// SQLite's primary result code, 0 for an error that is not SQLite's.
+pub fn Error.code(e: Error) -> i32 {
+    match e { .Sqlite { code, .. } => code & 255, _ => 0 }
+}
+
+/// Another connection holds the lock, or the statement was interrupted: trying again can succeed.
+pub fn Error.is_busy(e: Error) -> bool {
+    let code = e.code()
+    code == 5 || code == 6 || code == 9
+}
+
+@derive(Copy, Eq, Show)
+pub enum Access {
+    /// Never creates nor writes the database.
+    Read
+    /// An existing database.
+    Write
+    /// Creates the database when absent.
+    Create
+}
+
+/// A connection, used by one thread at a time. Lock waits last up to 5 s unless `busy_timeout` says
+/// otherwise.
+pub linear struct Db { priv ptr: DbPtr }
+
+/// Stops the statement a connection is running, from any thread, and does nothing once it is closed.
+@derive(Copy) pub struct Interrupter { priv id: u64 }
+
+/// One compiled statement, and its current row once `step` returned true.
+pub linear struct Stmt { priv ptr: StmtPtr, priv db: DbPtr }
+
+@derive(Copy, Eq, Show) pub enum Op { Insert, Update, Delete }
+@derive(Eq, Show) pub struct Change { pub op: Op, pub table: str, pub rowid: i64 }
+
+@derive(Copy, Eq, Show) pub enum Begin { Deferred, Immediate, Exclusive }
+
+priv fn error_of(db: DbPtr, code: i32) -> Error needs { Sqlite } {
+    let text = Vec.filled<u8>(1024, 0)
+    let n = Sqlite.message(db, mut text)
+    .Sqlite { code, message: std.text.from_utf8_lossy(text.view_of()[0..n]) }
+}
+
+priv fn check(db: DbPtr, code: i32) needs { Sqlite } fails { Error } {
+    if code != 0 { fail error_of(db, code) }
+}
+
+pub fn Db.open(path: str, access: Access) -> Db needs { Sqlite } fails { Error } {
+    let flags: i32 = match access { .Read => 1, .Write => 2, .Create => 6 }
+    let raw: u64 = 0
+    let code = Sqlite.open(path, flags, mut raw)
+    if raw == 0 { fail .Sqlite { code, message: "cannot open the database" } }
+    let ptr = DbPtr { raw }
+    if code != 0 {
+        let error = error_of(ptr, code)
+        Sqlite.close(ptr)
+        fail error
+    }
+    Db { ptr }
+}
+
+/// Statements still open keep reading until they are finalized.
+pub fn Db.close(move db: Db) needs { Sqlite } {
+    let Db { ptr } = move db
+    Sqlite.close(ptr)
+}
+
+/// Runs any number of statements, ignoring the rows they return.
+pub fn Db.exec(db: Db, sql: str) needs { Sqlite } fails { Error } {
+    check(db.ptr, Sqlite.exec(db.ptr, sql))?
+}
+
+pub fn Db.busy_timeout(db: Db, ms: u32) needs { Sqlite } fails { Error } {
+    check(db.ptr, Sqlite.busy_timeout(db.ptr, ms))?
+}
+
+/// Leaves the log in place on close: that checkpoint takes the database exclusively.
+pub fn Db.no_checkpoint_on_close(db: Db) needs { Sqlite } fails { Error } {
+    check(db.ptr, Sqlite.no_checkpoint_on_close(db.ptr))?
+}
+
+/// False inside a transaction.
+pub fn Db.is_autocommit(db: Db) -> bool needs { Sqlite } { Sqlite.autocommit(db.ptr) }
+pub fn Db.last_rowid(db: Db) -> i64 needs { Sqlite } { Sqlite.last_rowid(db.ptr) }
+
+/// Interrupts statements still running `ms` from now, until `unlimited`.
+pub fn Db.limit(db: Db, ms: u64) needs { Sqlite } { Sqlite.limit(db.ptr, true, ms) }
+pub fn Db.unlimited(db: Db) needs { Sqlite } { Sqlite.limit(db.ptr, false, 0) }
+
+/// Whether the last `limit` stopped a statement.
+pub fn Db.was_cut(db: Db) -> bool needs { Sqlite } { Sqlite.was_cut(db.ptr) }
+
+pub fn Db.interrupter(db: Db) -> Interrupter needs { Sqlite } {
+    Interrupter { id: Sqlite.id(db.ptr) }
+}
+
+pub fn Interrupter.interrupt(i: Interrupter) needs { Sqlite } { Sqlite.interrupt(i.id) }
+
+/// Starts or stops SQLite's update hook. It misses `WITHOUT ROWID` tables and a `DELETE` of a whole
+/// table, and also tells what a rollback undoes.
+pub fn Db.record_changes(db: Db, on: bool) needs { Sqlite } { Sqlite.record_changes(db.ptr, on) }
+
+/// The rows this connection changed since the last call, oldest first.
+pub fn Db.take_changes(db: Db) -> Vec<Change> needs { Sqlite } {
+    let out: Vec<Change> = []
+    let name = Vec.filled<u8>(128, 0)
+    loop () {
+        let rowid: i64 = 0
+        let len: u64 = 0
+        let op = Sqlite.next_change(db.ptr, mut rowid, mut name, mut len)
+        if op == 0 { break }
+        if len > name.len() {
+            name = Vec.filled<u8>(len, 0)
+            continue()
+        }
+        let op: Op = if op == 18 { .Insert } else if op == 23 { .Update } else { .Delete }
+        out.push(Change { op, table: std.text.from_utf8_lossy(name.view_of()[0..len]), rowid })
+        continue()
+    }
+    out
+}
+
+/// Compiles one statement; a second one after it is refused.
+pub fn Db.prepare(db: Db, sql: str) -> Stmt needs { Sqlite } fails { Error } {
+    let raw: u64 = 0
+    check(db.ptr, Sqlite.prepare(db.ptr, sql, mut raw))?
+    Stmt { ptr: StmtPtr { raw }, db: db.ptr }
+}
+
+pub fn Stmt.finalize(move s: Stmt) needs { Sqlite } {
+    let Stmt { ptr, db: _ } = move s
+    Sqlite.finalize(ptr)
+}
+
+/// Starts the statement again with `args`, one for each parameter.
+pub fn Stmt.bind(s: Stmt, args: [Value]) needs { Sqlite } fails { Error } {
+    let _ = Sqlite.reset(s.ptr)
+    if args.len() != Sqlite.params(s.ptr).to_u64() {
+        fail .Sqlite { code: 25, message: "${args.len()} values for ${Sqlite.params(s.ptr)} parameters" }
+    }
+    for n in 0..args.len() {
+        let i = n.to_i32() + 1
+        check(s.db, match args[n] {
+            .Null => Sqlite.bind_null(s.ptr, i)
+            .Int(v) => Sqlite.bind_int(s.ptr, i, v)
+            .Real(v) => Sqlite.bind_real(s.ptr, i, v)
+            .Text(v) => Sqlite.bind_text(s.ptr, i, v)
+            .Blob(v) => Sqlite.bind_blob(s.ptr, i, v)
+        })?
+    }
+}
+
+/// Moves to the next row; false at the end.
+pub fn Stmt.step(s: Stmt) -> bool needs { Sqlite } fails { Error } {
+    let code = Sqlite.step(s.ptr)
+    if code == 100 { return true }
+    if code == 101 { return false }
+    fail error_of(s.db, code)
+}
+
+/// Whether the statement leaves the database as it is.
+pub fn Stmt.is_readonly(s: Stmt) -> bool needs { Sqlite } { Sqlite.readonly(s.ptr) }
+pub fn Stmt.columns(s: Stmt) -> u64 needs { Sqlite } { Sqlite.columns(s.ptr).to_u64() }
+
+pub fn Stmt.column_name(s: Stmt, i: u64) -> str needs { Sqlite } {
+    let name = Vec.filled<u8>(128, 0)
+    let len = Sqlite.name(s.ptr, i.to_i32(), mut name)
+    if len > name.len() {
+        name = Vec.filled<u8>(len, 0)
+        let _ = Sqlite.name(s.ptr, i.to_i32(), mut name)
+    }
+    std.text.from_utf8_lossy(name.view_of()[0..len])
+}
+
+/// The type stored in column `i` of the current row; `Null` for an absent column.
+pub fn Stmt.kind(s: Stmt, i: u64) -> Kind needs { Sqlite } {
+    if i >= Sqlite.row_width(s.ptr).to_u64() { return .Null }
+    match Sqlite.kind(s.ptr, i.to_i32()) { 1 => .Int, 2 => .Real, 3 => .Text, 4 => .Blob, _ => .Null }
+}
+
+priv fn stored(s: Stmt, i: u64) -> Vec<u8> needs { Sqlite } {
+    let out = Vec.filled<u8>(Sqlite.size(s.ptr, i.to_i32()), 0)
+    Sqlite.copy(s.ptr, i.to_i32(), mut out)
+    out
+}
+
+/// Size in bytes of a text or a blob, 0 for another type.
+pub fn Stmt.size(s: Stmt, i: u64) -> u64 needs { Sqlite } {
+    if s.kind(i) is .Text | .Blob { Sqlite.size(s.ptr, i.to_i32()) } else { 0 }
+}
+
+pub fn Stmt.int(s: Stmt, i: u64) -> i64 needs { Sqlite } fails { Error } {
+    let found = s.kind(i)
+    if found != .Int { fail .Column { index: i, found } }
+    Sqlite.int(s.ptr, i.to_i32())
+}
+
+pub fn Stmt.bool(s: Stmt, i: u64) -> bool needs { Sqlite } fails { Error } { s.int(i)? != 0 }
+
+/// A number, stored as an integer or a real.
+pub fn Stmt.real(s: Stmt, i: u64) -> f64 needs { Sqlite } fails { Error } {
+    let found = s.kind(i)
+    if !(found is .Int | .Real) { fail .Column { index: i, found } }
+    Sqlite.real(s.ptr, i.to_i32())
+}
+
+/// Text; bytes that are not UTF-8 are refused like another type. `bytes` reads those.
+pub fn Stmt.text(s: Stmt, i: u64) -> str needs { Sqlite } fails { Error } {
+    let found = s.kind(i)
+    if found != .Text { fail .Column { index: i, found } }
+    std.bytes.Bytes.into_str(std.bytes.Bytes.from_vec(stored(s, i))) catch {
+        std.Malformed { .. } => fail .Column { index: i, found }
+    }
+}
+
+/// The bytes of a text or a blob.
+pub fn Stmt.bytes(s: Stmt, i: u64) -> Vec<u8> needs { Sqlite } fails { Error } {
+    let found = s.kind(i)
+    if !(found is .Text | .Blob) { fail .Column { index: i, found } }
+    stored(s, i)
+}
+
+pub fn Stmt.opt_int(s: Stmt, i: u64) -> Option<i64> needs { Sqlite } fails { Error } {
+    if s.is_null(i) { .None } else { .Some(s.int(i)?) }
+}
+
+pub fn Stmt.opt_text(s: Stmt, i: u64) -> Option<str> needs { Sqlite } fails { Error } {
+    if s.is_null(i) { .None } else { .Some(s.text(i)?) }
+}
+
+/// An absent column is an error for `int` and the others, not a null.
+priv fn Stmt.is_null(s: Stmt, i: u64) -> bool needs { Sqlite } {
+    i < Sqlite.row_width(s.ptr).to_u64() && s.kind(i) is .Null
+}
+
+pub fn Stmt.value(s: Stmt, i: u64) -> Value needs { Sqlite } fails { Error } {
+    match s.kind(i) {
+        .Null => .Null
+        .Int => .Int(s.int(i)?)
+        .Real => .Real(s.real(i)?)
+        .Text => .Text(s.text(i)?)
+        .Blob => .Blob(stored(s, i))
+    }
+}
+
+/// Runs one statement to its end and returns how many rows it changed.
+pub fn Db.run(db: Db, sql: str, args: [Value]) -> i64 needs { Sqlite } fails { Error } {
+    let s = db.prepare(sql)?
+    defer s.finalize()
+    s.bind(args)?
+    while s.step()? {}
+    if s.is_readonly() { 0 } else { Sqlite.changes(db.ptr) }
+}
+
+/// What `read` makes of each row.
+pub fn Db.all<T>(db: Db, sql: str, args: [Value], read: |Stmt| -> T fails E) -> Vec<T>
+    needs { Sqlite } fails { Error, E } {
+    let s = db.prepare(sql)?
+    defer s.finalize()
+    s.bind(args)?
+    let out: Vec<T> = []
+    while s.step()? { out.push(read(s)?) }
+    out
+}
+
+/// What `read` makes of the first row, if there is one.
+pub fn Db.first<T>(db: Db, sql: str, args: [Value], read: |Stmt| -> T fails E) -> Option<T>
+    needs { Sqlite } fails { Error, E } {
+    let s = db.prepare(sql)?
+    defer s.finalize()
+    s.bind(args)?
+    if s.step()? { .Some(read(s)?) } else { .None }
+}
+
+/// `first`, failing with `NoRow`.
+pub fn Db.one<T>(db: Db, sql: str, args: [Value], read: |Stmt| -> T fails E) -> T
+    needs { Sqlite } fails { Error, E } {
+    let .Some(found) = db.first(sql, args, read)? else { fail .NoRow }
+    found
+}
+
+/// Commits what `body` did, or rolls it back when `body` or the commit fails.
+pub fn Db.transaction<T>(db: Db, begin: Begin, body: || -> T fails E) -> T
+    needs { Sqlite } fails { Error, E } {
+    db.exec(match begin {
+        .Deferred => "BEGIN"
+        .Immediate => "BEGIN IMMEDIATE"
+        .Exclusive => "BEGIN EXCLUSIVE"
+    })?
+    errdefer db.roll_back()
+    let out = body()?
+    db.exec("COMMIT")?
+    out
+}
+
+/// Ends an open transaction; SQLite may already have ended it on its own.
+pub fn Db.roll_back(db: Db) needs { Sqlite } {
+    if !db.is_autocommit() { let _ = Sqlite.exec(db.ptr, "ROLLBACK") }
+}
