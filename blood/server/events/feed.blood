@@ -1,0 +1,253 @@
+/// Follows OpenCode's event stream, and serves `/api/events`: the router and the queues of all
+/// readers sit behind one lock here, and what waits (OpenCode, a slow reader) stays outside of it.
+namespace cn.server.events
+
+const SECOND_NS: u64 = 1_000_000_000
+/// Reads for the router that may run together; each holds a task.
+const READS: u64 = 8
+
+priv struct Both {
+    router: cn.server.events.bridge.Router
+    hub: cn.server.events.hub.Hub
+    readers: Vec<Reader>
+    /// Ends the subscription to OpenCode under way.
+    stop: Option<std.tasks.CancelSource>
+}
+
+pub struct Feed {
+    priv both: std.sync.Mutex<Both>
+    priv reads: std.sync.Channel<cn.server.events.bridge.Effect>
+    /// A workspace was opened once: until then there is nobody to follow OpenCode for.
+    priv wanted: std.sync.WaitFlag
+}
+
+pub fn Feed.new() -> Feed {
+    Feed {
+        both: std.sync.Mutex.new(Both { router: cn.server.events.bridge.Router.new(), hub: cn.server.events.hub.Hub.new(), readers: Vec.new_linear<Reader>(), stop: .None })
+        reads: std.sync.Channel.unbounded<cn.server.events.bridge.Effect>()
+        wanted: std.sync.WaitFlag.new()
+    }
+}
+
+pub fn Feed.close(move f: Feed) {
+    let Feed { both, reads, wanted } = move f
+    let Both { router: _, hub: _, readers, stop } = both.into_inner()
+    if move stop is .Some(s) { s.close() }
+    readers.drain_with({ move r => drop_reader(move r) })
+    reads.release()
+    wanted.close()
+}
+
+/// After each change of the router or the queues: wakes the readers that got something, and has the
+/// router's reads done.
+priv fn Feed.settle(f: Feed) {
+    let reads = f.both.with({ mut b =>
+        for id in b.hub.take_ready() { for r in b.readers.view_linear() { if r.id == id { r.bell.wake() } } }
+        if b.router.failed { if b.stop is .Some(s) { s.cancel() } }
+        b.router.take_effects()
+    })
+    for e in move reads { let _ = f.reads.send(move e) }
+}
+
+/// Publishes one JSON message of the server's own to every reader.
+pub fn Feed.emit(f: Feed, move text: str) {
+    f.both.with({ mut b => b.hub.publish(text.clone()) })
+    f.settle()
+}
+
+/// Publishes what the workspaces area just changed, in order, and follows the open ones.
+pub fn Feed.workspaces(f: Feed, app: cn.server.App) {
+    let any = f.both.with({ mut b =>
+        let (open, events) = app.open.state.with({ mut tabs =>
+            let ids: Vec<str> = [w.id.clone() for w in tabs.store.workspaces]
+            (ids, std.mem.replace(mut tabs.store.events, []))
+        })
+        for id in b.router.open_ids() { if !open.contains(id) { b.router.close(mut b.hub, id) } }
+        for e in events { b.hub.publish(e.encode()) }
+        let followed = b.router.open_ids()
+        for id in open { if !followed.contains(id) { b.router.open(mut b.hub, id) } }
+        !open.is_empty()
+    })
+    f.settle()
+    if any { f.wanted.notify_all() }
+}
+
+/// The worktrees of `workspace`, or of all, changed.
+pub fn Feed.inventory_changed(f: Feed, workspace: Option<str>) { f.both.with({ mut b => b.router.inventory_changed(workspace) }) }
+
+// ---- OpenCode's stream
+
+/// Until the server stops.
+pub fn Feed.run(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
+    if app.launch.opencode_on_boot { f.wanted.notify_all() }
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        tasks.push_linear(fork { app.opencode.run() })
+        tasks.push_linear(fork { f.follow(app) })
+        for _ in 0..READS { tasks.push_linear(fork { f.read(app) }) }
+        // A second is the shortest delay the router counts.
+        while app.pause(SECOND_NS) {
+            let now = std.sys.Clock.now()
+            f.both.with({ mut b => b.router.tick(mut b.hub, now) })
+            f.settle()
+        }
+        app.opencode.stop()
+        f.reads.close()
+        f.wanted.notify_all()
+        f.both.with({ mut b => if b.stop is .Some(s) { s.cancel() } })
+        for t in move tasks { t.join_ok() }
+    }
+}
+
+fn Feed.report(f: Feed, status: str, reason: Option<str>) {
+    f.both.with({ mut b => b.router.set_status(mut b.hub, status, reason) })
+    f.settle()
+}
+
+/// Which OpenCode greeted last, and the token the UI knows it by.
+priv struct Known { source: str, token: str }
+
+/// Why a subscription ended. `keep`: OpenCode is well, only what was read of it was lost.
+priv struct End { reason: str = "Shared OpenCode event stream ended", keep: bool = false }
+
+priv fn Feed.follow(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
+    let known = Known { source: "", token: "" }
+    while !f.wanted.wait_cancel(.Some(SECOND_NS)) { if app.stops() { return } }
+    while !app.stops() {
+        f.report("connecting", .None)
+        let got = try app.opencode.acquire(std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS)
+        let reason = match got {
+            .Err(x) => x.text(),
+            .Ok(link) => {
+                let end = f.listen(app, link, mut known)
+                if !end.keep && !app.stops() { let _ = app.opencode.invalidate(link.id) }
+                end.reason
+            }
+        }
+        if app.stops() { return }
+        std.sys.Stdio.eprintln("Shared OpenCode event stream disconnected: $reason")
+        f.report("error", .Some(reason))
+        if !app.pause(SECOND_NS) { return }
+    }
+}
+
+priv fn Feed.listen(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, mut known: Known) -> End needs { cn.server.Machine } {
+    let stop = std.tasks.CancelSource.new()
+    let watch = app.opencode.watch(link.id, stop)
+    let shared = stop.share()
+    let old = f.both.with({ mut b => std.mem.replace(mut b.stop, .Some(move shared)) })
+    if move old is .Some(s) { s.close() }
+    if app.stops() { stop.cancel() }
+    let end = f.subscribe(link, stop, mut known)
+    app.opencode.unwatch(watch)
+    let (ours, lost) = f.both.with({ mut b => (std.mem.replace(mut b.stop, .None), b.router.failed) })
+    if move ours is .Some(s) { s.close() }
+    stop.close()
+    if lost { End { keep: true } } else { end }
+}
+
+priv fn Feed.subscribe(f: Feed, link: cn.server.opencode.Link, stop: std.tasks.CancelSource, mut known: Known) -> End needs { cn.server.Machine } {
+    let c = cn.server.opencode_wire.call("/api/event")
+    c.headers = [("accept", "text/event-stream")]
+    c.idle_ms = cn.server.events.upstream.SILENCE_NS / 1_000_000
+    let s = link.e.open_until(c, stop.token()) catch { cn.server.opencode_wire.Unanswered { .. } => return End {} }
+    defer s.close()
+    if s.status() < 200 || s.status() > 299 || !s.header("content-type").starts_with("text/event-stream") { return End {} }
+    let decoder = cn.server.events.upstream.Decoder.new()
+    let greeted = false
+    let more = true
+    while more {
+        let chunk: Option<Vec<u8>> = s.next_until(stop.token()) catch { cn.server.opencode_wire.Unanswered { .. } => return End {} }
+        let texts: Vec<str> = []
+        if chunk is .Some(bytes) {
+            decoder.push(bytes, mut texts) catch { cn.server.events.upstream.EventTooLarge {} => { more = false } }
+        } else {
+            decoder.finish(mut texts)
+            more = false
+        }
+        for t in texts {
+            if stop.is_cancelled() { return End {} }
+            if f.hear(link, t, mut known, mut greeted) is .Some(end) { return end }
+        }
+    }
+    End {}
+}
+
+/// Takes one event of OpenCode; absent while the subscription goes on.
+priv fn Feed.hear(f: Feed, link: cn.server.opencode.Link, payload: str, mut known: Known, mut greeted: bool) -> Option<End> needs { cn.server.Machine } {
+    let .Some(text) = cn.server.events.bridge.one_line(payload.clone()) else { return .Some(End {}) }
+    if cn.server.opencode_wire.json.text_at(text, ["type"]).is_none() { return .Some(End {}) }
+    match cn.server.events.bridge.relay(text) {
+        .Keep => ()
+        .Replace(t) => text = t.clone()
+        .Drop => return .None
+        .Malformed => return .Some(End { reason: "Invalid location", keep: true })
+    }
+    let kind = cn.server.opencode_wire.json.str_or(text, ["type"], "")
+    if !greeted {
+        if kind != "server.connected" { return .Some(End { reason: "Expected initial OpenCode event \"server.connected\", received \"$kind\"", keep: true }) }
+        greeted = true
+        f.report("connected", .None)
+    }
+    if kind == "server.connected" {
+        let source = "${link.e.url}\0${link.e.password}\0${link.e.pid}\0${link.e.version}"
+        if known.source != source {
+            if !known.source.is_empty() { f.both.with({ mut b => b.router.forget_recipients() }) }
+            known.source = source
+            known.token = (std.Uuid.v4() ?? std.Uuid.nil()).text().replace("-", "")
+        }
+        text = cn.server.events.bridge.with_daemon(text, known.token)
+    }
+    let .Some(event) = cn.server.events.bridge.Event.read(text) else { return .Some(End {}) }
+    let now = std.sys.Clock.now()
+    let got = f.both.with({ mut b => b.router.receive(mut b.hub, event.clone(), now) })
+    f.settle()
+    match got {
+        .Queued => .None
+        .TooLarge => .Some(End {})
+        .Full => .Some(End { keep: true })
+    }
+}
+
+/// Runs the router's reads, one at a time, until the feed ends.
+priv fn Feed.read(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
+    loop {
+        match f.reads.recv() catch { std.sync.ChannelClosed {} => return } {
+            .Locate { read, session } => {
+                // Without OpenCode the subscription is ending, and its questions with it.
+                let .Some(link) = app.opencode.link() else { continue }
+                let found = locate(link.e, session)
+                let now = std.sys.Clock.now()
+                f.both.with({ mut b => b.router.located(mut b.hub, read, found.clone(), now) })
+                f.settle()
+            }
+            .Own { read, workspace, directory, .. } => {
+                let found = own(app, workspace, directory)
+                let now = std.sys.Clock.now()
+                f.both.with({ mut b => b.router.owned(mut b.hub, read, found, now) })
+                f.settle()
+            }
+            // Favourites, cleanup and permission receipts are not ported yet: gaps/opencode.md.
+            .Deleted { .. } | .Receipt { .. } => ()
+        }
+    }
+}
+
+priv fn locate(e: cn.server.opencode_wire.Endpoint, session: str) -> cn.server.events.bridge.Located needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let found: Result<Option<str>, cn.server.opencode_wire.Lookup> = try {
+        let record = e.record(session, cn.server.opencode_wire.Budget.new())?
+        cn.server.opencode_wire.folder(record)?
+    }
+    match found {
+        .Ok(.Some(d)) => .At(.Directory(d.clone()))
+        .Ok(.None) => .At(.Foreign)
+        .Err(.Missing) => .Missing
+        .Err(_) => .Failed
+    }
+}
+
+/// Only the workspace's own folder: its linked worktrees come with the worktrees area (gaps/opencode.md).
+priv fn own(app: cn.server.App, workspace: str, directory: str) -> cn.server.events.bridge.Ownership {
+    let path = app.open.state.with({ mut tabs => match tabs.store.index(workspace) { .Some(i) => tabs.store.workspaces[i].path.clone(), .None => "" } })
+    if !path.is_empty() && cn.server.worktrees.fence_key(path) == cn.server.worktrees.fence_key(directory) { .Owned } else { .NotOwned }
+}

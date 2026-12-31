@@ -1,0 +1,107 @@
+/// `/api/events`: one queue per reader, kept while it answers the pings.
+namespace cn.server.events
+
+/// Streams the computer's own interface may hold, and each paired device: neither can starve the other.
+pub const LOCAL_STREAMS: u64 = 16
+pub const DEVICE_STREAMS: u64 = 8
+const PING_NS: u64 = 15_000_000_000
+const PONG_NS: u64 = 45_000_000_000
+
+/// `key` names the reader's client and stream under its owner: nobody replaces another's stream.
+priv linear struct Reader { id: u64, owner: str, key: str, bell: cn.ws.Handle, pong: u64, replaced: bool }
+
+priv fn drop_reader(move r: Reader) {
+    let Reader { bell, .. } = move r
+    bell.release()
+}
+
+priv fn owner(ex: cn.server.Ex) -> str {
+    match ex.caller {
+        .Device { id, .. } => id.clone()
+        _ => if ex.channel.is_none() { "local" } else { "unbound" }
+    }
+}
+
+priv fn invalid() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, "Invalid client connection") }
+
+priv fn key_of(owner: str, client: str, stream: str) -> str fails { cn.server.fs_util.Refusal } {
+    let c = client.trim()
+    let s = stream.trim()
+    if c.is_empty() || s.is_empty() || c.len() > 256 || s.len() > 256 { fail invalid() }
+    "$owner\0$c\0$s"
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/events") {
+        let owner = owner(ex)
+        let key = key_of(owner, ex.field("clientId") ?? "", ex.field("connectionId") ?? "")?
+        let files = ex.field("userFiles") ?? "reference"
+        if files != "reference" { fail invalid() }
+        app.feed.stream(app, mut ex, owner, key, ex.field("userFiles").is_some())?
+        return true
+    }
+    if ex.on(.Post, "/api/client-connections/pong") {
+        let body = ex.json_body(cn.server.BODY)?
+        let key = key_of(owner(ex), cn.server.settings.text_of(body, "clientId") ?? "", cn.server.settings.text_of(body, "connectionId") ?? "")?
+        let now = std.sys.Clock.now()
+        let known = app.feed.both.with({ mut b =>
+            let known = false
+            for r in mut b.readers { if r.key == key && !r.replaced { r.pong = now; known = true } }
+            known
+        })
+        if !known { fail cn.server.fs_util.refusal(404, "Client connection not found") }
+        ex.send(204, "", "")
+        return true
+    }
+    false
+}
+
+priv fn Feed.stream(f: Feed, app: cn.server.App, mut ex: cn.server.Ex, owner: str, key: str, references: bool) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let limit = if owner == "local" { LOCAL_STREAMS } else { DEVICE_STREAMS }
+    let now = std.sys.Clock.now()
+    let bell = ex.handle()
+    let id = f.both.with({ mut b =>
+        let used = 0u64
+        let again = false
+        for r in b.readers.view_linear() { if r.owner == owner && !r.replaced { if r.key == key { again = true } else { used += 1 } } }
+        if used >= limit && !again { bell.release(); 0 } else {
+            for r in mut b.readers { if r.key == key { r.replaced = true; r.bell.wake() } }
+            // Under the same lock as the statuses it starts with: they precede every later one.
+            let id = b.hub.subscribe(references)
+            b.readers.push_linear(Reader { id, owner: owner.clone(), key: key.clone(), bell, pong: now, replaced: false })
+            id
+        }
+    })
+    if id == 0 { fail cn.server.fs_util.refusal(503, "Too many event connections") }
+    defer f.leave(id)
+    if !ex.events() { return }
+    let ping = now + PING_NS
+    while !app.stops() {
+        let now = std.sys.Clock.now()
+        if now >= ping {
+            if !f.answers(id, now) { return }
+            if !ex.event("codenomad.client.ping", "{\"ts\":${std.sys.Clock.wall().ns / 1_000_000}}") { return }
+            ping = now + PING_NS
+        }
+        match f.both.with({ mut b => if b.readers.view_linear().any({ r => r.id == id && !r.replaced }) { b.hub.pop(id) } else { cn.server.events.hub.Next.Closed } }) {
+            .Frame(text) => if !ex.event("", text) { return }
+            .Closed => return
+            .Empty => if ex.wait(.Some(ping - now)) is .Closed { return }
+        }
+    }
+}
+
+/// Whether the reader answered a ping lately.
+priv fn Feed.answers(f: Feed, id: u64, now: u64) -> bool {
+    f.both.with({ mut b => b.readers.view_linear().any({ r => r.id == id && !r.replaced && now < r.pong + PONG_NS }) })
+}
+
+priv fn Feed.leave(f: Feed, id: u64) {
+    let gone = f.both.with({ mut b =>
+        b.hub.unsubscribe(id)
+        let at = b.readers.len_linear()
+        for i in 0..b.readers.len_linear() { if b.readers.view_linear()[i].id == id { at = i } }
+        try b.readers.swap_remove(at)
+    })
+    match move gone { .Ok(r) => drop_reader(move r), .Err(_) => () }
+}

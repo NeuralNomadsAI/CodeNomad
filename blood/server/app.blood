@@ -48,6 +48,11 @@ pub struct Launch {
     /// The HTTPS listener, when there is one.
     pub remote: cn.server.host.Remote = cn.server.host.Remote {}
     pub devices: cn.server.devices.Settings = cn.server.devices.Settings {}
+    pub temp: str = ""
+    /// The OpenCode command given at start-up, which settings do not replace.
+    pub opencode: str = ""
+    /// Finds OpenCode at once rather than with the first workspace.
+    pub opencode_on_boot: bool = false
 }
 
 /// A connection or listener to reach when a session ends or the server stops.

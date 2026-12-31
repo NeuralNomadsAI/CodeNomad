@@ -72,11 +72,6 @@ pub fn Open.close(move open: Open) {
     let _ = state.into_inner()
 }
 
-/// No event hub yet: what the last change emitted is discarded.
-pub fn Open.drop_events(open: Open) {
-    open.state.with({ mut tabs => tabs.store.events.clear() })
-}
-
 pub fn Store.new() -> Store { Store { workspaces: [], pending: Map.new(), released: Map.new(), early: [], events: [] } }
 
 pub fn request_id_valid(key: str) -> bool {

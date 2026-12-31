@@ -62,7 +62,7 @@ pub struct Hub {
 }
 
 pub fn Hub.new() -> Hub {
-    Hub { pool: Pool { slots: [], free: [], retained: 0 }, subs: [], next_sub: 0, statuses: std.OrderedMap.new(), waits: .None, ready: [] }
+    Hub { pool: Pool { slots: [], free: [], retained: 0 }, subs: [], next_sub: 1, statuses: std.OrderedMap.new(), waits: .None, ready: [] }
 }
 
 priv fn Pool.add(mut p: Pool, move frame: Frame) -> u64 {

@@ -47,13 +47,19 @@ pub fn json_call(method: http.Method, path: str, body: str) -> Call {
 
 pub fn Call.within(move c: Call, ms: u64) -> Call { c.total_ms = ms; c.idle_ms = ms; c }
 
-/// Sends `c` and waits for the head of the answer.
-pub fn Endpoint.open(e: Endpoint, c: Call) -> Stream needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+/// Absent when a header is not one.
+fn Endpoint.request(e: Endpoint, c: Call) -> Option<http.ClientRequest> {
     let req = http.ClientRequest.new(c.method, "${e.url}${c.path}")
-    req.headers.set("authorization", "Basic ${std.enc.base64_str("opencode:${e.password}", .Standard)}") ?? fail Unanswered { why: .Connect }
-    for h in c.headers { req.headers.append(h.0, h.1) ?? fail Unanswered { why: .Connect } }
+    req.headers.set("authorization", "Basic ${std.enc.base64_str("opencode:${e.password}", .Standard)}") ?? return .None
+    for h in c.headers { req.headers.append(h.0, h.1) ?? return .None }
     if !c.body.is_empty() { req.body = .Bytes { data: c.body.clone() } }
     req.timeout = http.ClientTimeout { connect_ms: CONNECT_MS, headers_ms: c.idle_ms, total_ms: c.total_ms, idle_ms: c.idle_ms }
+    .Some(req)
+}
+
+/// Sends `c` and waits for the head of the answer.
+pub fn Endpoint.open(e: Endpoint, c: Call) -> Stream needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unanswered } {
+    let req = e.request(c) ?? fail Unanswered { why: .Connect }
     let s = provide { http.TlsNone, http.LiteralLookup } {
         http.HttpStream.open(req, LOOPBACK) catch { x => fail unanswered(x) }
     }
@@ -85,6 +91,18 @@ pub fn Stream.next(mut s: Stream) -> Option<Vec<u8>> needs { std.sys.Net, std.sy
 pub fn Stream.close(move s: Stream) needs { std.sys.Net, std.sys.Poll } {
     let Stream { s: inner } = move s
     provide { http.TlsNone } { inner.close() }
+}
+
+/// `open` and `next`, given up as soon as `stop` is cancelled.
+pub fn Endpoint.open_until(e: Endpoint, c: Call, stop: std.tasks.CancelToken) -> Stream needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Unanswered } {
+    let req = e.request(c) ?? fail Unanswered { why: .Connect }
+    let s = provide { http.TlsNone, http.LiteralLookup } {
+        http.HttpStream.open_with_cancel(req, LOOPBACK, stop) catch { x => fail unanswered(x) }
+    }
+    Stream { s }
+}
+pub fn Stream.next_until(mut s: Stream, stop: std.tasks.CancelToken) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Unanswered } {
+    provide { http.TlsNone } { s.s.next_chunk_with_cancel(stop) catch { x => fail unanswered(x) } }
 }
 
 /// The rest of the body, refused past `max` bytes.

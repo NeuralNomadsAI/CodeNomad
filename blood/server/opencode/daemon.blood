@@ -44,7 +44,7 @@ pub fn Host.execute(h: Host, move cmd: std.sys.Command, timeout: u64, outlives: 
         let parts: Vec<str> = []
         if code is .Some(c) { parts.push("code $c") }
         parts.push("Command failed: $line\n${out.stderr}")
-        for p in [out.stderr.trim(), out.stdout.trim()] { if !p.is_empty() { parts.push(p) } }
+        for p in [out.stderr.trim(), out.stdout.trim()] { if !p.is_empty() { parts.push(p.clone()) } }
         why = std.text.join(parts, ": ")
     }
     Ran { code, why, stdout: out.stdout, stderr: out.stderr }
@@ -52,15 +52,14 @@ pub fn Host.execute(h: Host, move cmd: std.sys.Command, timeout: u64, outlives: 
 
 /// Outside of containment there is no pipe to read: the output passes through two files.
 fn Host.run_outside(h: Host, move cmd: std.sys.Command, timeout: u64) -> std.sys.Output needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
-    let name = std.path.join(h.temp, "codenomad-opencode-${std.sys.Process.pid()}-${std.sync.next_unique_id()}")
-    let files: [str; 2] = ["$name.out", "$name.err"]
-    defer { for f in files { std.sys.Fs.remove(f) ?? () } }
-    cmd.stdout = .File { path: files[0].clone() }
-    cmd.stderr = .File { path: files[1].clone() }
+    let name = cn.server.settings.host_join(h.temp, "codenomad-opencode-${std.sys.Process.pid()}-${std.sync.next_unique_id()}")
+    defer { std.sys.Fs.remove("$name.out") ?? (); std.sys.Fs.remove("$name.err") ?? () }
+    cmd.stdout = .File { path: "$name.out" }
+    cmd.stderr = .File { path: "$name.err" }
     let child = cn.host.spawn_detached(cmd)?
     let exit: Option<std.sys.Exit> = try { child.wait_within(timeout)? } catch { _ => .None }
     child.abort()
-    std.sys.Output { status: exit ?? std.sys.Exit.Unknown, stdout: written(files[0]), stderr: written(files[1]), timed_out: exit.is_none() }
+    std.sys.Output { status: exit ?? std.sys.Exit.Unknown, stdout: written("$name.out"), stderr: written("$name.err"), timed_out: exit.is_none() }
 }
 
 fn written(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_regular_bounded(path, OUTPUT * 2) ?? std.bytes.Bytes.new()).into_str_lossy() }
@@ -128,7 +127,8 @@ pub fn service_url(value: str) -> str fails { Refusal } {
     let six = place.starts_with("[")
     let cut = if six { (place.find("]") ?? fail bad) + 1 } else { place.find(":") ?? place.len() }
     let host = place[0..cut].clone()
-    if cut < place.len() && (place.byte(cut) != ':' || (try std.num.parse_u16(place[cut + 1..place.len()])) is .Err(_)) { fail bad }
+    let port: Option<u16> = if cut < place.len() { try std.num.parse_u16(place[cut + 1..place.len()]) } else { .Some(0) }
+    if cut < place.len() && (place.byte(cut) != ':' || port.is_none()) { fail bad }
     if host == "0.0.0.0" { return "${scheme}127.0.0.1${place[cut..place.len()]}" }
     let four = (try std.sys.Ipv4Addr.parse(host)) is .Ok(_) && host.starts_with("127.")
     if host != "localhost" && !four && !(six && host == "[::1]") { fail bad }
@@ -211,7 +211,8 @@ pub fn Host.discover(h: Host, cli: Cli, deadline: u64) -> Option<cn.server.openc
 
 fn Host.endpoint(h: Host, cli: Cli, value: str, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
     let url = service_url(value)?
-    identify(value, url, h.password(cli, deadline)?, deadline) catch {
+    let password = h.password(cli, deadline)?
+    identify(value, url, password, deadline) catch {
         Unproven { refused, why } => fail failed(if refused { "Cannot reach OpenCode service: connection refused" } else { why })
     }
 }
@@ -311,11 +312,11 @@ pub fn registration(state: str, config: str, password: str) -> Option<Registered
     if names.len() > 64 { fail failed("Too many native service configurations") }
     let found: Vec<(str, str)> = []
     for n in names {
-        let text: Option<str> = record(std.path.join(config, n))?
+        let text: Option<str> = record(cn.server.settings.host_join(config, n))?
         if text is .Some(t) { if cn.server.opencode_wire.json.text_at(t, ["password"]) == Option.Some(password.clone()) { found.push((n.clone(), t)) } }
     }
     if found.len() != 1 { fail failed("Cannot uniquely identify the selected OpenCode service channel") }
-    let registered: Option<str> = record(std.path.join(state, found[0].0))?
+    let registered: Option<str> = record(cn.server.settings.host_join(state, found[0].0))?
     if registered is .Some(r) {
         let pid = cn.server.opencode_wire.json.u64_at(r, ["pid"]) ?? 0
         let url = cn.server.opencode_wire.json.str_or(r, ["url"], "")

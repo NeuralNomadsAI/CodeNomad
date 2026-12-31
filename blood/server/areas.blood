@@ -15,6 +15,8 @@ pub struct App {
     pub devices: cn.server.devices.Devices
     priv peers: std.sync.Mutex<Vec<Peer>>
     pub open: cn.server.workspaces.Open
+    pub opencode: cn.server.opencode.Connection
+    pub feed: cn.server.events.Feed
     pub temporary: cn.server.temporary_workspaces.Temporary
     pub releases: meta.Releases
     pub git: cn.server.git_exec.Git
@@ -42,6 +44,8 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         native_browser: native_browser.Holds.new(),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
         open: cn.server.workspaces.Open.new(),
+        opencode: cn.server.opencode.Connection.new(cn.server.opencode.Host.of(launch), launch.opencode, !launch.opencode.is_empty()),
+        feed: cn.server.events.Feed.new(),
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.root),
         releases: meta.Releases.new(),
         git: cn.server.git_exec.Git.new(launch.env.clone()),
@@ -70,6 +74,8 @@ pub fn App.close(move app: App) {
         native_browser,
         peers,
         open,
+        opencode,
+        feed,
         temporary,
         releases,
         git,
@@ -86,6 +92,8 @@ pub fn App.close(move app: App) {
     cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
     cn.server.workspaces.Open.close(move open)
+    cn.server.opencode.Connection.close(move opencode)
+    cn.server.events.Feed.close(move feed)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
     last_tabs.close()
@@ -124,6 +132,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
+    if events.route(app, mut ex)? { return true }
     false
 }
 
@@ -165,6 +174,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { host.stay_awake(app) })
         // Tasks cannot share the keys of the HTTPS listener: it runs on this one.
         if remote is .Some(_) { listen(app, listener, remote) }
+        tasks.push_linear(fork { app.feed.run(app) })
         for t in move tasks { t.join_ok() }
     }
 }

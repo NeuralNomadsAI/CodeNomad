@@ -1,0 +1,124 @@
+namespace cn.server.opencode
+
+/// A connection to the OpenCode command of `dir`, served while `body` runs.
+fn connected(h: Host, dir: str, body: Connection -> Vec<str>) -> Vec<str> needs { cn.server.Machine } {
+    let c = Connection.new(h.clone(), fake_cli(dir).binary, false)
+    let out = scope {
+        let served = fork { c.run() }
+        let out = body(c)
+        c.stop()
+        served.join_ok()
+        out
+    }
+    c.close()
+    out
+}
+
+fn attached(c: Connection) -> str needs { std.sys.Clock } {
+    let l = c.acquire(soon()) catch { x => return x.text() }
+    "${l.e.pid}"
+}
+
+/// Waits for something a background task does.
+fn becomes(ready: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..500u64 { if ready() { return true }; std.sys.Clock.sleep(std.time.millis(10)) }
+    false
+}
+
+fn starts(dir: str) -> u64 needs { std.sys.Fs } { std.text.lines(read(dir, "started.log")).len() }
+
+fn stopped_cli(dir: str, url: str) needs { std.sys.Fs } {
+    put(dir, "password.txt", "pw\n")
+    put(cn.server.settings.host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+    put(dir, "status.txt", "stopped\n")
+    put(dir, "start.txt", "$url\n")
+}
+
+test "requests share one start, and a loss is found again without another" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("connection")
+        let fake = daemon(41)
+        let h = Host.read("")
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            connected(h, dir, { c =>
+                let out: Vec<str> = []
+                scope {
+                    let others = Vec.new_linear<std.tasks.Task<str, std.tasks.NoError>>()
+                    for i in 0..4u64 { let _ = i; others.push_linear(fork { attached(c) }) }
+                    for t in move others { out.push(t.join_ok()) }
+                }
+                out.push("starts ${starts(dir)}")
+                put(dir, "status.txt", "${e.url}\n")
+                let source = std.tasks.CancelSource.new()
+                let link = c.link()
+                if link is .Some(l) {
+                    let watch = c.watch(l.id, source)
+                    out.push("${source.is_cancelled()} ${c.invalidate(l.id)} ${source.is_cancelled()} ${c.invalidate(l.id)}")
+                    c.unwatch(watch)
+                    out.push(attached(c))
+                    out.push("${c.is_current(l.id)} starts ${starts(dir)}")
+                }
+                source.close()
+                out
+            })
+        })
+        std.test.assert_eq_str("shared", std.text.join(seen, "|"), "41|41|41|41|starts 1|false true true false|41|false starts 1")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a broken request loses OpenCode only when it no longer answers" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("probe")
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":5,\"urls\":[]}" })
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":5,\"urls\":[]}" })
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":6,\"urls\":[]}" })
+            ("/openapi.json", cn.server.opencode_wire.Told { body: declared("", "") })
+        ])
+        let h = Host.read("")
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            put(dir, "status.txt", "${e.url}\n")
+            connected(h, dir, { c =>
+                let l = c.acquire(soon()) catch { x => return [x.text()] }
+                c.failed(l, .Broken)
+                let probed = becomes({ => fake.asked().len() >= 3 && c.is_current(l.id) })
+                std.sys.Clock.sleep(std.time.millis(50))
+                let kept = c.is_current(l.id)
+                c.failed(l, .Broken)
+                let lost = becomes({ => !c.is_current(l.id) })
+                ["$probed $kept $lost", attached(c)]
+            })
+        })
+        std.test.assert_eq_str("probed", std.text.join(seen, "|"), "true true true|6")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "another command replaces the connection, the same one does not" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("adopt")
+        let fake = daemon(9)
+        let h = Host.read("")
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            put(dir, "status.txt", "${e.url}\n")
+            connected(h, dir, { c =>
+                let l = c.acquire(soon()) catch { x => return [x.text()] }
+                c.adopt(c.binary())
+                let kept = c.is_current(l.id)
+                c.adopt(cn.server.settings.host_join(dir, "absent-opencode"))
+                let out = ["$kept ${c.is_current(l.id)}"]
+                out.push("${attached(c).contains("ENOENT")}")
+                out
+            })
+        })
+        assert seen == ["true false", "true"]
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

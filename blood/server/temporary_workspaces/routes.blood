@@ -62,7 +62,7 @@ priv fn abandon_body(mut ex: cn.server.Ex) -> (str, Option<str>) needs { cn.ws.I
 priv fn settle(app: cn.server.App, mut ex: cn.server.Ex, done: Result<(), Denied>) needs { cn.server.Machine } {
     // No event hub yet: the changes of this request are dropped.
     let _ = app.temporary.take_changed()
-    app.open.drop_events()
+    app.feed.workspaces(app)
     match done {
         .Ok(_) => ex.send(204, "", ""),
         .Err(denied) => refuse(mut ex, denied),

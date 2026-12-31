@@ -6,7 +6,7 @@ enum Kind { Value, Flag, Maybe }
 
 struct Opt { name: str, kind: Kind, variable: str }
 
-const OPTIONS: [Opt; 30] = [
+const OPTIONS: [Opt; 31] = [
     Opt { name: "host", kind: .Value, variable: "CLI_HOST" },
     Opt { name: "host-from-config", kind: .Flag, variable: "" },
     Opt { name: "https", kind: .Value, variable: "CLI_HTTPS" },
@@ -36,6 +36,8 @@ const OPTIONS: [Opt; 30] = [
     Opt { name: "dangerously-skip-auth", kind: .Flag, variable: "CODENOMAD_SKIP_AUTH" },
     Opt { name: "desktop-daemon", kind: .Flag, variable: "" },
     Opt { name: "start-opencode-on-boot", kind: .Flag, variable: "" },
+    // Rust takes the command in its positional form, which is not ported.
+    Opt { name: "opencode", kind: .Value, variable: "" },
     Opt { name: "upgrade", kind: .Maybe, variable: "" },
 ]
 
@@ -80,6 +82,8 @@ pub struct Asked {
     pub desktop_daemon: bool
     pub native_parent: bool
     pub boot_opencode: bool
+    /// The OpenCode command, which settings do not replace.
+    pub opencode: str
 }
 
 pub enum Pairing { Pair { address: str }, Invite { name: str, days: u8 }, Invites, Revoke { name: str, with_devices: bool } }
@@ -252,7 +256,7 @@ fn serve(given: Given, config: str, usual: str, cwd: str) -> Asked fails { Usage
         },
         ui_dir: given.value("ui-dir") ?? "", ui_dev: given.value("ui-dev-server") ?? "",
         log_to: given.value("log-destination") ?? "", log_level: given.value("log-level") ?? "",
-        remote_control, remote_disabled: !policy.is_empty(), desktop_daemon, native_parent, boot_opencode: given.switch("start-opencode-on-boot")?,
+        remote_control, remote_disabled: !policy.is_empty(), desktop_daemon, native_parent, boot_opencode: given.switch("start-opencode-on-boot")?, opencode: given.value("opencode") ?? "",
     }
     asked.yield_http()
     asked

@@ -10,6 +10,15 @@ pub struct Host {
     pub temp: str = ""
 }
 
+pub fn Host.of(launch: cn.server.Launch) -> Host {
+    Host {
+        env: launch.env.clone(), cwd: launch.root.clone(), temp: launch.temp.clone()
+        config: if launch.data.is_empty() { "" } else {
+            cn.server.settings.Location.resolve(if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root).config.clone()
+        }
+    }
+}
+
 pub fn Host.read(config: str) -> Host needs { std.sys.Env, std.sys.Fs } {
     Host { env: std.sys.Env.vars(), cwd: std.sys.Fs.resolve(".") ?? "", config: config.clone(), temp: std.sys.temp_dir() }
 }
@@ -115,15 +124,15 @@ fn Host.endings(h: Host) -> Vec<str> {
     out
 }
 
-fn ending(path: str) -> str { match std.path.extension_view(path) { .Some(e) => ".${e.to_owned().lower()}", .None => "" } }
+fn ending(path: str) -> str { match std.path.extension_view_in(std.path.host_flavor(), path) { .Some(e) => ".${e.to_owned().lower()}", .None => "" } }
 
 /// The first OpenCode of PATH.
 pub fn Host.find_opencode(h: Host) -> Option<str> needs { std.sys.Fs } {
     let endings = h.endings()
     for dir in h.path() {
-        if !std.path.is_abs(dir) { continue }
+        if !cn.server.settings.is_absolute(dir) { continue }
         for name in ["opencode2", "opencode"] { for e in endings {
-            let p = std.path.join(dir, "$name$e")
+            let p = cn.server.settings.host_join(dir, "$name$e")
             if is_file(p) && !is_retired(p) { return .Some(p) }
         } }
     }
@@ -132,13 +141,22 @@ pub fn Host.find_opencode(h: Host) -> Option<str> needs { std.sys.Fs } {
 
 /// A bare command name as its file; Windows prefers a program over a script. Anything else is kept.
 pub fn Host.locate(h: Host, name: str) -> str needs { std.sys.Fs } {
-    if name.is_empty() || name.contains("/") || name.contains("\\") || name.starts_with(".") || std.path.is_abs(name) { return name.clone() }
+    if name.is_empty() || name.contains("/") || name.contains("\\") || name.starts_with(".") || cn.server.settings.is_absolute(name) { return name.clone() }
     let endings: Vec<str> = if !std.os.windows() || !ending(name).is_empty() { [""] } else { [".exe", ".cmd", ".bat", ".ps1"] }
     for e in endings { for dir in h.path() {
-        let p = std.path.join(dir, "$name$e")
+        let p = cn.server.settings.host_join(dir, "$name$e")
         if !dir.is_empty() && is_file(p) { return p }
     } }
     name.clone()
+}
+
+/// The OpenCode to run: the one chosen in the settings, else the first of PATH.
+pub fn Host.selected(h: Host) -> str needs { std.sys.Fs } {
+    let doc = cn.server.settings.parse_yaml(std.sys.Fs.read_text(h.config) ?? "", false) ?? cn.server.settings.obj()
+    let server = cn.server.settings.field(doc, "server") ?? cn.server.settings.obj()
+    let chosen = (cn.server.settings.text_of(server, "opencodeBinary") ?? "").trim()
+    if !["", "opencode", "opencode2"].any({ n => n == chosen }) && !is_retired(chosen) { return h.locate(chosen) }
+    h.find_opencode() ?? "opencode2"
 }
 
 /// The program an npm script only forwards to, `"%~dp0\…\x.exe" %*`: run directly, it needs no shell.
@@ -157,7 +175,7 @@ pub fn shim_target(script: str) -> Option<str> needs { std.sys.Fs } {
             let quoted = at > 0 && (text.byte(at - 1) == '"' || text.byte(at - 1) == '\'') && (after.starts_with("\"") || after.starts_with("'"))
             let slashed = from < end && (text.byte(from) == '\\' || text.byte(from) == '/')
             if quoted && slashed && low[from..end].ends_with(".exe") && rest != rest.trim_start() && rest.trim_start().starts_with("%*") {
-                let target = std.path.normalize(std.path.join(std.path.parent(script) ?? ".", text[from + 1..end].replace("/", "\\")))
+                let target = std.path.normalize_in(std.path.host_flavor(), cn.server.settings.host_join(cn.server.settings.parent_of(script), text[from + 1..end].clone().replace("/", "\\")))
                 return if is_file(target) { .Some(target) } else { .None }
             }
         }
@@ -201,10 +219,10 @@ pub fn Host.command(h: Host, binary: str, args: Vec<str>) -> std.sys.Command nee
 /// A bare Windows name in the working folder, then PATH, by the endings in their order.
 fn Host.beside_or_path(h: Host, name: str) -> str needs { std.sys.Fs } {
     let dirs: Vec<str> = [h.cwd.clone()]
-    for d in h.path() { dirs.push(std.path.join(h.cwd, d)) }
+    for d in h.path() { dirs.push(std.path.anchor_in(std.path.host_flavor(), h.cwd, d)) }
     let endings = h.endings()
     for d in dirs { for e in endings {
-        let p = std.path.join(d, "$name$e")
+        let p = cn.server.settings.host_join(d, "$name$e")
         if is_file(p) { return p }
     } }
     name.clone()

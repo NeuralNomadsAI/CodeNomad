@@ -1,0 +1,324 @@
+/// The one OpenCode all requests share: found once, confirmed in the background, found again when
+/// lost. Losing it never stops it.
+namespace cn.server.opencode
+
+/// A working connection is confirmed after this long; only a different OpenCode replaces it.
+const RECHECK_NS: u64 = 30_000_000_000
+/// How often a request looks whether the search it waits for is over: only while OpenCode is being
+/// found or started, which takes its command most of a second.
+const LOOK_NS: u64 = 10_000_000
+const INVALIDATED: str = "OpenCode connection was invalidated during discovery"
+
+/// An OpenCode that proved who it is and can serve CodeNomad. `id` names this attachment: the same
+/// OpenCode found again after a loss has another one.
+pub struct Link { pub id: u64, pub e: cn.server.opencode_wire.Endpoint, pub can: Capabilities }
+
+priv enum Work {
+    Search { flight: u64, deadline: u64 }
+    Probe { link: Link }
+}
+
+priv linear struct Watch { id: u64, link: u64, source: std.tasks.CancelSource }
+
+priv struct State {
+    binary: str
+    /// Chosen when the server was started: settings do not replace it.
+    pinned: bool
+    link: Option<Link>
+    /// When the link was last confirmed; absent once lost.
+    confirmed: Option<u64>
+    /// Grows with each loss: a search that began before one starts over.
+    generation: u64
+    ids: u64
+    /// The search under way, 0 for none.
+    flight: u64
+    /// Why the last search found nothing.
+    failure: Option<(u64, Refusal)>
+    /// The link a probe is checking.
+    probing: u64
+    watches: Vec<Watch>
+    closed: bool
+}
+
+pub struct Connection { pub host: Host, priv state: std.sync.Mutex<State>, priv work: std.sync.Channel<Work> }
+
+pub fn Connection.new(move host: Host, binary: str, pinned: bool) -> Connection {
+    Connection {
+        host, work: std.sync.Channel.unbounded<Work>()
+        state: std.sync.Mutex.new(State {
+            binary: binary.clone(), pinned, link: .None, confirmed: .None, generation: 0, ids: 0, flight: 0, failure: .None, probing: 0, watches: Vec.new_linear<Watch>(), closed: false
+        })
+    }
+}
+
+pub fn Connection.close(move c: Connection) {
+    let Connection { state, work, .. } = move c
+    let s = state.into_inner()
+    let State { watches, .. } = move s
+    watches.drain_with({ move w => drop_watch(move w) })
+    work.release()
+}
+
+priv fn State.next_id(mut s: State) -> u64 { s.ids += 1; s.ids }
+priv fn State.is_current(s: State, id: u64) -> bool { s.confirmed.is_some() && s.is_attached(id) }
+priv fn State.is_attached(s: State, id: u64) -> bool { match s.link { .Some(l) => l.id == id, .None => false } }
+
+priv fn drop_watch(move w: Watch) {
+    let Watch { source, .. } = move w
+    source.close()
+}
+
+/// Wakes who follows a link that is no longer the current one.
+priv fn State.wake(mut s: State) {
+    let all = std.mem.replace(mut s.watches, Vec.new_linear<Watch>())
+    all.drain_with({ move w =>
+        if s.is_current(w.link) { s.watches.push_linear(move w) } else {
+            w.source.cancel()
+            drop_watch(move w)
+        }
+    })
+}
+
+/// Searches and probes, until `Connection.stop`.
+pub fn Connection.run(c: Connection) needs { cn.server.Machine } {
+    // A search given up for another may still be running its command.
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..3u64 { tasks.push_linear(fork { c.serve() }) }
+        for t in move tasks { t.join_ok() }
+    }
+}
+priv fn Connection.serve(c: Connection) needs { cn.server.Machine } {
+    loop {
+        match c.work.recv() catch { std.sync.ChannelClosed {} => return } {
+            .Search { flight, deadline } => {
+                let found = try c.search(flight, deadline)
+                c.state.with({ mut s => if s.flight == flight {
+                    s.flight = 0
+                    s.failure = match found { .Err(x) => .Some((flight, x.clone())), .Ok(_) => .None }
+                } })
+            }
+            .Probe { link } => {
+                if c.is_current(link.id) && !is_alive(link.e, std.sys.Clock.now() + 2_000_000_000) { let _ = c.invalidate(link.id) }
+                c.state.with({ mut s => if s.probing == link.id { s.probing = 0 } })
+            }
+        }
+    }
+}
+
+/// Ends `run`, and every wait for OpenCode.
+pub fn Connection.stop(c: Connection) {
+    c.state.with({ mut s => s.closed = true })
+    c.work.close()
+}
+
+pub fn Connection.binary(c: Connection) -> str { c.state.with({ mut s => s.binary.clone() }) }
+pub fn Connection.is_pinned(c: Connection) -> bool { c.state.with({ mut s => s.pinned }) }
+pub fn Connection.generation(c: Connection) -> u64 { c.state.with({ mut s => s.generation }) }
+
+/// The OpenCode attached last, even when lost since.
+pub fn Connection.last(c: Connection) -> Option<Link> { c.state.with({ mut s => s.link.clone() }) }
+
+/// The OpenCode in use; never searched for.
+pub fn Connection.link(c: Connection) -> Option<Link> { c.state.with({ mut s => if s.confirmed.is_some() { s.link.clone() } else { .None } }) }
+
+pub fn Connection.is_current(c: Connection, id: u64) -> bool { c.state.with({ mut s => s.is_current(id) }) }
+
+/// Cancels `source` once `link` is lost or replaced. The answer is for `unwatch`.
+pub fn Connection.watch(c: Connection, link: u64, source: std.tasks.CancelSource) -> u64 {
+    let mine = source.share()
+    c.state.with({ mut s =>
+        let id = s.next_id()
+        s.watches.push_linear(Watch { id, link, source: move mine })
+        s.wake()
+        id
+    })
+}
+pub fn Connection.unwatch(c: Connection, watch: u64) {
+    c.state.with({ mut s =>
+        let all = std.mem.replace(mut s.watches, Vec.new_linear<Watch>())
+        all.drain_with({ move w => if w.id == watch { drop_watch(move w) } else { s.watches.push_linear(move w) } })
+    })
+}
+
+/// `link` is gone: the next `acquire` searches again, and starts OpenCode when none runs. True for
+/// the one caller that lost it.
+pub fn Connection.invalidate(c: Connection, link: u64) -> bool {
+    c.state.with({ mut s =>
+        let lost = s.is_current(link)
+        if s.is_attached(link) { s.generation += 1 }
+        if lost {
+            s.confirmed = .None
+            s.wake()
+        }
+        lost
+    })
+}
+
+/// A request to `link` got no answer. Nobody listening is a loss; a connection that broke or a
+/// silence is one only when a probe agrees, as a single request can fail alone.
+pub fn Connection.failed(c: Connection, link: Link, why: cn.server.opencode_wire.Why) {
+    if why is .Connect { let _ = c.invalidate(link.id); return }
+    if !(why is .Broken | .Timeout) { return }
+    let probe = c.state.with({ mut s =>
+        let new = s.is_current(link.id) && s.probing != link.id
+        if new { s.probing = link.id }
+        new
+    })
+    if probe { let _ = c.work.send(.Probe { link: link.clone() }) }
+}
+
+/// The settings now name `binary`: the next search uses it. The running OpenCode is not stopped.
+pub fn Connection.adopt(c: Connection, binary: str) {
+    c.state.with({ mut s => if !s.pinned && s.binary != binary {
+        s.binary = binary.clone()
+        s.lose()
+    } })
+}
+priv fn State.lose(mut s: State) {
+    s.generation += 1
+    s.confirmed = .None
+    s.flight = 0
+    s.wake()
+}
+
+/// Forgets the current OpenCode without stopping it, then attaches the one `binary` finds.
+pub fn Connection.reconnect(c: Connection, binary: str, deadline: u64) -> Link needs { std.sys.Clock } fails { Refusal } {
+    c.state.with({ mut s =>
+        if !s.pinned { s.binary = binary.clone() }
+        s.link = .None
+        s.lose()
+    })
+    c.acquire(deadline)?
+}
+
+/// The current OpenCode at once, confirmed in the background after `RECHECK_NS`; after a loss or at
+/// first, waits until one is found, started if none runs. Callers share one search, which goes on
+/// when one of them stops waiting.
+pub fn Connection.acquire(c: Connection, deadline: u64) -> Link needs { std.sys.Clock } fails { Refusal } {
+    let now = std.sys.Clock.now()
+    let mine = 0u64
+    loop {
+        let start = 0u64
+        let step: Result<Option<Link>, Refusal> = c.state.with({ mut s =>
+            let fresh = match s.confirmed { .Some(at) => now < at + RECHECK_NS, .None => false }
+            let known: Option<Link> = if s.confirmed.is_some() { s.link.clone() } else { .None }
+            let why: Option<Refusal> = match s.failure { .Some(f) if f.0 == mine && known.is_none() => .Some(f.1.clone()), _ => .None }
+            if s.closed && known.is_none() { why = .Some(failed("OpenCode acquisition stopped")) }
+            if !fresh && why.is_none() && s.flight == 0 && !s.closed {
+                s.flight = s.next_id()
+                start = s.flight
+            }
+            mine = s.flight
+            match why { .Some(x) => .Err(x), .None => .Ok(known) }
+        })
+        if start > 0 { let _ = c.work.send(.Search { flight: start, deadline: std.num.max(deadline, now + TIMEOUT_NS) }) }
+        if step? is .Some(link) { return link }
+        now = std.sys.Clock.now()
+        if now >= deadline { fail failed("Timed out waiting for OpenCode") }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(LOOK_NS, deadline - now)))
+    }
+}
+
+/// What a search starts from. Absent once another search or a stop replaced it.
+priv struct Start { generation: u64, binary: str, link: Option<Link>, confirmed: bool, fresh: bool }
+
+priv fn Connection.begin(c: Connection, flight: u64) -> Option<Start> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    c.state.with({ mut s => if s.flight != flight || s.closed { .None } else {
+        .Some(Start {
+            generation: s.generation, binary: s.binary.clone(), link: s.link.clone(), confirmed: s.confirmed.is_some()
+            fresh: match s.confirmed { .Some(at) => now < at + RECHECK_NS, .None => false }
+        })
+    } })
+}
+
+/// Whether nothing was lost since `at`.
+priv fn Connection.holds(c: Connection, flight: u64, at: Start) -> bool {
+    c.state.with({ mut s => s.flight == flight && s.generation == at.generation && !s.closed })
+}
+
+priv fn Connection.search(c: Connection, flight: u64, deadline: u64) needs { cn.server.Machine } fails { Refusal } {
+    for _ in 0..6u64 {
+        let .Some(at) = c.begin(flight) else { return }
+        if at.fresh { return }
+        let cli = Cli { binary: at.binary.clone() }
+        if cli.binary.is_empty() {
+            cli.binary = c.host.selected()
+            c.state.with({ mut s => if s.binary.is_empty() { s.binary = cli.binary.clone() } })
+        }
+        let found: Option<cn.server.opencode_wire.Endpoint> = .None
+        if at.confirmed {
+            // A check that fails, or finds nothing, keeps an OpenCode that works.
+            let seen: Option<cn.server.opencode_wire.Endpoint> = (try c.host.discover(cli, deadline)).unwrap_or(.None)
+            let same = match at.link { .Some(l) => match seen { .Some(e) => e == l.e, .None => true }, .None => seen.is_none() }
+            if same {
+                let now = std.sys.Clock.now()
+                let kept = c.state.with({ mut s =>
+                    let ok = s.flight == flight && s.generation == at.generation && s.confirmed.is_some()
+                    if ok { s.confirmed = .Some(now) }
+                    ok
+                })
+                if kept { return }
+                continue
+            }
+            found = seen
+        } else {
+            found = c.host.discover(cli, deadline)?
+            if found.is_none() {
+                if !c.holds(flight, at) { continue }
+                let env = c.host.daemon_environment()?
+                // One may have started meanwhile.
+                found = c.host.discover(cli, deadline)?
+                if found.is_none() {
+                    if !c.holds(flight, at) { continue }
+                    found = .Some(c.host.start(cli, env, deadline)?)
+                }
+            }
+        }
+        let .Some(e) = found else { continue }
+        // Another OpenCode answers: the old one is given up even if this one is then refused.
+        let gone = c.state.with({ mut s =>
+            let ok = s.flight == flight && s.generation == at.generation
+            let replaced = match s.link { .Some(l) => l.e != e, .None => false }
+            if ok && replaced {
+                s.link = .None
+                s.confirmed = .None
+                s.wake()
+            }
+            !ok
+        })
+        if gone { continue }
+        let can = inspect(e)?
+        if c.attach(at.generation, flight, e, can) { return }
+    }
+    fail failed(INVALIDATED)
+}
+
+/// Attaches `e` unless something was lost meanwhile. `flight` is 0 outside of a search.
+priv fn Connection.attach(c: Connection, generation: u64, flight: u64, e: cn.server.opencode_wire.Endpoint, can: Capabilities) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    c.state.with({ mut s =>
+        let ok = s.generation == generation && (flight == 0 || s.flight == flight)
+        if ok {
+            let id = s.next_id()
+            s.link = .Some(Link { id, e: e.clone(), can: can.clone() })
+            s.confirmed = .Some(now)
+            s.wake()
+        }
+        ok
+    })
+}
+
+/// Attaches the running OpenCode; absent when none runs, as this never starts one.
+pub fn Connection.attach_running(c: Connection, deadline: u64) -> Option<Link> needs { cn.server.Machine } fails { Refusal } {
+    if c.link() is .Some(l) { return .Some(l) }
+    let generation = c.generation()
+    let found: Option<cn.server.opencode_wire.Endpoint> = c.host.discover(Cli { binary: c.binary() }, deadline)?
+    let .Some(e) = found else { return .None }
+    let can = inspect(e)?
+    // A search may have attached it first.
+    if c.link() is .Some(l) { return .Some(l) }
+    if !c.attach(generation, 0, e, can) { fail failed("OpenCode connection changed during discovery") }
+    c.link()
+}

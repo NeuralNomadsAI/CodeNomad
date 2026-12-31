@@ -4,14 +4,14 @@ layer Real = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.
 
 fn why<T>(r: Result<T, Refusal>) -> str { match r { .Ok(_) => "", .Err(x) => x.text() } }
 fn soon() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + TIMEOUT_NS }
-fn put(dir: str, name: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(std.path.join(dir, name), std.slice.to_vec(text)) ?? () }
-fn read(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(std.path.join(dir, name)) ?? "" }
+fn put(dir: str, name: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(cn.server.settings.host_join(dir, name), std.slice.to_vec(text)) ?? () }
+fn read(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(cn.server.settings.host_join(dir, name)) ?? "" }
 
 /// A folder of its own, with the two OpenCode keeps its registration in.
 fn scratch(name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let dir = std.path.join(std.sys.temp_dir(), "cn-opencode-$name-${std.sys.Process.pid()}-${std.sync.next_unique_id()}")
-    std.sys.Fs.make_dir_all(std.path.join(dir, "state")) ?? ()
-    std.sys.Fs.make_dir_all(std.path.join(dir, "config")) ?? ()
+    let dir = cn.server.settings.host_join(std.sys.temp_dir(), "cn-opencode-$name-${std.sys.Process.pid()}-${std.sync.next_unique_id()}")
+    std.sys.Fs.make_dir_all(cn.server.settings.host_join(dir, "state")) ?? ()
+    std.sys.Fs.make_dir_all(cn.server.settings.host_join(dir, "config")) ?? ()
     dir
 }
 
@@ -19,11 +19,11 @@ fn scratch(name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
 fn fake_cli(dir: str) -> Cli needs { std.sys.Fs, std.sys.Process } {
     if std.os.windows() {
         put(dir, "fake opencode.cmd", "@echo off\r\nif exist \"%~dp0help.txt\" type \"%~dp0help.txt\" & exit /b 1\r\nif \"%1 %2\"==\"service status\" type \"%~dp0status.txt\" & exit /b 0\r\nif \"%1 %2 %3\"==\"service get password\" type \"%~dp0password.txt\" & exit /b 0\r\nif \"%1 %2\"==\"service stop\" (echo stop>>\"%~dp0stopped.log\" & (echo stopped)>\"%~dp0status.txt\" & exit /b 0)\r\nif \"%1 %2\"==\"service start\" (echo %CN_PROFILE_TEST%^|%OPENCODE_DB%>>\"%~dp0started.log\" & type \"%~dp0start.txt\" & exit /b 0)\r\nif \"%1 %2 %3\"==\"debug paths state\" echo %~dp0state& exit /b 0\r\nif \"%1 %2 %3\"==\"debug paths config\" echo %~dp0config& exit /b 0\r\nexit /b 3\r\n")
-        return Cli { binary: std.path.join(dir, "fake opencode.cmd") }
+        return Cli { binary: cn.server.settings.host_join(dir, "fake opencode.cmd") }
     }
     put(dir, "fake-opencode", "#!/bin/sh\n[ -f '$dir/help.txt' ] && { cat '$dir/help.txt'; exit 1; }\ncase \"$$*\" in\n'service status') cat '$dir/status.txt';;\n'service get password') cat '$dir/password.txt';;\n'service stop') echo stop >> '$dir/stopped.log'; echo stopped > '$dir/status.txt';;\n'service start') echo \"$$CN_PROFILE_TEST|$$OPENCODE_DB\" >> '$dir/started.log'; cat '$dir/start.txt';;\n'debug paths state') echo '$dir/state';;\n'debug paths config') echo '$dir/config';;\n*) exit 3;;\nesac\n")
-    let bin = std.path.join(dir, "fake-opencode")
-    let _ = std.sys.Process.run_status(std.sys.Command { program: "chmod", args: ["755", bin.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })
+    let bin = cn.server.settings.host_join(dir, "fake-opencode")
+    let _ = try std.sys.Process.run_status(std.sys.Command { program: "chmod", args: ["755", bin.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 })
     Cli { binary: bin }
 }
 
@@ -70,8 +70,8 @@ test "the registration is the one of the channel that has the password" {
     for bad in ["", "service", "service-.json", "service_dev.json", "service-dev.json\n", "service-é.json", "service-a/b.json", "other.json"] { assert !is_channel(bad) }
     provide { Real } {
         let dir = scratch("registration")
-        let state = std.path.join(dir, "state")
-        let config = std.path.join(dir, "config")
+        let state = cn.server.settings.host_join(dir, "state")
+        let config = cn.server.settings.host_join(dir, "config")
         put(config, "service.json", "{\"password\":\"a\",\"port\":47000}")
         put(config, "service-beta.json", "{\"password\":\"b\"}")
         assert registration(state, config, "a")? == Option.Some(Registered { url: "http://127.0.0.1:47000" })
@@ -104,22 +104,22 @@ test "Windows runs a forwarding script's program directly, others through their 
     if !std.os.windows() { return }
     provide { Real } {
         let dir = scratch("launch")
-        let bin = std.path.join(dir, "node_modules\\@opencode\\cli\\bin")
+        let bin = cn.server.settings.host_join(dir, "node_modules\\@opencode\\cli\\bin")
         std.sys.Fs.make_dir_all(bin)?
         put(bin, "opencode.exe", "")
         put(dir, "opencode2.cmd", "@ECHO off\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n")
         put(dir, "other.cmd", "@echo %*\r\n")
         put(dir, "oc.ps1", "")
-        let h = Host { env: [("Path", dir.clone())], cwd: std.path.join(dir, "state") }
-        for name in [std.path.join(dir, "opencode2.cmd"), "opencode2"] {
+        let h = Host { env: [("Path", dir.clone())], cwd: cn.server.settings.host_join(dir, "state") }
+        for name in [cn.server.settings.host_join(dir, "opencode2.cmd"), "opencode2"] {
             let direct = h.command(name, ["service", "status"])?
-            assert direct.program == std.path.join(bin, "opencode.exe") && direct.args == ["service", "status"]
+            assert direct.program == cn.server.settings.host_join(bin, "opencode.exe") && direct.args == ["service", "status"]
         }
-        let shell = h.command(std.path.join(dir, "other.cmd"), ["service", "get", "password"])?
-        assert shell.program == "cmd.exe" && shell.raw_win_args == Option.Some("/d /s /c \"\"${std.path.join(dir, "other.cmd")}\" service get password\"")
-        let script = h.command(std.path.join(dir, "oc.ps1"), ["--version"])?
-        assert script.program == "powershell.exe" && script.args == ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", std.path.join(dir, "oc.ps1"), "--version"]
-        assert h.find_opencode() == Option.Some(std.path.join(dir, "opencode2.cmd")) && h.locate("oc") == std.path.join(dir, "oc.ps1") && h.locate("absent") == "absent"
+        let shell = h.command(cn.server.settings.host_join(dir, "other.cmd"), ["service", "get", "password"])?
+        assert shell.program == "cmd.exe" && shell.raw_win_args == Option.Some("/d /s /c \"\"${cn.server.settings.host_join(dir, "other.cmd")}\" service get password\"")
+        let script = h.command(cn.server.settings.host_join(dir, "oc.ps1"), ["--version"])?
+        assert script.program == "powershell.exe" && script.args == ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cn.server.settings.host_join(dir, "oc.ps1"), "--version"]
+        assert h.find_opencode() == Option.Some(cn.server.settings.host_join(dir, "opencode2.cmd")) && h.locate("oc") == cn.server.settings.host_join(dir, "oc.ps1") && h.locate("absent") == "absent"
         std.sys.Fs.remove_tree(dir)?
     }
 }
@@ -128,7 +128,7 @@ test "a started OpenCode gets the profile's variables, never this server's own" 
     provide { Real } {
         let dir = scratch("environment")
         put(dir, "config.yaml", "server:\n  logLevel: warn\n  environmentVariables:\n    MINE: enabled\n    KEPT: changed\n    NODE_EXTRA_CA_CERTS: /profile.pem\n    OPENCODE_DB: /evil\n    XDG_STATE_HOME: /evil\n    CODENOMAD_PROFILE: prod\n    ELECTRON_RUN_AS_NODE: \"1\"\n    CNRS_SECRET: no\n    CODENOMAD_FIXTURE_TREE_42_2: \"1\"\n")
-        let h = Host { env: [("PATH", "/bin"), ("KEPT", "yes"), ("codenomad_fixture_tree_99_1", "1"), ("CNRS_PASSWORD", "x"), ("APPDIR", "/x"), ("NODE_EXTRA_CA_CERTS", "/own.pem")], config: std.path.join(dir, "config.yaml") }
+        let h = Host { env: [("PATH", "/bin"), ("KEPT", "yes"), ("codenomad_fixture_tree_99_1", "1"), ("CNRS_PASSWORD", "x"), ("APPDIR", "/x"), ("NODE_EXTRA_CA_CERTS", "/own.pem")], config: cn.server.settings.host_join(dir, "config.yaml") }
         let env = h.daemon_environment()?
         assert env == [("PATH", "/bin"), ("MINE", "enabled"), ("KEPT", "changed"), ("NODE_EXTRA_CA_CERTS", "/own.pem"), ("OPENCODE_LOG_LEVEL", "WARN")]
         put(dir, "config.yaml", "server:\n  environmentVariables:\n    \"BAD=KEY\": nope\n")
@@ -139,7 +139,7 @@ test "a started OpenCode gets the profile's variables, never this server's own" 
         }
         put(dir, "config.yaml", "server:\n  environmentVariables:\n    N: 1\n")
         assert why(try h.daemon_environment()) == "Invalid OpenCode service environment variable value"
-        std.sys.Fs.remove(std.path.join(dir, "config.yaml"))?
+        std.sys.Fs.remove(cn.server.settings.host_join(dir, "config.yaml"))?
         assert h.daemon_environment()?.len() == 3
         std.sys.Fs.remove_tree(dir)?
     }
@@ -163,14 +163,14 @@ test "a running OpenCode is identified, and only a missing one is started" {
             put(dir, "start.txt", "${e.url}\n")
             out.push(found(h, cli, soon()))
             put(dir, "status.txt", "stopped\n")
-            put(std.path.join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+            put(cn.server.settings.host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
             out.push(found(h, cli, soon()))
             let started = h.ensure(cli, [], soon()) catch { x => { out.push(x.text()); return out } }
             out.push("${started.pid} ${std.text.lines(read(dir, "started.log")).len()}")
             // Nothing listens where it registered: the registration is stale.
-            put(std.path.join(dir, "state"), "service.json", "{\"url\":\"http://127.0.0.1:9\",\"pid\":7,\"password\":\"pw\"}")
+            put(cn.server.settings.host_join(dir, "state"), "service.json", "{\"url\":\"http://127.0.0.1:9\",\"pid\":7,\"password\":\"pw\"}")
             out.push(found(h, cli, soon()))
-            put(std.path.join(dir, "state"), "service.json", "{\"url\":\"${e.url}\",\"pid\":7,\"password\":\"pw\"}")
+            put(cn.server.settings.host_join(dir, "state"), "service.json", "{\"url\":\"${e.url}\",\"pid\":7,\"password\":\"pw\"}")
             out.push(found(h, cli, soon()))
             out
         })
@@ -185,11 +185,11 @@ test "a running OpenCode is identified, and only a missing one is started" {
         refusing.close()
         put(dir, "help.txt", "Commands:\n  opencode run  Run\n")
         assert found(h, cli, soon()) == V2_REQUIRED
-        std.sys.Fs.remove(std.path.join(dir, "help.txt"))?
+        std.sys.Fs.remove(cn.server.settings.host_join(dir, "help.txt"))?
         put(dir, "status.txt", "a\nb\n")
         assert found(h, cli, soon()) == "Host OpenCode service returned multiline status output"
         assert found(h, cli, 0) == "Host OpenCode service status timed out after 30000ms"
-        assert (try h.discover(Cli { binary: std.path.join(dir, "absent-opencode") }, soon())) is .Err(.Missing { .. })
+        assert (try h.discover(Cli { binary: cn.server.settings.host_join(dir, "absent-opencode") }, soon())) is .Err(.Missing { .. })
         assert found(h, Cli { binary: "\\\\wsl$$\\Ubuntu\\opencode" }, soon()) == "WSL OpenCode is not supported by this backend"
         std.sys.Fs.remove_tree(dir)?
     }
@@ -202,7 +202,7 @@ test "a restart stops the running OpenCode and starts it with the frozen environ
         let cli = fake_cli(dir)
         let fake = daemon(77)
         put(dir, "password.txt", "pw\n")
-        put(std.path.join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+        put(cn.server.settings.host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
         let env: Vec<(str, str)> = []
         for v in h.env { if v.0.eq_ignore_ascii_case("PATH") || v.0.eq_ignore_ascii_case("SystemRoot") { env.push((v.0.clone(), v.1.clone())) } }
         env.push(("CN_PROFILE_TEST", "from-profile"))

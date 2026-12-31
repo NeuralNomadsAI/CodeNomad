@@ -530,7 +530,8 @@ priv fn know(mut all: std.OrderedMap<str, Known>, id: str, move known: Known, en
     all.insert(id.clone(), move known)
 }
 
-priv fn Router.open_ids(r: Router) -> Vec<str> { [w.id.clone() for w in r.workspaces] }
+/// The workspaces being followed.
+pub fn Router.open_ids(r: Router) -> Vec<str> { [w.id.clone() for w in r.workspaces] }
 
 priv fn Router.resync_session(mut r: Router, mut hub: cn.server.events.hub.Hub, session: str, now: u64) {
     let ids = r.open_ids()

@@ -4,7 +4,6 @@ Package {
     entry: "cn.server.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "cn.host", source: .Path { path: "../host" }, allow_ffi: true }
         Dep { name: "semver", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "yaml", source: .Blood }

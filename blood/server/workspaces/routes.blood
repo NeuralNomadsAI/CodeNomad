@@ -15,7 +15,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         if claimed_key(mut ex) is .Some(key) {
             let now = std.sys.Clock.now() / 1_000_000
             app.open.state.with({ mut tabs => tabs.store.cancel(key, now) })
-            app.open.drop_events()
+            app.feed.workspaces(app)
             ex.send(204, "", "")
         }
         return true
@@ -43,7 +43,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Delete, "/api/workspaces/:id") {
         let id = ex.params[0].clone()
         app.open.state.with({ mut tabs => tabs.store.close(id) })
-        app.open.drop_events()
+        app.feed.workspaces(app)
         ex.send(204, "", "")
         return true
     }

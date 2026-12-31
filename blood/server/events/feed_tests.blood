@@ -1,0 +1,88 @@
+namespace cn.server.events
+
+fn told(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+fn sse(events: Vec<str>) -> cn.server.opencode_wire.Told {
+    let body = ""
+    for e in events { body.push("data: $e\n\n") }
+    cn.server.opencode_wire.Told { kind: "text/event-stream", body, hold_ms: 1500 }
+}
+
+/// What the reader `id` received, until `last` or 10 seconds.
+fn heard(app: cn.server.App, id: u64, last: str) -> str needs { std.sys.Clock } {
+    let out = ""
+    for _ in 0..1000u64 {
+        match app.feed.both.with({ mut b => b.hub.pop(id) }) {
+            .Frame(t) => { out.push(t); out.push("\n"); if t.contains(last) { return out } }
+            .Empty => std.sys.Clock.sleep(std.time.millis(10))
+            .Closed => return "${out}closed"
+        }
+    }
+    "${out}timeout"
+}
+
+fn open(app: cn.server.App, id: str, path: str) {
+    app.open.state.with({ mut tabs =>
+        let _ = try tabs.store.register(cn.server.workspaces.Opening { id: id.clone(), path: path.clone(), binary: "opencode", location: cn.server.settings.obj() }, "2026-01-01T00:00:00.000Z")
+    })
+    app.feed.workspaces(app)
+}
+
+test "OpenCode's events reach a workspace's readers, and a lost stream is followed again" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.opencode.scratch("feed")
+        let session = "{\"id\":\"e2\",\"type\":\"session.updated\",\"data\":{\"sessionID\":\"ses_1\"}}"
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", told("{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}"))
+            ("/openapi.json", told(cn.server.opencode.declared("", "")))
+            ("/api/event", sse(["{\"id\":\"e1\",\"type\":\"server.connected\",\"data\":{}}", session, "{\"id\":\"e3\",\"type\":\"agent.updated\",\"data\":{}}"]))
+            ("/api/event", sse(["{\"id\":\"e4\",\"type\":\"session.updated\",\"data\":{}}"]))
+            ("/api/session/ses_1", told("{\"id\":\"ses_1\",\"location\":{\"directory\":\"/repo\"}}"))
+        ])
+        let host = cn.server.opencode.Host.read("")
+        let seen = fake.run({ e =>
+            cn.server.opencode.stopped_cli(dir, e.url)
+            cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+            let app = cn.server.App.new(cn.server.Launch { env: host.env.clone(), root: host.cwd.clone(), temp: host.temp.clone(), opencode: cn.server.opencode.fake_cli(dir).binary })
+            let out = scope {
+                let served = fork { app.feed.run(app) }
+                let id = app.feed.both.with({ mut b => b.hub.subscribe(true) })
+                open(app, "w1", "/repo")
+                let out = heard(app, id, "Expected initial OpenCode event")
+                app.stop()
+                served.join_ok()
+                out
+            }
+            app.close()
+            [out]
+        })
+        let all = seen[0].clone()
+        let from = 0u64
+        // In this order: the session's event waited for its folder, the global one did not have to.
+        for mark in ["workspace.created", "\"connecting\"", "\"connected\"", "\"daemon\":\"", "Shared OpenCode event stream ended", "Expected initial OpenCode event"] {
+            let at = std.text.find_sub_in(all, from, all.len(), mark) ?? all.len()
+            if at == all.len() { std.test.assert_eq_str(mark, all, "in order") }
+            from = at
+        }
+        for mark in ["\"id\":\"e2\"", "\"id\":\"e3\""] { if !all.contains(mark) { std.test.assert_eq_str(mark, all, "received") } }
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a reader starts with the statuses, is replaced by its own next stream and keeps its place by answering" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{})
+        defer app.close()
+        for bad in ["", "?clientId=a", "?clientId=a&connectionId=%20", "?clientId=a&connectionId=b&userFiles=inline"] {
+            assert cn.server.call(app, "GET", "/api/events$bad", [], "").status == 400
+        }
+        let json: Vec<(str, str)> = [("content-type", "application/json")]
+        let pong = "{\"clientId\":\"a\",\"connectionId\":\"b\"}"
+        assert cn.server.call(app, "POST", "/api/client-connections/pong", json, pong).status == 404
+        app.feed.report("connecting", .None)
+        open(app, "w1", "/repo")
+        let got = cn.server.call(app, "GET", "/api/events?clientId=a&connectionId=b&userFiles=reference", [], "")
+        assert got.status == 200 && got.header("content-type") == "text/event-stream" && got.body.contains("\"status\":\"connecting\"")
+        assert app.feed.both.with({ mut b => b.readers.len_linear() }) == 0 && app.feed.both.with({ mut b => !b.hub.has_subscribers() })
+    }
+}
