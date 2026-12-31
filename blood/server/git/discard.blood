@@ -1,0 +1,185 @@
+/// `git-discard`: throw away the changes of selected files, and only of those.
+namespace cn.server.git
+
+pub struct Discard {
+    pub paths: Vec<str>,
+    pub staged: bool = false,
+    /// The confirmed request names the files whose unstaged changes go too.
+    pub also_unstaged: Option<Vec<str>> = .None,
+}
+
+fn cannot() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Selected path cannot be discarded") }
+fn individual() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Discarding requires individual files") }
+fn untracked_failed() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Failed to discard untracked file") }
+
+/// Every folder above `relative` is a real folder or does not exist.
+fn require_folder_parents(folder: str, relative: str) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let names = std.text.split(relative, "/")
+    let at = folder.clone()
+    for i in 0u64..names.len() - 1u64 {
+        let next = cn.server.fs_util.join(at, names[i])
+        at = next
+        if !is_folder(at) && !is_missing(at) { fail cn.server.git_exec.conflict("Cannot discard: a parent path is not a directory") }
+    }
+}
+
+/// What Git knows of the selection.
+struct Known { index: std.Set<str> = std.Set.new(), head: std.Set<str> = std.Set.new(), untracked: std.Set<str> = std.Set.new() }
+
+fn knowledge(g: cn.server.git_exec.Git, dir: str, paths: [str]) -> Known needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let found = cn.server.git_exec.run(g, dir, ["rev-parse", "--verify", "--quiet", "HEAD"], 32768u64)?
+    if found.code != 0i32 && !(found.code == 1i32 && found.err.is_empty()) { fail cn.server.git_exec.bad("Git read failed") }
+    let has_head = found.code == 0i32
+    let known = Known {}
+    for chunk in chunks(paths) {
+        let staged = read_text(g, dir, with_paths(["ls-files", "-s", "-z", "--"], chunk.view_of()).view_of())?
+        for record in listed(staged)? {
+            let fields = std.text.split_whitespace(record.meta)
+            if fields.len() < 3u64 { fail cn.server.git_exec.bad("Git read failed") }
+            if fields[0u64] == "160000" { fail individual() }
+            if fields[2u64] != "0" { fail cn.server.git_exec.bad("Cannot discard conflicted path") }
+            let _ = known.index.insert(record.path.clone())
+        }
+        let others = read_text(g, dir, with_paths(["ls-files", "--others", "--exclude-standard", "-z", "--"], chunk.view_of()).view_of())?
+        for p in nul_fields(others) { let _ = known.untracked.insert(p.clone()) }
+        if has_head {
+            let tree = read_text(g, dir, with_paths(["ls-tree", "-r", "-z", "HEAD", "--"], chunk.view_of()).view_of())?
+            for record in listed(tree)? {
+                if record.meta.starts_with("160000 ") { fail individual() }
+                let _ = known.head.insert(record.path.clone())
+            }
+        }
+    }
+    known
+}
+
+fn names_of(g: cn.server.git_exec.Git, dir: str, args: [str], mut into: std.Set<str>) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    for p in nul_fields(read_text(g, dir, args)?) {
+        if !p.is_empty() { let _ = into.insert(p.clone()) }
+    }
+}
+
+/// The changes must still be the ones the user confirmed.
+fn check_confirmation(g: cn.server.git_exec.Git, dir: str, paths: [str], expected: [str], untracked: std.Set<str>) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let filters = cn.server.git_exec.filter_disables(g, dir)?
+    let observed: std.Set<str> = std.Set.new()
+    let staged: std.Set<str> = std.Set.new()
+    for chunk in chunks(paths) {
+        for cached in [false, true] {
+            let args: Vec<str> = Vec.new()
+            for f in filters { args.push(f.clone()) }
+            for a in ["diff", "--relative", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--no-textconv"] { args.push(a.clone()) }
+            if cached { args.push("--cached") }
+            args.push("--")
+            for p in chunk { args.push(p.clone()) }
+            if cached { names_of(g, dir, args.view_of(), mut staged)? } else { names_of(g, dir, args.view_of(), mut observed)? }
+        }
+    }
+    let selected: std.Set<str> = std.Set.new()
+    for p in paths {
+        let _ = selected.insert(p.clone())
+        if untracked.contains(p) { let _ = observed.insert(p.clone()) }
+    }
+    let same = observed.len() == expected.len() && staged.len() == selected.len()
+    for p in expected {
+        if !observed.contains(p) { same = false }
+    }
+    for p in paths {
+        if !staged.contains(p) { same = false }
+    }
+    if !same { fail cn.server.git_exec.conflict("Changes no longer match the discard confirmation") }
+}
+
+/// Removes an untracked file whose folder is still physically where the name says.
+fn remove_untracked(dir: str, paths: [str]) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let real_root: str = try { cn.server.fs_util.canonicalize(dir)? } catch { std.sys.IoError { .. } => fail untracked_failed() }
+    for p in paths {
+        cn.server.fs_util.links.guard(dir, p)?
+        let full = cn.server.fs_util.links.target(dir, p)
+        let .Some(split) = cn.server.fs_util.split_leaf(full) else { fail untracked_failed() }
+        let parent: str = try { cn.server.fs_util.canonicalize(split.0)? } catch { std.sys.IoError { .. } => fail untracked_failed() }
+        let expected = real_root.clone()
+        let names = std.text.split(p, "/")
+        for i in 0u64..names.len() - 1u64 {
+            let next = cn.server.fs_util.join(expected, names[i])
+            expected = next
+        }
+        if parent != expected { fail untracked_failed() }
+        if cn.server.fs_util.is_dir(full) || is_folder(full) { fail individual() }
+        if is_missing(full) { continue }
+        try { std.sys.Fs.remove(full)? } catch { std.sys.IoError { .. } => fail untracked_failed() }
+    }
+}
+
+fn restore(g: cn.server.git_exec.Git, dir: str, head: [str], paths: [str], live: () -> bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if paths.is_empty() { return }
+    if !live() { fail changed() }
+    let cmd = cn.server.git_exec.user_command(g, dir, with_paths(head, ["--pathspec-from-file=-", "--pathspec-file-nul"]).view_of(), true, .None)
+    cn.server.git_exec.execute(g, cmd, .Some(nul_list(paths).view_of()))?.mutation()?
+}
+
+/// The caller announces the Git change afterwards, also when a later step failed.
+pub fn discard(g: cn.server.git_exec.Git, co: Checkout, request: Discard, live: () -> bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if request.staged && request.also_unstaged is .None {
+        fail cn.server.git_exec.bad("Staged discard requires confirmation of the unstaged changes")
+    }
+    if request.paths.is_empty() || request.paths.len() > MAX_DISCARD_PATHS { fail cn.server.git_exec.bad("Invalid path count") }
+    cn.server.fs_util.check_root(co.folder)?
+    let seen: std.Set<str> = std.Set.new()
+    let paths: Vec<str> = Vec.new()
+    for raw in request.paths {
+        let p = cn.server.fs_util.git_relative(raw)?
+        require_folder_parents(co.folder, p)?
+        cn.server.fs_util.links.guard(co.folder, p)?
+        if seen.insert(p.clone()) {
+            let target = cn.server.fs_util.links.target(co.folder, p)
+            if is_folder(target) || cn.server.fs_util.is_dir(target) { fail individual() }
+            paths.push(p.clone())
+        }
+    }
+    if request.also_unstaged is .Some(expected) {
+        let inside = true
+        for p in expected {
+            if !seen.contains(p) { inside = false }
+        }
+        if !request.staged && !expected.is_empty() || !inside { fail cn.server.git_exec.bad("Invalid confirmed discard scope") }
+    }
+    confirm_root(g, co)?
+    if !live() { fail changed() }
+    let known = knowledge(g, co.folder, paths.view_of())?
+    let from_head: Vec<str> = Vec.new()
+    let from_index: Vec<str> = Vec.new()
+    let added: Vec<str> = Vec.new()
+    let untracked: Vec<str> = Vec.new()
+    for p in paths {
+        let (indexed, committed, fresh) = (known.index.contains(p), known.head.contains(p), known.untracked.contains(p))
+        if !indexed && !committed && !fresh { fail cannot() }
+        if request.staged {
+            if committed { from_head.push(p.clone()) } else if indexed { added.push(p.clone()) } else { untracked.push(p.clone()) }
+        } else if indexed {
+            from_index.push(p.clone())
+        } else if fresh && !committed {
+            untracked.push(p.clone())
+        } else {
+            // In HEAD but not in the index (staged deletion or `git rm --cached`): an unstaged
+            // discard would resurrect a deleted file or delete a cached-removed one.
+            fail cannot()
+        }
+    }
+    if request.staged && request.also_unstaged is .Some(expected) {
+        check_confirmation(g, co.folder, paths.view_of(), expected.view_of(), known.untracked)?
+    }
+    for p in from_head {
+        require_folder_parents(co.folder, p)?
+        if !known.index.contains(p) && !is_missing(cn.server.fs_util.join(co.folder, p)) {
+            fail cn.server.git_exec.conflict("Cannot discard a staged deletion: a worktree entry exists at that path")
+        }
+    }
+    restore(g, co.folder, ["restore", "--staged", "--worktree", "--source=HEAD"], from_head.view_of(), live)?
+    restore(g, co.folder, ["restore", "--worktree"], from_index.view_of(), live)?
+    restore(g, co.folder, ["rm", "-f", "--quiet"], added.view_of(), live)?
+    if !untracked.is_empty() {
+        if !live() { fail changed() }
+        remove_untracked(co.folder, untracked.view_of())?
+    }
+}

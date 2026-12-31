@@ -1,0 +1,273 @@
+/// Commit and amend: publish a captured index tree against an exact Git ref.
+namespace cn.server.git
+
+const MAX_DISCARD_PATHS: u64 = 8192
+
+fn trim_line(text: str) -> str {
+    let end = text.len()
+    while end > 0u64 && (text.byte(end - 1u64) == 10u8 || text.byte(end - 1u64) == 13u8) { end = end - 1u64 }
+    text[0u64..end].clone()
+}
+
+/// The object ID a successful command printed.
+fn object(move out: cn.server.git_exec.Output) -> str fails { cn.server.fs_util.Refusal } {
+    let oid = out.text().trim()
+    out.mutation()?
+    if !cn.server.git_exec.sha(oid) { fail cn.server.git_exec.bad("Invalid Git object ID") }
+    oid
+}
+
+fn head_reference(g: cn.server.git_exec.Git, dir: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = cn.server.git_exec.user_run(g, dir, ["symbolic-ref", "--quiet", "HEAD"])?
+    if out.code == 1i32 { return "HEAD" }
+    if out.code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    let name = trim_line(out.text())
+    let control = false
+    for c in name.chars() {
+        let u: u32 = c
+        if u < 32u32 || u >= 127u32 && u <= 159u32 { control = true }
+    }
+    if !name.starts_with("refs/") || control { fail cn.server.git_exec.bad("Invalid Git HEAD reference") }
+    name
+}
+
+/// The commit a ref names, `None` when it does not exist yet.
+fn ref_head(g: cn.server.git_exec.Git, dir: str, reference: str) -> Option<str> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let out = cn.server.git_exec.user_run(g, dir, ["rev-parse", "--verify", "--quiet", reference.clone()])?
+    if out.code == 1i32 && out.err.is_empty() { return .None }
+    .Some(object(move out)?)
+}
+
+/// The tree of the locked index; `prefix` (the opened folder below the root) bounds what it changes.
+fn checked_tree(g: cn.server.git_exec.Git, dir: str, prefix: str, base: str, amend: bool, lock: IndexLock) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    // `write-tree` may refresh the cache tree: that write stays private while the index is locked
+    // through signing and ref publication.
+    let cmd = cn.server.git_exec.user_command(g, dir, ["write-tree"], true, .Some(lock.path.clone()))
+    let tree = object(cn.server.git_exec.execute(g, cmd, .None)?)?
+    if prefix.is_empty() { return tree }
+    let args = [
+        "diff-tree", "-r", "--no-commit-id", "--no-relative", "--no-renames", "--name-only", "-z", "--no-ext-diff",
+        "--no-textconv", "--ignore-submodules=none", base.clone(), tree.clone(), "--",
+    ]
+    let changes = read_text(g, dir, args)?
+    if changes.is_empty() && !amend { fail cn.server.git_exec.bad("No staged changes to commit") }
+    let under: str = "$prefix/"
+    for path in nul_fields(changes) {
+        if path != prefix && !path.starts_with(under) {
+            fail cn.server.git_exec.conflict("Staged changes are outside the opened folder. Open the checkout root to review and commit them.")
+        }
+    }
+    tree
+}
+
+fn update_ref(g: cn.server.git_exec.Git, dir: str, target: str, old: str, new: str, amend: bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    // A no-deref update of HEAD could detach a branch checked out after the ref check.
+    if amend && !target.starts_with("refs/heads/") { fail cn.server.git_exec.bad("Replace requires a checked-out branch") }
+    if head_reference(g, dir)? != target { fail head_changed() }
+    let message: str = if amend { "commit (amend)" } else { "commit" }
+    let args = ["update-ref", "--no-deref", "-m", message, target.clone(), new.clone(), old.clone()]
+    let cmd = cn.server.git_exec.user_command(g, dir, args, amend, .None)
+    let result = cn.server.git_exec.execute(g, cmd, .None)?
+    if result.code != 0i32 {
+        let moved = match ref_head(g, dir, target)? {
+            .Some(current) => current != old,
+            .None => !old.trim_matches("0").is_empty(),
+        }
+        if moved { fail head_changed() }
+    }
+    result.mutation()?
+}
+
+fn hook(g: cn.server.git_exec.Git, dir: str, name: str, args: [str]) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let command = with_paths(["hook", "run", "--ignore-missing", name.clone(), "--"], args)
+    cn.server.git_exec.user_run(g, dir, command.view_of())?.mutation()?
+}
+
+fn invalid_message() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Invalid commit message") }
+
+fn run_message_hooks(g: cn.server.git_exec.Git, dir: str, file: str) -> Vec<u8> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    hook(g, dir, "prepare-commit-msg", [file.clone(), "message"])?
+    hook(g, dir, "commit-msg", [file.clone()])?
+    let bytes: Vec<u8> = try {
+        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(file, 16386u64)?)
+    } catch {
+        std.sys.IoError { .. } => fail cn.server.git_exec.bad("Cannot read the prepared commit message"),
+    }
+    let blank = true
+    for b in bytes {
+        if b == 0u8 { fail invalid_message() }
+        if !(b == 32u8 || b >= 9u8 && b <= 13u8) { blank = false }
+    }
+    if bytes.len() > 16385u64 || blank { fail invalid_message() }
+    bytes
+}
+
+/// Ordinary commits keep their hooks; `pre-commit` may edit the index before the snapshot.
+fn hooked_message(g: cn.server.git_exec.Git, dir: str, data: str, message: str) -> Vec<u8> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    hook(g, dir, "pre-commit", [])?
+    let id = std.sys.Process.pid()
+    let now = std.perf.now_ns()
+    let name: str = "git-commit-message-$id-$now"
+    let file = cn.server.fs_util.join(data, name)
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 0o600u32)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let line: str = "$message\n"
+        std.sys.Fs.write_all(fd, std.bytes.of_str(line).view_of())?
+    } catch {
+        std.sys.IoError { .. } => fail cn.server.git_exec.bad("Cannot prepare the commit message"),
+    }
+    defer discard_lock(file)
+    run_message_hooks(g, dir, file)?
+}
+
+/// Header lines of a commit object.
+fn commit_headers(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for line in std.text.split(text, "\n") {
+        if line.is_empty() { break }
+        out.push(line.clone())
+    }
+    out
+}
+
+fn bad_author() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Invalid Git author") }
+
+/// The author variables that keep the replaced commit's author.
+fn author_env(headers: [str]) -> Vec<str> fails { cn.server.fs_util.Refusal } {
+    for line in headers {
+        if !line.starts_with("author ") { continue }
+        let author: str = line[7u64..line.len()].clone()
+        let close = std.text.rfind(author, "> ") catch { _ => fail bad_author() }
+        let identity: str = author[0u64..close].clone()
+        let open = std.text.rfind(identity, " <") catch { _ => fail bad_author() }
+        let name: str = identity[0u64..open].clone()
+        let email: str = identity[open + 2u64..identity.len()].clone()
+        let date: str = author[close + 2u64..author.len()].clone()
+        return ["GIT_AUTHOR_NAME=$name", "GIT_AUTHOR_EMAIL=$email", "GIT_AUTHOR_DATE=@$date"]
+    }
+    fail bad_author()
+}
+
+/// Publishes a commit of the index without moving anything outside the opened folder. `expected` is
+/// (commit, branch) when replacing the last commit.
+fn publish_commit(g: cn.server.git_exec.Git, co: Checkout, prefix: str, data: str, message: str, expected: Option<(str, str)>) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let dir = co.folder.clone()
+    let amend = expected is .Some(_)
+    let target = head_reference(g, dir)?
+    let previous = ref_head(g, dir, target)?
+    if expected is .Some(wanted) {
+        if !wanted.1.starts_with("refs/heads/") { fail cn.server.git_exec.bad("Replace requires a checked-out branch") }
+        if target != wanted.1 || previous != .Some(wanted.0.clone()) { fail head_changed() }
+    }
+    let operations = cn.server.git_exec.user_run(g, dir, [
+        "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD", "--git-path",
+        "REVERT_HEAD", "--git-path", "rebase-merge", "--git-path", "rebase-apply",
+    ])?
+    if operations.code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    for path in std.text.lines(operations.text()) {
+        if !is_missing(path) {
+            fail cn.server.git_exec.conflict(if prefix.is_empty() {
+                "Finish the in-progress Git operation before replacing the commit"
+            } else {
+                "Open the checkout root to finish the in-progress Git operation"
+            })
+        }
+    }
+    let base: str = match previous {
+        .Some(oid) => oid.clone(),
+        .None => {
+            let cmd = cn.server.git_exec.user_command(g, dir, ["hash-object", "-t", "tree", "-w", "--stdin"], false, .None)
+            let nothing: Vec<u8> = Vec.new()
+            object(cn.server.git_exec.execute(g, cmd, .Some(nothing.view_of()))?)?
+        },
+    }
+    let text: Vec<u8> = if amend {
+        let line: str = "$message\n"
+        std.bytes.of_str(line)
+    } else {
+        hooked_message(g, dir, data, message)?
+    }
+    let lock = lock_snapshot(g, dir)?
+    defer discard_lock(lock.path)
+    let tree = checked_tree(g, dir, prefix, base, amend, lock)?
+    let signing = cn.server.git_exec.user_run(g, dir, ["config", "--type=bool", "--get", "commit.gpgSign"])?
+    if signing.code != 1i32 && signing.code != 0i32 { fail cn.server.git_exec.bad("Git read failed") }
+    let args: Vec<str> = ["commit-tree", tree.clone(), "-F", "-"]
+    if signing.code == 0i32 && signing.text().trim() == "true" { args.push("-S") }
+    let headers: Vec<str> = Vec.new()
+    if amend {
+        let original = cn.server.git_exec.run(g, dir, ["cat-file", "commit", base.clone()], TWO_MIB)?.ok()?
+        headers = commit_headers(original.text())
+    }
+    for line in headers {
+        if !(line.starts_with("tree ") || line.starts_with("parent ") || line.starts_with("author ") || line.starts_with("committer ")) {
+            fail cn.server.git_exec.conflict("Cannot replace a commit with unsupported Git headers, such as a merge tag or signature")
+        }
+    }
+    let parents: Vec<str> = Vec.new()
+    if amend {
+        for line in headers {
+            if line.starts_with("parent ") { parents.push(line[7u64..line.len()].clone()) }
+        }
+        if !parents.is_empty() {
+            let visible = cn.server.git_exec.run(g, dir, ["rev-list", "--max-count=1", "--parents", base.clone(), "--"], TWO_MIB)?.ok()?
+            if std.text.split_whitespace(visible.text()).len() < 2u64 {
+                fail cn.server.git_exec.conflict("Cannot replace a shallow boundary commit. Fetch more history first.")
+            }
+        }
+    } else if previous is .Some(oid) {
+        parents.push(oid.clone())
+    }
+    for parent in parents {
+        if !cn.server.git_exec.sha(parent) { fail cn.server.git_exec.bad("Invalid Git parent ID") }
+        args.push("-p")
+        args.push(parent.clone())
+    }
+    let cmd = cn.server.git_exec.user_command(g, dir, args.view_of(), false, .None)
+    if amend {
+        let author = author_env(headers.view_of())?
+        let env: Vec<str> = []
+        match cmd.env {
+            .Some(current) => {
+                for e in current {
+                    if !e.starts_with("GIT_AUTHOR_") { env.push(e.clone()) }
+                }
+            },
+            .None => {},
+        }
+        for e in author { env.push(e.clone()) }
+        cmd.env = .Some(env)
+    }
+    let new = object(cn.server.git_exec.execute(g, cmd, .Some(text.view_of()))?)?
+    let old: str = match previous { .Some(oid) => oid.clone(), .None => std.text.repeat("0", new.len()) }
+    update_ref(g, dir, target, old, new, amend)?
+    if !amend {
+        try { hook(g, dir, "post-commit", [])? } catch { cn.server.fs_util.Refusal { .. } => {} }
+    }
+    new
+}
+
+/// `git-commit` and `git-commit-amend`: the published commit ID, when Git could tell it.
+pub fn commit(g: cn.server.git_exec.Git, co: Checkout, data: str, message: str, amend: Option<(str, str)>) -> Option<str> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let message = std.text.trim(message)
+    if message.is_empty() || message.len() > 16384u64 || message.contains("\0") { fail invalid_message() }
+    if amend is .Some(wanted) && !cn.server.git_exec.sha(wanted.0) { fail cn.server.git_exec.bad("Invalid commit ID") }
+    confirm_root(g, co)?
+    // The opened folder below the checkout root, `/`-separated; empty at the root.
+    let prefix: str = if co.folder == co.root {
+        ""
+    } else {
+        if !cn.server.fs_util.under(co.root, co.folder) { fail changed() }
+        cn.server.fs_util.slash_path(co.folder[co.root.len() + 1u64..co.folder.len()].clone())
+    }
+    if !prefix.is_empty() || amend is .Some(_) { return .Some(publish_commit(g, co, prefix, data, message, amend)?) }
+    cn.server.git_exec.user_run(g, co.folder, ["commit", "-m", message.clone()])?.mutation()?
+    try {
+        let head = cn.server.git_exec.user_run(g, co.folder, ["rev-parse", "HEAD"])?
+        let oid = head.text().trim()
+        if head.code == 0i32 && cn.server.git_exec.sha(oid) { .Some(oid) } else { .None }
+    } catch {
+        cn.server.fs_util.Refusal { .. } => .None,
+    }
+}

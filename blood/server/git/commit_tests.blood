@@ -1,0 +1,96 @@
+namespace cn.server.git
+
+fn committed(g: cn.server.git_exec.Git, co: Checkout, data: str, message: str, amend: Option<(str, str)>) -> str needs { cn.server.git_exec.Machine } {
+    try {
+        let _ = commit(g, co, data, message, amend)?
+        ""
+    } catch {
+        cn.server.fs_util.Refusal { message: refused, .. } => refused.clone(),
+    }
+}
+
+fn discarded(g: cn.server.git_exec.Git, co: Checkout, request: Discard) -> str needs { cn.server.git_exec.Machine } {
+    try {
+        discard(g, co, request, yes)?
+        ""
+    } catch {
+        cn.server.fs_util.Refusal { message, .. } => message.clone(),
+    }
+}
+
+fn identified(repo: str) needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    for pair in [("user.name", "a"), ("user.email", "a@a"), ("commit.gpgSign", "false"), ("core.autocrlf", "false")] {
+        let _ = cn.server.git_exec.fixture_git(repo, ["config", pair.0.clone(), pair.1.clone()])?
+    }
+}
+
+test "commit, replace the last commit and commit from a subfolder" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("commit")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        identified(repo)?
+        let data = cn.server.fs_util.canonicalize(temp.path())?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        let co = Checkout { folder: repo.clone(), root: repo.clone() }
+        write(repo, "a", "1\n")?
+        assert change(g, co, ["a"], true) == ""
+        assert committed(g, co, data, " first ", .None) == ""
+        assert ask(repo, ["log", "--format=%s %an"])? == "first a"
+        let branch = ask(repo, ["symbolic-ref", "HEAD"])?
+        let head = ask(repo, ["rev-parse", "HEAD"])?
+        write(repo, "a", "2\n")?
+        assert change(g, co, ["a"], true) == ""
+        let stale: str = std.text.repeat("0", 40u64)
+        assert committed(g, co, data, "x", .Some((stale, branch.clone()))) == "HEAD changed"
+        assert committed(g, co, data, "replaced", .Some((head.clone(), branch.clone()))) == ""
+        assert ask(repo, ["log", "--format=%s %an"])? == "replaced a" && ask(repo, ["show", "HEAD:a"])? == "2"
+        // A subfolder commits its own staged files and refuses when others are staged.
+        let sub = cn.server.fs_util.join(repo, "sub")
+        std.sys.Fs.make_dir_all(sub)?
+        let inside = Checkout { folder: sub.clone(), root: repo.clone() }
+        write(repo, "a", "3\n")?
+        write(sub, "b", "b\n")?
+        assert change(g, co, ["a", "sub/b"], true) == ""
+        assert committed(g, inside, data, "sub", .None).starts_with("Staged changes are outside")
+        assert change(g, co, ["a"], false) == ""
+        assert committed(g, inside, data, "sub", .None) == ""
+        assert ask(repo, ["show", "--name-only", "--format=%s", "HEAD"])? == "sub\n\nsub/b"
+        for bad in ["", "  ", "a\0b"] { assert committed(g, co, data, bad.clone(), .None) == "Invalid commit message" }
+        assert std.sys.Fs.list(data)?.len() == 1u64
+    }
+}
+
+fn text(repo: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(cn.server.fs_util.join(repo, name)) ?? "<none>" }
+
+test "discard restores what was selected and nothing else" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("discard")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        identified(repo)?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        let co = Checkout { folder: repo.clone(), root: repo.clone() }
+        for name in ["a", "b", "c"] { write(repo, name.clone(), "base\n")? }
+        commit_all(repo)?
+        write(repo, "a", "staged\n")?
+        assert change(g, co, ["a"], true) == ""
+        write(repo, "a", "worktree\n")?
+        write(repo, "b", "changed\n")?
+        write(repo, "new", "n\n")?
+        write(repo, "added", "n\n")?
+        assert change(g, co, ["added"], true) == ""
+        assert discarded(g, co, Discard { paths: ["a", "new"] }) == ""
+        assert text(repo, "a") == "staged\n" && text(repo, "new") == "<none>" && text(repo, "b") == "changed\n"
+        assert discarded(g, co, Discard { paths: ["a"], staged: true }).starts_with("Staged discard requires")
+        assert discarded(g, co, Discard { paths: ["a", "added"], staged: true, also_unstaged: .Some(["a"]) }).starts_with("Changes no longer match")
+        assert discarded(g, co, Discard { paths: ["a", "added"], staged: true, also_unstaged: .Some([]) }) == ""
+        assert text(repo, "a") == "base\n" && text(repo, "added") == "<none>" && text(repo, "b") == "changed\n"
+        assert discarded(g, co, Discard { paths: ["missing"] }) == "Selected path cannot be discarded"
+        assert discarded(g, co, Discard { paths: [".git/config"] }) != ""
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(repo, "d"))?
+        assert discarded(g, co, Discard { paths: ["d"] }) == "Discarding requires individual files"
+    }
+}
