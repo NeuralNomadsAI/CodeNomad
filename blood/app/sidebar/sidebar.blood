@@ -1,0 +1,124 @@
+/// The sessions of a project.
+namespace cn.app.sidebar
+
+pub const READY: bool = true
+
+pub struct Row { id: str, title: str, parent: Option<str> = .None, updated: u64 = 0, archived: bool = false }
+
+pub struct State {
+    rows: Vec<Row> = []
+    loading: bool = false
+    failed: Option<str> = .None
+    /// Tells the answer to the last read from an older one.
+    read: u64 = 0
+    menu: str = ""
+}
+
+pub enum Msg {
+    Refresh
+    Rows { read: u64, rows: Vec<Row> }
+    Failed { read: u64, why: str }
+    Open { id: str }
+    New
+    Menu { id: str, at: ui.Id }
+    CopyId
+}
+
+pub enum Job { Read { read: u64, directory: str } }
+
+pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Refresh => {
+            s.read += 1
+            s.loading = true
+            fx.run(.Read { read: s.read, directory: p.path.clone() })
+        }
+        .Rows { read, rows } => if read == s.read {
+            s.rows = rows
+            s.loading = false
+            s.failed = .None
+        }
+        .Failed { read, why } => if read == s.read {
+            s.loading = false
+            s.failed = .Some(why)
+        }
+        .Open { id } => fx.act(.OpenSession { tab: p.tab, session: .Some(id) })
+        .New => fx.act(.OpenSession { tab: p.tab, session: .None })
+        .Menu { id, at } => {
+            s.menu = id
+            fx.popup("session", .At { id: at })
+        }
+        .CopyId => {
+            fx.act(.ClosePopup)
+            fx.act(.CopyText { text: s.menu.clone() })
+        }
+    }
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => fx.send(.Refresh)
+        _ => ()
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let title = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
+    let quiet = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), hover_color: .Some(c.text_primary) }
+    if s.failed is .Some(why) { v.text("failed", why, muted) }
+    if s.rows.is_empty() && s.failed is .None {
+        v.text("empty", cx.theme.tr(if s.loading { "sessionList.loading" } else { "sessionList.empty" }), muted)
+    }
+    v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..s.rows.len() {
+            let r: view Row = s.rows[i]
+            if r.archived || r.parent is .Some(_) { continue }
+            let open = p.session is .Some(id) && id == r.id
+            let row = v.style(ui.Style {
+                pad: ui.Insets.xy(12.0, 0.0)
+                bg: if open { .Some(c.session_active) } else { .None }
+                hover_bg: .Some(if open { c.session_active } else { c.surface_hover })
+            })
+            v.row(r.id, ui.Box { h: .Fixed(cx.theme.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
+                v.on_click(.Open { id: r.id.clone() })
+                let name: view str = if r.title.is_empty() { cx.theme.tr("sessionList.session.untitled") } else { r.title[..] }
+                v.text_box("title", name, .Fill, .Hug, title)
+                let more = v.scope_id().child("more")
+                cn.app.press(mut v, "more", "···", .Fixed(24.0), .Fixed(24.0), quiet, .Menu { id: r.id.clone(), at: more })
+            }
+        }
+    }
+}
+
+pub fn popup(_s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let item = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary), pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(c.menu_item_hover) }
+    cn.app.press(mut v, "copy", cx.theme.tr("sessionList.actions.copyId.title"), .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), item, .CopyId)
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let .Read { read, directory } = move job
+    tell(try { .Rows { read, rows: rows(b, directory)? } } catch { e => .Failed { read, why: e.message() ?? "$e" } })
+}
+
+priv fn rows(b: cn.client.Backend, directory: str) -> Vec<Row> needs { cn.client.Api } fails { cn.client.Error } {
+    let r = cn.client.get(b.instance("session")).query("directory", directory).query("parentID", "null").query("limit", "200").query("order", "desc")
+    let v = cn.client.ask_json(b, r)?
+    let .Some(data) = v.get_view("data") else { fail cn.client.invalid("invalid session inventory") }
+    let out: Vec<Row> = []
+    for i in 0..data.len() {
+        let .Some(x) = data.at_view(i) else { continue }
+        let .Some(id) = cn.client.str_at(x, "id") else { fail cn.client.invalid("invalid session id") }
+        out.push(Row {
+            id: id.to_owned()
+            title: (cn.client.str_at(x, "title") ?? "").to_owned()
+            parent: if cn.client.str_at(x, "parentID") is .Some(q) { .Some(q.to_owned()) } else { .None }
+            updated: cn.client.u64_at(x, "time.updated") ?? cn.client.u64_at(x, "time.created") ?? 0
+            archived: cn.client.u64_at(x, "time.archived") is .Some(_)
+        })
+    }
+    out.sort_by { (x: Row, y: Row) -> Ordering => y.updated.cmp(x.updated).then(y.id.cmp(x.id)) }
+    out
+}

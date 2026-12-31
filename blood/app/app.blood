@@ -1,0 +1,204 @@
+/// The whole application: its state, its messages and its one update.
+namespace cn.app
+
+pub const TITLE: str = "CodeNomad"
+pub const COMPACT_W: f32 = 640.0
+
+pub struct Popup { tab: u64, area: Area, name: str, place: Place, rect: Option<ui.Rect> = .None }
+
+pub struct Win {
+    pub id: u64
+    /// The tab on screen, or 0 for the launcher.
+    pub tab: u64 = 0
+    pub left: bool = true
+    pub right: bool = true
+    pub panel: Area = .Status
+    pub popups: Vec<Popup> = []
+}
+
+pub struct App {
+    pub cx: Cx
+    /// The areas that exist once.
+    pub own: Own = Own {}
+    pub tabs: Vec<Tab> = []
+    pub wins: Vec<Win> = []
+    pub next: u64 = 1
+    /// Work the loop hands to the workers.
+    pub work: Vec<Work> = []
+    /// Text the loop puts on the clipboard.
+    pub clip: Option<str> = .None
+}
+
+pub enum Msg {
+    In { tab: u64, msg: AreaMsg }
+    Event { event: Event }
+    SelectTab { win: u64, tab: u64 }
+    ToggleLeft { win: u64 }
+    ToggleRight { win: u64 }
+    Panel { win: u64, area: Area }
+    ClosePopup { win: u64 }
+    NewWindow
+    CloseWindow { win: u64 }
+}
+
+pub struct Work { pub tab: u64, pub job: AreaJob, pub backend: Option<cn.client.Backend> }
+
+pub fn App.new(move theme: cn.theme.Theme) -> App { App { cx: Cx { theme }, wins: [Win { id: 1 }], next: 2 } }
+
+pub fn App.fresh(mut a: App) -> u64 {
+    a.next += 1
+    a.next - 1
+}
+
+pub fn App.tab_at(a: App, tab: u64) -> Option<u64> { a.tabs.find_index { t => t.project.tab == tab } }
+pub fn App.win_at(a: App, win: u64) -> Option<u64> { a.wins.find_index { w => w.id == win } }
+
+/// The window an area's requests are about: its tab's, or the first one.
+priv fn App.win_of(a: App, tab: u64) -> u64 {
+    let id = if a.tab_at(tab) is .Some(t) { a.tabs[t].project.win } else { 0 }
+    a.win_at(id) ?? 0
+}
+
+pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
+        .Event { event } => tell(mut a, event, mut cmds)
+        .SelectTab { win, tab } => if a.win_at(win) is .Some(w) { a.wins[w].tab = tab }
+        .ToggleLeft { win } => if a.win_at(win) is .Some(w) { a.wins[w].left = !a.wins[w].left }
+        .ToggleRight { win } => if a.win_at(win) is .Some(w) { a.wins[w].right = !a.wins[w].right }
+        .Panel { win, area } => if a.win_at(win) is .Some(w) {
+            a.wins[w].panel = area
+            a.wins[w].right = true
+        }
+        .ClosePopup { win } => if a.win_at(win) is .Some(w) { close_popup(mut a, w, mut cmds) }
+        .NewWindow => {
+            let id = a.fresh()
+            a.wins.push(Win { id })
+        }
+        .CloseWindow { win } => {
+            a.tabs.retain { t => t.project.win != win }
+            a.wins.retain { w => w.id != win }
+            if a.wins.is_empty() { cmds.quit() }
+        }
+    }
+}
+
+priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
+    let n = a.wins[w].popups.len()
+    if n == 0 { return }
+    if a.wins[w].popups[n - 1].place is .At { id } { cmds.focus(id) }
+    a.wins[w].popups.truncate(n - 1)
+}
+
+/// Finds where the anchors of a window's popups are drawn. Says whether one moved.
+pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
+    let .Some(w) = a.win_at(win) else { return false }
+    let moved = false
+    for i in 0..a.wins[w].popups.len() {
+        if a.wins[w].popups[i].place is .At { id } {
+            let now = scene.rect_of(id)
+            if now is .Some(_) && now != a.wins[w].popups[i].rect {
+                a.wins[w].popups[i].rect = now
+                moved = true
+            }
+        }
+    }
+    moved
+}
+
+/// Tells an event to every area, or to those of the project it is about.
+pub fn tell(mut a: App, event: Event, mut cmds: ui.Cmds<Msg>) {
+    let out = Fx.new<Msg, Work>()
+    tell_own(mut a.own, a.cx, event, mut out)
+    settle(mut a, 0, .Shell, move out, mut cmds)
+    for i in 0..a.tabs.len() {
+        if event is .Server { workspace, .. } && workspace != a.tabs[i].project.workspace { continue }
+        tell_one(mut a, i, event, mut cmds)
+    }
+}
+
+priv fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
+    let out = Fx.new<Msg, Work>()
+    let tab = a.tabs[i].project.tab
+    tell_tab(mut a.tabs[i], a.cx, event, mut out)
+    settle(mut a, tab, .Shell, move out, mut cmds)
+}
+
+priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
+    let out = Fx.new<Msg, Work>()
+    let area = msg.area()
+    if tab == 0 {
+        update_own(mut a.own, a.cx, move msg, mut out)
+    } else {
+        // A late answer for a closed tab.
+        let .Some(i) = a.tab_at(tab) else { return }
+        update_tab(mut a.tabs[i], a.cx, move msg, mut out)
+    }
+    settle(mut a, tab, area, move out, mut cmds)
+}
+
+/// Carries out what an update asked for.
+priv fn settle(mut a: App, tab: u64, area: Area, move out: Fx<Msg, Work>, mut cmds: ui.Cmds<Msg>) {
+    let Fx { cmds: own, jobs, acts } = move out
+    own.drain { move e => cmds.push(move e) }
+    a.work.append_move(move jobs)
+    for act in move acts { perform(mut a, tab, area, move act, mut cmds) }
+}
+
+priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cmds<Msg>) {
+    let w = a.win_of(tab)
+    match move act {
+        .Popup { name, place } => a.wins[w].popups.push(Popup { tab, area, name, place })
+        .ClosePopup => close_popup(mut a, w, mut cmds)
+        .OpenProject { workspace, name, path } => {
+            let win = a.wins[w].id
+            let found = a.tabs.find_index { t => t.project.workspace == workspace && t.project.win == win }
+            if found is .Some(i) {
+                a.wins[w].tab = a.tabs[i].project.tab
+                return
+            }
+            let id = a.fresh()
+            let backend = a.cx.backend_in(workspace)
+            a.tabs.push(Tab { project: Project { tab: id, win, workspace, name, path, backend } })
+            a.wins[w].tab = id
+            if a.cx.link == .Online { tell_one(mut a, a.tabs.len() - 1, .Online, mut cmds) }
+        }
+        .CloseTab { tab: gone } => {
+            let .Some(i) = a.tab_at(gone) else { return }
+            let _ = a.tabs.remove(i) ?? return
+            let win = a.wins[w].id
+            a.wins[w].popups.retain { p => p.tab != gone }
+            if a.wins[w].tab == gone {
+                a.wins[w].tab = 0
+                for t in a.tabs { if t.project.win == win { a.wins[w].tab = t.project.tab } }
+            }
+        }
+        .OpenSession { tab: target, session } => {
+            let .Some(i) = a.tab_at(target) else { return }
+            if a.tabs[i].project.session == session { return }
+            a.tabs[i].project.session = session
+            tell_one(mut a, i, .Session, mut cmds)
+        }
+        .ShowPanel { area: panel } => {
+            a.wins[w].panel = panel
+            a.wins[w].right = true
+        }
+        .Tell { msg } => cmds.send(.In { tab, msg })
+        .Notify { text } => cmds.send(.In { tab: 0, msg: .Status { msg: .Notice { text } } })
+        .CopyText { text } => a.clip = .Some(text)
+        .SetLink { link, backend } => {
+            let was = a.cx.link == .Online
+            a.cx.link = link
+            a.cx.backend = backend
+            for i in 0..a.tabs.len() {
+                a.tabs[i].project.backend = a.cx.backend_in(a.tabs[i].project.workspace)
+            }
+            let is = a.cx.link == .Online
+            if was != is { tell(mut a, if is { .Online } else { .Offline }, mut cmds) }
+        }
+        .SetPrefs { prefs } => {
+            a.cx.prefs = prefs
+            tell(mut a, .Prefs, mut cmds)
+        }
+    }
+}

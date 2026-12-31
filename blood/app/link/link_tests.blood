@@ -1,0 +1,16 @@
+namespace cn.app.link.tests
+
+test "the last folder of a path names a project" {
+    for (path, want) in [("/repo/demo", "demo"), ("C:\\work\\app\\", "app"), ("demo", "demo")] {
+        assert cn.app.link.tail(path) == want
+    }
+}
+
+test "losing the server keeps the tabs, and coming back reads the sessions again" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Down { why: "gone" } })
+    assert r.app.tabs.len() == 1 && r.tab().project.backend is .None
+    r.tell(0, .Link { msg: .Up { backend: cn.client.Backend { conn: 2, base: "http://127.0.0.1:1/", client_id: "test" }, projects: [], prefs: .Null } })
+    assert r.app.work.len() == 1 && r.tab().project.backend is .Some(b) && b.conn == 2 && b.workspace == "ws1"
+}

@@ -1,0 +1,37 @@
+/// `cn.app.shot OUT.png [WIDTH HEIGHT]`: draws a sample of the application to a picture, without a window.
+namespace cn.app.shot
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let out = std.sys.Env.arg(0) ?? "shot.png"
+        let w = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 1280
+        let h = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 800
+        let sh = ui.Window.open(w.to_f32(), h.to_f32(), cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
+        defer sh.close()
+        if !sh.is_open() { return 2 }
+        let r = sample(w.to_f32(), h.to_f32())
+        let win = r.app.wins[0].id
+        // The host's fonts are measured after a first pass.
+        for _ in 0..3 {
+            r.scene.invalidate()
+            let kind = r.scene.step_host_with(r.app, mut sh) { a, mut v => cn.app.draw(win, a, mut v) }
+            let _ = sh.present_offscreen(mut r.scene, kind, false)
+            let _ = r.app.anchor(win, r.scene)
+        }
+        if sh.screenshot(out) { 0 } else { 3 }
+    }
+}
+
+/// What the picture shows. An area that lands adds its own sample state here.
+priv fn sample(w: f32, h: f32) -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(w, h)
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Rows { read: 1, rows: [
+        cn.app.sidebar.Row { id: "ses_1", title: "Port the shell to Blood" }
+        cn.app.sidebar.Row { id: "ses_2", title: "Fix the session list on narrow windows" }
+        cn.app.sidebar.Row { id: "ses_3", title: "" }
+    ] } })
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_2").child("more"))
+    r
+}

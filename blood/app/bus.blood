@@ -1,0 +1,54 @@
+/// The way out of the window's thread and back: jobs go to workers, messages come back, and the window wakes.
+namespace cn.app
+
+pub shareable extern service Bell {
+    fn post(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+pub const WORKERS: u64 = 8
+/// Messages taken between two frames; the rest wait for the next one.
+const PER_FRAME: u64 = 256
+
+pub struct Bus {
+    jobs: std.sync.Channel<Work>
+    back: std.sync.Channel<Msg>
+    /// The window to wake, or 0 before it opens.
+    host: std.sync.Atomic<u64>
+}
+
+pub fn Bus.new() -> Bus {
+    Bus { jobs: std.sync.Channel.unbounded<Work>(), back: std.sync.Channel.unbounded<Msg>(), host: std.sync.Atomic.new<u64>(0) }
+}
+
+/// Lets the workers finish their job and stop.
+pub fn Bus.close(b: Bus) {
+    b.jobs.close()
+    b.back.close()
+}
+
+pub fn Bus.release(move b: Bus) {
+    let Bus { jobs, back, .. } = move b
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move back)
+}
+
+pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api } {
+    while true {
+        let w = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        run(move w) { move m =>
+            let _ = b.back.try_send(move m)
+            let host = b.host.load(.Acquire)
+            if host != 0 { let _ = Bell.post(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+        }
+    }
+}
+
+/// Sends the work an update left and brings back what the workers said. Says whether more is waiting.
+pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool {
+    for w in move std.mem.replace(mut a.work, []) { let _ = b.jobs.try_send(move w) }
+    for _ in 0..PER_FRAME {
+        let .Ok(m) = b.back.try_recv() else { return false }
+        take(mut a, move m)
+    }
+    true
+}

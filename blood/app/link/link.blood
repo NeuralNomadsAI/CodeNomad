@@ -1,0 +1,91 @@
+/// The connection: finds the server's open projects and settings, and says whether it answers.
+namespace cn.app.link
+
+pub const READY: bool = true
+const RETRY_MS: i64 = 2000
+
+pub struct State { address: str = "", waiting: bool = false }
+
+pub struct Found { workspace: str, name: str, path: str }
+
+pub enum Msg {
+    Connect { address: str }
+    Retry
+    Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
+    Down { why: str }
+}
+
+pub enum Job { Open { address: str } }
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Connect { address } => {
+            s.address = address
+            open(mut s, cx, mut fx)
+        }
+        .Retry => if !s.waiting && cx.link != .Online { open(mut s, cx, mut fx) }
+        .Up { backend, projects, prefs } => {
+            s.waiting = false
+            fx.act(.SetLink { link: .Online, backend: .Some(backend) })
+            fx.act(.SetPrefs { prefs })
+            for p in move projects { fx.act(.OpenProject { workspace: p.workspace.clone(), name: p.name.clone(), path: p.path.clone() }) }
+        }
+        .Down { why } => {
+            s.waiting = false
+            fx.act(.SetLink { link: .Failed { why }, backend: .None })
+            fx.after(RETRY_MS, .Retry)
+        }
+    }
+}
+
+priv fn open(mut s: State, _cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.address.is_empty() { return }
+    s.waiting = true
+    fx.act(.SetLink { link: .Connecting, backend: .None })
+    fx.run(.Open { address: s.address.clone() })
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+
+/// The dot of the title bar, with its state in words for a screen reader.
+pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let (color, key) = match cx.link {
+        .Online => (cx.theme.c.success, "instanceShell.connection.connected")
+        .Connecting => (cx.theme.c.warning, "instanceShell.connection.connecting")
+        .Offline | .Failed { .. } => (cx.theme.c.error, "instanceShell.connection.disconnected")
+    }
+    v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color), corners: .Circle }) })
+    v.describe_label(cx.theme.tr(key))
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let .Open { address } = move job
+    tell(try { read(address)? } catch { e => .Down { why: e.message() ?? "$e" } })
+}
+
+priv fn read(address: str) -> Msg needs { cn.client.Api } fails { cn.client.Error } {
+    let b = cn.client.Api.open(address)?
+    let list = cn.client.ask_json(b, cn.client.get("api/workspaces"))?
+    if !list.is_array() { fail cn.client.invalid("invalid workspace inventory") }
+    let projects: Vec<Found> = []
+    for i in 0..list.len() {
+        let .Some(w) = list.at_view(i) else { continue }
+        let .Some(id) = cn.client.str_at(w, "id") else { continue }
+        let .Some(path) = cn.client.str_at(w, "location.directory") else { continue }
+        let name = cn.client.str_at(w, "name") ?? tail(path)
+        projects.push(Found { workspace: id.to_owned(), name: name.to_owned(), path: path.to_owned() })
+    }
+    let prefs = cn.client.ask_json(b, cn.client.get("api/storage/config/ui"))?
+    .Up { backend: b, projects, prefs: if cn.client.at(prefs, "settings") is .Some(s) { s.to_owned() } else { .Null } }
+}
+
+/// The last folder of a path of any system.
+pub fn tail(path: str) -> view str {
+    let end = path.len()
+    while end > 0 && (path.byte(end - 1) == 47u8 || path.byte(end - 1) == 92u8) { end -= 1 }
+    let start = end
+    while start > 0 && path.byte(start - 1) != 47u8 && path.byte(start - 1) != 92u8 { start -= 1 }
+    path[start..end]
+}

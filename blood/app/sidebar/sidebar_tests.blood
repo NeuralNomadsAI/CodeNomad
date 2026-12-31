@@ -1,0 +1,48 @@
+namespace cn.app.sidebar.tests
+
+priv fn rows() -> Vec<cn.app.sidebar.Row> {
+    [
+        cn.app.sidebar.Row { id: "ses_a", title: "First" }
+        cn.app.sidebar.Row { id: "ses_child", title: "Child", parent: .Some("ses_a") }
+        cn.app.sidebar.Row { id: "ses_old", title: "Archived", archived: true }
+        cn.app.sidebar.Row { id: "ses_b", title: "Second" }
+    ]
+}
+
+priv fn loaded() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Rows { read: 1, rows: rows() } })
+    r
+}
+
+test "a project that opens reads its sessions, and an older answer never replaces a newer one" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    assert r.app.work.len() == 1
+    assert r.app.work[0].job is .Sidebar { job: .Read { read: 1, directory } } && directory == "/repo/demo"
+    r.tell(tab, .Sidebar { msg: .Refresh })
+    r.tell(tab, .Sidebar { msg: .Rows { read: 2, rows: rows() } })
+    r.tell(tab, .Sidebar { msg: .Rows { read: 1, rows: [] } })
+    assert r.tab().sidebar.rows.len() == 4
+}
+
+test "a click opens a session; children and archived ones are not listed" {
+    let r = loaded()
+    let list = cn.app.testing.at(.Sidebar).child("rows")
+    assert r.shows(list.child("ses_b")) && !r.shows(list.child("ses_child")) && !r.shows(list.child("ses_old"))
+    r.click(list.child("ses_b"))
+    assert r.tab().project.session == .Some("ses_b")
+}
+
+test "the menu of a session opens on it, copies its ID and closes; Escape closes it too" {
+    let r = loaded()
+    let more = cn.app.testing.at(.Sidebar).child("rows").child("ses_b").child("more")
+    let copy = cn.app.testing.popup(0, "sidebar").child("copy")
+    r.click(more)
+    assert r.shows(copy)
+    r.key(.Escape, ui.Mods {})
+    assert !r.shows(copy)
+    r.click(more)
+    r.click(copy)
+    assert !r.shows(copy) && r.app.clip == .Some("ses_b")
+}

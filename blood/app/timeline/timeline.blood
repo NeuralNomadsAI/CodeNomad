@@ -1,0 +1,24 @@
+/// The rail of a conversation's messages.
+namespace cn.app.timeline
+
+/// Whether there is anything to show. The frame offers the area once this is true.
+pub const READY: bool = false
+
+pub struct State {}
+
+pub enum Msg { Nothing }
+pub enum Job { Nothing }
+
+pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
+    match msg { .Nothing => () }
+}
+
+pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+
+pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match job { .Nothing => () }
+}

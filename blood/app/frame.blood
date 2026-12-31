@@ -1,0 +1,173 @@
+/// The window: title bar with the project tabs, sessions on the left, the conversation, the right panel, popups.
+namespace cn.app
+
+const LEFT_W: f32 = 280.0
+const RIGHT_W: f32 = 340.0
+/// The right panel's tabs, in their first order.
+const PANELS: [Area; 4] = [.Status, .Files, .Git, .Missions]
+
+pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
+    let .Some(w) = a.win_at(win) else { return }
+    let w: view Win = a.wins[w]
+    let c = a.cx.theme.c
+    let compact = v.width() < COMPACT_W
+    let base = v.style(ui.Style { bg: .Some(c.surface_canvas), direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } })
+    v.stack("window", ui.Box { h: .Fill, style: base }) { mut v =>
+        v.col("frame", ui.Box.fill()) { mut v =>
+            title_bar(a, w, mut v)
+            v.row("body", ui.Box.fill()) { mut v =>
+                if w.tab == 0 {
+                    v.col("start", ui.Box.fill()) { mut v => draw_area(a, 0, .Launcher, mut v) }
+                } else {
+                    if w.left && !compact { left(a, w, mut v) }
+                    v.col("centre", ui.Box.fill()) { mut v =>
+                        v.col("chat", ui.Box.fill()) { mut v => draw_area(a, w.tab, .Chat, mut v) }
+                        v.col("prompt", ui.Box {}) { mut v => draw_area(a, w.tab, .Composer, mut v) }
+                    }
+                    if w.right && !compact { right(a, w, mut v) }
+                }
+            }
+        }
+        for i in 0..w.popups.len() { popup(a, w, i, mut v) }
+    }
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleLeft { win })
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, shift: true }, .NewWindow)
+}
+
+priv fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let bar = v.style(ui.Style { bg: .Some(c.surface_chrome), pad: ui.Insets.xy(8.0, 0.0) })
+    let icon = ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), hover_color: .Some(c.text_primary), hover_bg: .Some(c.surface_hover) }
+    v.row("bar", ui.Box { h: .Fixed(t.target(cn.theme.CHROME_H)), align: .Center, gap: 4.0, style: bar }) { mut v =>
+        for tab in a.tabs {
+            if tab.project.win != w.id { continue }
+            let on = tab.project.tab == w.tab
+            let st = ui.Style {
+                font: cn.theme.font(.Button)
+                pad: ui.Insets.xy(12.0, 0.0)
+                color: .Some(if on { c.tab_active_text } else { c.tab_inactive_text })
+                bg: .Some(if on { c.surface_canvas } else { ui.Color.clear() })
+                hover_bg: .Some(if on { c.surface_canvas } else { c.tab_inactive_hover })
+            }
+            v.col_at("tab", tab.project.tab, ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                press(mut v, "name", tab.project.name, .Hug, .Fill, st, .SelectTab { win: w.id, tab: tab.project.tab })
+            }
+        }
+        press(mut v, "new", "+", .Fixed(28.0), .Fixed(28.0), icon, .SelectTab { win: w.id, tab: 0 })
+        v.describe_click_label(t.tr("instanceTabs.new.title"))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        draw_area(a, 0, .Link, mut v)
+    }
+    line(a, "under", mut v)
+}
+
+priv fn line(a: App, key: str, mut v: ui.View<Msg>) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(a.cx.theme.c.border_base) }) })
+}
+
+priv fn upright(a: App, key: str, mut v: ui.View<Msg>) {
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(a.cx.theme.c.border_base) }) })
+}
+
+priv fn left(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let side = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
+    v.col("left", ui.Box { w: .Fixed(LEFT_W), h: .Fill, style: side }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(cn.theme.SELECTOR_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.text("title", t.tr("sessionList.header.title"), head)
+        }
+        line(a, "under", mut v)
+        draw_area(a, w.tab, .Sidebar, mut v)
+    }
+    upright(a, "left-edge", mut v)
+}
+
+/// The message that names a panel.
+priv fn panel_name(area: Area) -> str {
+    match area {
+        .Files => "instanceShell.rightPanel.tabs.files"
+        .Git => "instanceShell.rightPanel.tabs.gitChanges"
+        .Missions => "instanceShell.rightPanel.tabs.missions"
+        _ => "instanceShell.rightPanel.tabs.status"
+    }
+}
+
+priv fn right(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    upright(a, "right-edge", mut v)
+    v.col("right", ui.Box { w: .Fixed(RIGHT_W), h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
+        v.row("tabs", ui.Box { h: .Fixed(cn.theme.SELECTOR_H), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            for i in 0..PANELS.len() {
+                let area = PANELS[i]
+                if !area.ready() { continue }
+                let st = ui.Style {
+                    font: cn.theme.font(.Button)
+                    pad: ui.Insets.xy(8.0, 0.0)
+                    color: .Some(if area == w.panel { c.text_primary } else { c.text_muted })
+                    hover_bg: .Some(c.surface_hover)
+                }
+                press(mut v, panel_name(area), t.tr(panel_name(area)), .Hug, .Fixed(28.0), st, .Panel { win: w.id, area })
+            }
+        }
+        line(a, "under", mut v)
+        draw_area(a, if w.panel == .Status { 0 } else { w.tab }, w.panel, mut v)
+    }
+}
+
+/// A popup opens on the side of its anchor that has more room, so its size need not be known.
+priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
+    let p: view Popup = w.popups[i]
+    let c = a.cx.theme.c
+    let vp = v.vp()
+    let dialog = p.place is .Dialog
+    // Its anchor is measured after the draw that follows its opening.
+    if !dialog && p.rect is .None { return }
+    let r = p.rect ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let up = r.y + r.h / 2.0 > vp.h / 2.0
+    let end = r.x + r.w / 2.0 > vp.w / 2.0
+    let pad = if dialog { ui.Insets.all(24.0) } else {
+        ui.Insets {
+            left: if end { 8.0 } else { r.x }
+            right: if end { vp.w - r.x - r.w } else { 8.0 }
+            top: if up { 8.0 } else { r.y + r.h }
+            bottom: if up { vp.h - r.y } else { 8.0 }
+        }
+    }
+    let over = v.style(ui.Style { overlay: true, bg: if dialog { .Some(c.scrim) } else { .None }, direction: .LeftToRight })
+    v.stack_at("popup", i, ui.Box { h: .Fill, style: over }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .ClosePopup { win: w.id })
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.ClosePopup { win: w.id })
+        v.decorative()
+        v.col("place", ui.Box {
+            h: .Fill
+            pad
+            align: if dialog { .Center } else if end { .End } else { .Start }
+            justify: if dialog { .Center } else if up { .End } else { .Start }
+        }) { mut v =>
+            let panel = v.style(ui.Style {
+                overlay: true, bg: .Some(c.surface_overlay), border_w: 1.0, border: .Some(c.border_base), clip_children: true
+                shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24
+                direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }
+            })
+            v.col("panel", ui.Box { w: .Hug, max_h: vp.h - pad.top - pad.bottom, style: panel }) { mut v =>
+                if dialog { v.describe_dialog() }
+                draw_popup(a, p, mut v)
+            }
+        }
+    }
+}
+
+/// A labelled button of any size, its label centred. Areas use the controls of `cn.theme` as they land.
+pub fn press<M>(mut v: ui.View<M>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, st: ui.Style, move msg: M) {
+    let box = v.style(ui.Style { bg: .Some(st.bg ?? ui.Color.clear()), pad: ui.Insets.zero(), ..st })
+    let ink = v.style(ui.Style { font: st.font, color: st.color, hover_color: st.hover_color, inherit_hover: true })
+    v.row(key, ui.Box { w, h, align: .Center, justify: if w is .Hug { .Start } else { .Center }, pad: st.pad, style: box }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        v.text_box("label", label, .Hug, .Hug, ink)
+    }
+}

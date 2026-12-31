@@ -1,0 +1,79 @@
+/// The whole application without a window or a server: draw it, act on it, read its state and the work it asks for.
+namespace cn.app.testing
+
+pub struct Rig {
+    pub app: cn.app.App
+    pub scene: ui.Scene<cn.app.Msg>
+    priv shell: ui.FakeShell = ui.FakeShell {}
+}
+
+/// Connected, with one project open and nothing loaded yet. `work` holds what its areas asked for.
+pub fn Rig.new(w: f32, h: f32) -> Rig {
+    let r = Rig { app: cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En)), scene: ui.Scene.open<cn.app.Msg>(4096, w, h) }
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" }
+    r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }] } })
+    r
+}
+
+/// The first project's tab.
+pub fn Rig.tab(r: Rig) -> view cn.app.Tab { r.app.tabs[0] }
+
+pub fn Rig.draw(mut r: Rig) {
+    let win = r.app.wins[0].id
+    // Once more after a popup opens: its anchor is measured on the first pass.
+    for _ in 0..2 {
+        r.scene.invalidate()
+        let _ = r.scene.step_with(r.app, mut r.shell, ui.OutlineText {}) { a, mut v => cn.app.draw(win, a, mut v) }
+        let moved = r.app.anchor(win, r.scene)
+        if !moved { return }
+    }
+}
+
+/// Sends an area one of its messages, `tab` 0 for the areas that exist once.
+pub fn Rig.tell(mut r: Rig, tab: u64, move msg: cn.app.AreaMsg) { r.send(.In { tab, msg }) }
+
+pub fn Rig.send(mut r: Rig, move msg: cn.app.Msg) {
+    let win = r.app.wins[0].id
+    ui.dispatch_with(mut r.scene, mut r.app, move msg, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
+        cn.app.update(mut a, move m, mut c)
+        c
+    }
+    r.draw()
+}
+
+pub fn Rig.input(mut r: Rig, ev: ui.Input) {
+    let win = r.app.wins[0].id
+    r.scene.input_with(mut r.app, ev, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
+        cn.app.update(mut a, move m, mut c)
+        c
+    }
+    r.draw()
+}
+
+/// Clicks a node.
+pub fn Rig.click(mut r: Rig, id: ui.Id) { r.input(.Activate { id }) }
+
+pub fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) { r.input(.Key { key, mods }) }
+
+pub fn Rig.shows(r: Rig, id: ui.Id) -> bool { r.scene.rect_of(id) is .Some(_) }
+
+/// Where an area is drawn, for the ids of its nodes: `at(.Sidebar).child("rows")`.
+pub fn at(area: cn.app.Area) -> ui.Id {
+    let body = ui.key("window").child("frame").child("body")
+    match area {
+        .Sidebar => body.child("left").child("sidebar")
+        .Chat => body.child("centre").child("chat").child("chat")
+        .Composer => body.child("centre").child("prompt").child("composer")
+        .Launcher => body.child("start").child("launcher")
+        .Files => body.child("right").child("files")
+        .Git => body.child("right").child("git")
+        .Missions => body.child("right").child("missions")
+        .Status => body.child("right").child("status")
+        _ => body
+    }
+}
+
+/// Where the popup on level `level` draws its area, itself named `area`.
+pub fn popup(level: u64, area: str) -> ui.Id {
+    ui.key("window").child("popup").index(level).child("place").child("panel").child(area)
+}

@@ -1,0 +1,47 @@
+# How an area plugs into the application
+
+An area (chat, composer, files...) is a folder of `app/` with its own state, messages and drawing. All of them exist and are wired: fill in `app/<area>/`, set `READY` to true, and it appears. `sidebar/` is the example to copy: a request, a list, a popup, tests.
+
+## The five functions
+
+Every area has `State` (all fields with a default), `Msg`, `Job` and:
+
+| Function | Runs | Does |
+|---|---|---|
+| `update(mut s, cx, p, msg, mut fx)` | window thread | the only place its state changes |
+| `event(mut s, cx, p, e, mut fx)` | window thread | reacts to `Event`: connection, session, preferences, server |
+| `draw(s, cx, p, mut v)` | window thread, often | reads only, sends its own `Msg` |
+| `popup(s, cx, p, name, mut v)` | window thread | draws the content of a popup it opened |
+| `work(job, backend, tell)` | another thread | requests; calls `tell(msg)` as often as needed |
+
+`p` is the project tab. The areas that exist once (`link`, `launcher`, `settings`, `status`) have no `p`. Never wait, read a file or call the server outside `work`.
+
+## Asking for something: `Fx`
+
+- `fx.run(job)`: work on another thread. A late answer to an older question is yours to drop: number your reads, as `sidebar` does. An answer for a closed tab is dropped for you. Eight workers serve everyone, so a job that never ends needs its own thread: ask for it.
+- `fx.send`, `fx.after(ms, msg)`, `fx.focus(id)`: commands to the window.
+- `fx.act(...)`: a request to the application, listed in `Act` (`contract.blood`): open a session, show a panel, notify, copy. `.Tell { msg: .Composer { msg: ... } }` sends another area of the tab one of its messages. Need a new request? Add a variant and its arm in `app.blood`.
+
+## Shared values
+
+- `Cx`: `theme` (colours, sizes, fonts, `tr` for messages, right-to-left), `link`, `prefs` with `pref_bool`.
+- `Project`: tab, window, workspace, path, open `session`, `backend` for its requests.
+- What two areas both show belongs in `Project` or `Cx`, not in one area's state. Add the field there.
+
+## Popups, menus, dialogs, keys
+
+- `fx.popup("name", .At { id })` attaches one to a node; pass the node's id in the message, from `v.scope_id().child("key")` while drawing. `.Dialog` centres it over a scrim. The frame places it, closes it on Escape or a click outside, and returns the focus. Never draw your own overlay.
+- Shortcuts: `v.key(...)` in `draw`. On Windows and Linux Ctrl is `cmd`. A popup silences those beneath it.
+
+## Windows
+
+`App.wins` lists them; a tab belongs to one through `Project.win`. An area never needs to know which one it is in.
+
+## Tests and pictures
+
+- `cn.app.testing.Rig` is the whole application without a window or a server: `tell`, `click`, `key`, `input`, `shows`, and `r.app.work` for the jobs asked for. `testing.at(.Sidebar)` gives the id your nodes are under. Test `work` with the `http` stub, as `client/README.md` shows.
+- `pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT]` draws the sample application to a picture, without a window. Put your sample state in `sample` of `shot.blood`. Look at it before landing, and compare it with `docs/screenshots`.
+
+## Sharing files
+
+Edit your folder freely. `contract.blood`, `areas.blood`, `app.blood`, `frame.blood` and `shot.blood` are shared: keep additions small and land them soon.

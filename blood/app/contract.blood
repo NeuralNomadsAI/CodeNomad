@@ -1,0 +1,97 @@
+/// What every area shares: the values it reads, and the requests it may make.
+namespace cn.app
+
+/// The areas of the application. Each has its own folder and namespace, `cn.app.chat` for `.Chat`.
+@derive(Copy, Eq, Show)
+pub enum Area { Shell, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status }
+
+@derive(Eq, Show)
+pub enum Link { Offline, Connecting, Online, Failed { why: str } }
+
+/// Shared by the whole application. Areas read it; they change it through `Act`.
+pub struct Cx {
+    pub theme: cn.theme.Theme
+    /// The server, without a workspace. `Project.backend` is the one a project's requests use.
+    pub backend: Option<cn.client.Backend> = .None
+    pub link: Link = .Offline
+    /// `ui.settings` as the server stores it.
+    pub prefs: std.json.Value = .Null
+}
+
+pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_at(cx.prefs, key) ?? otherwise }
+
+/// The server as one of its workspaces sees it.
+pub fn Cx.backend_in(cx: Cx, workspace: str) -> Option<cn.client.Backend> {
+    if cx.backend is .Some(b) { .Some(b.in_workspace(workspace)) } else { .None }
+}
+
+/// One project tab, as the areas inside it see it.
+pub struct Project {
+    /// Never reused while the application runs.
+    pub tab: u64
+    /// The window that holds the tab.
+    pub win: u64
+    pub workspace: str
+    pub name: str
+    pub path: str
+    /// The open conversation.
+    pub session: Option<str> = .None
+    pub backend: Option<cn.client.Backend> = .None
+}
+
+/// What happened outside an area. Each area is told and keeps only what concerns it.
+pub enum Event {
+    /// The connection is up, for the first time or again: read again what may have changed.
+    Online
+    Offline
+    /// `Project.session` changed.
+    Session
+    /// `Cx.prefs` changed.
+    Prefs
+    /// Sent by the server. Areas of another project never see it.
+    Server { topic: str, workspace: str, data: std.json.Value }
+}
+
+pub enum Place {
+    /// Attached to a node, under it or over it, whichever side has room.
+    At { id: ui.Id }
+    /// In the middle, over a scrim.
+    Dialog
+}
+
+/// What an area asks of the rest of the application.
+pub enum Act {
+    /// The area's `popup` draws it. Opening from inside a popup stacks another one on it.
+    Popup { name: str, place: Place }
+    /// Closes the popup on top. Escape and a click outside do it too.
+    ClosePopup
+    OpenProject { workspace: str, name: str, path: str }
+    CloseTab { tab: u64 }
+    OpenSession { tab: u64, session: Option<str> }
+    /// Shows an area in the right panel of the window.
+    ShowPanel { area: Area }
+    /// Sends another area of the same tab one of its messages.
+    Tell { msg: AreaMsg }
+    Notify { text: str }
+    CopyText { text: str }
+    // From the areas of the shell only.
+    SetLink { link: Link, backend: Option<cn.client.Backend> }
+    SetPrefs { prefs: std.json.Value }
+}
+
+/// What an update leaves behind: commands to the window, work for another thread, requests to the application.
+pub struct Fx<M, J> {
+    pub cmds: ui.Cmds<M>
+    pub jobs: Vec<J> = []
+    pub acts: Vec<Act> = []
+}
+
+pub fn Fx.new<M, J>() -> Fx<M, J> { Fx<M, J> { cmds: ui.Cmds.new<M>() } }
+
+/// Runs `job` on another thread, through the area's `work`.
+pub fn Fx.run<M, J>(mut fx: Fx<M, J>, move job: J) { fx.jobs.push(move job) }
+pub fn Fx.act<M, J>(mut fx: Fx<M, J>, move act: Act) { fx.acts.push(move act) }
+pub fn Fx.send<M, J>(mut fx: Fx<M, J>, move msg: M) { fx.cmds.send(move msg) }
+pub fn Fx.after<M, J>(mut fx: Fx<M, J>, ms: i64, move msg: M) { fx.cmds.after(std.time.millis(ms), move msg) }
+pub fn Fx.focus<M, J>(mut fx: Fx<M, J>, id: ui.Id) { fx.cmds.focus(id) }
+pub fn Fx.popup<M, J>(mut fx: Fx<M, J>, name: str, place: Place) { fx.act(.Popup { name: name.clone(), place: place.clone() }) }

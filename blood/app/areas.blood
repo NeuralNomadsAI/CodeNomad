@@ -1,0 +1,224 @@
+/// The one list of areas. Adding an area is one line in each block, and a folder.
+namespace cn.app
+
+/// The areas that exist once.
+pub struct Own {
+    pub link: cn.app.link.State = cn.app.link.State {}
+    pub launcher: cn.app.launcher.State = cn.app.launcher.State {}
+    pub settings: cn.app.settings.State = cn.app.settings.State {}
+    pub status: cn.app.status.State = cn.app.status.State {}
+}
+
+/// The areas of a project tab.
+pub struct Tab {
+    pub project: Project
+    pub sidebar: cn.app.sidebar.State = cn.app.sidebar.State {}
+    pub chat: cn.app.chat.State = cn.app.chat.State {}
+    pub composer: cn.app.composer.State = cn.app.composer.State {}
+    pub timeline: cn.app.timeline.State = cn.app.timeline.State {}
+    pub files: cn.app.files.State = cn.app.files.State {}
+    pub git: cn.app.git.State = cn.app.git.State {}
+    pub missions: cn.app.missions.State = cn.app.missions.State {}
+    pub preview: cn.app.preview.State = cn.app.preview.State {}
+    pub agent: cn.app.agent.State = cn.app.agent.State {}
+}
+
+pub enum AreaMsg {
+    Link { msg: cn.app.link.Msg }
+    Launcher { msg: cn.app.launcher.Msg }
+    Settings { msg: cn.app.settings.Msg }
+    Status { msg: cn.app.status.Msg }
+    Sidebar { msg: cn.app.sidebar.Msg }
+    Chat { msg: cn.app.chat.Msg }
+    Composer { msg: cn.app.composer.Msg }
+    Timeline { msg: cn.app.timeline.Msg }
+    Files { msg: cn.app.files.Msg }
+    Git { msg: cn.app.git.Msg }
+    Missions { msg: cn.app.missions.Msg }
+    Preview { msg: cn.app.preview.Msg }
+    Agent { msg: cn.app.agent.Msg }
+}
+
+pub enum AreaJob {
+    Link { job: cn.app.link.Job }
+    Launcher { job: cn.app.launcher.Job }
+    Settings { job: cn.app.settings.Job }
+    Status { job: cn.app.status.Job }
+    Sidebar { job: cn.app.sidebar.Job }
+    Chat { job: cn.app.chat.Job }
+    Composer { job: cn.app.composer.Job }
+    Timeline { job: cn.app.timeline.Job }
+    Files { job: cn.app.files.Job }
+    Git { job: cn.app.git.Job }
+    Missions { job: cn.app.missions.Job }
+    Preview { job: cn.app.preview.Job }
+    Agent { job: cn.app.agent.Job }
+}
+
+pub fn AreaMsg.area(m: AreaMsg) -> Area {
+    match m {
+        .Link { .. } => .Link
+        .Launcher { .. } => .Launcher
+        .Settings { .. } => .Settings
+        .Status { .. } => .Status
+        .Sidebar { .. } => .Sidebar
+        .Chat { .. } => .Chat
+        .Composer { .. } => .Composer
+        .Timeline { .. } => .Timeline
+        .Files { .. } => .Files
+        .Git { .. } => .Git
+        .Missions { .. } => .Missions
+        .Preview { .. } => .Preview
+        .Agent { .. } => .Agent
+    }
+}
+
+pub fn Area.ready(a: Area) -> bool {
+    match a {
+        .Shell => true
+        .Link => cn.app.link.READY
+        .Launcher => cn.app.launcher.READY
+        .Settings => cn.app.settings.READY
+        .Status => cn.app.status.READY
+        .Sidebar => cn.app.sidebar.READY
+        .Chat => cn.app.chat.READY
+        .Composer => cn.app.composer.READY
+        .Timeline => cn.app.timeline.READY
+        .Files => cn.app.files.READY
+        .Git => cn.app.git.READY
+        .Missions => cn.app.missions.READY
+        .Preview => cn.app.preview.READY
+        .Agent => cn.app.agent.READY
+    }
+}
+
+/// Moves what an area asked for into the application's own list.
+priv fn Fx.take<M, J>(mut out: Fx<Msg, Work>, move fx: Fx<M, J>, tab: u64, backend: Option<cn.client.Backend>, msg: |move M| -> AreaMsg, job: |move J| -> AreaJob) {
+    let Fx { cmds, jobs, acts } = move fx
+    cmds.drain { move e => out.cmds.push(e.map { move m => Msg.In { tab, msg: msg(move m) } }) }
+    for j in move jobs { out.jobs.push(Work { tab, job: job(move j), backend: backend.clone() }) }
+    out.acts.append_move(move acts)
+}
+
+pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>) {
+    match move msg {
+        .Link { msg } => { let f = Fx.new<cn.app.link.Msg, cn.app.link.Job>(); cn.app.link.update(mut o.link, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Link { msg: m } }, { move j => .Link { job: j } }) }
+        .Launcher { msg } => { let f = Fx.new<cn.app.launcher.Msg, cn.app.launcher.Job>(); cn.app.launcher.update(mut o.launcher, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } }) }
+        .Settings { msg } => { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.update(mut o.settings, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
+        .Status { msg } => { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.update(mut o.status, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
+        _ => ()
+    }
+}
+
+pub fn update_tab(mut t: Tab, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>) {
+    let tab = t.project.tab
+    match move msg {
+        .Sidebar { msg } => { let f = Fx.new<cn.app.sidebar.Msg, cn.app.sidebar.Job>(); cn.app.sidebar.update(mut t.sidebar, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Sidebar { msg: m } }, { move j => .Sidebar { job: j } }) }
+        .Chat { msg } => { let f = Fx.new<cn.app.chat.Msg, cn.app.chat.Job>(); cn.app.chat.update(mut t.chat, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Chat { msg: m } }, { move j => .Chat { job: j } }) }
+        .Composer { msg } => { let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>(); cn.app.composer.update(mut t.composer, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } }) }
+        .Timeline { msg } => { let f = Fx.new<cn.app.timeline.Msg, cn.app.timeline.Job>(); cn.app.timeline.update(mut t.timeline, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Timeline { msg: m } }, { move j => .Timeline { job: j } }) }
+        .Files { msg } => { let f = Fx.new<cn.app.files.Msg, cn.app.files.Job>(); cn.app.files.update(mut t.files, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Files { msg: m } }, { move j => .Files { job: j } }) }
+        .Git { msg } => { let f = Fx.new<cn.app.git.Msg, cn.app.git.Job>(); cn.app.git.update(mut t.git, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Git { msg: m } }, { move j => .Git { job: j } }) }
+        .Missions { msg } => { let f = Fx.new<cn.app.missions.Msg, cn.app.missions.Job>(); cn.app.missions.update(mut t.missions, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Missions { msg: m } }, { move j => .Missions { job: j } }) }
+        .Preview { msg } => { let f = Fx.new<cn.app.preview.Msg, cn.app.preview.Job>(); cn.app.preview.update(mut t.preview, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Preview { msg: m } }, { move j => .Preview { job: j } }) }
+        .Agent { msg } => { let f = Fx.new<cn.app.agent.Msg, cn.app.agent.Job>(); cn.app.agent.update(mut t.agent, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Agent { msg: m } }, { move j => .Agent { job: j } }) }
+        _ => ()
+    }
+}
+
+pub fn tell_own(mut o: Own, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
+    { let f = Fx.new<cn.app.link.Msg, cn.app.link.Job>(); cn.app.link.event(mut o.link, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Link { msg: m } }, { move j => .Link { job: j } }) }
+    { let f = Fx.new<cn.app.launcher.Msg, cn.app.launcher.Job>(); cn.app.launcher.event(mut o.launcher, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } }) }
+    { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.event(mut o.settings, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
+    { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.event(mut o.status, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
+}
+
+pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
+    let tab = t.project.tab
+    { let f = Fx.new<cn.app.sidebar.Msg, cn.app.sidebar.Job>(); cn.app.sidebar.event(mut t.sidebar, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Sidebar { msg: m } }, { move j => .Sidebar { job: j } }) }
+    { let f = Fx.new<cn.app.chat.Msg, cn.app.chat.Job>(); cn.app.chat.event(mut t.chat, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Chat { msg: m } }, { move j => .Chat { job: j } }) }
+    { let f = Fx.new<cn.app.composer.Msg, cn.app.composer.Job>(); cn.app.composer.event(mut t.composer, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Composer { msg: m } }, { move j => .Composer { job: j } }) }
+    { let f = Fx.new<cn.app.timeline.Msg, cn.app.timeline.Job>(); cn.app.timeline.event(mut t.timeline, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Timeline { msg: m } }, { move j => .Timeline { job: j } }) }
+    { let f = Fx.new<cn.app.files.Msg, cn.app.files.Job>(); cn.app.files.event(mut t.files, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Files { msg: m } }, { move j => .Files { job: j } }) }
+    { let f = Fx.new<cn.app.git.Msg, cn.app.git.Job>(); cn.app.git.event(mut t.git, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Git { msg: m } }, { move j => .Git { job: j } }) }
+    { let f = Fx.new<cn.app.missions.Msg, cn.app.missions.Job>(); cn.app.missions.event(mut t.missions, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Missions { msg: m } }, { move j => .Missions { job: j } }) }
+    { let f = Fx.new<cn.app.preview.Msg, cn.app.preview.Job>(); cn.app.preview.event(mut t.preview, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Preview { msg: m } }, { move j => .Preview { job: j } }) }
+    { let f = Fx.new<cn.app.agent.Msg, cn.app.agent.Job>(); cn.app.agent.event(mut t.agent, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Agent { msg: m } }, { move j => .Agent { job: j } }) }
+}
+
+/// Draws an area where the caller is. Its nodes are under the caller's id and the area's name.
+pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
+    let cx: view Cx = a.cx
+    match area {
+        .Link => v.scope("link", { (move m: cn.app.link.Msg) -> Msg => .In { tab: 0, msg: .Link { msg: m } } }) { mut v => cn.app.link.draw(a.own.link, cx, mut v) }
+        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.draw(a.own.launcher, cx, mut v) }
+        .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.draw(a.own.settings, cx, mut v) }
+        .Status => v.scope("status", { (move m: cn.app.status.Msg) -> Msg => .In { tab: 0, msg: .Status { msg: m } } }) { mut v => cn.app.status.draw(a.own.status, cx, mut v) }
+        .Shell => ()
+        _ => {
+            let .Some(i) = a.tab_at(tab) else { return }
+            let t: view Tab = a.tabs[i]
+            match area {
+                .Sidebar => v.scope("sidebar", { (move m: cn.app.sidebar.Msg) -> Msg => .In { tab, msg: .Sidebar { msg: m } } }) { mut v => cn.app.sidebar.draw(t.sidebar, cx, t.project, mut v) }
+                .Chat => v.scope("chat", { (move m: cn.app.chat.Msg) -> Msg => .In { tab, msg: .Chat { msg: m } } }) { mut v => cn.app.chat.draw(t.chat, cx, t.project, mut v) }
+                .Composer => v.scope("composer", { (move m: cn.app.composer.Msg) -> Msg => .In { tab, msg: .Composer { msg: m } } }) { mut v => cn.app.composer.draw(t.composer, cx, t.project, mut v) }
+                .Timeline => v.scope("timeline", { (move m: cn.app.timeline.Msg) -> Msg => .In { tab, msg: .Timeline { msg: m } } }) { mut v => cn.app.timeline.draw(t.timeline, cx, t.project, mut v) }
+                .Files => v.scope("files", { (move m: cn.app.files.Msg) -> Msg => .In { tab, msg: .Files { msg: m } } }) { mut v => cn.app.files.draw(t.files, cx, t.project, mut v) }
+                .Git => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.draw(t.git, cx, t.project, mut v) }
+                .Missions => v.scope("missions", { (move m: cn.app.missions.Msg) -> Msg => .In { tab, msg: .Missions { msg: m } } }) { mut v => cn.app.missions.draw(t.missions, cx, t.project, mut v) }
+                .Preview => v.scope("preview", { (move m: cn.app.preview.Msg) -> Msg => .In { tab, msg: .Preview { msg: m } } }) { mut v => cn.app.preview.draw(t.preview, cx, t.project, mut v) }
+                .Agent => v.scope("agent", { (move m: cn.app.agent.Msg) -> Msg => .In { tab, msg: .Agent { msg: m } } }) { mut v => cn.app.agent.draw(t.agent, cx, t.project, mut v) }
+                _ => ()
+            }
+        }
+    }
+}
+
+pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
+    let cx: view Cx = a.cx
+    let tab = p.tab
+    match p.area {
+        .Link => v.scope("link", { (move m: cn.app.link.Msg) -> Msg => .In { tab: 0, msg: .Link { msg: m } } }) { mut v => cn.app.link.popup(a.own.link, cx, p.name, mut v) }
+        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.popup(a.own.launcher, cx, p.name, mut v) }
+        .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.popup(a.own.settings, cx, p.name, mut v) }
+        .Status => v.scope("status", { (move m: cn.app.status.Msg) -> Msg => .In { tab: 0, msg: .Status { msg: m } } }) { mut v => cn.app.status.popup(a.own.status, cx, p.name, mut v) }
+        .Shell => ()
+        _ => {
+            let .Some(i) = a.tab_at(tab) else { return }
+            let t: view Tab = a.tabs[i]
+            match p.area {
+                .Sidebar => v.scope("sidebar", { (move m: cn.app.sidebar.Msg) -> Msg => .In { tab, msg: .Sidebar { msg: m } } }) { mut v => cn.app.sidebar.popup(t.sidebar, cx, t.project, p.name, mut v) }
+                .Chat => v.scope("chat", { (move m: cn.app.chat.Msg) -> Msg => .In { tab, msg: .Chat { msg: m } } }) { mut v => cn.app.chat.popup(t.chat, cx, t.project, p.name, mut v) }
+                .Composer => v.scope("composer", { (move m: cn.app.composer.Msg) -> Msg => .In { tab, msg: .Composer { msg: m } } }) { mut v => cn.app.composer.popup(t.composer, cx, t.project, p.name, mut v) }
+                .Timeline => v.scope("timeline", { (move m: cn.app.timeline.Msg) -> Msg => .In { tab, msg: .Timeline { msg: m } } }) { mut v => cn.app.timeline.popup(t.timeline, cx, t.project, p.name, mut v) }
+                .Files => v.scope("files", { (move m: cn.app.files.Msg) -> Msg => .In { tab, msg: .Files { msg: m } } }) { mut v => cn.app.files.popup(t.files, cx, t.project, p.name, mut v) }
+                .Git => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.popup(t.git, cx, t.project, p.name, mut v) }
+                .Missions => v.scope("missions", { (move m: cn.app.missions.Msg) -> Msg => .In { tab, msg: .Missions { msg: m } } }) { mut v => cn.app.missions.popup(t.missions, cx, t.project, p.name, mut v) }
+                .Preview => v.scope("preview", { (move m: cn.app.preview.Msg) -> Msg => .In { tab, msg: .Preview { msg: m } } }) { mut v => cn.app.preview.popup(t.preview, cx, t.project, p.name, mut v) }
+                .Agent => v.scope("agent", { (move m: cn.app.agent.Msg) -> Msg => .In { tab, msg: .Agent { msg: m } } }) { mut v => cn.app.agent.popup(t.agent, cx, t.project, p.name, mut v) }
+                _ => ()
+            }
+        }
+    }
+}
+
+/// Runs on a worker. `tell` can be called any number of times.
+pub fn run(move w: Work, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let Work { tab, job, backend } = move w
+    let b = backend ?? cn.client.Backend { conn: 0, base: "", client_id: "" }
+    match move job {
+        .Link { job } => cn.app.link.work(move job, b, { move m => tell(.In { tab, msg: .Link { msg: m } }) })
+        .Launcher { job } => cn.app.launcher.work(move job, b, { move m => tell(.In { tab, msg: .Launcher { msg: m } }) })
+        .Settings { job } => cn.app.settings.work(move job, b, { move m => tell(.In { tab, msg: .Settings { msg: m } }) })
+        .Status { job } => cn.app.status.work(move job, b, { move m => tell(.In { tab, msg: .Status { msg: m } }) })
+        .Sidebar { job } => cn.app.sidebar.work(move job, b, { move m => tell(.In { tab, msg: .Sidebar { msg: m } }) })
+        .Chat { job } => cn.app.chat.work(move job, b, { move m => tell(.In { tab, msg: .Chat { msg: m } }) })
+        .Composer { job } => cn.app.composer.work(move job, b, { move m => tell(.In { tab, msg: .Composer { msg: m } }) })
+        .Timeline { job } => cn.app.timeline.work(move job, b, { move m => tell(.In { tab, msg: .Timeline { msg: m } }) })
+        .Files { job } => cn.app.files.work(move job, b, { move m => tell(.In { tab, msg: .Files { msg: m } }) })
+        .Git { job } => cn.app.git.work(move job, b, { move m => tell(.In { tab, msg: .Git { msg: m } }) })
+        .Missions { job } => cn.app.missions.work(move job, b, { move m => tell(.In { tab, msg: .Missions { msg: m } }) })
+        .Preview { job } => cn.app.preview.work(move job, b, { move m => tell(.In { tab, msg: .Preview { msg: m } }) })
+        .Agent { job } => cn.app.agent.work(move job, b, { move m => tell(.In { tab, msg: .Agent { msg: m } }) })
+    }
+}
