@@ -279,10 +279,10 @@ pub fn parse(v: std.json.Value) -> Vec<Shell> fails { cn.client.Error } {
         let id = (cn.client.str_at(x, "id") ?? "").trim()
         if !cn.client.apis.valid_id(id) || (out.any { r => r.id == id }) { continue }
         out.push(Shell {
-            id: id.to_owned()
+            id: id.clone()
             command: (cn.client.str_at(x, "command") ?? "").to_owned()
             status: (cn.client.str_at(x, "status") ?? "unknown").to_owned()
-            session: (cn.client.str_at(x, "metadata.sessionID") ?? "").trim().to_owned()
+            session: (cn.client.str_at(x, "metadata.sessionID") ?? "").trim().clone()
         })
     }
     out

@@ -137,12 +137,9 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         .Command { session, name } => {
             let w = std.json.Writer.new()
             w.begin_object()
-            w.key("name")
-            w.string("goal")
-            w.key("text")
-            w.string(name)
-            w.key("delivery")
-            w.string("steer")
+            w.field_str("name", "goal")
+            w.field_str("text", name)
+            w.field_str("delivery", "steer")
             w.end_object()
             let r = cn.client.post(b.instance("session/${cn.client.seg(session)}/command")).json(w.finish())
             let error: Option<str> = try { let _ = cn.client.ask(b, r)?; .None } catch { e => .Some(e.message() ?? "") }
