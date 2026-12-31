@@ -7,6 +7,10 @@ const RIGHT_W: f32 = 340.0
 const PANELS: [Area; 4] = [.Status, .Files, .Git, .Missions]
 
 pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
+    if win == cn.app.direct.WINDOW {
+        v.col("direct-window", ui.Box.fill()) { mut v => draw_area(a, 0, .Direct, mut v) }
+        return
+    }
     let .Some(w) = a.win_at(win) else { return }
     let w: view Win = a.wins[w]
     let c = a.cx.theme.c
@@ -78,6 +82,7 @@ priv fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
         v.describe_click_label(t.tr("settings.title"))
         draw_area(a, 0, .Link, mut v)
         draw_area(a, 0, .Notifications, mut v)
+        v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
     }
     line(a, "under", mut v)
 }

@@ -1,0 +1,580 @@
+/// The Direct channel: the threads agents write to, read and answered by the user.
+namespace cn.app.direct
+
+pub const READY: bool = true
+/// The event the server publishes when a thread changes.
+pub const UPDATED: str = "direct.threadUpdated"
+/// The reply field of the open thread.
+const FIELD: str = "reply"
+
+@derive(Eq)
+pub struct Retry { text: str, in_reply_to: Option<str>, source: Option<Source>, client_id: str }
+
+pub struct Sending {
+    seq: u64
+    client_id: str
+    /// Sent from the field.
+    draft: bool
+    /// The question and choice pressed.
+    choice: Option<str> = .None
+}
+
+/// What the app holds about one thread beside its line in the list.
+pub struct Slot {
+    id: str
+    detail: Option<Thread> = .None
+    draft: str = ""
+    /// Changes with each new reading of the thread.
+    revision: u64 = 0
+    /// The last message a read receipt was sent for.
+    read_sent: str = ""
+    retry: Option<Retry> = .None
+    /// The ID each pressed choice was sent with, until it is delivered.
+    choices: Vec<(str, str)> = []
+    sending: Option<Sending> = .None
+    send_failed: bool = false
+    read_failed: bool = false
+    /// Kept from a former connection and not read since: nothing answers it.
+    stale: bool = false
+}
+
+pub struct State {
+    pub open: bool = false
+    /// The thread on screen, or "" for the inbox.
+    pub view: str = ""
+    pub needs_only: bool = false
+    pub query: str = ""
+    pub threads: Vec<Thread> = []
+    pub slots: Vec<Slot> = []
+    pub loaded: bool = false
+    pub list_failed: bool = false
+    pub forms: Forms = Forms {}
+    /// The number of the list read in flight, or 0.
+    listing: u64 = 0
+    list_again: bool = false
+    /// The number of the last thread read.
+    reading: u64 = 0
+    marking: bool = false
+    /// Numbers reads, replies and revisions. Never goes back.
+    stamp: u64 = 0
+    conn: u64 = 0
+    base: str = ""
+    /// Replies being written for a server which is away, by its address.
+    kept: Vec<(str, str, str)> = []
+}
+
+pub enum Msg {
+    /// The title bar's button.
+    Toggle
+    Close
+    Filter { needs_only: bool }
+    Search { text: str }
+    Open { id: str }
+    Back
+    Reload
+    Conversation
+    Draft { text: str }
+    Send
+    Choose { message: str, choice: str }
+    Retry { message: str }
+    Copy { message: str }
+    Listed { read: u64, threads: Vec<Thread> }
+    ListFailed { read: u64 }
+    Detailed { read: u64, thread: Thread }
+    DetailFailed { read: u64, id: str, gone: bool }
+    Replied { seq: u64, id: str, thread: Thread, message: Message }
+    SendFailed { seq: u64, id: str, conflict: bool }
+    Marked { id: str, revision: u64, thread: Thread }
+    MarkFailed { id: str, gone: bool }
+    Form { msg: FormMsg }
+}
+
+pub enum Job {
+    List { read: u64 }
+    Get { read: u64, id: str }
+    Send { seq: u64, id: str, reply: Reply }
+    Mark { id: str, revision: u64, message: str }
+    Settle { thread: str, form: str, answer: Option<std.json.Value> }
+}
+
+pub fn State.unread(s: State) -> u64 {
+    let n: u64 = 0
+    for t in s.threads { n += t.unread }
+    n
+}
+
+pub fn State.slot_at(s: State, id: str) -> Option<u64> { s.slots.find_index { x => x.id == id } }
+
+priv fn State.slot_mut(mut s: State, id: str) -> u64 {
+    if s.slot_at(id) is .Some(i) { return i }
+    s.slots.push(Slot { id: id.clone() })
+    s.slots.len() - 1
+}
+
+pub fn State.draft(s: State, id: str) -> view str {
+    let .Some(i) = s.slot_at(id) else { return "" }
+    s.slots[i].draft[..]
+}
+
+priv fn State.next(mut s: State) -> u64 {
+    s.stamp += 1
+    s.stamp
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    bind(mut s, cx)
+    match move msg {
+        .Toggle => if s.open { close(mut s) } else { open(mut s, mut fx) }
+        .Close => close(mut s)
+        .Filter { needs_only } => s.needs_only = needs_only
+        .Search { text } => s.query = text
+        .Open { id } => show(mut s, id, mut fx)
+        .Back => {
+            s.view = ""
+            s.reading = 0
+        }
+        .Reload => {
+            s.list_failed = false
+            for i in 0..s.slots.len() { s.slots[i].read_sent = "" }
+            list(mut s, mut fx)
+            if !s.view.is_empty() { read(mut s, mut fx) }
+        }
+        .Conversation => conversation(mut s, mut fx)
+        .Draft { text } => {
+            if s.view.is_empty() { return }
+            let i = s.slot_mut(s.view.clone())
+            s.slots[i].draft = text
+        }
+        .Send => send_draft(mut s, cx, mut fx)
+        .Choose { message, choice } => choose(mut s, cx, message, choice, mut fx)
+        .Retry { message } => retry(mut s, cx, message, mut fx)
+        .Copy { message } => {
+            if message_of(s, message) is .Some(m) { fx.act(.CopyText { text: shown(m) }) }
+        }
+        .Listed { read, threads } => {
+            if read != s.listing { return }
+            listed(mut s, move threads)
+            if s.list_again { list(mut s, mut fx) }
+        }
+        .ListFailed { read } => {
+            if read != s.listing { return }
+            s.listing = 0
+            s.list_failed = true
+            if s.list_again { list(mut s, mut fx) }
+        }
+        .Detailed { read, thread } => {
+            if read != s.reading { return }
+            s.reading = 0
+            apply(mut s, move thread)
+            mark(mut s, mut fx)
+        }
+        .DetailFailed { read, id, gone } => {
+            if read != s.reading { return }
+            s.reading = 0
+            let i = s.slot_mut(id.clone())
+            s.slots[i].read_failed = true
+            if gone { drop_thread(mut s, id, mut fx) }
+        }
+        .Replied { seq, id, thread, message } => replied(mut s, seq, id, move thread, message, mut fx)
+        .SendFailed { seq, id, conflict } => send_failed(mut s, seq, id, conflict, mut fx)
+        .Marked { id, revision, thread } => {
+            s.marking = false
+            let .Some(i) = s.slot_at(id) else { return }
+            let fresh = s.slots[i].revision == revision && (if s.slots[i].detail is .Some(d) {
+                thread.messages.len() >= d.messages.len() && thread.updated >= d.updated
+            } else {
+                true
+            })
+            if fresh { apply(mut s, move thread) } else if id == s.view { read(mut s, mut fx) } else { list(mut s, mut fx) }
+            mark(mut s, mut fx)
+        }
+        .MarkFailed { id, gone } => {
+            // The ID stays as sent: trying again at once would fail the same way.
+            s.marking = false
+            if gone { drop_thread(mut s, id, mut fx) }
+        }
+        .Form { msg } => update_form(mut s, move msg, mut fx)
+    }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    bind(mut s, cx)
+    match e {
+        // A background read, behind what the screen waits for; the badge needs it even while closed.
+        .Online => {
+            fx.after(100, .Reload)
+        }
+        .Server { topic, data, .. } => if topic == UPDATED {
+            invalidate(mut s, cn.client.str_at(data, "threadId"), mut fx)
+        }
+        _ => ()
+    }
+}
+
+/// A thread changed on the server, or any of them when `id` is absent.
+pub fn invalidate(mut s: State, id: Option<view str>, mut fx: cn.app.Fx<Msg, Job>) {
+    for i in 0..s.slots.len() {
+        if id is .Some(want) && want != s.slots[i].id { continue }
+        let n = s.next()
+        s.slots[i].revision = n
+        s.slots[i].read_sent = ""
+    }
+    list(mut s, mut fx)
+    if s.open && !s.view.is_empty() && (id is .None || (id is .Some(want) && want == s.view)) { read(mut s, mut fx) }
+}
+
+/// Follows the application to another connection: the same server keeps the view and what is being written,
+/// another one gets nothing that was written for the former.
+priv fn bind(mut s: State, cx: cn.app.Cx) {
+    let .Some(b) = cx.backend else { return }
+    if b.conn == s.conn { return }
+    let same = b.base == s.base
+    let first = s.base.is_empty()
+    // Answers on their way belong to the former connection.
+    s.conn = b.conn
+    s.listing = 0
+    s.reading = 0
+    s.marking = false
+    s.forms.sending.clear()
+    for i in 0..s.slots.len() {
+        s.slots[i].sending = .None
+        s.slots[i].read_sent = ""
+        s.slots[i].read_failed = false
+        s.slots[i].stale = s.slots[i].detail is .Some(_)
+    }
+    if same { return }
+    if !first {
+        for x in s.slots { if !x.draft.is_empty() { s.kept.push((s.base.clone(), x.id.clone(), x.draft.clone())) } }
+    }
+    s.base = b.base.clone()
+    s.slots = []
+    s.threads = []
+    s.forms = Forms {}
+    s.view = ""
+    s.query = ""
+    s.loaded = false
+    s.list_failed = false
+    let held = std.mem.replace(mut s.kept, [])
+    for (base, id, draft) in move held {
+        if base == s.base {
+            let i = s.slot_mut(id)
+            s.slots[i].draft = draft.clone()
+        } else {
+            s.kept.push((move base, move id, move draft))
+        }
+    }
+}
+
+/// Reads the list, or asks to read it again after the one in flight.
+priv fn list(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.conn == 0 { return }
+    if s.listing != 0 {
+        s.list_again = true
+        return
+    }
+    s.list_again = false
+    let n = s.next()
+    s.listing = n
+    fx.run(.List { read: n })
+}
+
+/// Reads the thread on screen. An older read still running is dropped.
+priv fn read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.conn == 0 || s.view.is_empty() { return }
+    s.reading = s.next()
+    let i = s.slot_mut(s.view.clone())
+    s.slots[i].read_failed = false
+    fx.run(.Get { read: s.reading, id: s.view.clone() })
+}
+
+priv fn open(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.open = true
+    if !s.loaded || s.list_failed { list(mut s, mut fx) }
+    if !s.view.is_empty() {
+        read(mut s, mut fx)
+        mark(mut s, mut fx)
+    }
+}
+
+priv fn close(mut s: State) {
+    s.open = false
+    s.reading = 0
+}
+
+priv fn show(mut s: State, move id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    s.view = id
+    let i = s.slot_mut(s.view.clone())
+    s.slots[i].send_failed = false
+    s.slots[i].read_sent = ""
+    read(mut s, mut fx)
+    mark(mut s, mut fx)
+    fx.focus(back_id())
+}
+
+priv fn conversation(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(target) = target_of(s, s.view) else { return }
+    close(mut s)
+    fx.act(.OpenConversation { directory: target.directory.clone(), session: target.session.clone() })
+}
+
+/// Where the thread's agent works, when the server says so.
+pub fn target_of(s: State, id: str) -> Option<Target> {
+    let found = if s.slot_at(id) is .Some(i) && s.slots[i].detail is .Some(d) {
+        d.target.clone()
+    } else {
+        let .Some(t) = s.threads.find_index({ t => t.id == id }) else { return .None }
+        s.threads[t].target.clone()
+    }
+    if found.session.is_empty() || found.directory.is_empty() { .None } else { .Some(found) }
+}
+
+priv fn sort(mut threads: Vec<Thread>) {
+    threads.sort_by { (a: Thread, b: Thread) -> Ordering =>
+        b.needs_reply.cmp(a.needs_reply).then((b.unread > 0).cmp(a.unread > 0)).then(b.updated.cmp(a.updated)).then(a.id.cmp(b.id))
+    }
+}
+
+priv fn listed(mut s: State, move threads: Vec<Thread>) {
+    s.listing = 0
+    s.threads = threads
+    sort(mut s.threads)
+    s.loaded = true
+    s.list_failed = false
+    s.slots.retain { x => x.id == s.view || s.threads.find_index({ t => t.id == x.id }) is .Some(_) }
+}
+
+priv fn summary(t: Thread) -> Thread {
+    let out = t.clone()
+    if out.messages.len() > 1 {
+        let last = out.messages[out.messages.len() - 1].clone()
+        out.messages = [move last]
+    }
+    out
+}
+
+/// Takes a whole thread the server answered with.
+priv fn apply(mut s: State, move thread: Thread) {
+    let i = s.slot_mut(thread.id.clone())
+    if s.slots[i].detail is .Some(known) { keep_settled(mut thread, known) }
+    let line = summary(thread)
+    if s.threads.find_index({ t => t.id == thread.id }) is .Some(t) { s.threads[t] = line } else { s.threads.push(line) }
+    sort(mut s.threads)
+    s.forms.sync(thread)
+    s.slots[i].detail = .Some(thread)
+    s.slots[i].stale = false
+    s.slots[i].read_failed = false
+    let n = s.next()
+    s.slots[i].revision = n
+    s.loaded = true
+    s.list_failed = false
+    reconcile(mut s.slots[i])
+}
+
+/// Settles what was sent against what the thread records, when an answer was lost.
+priv fn reconcile(mut x: Slot) {
+    if x.sending is .Some(_) { return }
+    let .Some(thread) = x.detail else { return }
+    if x.retry is .Some(pending) {
+        for m in thread.messages {
+            if !m.from_user || m.client_id != .Some(pending.client_id.clone()) || m.delivery == .Some(.Pending) { continue }
+            clear_sent(mut x.draft, pending.text)
+            if !m.failed() { x.send_failed = false }
+            x.retry = .None
+            break
+        }
+    }
+    x.choices.retain { c =>
+        let delivered = false
+        for m in thread.messages {
+            if m.from_user && m.client_id == .Some(c.1.clone()) && (m.delivery is .None || m.delivery == .Some(.Delivered)) { delivered = true }
+        }
+        !delivered
+    }
+}
+
+/// Takes the delivered words out of the field. A longer text is a new reply.
+priv fn clear_sent(mut draft: str, sent: str) {
+    if draft.trim() == sent { draft = "" }
+}
+
+priv fn drop_thread(mut s: State, id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    s.threads.retain { t => t.id != id }
+    if s.slot_at(id) is .Some(i) { s.slots[i].detail = .None }
+    list(mut s, mut fx)
+}
+
+/// Whether the thread holds agent messages up to `shown` that no read receipt covers.
+pub fn needs_read(t: Thread, shown: str) -> bool {
+    let .Some(at) = t.messages.find_index({ m => m.id == shown }) else { return false }
+    let start: u64 = 0
+    if t.last_read is .Some(read) && t.messages.find_index({ m => m.id == read }) is .Some(i) { start = i + 1 }
+    for k in start..at + 1 { if !t.messages[k].from_user { return true } }
+    false
+}
+
+/// Sends the read receipt of what the open thread shows.
+priv fn mark(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if !s.open || s.marking || s.conn == 0 { return }
+    let .Some(i) = s.slot_at(s.view) else { return }
+    let .Some(t) = s.slots[i].detail else { return }
+    if t.messages.is_empty() { return }
+    let last = t.messages[t.messages.len() - 1].id.clone()
+    if s.slots[i].read_sent == last || !needs_read(t, last) { return }
+    s.marking = true
+    s.slots[i].read_sent = last.clone()
+    fx.run(.Mark { id: s.view.clone(), revision: s.slots[i].revision, message: last })
+}
+
+/// The question or decision still waiting for an answer.
+pub fn asking(t: Thread) -> Option<u64> {
+    let found = t.messages.len()
+    for i in 0..t.messages.len() {
+        let m: view Message = t.messages[i]
+        if !m.from_user && m.form is .None && (m.kind == .Question || m.kind == .Decision) { found = i }
+    }
+    if found == t.messages.len() { return .None }
+    for k in found + 1..t.messages.len() {
+        if t.messages[k].from_user && t.messages[k].delivery == .Some(.Delivered) { return .None }
+    }
+    .Some(found)
+}
+
+pub fn message_of(s: State, id: str) -> Option<view Message> {
+    let .Some(i) = s.slot_at(s.view) else { return .None }
+    let .Some(t) = s.slots[i].detail else { return .None }
+    let .Some(k) = t.messages.find_index({ m => m.id == id }) else { return .None }
+    .Some(t.messages[k])
+}
+
+priv fn target_reply(x: Slot) -> (Option<str>, Option<Source>) {
+    let .Some(t) = x.detail else { return (.None, .None) }
+    let .Some(k) = asking(t) else { return (.None, .None) }
+    (.Some(t.messages[k].id.clone()), t.messages[k].source.clone())
+}
+
+priv fn send_draft(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.slot_at(s.view) else { return }
+    if s.slots[i].sending is .Some(_) { return }
+    let text = s.slots[i].draft.trim().clone()
+    if text.is_empty() { return }
+    let (in_reply_to, source) = target_reply(s.slots[i])
+    let reused: Option<str> = .None
+    if s.slots[i].retry is .Some(r) && r.text == text && r.in_reply_to == in_reply_to && r.source == source { reused = .Some(r.client_id.clone()) }
+    let id = dispatch(mut s, cx, i, Reply { client_id: "", text: text.clone(), in_reply_to: in_reply_to.clone(), source: source.clone() }, reused, true, .None, mut fx)
+    if id is .Some(client_id) { s.slots[i].retry = .Some(Retry { text, in_reply_to, source, client_id }) }
+}
+
+priv fn choose(mut s: State, cx: cn.app.Cx, move message: str, move choice: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.slot_at(s.view) else { return }
+    if s.slots[i].sending is .Some(_) || s.slots[i].stale { return }
+    let label = ""
+    let source: Option<Source> = .None
+    if message_of(s, message) is .Some(m) {
+        source = m.source.clone()
+        for c in m.choices { if c.id == choice { label = c.label.clone() } }
+    }
+    if label.is_empty() { return }
+    let key = "$message\n$choice"
+    let reused: Option<str> = .None
+    for c in s.slots[i].choices { if c.0 == key { reused = .Some(c.1.clone()) } }
+    let reply = Reply { client_id: "", text: label, in_reply_to: .Some(message), choice_id: .Some(choice), source }
+    let id = dispatch(mut s, cx, i, reply, reused, false, .Some(key.clone()), mut fx)
+    if id is .Some(client_id) {
+        s.slots[i].choices.retain { c => c.0 != key }
+        s.slots[i].choices.push((key, client_id))
+    }
+    // The pressed button goes away with the delivery: the keyboard goes on from the field.
+    if !cx.theme.touch { fx.focus(field_id()) }
+}
+
+priv fn retry(mut s: State, cx: cn.app.Cx, move message: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.slot_at(s.view) else { return }
+    if s.slots[i].sending is .Some(_) { return }
+    let .Some(m) = message_of(s, message) else { return }
+    if !m.files.is_empty() { return }
+    let reply = Reply {
+        client_id: "", text: m.text.clone(), in_reply_to: m.in_reply_to.clone(),
+        choice_id: m.choice_id.clone(), source: m.source.clone(),
+    }
+    let reused = m.client_id.clone()
+    let _ = dispatch(mut s, cx, i, move reply, reused, false, .None, mut fx)
+}
+
+/// Posts a reply under `reused` or a new ID, which it returns. `.None` when there is no server to take it.
+priv fn dispatch(mut s: State, cx: cn.app.Cx, i: u64, move reply: Reply, reused: Option<str>, draft: bool, choice: Option<str>, mut fx: cn.app.Fx<Msg, Job>) -> Option<str> {
+    let .Some(b) = cx.backend else {
+        s.slots[i].send_failed = true
+        return .None
+    }
+    let seq = s.next()
+    let client_id = if reused is .Some(id) && !id.trim().is_empty() { id.clone() } else { new_client_id(b.client_id, seq) }
+    reply.client_id = client_id.clone()
+    s.slots[i].send_failed = false
+    s.slots[i].sending = .Some(Sending { seq, client_id: client_id.clone(), draft, choice: choice.clone() })
+    fx.run(.Send { seq, id: s.slots[i].id.clone(), reply })
+    .Some(client_id)
+}
+
+priv fn new_client_id(client: str, seq: u64) -> str {
+    let prefix = ""
+    for i in 0..client.len() {
+        let b = client.byte(i)
+        if prefix.len() < 24 && (std.text.is_ascii_alnum(b) || b == '_' || b == '-') { prefix.push_byte(b) }
+    }
+    if prefix.is_empty() { prefix = "ui" }
+    "cn-$prefix-$seq"
+}
+
+priv fn replied(mut s: State, seq: u64, move id: str, move thread: Thread, message: Message, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.slot_at(id) else { return }
+    let .Some(sent) = s.slots[i].sending else { return }
+    if sent.seq != seq { return }
+    let client_id = sent.client_id.clone()
+    let draft = sent.draft
+    s.slots[i].sending = .None
+    let delivered = !message.failed()
+    if draft && s.slots[i].retry is .Some(r) && r.client_id == client_id {
+        clear_sent(mut s.slots[i].draft, r.text)
+        s.slots[i].retry = .None
+    }
+    if delivered {
+        s.slots[i].choices.retain { c => c.1 != client_id }
+        if s.slots[i].retry is .Some(r) && r.client_id == client_id { s.slots[i].retry = .None }
+    }
+    apply(mut s, move thread)
+    if s.slot_at(id) is .Some(k) { s.slots[k].send_failed = !delivered }
+    mark(mut s, mut fx)
+}
+
+priv fn send_failed(mut s: State, seq: u64, move id: str, conflict: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.slot_at(id) else { return }
+    let .Some(sent) = s.slots[i].sending else { return }
+    if sent.seq != seq { return }
+    let client_id = sent.client_id.clone()
+    s.slots[i].sending = .None
+    s.slots[i].send_failed = true
+    if conflict {
+        // The server holds another payload under this ID.
+        s.slots[i].choices.retain { c => c.1 != client_id }
+        if s.slots[i].retry is .Some(r) && r.client_id == client_id { s.slots[i].retry = .None }
+        if s.view == id { read(mut s, mut fx) } else { list(mut s, mut fx) }
+    }
+    reconcile(mut s.slots[i])
+}
+
+pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .List { read } => tell(try { .Listed { read, threads: list_threads(b)? } } catch { _ => .ListFailed { read } })
+        .Get { read, id } => tell(try { .Detailed { read, thread: get_thread(b, id)? } } catch { e => .DetailFailed { read, id: id.clone(), gone: e.status() == 404 } })
+        .Send { seq, id, reply } => tell(try {
+            let (thread, message) = send_reply(b, id, reply)?
+            .Replied { seq, id: id.clone(), thread, message }
+        } catch { e => .SendFailed { seq, id: id.clone(), conflict: e.status() == 409 } })
+        .Mark { id, revision, message } => tell(try { .Marked { id: id.clone(), revision, thread: mark_read(b, id, message)? } } catch { e => .MarkFailed { id: id.clone(), gone: e.status() == 404 } })
+        .Settle { thread, form, answer } => tell(try {
+            .Form { msg: .Settled { form: form.clone(), thread: settle_form(b, thread, form, answer)? } }
+        } catch { e => .Form { msg: .Failed { form: form.clone(), thread: thread.clone(), conflict: e.status() == 409 } } })
+    }
+}

@@ -1,0 +1,24 @@
+namespace cn.app.direct.wire_tests
+
+const THREAD: str = r#"{"id":"dth_a","target":{"sessionId":"ses_1","directory":"/repo"},"title":"Orion","unreadCount":1,"needsReply":true,"updatedAt":7,"messages":[{"id":"m1","threadId":"dth_a","sender":"agent","kind":"question","text":"Ship?","choices":[{"id":"ok","label":"Yes"}],"sourceRef":{"kind":"mission-run","id":"run_1","version":"v3"},"createdAt":5},{"id":"m2","threadId":"dth_a","sender":"user","kind":"reply","text":"","files":[{"name":"a.png","mime":"image/png","size":3,"sha256":"x"}],"delivery":{"status":"failed","opencodeMessageId":"msg_1","attempts":1},"createdAt":6}]}"#
+
+test "a thread is read as the server writes it, and a reply is posted as it expects" {
+    let path = "/api/direct/threads/dth_a"
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact(path.clone()), 200, "{\"thread\":$THREAD}"))
+        .with_route(http.StubRoute.text(.Post, .Prefix(path.clone()), 200, "{\"thread\":$THREAD,\"message\":{\"id\":\"m3\",\"sender\":\"user\",\"delivery\":{\"status\":\"delivered\"}},\"deduplicated\":false}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        let t = cn.app.direct.get_thread(b, "dth_a")?
+        assert t.unread == 1 && t.needs_reply && t.messages.len() == 2
+        assert t.messages[0].source is .Some(s) && s.version == .Some("v3")
+        assert t.messages[1].readable() == "a.png" && t.messages[1].failed()
+        assert (try cn.app.direct.get_thread(b, "dth_../x")) is .Err(_)
+        let reply = cn.app.direct.Reply { client_id: "cn-1", text: "Yes", choice_id: .Some("ok"), source: t.messages[0].source.clone(), spoken: true }
+        let (_, message) = cn.app.direct.send_reply(b, "dth_a", reply)?
+        assert message.delivery == .Some(.Delivered)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[sent.len() - 1].url.ends_with("/replies?spoken=true")
+        assert sent[sent.len() - 1].body is .Json(body) && body == r#"{"clientMessageId":"cn-1","text":"Yes","choiceId":"ok","sourceRef":{"kind":"mission-run","id":"run_1","version":"v3"}}"#
+    }
+}

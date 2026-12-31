@@ -7,6 +7,7 @@ pub struct Own {
     pub launcher: cn.app.launcher.State = cn.app.launcher.State {}
     pub settings: cn.app.settings.State = cn.app.settings.State {}
     pub notifications: cn.app.notifications.State = cn.app.notifications.State {}
+    pub direct: cn.app.direct.State = cn.app.direct.State {}
 }
 
 /// The areas of a project tab.
@@ -39,6 +40,7 @@ pub enum AreaMsg {
     Missions { msg: cn.app.missions.Msg }
     Preview { msg: cn.app.preview.Msg }
     Agent { msg: cn.app.agent.Msg }
+    Direct { msg: cn.app.direct.Msg }
 }
 
 pub enum AreaJob {
@@ -56,6 +58,7 @@ pub enum AreaJob {
     Missions { job: cn.app.missions.Job }
     Preview { job: cn.app.preview.Job }
     Agent { job: cn.app.agent.Job }
+    Direct { job: cn.app.direct.Job }
 }
 
 pub fn AreaMsg.area(m: AreaMsg) -> Area {
@@ -74,6 +77,7 @@ pub fn AreaMsg.area(m: AreaMsg) -> Area {
         .Missions { .. } => .Missions
         .Preview { .. } => .Preview
         .Agent { .. } => .Agent
+        .Direct { .. } => .Direct
     }
 }
 
@@ -94,6 +98,7 @@ pub fn Area.ready(a: Area) -> bool {
         .Missions => cn.app.missions.READY
         .Preview => cn.app.preview.READY
         .Agent => cn.app.agent.READY
+        .Direct => cn.app.direct.READY
     }
 }
 
@@ -111,6 +116,7 @@ pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>)
         .Launcher { msg } => { let f = Fx.new<cn.app.launcher.Msg, cn.app.launcher.Job>(); cn.app.launcher.update(mut o.launcher, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } }) }
         .Settings { msg } => { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.update(mut o.settings, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
         .Notifications { msg } => { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.update(mut o.notifications, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
+        .Direct { msg } => { let f = Fx.new<cn.app.direct.Msg, cn.app.direct.Job>(); cn.app.direct.update(mut o.direct, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Direct { msg: m } }, { move j => .Direct { job: j } }) }
         _ => ()
     }
 }
@@ -137,6 +143,7 @@ pub fn tell_own(mut o: Own, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.launcher.Msg, cn.app.launcher.Job>(); cn.app.launcher.event(mut o.launcher, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } }) }
     { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.event(mut o.settings, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
     { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.event(mut o.notifications, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
+    { let f = Fx.new<cn.app.direct.Msg, cn.app.direct.Job>(); cn.app.direct.event(mut o.direct, cx, e, mut f); out.take(move f, 0, cx.backend, { move m => .Direct { msg: m } }, { move j => .Direct { job: j } }) }
 }
 
 pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
@@ -161,6 +168,7 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
         .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.draw(a.own.launcher, cx, mut v) }
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.draw(a.own.settings, cx, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.draw(a.own.notifications, cx, mut v) }
+        .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.draw(a.own.direct, cx, mut v) }
         .Shell => ()
         _ => {
             let .Some(i) = a.tab_at(tab) else { return }
@@ -190,6 +198,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
         .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.popup(a.own.launcher, cx, p.name, mut v) }
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.popup(a.own.settings, cx, p.name, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.popup(a.own.notifications, cx, p.name, mut v) }
+        .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.popup(a.own.direct, cx, p.name, mut v) }
         .Shell => ()
         _ => {
             let .Some(i) = a.tab_at(tab) else { return }
@@ -229,6 +238,7 @@ pub fn run(move w: Work, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.
         .Git { job } => cn.app.git.work(move job, b, { move m => tell(.In { tab, msg: .Git { msg: m } }) })
         .Missions { job } => cn.app.missions.work(move job, b, { move m => tell(.In { tab, msg: .Missions { msg: m } }) })
         .Preview { job } => cn.app.preview.work(move job, b, { move m => tell(.In { tab, msg: .Preview { msg: m } }) })
+        .Direct { job } => cn.app.direct.work(move job, b, { move m => tell(.In { tab, msg: .Direct { msg: m } }) })
         .Agent { job } => cn.app.agent.work(move job, b, { move m => tell(.In { tab, msg: .Agent { msg: m } }) })
     }
 }

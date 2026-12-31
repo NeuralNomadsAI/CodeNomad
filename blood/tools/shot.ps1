@@ -1,4 +1,4 @@
-# Draws the sample application to a picture, without a window. Usage: pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT]
+# Draws the sample application to a picture, without a window. Usage: pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT [SCENE]]
 $exe = 'R:\cn-blood\out\' + (Split-Path (Split-Path (Split-Path $PSScriptRoot)) -Leaf) + '-shot.exe'
 New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($args[0])

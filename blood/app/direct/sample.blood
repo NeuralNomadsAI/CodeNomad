@@ -1,0 +1,32 @@
+/// What `shot.blood` shows of Direct: `direct` is the inbox, `direct-thread` one conversation.
+namespace cn.app.direct
+
+pub fn sample(mut r: cn.app.testing.Rig, scene: str) {
+    r.window = WINDOW
+    r.tell(0, .Direct { msg: .Toggle })
+    let target = Target { session: "ses_1", directory: "/repo/codenomad" }
+    let question = Message {
+        id: "m3", thread: "dth_a", kind: .Question, created: 36_900_000
+        text: "The release notes are ready. Publish them with the 1.4 build, or hold them until the fix for the session list lands?"
+        choices: [Choice { id: "now", label: "Publish now" }, Choice { id: "hold", label: "Hold" }]
+    }
+    let thread = Thread {
+        id: "dth_a", target: target.clone(), title: "Release 1.4", label: "Orion", unread: 1, needs_reply: true, updated: 36_900_000
+        messages: [
+            Message { id: "m1", thread: "dth_a", kind: .Update, created: 36_000_000, text: "All checks passed on the three systems.", source: .Some(Source { kind: "mission-run", id: "run_4f81c2" }) }
+            Message { id: "m2", thread: "dth_a", from_user: true, kind: .Reply, created: 36_300_000, text: "Good. Draft the notes.", delivery: .Some(.Delivered) }
+            question
+        ]
+    }
+    let line = Thread { messages: [thread.messages[2].clone()], ..thread.clone() }
+    let other = Thread {
+        id: "dth_b", target, title: "Nightly build", label: "Vega", updated: 30_000_000
+        messages: [Message { id: "n1", text: "Build 812 is published to the alpha feed." }]
+    }
+    r.tell(0, .Direct { msg: .Listed { read: r.app.own.direct.listing, threads: [move line, other] } })
+    if scene == "direct-thread" {
+        r.tell(0, .Direct { msg: .Open { id: "dth_a" } })
+        r.tell(0, .Direct { msg: .Detailed { read: r.app.own.direct.reading, thread } })
+        r.tell(0, .Direct { msg: .Draft { text: "Publish after the fix." } })
+    }
+}

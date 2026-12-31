@@ -1,4 +1,4 @@
-/// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN]]`: draws a sample of the application, or of a Settings section or a
+/// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN]]`: draws a sample of the application, of a Settings section, of Direct or a
 /// start screen (`launcher`), to a picture, without a window.
 namespace cn.app.shot
 
@@ -19,7 +19,8 @@ pub fn main() -> u8 {
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
-        let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
+        if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
+        let win = if section.starts_with("direct") { cn.app.direct.WINDOW } else { r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id }
         // The host's fonts are measured after a first pass.
         for _ in 0..4 {
             r.scene.invalidate()

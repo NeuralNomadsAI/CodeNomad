@@ -1,0 +1,278 @@
+namespace cn.app.direct.tests
+
+const A: str = "dth_a"
+const B: str = "dth_b"
+
+priv fn msg(id: str, text: str) -> cn.app.direct.Message {
+    cn.app.direct.Message { id: id.clone(), thread: A, text: text.clone(), kind: .Question, created: 3_600_000 }
+}
+
+priv fn mine(id: str, client: str, delivery: cn.app.direct.Delivery) -> cn.app.direct.Message {
+    cn.app.direct.Message { id: id.clone(), thread: A, from_user: true, text: "OK", kind: .Reply, client_id: .Some(client.clone()), delivery: .Some(delivery) }
+}
+
+priv fn thread(id: str, title: str, move messages: Vec<cn.app.direct.Message>) -> cn.app.direct.Thread {
+    cn.app.direct.Thread {
+        id: id.clone(), title: title.clone(), label: "Orion", updated: messages.len(), messages
+        target: cn.app.direct.Target { session: "ses_1", directory: "/repo/demo" }
+    }
+}
+
+priv fn line(id: str, title: str, unread: u64, needs_reply: bool, updated: u64) -> cn.app.direct.Thread {
+    cn.app.direct.Thread { id: id.clone(), title: title.clone(), unread, needs_reply, updated }
+}
+
+priv fn send(mut r: cn.app.testing.Rig, move m: cn.app.direct.Msg) { r.tell(0, .Direct { msg: m }) }
+
+/// The Direct jobs asked for since the last call.
+priv fn jobs(mut r: cn.app.testing.Rig) -> Vec<cn.app.direct.Job> {
+    let out: Vec<cn.app.direct.Job> = []
+    for w in move std.mem.replace(mut r.app.work, []) {
+        if w.job is .Direct { job } { out.push(job.clone()) }
+    }
+    out
+}
+
+/// The open window, with a list of two threads already read.
+priv fn inbox() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(440.0, 620.0)
+    r.window = cn.app.direct.WINDOW
+    r.tell(0, .Link { msg: .Up { backend: backend(2, "http://one/"), projects: [], prefs: .Null } })
+    send(mut r, .Toggle)
+    let read = list_read(mut r)
+    send(mut r, .Listed { read, threads: [line(B, "Nightly build", 0, false, 9), line(A, "Release notes", 2, true, 5)] })
+    r
+}
+
+priv fn backend(conn: u64, base: str) -> cn.client.Backend { cn.client.Backend { conn, base: base.clone(), client_id: "rune-abc" } }
+
+priv fn list_read(mut r: cn.app.testing.Rig) -> u64 {
+    let found: u64 = 0
+    for j in jobs(mut r) { if j is .List { read } { found = read } }
+    assert found != 0
+    found
+}
+
+priv fn get_read(mut r: cn.app.testing.Rig) -> u64 {
+    let found: u64 = 0
+    for j in jobs(mut r) { if j is .Get { read, .. } { found = read } }
+    assert found != 0
+    found
+}
+
+/// Opens thread A holding `messages`.
+priv fn opened(move messages: Vec<cn.app.direct.Message>) -> cn.app.testing.Rig {
+    let r = inbox()
+    send(mut r, .Open { id: A })
+    let read = get_read(mut r)
+    send(mut r, .Detailed { read, thread: thread(A, "Release notes", messages) })
+    r
+}
+
+/// The reply the last update asked to post.
+priv fn posted(mut r: cn.app.testing.Rig) -> (u64, cn.app.direct.Reply) {
+    let found: (u64, cn.app.direct.Reply) = (0, cn.app.direct.Reply { client_id: "", text: "" })
+    for j in jobs(mut r) { if j is .Send { seq, reply, .. } { found = (seq, reply.clone()) } }
+    assert found.0 != 0
+    found
+}
+
+priv fn write(mut r: cn.app.testing.Rig, text: str) {
+    send(mut r, .Draft { text: text.clone() })
+    send(mut r, .Send)
+}
+
+priv fn node(path: [str]) -> ui.Id {
+    let id = cn.app.direct.root_id()
+    for p in path { id = id.child(p) }
+    id
+}
+
+test "the inbox puts what waits for an answer first, counts it, filters and searches" {
+    let r = inbox()
+    assert r.app.own.direct.unread() == 2
+    assert r.app.own.direct.threads[0].id == A
+    assert r.shows(node(["panel", "rows", B]))
+    send(mut r, .Filter { needs_only: true })
+    assert r.shows(node(["panel", "rows", A])) && !r.shows(node(["panel", "rows", B]))
+    send(mut r, .Filter { needs_only: false })
+    for (query, a, b) in [("nightly", false, true), ("release NOTES", true, false), ("zzz", false, false)] {
+        send(mut r, .Search { text: query.clone() })
+        assert r.shows(node(["panel", "rows", A])) == a && r.shows(node(["panel", "rows", B])) == b
+    }
+    r.key(.Escape, ui.Mods {})
+    assert r.app.own.direct.query.is_empty() && r.app.own.direct.open
+    r.key(.Escape, ui.Mods {})
+    assert !r.app.own.direct.open
+}
+
+test "a click opens a thread, its read receipt covers what is shown, and Escape goes back" {
+    let r = inbox()
+    r.click(node(["panel", "rows", A]))
+    let read = get_read(mut r)
+    send(mut r, .Detailed { read, thread: thread(A, "Release notes", [msg("m1", "Ship it?")]) })
+    let marks = jobs(mut r)
+    assert marks.len() == 1 && marks[0] is .Mark { message, .. } && message == "m1"
+    r.key(.Escape, ui.Mods {})
+    assert r.app.own.direct.view.is_empty() && r.app.own.direct.open
+}
+
+test "an answer for a thread left behind is dropped" {
+    let r = inbox()
+    send(mut r, .Open { id: A })
+    let old = get_read(mut r)
+    send(mut r, .Open { id: B })
+    send(mut r, .Detailed { read: old, thread: thread(A, "Release notes", [msg("m1", "late")]) })
+    assert r.app.own.direct.slot_at(A) is .Some(i) && r.app.own.direct.slots[i].detail is .None
+}
+
+test "a message arriving before the read receipt answers is read again, never marked unseen" {
+    let r = opened([msg("m1", "one")])
+    // The receipt for m1 is in flight; a newer reading arrives.
+    send(mut r, .Reload)
+    let read = get_read(mut r)
+    send(mut r, .Detailed { read, thread: thread(A, "Release notes", [msg("m1", "one"), msg("m2", "two")]) })
+    let i = r.app.own.direct.slot_at(A) ?? 0
+    let revision = r.app.own.direct.slots[i].revision
+    let _ = jobs(mut r)
+    send(mut r, .Marked { id: A, revision: revision - 1, thread: thread(A, "Release notes", [msg("m1", "one")]) })
+    let next = jobs(mut r)
+    assert next.len() == 2
+    assert next[0] is .Get { .. } && next[1] is .Mark { message, .. } && message == "m2"
+    assert r.app.own.direct.slots[i].detail is .Some(d) && d.messages.len() == 2
+}
+
+test "a failed reply keeps the words and its ID; the same words to a new question get a fresh one" {
+    let r = opened([msg("q1", "Ship it?")])
+    write(mut r, "OK")
+    let (seq, first) = posted(mut r)
+    assert first.in_reply_to == .Some("q1") && !first.spoken
+    send(mut r, .Send)
+    assert jobs(mut r).is_empty()
+    send(mut r, .SendFailed { seq, id: A, conflict: false })
+    assert r.app.own.direct.draft(A) == "OK" && r.shows(node(["panel", "foot", "failed"]))
+    send(mut r, .Send)
+    let (seq, again) = posted(mut r)
+    assert again.client_id == first.client_id
+    send(mut r, .SendFailed { seq, id: A, conflict: false })
+    send(mut r, .Reload)
+    let read = get_read(mut r)
+    send(mut r, .Detailed { read, thread: thread(A, "Release notes", [msg("q1", "Ship it?"), msg("q2", "And docs?")]) })
+    send(mut r, .Send)
+    let (_, other) = posted(mut r)
+    assert other.in_reply_to == .Some("q2") && other.client_id != first.client_id
+}
+
+test "a delivered reply clears its words and keeps what was typed over them" {
+    for (typed, left) in [("OK", ""), ("OK and more", "OK and more")] {
+        let r = opened([msg("q1", "Ship it?")])
+        write(mut r, "OK")
+        let (seq, reply) = posted(mut r)
+        send(mut r, .Draft { text: typed.clone() })
+        let sent = mine("m2", reply.client_id, .Delivered)
+        send(mut r, .Replied { seq, id: A, thread: thread(A, "Release notes", [msg("q1", "Ship it?"), sent.clone()]), message: sent })
+        assert r.app.own.direct.draft(A) == left
+        assert !r.shows(node(["panel", "foot", "failed"]))
+    }
+}
+
+test "a lost answer settles on the delivery the thread records" {
+    for (status, left, failed) in [(cn.app.direct.Delivery.Delivered, "", false), (.Failed, "", true), (.Pending, "OK", true)] {
+        let r = opened([msg("q1", "Ship it?")])
+        write(mut r, "OK")
+        let (seq, reply) = posted(mut r)
+        send(mut r, .SendFailed { seq, id: A, conflict: false })
+        send(mut r, .Reload)
+        let read = get_read(mut r)
+        send(mut r, .Detailed { read, thread: thread(A, "Release notes", [msg("q1", "Ship it?"), mine("m2", reply.client_id, status)]) })
+        assert r.app.own.direct.draft(A) == left
+        assert r.shows(node(["panel", "foot", "failed"])) == failed
+    }
+}
+
+test "a conflict retires the ID and reads the thread again" {
+    let r = opened([msg("q1", "Ship it?")])
+    write(mut r, "OK")
+    let (seq, first) = posted(mut r)
+    send(mut r, .SendFailed { seq, id: A, conflict: true })
+    assert jobs(mut r).find_index({ j => j is .Get { .. } }) is .Some(_)
+    send(mut r, .Send)
+    let (_, again) = posted(mut r)
+    assert again.client_id != first.client_id
+}
+
+test "a choice retries under its own ID, and only the question still open offers choices" {
+    let ask = msg("q1", "Which?")
+    ask.choices = [cn.app.direct.Choice { id: "a", label: "Alpha" }, cn.app.direct.Choice { id: "b", label: "Beta" }]
+    let r = opened([ask.clone()])
+    let alpha = node(["panel", "messages", "q1", "choices", "a"])
+    r.click(alpha)
+    let (seq, first) = posted(mut r)
+    assert first.text == "Alpha" && first.choice_id == .Some("a")
+    send(mut r, .SendFailed { seq, id: A, conflict: false })
+    r.click(alpha)
+    let (seq, again) = posted(mut r)
+    assert again.client_id == first.client_id
+    let sent = mine("m2", again.client_id, .Delivered)
+    send(mut r, .Replied { seq, id: A, thread: thread(A, "Release notes", [ask, sent.clone()]), message: sent })
+    assert !r.shows(alpha)
+}
+
+priv fn form_card(status: cn.app.direct.FormStatus, answer: std.json.Value) -> cn.app.direct.Message {
+    let field = std.json.Value.parse(r#"{"key":"q0","type":"string","title":"Which?","required":true,"options":[{"value":"x","label":"Ex"},{"value":"y","label":"Why"}],"custom":true}"#) catch { _ => .Null }
+    let m = msg("f1", "")
+    m.form = .Some(cn.app.direct.Form { id: "frm_1", title: "Questions", fields: [field], status, answer: answer.clone() })
+    m
+}
+
+test "a question form is answered with the chosen values, and a settled one never reopens" {
+    let r = opened([form_card(.Pending, .Null)])
+    let _ = jobs(mut r)
+    let card = node(["panel", "messages", "f1"])
+    assert !r.shows(card.child("actions").child("submit"))
+    r.click(card.child("q0").child("y"))
+    r.click(card.child("actions").child("submit"))
+    let asked = jobs(mut r)
+    assert asked.len() == 1 && asked[0] is .Settle { answer, .. } && answer is .Some(a) && a.encode() == r#"{"q0":"y"}"#
+    assert !r.shows(card.child("actions"))
+    let answered = std.json.Value.parse(r#"{"q0":"y"}"#) catch { _ => .Null }
+    send(mut r, .Form { msg: .Settled { form: "frm_1", thread: thread(A, "Release notes", [form_card(.Answered, answered)]) } })
+    send(mut r, .Reload)
+    let read = get_read(mut r)
+    send(mut r, .Detailed { read, thread: thread(A, "Release notes", [form_card(.Pending, .Null)]) })
+    assert !r.shows(card.child("q0")) && r.shows(card.child("text"))
+}
+
+test "what is being written stays with its server" {
+    let r = opened([msg("q1", "Ship it?")])
+    send(mut r, .Draft { text: "half a reply" })
+    r.tell(0, .Link { msg: .Up { backend: backend(3, "http://one/"), projects: [], prefs: .Null } })
+    assert r.app.own.direct.view == A && r.app.own.direct.draft(A) == "half a reply"
+    r.tell(0, .Link { msg: .Up { backend: backend(4, "http://two/"), projects: [], prefs: .Null } })
+    assert r.app.own.direct.view.is_empty() && r.app.own.direct.draft(A) == "" && r.app.own.direct.threads.is_empty()
+    r.tell(0, .Link { msg: .Up { backend: backend(5, "http://one/"), projects: [], prefs: .Null } })
+    assert r.app.own.direct.draft(A) == "half a reply"
+}
+
+test "a server event reads the list again, and the open thread only when it is the one" {
+    let r = opened([msg("m1", "one")])
+    let _ = jobs(mut r)
+    for (id, reads) in [(B, 0u64), (A, 1u64)] {
+        let data = std.json.Value.parse("{\"threadId\":\"$id\"}") catch { _ => .Null }
+        r.send(.Event { event: .Server { topic: cn.app.direct.UPDATED, workspace: "ws1", data } })
+        let asked = jobs(mut r)
+        let gets: u64 = 0
+        for j in asked { if j is .Get { .. } { gets += 1 } }
+        assert gets == reads
+        for j in asked { if j is .List { read } { send(mut r, .Listed { read, threads: [line(A, "Release notes", 0, false, 1)] }) } }
+    }
+}
+
+test "the title bar opens Direct and shows what is unread" {
+    let r = inbox()
+    send(mut r, .Close)
+    r.window = 0
+    r.draw()
+    let button = ui.key("window").child("frame").child("bar").child("direct").child("unread")
+    assert r.shows(button)
+}

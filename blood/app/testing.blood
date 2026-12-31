@@ -7,6 +7,12 @@ pub struct Rig {
     priv shell: ui.FakeShell = ui.FakeShell {}
     /// The window drawn and acted on, as an index of pp.wins.
     pub front: u64 = 0
+    /// A window outside `app.wins` to draw and act on instead, as Direct's.
+    pub window: u64 = 0
+}
+
+priv fn Rig.shown(r: Rig) -> u64 {
+    if r.window != 0 { r.window } else { r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id }
 }
 
 /// Connected, with one project open and nothing loaded yet. `work` holds what its areas asked for.
@@ -21,7 +27,7 @@ pub fn Rig.new(w: f32, h: f32) -> Rig {
 pub fn Rig.tab(r: Rig) -> view cn.app.Tab { r.app.tabs[0] }
 
 pub fn Rig.draw(mut r: Rig) {
-    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
+    let win = r.shown()
     // Once more after a popup opens: its anchor is measured on the first pass.
     for _ in 0..2 {
         r.scene.invalidate()
@@ -56,7 +62,7 @@ pub fn Rig.arrange(mut r: Rig, host: u64) -> bool needs { ui.WindowHost } {
 pub fn Rig.tell(mut r: Rig, tab: u64, move msg: cn.app.AreaMsg) { r.send(.In { tab, msg }) }
 
 pub fn Rig.send(mut r: Rig, move msg: cn.app.Msg) {
-    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
+    let win = r.shown()
     ui.dispatch_with(mut r.scene, mut r.app, move msg, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
         cn.app.update(mut a, move m, mut c)
         c
@@ -65,7 +71,7 @@ pub fn Rig.send(mut r: Rig, move msg: cn.app.Msg) {
 }
 
 pub fn Rig.input(mut r: Rig, ev: ui.Input) {
-    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
+    let win = r.shown()
     r.scene.input_with(mut r.app, ev, { a, mut v => cn.app.draw(win, a, mut v) }) { mut a, move m, move c =>
         cn.app.update(mut a, move m, mut c)
         c

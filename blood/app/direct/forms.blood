@@ -1,0 +1,266 @@
+/// Native question forms answered inside a thread.
+/// ponytail: the question tool's fields only; `when` conditions and external fields are answered in the
+/// conversation. Draw them with the dock's form view once app/agent has one.
+namespace cn.app.direct
+
+/// What was entered for one field.
+@derive(Eq)
+pub struct Entry { form: str, key: str, picked: Vec<str> = [], text: str = "" }
+
+pub struct Forms {
+    pub entries: Vec<Entry> = []
+    pub sending: Vec<str> = []
+    pub failed: Vec<str> = []
+}
+
+pub enum FormMsg {
+    Pick { form: str, key: str, value: str }
+    Type { form: str, key: str, text: str }
+    Answer { form: str, dismiss: bool }
+    Settled { form: str, thread: Thread }
+    Failed { form: str, thread: str, conflict: bool }
+}
+
+pub struct Option_ { value: str, label: str }
+
+pub fn kind_of(field: std.json.Value) -> view str { cn.client.str_at(field, "type") ?? "" }
+pub fn key_of(field: std.json.Value) -> view str { cn.client.str_at(field, "key") ?? "" }
+
+/// The words that ask.
+pub fn question_of(field: std.json.Value) -> str {
+    for key in ["description", "title"] {
+        if cn.client.str_at(field, key) is .Some(t) && !t.trim().is_empty() { return t.trim().clone() }
+    }
+    key_of(field).to_owned()
+}
+
+pub fn options_of(field: std.json.Value) -> Vec<Option_> {
+    let out: Vec<Option_> = []
+    let .Some(list) = field.get_view("options") else { return out }
+    for i in 0..list.len() {
+        let .Some(o) = list.at_view(i) else { continue }
+        let .Some(value) = cn.client.str_at(o, "value") else { continue }
+        let label = cn.client.str_at(o, "label") ?? value
+        out.push(Option_ { value: value.to_owned(), label: (if label.trim().is_empty() { value } else { label }).to_owned() })
+    }
+    out
+}
+
+priv fn hidden(field: std.json.Value) -> bool { cn.client.bool_at(field, "hidden") ?? false }
+
+/// Whether this form can be filled here.
+pub fn answerable(fields: Vec<std.json.Value>) -> bool {
+    for f in fields {
+        let k = kind_of(f)
+        if !(k == "string" || k == "number" || k == "integer" || k == "boolean" || k == "multiselect") { return false }
+        if key_of(f).is_empty() || cn.client.len_at(f, "when") != 0 { return false }
+    }
+    true
+}
+
+pub fn Forms.entry(f: Forms, form: str, key: str) -> Option<view Entry> {
+    let .Some(i) = f.entries.find_index({ e => e.form == form && e.key == key }) else { return .None }
+    .Some(f.entries[i])
+}
+
+priv fn Forms.at(mut f: Forms, form: str, key: str) -> u64 {
+    if f.entries.find_index({ e => e.form == form && e.key == key }) is .Some(i) { return i }
+    f.entries.push(Entry { form: form.clone(), key: key.clone() })
+    f.entries.len() - 1
+}
+
+/// The default of a field, as entries.
+priv fn seed(mut e: Entry, field: std.json.Value) {
+    let .Some(d) = field.get_view("default") else { return }
+    match d.as_str() {
+        .Some(s) => if options_of(field).is_empty() { e.text = s.clone() } else { e.picked = [s.clone()] }
+        .None => if d.is_array() {
+            for i in 0..d.len() { if d.at_view(i) is .Some(x) && x.as_str_view() is .Some(s) { e.picked.push(s.to_owned()) } }
+        } else if d.as_bool() is .Some(b) {
+            e.picked = [if b { "true" } else { "false" }]
+        } else if d.is_number() {
+            e.text = d.encode()
+        }
+    }
+}
+
+/// Opens the cards still waiting and drops those settled anywhere.
+pub fn Forms.sync(mut f: Forms, thread: Thread) {
+    for m in thread.messages {
+        let .Some(card) = m.form else { continue }
+        if card.status != .Pending {
+            f.entries.retain { e => e.form != card.id }
+            f.failed.retain { x => x != card.id }
+            continue
+        }
+        for field in card.fields {
+            let key = key_of(field).to_owned()
+            if f.entries.find_index({ e => e.form == card.id && e.key == key }) is .Some(_) { continue }
+            let i = f.at(card.id, key)
+            seed(mut f.entries[i], field)
+        }
+    }
+}
+
+/// A settled form never reopens: a reading made before its answer may still show it waiting.
+pub fn keep_settled(mut thread: Thread, known: Thread) {
+    for i in 0..thread.messages.len() {
+        let .Some(card) = thread.messages[i].form else { continue }
+        if card.status != .Pending { continue }
+        for m in known.messages {
+            if m.form is .Some(old) && old.id == card.id && old.status != .Pending {
+                thread.messages[i].form = m.form.clone()
+                break
+            }
+        }
+    }
+}
+
+priv fn number(text: str, whole: bool) -> Option<std.json.Value> {
+    if whole {
+        let n: Option<i64> = try std.num.parse_i64(text)
+        return if n is .Some(n) { .Some(std.json.Value.from_i64(n)) } else { .None }
+    }
+    let n: Option<f64> = try std.num.parse_f64(text)
+    let .Some(n) = n else { return .None }
+    let v = std.json.Value.from_f64(n)
+    if v.is_null() { .None } else { .Some(v) }
+}
+
+priv fn js_text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+/// The answer the entries make, or `.None` while a required field is empty or a number isn't one.
+pub fn Forms.answer(f: Forms, form: Form) -> Option<std.json.Value> {
+    if !answerable(form.fields) { return .None }
+    let out = std.json.object()
+    for field in form.fields {
+        if hidden(field) { continue }
+        let key = key_of(field).to_owned()
+        let kind = kind_of(field)
+        let picked: Vec<str> = []
+        let typed = ""
+        if f.entry(form.id, key) is .Some(e) {
+            picked = e.picked.clone()
+            typed = e.text.trim().clone()
+        }
+        let value: Option<std.json.Value> = .None
+        if kind == "multiselect" {
+            let items = std.buf.new<std.json.Value>()
+            for p in picked { items.push(js_text(p)) }
+            if !typed.is_empty() { items.push(js_text(typed)) }
+            if items.len() > 0 { value = .Some(.List { items }) }
+        } else if kind == "boolean" {
+            if picked.len() == 1 { value = .Some(.Bool { value: picked[0] == "true" }) }
+        } else if kind == "number" || kind == "integer" {
+            if !typed.is_empty() {
+                value = number(typed, kind == "integer")
+                if value is .None { return .None }
+            }
+        } else if !typed.is_empty() {
+            value = .Some(js_text(typed))
+        } else if picked.len() == 1 {
+            value = .Some(js_text(picked[0]))
+        }
+        if value is .Some(v) {
+            out.push(key, v.clone())
+        } else if cn.client.bool_at(field, "required") ?? false {
+            return .None
+        }
+    }
+    .Some(out.finish())
+}
+
+priv fn answer_label(cx: cn.app.Cx, options: Vec<Option_>, v: std.json.Value) -> str {
+    if v.as_bool() is .Some(b) { return cx.theme.tr(if b { "rune.yes" } else { "rune.no" }).to_owned() }
+    let .Some(raw) = v.as_str() else { return v.encode() }
+    for o in options { if o.value == raw { return o.label.clone() } }
+    raw
+}
+
+/// Questions of a settled card, each followed by the chosen answers.
+pub fn answered_text(cx: cn.app.Cx, card: Form) -> Option<str> {
+    if !card.answer.is_object() { return .None }
+    let lines: Vec<str> = []
+    for field in card.fields {
+        if hidden(field) { continue }
+        lines.push(question_of(field))
+        let options = options_of(field)
+        let .Some(value) = card.answer.get_view(key_of(field)) else {
+            lines.push("  ${cx.theme.tr("interruption.noAnswer")}")
+            continue
+        }
+        if value.is_array() {
+            for i in 0..value.len() { if value.at_view(i) is .Some(x) { lines.push("  ${answer_label(cx, options, x)}") } }
+        } else {
+            lines.push("  ${answer_label(cx, options, value)}")
+        }
+    }
+    .Some(std.text.join(lines, "\n"))
+}
+
+priv fn update_form(mut s: State, move msg: FormMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Pick { form, key, value } => {
+            if busy(s, form) { return }
+            let many = pending_field(s, form, key) is .Some(k) && k == "multiselect"
+            let i = s.forms.at(form, key)
+            let had = s.forms.entries[i].picked.find_index({ p => p == value })
+            if many {
+                if had is .Some(_) { s.forms.entries[i].picked.retain { p => p != value } } else { s.forms.entries[i].picked.push(value) }
+            } else {
+                s.forms.entries[i].picked = [value]
+                // A choice replaces what was typed.
+                s.forms.entries[i].text = ""
+            }
+        }
+        .Type { form, key, text } => {
+            if busy(s, form) { return }
+            let i = s.forms.at(form, key)
+            if !text.is_empty() && pending_field(s, form, key) != .Some("multiselect") { s.forms.entries[i].picked.clear() }
+            s.forms.entries[i].text = text
+        }
+        .Answer { form, dismiss } => settle(mut s, form, dismiss, mut fx)
+        .Settled { form, thread } => {
+            s.forms.sending.retain { x => x != form }
+            apply(mut s, move thread)
+        }
+        .Failed { form, thread, conflict } => {
+            s.forms.sending.retain { x => x != form }
+            // A conflict means another device or the conversation settled it: the reread card says so.
+            if !conflict { s.forms.failed.push(form) }
+            if s.view == thread { read(mut s, mut fx) }
+            list(mut s, mut fx)
+        }
+    }
+}
+
+priv fn busy(s: State, form: str) -> bool { s.forms.sending.find_index({ x => x == form }) is .Some(_) }
+
+/// The type of a field of the form on screen.
+priv fn pending_field(s: State, form: str, key: str) -> Option<str> {
+    let .Some(i) = s.slot_at(s.view) else { return .None }
+    let .Some(t) = s.slots[i].detail else { return .None }
+    for m in t.messages {
+        let .Some(card) = m.form else { continue }
+        if card.id != form { continue }
+        for f in card.fields { if key_of(f) == key { return .Some(kind_of(f).to_owned()) } }
+    }
+    .None
+}
+
+priv fn settle(mut s: State, move form: str, dismiss: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.slot_at(s.view) else { return }
+    if s.slots[i].stale || busy(s, form) { return }
+    let .Some(t) = s.slots[i].detail else { return }
+    let card: Option<Form> = .None
+    for m in t.messages { if m.form is .Some(c) && c.id == form && c.status == .Pending { card = .Some(c.clone()) } }
+    let .Some(card) = card else { return }
+    let answer: Option<std.json.Value> = .None
+    if !dismiss {
+        answer = s.forms.answer(card)
+        if answer is .None { return }
+    }
+    s.forms.failed.retain { x => x != form }
+    s.forms.sending.push(form.clone())
+    fx.run(.Settle { thread: s.view.clone(), form, answer })
+}

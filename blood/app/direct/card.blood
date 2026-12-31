@@ -1,0 +1,119 @@
+/// One message of a thread: its text or question form, its choices, delivery and retry.
+namespace cn.app.direct
+
+/// The text a card shows: an answered question's answers, else the message.
+pub fn shown(m: Message) -> str { m.text.clone() }
+
+priv fn card(s: State, cx: cn.app.Cx, x: Slot, m: Message, author: str, asks: bool, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let mine = m.from_user
+    let fill = if mine { cn.theme.over(c.surface_canvas, c.message_user_bg.with_alpha(0.5)) } else { c.surface_canvas }
+    let back = v.style(ui.Style { bg: .Some(fill), pad: ui.Insets.xy(12.0, 8.0) })
+    let name = v.style(ink(cx, .SmallMedium, if mine { c.message_user_border } else { c.message_assistant_border }))
+    let small = v.style(ink(cx, .Small, c.text_muted))
+    let body = v.style(ink(cx, .Body, c.text_primary))
+    v.col(m.id, ui.Box { gap: 6.0, style: back }) { mut v =>
+        v.row("meta", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text("author", if mine { cx.theme.tr("messageItem.speaker.you").to_owned() } else { author.clone() }, name)
+            if !mine {
+                let badge = if m.form is .Some(f) && f.status != .Pending {
+                    if f.status == .Answered { "interruption.answered" } else { "interruption.noAnswer" }
+                } else if m.kind == .Question {
+                    "direct.badge.question"
+                } else if m.kind == .Decision {
+                    "direct.badge.decision"
+                } else {
+                    ""
+                }
+                if !badge.is_empty() { pill(cx, "kind", cx.theme.tr(badge), c.badge_neutral, c.text_secondary, mut v) }
+            }
+            if m.source is .Some(source) {
+                let kind = if source.kind == "mission-run" { cx.theme.tr("direct.source.missionRun").to_owned() } else { source.kind.clone() }
+                v.text("source", "$kind · ${head_chars(source.id, 12)}", small)
+            }
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.text("time", clock(cx, m.created), small)
+            if !m.text.is_empty() { sign(cx, "copy", "⧉", cx.theme.tr("messageItem.actions.copy"), .Copy { message: m.id.clone() }, mut v) }
+        }
+        if m.form is .Some(f) && f.status == .Pending {
+            question_form(s, cx, x, f, mut v)
+        } else if m.form is .Some(f) && answered_text(cx, f) is .Some(answered) {
+            v.text("text", answered, body)
+        } else if !m.text.is_empty() {
+            v.text("text", m.text, body)
+        }
+        for i in 0..m.files.len() { v.item_styled(i, "📎 ${m.files[i].name}", small) }
+        if asks && !mine && !m.choices.is_empty() {
+            v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
+                for choice in m.choices {
+                    button(mut v, cx, choice.id, choice.label, false, .Choose { message: m.id.clone(), choice: choice.id.clone() })
+                }
+            }
+        }
+        if m.failed() {
+            v.row("delivery", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.text("failed", cx.theme.tr("direct.delivery.failed"), v.style(ink(cx, .Small, c.error)))
+                // A retry carries the files again, which the server does not keep.
+                if mine && m.files.is_empty() { button(mut v, cx, "retry", cx.theme.tr("direct.retry"), false, .Retry { message: m.id.clone() }) }
+            }
+        }
+    }
+}
+
+priv fn head_chars(text: str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for ch in text.chars() {
+        if k == n { break }
+        out.push_char(ch)
+        k += 1
+    }
+    out
+}
+
+priv fn question_form(s: State, cx: cn.app.Cx, x: Slot, f: Form, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let asked = v.style(ink(cx, .BodyMedium, c.text_primary))
+    let small = v.style(ink(cx, .Small, c.text_muted))
+    if !answerable(f.fields) {
+        v.text("title", f.title, asked)
+        button(mut v, cx, "elsewhere", cx.theme.tr("direct.openConversation"), false, .Conversation)
+        return
+    }
+    let sending = s.forms.sending.find_index({ id => id == f.id }) is .Some(_)
+    for field in f.fields {
+        if cn.client.bool_at(field, "hidden") ?? false { continue }
+        let key = key_of(field)
+        let kind = kind_of(field)
+        let entry = s.forms.entry(f.id, key)
+        v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+            v.text("question", question_of(field), asked)
+            let options = options_of(field)
+            if kind == "boolean" {
+                options = [Option_ { value: "true", label: cx.theme.tr("rune.yes").to_owned() }, Option_ { value: "false", label: cx.theme.tr("rune.no").to_owned() }]
+            }
+            for o in options {
+                let on = entry is .Some(e) && e.picked.find_index({ p => p == o.value }) is .Some(_)
+                let mark = if on { "● " } else { "○ " }
+                button(mut v, cx, o.value, "$mark${o.label}", on, .Form { msg: .Pick { form: f.id.clone(), key: key.to_owned(), value: o.value.clone() } })
+                v.describe_radio(on)
+            }
+            if kind == "number" || kind == "integer" || (kind != "boolean" && (options.is_empty() || (cn.client.bool_at(field, "custom") ?? false))) {
+                let form = f.id.clone()
+                let name = key.to_owned()
+                let value = if entry is .Some(e) { e.text.clone() } else { "" }
+                v.field("own", question_of(field), value, ui.FieldSpec { h: .Fixed(cx.theme.target(cn.theme.CONTROL_H)) }, { move text => .Form { msg: .Type { form: form.clone(), key: name.clone(), text: text.clone() } } })
+            }
+        }
+    }
+    if s.forms.failed.find_index({ id => id == f.id }) is .Some(_) { v.text("error", cx.theme.tr("direct.error.send"), v.style(ink(cx, .Small, c.error))) }
+    if sending { v.text("sending", cx.theme.tr("formRequest.submitting"), small) }
+    if !sending && !x.stale {
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            button(mut v, cx, "cancel", cx.theme.tr("formRequest.cancel"), false, .Form { msg: .Answer { form: f.id.clone(), dismiss: true } })
+            if s.forms.answer(f) is .Some(_) {
+                button(mut v, cx, "submit", cx.theme.tr("formRequest.submit"), true, .Form { msg: .Answer { form: f.id.clone(), dismiss: false } })
+            }
+        }
+    }
+}

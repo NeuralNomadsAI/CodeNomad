@@ -1,0 +1,256 @@
+/// `/api/direct/*` as the app reads and writes it.
+/// ponytail: the requests live here because cn.client has no `direct` module; move them there when it does.
+namespace cn.app.direct
+
+const ROOT: str = "api/direct/threads"
+const MAX_BYTES: u64 = 4_194_304
+
+@derive(Copy, Eq, Show)
+pub enum Delivery { Pending, Delivered, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Info, Update, Question, Decision, Reply }
+
+@derive(Eq)
+pub struct Choice { id: str, label: str }
+
+@derive(Eq)
+pub struct Source { kind: str, id: str, version: Option<str> = .None }
+
+@derive(Copy, Eq, Show)
+pub enum FormStatus { Pending, Answered, Cancelled }
+
+/// A native question form, answered under its own ID.
+@derive(Eq)
+pub struct Form {
+    id: str
+    title: str
+    fields: Vec<std.json.Value>
+    status: FormStatus
+    answer: std.json.Value = .Null
+}
+
+@derive(Eq)
+pub struct File { name: str, mime: str, size: u64 }
+
+@derive(Eq)
+pub struct Message {
+    id: str
+    thread: str = ""
+    from_user: bool = false
+    kind: Kind = .Info
+    text: str = ""
+    files: Vec<File> = []
+    choices: Vec<Choice> = []
+    in_reply_to: Option<str> = .None
+    choice_id: Option<str> = .None
+    source: Option<Source> = .None
+    client_id: Option<str> = .None
+    created: u64 = 0
+    delivery: Option<Delivery> = .None
+    form: Option<Form> = .None
+}
+
+/// The text, or the file names of a reply made of files alone.
+pub fn Message.readable(m: Message) -> str {
+    if !m.text.is_empty() { return m.text.clone() }
+    std.text.join([f.name.clone() for f in m.files], ", ")
+}
+
+pub fn Message.failed(m: Message) -> bool { m.delivery == .Some(.Failed) }
+
+@derive(Eq)
+pub struct Target { session: str, directory: str }
+
+/// One thread. A list gives its last message alone, a detail read all of them.
+@derive(Eq)
+pub struct Thread {
+    id: str
+    target: Target = Target { session: "", directory: "" }
+    title: str = ""
+    label: str = ""
+    unread: u64 = 0
+    needs_reply: bool = false
+    last_read: Option<str> = .None
+    updated: u64 = 0
+    messages: Vec<Message> = []
+}
+
+pub struct Reply {
+    client_id: str
+    text: str
+    in_reply_to: Option<str> = .None
+    choice_id: Option<str> = .None
+    source: Option<Source> = .None
+    /// The answer will be read aloud. A query, which older servers ignore.
+    spoken: bool = false
+}
+
+pub fn valid_thread_id(id: str) -> bool { id.starts_with("dth_") && valid_token(id[4..], 60) }
+
+priv fn valid_token(id: str, max: u64) -> bool {
+    if id.is_empty() || id.len() > max { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+priv fn text(v: std.json.Value, key: str) -> str { (cn.client.str_at(v, key) ?? "").to_owned() }
+
+priv fn maybe(v: std.json.Value, key: str) -> Option<str> {
+    if cn.client.str_at(v, key) is .Some(s) { .Some(s.to_owned()) } else { .None }
+}
+
+priv fn each(v: std.json.Value, key: str, f: |std.json.Value| -> ()) {
+    let .Some(list) = v.get_view(key) else { return }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(x) { f(x) }
+    }
+}
+
+pub fn message_from(v: std.json.Value) -> Message {
+    let m = Message {
+        id: text(v, "id")
+        thread: text(v, "threadId")
+        from_user: cn.client.is_at(v, "sender", "user")
+        kind: match cn.client.str_at(v, "kind") ?? "" {
+            "question" => .Question
+            "decision" => .Decision
+            "update" => .Update
+            "reply" => .Reply
+            _ => .Info
+        }
+        text: text(v, "text")
+        in_reply_to: maybe(v, "inReplyTo")
+        choice_id: maybe(v, "choiceId")
+        client_id: maybe(v, "clientMessageId")
+        created: cn.client.u64_at(v, "createdAt") ?? 0
+        delivery: match cn.client.str_at(v, "delivery.status") ?? "" {
+            "pending" => .Some(.Pending)
+            "delivered" => .Some(.Delivered)
+            "failed" => .Some(.Failed)
+            _ => .None
+        }
+    }
+    each(v, "files") { f => m.files.push(File { name: text(f, "name"), mime: text(f, "mime"), size: cn.client.u64_at(f, "size") ?? 0 }) }
+    each(v, "choices") { c => m.choices.push(Choice { id: text(c, "id"), label: text(c, "label") }) }
+    if v.get_view("sourceRef") is .Some(s) && s.is_object() {
+        m.source = .Some(Source { kind: text(s, "kind"), id: text(s, "id"), version: maybe(s, "version") })
+    }
+    if v.get_view("form") is .Some(f) && f.is_object() {
+        let form = Form {
+            id: text(f, "id")
+            title: text(f, "title")
+            fields: []
+            status: match cn.client.str_at(f, "status") ?? "" {
+                "answered" => .Answered
+                "cancelled" => .Cancelled
+                _ => .Pending
+            }
+            answer: if f.get_view("answer") is .Some(a) { a.to_owned() } else { .Null }
+        }
+        each(f, "fields") { x => form.fields.push(x.clone()) }
+        m.form = .Some(form)
+    }
+    m
+}
+
+/// A summary of the list, or a whole thread.
+pub fn thread_from(v: std.json.Value) -> Thread fails { cn.client.Error } {
+    let id = text(v, "id")
+    if !valid_thread_id(id) { fail cn.client.invalid("invalid Direct thread") }
+    let t = Thread {
+        id
+        target: Target { session: text(v, "target.sessionId"), directory: text(v, "target.directory") }
+        title: text(v, "title")
+        label: text(v, "label")
+        unread: cn.client.u64_at(v, "unreadCount") ?? 0
+        needs_reply: cn.client.bool_at(v, "needsReply") ?? false
+        last_read: maybe(v, "lastReadMessageId")
+        updated: cn.client.u64_at(v, "updatedAt") ?? 0
+    }
+    if cn.client.at(v, "target.sessionId") is .Some(_) {
+        t.target = Target { session: (cn.client.str_at(v, "target.sessionId") ?? "").to_owned(), directory: (cn.client.str_at(v, "target.directory") ?? "").to_owned() }
+    }
+    if v.get_view("lastMessage") is .Some(m) && m.is_object() { t.messages.push(message_from(m)) }
+    each(v, "messages") { m => t.messages.push(message_from(m)) }
+    t
+}
+
+priv fn js(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+pub fn reply_body(r: Reply) -> str {
+    let o = std.json.object()
+    o.push("clientMessageId", js(r.client_id))
+    o.push("text", js(r.text))
+    if r.in_reply_to is .Some(x) { o.push("inReplyTo", js(x)) }
+    if r.choice_id is .Some(x) { o.push("choiceId", js(x)) }
+    if r.source is .Some(s) {
+        let src = std.json.object()
+        src.push("kind", js(s.kind))
+        src.push("id", js(s.id))
+        if s.version is .Some(x) { src.push("version", js(x)) }
+        o.push("sourceRef", src.finish())
+    }
+    o.finish().encode()
+}
+
+priv fn call(b: cn.client.Backend, move r: cn.client.Request) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    cn.client.ask_json(b, r.max(MAX_BYTES))?
+}
+
+priv fn route(id: str, rest: str) -> str fails { cn.client.Error } {
+    if !valid_thread_id(id) { fail cn.client.invalid("invalid Direct thread") }
+    "$ROOT/$id$rest"
+}
+
+priv fn one(v: std.json.Value) -> Thread fails { cn.client.Error } {
+    let .Some(t) = v.get_view("thread") else { fail cn.client.invalid("invalid Direct answer") }
+    thread_from(t)?
+}
+
+pub fn list_threads(b: cn.client.Backend) -> Vec<Thread> needs { cn.client.Api } fails { cn.client.Error } {
+    let v = call(b, cn.client.get(ROOT))?
+    let .Some(list) = v.get_view("threads") else { fail cn.client.invalid("invalid Direct inventory") }
+    let out: Vec<Thread> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(x) { out.push(thread_from(x)?) }
+    }
+    out
+}
+
+pub fn get_thread(b: cn.client.Backend, id: str) -> Thread needs { cn.client.Api } fails { cn.client.Error } {
+    one(call(b, cn.client.get(route(id, "")?))?)?
+}
+
+/// The thread after the reply, and the recorded message.
+pub fn send_reply(b: cn.client.Backend, id: str, r: Reply) -> (Thread, Message) needs { cn.client.Api } fails { cn.client.Error } {
+    let path = route(id, "/replies")?
+    let req = cn.client.post(path).json(reply_body(r))
+    if r.spoken { req = req.query("spoken", "true") }
+    let v = call(b, req)?
+    let .Some(m) = v.get_view("message") else { fail cn.client.invalid("invalid Direct answer") }
+    (one(v)?, message_from(m))
+}
+
+/// Answers a question form, or dismisses it without an answer.
+pub fn settle_form(b: cn.client.Backend, id: str, form: str, answer: Option<std.json.Value>) -> Thread needs { cn.client.Api } fails { cn.client.Error } {
+    if !valid_token(form, 120) { fail cn.client.invalid("invalid form") }
+    let path = route(id, "/forms/$form")?
+    let r = if answer is .Some(a) {
+        let o = std.json.object()
+        o.push("answer", a.clone())
+        cn.client.post("$path/reply").json(o.finish().encode())
+    } else {
+        cn.client.delete(path)
+    }
+    one(call(b, r)?)?
+}
+
+pub fn mark_read(b: cn.client.Backend, id: str, message: str) -> Thread needs { cn.client.Api } fails { cn.client.Error } {
+    let o = std.json.object()
+    o.push("messageId", js(message))
+    one(call(b, cn.client.post(route(id, "/read")?).json(o.finish().encode()))?)?
+}

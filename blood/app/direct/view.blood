@@ -1,0 +1,270 @@
+/// The title bar's button and the channel's own window: the inbox and one thread.
+namespace cn.app.direct
+
+/// The window Direct opens in; project windows are numbered from 1.
+pub const WINDOW: u64 = 18446744073709551615
+
+/// Where the window draws this area, for the ids of its nodes.
+pub fn root_id() -> ui.Id { ui.key("direct-window").child("direct") }
+pub fn back_id() -> ui.Id { root_id().child("head").child("back") }
+pub fn field_id() -> ui.Id { root_id().child("foot").child("line").child("reply") }
+
+priv fn ink(cx: cn.app.Cx, role: cn.theme.Role, color: ui.Color) -> ui.Style {
+    ui.Style { font: cn.theme.font(role), color: .Some(color) }
+}
+
+priv fn button<M>(mut v: ui.View<M>, cx: cn.app.Cx, key: str, label: str, on: bool, move msg: M) {
+    let c = cx.theme.c
+    let st = ui.Style {
+        font: cn.theme.font(.Button)
+        pad: ui.Insets.xy(8.0, 0.0)
+        color: .Some(if on { c.tab_active_text } else { c.text_secondary })
+        hover_bg: .Some(c.surface_hover)
+        bg: .Some(if on { c.surface_secondary } else { ui.Color.clear() })
+        border_w: 1.0
+        border: .Some(c.border_base)
+    }
+    cn.app.press(mut v, key, label, .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), st, move msg)
+}
+
+/// A button showing a sign, named for a screen reader.
+priv fn sign(cx: cn.app.Cx, key: str, glyph: str, name: str, move msg: Msg, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let side = cx.theme.target(cn.theme.ICON_BUTTON)
+    let st = ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_muted), hover_color: .Some(c.text_primary), hover_bg: .Some(c.surface_hover) }
+    cn.app.press(mut v, key, glyph, .Fixed(side), .Fixed(side), st, move msg)
+    v.describe_click_label(name)
+}
+
+priv fn pill(cx: cn.app.Cx, key: str, text: view str, fill: ui.Color, color: ui.Color, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(color), bg: .Some(fill), pad: ui.Insets.xy(6.0, 0.0), radius: cn.theme.CHIP_RADIUS })
+    v.text(key, text, st)
+}
+
+priv fn line(cx: cn.app.Cx, key: str, mut v: ui.View<Msg>) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(cx.theme.c.border_base) }) })
+}
+
+/// The title bar's button, with the number of unread messages.
+pub fn trigger(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let st = ui.Style {
+        font: cn.theme.font(.Button)
+        pad: ui.Insets.xy(8.0, 0.0)
+        color: .Some(if s.open { c.text_primary } else { c.text_muted })
+        hover_color: .Some(c.text_primary)
+        hover_bg: .Some(c.surface_hover)
+    }
+    let n = s.unread()
+    cn.app.press(mut v, "open", cx.theme.tr("direct.title"), .Hug, .Fixed(cx.theme.target(cn.theme.CONTROL_H)), st, .Toggle)
+    if n > 0 {
+        v.describe_click_label("${cx.theme.tr("direct.title")}, ${cx.theme.count("direct.unread", n)}")
+        pill(cx, "unread", "$n", c.accent, c.text_on_accent, mut v)
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let page = v.style(ui.Style { bg: .Some(c.surface_canvas) })
+    v.col("panel", ui.Box { h: .Fill, style: page }) { mut v =>
+        if s.view.is_empty() { inbox(s, cx, mut v) } else { thread(s, cx, mut v) }
+    }
+}
+
+priv fn head(cx: cn.app.Cx, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let bar = v.style(ui.Style { bg: .Some(cx.theme.c.surface_chrome), pad: ui.Insets.xy(8.0, 0.0) })
+    v.row("head", ui.Box { h: .Fixed(cx.theme.target(cn.theme.CHROME_H)), align: .Center, gap: 8.0, style: bar }) { mut v => body(mut v) }
+    line(cx, "head-line", mut v)
+}
+
+priv fn status(cx: cn.app.Cx, message: str, again: bool, mut v: ui.View<Msg>) {
+    let st = v.style(ink(cx, .Label, cx.theme.c.text_muted))
+    v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.text("text", cx.theme.tr(message), st)
+        if again { button(mut v, cx, "retry", cx.theme.tr("direct.retry"), false, .Reload) }
+    }
+}
+
+priv fn folder(directory: str) -> view str {
+    let end = directory.len()
+    while end > 0 && (directory.byte(end - 1) == '/' || directory.byte(end - 1) == '\\') { end -= 1 }
+    let start = end
+    while start > 0 && directory.byte(start - 1) != '/' && directory.byte(start - 1) != '\\' { start -= 1 }
+    directory[start..end]
+}
+
+/// Every word of the search is in the title, the agent, the folder or the last message.
+pub fn matches(t: Thread, query: str) -> bool {
+    let hay = [
+        std.text.lower(t.title), std.text.lower(t.label), std.text.lower(folder(t.target.directory))
+        std.text.lower(if t.messages.is_empty() { "" } else { t.messages[t.messages.len() - 1].readable() })
+    ]
+    for word in std.text.split_views(std.text.lower(query), " ") {
+        if !word.is_empty() && !hay[0].contains(word) && !hay[1].contains(word) && !hay[2].contains(word) && !hay[3].contains(word) { return false }
+    }
+    true
+}
+
+pub fn title_of(t: Thread, cx: cn.app.Cx) -> str {
+    let title = t.title.trim()
+    if !title.is_empty() { return title.clone() }
+    let label = t.label.trim()
+    if !label.is_empty() { return label.clone() }
+    cx.theme.tr("direct.title").to_owned()
+}
+
+priv fn one_line(text: str) -> str { std.text.join([w.to_owned() for w in std.text.split_views(text, "\n") if !w.trim().is_empty()], " ") }
+
+/// The local time of day of a message or thread.
+pub fn clock(cx: cn.app.Cx, epoch_ms: u64) -> str {
+    let day: i64 = 86400
+    let at = ((epoch_ms / 1000).to_i64() + cx.utc_offset) % day
+    let secs = (if at < 0 { at + day } else { at }).to_u64()
+    "${two(secs / 3600)}:${two(secs / 60 % 60)}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn inbox(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    head(cx, mut v) { mut v =>
+        let title = v.style(ink(cx, .Button, c.text_primary))
+        v.text_box("title", cx.theme.tr("direct.title"), .Fill, .Hug, title)
+        sign(cx, "close", "✕", cx.theme.tr("direct.close"), .Close, mut v)
+    }
+    let waiting: u64 = 0
+    for t in s.threads { if t.needs_reply { waiting += 1 } }
+    v.row("filters", ui.Box { gap: 4.0, pad: ui.Insets.all(8.0), align: .Center }) { mut v =>
+        button(mut v, cx, "all", cx.theme.tr("direct.filter.all"), !s.needs_only, .Filter { needs_only: false })
+        let label = if waiting > 0 { cx.theme.fill("direct.filter.needsReplyCount", [("count", "$waiting")]) } else { cx.theme.tr("direct.filter.needsReply").to_owned() }
+        button(mut v, cx, "needs", label, s.needs_only, .Filter { needs_only: true })
+    }
+    if !s.threads.is_empty() || !s.query.is_empty() {
+        v.row("search", ui.Box { gap: 4.0, pad: ui.Insets.xy(8.0, 4.0), align: .Center }) { mut v =>
+            v.field("query", cx.theme.tr("direct.search.label"), s.query, ui.FieldSpec { h: .Fixed(cx.theme.target(cn.theme.CONTROL_H)) }, { move text => .Search { text: text.clone() } })
+            if !s.query.is_empty() { sign(cx, "clear", "✕", cx.theme.tr("sessionList.status.clear"), .Search { text: "" }, mut v) }
+        }
+    }
+    line(cx, "tools-line", mut v)
+    let shown: Vec<u64> = []
+    for i in 0..s.threads.len() {
+        if (!s.needs_only || s.threads[i].needs_reply) && matches(s.threads[i], s.query) { shown.push(i) }
+    }
+    v.key(.Escape, ui.Mods {}, if s.query.is_empty() { .Close } else { .Search { text: "" } })
+    if shown.is_empty() {
+        if !s.loaded && !s.list_failed { status(cx, "direct.loading", false, mut v) } else if s.list_failed {
+            status(cx, "direct.error.load", true, mut v)
+        } else if !s.query.trim().is_empty() && !s.threads.is_empty() {
+            status(cx, "direct.empty.search", false, mut v)
+        } else {
+            status(cx, if s.needs_only { "direct.empty.needsReply" } else { "direct.empty" }, false, mut v)
+        }
+        return
+    }
+    v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
+        for i in shown {
+            let t: view Thread = s.threads[i]
+            row(t, cx, mut v)
+            line(cx, "under-${t.id}", mut v)
+        }
+    }
+}
+
+priv fn row(t: Thread, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let back = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), hover_bg: .Some(c.surface_hover) })
+    let title = v.style(ink(cx, .BodyMedium, c.text_primary))
+    let small = v.style(ink(cx, .Small, c.text_muted))
+    let preview = v.style(ink(cx, .Label, c.text_secondary))
+    v.col(t.id, ui.Box { gap: 2.0, style: back }) { mut v =>
+        v.on_click(.Open { id: t.id.clone() })
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("title", title_of(t, cx), .Fill, .Hug, title)
+            v.text("time", clock(cx, t.updated), small)
+        }
+        let label = t.label.trim()
+        if !label.is_empty() && label != t.title.trim() { v.text("agent", label, small) }
+        v.row("bottom", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let words = if t.messages.is_empty() { "" } else { one_line(t.messages[t.messages.len() - 1].readable()) }
+            v.col("words", ui.Box { max_h: 18.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("preview", words, preview) }
+            if t.needs_reply { pill(cx, "needs", cx.theme.tr("direct.badge.needsReply"), c.warning_bg, c.warning, mut v) }
+            if t.unread > 0 {
+                pill(cx, "unread", "${t.unread}", c.accent, c.text_on_accent, mut v)
+                v.describe_label(cx.theme.count("direct.unread", t.unread))
+            }
+        }
+    }
+}
+
+priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let slot = s.slot_at(s.view)
+    let meta: Option<Thread> = .None
+    if slot is .Some(i) && s.slots[i].detail is .Some(d) { meta = .Some(Thread { id: d.id.clone(), title: d.title.clone(), label: d.label.clone() }) }
+    if meta is .None && s.threads.find_index({ t => t.id == s.view }) is .Some(k) {
+        meta = .Some(Thread { id: s.view.clone(), title: s.threads[k].title.clone(), label: s.threads[k].label.clone() })
+    }
+    let other: u64 = 0
+    for t in s.threads { if t.id != s.view { other += t.unread } }
+    head(cx, mut v) { mut v =>
+        sign(cx, "back", if cx.theme.rtl() { "→" } else { "←" }, cx.theme.tr("direct.back"), .Back, mut v)
+        if other > 0 {
+            pill(cx, "others", "$other", c.accent, c.text_on_accent, mut v)
+            v.describe_label(cx.theme.count("direct.unread", other))
+        }
+        let title = v.style(ink(cx, .Button, c.text_primary))
+        let agent = v.style(ink(cx, .Small, c.message_assistant_border))
+        v.col("name", ui.Box {}) { mut v =>
+            if meta is .Some(m) {
+                v.text("title", title_of(m, cx), title)
+                let label = m.label.trim()
+                if !label.is_empty() && !m.title.trim().is_empty() && label != m.title.trim() { v.text("agent", label, agent) }
+            } else {
+                v.text("title", cx.theme.tr("direct.title"), title)
+            }
+        }
+        if target_of(s, s.view) is .Some(_) { sign(cx, "conversation", "↗", cx.theme.tr("direct.openConversation"), .Conversation, mut v) }
+        sign(cx, "close", "✕", cx.theme.tr("direct.close"), .Close, mut v)
+    }
+    v.key(.Escape, ui.Mods {}, .Back)
+    let .Some(i) = slot else { return status(cx, "direct.loading", false, mut v) }
+    let x: view Slot = s.slots[i]
+    if x.detail is .Some(d) {
+        if d.messages.is_empty() { status(cx, "direct.empty", false, mut v) } else {
+            let author = if !d.label.trim().is_empty() { d.label.trim().clone() } else if !d.title.trim().is_empty() { d.title.trim().clone() } else { cx.theme.tr("missions.control.execution.agent").to_owned() }
+            let ask = asking(d)
+            v.scroll("messages", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                for k in 0..d.messages.len() {
+                    card(s, cx, x, d.messages[k], author, ask == .Some(k), mut v)
+                    line(cx, "under-${d.messages[k].id}", mut v)
+                }
+            }
+        }
+    } else {
+        status(cx, if x.read_failed { "direct.error.load" } else { "direct.loading" }, x.read_failed, mut v)
+    }
+    foot(s, cx, x, mut v)
+}
+
+priv fn foot(_s: State, cx: cn.app.Cx, x: Slot, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let back = v.style(ui.Style { bg: .Some(c.surface_secondary) })
+    line(cx, "foot-line", mut v)
+    v.col("foot", ui.Box { style: back }) { mut v =>
+        if x.send_failed { v.text("failed", cx.theme.tr("direct.error.send"), v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error), pad: ui.Insets.xy(8.0, 4.0) })) }
+        v.row("line", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.field("reply", cx.theme.tr("direct.reply.placeholder"), x.draft, ui.FieldSpec { h: .Fixed(cx.theme.target(cn.theme.SELECTOR_H)) }, { move text => .Draft { text: text.clone() } })
+            v.key(.Enter, ui.Mods {}, .Send)
+            let ready = x.sending is .None && !x.draft.trim().is_empty()
+            let st = ui.Style {
+                font: cn.theme.font(.Button)
+                pad: ui.Insets.xy(12.0, 0.0)
+                bg: .Some(c.accent)
+                hover_bg: .Some(c.accent_hover)
+                color: .Some(c.text_on_accent)
+                opacity: if ready { 1.0 } else { cn.theme.DISABLED_OPACITY }
+            }
+            cn.app.press(mut v, "send", cx.theme.tr("direct.reply.send"), .Hug, .Fixed(cx.theme.target(cn.theme.SELECTOR_H)), st, .Send)
+        }
+    }
+}

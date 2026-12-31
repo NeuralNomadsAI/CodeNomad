@@ -24,6 +24,7 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
+    a.cx.utc_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) catch { _ => 0 }
     let first = true
     while r.next(
         mut a,
@@ -36,6 +37,13 @@ priv fn window(bus: cn.app.Bus) -> u8 needs { ui.WindowHost, std.sys.Env, std.sy
                     theme: a.cx.theme.mode()
                 })
                 sh.on_close(.CloseWindow { win: w.id })
+            }
+            if a.own.direct.open {
+                sh.window_with(cn.app.direct.WINDOW, a.cx.theme.tr("direct.title"), ui.app.WindowSpec {
+                    kind: .Standard { initial_size: ui.Size { w: 440.0, h: 620.0 }, min: .Some(ui.Size { w: 320.0, h: 400.0 }) }
+                    theme: a.cx.theme.mode()
+                })
+                sh.on_close(.In { tab: 0, msg: .Direct { msg: .Close } })
             }
         },
         { id, a, mut v => cn.app.draw(id, a, mut v) },
