@@ -1,0 +1,263 @@
+/// Which file is a daemon's database (`database-path.ts`), its identity, and what is remembered of it
+/// for as long as that daemon runs.
+namespace cn.server.sessions.history
+
+/// One running OpenCode.
+@derive(Eq)
+pub struct Daemon { pub url: str, pub pid: u64, pub version: str, pub generation: u64 }
+
+/// The database channel of a version: only a strict `major.minor.patch` has one.
+pub fn channel_of(version: str) -> Option<str> {
+    let whole = trimmed(version)
+    let from: u64 = if whole.starts_with("v") { 1 } else { 0 }
+    let v = whole[from..whole.find("+") ?? whole.len()].clone()
+    let dash = v.find("-") ?? v.len()
+    let count: u64 = 0
+    let numbers = v[..dash].clone()
+    for part in numbers.split(".") {
+        if part.is_empty() || !std.bytes.of_str(part).all({ b => std.text.is_ascii_digit(b) }) { return .None }
+        count += 1
+    }
+    if count != 3 { return .None }
+    if dash == v.len() { return .Some("latest") }
+    let end = dash + 1
+    while end < v.len() && v.byte(end) != '.' && v.byte(end) != '-' { end += 1 }
+    let label = v[dash + 1..end].clone()
+    let plain = std.bytes.of_str(label).all({ b => std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '_' })
+    if label.is_empty() || !plain { .None } else { .Some(label) }
+}
+
+/// A set and non-empty variable; names ignore case on Windows.
+priv fn env_at(env: Vec<(str, str)>, name: str, windows: bool) -> Option<str> {
+    let found: Option<str> = .None
+    for (key, value) in env {
+        if key == name || (windows && std.text.ascii_lower_str(key) == std.text.ascii_lower_str(name)) { found = .Some(value.clone()) }
+    }
+    if found == .Some("") { .None } else { found }
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() { if c < 32 || (c >= 127 && c < 160) { return true } }
+    false
+}
+
+/// Whether `path` is absolute on this machine's own disks: no share, WSL or device path.
+pub fn is_local_path(path: str, windows: bool) -> bool {
+    if path.is_empty() || has_control(path) { return false }
+    if !windows { return path.starts_with("/") && !path.starts_with("//") && !path.starts_with("/\\") && !path.starts_with("\\") }
+    path.len() >= 3 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && (path.byte(2) == '\\' || path.byte(2) == '/')
+}
+
+priv fn under(windows: bool, base: str, names: [str]) -> str {
+    let out = base.clone()
+    for name in names { out = std.path.join_in(if windows { .Windows } else { .Posix }, out, name) }
+    out
+}
+
+priv fn parent_of(path: str) -> Option<str> { try { .Some(std.path.parent_in(std.path.host_flavor(), path)?) } catch { _ => .None } }
+
+priv fn home_of(env: Vec<(str, str)>, windows: bool) -> Option<str> {
+    let home = env_at(env, "HOME", windows)
+    if windows {
+        if env_at(env, "USERPROFILE", true) is .Some(profile) { home = .Some(profile) }
+        else if env_at(env, "HOMEDRIVE", true) is .Some(drive) && env_at(env, "HOMEPATH", true) is .Some(path) { home = .Some("$drive$path") }
+    }
+    let home = home ?? return .None
+    if is_local_path(home, windows) { .Some(home) } else { .None }
+}
+
+/// OpenCode's folder under `variable`, or under `usual` of the home folder. A variable that names
+/// no local folder is refused, never replaced.
+priv fn opencode_dir(env: Vec<(str, str)>, variable: str, usual: [str], windows: bool) -> Option<str> {
+    if env_at(env, variable, windows) is .Some(base) {
+        return if is_local_path(base, windows) { .Some(under(windows, base, ["opencode"])) } else { .None }
+    }
+    .Some(under(windows, under(windows, home_of(env, windows) ?? return .None, usual), ["opencode"]))
+}
+
+priv fn data_dir(env: Vec<(str, str)>, windows: bool) -> Option<str> { opencode_dir(env, "XDG_DATA_HOME", [".local", "share"], windows) }
+
+/// Where OpenCode keeps the packages it installs.
+pub fn cache_dir(env: Vec<(str, str)>, windows: bool) -> Option<str> { opencode_dir(env, "XDG_CACHE_HOME", [".cache"], windows) }
+
+/// Where the daemon started with `env` puts its database. A path that is rooted without being local
+/// is refused, never joined to the data folder.
+pub fn database_path(env: Vec<(str, str)>, channel: str, windows: bool) -> Option<str> {
+    if env_at(env, "OPENCODE_DB", windows) is .Some(named) {
+        if is_local_path(named, windows) { return .Some(named) }
+        let rooted = named.starts_with("/") || named.starts_with("\\")
+            || (named.len() > 1 && std.text.is_ascii_alpha(named.byte(0)) && named.byte(1) == ':')
+        if named == ":memory:" || rooted || has_control(named) { return .None }
+        return .Some(under(windows, data_dir(env, windows) ?? return .None, [named]))
+    }
+    let data = data_dir(env, windows) ?? return .None
+    let single = env_at(env, "OPENCODE_DISABLE_CHANNEL_DB", windows)
+    if ["latest", "beta", "prod"].any({ c => c == channel }) || single == .Some("1") || single == .Some("true") {
+        return .Some(under(windows, data, ["opencode.db"]))
+    }
+    let name = ""
+    for c in channel.chars() {
+        let kept = c < 128 && (std.text.is_ascii_alpha(c.to_u8()) || std.text.is_ascii_digit(c.to_u8()) || c == '.' || c == '_' || c == '-')
+        if kept { name.push_char(std.text.Char(c)) } else { name.push("-") }
+    }
+    .Some(under(windows, data, ["opencode-$name.db"]))
+}
+
+/// The folder of the blobs of the database at `path`, which `OPENCODE_DB` doesn't move. It may be
+/// missing or a link, as long as it stays on a local disk.
+pub fn blobs_dir(env: Vec<(str, str)>, path: str) -> Option<str> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let windows = std.os.windows()
+    let base = if env_at(env, "OPENCODE_DB", windows) is .Some(_) { data_dir(env, windows) ?? return .None } else { parent_of(path) ?? return .None }
+    let dir = under(windows, base, ["blobs"])
+    if !is_local_path(dir, windows) { return .None }
+    let at = dir.clone()
+    loop {
+        match (try cn.server.fs_util.canonicalize(at)) {
+            .Ok(real) => {
+                if !is_local_path(real, windows) || !cn.server.fs_util.is_dir(real) { return .None }
+                return .Some(if at == dir { real.clone() } else { dir })
+            }
+            .Err(e) => {
+                if e.kind != .NotFound { return .None }
+                at = parent_of(at) ?? return .None
+            }
+        }
+    }
+}
+
+/// The identity of a plain file, never of a link to one.
+pub fn file_identity(path: str) -> Option<str> needs { std.sys.Fs } {
+    let s = std.sys.Fs.lstat(path) ?? return .None
+    if s.kind != .File || (s.inode == 0 && s.inode_hi == 0) { .None } else { .Some(cn.server.fs_util.identity_of(s)) }
+}
+
+/// A database file that could be a daemon's.
+@derive(Eq)
+pub struct Candidate { pub path: str, pub blobs: Option<str>, pub file: str }
+
+priv fn candidate(env: Vec<(str, str)>, channel: str) -> Candidate
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { Stop } {
+    let windows = std.os.windows()
+    let named = database_path(env, channel, windows) ?? fail Stop.Fallback("candidate_path_unavailable")
+    let path = cn.server.fs_util.canonicalize(named) ?? fail Stop.Fallback("candidate_not_local_regular_file")
+    if !is_local_path(path, windows) { fail Stop.Fallback("candidate_not_local_regular_file") }
+    let file = file_identity(path) ?? fail Stop.Fallback("candidate_not_local_regular_file")
+    Candidate { blobs: blobs_dir(env, path), path, file }
+}
+
+/// The file the daemon's environment names and, when it is another one, the file named by `own`, this
+/// process's `OPENCODE_DB`: an OpenCode started with that variable writes there. With two, only the
+/// proof can tell which.
+pub fn candidates(env: Vec<(str, str)>, own: Option<str>, channel: str) -> (Candidate, Option<Candidate>)
+    needs { std.sys.Fs, cn.server.fs_util.Native } fails { Stop } {
+    let named: Option<Candidate> = .None
+    if own is .Some(own) && !own.is_empty() {
+        let mine = env.clone()
+        mine.push(("OPENCODE_DB", own.clone()))
+        named = try candidate(mine, channel)
+    }
+    match (try candidate(env, channel)) {
+        .Ok(usual) => {
+            let other: Option<Candidate> = if named is .Some(n) && n.path != usual.path { named.clone() } else { .None }
+            (usual.clone(), other)
+        }
+        .Err(cause) => (named ?? fail cause, .None)
+    }
+}
+
+pub fn is_loopback_url(url: str) -> bool {
+    let from = if url.starts_with("http://") { 7u64 } else if url.starts_with("https://") { 8 } else { return false }
+    let rest = std.text.ascii_lower_str(url[from..].clone())
+    let end: u64 = 0
+    while end < rest.len() && !"/?#".contains(rest[end..end + 1]) { end += 1 }
+    let host = rest[..end].clone()
+    if host.contains("@") { return false }
+    if host.starts_with("[") { return host.starts_with("[::1]") }
+    let host = host[..host.find(":") ?? host.len()].clone()
+    if host == "localhost" { return true }
+    let parts: Vec<str> = [p.clone() for p in host.split(".")]
+    parts.len() == 4 && parts[0] == "127" && parts.all({ p => (p.parse_u64() ?? 256) < 256 })
+}
+
+/// Causes that hold as long as the daemon runs. The others (busy, replaced file) are tried again.
+pub fn is_lasting(cause: str) -> bool {
+    ["non_local_or_unattested_endpoint", "no_local_daemon_lifecycle", "wsl_daemon", "unknown_channel", "daemon_env_unavailable",
+        "candidate_path_unavailable", "candidate_not_local_regular_file", "unknown_session_schema", "unknown_message_schema",
+        "unexpected_base_schema"].any({ c => c == cause })
+}
+
+/// What a client is told of a cause that cannot pass by itself.
+pub fn lasting_reason(cause: str) -> Option<str> {
+    match cause {
+        "non_local_or_unattested_endpoint" | "no_local_daemon_lifecycle" | "wsl_daemon" | "candidate_path_unavailable"
+            | "candidate_not_local_regular_file" => .Some("other_system")
+        "unknown_channel" | "unknown_session_schema" | "unknown_message_schema" | "unexpected_base_schema" => .Some("unsupported_opencode")
+        _ => .None
+    }
+}
+
+/// What is known of a daemon's database.
+@derive(Eq)
+pub enum Found { File { path: str, blobs: Option<str> }, Never { cause: str } }
+
+const BINDINGS: u64 = 8
+
+@derive(Eq)
+struct Binding { daemon: Daemon, path: str, file: str }
+
+pub struct Bindings {
+    proven: Vec<Binding> = []
+    found: Vec<(Daemon, Found)> = []
+    /// Daemons without the route the proof writes through. It says nothing about their database path.
+    routeless: Vec<Daemon> = []
+    /// The database file each daemon process was first seen on, at each path. OpenCode keeps that
+    /// file open whatever takes its place. One small entry per daemon seen, kept.
+    pins: Vec<Binding> = []
+}
+
+pub fn Bindings.new() -> Bindings { Bindings {} }
+
+priv fn drop_oldest<T>(mut list: Vec<T>) { while list.len() >= BINDINGS { let _ = list.remove(0) ?? break } }
+
+/// Records the file at `path` for this daemon. False when another one was recorded there.
+pub fn Bindings.pin(mut b: Bindings, daemon: Daemon, path: str, file: str) -> bool {
+    for p in b.pins {
+        if p.daemon.pid == daemon.pid && p.daemon.url == daemon.url && p.path == path { return p.file == file }
+    }
+    b.pins.push(Binding { daemon: daemon.clone(), path: path.clone(), file: file.clone() })
+    true
+}
+
+pub fn Bindings.is_proven(b: Bindings, daemon: Daemon, path: str, file: str) -> bool {
+    b.proven.any({ p => p.daemon == daemon && p.path == path && p.file == file })
+}
+
+/// A file proven at a path already pinned to another one is not remembered.
+pub fn Bindings.prove(mut b: Bindings, daemon: Daemon, path: str, file: str) {
+    if !b.pin(daemon, path, file) { return }
+    b.distrust(daemon, path)
+    drop_oldest(mut b.proven)
+    b.proven.push(Binding { daemon: daemon.clone(), path: path.clone(), file: file.clone() })
+}
+
+pub fn Bindings.distrust(mut b: Bindings, daemon: Daemon, path: str) {
+    b.proven.retain({ p => p.daemon != daemon || p.path != path })
+}
+
+pub fn Bindings.lacks_route(b: Bindings, daemon: Daemon) -> bool { b.routeless.any({ d => d == daemon }) }
+
+pub fn Bindings.set_lacks_route(mut b: Bindings, daemon: Daemon) {
+    drop_oldest(mut b.routeless)
+    b.routeless.push(daemon.clone())
+}
+
+pub fn Bindings.lookup(b: Bindings, daemon: Daemon) -> Option<Found> {
+    for (known, found) in b.found { if known == daemon { return .Some(found.clone()) } }
+    .None
+}
+
+pub fn Bindings.remember(mut b: Bindings, daemon: Daemon, found: Found) {
+    b.found.retain({ f => f.0 != daemon })
+    drop_oldest(mut b.found)
+    b.found.push((daemon.clone(), found.clone()))
+}

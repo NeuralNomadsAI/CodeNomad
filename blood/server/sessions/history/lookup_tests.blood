@@ -1,0 +1,51 @@
+namespace cn.server.sessions.history
+
+test "a message is visible before the staged undo only" {
+    provide { cn.sqlite.Sqlite } {
+        let db = memory_store(false)?
+        defer db.close()
+        for (id, seq) in [("m_tool", 1i64), ("m_huge", 2), ("m_rev", 3), ("m_after", 4)] { insert_message(db, "s1", id, "user", seq, 1, "{}")? }
+        insert_message(db, "s2", "m_other", "user", 1, 1, "{}")?
+        for (boundary, message, visible) in [("m_rev", "m_tool", true), ("m_rev", "m_huge", true), ("m_rev", "m_rev", false), ("m_rev", "m_after", false),
+            ("m_rev", "missing", false), ("m_rev", "m_other", false), ("missing_boundary", "m_after", true)] {
+            assert is_media_visible(db, "s1", boundary, message)? == visible
+        }
+    }
+}
+
+test "a fork is told the message after the one asked for" {
+    provide { cn.sqlite.Sqlite } {
+        let db = memory_store(false)?
+        defer db.close()
+        for (id, seq) in [("m1", 1i64), ("m2", 2), ("m9", 9)] { insert_message(db, "s1", id, "user", seq, 1, "{}")? }
+        insert_message(db, "s1", "live", "assistant", 10, 1, "{\"time\":{\"created\":1}}")?
+        for (message, answer) in [("m1", "{\"status\":\"found\",\"next\":\"m2\"}"), ("m9", "{\"status\":\"found\",\"next\":\"live\"}"),
+            ("live", "{\"status\":\"unfinished\"}"), ("absent", "{\"status\":\"missing\"}")] {
+            assert fork_boundary(db, "s1", message)? == answer
+        }
+        insert_message(db, "s1", "done", "assistant", 11, 1, "{\"time\":{\"created\":1,\"completed\":2}}")?
+        assert fork_boundary(db, "s1", "done")? == "{\"status\":\"found\",\"next\":null}"
+    }
+}
+
+test "the last created design root of the location is found" {
+    provide { cn.sqlite.Sqlite, Cancel.Never } {
+        let db = cn.sqlite.Db.open(":memory:", .Create)?
+        defer db.close()
+        db.exec("CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT, workspace_id TEXT, directory TEXT, time_created INTEGER, parent_id TEXT, time_archived INTEGER, metadata TEXT)")?
+        let mark = "{\"codenomad.companion\":\"design\"}"
+        for (id, created, metadata) in [("ses_unmarked", 900i64, "{}"), ("ses_unreadable", 950, "not json")] {
+            db.run("INSERT INTO session_v2 VALUES(?,'p',NULL,'/repo',?,NULL,NULL,?)", [.Text(id.clone()), .Int(created), .Text(metadata.clone())])?
+        }
+        assert images_conversation(db, "/repo", "p", IMAGES_SCAN)? == "{\"status\":\"absent\"}"
+        for (id, created) in [("ses_old", 300i64), ("ses_design", 400), ("ses_archived", 500), ("ses_child", 600), ("ses_other", 700), ("ses_workspace", 800)] {
+            db.run("INSERT INTO session_v2 VALUES(?,'p',NULL,'/repo',?,NULL,NULL,?)", [.Text(id.clone()), .Int(created), .Text(mark.clone())])?
+        }
+        db.exec("UPDATE session_v2 SET time_archived=1 WHERE id='ses_archived'; UPDATE session_v2 SET parent_id='ses_design' WHERE id='ses_child';
+            UPDATE session_v2 SET project_id='q' WHERE id='ses_other'; UPDATE session_v2 SET workspace_id='w' WHERE id='ses_workspace'")?
+        assert images_conversation(db, "/repo", "p", IMAGES_SCAN)? == "{\"status\":\"found\",\"sessionID\":\"ses_design\",\"created\":false}"
+        assert images_conversation(db, "/repo", "p", 2)? == "{\"status\":\"unknown\"}"
+        assert images_conversation(db, "/repo", "p", 3)? == "{\"status\":\"found\",\"sessionID\":\"ses_design\",\"created\":false}"
+        assert images_conversation(db, "/repo", "p", 4)? == "{\"status\":\"found\",\"sessionID\":\"ses_design\",\"created\":false}"
+    }
+}

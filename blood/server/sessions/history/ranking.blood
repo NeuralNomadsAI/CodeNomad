@@ -1,0 +1,296 @@
+/// The text rules of both searches (`history-ranking.ts`, `history-ranked-prefilter.ts`). Offsets
+/// follow JavaScript's UTF-16; words compare by Unicode simple case folding, as `/iu` does.
+namespace cn.server.sessions.history
+
+pub const PREFILTER_BYTES: u64 = 64 * 1024
+const MAX_TERMS: u64 = 6
+
+/// Up to `max` units from `start`, never half a surrogate pair.
+pub fn slice_utf16(text: str, start: u64, max: u64) -> str {
+    if std.text.is_ascii(text) {
+        let from = std.num.min(start, text.len())
+        return text[from..std.num.min(from + max, text.len())].clone()
+    }
+    let (at, first, first_unit): (u64, Option<u64>, u64) = (0, .None, 0)
+    for (byte, c) in text.char_indices() {
+        let width: u64 = if c >= 0x10000 { 2 } else { 1 }
+        if at >= start {
+            if first.is_none() {
+                first = .Some(byte)
+                first_unit = at
+            }
+            if at + width > first_unit + max { return text[first ?? byte..byte].clone() }
+        }
+        at += width
+    }
+    if first is .Some(from) { text[from..].clone() } else { "" }
+}
+
+/// Lower case, with the final sigma and the long s as plain ones.
+priv fn lowered(text: str) -> str {
+    if std.text.is_ascii(text) { return std.text.ascii_lower_str(text) }
+    std.text.lower(text).replace("\u{3c2}", "\u{3c3}").replace("\u{17f}", "s")
+}
+
+pub fn literal_query(query: str) -> str { lowered(js_trim(query)) }
+
+/// The text around the first place holding `query`, already a `literal_query`.
+pub fn literal_excerpt(text: str, query: str) -> Option<str> {
+    let lower = lowered(text)
+    let found = lower.find(query) ?? return .None
+    let at = utf16_len(lower[..found])
+    if utf16_len(lower) != utf16_len(text) { at = original_offset(text, at) }
+    .Some(slice_utf16(text, at.saturating_sub(80), 320))
+}
+
+/// The unit of `text` that gave the unit `lower_at` of its lower case.
+priv fn original_offset(text: str, lower_at: u64) -> u64 {
+    let (lower, at): (u64, u64) = (0, 0)
+    for c in text.chars() {
+        let one = std.text.from_scalar(c)
+        let next = lower + utf16_len(std.text.lower(one))
+        if lower >= lower_at || next > lower_at { break }
+        lower = next
+        at += utf16_len(one)
+    }
+    at
+}
+
+/// The words around byte `at`, one space between each.
+pub fn ranked_excerpt(text: str, at: u64) -> str {
+    let out = ""
+    let gap = false
+    for c in slice_utf16(text, utf16_len(text[..at]).saturating_sub(160), 320).chars() {
+        if is_js_space(c) {
+            gap = !out.is_empty()
+            continue
+        }
+        if gap { out.push(" ") }
+        gap = false
+        out.push_scalar(c)
+    }
+    out
+}
+
+pub fn is_js_space(c: u32) -> bool { c == 0xfeff || (c != 0x85 && is_outline_space(c)) }
+
+pub fn js_trim(s: str) -> str {
+    let (from, to): (Option<u64>, u64) = (.None, 0)
+    for (at, c) in s.char_indices() {
+        if is_js_space(c) { continue }
+        if from.is_none() { from = .Some(at) }
+        to = at + utf8_len(c)
+    }
+    if from is .Some(at) { s[at..to].clone() } else { "" }
+}
+
+priv fn utf8_len(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// Each character folded alone, so that both texts have as many.
+priv fn folded(text: str) -> str {
+    if std.text.is_ascii(text) { return std.text.ascii_lower_str(text) }
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() { out.push_scalar(std.text.fold_char(std.text.Char(c))) }
+    out
+}
+
+/// The byte of `text` that gave the byte `at` of `fold`, its folded text.
+priv fn unfolded_at(text: str, fold: str, at: u64) -> u64 {
+    if std.text.is_ascii(text) { return at }
+    let left = std.text.char_count(fold[..at])
+    for (byte, _) in text.char_indices() {
+        if left == 0 { return byte }
+        left -= 1
+    }
+    text.len()
+}
+
+/// Unicode's letters or numbers, as sorted ranges.
+struct Class { ranges: Vec<(u32, u32)> }
+
+priv fn Class.of(name: str) -> Class { Class { ranges: [(r.lo, r.hi) for r in regex.ucd.general_ranges(name)] } }
+
+priv fn Class.has(c: Class, x: u32) -> bool {
+    let (low, high): (u64, u64) = (0, c.ranges.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if c.ranges[mid].1 < x { low = mid + 1 } else { high = mid }
+    }
+    low < c.ranges.len() && c.ranges[low].0 <= x
+}
+
+struct WordClass { letters: Class, numbers: Class }
+
+priv fn WordClass.has(w: WordClass, c: u32) -> bool {
+    if c < 128 { return c == '_' || std.text.is_ascii_alnum(c.to_u8()) }
+    w.letters.has(c) || w.numbers.has(c)
+}
+
+/// The longest distinct words of the query, of two characters or more.
+priv fn words(query: str, class: WordClass) -> Vec<str> {
+    let found: Vec<str> = []
+    let word = ""
+    let ended = query.clone()
+    ended.push(" ")
+    for c in ended.chars() {
+        if class.has(c) { word.push_scalar(c) } else {
+            if std.text.char_count(word) >= 2 { found.push(word.clone()) }
+            word = ""
+        }
+    }
+    found.sort_by({ a, b => utf16_len(b).cmp(utf16_len(a)) })
+    let out: Vec<str> = []
+    for word in found {
+        if out.len() < MAX_TERMS && !out.any({ w => folded(w) == folded(word) }) { out.push(word.clone()) }
+    }
+    out
+}
+
+/// The pairs of bytes one of which a stored row must hold to mention a term.
+struct Anchors { pairs: Vec<bool> }
+
+priv fn Anchors.add(mut a: Anchors, first: u8, second: u8) { a.pairs[first.to_u64() * 256 + second.to_u64()] = true }
+
+priv fn Anchors.hold(a: Anchors, raw: [u8]) -> bool {
+    let last: u64 = 0
+    for b in raw {
+        last = (last * 256 + b.to_u64()) % 65536
+        if a.pairs[last] { return true }
+    }
+    false
+}
+
+/// `.None` when any row may mention a term.
+priv fn anchors(terms: Vec<str>, technical: bool, class: WordClass) -> Option<Anchors> {
+    // A number or null written another way in the JSON has other bytes.
+    if technical && terms.any({ t => "null".contains(folded(t)) || has_number(t, class) }) { return .None }
+    let out = Anchors { pairs: Vec.filled(65536, false) }
+    for term in terms {
+        let (from, len, at): (u64, u64, u64) = (0, 0, 0)
+        for i in 0..term.len() + 1 {
+            if i < term.len() && (term.byte(i) == '_' || std.text.is_ascii_alnum(term.byte(i))) { continue }
+            if i - at > len {
+                from = at
+                len = i - at
+            }
+            at = i + 1
+        }
+        if len == 0 { return .None }
+        let first = term.byte(from + (len.saturating_sub(2)) / 2)
+        let second: Option<u8> = if len > 1 { .Some(term.byte(from + (len - 2) / 2 + 1)) } else { .None }
+        for a in [std.text.ascii_lower(first), std.text.ascii_upper(first)] {
+            if second is .Some(second) {
+                for b in [std.text.ascii_lower(second), std.text.ascii_upper(second)] { out.add(a, b) }
+            } else { for b in 0u64..256 { out.add(a, b.to_u8()) } }
+        }
+        for c in [std.text.ascii_lower(first), std.text.ascii_lower(second ?? first)] {
+            // The Kelvin sign and the long s fold to these letters.
+            if c == 'k' { out.add(0x84, 0xaa) }
+            if c == 's' { out.add(0xc5, 0xbf) }
+        }
+    }
+    .Some(out)
+}
+
+priv fn has_number(text: str, class: WordClass) -> bool {
+    for c in text.chars() { if class.numbers.has(c) { return true } }
+    false
+}
+
+/// Whether an escape may spell a readable character. Control characters hold no word.
+priv fn may_escape(raw: [u8], technical: bool) -> bool {
+    let at: u64 = 0
+    while at + 1 < raw.len() {
+        if raw[at] != '\\' || raw[at + 1] != 'u' {
+            at += 1
+            continue
+        }
+        if technical || at + 6 > raw.len() { return true }
+        let code: u64 = 0
+        for i in at + 2..at + 6 { code = code * 16 + (std.enc.hex_nibble(raw[i]) ?? return true).to_u64() }
+        if code >= 32 { return true }
+        at += 2
+    }
+    false
+}
+
+/// What one text holds of the query; terms are bits.
+pub struct Match {
+    pub terms: u32
+    /// Byte of the rarest whole word found.
+    pub at: u64
+    pub rarity: f64
+    pub phrase: bool
+}
+
+/// A query, ready to be looked for.
+pub struct Terms { each: Vec<str>, phrase: str, anchors: Option<Anchors>, technical: bool, class: WordClass }
+
+/// `.None` for a query without a word.
+pub fn Terms.new(query: str, technical: bool) -> Option<Terms> {
+    let class = WordClass { letters: Class.of("L"), numbers: Class.of("N") }
+    let found = words(query, class)
+    if found.is_empty() { return .None }
+    .Some(Terms { each: [folded(w) for w in found], phrase: folded(js_trim(query)), anchors: anchors(found, technical, class), technical, class })
+}
+
+pub fn Terms.len(t: Terms) -> u64 { t.each.len() }
+
+/// The terms present in `text`, inside a word or not.
+pub fn Terms.mask(t: Terms, text: str) -> u32 {
+    let fold = folded(text)
+    let mask: u32 = 0
+    for i in 0..t.each.len() { if fold.contains(t.each[i]) { mask = mask | (1 << i) } }
+    mask
+}
+
+/// False only when the stored JSON cannot hold any term.
+pub fn Terms.possible(t: Terms, raw: [u8]) -> bool {
+    let .Some(anchors) = t.anchors else { return true }
+    raw.len() > PREFILTER_BYTES || anchors.hold(raw) || may_escape(raw, t.technical)
+}
+
+/// The first place of `needle` in `fold` with no word character on either side.
+priv fn Terms.whole(t: Terms, needle: str, fold: str) -> Option<u64> {
+    let from: u64 = 0
+    loop {
+        let at = fold.find_from(needle, from) ?? return .None
+        let end = at + needle.len()
+        let before = at > 0 && t.class.has(std.text.scalar_at(fold, std.text.char_start_before(fold, at)))
+        if !before && (end >= fold.len() || !t.class.has(std.text.scalar_at(fold, end))) { return .Some(at) }
+        if at >= fold.len() { return .None }
+        from = at + utf8_len(std.text.scalar_at(fold, at))
+    }
+}
+
+/// `.None` when no term stands in `text` as a word.
+pub fn Terms.judge(t: Terms, text: str, weights: [f64]) -> Option<Match> {
+    let fold = folded(text)
+    let terms: u32 = 0
+    let best: Option<(u64, u64)> = .None
+    for i in 0..t.each.len() {
+        let .Some(at) = t.whole(t.each[i], fold) else { continue }
+        terms = terms | (1 << i)
+        let rarer = if best is .Some(held) { weights[i] > weights[held.0] } else { true }
+        if rarer { best = .Some((i, at)) }
+    }
+    let (term, at) = best ?? return .None
+    .Some(Match { terms, at: unfolded_at(text, fold, at), rarity: weights[term], phrase: t.whole(t.phrase, fold).is_some() })
+}
+
+/// How rare each term is among the candidates whose text was read.
+pub fn idf_weights(known: [u32], terms: u64) -> Vec<f64> {
+    [idf(known, i) for i in 0..terms]
+}
+
+priv fn idf(known: [u32], term: u64) -> f64 {
+    let holding: u64 = 0
+    for mask in known { if mask & (1 << term) != 0 { holding += 1 } }
+    std.math.ln(1.0 + known.len().to_f64() / std.num.max(holding, 1).to_f64())
+}
+
+pub fn term_score(matched: u32, weights: [f64]) -> f64 {
+    let sum = 0.0
+    for i in 0..weights.len() { if matched & (1 << i) != 0 { sum += weights[i] } }
+    sum
+}

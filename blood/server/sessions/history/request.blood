@@ -1,0 +1,144 @@
+/// A history request answered on one read-only snapshot: the database must hold the session OpenCode
+/// just described, at least as recent.
+namespace cn.server.sessions.history
+
+/// The session as `GET /api/session/{id}` gave it before the read.
+pub struct Witness {
+    pub id: str
+    pub project: str
+    pub directory: str
+    pub workspace: Option<str> = .None
+    pub created: i64
+    pub updated: i64
+    /// The message a staged undo starts at.
+    pub revert: Option<str> = .None
+}
+
+/// A non-empty string at `key`.
+priv fn filled_at(n: std.json.DocNode, key: str) -> Option<str> {
+    let s = str_at(n, key) ?? return .None
+    if s.is_empty() { .None } else { .Some(s) }
+}
+
+pub fn Witness.from_json(session: std.json.DocNode) -> Option<Witness> {
+    let location = session.get("location") ?? return .None
+    let time = session.get("time") ?? return .None
+    let w = Witness {
+        id: filled_at(session, "id") ?? return .None,
+        project: filled_at(session, "projectID") ?? return .None,
+        directory: filled_at(location, "directory") ?? return .None,
+        created: (time.get("created") ?? return .None).as_i64() ?? return .None,
+        updated: (time.get("updated") ?? return .None).as_i64() ?? return .None,
+    }
+    if set_at(location, "workspaceID").is_some() { w.workspace = .Some(filled_at(location, "workspaceID") ?? return .None) }
+    if set_at(session, "revert") is .Some(revert) { w.revert = .Some(filled_at(revert, "messageID") ?? return .None) }
+    .Some(w)
+}
+
+/// Checks the session's row against `w` in the read's transaction; returns when it was last updated.
+pub fn verify_session(db: cn.sqlite.Db, w: Witness) -> i64 needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error, Stop } {
+    let args: Vec<cn.sqlite.Value> = [.Text(w.id.clone()), .Text(storage_directory(w.directory, std.os.windows())),
+        .Text(w.project.clone()), cn.sqlite.opt_text(w.workspace)]
+    let row = db.first("SELECT revert, time_created, time_updated FROM session_v2 WHERE id=? AND directory=? AND project_id=? AND workspace_id IS ?", args) { r =>
+        (r.opt_text(0)?, r.int(1)?, r.int(2)?)
+    }?
+    let (revert, created, updated) = row ?? fail Stop.Fallback("session_row_mismatch")
+    if created != w.created { fail Stop.Fallback("session_identity_mismatch") }
+    let staged: Option<str> = .None
+    if revert is .Some(raw) {
+        let doc = parse_doc(raw) catch { _ => fail Stop.Fallback("session_revert_json") }
+        staged = str_at(doc.root(), "messageID")
+    }
+    if staged != w.revert { fail Stop.Fallback("session_revert_mismatch") }
+    if updated < w.updated { fail Stop.Fallback("session_stale_db") }
+    updated
+}
+
+/// Whether the session OpenCode describes after the read is as recent as what was read: a restored
+/// backup is not.
+pub fn still_newest(read: i64, session: std.json.DocNode) -> bool {
+    let time = session.get("time") ?? return false
+    read <= ((time.get("updated") ?? return false).as_i64() ?? return false)
+}
+
+pub enum HistoryRequest { Outline { r: OutlineRequest }, Previews { r: PreviewRequest }, Window { r: WindowRequest } }
+
+/// A whole number, however it is written.
+priv fn whole(n: Option<std.json.DocNode>) -> Option<i64> {
+    let n = n ?? return .None
+    if n.as_i64() is .Some(i) { return .Some(i) }
+    let x = n.as_f64() ?? return .None
+    if x > -9.0e18 && x < 9.0e18 && x.to_i64().to_f64() == x { .Some(x.to_i64()) } else { .None }
+}
+
+pub fn outline_request(input: std.json.DocNode, tools: bool) -> Option<HistoryRequest> {
+    let r = OutlineRequest { session: str_at(input, "sessionID") ?? return .None, mode: if tools { .Tools } else { .Layout } }
+    if set_at(input, "cursor") is .Some(c) {
+        r.cursor = .Some(Cursor { after: whole(c.get("after")) ?? return .None, through: whole(c.get("through")) ?? return .None })
+    }
+    if set_at(input, "after") is .Some(at) { r.start_after = whole(.Some(at)) ?? return .None }
+    if set_at(input, "known") is .Some(list) {
+        if !list.is_array() { return .None }
+        let it = list.elems()
+        while it.next(list) is .Some(k) {
+            r.known.push(Known {
+                after: whole(k.get("after")) ?? return .None, through: whole(k.get("through")) ?? return .None,
+                digest: str_at(k, "digest") ?? return .None,
+            })
+        }
+    }
+    .Some(.Outline(r))
+}
+
+pub fn preview_request(input: std.json.DocNode) -> Option<HistoryRequest> {
+    let r = PreviewRequest { session: str_at(input, "sessionID") ?? return .None, ids: [] }
+    let list = input.get("messageIDs") ?? return .None
+    if !list.is_array() || list.len() == 0 || list.len() > PREVIEW_IDS { return .None }
+    let it = list.elems()
+    while it.next(list) is .Some(id) { r.ids.push(id.as_str() ?? return .None) }
+    .Some(.Previews(r))
+}
+
+pub fn window_request(input: std.json.DocNode, by_reference: bool, filter: Option<WindowFilter>) -> Option<HistoryRequest> {
+    .Some(.Window(WindowRequest {
+        session: str_at(input, "sessionID") ?? return .None,
+        target: Target.from_json(input.get("target") ?? return .None) ?? return .None,
+        by_reference, filter,
+    }))
+}
+
+/// The database at `path` on one snapshot, which lasts until it is closed, if the file is still the
+/// one resolved. Check that the daemon runs just before: opening the database of a stopped one would create files.
+pub fn snapshot(path: str, file: str) -> cn.sqlite.Db
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { Stop } {
+    stop_if_cancelled()?
+    let db = open_readonly(path) ?? fail Stop.Fallback("sqlite_open_error")
+    errdefer db.close()
+    let now = file_identity(path) ?? fail Stop.Fallback("file_identity_post_open")
+    if now != file { fail Stop.Fallback("file_identity_changed") }
+    db.exec("BEGIN") ?? fail Stop.Fallback("sqlite_begin_error")
+    db
+}
+
+/// Answers `req` inside a snapshot, with when the session was last updated.
+pub fn answer(db: cn.sqlite.Db, req: HistoryRequest, w: Witness, source: Source, blobs: Option<str>, held: std.sync.Mutex<HeldRows>) -> (std.bytes.Bytes, i64)
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } fails { cn.sqlite.Error, Stop } {
+    verify_schema(db)?
+    let updated = verify_session(db, w)?
+    let split = detect_split(db) catch {
+        Stop.Blocked { reason } => return (blocked_reply(reason), updated)
+        _ => ?
+    }
+    let out = match req {
+        .Outline { r } => {
+            let rows = held.with({ mut h => h.take(source, r.session, r.mode) })
+            let out = read_outline(db, r, w.revert, split, mut rows)?
+            held.with({ mut h => h.put(source, r.session, r.mode, move rows) })
+            out
+        }
+        .Previews { r } => read_previews(db, r, w.revert, split)?
+        .Window { r } => read_window(db, r, w.revert, split, blobs)?
+    }
+    stop_if_cancelled()?
+    (move out, updated)
+}

@@ -1,0 +1,55 @@
+namespace cn.server.sessions.history
+
+test "slices count UTF-16 units and keep surrogate pairs whole" {
+    for (text, start, max, out) in [("abcdef", 1u64, 3u64, "bcd"), ("abcdef", 2, 0, ""), ("abcdef", 9, 3, ""),
+        ("a\u{1f600}b", 0, 2, "a"), ("a\u{1f600}b", 0, 3, "a\u{1f600}"), ("a\u{1f600}b", 2, 2, "b")] {
+        assert slice_utf16(text, start, max) == out
+    }
+    assert ranked_excerpt("  foo\t\u{a0}bar\n  baz  ", 2) == "foo bar baz"
+    assert js_trim("\u{feff} a b\u{3000}\n") == "a b" && js_trim(" \t") == "" && js_trim("\u{85}") == "\u{85}"
+}
+
+test "a literal excerpt is the original text whatever its case" {
+    for (text, query, out) in [("Hello World", "world", "Hello World"), ("Hello", "", "Hello"), ("a\u{17f}b", "S", "a\u{17f}b"),
+        ("\u{17f}imple", "S", "\u{17f}imple"), ("Izmir", "i", "Izmir"), ("\u{1f600}Hello", "hello", "\u{1f600}Hello"), ("\u{130}\u{130}x", " X ", "\u{130}\u{130}x"),
+        ("\u{39f}\u{394}\u{39f}\u{3a3}", "\u{3bf}\u{3b4}\u{3bf}\u{3c2}", "\u{39f}\u{394}\u{39f}\u{3a3}")] {
+        assert literal_excerpt(text, literal_query(query)) == .Some(out.clone())
+    }
+    assert literal_excerpt("Hello World", "xyz") == .None
+    let far = "${"\u{130}".repeat(200)}needle"
+    assert literal_excerpt(far, "needle") == .Some("${"\u{130}".repeat(80)}needle")
+}
+
+test "a row is skipped only when no escape or byte can spell a term" {
+    let plain = Terms.new("hello", false) ?? return
+    for (raw, possible) in [(r#"{"text":"\u000a"}"#, false), (r#"{"text":"\u0020"}"#, true), (r#"{"text":"\\u0041"}"#, true), (r#"{"text":"\\u000a"}"#, false),
+        (r#"{"text":"\u00"}"#, true), (r#"{"text":"\"}"#, false), (r#"\u00"#, true), (r#"\"#, false), (r#"{"text":"say HELlo"}"#, true)] {
+        assert plain.possible(std.bytes.of_str(raw)) == possible
+    }
+    let technical = Terms.new("hello", true) ?? return
+    assert technical.possible(std.bytes.of_str(r#"{"text":"\u000a"}"#))
+    // Kelvin sign, long s, a word without an ASCII letter, a number.
+    for (query, technical, raw) in [("ok", false, "\u{212a}"), ("is", false, "\u{17f}"), ("\u{e9}\u{e8}", false, "{}"), ("v2", true, "{}"), ("ul", true, "{}")] {
+        assert (Terms.new(query, technical) ?? return).possible(std.bytes.of_str(raw))
+    }
+    assert Terms.new("! a", false) is .None
+}
+
+test "words are judged whole, by Unicode letters and numbers" {
+    let terms = Terms.new("foo caf\u{e9}", false) ?? return
+    for (text, at) in [("bar foo!", Option.Some(4u64)), ("foobar", .None), ("\u{e9}foo", .None), ("un CAF\u{c9}!", .Some(3)), ("\u{130}\u{130} foo", .Some(5)), ("foobar foo", .Some(7)), ("foo\u{301}", .Some(0))] {
+        let found: Option<u64> = if terms.judge(text, [1.0, 1.0]) is .Some(m) { .Some(m.at) } else { .None }
+        assert found == at
+    }
+    let both = terms.judge("a Foo caf\u{e9}", [2.0, 3.0]) ?? return
+    assert both.terms == 3 && both.phrase && both.rarity == 3.0
+    assert terms.mask("xfoox") == 2 && terms.mask("CAF\u{c9}") == 1
+}
+
+test "the longest distinct words drive the search" {
+    let class = WordClass { letters: Class.of("L"), numbers: Class.of("N") }
+    assert words("a bb Ccc ccc dddd BB \u{212a}elvin kelvin e_1", class) == ["\u{212a}elvin", "dddd", "Ccc", "e_1", "bb"]
+    assert words("a1 b2 c3 d4 e5 f6 g7", class).len() == 6
+    assert idf_weights([1, 1, 3], 2) == [std.math.ln(2.0), std.math.ln(4.0)]
+    assert term_score(2, [1.0, 2.5]) == 2.5
+}

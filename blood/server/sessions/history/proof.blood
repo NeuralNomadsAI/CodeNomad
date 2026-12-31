@@ -1,0 +1,86 @@
+/// Proof that a file is the database its daemon writes: the daemon stores a fresh random value, which
+/// another database or a copy made before the write cannot hold. One key is overwritten, so a database
+/// keeps one row and no deletion marker.
+namespace cn.server.sessions.history
+
+const PROOF_SPACE: str = "codenomad.database-proof"
+const PROOF_KEY: str = "database"
+pub const NO_ROUTE: str = "proof_route_missing"
+
+/// What a running OpenCode does for the reader.
+pub shareable service Upstream {
+    /// Whether it is still the daemon this server uses and its process runs.
+    fn alive(daemon: Daemon) -> bool;
+    /// Stores `value` under `key` of `space` with `POST /api/experimental/space/write`; its revision.
+    /// Fails with `Fallback(NO_ROUTE)` on 404 and 405.
+    fn write_space(daemon: Daemon, space: str, key: str, value: str) -> i64 fails { Stop };
+}
+
+/// The database of a running daemon on one snapshot. A stopped one is not opened: that would create files.
+pub fn live_snapshot(daemon: Daemon, path: str, file: str) -> cn.sqlite.Db
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel, Upstream } fails { Stop } {
+    if !Upstream.alive(daemon) { fail Stop.Fallback("daemon_not_alive") }
+    snapshot(path, file)?
+}
+
+struct Stored { value: Option<str>, revision: i64 }
+
+priv fn Stored.is(s: Stored, value: str, revision: i64) -> bool {
+    if s.value is .Some(v) { s.revision == revision && v == value } else { false }
+}
+
+priv fn stored(db: cn.sqlite.Db, key: str) -> Option<Stored> needs { cn.sqlite.Sqlite } {
+    let row = try db.first("SELECT value, revision FROM space WHERE space=? AND key=?", [.Text(PROOF_SPACE), .Text(key.clone())]) { r =>
+        Stored { value: r.opt_text(0)?, revision: r.int(1)? }
+    }
+    match row { .Ok(found) => found, .Err(_) => .None }
+}
+
+/// Has the daemon store `value` under `key` in its database; the revision it gave it.
+pub fn write_proof(daemon: Daemon, key: str, value: str) -> i64 needs { Upstream } fails { Stop } {
+    Upstream.write_space(daemon, PROOF_SPACE, key, value)?
+}
+
+/// Whether a later write of `key` replaced the value stored at `revision`.
+pub fn proof_replaced(db: cn.sqlite.Db, key: str, revision: i64) -> bool needs { cn.sqlite.Sqlite } {
+    if stored(db, key) is .Some(s) { s.revision > revision } else { false }
+}
+
+/// Whether `db` holds what `write_proof` had stored.
+pub fn holds_proof(db: cn.sqlite.Db, key: str, value: str, revision: i64) -> bool needs { cn.sqlite.Sqlite } {
+    if stored(db, key) is .Some(s) { s.is(value, revision) } else { false }
+}
+
+priv fn read_stored(daemon: Daemon, c: Candidate) -> Option<Stored>
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel, Upstream } fails { Stop } {
+    let db = live_snapshot(daemon, c.path, c.file)?
+    defer db.close()
+    stored(db, PROOF_KEY)
+}
+
+/// The place in `files` of the one this daemon writes: it holds the value just written, at the
+/// revision OpenCode gave it.
+pub fn prove(daemon: Daemon, files: Vec<Candidate>) -> u64
+    needs { cn.sqlite.Sqlite, std.sys.Fs, std.sys.Random, Cancel, Upstream } fails { Stop } {
+    let overtaken = false
+    loop {
+        stop_if_cancelled()?
+        let value = std.enc.hex_str((std.sys.Random.bytes(16) ?? fail Stop.Fallback("proof_random"))[..])
+        let revision = write_proof(daemon, PROOF_KEY, value)?
+        let newer = false
+        let failed: Option<Stop> = .None
+        for i in 0..files.len() {
+            match (try read_stored(daemon, files[i])) {
+                .Ok(.Some(s)) => {
+                    if s.is(value, revision) { return i }
+                    newer = newer || s.revision > revision
+                }
+                .Ok(.None) => ()
+                .Err(cause) => if failed is .None { failed = .Some(cause) }
+            }
+        }
+        // Written after ours: another server proving on this daemon at the same moment.
+        if !newer || overtaken { fail failed ?? Stop.Fallback("database_not_proven") }
+        overtaken = true
+    }
+}

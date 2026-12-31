@@ -1,0 +1,97 @@
+namespace cn.server.sessions.history
+
+priv fn in_dir(base: str, names: [str]) -> str { under(std.os.windows(), base, names) }
+
+test "a version names its database channel" {
+    for (version, channel) in [("2.6.7", "latest"), ("v2.6.7+abc", "latest"), ("2.6.7-beta.2", "beta"), ("0.0.0-canary-123", "canary")] {
+        assert channel_of(version) == .Some(channel.clone())
+    }
+    for version in ["", "dev", "custom", "2.6", "2.6.7.1", "2.6.7-", "2.6.x"] { assert channel_of(version) == .None }
+}
+
+test "a database elsewhere than on a local disk is refused, never replaced" {
+    for windows in [true, false] {
+        let (home, root) = if windows { ("C:\\Users\\alice", "C:\\Users\\alice\\data") } else { ("/home/alice", "/home/alice/data") }
+        let sep = if windows { "\\" } else { "/" }
+        let usual: Vec<(str, str)> = [("XDG_DATA_HOME", root.clone()), ("USERPROFILE", home.clone()), ("HOME", home.clone())]
+        assert database_path(usual, "latest", windows) == .Some("$root${sep}opencode${sep}opencode.db")
+        assert database_path(usual, "canary", windows) == .Some("$root${sep}opencode${sep}opencode-canary.db")
+        let homely: Vec<(str, str)> = [("USERPROFILE", home.clone()), ("HOME", home.clone())]
+        assert database_path(homely, "latest", windows) == .Some("$home$sep.local${sep}share${sep}opencode${sep}opencode.db")
+        assert database_path([], "latest", windows) == .None
+
+        for bad in ["\\\\server\\share\\xdg", "\\\\wsl$$\\Ubuntu\\xdg", "relative/xdg"] {
+            let env: Vec<(str, str)> = [("XDG_DATA_HOME", bad.clone()), ("USERPROFILE", home.clone()), ("HOME", home.clone())]
+            assert database_path(env, "latest", windows) == .None
+        }
+        for bad in [":memory:", "\\rooted.db", "C:drive-rel.db", "\\\\server\\share\\a.db", "\\\\wsl$$\\U\\a.db"] {
+            let env: Vec<(str, str)> = [("XDG_DATA_HOME", root.clone()), ("OPENCODE_DB", bad.clone())]
+            assert database_path(env, "latest", windows) == .None
+        }
+        let slash: Vec<(str, str)> = [("XDG_DATA_HOME", root.clone()), ("OPENCODE_DB", "/rooted.db")]
+        assert database_path(slash, "latest", windows) == (if windows { .None } else { .Some("/rooted.db") })
+        let relative: Vec<(str, str)> = [("XDG_DATA_HOME", root.clone()), ("OPENCODE_DB", "custom.db")]
+        assert database_path(relative, "latest", windows) == .Some("$root${sep}opencode${sep}custom.db")
+    }
+    assert !is_local_path("relative/opencode.db", false)
+    assert is_loopback_url("http://127.0.0.1:4000/") && is_loopback_url("http://[::1]:80") && is_loopback_url("http://localhost")
+    for url in ["http://10.0.0.1:4000/", "http://127.0.0.1@evil.test/", "http://127.evil.test", "ftp://localhost"] { assert !is_loopback_url(url) }
+}
+
+test "blobs follow the data folder when the database is named elsewhere" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.with_prefix("history-blobs")?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = cn.server.fs_util.canonicalize(dir.path())?
+        let db = in_dir(root, ["opencode.db"])
+        assert blobs_dir([], db) == .Some(in_dir(root, ["blobs"]))
+        let data = in_dir(root, ["xdg"])
+        assert blobs_dir([("OPENCODE_DB", db.clone()), ("XDG_DATA_HOME", data.clone())], db) == .Some(in_dir(data, ["opencode", "blobs"]))
+        assert blobs_dir([("OPENCODE_DB", db.clone())], db) == .None
+        std.sys.Fs.write(in_dir(root, ["blobs"]), [])?
+        assert blobs_dir([], db) == .None
+    }
+}
+
+test "this process's own OPENCODE_DB adds a second candidate" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let dir = std.r#test.TempDir.with_prefix("history-candidates")?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = cn.server.fs_util.canonicalize(dir.path())?
+        std.sys.Fs.create_dir(in_dir(root, ["opencode"]))?
+        let usual = in_dir(root, ["opencode", "opencode.db"])
+        let own = in_dir(root, ["own.db"])
+        let env: Vec<(str, str)> = [("XDG_DATA_HOME", root.clone())]
+        assert (try candidates(env, .None, "latest")) == .Err(Stop.Fallback("candidate_not_local_regular_file"))
+        std.sys.Fs.write(own, [])?
+        let (only, none) = candidates(env, .Some(own.clone()), "latest")?
+        assert only.path == own && none == .None
+        std.sys.Fs.write(usual, [])?
+        let (first, second) = candidates(env, .Some(own.clone()), "latest")?
+        assert first.path == usual
+        match second { .Some(named) => assert named.path == own && named.file != first.file, .None => assert false }
+        assert candidates(env, .Some(usual.clone()), "latest")?.1 == .None
+    }
+}
+
+test "a daemon stays bound to the file it was first seen on" {
+    let daemon = Daemon { url: "http://127.0.0.1:4000/", pid: 42, version: "2.6.7", generation: 1 }
+    let later = Daemon { url: daemon.url.clone(), pid: 42, version: "2.6.7", generation: 2 }
+    let b = Bindings.new()
+    b.prove(daemon, "/a.db", "one")
+    assert b.is_proven(daemon, "/a.db", "one") && !b.is_proven(daemon, "/a.db", "two") && !b.is_proven(later, "/a.db", "one")
+    // Another file at the same path is not what the running daemon keeps open.
+    b.distrust(daemon, "/a.db")
+    b.prove(later, "/a.db", "two")
+    assert !b.is_proven(later, "/a.db", "two") && !b.is_proven(daemon, "/a.db", "one")
+    b.prove(later, "/a.db", "one")
+    assert b.is_proven(later, "/a.db", "one")
+
+    b.remember(daemon, .Never("unknown_session_schema"))
+    assert b.lookup(daemon) == .Some(Found.Never("unknown_session_schema")) && b.lookup(later) == .None
+    assert is_lasting("unknown_session_schema") && !is_lasting("sqlite_open_error")
+    b.set_lacks_route(daemon)
+    assert b.lacks_route(daemon) && !b.lacks_route(later)
+    for i in 0u64..20 { b.remember(Daemon { url: "", pid: i, version: "", generation: 0 }, .Never("wsl_daemon")) }
+    assert b.lookup(daemon) == .None
+}

@@ -1,0 +1,44 @@
+/// Single answers read from the database. Every one runs inside a snapshot whose session is verified.
+namespace cn.server.sessions.history
+
+/// Whether `message` is before `boundary`, where a staged undo starts.
+pub fn is_media_visible(db: cn.sqlite.Db, session: str, boundary: str, message: str) -> bool
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    db.one("SELECT EXISTS(SELECT 1 FROM session_message WHERE session_id=?$BEFORE_REVERT AND id=?)",
+        [.Text(session.clone()), .Text(boundary.clone()), .Text(message.clone())]) { r => r.bool(0)? }?
+}
+
+/// What forking `session` after `message` needs: the message that follows it, which OpenCode copies up to.
+pub fn fork_boundary(db: cn.sqlite.Db, session: str, message: str) -> str
+    needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let at = db.first("SELECT seq, type='assistant' AND json_extract(data, '$$.time.completed') IS NULL FROM session_message WHERE session_id=? AND id=?",
+        [.Text(session.clone()), .Text(message.clone())]) { r => (r.int(0)?, r.bool(1)?) }?
+    let (seq, unfinished) = at ?? return "{\"status\":\"missing\"}"
+    if unfinished { return "{\"status\":\"unfinished\"}" }
+    let next = db.first("SELECT id FROM session_message WHERE session_id=? AND seq>? ORDER BY seq LIMIT 1", [.Text(session.clone()), .Int(seq)]) { r => r.text(0)? }?
+    "{\"status\":\"found\",\"next\":${if next is .Some(id) { std.json.encode(id) } else { "null" }}}"
+}
+
+/// The Images conversation at `directory` in `project`, OpenCode's own names of the location: the last
+/// created root session marked for it. `unknown` once `most` sessions were looked at.
+pub fn images_conversation(db: cn.sqlite.Db, directory: str, project: str, most: i64) -> str
+    needs { cn.sqlite.Sqlite, Cancel } fails { cn.sqlite.Error, Stop } {
+    let roots = db.prepare("SELECT id, CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$$.\"codenomad.companion\"') END
+        FROM session_v2 WHERE directory=? AND project_id=? AND workspace_id IS NULL AND parent_id IS NULL
+        AND time_archived IS NULL ORDER BY time_created DESC, id DESC LIMIT ?")?
+    defer roots.finalize()
+    roots.bind([.Text(storage_directory(directory, std.os.windows())), .Text(project.clone()), .Int(most + 1)])?
+    let seen: i64 = 0
+    while roots.step()? {
+        stop_if_cancelled()?
+        if seen == most { return "{\"status\":\"unknown\"}" }
+        seen += 1
+        if roots.kind(1) == .Text && roots.text(1)? == "design" {
+            return "{\"status\":\"found\",\"sessionID\":${std.json.encode(roots.text(0)?)},\"created\":false}"
+        }
+    }
+    "{\"status\":\"absent\"}"
+}
+
+/// The most root sessions of a location searched for its Images conversation.
+pub const IMAGES_SCAN: i64 = 20000

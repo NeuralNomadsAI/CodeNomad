@@ -1,0 +1,63 @@
+namespace cn.server.sessions.history
+
+priv fn session_json(directory: str, created: i64, updated: i64) -> str {
+    "{\"id\":\"s1\",\"projectID\":\"p1\",\"location\":{\"directory\":\"$directory\"},\"time\":{\"created\":$created,\"updated\":$updated}}"
+}
+
+priv fn seen(directory: str, created: i64, updated: i64) -> Witness fails { std.json.Bad, Stop } {
+    Witness.from_json(parse_doc(session_json(directory, created, updated))?.root()) ?? fail Stop.Fallback("no_witness")
+}
+
+priv fn snapshot_refusal(path: str, file: str) -> str needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel } {
+    let db = snapshot(path, file) catch { Stop.Fallback { cause } => return cause.clone(), _ => return "other" }
+    db.close()
+    ""
+}
+
+test "a stale, wrong, restored or replaced database is refused, a live append accepted" {
+    provide { cn.sqlite.Sqlite, std.sys.Host, Cancel.Never } {
+        let dir = std.r#test.TempDir.with_prefix("history-witness")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = std.path.join(dir.path(), "opencode.db")
+        for at in [path.clone(), std.path.join(dir.path(), "other.db")] {
+            let made = cn.sqlite.Db.open(at, .Create)?
+            defer made.close()
+            made.exec("CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT, directory TEXT NOT NULL, revert TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+                INSERT INTO session_v2 VALUES('s1','p1',NULL,'/repo',NULL,100,250)")?
+        }
+        let file = file_identity(path) ?? ""
+        {
+            let db = snapshot(path, file)?
+            defer db.close()
+            let updated = verify_session(db, seen("/repo", 100, 200)?)?
+            assert updated == 250
+            assert still_newest(updated, parse_doc(session_json("/repo", 100, 260))?.root())
+            assert !still_newest(updated, parse_doc(session_json("/repo", 100, 240))?.root())
+            for (w, cause) in [(seen("/repo", 100, 300)?, "session_stale_db"), (seen("/repo", 99, 200)?, "session_identity_mismatch"),
+                (seen("/other-repo", 100, 200)?, "session_row_mismatch")] {
+                let got = verify_session(db, w) catch { Stop.Fallback { cause: found } => { assert found == cause; -1 }, _ => ? }
+                assert got == -1
+            }
+        }
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.rename(std.path.join(dir.path(), "other.db"), path)?
+        assert file_identity(path) != .Some(file.clone())
+        assert snapshot_refusal(path, file) == "file_identity_changed"
+    }
+}
+
+test "requests take whole numbers however written, and refuse what they cannot read" {
+    let ok = parse_doc("{\"sessionID\":\"s\",\"cursor\":{\"after\":1.0,\"through\":9},\"after\":null,\"known\":[{\"after\":-1,\"through\":4,\"digest\":\"d\"}]}")?
+    match outline_request(ok.root(), true) {
+        .Some(.Outline { r }) => assert r.start_after == -1 && r.known.len() == 1 && r.mode == .Tools && r.cursor.is_some(),
+        _ => assert false,
+    }
+    for bad in ["{}", "{\"sessionID\":\"s\",\"after\":1.5}", "{\"sessionID\":\"s\",\"known\":{}}", "{\"sessionID\":\"s\",\"cursor\":{\"after\":1}}"] {
+        assert outline_request(parse_doc(bad)?.root(), false) is .None
+    }
+    for (ids, accepted) in [("[]", false), ("[\"a\"]", true), ("[1]", false), ("[${"\"a\",".repeat(11)}\"a\"]", true), ("[${"\"a\",".repeat(12)}\"a\"]", false)] {
+        assert preview_request(parse_doc("{\"sessionID\":\"s\",\"messageIDs\":$ids}")?.root()).is_some() == accepted
+    }
+    assert window_request(parse_doc("{\"sessionID\":\"s\",\"target\":{\"kind\":\"latest\"}}")?.root(), true, .None).is_some()
+    assert window_request(parse_doc("{\"sessionID\":\"s\"}")?.root(), true, .None) is .None
+}
