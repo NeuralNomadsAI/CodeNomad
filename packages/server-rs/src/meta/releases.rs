@@ -1,4 +1,5 @@
 //! Background offer for the Preview feed, separate from the desktop installer.
+mod counted;
 mod fetch;
 #[cfg(test)]
 mod free_tests;
@@ -11,7 +12,7 @@ mod version;
 
 use std::{
     path::Path,
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
     time::{Duration, SystemTime},
 };
 
@@ -28,6 +29,7 @@ pub(crate) use self::version::compare_versions;
 
 const REPO: &str = "NeuralNomadsAI/CodeNomad";
 const INTERVAL: Duration = Duration::from_secs(15 * 60);
+static USER_AGENT: LazyLock<String> = LazyLock::new(|| format!("CodeNomad-CLI/{VERSION}"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConfigStamp {
@@ -221,7 +223,7 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
     if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.chars().any(char::is_whitespace)) {
         return;
     }
-    let mut client = Client::builder().user_agent("CodeNomad-CLI").timeout(Duration::from_secs(15));
+    let mut client = Client::builder().user_agent(USER_AGENT.as_str()).timeout(Duration::from_secs(15));
     if url.scheme() == "http" {
         client = client.no_proxy().redirect(reqwest::redirect::Policy::none());
     }

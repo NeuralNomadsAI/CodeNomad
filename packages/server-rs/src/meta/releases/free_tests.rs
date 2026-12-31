@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    INTERVAL, backoff_sleep,
+    INTERVAL, backoff_sleep, counted,
     fetch::{latest, latest_stable_only, walk_atom_entries},
     run_with_base,
 };
@@ -116,6 +116,32 @@ async fn stable_free_path_serves_offer_with_zero_api_requests() {
     assert!(offer.get("notes").is_none());
     assert_eq!(stable.as_ref().map(|(v, _)| v.as_str()), Some("1.3.0"));
     assert_eq!(hits.load(Ordering::Relaxed), 0); // zero API requests
+}
+
+#[tokio::test]
+async fn counted_check_gives_the_tag_and_falls_back_to_github() {
+    const REPO: &str = "NeuralNomadsAI/CodeNomad";
+    let routes = Router::new()
+        .route("/counted", get(|| async { redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v1.4.0") }))
+        .route("/unavailable", get(|| async { StatusCode::BAD_GATEWAY }))
+        .route("/elsewhere", get(|| async { redirect("/other/releases/tag/v9.9.9") }))
+        .route("/other/releases/tag/v9.9.9", get(|| async { "" }))
+        .route(
+            "/NeuralNomadsAI/CodeNomad/releases/latest",
+            get(|| async { redirect("/NeuralNomadsAI/CodeNomad/releases/tag/v1.3.0") }),
+        )
+        .route("/NeuralNomadsAI/CodeNomad/releases/tag/{tag}", get(|| async { "" }));
+    let (routes, hits) = counting(routes);
+    let (base, server) = serve(routes).await;
+    let sources = free::FreeSources::new(base.clone(), "test").unwrap();
+    for (check, expected) in
+        [(Some("counted"), "v1.4.0"), (Some("unavailable"), "v1.3.0"), (Some("elsewhere"), "v1.3.0"), (None, "v1.3.0")]
+    {
+        let check = check.map(|path| base.join(path).unwrap());
+        assert_eq!(counted::first_tag(&sources, check, REPO).await.as_deref(), Some(expected));
+    }
+    server.abort();
+    assert_eq!(hits.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

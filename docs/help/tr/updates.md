@@ -25,6 +25,10 @@ Bağlantı yavaşsa bilgisayarın indirmeyi tamamlamasını bekleyin. Bağlantı
 - iPhone ve iPad'de uygulama, seçili kanaldaki imzasız IPA içeren sürümleri denetler ve elle kurulum için sürüm sayfasını açar.
 - Linux'ta AppImage ve klasörü yazılabilir olmalı, sembolik bağlantı olmamalıdır.
 
+### Güncelleme denetimi ne gönderir {#update-privacy}
+
+CodeNomad başlarken, sonra da günde en fazla bir kez, yeni sürümü `updates.neuralnomadsai.org` üzerinden arar. Bu, Cloudflare'de barındırılan bir NeuralNomadsAI hizmetidir. CodeNomad sürümünü, güncelleme akışını, işletim sistemini ve isteğin uygulamadan mı sunucudan mı geldiğini gönderir. Bunlar yalnızca kullanılan sürümleri saymak içindir: kimlik, çerez, proje veya konuşma gönderilmez ve hizmet IP adresinizi kaydetmez; Cloudflare bunu her web sitesinde olduğu gibi görür. Diğer denetimler ve hizmet yanıt vermezse bu denetim doğrudan GitHub'a gider.
+
 ## Güncelleme kanalını seçin {#feed}
 
 **Ayarlar → Bilgi → Güncellemeler** bölümünde **Güncelleme akışı** alanını **Kararlı sürümler**, **Önizleme ve kararlı sürümler** veya **Alfa sürümler (Rune)** olarak ayarlayın, sonra **Yenile** seçeneğini seçin. Verileriniz değişmez.

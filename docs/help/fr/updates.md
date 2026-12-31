@@ -25,6 +25,10 @@ Sur une connexion lente, laissez l’ordinateur terminer le téléchargement. En
 - Sur iPhone et iPad, l’application recherche les versions du canal choisi contenant l’IPA non signé et ouvre la page de la version pour une réinstallation manuelle.
 - Sous Linux, l’AppImage et son dossier doivent être accessibles en écriture et ne pas être des liens symboliques.
 
+### Ce qu’envoie la recherche de mise à jour {#update-privacy}
+
+Au démarrage, puis au plus une fois par jour, CodeNomad cherche une nouvelle version en passant par `updates.neuralnomadsai.org`, un service de NeuralNomadsAI hébergé par Cloudflare. Il envoie la version de CodeNomad, le flux de mises à jour, le système d’exploitation, et précise si la demande vient de l’application ou du serveur. Ces données servent uniquement à compter les versions utilisées : aucun identifiant, cookie, projet ou conversation n’est envoyé, et le service n’enregistre pas votre adresse IP, que Cloudflare voit comme pour tout site web. Les autres recherches, et celle-ci si le service ne répond pas, passent directement par GitHub.
+
 ## Choisir le flux de versions {#feed}
 
 Dans **Paramètres → Info → Mises à jour**, réglez **Flux de mises à jour** sur **Versions stables**, **Préversions et versions stables** ou **Versions alpha (Rune)**, puis choisissez **Actualiser**. Vos données ne changent pas.
