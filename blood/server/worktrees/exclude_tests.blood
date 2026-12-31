@@ -9,33 +9,9 @@ priv fn run_git(dir: str, args: Vec<str>) -> bool needs { std.sys.Process } {
     try { std.sys.Process.run(cmd)?; true } catch { std.sys.Nonzero { .. } => false, std.sys.IoError { .. } => false }
 }
 
-priv layer RealGitRead: GitRead needs { std.sys.Process } {
-    fn run(dir: str, args: Vec<str>, max: u64) -> Option<GitAnswer> {
-        let cmd = std.sys.command("git")
-        std.sys.arg(mut cmd, "-C".clone())
-        std.sys.arg(mut cmd, dir.clone())
-        for a in args { std.sys.arg(mut cmd, a.clone()) }
-        let answer: Option<GitAnswer> = .None
-        try {
-            let output = std.sys.Process.run(cmd)?
-            answer = .Some(GitAnswer { code: 0, stdout: std.bytes.of_str(output.stdout), stderr: output.stderr.clone() })
-        } catch {
-            std.sys.Nonzero { output } => {
-                let code: i32 = match output.status {
-                    .Code(c) => c.to_i32(),
-                    _ => -1,
-                }
-                answer = .Some(GitAnswer { code, stdout: std.bytes.of_str(output.stdout), stderr: output.stderr.clone() })
-            }
-            std.sys.IoError { .. } => {}
-        }
-        answer
-    }
-}
-
-priv fn listed(directory: str, state: std.sync.Shared<std.sync.Mutex<FenceState>>) -> str
-    needs { std.sys.Fs, std.sys.Clock, std.os.Libc, cn.server.fs_util.Native, GitRead } {
-    match try exclude(directory, directory, ".codenomad/design/", state) {
+priv fn listed(git: cn.server.git_exec.Git, directory: str, open: cn.server.workspaces.Open) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, cn.server.fs_util.Native } {
+    match try exclude(git, directory, directory, ".codenomad/design/", open) {
         .Ok(.Listed) => "Listed".clone(),
         .Ok(.NotRepository) => "NotRepository".clone(),
         .Ok(.Unavailable) => "Unavailable".clone(),
@@ -44,22 +20,23 @@ priv fn listed(directory: str, state: std.sync.Shared<std.sync.Mutex<FenceState>
 }
 
 test "the rule is written once, anchored at the checkout top, and never through a link" {
-    let state = std.sync.Shared.new_mutex(FenceState {})
-    defer std.sync.Shared.release_mutex(move state)
     provide { std.sys.Host, std.os.Libc, cn.server.fs_util.Native } {
-        provide { RealGitRead } {
+            let git = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+            defer cn.server.git_exec.Git.close(move git)
+            let open = cn.server.workspaces.Open.new()
+            defer cn.server.workspaces.Open.close(move open)
             let t = std.r#test.TempDir.with_prefix("cn-exclude")?
             defer std.r#test.TempDir.close_quiet(move t)
             let root = cn.server.fs_util.canonicalize(t.path())?
             let flavor = std.path.host_flavor()
             let repo = std.path.join_in(flavor, root, "repo")
             std.sys.Fs.create_dir(repo)?
-            std.test.assert_eq("outside git", listed(root, state), "NotRepository")
+            std.test.assert_eq("outside git", listed(git, root, open), "NotRepository")
             assert run_git(repo, ["init", "-q"])
             let file = std.path.join_in(flavor, repo, ".git/info/exclude")
             std.sys.write_text(file, "foreign")?
-            std.test.assert_eq("first", listed(repo, state), "Listed")
-            std.test.assert_eq("second", listed(repo, state), "Listed")
+            std.test.assert_eq("first", listed(git, repo, open), "Listed")
+            std.test.assert_eq("second", listed(git, repo, open), "Listed")
             std.test.assert_eq("file", std.sys.Fs.read_text(file)?, "foreign\n# codenomad\n.codenomad/design/\n")
             assert (try std.sys.Fs.lstat(std.path.join_in(flavor, repo, ".gitignore"))).is_err()
 
@@ -67,7 +44,7 @@ test "the rule is written once, anchored at the checkout top, and never through 
             assert run_git(repo, ["worktree", "add", "-q", "../linked"])
             let project = std.path.join_in(flavor, std.path.join_in(flavor, root, "linked"), "apps [web]")
             std.sys.Fs.create_dir(project)?
-            std.test.assert_eq("linked", listed(project, state), "Listed")
+            std.test.assert_eq("linked", listed(git, project, open), "Listed")
             assert run_git(project, ["check-ignore", "-q", ".codenomad/design/a.png"])
 
             // `info` replaced by a link to a folder outside the repository.
@@ -79,8 +56,7 @@ test "the rule is written once, anchored at the checkout top, and never through 
             let info = std.path.join_in(flavor, other, ".git/info")
             std.sys.Fs.remove_tree(info)?
             cn.server.temporary_workspaces.link_dir(info, outside)?
-            std.test.assert_eq("linked info", listed(other, state), "Unavailable")
+            std.test.assert_eq("linked info", listed(git, other, open), "Unavailable")
             assert std.sys.Fs.list(outside)?.is_empty()
-        }
     }
 }

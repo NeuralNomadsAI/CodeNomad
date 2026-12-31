@@ -16,30 +16,19 @@ pub enum Exclusion {
 /// The rule could not be appended.
 pub struct NotAppended {}
 
-pub struct GitAnswer {
-    pub code: i32
-    pub stdout: Vec<u8>
-    pub stderr: str
-}
-
-/// One bounded, read-only Git command in `dir`; `.None` when it could not run.
-pub service GitRead {
-    fn run(dir: str, args: Vec<str>, max: u64) -> Option<GitAnswer>;
-}
-
 /// Lists `folder` (`a/b/`, relative to `directory`) once. A UNC exclude file must share
 /// `anchor`'s server. The caller serializes on `exclude_key` of the common directory.
-pub fn exclude(directory: str, anchor: str, folder: str, state: std.sync.Shared<std.sync.Mutex<FenceState>>)
-    -> Exclusion needs { std.sys.Fs, std.sys.Clock, std.os.Libc, cn.server.fs_util.Native, GitRead }
+pub fn exclude(git: cn.server.git_exec.Git, directory: str, anchor: str, folder: str, open: cn.server.workspaces.Open)
+    -> Exclusion needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, cn.server.fs_util.Native }
     fails { NotAppended } {
     let args: Vec<str> = []
     for a in ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-path", "info/exclude", "--show-prefix"] {
         args.push(a.clone())
     }
-    let .Some(found) = GitRead.run(directory, args, 131_072) else { return .Unavailable }
-    if found.code == 128 && found.stderr.starts_with("fatal: not a git repository (or any ") { return .NotRepository }
+    let .Ok(found) = try cn.server.git_exec.run(git, directory, args.view_of(), 131_072) else { return .Unavailable }
+    if found.not_a_repository() { return .NotRepository }
     // A lossy path would list a folder which does not exist.
-    let text = std.text.from_utf8(found.stdout.clone()) catch { _ => return .Unavailable }
+    let text = std.text.from_utf8(found.bytes.clone()) catch { _ => return .Unavailable }
     // The prefix is an empty line at the top of a checkout.
     let lines = text.lines()
     if lines.len() != 3 || found.code != 0 { return .Unavailable }
@@ -57,11 +46,11 @@ pub fn exclude(directory: str, anchor: str, folder: str, state: std.sync.Shared<
     }
     rule.push(folder)
     let key = "git-exclude\n${worktree_identity(common)}"
-    while !std.sync.Shared.with_mutex(state, { mut f => f.try_lock(key) }) {
+    while !open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
         std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
     }
     let listed = try append(anchor, common, file, rule)
-    std.sync.Shared.with_mutex(state, { mut f => f.unlock(key) })
+    open.state.with({ mut tabs => tabs.fence.unlock(key) })
     if listed? { .Listed } else { .Unavailable }
 }
 
