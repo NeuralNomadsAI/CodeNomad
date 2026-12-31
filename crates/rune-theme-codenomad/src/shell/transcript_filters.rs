@@ -26,8 +26,8 @@ const MIN_LIST_MAX_HEIGHT: f32 = 200.0;
 
 pub use crate::icons::LIST_FILTER;
 use crate::icons::{
-    BOOK_OPEN, BRAIN, CHECK_SQUARE, CODE, COINS, GIT_COMMIT_VERTICAL, GLOBE, GRADUATION_CAP,
-    HELP_CIRCLE, INFO, LAYERS, LAYOUT_GRID, LOG_IN, PAPERCLIP, STETHOSCOPE, TERMINAL, X_MARK,
+    BOOK_OPEN, BRAIN, CHECK_SQUARE, CODE, COINS, GLOBE, GRADUATION_CAP, HELP_CIRCLE, INFO, LAYERS,
+    LAYOUT_GRID, LOG_IN, PAPERCLIP, STETHOSCOPE, TERMINAL, X_MARK,
 };
 
 pub static EYE: Icon = Icon {
@@ -40,6 +40,18 @@ static EYE_OFF: Icon = Icon {
     name: "lucide-eye-off",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></g>"#,
+};
+
+static TIMELINE_MARKER_ON: Icon = Icon {
+    name: "timeline-marker-on",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="2.5"/><line x1="12" x2="12" y1="2" y2="8.5"/><line x1="12" x2="12" y1="15.5" y2="22"/></g>"#,
+};
+
+static TIMELINE_MARKER_OFF: Icon = Icon {
+    name: "timeline-marker-off",
+    view: 24.0,
+    body: r#"<line x1="12" x2="12" y1="2" y2="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#,
 };
 
 static FILE_EDIT: Icon = Icon {
@@ -325,14 +337,14 @@ pub fn timeline_toggle<S: 'static>(
     disabled_tag: &str,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut button = IconButton::toggle(&GIT_COMMIT_VERTICAL, label, on)
+    let glyph = if on {
+        &TIMELINE_MARKER_ON
+    } else {
+        &TIMELINE_MARKER_OFF
+    };
+    let button = IconButton::toggle(glyph, label, on)
         .neutral_treatment()
-        .icon_size(t.length(Length::Icon).px().min(15.0));
-    if on {
-        button = button.fixed_ink(crate::kit(dark).c.icon_accent);
-    }
+        .icon_size(ROW_BUTTON_SIZE);
     toggle_cell(button, disabled, disabled_tag, press).key("timeline-visibility")
 }
 

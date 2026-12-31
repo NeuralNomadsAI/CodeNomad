@@ -21,6 +21,8 @@ async fn config_files_use_the_connected_daemons_global_directory() {
         .await
         .unwrap();
     assert_eq!(list[0]["path"], json!(h.lower_file));
+    assert_eq!(list[0]["exists"], json!(true));
+    assert_eq!(list[1]["exists"], json!(false));
     let url = format!("{}/api/config-files/opencode-global-config/content", h.base);
     let read: Value = h.client.get(&url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(read["contents"], r#"{"username":"xdg�"}"#);
@@ -37,6 +39,27 @@ async fn config_files_use_the_connected_daemons_global_directory() {
     let response = h.client.put(url).json(&json!({"contents":"{}"})).send().await.unwrap();
     assert_eq!(response.status(), Status::NO_CONTENT);
     assert_eq!(fs::read_to_string(&h.lower_file).unwrap(), "{}");
+}
+
+#[tokio::test]
+async fn config_files_list_reports_jsonc_existence() {
+    let h = Harness::new(false).await;
+    let jsonc = h.lower_file.parent().unwrap().join("opencode.jsonc");
+    fs::write(&jsonc, "{}\n").unwrap();
+    let list: Value = h
+        .client
+        .get(format!("{}/api/config-files", h.base))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list[0]["exists"], json!(false));
+    assert_eq!(list[1]["exists"], json!(true));
+    assert_eq!(list[1]["path"], json!(jsonc));
 }
 
 #[tokio::test]

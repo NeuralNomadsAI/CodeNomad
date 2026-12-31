@@ -458,11 +458,6 @@ impl<S: 'static> DisclosureHeader<S> {
         self
     }
 
-    pub(crate) fn maybe_chevron(mut self, chevron: Option<El>) -> Self {
-        self.chevron = chevron;
-        self
-    }
-
     pub(crate) fn child(mut self, child: El) -> Self {
         self.children.push(child);
         self

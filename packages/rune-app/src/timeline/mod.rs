@@ -54,6 +54,22 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) enum ToolPreview {
+    Subagent {
+        agent: Option<String>,
+        prompt: String,
+        output: String,
+    },
+    Tool {
+        icon_name: String,
+        name: String,
+        detail: Option<String>,
+        files: Vec<String>,
+        body: String,
+        fenced_lang: Option<&'static str>,
+    },
+}
+
 pub(crate) struct Block<'a> {
     pub marker: timeline::Marker<'a>,
     pub key: String,

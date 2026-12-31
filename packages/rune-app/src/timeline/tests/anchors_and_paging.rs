@@ -619,9 +619,17 @@ fn reading_line_tracks_the_last_displayed_block_only_at_live_bottom() {
     rt.update(|s, tx| {
         navigation::poll(s, tx);
     });
-    assert_ne!(
-        rt.state.transcript_display.timeline.jump.active.as_deref(),
-        Some("tail:Assistant:1:false")
+    let detached = rt
+        .state
+        .transcript_display
+        .timeline
+        .jump
+        .active
+        .as_deref()
+        .expect("detached window must still highlight the top visible block");
+    assert!(
+        detached.starts_with("before-") && detached.ends_with(":User:0:false"),
+        "expected detached window to track a top before-* user marker, got {detached}"
     );
 }
 

@@ -68,7 +68,7 @@ Bir değişkeni kaldırmak bilgisayarın kendi değerini geri verir. Çalışan 
 
 ## Yerel yapılandırma dosyalarını düzenleyin {#configuration-files}
 
-1. **Ayarlar → Yapılandırma Dosyaları** bölümünü açın ve bir **Dosya** seçin: genel `opencode.json` veya `opencode.jsonc`.
+1. **Ayarlar → Yapılandırma Dosyaları** bölümünü açın ve bir **Dosya** seçin: genel `opencode.json` veya `opencode.jsonc`. Varsayılan olarak CodeNomad mevcut dosyayı (ikisi de varsa veya henüz ikisi de yoksa `opencode.jsonc`) seçer ve son seçtiğiniz dosyayı hatırlar.
 2. Gösterilen yolu kontrol edin, düzenleyin, sonra **Kaydet** seçeneğini seçin.
 
 Büyük değişikliklerden önce bir kopya alın. Sözdizimi hatası satırıyla gösterilir ama kaydetmeyi engellemez; başka yerde yapılan değişiklikler birleştirilmez. Kaydetme bir çakışma veya kısmi yazma bildirirse taslağınız kalır: **Yeniden yükle** seçmeden önce düzenlemelerinizi kopyalayın; bu, OpenCode'u yeniden yüklemeden dosyayı yeniden okur.

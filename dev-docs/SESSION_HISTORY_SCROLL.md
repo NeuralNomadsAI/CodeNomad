@@ -230,9 +230,13 @@ keeps it closed. Reading an excerpt leaves the transcript window in place.
 
 If the excerpt is missing, follow these decisions:
 
-1. [`preview_text`](../packages/rune-app/src/timeline/preview.rs) prefers a
-   resident block matching the marker's message, kind, ordinal and continuation
-   flag. For a tool, it can append output from that block.
+1. [`preview_content`](../packages/rune-app/src/timeline/preview/format.rs)
+   prefers a resident message matching the marker's kind, ordinal and
+   continuation flag (formatting individual tools, subagents with loaded
+   background reports, or the selected text run, capped at 4,096 UTF-16 units).
+   Resident tool and subagent markers show a lightweight passive header (icon,
+   title, detail or agent chip) above the bounded Markdown body. Otherwise it
+   uses `tools`/`text` from the cached excerpt.
 2. `candidates` gives the visible target priority, then works outward from
    the center of the visible rail. It skips reasoning markers, repeated
    message IDs, resident messages and fresh cache entries. In the fixture,

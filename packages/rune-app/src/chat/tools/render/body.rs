@@ -69,6 +69,20 @@ pub(super) fn render_user_shell(
     )
 }
 
+pub(super) fn title(tool: &Tool) -> (String, Option<String>) {
+    if tool.name == "execute" {
+        split_tool_title(tool, execute::title(tool))
+    } else if tool.name == "todowrite" {
+        split_tool_title(tool, todo::title(tool))
+    } else if tool.name == "question" {
+        split_tool_title(tool, question::title(tool).into())
+    } else if apply_patch::handles(tool) {
+        split_tool_title(tool, apply_patch::title(tool))
+    } else {
+        header_parts(tool)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_body(
     s: &State,
@@ -111,17 +125,7 @@ pub(super) fn render_body(
             "pending" | "streaming" => "toolCall.status.pending",
             _ => "toolCall.status.unknown",
         });
-    let (tool_type, tool_detail) = if tool.name == "execute" {
-        split_tool_title(tool, execute::title(tool))
-    } else if tool.name == "todowrite" {
-        split_tool_title(tool, todo::title(tool))
-    } else if tool.name == "question" {
-        split_tool_title(tool, question::title(tool).into())
-    } else if apply_patch::handles(tool) {
-        split_tool_title(tool, apply_patch::title(tool))
-    } else {
-        header_parts(tool)
-    };
+    let (tool_type, tool_detail) = title(tool);
     let mut parts = [""; 4];
     let pending = matches!(tool.status.as_str(), "pending" | "streaming");
     // Root session cards only: child-session cards can run in another directory, and

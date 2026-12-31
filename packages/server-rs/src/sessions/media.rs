@@ -7,12 +7,10 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 #[cfg(test)]
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 use super::{
-    contracts,
     history::{self, Placement},
     user_files,
 };
@@ -221,7 +219,7 @@ fn decode_media_fields(
     Ok((mime, bytes))
 }
 
-/// `outlinePreview` selects by ID before the SQL sequence boundary, even for tool-only rows.
+/// Check the stored sequence even for tool-only rows.
 async fn require_visible(app: &Shared, placement: &Placement, r: &Reference<'_>) -> Result<(), Error> {
     let unavailable = || error(Status::BAD_GATEWAY, "Media unavailable");
     let missing = || error(Status::NOT_FOUND, "Media not found");
@@ -258,19 +256,11 @@ async fn require_visible(app: &Shared, placement: &Placement, r: &Reference<'_>)
         Ok(())
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let input = json!({"sessionID":r.session,"messageIDs":[r.message]});
-    let output = history::native_outline_preview(app, &placement.endpoint, &session, &input, deadline)
+    let visible = history::media_visible(app, &placement.endpoint, &session, &r.session, &r.message, deadline)
         .await
         .ok_or_else(unavailable)?;
-    if !contracts::valid(contracts::get("outlinePreview", true), &output) || output["status"] != "previews" {
-        return Err(unavailable());
-    }
     recheck().await?;
-    match output["entries"].as_array().map(Vec::as_slice) {
-        Some([entry]) if entry["id"] == r.message => Ok(()),
-        Some([]) => Err(missing()),
-        _ => Err(unavailable()),
-    }
+    if visible { Ok(()) } else { Err(missing()) }
 }
 
 pub(super) async fn route(

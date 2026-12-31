@@ -39,14 +39,13 @@ impl Rail {
     }
 }
 
-pub(crate) fn sync_rail_filters(s: &mut State, tx: &mut rune::Tx) -> bool {
+pub(crate) fn sync_rail_filters(s: &mut State) -> bool {
     let mask = crate::settings::timeline_mask(s);
     let changed = owner(s).sync_rail(mask);
     if !demanded(s) {
         return false;
     }
     if changed {
-        tx.wake_after(std::time::Duration::ZERO);
         (s.wake)();
     }
     changed
@@ -541,7 +540,7 @@ mod tests {
         assert_eq!(t.rail_len(), 2);
 
         let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(false, 1.0));
-        rt.update(|s, tx| {
+        rt.update(|s, _| {
             assert!(!demanded(s));
             crate::settings::fixture_transcript(
                 s,
@@ -551,7 +550,7 @@ mod tests {
                     "timelineVisibility": { "thinking": false }
                 }),
             );
-            assert!(!sync_rail_filters(s, tx));
+            assert!(!sync_rail_filters(s));
         });
         assert_eq!(rt.state.transcript_display.timeline.rail_len(), 1);
         assert!(!woke.load(Ordering::SeqCst));

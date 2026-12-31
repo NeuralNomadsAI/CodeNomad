@@ -36,6 +36,7 @@ pub(in crate::settings::preferences) enum Choice {
     ModelFavoritesOnly,
     ModelRecents,
     LastCloneParent,
+    LastConfigFileId,
     SessionSort,
 }
 
@@ -113,6 +114,12 @@ impl Choice {
         if self == Self::LastCloneParent {
             if let ChoiceValue::OwnedText(path) = value {
                 patch["lastCloneParent"] = Value::String(path.clone());
+            }
+            return;
+        }
+        if self == Self::LastConfigFileId {
+            if let ChoiceValue::OwnedText(id) = value {
+                patch["lastConfigFileId"] = Value::String(id.clone());
             }
             return;
         }
@@ -219,6 +226,7 @@ impl Choice {
             | Self::ModelFavoritesOnly
             | Self::ModelRecents
             | Self::LastCloneParent
+            | Self::LastConfigFileId
             | Self::UiFontFamily
             | Self::MonoFontFamily => (),
             Self::Palette(dark) => {
@@ -258,6 +266,16 @@ impl Choice {
         if self == Self::LastCloneParent {
             let actual = snapshot
                 .get("lastCloneParent")
+                .and_then(Value::as_str)
+                .filter(|v| !v.trim().is_empty());
+            return matches!(
+                value,
+                ChoiceValue::OwnedText(expected) if actual == Some(expected.as_str())
+            );
+        }
+        if self == Self::LastConfigFileId {
+            let actual = snapshot
+                .get("lastConfigFileId")
                 .and_then(Value::as_str)
                 .filter(|v| !v.trim().is_empty());
             return matches!(
@@ -391,6 +409,7 @@ impl Choice {
             | Self::ModelFavoritesOnly
             | Self::ModelRecents
             | Self::LastCloneParent
+            | Self::LastConfigFileId
             | Self::UiFontFamily
             | Self::MonoFontFamily => false,
             Self::Palette(dark) => {

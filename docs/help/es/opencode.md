@@ -68,7 +68,7 @@ Al quitar una variable vuelve el valor propio del equipo. Los procesos en ejecuc
 
 ## Editar los archivos de configuración nativos {#configuration-files}
 
-1. Abre **Configuración → Archivos de configuración** y elige un **Archivo**: el `opencode.json` u `opencode.jsonc` global.
+1. Abre **Configuración → Archivos de configuración** y elige un **Archivo**: el `opencode.json` u `opencode.jsonc` global. De forma predeterminada, CodeNomad selecciona el archivo existente (`opencode.jsonc` si existen ambos o ninguno aún) y recuerda el último archivo elegido.
 2. Comprueba la ruta mostrada, edita y elige **Guardar**.
 
 Guarda una copia antes de cambios grandes. Un error de sintaxis se muestra con su línea pero no impide guardar, y los cambios hechos en otro sitio no se combinan. Si al guardar se indica un conflicto o una escritura parcial, tu borrador se queda: copia tus ediciones antes de elegir **Recargar**, que vuelve a leer el archivo sin recargar OpenCode.

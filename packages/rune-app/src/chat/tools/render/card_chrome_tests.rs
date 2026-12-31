@@ -3,6 +3,154 @@ use rune::{Env, Runtime};
 use serde_json::json;
 
 #[test]
+fn running_shell_group_keeps_background_action_visible_at_rest() {
+    for (width, height, touch) in [(960.0, 720.0, false), (390.0, 844.0, true)] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+        let row = crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","content":[
+                {"type":"tool","id":"c1","name":"bash","state":{"status":"running","input":{"command":"job 1"}}},
+                {"type":"tool","id":"c2","name":"bash","state":{"status":"running","input":{"command":"job 2"}}}
+            ]
+        }))
+        .unwrap();
+        s.messages.push(row.into());
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| with_locale("en", || crate::view(s, cx)),
+            (width, height),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(touch);
+        rt.poll = Some(crate::poll);
+        for _ in 0..12 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.elements().iter().any(|el| el.key.as_deref()
+                == Some("background-group-tool-step:2:c1")
+                && el.visible[2] > 0.0),
+            "running shell group must keep background button visible at rest ({width}x{height})"
+        );
+        assert!(
+            rt.find("part-actions-group-tool-step:2:c1:trigger")
+                .is_none(),
+            "running shell group background button must not be buried in overflow menu ({width}x{height})"
+        );
+    }
+}
+
+#[test]
+fn running_tool_keeps_background_action_pinned_until_completion() {
+    let row = |status: &str| {
+        crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","content":[{
+                "type":"tool","id":"cmd","name":"bash","state":{
+                    "status":status,"input":{"command":"job"}
+                }
+            }]
+        }))
+        .unwrap()
+    };
+    for (width, height, touch) in [(960.0, 720.0, false), (390.0, 844.0, true)] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        s.messages.push(row("running").into());
+        Display::set_expanded(&mut s, "tool-step:3:cmd", false);
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| with_locale("en", || crate::view(s, cx)),
+            (width, height),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(touch);
+        rt.poll = Some(crate::poll);
+        for _ in 0..12 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("background-tool-step:3:cmd")
+                    && el.visible[2] > 0.0),
+            "background button must stay visible at rest while running ({width}x{height})"
+        );
+        rt.update(|s, _| s.messages[0] = row("completed").into());
+        for _ in 0..12 {
+            rt.frame(0.02);
+        }
+        assert!(
+            rt.find("background-tool-step:3:cmd").is_none(),
+            "background button must disappear once completed ({width}x{height})"
+        );
+    }
+}
+
+#[test]
+fn touch_menu_keeps_tool_status_and_time_visible_until_arguments_are_requested() {
+    use rune::TouchPhase;
+
+    for width in [390.0, 1024.0] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        let row = crate::history::decode_message(&json!({
+            "id":"step","type":"assistant","time":{"completed":13000},"content":[{
+                "type":"tool","id":"call","name":"read","time":{"ran":1000,"completed":13000},
+                "state":{"status":"completed","input":{"filePath":"src/demo.rs"},
+                    "content":[{"type":"text","text":"Output body"}]}
+            }]
+        }))
+        .unwrap();
+        s.messages.push(row.into());
+        Display::set_expanded(&mut s, "tool-step:4:call", false);
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| with_locale("en", || crate::view(s, cx)),
+            (width, 844.0),
+            Env::new(false, 1.0),
+        );
+        rt.set_touch_controls(true);
+        rt.poll = Some(crate::poll);
+        let settle = |rt: &mut Runtime<crate::State>| {
+            for _ in 0..12 {
+                rt.frame(0.02);
+            }
+        };
+        let tap = |rt: &mut Runtime<crate::State>, key: &str, time| {
+            let (x, y) = rt
+                .find(key)
+                .unwrap_or_else(|| panic!("missing {key} at {width}"));
+            rt.touch(1, TouchPhase::Started, x, y, time);
+            rt.touch(1, TouchPhase::Ended, x, y, time + 0.02);
+            settle(rt);
+        };
+        settle(&mut rt);
+        let trigger = "part-actions-tool-step:4:call:trigger";
+        let arguments = "part-actions-tool-step:4:call:item:arguments";
+        assert!(rt.find("header-input-tool-step:4:call").is_none());
+        assert!(rt.find(arguments).is_none());
+        let before = rt.find(trigger).unwrap();
+        tap(&mut rt, trigger, 0.3);
+        assert_eq!(rt.find(trigger), Some(before));
+        assert!(rt.find("part-actions-tool-step:4:call:item:copy").is_some());
+        for text in ["Completed", "12s"] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.text.as_deref() == Some(text)
+                        && el.visible[2] > 0.0
+                        && el.rect[0] + el.rect[2] <= before.0)
+            );
+        }
+        assert!(!rt.accessibility_json().to_string().contains("Output body"));
+        tap(&mut rt, arguments, 0.6);
+        assert!(rt.find(arguments).is_none());
+        assert!(rt.accessibility_json().to_string().contains("filePath"));
+    }
+}
+
+#[test]
 fn audit_chat_show_arguments_on_collapsed_plan_reveals_input() {
     let mut s = init();
     s.phase = Phase::Ready;

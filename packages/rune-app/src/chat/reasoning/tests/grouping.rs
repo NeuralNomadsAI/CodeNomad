@@ -29,7 +29,7 @@ fn reasoning_group_uses_native_block_keys_and_reveals_its_parts() {
     }
     let tree = rt.accessibility_json().to_string();
     assert!(
-        tree.contains("Thought")
+        tree.contains("Thinking")
             && tree.contains("Summary")
             && tree.contains("2 steps")
             && tree.contains("3s")
@@ -72,7 +72,7 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
         json!({"showThinkingBlocks":true,"toolGroupVisibility":"hidden"}),
     );
     s.messages = vec![first.into(), second_live.into()];
-    s.phase = crate::Phase::Ready;
+    s.phase = crate::Phase::Streaming;
     let mut rt = Runtime::new(
         s,
         |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
@@ -90,6 +90,7 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
     assert!(!tree.contains("First step thought"));
     assert!(!tree.contains("Second step thought"));
     assert!(rt.find("toggle-reasoning-step1:0").is_some());
+    assert!(rt.find("toggle-reasoning-step1:0-spinner").is_some());
     assert!(rt.find("toggle-reasoning-step2:0").is_none());
 
     // Settling the second step updates the shared header to the summed duration across both messages.
@@ -107,8 +108,9 @@ fn reasoning_groups_merge_across_adjacent_messages_and_sum_duration() {
         rt.frame(1.0 / 60.0);
     }
     let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("Thought"));
+    assert!(tree.contains("Thinking"));
     assert!(tree.contains("1m 33s"));
+    assert!(rt.find("toggle-reasoning-step1:0-spinner").is_none());
     assert!(tree.contains("Final plan"));
     assert!(tree.contains("2 steps"));
 
@@ -358,6 +360,13 @@ fn expanded_reasoning_group_renders_collapsible_subcards_with_own_title_and_dura
     settle(&mut rt);
     assert!(rt.find("toggle-card-reasoning-m1:0").is_some());
     assert!(rt.find("toggle-card-reasoning-m2:0").is_some());
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|el| el.text.as_deref() == Some("Thinking"))
+            .count(),
+        1
+    );
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("Inspecting state") && tree.contains("1m 30s"));
     assert!(tree.contains("Checking edge") && tree.contains("3s"));

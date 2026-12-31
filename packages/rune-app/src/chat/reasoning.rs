@@ -334,14 +334,7 @@ pub(super) fn view_chunk<'a>(
         .title
         .filter(|title| !is_generic_reasoning_title(title));
     let (base, title) = match distinct_title {
-        Some(title) => (
-            t(if group.completed {
-                "messageBlock.reasoning.thoughtLabel"
-            } else {
-                "messageBlock.reasoning.thinkingLabel"
-            }),
-            title,
-        ),
+        Some(title) => (t("messageBlock.reasoning.thinkingLabel"), title),
         None => ("", t("messageBlock.reasoning.thoughtsFallback")),
     };
     let steps = catalogue::format(
@@ -353,14 +346,11 @@ pub(super) fn view_chunk<'a>(
     let toggle = group.keys.to_vec();
     let expanded = group.expanded;
     let search_id = group.search_id;
-    let mut meta = vec![steps];
-    if let Some(duration) = duration {
-        meta.push(duration);
-    }
-    let mut group_actions = Vec::new();
+    let title = transcript::reasoning_title(transcript::part_header_title(text(title)), duration);
+    let group_id = format!("group-{}", group.key);
+    let mut group_actions = message_actions::PartActions::new(s, &group_id, group.touch);
     let mut group_deleting = false;
-    if group.count > 1
-        && group.completed
+    if group.completed
         && group.all_completed
         && group.members.len() == group.count
         && message_actions::has_backend(s)
@@ -369,26 +359,7 @@ pub(super) fn view_chunk<'a>(
         let delete_key = format!("delete-group-{}", group.key);
         group_deleting = s.transcript_display.messages.pruning_group(&delete_key);
         if message_actions::show_delete_parts(s) || group_deleting {
-            let focus_key = delete_key.clone();
-            group_actions.push(
-                transcript::delete_button(
-                    t(if group_deleting {
-                        "messagePart.actions.deleting"
-                    } else {
-                        "messagePart.actions.delete"
-                    }),
-                    !message_actions::can_delete_parts(s),
-                    group_deleting,
-                    screen::action(&s.input_scope, move |s| {
-                        message_actions::delete_parts_with_focus(
-                            s,
-                            Some(focus_key.clone()),
-                            members.clone(),
-                        );
-                    }),
-                )
-                .key(delete_key),
-            );
+            group_actions.delete(s, delete_key, group_deleting, members);
         }
     }
     let reveal_group_actions = super::tools::reveal_header_actions_global(s, group.touch)
@@ -398,11 +369,11 @@ pub(super) fn view_chunk<'a>(
         format!("toggle-{}", group.key),
         group.agent_meta,
         base,
-        Some(transcript::part_header_title(text(title))),
-        meta,
-        group_actions,
+        Some(title),
+        vec![steps],
+        group_actions.finish(s),
         reveal_group_actions,
-        false,
+        !group.completed && s.phase == crate::Phase::Streaming,
         expanded,
         false,
         screen::action(&s.input_scope, move |s| {
@@ -582,7 +553,13 @@ fn reasoning_card(
             std::rc::Rc::as_ptr(&s.input_scope) as usize,
             locale(),
         ),
-        (agent_meta, reveal_actions),
+        (
+            agent_meta,
+            reveal_actions,
+            super::tools::reveal_header_actions_global(s, touch),
+            message_actions::part_menu_open(s, fragment)
+                .then(|| s.tool_diff_preferences.history_width().to_bits()),
+        ),
     );
     let card = markdown::hold_frame(format!("memo-reasoning-{fragment}"), stamp, || {
         let claimed = std::cell::Cell::new(false);
@@ -603,11 +580,12 @@ fn reasoning_card(
         let distinct_title = summary
             .title
             .filter(|title| !is_generic_reasoning_title(title));
+        let thinking = t("messageBlock.reasoning.thinkingLabel");
         let (type_label, title_el) = match distinct_title {
             Some(title) => {
                 let shown = bounded_prefix(title, document::search_limit_for(s, fragment, query));
                 (
-                    t("messageBlock.reasoning.thinkingLabel"),
+                    if card_key.is_some() { "" } else { thinking },
                     transcript::part_header_title(rune_theme_codenomad::timeline::search::ink(
                         text(shown),
                         shown,
@@ -617,81 +595,68 @@ fn reasoning_card(
             }
             None => (
                 "",
-                transcript::part_header_title(text(t(if completed {
-                    "messageBlock.reasoning.thoughtsFallback"
+                transcript::part_header_title(text(if completed {
+                    t("messageBlock.reasoning.thoughtsFallback")
                 } else {
-                    "messageBlock.reasoning.thinkingLabel"
-                }))),
+                    thinking
+                })),
             ),
         };
         let timing = part
             .created
             .map(|start| (start, part.completed))
             .filter(|(_, end)| end.is_some() || streaming);
-        let meta = super::tools::duration::view(s, fragment, timing, title_el);
-        let mut card_actions = Vec::new();
+        let meta = super::tools::duration::view(
+            s,
+            fragment,
+            timing,
+            title_el,
+            transcript::reasoning_title,
+        );
+        let mut card_actions = message_actions::PartActions::new(s, fragment, touch);
         if !part.text.trim().is_empty() {
             let owner = message.to_owned();
             let ordinal = part.ordinal;
-            card_actions.push(
-                transcript::copy_action(
-                    t("messageBlock.reasoning.copyAriaLabel"),
-                    screen::action_tx(&s.input_scope, move |s, tx| {
-                        s.transcript_display.children.cancel_copy();
-                        if let Some(part) =
-                            s.messages
-                                .iter()
-                                .rfind(|row| row.id == owner)
-                                .and_then(|row| {
-                                    row.parts.iter().find_map(|part| match part {
-                                        crate::content::Part::Reasoning(part)
-                                            if part.ordinal == ordinal =>
-                                        {
-                                            Some(part)
-                                        }
-                                        _ => None,
-                                    })
+            card_actions.copy(
+                format!("copy-{fragment}"),
+                t("messageBlock.reasoning.copyAriaLabel"),
+                screen::action_tx(&s.input_scope, move |s, tx| {
+                    s.transcript_display.children.cancel_copy();
+                    if let Some(part) =
+                        s.messages
+                            .iter()
+                            .rfind(|row| row.id == owner)
+                            .and_then(|row| {
+                                row.parts.iter().find_map(|part| match part {
+                                    crate::content::Part::Reasoning(part)
+                                        if part.ordinal == ordinal =>
+                                    {
+                                        Some(part)
+                                    }
+                                    _ => None,
                                 })
-                        {
-                            tx.copy(part.text.trim());
-                        }
-                    }),
-                )
-                .key(format!("copy-{fragment}")),
+                            })
+                    {
+                        tx.copy(part.text.trim());
+                    }
+                }),
             );
         }
         if let Some(target) = delete_target
             && (message_actions::show_delete_parts(s) || deleting)
         {
             let delete_key = format!("delete-{fragment}");
-            let focus_key = delete_key.clone();
-            card_actions.push(
-                transcript::delete_button(
-                    t(if deleting {
-                        "messagePart.actions.deleting"
-                    } else {
-                        "messagePart.actions.delete"
-                    }),
-                    !message_actions::can_delete_parts(s),
-                    deleting,
-                    screen::action(&s.input_scope, move |s| {
-                        message_actions::delete_parts_with_focus(
-                            s,
-                            Some(focus_key.clone()),
-                            vec![target.clone()],
-                        );
-                    }),
-                )
-                .key(delete_key),
-            );
+            card_actions.delete(s, delete_key, deleting, vec![target]);
         }
-        let header = transcript::reasoning_header(
+        let header = transcript::group_header_with_actions(
             toggle_key.clone(),
-            type_label,
-            meta,
             agent_meta,
-            card_actions,
+            type_label,
+            Some(meta),
+            Vec::new(),
+            card_actions.finish(s),
             reveal_actions,
+            card_key.is_none() && streaming && !completed && part.completed.is_none(),
             open,
             !has_body,
             screen::action(&s.input_scope, move |s| {

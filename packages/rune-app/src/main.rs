@@ -598,7 +598,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if settings::timeline_mask(s) != timeline_mask || (!timeline_demanded && timeline::demanded(s))
     {
-        changed |= timeline::sync_rail_filters(s, tx);
+        changed |= timeline::sync_rail_filters(s);
     }
     changed |= timeline::search::settle_destination_with(s, tx, launcher::bind_search);
     #[cfg(any(target_arch = "wasm32", mobile))]
