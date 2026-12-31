@@ -1,0 +1,100 @@
+namespace cn.server.web
+
+const PEER: str = "https://one.example"
+
+fn from_peer(app: cn.server.App, path: str, headers: [(str, str)]) -> cn.server.Answer needs { cn.server.Machine } {
+    let all: Vec<(str, str)> = [("host", "one.example")]
+    for h in headers { all.push(h.clone()) }
+    cn.server.reach(app, .Some(cn.server.Channel { origin: PEER, origins: [PEER], ingress: false, proxied: [] }), "GET", path, all, "")
+}
+
+/// A folder with these files, and the server that shows it.
+fn showing(dir: str, files: [(str, str)], skip: bool) -> cn.server.App needs { cn.server.Machine } fails { std.sys.IoError } {
+    for f in files {
+        let path = std.path.join(dir, f.0)
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+        std.sys.Fs.write_atomic(path, f.1)?
+    }
+    cn.server.App.new(.{
+        port: 9899, web: Source.open(dir, ""),
+        auth: .{ skip, password: if skip { "" } else { "local-secret" } }, devices: .{ origins: [PEER] },
+    })
+}
+
+test "the interface's files: types, compressed copies, validation, and the single page for the rest" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = showing(dir.path(), [
+            ("index.html", "<title>app</title>"), ("app.js", "var a=1;"), ("app.js.br", "packed"), ("app.js.gz", "zipped"), ("only.css.br", "x"),
+            (".secret", "no"), ("ui-version.json", "{\"uiVersion\":\"9.1\"}"), ("sub/i.png", "png"),
+        ], true)?
+        defer app.close()
+        let get = "GET"
+        let page = cn.server.ask(app, get, "/", [], "")
+        assert page.body == "<title>app</title>" && page.header("cache-control") == "no-store" && page.header("content-type") == HTML
+        let js = cn.server.ask(app, get, "/app.js", [], "")
+        assert js.body == "var a=1;" && js.header("content-length") == "8" && js.header("cache-control") == "public, max-age=0"
+        assert js.header("vary") == "Origin, Accept-Encoding"
+        let packed = cn.server.ask(app, get, "/app.js", [("accept-encoding", "gzip, br;q=0.9")], "")
+        assert packed.body == "zipped" && packed.header("content-encoding") == "gzip"
+        assert cn.server.ask(app, get, "/app.js", [("accept-encoding", "gzip, br")], "").body == "packed"
+        assert cn.server.ask(app, get, "/app.js", [("accept-encoding", "*;q=0, identity;q=0")], "").status == 406
+        assert cn.server.ask(app, get, "/sub/i.png", [], "").header("content-type") == "image/png"
+        let tag = js.header("etag")
+        assert cn.server.ask(app, get, "/app.js", [("if-none-match", tag.clone())], "").status == 304
+        assert cn.server.ask(app, get, "/app.js", [("if-none-match", tag.clone()), ("cache-control", "no-cache")], "").status == 200
+        assert cn.server.ask(app, get, "/app.js", [("if-none-match", tag.clone()), ("accept-encoding", "br")], "").status == 200
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "app.js"), "var a=2;")?
+        assert cn.server.ask(app, get, "/app.js", [("if-none-match", tag.clone())], "").body == "var a=2;"
+        let head = cn.server.ask(app, "HEAD", "/app.js", [], "")
+        assert head.body.is_empty() && head.header("content-length") == "8"
+        for path in ["/project/one", "/.secret", "/a/%2e%2e/%2e%2e/x", "/c%3A/x", "/only.css"] { assert cn.server.ask(app, get, path, [], "").body == page.body }
+        assert cn.server.ask(app, get, "/api/unknown", [], "").status == 501
+        assert cn.server.ask(app, get, "/api/meta", [], "").body.contains("\"ui\":{\"source\":\"override\",\"version\":\"9.1\"}")
+    }
+}
+
+test "without a session no page leaves, and other files do" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = showing(dir.path(), [("index.html", "secret"), ("app.js", "code")], false)?
+        defer app.close()
+        for path in ["/", "/index.html", "/INDEX.HTML", "/index%2ehtml", "/index.html%2e", "/index.html%20"] {
+            let got = cn.server.ask(app, "GET", path, [], "")
+            assert got.status == 302 && got.header("location") == "/login"
+        }
+        assert cn.server.ask(app, "GET", "/app.js", [], "").body == "code"
+        let none = cn.server.ask(app, "GET", "/nothing", [], "")
+        assert none.status == 404 && none.header("cache-control") == "no-store"
+    }
+}
+
+test "a device without a pairing sees the pairing page, and of the built interface nothing else" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = showing(dir.path(), [
+            ("index.html", "secret"), ("boot.js", "code"), ("app_bg.wasm", "module"), ("remote-pair.html", "pair"), ("other.js", "x"),
+        ], true)?
+        defer app.close()
+        assert app.launch.web.bundle == .Listed
+        let pair = from_peer(app, "/remote-pair", [])
+        assert pair.body == "pair" && pair.header("cache-control") == "no-store"
+        assert pair.header("referrer-policy") == "no-referrer" && pair.header("x-frame-options") == "DENY"
+        for path in ["/", "/boot.js", "/other.js", "/index.html"] { assert from_peer(app, path, []).status == 401 }
+        assert from_peer(app, "/", [("accept", "text/html")]).header("location") == "/remote-pair"
+        let link = cn.server.devices.issue(app, .Some(PEER), PEER) ?? cn.server.devices.Link { id: "", url: "#", expires_at: "" }
+        // No data folder: nothing can be paired, so the files are asked for directly.
+        assert link.url.starts_with("$PEER/remote-pair#")
+        assert app.launch.web.asset(.Get, "/boot.js") == .Some("/boot.js")
+        for path in ["/other.js", "/sw.js", "/app_bg.wasm.br", "/snippets/a.js.map"] { assert app.launch.web.asset(.Get, path) is .None }
+        assert app.launch.web.asset(.Post, "/boot.js") is .None
+        std.sys.Fs.remove(std.path.join(dir.path(), "app_bg.wasm"))?
+        std.sys.Fs.remove(std.path.join(dir.path(), "boot.js"))?
+        let whole = Source.open(dir.path(), "")
+        assert whole.bundle == .Whole && whole.public("/other.js") && !whole.public("/index.html") && !whole.public("/project")
+        assert whole.asset(.Get, "/api/x") is .None && whole.asset(.Get, "/%61pi/x") is .None && whole.asset(.Get, "/.x") is .None
+    }
+}

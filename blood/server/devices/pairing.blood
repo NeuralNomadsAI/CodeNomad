@@ -1,0 +1,225 @@
+/// One-time pairing links and named invitations, and their exchange for a device's credential.
+namespace cn.server.devices
+
+const LINK_LIFE: u64 = 300 * SECOND
+const DAY: i64 = 86_400_000_000_000
+const MAX_INVITATIONS: u64 = 32
+/// Unknown codes that may read the registry at once.
+const LOOKUPS: u64 = 2
+const FULL: str = "Device limit reached; revoke a paired device before using this invitation"
+const BUSY: str = "Pairing rate limited"
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Invitation {
+    id: str
+    name: str
+    code_hash: str
+    created_at: str
+    expires_at: str
+    use_count: u8
+    last_used_at: Option<str>
+}
+
+/// A link to open on the device. `id` is empty for an invitation.
+pub struct Link { pub id: str, pub url: str, pub expires_at: str }
+
+pub fn Link.write(l: Link, mut w: std.json.Writer) {
+    if !l.id.is_empty() { w.field_str("id", l.id) }
+    w.field_str("url", l.url)
+    w.field_str("expiresAt", l.expires_at)
+}
+
+fn sound_code(code: str) -> bool {
+    if code.len() != 32 { return false }
+    for b in std.bytes.of_str(code) { if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 95) { return false } }
+    true
+}
+
+fn sound_invitations(all: [Invitation]) -> bool {
+    if all.len > MAX_INVITATIONS { return false }
+    for i in 0..all.len {
+        let one = all[i].clone()
+        for j in 0..i { if all[j].id == one.id || all[j].name == one.name { return false } }
+        let from = instant(one.created_at) ?? return false
+        let until = instant(one.expires_at) ?? return false
+        let used = match one.last_used_at { .Some(at) => one.use_count == 1 && instant(at) is .Some(_), .None => one.use_count == 0 }
+        if !cn.server.host.valid_label(one.name) || !hashed(one.code_hash) || until <= from || !used { return false }
+    }
+    true
+}
+
+/// A one-time link valid for five minutes, on a direct origin or, for `.None`, through the tunnel at `base`.
+pub fn issue(app: cn.server.App, origin: Option<str>, base: str) -> Link needs { cn.server.Machine } fails { Broken } {
+    let code = secret(24)?
+    let id = new_id()?
+    let at = app.devices.settings
+    let pin = if origin is .Some(o) && !at.pin.is_empty() && at.pinned.contains(o) { "&tlsPin=${at.pin}" } else { "" }
+    let until = std.sys.Clock.now() + LINK_LIFE
+    app.devices.state.with({ mut s => s.pairing = .Some(Pairing { code: digest(code), until, origin: origin.clone(), id: id.clone() }) })
+    Link { id, url: "$base/remote-pair#$code$pin", expires_at: iso(wall() + LINK_LIFE.to_i64()) }
+}
+
+/// Why a code opens nothing. `No` is for the log only: the caller learns that the link does not work.
+pub enum Refused { Unavailable, Full, Busy, No { reason: str } }
+
+/// A device just paired, as the interface lists it, and its credential.
+pub struct Paired { pub device: str, pub token: str }
+
+fn device_text(d: Device) -> str {
+    let w = std.json.Writer.new()
+    d.write(mut w, false)
+    w.finish()
+}
+
+fn new_device(name: str, origin: Option<str>, server: bool, approved_by: Option<str>) -> (Device, str) needs { cn.server.Machine } fails { Broken } {
+    let token = secret(32)?
+    let now = iso(wall())
+    let shown = ""
+    for c in name.chars() {
+        let u: u32 = c
+        if u >= 32 && u != 127 { shown.push_char(c) }
+    }
+    let cut = ""
+    for c in shown.trim().chars() { if units(cut) < 80 { cut.push_char(c) } }
+    let device = Device {
+        id: new_id()?, name: if cut.is_empty() { "Device" } else { cut }, token_hash: digest(token), created_at: now.clone(), last_seen_at: now,
+        origin: origin.clone(), push_epoch: .None, server: if server { .Some(true) } else { .None }, approved_by: approved_by.clone(), invitation: .None,
+    }
+    (device, token)
+}
+
+/// Checks a code against the pending link, which it uses up. An unknown code may be an invitation's: the reason comes
+/// back for the registry to settle.
+fn State.redeem(mut s: State, d: Devices, code: str, origin: Option<str>, clock: u64) -> Option<str> fails { Refused } {
+    // The administrator's policy or a revocation still to write: pairing is unavailable, not a bad code.
+    if !d.open(s) { fail .Unavailable }
+    if !d.reached(s, origin) { fail .No { reason: "channel not active" } }
+    let refusal = match s.pairing {
+        .Some(p) => if !same(p.code, digest(code)) { "code mismatch" } else if p.origin != origin { "other channel" } else if p.until <= clock { "expired" } else { "" },
+        .None => "no pending link",
+    }
+    if refusal.is_empty() { s.pairing = .None; return .None }
+    if origin is .None && sound_code(code) { return .Some(refusal) }
+    fail .No { reason: refusal }
+}
+
+/// Uses up the invitation of `code`, valid from any of its owner's devices while it lasts.
+fn Document.invited(mut doc: Document, code: str, reason: str, now: i64) -> Attribution fails { Refused } {
+    let why = reason.clone()
+    let all = (doc.invitations ?? []).clone()
+    for i in 0..all.len() {
+        if !same(all[i].code_hash, digest(code)) { continue }
+        if all[i].use_count != 0 { why = "invitation used"; continue }
+        if (instant(all[i].expires_at) ?? 0) <= now { why = "expired"; continue }
+        if doc.devices.len() >= MAX_DEVICES { fail .Full }
+        all[i].use_count = 1
+        all[i].last_used_at = .Some(iso(now))
+        let by = Attribution { id: all[i].id.clone(), name: all[i].name.clone() }
+        doc.invitations = .Some(all)
+        return by
+    }
+    fail .No { reason: why }
+}
+
+/// Exchanges a code for a credential, on a direct origin or, for `.None`, through the tunnel.
+pub fn exchange(app: cn.server.App, code: str, name: str, origin: Option<str>, server: bool) -> Paired needs { cn.server.Machine } fails { Refused } {
+    let clock = std.sys.Clock.now()
+    let day = wall()
+    let checked = app.devices.state.with({ mut s => s.prune(day); try s.redeem(app.devices, code, origin, clock) })
+    settle(app)
+    let lookup = match checked { .Ok(reason) => reason, .Err(e) => fail e }
+    if lookup is .Some(_) && !app.devices.lookups.try_acquire_one() { fail .Busy }
+    defer if lookup is .Some(_) { app.devices.lookups.release(1) }
+    let (device, token) = new_device(name, origin, server, .None) catch { _ => fail .Unavailable }
+    let t = begin(app, false) catch { _ => fail .Unavailable }
+    let now = wall()
+    t.doc.devices.retain({ x => x.live(now) })
+    if lookup is .Some(reason) {
+        let by = try t.doc.invited(code, reason, now)
+        match by {
+            .Ok(who) => device.invitation = .Some(who),
+            .Err(e) => { t.leave(app); fail e },
+        }
+    }
+    let text = device_text(device)
+    t.doc.add(device)
+    t.commit(app) catch { _ => fail .Unavailable }
+    announce(app)
+    Paired { device: text, token }
+}
+
+/// Counts a refused code: past ten in a minute, how many seconds to wait.
+fn failure(app: cn.server.App) -> Option<u64> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    app.devices.state.with({ mut s => s.failure(now) })
+}
+
+fn State.failure(mut s: State, now: u64) -> Option<u64> {
+    if now >= s.reset { s.failures = 0; s.reset = now + 60 * SECOND }
+    s.failures += 1
+    if s.failures > 10 { .Some((s.reset - now + SECOND - 1) / SECOND) } else { .None }
+}
+
+// ---- Invitations, managed from the command line
+
+pub enum Problem { Said { text: str }, Broken }
+
+fn said(text: str) -> Problem { .Said { text: text.clone() } }
+
+/// A link one device may use within `days`, through the tunnel at `base`.
+pub fn invite(app: cn.server.App, base: str, name: str, days: u8) -> Link needs { cn.server.Machine } fails { Problem } {
+    if !cn.server.host.valid_label(name) { fail said("Use an invitation name of 1-80 characters without control characters") }
+    if days < 1 || days > 30 { fail said("Invitation days must be between 1 and 30") }
+    let code = secret(24) catch { _ => fail .Broken }
+    let id = new_id() catch { _ => fail .Broken }
+    let now = wall()
+    let until = now + days.to_i64() * DAY
+    let t = begin(app, false) catch { _ => fail .Broken }
+    let all = (t.doc.invitations ?? []).clone()
+    let refusal = if all.len() >= MAX_INVITATIONS { "Invitation limit reached; revoke an invitation before creating another" } else { "" }
+    for one in all { if one.name == name { refusal = "An invitation with this name already exists; revoke it before creating another" } }
+    if !refusal.is_empty() { t.leave(app); fail said(refusal) }
+    all.push(Invitation { id, name: name.clone(), code_hash: digest(code), created_at: iso(now), expires_at: iso(until), use_count: 0, last_used_at: .None })
+    t.doc.invitations = .Some(all)
+    t.commit(app) catch { _ => fail .Broken }
+    Link { id: "", url: "$base/remote-pair#$code", expires_at: iso(until) }
+}
+
+/// The invitations as a JSON array, without their codes.
+pub fn invitations(app: cn.server.App) -> str needs { cn.server.Machine } fails { Broken } {
+    let t = begin(app, false)?
+    let all = (t.doc.invitations ?? []).clone()
+    t.leave(app)
+    let w = std.json.Writer.new()
+    w.array { mut w =>
+        for one in all {
+            w.object { mut w =>
+                w.field_str("name", one.name)
+                w.field_str("createdAt", one.created_at)
+                w.field_str("expiresAt", one.expires_at)
+                w.field_bool("used", one.use_count != 0)
+                w.field_u64("useCount", one.use_count.to_u64())
+                if one.last_used_at is .Some(at) { w.field_str("lastUsedAt", at) } else { w.field_null("lastUsedAt") }
+            }
+        }
+    }
+    w.finish()
+}
+
+/// Withdraws an invitation, and with `devices` those it paired. Returns how many left.
+pub fn withdraw(app: cn.server.App, name: str, devices: bool) -> u64 needs { cn.server.Machine } fails { Problem } {
+    let t = begin(app, false) catch { _ => fail .Broken }
+    let all = (t.doc.invitations ?? []).clone()
+    let id = ""
+    for one in all { if one.name == name { id = one.id.clone() } }
+    if id.is_empty() { t.leave(app); fail said("Invitation not found") }
+    all.retain({ one => one.id != id })
+    t.doc.invitations = if all.is_empty() { .None } else { .Some(all) }
+    let before = t.doc.devices.len()
+    if devices { t.doc.devices.retain({ d => match d.invitation { .Some(i) => i.id != id, .None => true } }) }
+    let left = before - t.doc.devices.len()
+    t.commit(app) catch { _ => fail .Broken }
+    if left > 0 { announce(app) }
+    left
+}

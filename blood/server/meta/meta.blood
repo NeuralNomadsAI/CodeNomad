@@ -5,11 +5,11 @@ const API_CONTRACT: u64 = 1
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     if !ex.on(.Get, "/api/meta") { return false }
-    ex.json(200, document(app, ex.channel is .None))
+    ex.json(200, document(app, ex.channel is .None, match ex.channel { .Some(ch) => cn.server.auth.sidecars_allowed(app, ch), .None => true }))
     true
 }
 
-fn document(app: cn.server.App, local: bool) -> str needs { std.sys.Fs } {
+fn document(app: cn.server.App, local: bool, sidecars: bool) -> str needs { std.sys.Fs } {
     let at = app.launch
     let offers = app.releases.current(saved_feed(at.data, cn.server.VERSION))
     let w = std.json.Writer.new()
@@ -25,9 +25,10 @@ fn document(app: cn.server.App, local: bool) -> str needs { std.sys.Fs } {
         w.field_str("hostLabel", "127.0.0.1")
         w.field_str("eventsUrl", "/api/events")
         w.field_str("workspaceRoot", at.root)
+        w.field_object("ui") { mut w => at.web.write(mut w) }
         w.field_array("addresses") { mut _w => () }
         w.field_bool("localRequest", local)
-        w.field_bool("sidecarsAllowed", local)
+        w.field_bool("sidecarsAllowed", sidecars)
         w.field_bool("serversUsable", local)
         w.field_bool("serversManageable", local)
         w.field_bool("secretEntryAllowed", local)

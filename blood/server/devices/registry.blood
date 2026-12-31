@@ -1,0 +1,584 @@
+/// Paired devices: the registry every server of the data folder shares, who it admits, and what ends that.
+namespace cn.server.devices
+
+const SECOND: u64 = 1_000_000_000
+/// How often a device's last visit reaches the disk.
+const TOUCH: u64 = 600 * SECOND
+const MAX_DEVICES: u64 = 32
+const MAX_REGISTRY: u64 = 65_536
+/// A device unseen for 30 days is forgotten.
+const LIFE: i64 = 2_592_000_000_000_000
+
+/// What the listener and the administrator decided at start.
+pub struct Settings {
+    /// The HTTPS origins a device may pair with, preferred first.
+    pub origins: Vec<str> = []
+    /// What a pairing link pins, for a generated certificate, and on which of those origins.
+    pub pin: str = ""
+    pub pinned: Vec<str> = []
+    /// `CODENOMAD_REMOTE_CONTROL=disabled`.
+    pub disabled: bool = false
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Attribution { id: str, name: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Device {
+    id: str
+    name: str
+    token_hash: str
+    created_at: str
+    last_seen_at: str
+    /// Absent for a device paired through the tunnel.
+    @std.Json(omit_empty)
+    origin: Option<str>
+    @std.Json(omit_empty)
+    push_epoch: Option<str>
+    @std.Json(omit_empty)
+    server: Option<bool>
+    @std.Json(omit_empty)
+    approved_by: Option<str>
+    @std.Json(omit_empty)
+    invitation: Option<Attribution>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Document {
+    version: u8
+    /// The tunnel's lasting name.
+    route: str
+    devices: Vec<Device>
+    @std.Json(omit_empty)
+    enabled: Option<bool>
+    @std.Json(omit_empty)
+    tunnel_push_epoch: Option<str>
+    @std.Json(omit_empty)
+    previews: Option<bool>
+    @std.Json(omit_empty)
+    invitations: Option<Vec<Invitation>>
+}
+
+/// The registry could not be read or written; the text is for the log.
+pub struct Broken { pub text: str }
+
+/// The tunnel remote_control holds open.
+struct Tunnel { url: str, connected: bool }
+
+struct Pairing { code: str, until: u64, origin: Option<str>, id: str }
+
+struct State {
+    doc: Document
+    persisted: bool
+    /// Of the file as last read; empty after a change of ours.
+    digest: str
+    pairing: Option<Pairing>
+    request: Option<Request>
+    receipts: Vec<Receipt>
+    next_request: u64
+    tunnel: Option<Tunnel>
+    /// A revocation could not be written: nobody is admitted until one is.
+    locked: bool
+    /// Revoked here, not on disk yet.
+    revoking: Vec<Device>
+    written: Map<str, u64>
+    /// Counts what ended a device's rights, so that work admitted before publishes nothing.
+    epochs: Map<str, u64>
+    failures: u32
+    reset: u64
+    /// Devices whose exchanges, previews and alerts must be cut; `purge` for every remote preview.
+    gone: Vec<str>
+    purge: bool
+}
+
+pub struct Devices {
+    pub settings: Settings
+    priv file: str
+    priv state: std.sync.Mutex<State>
+    /// One registry change at a time.
+    priv turn: std.sync.Semaphore
+    priv lookups: std.sync.Semaphore
+    priv bell: std.sync.Semaphore
+    /// Why the registry could not be opened. The server then refuses to start and leaves the file alone.
+    pub problem: str
+}
+
+fn digest(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+
+fn same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
+
+fn secret(len: u64) -> str needs { std.sys.Random } fails { Broken } {
+    let raw = std.sys.Random.bytes(len) catch { _ => fail Broken { text: "Random source unavailable" } }
+    std.enc.base64_str(raw, .UrlNoPad)
+}
+
+fn new_id() -> str needs { std.sys.Random } fails { Broken } {
+    let id = std.Uuid.v4() catch { _ => fail Broken { text: "Random source unavailable" } }
+    id.text()
+}
+
+fn wall() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
+
+fn iso(ns: i64) -> str { cn.server.workspaces.iso_millis(std.time.Timestamp { ns }) }
+
+/// None for a text that is no instant.
+fn instant(text: str) -> Option<i64> {
+    let at = std.time.parse_rfc3339(text) ?? return .None
+    .Some(at.ns)
+}
+
+fn units(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        n += if u > 0xffff { 2 } else { 1 }
+    }
+    n
+}
+
+fn hashed(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for b in std.bytes.of_str(text) { if !(b >= 48 && b <= 57 || b >= 65 && b <= 70 || b >= 97 && b <= 102) { return false } }
+    true
+}
+
+/// Reachable from another machine over HTTPS: neither this computer's own names nor an unspecified address.
+pub fn direct_origin(origin: str) -> bool {
+    let url = std.url.parse(origin) ?? return false
+    if url.scheme != "https" || url.host.is_empty() { return false }
+    let host = url.host.replace("[", "").replace("]", "").lower()
+    while host.ends_with(".") { host = host[0..host.len() - 1].clone() }
+    if host.starts_with("0.") || host == "0" { return false }
+    let ip = std.sys.IpAddr.parse(host) ?? return host != "localhost" && !host.ends_with(".localhost")
+    match ip {
+        .V4(four) => !four.text().starts_with("127.") && four.text() != "0.0.0.0",
+        .V6(six) => {
+            let mapped = six.hi == 0 && six.lo >> 32 == 0xffff
+            let four = (six.lo >> 24 & 0xff).to_u8()
+            if mapped { four != 127 && six.lo & 0xffff_ffff != 0 } else { !(six.hi == 0 && six.lo <= 1) }
+        },
+    }
+}
+
+fn reserved(name: str) -> bool { name.starts_with("CodeNomad · ") }
+
+fn Device.seen(d: Device) -> i64 { instant(d.last_seen_at) ?? 0 }
+fn Device.live(d: Device, now: i64) -> bool { d.seen() > now - LIFE && d.seen() > 0 }
+fn Device.of_server(d: Device) -> bool { (d.server ?? false) || reserved(d.name) }
+
+/// Whether this is the device a credential names, still valid.
+fn Device.holds(d: Device, hash: str, origin: Option<str>, now: i64) -> bool {
+    same(d.token_hash, hash) && d.origin == origin && d.live(now)
+}
+
+fn Device.write(d: Device, mut w: std.json.Writer, revoking: bool) {
+    w.object { mut w =>
+        w.field_str("id", d.id)
+        w.field_str("name", d.name)
+        w.field_str("createdAt", d.created_at)
+        w.field_str("lastSeenAt", d.last_seen_at)
+        if d.origin is .Some(origin) { w.field_str("origin", origin) }
+        if d.approved_by is .Some(name) { w.field_str("approvedBy", name) }
+        if d.invitation is .Some(i) { w.field_str("invitationName", i.name) }
+        if revoking { w.field_bool("revocationPending", true) }
+    }
+}
+
+fn blank(route: str) -> Document {
+    Document { version: 1, route: route.clone(), devices: [], enabled: .None, tunnel_push_epoch: .None, previews: .None, invitations: .None }
+}
+
+fn Document.sound(doc: Document) -> bool {
+    if doc.version != 1 || doc.devices.len() > MAX_DEVICES || doc.route.is_empty() || doc.route.len() > 63 { return false }
+    for b in std.bytes.of_str(doc.route) { if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45) { return false } }
+    for d in doc.devices {
+        if !hashed(d.token_hash) || instant(d.last_seen_at) is .None || instant(d.created_at) is .None { return false }
+        if d.name.is_empty() || units(d.name) > 80 { return false }
+        if d.invitation is .Some(i) && !cn.server.host.valid_label(i.name) { return false }
+    }
+    sound_invitations(doc.invitations ?? [])
+}
+
+/// Disk owns membership and liveness. Newer visits only update live credentials still on disk.
+fn Document.merge(mut doc: Document, known: Document, now: i64) {
+    for d in mut doc.devices {
+        if !d.live(now) { continue }
+        for k in known.devices {
+            if k.id == d.id && k.token_hash == d.token_hash && k.origin == d.origin && k.seen() > d.seen() { d.last_seen_at = k.last_seen_at.clone() }
+        }
+    }
+}
+
+fn Document.position(doc: Document, id: str) -> Option<u64> {
+    for i in 0..doc.devices.len() { if doc.devices[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Document.count(doc: Document, now: i64) -> u64 {
+    let n: u64 = 0
+    for d in doc.devices { if d.live(now) { n += 1 } }
+    n
+}
+
+/// Adds a device; at the limit, the one seen longest ago leaves.
+fn Document.add(mut doc: Document, move device: Device) {
+    if doc.devices.len() >= MAX_DEVICES {
+        let oldest: u64 = 0
+        for i in 1..doc.devices.len() { if doc.devices[i].seen() < doc.devices[oldest].seen() { oldest = i } }
+        let _ = doc.devices.try_remove(oldest)
+    }
+    doc.devices.push(move device)
+}
+
+// ---- The file
+
+enum Disk { Same, Missing, Read { doc: Document, digest: str } }
+
+fn read(file: str, known: str) -> Disk needs { std.sys.Fs } fails { Broken } {
+    if file.is_empty() { return .Missing }
+    let raw = std.sys.Fs.read(file) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { return .Missing } else { fail Broken { text: "The device registry is unreadable" } }
+    }
+    if raw.len() > MAX_REGISTRY { fail Broken { text: "Device registry exceeds limit" } }
+    let digest = std.enc.hex_str(std.crypto.sha256(raw))
+    if digest == known { return .Same }
+    let doc: Document = std.json.decode_bytes<Document>(raw) catch { _ => fail Broken { text: "Invalid device registry; left unchanged" } }
+    if !doc.sound() { fail Broken { text: "Invalid device registry; left unchanged" } }
+    .Read { doc, digest }
+}
+
+fn lock_file(file: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { Broken } {
+    if file.is_empty() { fail Broken { text: "No data folder" } }
+    std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".") catch { e => fail Broken { text: "$e" } }
+    std.sys.Fs.lock_path("$file.lock") catch { e => fail Broken { text: "$e" } }
+}
+
+fn write(file: str, doc: Document) needs { std.sys.Fs, std.sys.Process } fails { Broken } {
+    let text = "${std.json.encode_pretty(doc)}\n"
+    if text.len() > MAX_REGISTRY { fail Broken { text: "Device registry exceeds limit" } }
+    cn.server.fs_util.write_private(file, std.bytes.of_str(text)) catch { e => fail Broken { text: "$e" } }
+}
+
+pub fn Devices.new(settings: Settings, data: str) -> Devices needs { cn.server.Machine } {
+    let file = if data.is_empty() { "" } else { std.path.join(data, "remote-control-devices.json") }
+    if !file.is_empty() {
+        // An earlier version kept it in its own folder.
+        let earlier = std.path.join(std.path.join(data, "devices"), "remote-control-devices.json")
+        if !(std.sys.Fs.exists(file) ?? true) && (std.sys.Fs.exists(earlier) ?? false) { std.sys.Fs.rename(earlier, file) ?? () }
+    }
+    let problem = ""
+    let raw = std.sys.Random.bytes(6) ?? { problem = "Random source unavailable"; [0u8] }
+    let doc = blank("codenomad-${std.enc.hex_str(raw)}")
+    let persisted = false
+    let digest = ""
+    match try read(file, "") {
+        .Ok(.Read { doc: found, digest: d }) => { doc = found; digest = d; persisted = true },
+        .Ok(_) => (),
+        .Err(e) => problem = e.text,
+    }
+    doc.invitations = .None
+    Devices {
+        settings: settings.clone(), file,
+        state: std.sync.Mutex.new(State {
+            doc, persisted, digest, pairing: .None, request: .None, receipts: [], next_request: 0, tunnel: .None, locked: false,
+            revoking: [], written: Map.new(), epochs: Map.new(), failures: 0, reset: 0, gone: [], purge: false,
+        }),
+        turn: std.sync.Semaphore.new(1), lookups: std.sync.Semaphore.new(LOOKUPS), bell: std.sync.Semaphore.new(0), problem,
+    }
+}
+
+pub fn Devices.close(move d: Devices) {
+    let Devices { state, .. } = move d
+    let _ = state.into_inner()
+}
+
+/// Ends the sweep's wait: something may expire soon, or the server stops.
+pub fn Devices.wake(d: Devices) { d.bell.release(1) }
+
+// ---- Changes
+
+/// The registry open for one change: alone in this process, and among those that share the folder.
+linear struct Turn { lock: std.sys.Fs.Lock, doc: Document, revoking: Vec<str>, vanished: bool, reopened: bool }
+
+fn begin(app: cn.server.App, needs_file: bool) -> Turn needs { cn.server.Machine } fails { Broken } {
+    app.devices.turn.acquire(1)
+    errdefer app.devices.turn.release(1)
+    let lock = lock_file(app.devices.file)?
+    errdefer lock.release()
+    let disk: Option<Document> = match read(app.devices.file, "")? { .Read { doc, .. } => .Some(doc), _ => .None }
+    if needs_file && disk is .None { fail Broken { text: "Missing device registry" } }
+    let off = match disk { .Some(doc) => doc.previews is .Some(false), .None => false }
+    let now = wall()
+    let (doc, revoking, vanished) = app.devices.state.with { s =>
+        let vanished = disk is .None && s.persisted
+        // Invitations are only ever read from the file.
+        let doc = disk ?? if vanished { blank(s.doc.route) } else { s.doc.clone() }
+        doc.merge(s.doc, now)
+        let ids: Vec<str> = []
+        for r in s.revoking { ids.push(r.id.clone()) }
+        doc.devices.retain({ x => !ids.contains(x.id) })
+        (doc, ids, vanished)
+    }
+    Turn { lock, doc, revoking, vanished, reopened: off }
+}
+
+fn Turn.leave(move t: Turn, app: cn.server.App) needs { std.sys.Fs } {
+    let Turn { lock, .. } = move t
+    lock.release()
+    app.devices.turn.release(1)
+}
+
+/// Writes the change and takes it as the live registry, cutting the devices it no longer holds.
+fn Turn.commit(move t: Turn, app: cn.server.App) needs { cn.server.Machine } fails { Broken } {
+    let done = try write(app.devices.file, t.doc)
+    if done is .Err(e) { t.leave(app); fail e }
+    t.adopt(app)
+}
+
+/// Takes the document as just written.
+fn Turn.adopt(move t: Turn, app: cn.server.App) needs { cn.server.Machine } {
+    let Turn { lock, doc, revoking, reopened, .. } = move t
+    lock.release()
+    let now = wall()
+    // Previews another process had turned off, on again: those opened before stay closed.
+    let purge = reopened && !(doc.previews is .Some(false))
+    app.devices.state.with { mut s =>
+        s.persisted = true
+        s.revoking.retain({ r => !revoking.contains(r.id) })
+        if s.revoking.is_empty() { s.locked = false }
+        s.take(doc, now)
+        if purge { s.purge = true }
+    }
+    app.devices.turn.release(1)
+    app.devices.wake()
+    settle(app)
+}
+
+fn State.take(mut s: State, move doc: Document, now: i64) {
+    let previews = !(s.doc.previews is .Some(false))
+    // A request can touch the live registry while a former one is being written.
+    doc.merge(s.doc, now)
+    doc.invitations = .None
+    let ids: Vec<str> = []
+    for r in s.revoking { ids.push(r.id.clone()) }
+    doc.devices.retain({ x => !ids.contains(x.id) })
+    // So that a return to a former content is never taken for no change.
+    s.digest = ""
+    let former = std.mem.replace(mut s.doc, doc)
+    for old in former.devices {
+        let kept = false
+        for d in s.doc.devices { if d.id == old.id && d.token_hash == old.token_hash && d.origin == old.origin && d.live(now) { kept = true } }
+        if !kept { s.end(old.id) }
+    }
+    if previews && s.doc.previews is .Some(false) { s.purge = true }
+}
+
+/// Ends what a device had open. The caller settles once out of the lock.
+fn State.end(mut s: State, id: str) {
+    let _ = s.written.remove(id)
+    s.epochs.insert(id.clone(), s.epoch(id) + 1)
+    s.gone.push(id.clone())
+}
+
+fn State.epoch(s: State, id: str) -> u64 { s.epochs.get_cloned(id) ?? 0 }
+
+/// Forgets the devices unseen for too long.
+fn State.prune(mut s: State, now: i64) {
+    let old: Vec<str> = []
+    for d in s.doc.devices { if !d.live(now) { old.push(d.id.clone()) } }
+    if old.is_empty() { return }
+    s.doc.devices.retain({ d => !old.contains(d.id) })
+    for id in old { s.end(id) }
+}
+
+/// Cuts what the devices that just lost their rights had open.
+fn settle(app: cn.server.App) needs { cn.server.Machine } {
+    let (gone, purge) = app.devices.state.with({ mut s => (std.mem.replace(mut s.gone, []), s.purge) })
+    for id in gone {
+        app.dismiss("device:$id")
+        cn.server.revoked(app, id)
+    }
+    if purge {
+        cn.server.revoked(app, "")
+        app.devices.state.with({ mut s => s.purge = false })
+    }
+}
+
+/// Takes in what another process wrote. `wait`: a read of this moment; otherwise a busy registry is left for the next time.
+fn sync(app: cn.server.App, wait: bool) needs { cn.server.Machine } {
+    if wait { app.devices.turn.acquire(1) } else if !app.devices.turn.try_acquire_one() { return }
+    let (known, persisted) = app.devices.state.with({ s => (s.digest.clone(), s.persisted) })
+    let found = read(app.devices.file, known) ?? Disk.Same
+    if found is .Missing {
+        found = .Same
+        if persisted {
+            // A writer replaces the file under the lock: look again once it is done.
+            let held = try lock_file(app.devices.file)
+            match move held { .Ok(lock) => { found = read(app.devices.file, known) ?? Disk.Same; lock.release() }, .Err(_) => () }
+        }
+    }
+    let now = wall()
+    match found {
+        .Same => (),
+        .Missing => app.devices.state.with({ mut s => s.persisted = false; s.take(blank(s.doc.route), now) }),
+        .Read { doc, digest } => app.devices.state.with({ mut s => s.persisted = true; s.take(doc, now); s.digest = digest.clone() }),
+    }
+    app.devices.turn.release(1)
+    settle(app)
+}
+
+/// Ends pairings and devices as they expire, and follows the other servers of the folder within a second. Without
+/// remote access it sleeps.
+pub fn sweep(app: cn.server.App) needs { cn.server.Machine } {
+    let last: u64 = 0
+    while !app.stops() {
+        let (soon, remote) = app.devices.state.with({ s => (
+            s.request is .Some(_) || !s.receipts.is_empty(),
+            !app.devices.settings.origins.is_empty() || s.tunnel is .Some(_) || s.persisted || !s.doc.devices.is_empty(),
+        ) })
+        let _ = app.devices.bell.acquire_timeout(1, std.time.millis(if soon { 250 } else if remote { 1000 } else { 86_400_000 }))
+        if app.stops() { return }
+        let now = std.sys.Clock.now()
+        if remote && now - last >= SECOND { sync(app, false); last = now }
+        let day = wall()
+        let changed = app.devices.state.with({ mut s => s.prune(day); s.expire(now) })
+        settle(app)
+        if changed { announce(app) }
+    }
+}
+
+fn announce(app: cn.server.App) needs { cn.server.Machine } { cn.server.publish(app, "{\"type\":\"remoteControl.deviceRequestsChanged\"}") }
+
+// ---- Who is admitted
+
+fn Devices.open(d: Devices, s: State) -> bool { !d.settings.disabled && !s.locked }
+
+/// Whether devices reach this channel now: one of the direct origins, or the tunnel for `.None`.
+fn Devices.reached(d: Devices, s: State, origin: Option<str>) -> bool {
+    match origin { .Some(o) => d.settings.origins.contains(o) && direct_origin(o), .None => s.tunnel is .Some(_) }
+}
+
+/// The paired device a credential opens on this channel, with its epoch. Its later revocation cuts connection `peer`.
+pub fn admit(app: cn.server.App, token: str, origin: Option<str>, peer: u64) -> Option<(str, u64)> needs { cn.server.Machine } {
+    if token.len() != 43 { return .None }
+    let hash = digest(token)
+    let now = wall()
+    let clock = std.sys.Clock.now()
+    let found: Option<(str, bool)> = app.devices.state.with { mut s =>
+        if !app.devices.open(s) || !app.devices.reached(s, origin) { return .None }
+        let id = ""
+        for one in mut s.doc.devices { if one.holds(hash, origin, now) { one.last_seen_at = iso(now); id = one.id.clone() } }
+        if id.is_empty() { return .None }
+        let stale = match s.written.get_cloned(id) { .Some(at) => clock - at >= TOUCH, .None => true }
+        .Some((id, stale))
+    }
+    let (id, stale) = found?
+    if stale && !touch(app, id, hash, origin) { return .None }
+    // Tied first and checked again, so that a revocation in between still cuts this request.
+    app.claim(peer, "device:$id")
+    let epoch: Option<u64> = app.devices.state.with { s =>
+        if !app.devices.open(s) { return .None }
+        for one in s.doc.devices { if one.id == id && one.holds(hash, origin, now) { return .Some(s.epoch(id)) } }
+        .None
+    }
+    if epoch is .None { app.unclaim(peer) }
+    .Some((id, epoch?))
+}
+
+/// Records the visit, which also asks the file whether the device is still paired.
+fn touch(app: cn.server.App, id: str, hash: str, origin: Option<str>) -> bool needs { cn.server.Machine } {
+    let t = begin(app, false) ?? return false
+    let clock = std.sys.Clock.now()
+    // Requests that waited together write once.
+    let recent = app.devices.state.with({ s => match s.written.get_cloned(id) { .Some(at) => clock - at < TOUCH, .None => false } })
+    if recent { t.leave(app); return true }
+    if t.vanished { t.leave(app); sync(app, true); return false }
+    let now = wall()
+    let there = false
+    for one in t.doc.devices { if one.id == id && one.holds(hash, origin, now) { there = true } }
+    let saved = try t.commit(app)
+    if saved is .Err(_) || !there { return false }
+    app.devices.state.with({ mut s => s.written.insert(id.clone(), clock) })
+    true
+}
+
+/// Whether what a device was admitted with still stands: check it when publishing what the device asked for.
+pub fn current(app: cn.server.App, id: str, epoch: u64) -> bool { app.devices.state.with({ s => app.devices.open(s) && s.epoch(id) == epoch }) }
+
+/// Ends what a device had asked for, without unpairing it: it signs out.
+pub fn sign_out(app: cn.server.App, id: str) needs { cn.server.Machine } {
+    app.devices.state.with({ mut s => s.epochs.insert(id.clone(), s.epoch(id) + 1) })
+    cn.server.revoked(app, id)
+}
+
+/// The name of a paired device that is not a computer relaying its own window.
+pub fn paired_name(app: cn.server.App, id: str) -> Option<str> needs { std.sys.Clock } {
+    let now = wall()
+    app.devices.state.with { s =>
+        if !app.devices.open(s) { return .None }
+        for d in s.doc.devices { if d.id == id && !(d.server ?? false) && d.live(now) { return .Some(d.name.clone()) } }
+        .None
+    }
+}
+
+/// Whether a device is paired on this origin, or through the tunnel for `.None`.
+pub fn paired(app: cn.server.App, id: str, origin: Option<str>) -> bool needs { std.sys.Clock } {
+    let now = wall()
+    app.devices.state.with({ s => app.devices.open(s) && s.paired(id, origin, now) })
+}
+
+fn State.paired(s: State, id: str, origin: Option<str>, now: i64) -> bool {
+    for d in s.doc.devices { if d.id == id && d.origin == origin && d.live(now) { return true } }
+    false
+}
+
+/// Whether the device is another computer running CodeNomad.
+pub fn of_server(app: cn.server.App, id: str) -> bool {
+    app.devices.state.with { s =>
+        for d in s.doc.devices { if d.id == id { return d.of_server() } }
+        false
+    }
+}
+
+/// Whether paired devices may open previews.
+pub fn previews_allowed(app: cn.server.App) -> bool {
+    app.devices.state.with({ s => app.devices.open(s) && !s.purge && !(s.doc.previews is .Some(false)) })
+}
+
+// ---- The tunnel, held by remote_control
+
+/// Says which tunnel is open, or `.None` once it is closed: its pairings and devices are then cut.
+pub fn set_tunnel(app: cn.server.App, url: Option<str>, connected: bool) needs { cn.server.Machine } {
+    app.devices.state.with { mut s =>
+        s.tunnel = match url { .Some(u) => .Some(Tunnel { url: u.clone(), connected }), .None => .None }
+        if url is .Some(_) { return }
+        if s.pairing is .Some(p) && p.origin is .None { s.pairing = .None }
+        if s.request is .Some(r) && r.ticket.ingress { s.request = .None }
+        s.receipts.retain({ r => !r.ticket.ingress })
+        for d in s.doc.devices.clone() { if d.origin is .None { s.end(d.id) } }
+    }
+    app.devices.wake()
+    settle(app)
+}
+
+/// The tunnel's lasting name, written on first use: a host that never opens one writes nothing.
+pub fn route_name(app: cn.server.App) -> str needs { cn.server.Machine } fails { Broken } {
+    if !app.devices.state.with({ s => s.persisted }) { begin(app, false)?.commit(app)? }
+    app.devices.state.with({ s => s.doc.route.clone() })
+}
+
+pub fn starts_on_launch(app: cn.server.App) -> bool { app.devices.state.with({ s => s.doc.enabled is .Some(true) }) }
+
+pub fn set_starts_on_launch(app: cn.server.App, enabled: bool) needs { cn.server.Machine } fails { Broken } {
+    if !enabled && !app.devices.state.with({ s => s.persisted || s.doc.enabled is .Some(true) }) {
+        sync(app, true)
+        if !app.devices.state.with({ s => s.persisted }) { return }
+    }
+    let t = begin(app, false)?
+    if !enabled && t.vanished { t.leave(app); sync(app, true); return }
+    t.doc.enabled = .Some(enabled)
+    t.commit(app)?
+}

@@ -88,6 +88,7 @@ pub fn event_proof(ex: cn.server.Ex) -> Option<str> {
 /// Lets the request through to the areas, or answers it: false when it is answered.
 pub fn admit(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     ex.store = if no_store_always(ex.path) { .Never } else if no_store_account(ex.path) { .Refusals } else { .Free }
+    if ex.channel is .Some(_) { return remote(app, mut ex)? }
     if !expected(app, ex) { fail cn.server.fs_util.refusal(404, "Not found") }
     local(app, mut ex)?
 }

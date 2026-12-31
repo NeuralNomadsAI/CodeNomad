@@ -1,0 +1,295 @@
+/// `/api/remote-control/{status,pairings,devices,previews,pair,server-pair}` and the names devices take.
+namespace cn.server.devices
+
+const INVALID: str = "This pairing link is invalid, already used or expired"
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.path.starts_with("/api/remote-control/") { return false }
+    if ex.on(.Get, "/api/remote-control/status") { sync(app, true); ex.json(200, status(app)); return true }
+    if ex.on(.Post, "/api/remote-control/pairings") { issue_route(app, mut ex)?; return true }
+    if ex.on(.Get, "/api/remote-control/devices") { sync(app, true); ex.json(200, list(app)); return true }
+    if ex.on(.Delete, "/api/remote-control/devices/:id") { revoke(app, device_id(ex)?)?; ex.send(204, "", ""); return true }
+    if ex.on(.Patch, "/api/remote-control/devices/:id") {
+        let text = rename(app, mut ex)?
+        ex.json(200, text)
+        return true
+    }
+    if ex.on(.Put, "/api/remote-control/previews") { set_previews(app, mut ex)?; return true }
+    if ex.channel is .Some(ch) {
+        if ex.on(.Post, "/api/remote-control/pair") { pair(app, mut ex, ch, false)?; return true }
+        if ex.on(.Post, "/api/remote-control/server-pair") { pair(app, mut ex, ch, true)?; return true }
+    }
+    approval_route(app, mut ex)
+}
+
+fn refusal(status: u16, text: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(status, text) }
+
+fn text_at(doc: std.json.Value, key: str) -> Option<str> { (doc.get(key) ?? return .None).as_str() }
+
+/// Whether an object has no other keys.
+fn only(doc: std.json.Value, keys: [str]) -> bool {
+    if !doc.is_object() { return false }
+    for k in cn.server.settings.keys_of(doc) { if !cn.server.auth.listed(keys, k) { return false } }
+    true
+}
+
+fn parsed(mut ex: cn.server.Ex, max: u64) -> Option<std.json.Value> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(max)?
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .None
+    .Some(doc)
+}
+
+fn device_id(ex: cn.server.Ex) -> str fails { cn.server.fs_util.Refusal } {
+    let id = std.Uuid.parse(ex.params[0]) catch { _ => fail refusal(400, "Invalid device id") }
+    id.text()
+}
+
+/// Remote access as the interface shows it. The tunnel's own fields come from remote_control.
+pub fn status(app: cn.server.App) -> str needs { std.sys.Clock } {
+    let at = app.devices.settings.clone()
+    let origins = app.devices.direct_origins()
+    let day = wall()
+    let now = std.sys.Clock.now()
+    let w = std.json.Writer.new()
+    app.devices.state.with({ s =>
+        w.object { mut w =>
+            w.field_bool("manageable", true)
+            w.field_bool("enabled", s.tunnel is .Some(_))
+            w.field_bool("startsOnLaunch", !at.disabled && s.doc.enabled is .Some(true))
+            w.field_bool("previews", !(s.doc.previews is .Some(false)))
+            w.field_str("state", match s.tunnel { .Some(t) => if t.connected { "connected" } else { "connecting" }, .None => "stopped" })
+            w.field_u64("pairedDevices", s.doc.count(day))
+            if at.disabled { w.field_bool("disabledByAdministrator", true) }
+            if s.tunnel is .Some(t) { w.field_str("remoteUrl", t.url) }
+            if !app.launch.server_id.is_empty() { w.field_str("serverId", app.launch.server_id) }
+            let (direct, tunnel): (Option<str>, Option<str>) = match s.pairing {
+                .Some(p) => if p.until <= now { (.None, .None) } else if p.origin is .Some(_) { (.Some(p.id.clone()), .None) } else { (.None, .Some(p.id.clone())) },
+                .None => (.None, .None),
+            }
+            if direct is .Some(id) { w.field_str("directPairingId", id) } else { w.field_null("directPairingId") }
+            if !origins.is_empty() { w.field_array("directOrigins", { mut w => for o in origins { w.str(o) } }) }
+            if !at.disabled && s.tunnel is .Some(_) && tunnel is .Some(id) { w.field_str("tunnelPairingId", id) }
+        }
+    })
+    w.finish()
+}
+
+/// The origins another machine can pair with.
+pub fn Devices.direct_origins(d: Devices) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in d.settings.origins { if direct_origin(o) { out.push(o.clone()) } }
+    out
+}
+
+fn list(app: cn.server.App) -> str needs { std.sys.Clock } {
+    let day = wall()
+    let w = std.json.Writer.new()
+    app.devices.state.with({ s =>
+        w.object({ mut w => w.field_array("devices", { mut w =>
+            for d in s.doc.devices { if d.live(day) { d.write(mut w, false) } }
+            for d in s.revoking { d.write(mut w, true) }
+        }) })
+    })
+    w.finish()
+}
+
+fn issue_route(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let raw = ex.body(4096)?
+    if app.devices.settings.disabled {
+        fail cn.server.fs_util.Refusal { status: 403, message: "Remote Control is disabled by the administrator", code: "remote_control_disabled" }
+    }
+    let bad = refusal(400, "Invalid direct pairing body")
+    let doc = if raw.is_empty() { std.json.Value.Null } else { std.json.Value.parse_bytes(raw.view_of()) ?? fail bad }
+    let origin: Option<str> = .None
+    let base = ""
+    if doc.is_null() {
+        base = app.devices.state.with({ s => match s.tunnel { .Some(t) => t.url.clone(), .None => "" } })
+        if base.is_empty() { fail refusal(409, "Remote Control is not connected") }
+    } else {
+        base = text_at(doc, "origin") ?? fail bad
+        if !only(doc, ["origin"]) || base.is_empty() || units(base) > 2048 { fail bad }
+        if !app.devices.settings.origins.contains(base) || !direct_origin(base) { fail refusal(409, "This origin cannot pair devices") }
+        origin = .Some(base.clone())
+    }
+    let link = issue(app, origin, base) catch { _ => fail refusal(503, "Pairing unavailable") }
+    let w = std.json.Writer.new()
+    w.object({ mut w => link.write(mut w) })
+    ex.json(200, w.finish())
+}
+
+/// Ends a device's access at once, then writes it. When the write fails nobody is admitted until one succeeds.
+pub fn revoke(app: cn.server.App, id: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let known = app.devices.state.with { mut s =>
+        if s.doc.position(id) is .Some(at) {
+            if s.doc.devices.try_remove(at) is .Some(d) { s.revoking.push(d) }
+            s.end(id)
+            return true
+        }
+        for d in s.revoking { if d.id == id { return true } }
+        false
+    }
+    if !known { fail refusal(404, "Remote device not found") }
+    settle(app)
+    // `begin` leaves out every device being revoked.
+    let saved = try { begin(app, false)?.commit(app)? }
+    if saved is .Err(_) {
+        app.devices.state.with({ mut s =>
+            s.locked = true
+            for d in s.doc.devices.clone() { s.end(d.id) }
+            s.purge = true
+        })
+        settle(app)
+        fail refusal(503, "Revocation persistence unavailable")
+    }
+    cn.server.device_removed(app, id)
+    announce(app)
+}
+
+fn rename(app: cn.server.App, mut ex: cn.server.Ex) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let id = device_id(ex)?
+    let bad = refusal(400, "Invalid device rename body")
+    let doc = parsed(mut ex, 1024)? ?? fail bad
+    let given = text_at(doc, "name") ?? fail bad
+    if !only(doc, ["name"]) { fail bad }
+    let name = clean_name(given) ?? fail refusal(400, "Invalid device name")
+    let failed = refusal(503, "Device rename could not be saved")
+    let day = wall()
+    let t = begin(app, false) catch { _ => fail failed }
+    // A device being revoked is already left out.
+    let at = t.doc.position(id) ?? { t.leave(app); fail refusal(404, "Remote device not found") }
+    if !t.doc.devices[at].live(day) { t.leave(app); fail refusal(404, "Remote device not found") }
+    if t.doc.devices[at].of_server() { t.doc.devices[at].server = .Some(true) } else if reserved(name) {
+        t.leave(app)
+        fail refusal(400, "Device name cannot start with 'CodeNomad · '")
+    }
+    let changed = t.doc.devices[at].name != name
+    t.doc.devices[at].name = name
+    let w = std.json.Writer.new()
+    w.object({ mut w => w.key("device"); t.doc.devices[at].write(mut w, false) })
+    t.commit(app) catch { _ => fail failed }
+    announce(app)
+    if changed { cn.server.device_renamed(app, id) }
+    w.finish()
+}
+
+fn set_previews(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let bad = refusal(400, "Invalid previews setting")
+    let doc = parsed(mut ex, 4096)? ?? fail bad
+    let enabled = (doc.get("enabled") ?? fail bad).as_bool() ?? fail bad
+    let failed = refusal(503, "Preview policy could not be saved")
+    let t = begin(app, false) catch { _ => fail failed }
+    t.doc.previews = if enabled { .None } else { .Some(false) }
+    t.commit(app) catch { _ => fail failed }
+    ex.json(200, status(app))
+}
+
+/// Exchanges a code on this channel for a device cookie, or for a saved server's credential.
+fn pair(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel, server: bool) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let agent = ex.header("user-agent") ?? ""
+    if server { ex.set("cache-control", "no-store") }
+    let doc = parsed(mut ex, 4096)?
+    let body = doc ?? std.json.Value.Null
+    let code = text_at(body, "code") ?? ""
+    if units(code) > 256 { code = "" }
+    let host = (text_at(body, "hostName") ?? "").trim()
+    if units(host) > 255 { host = "" }
+    let valid_server = sound_code(code) && !host.is_empty() && only(body, ["code", "hostName"])
+    let reason = "invalid code format"
+    let busy = false
+    if !code.is_empty() && (!server || valid_server) {
+        if server && saved_grant(app, mut ex, ch, code) { return }
+        let given = clean_name(text_at(body, "deviceName") ?? "") ?? ""
+        let name = if server { "CodeNomad · $host" } else if given.is_empty() || reserved(given) { agent_name(agent) } else { given }
+        let got = try exchange(app, code, name, owner(ch), server)
+        match got {
+            .Ok(paired) => {
+                let w = std.json.Writer.new()
+                w.object({ mut w =>
+                    let _ = try w.field_raw("device", paired.device)
+                    if server { w.field_str("credential", paired.token) }
+                })
+                if !server { ex.add("set-cookie", device_cookie(paired.token)) }
+                say(mut ex, w.finish())
+                return
+            },
+            .Err(.Full) => {
+                ex.set("cache-control", "no-store")
+                fail cn.server.fs_util.Refusal { status: 409, message: FULL, code: "invitation_full" }
+            },
+            .Err(.Unavailable) => {
+                ex.set("cache-control", "no-store")
+                fail refusal(503, "Pairing unavailable")
+            },
+            .Err(.Busy) => busy = true,
+            .Err(.No { reason: why }) => if sound_code(code) { reason = why },
+        }
+    }
+    let wait = failure(app) ?? if busy { 1u64 } else { 0u64 }
+    if wait > 0 {
+        ex.set("retry-after", "$wait")
+        fail refusal(429, BUSY)
+    }
+    if server && !valid_server { fail refusal(400, "Invalid server pairing body") }
+    if doc is .None { fail refusal(400, "Invalid pairing body") }
+    log_refusal(ch, reason)
+    fail refusal(401, INVALID)
+}
+
+fn log_refusal(ch: cn.server.Channel, reason: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Pairing refused: channel=${if ch.ingress { "tunnel" } else { ch.origin }} reason=$reason")
+}
+
+/// A saved server's request a paired device accepted, exchanged like a code. False when the code is not one.
+fn saved_grant(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel, code: str) -> bool needs { cn.server.Machine } {
+    let proof = digest(code)
+    let now = std.sys.Clock.now()
+    let ours = app.devices.state.with { s =>
+        for r in s.receipts { if r.ticket.saved_server && r.approved is .Some(_) && r.ticket.matches(proof, ch, now) { return true } }
+        false
+    }
+    if !ours { return false }
+    let got = try redeem(app, ch, proof, true)
+    match got {
+        .Ok(.Some(paired)) => {
+            let w = std.json.Writer.new()
+            w.object({ mut w => let _ = try w.field_raw("device", paired.device); w.field_str("credential", paired.token) })
+            say(mut ex, w.finish())
+        },
+        .Ok(.None) => { let t = Trouble.Limited { seconds: 1 }; t.send(mut ex) },
+        .Err(e) => {
+            let lost = e is .Expired | .Unauthorized
+            if lost { log_refusal(ch, if e is .Expired { "approval no longer active" } else { "approval unauthorized" }) }
+            let t = if lost { Trouble.Unauthorized } else { e }
+            t.send(mut ex)
+        },
+    }
+    true
+}
+
+fn device_cookie(token: str) -> str { "${cn.server.auth.DEVICE_COOKIE}=$token; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000" }
+
+/// A device's name as typed, its spaces collapsed; None when it is empty, too long or holds control characters.
+fn clean_name(raw: str) -> Option<str> {
+    let words: Vec<str> = []
+    for c in raw.trim().chars() {
+        let u: u32 = c
+        if u < 32 || u >= 127 && u < 160 { return .None }
+    }
+    for part in raw.trim().split(" ") { if !part.trim().is_empty() { words.push(part.trim()) } }
+    let name = std.text.join(words, " ")
+    if name.is_empty() || units(name) > 80 { .None } else { .Some(name) }
+}
+
+/// The name of a device that gave none, from its browser.
+fn agent_name(agent: str) -> str {
+    let os = "Device"
+    for one in [("Linux", "Linux"), ("Macintosh", "macOS"), ("Mac OS X", "macOS"), ("Windows", "Windows"), ("Android", "Android"), ("iPad", "iPad"), ("iPhone", "iPhone")] {
+        if agent.contains(one.0) { os = one.1.clone() }
+    }
+    if agent.starts_with("CodeNomad (") { return "$os · CodeNomad" }
+    let browser = "Browser"
+    for one in [("Safari/", "Safari"), ("Chrome/", "Chrome"), ("Firefox/", "Firefox"), ("Edg/", "Edge")] {
+        if agent.contains(one.0) { browser = one.1.clone() }
+    }
+    "$os · $browser"
+}

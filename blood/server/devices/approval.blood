@@ -1,0 +1,422 @@
+/// A new device asks on the host's address, and a paired one, or the host itself, accepts it with the code it shows.
+/// Requests are short-lived and bound to the channel they came through.
+namespace cn.server.devices
+
+const ROOT: str = "/api/remote-control/device-requests"
+const LIFETIME: u64 = 180
+const COOLDOWN: u64 = 60 * SECOND
+const LETTERS: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+struct Ticket { proof: str, until: u64, origin: str, ingress: bool, saved_server: bool }
+
+struct Request { id: str, device: str, created_at: str, ticket: Ticket, code: str, failures: u8, deciding: bool }
+
+/// Who accepted; `device` is empty for the host.
+struct Approval { device: str, epoch: u64, name: str }
+
+struct Receipt { ticket: Ticket, approved: Option<Approval>, reserved: bool }
+
+enum Trouble { Unavailable, Unauthorized, Pending, Full, Expired, Incorrect, Limited { seconds: u64 }, Said { refusal: cn.server.fs_util.Refusal } }
+
+fn Ticket.on(t: Ticket, origin: str, ingress: bool, now: u64) -> bool { t.until > now && t.ingress == ingress && t.origin == origin }
+
+fn Ticket.matches(t: Ticket, proof: str, ch: cn.server.Channel, now: u64) -> bool { t.on(ch.origin, ch.ingress, now) && same(t.proof, proof) }
+
+fn owner(ch: cn.server.Channel) -> Option<str> { if ch.ingress { .None } else { .Some(ch.origin.clone()) } }
+
+/// Drops what expired; true when a waiting request did.
+fn State.expire(mut s: State, now: u64) -> bool {
+    let over = match s.request { .Some(r) => !r.deciding && r.ticket.until <= now, .None => false }
+    if over { s.request = .None }
+    s.receipts.retain({ r => r.ticket.until > now })
+    if s.pairing is .Some(p) && p.until <= now { s.pairing = .None }
+    over
+}
+
+/// Refuses unless this channel serves devices now.
+fn Devices.serves(d: Devices, s: State, origin: str, ingress: bool) fails { Trouble } {
+    if !d.open(s) { fail .Unavailable }
+    let on = if ingress { match s.tunnel { .Some(t) => t.connected && t.url == origin, .None => false } } else { d.reached(s, .Some(origin.clone())) }
+    if !on { fail .Expired }
+}
+
+/// Refuses unless this device may still decide.
+fn State.decides(s: State, id: str, epoch: u64, origin: Option<str>, now: i64) fails { Trouble } {
+    if !s.paired(id, origin, now) || s.epoch(id) != epoch { fail .Unauthorized }
+}
+
+fn State.finish(mut s: State, approved: Option<Approval>, now: u64) {
+    let r = std.mem.replace(mut s.request, Option.None) ?? return
+    if r.ticket.until <= now { return }
+    let rest = std.mem.replace(mut s.receipts, [Receipt { ticket: r.ticket, approved: approved.clone(), reserved: false }])
+    for one in move rest { if s.receipts.len() < 3 { s.receipts.push(move one) } }
+}
+
+/// A failure kept while the state was locked.
+fn won<T>(move r: Result<T, Trouble>) -> T fails { Trouble } { match move r { .Ok(v) => v, .Err(e) => fail e } }
+
+fn State.any(s: State, ch: cn.server.Channel, day: i64) -> bool {
+    for d in s.doc.devices { if d.origin == owner(ch) && d.live(day) { return true } }
+    false
+}
+
+/// Whether a device without credentials may ask on this channel: only where one is already paired to accept it.
+pub fn can_request(app: cn.server.App, ch: cn.server.Channel) -> bool needs { std.sys.Clock } {
+    let day = wall()
+    app.devices.state.with({ s => (try app.devices.serves(s, ch.origin, ch.ingress)) is .Ok(_) && s.any(ch, day) })
+}
+
+fn Trouble.send(t: Trouble, mut ex: cn.server.Ex) needs { cn.server.Machine } {
+    let (status, code): (u16, str) = match t {
+        .Unavailable => (503, "approval_unavailable"),
+        .Unauthorized => (401, "approval_unauthorized"),
+        .Pending => (409, "approval_pending"),
+        .Full => (409, "approval_full"),
+        .Expired => (410, "approval_expired"),
+        .Incorrect => (422, "approval_bad_code"),
+        .Limited { .. } => (429, "approval_limited"),
+        .Said { refusal } => { ex.refuse(refusal); return },
+    }
+    if t is .Limited { seconds } { ex.set("retry-after", "$seconds") }
+    ex.set("cache-control", "no-store")
+    ex.json(status, "{\"code\":\"$code\"}")
+}
+
+fn say(mut ex: cn.server.Ex, text: str) needs { cn.server.Machine } {
+    ex.set("cache-control", "no-store")
+    ex.json(200, text)
+}
+
+fn approval_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
+    if !ex.path.starts_with(ROOT) { return false }
+    let got = try approvals(app, mut ex)
+    match got { .Ok(taken) => taken, .Err(t) => { t.send(mut ex); true } }
+}
+
+fn approvals(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { Trouble } {
+    if ex.on(.Get, ROOT) { snapshot(app, mut ex)?; return true }
+    if ex.on(.Post, "/api/remote-control/device-requests/decision") { decide(app, mut ex)?; return true }
+    // The rest is asked by a device over HTTPS.
+    let ch = ex.channel ?? return false
+    if ex.on(.Post, ROOT) { ask(app, mut ex, ch)?; return true }
+    if ex.on(.Post, "/api/remote-control/device-requests/claim") { claim(app, mut ex, ch)?; return true }
+    if ex.on(.Post, "/api/remote-control/device-requests/cancel") { cancel(app, mut ex, ch)?; return true }
+    false
+}
+
+fn ask(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel) needs { cn.server.Machine } fails { Trouble } {
+    let given = ""
+    let raw = ex.body(1024) catch { r => fail .Said { refusal: r } }
+    if !raw.is_empty() {
+        let doc = std.json.Value.parse_bytes(raw.view_of()) ?? std.json.Value.Null
+        given = clean_name(text_at(doc, "deviceName") ?? "") ?? ""
+    }
+    let name = if given.is_empty() || reserved(given) { agent_name(ex.header("user-agent") ?? "") } else { given }
+    let saved = (ex.header("x-codenomad-device-request") ?? "") == "saved-server"
+    // A saved server redeems the 192-bit form through the server pairing exchange.
+    let proof = secret(if saved { 24 } else { 32 }) catch { _ => fail .Unavailable }
+    let raw = std.sys.Random.bytes(6) catch { _ => fail .Unavailable }
+    let code = ""
+    for b in raw { let i = (b & 31).to_u64(); code.push(LETTERS[i..i + 1]) }
+    let id = new_id() catch { _ => fail .Unavailable }
+    let day = wall()
+    let now = std.sys.Clock.now()
+    let request = Request {
+        id, device: name, created_at: iso(day), code: digest(code), failures: 0, deciding: false,
+        ticket: Ticket { proof: digest(proof), until: now + LIFETIME * SECOND, origin: ch.origin.clone(), ingress: ch.ingress, saved_server: saved },
+    }
+    won(app.devices.state.with({ mut s => try s.take_request(app.devices, request, ch, day, now) }))?
+    app.devices.wake()
+    announce(app)
+    say(mut ex, "{\"proof\":\"$proof\",\"code\":\"$code\",\"expiresIn\":$LIFETIME}")
+}
+
+fn State.take_request(mut s: State, d: Devices, request: Request, ch: cn.server.Channel, day: i64, now: u64) fails { Trouble } {
+    d.serves(s, ch.origin, ch.ingress)?
+    if !s.any(ch, day) { fail .Unavailable }
+    if s.doc.count(day) >= MAX_DEVICES { fail .Full }
+    let _ = s.expire(now)
+    if s.request is .Some(_) { fail .Pending }
+    if s.next_request > now { fail .Limited { seconds: std.num.max((s.next_request - now) / SECOND, 1) } }
+    s.next_request = now + COOLDOWN
+    s.request = .Some(request.clone())
+}
+
+fn invalid() -> Trouble { .Said { refusal: cn.server.fs_util.refusal(422, "Invalid request body") } }
+
+/// The proof a claim or a cancellation carries.
+fn proof_of(mut ex: cn.server.Ex) -> str needs { cn.server.Machine } fails { Trouble } {
+    let doc = ex.json_body(1024) catch { r => fail .Said { refusal: r } }
+    let proof = text_at(doc, "proof") ?? fail invalid()
+    if !only(doc, ["proof"]) { fail invalid() }
+    proof
+}
+
+fn cancel(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel) needs { cn.server.Machine } fails { Trouble } {
+    let proof = digest(proof_of(mut ex)?)
+    let now = std.sys.Clock.now()
+    won(app.devices.state.with({ mut s => try s.forget(app.devices, proof, ch, now) }))?
+    announce(app)
+    ex.send(204, "", "")
+}
+
+fn State.forget(mut s: State, d: Devices, proof: str, ch: cn.server.Channel, now: u64) fails { Trouble } {
+    d.serves(s, ch.origin, ch.ingress)?
+    let waiting = match s.request { .Some(r) => r.ticket.matches(proof, ch, now), .None => false }
+    if waiting { s.request = .None; return }
+    let before = s.receipts.len()
+    s.receipts.retain({ r => !r.ticket.matches(proof, ch, now) })
+    if s.receipts.len() == before { fail .Expired }
+}
+
+/// What a claim learns; empty when the request is accepted and its device can be written.
+fn State.progress(s: State, d: Devices, proof: str, ch: cn.server.Channel, day: i64, now: u64) -> str fails { Trouble } {
+    d.serves(s, ch.origin, ch.ingress)?
+    if s.request is .Some(r) { if r.ticket.matches(proof, ch, now) { return "pending" } }
+    for r in s.receipts {
+        if !r.ticket.matches(proof, ch, now) { continue }
+        let by = r.approved ?? return "refused"
+        if !r.ticket.saved_server { return "" }
+        let valid = by.device.is_empty() || s.paired(by.device, owner(ch), day) && s.epoch(by.device) == by.epoch
+        return if valid { "approvedForServer" } else { "refused" }
+    }
+    fail .Expired
+}
+
+fn claim(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel) needs { cn.server.Machine } fails { Trouble } {
+    let given = proof_of(mut ex)?
+    if given.len() != 32 && given.len() != 43 { fail .Expired }
+    let proof = digest(given)
+    let day = wall()
+    let now = std.sys.Clock.now()
+    let state = won(app.devices.state.with({ s => try s.progress(app.devices, proof, ch, day, now) }))?
+    if !state.is_empty() { say(mut ex, "{\"state\":\"$state\"}"); return }
+    let got = try redeem(app, ch, proof, false)
+    match got {
+        .Ok(.None) => say(mut ex, "{\"state\":\"pending\"}"),
+        .Ok(.Some(paired)) => {
+            ex.add("set-cookie", device_cookie(paired.token))
+            ex.last()
+            say(mut ex, "{\"state\":\"approved\"}")
+        },
+        .Err(.Unauthorized) => say(mut ex, "{\"state\":\"refused\"}"),
+        .Err(e) => fail e,
+    }
+}
+
+/// Takes the receipt of an accepted request, so that one claim writes it; None while another does.
+fn State.reserve(mut s: State, d: Devices, ch: cn.server.Channel, proof: str, saved_server: bool, now: u64) -> Option<Approval> fails { Trouble } {
+    d.serves(s, ch.origin, ch.ingress)?
+    for r in mut s.receipts {
+        if r.ticket.saved_server != saved_server || !r.ticket.matches(proof, ch, now) { continue }
+        if r.reserved { return .None }
+        if r.approved is .None { fail .Unauthorized }
+        r.reserved = true
+        return r.approved.clone()
+    }
+    fail .Expired
+}
+
+/// Exchanges an accepted request for the device it stands for; None while another claim writes it.
+fn redeem(app: cn.server.App, ch: cn.server.Channel, proof: str, saved_server: bool) -> Option<Paired> needs { cn.server.Machine } fails { Trouble } {
+    let now = std.sys.Clock.now()
+    let by = won(app.devices.state.with({ mut s => try s.reserve(app.devices, ch, proof, saved_server, now) }))?
+    let got = try enroll(app, ch, proof, saved_server, by?)
+    match got {
+        .Ok(paired) => { announce(app); .Some(paired) },
+        .Err(e) => {
+            // Kept for another try when the registry could not take it.
+            let again = e is .Unavailable | .Full
+            app.devices.state.with({ mut s =>
+                if !again { s.receipts.retain({ r => r.ticket.proof != proof }) }
+                for r in mut s.receipts { if r.ticket.proof == proof { r.reserved = false } }
+            })
+            fail e
+        },
+    }
+}
+
+fn enroll(app: cn.server.App, ch: cn.server.Channel, proof: str, saved_server: bool, by: Approval) -> Paired needs { cn.server.Machine } fails { Trouble } {
+    let t = begin(app, true) catch { _ => fail .Unavailable }
+    let done = try t.enroll(app, ch, proof, saved_server, by)
+    match done {
+        .Ok(paired) => { t.adopt(app); paired },
+        .Err(e) => { t.leave(app); fail e },
+    }
+}
+
+fn Turn.enroll(mut t: Turn, app: cn.server.App, ch: cn.server.Channel, proof: str, saved_server: bool, by: Approval) -> Paired
+    needs { cn.server.Machine } fails { Trouble } {
+    let day = wall()
+    let approver: Option<str> = .None
+    if !by.device.is_empty() {
+        for d in t.doc.devices { if d.id == by.device && d.origin == owner(ch) && d.live(day) { approver = .Some(d.name.clone()) } }
+        if approver is .None { fail .Unauthorized }
+    }
+    t.doc.devices.retain({ d => d.live(day) })
+    if t.doc.devices.len() >= MAX_DEVICES { fail .Full }
+    let (device, token) = new_device(by.name, owner(ch), saved_server, approver) catch { _ => fail .Unavailable }
+    let text = device_text(device)
+    t.doc.devices.push(device)
+    // The live rights are held only across the rename, once the new file is on disk.
+    let file = app.devices.file.clone()
+    let ready = "$file.${new_id() ?? "0"}.new"
+    defer std.sys.Fs.remove(ready) ?? ()
+    write(ready, t.doc) catch { _ => fail .Unavailable }
+    let now = std.sys.Clock.now()
+    won(app.devices.state.with({ mut s => try s.publish(app.devices, ch, proof, by, ready, file, day, now) }))?
+    Paired { device: text, token }
+}
+
+/// Puts the new registry in place if the acceptance still stands.
+fn State.publish(mut s: State, d: Devices, ch: cn.server.Channel, proof: str, by: Approval, ready: str, file: str, day: i64, now: u64)
+    needs { std.sys.Fs } fails { Trouble } {
+    d.serves(s, ch.origin, ch.ingress)?
+    if !by.device.is_empty() { s.decides(by.device, by.epoch, owner(ch), day)? }
+    let held = false
+    for r in s.receipts { if r.reserved && r.ticket.matches(proof, ch, now) { held = true } }
+    if !held { fail .Expired }
+    std.sys.Fs.rename(ready, file) catch { _ => fail .Unavailable }
+    s.receipts.retain({ r => r.ticket.proof != proof })
+}
+
+fn write_request(mut w: std.json.Writer, r: Option<Request>) {
+    if r is .Some(one) {
+        w.field_object("pending", { mut w =>
+            w.field_str("id", one.id)
+            w.field_str("device", one.device)
+            w.field_str("createdAt", one.created_at)
+        })
+    } else { w.field_null("pending") }
+}
+
+/// The request this computer can decide.
+fn State.waiting(mut s: State, d: Devices, now: u64) -> Option<Request> fails { Trouble } {
+    if !d.open(s) { fail .Unavailable }
+    let _ = s.expire(now)
+    let r = s.request ?? return .None
+    if r.deciding || (try d.serves(s, r.ticket.origin, r.ticket.ingress)) is .Err(_) { .None } else { .Some(r.clone()) }
+}
+
+/// The request a device can decide: one of its own channel.
+fn State.waiting_for(s: State, d: Devices, id: str, epoch: u64, ch: cn.server.Channel, day: i64, now: u64) -> Option<Request> fails { Trouble } {
+    d.serves(s, ch.origin, ch.ingress)?
+    s.decides(id, epoch, owner(ch), day)?
+    let r = s.request ?? return .None
+    if r.ticket.on(ch.origin, ch.ingress, now) && !r.deciding { .Some(r.clone()) } else { .None }
+}
+
+/// The request waiting for a decision, and to a device those paired on its own channel.
+fn snapshot(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Trouble } {
+    let now = std.sys.Clock.now()
+    let day = wall()
+    let w = std.json.Writer.new()
+    match ex.caller {
+        .Nobody => fail .Unauthorized,
+        .Local { .. } => {
+            let found = won(app.devices.state.with({ mut s => try s.waiting(app.devices, now) }))?
+            w.object({ mut w => write_request(mut w, found); w.field_array("devices", { mut _w => () }) })
+        },
+        .Device { id, epoch } => {
+            let ch = ex.channel ?? fail .Unauthorized
+            let t = begin(app, true) catch { _ => fail .Unavailable }
+            let doc = t.doc.clone()
+            t.leave(app)
+            let there = false
+            for one in doc.devices { if one.id == id && one.origin == owner(ch) && one.live(day) { there = true } }
+            if !there || !ex.live() { fail .Unauthorized }
+            let found = won(app.devices.state.with({ s => try s.waiting_for(app.devices, id, epoch, ch, day, now) }))?
+            w.object({ mut w =>
+                write_request(mut w, found)
+                w.field_array("devices", { mut w => for one in doc.devices { if one.origin == owner(ch) && one.live(day) { one.write(mut w, false) } } })
+            })
+        },
+    }
+    say(mut ex, w.finish())
+}
+
+/// Accepts the waiting request with the code its device shows, or refuses it.
+fn decide(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { Trouble } {
+    let doc = ex.json_body(1024) catch { r => fail .Said { refusal: r } }
+    let id = (text_at(doc, "id") ?? fail invalid()).lower()
+    let code: Option<str> = match text_at(doc, "action") ?? "" {
+        "approve" => { if !only(doc, ["action", "id", "code"]) { fail invalid() }; .Some(text_at(doc, "code") ?? fail invalid()) },
+        "refuse" => { if !only(doc, ["action", "id"]) { fail invalid() }; .None },
+        _ => fail invalid(),
+    }
+    let (by, epoch, channel): (str, u64, Option<cn.server.Channel>) = match ex.caller {
+        .Nobody => fail .Unauthorized,
+        .Local { .. } => ("", 0, .None),
+        .Device { id: device, epoch } => (device.clone(), epoch, .Some((ex.channel ?? fail .Unauthorized).clone())),
+    }
+    if !ex.live() { fail .Unauthorized }
+    let day = wall()
+    let now = std.sys.Clock.now()
+    won(app.devices.state.with({ mut s => try s.start_deciding(app.devices, id, by, epoch, channel, day, now) }))?
+    let done = try settle_request(app, id, code, by, epoch, channel)
+    app.devices.state.with({ mut s => s.set_deciding(id, false) })
+    announce(app)
+    if done is .Err(e) { fail e }
+    ex.set("cache-control", "no-store")
+    ex.send(204, "", "")
+}
+
+fn State.set_deciding(mut s: State, id: str, now: bool) {
+    let r = s.request.clone() ?? return
+    if r.id != id { return }
+    r.deciding = now
+    s.request = .Some(r)
+}
+
+fn State.start_deciding(mut s: State, d: Devices, id: str, by: str, epoch: u64, channel: Option<cn.server.Channel>, day: i64, now: u64) fails { Trouble } {
+    s.may_decide(d, id, by, epoch, channel, day, now)?
+    s.set_deciding(id, true)
+}
+
+/// Refuses unless `by` may decide on this request now and nobody else is deciding.
+fn State.may_decide(s: State, d: Devices, id: str, by: str, epoch: u64, channel: Option<cn.server.Channel>, day: i64, now: u64) fails { Trouble } {
+    if !d.open(s) { fail .Unavailable }
+    if channel is .Some(ch) {
+        d.serves(s, ch.origin, ch.ingress)?
+        s.decides(by, epoch, owner(ch), day)?
+    }
+    let r = s.request ?? fail .Expired
+    let on = match channel { .Some(ch) => r.ticket.on(ch.origin, ch.ingress, now), .None => r.ticket.until > now }
+    if r.id != id || !on || r.deciding { fail .Expired }
+    if channel is .None { d.serves(s, r.ticket.origin, r.ticket.ingress)? }
+}
+
+fn settle_request(app: cn.server.App, id: str, code: Option<str>, by: str, epoch: u64, channel: Option<cn.server.Channel>) needs { cn.server.Machine } fails { Trouble } {
+    let t = begin(app, true) catch { _ => fail .Unavailable }
+    defer t.leave(app)
+    let day = wall()
+    let now = std.sys.Clock.now()
+    if channel is .Some(ch) {
+        let there = false
+        for one in t.doc.devices { if one.id == by && one.origin == owner(ch) && one.live(day) { there = true } }
+        if !there { fail .Unauthorized }
+    }
+    let count = t.doc.count(day)
+    won(app.devices.state.with({ mut s => try s.decide(app.devices, id, code, by, epoch, channel, count, day, now) }))?
+}
+
+fn State.decide(mut s: State, d: Devices, id: str, code: Option<str>, by: str, epoch: u64, channel: Option<cn.server.Channel>, count: u64, day: i64, now: u64)
+    fails { Trouble } {
+    let held = match s.request { .Some(r) => r.deciding, .None => false }
+    if !held { fail .Expired }
+    // The same checks as before the file was read: rights may have ended meanwhile.
+    s.set_deciding(id, false)
+    s.may_decide(d, id, by, epoch, channel, day, now)?
+    let r = s.request.clone() ?? fail .Expired
+    let given = code ?? { s.finish(.None, now); return }
+    if given.trim().len() != 6 || !same(digest(given.trim().upper()), r.code) {
+        r.failures += 1
+        let failures = r.failures
+        s.request = .Some(r)
+        let limit = s.failure(now)
+        if failures >= 5 { s.finish(.None, now) }
+        fail .Limited { seconds: limit ?? if failures >= 5 { 60 } else { fail .Incorrect } }
+    }
+    if count >= MAX_DEVICES { fail .Full }
+    s.finish(.Some(Approval { device: by.clone(), epoch, name: r.device.clone() }), now)
+}

@@ -16,7 +16,7 @@ test "the preference gates the routes and global memory is edited by revision" {
         let temp = std.r#test.TempDir.with_prefix("memory-routes")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let app = cn.server.App.new(.{ data: std.r#test.TempDir.path(temp).clone(),
-            environment: cn.server.git_exec.environment_snapshot() })
+            env: cn.server.git_exec.environment_snapshot() })
         defer app.close()
         assert answer(app, "GET", "/api/memory/settings", "") == r#"200 {"enabled":false}"#
         assert answer(app, "PUT", "/api/memory/settings", r#"{"enabled":1}"#).starts_with("400 ")

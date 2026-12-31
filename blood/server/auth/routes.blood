@@ -93,6 +93,7 @@ fn token(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } f
 /// Ends the caller's session, and the desktop's right to renew it.
 fn logout(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } {
     if ex.channel is .Some(_) {
+        if ex.caller is .Device { id, .. } { cn.server.devices.sign_out(app, id) }
         ex.add("set-cookie", "$DEVICE_COOKIE=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
         ex.json(200, "{\"ok\":true}")
         return

@@ -1,0 +1,90 @@
+/// The HTTPS origins a listener answers for, and those another machine can pair with.
+namespace cn.server.host
+
+pub struct Interface { pub ip: std.sys.IpAddr, pub internal: bool }
+
+/// An address as `/api/meta` lists it.
+pub struct Address { pub ip: str, pub v6: bool, pub external: bool, pub url: str }
+
+pub struct Origins {
+    pub primary: str
+    pub addresses: Vec<Address>
+    pub listener: Vec<str>
+    pub direct: Vec<str>
+}
+
+fn origin_at(name: str, port: u16) -> str { if port == 443 { "https://$name" } else { "https://$name:$port" } }
+
+/// An IPv4 address written as IPv6 is that IPv4 address.
+fn canonical(ip: std.sys.IpAddr) -> std.sys.IpAddr {
+    match ip {
+        .V6(six) => if six.hi == 0 && six.lo >> 32 == 0xffff { .V4(std.sys.Ipv4Addr.from_bits((six.lo & 0xffff_ffff).to_u32())) } else { .V6(six) },
+        .V4(four) => .V4(four),
+    }
+}
+
+fn is_v6(ip: std.sys.IpAddr) -> bool { match ip { .V6(_) => true, .V4(_) => false } }
+
+fn unspecified(ip: std.sys.IpAddr) -> bool { match ip { .V4(four) => four.bits() == 0, .V6(six) => six.hi == 0 && six.lo == 0 } }
+
+fn loopback(ip: std.sys.IpAddr) -> bool { match ip { .V4(four) => four.bits() >> 24 == 127, .V6(six) => six.hi == 0 && six.lo == 1 } }
+
+/// Private networks first, then public addresses, then link-local ones.
+fn rank(ip: std.sys.IpAddr) -> u8 {
+    match ip {
+        .V6(_) => 1,
+        .V4(four) => {
+            let n = four.bits()
+            if n >> 24 == 10 || n >> 20 == 0xac1 || n >> 16 == 0xc0a8 { 0 } else if n >> 16 == 0xa9fe { 2 } else { 1 }
+        },
+    }
+}
+
+fn address(ip: std.sys.IpAddr, external: bool, port: u16) -> Address {
+    let text = ip.text()
+    let v6 = is_v6(ip)
+    Address { url: origin_at(if v6 { "[$text]" } else { text }, port), ip: text, v6, external }
+}
+
+/// What a listener bound to `bind:port` answers for. Bound to `::`, it answers for IPv4 only with `dual_stack`.
+pub fn origins(bind: std.sys.IpAddr, port: u16, dual_stack: bool, interfaces: [Interface]) -> Origins {
+    let bind = canonical(bind)
+    if !unspecified(bind) {
+        let named = bind.text() == "127.0.0.1"
+        let one = address(bind, !loopback(bind), port)
+        let primary = if named { origin_at("localhost", port) } else { one.url.clone() }
+        return Origins {
+            primary: primary.clone(),
+            listener: if named { [primary, one.url.clone()] } else { [primary] },
+            direct: if one.external { [one.url.clone()] } else { [] },
+            addresses: [one],
+        }
+    }
+    let outside: Vec<Address> = []
+    let inside: Vec<Address> = []
+    let seen: Vec<str> = []
+    // Discovery order is kept within a rank.
+    for pass in 0u8..3 {
+        for one in interfaces {
+            let ip = canonical(one.ip)
+            let v6 = is_v6(ip)
+            let link_local = match ip { .V6(six) => six.hi >> 54 == 0x3fa, .V4(_) => false }
+            if rank(ip) != pass || unspecified(ip) || link_local || v6 && !is_v6(bind) || !v6 && is_v6(bind) && !dual_stack { continue }
+            if seen.contains(ip.text()) { continue }
+            seen.push(ip.text())
+            if one.internal || loopback(ip) { inside.push(address(ip, false, port)) } else { outside.push(address(ip, true, port)) }
+        }
+    }
+    let direct: Vec<str> = []
+    for a in outside { direct.push(a.url.clone()) }
+    let fallback = origin_at(if is_v6(bind) { "[::1]" } else { "127.0.0.1" }, port)
+    let addresses = if outside.is_empty() { inside } else { outside }
+    let listener: Vec<str> = []
+    for a in addresses { listener.push(a.url.clone()) }
+    let own: Vec<str> = if !is_v6(bind) { ["localhost", "127.0.0.1"] } else if dual_stack { ["localhost", "127.0.0.1", "[::1]"] } else { ["localhost", "[::1]"] }
+    for name in own {
+        let o = origin_at(name, port)
+        if !listener.contains(o) { listener.push(o) }
+    }
+    Origins { primary: if direct.is_empty() { fallback } else { direct[0].clone() }, addresses, listener, direct }
+}

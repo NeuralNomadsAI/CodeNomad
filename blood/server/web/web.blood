@@ -1,0 +1,288 @@
+/// The interface's own files: the built folder, with the single-page fallback.
+namespace cn.server.web
+
+const PIECE: u64 = 65_536
+const HTML: str = "text/html; charset=utf-8"
+
+/// What an HTTPS listener serves of the folder: the files the built interface names, or a whole folder without WebAssembly.
+@derive(Copy, Eq, Show)
+pub enum Bundle { Absent, Listed, Whole }
+
+pub struct Source {
+    pub dir: str = ""
+    /// `override`, `bundled` or `missing`.
+    pub kind: str = "missing"
+    pub bundle: Bundle = .Absent
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) ?? return false
+    s.kind == std.sys.FileKind.File
+}
+
+/// The folder of `--ui-dir`, or for an empty one `public` beside the executable at `program`; inside a macOS
+/// application, `Contents/Resources/public` comes first.
+pub fn Source.open(asked: str, program: str) -> Source needs { std.sys.Fs } {
+    let dir = asked.clone()
+    let kind = "override"
+    if dir.is_empty() {
+        let folder = std.path.parent(program) ?? return Source {}
+        dir = std.path.join(folder, "public")
+        let contents = std.path.parent(folder) ?? ""
+        if folder.ends_with("Contents/MacOS") {
+            let resources = std.path.join(contents, "Resources/public")
+            if is_file(std.path.join(resources, "index.html")) || !is_file(std.path.join(dir, "index.html")) { dir = resources }
+        }
+        kind = if is_file(std.path.join(dir, "index.html")) { "bundled" } else { "missing" }
+    }
+    let module = is_file(std.path.join(dir, "app_bg.wasm")) || is_file(std.path.join(dir, "app_bg.wasm.br"))
+    let boot = is_file(std.path.join(dir, "boot.js"))
+    let bundle: Bundle = if !is_file(std.path.join(dir, "index.html")) || module != boot { .Absent } else if module { .Listed } else { .Whole }
+    Source { dir, kind, bundle }
+}
+
+/// `ui` of `/api/meta`.
+pub fn Source.write(s: Source, mut w: std.json.Writer) needs { std.sys.Fs } {
+    w.field_str("source", s.kind)
+    if s.dir.is_empty() { return }
+    let raw = std.sys.Fs.read(std.path.join(s.dir, "ui-version.json")) ?? return
+    let doc = std.json.Value.parse_bytes(raw) ?? return
+    let version = doc.get("uiVersion") ?? doc.get("version") ?? return
+    if version.as_str() is .Some(text) { w.field_str("version", text) }
+}
+
+/// The file an HTTPS listener serves for this path, before any area sees the request.
+pub fn Source.asset(s: Source, method: http.Method, path: str) -> Option<str> {
+    if s.bundle == .Absent || !(method is .Get | .Head) { return .None }
+    if path == "/" { return .Some("/index.html") }
+    if s.bundle == .Listed {
+        let named = match path {
+            "/app.js" | "/app_bg.wasm" | "/highlights.wasm" | "/mermaid.wasm" | "/boot.js" | "/push-sw.js" | "/manifest.webmanifest" | "/favicon.png"
+            | "/favicon-unread.png" | "/icon-192.png" | "/icon-512.png" | "/shell.css" | "/theme.css" | "/Inter-Medium.ttf" | "/Inter-Regular.ttf"
+            | "/Inter-SemiBold.ttf" => true,
+            _ => path.starts_with("/snippets/") && path.ends_with(".js"),
+        }
+        return if named { .Some(path.clone()) } else { .None }
+    }
+    let plain = cn.server.auth.unescaped(path) ?? return .None
+    if !plain.starts_with("/") { return .None }
+    let first = plain[1..plain.len()].clone().split("/")[0].clone()
+    if first.starts_with(".") || cn.server.auth.listed(["api", "workspaces", "auth", "sidecars", "previews", "login", "remote-pair"], first) { return .None }
+    .Some(path.clone())
+}
+
+/// Whether a device that is not paired yet may read this file: never a page.
+pub fn Source.public(s: Source, path: str) -> bool {
+    let plain = cn.server.auth.unescaped(path) ?? return false
+    if s.bundle != .Whole || cn.server.auth.html_path(plain) { return false }
+    let ext = std.path.extension(plain) ?? return false
+    for b in std.bytes.of_str(ext) { if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122) { return false } }
+    !ext.is_empty()
+}
+
+/// How `give` ended: `Page` is a page it was told not to send.
+@derive(Copy, Eq, Show)
+pub enum Given { Nothing, Page, Sent }
+
+/// Answers with a file of the folder for GET and HEAD, never a dotfile or a path that leaves it. Without `pages`, a page is
+/// left to the caller; `cache` replaces the usual cache rule.
+pub fn give(mut ex: cn.server.Ex, dir: str, path: str, pages: bool, cache: str) -> Given needs { cn.server.Machine } {
+    if dir.is_empty() || !(ex.method is .Get | .Head) { return .Nothing }
+    let plain = cn.server.auth.unescaped(path) ?? return .Nothing
+    let root = std.sys.Fs.resolve(dir) ?? return .Nothing
+    let file = root.clone()
+    for part in plain.split("/") {
+        if part.is_empty() { continue }
+        if part.starts_with(".") || part.contains("\\") || part.contains(":") || part.contains("\0") { return .Nothing }
+        file = std.path.join(file, part)
+    }
+    let ext = (std.path.extension(file) ?? "").lower()
+    if ext.is_empty() {
+        let real = std.sys.Fs.resolve(file) ?? ""
+        if inside(root, real) { ext = (std.path.extension(real) ?? "").lower() }
+    }
+    let (codings, identity) = accepted(ex.all("accept-encoding"))
+    codings.push(("identity", ""))
+    let unavailable = false
+    for coding in codings {
+        let real = std.sys.Fs.resolve("$file${coding.1}") ?? continue
+        if !inside(root, real) || !is_file(real) { continue }
+        let page = ext == "html" || ext == "htm" || cn.server.auth.html_path(plain) || cn.server.auth.html_path(real)
+        if page && !pages { return .Page }
+        if coding.1.is_empty() && !identity {
+            ex.set("vary", "Origin, Accept-Encoding")
+            ex.send(406, "", "")
+            return .Sent
+        }
+        let how = if !cache.is_empty() { cache } else if page { "no-store" } else { "public, max-age=0" }
+        if send_file(mut ex, real, coding, media(ext), how) { return .Sent }
+        unavailable = true
+    }
+    if !unavailable { return .Nothing }
+    ex.set("retry-after", "1")
+    ex.set("vary", "Origin, Accept-Encoding")
+    ex.send(503, "", "")
+    .Sent
+}
+
+fn inside(root: str, real: str) -> bool {
+    if !real.starts_with(root) || real.len() <= root.len() { return false }
+    let next = real.byte(root.len())
+    next == 47 || next == 92 || root.ends_with("/") || root.ends_with("\\")
+}
+
+/// False when the file cannot be read now, and nothing was sent.
+fn send_file(mut ex: cn.server.Ex, real: str, coding: (str, str), kind: str, cache: str) -> bool needs { cn.server.Machine } {
+    let fd = std.sys.Fs.open(real, .Read) ?? return false
+    defer std.sys.Fs.close_quiet(move fd)
+    let meta = std.sys.Fs.stat_fd(fd) ?? return false
+    let hash = std.crypto.Sha256.new()
+    let piece = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    while true {
+        piece.clear()
+        let n = std.sys.Fs.read_at(fd, seen, PIECE, mut piece) ?? return false
+        if n == 0 { break }
+        hash.update(piece.view_of())
+        seen += n
+    }
+    if seen != meta.len { return false }
+    let size = ""
+    std.text.push_hex_u64(mut size, meta.len, 0)
+    let tag = "\"${coding.0}-$size-${std.enc.hex_str(hash.finish())}\""
+    if !coding.1.is_empty() { ex.set("content-encoding", coding.0) }
+    ex.set("vary", "Origin, Accept-Encoding")
+    ex.set("cache-control", cache)
+    ex.set("last-modified", http.format_date(meta.modified))
+    ex.set("etag", "W/$tag")
+    // A replaced bundle can keep its dates, so a date alone never validates a cached file.
+    let fresh = false
+    for line in ex.all("cache-control") { for part in line.split(",") { if part.trim().eq_ignore_ascii_case("no-cache") { fresh = true } } }
+    let same = false
+    for line in ex.all("if-none-match") {
+        for part in line.split(",") {
+            let one = part.trim()
+            if one == "*" || one == tag || one == "W/$tag" { same = true }
+        }
+    }
+    if same && !fresh { ex.send(304, kind, ""); return true }
+    if !ex.sized(200, kind, meta.len) || ex.method is .Head { return true }
+    let at: u64 = 0
+    while at < meta.len {
+        piece.clear()
+        let n = std.sys.Fs.read_at(fd, at, std.num.min(PIECE, meta.len - at), mut piece) ?? 0u64
+        // A file cut short meanwhile ends the connection: the browser must not keep it as whole.
+        if n == 0 || !ex.write(piece.view_of()) { return true }
+        at += n
+    }
+    true
+}
+
+/// The codings the caller prefers to none, best first, and whether it takes a plain file.
+fn accepted(lines: Vec<str>) -> (Vec<(str, str)>, bool) {
+    let known: [(str, str); 3] = [("br", ".br"), ("gzip", ".gz"), ("deflate", ".deflate")]
+    let given: [f64; 3] = [-1.0, -1.0, -1.0]
+    let any = -1.0
+    let plain = -1.0
+    for line in lines {
+        for item in line.split(",") {
+            let end = item.find(";") ?? item.len()
+            let name = item[0..end].trim()
+            let q = 1.0
+            if end < item.len() {
+                let param = item[end + 1..item.len()].clone()
+                let eq = param.find("=") ?? param.len()
+                q = if eq < param.len() && param[0..eq].trim().eq_ignore_ascii_case("q") { std.num.parse_f64(param[eq + 1..param.len()].trim()) ?? 0.0 } else { 0.0 }
+                if !(q >= 0.0 && q <= 1.0) { q = 0.0 }
+            }
+            if name == "*" { if q > any { any = q } } else if name.eq_ignore_ascii_case("identity") { if q > plain { plain = q } }
+            for i in 0..3u64 { if name.eq_ignore_ascii_case(known[i].0) && q > given[i] { given[i] = q } }
+        }
+    }
+    let least = if plain > 0.0 { plain } else { 0.0 }
+    let out: Vec<(str, str)> = []
+    let ranks: Vec<f64> = []
+    for i in 0..3u64 {
+        let q = if given[i] >= 0.0 { given[i] } else if any > 0.0 { any } else { 0.0 }
+        if q <= 0.0 || q < least { continue }
+        let at: u64 = 0
+        while at < ranks.len() && ranks[at] >= q { at += 1 }
+        ranks.insert(at, q) ?? ()
+        out.insert(at, known[i].clone()) ?? ()
+    }
+    let identity = if plain >= 0.0 { plain > 0.0 } else { any != 0.0 }
+    (out, identity)
+}
+
+fn media(ext: str) -> str {
+    match ext {
+        "html" | "htm" => HTML,
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "webmanifest" => "application/manifest+json",
+        "txt" => "text/plain; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Answers a path no area took. On the loopback listener, everything outside the API is the interface.
+pub fn rest(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let at = app.launch.web
+    let path = ex.path.clone()
+    if ex.channel is .Some(_) {
+        let bare = path[std.num.min(1, path.len())..path.len()].clone()
+        if at.bundle == .Listed && ex.method is .Get | .Head && (!bare.contains("/") || bare.starts_with("snippets/")) && !(std.path.extension(bare) ?? "").is_empty() {
+            ex.set("cache-control", "private, no-cache")
+            ex.send(404, "", "")
+            return
+        }
+        fail cn.server.fs_util.refusal(501, "Route not implemented in this prototype")
+    }
+    if path == "/api" || path.starts_with("/api/") || path.starts_with("/workspaces/") { fail cn.server.fs_util.refusal(501, "Route not implemented in this prototype") }
+    let signed = !(ex.caller is .Nobody)
+    match give(mut ex, at.dir, if path == "/" { "/index.html" } else { path }, signed, "") {
+        .Sent => return,
+        .Page => {
+            ex.set("location", "/login")
+            ex.send(302, "", "")
+            return
+        },
+        .Nothing => (),
+    }
+    if !signed {
+        ex.set("cache-control", "no-store")
+        ex.json(404, "{\"message\":\"Not Found\"}")
+        return
+    }
+    if give(mut ex, at.dir, "/index.html", true, "") == .Nothing { ex.json(404, "{\"message\":\"UI bundle missing\"}") }
+}
+
+/// Serves `asset` to a device; `paired` ones also get the pages and the single-page fallback.
+pub fn remote(app: cn.server.App, mut ex: cn.server.Ex, asset: str, paired: bool) -> Given needs { cn.server.Machine } {
+    let at = app.launch.web
+    let cache = if at.bundle == .Listed { "private, no-cache" } else { "" }
+    let got = give(mut ex, at.dir, asset, paired, cache)
+    if got != .Nothing { return got }
+    if paired && at.bundle == .Whole && asset != "/index.html" && give(mut ex, at.dir, "/index.html", true, "") != .Nothing { return .Sent }
+    if !cache.is_empty() { ex.set("cache-control", cache) }
+    ex.send(404, "", "")
+    .Sent
+}
+
+/// The page a pairing link opens.
+pub fn pairing_page(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    ex.set("referrer-policy", "no-referrer")
+    ex.set("x-frame-options", "DENY")
+    if give(mut ex, app.launch.web.dir, "/remote-pair.html", true, "no-store") == .Nothing { fail cn.server.fs_util.refusal(404, "Not found") }
+}

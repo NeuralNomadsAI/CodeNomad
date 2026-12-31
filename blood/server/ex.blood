@@ -23,7 +23,15 @@ pub enum Caller {
 }
 
 /// The HTTPS listener a request came through; absent on the loopback listener.
-pub struct Channel { origin: str, origins: Vec<str>, ingress: bool }
+pub struct Channel {
+    /// The origin this request named, among `origins`.
+    origin: str
+    origins: Vec<str>
+    /// The tunnel's end rather than a listener of this computer.
+    ingress: bool
+    /// Origins that a declared reverse proxy serves, whose connections carry several devices.
+    proxied: Vec<str>
+}
 
 /// Why a wait ended.
 @derive(Copy, Eq, Show)
@@ -43,11 +51,17 @@ pub linear struct Ex {
     pub params: Vec<str>
     pub caller: Caller
     pub channel: Option<Channel>
+    /// The device is a browser or a phone, not a paired computer relaying its own window.
+    pub browser: bool
     peer: u64
+    /// The device this connection already served.
+    holder: str
     priv allow: Vec<str>
     priv extra: Vec<(str, str)>
     priv answered: bool
     priv chunks: bool
+    /// What `sized` announced and `write` has not sent yet.
+    priv due: u64
     priv keep: bool
     priv minor: u8
     priv expect: bool
@@ -83,8 +97,8 @@ fn Ex.open(move fd: Option<std.os.Fd>, move rx: std.bytes.Bytes) -> Ex needs { s
     if fd is .Some(s) { std.sys.Poll.register(mut poller, s.borrow().raw_fd(), WIRE, std.sys.Interest.of(.Readable))? }
     let bell = poller.waker(BELL)?
     Ex {
-        method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, peer: 0, allow: [], extra: [],
-        answered: false, chunks: false, keep: true, minor: 1, expect: false, left: 0, coded: .None, rx, fd,
+        method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, browser: false, peer: 0, holder: "", allow: [], extra: [],
+        answered: false, chunks: false, due: 0, keep: true, minor: 1, expect: false, left: 0, coded: .None, rx, fd,
         out: std.bytes.Bytes.new(), poller, events: [], bell, state: std.sync.Shared.new_atomic(OPEN), closed: false,
         socket: false, partial: [], partial_text: false, cors: false, origin: .None, store: .Free, proof: "",
     }
@@ -376,10 +390,22 @@ pub fn Ex.stream(mut ex: Ex, status: u16, kind: str) -> bool needs { Machine } {
     ex.push(out)
 }
 
+/// Starts an answer of `len` bytes, which `write` sends. One that stays short ends the connection.
+pub fn Ex.sized(mut ex: Ex, status: u16, kind: str, len: u64) -> bool needs { Machine } {
+    if ex.answered { return false }
+    let out = std.bytes.Bytes.new()
+    let r = ex.head(mut out, status, kind)
+    let _ = http.push_header(mut out, r, "content-length", "$len")
+    http.finish_headers(mut out, move r)
+    if !(ex.method is .Head) { ex.due = len }
+    ex.push(out)
+}
+
 /// Sends a piece now; false once nobody listens, and the handler returns.
 pub fn Ex.write(mut ex: Ex, bytes: [u8]) -> bool needs { std.sys.Net, std.sys.Poll } {
     if ex.method is .Head { return false }
     if bytes.len == 0 { return ex.live() }
+    ex.due -= std.num.min(ex.due, bytes.len)
     let out = std.bytes.Bytes.with_capacity(bytes.len + 20)
     if ex.chunks { out.push_hex(bytes.len, 0, .Lower); out.push_str("\r\n") }
     out.push_bytes(bytes)
@@ -548,10 +574,12 @@ fn Ex.take(mut ex: Ex, head: http.RequestHead) {
     ex.coded = if head.chunked { .Some(http.ChunkedDecoder.new()) } else { .None }
     ex.params = []
     ex.caller = .Nobody
+    ex.browser = false
     ex.allow = []
     ex.extra = []
     ex.answered = false
     ex.chunks = false
+    ex.due = 0
     ex.cors = false
     ex.origin = .None
     ex.store = .Free
@@ -567,7 +595,7 @@ fn Ex.finish(mut ex: Ex) -> bool needs { Machine } {
         last.push_str("0\r\n\r\n")
         let _ = ex.push(last)
     }
-    if !ex.keep || !ex.live() { return false }
+    if !ex.keep || ex.due > 0 || !ex.live() { return false }
     // What a handler left unread is skipped when short; a longer body costs the connection.
     let skipped = std.bytes.Bytes.new()
     ex.expect = false

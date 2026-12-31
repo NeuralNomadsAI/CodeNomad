@@ -16,7 +16,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 - A handler is plain blocking code on its own task. It may wait; it holds only its connection.
 - **Request:** `ex.method`, `ex.path`, `ex.params`, `ex.field("q")` (query), `ex.header("lower-case")`.
 - **Body:** nothing is read before you ask. `ex.body(max)`, `ex.json_body(max)` (413, 415, 400 included; `cn.server.BODY` is axum's 2 MiB default), or `ex.read(mut into)` piece by piece.
-- **Caller:** the gate runs before `dispatch` and fills `ex.caller` (`Local`, `Device`) and `ex.channel` (HTTPS only). Never read a cookie or token. What carries its own capability, such as a preview's content, goes in `open` instead, before the gate. Rust's `principal.live()` is `ex.live()`: check it after a long wait, before publishing.
+- **Caller:** the gate runs before `dispatch` and fills `ex.caller` (`Local`, `Device`) and `ex.channel` (HTTPS and the tunnel only). `ex.browser` tells a paired browser or phone from a paired server relaying its own window. Never read a cookie or token. What carries its own capability, such as a preview's content, goes in `open` instead, before the gate. Rust's `principal.live()` is `ex.live()`: check it after a long wait, before publishing.
 - `ex.all(name)` lists a repeated header; `ex.last()` closes the connection after the answer.
 - **Answer:** `ex.set` and `ex.add` (repeating) for headers first, then once `ex.json`, `ex.send` or `ex.stream`.
 - **Errors:** `fail fs_util.refusal(404, "Workspace not found")` goes out as `{"error": …}`, plus `code` when set. For another shape, `ex.json(status, …)`.
@@ -41,6 +41,14 @@ ex.relay(move up)                     // answers 101 with the headers set, then 
 ```
 
 `relay` returns when a side ends, `cut` is called, the caller's session ends or the server stops. Neither side is read faster than the other takes. An area that reads the messages itself (live voice, the tunnel) keeps `upgrade`, `recv` and `say` towards the caller and a `cn.ws.Socket` towards the other server, one task each, woken through `ex.bell()` and `Socket.handle`.
+
+## Paired devices
+
+- `ex.caller` is `.Device { id, epoch }`. What outlives the request keeps both, and checks `devices.current(app, id, epoch)` before it publishes: a revocation, or a device that signs out, moves the epoch.
+- The device's own requests and streams are cut by the core. What an area holds for it ends in `areas.blood`: `revoked(app, id)` (all devices when `id` is empty), `device_removed`, `device_renamed`. One line per area in each; they run outside every lock of the registry.
+- `publish(app, event)` sends an event to the open interfaces.
+- The tunnel: `devices.set_tunnel(app, url, connected)` opens and closes it to devices; its requests carry `Channel { ingress: true, .. }`. `devices.invite`, `invitations`, `withdraw` and `issue` serve `pair`.
+- `/previews/` over HTTPS goes to `remote_preview` in `auth/remote.blood`, before the devices are read; the previews area replaces its 404.
 
 ## Shared state
 
@@ -70,7 +78,7 @@ provide { cn.server.Machine } {
 }
 ```
 
-`call` runs the whole path (parser, gate, dispatch, answer) without a network, signed in; `ask` sends only the headers you give it. Use `std.test.TempDir` for `data`.
+`call` runs the whole path (parser, gate, dispatch, answer) without a network, signed in; `ask` sends only the headers you give it; `reach` takes the `Channel` too, for a request over HTTPS. Use `std.test.TempDir` for `data`.
 
 ## Limits
 

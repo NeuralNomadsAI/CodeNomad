@@ -55,6 +55,11 @@ fn word(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && 
 
 fn hex(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 70 || b >= 97 && b <= 102 }
 
+fn listed(all: [str], one: str) -> bool {
+    for x in all { if x == one { return true } }
+    false
+}
+
 /// Whether every `%` starts a two-digit escape.
 fn sound_escapes(text: str) -> bool {
     let i: u64 = 0

@@ -1,0 +1,457 @@
+namespace cn.server.devices
+
+const ONE: str = "https://one.example"
+const TWO: str = "https://two.example"
+const TUNNEL: str = "https://name.tunnel.example"
+const LOCAL: str = ""
+
+fn host(data: str) -> cn.server.App needs { cn.server.Machine } {
+    cn.server.App.new(.{ port: 9899, server_id: "me", data: data.clone(), auth: .{ skip: true }, devices: .{ origins: [ONE, TWO, "https://127.0.0.1:9898"] } })
+}
+
+/// `METHOD path` from an address, or from this computer for `LOCAL`; `extra` holds the cookie and other headers.
+fn from(app: cn.server.App, on: str, line: str, extra: [(str, str)], body: str) -> cn.server.Answer needs { cn.server.Machine } {
+    let at = line.find(" ") ?? 0
+    let method = line[0..at].clone()
+    let path = line[at + 1..line.len()].clone()
+    let headers: Vec<(str, str)> = [("content-type", "application/json")]
+    let channel: Option<cn.server.Channel> = .None
+    if !on.is_empty() {
+        headers.push(("host", on[8..on.len()].clone()))
+        let ingress = on == TUNNEL
+        channel = .Some(cn.server.Channel { origin: ONE, origins: if ingress { [TUNNEL] } else { [ONE, TWO, "https://127.0.0.1:9898"] }, ingress, proxied: [] })
+    }
+    let server = false
+    for h in extra { headers.push(h.clone()); if h.0 == "x-codenomad-server-pairing" || h.0 == "x-codenomad-server-request" { server = true } }
+    if !on.is_empty() && method != "GET" && !server { headers.push(("origin", on.clone())) }
+    cn.server.reach(app, channel, method, path, headers, body)
+}
+
+fn parsed_answer(a: cn.server.Answer) -> std.json.Value { std.json.Value.parse(a.body) ?? .Null }
+
+/// The text at a dotted path, such as `devices.0.name`; "-" when absent.
+fn at(a: cn.server.Answer, path: str) -> str {
+    let v = parsed_answer(a)
+    for part in path.split(".") {
+        let index: Option<u64> = try std.num.parse_u64(part)
+        v = if index is .Some(i) { v.at(i) ?? return "-" } else { v.get(part) ?? return "-" }
+    }
+    v.as_str() ?? std.json.encode(v)
+}
+
+/// How many devices an answer lists.
+fn rows(a: cn.server.Answer) -> u64 { a.body.split("\"lastSeenAt\":").len() - 1 }
+
+/// Pairs a new device on `on`, and returns its cookie header and its id.
+fn joined(app: cn.server.App, on: str, agent: str, name: str) -> ((str, str), str) needs { cn.server.Machine } {
+    let link = issue(app, if on == TUNNEL { .None } else { .Some(on.clone()) }, on) ?? Link { id: "", url: "#", expires_at: "" }
+    let code = link.url.split("#")[1].clone()
+    let got = from(app, on, "POST /api/remote-control/pair", [("user-agent", agent.clone())], "{\"code\":\"$code\",\"deviceName\":\"$name\"}")
+    (cookie(got), at(got, "device.id"))
+}
+
+fn cookie(a: cn.server.Answer) -> (str, str) {
+    let line = a.header("set-cookie")
+    ("cookie", line[0..line.find(";") ?? 0].clone())
+}
+
+/// A waiting request on `on`: its proof and code.
+fn asked(app: cn.server.App, on: str) -> (str, str) needs { cn.server.Machine } {
+    app.devices.state.with({ mut s => s.next_request = 0 })
+    let got = from(app, on, "POST $ROOT", [("user-agent", "Android Chrome/121")], "")
+    (at(got, "proof"), at(got, "code"))
+}
+
+fn claimed(app: cn.server.App, on: str, proof: str) -> cn.server.Answer needs { cn.server.Machine } {
+    from(app, on, "POST $ROOT/claim", [], "{\"proof\":\"$proof\"}")
+}
+
+fn decided(app: cn.server.App, on: str, who: (str, str), action: str, code: str) -> cn.server.Answer needs { cn.server.Machine } {
+    let headers: Vec<(str, str)> = if on.is_empty() { [] } else { [who.clone()] }
+    let id = at(from(app, LOCAL, "GET $ROOT", [], ""), "pending.id")
+    from(app, on, "POST $ROOT/decision", headers, if code.is_empty() { "{\"action\":\"$action\",\"id\":\"$id\"}" } else { "{\"action\":\"$action\",\"id\":\"$id\",\"code\":\"$code\"}" })
+}
+
+test "a device pairs on one address, and its cookie opens that one only" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        assert at(from(app, LOCAL, "GET /api/remote-control/status", [], ""), "directOrigins") == "[\"$ONE\",\"$TWO\"]"
+        let issued = from(app, LOCAL, "POST /api/remote-control/pairings", [], "{\"origin\":\"$TWO\"}")
+        assert at(issued, "url").starts_with("$TWO/remote-pair#")
+        assert at(from(app, LOCAL, "GET /api/remote-control/status", [], ""), "directPairingId") == at(issued, "id")
+        for body in ["{\"origin\":\"https://three.example\"}", "{\"origin\":\"https://127.0.0.1:9898\"}", "", "{\"origin\":\"$ONE\",\"x\":1}"] {
+            assert from(app, LOCAL, "POST /api/remote-control/pairings", [], body).status >= 400
+        }
+        let body = "{\"code\":\"${at(issued, "url").split("#")[1]}\"}"
+        assert from(app, "https://evil.invalid", "GET /api/auth/status", [], "").status == 421
+        assert from(app, ONE, "POST /api/remote-control/pair", [], body).status == 401
+        assert cn.server.reach(app, .Some(cn.server.Channel { origin: ONE, origins: [ONE, TWO], ingress: false, proxied: [] }), "POST",
+            "/api/remote-control/pair", [("host", "two.example"), ("origin", ONE)], body).status == 403
+        let got = from(app, TWO, "POST /api/remote-control/pair", [], body)
+        assert got.status == 200
+        assert got.header("set-cookie").contains("; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=")
+        assert got.header("cache-control") == "no-store"
+        assert from(app, TWO, "POST /api/remote-control/pair", [], body).status == 401
+        let me = cookie(got)
+        assert at(from(app, TWO, "GET /api/auth/status", [me.clone()], ""), "authenticated") == "true"
+        assert from(app, TWO, "GET /api/meta", [me.clone()], "").status == 200
+        assert at(from(app, ONE, "GET /api/auth/status", [me.clone()], ""), "authenticated") == "false"
+        let refused = from(app, ONE, "GET /api/meta", [me.clone()], "")
+        assert refused.status == 401 && refused.header("x-codenomad-before-dispatch") == "1" && refused.header("connection") == "close"
+        // The cookie opens nothing on this computer's own listener.
+        assert from(app, LOCAL, "GET /api/meta", [me.clone()], "").status == 401
+        // Revoked at once.
+        assert from(app, LOCAL, "DELETE /api/remote-control/devices/${at(got, "device.id")}", [], "").status == 204
+        assert from(app, TWO, "GET /api/meta", [me.clone()], "").status == 401
+        assert from(app, LOCAL, "DELETE /api/remote-control/devices/${at(got, "device.id")}", [], "").status == 404
+        assert from(app, LOCAL, "DELETE /api/remote-control/devices/x", [], "").status == 400
+    }
+}
+
+test "the HTTPS gate: other origins, encoded paths, forged authority and the host's own routes" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        let (me, _) = joined(app, ONE, "Linux Firefox/121", "")
+        let table: Vec<(str, Vec<(str, str)>, u16)> = [
+            ("GET /api/meta", [], 200), ("GET /api/meta", [("origin", ONE)], 200), ("GET /api/meta", [("origin", TWO)], 403),
+            ("GET /api/meta", [("origin", "null")], 403), ("GET /api/meta", [("referer", "$ONE/x?y")], 200), ("GET /api/meta", [("referer", "$TWO/")], 403),
+            ("GET /api/meta", [("upgrade", "websocket")], 403), ("GET /api/%2e%2e/x", [], 400), ("GET /api/me%2Fta", [], 400),
+            ("GET /api/meta", [("x-codenomad-expected-server-id", "you")], 404), ("GET /api/meta", [("x-codenomad-expected-server-id", "me")], 200),
+            // A relay header without a browser's own is a paired server's; this device is not one, yet it may read.
+            ("GET /api/meta", [("x-codenomad-server-request", "1")], 200),
+            ("GET /api/meta", [("x-codenomad-server-request", "1"), ("sec-fetch-site", "same-origin")], 401),
+            ("GET /api/meta", [("x-forwarded-for", "1.2.3.4")], 200), ("GET /login", [], 404), ("GET /auth/token", [], 404),
+            ("POST /api/auth/token", [], 404), ("POST /api/auth/login", [], 404), ("GET /sidecars/docs/", [], 404), ("GET /previews/x/", [], 404),
+            ("GET /api/backends/a/api/push/status", [], 404), ("POST /api/remote-control/local-pair", [], 404), ("PUT /api/meta", [], 404),
+            ("GET /api/nothing", [], 501),
+        ]
+        for row in table {
+            let headers: Vec<(str, str)> = [me.clone()]
+            for h in row.1 { headers.push(h.clone()) }
+            let got = from(app, ONE, row.0, headers, "")
+            std.test.assert_eq("${row.0} ${row.1}", got.status, row.2)
+            assert got.header("vary") == "Origin" || got.status == 400 || got.status == 403 || got.status == 404
+        }
+        let seen = from(app, ONE, "GET /api/meta", [me.clone(), ("origin", ONE)], "")
+        assert seen.header("access-control-allow-origin") == ONE && seen.header("access-control-allow-credentials") == "true"
+        assert at(seen, "localRequest") == "false" && at(seen, "sidecarsAllowed") == "false"
+        let page = from(app, ONE, "GET /", [("accept", "text/html")], "")
+        assert page.status == 302 && page.header("location") == "/remote-pair"
+        // Without its Origin, a browser's change is refused.
+        let channel = cn.server.Channel { origin: ONE, origins: [ONE], ingress: false, proxied: [] }
+        assert cn.server.reach(app, .Some(channel), "POST", "/api/auth/logout", [("host", "one.example"), me.clone()], "").status == 403
+        // SideCars open over direct HTTPS on the host's explicit choice, never without a device.
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "config.yaml"), "server:\n  sidecarsOverDirectHttps: true\n")?
+        assert at(from(app, ONE, "GET /api/meta", [me.clone()], ""), "sidecarsAllowed") == "true"
+        assert at(from(app, ONE, "GET /sidecars/docs/", [me.clone()], ""), "error") == "SideCar not found"
+        assert at(from(app, ONE, "GET /sidecars/docs/", [], ""), "error") == "Not found"
+        assert from(app, ONE, "GET /sidecars/docs/", [me.clone(), ("x-codenomad-server-request", "1")], "").status == 404
+        let out = from(app, ONE, "POST /api/auth/logout", [me.clone()], "")
+        assert out.status == 200 && out.header("set-cookie").starts_with("__Host-codenomad_device=;")
+    }
+}
+
+test "host names match in any case, with or without the default port" {
+    let table: Vec<(str, str, bool)> = [
+        ("https://example.com", "EXAMPLE.COM", true), ("https://example.com", "example.com:443", true), ("https://[::1]", "[::1]:443", true),
+        ("https://[2001:db8::1]", "[2001:DB8::1]:443", true), ("https://example.com:8443", "EXAMPLE.COM:8443", true),
+        ("https://example.com:8443", "example.com:8443:443", false), ("https://example.com:8443", "example.com", false),
+        ("https://example.com", "example.com:8443", false), ("https://example.com", "other.example:443", false),
+    ]
+    for row in table { assert cn.server.auth.host_matches(row.0, row.1) == row.2 }
+    for bad in ["http://a.example", "https://localhost", "https://x.localhost.", "https://127.0.0.1:1", "https://0.0.0.0", "https://[::1]", "https://[::]", "https://[::ffff:127.0.0.1]"] {
+        assert !direct_origin(bad)
+    }
+    for good in ["https://a.example", "https://192.168.1.20:9898", "https://[fd00::1]:9898"] { assert direct_origin(good) }
+}
+
+test "servers of one folder share the registry, and keep it when it is unreadable" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let writer = host(dir.path())
+        defer writer.close()
+        let reader = host(dir.path())
+        defer reader.close()
+        let list = "GET /api/remote-control/devices"
+        assert rows(from(reader, LOCAL, list, [], "")) == 0
+        let (me, id) = joined(writer, ONE, "Android Chrome/120", "")
+        let _ = joined(writer, ONE, "CodeNomad (Android)", "")
+        let got = from(reader, LOCAL, list, [], "")
+        assert at(got, "devices.0.name") == "Android · Chrome"
+        assert at(got, "devices.1.name") == "Android · CodeNomad"
+        assert at(from(reader, LOCAL, "GET /api/remote-control/status", [], ""), "pairedDevices") == "2"
+        assert from(reader, ONE, "GET /api/meta", [me.clone()], "").status == 200
+        assert from(writer, LOCAL, "DELETE /api/remote-control/devices/$id", [], "").status == 204
+        assert rows(from(reader, LOCAL, list, [], "")) == 1
+        assert from(reader, ONE, "GET /api/meta", [me.clone()], "").status == 401
+        let file = std.path.join(dir.path(), "remote-control-devices.json")
+        let kept = std.sys.Fs.read(file)?
+        std.sys.Fs.write_atomic(file, "{")?
+        assert rows(from(reader, LOCAL, list, [], "")) == 1
+        assert from(reader, LOCAL, "PUT /api/remote-control/previews", [], "{\"enabled\":false}").status == 503
+        assert std.sys.Fs.read_text(file)? == "{"
+        assert !host_problem(dir.path()).is_empty()
+        std.sys.Fs.remove(file)?
+        assert rows(from(reader, LOCAL, list, [], "")) == 0
+        std.sys.Fs.write_atomic(file, kept)?
+        assert rows(from(reader, LOCAL, list, [], "")) == 1
+        assert from(reader, LOCAL, "PUT /api/remote-control/previews", [], "{\"enabled\":false}").status == 200
+        assert previews_allowed(writer)
+        sync(writer, true)
+        assert !previews_allowed(writer)
+    }
+}
+
+fn host_problem(data: str) -> str needs { cn.server.Machine } {
+    let app = host(data)
+    let text = app.devices.problem.clone()
+    app.close()
+    text
+}
+
+test "names: typed, kept on rename, and never a paired computer's" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        let (_, id) = joined(app, ONE, "CodeNomad (Android)", "  Xiaomi   14  ")
+        let list = "GET /api/remote-control/devices"
+        assert at(from(app, LOCAL, list, [], ""), "devices.0.name") == "Xiaomi 14"
+        let there = "PATCH /api/remote-control/devices/$id"
+        assert at(from(app, LOCAL, there, [], "{\"name\":\"Pascal's phone\"}"), "device.name") == "Pascal's phone"
+        for body in ["{\"name\":\"   \"}", "{\"name\":\"a\\nb\"}", "{\"name\":\"CodeNomad · x\"}", "{\"name\":\"a\",\"b\":1}", "{}"] {
+            assert from(app, LOCAL, there, [], body).status == 400
+        }
+        assert from(app, LOCAL, "PATCH /api/remote-control/devices/${std.Uuid.v4()?.text()}", [], "{\"name\":\"a\"}").status == 404
+        assert !of_server(app, id)
+        let _ = joined(app, ONE, "CodeNomad (Android)", "CodeNomad · Evil")
+        assert at(from(app, LOCAL, list, [], ""), "devices.1.name") == "Android · CodeNomad"
+        // A computer paired by an earlier version is known by its name alone, and stays one when renamed.
+        let old = new_device("CodeNomad · legacy", .Some(ONE), false, .None)?.0
+        let old_id = old.id.clone()
+        let t = begin(app, false)?
+        t.doc.add(old)
+        t.commit(app)?
+        assert of_server(app, old_id)
+        assert from(app, LOCAL, "PATCH /api/remote-control/devices/$old_id", [], "{\"name\":\"Proxmox\"}").status == 200
+        assert of_server(app, old_id)
+    }
+}
+
+test "at the limit the device seen longest ago leaves, and a month's absence ends a pairing" {
+    provide { cn.server.Machine } {
+        let doc = blank("test")
+        let now = wall()
+        for i in 0..32 {
+            let d = new_device("d$i", .None, false, .None)?.0
+            d.last_seen_at = iso(now - (if i == 7 { 1000 } else { i.to_i64() }) * 1_000_000_000)
+            doc.add(d)
+        }
+        doc.add(new_device("last", .None, false, .None)?.0.clone())
+        assert doc.devices.len() == 32
+        for d in doc.devices { assert d.name != "d7" }
+        assert doc.devices[31].name == "last"
+        assert doc.sound()
+        doc.devices[0].last_seen_at = iso(now - LIFE - 1_000_000_000)
+        assert doc.count(now) == 31
+        doc.devices[0].token_hash = "x"
+        assert !doc.sound()
+    }
+}
+
+test "a link expires, and wrong codes are counted" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        let code = issue(app, .Some(ONE), ONE)?.url.split("#")[1].clone()
+        app.devices.state.with({ mut s =>
+            let p = s.pairing.clone() ?? return
+            p.until = 0
+            s.pairing = .Some(p)
+        })
+        assert at(from(app, LOCAL, "GET /api/remote-control/status", [], ""), "directPairingId") == "null"
+        let pair = "POST /api/remote-control/pair"
+        for _ in 0..10 { assert from(app, ONE, pair, [], "{\"code\":\"$code\"}").status == 401 }
+        let limited = from(app, ONE, pair, [], "{\"code\":\"$code\"}")
+        assert limited.status == 429 && !limited.header("retry-after").is_empty()
+        // A sound code still opens.
+        assert !joined(app, ONE, "Linux Firefox/121", "").0.1.is_empty()
+        // While a revocation waits to be written, pairing is unavailable and the link kept.
+        let next = issue(app, .Some(ONE), ONE)?.url.split("#")[1].clone()
+        app.devices.state.with({ mut s => s.locked = true })
+        assert from(app, ONE, pair, [], "{\"code\":\"$next\"}").status == 503
+        app.devices.state.with({ mut s => s.locked = false })
+        assert from(app, ONE, pair, [], "{\"code\":\"$next\"}").status == 200
+    }
+}
+
+test "a new device is accepted by the code it shows, on its own address" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        set_tunnel(app, .Some(TUNNEL), true)
+        assert from(app, TUNNEL, "POST $ROOT", [], "").status == 503
+        let (owner_, _) = joined(app, TUNNEL, "Linux Firefox/121", "")
+        let (other, _) = joined(app, ONE, "Linux Firefox/121", "")
+        assert at(from(app, TUNNEL, "GET /api/auth/status", [], ""), "deviceApprovalAvailable") == "true"
+        let (proof, code) = asked(app, TUNNEL)
+        assert proof.len() == 43 && code.len() == 6
+        assert at(from(app, TUNNEL, "POST $ROOT", [], ""), "code") == "approval_pending"
+        let seen = from(app, TUNNEL, "GET $ROOT", [owner_.clone()], "")
+        assert at(seen, "pending.device") == "Android · Chrome" && rows(seen) == 1
+        assert at(seen, "pending.code") == "-" && at(seen, "pending.proof") == "-"
+        assert at(from(app, ONE, "GET $ROOT", [other.clone()], ""), "pending") == "null"
+        assert decided(app, ONE, other, "approve", code).status == 410
+        assert from(app, TUNNEL, "POST $ROOT/decision", [], "{}").status == 401
+        assert at(claimed(app, TUNNEL, proof), "state") == "pending"
+        assert claimed(app, ONE, proof).status == 410
+        assert claimed(app, TUNNEL, code).status == 410
+        assert decided(app, TUNNEL, owner_, "approve", "").status == 422
+        assert decided(app, TUNNEL, owner_, "approve", if code == "AAAAAA" { "BBBBBB" } else { "AAAAAA" }).status == 422
+        assert decided(app, TUNNEL, owner_, "approve", code).status == 204
+        assert decided(app, TUNNEL, owner_, "approve", code).status == 410
+        assert rows(from(app, TUNNEL, "GET $ROOT", [owner_.clone()], "")) == 1
+        let got = claimed(app, TUNNEL, proof)
+        assert at(got, "state") == "approved" && got.header("connection") == "close"
+        assert claimed(app, TUNNEL, proof).status == 410
+        let all = from(app, TUNNEL, "GET $ROOT", [cookie(got)], "")
+        assert at(all, "pending") == "null" && at(all, "devices.1.approvedBy") == "Linux · Firefox"
+        let limited = from(app, TUNNEL, "POST $ROOT", [], "")
+        assert limited.status == 429 && !limited.header("retry-after").is_empty()
+
+        // Refused, cancelled by its proof only, and lost after five wrong codes.
+        let (proof, _) = asked(app, TUNNEL)
+        assert decided(app, TUNNEL, owner_, "refuse", "").status == 204
+        let no = claimed(app, TUNNEL, proof)
+        assert at(no, "state") == "refused" && no.header("set-cookie").is_empty()
+        let (proof, code) = asked(app, TUNNEL)
+        assert from(app, TUNNEL, "POST $ROOT/cancel", [], "{\"proof\":\"$code\"}").status == 410
+        assert from(app, TUNNEL, "POST $ROOT/cancel", [], "{\"proof\":\"$proof\"}").status == 204
+        assert claimed(app, TUNNEL, proof).status == 410
+        let (proof, _) = asked(app, TUNNEL)
+        for _ in 0..4 { assert decided(app, TUNNEL, owner_, "approve", "wrong!").status == 422 }
+        assert decided(app, TUNNEL, owner_, "approve", "wrong!").status == 429
+        assert at(claimed(app, TUNNEL, proof), "state") == "refused"
+
+        // The tunnel's end takes its request and its devices along; the direct address stays.
+        let (proof, _) = asked(app, TUNNEL)
+        set_tunnel(app, .None, false)
+        assert claimed(app, TUNNEL, proof).status == 410
+        assert at(from(app, TUNNEL, "GET /api/auth/status", [owner_.clone()], ""), "authenticated") == "false"
+        assert from(app, ONE, "GET /api/meta", [other.clone()], "").status == 200
+    }
+}
+
+test "this computer accepts a device itself, and the requester's routes stay closed on it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        let (first, _) = joined(app, ONE, "Linux Firefox/121", "")
+        for path in ["POST $ROOT", "POST $ROOT/claim", "POST $ROOT/cancel"] { assert from(app, LOCAL, path, [], "{\"proof\":\"x\"}").status >= 404 }
+        assert from(app, LOCAL, "GET $ROOT", [], "").body == "{\"pending\":null,\"devices\":[]}"
+        let (proof, code) = asked(app, ONE)
+        assert decided(app, LOCAL, first, "approve", "222222").status == 422
+        assert decided(app, LOCAL, first, "approve", code).status == 204
+        let me = cookie(claimed(app, ONE, proof))
+        assert at(from(app, ONE, "GET $ROOT", [me.clone()], ""), "devices.1.approvedBy") == "-"
+    }
+}
+
+test "accepting checks the file: a full registry, and an approver revoked elsewhere" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        let (me, id) = joined(app, ONE, "Linux Firefox/121", "")
+        let (proof, code) = asked(app, ONE)
+        assert decided(app, ONE, me, "approve", code).status == 204
+        let spare = ""
+        for i in 1..32 { spare = joined(app, ONE, "x", "d$i").1 }
+        let full = claimed(app, ONE, proof)
+        assert full.status == 409 && at(full, "code") == "approval_full" && full.header("set-cookie").is_empty()
+        app.devices.state.with({ mut s => s.next_request = 0 })
+        assert at(from(app, ONE, "POST $ROOT", [], ""), "code") == "approval_full"
+        assert from(app, LOCAL, "DELETE /api/remote-control/devices/$spare", [], "").status == 204
+        assert at(claimed(app, ONE, proof), "state") == "approved"
+        let third = at(from(app, LOCAL, "GET /api/remote-control/devices", [], ""), "devices.3.id")
+        assert from(app, LOCAL, "DELETE /api/remote-control/devices/$third", [], "").status == 204
+        let (proof, code) = asked(app, ONE)
+        let other = host(dir.path())
+        defer other.close()
+        assert from(other, LOCAL, "DELETE /api/remote-control/devices/$id", [], "").status == 204
+        assert from(app, ONE, "GET $ROOT", [me.clone()], "").status == 401
+        assert decided(app, ONE, me, "approve", code).status == 401
+        assert at(claimed(app, ONE, proof), "state") == "pending"
+    }
+}
+
+test "a computer pairs by its own route, relays as itself, and saves a server by approval" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = host(dir.path())
+        defer app.close()
+        set_tunnel(app, .Some(TUNNEL), true)
+        let pair = "POST /api/remote-control/server-pair"
+        let hello = ("x-codenomad-server-pairing", "1")
+        let link = invite(app, TUNNEL, "Family", 7) ?? Link { id: "", url: "#", expires_at: "" }
+        let body = "{\"code\":\"${link.url.split("#")[1]}\",\"hostName\":\"Family relay\"}"
+        assert from(app, TUNNEL, pair, [hello.clone(), ("cookie", "a=b")], body).status == 403
+        assert from(app, TUNNEL, pair, [hello.clone(), ("sec-fetch-site", "none")], body).status == 403
+        let got = from(app, TUNNEL, pair, [hello.clone()], body)
+        assert at(got, "device.invitationName") == "Family" && at(got, "device.name") == "CodeNomad · Family relay"
+        assert got.header("set-cookie").is_empty()
+        assert from(app, TUNNEL, pair, [hello.clone()], body).status == 401
+        assert (invitations(app) ?? "").contains("\"useCount\":1")
+        let me = ("cookie", "__Host-codenomad_device=${at(got, "credential")}")
+        let relay = ("x-codenomad-server-request", "1")
+        assert from(app, TUNNEL, "GET /api/meta", [me.clone(), relay.clone()], "").status == 200
+        assert from(app, TUNNEL, "POST /api/auth/logout", [me.clone()], "").status == 404
+
+        app.devices.state.with({ mut s => s.next_request = 0 })
+        let ticket = from(app, TUNNEL, "POST $ROOT", [("user-agent", "CodeNomad (Android)"), ("x-codenomad-device-request", "saved-server")], "")
+        let proof = at(ticket, "proof")
+        assert proof.len() == 32
+        let redeem_body = "{\"code\":\"$proof\",\"hostName\":\"Family relay\"}"
+        assert from(app, TUNNEL, pair, [hello.clone()], redeem_body).status == 401
+        let id = at(from(app, TUNNEL, "GET $ROOT", [me.clone(), relay.clone()], ""), "pending.id")
+        let yes = "{\"action\":\"approve\",\"id\":\"$id\",\"code\":\"${at(ticket, "code")}\"}"
+        assert from(app, TUNNEL, "POST $ROOT/decision", [me.clone()], yes).status == 404
+        assert from(app, TUNNEL, "POST $ROOT/decision", [me.clone(), relay.clone()], yes).status == 204
+        assert at(claimed(app, TUNNEL, proof), "state") == "approvedForServer"
+        assert from(app, TUNNEL, "POST /api/remote-control/pair", [], "{\"code\":\"$proof\"}").status == 401
+        let saved = from(app, TUNNEL, pair, [hello.clone()], redeem_body)
+        assert at(saved, "device.approvedBy") == "CodeNomad · Family relay"
+        assert from(app, TUNNEL, pair, [hello.clone()], redeem_body).status == 401
+        assert claimed(app, TUNNEL, proof).status == 410
+        let left = withdraw(app, "Family", true) ?? 0u64
+        assert left == 1
+        assert from(app, TUNNEL, "GET /api/meta", [me.clone(), relay.clone()], "").status == 401
+    }
+}
+
+test "an administrator's switch closes every device route" {
+    provide { cn.server.Machine } {
+        let app = cn.server.App.new(.{ port: 9899, auth: .{ skip: true }, devices: .{ origins: [ONE], disabled: true } })
+        defer app.close()
+        assert at(from(app, LOCAL, "GET /api/remote-control/status", [], ""), "disabledByAdministrator") == "true"
+        assert at(from(app, LOCAL, "POST /api/remote-control/pairings", [], "{\"origin\":\"$ONE\"}"), "code") == "remote_control_disabled"
+        assert from(app, ONE, "POST /api/remote-control/pair", [], "{\"code\":\"x\"}").status == 503
+        assert from(app, ONE, "POST $ROOT", [], "").status == 503
+    }
+}

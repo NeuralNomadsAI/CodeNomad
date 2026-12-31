@@ -24,7 +24,7 @@ test "a request without a network reaches its area" {
         assert doc.get("startId")?.as_str() is .Some("s1")
         assert doc.get("localUrl")?.as_str() is .Some("http://127.0.0.1:9899")
         assert call(app, "HEAD", "/api/meta", [], "").body == ""
-        assert call(app, "GET", "/api/nothing", [], "").status == 404
+        assert call(app, "GET", "/api/nothing", [], "").status == 501
         let wrong = call(app, "DELETE", "/api/meta", [], "")
         assert wrong.status == 405
         assert wrong.header("allow") == "GET"
@@ -47,7 +47,7 @@ test "the shutdown route answers, then the listener ends" {
             (meta, stopped)
         }
         assert meta.starts_with("HTTP/1.1 200")
-        assert meta.contains("HTTP/1.1 404")
+        assert meta.contains("HTTP/1.1 501")
         assert stopped.starts_with("HTTP/1.1 200")
         assert stopped.contains("\"stopping\":true")
     }

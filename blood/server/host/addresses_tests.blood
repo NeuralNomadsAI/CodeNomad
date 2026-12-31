@@ -1,0 +1,38 @@
+namespace cn.server.host
+
+fn ip(text: str) -> std.sys.IpAddr { std.sys.IpAddr.parse(text) ?? .V4(std.sys.Ipv4Addr.from_bits(0)) }
+
+fn listed(o: Origins) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in o.addresses { out.push(a.ip.clone()) }
+    out
+}
+
+test "every address: private networks first, this computer's own never offered to others" {
+    let all: Vec<Interface> = [
+        .{ ip: ip("169.254.10.20"), internal: false }, .{ ip: ip("203.0.113.5"), internal: false }, .{ ip: ip("192.168.1.20"), internal: false },
+        .{ ip: ip("::ffff:192.168.1.20"), internal: false }, .{ ip: ip("10.99.0.1"), internal: true }, .{ ip: ip("127.0.0.1"), internal: true },
+        .{ ip: ip("2001:db8::20"), internal: false }, .{ ip: ip("fe80::1"), internal: false },
+    ]
+    let four = origins(ip("0.0.0.0"), 9898, false, all)
+    assert four.primary == "https://192.168.1.20:9898"
+    assert listed(four) == ["192.168.1.20", "203.0.113.5", "169.254.10.20"]
+    assert four.listener.contains("https://127.0.0.1:9898") && four.listener.contains("https://localhost:9898")
+    assert !four.listener.contains("https://10.99.0.1:9898")
+    assert four.direct.len() == 3
+    assert listed(origins(ip("::"), 9898, false, all)) == ["2001:db8::20"]
+    let both = origins(ip("::"), 443, true, all)
+    assert listed(both).len() == 4
+    assert both.primary == "https://192.168.1.20" && both.direct.contains("https://[2001:db8::20]")
+}
+
+test "without a network, or bound to one address" {
+    let own: Vec<Interface> = [.{ ip: ip("127.0.0.1"), internal: true }, .{ ip: ip("10.99.0.1"), internal: true }]
+    let alone = origins(ip("0.0.0.0"), 9898, false, own)
+    assert alone.primary == "https://127.0.0.1:9898" && alone.direct.is_empty() && alone.addresses.len() == 2
+    let home = origins(ip("127.0.0.1"), 9898, false, [])
+    assert home.primary == "https://localhost:9898" && home.direct.is_empty()
+    assert home.listener == ["https://localhost:9898", "https://127.0.0.1:9898"]
+    let one = origins(ip("192.168.1.20"), 9898, false, [])
+    assert one.direct == ["https://192.168.1.20:9898"] && one.listener == one.direct
+}

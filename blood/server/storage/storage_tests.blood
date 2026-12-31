@@ -1,0 +1,123 @@
+namespace cn.server.storage
+
+const EMPTY: str = "{\"messageHistory\":[],\"agentModelSelections\":{}}"
+
+fn started(root: str) -> cn.server.App needs { cn.server.Machine } {
+    cn.server.App.new(.{ port: 9899, data: std.path.join(root, "data"), root: root.clone(), auth: .{ skip: true } })
+}
+
+/// Opens a tab on a folder of `root`, created when missing. Returns its path.
+fn opened(app: cn.server.App, name: str) -> str needs { cn.server.Machine } {
+    let path = std.path.join(app.launch.root, name)
+    std.sys.Fs.make_dir_all(path) ?? ()
+    let id = (std.Uuid.v4() ?? std.Uuid.nil()).text()
+    app.open.state.with({ mut tabs =>
+        let _ = try tabs.store.register(.{ id, path: path.clone(), binary: "", location: .Null }, "")
+    })
+    path
+}
+
+fn close_tabs(app: cn.server.App) { app.open.state.with({ mut tabs => tabs.store.workspaces.clear() }) }
+
+fn at_path(key: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, key, .Component)
+    "/api/storage/instances/$out"
+}
+
+fn got(app: cn.server.App, key: str) -> str needs { cn.server.Machine } { cn.server.call(app, "GET", at_path(key), [], "").body }
+
+fn put(app: cn.server.App, key: str, body: str) -> u16 needs { cn.server.Machine } {
+    cn.server.call(app, "PUT", at_path(key), [("content-type", "application/json")], body).status
+}
+
+/// Writes the former version's file of `key`, and the recent folders.
+fn former(app: cn.server.App, key: str, text: str) needs { cn.server.Machine } {
+    let folder = app.settings.location.instances.clone()
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    std.sys.Fs.write_atomic(std.path.join(folder, "${legacy_name(key)}.json"), text) ?? ()
+}
+
+fn recents(app: cn.server.App, rows: [(str, u64)]) needs { cn.server.Machine } {
+    let w = std.json.Writer.new()
+    w.object({ mut w => w.field_object("ui", { mut w => w.field_array("recentFolders", { mut w =>
+        for r in rows { w.object({ mut w => w.field_str("path", r.0); w.field_u64("lastAccessed", r.1) }) }
+    }) }) })
+    std.sys.Fs.write_atomic(app.settings.location.state, w.finish()) ?? ()
+}
+
+test "each project keeps its own document, by tab or by folder" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = started(std.sys.Fs.resolve(dir.path())?)
+        defer app.close()
+        let a = opened(app, "mon projet")
+        let b = opened(app, "mon_projet")
+        let doc = "{\"messageHistory\":[\"first\"],\"agentModelSelections\":{\"plan\":{\"providerId\":\"p\",\"modelId\":\"m\"}}}"
+        assert put(app, a, doc) == 204
+        assert got(app, a) == doc
+        assert got(app, b) == EMPTY
+        assert put(app, b, "{\"messageHistory\":[\"second\"]}") == 204
+        assert cn.server.call(app, "DELETE", at_path(b), [], "").status == 204
+        assert got(app, b) == EMPTY && got(app, a) == doc
+        let id = app.open.state.with({ mut tabs => tabs.store.workspaces[0].id.clone() })
+        assert got(app, id) == doc
+        assert cn.server.call(app, "GET", at_path("nowhere"), [], "").status == 404
+        for bad in ["[]", "{\"messageHistory\":[1]}", "{\"agentModelSelections\":{\"a\":{}}}"] { assert put(app, a, bad) == 400 }
+    }
+}
+
+test "a former version's file goes back to the one project that can have written it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let old = "{\"messageHistory\":[\"old\"],\"agentModelSelections\":{}}"
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = started(std.sys.Fs.resolve(dir.path())?)
+        defer app.close()
+        let a = opened(app, "mon projet")
+        former(app, a, old)
+        // Never visited before the file was saved, as far as is known.
+        assert got(app, a) == EMPTY
+        recents(app, [(a.clone(), 1)])
+        assert got(app, a) == old
+        // Another project of that name makes it ambiguous, for good.
+        close_tabs(app)
+        let b = opened(app, "mon_projet")
+        assert got(app, b) == EMPTY
+        close_tabs(app)
+        std.sys.Fs.remove_tree(b)?
+        let _ = opened(app, "mon projet")
+        assert got(app, a) == EMPTY
+    }
+}
+
+test "the owner is remembered before a later visit, and a brother folder forbids it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let old = "{\"messageHistory\":[\"old\"],\"agentModelSelections\":{}}"
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let app = started(std.sys.Fs.resolve(dir.path())?)
+        defer app.close()
+        let late: u64 = 9_000_000_000_000
+        let a = opened(app, "project")
+        former(app, a, old)
+        recents(app, [(a.clone(), late)])
+        assert got(app, a) == EMPTY
+        remember_legacy_owners(app) catch { _ => () }
+        assert got(app, a) == old
+        let b = opened(app, "x y")
+        std.sys.Fs.make_dir_all(std.path.join(app.launch.root, "x_y"))?
+        former(app, b, old)
+        recents(app, [(b.clone(), 1)])
+        assert got(app, b) == EMPTY
+    }
+}
+
+test "former names" {
+    let table: Vec<(str, str)> = [
+        ("C:\\Users\\Ana\\Mon Projet", "c_users_ana_mon_projet"), ("/home/ana/Étude__x/", "home_ana_tude_x"), ("a.b-c", "a.b-c"),
+        ("___", ""), ("___A__B___", "a_b"), ("Café/Project", "caf_project"),
+    ]
+    for row in table { std.test.assert_eq_str(row.0, legacy_name(row.0), row.1) }
+}

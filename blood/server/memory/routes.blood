@@ -20,7 +20,7 @@ priv fn reply(mut ex: cn.server.Ex, outcome: Result<std.json.Value, MemoryError>
 }
 
 priv fn store_of(app: cn.server.App) -> Store needs { Native, std.sys.Fs, std.sys.Random } {
-    Store.new(app.settings.location.base, git_environment(app.launch.environment.clone()))
+    Store.new(app.settings.location.base, git_environment(app.launch.env.clone()))
 }
 
 priv fn enabled_body(flag: bool) -> std.json.Value {

@@ -15,8 +15,6 @@ pub struct Launch {
     pub port: u16 = 9898
     /// The folder of `config.yaml` and `state.yaml`.
     pub data: str = ""
-    /// The server's environment, for the processes areas start.
-    pub environment: Vec<(str, str)> = []
     /// `--config` or `CLI_CONFIG` as given; empty uses `data`.
     pub config: str = ""
     /// The user's home folder.
@@ -34,6 +32,9 @@ pub struct Launch {
     /// This installation's lasting identity, from `config.yaml`.
     pub server_id: str = ""
     pub auth: cn.server.auth.Settings = cn.server.auth.Settings {}
+    /// The built interface.
+    pub web: cn.server.web.Source = cn.server.web.Source {}
+    pub devices: cn.server.devices.Settings = cn.server.devices.Settings {}
 }
 
 /// A connection or listener to reach when a session ends or the server stops.
@@ -52,6 +53,7 @@ fn App.mark(app: App, who: str, state: u8) {
 /// Asks the server to stop: background tasks and open streams end, requests under way finish within 5 seconds.
 pub fn App.stop(app: App) {
     app.stopping.notify_all()
+    app.devices.wake()
     app.mark("", STOPPING)
 }
 

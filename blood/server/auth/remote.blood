@@ -1,0 +1,253 @@
+/// The gate of the HTTPS listeners: paired devices, each on the origin it paired with.
+namespace cn.server.auth
+
+const SERVER: str = "x-codenomad-server-request"
+const PAIRING: str = "x-codenomad-server-pairing"
+const CROSS: str = "Cross-origin request rejected"
+const UNPAIRED: str = "This device is not paired"
+
+/// A refusal that ends the connection.
+fn deny(mut ex: cn.server.Ex, status: u16, text: str) -> cn.server.fs_util.Refusal {
+    ex.last()
+    cn.server.fs_util.refusal(status, text)
+}
+
+/// A refusal that carries the credentialed CORS grant for `origin`, or `Vary` alone.
+fn turn_away(mut ex: cn.server.Ex, status: u16, text: str, origin: Option<str>) -> cn.server.fs_util.Refusal {
+    ex.cors = true
+    ex.origin = origin.clone()
+    deny(mut ex, status, text)
+}
+
+/// Whether a browser sent this. A paired server's live voice upgrade carries the WebSocket handshake and the voice
+/// origin, which a browser page can never combine with the server header: with `handshake` those are set aside.
+fn browser_metadata(ex: cn.server.Ex, handshake: bool) -> bool {
+    for h in ex.headers {
+        if h.0 == "referer" || h.0.starts_with("access-control-request-") { return true }
+        if !handshake && h.0 == "origin" { return true }
+        if h.0.starts_with("sec-") && !(handshake && h.0.starts_with("sec-websocket-")) { return true }
+    }
+    false
+}
+
+fn host_matches(origin: str, host: str) -> bool {
+    if !origin.starts_with("https://") { return false }
+    let own = origin[8..origin.len()].clone()
+    if own.eq_ignore_ascii_case(host) { return true }
+    let ported = if own.starts_with("[") { own.contains("]:") } else { own.contains(":") }
+    !ported && host.ends_with(":443") && own.eq_ignore_ascii_case(host[0..host.len() - 4])
+}
+
+/// `/api/backends/:id/<rest>`, or None.
+fn backend_path(path: str) -> Option<str> {
+    let root = "/api/backends/"
+    if !path.starts_with(root) { return .None }
+    let tail = path[root.len()..path.len()].clone()
+    let at = tail.find("/") ?? return .None
+    if server_id(tail[0..at].clone()) { .Some(tail[at + 1..tail.len()].clone()) } else { .None }
+}
+
+/// What a paired browser reaches of the saved servers this host relays.
+fn backend_route(path: str, method: http.Method) -> bool {
+    if backend_path(path) is .Some(rest) {
+        let own = match method {
+            .Get => rest == "api/meta",
+            .Post => rest == "preview-capabilities" || rest == "api/auth/login",
+            .Delete => {
+                let root = "preview-capabilities/"
+                rest.starts_with(root) && rest.len() == root.len() + 36 && (try std.Uuid.parse(rest[root.len()..rest.len()].clone())) is .Ok(_)
+            },
+            _ => false,
+        }
+        let there = "/$rest"
+        return own || sound_route(there) && (paired_server_path(there, method) || paired_approval_route(there, method))
+    }
+    let root = "/api/remote-servers/"
+    if !path.starts_with(root) { return false }
+    let tail = path[root.len()..path.len()].clone()
+    if reads(method) { return tail == "ssh-hosts" }
+    if !(method is .Post) { return false }
+    if tail == "probe" { return true }
+    let at = tail.find("/") ?? return false
+    server_id(tail[0..at].clone()) && listed(["connect", "browse", "forget"], tail[at + 1..tail.len()].clone())
+}
+
+fn asks_socket(ex: cn.server.Ex) -> bool {
+    let asked = ex.all("upgrade")
+    if !(ex.method is .Get) || asked.len() != 1 || !asked[0].eq_ignore_ascii_case("websocket") { return false }
+    for line in ex.all("connection") { for part in line.split(",") { if part.trim().eq_ignore_ascii_case("upgrade") { return true } } }
+    false
+}
+
+/// Removes what only a proxy or this server may say.
+fn strip(mut ex: cn.server.Ex, keep_proof: bool) {
+    ex.headers.retain({ h => !listed(AUTHORITY_HEADERS, h.0) || keep_proof && h.0 == PROOF })
+}
+
+/// SideCars over direct HTTPS are off until `sidecarsOverDirectHttps` is set.
+pub fn sidecars_allowed(app: cn.server.App, ch: cn.server.Channel) -> bool needs { std.sys.Fs } {
+    if ch.ingress || !cn.server.devices.direct_origin(ch.origin) { return false }
+    let server = app.settings.raw_config_owner("server") catch { _ => return false }
+    (server.get("sidecarsOverDirectHttps") ?? return false).as_bool() ?? false
+}
+
+fn says(ex: cn.server.Ex, name: str, value: str) -> bool { (ex.header(name) ?? "") == value }
+
+/// Admits a request of an HTTPS listener as its paired device, or answers it.
+fn remote(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let ch = (ex.channel ?? return false).clone()
+    let path = ex.path.clone()
+    let method = ex.method
+    if path.starts_with(APPROVAL_ROOT) { ex.store = .Never }
+    if !sound_route(path) { fail deny(mut ex, 400, "Invalid request path") }
+    if !expected(app, ex) { fail deny(mut ex, 404, "Not found") }
+    let hosts = ex.all("host")
+    let matched = ""
+    if hosts.len() == 1 { for o in ch.origins { if matched.is_empty() && host_matches(o, hosts[0]) { matched = o.clone() } } }
+    if matched.is_empty() { fail deny(mut ex, 421, "Misdirected request") }
+    ch.origin = matched.clone()
+    ex.channel = .Some(ch.clone())
+    let proxied = ch.proxied.contains(matched)
+    let backend = backend_route(path, method)
+    // Of the saved servers' routes, only these check the proof.
+    let proof_route = backend && (path.starts_with("/api/backends/") || path.ends_with("/connect"))
+    if proxied {
+        strip(mut ex, proof_route)
+        ex.headers.retain({ h => !h.0.starts_with("x-forwarded-") })
+    }
+    if path.starts_with("/previews/") { return remote_preview(app, mut ex)? }
+
+    // The live voice upgrade, directly or for a saved server's session through this host's relay.
+    let live = "api/speech/conversation/live"
+    let voice = method is .Get && (path == "/$live" || (backend_path(path) ?? "") == live)
+    let sidecar = path.starts_with("/sidecars/") && path.len() > 10 && path.byte(10) != 47
+    let sidecar_socket = sidecar && !ch.ingress && asks_socket(ex)
+    for name in ["origin", "referer", "content-type", PAIRING, SERVER] { if ex.all(name).len() > 1 { fail deny(mut ex, 403, CROSS) } }
+    if has(ex, "upgrade") && !voice && !sidecar_socket { fail deny(mut ex, 403, CROSS) }
+    let supplied = ex.header("origin")
+    let origin_ok = supplied == .Some(ch.origin.clone())
+    let server = says(ex, SERVER, "1")
+    let named = has(ex, SERVER)
+    let direct = ch.ingress || cn.server.devices.direct_origin(ch.origin)
+    let get = reads(method)
+
+    if path == "/api/remote-control/server-pair" {
+        ex.store = .Never
+        if !direct { fail cn.server.fs_util.refusal(404, "Server pairing request rejected") }
+        let secrets = false
+        for name in ["cookie", "cookie2", "authorization", "proxy-authorization"] { if has(ex, name) { secrets = true } }
+        if !(method is .Post) || !says(ex, PAIRING, "1") || !says(ex, "content-type", "application/json") || browser_metadata(ex, false) || secrets {
+            fail turn_away(mut ex, 403, "Server pairing request rejected", .None)
+        }
+        ex.cors = true
+        return true
+    }
+    let entry = direct && !server && get && (path == "/" || path == "/remote-pair")
+    let referred = has(ex, "referer")
+    let referer_ok = !referred || origin_of(ex.header("referer") ?? "") == ch.origin
+    if supplied is .Some(_) && !origin_ok || !entry && !referer_ok { fail turn_away(mut ex, 403, CROSS, .None) }
+    if sidecar_socket && !origin_ok && !referred { fail turn_away(mut ex, 403, CROSS, .None) }
+    let relayed_browser = browser_metadata(ex, voice)
+    if !ch.ingress && server && (!direct || relayed_browser) { fail turn_away(mut ex, 401, UNPAIRED, .None) }
+    if entry && path == "/remote-pair" { grant(mut ex, supplied); cn.server.web.pairing_page(app, mut ex)?; return false }
+    if path == "/api/remote-control/pair" && method is .Post && !server {
+        if !direct || !ch.ingress && !origin_ok { fail turn_away(mut ex, 404, "Not found", .None) }
+        let native = supplied is .None && !referred && !has(ex, "sec-fetch-site")
+        if ch.ingress && !origin_ok && !native { fail turn_away(mut ex, 403, CROSS, .None) }
+        grant(mut ex, supplied)
+        return true
+    }
+    if method is .Post && (path == APPROVAL_ROOT || path == "$APPROVAL_ROOT/claim" || path == "$APPROVAL_ROOT/cancel") {
+        if !direct || !origin_ok || named || has(ex, PAIRING) { fail turn_away(mut ex, 403, "Device access request rejected", .None) }
+        grant(mut ex, supplied)
+        return true
+    }
+
+    let sent = try cookies(ex.all("cookie"), app.auth.settings.cookie)
+    let token = match sent { .Ok(both) => both.1.clone(), .Err(_) => fail turn_away(mut ex, 400, "Invalid cookie", supplied) }
+    let owner: Option<(str, u64)> = if direct && token is .Some(t) {
+        cn.server.devices.admit(app, t, if ch.ingress { .None } else { .Some(ch.origin.clone()) }, ex.peer)
+    } else { .None }
+    let known = owner is .Some(_)
+    let (id, epoch) = owner ?? ("", 0u64)
+    // From here a refusal gives the connection back.
+    let turned = try paired_rules(app, mut ex, ch, Asked { server, named, origin_ok, direct, backend, sidecar, voice, relayed_browser, known, proxied }, id, supplied)
+    match move turned {
+        .Ok(true) => (),
+        .Ok(false) => { app.unclaim(ex.peer); return false },
+        .Err(e) => { app.unclaim(ex.peer); fail e.clone() },
+    }
+    if !known { return true }
+    ex.holder = id.clone()
+    let paired_server = cn.server.devices.of_server(app, id)
+    strip(mut ex, backend && !named && (!proxied || proof_route && !paired_server))
+    ex.browser = !named && !paired_server
+    ex.caller = .Device { id, epoch }
+    grant(mut ex, supplied)
+    if !server && direct {
+        if app.launch.web.asset(method, path) is .Some(file) { let _ = cn.server.web.remote(app, mut ex, file, true); return false }
+    }
+    true
+}
+
+struct Asked {
+    server: bool, named: bool, origin_ok: bool, direct: bool, backend: bool, sidecar: bool, voice: bool, relayed_browser: bool
+    known: bool, proxied: bool
+}
+
+fn grant(mut ex: cn.server.Ex, origin: Option<str>) {
+    ex.cors = true
+    ex.origin = origin.clone()
+}
+
+/// What the device `id` may ask, or a caller without one. False once answered.
+fn paired_rules(app: cn.server.App, mut ex: cn.server.Ex, ch: cn.server.Channel, at: Asked, id: str, supplied: Option<str>) -> bool
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let path = ex.path.clone()
+    let method = ex.method
+    let as_server = at.server && !at.relayed_browser && at.known
+    if !ch.ingress && at.server && !at.known { fail turn_away(mut ex, 401, UNPAIRED, supplied) }
+    if !(reads(method) || method is .Options) && !at.origin_ok && !as_server { fail turn_away(mut ex, 403, CROSS, .None) }
+    let paired_server = at.known && cn.server.devices.of_server(app, id)
+    let backend_ui = at.backend && !at.named && at.known && cn.server.settings.multi_backend_enabled(app.settings)
+    let sidecar_ui = at.sidecar && !at.named && at.known && sidecars_allowed(app, ch)
+    let server_path = paired_server_path(path, method)
+    let approval = at.direct && (!at.named || as_server) && !has(ex, PAIRING) && paired_approval_route(path, method)
+    if host_only_path(path, method) && !backend_ui && !sidecar_ui && !approval { fail turn_away(mut ex, 404, "Not found", supplied) }
+    if at.server && !server_path && !approval { fail turn_away(mut ex, 404, "Not found", supplied) }
+    if path == "/api/auth/status" && method is .Get { prove(app, mut ex) }
+    if !at.known {
+        grant(mut ex, supplied)
+        if path == "/api/auth/status" {
+            let asks = cn.server.devices.can_request(app, ch)
+            if asks { ex.set("cache-control", "no-store") }
+            ex.json(200, "{\"authenticated\":false,\"pairingRequired\":true${if asks { ",\"deviceApprovalAvailable\":true" } else { "" }}}")
+            return false
+        }
+        let file: Option<str> = if at.direct && !at.server { app.launch.web.asset(method, path) } else { .None }
+        let public = match file { .Some(f) => app.launch.web.public(f), .None => false }
+        if public && cn.server.web.remote(app, mut ex, file ?? "", false) != .Page { return false }
+        let page = reads(method) && path == "/" || ch.ingress && method is .Get && app.launch.web.bundle == .Whole && file is .Some(_) && !public
+        if at.direct && !at.server && page && wants_html(ex) {
+            ex.set("location", "/remote-pair")
+            ex.set("cache-control", "no-store")
+            ex.last()
+            ex.send(302, "", "")
+            return false
+        }
+        ex.set("x-codenomad-before-dispatch", "1")
+        fail deny(mut ex, 401, UNPAIRED)
+    }
+    // A paired server reaches live voice only as itself, relaying its own window's session.
+    let remote_logout = !at.server && method is .Post && path == "/api/auth/logout"
+    if approval && at.server != paired_server || paired_server && (!server_path && !approval || remote_logout || at.voice && !at.server) {
+        fail turn_away(mut ex, 404, "Not found", supplied)
+    }
+    if at.voice && (!at.origin_ok || at.server && !paired_server) { fail turn_away(mut ex, 403, CROSS, .None) }
+    // A connection serves one device; only a declared proxy carries several.
+    if !at.proxied && !ex.holder.is_empty() && ex.holder != id { fail deny(mut ex, 403, "Device socket authority changed") }
+    true
+}
+
+/// A preview opened from a paired device. Refused until the previews area takes remote requests.
+fn remote_preview(_app: cn.server.App, mut ex: cn.server.Ex) -> bool fails { cn.server.fs_util.Refusal } { fail deny(mut ex, 404, "Not found") }

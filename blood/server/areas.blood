@@ -8,12 +8,14 @@ pub struct App {
     pub previews: previews.Previews
     pub native_browser: native_browser.Holds
     pub auth: cn.server.auth.Auth
+    pub devices: cn.server.devices.Devices
     priv peers: std.sync.Mutex<Vec<Peer>>
     pub open: cn.server.workspaces.Open
     pub temporary: cn.server.temporary_workspaces.Temporary
     pub releases: meta.Releases
     pub git: cn.server.git_exec.Git
     pub worktrees: cn.server.worktrees.Inventory
+    /// The owners of `config.yaml` and `state.yaml`, read afresh at each use.
     pub settings: cn.server.settings.Settings
     pub extensions: cn.server.extensions.Jobs
 }
@@ -21,6 +23,7 @@ pub struct App {
 pub fn App.new(launch: Launch) -> App needs { Machine } {
     App {
         auth: cn.server.auth.Auth.new(launch.auth),
+        devices: cn.server.devices.Devices.new(launch.devices, launch.data),
         launch: launch.clone(),
         stopping: std.sync.WaitFlag.new(),
         previews: previews.Previews.new(),
@@ -41,6 +44,7 @@ pub fn App.close(move app: App) {
     let App {
         launch: _,
         auth,
+        devices,
         stopping,
         previews,
         native_browser,
@@ -59,6 +63,7 @@ pub fn App.close(move app: App) {
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
     auth.close()
+    devices.close()
     stopping.close()
     previews.close()
     native_browser.close()
@@ -75,8 +80,10 @@ fn open(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal 
 fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refusal } {
     if previews.route(app, mut ex)? { return true }
     if auth.route(app, mut ex)? { return true }
+    if devices.route(app, mut ex)? { return true }
     if meta.route(app, mut ex)? { return true }
     if native_browser.route(app, mut ex)? { return true }
+    if storage.route(app, mut ex)? { return true }
     if sidecars.route(app, mut ex)? { return true }
     if service.route(app, mut ex)? { return true }
     if temporary_workspaces.route(app, mut ex)? { return true }
@@ -95,6 +102,17 @@ pub fn capabilities() -> Vec<str> {
     all
 }
 
+/// A paired device signed out or lost its access; `id` is empty for all of them. Each area ends what it holds for it:
+/// previews, alerts. The device's own requests and streams are already cut.
+fn revoked(_app: App, _id: str) needs { Machine } {}
+
+/// A paired device was removed for good, or renamed: whatever an area keeps under its id.
+fn device_removed(_app: App, _id: str) needs { Machine } {}
+fn device_renamed(_app: App, _id: str) needs { Machine } {}
+
+/// Sends an event to every open interface.
+fn publish(_app: App, _event: str) needs { Machine } {}
+
 /// Runs until `App.stop`. A background task returns as soon as `app.pause` is false.
 pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
     scope {
@@ -103,6 +121,7 @@ pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
         tasks.push_linear(fork { meta.watch(app) })
         tasks.push_linear(fork { worktrees.refresh(app) })
         tasks.push_linear(fork { auth.sweep(app) })
+        tasks.push_linear(fork { devices.sweep(app) })
         for t in move tasks { t.join_ok() }
     }
 }

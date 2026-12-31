@@ -1,0 +1,210 @@
+/// `/api/storage/instances/:id`: what a project remembers beside the settings, its sent messages and the model of each agent.
+namespace cn.server.storage
+
+const MAX: u64 = 8 * 1024 * 1024
+/// A partial listing cannot prove that a name is unique.
+const MAX_SIBLINGS: u64 = 1024
+
+fn failed() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "Storage unavailable") }
+
+fn digest(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+
+/// The document of `file`, or None when nothing is there.
+fn read(file: str, max: u64) -> Option<std.json.Value> needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let raw = std.sys.Fs.read(file) catch { e => if e.kind is .NotFound { return .None } else { fail failed() } }
+    if raw.len() > max { fail failed() }
+    let doc = std.json.Value.parse_bytes(raw) catch { _ => fail failed() }
+    .Some(doc)
+}
+
+fn write(file: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { cn.server.fs_util.Refusal } {
+    cn.server.fs_util.write_replacing(file, std.bytes.of_str(text)) catch { _ => fail failed() }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/storage/instances/:id") {
+        let (file, key) = instance_file(app, ex.params[0])?
+        let stored = read(file, MAX)?
+        if stored is .None { stored = legacy_history(app, key)? }
+        let doc = std.json.Value.parse("{\"messageHistory\":[],\"agentModelSelections\":{}}") ?? .Null
+        if stored is .Some(v) { for k in cn.server.settings.keys_of(v) { cn.server.settings.put(mut doc, k, cn.server.settings.at(v, k)) } }
+        ex.json(200, doc.encode())
+        return true
+    }
+    let puts = ex.on(.Put, "/api/storage/instances/:id")
+    if !puts && !ex.on(.Delete, "/api/storage/instances/:id") { return false }
+    let id = ex.params[0].clone()
+    // An empty document hides the former version's file for this exact project, even after a restart.
+    let doc = if puts { ex.json_body(cn.server.BODY)? } else { cn.server.settings.obj() }
+    let text = instance(doc) ?? fail cn.server.fs_util.refusal(400, "Invalid instance data")
+    let (file, _) = instance_file(app, id)?
+    write(file, text)?
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("type", "instance.dataChanged")
+        w.field_str("instanceId", id)
+        let _ = try w.field_raw("data", text)
+    }
+    cn.server.publish(app, w.finish())
+    ex.send(204, "", "")
+    true
+}
+
+/// The document as stored, None when a field is not what it must be.
+fn instance(doc: std.json.Value) -> Option<str> {
+    if !doc.is_object() { return .None }
+    let sent: Vec<str> = []
+    let messages = cn.server.settings.field(doc, "messageHistory")
+    if messages is .Some(list) {
+        if !list.is_array() { return .None }
+        for m in cn.server.settings.items_of(list) { sent.push(m.as_str() ?? return .None) }
+    }
+    let models: Vec<(str, str, str)> = []
+    let selections = cn.server.settings.field(doc, "agentModelSelections")
+    if selections is .Some(map) {
+        if !map.is_object() { return .None }
+        for agent in cn.server.settings.keys_of(map) {
+            let one = cn.server.settings.at(map, agent)
+            models.push((agent.clone(), cn.server.settings.text_of(one, "providerId") ?? return .None, cn.server.settings.text_of(one, "modelId") ?? return .None))
+        }
+    }
+    models.sort_by_key({ m => m.0.clone() })
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_array("messageHistory") { mut w => for m in sent { w.str(m) } }
+        w.field_object("agentModelSelections") { mut w =>
+            for m in models { w.field_object(m.0) { mut w => w.field_str("providerId", m.1); w.field_str("modelId", m.2) } }
+        }
+    }
+    .Some(w.finish())
+}
+
+/// The folders of the open tabs.
+fn open_paths(app: cn.server.App) -> Vec<(str, str)> {
+    app.open.state.with({ mut tabs => [(w.id.clone(), w.path.clone()) for w in tabs.store.workspaces] })
+}
+
+/// A tab names its folder; a folder names itself, in the spelling given, when it is that of an open tab.
+fn instance_file(app: cn.server.App, id: str) -> (str, str) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let key = ""
+    for w in open_paths(app) { if w.0 == id || w.1 == id { key = w.1.clone() } }
+    if key.is_empty() { fail cn.server.fs_util.refusal(404, "Workspace not found") }
+    let folder = app.settings.location.instances.clone()
+    std.sys.Fs.make_dir_all(folder) catch { _ => fail failed() }
+    // `+` is outside the former version's alphabet.
+    (std.path.join(folder, "v2+${digest(key)}.json"), key)
+}
+
+// ---- The files of a former version, whose names lose case, separators and accents
+
+/// The characters from `-` to `z`.
+const ASCII: str = "-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz"
+
+fn legacy_name(key: str) -> str {
+    let name = ""
+    // `lower` would also turn some letters outside ASCII into ASCII ones.
+    for c in key.chars() {
+        let u: u32 = c
+        let small = if u >= 65 && u <= 90 { u + 32 } else { u }
+        let kept = small >= 97 && small <= 122 || small >= 48 && small <= 57 || small == 45 || small == 46
+        if kept { name.push(ASCII[(small - 45).to_u64()..(small - 44).to_u64()]) } else if !name.is_empty() && !name.ends_with("_") { name.push("_") }
+    }
+    if name.ends_with("_") { name[0..name.len() - 1].clone() } else { name }
+}
+
+/// The recent folders under each former name, with their earliest known visit in milliseconds.
+fn visits(app: cn.server.App) -> Vec<(str, str, Option<u64>)> needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let ui = app.settings.private_state_owner("ui") catch { _ => fail failed() }
+    let out: Vec<(str, str, Option<u64>)> = []
+    for row in cn.server.settings.items_of(cn.server.settings.at(ui, "recentFolders")) {
+        let path = cn.server.settings.text_of(row, "path") ?? continue
+        let seen = cn.server.settings.at(row, "lastAccessed").as_u64()
+        let known = false
+        for one in mut out {
+            if one.1 != path { continue }
+            known = true
+            if one.2 is .None || seen is .Some(s) && s < (one.2 ?? 0) { one.2 = seen }
+        }
+        if !known { out.push((legacy_name(path), path, seen)) }
+    }
+    out
+}
+
+/// Whether another folder beside `key` had the same former name; None when that cannot be told.
+fn sibling(scope: str, key: str) -> Option<bool> needs { std.sys.Fs, cn.server.fs_util.Native } {
+    let parent = std.path.parent(key) ?? ""
+    if key == scope || scope.is_empty() && (parent.is_empty() || parent == key) { return .Some(false) }
+    let leaf = std.path.file_name(key) ?? return .None
+    if !cn.server.fs_util.under(scope, parent) { return .None }
+    let real = cn.server.fs_util.resolve_under(scope, parent) ?? return .None
+    let found = false
+    let seen: u64 = 0
+    for entry in std.sys.Fs.list(real) ?? return .None {
+        seen += 1
+        if seen > MAX_SIBLINGS { return .None }
+        if entry.name == leaf { found = true } else if legacy_name(entry.name) == legacy_name(leaf) && entry.kind != std.sys.FileKind.File { return .Some(true) }
+    }
+    if found { .Some(false) } else { .None }
+}
+
+/// The former version's document of `key`, when no other project can have written it. Whoever reads it first keeps it.
+fn legacy_history(app: cn.server.App, key: str) -> Option<std.json.Value> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let name = legacy_name(key)
+    let folder = app.settings.location.instances.clone()
+    if name.len() + 5 > 255 { return .None }
+    let legacy = std.path.join(folder, "$name.json")
+    let meta = std.sys.Fs.lstat(legacy) catch { e => if e.kind is .NotFound { return .None } else { fail failed() } }
+    if meta.kind != std.sys.FileKind.File { fail failed() }
+    // One reader at a time decides: a name that becomes ambiguous stays so.
+    let lock = std.sys.Fs.lock_path(std.path.join(folder, "v2+owners.lock")) catch { _ => fail failed() }
+    let got = try claim(app, key, name, folder, meta.modified.ns / 1_000_000)
+    lock.release()
+    match got { .Ok(true) => read(legacy, MAX)?, .Ok(false) => .None, .Err(e) => fail e.clone() }
+}
+
+fn claim(app: cn.server.App, key: str, name: str, folder: str, saved: i64) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let id = digest(name)
+    let owner = std.path.join(folder, "$id.owner")
+    let current = read(owner, 128)?
+    if current is .Some(v) && v.as_bool() == .Some(false) { return false }
+    let mine = digest(key)
+    let first: Option<std.json.Value> = match read(std.path.join(folder, "v2+owners"), MAX)? { .Some(all) => cn.server.settings.field(all, id), .None => .None }
+    let visit: Option<u64> = .None
+    let conflict = differs(current, mine) || differs(first, mine)
+    for one in visits(app)? { if one.0 == name { if one.1 == key { visit = one.2 } else { conflict = true } } }
+    for w in open_paths(app) { if w.1 != key && legacy_name(w.1) == name { conflict = true } }
+    let shared = if conflict { true } else { sibling(app.launch.root, key) ?? return false }
+    if shared { write(owner, "false")?; return false }
+    if current is .None {
+        // A visit after the file was saved rules this project out; it never proves the file is its own.
+        if first is .None && !((visit ?? return false).to_i64() <= saved) { return false }
+        write(owner, "\"$mine\"")?
+    }
+    true
+}
+
+fn differs(value: Option<std.json.Value>, mine: str) -> bool {
+    match value { .Some(v) => !v.is_null() && v.as_str() != .Some(mine.clone()), .None => false }
+}
+
+/// Before any project opens, writes which one each former file belongs to: opening one changes its last visit.
+pub fn remember_legacy_owners(app: cn.server.App) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let folder = app.settings.location.instances.clone()
+    let file = std.path.join(folder, "v2+owners")
+    if !(std.sys.Fs.exists(folder) ?? false) || (std.sys.Fs.exists(file) ?? true) { return }
+    let lock = std.sys.Fs.lock_path(std.path.join(folder, "v2+owners.lock")) catch { _ => fail failed() }
+    defer lock.release()
+    if std.sys.Fs.exists(file) ?? true { return }
+    let all = visits(app)?
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        for i in 0..all.len() {
+            let first = true
+            let alone = true
+            for j in 0..all.len() { if j != i && all[j].0 == all[i].0 { alone = false; if j < i { first = false } } }
+            if !first { continue }
+            if alone { w.field_str(digest(all[i].0), digest(all[i].1)) } else { w.field_bool(digest(all[i].0), false) }
+        }
+    }
+    write(file, w.finish())?
+}

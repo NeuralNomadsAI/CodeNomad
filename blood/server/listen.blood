@@ -83,7 +83,7 @@ fn answer(app: App, mut ex: Ex) needs { Machine } {
     try {
         if open(app, mut ex)? || !auth.admit(app, mut ex)? { return }
         if !dispatch(app, mut ex)? {
-            if ex.allow.is_empty() { ex.send(404, "", "") } else {
+            if ex.allow.is_empty() { web.rest(app, mut ex)? } else if ex.channel is .Some(_) { fail fs_util.refusal(404, "Not found") } else {
                 ex.set("allow", std.text.join(ex.allow, ","))
                 ex.send(405, "", "")
             }
@@ -113,6 +113,11 @@ pub fn call(app: App, method: str, target: str, headers: [(str, str)], body: str
 
 /// The same without a session: only the given headers.
 pub fn ask(app: App, method: str, target: str, headers: [(str, str)], body: str) -> Answer needs { Machine } {
+    reach(app, .None, method, target, headers, body)
+}
+
+/// The same through an HTTPS listener: `headers` name the host.
+pub fn reach(app: App, channel: Option<Channel>, method: str, target: str, headers: [(str, str)], body: str) -> Answer needs { Machine } {
     let rx = std.bytes.Bytes.new()
     rx.push_str("$method $target HTTP/1.1\r\ncontent-length: ${body.len()}\r\n")
     let hosted = false
@@ -122,6 +127,7 @@ pub fn ask(app: App, method: str, target: str, headers: [(str, str)], body: str)
     rx.push_str("\r\n$body")
     let none = Answer { status: 0, headers: [], body: "" }
     let ex = Ex.open(.None, move rx) ?? return none
+    ex.channel = channel.clone()
     if ex.next() {
         answer(app, mut ex)
         let _ = ex.finish()

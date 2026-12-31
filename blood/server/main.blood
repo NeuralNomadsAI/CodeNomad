@@ -18,7 +18,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
         curl: cn.updater.curl_program(),
         scratch: cn.updater.temp_root(),
         env: cn.server.git_exec.environment_snapshot(),
-        environment: cn.server.git_exec.environment_snapshot(),
         home: home.clone(),
     }
     match command {
@@ -36,7 +35,8 @@ fn start(asked: host.Asked, hostname: str, releases: Launch) -> u8 needs { Machi
         start_id: (std.Uuid.v4() ?? std.Uuid.nil()).text(), auth: asked.auth.clone(),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
         curl: releases.curl.clone(), scratch: releases.scratch.clone(),
-        config: asked.config.clone(), home: releases.home.clone(), environment: releases.environment.clone(), env: releases.env.clone(),
+        config: asked.config.clone(), home: releases.home.clone(), env: releases.env.clone(),
+        web: web.Source.open(asked.ui_dir, std.sys.Process.self_path() ?? ""),
     })
     if !app.auth.reachable() {
         std.sys.Stdio.eprintln("error: No server password configured. Create ${asked.auth.file} or start with --password / CODENOMAD_SERVER_PASSWORD.")
