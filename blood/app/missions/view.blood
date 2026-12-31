@@ -1,0 +1,181 @@
+/// What the panel derives from the client's Missions: the state it says, names and dates.
+namespace cn.app.missions
+
+/// What the panel says of a Mission.
+@derive(Copy, Eq, Show)
+pub enum Stand { Prepared, Running, Paused, Waiting, Completed, Failed, Stopped }
+
+/// A prepared Mission with an active schedule waits for it.
+pub fn stand(status: cn.client.missions.Status, run: Option<cn.client.missions.RunState>, scheduled: bool) -> Stand {
+    match status {
+        .Completed => .Completed
+        .Failed => .Failed
+        .Stopped => .Stopped
+        .Active => {
+            if run == .Some(.Running) || run.is_none() { return .Running }
+            if run == .Some(.Paused) { return .Paused }
+            if run == .Some(.Stopped) { return .Stopped }
+            if scheduled { .Waiting } else { .Prepared }
+        }
+    }
+}
+
+pub fn Stand.key(s: Stand) -> str {
+    match s {
+        .Prepared => "missions.control.run.prepared"
+        .Running => "missionsPanel.state.inProgress"
+        .Paused => "missions.control.run.paused"
+        .Waiting => "missionsPanel.state.waiting"
+        .Completed => "missions.control.status.completed"
+        .Failed => "missions.control.status.failed"
+        .Stopped => "missions.control.status.stopped"
+    }
+}
+
+pub fn Stand.ink(s: Stand, c: cn.theme.Colors) -> ui.Color {
+    match s {
+        .Running => c.working
+        .Completed => c.success
+        .Failed => c.error
+        .Paused => c.warning
+        .Prepared | .Waiting | .Stopped => c.text_muted
+    }
+}
+
+/// A step as the plan shows it.
+@derive(Copy, Eq, Show)
+pub enum StepState { Done, Assigned, Ready, Waiting, Blocked, Failed, Retired }
+
+/// Retired steps keep their last status in the record; the panel shows them retired.
+pub fn StepState.of(status: cn.client.missions.TaskStatus, retired: bool) -> StepState {
+    if retired { return .Retired }
+    match status {
+        .Blocked => .Waiting
+        .Ready => .Ready
+        .Dispatching => .Assigned
+        .NeedsInput => .Blocked
+        .Completed => .Done
+        .Failed => .Failed
+        .Withdrawn => .Retired
+    }
+}
+
+pub fn StepState.key(s: StepState) -> str {
+    match s {
+        .Done => "missionsPanel.task.done"
+        .Assigned => "missionsPanel.task.assigned"
+        .Ready => "missionsPanel.task.ready"
+        .Waiting => "missionsPanel.task.waiting"
+        .Blocked => "missionsPanel.task.blocked"
+        .Failed => "missionsPanel.task.failed"
+        .Retired => "missionsPanel.task.retired"
+    }
+}
+
+pub fn StepState.glyph(s: StepState) -> str {
+    match s {
+        .Done => "✓"
+        .Assigned | .Ready => "○"
+        .Waiting => "◷"
+        .Blocked => "!"
+        .Failed => "✕"
+        .Retired => "⊘"
+    }
+}
+
+pub fn state_ink(c: cn.theme.Colors, s: StepState) -> ui.Color {
+    match s {
+        .Assigned | .Ready | .Waiting => c.accent
+        .Blocked | .Failed => c.error
+        .Done | .Retired => c.text_muted
+    }
+}
+
+pub fn step_state(task: cn.client.missions.Task) -> StepState { StepState.of(task.status, task.retired) }
+
+/// Whether an edit of the brief, title or role is still possible.
+pub fn upcoming(task: cn.client.missions.Task) -> bool {
+    let state = step_state(task)
+    task.child_mission_id.is_none() && (state == .Ready || state == .Waiting)
+}
+
+/// An explicit title, or the first line or sentence of the objective.
+pub fn name(title: Option<str>, objective: str) -> str {
+    if title is .Some(t) { return one_line(t) }
+    short_title(objective)
+}
+
+priv fn one_line(s: str) -> str {
+    let flat = s.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let out = ""
+    for word in std.text.split_views(flat, " ") {
+        if word.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+pub fn short_title(raw: str) -> str {
+    let text = raw.trim()
+    let stops = [".", "!", "?", "。", "！", "？"]
+    let end = text.len()
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' || text.byte(i) == '\r' {
+            end = i
+            break
+        }
+        if !text.is_char_boundary(i) { continue }
+        for s in stops {
+            if !text[i..text.len()].starts_with(s) { continue }
+            let next = i + s.len()
+            if next >= text.len() || text.byte(next) == ' ' || text.byte(next) == '\n' || text.byte(next) == '\t' || text.byte(next) == '\r' {
+                end = i
+            }
+        }
+        if end == i { break }
+    }
+    let head: view str = text[..end]
+    let head: view str = head.trim()
+    let cut = head.len()
+    loop (moved: bool = true) {
+        if !moved { break }
+        let again = false
+        for s in stops {
+            if head[..cut].ends_with(s) {
+                cut -= s.len()
+                again = true
+            }
+        }
+        continue(again)
+    }
+    one_line(head[..cut])
+}
+
+/// "5 minutes ago" from the catalogue, then the date after a week.
+pub fn ago(t: cn.theme.Theme, updated: u64, now: u64) -> str {
+    if updated == 0 { return "" }
+    let past = if now > updated { (now - updated) / 1000 } else { 0 }
+    if past < 60 { return t.tr("time.relative.justNow").to_owned() }
+    if past < 3600 { return t.fill("time.relative.minutesAgoShort", [("count", "${past / 60}")]) }
+    if past < 86_400 { return t.fill("time.relative.hoursAgoShort", [("count", "${past / 3600}")]) }
+    if past < 7 * 86_400 { return t.fill("time.relative.daysAgoShort", [("count", "${past / 86_400}")]) }
+    date(updated)
+}
+
+/// `2020-01-15 09:00`.
+pub fn date(ms: u64) -> str {
+    let z = ms / 86_400_000 + 719_468
+    let era = z / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    let minutes = ms / 60_000 % 1440
+    "$year-${two(month)}-${two(day)} ${two(minutes / 60)}:${two(minutes % 60)}"
+}
+
+priv fn two(n: u64) -> str { "${if n < 10 { "0" } else { "" }}$n" }

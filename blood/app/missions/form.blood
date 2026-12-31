@@ -1,13 +1,9 @@
 /// One form creates a Mission and edits one.
 namespace cn.app.missions
 
-pub const TITLE_MAX: u64 = 60
-pub const TEXT_MAX: u64 = 20_000
-
 /// Comparing two models needs the model picker, so it is not offered.
-pub const PLAYBOOKS: [str; 4] = ["custom", "debug", "wayfinder", "delivery"]
+pub const PLAYBOOKS: [cn.client.missions.Template; 4] = [.Custom, .Debug, .Wayfinder, .Delivery]
 
-@derive(Eq)
 pub struct Form {
     /// The Mission being edited; none while creating one.
     pub editing: Option<str> = .None
@@ -15,7 +11,7 @@ pub struct Form {
     pub title: str = ""
     pub objective: str = ""
     pub notes: str = ""
-    pub playbook: str = "custom"
+    pub playbook: cn.client.missions.Template = .Custom
     pub parent: Option<str> = .None
     pub autostart: bool = false
     pub busy: bool = false
@@ -28,20 +24,22 @@ pub struct Form {
     was: Option<Was> = .None
 }
 
-@derive(Eq)
-struct Was { title: str, objective: str = "", notes: str = "", playbook: str, parent: Option<str> }
+struct Was { title: str, notes: str = "", playbook: cn.client.missions.Template, parent: Option<str> }
 
-pub fn Form.create(_selected: Option<str>) -> Form { Form {} }
+pub fn Form.create() -> Form { Form {} }
 
-pub fn Form.edit(d: Detail) -> Form {
+pub fn Form.edit(h: cn.client.missions.MapHeader) -> Form {
+    let root: view cn.client.missions.Header = h.root
+    let title = root.title.clone() ?? ""
+    let parent: Option<str> = if root.edit is .Some(e) { e.parent_id.clone() } else { .None }
     Form {
-        editing: .Some(d.id.clone())
-        revision: d.row.revision
-        title: d.row.title.clone()
-        playbook: d.template.clone()
-        parent: d.row.parent.clone()
+        editing: .Some(root.id.clone())
+        revision: root.revision
+        title: title.clone()
+        playbook: root.template
+        parent: parent.clone()
         loading: true
-        was: .Some(Was { title: d.row.title.clone(), playbook: d.template.clone(), parent: d.row.parent.clone() })
+        was: .Some(Was { title, playbook: root.template, parent })
     }
 }
 
@@ -49,7 +47,7 @@ pub enum FormMsg {
     Title { text: str }
     Objective { text: str }
     Notes { text: str }
-    Playbook { id: str }
+    Playbook { id: cn.client.missions.Template }
     Parent { id: Option<str> }
     PickParent { at: ui.Id }
     Autostart
@@ -63,60 +61,60 @@ pub enum FormMsg {
 
 pub enum FormJob {
     Texts { id: str }
-    Create { body: str, request: str, autostart: bool }
+    Create { request: cn.client.missions.CreateRequest, autostart: bool }
     Check { request: str, autostart: bool }
-    Update { id: str, body: str }
+    Update { id: str, request: cn.client.missions.UpdateRequest }
+}
+
+@derive(Eq, Show)
+pub enum Saved {
+    /// The Mission, to select it.
+    Done { id: str }
+    Refused { key: str }
+    /// Neither made nor refused for sure.
+    Uncertain { request: str }
 }
 
 /// Why the form cannot be sent, or `.None`.
 pub fn Form.problem(f: Form) -> Option<str> {
     let objective = f.objective.trim()
-    if objective.is_empty() || units(objective) > TEXT_MAX { return .Some("missions.create.objective") }
+    if objective.is_empty() || !cn.client.within_utf16_units(objective, cn.client.missions.OBJECTIVE_MAX) {
+        return .Some("missions.create.objective")
+    }
     let title = f.title.trim()
-    if units(title) > TITLE_MAX || title.contains("\n") { return .Some("missions.control.mutation.error") }
-    if units(f.notes) > TEXT_MAX { return .Some("missions.control.mutation.error") }
+    if std.text.char_count(title) > cn.client.missions.TITLE_MAX || title.contains("\n")
+        || std.text.char_count(f.notes) > cn.client.missions.NOTES_MAX {
+        return .Some("missions.control.mutation.error")
+    }
     .None
 }
 
-/// UTF-16 units, as the server counts.
-priv fn units(s: str) -> u64 {
-    let n: u64 = 0
-    for c in s.chars() {
-        let u: u32 = c
-        n += if u >= 0x1_0000 { 2 } else { 1 }
+/// The request's ID is drawn by the worker that sends it.
+pub fn Form.create_request(f: Form, directory: str) -> cn.client.missions.CreateRequest {
+    let title: Option<str> = if f.title.trim().is_empty() { .None } else { .Some(f.title.trim().clone()) }
+    let notes: Option<str> = if f.notes.is_empty() { .None } else { .Some(f.notes.clone()) }
+    cn.client.missions.CreateRequest {
+        request_id: ""
+        objective: f.objective.trim().clone()
+        title
+        notes
+        template: f.playbook
+        task_mode: .Some(.Native)
+        directory: .Some(directory.clone())
+        parent_id: f.parent.clone()
     }
-    n
 }
 
-priv fn put_text(mut o: std.json.ObjectBuilder, key: str, value: str) { o.push(key, .Str(value.clone())) }
-
-pub fn Form.create_body(f: Form, request: str, directory: str) -> str {
-    let o = std.json.object()
-    put_text(mut o, "requestId", request)
-    put_text(mut o, "objective", f.objective.trim())
-    if !f.title.trim().is_empty() { put_text(mut o, "title", f.title.trim()) }
-    if !f.notes.is_empty() { put_text(mut o, "notes", f.notes) }
-    put_text(mut o, "template", f.playbook)
-    put_text(mut o, "taskMode", "native")
-    put_text(mut o, "directory", directory)
-    if f.parent is .Some(id) { put_text(mut o, "parentID", id) }
-    o.finish().encode()
-}
-
-/// An unchanged title, playbook or parent is left out; `parentID: null` detaches.
-pub fn Form.update_body(f: Form, request: str) -> str {
-    let o = std.json.object()
-    put_text(mut o, "requestId", request)
-    o.push("expectedRevision", std.json.Value.from_u64(f.revision))
-    put_text(mut o, "objective", f.objective.trim())
-    let .Some(was) = f.was.clone() else { return o.finish().encode() }
-    if f.title.trim() != was.title && !f.title.trim().is_empty() { put_text(mut o, "title", f.title.trim()) }
-    if f.playbook != was.playbook { put_text(mut o, "template", f.playbook) }
-    if f.notes != was.notes { put_text(mut o, "notes", f.notes) }
-    if f.parent != was.parent {
-        if f.parent is .Some(id) { put_text(mut o, "parentID", id) } else { o.push("parentID", .Null) }
-    }
-    o.finish().encode()
+/// An unchanged title, playbook, notes or parent is left out; `.Some(.None)` detaches.
+pub fn Form.update_request(f: Form) -> cn.client.missions.UpdateRequest {
+    let r = cn.client.missions.UpdateRequest { request_id: "", expected_revision: f.revision, objective: f.objective.trim().clone() }
+    let .Some(was) = f.was else { return r }
+    let title = f.title.trim()
+    if title != was.title && !title.is_empty() { r.title = .Some(title.clone()) }
+    if f.playbook != was.playbook { r.template = .Some(f.playbook) }
+    if f.notes != was.notes { r.notes = .Some(f.notes.clone()) }
+    if f.parent != was.parent { r.parent_id = .Some(f.parent.clone()) }
+    r
 }
 
 fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -133,39 +131,35 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         .PickParent { at } => fx.popup("parent", .At { id: at })
         .Autostart => f.autostart = !f.autostart
         .Cancel => return
-        .Submit => {
-            if !f.busy && !f.loading && f.uncertain is .None && p.backend is .Some(b) {
-                f.error = f.problem()
-                if f.error is .None {
-                    f.busy = true
-                    if f.editing is .Some(id) {
-                        fx.run(.Form { job: .Update { id: id.clone(), body: f.update_body(request_id(b)) } })
-                    } else {
-                        let request = request_id(b)
-                        fx.run(.Form { job: .Create { body: f.create_body(request, p.path), request, autostart: f.autostart } })
-                    }
+        .Submit => if !f.busy && !f.loading && f.uncertain is .None {
+            f.error = f.problem()
+            if f.error is .None {
+                f.busy = true
+                if f.editing is .Some(id) {
+                    fx.run(.Form { job: .Update { id: id.clone(), request: f.update_request() } })
+                } else {
+                    fx.run(.Form { job: .Create { request: f.create_request(p.path), autostart: f.autostart } })
                 }
             }
         }
-        .Check => if !f.busy && f.uncertain is .Some(request) {
-            f.busy = true
-            fx.run(.Form { job: .Check { request: request.clone(), autostart: f.autostart } })
+        .Check => if !f.busy {
+            if f.uncertain is .Some(request) {
+                f.busy = true
+                fx.run(.Form { job: .Check { request: request.clone(), autostart: f.autostart } })
+            }
         }
         .Texts { id, objective, notes } => if f.editing == .Some(id) && f.loading {
             f.loading = false
-            f.objective = objective.clone()
+            f.objective = objective
             f.notes = notes.clone()
-            if f.was is .Some(was) {
-                let next = was.clone()
-                next.objective = objective
+            if std.mem.replace(mut f.was, .None) is .Some(was) {
+                let next = was
                 next.notes = notes
                 f.was = .Some(next)
             }
         }
         .Unread { id } => if f.editing == .Some(id) {
-            f.loading = false
-            // Saving without the texts would erase them.
-            f.busy = true
+            // Saving without the texts would erase them: the form stays closed to it.
             f.error = .Some("missions.control.mutation.error")
         }
         .Answered { outcome, started } => {
@@ -174,6 +168,7 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
                 .Done { id } => {
                     refresh(mut s, mut fx)
                     s.selected = .Some(id.clone())
+                    s.detail = .None
                     load(mut s, id, mut fx)
                     if !started { s.notice = .Some("missionsPanel.action.requestUpdateUncertain") }
                     return
@@ -192,24 +187,91 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
     s.form = .Some(f)
 }
 
-fn form_work(move job: FormJob, b: cn.client.Backend, tell: |move FormMsg| -> ()) needs { cn.client.Api } {
+fn form_work(move job: FormJob, b: cn.client.Backend, tell: |move FormMsg| -> ()) needs { cn.client.Api, std.sys.Random } {
     match move job {
-        .Texts { id } => tell(try {
-            .Texts { id: id.clone(), objective: text(b, id, "objective", .None)?, notes: text(b, id, "notes", .None)? }
-        } catch { _ => .Unread { id: id.clone() } })
-        .Create { body, request, autostart } => tell(started(b, create(b, body, request), autostart))
-        .Check { request, autostart } => tell(started(b, creation(b, request), autostart))
-        .Update { id, body } => tell(.Answered { outcome: update_mission(b, id, body), started: true })
+        .Texts { id } => {
+            let objective = read_text(b, id, .Mission { field: "objective" })
+            let notes = read_text(b, id, .Mission { field: "notes" })
+            match (move objective, move notes) {
+                (.Some(objective), .Some(notes)) => tell(.Texts { id, objective, notes })
+                _ => tell(.Unread { id })
+            }
+        }
+        .Create { request, autostart } => {
+            let r = request
+            let .Ok(id) = try cn.client.missions.request_id() else {
+                tell(.Answered { outcome: .Refused { key: "missions.control.mutation.error" }, started: true })
+                return
+            }
+            r.request_id = id.clone()
+            let outcome = try cn.client.missions.create(b, r)
+            match move outcome {
+                .Ok(.Created(mission)) => tell(started(b, mission, autostart))
+                .Ok(.Rejected(code)) => tell(.Answered { outcome: .Refused { key: rejection(code) }, started: true })
+                .Ok(.AuthExpired) => tell(.Answered { outcome: .Refused { key: "missions.control.mutation.forbidden" }, started: true })
+                .Ok(.Uncertain) => tell(.Answered { outcome: .Uncertain { request: id }, started: true })
+                .Err(_) => tell(.Answered { outcome: .Refused { key: "missions.control.mutation.error" }, started: true })
+            }
+        }
+        .Check { request, autostart } => {
+            match try cn.client.missions.creation_receipt(b, request) {
+                .Ok(.Created(mission)) => tell(started(b, mission.clone(), autostart))
+                .Ok(.Rejected) => tell(.Answered { outcome: .Refused { key: "missions.control.mutation.error" }, started: true })
+                _ => tell(.Answered { outcome: .Uncertain { request }, started: true })
+            }
+        }
+        .Update { id, request } => {
+            let r = request
+            let outcome: Saved = if (try cn.client.missions.request_id()) is .Ok(request_id) {
+                r.request_id = request_id.clone()
+                if (try cn.client.missions.update(b, id, r)) is .Ok(done) {
+                    saved(id, done)
+                } else {
+                    .Refused { key: "missions.control.mutation.error" }
+                }
+            } else {
+                .Refused { key: "missions.control.mutation.error" }
+            }
+            tell(.Answered { outcome, started: true })
+        }
+    }
+}
+
+priv fn rejection(code: Option<str>) -> str {
+    match code ?? "" {
+        "creation-capacity" => "missions.control.creation.capacity"
+        "creation-unavailable" => "missions.control.creation.unavailable"
+        "creation-worktree-deleting" => "missions.control.creation.worktreeDeleting"
+        "forbidden" => "missions.control.mutation.forbidden"
+        _ => "missions.control.mutation.error"
+    }
+}
+
+priv fn saved(id: str, outcome: cn.client.missions.UpdateOutcome) -> Saved {
+    match outcome {
+        .Saved { .. } => .Done { id: id.clone() }
+        .Conflict => .Refused { key: "missions.control.mutation.conflict" }
+        .RequestConflict => .Refused { key: "missions.control.mutation.requestConflict" }
+        .ProfilesStale => .Refused { key: "missions.control.profiles.staleDefaults" }
+        .SessionSelectionStale => .Refused { key: "missions.control.profiles.staleSession" }
+        .Forbidden => .Refused { key: "missions.control.mutation.forbidden" }
+        .AuthExpired | .Failed => .Refused { key: "missions.control.mutation.error" }
     }
 }
 
 /// Starts a new Mission when asked; `started` is false when that could not be confirmed.
-priv fn started(b: cn.client.Backend, move outcome: Saved, autostart: bool) -> FormMsg needs { cn.client.Api } {
+priv fn started(b: cn.client.Backend, mission: cn.client.missions.CreatedMission, autostart: bool) -> FormMsg
+    needs { cn.client.Api, std.sys.Random }
+{
     let ok = true
-    if autostart && outcome is .Done(id) {
-        ok = if (try detail(b, id)) is .Ok(d) { control(b, id, .Start, d.row.revision) == .Done } else { false }
+    if autostart {
+        ok = if mission.lifecycle_target is .Some(target) {
+            control(b, target.clone(), .Start, mission.revision) is .None
+        } else {
+            false
+        }
     }
-    .Answered { outcome, started: ok }
+    .Answered { outcome: .Done { id: mission.id.clone() }, started: ok }
 }
 
 fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
@@ -229,14 +291,13 @@ fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
         v.text("playbookLabel", t.tr("missions.control.template"), label)
         v.col("playbooks", ui.Box { gap: 2.0 }) { mut v =>
             for id in PLAYBOOKS {
-                let name = t.tr("missions.control.template.$id")
-                cn.theme.radio(mut v, t, id, name, f.playbook == id, cn.theme.ChoiceLook {}, .Form { msg: .Playbook { id: id.clone() } })
+                cn.theme.radio(mut v, t, id.key(), t.tr(id.label_key()), f.playbook == id, cn.theme.ChoiceLook {}, .Form { msg: .Playbook { id } })
             }
         }
-        v.text("about", t.tr("missions.control.template.${f.playbook}.description"), label)
+        v.text("about", t.tr("${f.playbook.label_key()}.description"), label)
         v.text("parentLabel", t.tr("missions.create.parent"), label)
         let parent = if f.parent is .Some(id) && s.rows.find_index({ r => r.id == id }) is .Some(i) {
-            s.rows[i].name()
+            name(s.rows[i].title.clone(), s.rows[i].objective)
         } else {
             t.tr("missions.create.parentNone").to_owned()
         }
@@ -261,7 +322,7 @@ fn form_draw(f: Form, s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
 }
 
 /// The Missions another one can be a part of: not itself, not its own sub-Missions.
-pub fn parents(rows: [Row], editing: Option<str>) -> Vec<u64> {
+pub fn parents(rows: [cn.client.missions.Summary], editing: Option<str>) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..rows.len() {
         if editing is .Some(me) && (rows[i].id == me || ancestors(rows, rows[i].id).contains(me)) { continue }
@@ -271,12 +332,12 @@ pub fn parents(rows: [Row], editing: Option<str>) -> Vec<u64> {
 }
 
 fn parent_popup(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
-    let .Some(f) = s.form.clone() else { return }
+    let .Some(f) = s.form else { return }
     v.col("parents", ui.Box { gap: 2.0, pad: ui.Insets.all(6.0), min_w: 220.0, max_w: 320.0 }) { mut v =>
         button(mut v, t, "none", t.tr("missions.create.parentNone"), .Form { msg: .Parent { id: .None } })
         v.scroll("list", ui.Box { max_h: 320.0, gap: 2.0 }) { mut v =>
-            for i in parents(s.rows, f.editing) {
-                button(mut v, t, s.rows[i].id, s.rows[i].name(), .Form { msg: .Parent { id: .Some(s.rows[i].id.clone()) } })
+            for i in parents(s.rows, f.editing.clone()) {
+                button(mut v, t, s.rows[i].id, name(s.rows[i].title.clone(), s.rows[i].objective), .Form { msg: .Parent { id: .Some(s.rows[i].id.clone()) } })
             }
         }
     }

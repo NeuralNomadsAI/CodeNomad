@@ -1,58 +1,61 @@
-/// The Missions panel, editor and reader.
+/// The panel's state, its messages and its work.
 namespace cn.app.missions
 
 pub const READY: bool = true
 priv const FIRST_READ_MS: i64 = 300
 
 pub struct State {
-    rows: Vec<Row> = []
-    loading: bool = false
-    loaded: bool = false
-    error: Option<ReadError> = .None
-    /// The server's time at the last read.
-    now: u64 = 0
+    pub rows: Vec<cn.client.missions.Summary> = []
+    /// The project the list belongs to, which a map is asked in.
+    pub project: str = ""
+    pub calendars: Vec<cn.client.missions.CalendarView> = []
+    pub loading: bool = false
+    pub loaded: bool = false
+    pub error: Option<cn.client.missions.ListError> = .None
+    /// When the list was read.
+    pub now: u64 = 0
+    /// Seconds east of UTC, for the dates of a schedule.
+    pub offset: i64 = 0
     /// Tells the answer to the last read from an older one.
-    read: u64 = 0
-    filter: str = ""
-    expanded: Set<str> = Set.new()
-    selected: Option<str> = .None
-    detail: Option<Detail> = .None
-    detail_read: u64 = 0
-    detail_failed: bool = false
+    pub read: u64 = 0
+    pub filter: str = ""
+    pub expanded: Set<str> = Set.new()
+    pub selected: Option<str> = .None
+    pub detail: Option<cn.client.missions.MissionMap> = .None
+    pub detail_read: u64 = 0
+    pub detail_failed: bool = false
     /// The Mission an action is under way for.
-    busy: Option<str> = .None
+    pub busy: Option<str> = .None
     /// The catalogue key of what the last action left to say.
-    notice: Option<str> = .None
+    pub notice: Option<str> = .None
     /// The deletion being confirmed, and whether to stop asking.
-    removing: Option<str> = .None
-    dont_ask: bool = false
-    /// The step an edit or the reader is about.
-    step: Option<str> = .None
-    form: Option<Form> = .None
-    reader: Option<Reader> = .None
+    pub removing: Option<str> = .None
+    pub dont_ask: bool = false
+    pub form: Option<Form> = .None
+    pub reader: Option<Reader> = .None
 }
 
 pub enum Msg {
     Refresh
-    Rows { read: u64, rows: Vec<Row>, now: u64 }
-    Unreadable { read: u64, why: ReadError }
+    Listed { read: u64, rows: Vec<cn.client.missions.Summary>, project: str, calendars: Vec<cn.client.missions.CalendarView>, now: u64, offset: i64 }
+    Unreadable { read: u64, why: cn.client.missions.ListError }
     Filter { text: str }
     Select { id: str }
     Expand { id: str }
-    Loaded { read: u64, detail: Detail }
+    Loaded { read: u64, map: cn.client.missions.MissionMap }
     Missed { read: u64 }
     OpenSession { id: str }
-    /// A lifecycle action on the selected Mission.
-    Do { action: Lifecycle }
-    Acted { id: str, outcome: Settled }
+    /// A lifecycle action on the open Mission.
+    Do { action: Action }
+    Recover
     /// Pauses or resumes a schedule between two launches.
-    Schedule { enabled: bool }
+    Schedule { id: str, action: cn.client.missions.CalendarAction }
+    Acted { id: str, notice: Option<str> }
     Delete
     DontAsk
     ConfirmDelete
     Cancel
     Reload
-    Removed { id: str, outcome: Removal }
     Create
     Edit
     Form { msg: FormMsg }
@@ -61,9 +64,10 @@ pub enum Msg {
 
 pub enum Job {
     List { read: u64 }
-    Map { read: u64, id: str }
-    Control { id: str, action: Lifecycle, revision: u64 }
-    Schedule { id: str, revision: u64, enabled: bool }
+    Map { read: u64, project: str, id: str }
+    Control { target: cn.client.missions.LifecycleTarget, action: Action, revision: u64 }
+    Recover { target: cn.client.missions.LifecycleTarget, revision: u64 }
+    Schedule { mission: str, id: str, action: cn.client.missions.CalendarAction }
     Remove { id: str, revision: u64, sessions: bool, stop_asking: bool }
     Form { job: FormJob }
     Reader { job: ReaderJob }
@@ -72,20 +76,24 @@ pub enum Job {
 pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Refresh => refresh(mut s, mut fx)
-        .Rows { read, rows, now } => if read == s.read {
+        .Listed { read, rows, project, calendars, now, offset } => if read == s.read {
             s.rows = rows
+            s.project = project
+            s.calendars = calendars
             s.now = now
+            s.offset = offset
             s.loading = false
             s.loaded = true
             s.error = .None
-            if s.selected is .Some(id) && !s.rows.any({ r => r.id == id }) {
-                s.selected = .None
-                s.detail = .None
-                s.reader = .None
-            }
-            // The open Mission is read again when its row moved on.
-            if s.selected is .Some(id) && s.detail is .Some(d) && d.id == id {
-                if s.rows.any({ r => r.id == id && r.revision > d.row.revision }) { load(mut s, id, mut fx) }
+            if s.selected is .Some(id) {
+                if !s.rows.any({ r => r.id == id }) {
+                    s.selected = .None
+                    s.detail = .None
+                    s.reader = .None
+                } else if stale(s, id) {
+                    // The open Mission is read again when its row moved on.
+                    load(mut s, id, mut fx)
+                }
             }
         }
         .Unreadable { read, why } => if read == s.read {
@@ -101,53 +109,48 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             }
             s.selected = .Some(id.clone())
             s.notice = .None
-            s.step = .None
             for up in ancestors(s.rows, id) { let _ = s.expanded.insert(up.clone()) }
-            if s.detail is .Some(d) && d.id != id { s.detail = .None }
+            s.detail = .None
             load(mut s, id, mut fx)
         }
         .Expand { id } => if !s.expanded.remove(id) { let _ = s.expanded.insert(id) }
-        .Loaded { read, detail } => if read == s.detail_read && s.selected == .Some(detail.id.clone()) {
+        .Loaded { read, map } => if read == s.detail_read && s.selected == .Some(map.header.root.id.clone()) {
             s.detail_failed = false
-            if s.reader is .Some(_) { reader_loaded(mut s.reader, detail, mut fx) }
-            s.detail = .Some(detail)
+            if s.reader is .Some(_) { reader_loaded(mut s.reader, map, mut fx) }
+            s.detail = .Some(map)
         }
         .Missed { read } => if read == s.detail_read { s.detail_failed = true }
         .OpenSession { id } => {
             // The conversation is behind the reader.
-            if s.reader.is_some() {
+            if s.reader is .Some(_) {
                 s.reader = .None
                 fx.act(.ClosePopup)
             }
             fx.act(.OpenSession { tab: p.tab, session: .Some(id) })
         }
-        .Do { action } => {
-            let .Some((id, revision)) = chosen(s) else { return }
-            if s.busy.is_some() { return }
-            s.busy = .Some(id.clone())
-            s.notice = .None
-            fx.run(.Control { id, action, revision })
+        .Do { action } => if begin(mut s) is .Some(id) {
+            let .Some((target, revision)) = target_of(s, id) else { return }
+            s.busy = .Some(id)
+            fx.run(.Control { target, action, revision })
         }
-        .Acted { id, outcome } => {
+        .Recover => if begin(mut s) is .Some(id) {
+            let .Some((target, revision)) = target_of(s, id) else { return }
+            s.busy = .Some(id)
+            fx.run(.Recover { target, revision })
+        }
+        .Schedule { id: calendar, action } => if begin(mut s) is .Some(mission) {
+            s.busy = .Some(mission.clone())
+            fx.run(.Schedule { mission, id: calendar, action })
+        }
+        .Acted { id, notice } => {
             if s.busy != .Some(id.clone()) { return }
             s.busy = .None
-            s.notice = match outcome {
-                .Done => .None
-                .Rejected => .Some("missions.control.mutation.conflict")
-                .Unconfirmed => .Some("missionsPanel.action.requestUpdateUncertain")
-            }
+            s.notice = notice
             refresh(mut s, mut fx)
             if s.selected == .Some(id.clone()) { load(mut s, id, mut fx) }
         }
-        .Schedule { enabled } => {
-            let .Some((id, revision)) = chosen(s) else { return }
-            if s.busy.is_some() { return }
-            s.busy = .Some(id.clone())
-            s.notice = .None
-            fx.run(.Schedule { id, revision, enabled })
-        }
         .Delete => {
-            let .Some((id, _)) = chosen(s) else { return }
+            let .Some(id) = s.selected.clone() else { return }
             s.removing = .Some(id)
             s.dont_ask = false
             if cx.pref_bool("confirmMissionDelete", true) { fx.popup("delete", .Dialog) } else { fx.send(.ConfirmDelete) }
@@ -157,49 +160,63 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.removing = .None
             fx.act(.ClosePopup)
         }
-        .Reload => if s.selected is .Some(id) { load(mut s, id, mut fx) }
         .ConfirmDelete => {
             fx.act(.ClosePopup)
             let .Some(id) = std.mem.replace(mut s.removing, .None) else { return }
-            let .Some(i) = s.rows.find_index({ r => r.id == id }) else { return }
             if s.busy.is_some() { return }
+            let revision = revision_of(s, id)
             s.busy = .Some(id.clone())
             s.notice = .None
-            fx.run(.Remove { id, revision: s.rows[i].revision, sessions: cx.pref_bool("missionDeleteSessions", false), stop_asking: s.dont_ask })
+            fx.run(.Remove { id, revision, sessions: cx.pref_bool("missionDeleteSessions", false), stop_asking: s.dont_ask })
         }
-        .Removed { id, outcome } => {
-            if s.busy != .Some(id.clone()) { return }
-            s.busy = .None
-            s.notice = match outcome {
-                .Deleted | .Gone => .None
-                .Cleaning | .Again => .Some("missions.cleanup.error.pending")
-                .Refused { key } => .Some(key)
-            }
-            refresh(mut s, mut fx)
-        }
+        .Reload => if s.selected is .Some(id) { load(mut s, id, mut fx) }
         .Create => {
-            s.form = .Some(Form.create(s.selected.clone()))
+            s.form = .Some(Form.create())
             s.notice = .None
         }
         .Edit => {
-            let .Some(d) = s.detail.clone() else { return }
-            if s.selected != .Some(d.id.clone()) { return }
-            s.form = .Some(Form.edit(d))
+            let .Some(d) = s.detail else { return }
+            if s.selected != .Some(d.header.root.id.clone()) { return }
+            let f = Form.edit(d.header)
+            let id = d.header.root.id.clone()
+            s.form = .Some(f)
             s.notice = .None
-            fx.run(.Form { job: .Texts { id: d.id.clone() } })
+            fx.run(.Form { job: .Texts { id } })
         }
         .Form { msg } => form_update(mut s, p, move msg, mut fx)
-        .Read { msg } => reader_update(mut s, cx, p, move msg, mut fx)
+        .Read { msg } => reader_update(mut s, p, move msg, mut fx)
     }
 }
 
-/// The selected Mission and its latest known revision.
-priv fn chosen(s: State) -> Option<(str, u64)> {
-    let .Some(id) = s.selected.clone() else { return .None }
-    let .Some(i) = s.rows.find_index({ r => r.id == id }) else { return .None }
-    let revision = s.rows[i].revision
-    if s.detail is .Some(d) && d.id == id && d.row.revision > revision { revision = d.row.revision }
-    .Some((id, revision))
+/// The selected Mission, when no action is already under way.
+priv fn begin(mut s: State) -> Option<str> {
+    if s.busy.is_some() { return .None }
+    s.notice = .None
+    s.selected.clone()
+}
+
+/// What a change of the open Mission names: the Mission as its map showed it.
+priv fn target_of(s: State, id: str) -> Option<(cn.client.missions.LifecycleTarget, u64)> {
+    let .Some(d) = s.detail else { return .None }
+    if d.header.root.id != id { return .None }
+    .Some((d.header.lifecycle_target(), d.header.root.revision))
+}
+
+/// The latest known revision.
+priv fn revision_of(s: State, id: str) -> u64 {
+    let revision = if s.rows.find_index({ r => r.id == id }) is .Some(i) { s.rows[i].revision } else { 0 }
+    if s.detail is .Some(d) && d.header.root.id == id && d.header.root.revision > revision { return d.header.root.revision }
+    revision
+}
+
+priv fn stale(s: State, id: str) -> bool {
+    let .Some(d) = s.detail else { return false }
+    d.header.root.id == id && revision_of(s, id) > d.header.root.revision
+}
+
+/// The schedule that stands for a Mission.
+pub fn calendar_of(calendars: [cn.client.missions.CalendarView], id: str) -> Option<u64> {
+    calendars.find_index({ c => c.mission_id == .Some(id.clone()) })
 }
 
 fn refresh(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
@@ -211,7 +228,7 @@ fn refresh(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
 fn load(mut s: State, id: str, mut fx: cn.app.Fx<Msg, Job>) {
     s.detail_read += 1
     s.detail_failed = false
-    fx.run(.Map { read: s.detail_read, id: id.clone() })
+    fx.run(.Map { read: s.detail_read, project: s.project.clone(), id: id.clone() })
 }
 
 pub fn event(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
@@ -230,40 +247,36 @@ pub fn event(mut s: State, _cx: cn.app.Cx, _p: cn.app.Project, e: cn.app.Event, 
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
     match move job {
-        .List { read } => tell(try {
-            let (rows, now) = summaries(b)?
-            .Rows { read, rows, now }
-        } catch {
-            e => .Unreadable { read, why: e }
-        })
-        .Map { read, id } => tell(try { .Loaded { read, detail: detail(b, id)? } } catch { _ => .Missed { read } })
-        .Control { id, action, revision } => tell(.Acted { id: id.clone(), outcome: control(b, id, action, revision) })
-        .Schedule { id, revision, enabled } => tell(.Acted { id: id.clone(), outcome: set_schedule(b, id, revision, enabled) })
+        .List { read } => match try cn.client.missions.summaries(b) {
+            .Ok(page) => {
+                let wall = std.sys.Clock.wall()
+                tell(.Listed {
+                    read, rows: page.rows.clone(), project: page.project_id.clone(), calendars: calendars(b)
+                    now: (wall.ns / 1_000_000).to_u64(), offset: (try std.sys.Clock.zone_offset(wall)).ok() ?? 0
+                })
+            }
+            .Err(why) => tell(.Unreadable { read, why })
+        }
+        .Map { read, project, id } => match try cn.client.missions.map(b, project, id) {
+            .Ok(map) => tell(.Loaded { read, map })
+            .Err(_) => tell(.Missed { read })
+        }
+        .Control { target, action, revision } => tell(.Acted { id: target.mission.clone(), notice: control(b, target, action, revision) })
+        .Recover { target, revision } => tell(.Acted { id: target.mission.clone(), notice: recover(b, target, revision) })
+        .Schedule { mission, id, action } => {
+            let done = (try cn.client.missions.control_calendar(b, id, action, .None)) is .Ok(.Ok(_))
+            tell(.Acted { id: mission, notice: if done { .None } else { .Some("missions.scheduling.uncertain") } })
+        }
         .Remove { id, revision, sessions, stop_asking } => {
             if stop_asking {
                 let r = cn.client.patch("api/storage/config/ui").json(r#"{"settings":{"confirmMissionDelete":false}}"#)
                 let _ = try cn.client.Api.send(b, r)
             }
-            tell(.Removed { id: id.clone(), outcome: remove(b, id, revision, sessions) })
+            tell(.Acted { id: id.clone(), notice: remove(b, id, revision, sessions) })
         }
         .Form { job } => form_work(move job, b, { move m => tell(.Form { msg: m }) })
         .Reader { job } => reader_work(move job, b, { move m => tell(.Read { msg: m }) })
-    }
-}
-
-/// Between two launches, the schedule is paused or resumed with the Mission's own update.
-priv fn set_schedule(b: cn.client.Backend, id: str, revision: u64, enabled: bool) -> Settled needs { cn.client.Api } {
-    let .Ok(objective) = try text(b, id, "objective", .None) else { return .Unconfirmed }
-    let o = std.json.object()
-    o.push("requestId", .Str(request_id(b)))
-    o.push("expectedRevision", std.json.Value.from_u64(revision))
-    o.push("objective", .Str(objective))
-    o.push("scheduleEnabled", .Bool(enabled))
-    match update_mission(b, id, o.finish().encode()) {
-        .Done { .. } => .Done
-        .Refused { key } => if key == "missions.control.mutation.conflict" { .Rejected } else { .Unconfirmed }
-        .Uncertain { .. } => .Unconfirmed
     }
 }

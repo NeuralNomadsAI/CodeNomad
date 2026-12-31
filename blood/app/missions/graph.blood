@@ -30,7 +30,7 @@ pub fn per_row(width: f32) -> u64 {
     n
 }
 
-pub fn arrange(steps: [Step], per_row: u64) -> Graph {
+pub fn arrange(steps: [cn.client.missions.Task], per_row: u64) -> Graph {
     let n = steps.len()
     let g = Graph {}
     if n == 0 { return g }

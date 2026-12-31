@@ -1,0 +1,88 @@
+/// What the panel's work does with `cn.client.missions`, and what each answer leaves to say.
+namespace cn.app.missions
+
+/// The lifecycle of the open Mission.
+@derive(Copy, Eq, Show)
+pub enum Action { Start, Pause, Interrupt, Stop }
+
+/// `Pause` lets the work under way finish, `Interrupt` stops it at once.
+fn control(b: cn.client.Backend, target: cn.client.missions.LifecycleTarget, action: Action, revision: u64) -> Option<str>
+    needs { cn.client.Api, std.sys.Random }
+{
+    let (verb, graceful) = match action {
+        .Start => (cn.client.missions.LifecycleAction.Start, false)
+        .Pause => (cn.client.missions.LifecycleAction.Pause, true)
+        .Interrupt => (cn.client.missions.LifecycleAction.Pause, false)
+        .Stop => (cn.client.missions.LifecycleAction.Stop, false)
+    }
+    let .Ok(request) = try cn.client.missions.LifecycleRequest.new(verb, revision, graceful) else {
+        return .Some("missionsPanel.action.requestUpdateUncertain")
+    }
+    let .Ok(outcome) = try cn.client.missions.control(b, target, request) else {
+        return .Some("missionsPanel.action.requestUpdateUncertain")
+    }
+    said_of_control(outcome)
+}
+
+/// Only a receipt says it was done, and only a revision conflict says it was not.
+pub fn said_of_control(outcome: cn.client.missions.LifecycleOutcome) -> Option<str> {
+    match outcome {
+        .Acknowledged { .. } => .None
+        .Rejected => .Some("missions.control.mutation.conflict")
+        .Unconfirmed => .Some("missionsPanel.action.requestUpdateUncertain")
+    }
+}
+
+fn recover(b: cn.client.Backend, target: cn.client.missions.LifecycleTarget, revision: u64) -> Option<str> needs { cn.client.Api } {
+    match cn.client.missions.recover(b, target, revision) {
+        .Admitted { .. } => .None
+        .Busy => .Some("missions.recovery.error.busy")
+        .UnknownActivity => .Some("missions.recovery.error.unknown")
+        .Conflict => .Some("missions.recovery.error.conflict")
+        .AlreadyMember => .Some("missions.recovery.error.member")
+        .Unconfirmed => .Some("missions.recovery.error.failed")
+    }
+}
+
+pub fn said_of_delete(outcome: cn.client.missions.DeleteOutcome) -> Option<str> {
+    match outcome {
+        .Deleted | .Missing => .None
+        .PendingCleanup | .RetryPending => .Some("missions.cleanup.error.pending")
+        .ControlPending => .Some("missions.cleanup.error.controlPending")
+        .RevisionConflict => .Some("missions.cleanup.error.revisionConflict")
+        .RequestConflict => .Some("missions.cleanup.error.requestConflict")
+        .Forbidden => .Some("missions.cleanup.error.forbidden")
+        .AuthExpired | .Unconfirmed => .Some("missions.cleanup.error.unconfirmed")
+    }
+}
+
+/// A cleanup still pending before the deletion is confirmed is asked again, with the same request.
+fn remove(b: cn.client.Backend, id: str, revision: u64, sessions: bool) -> Option<str> needs { cn.client.Api, std.sys.Random } {
+    let unconfirmed: Option<str> = .Some("missions.cleanup.error.unconfirmed")
+    let .Ok(request_id) = try cn.client.missions.request_id() else { return unconfirmed }
+    let request = cn.client.missions.DeleteRequest { request_id, expected_revision: revision, delete_managed_sessions: sessions }
+    for attempt in 0..2 {
+        let .Ok(outcome) = try cn.client.missions.delete(b, id, request) else { break }
+        if outcome != .RetryPending || attempt == 1 { return said_of_delete(outcome) }
+    }
+    unconfirmed
+}
+
+/// The schedules, or none when the server has no calendar to show.
+fn calendars(b: cn.client.Backend) -> Vec<cn.client.missions.CalendarView> needs { cn.client.Api } {
+    let .Ok(outcome) = try cn.client.missions.calendars(b, .None) else { return [] }
+    match move outcome {
+        .Ok(views) => views
+        _ => []
+    }
+}
+
+/// One whole text of a Mission, a step or a result; `.None` when it could not be read.
+fn read_text(b: cn.client.Backend, id: str, move selector: cn.client.missions.Selector) -> Option<str> needs { cn.client.Api } {
+    let .Ok(outcome) = try cn.client.missions.text(b, id, selector) else { return .None }
+    match move outcome {
+        .Text { text, .. } => .Some(text)
+        .Missing => .Some("")
+        .AuthExpired => .None
+    }
+}
