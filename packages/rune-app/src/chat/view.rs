@@ -166,7 +166,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
         s.composer.height_ratio,
         None,
     );
-    let touch = cx.touch_controls();
+    let touch = super::message_actions::touch_input(s, cx.touch_controls());
     let history = interruption::history(layout)
         .role("region")
         .label(t("settings.voice.conversation.title"));
@@ -228,8 +228,9 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             },
         )
     });
+    let touch = super::message_actions::touch_input(s, cx.touch_controls());
     overlays.extend(super::media::preview(s, cx.is_reduced_motion()));
-    super::message_actions::overlays(s, &mut overlays);
+    super::message_actions::overlays(s, &mut overlays, touch);
     let has_controls =
         !s.shell.header_mounted(s) && crate::settings::transcript_filters::available(s);
     let controls = if has_controls {
@@ -340,7 +341,6 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(restore)
             .child(s.shell.reader(s, cx, layout, compact_preview, || {
                 let empty = session_is_empty(s);
-                let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(
                     s,
                     rune_theme_codenomad::interruption::history(layout)

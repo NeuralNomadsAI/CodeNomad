@@ -243,7 +243,7 @@ fn audit_chat_shell_progress_stays_overwritten_on_completion_and_copies_raw() {
             let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                 panic!("missing shell")
             };
-            super::view(s, "step", tool, true)
+            super::view(s, "step", tool, false)
         },
         (960.0, 720.0),
         Env::new(false, 1.0),
@@ -263,6 +263,7 @@ fn audit_chat_shell_progress_stays_overwritten_on_completion_and_copies_raw() {
     rt.update(|s, _| s.messages[0] = row("completed").into());
     rt.frame(0.02);
     let (x, y) = rt.find("copy-tool-step:3:cmd-output").unwrap();
+    rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
@@ -516,4 +517,49 @@ fn input_json_header_toggles_and_copies_with_wrap_control() {
         rt.find(&format!("toggle-{key}-tool_input_section"))
             .is_some()
     );
+}
+
+#[test]
+fn message_actions_follow_touch_controls_on_the_first_frame() {
+    let mut s = init();
+    s.phase = Phase::Ready;
+    s.messages.push(
+        crate::Message {
+            usage: None,
+            id: "m1".into(),
+            role: "assistant".into(),
+            completed: true,
+            body: "Hello".into(),
+            parts: vec![],
+        }
+        .into(),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| with_locale("en", || crate::view(s, cx)),
+        (960.0, 720.0),
+        Env::new(false, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    assert!(rt.find("copy-message-m1").is_some());
+    assert!(rt.find("message-actions-m1:trigger").is_none());
+
+    rt.set_touch_controls(true);
+    rt.frame(0.02);
+    assert!(
+        rt.find("message-actions-m1:trigger").is_some(),
+        "touch overflow trigger must appear on the first frame after switching to touch"
+    );
+    assert!(rt.find("copy-message-m1").is_none());
+
+    rt.set_touch_controls(false);
+    rt.frame(0.02);
+    assert!(
+        rt.find("copy-message-m1").is_some(),
+        "inline copy action must return on the first frame after switching to pointer"
+    );
+    assert!(rt.find("message-actions-m1:trigger").is_none());
 }

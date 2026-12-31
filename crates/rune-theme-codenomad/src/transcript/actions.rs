@@ -155,7 +155,7 @@ pub fn busy_menu_trigger(
     description: &str,
     touch: bool,
 ) -> crate::action_menu::MenuTrigger {
-    let trigger = if touch {
+    let trigger = if crate::layout::touch_sizes(touch) {
         crate::action_menu::MenuTrigger::toolbar(label, true)
     } else {
         crate::action_menu::MenuTrigger::compact(label)

@@ -81,8 +81,8 @@ pub(super) fn build_message_with_groups(
         } else {
             t("messageItem.speaker.assistant")
         };
+        let touch = message_actions::touch_input(s, touch);
         let reveal_message_actions = touch
-            || message_actions::touch_actions(s)
             || s.transcript_display.messages.has_open_menu(scope_id)
             || s.transcript_display.messages.pruning(&m.id)
             || message_header_focused(s, scope_id);
@@ -90,7 +90,7 @@ pub(super) fn build_message_with_groups(
             is_user,
             speaker,
             timestamp.as_deref(),
-            message_actions::actions_with_id(s, m, scope_id),
+            message_actions::actions_with_id(s, m, scope_id, touch),
             reveal_message_actions,
         )
     };

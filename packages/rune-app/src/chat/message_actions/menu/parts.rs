@@ -12,8 +12,17 @@ use rune_theme_codenomad::{
 };
 use std::rc::Rc;
 
-pub(in crate::chat) fn touch_actions(s: &State) -> bool {
-    s.shell.touch() || cfg!(any(mobile, target_os = "ios"))
+pub(in crate::chat) fn touch_input(s: &State, touch: bool) -> bool {
+    let _ = s;
+    #[cfg(test)]
+    if s.shell.touch_override {
+        return true;
+    }
+    touch || cfg!(any(mobile, target_os = "ios"))
+}
+
+pub(super) fn touch_actions(s: &State) -> bool {
+    touch_input(s, s.shell.touch())
 }
 
 pub(in crate::chat) fn part_menu_open(s: &State, key: &str) -> bool {
@@ -36,7 +45,7 @@ impl<'a> PartActions<'a> {
         Self {
             key,
             overflow: tools::reveal_header_actions_global(s, touch),
-            touch_only: touch || touch_actions(s),
+            touch_only: touch_input(s, touch),
             busy: None,
             single_copy: None,
             buttons: Vec::new(),
