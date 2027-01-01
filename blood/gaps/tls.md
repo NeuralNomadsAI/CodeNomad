@@ -6,3 +6,12 @@
 - `http.BoundServer.run_tls` answers 501 to a protocol upgrade: a listener with WebSockets over HTTPS is written over `cn.ws.Wire`, not over `http`'s.
 - AWS-LC has no archive for `android-x64`: the Android emulator on a PC cannot run `cn.tls`.
 - Certificate revocation is not checked, as in the Rust server.
+
+## From AWS-LC to Blood's own code
+
+Order agreed with Pascal; AWS-LC is the last library to leave.
+
+1. Our C around AWS-LC goes: Blood calls the archives directly.
+2. The fork completes `tls` and `crypto` (TLS 1.2, pinned certificates, issuing, speed) and compares them with AWS-LC: same connections, known attack suites, damaged input, leaks by timing.
+3. Used in isolated trials only, never with real accesses.
+4. Outside specialists review it. Only then does it protect real accesses, and AWS-LC leaves.
