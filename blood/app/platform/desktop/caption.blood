@@ -11,7 +11,7 @@ fn area(r: ui.Rect) -> cn.host.window.Area {
     cn.host.window.Area { x: std.f32.round(r.x).to_i32(), y: std.f32.round(r.y).to_i32(), width: std.f32.round(r.w).to_i32(), height: std.f32.round(r.h).to_i32() }
 }
 
-/// The strip's empty part: its own spacer when narrow, else what follows the new-tab button.
+/// The bar's empty part: its spacer or title, else what follows the new-tab button.
 fn empty(scene: ui.Scene<cn.app.Msg>, bar: ui.Id, rtl: bool) -> Option<ui.Rect> {
     if scene.rect_of(bar.child("gap")) is .Some(gap) { return .Some(gap) }
     let tabs = scene.rect_of(bar.child("tabs")) ?? return .None

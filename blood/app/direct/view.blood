@@ -5,7 +5,7 @@ namespace cn.app.direct
 pub const WINDOW: u64 = 18446744073709551615
 
 /// Where the window draws this area, for the ids of its nodes.
-pub fn root_id() -> ui.Id { ui.key("direct-window").child("direct") }
+pub fn root_id() -> ui.Id { ui.key("window").child("frame").child("direct") }
 pub fn back_id() -> ui.Id { root_id().child("head").child("back") }
 pub fn field_id() -> ui.Id { root_id().child("foot").child("line").child("reply") }
 
@@ -106,12 +106,6 @@ priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 priv fn inbox(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = cx.theme.c
-    head(cx, mut v) { mut v =>
-        let title = v.style(ink(cx, .Button, c.text_primary))
-        v.text_box("title", cx.theme.tr("direct.title"), .Fill, .Hug, title)
-        call_button(s, cx, mut v)
-        sign(cx, "close", .XMark, cx.theme.tr("direct.close"), .Close, mut v)
-    }
     call_strip(s, cx, mut v)
     let waiting: u64 = 0
     for t in s.threads { if t.needs_reply { waiting += 1 } }
@@ -119,6 +113,8 @@ priv fn inbox(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         button(mut v, cx, "all", cx.theme.tr("direct.filter.all"), !s.needs_only, .Filter { needs_only: false })
         let label = if waiting > 0 { cx.theme.fill("direct.filter.needsReplyCount", [("count", "$waiting")]) } else { cx.theme.tr("direct.filter.needsReply").to_owned() }
         button(mut v, cx, "needs", label, s.needs_only, .Filter { needs_only: true })
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        call_button(s, cx, mut v)
     }
     if !s.threads.is_empty() || !s.query.is_empty() {
         v.row("search", ui.Box { gap: 4.0, pad: ui.Insets.xy(8.0, 4.0), align: .Center }) { mut v =>
@@ -206,7 +202,6 @@ priv fn thread(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
         }
         call_button(s, cx, mut v)
         if target_of(s, s.view) is .Some(_) { sign(cx, "conversation", .ArrowUpRight, cx.theme.tr("direct.openConversation"), .Conversation, mut v) }
-        sign(cx, "close", .XMark, cx.theme.tr("direct.close"), .Close, mut v)
     }
     v.key(.Escape, ui.Mods {}, .Back)
     call_strip(s, cx, mut v)

@@ -15,8 +15,11 @@ priv fn direct_dock(a: App, mut v: ui.View<Msg>) {
 
 pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
     if win == cn.app.direct.WINDOW {
-        v.stack("direct-window", ui.Box { h: .Fill, style: v.style(ui.Style { direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } }) }) { mut v =>
-            draw_area(a, 0, .Direct, mut v)
+        v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight } }) }) { mut v =>
+            v.col("frame", ui.Box.fill()) { mut v =>
+                plain_bar(a, win, a.cx.theme.tr("direct.title").to_owned(), mut v)
+                draw_area(a, 0, .Direct, mut v)
+            }
             cn.theme.focus_ring(mut v, a.cx.theme, "focus", a.ring(win))
         }
         return
@@ -38,6 +41,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill, style: base }) { mut v =>
         v.col("frame", ui.Box.fill()) { mut v =>
             if w.settings {
+                plain_bar(a, w.id, a.cx.theme.tr("settings.title").to_owned(), mut v)
                 draw_area(a, 0, .Settings, mut v)
                 direct_dock(a, mut v)
                 return

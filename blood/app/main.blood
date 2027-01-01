@@ -283,16 +283,17 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
                     a.raise = .None
                     slot.sh.set_visible(true)
                 }
-                if cn.app.platform.desktop.own_caption() && a.win_at(slot.id) is .Some(w) && !a.wins[w].settings {
+                if cn.app.platform.desktop.own_caption() && (slot.id == cn.app.direct.WINDOW || a.win_at(slot.id) is .Some(_)) {
                     let window = cn.app.platform.desktop.Windowing.handle(handle)
-                    cn.app.platform.desktop.set_caption(window, slot.session.scene, a.cx.theme.rtl(), !a.wins[w].popups.is_empty())
+                    let covered = a.win_at(slot.id) is .Some(w) && !a.wins[w].popups.is_empty()
+                    cn.app.platform.desktop.set_caption(window, slot.session.scene, a.cx.theme.rtl(), covered)
                     if a.caption is .Some((win, ask)) && win == slot.id {
                         a.caption = .None
                         let _ = cn.host.window.command(window, ask)
                     }
                     let maximized = cn.host.window.is_maximized(window)
-                    if a.wins[w].maximized != maximized {
-                        a.wins[w].maximized = maximized
+                    if a.maximized.contains(slot.id) != maximized {
+                        if maximized { a.maximized.push(slot.id) } else { a.maximized.retain { x => x != slot.id } }
                         slot.session.invalidate()
                     }
                 }

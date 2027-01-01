@@ -242,11 +242,6 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.row("frame", ui.Box.fill()) { mut v =>
         if !narrow {
             v.col("nav", ui.Box { w: .Fixed(NAV_W), h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
-                v.row("head", ui.Box { h: .Fixed(HEADER_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: chrome }) { mut v =>
-                    v.text("title", t.tr("settings.title"), head)
-                    v.describe_heading()
-                }
-                v.rect("under", ui.Box { h: .Fixed(1.0), style: edge })
                 v.scroll("sections", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
                     v.describe_label(t.tr("settings.navigationAriaLabel"))
                     entries(s, t, mut v)

@@ -145,19 +145,30 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
             v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
             if a.cx.link == .Online { cn.theme.icon_button(mut v, t, "remote", t.tr("instanceTabs.remote.title"), .MonitorUp, look, .Remote { win }) }
         }
-        caption_buttons(a, w, mut v)
+        caption_buttons(a, win, mut v)
+    }
+    line(a, "under", mut v)
+}
+
+/// The bar of a window without tabs: its title, then the caption buttons.
+fn plain_bar(a: App, win: u64, title: str, mut v: ui.View<Msg>) {
+    if !cn.app.platform.desktop.own_caption() { return }
+    let c = a.cx.theme.c
+    let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(BAR_PAD, 0.0) })
+    v.row("bar", ui.Box { h: .Fixed(bar_h(a.cx.theme)), align: .Center, gap: 4.0, style: bar }) { mut v =>
+        v.row("gap", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => cn.theme.cut_label(mut v, "title", title, .BodyMedium, c.text_primary) }
+        caption_buttons(a, win, mut v)
     }
     line(a, "under", mut v)
 }
 
 /// Minimize, maximize and close, where the application draws its own caption.
-priv fn caption_buttons(a: App, w: Win, mut v: ui.View<Msg>) {
+priv fn caption_buttons(a: App, win: u64, mut v: ui.View<Msg>) {
     if !cn.app.platform.desktop.own_caption() { return }
     let t: view cn.theme.Theme = a.cx.theme
     let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
-    let win = w.id
     cn.theme.icon_button(mut v, t, "minimize", t.tr("window.controls.minimize").to_owned(), .Minus, look, .Caption { win, ask: .Minimize })
-    cn.theme.icon_button(mut v, t, "maximize", t.tr("window.controls.maximize").to_owned(), if w.maximized { .Copy } else { .Square }, look, .Caption { win, ask: .Maximize })
+    cn.theme.icon_button(mut v, t, "maximize", t.tr("window.controls.maximize").to_owned(), if a.maximized.contains(win) { .Copy } else { .Square }, look, .Caption { win, ask: .Maximize })
     cn.theme.icon_button(mut v, t, "close", t.tr("window.controls.close").to_owned(), .XMark, look, .Caption { win, ask: .Close })
 }
 

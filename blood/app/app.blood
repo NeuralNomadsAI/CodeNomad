@@ -19,8 +19,6 @@ pub struct Win {
     pub float: Option<(u64, str)> = .None
     /// The Settings window: it shows that area alone.
     pub settings: bool = false
-    /// The system window is maximized: its caption button restores it.
-    pub maximized: bool = false
     /// Where it stands, and the size to open it with.
     pub stands: Option<cn.webview.Standing> = .None
     pub size: Option<ui.Size> = .None
@@ -85,6 +83,8 @@ pub struct App {
     pub raise: Option<u64> = .None
     /// An update to run once the windows are closed.
     pub install: Option<cn.updater.Prepared> = .None
+    /// The windows the system shows maximized: their caption button restores them.
+    pub maximized: Vec<u64> = []
     /// What a caption button of a window asks, for the loop to do.
     pub caption: Option<(u64, cn.host.window.Command)> = .None
     /// The saved servers this window is connected to, besides its own (`Cx.backend`, `Cx.link`).
