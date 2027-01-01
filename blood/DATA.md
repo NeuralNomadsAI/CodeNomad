@@ -12,6 +12,9 @@ file both may open.
 - A server of either version holds `server.lock` only when a desktop application started it (`--desktop-daemon`). Two
   servers started by hand on one `<data>` are not refused by either version.
 
+`tools/compat.ps1` proves it on throwaway data: a Rust server fills a folder, the Blood server reads and changes it, the Rust
+one reads it again, both run together, and the Blood one is killed while it writes. Run it after changing a file both open.
+
 ## Server: settings
 
 | Where | Form, written by | Blood | Lost or changed | Both at once |
