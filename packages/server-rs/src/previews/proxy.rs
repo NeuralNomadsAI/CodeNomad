@@ -98,6 +98,8 @@ fn request_headers(req: &Request, url: &Url, websocket: bool) -> HeaderMap {
         "x-forwarded-proto",
         "x-real-ip",
         "referer",
+        // Describes the sandboxed frame; it would contradict the target's own Origin set below.
+        "sec-fetch-site",
         "content-length",
     ] {
         headers.remove(k);
@@ -215,6 +217,20 @@ fn navigation_redirects_stay_under_the_issued_preview_capability() {
     for location in ["http://backend.test/elsewhere", "//backend.test/previews/other/"] {
         assert!(!response(location).contains_key(header::LOCATION));
     }
+}
+#[cfg(test)]
+#[test]
+fn a_site_receives_its_page_requests_as_its_own() {
+    let request = Request::builder()
+        .header(header::ORIGIN, "null")
+        .header("sec-fetch-site", "cross-site")
+        .header("sec-fetch-mode", "cors")
+        .body(Body::empty())
+        .unwrap();
+    let headers = request_headers(&request, &Url::parse("http://127.0.0.1:4000/api").unwrap(), false);
+    assert_eq!(headers[header::ORIGIN], "http://127.0.0.1:4000");
+    assert!(!headers.contains_key("sec-fetch-site"));
+    assert_eq!(headers["sec-fetch-mode"], "cors");
 }
 fn loopback_host(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');
