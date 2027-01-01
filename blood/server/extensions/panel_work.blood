@@ -1,0 +1,264 @@
+/// `workItems.*`, `worktrees.list` and `worktrees.prepare`, and the confirmed placement of a conversation on a work
+/// item's branch.
+namespace cn.server.extensions
+
+/// What the user is asked to confirm, and what must still hold when they do.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+pub struct Plan {
+    pub location: str
+    pub source_head: str
+    pub branch_revision: Option<str> = .None
+    pub branch: str
+    pub worktree: Option<str> = .None
+}
+
+priv fn optional(value: Option<str>) -> std.json.Value {
+    match value { .Some(text) => std.json.Value.Str(text.clone()), .None => std.json.Value.Null }
+}
+
+pub fn Plan.value(p: Plan) -> std.json.Value {
+    let out = std.json.object()
+    out.push("location", std.json.Value.Str(p.location.clone()))
+    out.push("sourceHead", std.json.Value.Str(p.source_head.clone()))
+    out.push("branchRevision", optional(p.branch_revision))
+    out.push("branch", std.json.Value.Str(p.branch.clone()))
+    out.push("worktree", optional(p.worktree))
+    out.finish()
+}
+
+/// The checkouts of the workspace's repository.
+priv fn checkouts(app: cn.server.App, h: Here) -> cn.server.worktrees.Catalogue
+    needs { cn.server.Machine, cn.server.worktrees.Native } fails { cn.server.fs_util.Refusal } {
+    match app.worktrees.read(app.git, app.launch.root, h.id, h.opened)? {
+        .Git(catalogue) => catalogue,
+        _ => fail cn.server.git_exec.bad("Workspace is not a Git repository"),
+    }
+}
+
+/// The checkout on `branch` at `revision`.
+priv fn destination(c: cn.server.worktrees.Catalogue, branch: str, revision: Option<str>) -> Option<str> {
+    for tree in c.trees { if tree.branch == .Some(branch.clone()) && tree.head == revision { return .Some(tree.slug.clone()) } }
+    .None
+}
+
+/// The git state a work item's placement starts from, for the conversation recorded at `location`.
+pub fn plan(app: cn.server.App, h: Here, location: str, target: Target) -> Plan
+    needs { cn.server.Machine, cn.server.worktrees.Native } fails { cn.server.fs_util.Refusal } {
+    let inventory = checkouts(app, h)?
+    let .Some(at) = inventory.owner(location) else {
+        fail cn.server.git_exec.conflict("The displayed conversation is outside the workspace")
+    }
+    let source = inventory.trees[at].clone()
+    let .Some(source_head) = source.head else { fail cn.server.git_exec.conflict("The source worktree has no commit") }
+    let branch = branch_of(target.kind, target.number)
+    let branch_revision = branch_revision(app.git, source.layout.root, target, app.launch.env)?
+    let worktree = destination(inventory, branch, branch_revision)
+    Plan { location: location.clone(), source_head: source_head.clone(), branch_revision, branch, worktree }
+}
+
+priv fn enter_fence(app: cn.server.App, directory: str) -> cn.server.worktrees.Entered fails { cn.server.fs_util.Refusal } {
+    let keys: Vec<str> = [cn.server.worktrees.worktree_identity(directory)]
+    let entered = app.open.state.with({ mut tabs => tabs.fence.enter(keys.clone()) })
+    match move entered {
+        .Ok(held) => held,
+        .Err(_) => fail cn.server.git_exec.conflict("The source worktree is being removed"),
+    }
+}
+
+priv fn leave_fence(app: cn.server.App, move held: cn.server.worktrees.Entered) {
+    app.open.state.with({ mut tabs => tabs.fence.leave(move held) })
+}
+
+/// The branches of `checkout` linked to a work item, and where each is checked out.
+priv fn branch_list(app: cn.server.App, h: Here, checkout: str) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native } fails { cn.server.fs_util.Refusal } {
+    let (repository, links) = linked_branches(app.git, checkout, app.launch.env)?
+    let inventory: Option<cn.server.worktrees.Catalogue> = if links.is_empty() { .None } else { .Some(checkouts(app, h)?) }
+    let rows: Vec<std.json.Value> = []
+    for link in links {
+        let branch = branch_of(link.kind, link.number)
+        let row = std.json.object()
+        row.push("kind", std.json.Value.Str(link.kind.wire()))
+        row.push("number", std.json.Value.from_u64(link.number))
+        row.push("branch", std.json.Value.Str(branch.clone()))
+        if inventory is .Some(found) {
+            let held = false
+            let current = false
+            for tree in found.trees {
+                if !held && tree.branch == .Some(branch.clone()) {
+                    held = true
+                    current = tree.layout.root == checkout
+                }
+            }
+            row.push("worktree", std.json.Value.Bool(held))
+            row.push("current", std.json.Value.Bool(current))
+        }
+        rows.push(row.finish())
+    }
+    let out = std.json.object()
+    out.push("repository", std.json.Value.Str(repository.clone()))
+    out.push("links", std.json.Value.List { items: move rows.items })
+    out.finish()
+}
+
+priv fn status_of(status: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("status", std.json.Value.Str(status.clone()))
+    out.finish()
+}
+
+/// The folder a work-item call is about: the displayed conversation's, else the workspace's.
+priv fn work_folder(h: Here, session: Option<str>) -> str needs { Panel } fails { Refusal } {
+    let .Some(id) = session else { return h.opened.path.clone() }
+    let record = record_of(id)?
+    let folder: Option<Option<str>> = try cn.server.opencode_wire.folder(record)
+    match folder {
+        .Some(.Some(directory)) => directory.clone(),
+        .Some(.None) => fail Refusal.Forbidden,
+        .None => fail Refusal.Unavailable,
+    }
+}
+
+priv fn work_answer(app: cn.server.App, h: Here, call: Call, owned: cn.server.worktrees.Owned) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    match call.method {
+        "workItems.list" => {
+            let asked = ItemQuery.read(call.input) ?? fail Refusal.Invalid
+            list_items(app.git, owned.directory, asked, app.launch.env)
+        }
+        "workItems.open" => {
+            let target = Target.read(call.input) ?? fail Refusal.Invalid
+            open_item(app.git, owned.directory, target, app.launch.env)
+        }
+        "worktrees.list" => branch_list(app, h, owned.checkout) catch { _ => fail Refusal.Unavailable },
+        _ => {
+            let .Some(session) = call.session_id else { return status_of("no-session") }
+            let target = Target.read(call.input) ?? fail Refusal.Invalid
+            let location = directory_of(record_of(session)?)?
+            let made: Result<Plan, cn.server.fs_util.Refusal> = try plan(app, h, location, target)
+            match made {
+                .Ok(found) => {
+                    let out = std.json.object()
+                    out.push("status", std.json.Value.Str("confirm"))
+                    out.push("plan", found.value())
+                    out.push("target", target.value())
+                    out.finish()
+                }
+                .Err(e) => if e.status == 409 { status_of("conflict") } else { fail Refusal.Unavailable },
+            }
+        }
+    }
+}
+
+priv fn work_call(app: cn.server.App, h: Here, call: Call) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    still(app, h)?
+    let location = work_folder(h, call.session_id.clone())?
+    let owned = owned_by(app, h, location)?
+    let held = enter_fence(app, owned.checkout) catch { _ => fail Refusal.Conflict }
+    let answered: Result<std.json.Value, Refusal> = try work_answer(app, h, call, owned)
+    leave_fence(app, move held)
+    let answer = answered?
+    let latest = owned_by(app, h, location)?
+    if work_folder(h, call.session_id.clone())? != location || latest.directory != owned.directory
+        || latest.checkout != owned.checkout {
+        fail Refusal.Conflict
+    }
+    still(app, h)?
+    answer
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true, rename_all: "camelCase")
+pub struct Confirmed {
+    pub instance_id: str
+    pub digest: str
+    pub session_id: str
+    pub target: std.json.Value
+    pub plan: Plan
+}
+
+/// The confirmation's own checks: the caller, the connection and the package's grant still stand.
+priv fn admit_confirm(app: cn.server.App, data: str, id: str, digest: str, h: Here, live: () -> bool)
+    needs { std.sys.Fs, Panel } fails { cn.server.fs_util.Refusal } {
+    if !live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    let current: Result<(), Refusal> = try still(app, h)
+    if current is .Err(_) { fail cn.server.git_exec.conflict("The workspace connection changed") }
+    let granted_now = try granted(data, id, digest)
+    let held = match granted_now { .Ok(record) => record.manifest.holds("repository.worktrees.write"), .Err(_) => false }
+    if !held { fail cn.server.fs_util.refusal(403, "Panel worktree grant changed") }
+}
+
+/// Asked before each change: the confirmation still stands, the conversation and the source checkout have not moved.
+priv fn admit_apply(app: cn.server.App, data: str, id: str, confirmed: Confirmed, h: Here, checkout: str, live: () -> bool)
+    needs { cn.server.Machine, Panel } fails { cn.server.fs_util.Refusal } {
+    admit_confirm(app, data, id, confirmed.digest, h, live)?
+    let now: Result<str, Refusal> = try { directory_of(record_of(confirmed.session_id)?)? }
+    let moved = match now { .Ok(folder) => folder != confirmed.plan.location, .Err(_) => true }
+    if moved { fail cn.server.git_exec.conflict("The displayed conversation moved") }
+    let head = cn.server.git_exec.run(app.git, checkout, ["rev-parse", "--verify", "HEAD^{commit}"], 1024)?.ok()?.text()
+    if head.trim() != confirmed.plan.source_head { fail cn.server.git_exec.conflict("The source checkout changed") }
+    admit_confirm(app, data, id, confirmed.digest, h, live)?
+}
+
+/// Makes the branch and its worktree as `plan` announced them, and moves the conversation there.
+priv fn apply(app: cn.server.App, h: Here, data: str, id: str, confirmed: Confirmed, target: Target, live: () -> bool) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, cn.server.worktrees.Family, Panel }
+    fails { cn.server.fs_util.Refusal } {
+    let expected = confirmed.plan.clone()
+    let session = confirmed.session_id.clone()
+    admit_confirm(app, data, id, confirmed.digest, h, live)?
+    let recorded: Result<str, Refusal> = try { directory_of(record_of(session)?)? }
+    let .Ok(location) = move recorded else { fail cn.server.git_exec.bad("OpenCode is unavailable") }
+    if plan(app, h, location, target)? != expected { fail cn.server.git_exec.conflict("The work item or its worktree changed") }
+    let inventory = checkouts(app, h)?
+    let .Some(at) = inventory.owner(expected.location) else { fail cn.server.git_exec.conflict("The source checkout changed") }
+    let source = inventory.trees[at].clone()
+    if expected.worktree == .Some(source.slug.clone()) { return status_of("current") }
+    let checkout = source.layout.root.clone()
+    // The source's fence is released before the worktree is made and the conversation placed: removal locks the
+    // repository first, then drains that fence.
+    let held = enter_fence(app, checkout)?
+    let made: Result<str, cn.server.fs_util.Refusal> = try {
+        let revision = ensure_branch(app.git, checkout, target, app.launch.env,
+            { => try admit_apply(app, data, id, confirmed, h, checkout, live) })?
+        admit_apply(app, data, id, confirmed, h, checkout, live)?
+        revision
+    }
+    leave_fence(app, move held)
+    let revision = made?
+    let slug = match expected.worktree {
+        .Some(tree) => tree.clone(),
+        .None => match destination(checkouts(app, h)?, expected.branch, .Some(revision.clone())) {
+            .Some(tree) => tree.clone(),
+            .None => cn.server.worktrees.create(app, h.id, cn.server.worktrees.Creation {
+                branch: expected.branch.clone(), from_slug: .Some(source.slug.clone()), expected_revision: .Some(revision.clone()),
+            })?.slug.clone(),
+        },
+    }
+    let held = enter_fence(app, checkout)?
+    let verified: Result<(), cn.server.fs_util.Refusal> = try admit_apply(app, data, id, confirmed, h, checkout, live)
+    leave_fence(app, move held)
+    verified?
+    let _ = cn.server.worktrees.place(app, h.id, session, slug, .Some(cn.server.worktrees.Expected {
+        branch: expected.branch.clone(), revision, from: expected.location.clone(),
+    }), live)?
+    status_of("opened")
+}
+
+/// `POST /api/panel-scripts/{id}/worktree`: the confirmation of a `worktrees.prepare`.
+pub fn confirm_worktree(app: cn.server.App, data: str, id: str, confirmed: Confirmed, live: () -> bool) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, cn.server.worktrees.Family, Panel } fails { Refusal } {
+    let target = Target.read(confirmed.target) ?? fail Refusal.Invalid
+    if !cn.server.opencode_wire.valid_id(confirmed.session_id) { fail Refusal.Invalid }
+    let granted_now = try granted(data, id, confirmed.digest)
+    let held = match granted_now { .Ok(record) => record.manifest.holds("repository.worktrees.write"), .Err(_) => false }
+    if !held { fail Refusal.Disabled }
+    let h = here(app, confirmed.instance_id)?
+    let applied: Result<std.json.Value, cn.server.fs_util.Refusal> = try apply(app, h, data, id, confirmed, target, live)
+    match move applied {
+        .Ok(answer) => answer,
+        .Err(e) => if e.status == 409 { status_of("conflict") } else { fail Refusal.Unavailable },
+    }
+}

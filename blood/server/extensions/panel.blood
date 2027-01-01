@@ -1,0 +1,271 @@
+/// The panel calls that read the connected OpenCode or the workspace's folders: notes, plugin data and actions, and the
+/// integration viewport. Work items are in `panel_work`.
+namespace cn.server.extensions
+
+const PANEL_NS: u64 = 19_000_000_000
+const VIEWPORT_BYTES: u64 = 16 * 1024 * 1024
+const SESSION_RECORDS: u64 = 2_097_152
+
+/// The one OpenCode a call asks.
+pub service Panel {
+    /// The session's record; `.Err(true)` when OpenCode knows no such session.
+    fn record(session: str) -> Result<str, bool>;
+    /// `POST /api/rpc/{route}` in `directory`: status and body, `.None` without an answer.
+    fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)>;
+    /// Still the connection in use.
+    fn current() -> bool;
+}
+
+pub layer Connected(app: cn.server.App, link: cn.server.opencode.Link, deadline: u64): Panel
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn record(session: str) -> Result<str, bool> {
+        let found = try link.e.record(session, cn.server.opencode_wire.Budget.until(deadline))
+        match found {
+            .Ok(record) => .Ok(record.clone()),
+            .Err(e) => .Err(e is .Missing),
+        }
+    }
+    fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)> {
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .None }
+        let path = "/api/rpc/$route?location%5Bdirectory%5D="
+        std.enc.push_percent(mut path, directory, .Component)
+        let call = cn.server.opencode_wire.json_call(.Post, path, body)
+        match try link.e.fetch((move call).within((deadline - now) / 1_000_000 + 1), max) {
+            .Ok(reply) => .Some((reply.status.to_u64(), reply.body.clone())),
+            .Err(x) => { app.opencode.failed(link, x.why); .None }
+        }
+    }
+    fn current() -> bool { app.opencode.is_current(link.id) }
+}
+
+/// The workspace a call speaks for, as it was when the call arrived.
+struct Here { id: str, opened: cn.server.worktrees.Opened }
+
+priv fn here(app: cn.server.App, instance: str) -> Here fails { Refusal } {
+    let opened = cn.server.worktrees.workspace_folder(app, instance) catch { _ => fail Refusal.Missing }
+    Here { id: instance.clone(), opened }
+}
+
+/// The workspace folder as OpenCode names it.
+priv fn Here.service(h: Here) -> str { if h.opened.service.is_empty() { h.opened.path.clone() } else { h.opened.service.clone() } }
+
+/// The OpenCode asked and the workspace are still the ones the call started with.
+priv fn still(app: cn.server.App, h: Here) needs { Panel } fails { Refusal } {
+    let now = here(app, h.id)?
+    if !Panel.current() || now.opened.path != h.opened.path || now.opened.service != h.opened.service { fail Refusal.Unavailable }
+}
+
+priv fn directory_of(record: str) -> str fails { Refusal } {
+    cn.server.opencode_wire.json.text_at(record, ["location", "directory"]) ?? fail Refusal.Unavailable
+}
+
+priv fn record_of(session: str) -> str needs { Panel } fails { Refusal } {
+    match Panel.record(session.clone()) { .Ok(record) => record.clone(), .Err(_) => fail Refusal.Unavailable }
+}
+
+/// The workspace's checkout holding `directory`.
+priv fn owned_by(app: cn.server.App, h: Here, directory: str) -> cn.server.worktrees.Owned
+    needs { cn.server.Machine, cn.server.worktrees.Native } fails { Refusal } {
+    let found = cn.server.worktrees.resolve(app, h.id, directory, true) catch { _ => fail Refusal.Unavailable }
+    found ?? fail Refusal.Forbidden
+}
+
+/// The folder of a displayed conversation, which the workspace owns.
+priv fn session_folder_of(app: cn.server.App, h: Here, session: str) -> str
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let directory = directory_of(record_of(session)?)?
+    let _ = owned_by(app, h, directory)?
+    directory
+}
+
+/// A call of the enabled package `id` which `record` describes, past `preferences.*` and global plugin data. `remote`: it
+/// came over HTTPS.
+pub fn panel_call(app: cn.server.App, data: str, id: str, record: Script, call: Call, remote: bool) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let h = here(app, call.instance_id)?
+    let answer = match call.method {
+        "workItems.list" | "workItems.open" | "worktrees.list" | "worktrees.prepare" => work_call(app, h, call)?,
+        "plugin.getData" => session_data(app, h, record, call)?,
+        "plugin.action" => action_call(app, data, h, id, record, call)?,
+        "viewport.state" | "viewport.frame" | "viewport.input" => viewport_call(app, data, h, id, call, remote)?,
+        "notes.get" | "notes.set" | "notes.list" | "notes.delete" | "notes.open" => notes_call(app, data, h, id, call)?,
+        // Images and their conversation need the history of the sessions area.
+        _ => fail Refusal.Unavailable,
+    }
+    // A package disabled, replaced or removed meanwhile gets nothing.
+    let _ = call_grant(data, id, call)?
+    answer
+}
+
+priv fn session_data(app: cn.server.App, h: Here, record: Script, call: Call) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let .Some(scope) = requested_scope(call)? else { return snapshot_answer(Scope.Session { id: "" }, .None) }
+    if scope is .Session { id } { let _ = session_folder_of(app, h, id)? }
+    let plugin = record.effective_plugin_id()
+    app.extensions.snapshots.with({ mut store => store.read(plugin, scope) })
+}
+
+priv fn action_call(app: cn.server.App, data: str, h: Here, id: str, record: Script, call: Call) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let action = plugin_action(id, record, call)?
+    let directory = match call.session_id {
+        .Some(session) => session_folder_of(app, h, session)?,
+        .None => h.service(),
+    }
+    let _ = call_grant(data, id, call)?
+    let body = std.json.object()
+    body.push("input", action.input.clone())
+    let .Some((status, bytes)) = Panel.rpc(action.route.clone(), directory, body.finish().encode(), ACTION_RESPONSE_BYTES + 1) else {
+        fail Refusal.Unavailable
+    }
+    if status >= 200 && status < 300 { action_answer(.Some(bytes.view_of()))? } else { action_answer(.None)? }
+}
+
+priv fn unavailable_view() -> std.json.Value {
+    let out = std.json.object()
+    out.push("status", std.json.Value.Str("unavailable"))
+    out.finish()
+}
+
+priv fn viewport_call(app: cn.server.App, data: str, h: Here, id: str, call: Call, remote: bool) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let .Some(session) = call.session_id else { return unavailable_view() }
+    let named: str = match call.input.get_view("integration") { .Some(v) => v.as_str() ?? "", .None => "" }
+    if !valid_integration_id(named) { fail Refusal.Invalid }
+    let method = match call.method {
+        "viewport.state" => "viewportState",
+        "viewport.frame" => "viewportFrame",
+        _ => "viewportInput",
+    }
+    let payload = std.json.object()
+    if call.input is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != "sessionID" { payload.push(keys[i].clone(), values[i].clone()) } }
+    }
+    payload.push("sessionID", std.json.Value.Str(session.clone()))
+    let body = std.json.object()
+    body.push("input", payload.finish())
+    let directory = session_folder_of(app, h, session)?
+    let _ = call_grant(data, id, call)?
+    let .Some((status, bytes)) = Panel.rpc("neuralnomads.$named/$method", directory, body.finish().encode(), VIEWPORT_BYTES) else {
+        fail Refusal.Unavailable
+    }
+    if status < 200 || status >= 300 { return unavailable_view() }
+    let parsed = std.json.Value.parse_bytes(bytes.view_of()) catch { _ => fail Refusal.Unavailable }
+    let output: std.json.Value = match parsed.get_view("output") { .Some(o) => o.to_owned(), .None => parsed.clone() }
+    if remote { strip_host_loopback_endpoints(output) } else { output }
+}
+
+/// The agent-memory identity of `directory`, which files the notes of a project.
+priv fn project_of(app: cn.server.App, directory: str) -> str needs { cn.server.Machine } fails { Refusal } {
+    let environment: Vec<str> = ["${pair.0}=${pair.1}" for pair in app.launch.env]
+    cn.server.memory.project_identity(environment, directory) catch { _ => fail Refusal.Unavailable }
+}
+
+/// Whether the conversation `session` still is one of the project `project`.
+priv fn of_project(app: cn.server.App, h: Here, session: str, project: str) -> bool
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } {
+    let found = try {
+        let directory = directory_of(record_of(session)?)?
+        project_of(app, owned_by(app, h, directory)?.directory)?
+    }
+    match found { .Ok(at) => at == project, .Err(_) => false }
+}
+
+priv fn input_text(call: Call, name: str) -> str fails { Refusal } {
+    let .Some(value) = call.input.get_view(name) else { fail Refusal.Invalid }
+    let text = value.as_str() ?? fail Refusal.Invalid
+    text.clone()
+}
+
+priv fn input_revision(call: Call) -> u64 fails { Refusal } {
+    let .Some(value) = call.input.get_view("revision") else { fail Refusal.Invalid }
+    value.to_owned().as_u64() ?? fail Refusal.Invalid
+}
+
+priv fn notes_changed(app: cn.server.App, id: str) needs { cn.server.Machine } {
+    let value = std.json.object()
+    value.push("id", std.json.Value.Str(id.clone()))
+    changed(app, "panelScriptNotes", value.finish())
+}
+
+priv fn notes_status(status: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("status", std.json.Value.Str(status.clone()))
+    out.finish()
+}
+
+/// `notes.*`, for the displayed conversation, else the workspace's folder for `list` and `open`.
+priv fn notes_call(app: cn.server.App, data: str, h: Here, id: str, call: Call) -> std.json.Value
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } fails { Refusal } {
+    let displayed: Option<str> = match call.session_id { .Some(session) => .Some(record_of(session)?), .None => .None }
+    let directory = match displayed { .Some(record) => directory_of(record)?, .None => h.service() }
+    let project = project_of(app, owned_by(app, h, directory)?.directory)?
+    still(app, h)?
+    match call.method {
+        "notes.get" => get_note(data, id, project, call.session_id.clone())?,
+        "notes.set" => {
+            // Debounced drafts may finish after the panel follows another conversation.
+            let target = match call.input.get_view("sessionID") {
+                .Some(value) => {
+                    let text = value.as_str() ?? fail Refusal.Invalid
+                    text.clone()
+                }
+                .None => match call.session_id { .Some(session) => session.clone(), .None => return notes_status("no-session") },
+            }
+            let record = match displayed {
+                .Some(record) => if call.session_id == .Some(target.clone()) { record.clone() } else { "" },
+                .None => "",
+            }
+            if record.is_empty() {
+                record = record_of(target)?
+                let owned = owned_by(app, h, directory_of(record)?)?
+                if project_of(app, owned.directory)? != project { fail Refusal.Forbidden }
+            }
+            let text = input_text(call, "text")?
+            let revision = input_revision(call)?
+            still(app, h)?
+            let title = cn.server.opencode_wire.json.str_or(record, ["title"], "")
+            let (answer, saved) = set_note(data, id, call.digest, project, target, title, text, revision, now_ms())?
+            if saved { notes_changed(app, id) }
+            answer.clone()
+        }
+        "notes.list" => {
+            let cursor: Option<str> = match call.input.as_str() { .Some(c) => .Some(c.clone()), .None => .None }
+            let page = list_notes(data, id, project, cursor)?
+            let rows: Vec<std.json.Value> = []
+            for note in page.notes {
+                // A conversation that no longer exists leaves its note an orphan. One read at a time: a page is 50.
+                let orphan = match Panel.record(note.session_id.clone()) { .Ok(_) => false, .Err(missing) => missing }
+                let row = std.json.object()
+                row.push("sessionID", std.json.Value.Str(note.session_id.clone()))
+                row.push("title", std.json.Value.Str(note.title.clone()))
+                row.push("text", std.json.Value.Str(note.text.clone()))
+                row.push("revision", std.json.Value.from_u64(note.revision))
+                row.push("updated", std.json.Value.from_u64(note.updated))
+                row.push("orphan", std.json.Value.Bool(orphan))
+                rows.push(row.finish())
+            }
+            let out = std.json.object()
+            out.push("notes", std.json.Value.List { items: move rows.items })
+            out.push("cursor", match page.cursor { .Some(c) => std.json.Value.Str(c.clone()), .None => std.json.Value.Null })
+            out.finish()
+        }
+        "notes.delete" => {
+            let session = input_text(call, "sessionID")?
+            let revision = input_revision(call)?
+            let (answer, deleted) = delete_note(data, id, call.digest, project, session, revision)?
+            if deleted { notes_changed(app, id) }
+            answer.clone()
+        }
+        _ => {
+            // A conversation with a note here, still in this project: never another project's.
+            let session = call.input.as_str() ?? fail Refusal.Invalid
+            let opened = has_note(data, id, project, session)? && of_project(app, h, session, project)
+            let out = std.json.object()
+            out.push("opened", std.json.Value.Bool(opened))
+            if opened { out.push("sessionID", std.json.Value.Str(session.clone())) }
+            out.finish()
+        }
+    }
+}

@@ -87,6 +87,7 @@ test "a running panel script keeps preferences and reads the data pushed for its
         assert pushed.status == 200 && pushed.body.contains("\"stored\":true")
         assert ask(app, digest, "plugin.getData", ",\"input\":{\"scope\":\"global\"}").body.contains("\"data\":{\"n\":2}")
         // Not granted to this package; then granted but in need of OpenCode, which is not reached yet.
+        app.opencode.stop()
         assert ask(app, digest, "images.list", "").status == 403
         assert ask(app, digest, "plugin.getData", ",\"sessionID\":\"ses_1\"").status == 503
     }

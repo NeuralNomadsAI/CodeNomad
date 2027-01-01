@@ -4,6 +4,7 @@ namespace cn.server.extensions
 const REQUEST_LIMIT: u64 = (ZIP_LIMIT + 2) / 3 * 4 + 4096
 const CHANGE_LIMIT: u64 = 8192
 const DEV_REQUEST_LIMIT: u64 = 4096
+const CONFIRM_LIMIT: u64 = 16 * 1024
 
 /// What the area holds: archives are decompressed two at a time (a further one is answered as unavailable), and the
 /// plugins' latest snapshots stay in memory.
@@ -186,9 +187,20 @@ priv fn dispatch(app: cn.server.App, mut ex: cn.server.Ex) -> Option<std.json.Va
     }
     if ex.on(.Post, "/api/panel-scripts/:id/call") {
         let id = ex.params[0].clone()
-        let answered = call_answer(app, data, id, body(mut ex, NOTE_REQUEST_BYTES)?)?
+        let remote = ex.channel is .Some(_)
+        let answered = call_answer(app, data, id, body(mut ex, NOTE_REQUEST_BYTES)?, remote)?
         if !ex.live() { fail Refusal.Disabled }
         return .Some(answered)
+    }
+    if ex.on(.Post, "/api/panel-scripts/:id/worktree") {
+        let id = ex.params[0].clone()
+        let confirmed = std.json.decode_bytes<Confirmed>(body(mut ex, CONFIRM_LIMIT)?.view_of()) catch { _ => fail Refusal.Invalid }
+        let deadline = std.sys.Clock.now() + PANEL_NS
+        let link = app.opencode.acquire(deadline) catch { _ => fail Refusal.Unavailable }
+        // No live session moves yet: the worktrees area has not published its `Family`.
+        provide { cn.server.worktrees.NoNative, cn.server.worktrees.NoFamily, Connected(app, link, deadline) } {
+            return .Some(confirm_worktree(app, data, id, confirmed, { => ex.live() })?)
+        }
     }
     if ex.on(.Put, "/api/panel-scripts/:id/data") {
         let id = ex.params[0].clone()
@@ -299,10 +311,9 @@ priv fn script_job(app: cn.server.App, archive: str) -> Script needs { cn.server
 
 priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
 
-/// One call of a running package. Only preferences and global plugin data need no OpenCode; the other methods are
-/// answered as unavailable (`blood/gaps/extensions.md`).
-priv fn call_answer(app: cn.server.App, data: str, id: str, bytes: std.bytes.Bytes) -> std.json.Value
-    needs { std.sys.Fs, std.sys.Clock } fails { Refusal } {
+/// One call of a running package. Preferences and global plugin data need no OpenCode.
+priv fn call_answer(app: cn.server.App, data: str, id: str, bytes: std.bytes.Bytes, remote: bool) -> std.json.Value
+    needs { cn.server.Machine } fails { Refusal } {
     let call = read_call(bytes.view_of())?
     let record = call_grant(data, id, call)?
     if call.method == "preferences.get" { return preferences_of(record) }
@@ -313,5 +324,7 @@ priv fn call_answer(app: cn.server.App, data: str, id: str, bytes: std.bytes.Byt
         let plugin = record.effective_plugin_id()
         return app.extensions.snapshots.with({ mut store => store.read(plugin, Scope.Global) })
     }
-    fail Refusal.Unavailable
+    let deadline = std.sys.Clock.now() + PANEL_NS
+    let link = app.opencode.acquire(deadline) catch { _ => fail Refusal.Unavailable }
+    provide { cn.server.worktrees.NoNative, Connected(app, link, deadline) } { panel_call(app, data, id, record, call, remote)? }
 }

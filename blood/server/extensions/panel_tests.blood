@@ -1,0 +1,142 @@
+/// The calls behind the connected OpenCode, over a real workspace folder and a stand-in for OpenCode.
+namespace cn.server.extensions
+
+const NOTES_META: str = "{\"id\":\"audit.panel\",\"name\":\"Panel\",\"version\":\"1.0.0\",\"author\":\"Example\",\"license\":\"MIT\",\"repository\":\"https://github.com/NeuralNomadsAI/CodeNomad\",\"apiVersion\":1,\"permissions\":[\"session.context\",\"panel.notes\",\"integration.viewport\",\"repository.workItems.read\",\"repository.worktrees.read\",\"repository.worktrees.write\"]}"
+
+/// Sessions live in `folder`; `ses_out` lives in `outside`.
+priv layer Fixed(folder: str, outside: str): Panel {
+    fn record(session: str) -> Result<str, bool> {
+        if session == "ses_gone" { return .Err(true) }
+        let at = if session == "ses_out" { outside.clone() } else { folder.clone() }
+        .Ok("{\"id\":\"$session\",\"title\":\"Plan\",\"location\":{\"directory\":${std.json.Value.Str(at).encode()}}}")
+    }
+    fn rpc(route: str, directory: str, body: str, max: u64) -> Option<(u64, Vec<u8>)> {
+        .Some((200u64, std.bytes.of_str("{\"output\":{\"route\":\"$route\",\"direct_stream\":1,\"local_rgba\":2}}")))
+    }
+    fn current() -> bool { true }
+}
+
+priv fn open_workspace(app: cn.server.App, folder: str) {
+    let opening = cn.server.workspaces.Opening {
+        id: "ws1", path: folder.clone(), binary: "opencode", location: std.json.Value.Null,
+    }
+    app.open.state.with({ mut tabs =>
+        let _ = try tabs.store.register(move opening, "2026-01-01T00:00:00.000Z")
+    })
+}
+
+priv fn installed(app: cn.server.App) -> str needs { cn.server.Machine, std.test.Asserts } fails { zip.Error } {
+    let pack = zipped([("manifest.json", NOTES_META), ("init.js", "export default 1")])?
+    let made = cn.server.call(app, "POST", "/api/panel-scripts?enableByDefault=true", [("content-type", "application/json")],
+        install_text(pack, ""))
+    assert made.status == 200
+    sha256_hex(pack.view_of())
+}
+
+priv fn ask_panel(app: cn.server.App, digest: str, method: str, session: str, input: str, remote: bool) -> str
+    needs { cn.server.Machine, cn.server.worktrees.Native, Panel } {
+    let data = app.launch.data.clone()
+    let answered = try {
+        let call = read_call(std.bytes.of_str(
+            "{\"instanceId\":\"ws1\",\"digest\":\"$digest\",\"method\":\"$method\",\"sessionID\":\"$session\",\"input\":$input}").view_of())?
+        let record = call_grant(data, "audit.panel", call)?
+        panel_call(app, data, "audit.panel", record, call, remote)?.encode()
+    }
+    match answered { .Ok(text) => text.clone(), .Err(refused) => refused.code() }
+}
+
+test "notes belong to the displayed conversation's project and never to one outside the workspace" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-panel-notes")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let work = cn.server.fs_util.join(base, "work")
+        std.sys.Fs.make_dir_all(work)?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base.clone() })
+        defer app.close()
+        open_workspace(app, work)
+        let digest = installed(app)?
+        provide { cn.server.worktrees.NoNative, Fixed(work, base) } {
+            let saved = ask_panel(app, digest, "notes.set", "ses_1", "{\"text\":\"to do\",\"revision\":0}", false)
+            assert saved.starts_with("{\"status\":\"saved\"")
+            assert ask_panel(app, digest, "notes.get", "ses_1", "null", false).contains("\"text\":\"to do\"")
+            let listed = ask_panel(app, digest, "notes.list", "ses_1", "null", false)
+            assert listed.contains("\"title\":\"Plan\"") && listed.contains("\"orphan\":false") && listed.contains("\"cursor\":null")
+            assert ask_panel(app, digest, "notes.open", "ses_1", "\"ses_1\"", false) == "{\"opened\":true,\"sessionID\":\"ses_1\"}"
+            assert ask_panel(app, digest, "notes.open", "ses_1", "\"ses_none\"", false) == "{\"opened\":false}"
+            // A conversation outside the workspace: refused, as the displayed one and as the one written to.
+            assert ask_panel(app, digest, "notes.get", "ses_out", "null", false) == "panel-extension-forbidden"
+            assert ask_panel(app, digest, "notes.set", "ses_1", "{\"sessionID\":\"ses_out\",\"text\":\"x\",\"revision\":0}", false)
+                == "panel-extension-forbidden"
+        }
+    }
+}
+
+test "the viewport answer keeps its loopback descriptors on this computer only" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-panel-view")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base.clone() })
+        defer app.close()
+        open_workspace(app, base)
+        let digest = installed(app)?
+        provide { cn.server.worktrees.NoNative, Fixed(base, base) } {
+            let local = ask_panel(app, digest, "viewport.state", "ses_1", "{\"integration\":\"usd\"}", false)
+            assert local.contains("neuralnomads.usd/viewportState") && local.contains("local_rgba")
+            let remote = ask_panel(app, digest, "viewport.state", "ses_1", "{\"integration\":\"usd\"}", true)
+            assert !remote.contains("local_rgba") && !remote.contains("direct_stream")
+            assert ask_panel(app, digest, "viewport.state", "ses_1", "{\"integration\":\"../x\"}", false) == "panel-extension-invalid"
+        }
+    }
+}
+
+test "a work item is confirmed only as it was announced" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cn-panel-work")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let main = cn.server.git_exec.repository(base, "repo")?
+        std.sys.write_text(cn.server.fs_util.join(main, "a.txt"), "a\n")?
+        let _ = cn.server.git_exec.fixture_git(main, ["add", "."])?
+        let _ = cn.server.git_exec.fixture_git(main, ["commit", "-q", "-m", "one"])?
+        let _ = cn.server.git_exec.fixture_git(main, ["remote", "add", "origin", "https://github.com/team/project.git"])?
+        let app = cn.server.App.new(.{ data: base.clone(), root: base.clone(), env: std.sys.Env.vars() })
+        defer app.close()
+        open_workspace(app, main)
+        let digest = installed(app)?
+        let here_text = cn.server.worktrees.here_json(main, main, main)
+        let rows_text = cn.server.worktrees.rows_json([main.clone()])
+        provide { Registered(here_text, rows_text), cn.server.worktrees.NoFamily, Fixed(main, base) } {
+            let target = "{\"kind\":\"issue\",\"number\":7,\"repository\":\"github.com/team/project\"}"
+            let opened = ask_panel(app, digest, "workItems.open", "ses_1", target, false)
+            std.test.assert_eq("open", opened, "{\"status\":\"ok\",\"url\":\"https://github.com/team/project/issues/7\"}")
+            let prepared = ask_panel(app, digest, "worktrees.prepare", "ses_1", target, false)
+            assert prepared.starts_with("{\"status\":\"confirm\"") && prepared.contains("\"branch\":\"issue-7\"")
+            // The branch made meanwhile is not the confirmed plan any more.
+            let value = std.json.Value.parse(prepared)?
+            let plan: str = match value.get_view("plan") { .Some(found) => found.to_owned().encode(), .None => "" }
+            let stale = plan.replace("\"sourceHead\":\"", "\"sourceHead\":\"0")
+            let confirmed = std.json.decode<Confirmed>(
+                "{\"instanceId\":\"ws1\",\"digest\":\"$digest\",\"sessionId\":\"ses_1\",\"target\":$target,\"plan\":$stale}")?
+            assert confirm_worktree(app, app.launch.data, "audit.panel", confirmed, { => true })?.encode() == "{\"status\":\"conflict\"}"
+            let branched: Option<str> = try cn.server.git_exec.fixture_git(main, ["rev-parse", "--verify", "issue-7"])
+            assert branched is .None
+        }
+    }
+}
+
+/// OpenCode's project of the folder and its registrations.
+priv layer Registered(here: str, rows: str): cn.server.worktrees.Native {
+    fn location(directory: str) -> Option<std.json.Value> {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(here)
+        parsed
+    }
+    fn refresh(project: str) -> bool { true }
+    fn registered(project: str) -> Option<std.json.Value> {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(rows)
+        parsed
+    }
+    fn create(project: str, from: str, revision: str, parent: str, name: str) -> Option<std.json.Value> { .None }
+    fn delete(project: str, directory: str, force: bool) -> cn.server.worktrees.Deletion { .Refused }
+}
