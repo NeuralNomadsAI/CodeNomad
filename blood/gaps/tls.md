@@ -11,6 +11,6 @@
 
 Order agreed with Pascal; AWS-LC is the last library to leave.
 
-1. The fork completes `tls` and `crypto` (TLS 1.2, pinned certificates, issuing, speed) and compares them with AWS-LC: same connections, known attack suites, damaged input, leaks by timing.
+1. The fork completes `tls` and `crypto` (`tls-own-code.md`) and compares them with AWS-LC: same connections, known attack suites, damaged input, leaks by timing.
 2. Used in isolated trials only, never with real accesses.
 3. Outside specialists review it. Only then does it protect real accesses, and AWS-LC leaves.
