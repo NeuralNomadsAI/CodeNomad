@@ -53,7 +53,7 @@ pub fn begin(args: [str], vars: Map<str, str>, cwd: str, temp: str) -> Start nee
     if std.os.windows() && (s.supervised || old is .Some(_)) { s.refresh_path() }
     if std.os.windows() && old is .Some(o) && o.0 != std.sys.Process.pid() {
         let until = std.sys.Clock.now() + 60_000_000_000
-        while cn.server.memory.Native.process_started(o.0) == o.1 {
+        while cn.server.memory.process_started(o.0) == o.1 {
             if std.sys.Clock.now() >= until { s.stuck = o.0; break }
             std.sys.Clock.sleep(std.time.millis(50))
         }
@@ -139,7 +139,7 @@ fn replace(app: cn.server.App) needs { cn.server.Machine } fails { std.sys.IoErr
     let s = app.launch.start
     if std.os.windows() {
         let me = std.sys.Process.pid()
-        let created = cn.server.memory.Native.process_started(me)
+        let created = cn.server.memory.process_started(me)
         let child = cn.host.spawn_detached(s.command(if created > 0 { "$me:${created - WINDOWS_EPOCH}" } else { "" }))?
         app.log.write(.Info, "app", "Spawned replacement server pid=${child.pid()}")
         std.sys.Process.exit(0)

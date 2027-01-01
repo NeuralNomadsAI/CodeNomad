@@ -1,0 +1,45 @@
+/// Process generations and this computer's name, as the lock shared with the Rust server writes them.
+namespace cn.server.memory
+
+shareable extern service Native {
+    @target(os: "windows") priv fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
+    @target(os: "windows") priv fn exit_code(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
+    @target(os: "windows") priv fn times(process: u64, mut created: u64, mut exited: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes"
+    @target(os: "windows") priv fn close(process: u64) -> i32 = "CloseHandle"
+    @target(os: "windows") priv fn last_error() -> u32 = "GetLastError"
+    @target(os: "windows") priv fn variable(@ptr name: [u16], @ptr mut out: [u16], size: u32) -> u32 = "GetEnvironmentVariableW"
+    @target(os: "linux", os: "macos") priv fn signal(pid: i32, what: i32) -> i32 fails { std.os.Errno } = "kill"
+    @target(os: "linux", os: "macos") priv fn hostname(mut out: [u8]) -> i32 = "gethostname"
+}
+
+/// When the process `pid` was created, in .NET ticks (100 ns since year 1). 0 once it is gone; -1 when unknown, as always
+/// outside Windows (Linux reads the generation from /proc).
+pub fn process_started(pid: u32) -> i64 needs { Native } {
+    if !(std.os.target() is .Windows) {
+        if pid == 0 || pid > std.i32.MAX.to_u32() { return -1 }
+        return try { let _ = Native.signal(pid.to_i32(), 0)?; -1 } catch { std.os.Errno { code } => if code == std.os.ESRCH { 0 } else { -1 } }
+    }
+    // PROCESS_QUERY_LIMITED_INFORMATION, and ERROR_INVALID_PARAMETER for a process that is not.
+    let process = Native.open_process(0x1000, 0, pid)
+    if process == 0 { return if Native.last_error() == 87 { 0 } else { -1 } }
+    defer { let _ = Native.close(process) }
+    let code: u32 = 0
+    if Native.exit_code(process, mut code) == 0 { return -1 }
+    // STILL_ACTIVE.
+    if code != 259 { return 0 }
+    let (created, exited, kernel, user): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if Native.times(process, mut created, mut exited, mut kernel, mut user) == 0 { return -1 }
+    created.to_i64() + 504_911_232_000_000_000
+}
+
+/// The name this computer's other processes read: COMPUTERNAME on Windows.
+pub fn host_name() -> str needs { Native } {
+    if std.os.target() is .Windows {
+        let out = Vec.filled<u16>(256, 0)
+        let n = Native.variable(std.sys.utf8_to_utf16_nul("COMPUTERNAME"), mut out, 256).to_u64()
+        return if n < 256 { std.sys.utf16_slice_to_utf8(out[0..n]) ?? "" } else { "" }
+    }
+    let out = Vec.filled<u8>(256, 0)
+    if Native.hostname(mut out) != 0 { return "" }
+    std.text.from_utf8_lossy(out[0..std.bytes.find_byte(out, 0, 255, 0)])
+}

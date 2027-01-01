@@ -3,11 +3,6 @@
 /// owner confirmed gone.
 namespace cn.server.memory
 
-shareable extern service Native {
-    fn process_started(pid: u32) -> i64 = "cn_process_started"
-    fn host_name(mut out: [u8]) -> i64 = "cn_host_name"
-}
-
 priv const WAIT_NS: u64 = 30_000_000_000
 priv const STEP: i64 = 20_000_000
 
@@ -22,18 +17,10 @@ pub fn platform() -> str {
     if std.os.windows() { "win32" } else if std.os.macos() { "darwin" } else { "linux" }
 }
 
-pub fn host_name() -> str needs { Native } {
-    let out: Vec<u8> = Vec.filled(256u64, 0u8)
-    let n = Native.host_name(mut out)
-    if n <= 0 { return "" }
-    out.truncate(n.to_u64())
-    std.text.from_utf8_lossy(out)
-}
-
 /// The generation of the process holding `pid`: Windows creation time, Linux boot and start ticks.
 pub fn lookup(pid: i64) -> ProcessState needs { Native, std.sys.Fs } {
     if pid <= 0 || pid > std.u32.MAX.to_i64() { return .Unknown }
-    let started = Native.process_started(pid.to_u32())
+    let started = process_started(pid.to_u32())
     if started == 0 { return .Dead }
     if std.os.windows() { return if started > 0 { .Live("win32:$started") } else { .Unknown } }
     if std.os.macos() { return .Unknown }
