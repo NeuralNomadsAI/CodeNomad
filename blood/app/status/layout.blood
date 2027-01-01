@@ -13,7 +13,6 @@ pub struct Layout {
 }
 
 pub enum LayoutMsg {
-    Open { at: ui.Id }
     Tip { id: str, at: ui.Id }
     Toggle { id: str }
     Move { id: str, down: bool }
@@ -88,10 +87,6 @@ fn Layout.shows(l: Layout, id: str) -> bool { !l.hidden.contains(id) }
 
 fn layout_update(mut l: Layout, move msg: LayoutMsg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
-        .Open { at } => {
-            fx.popup("customize", .At { id: at })
-            return
-        }
         .Tip { id, at } => {
             l.tip = id
             fx.popup("tip", .At { id: at })
@@ -118,11 +113,9 @@ fn layout_update(mut l: Layout, move msg: LayoutMsg, mut fx: cn.app.Fx<Msg, Job>
     fx.run(.Layout { job: .Save { order: l.order.clone(), hidden: l.hidden.clone() } })
 }
 
-fn layout_popup(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+fn layout_choices(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
-    v.col("customize", ui.Box { w: .Fixed(280.0), gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        v.text("title", t.tr("instanceShell.rightPanel.customize.title"), head)
+    v.col("sections", ui.Box { gap: 4.0 }) { mut v =>
         let order = l.ordered()
         for i in 0..order.len() {
             let id: str = order[i].clone()
@@ -134,7 +127,6 @@ fn layout_popup(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 cn.theme.icon_button(mut v, t, "down", "↓ $name", .ArrowDown, cn.theme.IconButtonLook { disabled: i + 1 == order.len() }, .Layout { msg: .Move { id: id.clone(), down: true } })
             }
         }
-        cn.theme.button(mut v, t, "reset", t.tr("instanceShell.rightPanel.customize.reset"), cn.theme.ButtonLook { size: .Small }, .Layout { msg: .Reset })
     }
 }
 

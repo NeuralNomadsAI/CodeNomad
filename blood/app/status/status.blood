@@ -374,14 +374,13 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     if cx.link is .Failed { why } { v.text("link", why, muted) }
     // Every section is about the open conversation.
     if p.session is .None || s.target is .None { return }
-    v.row("tools", ui.Box { justify: .End, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
-        let at = v.scope_id().child("customize")
-        cn.theme.icon_button(mut v, cx.theme, "customize", cx.theme.tr("instanceShell.rightPanel.customize.title"), .SlidersHorizontal, cn.theme.IconButtonLook {}, .Layout { msg: .Open { at } })
-    }
     v.scroll("sections", ui.Box { h: .Fill }) { mut v =>
         for id in s.layout.ordered() { if s.layout.shows(id) { one(s, cx, mut v, id) } }
     }
 }
+
+/// Which sections show and in which order, for the page that says the same of the tabs.
+pub fn draw_choices(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) { layout_choices(s.layout, cx, mut v) }
 
 /// One section, when it has something to show.
 priv fn one(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
@@ -444,7 +443,6 @@ priv fn one(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, id: str) {
 pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
     let number = s.number
     match name {
-        "customize" => layout_popup(s.layout, cx, mut v)
         "integrations" | "install" | "remove-plugin" => v.scope("plugins", { (move m: cn.app.status.plugins.Msg) -> Msg => .Plugins { number, msg: m } }) { mut v => cn.app.status.plugins.popup(s.plugins, cx, name, mut v) }
         "temporary" => v.scope("temporary", { (move m: cn.app.status.temporary.Msg) -> Msg => .Temporary { msg: m } }) { mut v => cn.app.status.temporary.popup(s.temporary, cx, mut v) }
         "tip" => tip_popup(s.layout, cx, mut v)

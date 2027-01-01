@@ -151,11 +151,11 @@ fn extension_tabs(a: App, w: Win, mut v: ui.View<Msg>) {
     }
 }
 
-/// Which tabs show, and in which order.
+/// Which tabs show and in which order, then the same for the sections of Status.
 fn customize(a: App, w: Win, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let win = w.id
-    v.col("customize", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+    v.scroll("customize", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
         let own: Vec<str> = [tab_id(x) for x in panel_areas()]
         let rows: Vec<Vec<str>> = [a.right_tabs.ordered(own), a.right_tabs.ordered(a.extension_ids(w.tab))]
         for r in 0..rows.len() {
@@ -176,6 +176,10 @@ fn customize(a: App, w: Win, mut v: ui.View<Msg>) {
                 }
             }
         }
-        cn.theme.button(mut v, t, "reset", t.tr("instanceShell.rightPanel.customize.reset"), cn.theme.ButtonLook { size: .Small }, .ResetPanelTabs)
+        if a.tab_at(w.tab) is .Some(i) {
+            v.col("status-title", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } }) { mut v => cn.theme.label(mut v, "text", t.tr("instanceShell.rightPanel.tabs.status").to_owned(), .Section, t.c.text_muted) }
+            v.scope("status", { (move m: cn.app.status.Msg) -> Msg => .In { tab: w.tab, msg: .Status { msg: m } } }) { mut v => cn.app.status.draw_choices(a.tabs[i].status, a.cx, mut v) }
+        }
+        cn.theme.button(mut v, t, "reset", t.tr("instanceShell.rightPanel.customize.reset"), cn.theme.ButtonLook { size: .Small }, .ResetPanelTabs { tab: w.tab })
     }
 }

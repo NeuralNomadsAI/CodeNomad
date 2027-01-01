@@ -140,7 +140,7 @@ pub enum Msg {
     Customize { win: u64 }
     ShowPanelTab { id: str, on: bool }
     MovePanelTab { win: u64, id: str, down: bool }
-    ResetPanelTabs
+    ResetPanelTabs { tab: u64 }
     /// The window grew and shows its right panel again.
     PanelsMoved { win: u64 }
     Panel { win: u64, area: Area }
@@ -327,7 +327,10 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Customize { win } => if a.win_at(win) is .Some(w) { a.wins[w].customizing = !a.wins[w].customizing }
         .ShowPanelTab { id, on } => a.show_panel_tab(id, on)
         .MovePanelTab { win, id, down } => a.move_panel_tab(win, id, down)
-        .ResetPanelTabs => a.right_tabs.reset()
+        .ResetPanelTabs { tab } => {
+            a.right_tabs.reset()
+            cmds.send(.In { tab, msg: .Status { msg: .Layout { msg: .Reset } } })
+        }
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
             a.wins[w].customizing = false
             a.wins[w].panel = area
