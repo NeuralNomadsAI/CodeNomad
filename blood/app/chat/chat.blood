@@ -313,6 +313,7 @@ priv fn target_of(t: cn.app.state.Talk, i: Item) -> Option<cn.app.Target> {
         .Words { from, .. } => from
         .Reasoning { part } | .Tool { part } => part
         .Usage { part } => part
+        .Ended { .. } => last_text(t.rows[r]) ?? return .None
         .Context => return .Some(cn.app.Target { message: i.id.clone(), block: if i.role == "system" { .System } else { .Compaction } })
         _ => return .Some(cn.app.Target { message: i.id.clone(), block: if i.is_user() { .User } else { .Tool } })
     }
@@ -364,6 +365,7 @@ pub fn is_open(s: State, i: Item) -> bool {
     let usual = match i.show {
         .Reasoning { .. } => s.filter.thinking_open
         .Usage { .. } => s.filter.usage_open
+        .Ended { stopped } => !stopped
         .Context => i.role == "compaction" || s.filter.system_open
         _ => true
     }

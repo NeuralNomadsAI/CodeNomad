@@ -154,6 +154,14 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
         }
         return
     }
+    if i.show is .Ended { stopped } {
+        v.row("ended", ui.Box { h: .Fixed(FOLD_H - RULE), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            let ink = if stopped { c.text_secondary } else { c.error }
+            cn.theme.icon(mut v, "icon", if stopped { .StopSquare } else { .AlertTriangle }, 14.0, ink)
+            cn.theme.label(mut v, "label", t.tr(if stopped { "sessionList.status.interrupted" } else { "toolCall.status.error" }), .SmallMedium, ink)
+        }
+        return
+    }
     let open = is_open(s, i)
     let label = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_secondary) })
     let title = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })

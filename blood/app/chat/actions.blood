@@ -224,14 +224,64 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
 pub fn draw_menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.col("menu", ui.Box { w: .Hug, min_w: 200.0 }) { mut v =>
-        cn.theme.menu_lines(mut v, t, [cn.theme.MenuItem { label: t.tr("messageSection.quote.copy").to_owned(), icon: .Some(.Copy) }], s.menu, { e => .Menu { e } })
+        let lines: Vec<cn.theme.MenuItem> = []
+        for key in ["addAsQuote", "addAsCode", "copy"] { lines.push(cn.theme.MenuItem { label: t.tr("messageSection.quote.$key").to_owned() }) }
+        cn.theme.menu_lines(mut v, t, lines, s.menu, { e => .Menu { e } })
     }
 }
 
-pub fn pick(mut s: State, _at: u64, mut fx: cn.app.Fx<Msg, Job>) {
-    fx.act(.CopyText { text: s.doc.selected() })
+pub fn pick(mut s: State, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let text = s.doc.selected()
     s.doc.sel = .None
+    if text.trim().is_empty() { return }
+    fx.act(if at == 2 { .CopyText { text } } else { .Tell { msg: .Composer { msg: .Insert { text: if at == 0 { quoted(text) } else { fenced(text) }, literal: true } } } })
 }
+
+priv fn bare_lines(text: str) -> view str {
+    let (a, z): (u64, u64) = (0, text.len())
+    while a < z && text.byte(a) == '\n' { a += 1 }
+    while z > a && text.byte(z - 1) == '\n' { z -= 1 }
+    text[a..z]
+}
+
+pub fn quoted(text: str) -> str {
+    let out = ""
+    let body = bare_lines(text).to_owned()
+    for line in body.split("\n") {
+        out.push(if line.is_empty() { ">" } else { "> " })
+        out.push(line)
+        out.push("\n")
+    }
+    out.push("\n")
+    out
+}
+
+/// A code block whose fence is longer than any run of backquotes inside.
+pub fn fenced(text: str) -> str {
+    let (run, longest): (u64, u64) = (0, 2)
+    for i in 0..text.len() {
+        run = if text.byte(i) == '`' { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    let fence = "`".repeat(longest + 1)
+    "$fence\n${bare_lines(text)}\n$fence\n\n"
+}
+
+/// What the command palette and the shortcuts offer here.
+pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
+    let out: Vec<cn.app.Command<Msg>> = []
+    let t: view cn.app.state.Talk = p.data.talk
+    let off = cx.link != .Online || !s.busy.is_empty()
+    let last: Option<str> = .None
+    for m in t.rows {
+        if t.undo is .Some(id) && id == m.id { break }
+        if m.role == "user" { last = .Some(m.id.clone()) }
+    }
+    out.push(cn.app.Command { id: "undo", group: .Session, label: "commands.undoLastMessage.label", off: off || last is .None, msg: .Do { id: last ?? "", what: .Undo } })
+    out.push(cn.app.Command { id: "redo", group: .Session, label: "commands.redoLastMessage.label", off: off || t.undo is .None, msg: .Do { id: "", what: .Redo } })
+    out
+}
+
 
 /// Confirms a cleaning.
 pub fn draw_plan(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {

@@ -122,3 +122,42 @@ test "a thought names itself with the bold line it starts with" {
     assert title == "Reading the list" && body == "It keeps an offset."
     assert cn.app.chat.summary("**Not** a title").0 == ""
 }
+
+test "an answer cut short says so at its end, even when it holds nothing" {
+    provide { ui.WindowHost } {
+        let half = step("m1", 0.0, [says("I was about")])
+        let none = step("m2", 0.0, [])
+        let broken = step("m3", 0.0, [says("Then")])
+        half.meta.fault = .Some(.Stopped)
+        none.meta.fault = .Some(.Stopped)
+        broken.meta.fault = .Some(.Failed { why: "Rate limit reached" })
+        let r = show([half, none, broken])
+        assert keys(r) == "m1/w0 m1/e m2/e m3/w0 m3/e"
+        let d: view cn.richtext.Doc = r.tab().chat.doc
+        assert d.pages[1].blocks.is_empty() && d.pages[4].blocks[0].text == "Rate limit reached" && d.pages[4].height() > d.pages[1].height()
+        // A read that only tells how the answer ended draws it again.
+        let whole = step("m1", 0.0, [says("I was about")])
+        let r = show([whole.clone()])
+        whole.meta.fault = .Some(.Stopped)
+        put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows: [whole] } })
+        assert keys(r) == "m1/w0 m1/e"
+    }
+    let v = std.json.Value.parse("{\"error\":{\"type\":\"aborted\",\"message\":\"Step interrupted\"}}") catch { _ => std.json.Value.Null }
+    assert cn.client.Meta.at(v).fault == .Some(cn.client.Fault.Stopped) && cn.client.Meta.at(std.json.Value.Null).fault is .None
+}
+
+test "a quote starts its own line and names nothing, whatever it holds" {
+    provide { ui.WindowHost } {
+        let r = open(0, 6)
+        r.tell(r.tab().project.tab, .Composer { msg: .Insert { text: "See" } })
+        r.lay()
+        let text = cn.app.chat.quoted("\n[pasted #1]\n\nend\n")
+        assert text == "> [pasted #1]\n>\n> end\n\n"
+        r.tell(r.tab().project.tab, .Composer { msg: .Insert { text: text.clone(), literal: true } })
+        r.lay()
+        let c: view cn.app.composer.State = r.tab().composer
+        assert c.field.text() == "See\n$text"
+        assert c.find("ses_a") is .Some(i) && c.slots[i].draft.markers().is_empty() && c.slots[i].draft.literal.len() == 1
+    }
+    assert cn.app.chat.fenced("a ``` b") == "````\na ``` b\n````\n\n"
+}

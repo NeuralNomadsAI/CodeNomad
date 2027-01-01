@@ -122,7 +122,7 @@ fn Talk.install(mut t: Talk, move rows: Vec<cn.client.Message>, move older: Opti
 }
 
 fn same_row(a: cn.client.Message, b: cn.client.Message) -> bool {
-    if a.completed != b.completed || a.role != b.role || a.usage != b.usage || a.parts.len() != b.parts.len() || a.body != b.body { return false }
+    if a.completed != b.completed || a.role != b.role || a.meta != b.meta || a.usage != b.usage || a.parts.len() != b.parts.len() || a.body != b.body { return false }
     for i in 0..a.parts.len() { if !same_part(a.parts[i], b.parts[i]) { return false } }
     true
 }

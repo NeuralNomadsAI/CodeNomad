@@ -11,6 +11,14 @@ pub struct Message {
     pub meta: Meta = Meta {}
 }
 
+/// Why an answer ended before its end.
+@derive(Eq)
+pub enum Fault {
+    /// The user stopped it.
+    Stopped
+    Failed { why: str }
+}
+
 /// Who wrote a message and when.
 @derive(Eq)
 pub struct Meta {
@@ -20,6 +28,7 @@ pub struct Meta {
     pub provider: str = ""
     pub model: str = ""
     pub variant: str = ""
+    pub fault: Option<Fault> = .None
 }
 
 priv fn short(v: std.json.Value, path: str, max: u64) -> str {
@@ -37,6 +46,10 @@ pub fn Meta.at(v: std.json.Value) -> Meta {
         provider: either(short(v, "model.providerID", 256), short(v, "providerID", 256))
         model: either(either(short(v, "model.id", 256), short(v, "model.modelID", 256)), short(v, "modelID", 256))
         variant: either(short(v, "model.variant", 128), short(v, "variant", 128))
+        fault: match str_at(v, "error.type") {
+            .None => .None
+            .Some(kind) => .Some(if kind == "aborted" { .Stopped } else { .Failed { why: clip((str_at(v, "error.message") ?? "").to_owned(), 4096).to_owned() } })
+        }
     }
 }
 

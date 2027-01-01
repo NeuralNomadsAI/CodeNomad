@@ -18,6 +18,8 @@ pub enum Shown {
     Group
     /// How the permissions it asked for were decided.
     Answers
+    /// The answer was cut short.
+    Ended { stopped: bool }
     /// A prompt that waits its turn; `row` is its place in `queue`.
     Queued
     /// The end of a conversation taken back: offers to put back what followed.
@@ -97,7 +99,10 @@ pub fn items_of(m: cn.client.Message, f: Filter) -> Vec<Item> {
     if m.role == "shell" { return [Item { show: .Shell, ..one }] }
     let n = m.display_count()
     if m.role == "user" || n == 0 {
-        if m.body.trim().is_empty() && n == 0 { return out }
+        if m.body.trim().is_empty() && n == 0 {
+            if m.meta.fault is .Some(f) { out.push(Item { key: "${m.id}/e", show: .Ended { stopped: f == .Stopped }, ..one }) }
+            return out
+        }
         return [Item { show: .Words { from: 0, to: n }, ..one }]
     }
     let start: Option<u64> = .None
@@ -129,6 +134,7 @@ pub fn items_of(m: cn.client.Message, f: Filter) -> Vec<Item> {
             out.push(Item { key: "${m.id}/p$i", id: m.id.clone(), role: m.role.clone(), show: s })
         }
     }
+    if m.meta.fault is .Some(x) { out.push(Item { key: "${m.id}/e", id: m.id.clone(), role: m.role.clone(), show: .Ended { stopped: x == .Stopped } }) }
     let k = out.len()
     if k > 0 { out[k - 1].last = true }
     out
@@ -179,6 +185,7 @@ pub fn source(m: cn.client.Message, show: Shown, open: bool) -> str {
         }
         .Reasoning { part } => if open && m.parts[part] is .Reasoning(r) { out.push(summary(r.text).1) }
         .Shell | .Context => if open { out.push(m.body) }
+        .Ended { .. } => if m.meta.fault is .Some(.Failed { why }) { out.push(why) }
         _ => ()
     }
     out

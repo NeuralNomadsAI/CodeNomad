@@ -135,6 +135,12 @@ priv fn Draft.cut(mut d: Draft, at: Span) {
     d.edit(text)
 }
 
+/// Nothing in `at` names a part.
+pub fn Draft.quote(mut d: Draft, at: Span) {
+    d.literal.push(at)
+    d.literal.sort_by_key { x => x.a }
+}
+
 /// Puts a long paste back in the text, where it means only itself.
 pub fn Draft.unpaste(mut d: Draft, id: u64) -> bool {
     let body: Option<str> = .None
@@ -146,8 +152,7 @@ pub fn Draft.unpaste(mut d: Draft, id: u64) -> bool {
         out.push(text)
         out.push(d.text[m.0.z..])
         d.edit(out)
-        d.literal.push(Span { a: m.0.a, z: m.0.a + text.len() })
-        d.literal.sort_by_key { x => x.a }
+        d.quote(Span { a: m.0.a, z: m.0.a + text.len() })
         return true
     }
     false
