@@ -266,7 +266,7 @@ async fn open_code(directory: &Path) -> (Arc<Fake>, std::net::SocketAddr) {
         session: Mutex::new(SESSION.into()),
         created: Default::default(),
         stop: Mutex::new(Some(("msg_stop0".into(), "succeeded"))),
-        stopped: Default::default(),
+        stopped: Mutex::new(super::now()),
         jobs: Default::default(),
         accepted: Default::default(),
         sends: Default::default(),

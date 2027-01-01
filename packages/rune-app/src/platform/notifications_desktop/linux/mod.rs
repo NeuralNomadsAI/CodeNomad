@@ -259,10 +259,10 @@ impl Bus {
             )
             .await?;
         let id = reply.body().deserialize::<u32>()?;
-        let Some(owner) = reply.header().sender().filter(|_| id != 0) else {
+        let owner = reply.header().sender().map(ToString::to_string);
+        let Some(owner) = owner.filter(|_| id != 0) else {
             return Ok(());
         };
-        let owner = owner.to_string();
         if notice.route.upgrade().is_none() {
             self.close_id(&owner, id).await;
             return Ok(());
