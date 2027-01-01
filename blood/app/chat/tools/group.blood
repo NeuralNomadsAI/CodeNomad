@@ -24,6 +24,8 @@ pub struct Group {
     running: bool = false
     /// Something shown follows it, so it takes no more calls.
     closed: bool = false
+    /// Its calls, as (message, call).
+    calls: Vec<(str, str)> = []
 }
 
 /// Walks a transcript in order: `call` for each tool call, `stop` for anything else that is shown,
@@ -44,6 +46,7 @@ pub fn Grouper.call(mut g: Grouper, prefs: std.json.Value, step: u64, message: s
     let run = std.mem.replace(mut g.run, .None) ?? Group { key: "group-${key_of(message, tool.id)}", kind, from: step, to: step }
     run.to = step + 1
     run.count += 1
+    run.calls.push((message.clone(), tool.id.clone()))
     if std.text.eq_ignore_ascii_case(tool.name, "read") { run.reads += 1 }
     if tool.status == "running" { run.running = true }
     g.run = .Some(run)
@@ -80,7 +83,7 @@ pub fn group_label(t: cn.theme.Theme, g: Group, message_completed: bool) -> str 
 }
 
 /// The line of a group. Open, the transcript draws its cards under it.
-pub fn group_head(s: State, cx: cn.app.Cx, g: Group, message_completed: bool, mut v: ui.View<Msg>) {
+pub fn group_head(s: State, cx: cn.app.Cx, g: Group, message_completed: bool, mut v: ui.View<Msg>, remove: Remove = .Hidden) {
     let t: view cn.theme.Theme = cx.theme
     let open = group_open(s, cx.prefs, g)
     let label = group_label(t, g, message_completed)
@@ -92,5 +95,6 @@ pub fn group_head(s: State, cx: cn.app.Cx, g: Group, message_completed: bool, mu
         cn.theme.chevron(mut v, t, "chevron", open)
         v.text_box("label", label, .Fill, .Fixed(16.0), words)
         if g.kind == .Shell && g.running { action(t, "background", .ArrowRightSquare, t.tr("promptInput.background.title"), .Background, mut v) }
+        delete_action(t, remove, g.key, g.calls, mut v)
     }
 }

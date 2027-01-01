@@ -41,6 +41,8 @@ pub enum Msg {
     /// The pointer drags a selection past an edge of a pane.
     Drag { key: str }
     Split { key: str, split: bool }
+    /// Deletes these calls from the history; `key` names the card or the group.
+    Delete { key: str, calls: Vec<(str, str)> }
     /// What `read_steps` answered.
     Steps { child: str, found: Option<Steps> }
     /// The pause after a subagent spoke is over.
@@ -58,6 +60,18 @@ pub enum Reply {
     /// Send `msg` back in a sixtieth of a second.
     Later { msg: Msg }
     Media { msg: cn.app.chat.media.Msg }
+    Delete { key: str, calls: Vec<(str, str)> }
+}
+
+/// Whether a card or a group offers to delete its calls.
+@derive(Copy, Eq)
+pub enum Remove { Hidden, Ready, Off, Busy }
+
+fn delete_action(t: cn.theme.Theme, remove: Remove, key: str, calls: Vec<(str, str)>, mut v: ui.View<Msg>) {
+    if remove == .Hidden { return }
+    let name = t.tr(if remove == .Busy { "messagePart.actions.deleting" } else { "messagePart.actions.delete" })
+    let look = cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0, kind: .Danger, disabled: remove != .Ready }
+    cn.theme.icon_button(mut v, t, "delete", name, if remove == .Busy { .LoaderCircle } else { .Trash }, look, .Delete { key: key.clone(), calls: calls.clone() })
 }
 
 pub fn background(b: cn.client.Backend, session: str) needs { cn.client.Api } fails { cn.client.Error } {
@@ -97,6 +111,7 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
         .Session { id } => return .Act { act: .OpenSession { tab: p.tab, session: .Some(id) } }
         .Background => return .Background
         .Media { msg } => return .Media { msg }
+        .Delete { key, calls } => return .Delete { key, calls }
         .Steps { child, found } => s.read(child, move found)
         .Reread { child } => s.reread(child)
     }
@@ -181,14 +196,14 @@ struct Ctx {
 fn Ctx.copier(c: Ctx, section: Section) -> Msg { .Copy { message: c.message.clone(), call: c.call.clone(), section } }
 
 /// Draws `tool`, a call of message `message`, in the caller's scope.
-pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.client.content.Tool, mut v: ui.View<Msg>, delivery: Delivery = Delivery {}) {
+pub fn card(s: State, cx: cn.app.Cx, p: cn.app.Project, message: str, tool: cn.client.content.Tool, mut v: ui.View<Msg>, delivery: Delivery = Delivery {}, remove: Remove = .Hidden) {
     let t: view cn.theme.Theme = cx.theme
     let key = key_of(message, tool.id)
     let open = expanded(s, cx.prefs, message, tool)
     let cxx = Ctx { t, message: message.clone(), call: tool.id.clone(), key: key.clone(), now: cx.now, images: cx.images, win: p.win }
     let bg = v.style(ui.Style { bg: .Some(t.c.message_assistant_bg) })
     v.col("card", ui.Box { style: bg }) { mut v =>
-        header(s, cxx, p, tool, open, delivery, mut v)
+        header(s, cxx, p, tool, open, delivery, remove, mut v)
         let body_pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, top: 0.0, bottom: 4.0 } })
         if open {
             v.col("body", ui.Box { style: body_pad }) { mut v =>
@@ -241,7 +256,7 @@ fn text_style<M>(mut v: ui.View<M>, role: cn.theme.Role, ink: ui.Color) -> ui.St
 fn action(t: cn.theme.Theme, key: str, icon: cn.theme.Icon, name: str, move msg: Msg, mut v: ui.View<Msg>) {
     cn.theme.icon_button(mut v, t, key, name, icon, cn.theme.IconButtonLook { side: t.target(20.0), glyph: 12.0 }, move msg)
 }
-fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, delivery: Delivery, mut v: ui.View<Msg>) {
+fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, open: bool, delivery: Delivery, remove: Remove, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = c.t
     let (kind, detail) = title(t, tool)
     let state = delivery.status_or(status(tool))
@@ -284,6 +299,7 @@ fn header(s: State, c: Ctx, p: cn.app.Project, tool: cn.client.content.Tool, ope
                 let on = wraps(s, ok)
                 action(t, "wrap", .WrapText, t.tr(if on { "toolCall.diff.disableWordWrap" } else { "toolCall.diff.enableWordWrap" }), .Open { key: "wrap:$ok", open: !on }, mut v)
             }
+            delete_action(t, remove, c.key, [(c.message.clone(), c.call.clone())], mut v)
         }
     }
 }

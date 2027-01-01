@@ -210,8 +210,12 @@ priv fn tool(s: State, cx: cn.app.Cx, p: cn.app.Project, i: Item, h: f32, mut v:
             return
         }
         v.scope("call", { move m => .Tool { msg: m } }) { mut v =>
-            if i.group is .Some(g) { cn.app.chat.tools.group_head(s.cards, cx, g, m.completed, mut v) }
-            else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) { cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v, cn.app.chat.tools.delivery_in(p.data.talk.rows, t)) }
+            let talk: view cn.app.state.Talk = p.data.talk
+            if i.group is .Some(g) { cn.app.chat.tools.group_head(s.cards, cx, g, m.completed, mut v, removal(s, cx, talk, g.key, g.calls)) }
+            else if i.show is .Tool { part } && part < m.parts.len() && m.parts[part] is .Tool(t) {
+                let remove = removal(s, cx, talk, cn.app.chat.tools.key_of(m.id, t.id), [(m.id.clone(), t.id.clone())])
+                cn.app.chat.tools.card(s.cards, cx, p, m.id, t, mut v, cn.app.chat.tools.delivery_in(talk.rows, t), remove)
+            }
         }
     }
 }

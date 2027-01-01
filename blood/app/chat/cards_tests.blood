@@ -172,3 +172,29 @@ test "a reply is read aloud, stopped by its button, and cut when the conversatio
         assert said.len() == 2 && cut == said
     }
 }
+
+fn deletes(r: cn.app.testing.Rig) -> u64 {
+    let n: u64 = 0
+    for w in r.app.work { if w.job is .Chat { job: .Delete { .. } } { n += 1 } }
+    n
+}
+
+test "calls are deleted from a finished message of an idle conversation, once" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        let rows = thread(0, 4)
+        // Two calls of one message under the same identifier can't be told apart.
+        let same = cn.client.content.Tool { id: "twice", name: "read", status: "completed" }
+        rows.push(cn.client.Message { id: "msg_d", role: "assistant", body: "", completed: true, usage: .None, parts: [.Tool(same.clone()), .Tool(same)] })
+        rows.push(reply(5, false))
+        put(mut r, cn.app.state.Reading { page: cn.client.history.Page { rows } })
+        tell(mut r, .Tool { msg: .Delete { key: "msg_d/twice", calls: [("msg_d", "twice")] } })
+        tell(mut r, .Tool { msg: .Delete { key: "msg_5/call_5", calls: [("msg_5", "call_5")] } })
+        assert deletes(r) == 0
+        tell(mut r, .Tool { msg: .Delete { key: "msg_3/call_3", calls: [("msg_3", "call_3")] } })
+        tell(mut r, .Tool { msg: .Delete { key: "msg_1/call_1", calls: [("msg_1", "call_1")] } })
+        assert deletes(r) == 1
+    }
+}

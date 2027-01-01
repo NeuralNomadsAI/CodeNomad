@@ -30,6 +30,8 @@ pub struct State {
     tail: u64 = 0
     /// What is being done to a message or a waiting prompt.
     busy: Vec<(str, Do)> = []
+    /// The cards and groups whose calls are being deleted.
+    deleting: Vec<str> = []
     /// What cleaning a message would remove, until the reader agrees.
     plan: Vec<cn.client.message_actions.PrunePreview> = []
     plan_of: str = ""
@@ -98,6 +100,8 @@ pub enum Msg {
     Tool { msg: cn.app.chat.tools.Msg }
     /// The pictures and the files.
     Media { msg: cn.app.chat.media.Msg }
+    /// The calls of a card or a group are deleted, or could not be.
+    Deleted { session: str, key: str, ok: bool }
     Do { id: str, what: Do }
     Ended { session: str, id: str, what: Do, end: End }
     /// Agrees to `plan`.
@@ -132,6 +136,7 @@ pub enum Job {
     List { root: str, folders: Vec<str>, now: u64 }
     Answers { session: str, message: str, next: Option<str> }
     Media { session: str, job: cn.app.chat.media.Job }
+    Delete { session: str, key: str, targets: Vec<cn.client.message_actions.PrunePartTarget> }
     /// What the subagent `child` of `session` has done.
     Steps { session: str, child: str }
 }
@@ -156,7 +161,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 .Background => fx.run(.Background { session: t.session.clone() })
                 .Later { msg } => fx.after(DRAG_MS, .Tool { msg })
                 .Media { msg } => media(mut s, cx, p, move msg, mut fx)
+                .Delete { key, calls } => delete(mut s, cx, t, key, calls, mut fx)
             }
+        }
+        .Deleted { session, key, ok } => if session == t.session {
+            s.deleting.retain { k => k != key }
+            if !ok { fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned() }) }
+            // It may have been done all the same.
+            fx.act(cn.app.state.ask(.Retry))
         }
         .Media { msg } => media(mut s, cx, p, move msg, mut fx)
         .Do { id, what } => act(mut s, t, id, what, mut fx)
@@ -313,8 +325,44 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
     }
 }
 
+/// Whether the calls of the card or group `key`, made by `messages`, may be deleted: as in any
+/// history edit, not while the agent works or while the history on screen is not the current one.
+pub fn removal(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, key: str, calls: [(str, str)]) -> cn.app.chat.tools.Remove {
+    if s.deleting.any({ k => k == key }) { return .Busy }
+    if t.phase != .Ready { return .Hidden }
+    for (message, _) in calls {
+        let .Some(r) = t.rows.find_index({ m => m.id == message }) else { return .Hidden }
+        if !t.rows[r].completed { return .Hidden }
+    }
+    if cx.link == .Online && !t.running && s.busy.is_empty() && s.deleting.is_empty() { .Ready } else { .Off }
+}
+
+priv fn delete(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, key: str, calls: Vec<(str, str)>, mut fx: cn.app.Fx<Msg, Job>) {
+    if removal(s, cx, t, key, calls) != .Ready { return }
+    let targets: Vec<cn.client.message_actions.PrunePartTarget> = []
+    for (message, call) in calls {
+        // A call is named by its identifier: one that another call of the message shares is left alone.
+        let found: u64 = 0
+        if t.rows.find_index({ m => m.id == message }) is .Some(r) {
+            for p in t.rows[r].parts { if p is .Tool(x) && x.id == call { found += 1 } }
+        }
+        if found != 1 {
+            fx.act(.Notify { text: cx.theme.tr("messagePart.actions.deleteFailedMessage").to_owned() })
+            return
+        }
+        targets.push(cn.client.message_actions.PrunePartTarget { message_id: message.clone(), identity: .Tool { id: call.clone() } })
+    }
+    s.deleting.push(key.clone())
+    fx.run(.Delete { session: t.session.clone(), key: key.clone(), targets })
+}
+
 /// Runs on a worker.
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if job is .Delete { session, key, targets } {
+        let ok = try { cn.client.message_actions.prune_selected_parts(b.in_session(session, b.directory), targets, { => true })?; true } catch { _ => false }
+        tell(.Deleted { session: session.clone(), key: key.clone(), ok })
+        return
+    }
     if job is .Steps { session, child } {
         let found = cn.app.chat.tools.read_steps(b.in_session(session, b.directory), child)
         tell(.Tool { msg: .Steps { child: child.clone(), found } })
