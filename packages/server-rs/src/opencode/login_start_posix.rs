@@ -164,10 +164,11 @@ impl Owner {
 
     /// `reset-failed` plus `start` on an owned, linked unit in systemd's `failed`
     /// state (a start-limit lock-out): `Started` when this call started the unit,
-    /// `Registering` when the unit is already active or activating (its daemon may
-    /// not be discoverable yet), `Idle` when there is nothing to wait for. Only a
-    /// unit whose `ExecStart` runs `expected_binary` is considered, and `claim` is
-    /// spent only when the unit would be started — at most one revival per process.
+    /// `Registering` when the unit is — or, after settling an `activating` state,
+    /// has become — active (a unit still `activating` after the settle window
+    /// yields `Idle`), `Idle` when there is nothing to wait for. Only a unit whose
+    /// `ExecStart` runs `expected_binary` is considered, and `claim` is spent only
+    /// when the unit would be started — at most one revival per process.
     /// Best-effort; every failure is logged and swallowed.
     pub async fn revive_failed(
         &self,

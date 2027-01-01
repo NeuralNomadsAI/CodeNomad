@@ -366,9 +366,9 @@ impl InstalledEntry {
 }
 
 /// What reviving this machine's OpenCode login unit did: `Started` when the call
-/// started the unit, `Registering` when an owned unit is already active or
-/// activating but its daemon may not be discoverable yet, `Idle` when there is
-/// nothing to wait for.
+/// started the unit, `Registering` when an owned unit is — or, after settling an
+/// `activating` state, has become — active (a unit still `activating` after the
+/// settle window yields `Idle`), `Idle` when there is nothing to wait for.
 #[derive(Debug, PartialEq)]
 pub(crate) enum LoginUnitRevival {
     Started,
@@ -397,10 +397,11 @@ trait LoginOwner {
 
     /// `reset_failed` plus starting the entry again when systemd left it `failed`
     /// (a start-limit lock-out): `Started` when this call started the unit,
-    /// `Registering` when an owned unit is already active or activating but its
-    /// daemon may not be discoverable yet, `Idle` when there is nothing to wait
-    /// for. Only a unit whose installed target is `expected_binary` is considered,
-    /// and `claim` is swapped only at the last moment before the reset — one
+    /// `Registering` when an owned unit is — or, after settling an `activating`
+    /// state, has become — active (a unit still `activating` after the settle
+    /// window yields `Idle`), `Idle` when there is nothing to wait for. Only a
+    /// unit whose installed target is `expected_binary` is considered, and
+    /// `claim` is swapped only at the last moment before the reset — one
     /// revival per process. Never touches foreign artifacts.
     async fn revive_failed(
         &self,
