@@ -1,0 +1,85 @@
+/// The mounted Config Files and Project memory routes, over a fake OpenCode and temporary folders.
+namespace cn.server.settings
+
+priv fn sent(app: cn.server.App, method: str, path: str, body: str) -> str needs { cn.server.Machine } {
+    let got = cn.server.call(app, method, path, [("content-type", "application/json")], body)
+    "${got.status} ${got.body}"
+}
+
+priv fn edited(app: cn.server.App, global: str) -> Vec<str> needs { cn.server.Machine } {
+    let content = "/api/config-files/opencode-global-config/content"
+    scope {
+        let served = fork { app.opencode.run() }
+        let listing = sent(app, "GET", "/api/config-files", "")
+        let read = sent(app, "GET", content, "")
+        let opened = if read.len() > 4 {
+            text_of(std.json.Value.parse(read[4..read.len()]) ?? .Null, "version") ?? "".clone()
+        } else {
+            "".clone()
+        }
+        let out = [
+            listing,
+            read,
+            sent(app, "PUT", content, "{\"contents\":\"{}\",\"expectedVersion\":\"$opened\"}"),
+            sent(app, "PUT", content, "{\"contents\":\"[]\",\"expectedVersion\":\"$opened\"}"),
+            sent(app, "PUT", content, "{}"),
+            sent(app, "GET", "/api/config-files/other/content", ""),
+            sent(app, "POST", "/api/memory",
+                "{\"operation\":{\"action\":\"list\",\"scope\":\"project\"},\"context\":{\"workspaceId\":\"w\"}}"),
+            sent(app, "POST", "/api/memory",
+                "{\"operation\":{\"action\":\"list\",\"scope\":\"project\"},\"context\":{\"workspaceId\":\"w\",\"directory\":${std.json.encode(global)}}}"),
+        ]
+        app.opencode.stop()
+        served.join_ok()
+        out
+    }
+}
+
+test "config files are saved against what was read, and memory names only an owned project" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.fs_util.canonicalize(cn.server.opencode.scratch("config-files"))?
+        defer std.sys.Fs.remove_tree(dir) catch { _ => () }
+        let global = host_join(dir, "global")
+        let project = host_join(dir, "project")
+        std.sys.Fs.make_dir_all(global)?
+        std.sys.Fs.make_dir_all(project)?
+        let file = host_join(global, "opencode.json")
+        std.sys.write_text(file, "{ \"a\": 1 }")?
+        let cli = cn.server.opencode.fake_cli(dir)
+        let app = cn.server.App.new(.{
+            data: host_join(dir, "data"), root: dir.clone(), env: cn.server.git_exec.environment_snapshot(),
+            opencode: cli.binary.clone(),
+        })
+        defer app.close()
+        let opening = cn.server.workspaces.Opening {
+            id: "w".clone(), path: project.clone(), binary: cli.binary.clone(),
+            location: std.json.Value.parse("{\"directory\":\"native\"}")?,
+        }
+        let registered = app.open.state.with({ mut tabs =>
+            (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok()
+        })
+        assert registered
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}" }),
+            ("/openapi.json", cn.server.opencode_wire.Told { body: cn.server.opencode.declared("", "") }),
+            ("/api/config", cn.server.opencode_wire.Told {
+                body: "[{\"type\":\"directory\",\"path\":${std.json.encode(global)}}]",
+            }),
+        ])
+        defer cn.server.opencode_wire.Fake.close(move fake)
+        let answers = fake.run({ e =>
+            cn.server.opencode.put(dir, "password.txt", "pw\n")
+            cn.server.opencode.put(host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+            cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+            edited(app, global)
+        })
+        let expected = ["200 [", "200 {", "204 ", "409 ", "400 ", "404 ", "200 ", "400 "]
+        for i in 0..expected.len() {
+            if !answers[i].starts_with(expected[i]) { std.sys.Stdio.write_out("${std.text.join(answers, "\n")}\n")? }
+            assert answers[i].starts_with(expected[i])
+        }
+        assert answers[1].contains("\"contents\":\"{ \\\"a\\\": 1 }\"")
+        assert std.sys.Fs.read_text(file)? == "{}"
+        assert answers[6].contains("\"entries\"") && answers[7].contains("\"code\":\"invalid\"")
+    }
+}

@@ -178,6 +178,7 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if workspaces.route(app, mut ex)? { return true }
     if worktrees.route(app, mut ex)? { return true }
     if settings.route(app, mut ex)? { return true }
+    if cn.server.settings.config_route(app, mut ex)? { return true }
     if cn.server.opencode_settings.route(app, mut ex)? { return true }
     if cn.server.plugin_controls.route(app, mut ex)? { return true }
     if memory.route(app, mut ex)? { return true }
@@ -199,6 +200,7 @@ pub fn capabilities() -> Vec<str> {
     all.push("linked-worktrees")
     all.push("force-worktree-delete")
     all.push("temporary-workspaces")
+    all.push("config-files")
     all.push("plugin-controls")
     all.push("websearch-settings")
     all.push("image-settings")

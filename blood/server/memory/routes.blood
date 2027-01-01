@@ -1,14 +1,6 @@
 /// `/api/memory` and `/api/memory/settings`.
 namespace cn.server.memory
 
-/// Until workspace ownership is ported, no project folder is authorized: global memory only.
-pub layer NoProjects: Projects {
-    fn ui_folder(context: std.json.Value) -> Result<str, MemoryError> { .Err(refuse(.Invalid, "Project is unavailable")) }
-    fn session_folder(session: str) -> Result<str, MemoryError> {
-        .Err(refuse(.Unreadable, "Memory session is unavailable"))
-    }
-}
-
 priv fn reply(mut ex: cn.server.Ex, outcome: Result<std.json.Value, MemoryError>) needs { cn.server.Machine } {
     // A caller whose session ended gets no answer; a paired browser must not cache memory.
     if !ex.live() { return }
@@ -70,7 +62,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
             let .Some((operation, context)) = request_of(body) else { fail refuse(.Invalid, "Invalid memory request") }
             let call = Call { settings: app.settings.clone(), store: store_of(app), target: .Ui(context) }
             let now = cn.server.workspaces.iso_millis(std.sys.Clock.wall())
-            provide { NoProjects } { call.execute_ui(operation, now, { => !ex.live() })? }
+            provide { OpenedProjects(app) } { call.execute_ui(operation, now, { => !ex.live() })? }
         }
         reply(mut ex, outcome)
         return true

@@ -1,0 +1,193 @@
+/// `/api/config-files*` over the folder the running OpenCode reports.
+namespace cn.server.settings
+
+priv const SAVES: str = "config-files"
+
+priv struct ConfigFolder {
+    path: str,
+    link: u64,
+}
+
+priv fn answered(app: cn.server.App) -> ConfigFolder needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let unavailable = cn.server.fs_util.refusal(503, "OpenCode configuration directory is unavailable")
+    for attempt in 0..2 {
+        // Reading a file never starts OpenCode.
+        let attached = try app.opencode.attach_running(std.sys.Clock.now() + 10_000_000_000)
+        let .Ok(found) = attached else { break }
+        let .Some(link) = found else { break }
+        let sent = try link.e.fetch(cn.server.opencode_wire.call("/api/config").within(15_000), 2_097_152)
+        let lost = match sent {
+            .Ok(reply) => reply.status == 401 || reply.status == 403,
+            .Err(_) => true,
+        }
+        if lost {
+            if attempt == 0 { let _ = app.opencode.invalidate(link.id) }
+            continue
+        }
+        let .Ok(reply) = sent else { break }
+        if !reply.ok() { break }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+        let .Some(list) = parsed else { break }
+        for entry in items_of(list) {
+            if text_of(entry, "type") != .Some("directory".clone()) { continue }
+            let .Some(path) = text_of(entry, "path") else { break }
+            if !app.opencode.is_current(link.id) || !cn.server.subagent_depth.node_path.Style.host().valid_absolute(path)
+                || controlled(path) { break }
+            return ConfigFolder { path: path.clone(), link: link.id }
+        }
+        break
+    }
+    fail unavailable
+}
+
+priv fn controlled(path: str) -> bool {
+    for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) == 127 { return true } }
+    false
+}
+
+priv fn listed(id: str) -> ConfigFile fails { cn.server.fs_util.Refusal } {
+    for file in config_files() { if file.id == id { return file.clone() } }
+    fail cn.server.fs_util.refusal(404, "Config file not found")
+}
+
+priv fn bad_file(e: SaveError) -> cn.server.fs_util.Refusal {
+    match e {
+        .Failed(message) => cn.server.fs_util.refusal(400, message),
+        _ => cn.server.fs_util.refusal(409, "OpenCode configuration changed since it was opened"),
+    }
+}
+
+priv fn is_file(target: str) -> bool needs { cn.server.git_exec.Machine } {
+    match try live_target(target) {
+        .Err(_) => false,
+        .Ok(live) => match try std.sys.Fs.stat(live) { .Ok(stat) => stat.kind is .File, .Err(_) => false },
+    }
+}
+
+priv fn list_json(folder: str) -> std.json.Value needs { cn.server.git_exec.Machine } {
+    let out: Vec<std.json.Value> = []
+    for file in config_files() {
+        let path = std.path.join(folder, file.name)
+        let entry = obj()
+        put(mut entry, "id", jstr(file.id))
+        put(mut entry, "label", jstr(file.label))
+        put(mut entry, "path", jstr(path))
+        put(mut entry, "language", jstr(file.language))
+        put(mut entry, "exists", jbool(is_file(path)))
+        out.push(entry)
+    }
+    std.json.Value.parse("[${std.text.join([v.encode() for v in out], ",")}]") ?? .Null
+}
+
+priv fn content_json(folder: str, file: ConfigFile) -> std.json.Value
+    needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let found = try {
+        let target = live_target(std.path.join(folder, file.name))?
+        let contents = read_current(target)?
+        let out = obj()
+        put(mut out, "id", jstr(file.id))
+        put(mut out, "path", jstr(target))
+        put(mut out, "exists", jbool(contents.is_some()))
+        let text = ""
+        let hash: std.json.Value = .Null
+        if contents is .Some(bytes) {
+            text = std.text.from_utf8_lossy(bytes)
+            hash = jstr(std.enc.hex_32(std.crypto.sha256(bytes.view_of())))
+        }
+        put(mut out, "contents", jstr(text))
+        put(mut out, "version", jstr(file_version(target, contents)))
+        put(mut out, "contentHash", hash)
+        out
+    }
+    match found { .Ok(out) => out.clone(), .Err(e) => fail bad_file(e) }
+}
+
+priv fn kind_of(value: Option<std.json.Value>) -> str {
+    let .Some(found) = value else { return "undefined" }
+    if found.is_null() { return "null" }
+    if found.as_bool() is .Some(_) { return "boolean" }
+    if found.as_str() is .Some(_) { return "string" }
+    if found.is_array() { return "array" }
+    if found.is_object() { return "object" }
+    "number"
+}
+
+/// The refusal of a body without `contents`, worded as the interface has always received it.
+priv fn no_contents(body: std.json.Value) -> cn.server.fs_util.Refusal {
+    let expected = "object"
+    let path = "[]"
+    let received = kind_of(.Some(body.clone()))
+    if body.is_object() {
+        expected = "string"
+        path = "[\n      \"contents\"\n    ]"
+        received = kind_of(field(body, "contents"))
+    }
+    cn.server.fs_util.refusal(400, "[\n  {\n    \"expected\": \"$expected\",\n    \"code\": \"invalid_type\",\n    \"path\": $path,\n    \"message\": \"Invalid input: expected $expected, received $received\"\n  }\n]")
+}
+
+priv fn version_shape(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F') { return false }
+    }
+    true
+}
+
+priv fn save_file(app: cn.server.App, mut ex: cn.server.Ex, file: ConfigFile)
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let body = match request_body(mut ex, cn.server.BODY)? {
+        .Json(value) => if value.is_null() { obj() } else { value.clone() },
+        .Text(text) => jstr(text),
+        .Absent => obj(),
+    }
+    let .Some(contents) = text_of(body, "contents") else { fail no_contents(body) }
+    let expected: Option<str> = .None
+    if field(body, "expectedVersion") is .Some(given) {
+        let text = given.as_str() ?? ""
+        if !version_shape(text) { fail cn.server.fs_util.refusal(400, "Invalid configuration file version") }
+        expected = .Some(text.clone())
+    }
+    let folder = answered(app)?
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(SAVES) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+    defer app.open.state.with({ mut tabs => tabs.fence.unlock(SAVES) })
+    // The same folder, still reported by the same OpenCode, right before writing.
+    let latest = answered(app)?
+    if latest.path != folder.path || latest.link != folder.link {
+        fail cn.server.fs_util.refusal(409, "OpenCode configuration destination changed")
+    }
+    match try save_current(std.path.join(folder.path, file.name), expected, contents) {
+        .Ok(version) => {
+            ex.set("etag", "\"$version\"")
+            ex.send(204, "", "")
+        }
+        .Err(e) => {
+            if e is .Partial {
+                ex.json(500, "{\"code\":\"config_file_partial_write\",\"error\":\"Save failed. The configuration file may be partially written.\"}")
+                return
+            }
+            fail bad_file(e)
+        }
+    }
+}
+
+pub fn config_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/config-files") {
+        let folder = answered(app)?
+        ex.json(200, list_json(folder.path).encode())
+        return true
+    }
+    if ex.on(.Get, "/api/config-files/:id/content") {
+        let file = listed(ex.params[0])?
+        let folder = answered(app)?
+        ex.json(200, content_json(folder.path, file)?.encode())
+        return true
+    }
+    if ex.on(.Put, "/api/config-files/:id/content") {
+        let file = listed(ex.params[0])?
+        save_file(app, mut ex, file)?
+        return true
+    }
+    false
+}

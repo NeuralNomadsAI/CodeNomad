@@ -1,5 +1,4 @@
 /// The raw editor of OpenCode's global `opencode.json(c)`: only the two listed files are reachable.
-/// The folder comes from OpenCode, which the routes do not reach yet.
 namespace cn.server.settings
 
 priv const MAX_FILE_BYTES: u64 = 4_194_304

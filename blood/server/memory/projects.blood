@@ -1,0 +1,29 @@
+/// The project folder a memory request may name, from the opened workspaces.
+namespace cn.server.memory
+
+/// A session's folder (the agent's `memory` tool) is refused until that tool is plugged.
+pub layer OpenedProjects(app: cn.server.App): Projects needs { cn.server.Machine } {
+    fn ui_folder(context: std.json.Value) -> Result<str, MemoryError> {
+        let workspace: str = cn.server.settings.text_of(context, "workspaceId") ?? "".clone()
+        let unavailable = refuse(.Invalid, "Project is unavailable")
+        let asked = try cn.server.worktrees.workspace_folder(app, workspace)
+        let .Ok(opened) = asked else { return .Err(unavailable) }
+        let wanted: str = cn.server.settings.text_of(context, "directory") ?? opened.path.clone()
+        let e = cn.server.worktrees.daemon(app, opened)
+        let owned: Option<str> = provide { cn.server.worktrees.Attached(e.clone()) } {
+            match try cn.server.worktrees.resolve(app, workspace, wanted, false) {
+                .Ok(found) => if found is .Some(owner) { .Some(owner.directory.clone()) } else { .None },
+                .Err(_) => .None,
+            }
+        }
+        let open = try cn.server.worktrees.workspace_folder(app, workspace)
+        match owned {
+            .Some(directory) => if open.is_ok() { .Ok(directory.clone()) }
+                else { .Err(refuse(.Invalid, "Project location is not owned")) },
+            .None => .Err(refuse(.Invalid, "Project location is not owned")),
+        }
+    }
+    fn session_folder(session: str) -> Result<str, MemoryError> {
+        .Err(refuse(.Unreadable, "Memory session is unavailable"))
+    }
+}
