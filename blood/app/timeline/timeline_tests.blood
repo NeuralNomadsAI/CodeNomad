@@ -267,6 +267,24 @@ test "a closed group of calls is one mark, a jump to it leaves it closed, and op
     }
 }
 
+test "the open search lights the marks of its matches, and the chosen shortcuts drive it" {
+    let r = loaded(users(3))
+    let tab = r.tab().project.tab
+    r.app.cx.prefs = prefs("{\"hotkeyOverrides\":{\"user-message-prev\":[{\"key\":\"F2\"}]}}")
+    r.draw()
+    r.tell(tab, .Timeline { msg: .Search { msg: .Open } })
+    r.tell(tab, .Timeline { msg: .Search { msg: .Query { text: "needle" } } })
+    answer(mut r, 0, 2, .None)
+    r.tell(tab, .Timeline { msg: .Search { msg: .Step { by: 1 } } })
+    let s: view cn.app.timeline.State = r.tab().timeline
+    assert s.found(r.tab().project, 0) == .Some(true) && s.found(r.tab().project, 1) == .Some(false) && s.found(r.tab().project, 2) is .None
+    r.key(.Escape, ui.Mods {})
+    assert r.tab().timeline.found(r.tab().project, 0) is .None
+    r.click(mark_at(2))
+    r.key(.F { n: 2 }, ui.Mods {})
+    assert r.tab().timeline.current == .Some(1)
+}
+
 priv fn hit(session: str, n: u64) -> cn.client.search.Hit {
     cn.client.search.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: .Text, excerpt: "needle $n" }
 }

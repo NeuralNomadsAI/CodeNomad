@@ -246,6 +246,8 @@ priv fn close_popup(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
     let n = a.wins[w].popups.len()
     if n == 0 { return }
     if a.wins[w].popups[n - 1].place is .At { id } { cmds.focus(id) }
+    let p: view Popup = a.wins[w].popups[n - 1]
+    if p.area == .Timeline && a.tab_at(p.tab) is .Some(i) { cn.app.timeline.closed(mut a.tabs[i].timeline, p.name) }
     a.wins[w].popups.truncate(n - 1)
 }
 

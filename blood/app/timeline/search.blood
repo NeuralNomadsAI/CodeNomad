@@ -24,6 +24,8 @@ pub fn searchable(query: str) -> bool {
 }
 
 pub struct Search {
+    /// The panel is on screen: the rail marks its matches.
+    open: bool = false
     query: str = ""
     /// Every conversation of the workspace, ranked, rather than the open one.
     everywhere: bool = false
@@ -143,6 +145,7 @@ priv fn select(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, at: u64, mut fx:
 pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: SearchMsg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Open => {
+            s.open = true
             fx.popup("search", .Float)
             fx.focus(field_id())
         }

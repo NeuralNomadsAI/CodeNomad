@@ -103,7 +103,7 @@ pub fn draw_rail(s: State, cx: cn.app.Cx, p: cn.app.Project, under: f32, mut v: 
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
         v.list("marks", ui.Box { w: .Fixed(WIDTH), h: .Fill, style: back }, at) { mut v =>
             for i in first..end {
-                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(PITCH), align: .Start }) { mut v => draw_mark(s, cx, p.data.talk, i, mut v) }
+                v.row_ix(i, ui.Box { w: .Fill, h: .Fixed(PITCH), align: .Start }) { mut v => draw_mark(s, cx, p, i, mut v) }
             }
         }
         v.on_input_masked(ui.InputMask.of(.Wheel)) { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
@@ -115,23 +115,66 @@ pub fn draw_rail(s: State, cx: cn.app.Cx, p: cn.app.Project, under: f32, mut v: 
     }
 }
 
-priv fn draw_mark(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, i: u64, mut v: ui.View<Msg>) {
+priv fn kind_of(block: cn.app.Block) -> cn.client.search.Kind {
+    match block {
+        .Tool => .Tool
+        .Reasoning => .Reasoning
+        _ => .Text
+    }
+}
+
+/// Whether the message of the i	h mark has a mark for a match of this kind.
+priv fn State.holds(s: State, i: u64, kind: cn.client.search.Kind) -> bool {
+    let entry = s.marks.at(i).entry
+    let j = i
+    while j > 0 && s.marks.at(j - 1).entry == entry { j -= 1 }
+    while j < s.marks.len() && s.marks.at(j).entry == entry {
+        if kind_of(s.marks.at(j).block) == kind { return true }
+        j += 1
+    }
+    false
+}
+
+/// Whether the i	h mark matches the open search, and then whether it is the chosen match. A message
+/// without a mark of the matched kind, hidden by the preferences, is marked as a whole.
+pub fn State.found(s: State, p: cn.app.Project, i: u64) -> Option<bool> {
+    if !s.search.open { return .None }
+    let .Some(session) = p.session else { return .None }
+    let x = s.marks.at(i)
+    let id: view str = s.message(x)
+    let found: Option<bool> = .None
+    for k in 0..s.search.found.hits.len() {
+        let h: view cn.client.search.Hit = s.search.found.hits[k]
+        if h.message != id || h.session != session { continue }
+        if h.kind != kind_of(x.block) && s.holds(i, h.kind) { continue }
+        found = .Some(found == .Some(true) || s.search.selected == .Some(k))
+    }
+    found
+}
+
+priv fn draw_mark(s: State, cx: cn.app.Cx, p: cn.app.Project, i: u64, mut v: ui.View<Msg>) {
     let c = cx.theme.c
+    let t: view cn.app.state.Talk = p.data.talk
     let x = s.marks.at(i)
     let current = s.current == .Some(i)
-    let ink = if x.pending { c.warning } else { tone(cx, x.block) }
+    let found = s.found(p, i)
+    let ink = if x.pending { c.warning } else if found is .Some(_) { c.text_primary } else { tone(cx, x.block) }
+    let lit: Option<ui.Color> = match found {
+        .Some(chosen) => .Some(cn.theme.glass(c.surface_secondary, c.warning, if chosen { 0.45 } else { 0.25 }))
+        .None => if current { .Some(c.selection_neutral_strong) } else { .None }
+    }
     let style = v.style(ui.Style {
-        bg: if current { .Some(c.selection_neutral_strong) } else { .None }
+        bg: lit
         hover_bg: .Some(c.selection_neutral_strong)
         border_w: 1.0
-        border: .Some(if current { ink } else { ui.Color.clear() })
+        border: .Some(if found == .Some(true) { c.warning } else if current { ink } else { ui.Color.clear() })
     })
     let id = v.scope_id().child("mark")
     v.row("mark", ui.Box { w: .Fill, h: .Fixed(MARK_H), align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Jump { at: i })
         v.describe_click_label(s.label(cx, t, x))
         let tool = s.marks.tool(x)
-        let rest = if current || x.pending { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.75) }
+        let rest = if current || x.pending || found is .Some(_) { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.75) }
         cn.theme.icon(mut v, "glyph", glyph(x.block, tool), 12.0, rest, cn.theme.IconLook { hover: .Some(ink) })
     }
     let over = s.hover == .Some(i)

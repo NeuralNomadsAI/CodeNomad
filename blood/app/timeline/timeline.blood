@@ -309,11 +309,21 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
     }
 }
 
+/// The search and the steps between prompts: their shortcuts are the user's, and the palette lists them.
+pub fn commands(p: cn.app.Project) -> Vec<cn.app.Command<Msg>> {
+    let off = p.session is .None
+    [
+        cn.app.Command { id: "session-search", group: .Session, label: "hotkeys.action.session-search", msg: .Search { msg: .Open } },
+        cn.app.Command { id: "user-message-prev", group: .Session, label: "hotkeys.action.user-message-prev", off, msg: .Step { by: -1 } },
+        cn.app.Command { id: "user-message-next", group: .Session, label: "hotkeys.action.user-message-next", off, msg: .Step { by: 1 } },
+    ]
+}
+
+/// The application closed the popup `name`.
+pub fn closed(mut s: State, name: str) { if name == "search" { s.search.open = false } }
+
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
-    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Search { msg: .Open })
     if p.session is .None { return }
-    v.key(.Up, ui.Mods { opt: true }, .Step { by: -1 })
-    v.key(.Down, ui.Mods { opt: true }, .Step { by: 1 })
     if !cx.pref_bool("showMessageTimeline", true) { return }
     if s.marks.len() > 0 && cx.pref_bool("scrollControlsInTimelineCorner", false) {
         v.col("column", ui.Box { h: .Fill }) { mut v =>

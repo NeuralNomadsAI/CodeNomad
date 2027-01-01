@@ -1,8 +1,7 @@
-- The chat area does not report `.Reading`, so the rail's current mark only follows jumps; it does not highlight the search terms.
+- The transcript does not highlight the search terms.
 - Nothing publishes `Event.Server` yet, so the rail updates only when the conversation opens or the connection returns.
 - Previews are plain text, not Markdown, without the tool card headers (subagent prompt and result, file lists).
-- Keyboard focus does not open a preview. Custom shortcut bindings are not read: Ctrl+F, Alt+Up and Alt+Down are fixed.
+- Keyboard focus does not open a preview.
 - Rail glyphs are stroked approximations; tools other than shell, read, edit, search, web, subagent and question share the grid.
 - The index is read whole on each refresh and never cached: `cn.client.timeline` reuses it only with the server's identity, which the app does not keep.
-- Search: a hit of another conversation previews its message text only; hits of conversations being deleted stay listed; the rail does not mark matches.
-- The rail's scroll controls in its corner (`scrollControlsInTimelineCorner`) belong with the transcript and are not drawn.
+- Search: a hit of another conversation previews its message text only; hits of conversations being deleted stay listed.
