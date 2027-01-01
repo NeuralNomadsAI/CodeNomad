@@ -42,34 +42,59 @@ priv fn made(app: cn.server.App, main: str, base: str, slug: str, from: Option<s
     }
 }
 
-test "a worktree is made on a new or an existing branch, attached and kept out of Git" {
+/// A fresh repository, opened as workspace `w`.
+priv fn opened_scene(app: cn.server.App, base: str) -> str
+    needs { cn.server.git_exec.Machine, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let s = scene(base)?
+    open_workspace(app, "w", s.main)
+    s.main.clone()
+}
+test "a worktree is made on a new branch, attached and kept out of Git" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         let t = std.r#test.TempDir.with_prefix("cn-make")?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = cn.server.fs_util.canonicalize(t.path())?
         let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
         defer app.close()
-        let s = scene(base)?
-        let main = s.main.clone()
-        open_workspace(app, "w", main)
-        std.test.assert_eq("new", made(app, main, base, "topic/one", .None), "topic/one true repo/.codenomad/worktrees/topic-one")
-        std.test.assert_eq("checked out", made(app, main, base, "topic/one", .None), "400 Branch is already checked out")
-        let _ = cn.server.git_exec.fixture_git(main, ["branch", "old"])?
-        std.test.assert_eq("existing", made(app, main, base, "old", .None), "old true repo/.codenomad/worktrees/old")
-        std.test.assert_eq("unknown source", made(app, main, base, "two", .Some("worktree-none")), "404 Worktree not found")
-        std.test.assert_eq("bad ref", made(app, main, base, "a..b", .None), "400 Invalid worktree branch")
-        std.test.assert_eq("option", made(app, main, base, "-x", .None), "invalid name")
-        std.test.assert_eq("root", made(app, main, base, "root", .None), "invalid name")
-        let status = cn.server.git_exec.fixture_git(main, ["status", "--porcelain"])?
-        std.test.assert_eq("ignored", status.trim(), "")
+        let main = opened_scene(app, base)?
+            std.test.assert_eq("new", made(app, main, base, "topic/one", .None), "topic/one true repo/.codenomad/worktrees/topic-one")
+            std.test.assert_eq("checked out", made(app, main, base, "topic/one", .None), "400 Branch is already checked out")
+            let status = cn.server.git_exec.fixture_git(main, ["status", "--porcelain"])?
+            std.test.assert_eq("ignored", status.trim(), "")
+    }
+}
 
-        // The workspace folder must be tracked by the starting commit.
-        let untracked = join(main, "loose")
-        std.sys.Fs.make_dir_all(untracked)?
-        open_workspace(app, "sub", untracked)
-        let refused = provide { Daemon(main, base) } {
-            try create(app, "sub", Creation { branch: "three".clone() })
-        }
-        std.test.assert_eq("untracked folder", match refused { .Ok(_) => "made".clone(), .Err(e) => e.code.clone() }, "nested_folder_unavailable")
+test "an existing branch is reused, and an unusable name or source makes nothing" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-make")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let main = opened_scene(app, base)?
+            let _ = cn.server.git_exec.fixture_git(main, ["branch", "old"])?
+            std.test.assert_eq("existing", made(app, main, base, "old", .None), "old true repo/.codenomad/worktrees/old")
+            std.test.assert_eq("unknown source", made(app, main, base, "two", .Some("worktree-none")), "404 Worktree not found")
+            std.test.assert_eq("bad ref", made(app, main, base, "a..b", .None), "400 Invalid worktree branch")
+            std.test.assert_eq("option", made(app, main, base, "-x", .None), "invalid name")
+            std.test.assert_eq("root", made(app, main, base, "root", .None), "invalid name")
+    }
+}
+
+test "the workspace folder must be tracked by the starting commit" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.with_prefix("cn-make")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = cn.server.fs_util.canonicalize(t.path())?
+        let app = cn.server.App.new(.{ root: base.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        let main = opened_scene(app, base)?
+            let untracked = join(main, "loose")
+            std.sys.Fs.make_dir_all(untracked)?
+            open_workspace(app, "sub", untracked)
+            let refused = provide { Daemon(main, base) } {
+                try create(app, "sub", Creation { branch: "three".clone() })
+            }
+            std.test.assert_eq("untracked folder", match refused { .Ok(_) => "made".clone(), .Err(e) => e.code.clone() }, "nested_folder_unavailable")
     }
 }
