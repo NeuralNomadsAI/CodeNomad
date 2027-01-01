@@ -1,6 +1,6 @@
 namespace cn.app.files.tests
 
-priv fn centre(name: str) -> ui.Id { ui.key("window").child("frame").child("body").child("centre").child(name) }
+priv fn centre(name: str) -> ui.Id { cn.app.centre_id().child(name) }
 
 priv fn read(mut r: cn.app.testing.Rig, text: str) needs { ui.WindowHost } {
     let read = r.tab().files.reader.read
