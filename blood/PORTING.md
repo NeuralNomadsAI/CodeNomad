@@ -26,6 +26,11 @@ One namespace per area, named after the Rust module: `packages/server-rs/src/git
 - The Rust tests are the specification. Port those that state a behaviour, grouped as tables where possible. Skip those that check Rust, Rune or a layout.
 - A missing piece is never hidden. No stub that pretends to work: leave the feature out and write one line in `gaps/<area>.md` (what, why, what would unblock it). Limits of Blood itself go there too, with the smallest reproduction. Do not publish issues.
 
+## Linux
+
+apt: `clang-19 lld-19 libicu-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxcb-randr0-dev libvulkan-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev libgtk-3-dev libwebkit2gtk-4.1-dev`; build with `BLOOD_CC` set to clang-19.  
+Beside it: Blood 0.0.28 and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29.0.1.1, its headers in `/usr/local/include/webgpu` and its libraries in `/usr/local/lib`.
+
 ## Rules
 
 - Learn the language first: `blood guide`, then `blood guide` with `language`, `ownership`, `effects`, `traps`, `testing`, `packages` and, for screens, `ui`. The skill is in `%LOCALAPPDATA%\Programs\Blood\share\blood\skill`. A larger working example, with native code, a window and a worker, is `D:\diskitude-blood\src`.

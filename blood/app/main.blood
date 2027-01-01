@@ -6,6 +6,9 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.files.FilesSys, cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
+            // The snapshot is taken at its first read: before the next line, which changes the environment.
+            let _ = std.sys.Env.vars()
+            cn.host.window.prefer_x11()
             // One window per profile, unless an address names the server.
             let local = std.sys.Env.arg(0) is .None
             let profile: Option<cn.app.platform.data_profiles.Profile> = if local { try { .Some(cn.app.platform.boot.profile()?) } catch { _ => .None } } else { .None }

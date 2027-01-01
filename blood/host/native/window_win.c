@@ -56,6 +56,8 @@ static BOOL CALLBACK own_thread(HWND w, LPARAM p) {
 }
 
 // A layout belongs to a thread: the window's, whoever asks.
+void cnh_window_prefer_x11(void) {}
+
 uint32_t cnh_window_digit_row(void) {
     DWORD thread = 0;
     EnumWindows(own_thread, (LPARAM)&thread);

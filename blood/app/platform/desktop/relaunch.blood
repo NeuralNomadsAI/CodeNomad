@@ -15,7 +15,10 @@ fn program() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
 /// Starts it, detached; `false` when it could not be started.
 pub fn relaunch() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let .Some(path) = program() else { return false }
-    let spawned = try cn.host.spawn_detached(std.sys.command(path))
+    let cmd = std.sys.command(path)
+    // The environment this one was started in (`cn.host.window.prefer_x11`).
+    if std.os.target() is .Linux { cmd.env = .Some(["$k=$v" for (k, v) in std.sys.Env.vars()]) }
+    let spawned = try cn.host.spawn_detached(cmd)
     let .Ok(child) = move spawned else { return false }
     match move child.detach() {
         .Ok(_) => ()

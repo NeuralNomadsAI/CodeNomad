@@ -2,6 +2,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+
+// `ui` cannot be told which display to use and prefers Wayland, where GNOME draws no title bar and a
+// page has no parent window.
+void cnh_window_prefer_x11(void) {
+    const char *x = getenv("DISPLAY");
+    if (x && x[0]) unsetenv("WAYLAND_DISPLAY");
+}
 
 uint32_t cnh_window_digit_row(void) { return 0; }
 

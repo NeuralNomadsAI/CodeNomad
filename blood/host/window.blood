@@ -2,6 +2,7 @@
 namespace cn.host.window
 
 pub shareable extern service WindowSys {
+    fn prefer_x11() = "cnh_window_prefer_x11"
     fn digit_row() -> u32 = "cnh_window_digit_row"
     fn layout_digit_row(id: [u8]) -> u32 = "cnh_layout_digit_row"
     fn raise(title: [u8]) -> bool = "cnh_window_raise"
@@ -36,6 +37,10 @@ pub fn command(window: u64, ask: Command) -> bool needs { WindowSys } {
 }
 
 pub fn is_maximized(window: u64) -> bool needs { WindowSys } { WindowSys.maximized(window) }
+
+/// Before the first window of a Linux desktop with an X11 display, XWayland included. The process loses
+/// `WAYLAND_DISPLAY`; `std.sys.Env.Snapshot` taken before keeps it for the programs started from it.
+pub fn prefer_x11() needs { WindowSys } { WindowSys.prefer_x11() }
 
 /// The digit keys (bit `n - 1` for key `n`) which type AZERTY's `&é"'(-è_ç` unshifted in the
 /// window's keyboard layout: none in QWERTY, and none outside Windows. It changes with the layout.
