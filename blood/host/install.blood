@@ -49,7 +49,7 @@ pub const LEGACY_RUNE_EXE: str = "codenomad-rune.exe"
 pub const LEGACY_TAURI_EXE: str = "codenomad-tauri.exe"
 pub const LEGACY_RUNE_NAME: str = "CodeNomad Rune"
 /// The AppUserModelID of the window and its toasts, and the key of the Apps & features entry.
-pub const APP_ID: str = "ai.neuralnomads.codenomad.rune"
+pub const APP_ID: str = "ai.neuralnomads.codenomad.blood"
 pub const PUBLISHER: str = "neuralnomads"
 
 const UNINSTALL: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"

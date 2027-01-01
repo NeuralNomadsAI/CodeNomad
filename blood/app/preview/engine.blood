@@ -5,7 +5,8 @@ namespace cn.app.preview
 const MAX_POPUPS: u64 = 8
 const COMMENT_EVERY_MS: u64 = 100
 
-/// Where the views keep their sign-ins, shared with the other CodeNomad applications of the profile.
+/// Where the views keep their sign-ins: under this application's own data folder, apart from the
+/// installed CodeNomad until the Blood application replaces it.
 pub struct Folders {
     pub profile: str
     pub config_identity: str
@@ -23,7 +24,7 @@ pub fn Folders.read() -> Folders needs { std.sys.Env, std.sys.Fs } {
     if !choices.is_empty() { p = pick(mut launch, choices) }
     Folders {
         profile: p.key.clone(), config_identity: p.config_identity.clone(), default_identity: p.default_identity.clone()
-        local_data: std.path.parent_in(cn.app.platform.data_profiles.flavor(p.os), p.data_dir) ?? "", os: p.os
+        local_data: p.data_dir.clone(), os: p.os
     }
 }
 

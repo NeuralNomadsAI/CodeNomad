@@ -58,7 +58,7 @@ pub fn next_click(wait_ms: u32) -> Option<u64> needs { ToastSys } {
     if ToastSys.click(mut id, wait_ms) { .Some(id) } else { .None }
 }
 
-const APP_ID: str = "ai.neuralnomads.codenomad.rune"
+const APP_ID: str = "ai.neuralnomads.codenomad.blood"
 
 fn identity(profile: Option<str>) -> Option<str> {
     let .Some(p) = profile else { return .Some(APP_ID) }

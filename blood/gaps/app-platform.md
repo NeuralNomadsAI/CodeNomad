@@ -4,8 +4,6 @@
 - Updater hand-over: stopping the server and relaunching into a new version waits for the update notice to install at all (`launcher.md`).
 - Pairing state: no record of paired servers.
 - Custom menu bar, native macOS menu and developer tools entries. The application draws its own caption on Windows only.
-- Read budget: visible reads do not overtake background ones (`reads.rs`).
-- Collation: nothing sorts file names by the system's language (`collation.rs`, ICU).
 - A project whose folder a replaced local server refuses to reopen keeps its old workspace, without a notice.
 - Data profiles: no manager (list, delete, relaunch), no detection across `dev`/`dev-v2` data, no Tauri import, no standalone or remote state folders.
 - `cn.host.window` (place, raise, taskbar badge) does nothing outside Windows. The badge counts unseen conversations, not unread notifications.

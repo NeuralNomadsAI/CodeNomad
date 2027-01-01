@@ -1,8 +1,8 @@
 namespace cn.host.notifications
 
 test "each profile has its own sender" {
-    assert identity(.None) == .Some("ai.neuralnomads.codenomad.rune")
-    assert identity(.Some("work.1_a-b")) == .Some("ai.neuralnomads.codenomad.rune.scope.work.1_a-b")
+    assert identity(.None) == .Some("ai.neuralnomads.codenomad.blood")
+    assert identity(.Some("work.1_a-b")) == .Some("ai.neuralnomads.codenomad.blood.scope.work.1_a-b")
     for bad in ["", "Work", "a b", "a\\b"] {
         assert identity(.Some(bad.clone())) is .None
     }
