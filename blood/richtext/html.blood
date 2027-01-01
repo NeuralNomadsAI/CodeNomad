@@ -41,12 +41,21 @@ fn cell_source(s: str) -> str {
     while at < s.len() {
         let tag = next_tag(s, at)
         let (end, next) = if tag is .Some(t) { (t.start, t.end) } else { (s.len(), s.len()) }
+        // Copied in whole runs, cut at ASCII bytes only: a byte of a longer character cannot be pushed alone.
+        let from = at
         for i in at..end {
             let c = s.byte(i)
-            if c == 10u8 || c == 13u8 { out.push(" "); continue }
-            if c == 42u8 || c == 95u8 || c == 96u8 || c == 91u8 || c == 92u8 || c == 124u8 || c == 126u8 || c == 36u8 { out.push("\\") }
-            std.text.push_byte(mut out, c)
+            if c == 10u8 || c == 13u8 {
+                out.push(s[from..i])
+                out.push(" ")
+                from = i + 1u64
+            } else if c == 42u8 || c == 95u8 || c == 96u8 || c == 91u8 || c == 92u8 || c == 124u8 || c == 126u8 || c == 36u8 {
+                out.push(s[from..i])
+                out.push("\\")
+                from = i
+            }
         }
+        out.push(s[from..end])
         let tag_text: str = s[end..next].clone()
         out.push(tag_text.replace("\n", " ").replace("|", "\\|"))
         at = next
@@ -154,6 +163,7 @@ test "an HTML table becomes a table, and one that is not regular stays as writte
     assert p.blocks[1].text == "a|b" && p.blocks[2].text == "x*y*" && p.blocks[3].text == "1\n2" && p.blocks[4].text == "After"
     let bare = markdown("<table><tr><td>1</td></tr></table>")
     assert bare.tables[0].rows == 2u64 && bare.blocks[0].text == "" && bare.blocks[1].text == "1"
+    assert markdown("<table><tr><td>é*è 🚀</td></tr></table>").blocks[1].text == "é*è 🚀"
     let odd = "<table><tr><td>1</td></tr><tr><td>1</td><td>2</td></tr></table>"
     let q = markdown(odd)
     assert q.tables.len() == 0u64 && q.blocks[0].text == odd
