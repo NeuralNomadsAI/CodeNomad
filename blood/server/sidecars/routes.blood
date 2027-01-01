@@ -107,7 +107,8 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machin
     up.close()
 }
 
-priv fn Upstream.write_text(mut up: Upstream, text: str) -> bool needs { std.sys.Net } {
-    let bytes: [u8] = text
+priv fn Upstream.write_text(mut up: Upstream, text: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
     up.write(bytes)
 }

@@ -1,0 +1,149 @@
+/// Request bodies, chunked and compressed answers, and the preview's own host name, through real sockets.
+namespace cn.server.previews
+
+/// Answers one request, once it holds `end`, with `answer`; returns what was asked. Gives up after 5 seconds.
+priv fn site_until(door: std.os.Fd, end: str, answer: [u8]) -> str needs { std.sys.Net, std.sys.Clock } {
+    let got = std.bytes.Bytes.new()
+    for _ in 0..500 {
+        let found = try std.sys.Net.accept_nonblocking(door)
+        match move found {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, false) ?? ()
+                while !std.text.from_utf8_lossy(got.view_of()).contains(end) {
+                    if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
+                }
+                std.sys.Net.send(fd, answer) ?? ()
+                std.sys.Net.close_quiet(move fd)
+                break
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+        }
+    }
+    got.into_str_lossy()
+}
+
+/// Sends `request` as written on its own connection and returns the whole answer.
+priv fn raw(port: u16, request: str) -> str needs { std.sys.Net } {
+    let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) ?? return "refused"
+    let out = std.bytes.Bytes.new()
+    std.sys.Net.send(fd, request) ?? ()
+    while (std.sys.Net.recv(fd, mut out) ?? 0u64) > 0 {}
+    std.sys.Net.close_quiet(move fd)
+    out.into_str_lossy()
+}
+
+/// One request through the running server, against a site that reads up to `end`: what the client got
+/// and what the site was asked.
+priv fn through(port: u16, door: std.os.Fd, request: str, end: str, move answer: Vec<u8>) -> (str, str) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let site = fork { site_until(door, end, answer.view_of()) }
+        let got = raw(port, request)
+        (got, site.join_ok())
+    }
+}
+
+/// The body of a chunked message.
+priv fn dechunked(message: str) -> str {
+    let at = (message.find("\r\n\r\n") ?? return "") + 4
+    let out = ""
+    while at < message.len() {
+        let line = message[at..message.len()].find("\r\n") ?? break
+        let size = std.num.parse_u64_radix(message[at..at + line], 16) ?? break
+        if size == 0 { break }
+        let from = at + line + 2
+        out.push(message[from..from + size])
+        at = from + size + 2
+    }
+    out
+}
+
+priv fn answer_of(head: str, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let start = "HTTP/1.1 200 OK\r\n$head\r\n\r\n"
+    let bytes: [u8] = start
+    for b in bytes { out.push(b) }
+    for b in body { out.push(b) }
+    out
+}
+
+priv const PAGE: str = "<head></head><img src=\"/a.png\">"
+
+test "request bodies cross the relay, sized or chunked" {
+    provide { cn.server.Machine } {
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let upstream = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move upstream)
+        let there = std.sys.Net.local_port(upstream)?
+        let app = cn.server.App.new(.{ port })
+        defer app.close()
+        scope {
+            let served = fork { cn.server.run(app, door) }
+            let token = created(port, "http://127.0.0.1:$there/")
+            let post = "POST /previews/$token/save HTTP/1.1\r\nhost: 127.0.0.1:$port\r\nconnection: close\r\n"
+
+            // Larger than one read on either side.
+            let body = "a".repeat(200_000)
+            body.push("END")
+            let sized = through(port, upstream, "${post}content-length: ${body.len()}\r\n\r\n$body", "END", answer_of("content-length: 2", "ok"))
+            assert sized.1.contains("content-length: 200003\r\n") && sized.1.ends_with(body)
+            assert sized.0.starts_with("HTTP/1.1 200") && dechunked(sized.0) == "ok"
+
+            let chunked = through(
+                port, upstream, "${post}transfer-encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\nEND\r\n0\r\n\r\n",
+                "\r\n0\r\n\r\n", answer_of("content-length: 2", "ok"),
+            )
+            assert chunked.1.contains("transfer-encoding: chunked\r\n") && !chunked.1.contains("content-length")
+            assert dechunked(chunked.1) == "abcEND"
+            assert chunked.0.starts_with("HTTP/1.1 200") && dechunked(chunked.0) == "ok"
+            app.stop()
+            served.join_ok()
+        }
+    }
+}
+
+test "chunked and compressed answers cross the relay, and a preview.localhost origin needs no prefix" {
+    provide { cn.server.Machine } {
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let upstream = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move upstream)
+        let there = std.sys.Net.local_port(upstream)?
+        let app = cn.server.App.new(.{ port })
+        defer app.close()
+        scope {
+            let served = fork { cn.server.run(app, door) }
+            let token = created(port, "http://127.0.0.1:$there/")
+            let ask = "GET /previews/$token/x HTTP/1.1\r\nhost: 127.0.0.1:$port\r\nconnection: close\r\n\r\n"
+            let rewritten = "<img src=\"/previews/$token/a.png\">"
+
+            let plain = answer_of("content-type: text/plain\r\ntransfer-encoding: chunked", "6\r\nHello \r\n5\r\nworld\r\n0\r\n\r\n")
+            assert dechunked(through(port, upstream, ask, "\r\n\r\n", plain).0) == "Hello world"
+
+            let pieces = "d\r\n<head></head>\r\n12\r\n<img src=\"/a.png\">\r\n0\r\n\r\n"
+            let html = answer_of("content-type: text/html\r\ntransfer-encoding: chunked", pieces)
+            let page = through(port, upstream, ask, "\r\n\r\n", html).0
+            assert page.contains(rewritten) && page.contains("content-length: ") && !page.contains("transfer-encoding")
+
+            for coding in ["gzip", "deflate"] {
+                let packed = if coding == "gzip" { std.compress.gzip.compress(PAGE) } else { std.compress.deflate.deflate_zlib(PAGE) }
+                let zipped = answer_of("content-type: text/html\r\ncontent-encoding: $coding\r\ncontent-length: ${packed.len()}", packed.view_of())
+                let opened = through(port, upstream, ask, "\r\n\r\n", zipped).0
+                assert opened.contains(rewritten) && !opened.contains("content-encoding")
+            }
+
+            // The preview's own host name takes every path, and keeps the site's root.
+            let moved = answer_of("content-type: text/html\r\nlocation: http://127.0.0.1:$there/next\r\ncontent-length: ${PAGE.len()}", PAGE)
+            let request = "GET /deep/x?q=1 HTTP/1.1\r\nhost: $token.preview.localhost:$port\r\nconnection: close\r\n\r\n"
+            let own = through(port, upstream, request, "\r\n\r\n", moved)
+            assert own.1.starts_with("GET /deep/x?q=1 HTTP/1.1\r\n")
+            assert own.1.contains("host: 127.0.0.1:$there\r\n")
+            assert own.0.contains("location: /next\r\n") && own.0.contains("<img src=\"/a.png\">")
+            assert !own.0.contains("content-security-policy")
+            app.stop()
+            served.join_ok()
+        }
+    }
+}

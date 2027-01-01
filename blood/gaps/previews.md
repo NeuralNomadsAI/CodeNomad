@@ -7,3 +7,5 @@
 - `openPage` is ignored: needs `native_browser`.
 - `Content-Encoding: br` documents are refused: Blood has no Brotli decoder.
 - An upstream body cut mid-way ends like a complete one: `Ex` cannot abort an answer.
+- A relayed answer of known length is sent chunked, and a `HEAD` answer loses its `Content-Length`: `Ex` cannot announce a length it does not send (SideCars too).
+- Header values that are not UTF-8 are dropped from answers and altered in requests: `Ex` holds headers as `str` (SideCars too).

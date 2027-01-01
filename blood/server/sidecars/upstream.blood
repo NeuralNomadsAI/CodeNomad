@@ -4,7 +4,8 @@ namespace cn.server.sidecars
 
 const HEAD_MAX: u64 = 65_536
 const PIECE: u64 = 65_536
-const HEADER_WAIT_NS: u64 = 15_000_000_000
+/// From the connection to the answer's head, the request's body included.
+const ANSWER_WAIT_NS: u64 = 15_000_000_000
 /// How often a quiet upstream is left to ask whether the client still listens.
 const SLICE_NS: u64 = 250_000_000
 
@@ -16,6 +17,7 @@ pub linear struct Upstream {
     priv left: u64
     priv coded: Option<http.ChunkedDecoder>
     priv until_close: bool
+    priv deadline: u64
 }
 
 pub struct Head { status: u16, headers: http.ClientHeaders }
@@ -23,12 +25,16 @@ pub struct Head { status: u16, headers: http.ClientHeaders }
 @derive(Copy, Eq)
 pub enum Piece { More, End, Cut }
 
+const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
+
 pub fn Upstream.connect(addr: std.sys.SocketAddr) -> Upstream needs { cn.ws.Io } fails { std.sys.IoError } {
+    let deadline = std.sys.Clock.now() + ANSWER_WAIT_NS
     let fd: std.os.Fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 10, nsec: 0 }))?
     errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
     let poller = std.sys.Poll.open()?
-    std.sys.Poll.register(mut poller, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
-    Upstream { fd, poller, events: [], rx: std.bytes.Bytes.new(), left: 0, coded: .None, until_close: false }
+    std.sys.Poll.register(mut poller, fd.borrow().raw_fd(), WIRE, std.sys.Interest.of(.Readable))?
+    Upstream { fd, poller, events: [], rx: std.bytes.Bytes.new(), left: 0, coded: .None, until_close: false, deadline }
 }
 
 pub fn Upstream.close(move up: Upstream) needs { cn.ws.Io } {
@@ -37,17 +43,26 @@ pub fn Upstream.close(move up: Upstream) needs { cn.ws.Io } {
     std.sys.Net.close_quiet(move fd)
 }
 
-/// False once the upstream takes no more.
-pub fn Upstream.write(mut up: Upstream, bytes: [u8]) -> bool needs { std.sys.Net } {
-    try {
-        std.sys.Net.send(up.fd, bytes)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false,
+/// False once the upstream takes no more, or has not taken it all by the deadline.
+pub fn Upstream.write(mut up: Upstream, bytes: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        if std.sys.Clock.now() >= up.deadline { return false }
+        let sent = std.sys.Net.send_from(up.fd, bytes, at) catch {
+            std.sys.IoError { kind, .. } => if kind is .WouldBlock { 0u64 } else { return false }
+        }
+        at += sent
+        if sent == 0 {
+            let raw = up.fd.borrow().raw_fd()
+            std.sys.Poll.modify(mut up.poller, raw, WIRE, std.sys.Interest.of(.Writable)) ?? return false
+            let _ = std.sys.Poll.wait(mut up.poller, mut up.events, .Some(SLICE_NS)) ?? return false
+            std.sys.Poll.modify(mut up.poller, raw, WIRE, std.sys.Interest.of(.Readable)) ?? return false
+        }
     }
+    true
 }
 
-pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: http.ClientHeaders) -> bool needs { std.sys.Net } {
+pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: http.ClientHeaders) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let out = std.bytes.Bytes.new()
     out.push_str("$method $target HTTP/1.1\r\n")
     for entry in headers.entries() {
@@ -57,7 +72,7 @@ pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: htt
         out.push_str("\r\n")
     }
     out.push_str("\r\n")
-    up.write(out.view_of())
+    up.write(out)
 }
 
 @derive(Copy, Eq)
@@ -68,7 +83,9 @@ priv fn Upstream.fill(mut up: Upstream, mut ex: cn.server.Ex, deadline: Option<u
         if deadline is .Some(until) && std.sys.Clock.now() >= until { return .Stopped }
         let ready = std.sys.Poll.wait(mut up.poller, mut up.events, .Some(SLICE_NS)) ?? return .Stopped
         if ready > 0 {
-            let got = try { std.sys.Net.recv_upto(up.fd, mut up.rx, PIECE)? } catch { std.sys.IoError { .. } => return .Stopped }
+            let got = std.sys.Net.recv_upto(up.fd, mut up.rx, PIECE) catch {
+                std.sys.IoError { kind, .. } => if kind is .WouldBlock { continue } else { return .Stopped }
+            }
             return if got == 0 { .Eof } else { .Data }
         }
         let _ = ex.wait(.Some(0))
@@ -121,13 +138,12 @@ priv fn parse_reply(raw: [u8]) -> Option<Head> {
     .Some(Head { status, headers })
 }
 
-/// Reads the answer's head within 15 seconds and sets how its body ends.
+/// Reads the answer's head by the deadline and sets how its body ends.
 pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Option<Head> needs { cn.ws.Io } {
-    let deadline = std.sys.Clock.now() + HEADER_WAIT_NS
     while true {
         let found = head_end(up.rx.view_of())
         let .Some(end) = found else {
-            if up.rx.len() > HEAD_MAX || up.fill(mut ex, .Some(deadline)) != .Data { return .None }
+            if up.rx.len() > HEAD_MAX || up.fill(mut ex, .Some(up.deadline)) != .Data { return .None }
             continue
         }
         let head = parse_reply(up.rx.view_range(0, end))?

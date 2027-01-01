@@ -244,11 +244,12 @@ priv fn upload(mut ex: cn.server.Ex, mut up: cn.server.sidecars.Upstream, chunke
         if chunked { out.push_hex(piece.len(), 0, .Lower); out.push_str("\r\n") }
         out.push_bytes(piece.view_of())
         if chunked { out.push_str("\r\n") }
-        if !up.write(out.view_of()) { return false }
+        if !up.write(out) { return false }
         piece.consume(piece.len())
     }
     if !chunked { return true }
-    let last: [u8] = "0\r\n\r\n"
+    let last = std.bytes.Bytes.new()
+    last.push_str("0\r\n\r\n")
     up.write(last)
 }
 
