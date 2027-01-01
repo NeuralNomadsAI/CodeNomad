@@ -1,0 +1,256 @@
+/// The saved server a page is about, picked above it (Rust `tab_server.rs`, `server_target.rs`).
+/// Every request of such a page goes to the picked server: its jobs carry that backend, and an
+/// answer of the server picked before is dropped.
+namespace cn.app.settings
+
+/// A page's server: this computer's while `id` is empty.
+pub struct Pick {
+    pub page: Page
+    pub id: str = ""
+    /// The admitted server; none while this computer is picked, and until the server answers.
+    pub on: Option<cn.client.Backend> = .None
+    pub failed: Option<cn.client.settings.servers.RemoteAdmissionError> = .None
+    pub turn: u64 = 0
+}
+
+pub struct Targets {
+    pub servers: Vec<cn.client.settings.servers.RemoteServerProfile> = []
+    pub picks: Vec<Pick> = []
+}
+
+pub enum TargetMsg {
+    Listed { servers: Vec<cn.client.settings.servers.RemoteServerProfile> }
+    Menu { page: Page, at: ui.Id }
+    Aim { page: Page, id: str }
+    Retry { page: Page }
+    Admitted { page: Page, turn: u64, on: Option<cn.client.Backend>, failed: Option<cn.client.settings.servers.RemoteAdmissionError> }
+}
+
+pub enum TargetJob {
+    List
+    Admit { page: Page, turn: u64, profile: cn.client.settings.servers.RemoteServerProfile }
+}
+
+/// The pages that can be about a saved server.
+priv fn aimable(p: Page) -> bool { p == .Remote || p == .Bridges || p == .SideCars }
+
+priv fn page_of(m: PageMsg) -> Option<Page> {
+    match m {
+        .Remote { .. } => .Some(.Remote)
+        .Bridges { .. } => .Some(.Bridges)
+        .SideCars { .. } => .Some(.SideCars)
+        _ => .None
+    }
+}
+
+priv fn job_page(j: PageJob) -> Option<Page> {
+    match j {
+        .Remote { .. } => .Some(.Remote)
+        .Bridges { .. } => .Some(.Bridges)
+        .SideCars { .. } => .Some(.SideCars)
+        _ => .None
+    }
+}
+
+priv fn pick_at(s: State, page: Page) -> Option<u64> { s.targets.picks.find_index { p => p.page == page } }
+
+priv fn turn_of(s: State, page: Page) -> u64 { if pick_at(s, page) is .Some(i) { s.targets.picks[i].turn } else { 0 } }
+
+/// Whether the page is about a saved server, admitted or not.
+priv fn away(s: State, page: Page) -> bool { pick_at(s, page) is .Some(i) && !s.targets.picks[i].id.is_empty() }
+
+/// `cx` as a page about the saved server sees it: that server, and no project of this computer's.
+priv fn there(cx: cn.app.Cx, b: cn.client.Backend) -> cn.app.Cx {
+    cn.app.Cx {
+        theme: cx.theme.clone(), backend: .Some(b.clone()), link: .Online, prefs: cx.prefs.clone()
+        now: cx.now, utc_offset: cx.utc_offset
+    }
+}
+
+priv fn away_cx(s: State, cx: cn.app.Cx, page: Page) -> Option<cn.app.Cx> {
+    let i = pick_at(s, page) ?? return .None
+    if s.targets.picks[i].on is .Some(b) { .Some(there(cx, b)) } else { .None }
+}
+
+priv fn page_update(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    if page_of(msg) is .Some(page) && away_cx(s, cx, page) is .Some(x) {
+        update_page(mut s, x, move msg, mut fx)
+    } else {
+        update_page(mut s, cx, move msg, mut fx)
+    }
+}
+
+/// A saved server's page hears only that it came on screen: the events here are this computer's.
+priv fn page_event(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if !away(s, page) {
+        event_page(mut s, cx, page, e, mut fx)
+        return
+    }
+    if !(e is .Online) { return }
+    if away_cx(s, cx, page) is .Some(x) { event_page(mut s, x, page, e, mut fx) }
+}
+
+/// Sends the jobs of these pages to their server; none while a picked server has not answered.
+priv fn aim_jobs(s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let jobs = std.mem.replace(mut fx.jobs, [])
+    for j in move jobs {
+        match move j {
+            .Page { job } => if job_page(job) is .Some(page) {
+                let on: Option<cn.client.Backend> = .None
+                if pick_at(s, page) is .Some(i) && s.targets.picks[i].on is .Some(b) { on = .Some(b.clone()) }
+                if !away(s, page) || on is .Some(_) { fx.jobs.push(.Aimed { page, turn: turn_of(s, page), on, job: move job }) }
+            } else {
+                fx.jobs.push(.Page { job: move job })
+            }
+            other => fx.jobs.push(move other)
+        }
+    }
+}
+
+/// Moves a page to another server: nothing of the previous one stays.
+priv fn aim(mut s: State, cx: cn.app.Cx, page: Page, move id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let turn = turn_of(s, page) + 1
+    match page {
+        .Remote => s.pages.remote = cn.app.settings.remote.State {}
+        .Bridges => s.pages.bridges = cn.app.settings.bridges.State {}
+        .SideCars => s.pages.sidecars = cn.app.settings.sidecars.State {}
+        _ => return
+    }
+    let local = id.is_empty()
+    let pick = Pick { page, id: move id, turn }
+    if pick_at(s, page) is .Some(i) { s.targets.picks[i] = move pick } else { s.targets.picks.push(move pick) }
+    if !local {
+        admit(s, page, mut fx)
+    } else if cx.link == .Online {
+        event_page(mut s, cx, page, .Online, mut fx)
+    }
+}
+
+priv fn admit(s: State, page: Page, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = pick_at(s, page) ?? return
+    for server in s.targets.servers {
+        if server.id == s.targets.picks[i].id {
+            fx.run(.Target { job: .Admit { page, turn: s.targets.picks[i].turn, profile: server.clone() } })
+        }
+    }
+}
+
+priv fn target(mut s: State, cx: cn.app.Cx, move msg: TargetMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Listed { servers } => {
+            s.targets.servers = servers
+            // A server that was removed gives its page back to this computer.
+            let gone: Vec<Page> = []
+            for p in s.targets.picks {
+                if !p.id.is_empty() && !s.targets.servers.any({ x => x.id == p.id }) { gone.push(p.page) }
+            }
+            for page in gone { aim(mut s, cx, page, "", mut fx) }
+        }
+        .Menu { page, at } => fx.popup("target/${page.key()}", .At { id: at })
+        .Aim { page, id } => {
+            fx.act(.ClosePopup)
+            let current: str = if pick_at(s, page) is .Some(i) { s.targets.picks[i].id.clone() } else { "" }
+            if current != id { aim(mut s, cx, page, move id, mut fx) }
+        }
+        .Retry { page } => {
+            let i = pick_at(s, page) ?? return
+            let id: str = s.targets.picks[i].id.clone()
+            aim(mut s, cx, page, move id, mut fx)
+        }
+        .Admitted { page, turn, on, failed } => {
+            let i = pick_at(s, page) ?? return
+            if s.targets.picks[i].turn != turn { return }
+            s.targets.picks[i].on = move on
+            s.targets.picks[i].failed = failed
+            if s.shown && s.section.pages().any({ p => p == page }) { page_event(mut s, cx, page, .Online, mut fx) }
+        }
+    }
+}
+
+priv fn work_target(move job: TargetJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Random } {
+    match move job {
+        .List => {
+            let meta = try cn.client.ask_json(b, cn.client.get("api/meta"))
+            let .Ok(meta) = move meta else { return }
+            let local = cn.client.bool_at(meta, "localRequest") == .Some(true)
+            if !(cn.client.bool_at(meta, "serversUsable") ?? local) { return }
+            let state = try cn.app.settings.servers.read_state(b)
+            if move state is .Ok(v) { tell(.Target { msg: .Listed { servers: cn.client.settings.servers.parse_profiles(v) } }) }
+        }
+        .Admit { page, turn, profile } => {
+            let admitted = try cn.client.settings.servers.admit_profile(b, profile)
+            match move admitted {
+                .Ok(a) => {
+                    let cn.client.settings.servers.Admitted { backend, .. } = move a
+                    tell(.Target { msg: .Admitted { page, turn, on: .Some(move backend), failed: .None } })
+                }
+                .Err(e) => tell(.Target { msg: .Admitted { page, turn, on: .None, failed: .Some(e) } })
+            }
+        }
+    }
+}
+
+priv fn offered(s: State, cx: cn.app.Cx) -> bool {
+    !s.targets.servers.is_empty() && cn.client.bool_at(cx.prefs, "multiBackend") != .Some(false)
+}
+
+priv fn server_name(s: State, cx: cn.app.Cx, id: str) -> str {
+    for server in s.targets.servers {
+        if server.id == id { return cn.client.settings.servers.display_name(server.clone(), s.targets.servers.clone()) }
+    }
+    cx.theme.tr("folderSelection.browseMenu.thisComputer").to_owned()
+}
+
+/// The section's pages, under the server picker for those that have one.
+priv fn draw_aimed(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let pages = s.section.pages()
+    if pages.len() != 1 || !aimable(pages[0]) {
+        draw_section(s, cx, mut v)
+        return
+    }
+    let page = pages[0]
+    let id: str = if pick_at(s, page) is .Some(i) { s.targets.picks[i].id.clone() } else { "" }
+    if offered(s, cx) {
+        let at = v.scope_id().child("target")
+        picker(mut v, t, "target", t.tr("settings.opencode.server.title"), server_name(s, cx, id), .Target { msg: .Menu { page, at } })
+    }
+    if id.is_empty() {
+        draw_section(s, cx, mut v)
+    } else if away_cx(s, cx, page) is .Some(x) {
+        draw_section(s, x, mut v)
+    } else {
+        // Never this computer's controls while the page is about another one.
+        let i = pick_at(s, page) ?? return
+        let (key, retry) = match s.targets.picks[i].failed {
+            .None => ("remoteRestore.admitting", false)
+            .Some(.Refused) => ("remoteRestore.refused", false)
+            .Some(.Unauthorized) => ("authRecovery.title", true)
+            .Some(.Unreachable) => ("remoteRestore.unreachable", true)
+            .Some(.PinMismatch) => ("remoteBrowse.tlsPinMismatch", false)
+        }
+        if s.targets.picks[i].failed is .Some(_) { problem(mut v, t, "target-status", t.tr(key)) } else { note(mut v, t, "target-status", t.tr(key)) }
+        if retry { button(mut v, t, "target-retry", t.tr("settings.opencode.update.retry"), .Plain, true, .Target { msg: .Retry { page } }) }
+    }
+}
+
+priv fn popup_aimed(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    for page in PAGES {
+        if name == "target/${page.key()}" {
+            let t: view cn.theme.Theme = cx.theme
+            let id: str = if pick_at(s, page) is .Some(i) { s.targets.picks[i].id.clone() } else { "" }
+            options(mut v, "targets") { mut v =>
+                option(mut v, t, "local", server_name(s, cx, ""), id.is_empty(), .Target { msg: .Aim { page, id: "" } })
+                for server in s.targets.servers {
+                    option(mut v, t, server.id, server_name(s, cx, server.id), server.id == id, .Target { msg: .Aim { page, id: server.id.clone() } })
+                }
+            }
+            return
+        }
+        if name.starts_with("${page.key()}/") && away_cx(s, cx, page) is .Some(x) {
+            popup_page(s, x, name, mut v)
+            return
+        }
+    }
+    popup_page(s, cx, name, mut v)
+}

@@ -74,6 +74,8 @@ priv fn Section.icon(s: Section) -> cn.theme.Icon {
 pub struct State {
     pub section: Section = .General
     pub pages: Pages = Pages {}
+    /// Which server each page that can be about a saved one is about.
+    pub targets: Targets = Targets {}
     /// The preference documents, whether the window is open or not.
     pub store: cn.app.settings.preferences.State = cn.app.settings.preferences.State {}
     /// Whether the window is open: hidden pages hear nothing.
@@ -90,6 +92,9 @@ pub enum Msg {
     Select { section: Section }
     Sections { at: ui.Id }
     Page { msg: PageMsg }
+    /// A page's job is done, for the server numbered `turn`.
+    Answer { page: Page, turn: u64, msg: PageMsg }
+    Target { msg: TargetMsg }
     Store { msg: cn.app.settings.preferences.Msg }
     /// An editor was laid out: draw again.
     Arranged
@@ -97,6 +102,9 @@ pub enum Msg {
 
 pub enum Job {
     Page { job: PageJob }
+    /// A page's job for the server it is about: this computer's without `on`.
+    Aimed { page: Page, turn: u64, on: Option<cn.client.Backend>, job: PageJob }
+    Target { job: TargetJob }
     Store { job: cn.app.settings.preferences.Job }
 }
 
@@ -114,7 +122,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             close(mut s, cx, mut fx)
         }
         .Front => if s.shown {
-            for page in s.section.pages() { event_page(mut s, cx, page, .Session, mut fx) }
+            for page in s.section.pages() { page_event(mut s, cx, page, .Session, mut fx) }
         }
         .Select { section } => {
             fx.act(.ClosePopup)
@@ -126,15 +134,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Sections { at } => fx.popup("sections", .At { id: at })
         .Page { msg } => {
-            update_page(mut s, cx, move msg, mut fx)
+            page_update(mut s, cx, move msg, mut fx)
             if s.pages.config_files.close {
                 s.pages.config_files = cn.app.settings.config_files.State {}
                 close(mut s, cx, mut fx)
             }
         }
+        .Answer { page, turn, msg } => if turn == turn_of(s, page) { page_update(mut s, cx, move msg, mut fx) }
+        .Target { msg } => target(mut s, cx, move msg, mut fx)
         .Store { msg } => store(mut s, cx, move msg, mut fx)
         .Arranged => ()
     }
+    aim_jobs(s, mut fx)
 }
 
 priv fn close(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
@@ -166,7 +177,10 @@ priv fn leave(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
 /// Tells the pages that just came on screen to read.
 priv fn appear(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     if cx.link != .Online { return }
-    for page in s.section.pages() { event_page(mut s, cx, page, .Online, mut fx) }
+    for page in s.section.pages() {
+        if aimable(page) { fx.run(.Target { job: .List }) }
+        page_event(mut s, cx, page, .Online, mut fx)
+    }
 }
 
 priv fn store(mut s: State, cx: cn.app.Cx, move msg: cn.app.settings.preferences.Msg, mut fx: cn.app.Fx<Msg, Job>) {
@@ -187,7 +201,13 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
     cn.app.settings.preferences.event(mut s.store, cx, e, mut f)
     keep(mut fx, move f)
     if !s.shown { return }
-    for page in s.section.pages() { event_page(mut s, cx, page, e, mut fx) }
+    // Another connection: its saved servers may not be these.
+    if e is .Offline {
+        let away: Vec<Page> = [p.page for p in s.targets.picks if !p.id.is_empty()]
+        for page in away { aim(mut s, cx, page, "", mut fx) }
+    }
+    for page in s.section.pages() { page_event(mut s, cx, page, e, mut fx) }
+    aim_jobs(s, mut fx)
 }
 
 priv fn listed(section: Section) -> bool { !section.pages().is_empty() }
@@ -236,7 +256,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                             cn.app.settings.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), .Plain, true, .Store { msg: .Retry })
                         }
                     }
-                    draw_section(s, cx, mut v)
+                    draw_aimed(s, cx, mut v)
                 }
             }
         }
@@ -259,12 +279,17 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         v.col("sections", ui.Box { w: .Fixed(NAV_W), gap: 2.0, pad: ui.Insets.all(4.0) }) { mut v => entries(s, cx.theme, mut v) }
         return
     }
-    popup_page(s, cx, name, mut v)
+    popup_aimed(s, cx, name, mut v)
 }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     match move job {
         .Page { job } => work_page(move job, b, { move m => tell(.Page { msg: m }) })
+        .Aimed { page, turn, on, job } => {
+            let to: cn.client.Backend = if on is .Some(x) { x.clone() } else { b }
+            work_page(move job, to, { move m => tell(.Answer { page, turn, msg: m }) })
+        }
+        .Target { job } => work_target(move job, b, tell)
         .Store { job } => cn.app.settings.preferences.work(move job, b, { move m => tell(.Store { msg: m }) })
     }
 }

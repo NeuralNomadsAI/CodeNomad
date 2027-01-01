@@ -1,0 +1,37 @@
+/// The server a Settings page is about.
+namespace cn.app.settings
+
+priv fn aimed(r: cn.app.testing.Rig) -> Vec<Option<cn.client.Backend>> {
+    let out: Vec<Option<cn.client.Backend>> = []
+    for w in r.app.work {
+        if w.job is .Settings { job: .Aimed { on, .. } } {
+            out.push(if on is .Some(b) { .Some(b.clone()) } else { .None })
+        }
+    }
+    out
+}
+
+test "a page about a saved server asks that server only, and drops the answers of the one before" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    r.app.cx.link = .Online
+    r.app.cx.backend = .Some(cn.client.Backend { conn: 1, base: "http://127.0.0.1:4000/", client_id: "test" })
+    r.settings(.Chat)
+    let server = cn.client.settings.servers.RemoteServerProfile { id: "s1", base_url: "https://example.test:9899" }
+    r.tell(0, .Settings { msg: .Target { msg: .Listed { servers: [server] } } })
+    r.app.work.clear()
+    r.tell(0, .Settings { msg: .Target { msg: .Aim { page: .Bridges, id: "s1" } } })
+    // Nothing is asked of any server before the picked one answers.
+    assert aimed(r).is_empty()
+
+    let base = "http://127.0.0.1:4000/api/backends/s1/"
+    let there = cn.client.Backend { conn: 1, base: base.clone(), client_id: "test", relay: .Some(cn.client.Relay { base: base.clone(), proof: "p" }) }
+    r.tell(0, .Settings { msg: .Target { msg: .Admitted { page: .Bridges, turn: 1, on: .Some(there.clone()), failed: .None } } })
+    let asked = aimed(r)
+    assert !asked.is_empty()
+    for on in asked { assert on == .Some(there.clone()) }
+
+    r.tell(0, .Settings { msg: .Target { msg: .Aim { page: .Bridges, id: "" } } })
+    let late = cn.app.settings.bridges.Status { configured: true, enabled: true, running: true, auto_mirror: false }
+    r.tell(0, .Settings { msg: .Answer { page: .Bridges, turn: 1, msg: .Bridges { msg: .Read { k: .Telegram, n: 1, status: .Ok(move late), threads: .None } } } })
+    assert r.app.own.settings.pages.bridges.cards[0].status is .None
+}
