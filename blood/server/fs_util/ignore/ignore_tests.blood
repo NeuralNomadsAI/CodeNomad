@@ -12,7 +12,7 @@ fn check(rules: RuleSet, table: [(str, bool, Decision)]) -> bool {
 
 test "comments, negations, directory-only rules, escapes, BOM and globs" {
     let text = "\u{FEFF}# comment\ngenerated/\r\n*.log\n!important.log\n/root-only.txt\na/**/b.txt\ninside/**\n!inside/keep.txt\n\\#literal-hash\n\\!literal-bang\ntrail\\ \n[!a-z].dat\n[\\^x].car\n[z\\-a].dash\n[a--b].dbl\nfoo[.-0]bar\n"
-    let .Some(rules) = RuleSet.parse(text) else { return }
+    let .Some(rules) = RuleSet.parse(text) else { std.test.fail_msg("no rules"); return }
     assert check(rules, [
         ("generated", true, .Ignored), ("sub/generated", true, .Ignored), ("generated", false, .None),
         ("app.log", false, .Ignored), ("dir/important.log", false, .Unignored), ("root-only.txt", false, .Ignored),
@@ -27,11 +27,11 @@ test "comments, negations, directory-only rules, escapes, BOM and globs" {
 }
 
 test "the later rule wins between name rules and path rules" {
-    let .Some(name_later) = RuleSet.parse("/src/keep.log\n!keep.log\n") else { return }
+    let .Some(name_later) = RuleSet.parse("/src/keep.log\n!keep.log\n") else { std.test.fail_msg("no name_later"); return }
     assert name_later.check("src/keep.log", false) == .Unignored
-    let .Some(path_later) = RuleSet.parse("*.log\n!/src/keep.log\n") else { return }
+    let .Some(path_later) = RuleSet.parse("*.log\n!/src/keep.log\n") else { std.test.fail_msg("no path_later"); return }
     assert check(path_later, [("src/keep.log", false, .Unignored), ("src/drop.log", false, .Ignored)])
-    let .Some(dir_only) = RuleSet.parse("/src/name\n!name/\n") else { return }
+    let .Some(dir_only) = RuleSet.parse("/src/name\n!name/\n") else { std.test.fail_msg("no dir_only"); return }
     assert check(dir_only, [("src/name", false, .Ignored), ("src/name", true, .Unignored)])
 }
 

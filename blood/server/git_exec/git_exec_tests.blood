@@ -181,10 +181,10 @@ test "a seeded listing serves the next read without Git" {
         let repo = repository(temp.path(), "repo")?
         let git = Git.new(environment_snapshot())
         defer git.close()
-        let .Some(layout) = locate_git_layout(repo, false) else { return }
+        let .Some(layout) = locate_git_layout(repo, false) else { std.test.fail_msg("no layout"); return }
         let env = ConfigEnv.current(git)
-        let .Some(paths) = candidate_config_paths(layout.common, layout.admin, env) else { return }
-        let .Some(verified) = stamp_all(paths) else { return }
+        let .Some(paths) = candidate_config_paths(layout.common, layout.admin, env) else { std.test.fail_msg("no paths"); return }
+        let .Some(verified) = stamp_all(paths) else { std.test.fail_msg("no verified"); return }
         let config = cn.server.fs_util.join(layout.common, "config")
         seed_filter_cache(git, repo, layout.common, layout.admin, env, verified, "local\0file:$config\0filter.seeded.clean\ncat\0")
         assert cached(git, repo) is .Some(.Some(_))

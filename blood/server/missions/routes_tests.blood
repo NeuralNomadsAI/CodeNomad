@@ -188,7 +188,7 @@ test "a calendar changes only the Mission the application saw" {
 test "another disk behind the same path is another project" {
     provide { std.sys.Host, cn.server.fs_util.Native, cn.sqlite.Sqlite } { served { m, cell => provide { OpenCode(cell.share()), Around(cell.share()) } {
         let o = opened(cell, "prj")
-        let .Some(window) = Host.window(WINDOW) else { return }
+        let .Some(window) = Host.window(WINDOW) else { std.test.fail_msg("no window"); return }
         m.remember(o)
         assert m.known(1, window, o.initial) == Option<(str, str)>.Some(("prj", o.dir.clone()))
         assert m.known(1, window, "other").is_none() && m.known(1, window, o.initial).is_none()

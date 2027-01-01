@@ -476,17 +476,17 @@ test "attachments the UI cannot take in one message go by reference" {
         let quarter = std.text.repeat("AAAA", if over { 1_048_576 } else { 1_048_000 })
         let file = "{\"mime\":\"text/plain\",\"name\":\"C:\\\\dir\\\\n.txt\",\"data\":\"$quarter\"}"
         let text = bare("session.inbox.enqueued", "${ses("ses_a")},\"item\":{\"type\":\"user\",\"payload\":{\"files\":[$file,$file,$file,$file]}}")
-        let .Some(e) = Event.read(text) else { return }
+        let .Some(e) = Event.read(text) else { std.test.fail_msg("no e"); return }
         assert e.fit() && e.only_references == over
         if over {
             assert e.text.len() < 2048
-            let .Some(files) = cn.server.opencode_wire.json.elements(e.text, ["data", "item", "payload", "files"]) else { return }
+            let .Some(files) = cn.server.opencode_wire.json.elements(e.text, ["data", "item", "payload", "files"]) else { std.test.fail_msg("no files"); return }
             assert files.len() == 4 && cn.server.opencode_wire.json.str_or(files[0], ["name"], "") == "n.txt"
             assert cn.server.opencode_wire.json.str_or(files[0], ["source", "sha256"], "").len() == 64
         }
     }
     let huge = bare("session.text.delta", "\"delta\":\"${std.text.repeat("x", 16_777_216)}\"")
-    let .Some(e) = Event.read(huge) else { return }
+    let .Some(e) = Event.read(huge) else { std.test.fail_msg("no e"); return }
     assert !e.fit()
 }
 

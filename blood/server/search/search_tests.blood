@@ -36,7 +36,7 @@ test "tooling folders are skipped and entries are shaped like the reference" {
         assert e.name == "Needle.TS" && e.path == "src/Needle.TS" && e.kind == "file" && e.size == .Some(5u64)
         assert e.absolute_path == cn.server.fs_util.join(cn.server.fs_util.join(root, "src"), "Needle.TS")
         assert e.modified_at.ends_with("Z") && e.modified_at.len() == 24u64
-        let .Some(folders) = search(c, root, "src", .None, "directory", false, false, "") else { return }
+        let .Some(folders) = search(c, root, "src", .None, "directory", false, false, "") else { std.test.fail_msg("no folders"); return }
         assert folders.len() == 1u64 && folders[0u64].size is .None
     }
 }
