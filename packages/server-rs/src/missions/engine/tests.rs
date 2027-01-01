@@ -505,6 +505,8 @@ async fn a_send_that_never_arrived_is_repeated_with_the_same_id() {
 #[tokio::test]
 async fn background_work_holds_the_turn() {
     let mut f = fixture("missions-engine-jobs").await;
+    // It just stopped: a job quiet for too long would wake it.
+    *f.fake.stopped.lock().unwrap() = super::now();
     f.fake.jobs.lock().unwrap().push(json!({ "id": "job_1", "status": "running" }));
     f.tick().await;
     assert_eq!((f.sends(), f.state().0), (0, MissionStatus::Running));
@@ -522,6 +524,8 @@ async fn background_work_holds_the_turn() {
 #[tokio::test]
 async fn a_command_left_running_from_before_does_not_hold_the_mission() {
     let mut f = fixture("missions-engine-left").await;
+    // It just stopped: a job quiet for too long would wake it.
+    *f.fake.stopped.lock().unwrap() = super::now();
     // The fixture opened at 2.
     let command = |started: i64| json!({ "kind": "shell", "status": "running", "time": { "started": started } });
     *f.fake.jobs.lock().unwrap() = vec![command(1)];
