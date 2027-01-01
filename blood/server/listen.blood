@@ -197,16 +197,16 @@ fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option
             // Nothing rings when the tunnel stops.
             if tunnel is .Some(_) { due = .Some(std.num.min(due ?? 100_000_000, 100_000_000)) }
             let _ = std.sys.Poll.wait(mut poller, mut events, due) ?? 0u64
-            for e in events {
-                if e.token == WIRE || e.token == BELL { continue }
-                let at = idle.len_linear()
-                let quiet: view [Visitor] = idle.view_linear(); for i in 0..quiet.len() { if token(quiet[i].id()) == e.token { at = i } }
-                let found = try idle.swap_remove(at)
-                match move found {
-                    .Ok(c) => { std.sys.Poll.deregister(mut poller, c.socket()) ?? (); ready.push_linear((std.sys.Clock.now() + BUSY_NS, move c)) }
-                    .Err(_) => (),
-                }
+            // One pass which moves: 0.0.30 generates bad code for an indexed read of these.
+            let quiet = Vec.new_linear<Visitor>()
+            for c in move idle {
+                let rang = token(c.id())
+                if events.find_index({ e => e.token == rang }) is .Some(_) {
+                    std.sys.Poll.deregister(mut poller, c.socket()) ?? ()
+                    ready.push_linear((std.sys.Clock.now() + BUSY_NS, move c))
+                } else { quiet.push_linear(move c) }
             }
+            idle = move quiet
         }
         for one in move ready { let (_, c) = move one; c.dismiss(app) }
         for c in move idle { c.dismiss(app) }
