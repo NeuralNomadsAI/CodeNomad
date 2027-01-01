@@ -11,7 +11,7 @@ const BINARY_TAG: str = "tag:yaml.org,2002:binary"
 /// A document whose root is a mapping. `migrating` reads leading-zero numbers and `!!binary` as the
 /// TypeScript startup migration did.
 pub fn parse_yaml(text: str, migrating: bool) -> std.json.Value fails { BadYaml } {
-    let doc = try { yaml.parse_with(text, yaml.Options { max_alias_expansions: 100 })? } catch { _ => fail BadYaml {} }
+    let doc = try { yaml.Doc.parse(text, yaml.Options { max_alias_expansions: 100 })? } catch { _ => fail BadYaml {} }
     let .Some(root) = doc.root_id() else { fail BadYaml {} }
     if !(doc.kind(root) is .Map) { fail BadYaml {} }
     let budget: u64 = 100_000
