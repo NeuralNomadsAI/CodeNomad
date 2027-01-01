@@ -124,11 +124,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.OpenUrl { url: page })
         }
         .InstallRelease => fx.act(.Tell { msg: .Updates { msg: .Install } })
-        // Links are copied.
         .Report => if s.meta is .Some(meta) {
-            fx.act(.CopyText { text: bug_link(meta, s.opencode, .None, this_client()) })
+            fx.act(.OpenUrl { url: bug_link(meta, s.opencode, .None, this_client()) })
         }
-        .Support => fx.act(.CopyText { text: "https://neuralnomadsai.github.io/CodeNomad/sponsor.html" })
+        .Support => fx.act(.OpenUrl { url: "https://neuralnomadsai.github.io/CodeNomad/sponsor.html" })
         .Feeds { at } => fx.popup("feeds", .At { id: at })
         .Feed { feed } => {
             fx.act(.ClosePopup)

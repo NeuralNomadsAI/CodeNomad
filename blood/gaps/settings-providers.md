@@ -16,7 +16,6 @@
 
 ## Info
 
-- No way to open a link: "Report a problem", "Support" and "Download" copy it.
 - The bug link is built without reading the published issue form.
 - No diagnostics file download (no save dialog), no desktop self-update, no saved-server picker.
 - Runtime platform reads "desktop": the architecture is not asked of the machine.
