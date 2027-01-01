@@ -1,0 +1,63 @@
+namespace cn.server.git
+
+fn open_workspace(app: cn.server.App, path: str) -> bool needs { std.sys.Fs } fails { std.json.Bad } {
+    let opening = cn.server.workspaces.Opening {
+        id: "w".clone(), path: path.clone(), binary: "opencode".clone(),
+        location: std.json.Value.parse("{\"directory\":\"native\"}")?,
+    }
+    app.open.state.with({ mut tabs => (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok() })
+}
+
+fn get(app: cn.server.App, path: str) -> (u16, str) needs { cn.server.Machine } {
+    let got = cn.server.call(app, "GET", "/api/workspaces/$path", [], "")
+    (got.status, got.body.clone())
+}
+
+fn post(app: cn.server.App, path: str, body: str) -> (u16, str) needs { cn.server.Machine } {
+    let got = cn.server.call(app, "POST", "/api/workspaces/$path", [("content-type", "application/json")], body)
+    (got.status, got.body.clone())
+}
+
+test "the routes read, stage, commit and save in the workspace's repository" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("routes")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        for pair in [("user.name", "a"), ("user.email", "a@a"), ("commit.gpgSign", "false"), ("core.autocrlf", "false")] {
+            let _ = cn.server.git_exec.fixture_git(repo, ["config", pair.0.clone(), pair.1.clone()])?
+        }
+        write(repo, "a", "1\n")?
+        commit_all(repo)?
+        let data = cn.server.fs_util.canonicalize(temp.path())?
+        let app = cn.server.App.new(.{ data: data.clone(), root: data.clone(), env: cn.server.git_exec.environment_snapshot() })
+        defer app.close()
+        assert open_workspace(app, repo)?
+        let saved = cn.server.call(app, "PUT", "/api/workspaces/w/files/content?path=a", [("content-type", "application/json")], "{\"contents\":\"2\\n\"}")
+        assert saved.status == 204
+        assert get(app, "w/files/content?path=a").1.contains("\"contents\":\"2\\n\"")
+        assert get(app, "w/files").1.contains("\"name\":\"a\"")
+        assert get(app, "w/files/preview?path=a").0 == 200
+        let status = get(app, "w/worktrees/root/git-status")
+        assert status.0 == 200 && status.1.contains("\"unstagedStatus\":\"modified\"")
+        assert get(app, "w/worktrees/root/git-diff?path=a&scope=unstaged").1.contains("\"before\":\"1\\n\",\"after\":\"2\\n\"")
+        assert post(app, "w/worktrees/root/git-stage", "{\"paths\":[\"a\"]}") == (200u16, "{\"ok\":true}")
+        assert post(app, "w/worktrees/root/git-unstage/literal", "{\"paths\":[\"a\"]}").0 == 200
+        assert post(app, "w/worktrees/root/git-discard", "{\"paths\":[\"a\"]}").0 == 200
+        assert get(app, "w/files/content?path=a").1.contains("\"contents\":\"1\\n\"")
+        write(repo, "a", "3\n")?
+        assert post(app, "w/worktrees/root/git-stage", "{\"paths\":[\"a\"]}").0 == 200
+        let committed = post(app, "w/worktrees/root/git-commit", "{\"message\":\"second\"}")
+        assert committed.0 == 200 && committed.1.starts_with("{\"ok\":true,\"commitSha\":\"")
+        assert get(app, "w/worktrees/root/git-history").1.contains("\"subject\":\"second\"")
+        let folder = repo.replace("\\", "%5C").replace(" ", "%20")
+        let listed: str = "w/git-branches?directory=$folder"
+        let branches = get(app, listed)
+        assert branches == (200u16, "{\"branches\":[\"refs/heads/main\"]}")
+
+        assert get(app, "none/worktrees/root/git-status").0 == 404
+        assert get(app, "w/worktrees/other/git-status").0 == 404
+        assert get(app, "w/files/content?path=..%2Fsecret").0 == 400
+        assert get(app, "w/files?worktree=other").1.contains("not owned")
+        assert post(app, "w/worktrees/root/git-stage", "{}").0 == 422
+    }
+}

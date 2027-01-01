@@ -63,8 +63,16 @@ test "history pages, commit summaries and both sides of a file" {
             assert details(g, repo, third, .Some("absent"), cap) == "File does not belong to this commit"
         }
         assert details(g, repo, "nothing", .None, TWO_MIB) == "Invalid commit ID"
+    }
+}
 
-        // A link named like an image shows its target.
+test "a link named like an image shows its target" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("history-link")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
         write(repo, "target", "art/logo.png")?
         let blob = ask(repo, ["hash-object", "-w", "target"])?
         let entry: str = "120000,$blob,logo.png"

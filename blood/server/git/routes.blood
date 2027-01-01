@@ -1,0 +1,236 @@
+/// The Git routes of a checkout: `/api/workspaces/:id/worktrees/:slug/git-*`.
+namespace cn.server.git
+
+/// The folder of an open workspace, as the disk and OpenCode name it.
+pub fn opened(app: cn.server.App, id: str) -> cn.server.worktrees.Opened fails { cn.server.fs_util.Refusal } {
+    let found: Option<cn.server.worktrees.Opened> = app.open.state.with({ mut tabs =>
+        let found: Option<cn.server.worktrees.Opened> = .None
+        if tabs.store.index(id) is .Some(at) {
+            let service: str = cn.server.settings.text_of(tabs.store.workspaces[at].location, "directory") ?? "".clone()
+            found = .Some(cn.server.worktrees.Opened { path: tabs.store.workspaces[at].path.clone(), service })
+        }
+        found
+    })
+    let .Some(found) = found else { fail cn.server.fs_util.refusal(404u16, "Workspace not found") }
+    found
+}
+
+pub fn is_open(app: cn.server.App, id: str) -> bool { app.open.state.with({ mut tabs => tabs.store.index(id) is .Some(_) }) }
+
+/// The workspace's worktrees: the kept catalogue, or with `again` a new scan.
+pub fn catalogue(app: cn.server.App, id: str, again: bool) -> cn.server.worktrees.Snapshot needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let folder = opened(app, id)?
+    // No OpenCode connection in `App` yet.
+    provide { cn.server.worktrees.NoNative } {
+        if again {
+            app.worktrees.read(app.git, app.launch.root, id, folder)?
+        } else {
+            app.worktrees.validated(app.git, app.launch.root, id, folder)?
+        }
+    }
+}
+
+/// The opened checkout, which needs no catalogue: the workspace folder and Git's top level of it.
+fn opened_checkout(app: cn.server.App, id: str) -> Checkout needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let folder = opened(app, id)?.path.clone()
+    cn.server.fs_util.check_root(folder)?
+    let found = cn.server.git_exec.run(app.git, folder, ["rev-parse", "--show-toplevel"], 64u64 * 1024u64)?
+    let refused = cn.server.git_exec.bad("Workspace is not a Git repository")
+    if found.code != 0i32 { fail refused }
+    let top = found.text().trim()
+    let root: str = try { cn.server.fs_util.canonicalize(top)? } catch { std.sys.IoError { .. } => fail refused }
+    Checkout { folder, root }
+}
+
+/// The live checkout `slug` names.
+fn checkout(app: cn.server.App, id: str, slug: str) -> Checkout needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if slug == "root" { return opened_checkout(app, id)? }
+    for again in [false, true] {
+        match catalogue(app, id, again)? {
+            .MissingGit => fail cn.server.git_exec.missing_git(app.git),
+            .Git(found) => {
+                if found.index(slug) is .Some(i) {
+                    if found.trees[i].owns(found.trees[i].path) {
+                        return Checkout { folder: found.trees[i].path.clone(), root: found.trees[i].layout.root.clone() }
+                    }
+                    if again { fail cn.server.fs_util.refusal(404u16, "Worktree folder is missing") }
+                }
+            },
+            _ => if again { fail cn.server.git_exec.bad("Workspace is not a Git repository") },
+        }
+    }
+    fail cn.server.fs_util.refusal(404u16, "Worktree not found")
+}
+
+/// Holds `directories` against their deletion until `leave`.
+pub fn admitted(app: cn.server.App, directories: Vec<str>) -> cn.server.worktrees.Entered fails { cn.server.fs_util.Refusal } {
+    let asked = app.open.state.with({ mut tabs => tabs.fence.enter(directories.clone()) })
+    let .Ok(entered) = move asked else { fail cn.server.git_exec.conflict("Worktree deletion is in progress") }
+    entered
+}
+
+pub fn leave(app: cn.server.App, move entered: cn.server.worktrees.Entered) {
+    app.open.state.with({ mut tabs => tabs.fence.leave(move entered) })
+}
+
+/// A JSON body of the shape `T`.
+fn body<T: std.Json>(mut ex: cn.server.Ex) -> T needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let value = ex.json_body(cn.server.BODY)?
+    std.json.decode_bytes<T>(std.bytes.of_str(value.encode()).view_of()) catch {
+        _ => fail cn.server.fs_util.refusal(422u16, "Invalid request body")
+    }
+}
+
+@derive(std.Json)
+struct PathsBody { paths: Vec<str> }
+
+@derive(std.Json)
+struct DiscardBody { paths: Vec<str>, staged: bool = false }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct ConfirmedBody { paths: Vec<str>, staged: bool = false, also_unstaged: Vec<str> }
+
+@derive(std.Json)
+struct CommitBody { message: str }
+
+@derive(std.Json)
+struct AmendBody { message: str, reference: str }
+
+fn invalid_query() -> cn.server.fs_util.Refusal { cn.server.git_exec.bad("Invalid query") }
+
+fn required(ex: cn.server.Ex, name: str) -> str fails { cn.server.fs_util.Refusal } {
+    let .Some(value) = ex.field(name) else { fail invalid_query() }
+    value
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/git-branches") {
+        branch_list(app, mut ex)?
+        return true
+    }
+    if reads(app, mut ex)? { return true }
+    changes(app, mut ex)?
+}
+
+fn reads(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/worktrees/:slug/git-status") {
+        let co = checkout(app, ex.params[0], ex.params[1])?
+        let hide = ex.field("hideWhitespace") == .Some("1")
+        let found = status(app.git, co.folder, hide)?
+        if found.truncated {
+            let limit: str = "$MAX_STATUS_ENTRIES"
+            ex.set(TRUNCATED_HEADER, "1")
+            ex.set(LIMIT_HEADER, limit)
+        }
+        ex.json(200, found.json())
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/worktrees/:slug/git-diff") {
+        let query = DiffQuery { path: required(ex, "path")?, original_path: ex.field("originalPath"), scope: required(ex, "scope")? }
+        let co = checkout(app, ex.params[0], ex.params[1])?
+        ex.json(200, diff(app.git, co.folder, query)?)
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/worktrees/:slug/git-history") {
+        let offset: u64 = match ex.field("offset") {
+            .Some(text) => std.text.parse_u64(text) catch { _ => fail invalid_query() },
+            .None => 0u64,
+        }
+        let co = checkout(app, ex.params[0], ex.params[1])?
+        ex.json(200, history(app.git, co.folder, offset, ex.field("head"))?)
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/worktrees/:slug/git-history/:commit") {
+        let commit = ex.params[2].clone()
+        let co = checkout(app, ex.params[0], ex.params[1])?
+        let shown = commit_details(app.git, co.folder, commit, ex.field("path"))?
+        let _ = opened(app, ex.params[0])?
+        ex.json(200, shown)
+        return true
+    }
+    false
+}
+
+fn changes(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    for (pattern, staging) in [("git-stage", true), ("git-stage/literal", true), ("git-unstage", false), ("git-unstage/literal", false)] {
+        let full: str = "/api/workspaces/:id/worktrees/:slug/$pattern"
+        if !ex.on(.Post, full) { continue }
+        let request = body<PathsBody>(mut ex)?
+        if request.paths.is_empty() { fail cn.server.git_exec.bad("Invalid path count") }
+        let id = ex.params[0].clone()
+        let co = checkout(app, id, ex.params[1])?
+        let entered = admitted(app, [co.root.clone()])?
+        defer leave(app, move entered)
+        if staging {
+            stage(app.git, co, request.paths.view_of(), { => is_open(app, id) })?
+        } else {
+            unstage(app.git, co, request.paths.view_of(), { => is_open(app, id) })?
+        }
+        ex.json(200, "{\"ok\":true}")
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/worktrees/:slug/git-discard") {
+        let request = body<DiscardBody>(mut ex)?
+        discard_request(app, mut ex, Discard { paths: request.paths.clone(), staged: request.staged })?
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/worktrees/:slug/git-discard/confirmed") {
+        let request = body<ConfirmedBody>(mut ex)?
+        discard_request(app, mut ex, Discard { paths: request.paths.clone(), staged: request.staged, also_unstaged: .Some(request.also_unstaged.clone()) })?
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/worktrees/:slug/git-commit") {
+        let request = body<CommitBody>(mut ex)?
+        commit_request(app, mut ex, request.message, .None)?
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/worktrees/:slug/git-commit-amend/:head") {
+        let request = body<AmendBody>(mut ex)?
+        let head = ex.params[2].clone()
+        commit_request(app, mut ex, request.message, .Some((head, request.reference.clone())))?
+        return true
+    }
+    false
+}
+
+fn discard_request(app: cn.server.App, mut ex: cn.server.Ex, request: Discard) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let id = ex.params[0].clone()
+    let co = checkout(app, id, ex.params[1])?
+    let entered = admitted(app, [co.root.clone()])?
+    defer leave(app, move entered)
+    discard(app.git, co, request, { => is_open(app, id) })?
+    ex.json(200, "{\"ok\":true}")
+}
+
+fn commit_request(app: cn.server.App, mut ex: cn.server.Ex, message: str, amend: Option<(str, str)>) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let id = ex.params[0].clone()
+    let co = checkout(app, id, ex.params[1])?
+    let entered = admitted(app, [co.root.clone()])?
+    defer leave(app, move entered)
+    let head = commit(app.git, co, app.launch.data, message, amend)?
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_bool("ok", true)
+        if head is .Some(oid) { w.field_str("commitSha", oid) }
+    }
+    ex.json(200, w.finish())
+}
+
+fn branch_list(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let invalid = cn.server.git_exec.bad("Invalid branch directory")
+    let .Some(directory) = ex.field("directory") else { fail invalid }
+    if directory.is_empty() || cn.server.fs_util.utf16_len(directory) > 4096u64 { fail invalid }
+    let id = ex.params[0].clone()
+    let folder = opened(app, id)?
+    let foreign = cn.server.fs_util.refusal(403u16, "Foreign branch directory")
+    let real: str = try { cn.server.fs_util.canonicalize(directory)? } catch { std.sys.IoError { .. } => fail foreign }
+    let owned = real == folder.path || match catalogue(app, id, false)? {
+        .Git(found) => found.deepest(real) is .Some(_),
+        _ => false,
+    }
+    if !owned { fail foreign }
+    let entered = admitted(app, [real.clone()])?
+    defer leave(app, move entered)
+    ex.json(200, branches(app.git, real)?)
+}

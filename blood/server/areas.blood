@@ -186,6 +186,8 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if workspaces.route(app, mut ex)? { return true }
     if files.browse_route(app, mut ex)? { return true }
     if worktrees.route(app, mut ex)? { return true }
+    if git.route(app, mut ex)? { return true }
+    if files.route(app, mut ex)? { return true }
     if settings.route(app, mut ex)? { return true }
     if cn.server.settings.config_route(app, mut ex)? { return true }
     if cn.server.opencode_settings.route(app, mut ex)? { return true }

@@ -1,0 +1,113 @@
+/// `/api/workspaces/:id/files`: the project files of a checkout.
+namespace cn.server.files
+
+const PUT_LIMIT: u64 = 32 * 1024 * 1024
+
+/// The folder a request names: the workspace's own, or the checkout `worktree` or `directory` points to.
+fn select(app: cn.server.App, id: str, directory: Option<str>, worktree: Option<str>) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let folder = cn.server.git.opened(app, id)?
+    if directory is .Some(d) && !cn.server.fs_util.admits_scoped_for(app.launch.root, folder.path, d) { fail cn.server.fs_util.not_owned() }
+    let slug: Option<str> = match worktree { .Some(s) if !s.is_empty() => .Some(s.clone()), _ => .None }
+    let own = (slug is .None || slug == .Some("root"))
+        && (try { cn.server.fs_util.check_directory(folder.path, directory)?
+            true } catch { cn.server.fs_util.Refusal { .. } => false })
+    if own { return folder.path.clone() }
+    let wanted: Option<str> = match directory {
+        .Some(d) => try { .Some(cn.server.fs_util.canonicalize(d)?) } catch { std.sys.IoError { .. } => fail cn.server.fs_util.not_owned() },
+        .None => .None,
+    }
+    for again in [false, true] {
+        if cn.server.git.catalogue(app, id, again)? is .Git(found) {
+            let named: Option<u64> = match wanted { .Some(dir) => found.exact(dir), .None => .None }
+            let at: Option<u64> = match slug {
+                .Some(s) => match found.index(s) {
+                    .Some(i) => if wanted is .None || named == .Some(i) { .Some(i) } else { .None },
+                    .None => .None,
+                },
+                .None => named,
+            }
+            if at is .Some(i) && found.trees[i].owns(found.trees[i].path) { return found.trees[i].path.clone() }
+        }
+    }
+    fail cn.server.fs_util.not_owned()
+}
+
+fn selected(app: cn.server.App, ex: cn.server.Ex) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    select(app, ex.params[0], ex.field("directory"), ex.field("worktree"))?
+}
+
+fn required(ex: cn.server.Ex) -> str fails { cn.server.fs_util.Refusal } {
+    let .Some(path) = ex.field("path") else { fail cn.server.fs_util.invalid() }
+    path
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/files") {
+        let folder = selected(app, ex)?
+        let path: str = ex.field("path") ?? "."
+        let rows = list(folder, path, app.settings.respect_gitignore())?
+        let _ = cn.server.git.opened(app, ex.params[0])?
+        ex.json(200, rows)
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/files/preview") {
+        let folder = selected(app, ex)?
+        let shown = preview(ex.params[0], folder, required(ex)?)?
+        ex.set("etag", shown.etag)
+        ex.json(200, shown.body)
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/files/content") {
+        let folder = selected(app, ex)?
+        let path: str = ex.field("path") ?? ""
+        ex.json(200, content(ex.params[0], folder, path, ex.field("encoding"))?)
+        return true
+    }
+    if ex.on(.Put, "/api/workspaces/:id/files/content") {
+        save_request(app, mut ex)?
+        return true
+    }
+    false
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct SaveBody { contents: str, expected_version: Option<str> = .None }
+
+/// One save at a time per key, as `fence::serialize`.
+fn lock(app: cn.server.App, key: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    while !app.open.state.with({ mut tabs => tabs.fence.try_lock(key) }) {
+        if !app.pause(2_000_000u64) { fail cn.server.fs_util.unavailable() }
+    }
+}
+
+fn unlock(app: cn.server.App, key: str) { app.open.state.with({ mut tabs => tabs.fence.unlock(key) }) }
+
+fn save_request(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let value = ex.json_body(PUT_LIMIT)?
+    let request = std.json.decode_bytes<SaveBody>(std.bytes.of_str(value.encode()).view_of()) catch {
+        _ => fail cn.server.fs_util.refusal(422u16, "Invalid request body")
+    }
+    if request.contents.len() > MAX { fail large() }
+    let id = ex.params[0].clone()
+    let folder = selected(app, ex)?
+    let path = required(ex)?
+    let headers: Vec<str> = Vec.new()
+    if ex.header("if-match") is .Some(value) { headers.push(value.clone()) }
+    let expected = expected_version(headers.view_of(), request.expected_version)?
+    let key = workspace_path(folder, path, false)?
+    let logical = cn.server.fs_util.links.target(folder, key)
+    let target = cn.server.fs_util.links.write_target(logical, true, expected is .Some(_))?
+    let entered = cn.server.git.admitted(app, [logical.clone(), target.clone()])?
+    defer cn.server.git.leave(app, move entered)
+    let name: str = "file\n$target"
+    lock(app, name)?
+    defer unlock(app, name)
+    // Physical aliases of one file share its identity, and so the version check.
+    let alias: str = match file_identity(target, expected is .Some(_))? { .Some(identity) => "file-identity\n$identity", .None => "" }
+    if !alias.is_empty() { lock(app, alias)? }
+    defer if !alias.is_empty() { unlock(app, alias) }
+    let tag = put(folder, app.launch.data, path, request.contents, expected, { => cn.server.git.is_open(app, id) })?
+    ex.set("etag", tag)
+    ex.send(204, "", "")
+}
