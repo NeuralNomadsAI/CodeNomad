@@ -6,4 +6,6 @@
 - Blood: a layer with borrowed state type-checks, then every op that reads it is refused at lowering ("a value that is kept must be owned"): `pub layer S.L(x: view X): S { fn f() -> u64 { x.n.load(.Acquire) } }`. The layers hold a `std.sync.Shared` instead.
 - Classic conversation mode needs the transcript to read aloud.
 - Calls are tested against a fake provider on a local socket with a fake device, never against a real server or provider.
+- A live call can't be tried against a fake provider through a real server: both servers have the providers' addresses built in. Dictation and talk can, through the server's speech base URL.
+- For a trial, `CN_WAV_MIC` names a WAV file that stands in for the microphone, and nothing is played (`speech/trial.blood`).
 - The composer keeps its own transcript of a call (`composer/call.blood`); `Transcript` here, which Direct uses, could replace it.

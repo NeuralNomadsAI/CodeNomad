@@ -64,18 +64,24 @@ pub service Device {
 pub enum Out { Write { pcm: Vec<u8> }, Flush, Wait, Stop }
 
 pub layer Device.Host: Device needs { cn.host.audio.AudioSys, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
-    fn microphone() -> bool { cn.host.audio.input_available() }
-    fn speaker() -> bool { cn.host.audio.output_available() }
+    fn microphone() -> bool { trial() is .Some(_) || cn.host.audio.input_available() }
+    fn speaker() -> bool { trial() is .Some(_) || cn.host.audio.output_available() }
     fn record(rate: u32, max: u64, control: [u8] -> cn.host.audio.Control) -> Result<cn.host.audio.Recording, cn.host.audio.RecordError> {
+        if trial() is .Some(heard) { return trial_record(heard.view_of(), rate, max, control) }
         try { cn.host.audio.record(rate, max, control, { _ => })? }
     }
     fn stream(rate: u32, on_chunk: [u8] -> bool) -> bool {
+        if trial() is .Some(heard) {
+            trial_stream(heard.view_of(), rate, on_chunk)
+            return true
+        }
         try {
             cn.host.audio.stream_input(rate, on_chunk)?
             true
         } catch { _ => false }
     }
     fn speak(rate: u32, next: || -> Out) {
+        if trial() is .Some(_) { return trial_speak(rate, next) }
         let .Some(speaker) = move cn.host.audio.Speaker.open(rate, 1) else { return }
         loop {
             match move next() {
@@ -87,8 +93,14 @@ pub layer Device.Host: Device needs { cn.host.audio.AudioSys, std.sys.Process, s
         }
         let _ = speaker.close()
     }
-    fn play(rate: u32, channels: u32, pcm: [u8], cancelled: () -> bool) -> bool { cn.host.audio.play(rate, channels, pcm, cancelled) }
-    fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool { cn.host.audio.play_mp3(bytes, cancelled) }
+    fn play(rate: u32, channels: u32, pcm: [u8], cancelled: () -> bool) -> bool {
+        if trial() is .Some(_) { return trial_play(pcm.len() * 500 / (rate * channels).to_u64(), cancelled) }
+        cn.host.audio.play(rate, channels, pcm, cancelled)
+    }
+    fn play_mp3(bytes: [u8], cancelled: () -> bool) -> bool {
+        if trial() is .Some(_) { return trial_play(500, cancelled) }
+        cn.host.audio.play_mp3(bytes, cancelled)
+    }
 }
 
 /// A microphone as a stream.
