@@ -135,6 +135,8 @@ fn App.attach(mut a: App, i: u64, workspace: str, name: str, path: str, mut cmds
     a.tabs[i].project.away = false
     a.tabs[i].project.opening = false
     a.tabs[i].project.why = ""
+    // The server may follow OpenCode there only after what is read now: what it says then is read again.
+    if a.tabs[i].project.workspace != workspace { a.tabs[i].project.data.lost = true }
     a.tabs[i].project.workspace = workspace.clone()
     a.tabs[i].project.name = name.clone()
     a.tabs[i].project.path = path.clone()

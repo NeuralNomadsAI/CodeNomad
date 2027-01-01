@@ -102,6 +102,11 @@ test "a server that restarts under an open tab changes nothing on screen" {
         assert r.shows(centre_id().child("prompt")) && r.app.tabs[1].project.session == .Some("ses_a")
         r.tell(0, .Link { msg: .Reopened { tab: demo, opened: cn.app.launcher.Opened { workspace: "ws7", name: "demo", path: "/repo/demo" } } })
         assert r.app.tabs[1].project.workspace == "ws7" && r.app.tabs[1].project.session == .Some("ses_a")
+        // What was said before the server followed OpenCode again is read.
+        r.app.work.clear()
+        let data = std.json.Value.parse("{\"type\":\"instance.eventStatus\",\"instanceId\":\"ws7\",\"status\":\"connected\"}") ?? .Null
+        r.tell(0, .Link { msg: .Heard { event: .Server { topic: "instance.eventStatus", workspace: "ws7", data } } })
+        assert r.app.work.any({ w => w.tab == demo && w.job is .State { job: .Talk { .. } } })
     }
 }
 
