@@ -52,19 +52,13 @@ priv fn upgrade(fd: std.os.Fd, mut peer: Peer) -> str needs { std.sys.Net } fail
     head
 }
 
-/// Plays the relay and the visitor: opens `rc.demo.test`, sends one request through TLS and returns
-/// the upgrade the bridge sent, its attach message and what came back. It stays until `leave`.
-priv fn visit(listener: std.os.Fd, ca: str, leave: std.sync.WaitFlag) -> (str, str, str)
+/// One visitor: opens `rc.demo.test` as connection `conn`, sends `request` through TLS and returns
+/// what came back.
+priv fn one_visit(fd: std.os.Fd, mut peer: Peer, ca: str, conn: u32, request: str) -> str
     needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls }
     fails { std.sys.IoError, tls.Error, std.Malformed }
 {
-    let fd = std.sys.Net.accept(listener)?
-    defer std.sys.Net.close_quiet(move fd)
-    let peer = Peer { rx: std.bytes.Bytes.new() }
-    let head = upgrade(fd, mut peer)?
-    let attach = std.text.from_utf8_lossy(next_frame(fd, mut peer)?.1)
-    send_frame(fd, http.WS_OPCODE_TEXT, "{\"type\":\"attached\",\"session\":\"s1\"}")?
-    send_frame(fd, http.WS_OPCODE_TEXT, "{\"type\":\"open\",\"conn\":7,\"peer\":\"203.0.113.9:5\",\"sni\":\"rc.demo.test\",\"alpn\":\"http/1.1\"}")?
+    send_frame(fd, http.WS_OPCODE_TEXT, "{\"type\":\"open\",\"conn\":$conn,\"peer\":\"203.0.113.9:5\",\"sni\":\"rc.demo.test\",\"alpn\":\"http/1.1\"}")?
 
     let store = try { tls.TrustStore.from_pem(std.bytes.of_str(ca))? } catch { _ => fail std.Malformed { at: 0 } }
     let name = try { tls.ServerName.parse("rc.demo.test")? } catch { _ => fail std.Malformed { at: 0 } }
@@ -84,10 +78,10 @@ priv fn visit(listener: std.os.Fd, ca: str, leave: std.sync.WaitFlag) -> (str, s
             up = !(tls.Tls.step(session, mut cipher, mut tx)? is .NeedMore)
         }
         if up && !asked {
-            tls.Tls.seal_pair(session, "GET /api/auth/status HTTP/1.1\r\nhost: rc.demo.test\r\nconnection: close\r\n\r\n", [], mut tx)?
+            tls.Tls.seal_pair(session, request, [], mut tx)?
             asked = true
         }
-        if !tx.is_empty() { send_frame(fd, http.WS_OPCODE_BINARY, data_frame(7, tx.view_of()).view_of())? }
+        if !tx.is_empty() { send_frame(fd, http.WS_OPCODE_BINARY, data_frame(conn, tx.view_of()).view_of())? }
         let (text, payload) = next_frame(fd, mut peer)?
         if text {
             done = std.text.from_utf8_lossy(payload).contains("\"end\"")
@@ -102,15 +96,78 @@ priv fn visit(listener: std.os.Fd, ca: str, leave: std.sync.WaitFlag) -> (str, s
             }
         }
     }
-    let _ = leave.wait_cancel(.Some(20_000_000_000))
-    (head, attach, std.text.from_utf8_lossy(plain))
+    std.text.from_utf8_lossy(plain)
 }
 
-priv fn visited(listener: std.os.Fd, ca: str, leave: std.sync.WaitFlag) -> (str, str, str)
+/// A request as the Rust application's client writes it (`codenomad-client`, `pair_at`).
+priv fn as_app(line: str, cookie: str, body: str) -> str {
+    let device = if cookie.is_empty() { "" } else { "cookie: __Host-codenomad_device=$cookie\r\n" }
+    "$line HTTP/1.1\r\nhost: rc.demo.test\r\norigin: https://rc.demo.test\r\nuser-agent: CodeNomad (Windows)\r\n${device}content-type: application/json\r\ncontent-length: ${body.len()}\r\nconnection: close\r\n\r\n$body"
+}
+
+/// What the relay and its visitors saw.
+priv struct Seen {
+    head: str = ""
+    attach: str = ""
+    stranger: str = ""
+    known: str = ""
+    paired: str = ""
+    cookie: str = ""
+    back: str = ""
+}
+
+/// Plays the relay and its visitors: one unknown, one the registry already names by `cookie`, and one
+/// that pairs with the code it is handed, then returns with its cookie. It stays until `leave`.
+priv fn visit(listener: std.os.Fd, ca: str, cookie: str, codes: std.sync.Channel<str>, leave: std.sync.WaitFlag) -> Seen
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls }
+    fails { std.sys.IoError, tls.Error, std.Malformed, std.sync.ChannelClosed }
+{
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let peer = Peer { rx: std.bytes.Bytes.new() }
+    let seen = Seen { head: upgrade(fd, mut peer)? }
+    seen.attach = std.text.from_utf8_lossy(next_frame(fd, mut peer)?.1)
+    send_frame(fd, http.WS_OPCODE_TEXT, "{\"type\":\"attached\",\"session\":\"s1\"}")?
+    let code = codes.recv()?
+    seen.stranger = one_visit(fd, mut peer, ca, 7, "GET /api/auth/status HTTP/1.1\r\nhost: rc.demo.test\r\nconnection: close\r\n\r\n")?
+    seen.known = one_visit(fd, mut peer, ca, 8, as_app("GET /api/workspaces", cookie, ""))?
+    seen.paired = one_visit(fd, mut peer, ca, 9, as_app("POST /api/remote-control/pair", "", "{\"code\":\"$code\",\"deviceName\":\"Studio PC\"}"))?
+    let given = seen.paired.split("__Host-codenomad_device=")
+    if given.len() > 1 { seen.cookie = given[1].split(";")[0].clone() }
+    seen.back = one_visit(fd, mut peer, ca, 10, as_app("GET /api/workspaces", seen.cookie, ""))?
+    let _ = leave.wait_cancel(.Some(20_000_000_000))
+    seen
+}
+
+priv fn visited(listener: std.os.Fd, ca: str, cookie: str, codes: std.sync.Channel<str>, leave: std.sync.WaitFlag) -> Seen
     needs { std.sys.Net, std.sys.Clock, std.sys.Random, tls.Tls }
 {
-    try { visit(listener, ca, leave)? } catch { _ => ("the fake relay failed", "", "") }
+    try { visit(listener, ca, cookie, codes, leave)? } catch { _ => Seen { head: "the fake relay failed" } }
 }
+
+const RUST_COOKIE: str = "rust-device-token-xxxxxxxxxxxxxxxxxxxxxxxxx"
+/// The bytes the Rust server rewrote after renaming a device this server had paired, dated at the run.
+const RUST_REGISTRY: str = r#"{
+  "version": 1,
+  "route": "rc",
+  "devices": [
+    {
+      "id": "0b7d3c1e-6f4a-4b8e-9a51-2d6c0e9f1a34",
+      "name": "Rust phone",
+      "tokenHash": "f6eaec5e135e86e5a196257bc3ad74af24704aeec35ee35efeaa6746062ee752",
+      "createdAt": "NOW",
+      "lastSeenAt": "NOW"
+    },
+    {
+      "id": "46f6ef5a-5ff2-4310-9879-a8f2089749ba",
+      "name": "Renamed by Rust",
+      "tokenHash": "33173d33aed6c5f1d5008811b6c1bd71685e9b30830b03e1b85b01a61402201d",
+      "createdAt": "NOW",
+      "lastSeenAt": "NOW"
+    }
+  ],
+  "enabled": true
+}"#
 
 test "a public request crosses the tunnel admitted as a remote one, and Stop closes it" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
@@ -127,7 +184,8 @@ test "a public request crosses the tunnel admitted as a remote one, and Stop clo
                 id: "t1", hostname: "demo.test", token: "secret", private_key: made.key.clone(),
                 certificate: made.chain.clone(), chain: "", certificate_expiry: "2099-01-01T00:00:00Z",
             })?
-            std.sys.Fs.write_atomic(std.path.join(root, "remote-control-devices.json"), "{\"version\":1,\"route\":\"rc\",\"devices\":[]}")?
+            let now = cn.server.workspaces.iso_millis(std.time.Timestamp { ns: std.sys.Clock.wall().ns })
+            std.sys.Fs.write_atomic(std.path.join(root, "remote-control-devices.json"), RUST_REGISTRY.replace("NOW", now))?
             let record = std.path.join(root, "remote-control-cli.json")
             let relay = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
             defer std.sys.Net.close_quiet(move relay)
@@ -137,9 +195,11 @@ test "a public request crosses the tunnel admitted as a remote one, and Stop clo
                 defer app.close()
                 let leave = std.sync.WaitFlag.new()
                 defer leave.close()
+                let codes = std.sync.Channel.unbounded<str>()
+                defer codes.release()
                 scope {
                     let runner = fork { run_jobs(app, api) }
-                    let visitor = fork { visited(relay, ca, leave) }
+                    let visitor = fork { visited(relay, ca, RUST_COOKIE, codes, leave) }
                     let started = try start(app, .None)
                     let body = match move started {
                         .Ok(body) => body,
@@ -152,11 +212,19 @@ test "a public request crosses the tunnel admitted as a remote one, and Stop clo
                     // `codenomad pair` can ask for links from here on.
                     assert std.sys.Fs.exists(record) ?? false
 
+                    let parts = body.split("/remote-pair#")
+                    let _ = codes.send(if parts.len() > 1 { parts[1].split("\"")[0].clone() } else { "" })
                     leave.notify_all()
-                    let (head, attach, answer) = visitor.join_ok()
-                    assert head.starts_with("GET /api/tunnel/t1/connect HTTP/1.1")
-                    assert attach.contains("\"token\":\"secret\"") && attach.contains("\"routes\":[\"rc\"]")
-                    assert answer.contains("HTTP/1.1 200") && answer.contains("\"pairingRequired\":true")
+                    let seen = visitor.join_ok()
+                    assert seen.head.starts_with("GET /api/tunnel/t1/connect HTTP/1.1")
+                    assert seen.attach.contains("\"token\":\"secret\"") && seen.attach.contains("\"routes\":[\"rc\"]")
+                    assert seen.stranger.contains("HTTP/1.1 200") && seen.stranger.contains("\"pairingRequired\":true")
+                    // A device the Rust server paired, then one this server pairs with the Rust client's requests.
+                    std.test.assert_eq_str("known", seen.known.split("\r\n")[0], "HTTP/1.1 200 OK")
+                    std.test.assert_eq_str("paired", seen.paired.split("\r\n")[0], "HTTP/1.1 200 OK")
+                    std.test.assert_eq_str("back", seen.back.split("\r\n")[0], "HTTP/1.1 200 OK")
+                    let registry = std.sys.Fs.read_text(std.path.join(root, "remote-control-devices.json")) ?? ""
+                    assert registry.contains("Rust phone") && registry.contains("Renamed by Rust") && registry.contains("Studio PC")
 
                     let stopped = halt(app, .None) catch { cn.server.fs_util.Refusal { message, .. } => message.clone() }
                     assert stopped.contains("\"state\":\"stopped\"")
