@@ -5,5 +5,5 @@
 - `/api/meta` lists only the capabilities whose routes work.
 - On Linux, the inhibitor that keeps the computer awake: one that dies is not taken again before the next need.
 - `App.last_tabs` is never filled: the OpenCode proxy calls `set` when a message leaves a tab.
-- Interface files are served from `--ui-dir`, from the program (`tools/pack-ui.mjs`), or from `public` beside it. `--ui-dev-server` is not ported, and a module packed with Brotli only is not unpacked for a browser that refuses it: Blood has no Brotli decoder.
+- Interface files are served from `--ui-dir`, from the program (`tools/pack-ui.mjs`), or from `public` beside it. `--ui-dev-server` is not ported, and a module packed with Brotli only is not unpacked for a browser that refuses it. Unblocked by calling `brotli`, which the previews already use, where these files are served.
 - Blood keeps texts of up to 64 bytes in slabs of 16 KB. One freed by another thread is only counted, and its slab is used again once all of it is free (`std/rt/slab.blood`): small texts made on one thread and freed on another make memory grow. The event feed therefore answers known owners on its own thread (`Feed.answer`). Unblocked by a slab that takes back the blocks other threads free.

@@ -189,7 +189,7 @@ pub fn literal_search(b: cn.client.Backend, query: str, technical: bool, cursor:
     if !cn.client.history.valid_id(b.session) { fail .Call(cn.client.invalid("invalid history search session")) }
     let seen = Set.new<str>()
     let result = Page { cursor: cursor.clone() }
-    // One function per batch: Blood 0.0.28 refuses to lower a loop that both reads and calls `progress`.
+    // One function per batch: Blood 0.0.30 refuses to lower a loop that both reads and calls `progress`.
     let batch: u64 = 1
     while literal_step(b, query, technical, mut seen, mut result)? && batch < SCAN_BATCHES && progress(result) { batch += 1 }
     result

@@ -1,5 +1,5 @@
 - Blood: on Windows, when several tasks wait in `std.sys.Net.accept` on one listener, a single connection wakes them all; the losers then block in the raw `accept` and cancelling their scope never returns. Accept from one task (`client/stream/live_tests.blood`). Unblocked by a non-blocking listener inside `std`.
-- Blood: `fork` can't take an owned value, only plain numbers or shared borrows, so `Live` passes a stream's target through a map.
+- Blood, still in 0.0.30: `fork` can't take an owned value, only plain numbers or shared borrows, so `Live` passes a stream's target through a map.
 - Nothing uses `recovery.Desk` (`client/recovery/{desk,talk,reader,events}.blood`): the application follows its conversations with `app/state`, and in the real window (`tools/try-losses.ps1`) that one loses nothing either. Unblocked by removing it, or by a client without `app/state`.
 - Blood: in `Desk.run`, calling a closure parameter in the loop is refused (`UseUninit: reading from an uninitialized or already-moved slot`), though the same call passes in every smaller function tried. `recovery.Window` replaces it.
 - Web pages of a paired server get no cookie (`Api.cookies_for`): a WebView can't check our pin. Unblocked by a local relay for its pages.

@@ -1,4 +1,4 @@
-// Emulator only. Blood 0.0.28 asks the machine for its futex syscall number at run time
+// Emulator only. Blood 0.0.30 asks the machine for its futex syscall number at run time
 // (std/rt/futex.blood). Under x86_64's arm64 translation it hears "x86_64", calls 202, which is
 // `accept` on arm64, and seccomp kills the process. This answers what an arm64 phone answers. Hidden:
 // only this library's own calls see it.
