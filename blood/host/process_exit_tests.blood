@@ -1,0 +1,20 @@
+namespace cn.host.process_exit
+
+priv fn ping(times: str) -> std.sys.Command {
+    let cmd = std.sys.command(if std.os.target() is .Windows { "ping.exe" } else { "/bin/ping" })
+    cmd.args = [if std.os.target() is .Windows { "-n" } else { "-c" }, times.clone(), "127.0.0.1"]
+    cmd
+}
+
+test "a process's end is told, until stopped" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ExitSys } {
+        let stop = Stop.new()
+        let short = cn.host.spawn(ping("2"))?
+        defer short.abort()
+        assert wait(short.pid().to_u64(), stop)
+        let long = cn.host.spawn(ping("30"))?
+        defer long.abort()
+        stop.end()
+        assert !wait(long.pid().to_u64(), stop)
+    }
+}

@@ -3,7 +3,7 @@
 namespace cn.app.main
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.files.FilesSys, cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.process_exit.ExitSys, cn.host.files.FilesSys, cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
             // The snapshot is taken at its first read: before the next line, which changes the environment.
@@ -21,6 +21,8 @@ pub fn main() -> u8 {
             let held: Option<std.sys.Fs.Lock> = if profile is .Some(p) { p.hold() } else { .None }
             let address: Option<str> = if std.sys.Env.arg(0) is .Some(given) { .Some(given.clone()) } else if profile is .Some(p) { paired_with(p) } else { .None }
             let bus = cn.app.Bus.new()
+            // Releases the wait for the server's end.
+            let ended = cn.host.process_exit.Stop.new()
             let (code, again) = scope {
                 let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..cn.app.WORKERS { workers.push_linear(fork { bus.serve() }) }
@@ -28,10 +30,9 @@ pub fn main() -> u8 {
                 let streams = fork { bus.live.serve() }
                 let pins = fork { cn.client.serve_pins() }
                 workers.push_linear(fork { toast_clicks(bus) })
-                workers.push_linear(fork { follow_look(bus) })
                 let launches = fork { answer_launches(owner) }
                 // Installed without a server of its own and not paired, it waits for a link or an address.
-                let server = fork { if address is .None && cn.app.platform.boot.own_server() is .Some(_) { keep_server(bus) } }
+                let server = fork { if address is .None && cn.app.platform.boot.own_server() is .Some(_) { keep_server(bus, ended) } }
                 let writer = fork { bus.serve_ordered() }
                 let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
                 let code = window(bus, owner, address, mut a)
@@ -41,7 +42,9 @@ pub fn main() -> u8 {
                 if owner is .Some(o) { o.stop() }
                 let _ = std.tasks.Task.join(move launches)
                 std.tasks.Task.cancel(move server)
+                ended.end()
                 bus.close()
+                cn.host.notifications.stop_clicks()
                 let _ = std.tasks.Task.join(move lasting)
                 let _ = std.tasks.Task.join(move streams)
                 std.tasks.Task.cancel(move pins)
@@ -65,11 +68,12 @@ pub fn main() -> u8 {
 }
 
 /// Brings back the clicks on the system's notifications, which come on a thread of the system's.
+/// Ends at `stop_clicks`, which follows the bus's close.
 priv fn toast_clicks(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.notifications.ToastSys } {
     // Elsewhere nothing is shown yet, and there is nothing to wait on.
     if !(std.os.target() is .Windows) { return }
     while !bus.closed() {
-        if cn.host.notifications.next_click(250) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
+        if cn.host.notifications.next_click(0xFFFF_FFFF) is .Some(id) { bus.say(.In { tab: 0, msg: .Notifications { msg: .Clicked { id } } }) }
     }
 }
 
@@ -86,8 +90,8 @@ priv fn paired_with(p: cn.app.platform.data_profiles.Profile) -> Option<str> nee
 }
 
 /// Keeps this application's own server, and tells the link area what becomes of it.
-priv fn keep_server(bus: cn.app.Bus) needs { cn.app.Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    cn.app.platform.boot.keep_server({ => std.tasks.scope_cancelled() }, { move report =>
+priv fn keep_server(bus: cn.app.Bus, ended: cn.host.process_exit.Stop) needs { cn.app.Bell, cn.host.process_exit.ExitSys, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    cn.app.platform.boot.keep_server({ => std.tasks.scope_cancelled() }, { pid => cn.host.process_exit.wait(pid, ended) }, { move report =>
         let msg: cn.app.link.Msg = match move report {
             .Up { backend } => try { cn.app.link.read(backend)? } catch { e => .Down { why: e.message() ?? "$e" } }
             .Replaced { backend } => .Replaced { backend }
@@ -113,31 +117,6 @@ priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
     }
 }
 
-/// Says how the desktop looks and what the keyboard layout types, then again each time that changes.
-priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, cn.host.window.WindowSys, std.sys.Clock } {
-    let said: Option<cn.host.look.Look> = .None
-    let typed = (0u32, (91u32, 93u32))
-    let last = std.sys.Clock.wall().ns
-    while !bus.closed() {
-        // The computer slept. Without this the streams would only notice at their next check, up to 15 s later.
-        let now = std.sys.Clock.wall().ns
-        if now - last > 10_000_000_000 { bus.live.probe() }
-        last = now
-        let look = cn.host.look.read()
-        if said != .Some(look) {
-            said = .Some(look)
-            bus.say(.Look { look })
-        }
-        let now_typed = (cn.host.window.digit_row(), cn.host.window.bracket_keys() ?? (91, 93))
-        if typed != now_typed {
-            typed = now_typed
-            bus.say(.Layout { digit_row: typed.0, bracket_open: typed.1.0, bracket_close: typed.1.1 })
-        }
-        // Short enough that no key follows a change of layout before it is read.
-        std.sys.Clock.sleep(std.time.millis(100))
-    }
-}
-
 /// The profile this launch opens. Without one the application works and keeps nothing.
 priv fn profile() -> Option<cn.app.platform.data_profiles.Profile> needs { std.sys.Env, std.sys.Fs } {
     let home = cn.app.platform.data_profiles.home_directory() ?? return .None
@@ -147,12 +126,18 @@ priv fn profile() -> Option<cn.app.platform.data_profiles.Profile> needs { std.s
     .Some(cn.app.platform.data_profiles.select(launch, choices) catch { _ => return .None })
 }
 
-priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg>) needs { ui.WindowHost } {
+priv fn step(mut a: cn.app.App, move m: cn.app.Msg, mut cmds: ui.Cmds<cn.app.Msg>) needs { ui.WindowHost, cn.host.look.LookSys, cn.host.window.WindowSys } {
+    // The system's functions are here, not in the application's own update.
+    if m is .SystemSettings {
+        cn.app.update(mut a, .Look { look: cn.host.look.read() }, mut cmds)
+        let (open, close) = cn.host.window.bracket_keys() ?? (91, 93)
+        cn.app.update(mut a, .Layout { digit_row: cn.host.window.digit_row(), bracket_open: open, bracket_close: close }, mut cmds)
+    }
     cn.app.update(mut a, move m, mut cmds)
     a.catch_up(mut cmds)
 }
 
-priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
+priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, address: Option<str>, mut a: cn.app.App) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, cn.host.ProcessSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.notifications.ToastSys, cn.host.date.DateSys, cn.host.look.LookSys, cn.client.Api, std.sys.Random, cn.webview.WebView, cn.webview.Places, cn.panels.QuickJs, cn.app.platform.desktop.Windowing, cn.app.Bell } {
     let r = ui.app.Runner.open<u64, cn.app.Msg>()
     defer r.close()
     let profile = profile()
@@ -178,6 +163,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
     let views = cn.app.preview.Views.new(cn.app.preview.Folders.read())
     let scripts = cn.app.panels.Scripts.new()
     let first = true
+    // Read once at the start, then at each of the system's messages.
+    bus.say(.SystemSettings)
     // No message is taken before.
     let pause: u64 = 0
     // The windows that have their italic face.
@@ -219,9 +206,15 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, addr
                 })
                 sh.on_close(.In { tab, msg: .Preview { msg: .Redock } })
             }
+            sh.on_system_settings(.SystemSettings)
+            sh.on_wake(.Woke)
         },
         { id, a, mut v => cn.app.draw(id, a, mut v) },
-        { mut a, move msg, mut cmds => step(mut a, move msg, mut cmds) },
+        { mut a, move msg, mut cmds =>
+            // Without this the streams would only notice a sleep at their next check, up to 15 s later.
+            if msg is .Woke { bus.live.probe() }
+            step(mut a, move msg, mut cmds)
+        },
     ) {
         if a.wins.is_empty() { break }
         a.cx.now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()

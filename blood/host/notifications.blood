@@ -9,6 +9,7 @@ pub shareable extern service ToastSys {
     fn show(identity: [u8], xml: [u8], id: u64, quiet: bool) -> u64 = "cnh_toast_show"
     fn hide(handle: u64) = "cnh_toast_hide"
     fn click(mut id: u64, wait_ms: u32) -> bool = "cnh_toast_click"
+    fn stop_clicks() = "cnh_toast_stop"
 }
 
 /// A registered sender. Use it, and drop its toasts, on one thread.
@@ -52,7 +53,10 @@ pub fn Presented.hide(move p: Presented) needs { ToastSys } {
     ToastSys.hide(handle)
 }
 
-/// The `id` of the next clicked toast, waiting up to `wait_ms`.
+/// Ends the wait of `next_click`, for good.
+pub fn stop_clicks() needs { ToastSys } { ToastSys.stop_clicks() }
+
+/// The `id` of the next clicked toast, waiting up to `wait_ms`; `0xFFFF_FFFF` waits until one comes.
 pub fn next_click(wait_ms: u32) -> Option<u64> needs { ToastSys } {
     let id: u64 = 0
     if ToastSys.click(mut id, wait_ms) { .Some(id) } else { .None }

@@ -1,0 +1,68 @@
+/// Waits for the end of a process this one didn't start, so that nothing has to look whether it still
+/// runs. `Stop.end` releases every wait. macOS can't say yet: its caller keeps looking.
+namespace cn.host.process_exit
+
+pub shareable extern service ExitSys {
+    @target(os: "windows")
+    fn create_event(security: u64, manual: i32, set: i32, name: u64) -> u64 = "CreateEventW"
+    @target(os: "windows")
+    fn set_event(event: u64) -> i32 = "SetEvent"
+    @target(os: "windows")
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
+    @target(os: "windows")
+    fn wait_objects(count: u32, @ptr handles: [u64], all: i32, ms: u32) -> u32 = "WaitForMultipleObjects"
+    @target(os: "windows")
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    @target(os: "linux")
+    fn eventfd(initial: u32, flags: i32) -> i32 = "eventfd"
+    @target(os: "linux")
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    // `pidfd_open`, which older C libraries don't name.
+    @target(os: "linux")
+    fn syscall(number: i64, pid: i64, flags: i64) -> i64 = "syscall"
+    @target(os: "linux")
+    fn poll(@ptr mut fds: [u64], count: u64, ms: i32) -> i32 = "poll"
+    @target(os: "linux")
+    fn close(fd: i32) -> i32 = "close"
+}
+
+@derive(Copy)
+pub struct Stop { priv event: u64 = 0 }
+
+pub fn Stop.new() -> Stop needs { ExitSys } {
+    if std.os.target() is .Windows { return Stop { event: ExitSys.create_event(0, 1, 0, 0) } }
+    if std.os.target() is .Linux { return Stop { event: ExitSys.eventfd(0, 0).to_i64().to_u64() } }
+    Stop {}
+}
+
+pub fn Stop.end(s: Stop) needs { ExitSys } {
+    if std.os.target() is .Windows { let _ = ExitSys.set_event(s.event) }
+    if std.os.target() is .Linux {
+        // Never read: every wait, now and later, sees it.
+        let one: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0]
+        let _ = ExitSys.write(s.event.to_i32(), one[0..8])
+    }
+}
+
+/// Blocks until process `pid` ends. False at once when it can't be waited for, and once stopped.
+pub fn wait(pid: u64, stop: Stop) -> bool needs { ExitSys } {
+    if pid == 0 || pid > 0x7FFF_FFFF { return false }
+    if std.os.target() is .Windows {
+        let process = ExitSys.open_process(0x0010_0000, 0, pid.to_u32())
+        if process == 0 { return false }
+        let handles: [u64; 2] = [stop.event, process]
+        let got = ExitSys.wait_objects(2, handles[0..2], 0, 0xFFFF_FFFF)
+        let _ = ExitSys.close_handle(process)
+        return got == 1
+    }
+    if std.os.target() is .Linux {
+        let process = ExitSys.syscall(434, pid.to_i64(), 0)
+        if process < 0 { return false }
+        // Two `pollfd`: the descriptor in the low half, `POLLIN` above it, the answer in the top.
+        let fds: [u64; 2] = [stop.event | 1 << 32, process.to_u64() | 1 << 32]
+        let got = ExitSys.poll(mut fds[0..2], 2, -1)
+        let _ = ExitSys.close(process.to_i32())
+        return got > 0 && fds[0] >> 48 == 0
+    }
+    false
+}

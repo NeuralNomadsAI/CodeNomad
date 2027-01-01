@@ -106,6 +106,10 @@ pub enum Msg {
     Look { look: cn.host.look.Look }
     /// The keyboard layout changed.
     Layout { digit_row: u32, bracket_open: u32 = 91, bracket_close: u32 = 93 }
+    /// The system tells that either may have changed: the window's owner reads them again.
+    SystemSettings
+    /// The computer comes out of sleep.
+    Woke
     SelectTab { win: u64, tab: u64 }
     Caption { win: u64, ask: cn.host.window.Command }
     CloseTab { tab: u64 }
@@ -257,6 +261,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.cx.look = look
             restyle(mut a)
         }
+        // `main` has the system's functions.
+        .SystemSettings | .Woke => ()
         .SelectTab { win, tab } => if a.win_at(win) is .Some(w) {
             a.wins[w].tab = tab
             a.wins[w].popups.clear()

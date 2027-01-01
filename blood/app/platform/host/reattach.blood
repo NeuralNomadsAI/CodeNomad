@@ -46,13 +46,20 @@ pub fn Starts.next(mut s: Starts, now_ms: u64) -> Option<u64> {
 }
 
 /// The server that replaced `attached`, signed in, after starting one if it died. Returns once
-/// there is one, and `.None` only when `stopping`.
-pub fn next_server(config: LaunchConfig, attached: str, mut watch: Watch, mut starts: Starts, stopping: || -> bool) -> Option<Attached>
+/// there is one, and `.None` only when `stopping`. `gone` waits for a process to end, and answers
+/// false when it can't: a server that runs is then looked at twice a second.
+pub fn next_server(config: LaunchConfig, attached: str, mut watch: Watch, mut starts: Starts, stopping: || -> bool, gone: |u64| -> bool) -> Option<Attached>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api }
 {
     let dir = config.data_dir()
+    // Once each: a record that names a process already gone must not turn the loop.
+    let waited: u64 = 0
     while !stopping() {
-        std.sys.Clock.sleep(std.time.millis(TICK_MS))
+        let running = match read_record(dir) {
+            .Some(r) => if r.start_id == attached && r.pid != waited && lock_held(dir) { r.pid } else { 0 }
+            .None => 0
+        }
+        if running != 0 && gone(running) { waited = running } else { std.sys.Clock.sleep(std.time.millis(TICK_MS)) }
         let server: Option<(str, bool)> = match read_record(dir) {
             .Some(r) => .Some((r.start_id.clone(), lock_held(dir)))
             .None => .None

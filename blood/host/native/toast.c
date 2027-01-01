@@ -38,6 +38,7 @@ static uint64_t clicks[CLICKS];
 static size_t click_count;
 static SRWLOCK click_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE clicked = CONDITION_VARIABLE_INIT;
+static bool closing;
 
 typedef struct {
     Handler iface;
@@ -222,10 +223,10 @@ void cnh_toast_hide(uint64_t handle) {
     leave();
 }
 
-// The id of a clicked toast, waiting up to `wait_ms`.
+// The id of a clicked toast, waiting up to `wait_ms` (UINT32_MAX: until one comes, or `cnh_toast_stop`).
 bool cnh_toast_click(uint64_t *id, uint32_t wait_ms) {
     AcquireSRWLockExclusive(&click_lock);
-    if (!click_count && wait_ms) SleepConditionVariableSRW(&clicked, &click_lock, wait_ms, 0);
+    if (!click_count && wait_ms && !closing) SleepConditionVariableSRW(&clicked, &click_lock, wait_ms, 0);
     bool any = click_count > 0;
     if (any) {
         *id = clicks[0];
@@ -233,6 +234,13 @@ bool cnh_toast_click(uint64_t *id, uint32_t wait_ms) {
     }
     ReleaseSRWLockExclusive(&click_lock);
     return any;
+}
+
+void cnh_toast_stop(void) {
+    AcquireSRWLockExclusive(&click_lock);
+    closing = true;
+    ReleaseSRWLockExclusive(&click_lock);
+    WakeAllConditionVariable(&clicked);
 }
 
 // Removes the sender's toasts from the notification centre, which keeps them after it goes. COM
@@ -265,4 +273,6 @@ uint64_t cnh_toast_show(const uint8_t *identity, size_t identity_len, const uint
 void cnh_toast_hide(uint64_t handle) { (void)handle; }
 void cnh_toast_clear_history(const uint8_t *identity, size_t len) { (void)identity, (void)len; }
 bool cnh_toast_click(uint64_t *id, uint32_t wait_ms) { return (void)id, (void)wait_ms, false; }
+
+void cnh_toast_stop(void) {}
 #endif

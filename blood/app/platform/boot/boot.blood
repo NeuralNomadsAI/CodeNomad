@@ -27,7 +27,7 @@ pub enum Report {
 /// Starts or joins the local server, then follows it until `stopping`: a server that dies is started
 /// again and one that another window started is joined (`host.next_server`). Blocks; call it from
 /// a task of its own.
-pub fn keep_server(stopping: || -> bool, tell: |move Report| -> ()) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } {
+pub fn keep_server(stopping: || -> bool, gone: |u64| -> bool, tell: |move Report| -> ()) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } {
     let tried = try { plan()? }
     let config: cn.app.platform.host.LaunchConfig = match move tried {
         .Ok(c) => c
@@ -57,7 +57,7 @@ pub fn keep_server(stopping: || -> bool, tell: |move Report| -> ()) needs { std.
     }
     let watch = cn.app.platform.host.Watch {}
     while true {
-        let .Some(host) = cn.app.platform.host.next_server(config, attached, mut watch, mut starts, stopping) else { break }
+        let .Some(host) = cn.app.platform.host.next_server(config, attached, mut watch, mut starts, stopping, gone) else { break }
         let replaced = !attached.is_empty()
         attached = host.start_id.clone()
         tell(if replaced { .Replaced { backend: host.backend.clone() } } else { .Up { backend: host.backend.clone() } })
