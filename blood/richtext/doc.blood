@@ -48,6 +48,12 @@ pub struct Doc {
     sel: Option<Sel> = .None
     /// Keep the end in view while it grows. Scrolling up lets go, scrolling to the end takes hold.
     follow: bool = false
+    /// A notch of the wheel glides to its end, as in the lists of `ui`: call `glide` before each `layout`.
+    smooth: bool = false
+    /// How far the wheel turned since the last `glide`, the way being gone, and when it last moved.
+    priv turned: f32 = 0.0
+    priv wheel: Option<motion.WheelEase> = .None
+    priv glided: u64 = 0
     dragging: bool = false
     /// The pointer is over a link.
     over_link: bool = false
@@ -236,6 +242,34 @@ pub fn Doc.refont(mut d: Doc) { for i in 0u64..d.pages.len() { d.pages[i].rest()
 
 pub fn Doc.offset(d: Doc) -> f32 { ui.engine.points(d.list.offset()) }
 
+/// Moves on towards where the wheel points. `now` is in nanoseconds, `scale` in pixels per point. Says whether another
+/// picture is due.
+pub fn Doc.glide(mut d: Doc, now: u64, scale: f64) -> bool {
+    if d.turned == 0.0 && (d.wheel is .None || d.follow) { d.halt(); return false }
+    let unit = ui.engine.units(1.0).to_f64()
+    let at = d.list.offset().to_f64() / unit
+    let most = d.list.rows.total().saturating_sub(d.list.view).to_f64() / unit
+    let e = d.wheel ?? motion.WheelEase.still(at, .Chromium)
+    if d.wheel is .None { d.glided = now }
+    e.follow(at)
+    if d.turned != 0.0 {
+        let to = std.f64.clamp(e.target() + d.turned.to_f64(), 0.0, most)
+        d.turned = 0.0
+        if !e.retarget_with(to, scale, .Chromium) { d.halt(); return false }
+        e.aimed_at_end(to >= most)
+    } else if e.target() > most || e.ends_at_end() && e.target() < most { let _ = e.retarget(most, scale) }
+    e.advance(now.saturating_sub(d.glided).to_f64() / 1_000_000_000.0, false)
+    d.glided = now
+    let _ = d.list.scroll_by((motion.on_grid_or_end(e.value(), most, scale) - at).to_f32())
+    e.applied(d.list.offset().to_f64() / unit)
+    d.wheel = if e.done() { .None } else { .Some(e) }
+    d.follow = e.done() && e.ends_at_end()
+    !e.done()
+}
+
+/// Stops where it is.
+pub fn Doc.halt(mut d: Doc) { d.turned = 0.0; d.wheel = .None }
+
 pub fn Doc.scroll_by(mut d: Doc, dy: f32) -> bool {
     let moved = d.list.scroll_by(dy)
     let end = d.list.rows.total().saturating_sub(d.list.view)
@@ -410,12 +444,18 @@ pub fn Doc.input(mut d: Doc, ev: ui.InputEvent) -> Act {
         }
         .Cancel => { d.dragging = false; d.press = .None; .None }
         .Leave => { d.over_link = false; .None }
-        .Wheel { dx, dy, .. } => {
+        .Wheel { dx, dy, precise } => {
             let aside = ev.mods.shift && dx == 0.0
             let sx = if aside { dy } else { dx }
             let sy: f32 = if aside { 0.0 } else { dy }
             if sx != 0.0 && std.f32.abs(sx) >= std.f32.abs(sy) { d.slide(ev.x, ev.y, sx) }
-            else { let _ = d.scroll_by(sy) }
+            else if d.smooth && !precise {
+                d.turned += sy
+                if sy < 0.0 { d.follow = false }
+            } else {
+                d.halt()
+                let _ = d.scroll_by(sy)
+            }
             .None
         }
         .Key { key, .. } => d.key(key, ev.mods),
@@ -526,6 +566,7 @@ fn Doc.step_line(d: Doc, at: Pos, down: bool, x: f32) -> Pos {
 
 /// Scrolls as little as needed to show `at`.
 pub fn Doc.reveal(mut d: Doc, at: Pos) {
+    d.halt()
     let line: f32 = 24.0
     let y = d.line_top(at)
 

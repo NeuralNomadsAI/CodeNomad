@@ -332,3 +332,38 @@ fn test_inks() -> Inks {
         quote_back: c, quote_bar: c, rule: c, table_line: c, table_head: c, tints: []
     }
 }
+
+fn turn(dy: f32, precise: bool) -> ui.InputEvent { event(.Wheel { dx: 0.0, dy, precise }, 10.0, 10.0) }
+
+test "a notch of the wheel glides to its exact distance, a precise scroll is there at once" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let d = Doc.new(numbered(60u64, 0u64, 20u64))
+        let _ = d.layout(f, 400.0, 300.0)
+        d.smooth = true
+        let _ = d.input(turn(500.0, true))
+        assert d.offset() == 500.0 && !d.glide(0u64, 1.0)
+        let _ = d.input(turn(120.0, false))
+        assert d.offset() == 500.0
+        let now: u64 = 1_000_000_000
+        let last = d.offset()
+        let pictures: u64 = 0
+        while d.glide(now, 1.0) {
+            assert d.offset() >= last && d.offset() <= 620.0
+            last = d.offset()
+            now += 4_000_000u64
+            pictures += 1u64
+            assert pictures < 500u64
+        }
+        assert d.offset() == 620.0 && pictures > 10u64
+        // Notches add up, and the last one reaches the end and holds it.
+        for _ in 0u64..100u64 { let _ = d.input(turn(120.0, false)) }
+        while d.glide(now, 1.0) { now += 4_000_000u64 }
+        assert d.follow && d.offset() == ui.engine.points(d.list.rows.total()) - 300.0
+        let _ = d.input(turn(-120.0, false))
+        assert !d.follow
+        let _ = d.glide(now, 1.0)
+        d.halt()
+        assert !d.glide(now, 1.0) && !d.follow
+    }
+}

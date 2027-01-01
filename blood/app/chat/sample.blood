@@ -68,6 +68,32 @@ pub fn long(n: u64) -> cn.app.state.Reading {
     cn.app.state.Reading { page: cn.client.history.Page { rows } }
 }
 
+/// `n` messages with what a long day of work holds: code of up to 600 lines, tables, and a tool under every third answer.
+pub fn heavy(n: u64) -> cn.app.state.Reading {
+    let rows: Vec<cn.client.Message> = []
+    let words = "the list keeps its place while rows above it grow so the anchor must be measured again before the next frame. "
+    for i in 0..n {
+        if i % 2 == 0 { rows.push(message("msg_$i", "user", "Message $i. $words", [])); continue }
+        let k = i / 2
+        let code = ""
+        for l in 0..if k % 40 == 0 { 600 } else { 40 + k * 7 % 80 } { code.push("        if row.height_$l > limit && index % ${2 + l % 9} == 0 { total += row.height * 0.${l % 99}; } // $words\n") }
+        let body = "## Answer $i\n\n$words$words$words\n\n- **anchor**: $words\n- `offset.rs`: $words\n\n"
+        if k % 4 == 0 { body.push("```rust\n$code```\n\n") } else { body.push("$words$words$words\n\n") }
+        if k % 7 == 0 { body.push("| Step | State | Cost |\n| --- | --- | --- |\n"); for l in 0..6 { body.push("| row $l | read | ${l * 31} ms |\n") }; body.push("\n") }
+        body.push("> $words\n\n$words")
+        let parts: Vec<cn.client.content.Part> = [text(body)]
+        if k % 3 == 0 {
+            parts.push(.Tool(match k / 3 % 3 {
+                0 => cn.client.content.Tool { id: "call_$i", name: "bash", status: "completed", input: input("{\"command\":\"cargo test\"}"), output: "test anchor::case ... ok\n".repeat(60) }
+                1 => cn.client.content.Tool { id: "call_$i", name: "read", status: "completed", input: input("{\"filePath\":\"/repo/demo/a.rs\"}"), output: code }
+                _ => cn.client.content.Tool { id: "call_$i", name: "edit", status: "completed", input: input("{\"filePath\":\"/repo/demo/a.rs\"}"), metadata: input("{\"diff\":\"--- a/a.rs\\n+++ b/a.rs\\n@@ -1,20 +1,20 @@\\n${"-let top = self.offset;\\n+let at = self.anchor();\\n".repeat(20)}\"}") }
+            }))
+        }
+        rows.push(message("msg_$i", "assistant", "", parts))
+    }
+    cn.app.state.Reading { page: cn.client.history.Page { rows } }
+}
+
 /// `chat`: what follows an answer, a decision on a permission and a prompt that waits. `empty`: a new conversation.
 pub fn scene(mut r: cn.app.testing.Rig, what: str) {
     let tab = r.tab().project.tab

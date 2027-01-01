@@ -536,7 +536,7 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
         out.push(.In { tab, msg: .Timeline { msg: .Sized } })
     }
     if scene.rect_of(centre_id().child("chat")) is .Some(room) {
-        if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
+        if arrange_tab(mut a.tabs[i], a.cx, host, room, if scene.motion.pref is .Full { .Some(scene.eph.pixel_scale) } else { .None }, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
     if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
@@ -560,8 +560,8 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     out
 }
 
-priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
-    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, rect)
+priv fn arrange_tab(mut t: Tab, cx: Cx, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<cn.app.chat.Msg> needs { ui.WindowHost } {
+    cn.app.chat.arrange(mut t.chat, cx, t.project, host, room, glides, rect)
 }
 
 /// Keeps the conversations not on screen within `Cx.memory`: the oldest leave first, then the earlier

@@ -40,6 +40,10 @@ pub struct State {
     menu_y: f32 = 0.0
     menu: Option<u64> = .None
     ticking: bool = false
+    /// How the answer being written appears, whether it does so little by little, and a picture of it is on its way.
+    flow: Flow = Flow {}
+    flows: bool = false
+    flowing: bool = false
     /// Something here can read aloud.
     voice: bool = false
     /// The decisions on permissions, by message, read when it is on screen.
@@ -100,6 +104,8 @@ const AHEAD: u64 = 12
 pub enum Msg {
     /// The pages were laid out at another size, or near an edge that has more.
     Laid
+    /// More words of the answer being written are due.
+    Flow
     Text { ev: ui.InputEvent }
     /// The pointer drags a selection past an edge.
     DragOn
@@ -219,7 +225,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found, mut fx) }
         .MoreAnswers { message } => more_answers(mut s, t.session, message, mut fx)
+        .Flow => s.flowing = false
         .Laid => {
+            if s.flow.behind() && !s.flowing {
+                s.flowing = true
+                fx.after(WORDS_MS, .Flow)
+            }
             list_wanted(mut s, cx.now, mut fx)
             if !s.days.is_empty() { fx.run(.Zones { days: std.mem.replace(mut s.days, []) }) }
             if lost(s, t) {
@@ -581,9 +592,13 @@ pub fn is_open(s: State, i: Item) -> bool {
 }
 
 /// Lays out the pages for the room they have. Runs between two pictures, with the text measures the
-/// other functions lack. `rect` finds a node of the last picture. A message back asks for another.
-pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: ui.Rect, rect: |ui.Id| -> Option<ui.Rect>) -> Option<Msg> needs { ui.WindowHost } {
+/// other functions lack. `glides` is in pixels per point where things may move, `rect` finds a node of the last picture. A message
+/// back asks for another.
+pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: ui.Rect, glides: Option<f32>, rect: |ui.Id| -> Option<ui.Rect>) -> Option<Msg> needs { ui.WindowHost } {
     let t: view cn.app.state.Talk = p.data.talk
+    s.doc.smooth = glides is .Some(_)
+    s.flows = glides is .Some(_)
+    let gliding = s.doc.glide(std.perf.now_ns(), (glides ?? 1.0).to_f64())
     let was = held_place(mut s)
     let wide = s.doc.width != room.w
     // Before the pages change: the picture shows them as they were.
@@ -591,7 +606,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     // What the timeline, the history and the clock have to be told. A new word or a page laid out for the first time is
     // right in the picture that follows: asking for a second one each time made half the pictures of a scroll be drawn twice.
     let again = s.all || s.remade || s.shape != t.shape || s.doc.width != room.w || s.doc.view_h != room.h
-    if settle(mut s, t, cx.prefs) { size = true }
+    if settle(mut s, t, cx.prefs) || flow_on(mut s, t) { size = true }
     if s.veiled && s.goal is .Some(g) && t.rows.any({ m => m.id == g.message }) {
         s.veiled = false
         unfold(mut s, t, g)
@@ -633,6 +648,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     if s.fonts is .Some(_) {
         // Twice: the pages under the goal turn out taller or shorter than guessed.
         if goal is .Some(i) {
+            s.doc.halt()
             // What is between the start of its message and the view has to be measured too.
             let down: f32 = 0.0
             while down < 0.0 - s.goal_y {
@@ -666,7 +682,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     let linked = link_shown(mut s, cx, p)
     if picture_shown(mut s, cx, p) || linked { again = true }
     want(mut s, cx, p)
-    if again || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
+    if again || gliding || s.flow.behind() && !s.flowing || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() || s.cards.wants_reads() { .Some(.Laid) } else { .None }
 }
 
 /// Lays out what the view shows, once the text of those pages and of their neighbours is set.
@@ -945,6 +961,21 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
     true
 }
 
+/// Shows more of the answer being written. Says whether there was something to do.
+priv fn flow_on(mut s: State, t: cn.app.state.Talk) -> bool {
+    if !s.flow.behind() { return false }
+    let found = s.items.find_index({ i => i.key == s.flow.key })
+    if found is .Some(i) && row_at(t, s.items[i]) is .Some(r) && !t.rows[r].completed {
+        let text = source(t.rows[r], s.items[i].show, true)
+        let was = s.flow.at
+        let n = s.flow.take(s.items[i].key, text, std.perf.now_ns())
+        if n > was { fill(text[0..n], true, true, mut s.items[i], mut s.doc.pages[i]) }
+        return n > was
+    }
+    s.flow = Flow {}
+    false
+}
+
 /// Replaces the items `from..to`, which show messages from `row` on. Pages that still show the same
 /// thing are kept.
 priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, move now: Vec<Item>) {
@@ -995,6 +1026,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
         now[k].due = false
         if kept { s.doc.pages[at].later = 0 }
         let text = if own { source(t.rows[r], now[k].show, open) } else if queued { t.queue[now[k].row].text.clone() } else { "" }
+        if live && s.flows && now[k].last && now[k].show is .Words { .. } { text = text[0..s.flow.take(now[k].key, text, std.perf.now_ns())].clone() }
         if kept { fill(text, open, live, mut now[k], mut s.doc.pages[at]) } else {
             let page = cn.richtext.Page {}
             fill(text, open, live, mut now[k], mut page)

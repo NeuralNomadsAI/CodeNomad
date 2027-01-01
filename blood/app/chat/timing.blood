@@ -1,5 +1,5 @@
 /// `cn.app.chat.timing [MESSAGES]`: how long the frames of a long conversation take, with the real fonts and no window.
-/// Prints microseconds: opening, then the middle and the worst of 600 frames scrolling up, and of 600 while an answer is written.
+/// Prints microseconds: opening, then the least, which a busy machine changes little, the middle and the worst of 600 frames scrolling up, and of 600 while an answer is written.
 namespace cn.app.chat.timing
 
 pub fn main() -> u8 {
@@ -14,7 +14,7 @@ pub fn main() -> u8 {
         let tab = r.tab().project.tab
         r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
         frame(mut r, mut sh, host)
-        let all = cn.app.chat.sample.long(n)
+        let all = cn.app.chat.sample.heavy(n)
         let t0 = std.perf.now_ns()
         send(mut r, cn.app.chat.sample.answer(r, all))
         let t1 = std.perf.now_ns()
@@ -34,7 +34,7 @@ pub fn main() -> u8 {
         let t2 = std.perf.now_ns()
         let up: Vec<u64> = []
         for i in 0..600 {
-            let ev = ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 0.0 - 90.0 - (i % 7).to_f32() * 60.0, precise: true }, x: 300.0, y: 300.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+            let ev = ui.InputEvent { kind: .Wheel { dx: 0.0, dy: -90.0, precise: true }, x: 300.0, y: 300.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
             let a = std.perf.now_ns()
             change(mut r, .Text { ev })
             frame(mut r, mut sh, host)
@@ -63,7 +63,7 @@ fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") c
 fn report(what: str, move times: Vec<u64>) needs { std.sys.Stdio } {
     times.sort_u64()
     let n = times.len()
-    say("$what: middle ${times[n / 2] / 1000}, 99% ${times[n * 99 / 100] / 1000}, worst ${times[n - 1] / 1000}")
+    say("$what: least ${times[n / 100] / 1000}, middle ${times[n / 2] / 1000}, 99% ${times[n * 99 / 100] / 1000}, worst ${times[n - 1] / 1000}")
 }
 
 /// An update alone, without the picture `Rig.tell` draws.

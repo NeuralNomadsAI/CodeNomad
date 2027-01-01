@@ -1,0 +1,52 @@
+namespace cn.app.chat
+
+const MS: u64 = 1_000_000
+
+test "the words of an answer appear evenly until the next ones come, and none waits long" {
+    let f = Flow {}
+    let text = "one two three "
+    assert f.take("a", text, 0) == text.len()
+    assert !f.behind()
+    // Every 100 ms, ten words.
+    for k in 1..6u64 {
+        let before = f.at
+        text.push("four five six seven eight nine ten eleven twelve thirteen ")
+        let shown: Vec<u64> = [before]
+        for ms in 0..6u64 {
+            let n = f.take("a", text, (k * 100 + ms * 16) * MS)
+            assert n >= shown[shown.len() - 1]
+            assert n == text.len() || text[n - 1..n] == " "
+            shown.push(n)
+        }
+        // Most of these pictures show something new.
+        let moves: u64 = 0
+        for i in 1..shown.len() { if shown[i] > shown[i - 1] { moves += 1 } }
+        assert moves >= 4
+        assert text.len() - f.at < 30
+    }
+    assert f.behind()
+    assert f.take("a", text, 700 * MS) == text.len()
+    assert !f.behind()
+}
+
+test "words that come together, another page and a shorter text wait for nothing they should not" {
+    let f = Flow {}
+    assert f.take("a", "one ", 0) == 4
+    assert f.take("a", "one two ", 1 * MS) == 8
+    // A pause, then a long answer at once: it is there a quarter of a second later.
+    let long = "one two ${"word ".repeat(1000)}"
+    assert f.take("a", long, 9_000 * MS) < 100
+    assert f.take("a", long, 9_250 * MS) == long.len()
+    assert f.take("a", "one ", 9_260 * MS) == 4
+    assert f.take("b", "another ", 9_270 * MS) == 8
+}
+
+test "no character is cut, nor a word that is not long" {
+    let f = Flow {}
+    assert f.take("a", "x", 0) == 1
+    let text = "x${"日本語のテキスト".repeat(8)} ${"a".repeat(60)}"
+    for ms in 100..216u64 {
+        let n = f.take("a", text, ms * MS)
+        assert text[0..n].len() == n
+    }
+}

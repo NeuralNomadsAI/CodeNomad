@@ -274,11 +274,10 @@ pub fn commands(s: State, cx: cn.app.Cx, p: cn.app.Project) -> Vec<cn.app.Comman
     let out: Vec<cn.app.Command<Msg>> = []
     let t: view cn.app.state.Talk = p.data.talk
     let off = cx.link != .Online || !s.busy.is_empty()
-    let last: Option<str> = .None
-    for m in t.rows {
-        if t.undo is .Some(id) && id == m.id { break }
-        if m.role == "user" { last = .Some(m.id.clone()) }
-    }
+    // Asked at each picture: only the message found is copied.
+    let end = if t.undo is .Some(id) { t.rows.find_index({ m => m.id == id }) ?? t.rows.len() } else { t.rows.len() }
+    while end > 0 && t.rows[end - 1].role != "user" { end -= 1 }
+    let last: Option<str> = if end > 0 { .Some(t.rows[end - 1].id.clone()) } else { .None }
     out.push(cn.app.Command { id: "undo", group: .Session, label: "commands.undoLastMessage.label", off: off || last is .None, msg: .Do { id: last ?? "", what: .Undo } })
     out.push(cn.app.Command { id: "redo", group: .Session, label: "commands.redoLastMessage.label", off: off || t.undo is .None, msg: .Do { id: "", what: .Redo } })
     out

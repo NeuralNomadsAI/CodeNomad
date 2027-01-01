@@ -1,0 +1,58 @@
+/// The words of an answer come several at a time, ten times a second from OpenCode. They appear evenly until the next ones do.
+namespace cn.app.chat
+
+/// Between two pictures of an answer being written.
+pub const WORDS_MS: i64 = 16
+const WORDS_NS: u64 = 16_000_000
+/// The longest that words wait to appear.
+const LATEST_NS: u64 = 250_000_000
+/// A longer word is cut.
+const WORD: u64 = 24
+
+pub struct Flow {
+    /// The page that is being written, how much of its text is known, and how much is on screen.
+    key: str = ""
+    to: u64 = 0
+    at: u64 = 0
+    /// How much was when the last words came, when that was, and the time they have to appear.
+    priv from: u64 = 0
+    priv came: u64 = 0
+    priv over: u64 = 0
+}
+
+pub fn Flow.behind(f: Flow) -> bool { f.at < f.to }
+
+/// How much of `text` the page `key` shows at `now`, in nanoseconds: never less than the time before.
+pub fn Flow.take(mut f: Flow, key: str, text: str, now: u64) -> u64 {
+    let n = text.len()
+    // What was there when the page was first shown does not wait.
+    if key != f.key || n < f.to {
+        f = Flow { key: key.clone(), to: n, at: n, from: n, came: now }
+        return n
+    }
+    if n > f.to {
+        f.from = f.at
+        f.to = n
+        let gap = now.saturating_sub(f.came)
+        // Words that come together share their time.
+        if gap >= WORDS_NS {
+            f.came = now
+            f.over = std.num.min<u64>(gap + WORDS_NS, LATEST_NS)
+        }
+    }
+    let gone = now.saturating_sub(f.came)
+    f.at = if gone >= f.over { n } else { std.num.max<u64>(f.at, word_end(text, f.from + (n - f.from) * gone / f.over)) }
+    f.at
+}
+
+/// The end of the last whole word before `n`: half a mark of Markdown would show as it is written.
+priv fn word_end(text: str, n: u64) -> u64 {
+    let b = std.bytes.of_str(text).view_of()
+    let most = text.floor_char_boundary(n)
+    let i = most
+    while i > 0 && i + WORD > most {
+        if text.is_char_boundary(i) && (b[i - 1] == 32 || b[i - 1] == 10 || b[i - 1] >= 128) { return i }
+        i -= 1
+    }
+    most
+}

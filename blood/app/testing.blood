@@ -21,6 +21,8 @@ priv fn Rig.shown(r: Rig) -> u64 {
 /// Connected, with one project open and nothing loaded yet. `work` holds what its areas asked for.
 pub fn Rig.new(w: f32, h: f32) -> Rig {
     let r = Rig { app: cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En)), scene: ui.Scene.open<cn.app.Msg>(4096, w, h) }
+    // What moves by the clock is there at once.
+    r.scene.prefer(.Reduced)
     let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test" }
     r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }] } })
     r.app.work.clear()
