@@ -17,6 +17,21 @@ file both may open.
 `tools/compat.ps1` proves it on throwaway data: a Rust server fills a folder, the Blood server reads and changes it, the Rust
 one reads it again, both run together, and the Blood one is killed while it writes. Run it after changing a file both open.
 
+## Beside another CodeNomad on the same OpenCode
+
+Two servers with folders of their own still share OpenCode, and some work there is for one only. `serve --companion` (or `CLI_COMPANION=1`) leaves it
+to the other server; without the option nothing changes. `tools/beside.ps1` opens the application that way, `tools/companion.ps1` proves it.
+
+| Left to the other server | What two would do |
+| --- | --- |
+| Starting, stopping, updating OpenCode; its start at login | Start it without the variables the other server gives it |
+| The agents' `codenomad` and `missions` tools | OpenCode uses the newest: the agents would lose those of the other server |
+| The memory titles in conversations | Overwrite or remove the other server's |
+| The variables of a conversation, at each message sent | Replace the other server's; a conversation made here has those OpenCode started with |
+| Turns stopped on a quota | Restart a conversation that a Mission of the other server drives |
+| Missions | Work twice on the same conversations |
+| Agents and skills of extensions beside OpenCode's configuration | Rewrite the shared ledger |
+
 ## Server: settings
 
 | Where | Form, written by | Blood | Lost or changed | Both at once |
@@ -67,10 +82,10 @@ one reads it again, both run together, and the Blood one is killed while it writ
 | `<data>/temporary-workspaces/` | The folders themselves | Same | Nothing | Independent folders |
 | `<data>/voice/<scope>/engine.yaml`, `consent-*.yaml` | YAML: voice engine and accepted notices, desktop servers only; both servers | Same | Nothing | Last writer wins |
 | `<data>/permission-receipts/<scope>/<session>` | JSON, one file per request: who answered a permission; both servers | Same | Nothing | Last writer wins, as between two Rust servers |
-| `<data>/missions.sqlite` | SQLite, migrated by the Rust server | Not opened: Missions are not mounted | No Missions in Blood; they pause while only Blood runs | Untouched |
-| `<data>/missions-live.json`, `missions.off`, `missions-1x.done` | Takeover of Missions of CodeNomad 1.x | As above | As above | Untouched |
+| `<data>/missions.sqlite` | SQLite, migrated by both servers | Same | Nothing | **Both work on them**, as two Rust servers would |
+| `<data>/missions-live.json`, `missions.off`, `missions-1x.done` | Takeover of Missions of CodeNomad 1.x | Same, only with `CODENOMAD_MISSIONS_ENGINE=server` | Nothing | One server at a time moves them, by a lock beside `opencode.db` |
 | `<data>/telegram-bridge.json`, `slack-bridge.json`, `discord-bridge.json` | JSON; tokens protected by DPAPI, or Keychain `ai.neuralnomads.codenomad.*` | Same | Nothing | **Both answer**: each server connects with the same bot, as two Rust servers would. `server.lock` prevents it between desktop servers only |
-| `<data>/quota-waits.json` | JSON: conversations waiting for a quota; Rust server | Not opened | A waiting conversation does not resume by itself | Untouched |
+| `<data>/quota-waits.json` | JSON: conversations waiting for a quota; both servers | Same | Nothing | Kept in memory by each; OpenCode takes the message that restarts a conversation once |
 | `<data>/integrations-catalog.json` | JSON cache of the integrations list; both servers | Same | Nothing | Last writer wins |
 | `<data>/plugin-provision.json` | JSON: removal of the 1.x plugin; both | Not opened: not mounted | Nothing | Untouched |
 

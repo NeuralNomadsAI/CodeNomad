@@ -68,6 +68,7 @@ priv fn has_route(app: cn.server.App, endpoint: u64) -> bool needs { std.sys.Net
 
 /// Before a turn this server sends.
 pub fn before_turn(app: cn.server.App, endpoint: u64, session: str, memory_enabled: bool) needs { cn.server.Machine } {
+    if app.launch.companion { return }
     provide { Live(app, endpoint) } { sync(app.instructions.written, endpoint, session, memory_enabled) }
 }
 

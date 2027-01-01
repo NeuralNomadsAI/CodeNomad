@@ -217,7 +217,11 @@ fn Host.endpoint(h: Host, cli: Cli, value: str, deadline: u64) -> cn.server.open
     }
 }
 
+/// Why a companion does not start, stop or update OpenCode.
+const LEFT: str = "OpenCode is left to the other CodeNomad"
+
 pub fn Host.start(h: Host, cli: Cli, env: Vec<(str, str)>, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    if h.companion { fail failed(LEFT) }
     let url = single_line(h.ask(cli, ["service", "start"], .Some(env.clone()), deadline)?, "start")?
     h.endpoint(cli, url, deadline)?
 }
@@ -231,6 +235,7 @@ pub fn Host.ensure(h: Host, cli: Cli, env: Vec<(str, str)>, deadline: u64) -> cn
 /// Only what the user asked for: stops the shared OpenCode, then starts it with `env`, which the
 /// caller froze before anything changed.
 pub fn Host.restart(h: Host, cli: Cli, env: Vec<(str, str)>, deadline: u64) -> cn.server.opencode_wire.Endpoint needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Refusal } {
+    if h.companion { fail failed(LEFT) }
     let _ = h.ask(cli, ["service", "stop"], .None, deadline)?
     h.ensure(cli, env, deadline)?
 }

@@ -313,7 +313,7 @@ fn publish(app: App, event: str) needs { Machine } { app.feed.emit(event.clone()
 fn heard(app: App, endpoint: u64, kind: str, event: str) needs { Machine } {
     app.wake.observe(kind, opencode_wire.json.str_or(event, ["data", "sessionID"], ""))
     app.direct.hear(endpoint, kind, event)
-    cn.server.provider_usage.accounts.heard(app, endpoint, kind, event)
+    if !app.launch.companion { cn.server.provider_usage.accounts.heard(app, endpoint, kind, event) }
     // What the voice watcher and the phone alerts read; not the other events, some of which are large.
     if ["server.connected", "session.deleted", "session.step.started", "session.retry.scheduled"].any({ k => k == kind })
         || ["session.execution.", "session.compaction.", "permission.", "form."].any({ k => kind.starts_with(k) }) {
@@ -322,7 +322,7 @@ fn heard(app: App, endpoint: u64, kind: str, event: str) needs { Machine } {
             app.speech.observe(value)
         }
     }
-    session_instructions.heard(app.instructions, endpoint, kind, event)
+    if !app.launch.companion { session_instructions.heard(app.instructions, endpoint, kind, event) }
     app.tools.seen(kind, opencode_wire.json.str_or(event, ["data", "sessionID"], ""))
 }
 
@@ -372,21 +372,23 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(("devices.sweep", fork { devices.sweep(app) }))
         tasks.push_linear(("host.stay_awake", fork { host.stay_awake(app) }))
         tasks.push_linear(("remote_control.run_tunnels", fork { cn.server.remote_control.run_tunnels(app) }))
-        tasks.push_linear(("extensions.publish_extension_files", fork { extensions.publish_extension_files(app) }))
         tasks.push_linear(("feed.run", fork { app.feed.run(app) }))
         tasks.push_linear(("direct.run", fork { app.direct.run(app) }))
-        tasks.push_linear(("accounts.run", fork { cn.server.provider_usage.accounts.run(app) }))
-        tasks.push_linear(("session_instructions.follow", fork { session_instructions.follow(app) }))
         tasks.push_linear(("sessions.run", fork { sessions.run(app) }))
-        tasks.push_linear(("agent_tools.run", fork { agent_tools.run(app) }))
-        tasks.push_linear(("login", fork { if app.launch.background { opencode.login.refresh(app) } }))
         tasks.push_linear(("push.watch", fork { cn.server.push.watch(app) }))
         tasks.push_linear(("bridges.run", fork { app.bridges.run(app) }))
         tasks.push_linear(("native_browser.run", fork { native_browser.run(app) }))
         tasks.push_linear(("watches.run", fork { app.watches.run(app) }))
-        tasks.push_linear(("missions.run", fork { missions.run(app) }))
         tasks.push_linear(("sidecars.probe", fork { sidecars.probe(app) }))
         tasks.push_linear(("saved.watch", fork { cn.server.saved.watch(app) }))
+        // What a companion leaves to the other server.
+        let whole = !app.launch.companion
+        tasks.push_linear(("extensions.publish_extension_files", fork { if whole { extensions.publish_extension_files(app) } }))
+        tasks.push_linear(("accounts.run", fork { if whole { cn.server.provider_usage.accounts.run(app) } }))
+        tasks.push_linear(("session_instructions.follow", fork { if whole { session_instructions.follow(app) } }))
+        tasks.push_linear(("agent_tools.run", fork { if whole { agent_tools.run(app) } }))
+        tasks.push_linear(("login", fork { if whole && app.launch.background { opencode.login.refresh(app) } }))
+        tasks.push_linear(("missions.run", fork { if whole { missions.run(app) } else { missions.stand_aside(app) } }))
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) { a, mut x => answer(a, mut x) } }
         join_named(app, move tasks, STOP_NS)

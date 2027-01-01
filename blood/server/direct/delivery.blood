@@ -134,7 +134,7 @@ pub fn send_guarded(
     let verified = verify_owned_session_at(endpoint, session_id)?
     if !same_target(verified, initial) { fail moved }
     ensure_live(caller, endpoint, verified)?
-    put_environment(endpoint, session_id, env.variables)?
+    if !env.variables.is_empty() { put_environment(endpoint, session_id, env.variables)? }
     // A turn starts: the conversation gets its memory entry first, as before a proxied send.
     if (route == "prompt" || route == "synthetic") && is_live(caller, endpoint, verified) {
         Host.sync_instructions(endpoint, session_id, env.memory_enabled)

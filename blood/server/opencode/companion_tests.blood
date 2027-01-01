@@ -1,0 +1,59 @@
+// What a companion leaves to the other CodeNomad on the same OpenCode.
+namespace cn.server.opencode
+
+test "a companion waits for OpenCode, and neither starts, stops nor updates it" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = scratch("companion")
+        let fake = daemon(12)
+        let h = Host { companion: true, ..Host.read("") }
+        let seen = fake.run({ e =>
+            stopped_cli(dir, e.url)
+            put(dir, "version.txt", "2.6.7\n")
+            connected(h, dir, { c =>
+                let out = [attached(c)]
+                // Started by the other one.
+                put(dir, "status.txt", "${e.url}\n")
+                out.push(attached(c))
+                out.push(match c.act(.Restart) { .Ok(_) => "restarted", .Err(why) => why.clone() })
+                out.push(match try c.upgrade(.None) { .Ok(_) => "updated", .Err(u) => "${u.code} ${u.status()}" })
+                out.push("${starts(dir)} ${read(dir, "stopped.log").is_empty()} ${c.link().is_some()}")
+                out
+            })
+        })
+        std.test.assert_eq_str("left alone", std.text.join(seen, "|"), "$LEFT|12|$LEFT|installation_in_use 409|0 true true")
+        fake.close()
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+/// What a message sent by `app` gives its conversation.
+fn variables_of(app: cn.server.App) -> str needs { cn.server.Machine } {
+    provide { cn.server.direct.Host.Served(app) } {
+        match cn.server.direct.Host.environment() { .Some(env) => env.variables.clone(), .None => "unreadable" }
+    }
+}
+
+test "a running companion says where the Missions are, and keeps the variables a conversation has" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        for companion in [true, false] {
+            let app = cn.server.App.new(.{ data: dir.path().clone(), auth: .{ skip: true }, companion, start_id: "a real start", env: std.sys.Env.vars() })
+            assert variables_of(app).is_empty() == companion
+            if companion {
+                scope {
+                    let served = fork { cn.server.run(app, door) }
+                    let told = ""
+                    assert becomes({ => told = cn.server.call(app, "GET", "/api/missions/playbooks", [], "").body; told.contains("other CodeNomad") })
+                    let login = cn.server.call(app, "GET", "/api/opencode/login-start", [], "")
+                    std.test.assert_eq_str("login", login.body, "{\"state\":\"unavailable\"}")
+                    app.stop()
+                    served.join_ok()
+                }
+            }
+            app.close()
+        }
+    }
+}

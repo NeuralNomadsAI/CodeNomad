@@ -20,6 +20,9 @@ pub fn Area.close(move a: Area) needs { cn.sqlite.Sqlite } {
     let _ = proven.into_inner()
 }
 
+/// In place of `run`: the record is not opened, and the panel says why.
+pub fn stand_aside(app: cn.server.App) { app.missions.missions.hold("Missions run in the other CodeNomad") }
+
 /// Until the server stops.
 pub fn run(app: cn.server.App) needs { cn.server.Machine } {
     app.missions.links.replace(items(all_tools()))

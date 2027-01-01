@@ -43,6 +43,12 @@ test "the desktop's arguments and the defaults" {
     assert locked.host_locked && https(locked).starts_with("127.0.0.1")
 }
 
+test "a companion has a folder of its own" {
+    assert !launch([])?.companion && launch(["--companion"])?.companion && launch([], [("CLI_COMPANION", "1")])?.companion
+    assert refusal(["--companion", "--config", "~/.config/codenomad/config.yaml"]).starts_with("--companion needs a --config of its own")
+    assert refusal(["--config", "~/.config/codenomad/config.yaml"]).is_empty()
+}
+
 test "ports: HTTP follows its port, yields to HTTPS, and `--` ends the options" {
 
     assert http(launch(["--host", "0.0.0.0", "--http-port=9899"])?) == "9899 false"

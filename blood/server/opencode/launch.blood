@@ -8,11 +8,13 @@ pub struct Host {
     /// `config.yaml`; empty without a profile.
     pub config: str = ""
     pub temp: str = ""
+    /// Another CodeNomad starts, stops and updates OpenCode.
+    pub companion: bool = false
 }
 
 pub fn Host.of(launch: cn.server.Launch) -> Host {
     Host {
-        env: launch.env.clone(), cwd: launch.root.clone(), temp: launch.temp.clone()
+        env: launch.env.clone(), cwd: launch.root.clone(), temp: launch.temp.clone(), companion: launch.companion
         config: if launch.data.is_empty() { "" } else {
             cn.server.settings.Location.resolve(if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root).config.clone()
         }

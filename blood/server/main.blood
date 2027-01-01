@@ -78,7 +78,7 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
         web: web.Source.open(asked.ui_dir, std.sys.Process.self_path() ?? ""),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
         curl: releases.curl.clone(), scratch: releases.scratch.clone(),
-        config: asked.config.clone(), opencode: asked.opencode.clone(), opencode_on_boot: asked.boot_opencode, temp: releases.temp.clone(), home: releases.home.clone(), env: releases.env.clone(),
+        config: asked.config.clone(), opencode: asked.opencode.clone(), opencode_on_boot: asked.boot_opencode, companion: asked.companion, temp: releases.temp.clone(), home: releases.home.clone(), env: releases.env.clone(),
         tunnel_root: releases.tunnel_root.clone(), remote_control_api: releases.remote_control_api.clone(),
         start: begun.clone(), native_parent: asked.native_parent, background: asked.desktop_daemon, system: host.os_name(),
         remote: if remote is .Some(h) { h.about.clone() } else { host.Remote {} },
