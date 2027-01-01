@@ -16,6 +16,7 @@
 /// is not listed. A page is told `Online` each time it comes on screen (read there), and hears events only while
 /// it is on screen; `leave_page` lets it forget what must not outlast that. Its popups are its own: `fx.popup("name", place)` comes back to its `popup` as `name`.
 /// `cx.prefs` is `ui.settings`; change it with `fx.act(.PatchPrefs { patch })`. Rows and controls: `rows.blood`.
+/// `cx.front` is the open project, or none; a page on screen is told `Session` when it changes.
 namespace cn.app.settings
 
 pub const READY: bool = true
@@ -84,6 +85,8 @@ pub enum Msg {
     Opened
     /// The window is to close.
     Close
+    /// `Cx.front` changed.
+    Front
     Select { section: Section }
     Sections { at: ui.Id }
     Page { msg: PageMsg }
@@ -105,6 +108,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             leave(mut s, cx, mut fx)
             s.shown = false
             fx.act(.ClosePreferences)
+        }
+        .Front => if s.shown {
+            for page in s.section.pages() { event_page(mut s, cx, page, .Session, mut fx) }
         }
         .Select { section } => {
             fx.act(.ClosePopup)

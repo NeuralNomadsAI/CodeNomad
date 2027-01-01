@@ -105,7 +105,7 @@ pub fn at(area: cn.app.Area) -> ui.Id {
 
 /// Opens Settings on a section, and draws that window from now on.
 pub fn Rig.settings(mut r: Rig, section: cn.app.settings.Section) {
-    r.send(.TogglePreferences)
+    r.send(.TogglePreferences { win: r.app.wins[0].id })
     r.front = r.app.wins.len() - 1
     r.tell(0, .Settings { msg: .Select { section } })
 }

@@ -1,0 +1,22 @@
+/// Which project Settings is about.
+namespace cn.app.settings
+
+test "Settings is about the tab it was opened from, and none once that project closed or on the start screen" {
+    let r = cn.app.testing.Rig.new(1100.0, 760.0)
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    let workspace = r.tab().project.workspace.clone()
+    r.send(.SelectTab { win, tab })
+    r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
+    r.send(.TogglePreferences { win })
+    let front = cn.app.Front { workspace, session: .Some("ses_1") }
+    assert r.app.cx.front == .Some(front.clone())
+    r.send(.SelectTab { win, tab: 0 })
+    assert r.app.cx.front == .Some(front)
+    r.app.tabs = []
+    r.send(.ToggleLeft { win })
+    assert r.app.cx.front is .None
+    r.app.wins.retain { w => !w.settings }
+    r.send(.TogglePreferences { win })
+    assert r.app.cx.front is .None
+}

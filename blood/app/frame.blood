@@ -42,7 +42,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
         for i in 0..w.popups.len() { popup(a, w, i, mut v) }
         cn.theme.hint_box(mut v, a.cx.theme, "hint", w.hint)
     }
-    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .TogglePreferences)
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .TogglePreferences { win })
     if w.settings { return }
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleLeft { win })
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, shift: true }, .NewWindow)
@@ -80,7 +80,7 @@ priv fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
         press(mut v, "new", "+", .Fixed(28.0), .Fixed(28.0), icon, .SelectTab { win: w.id, tab: 0 })
         v.describe_click_label(t.tr("instanceTabs.new.title"))
         v.spacer("gap", .Fill, .Fixed(1.0))
-        press(mut v, "settings", "⚙", .Fixed(28.0), .Fixed(28.0), icon, .TogglePreferences)
+        press(mut v, "settings", "⚙", .Fixed(28.0), .Fixed(28.0), icon, .TogglePreferences { win: w.id })
         v.describe_click_label(t.tr("settings.title"))
         draw_area(a, 0, .Link, mut v)
         draw_area(a, 0, .Notifications, mut v)

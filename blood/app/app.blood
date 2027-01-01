@@ -32,6 +32,8 @@ pub struct App {
     pub clip: Option<str> = .None
     /// A page the loop opens in the system browser.
     pub url: Option<str> = .None
+    /// The tab Settings was last opened from, which `Cx.front` is about.
+    pub opener: u64 = 0
 }
 
 pub enum Msg {
@@ -44,7 +46,7 @@ pub enum Msg {
     ClosePopup { win: u64 }
     NewWindow
     CloseWindow { win: u64 }
-    TogglePreferences
+    TogglePreferences { win: u64 }
     Focus { id: ui.Id }
 }
 
@@ -105,14 +107,26 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.wins.retain { w => w.id != win }
             if a.wins.find_index({ w => !w.settings }) is .None { cmds.quit() }
         }
-        .TogglePreferences => toggle_preferences(mut a, mut cmds)
+        .TogglePreferences { win } => toggle_preferences(mut a, win, mut cmds)
+    }
+    // A project that closed takes its settings with it.
+    if a.cx.front is .Some(_) && a.tab_at(a.opener) is .None {
+        a.cx.front = .None
+        cmds.send(.In { tab: 0, msg: .Settings { msg: .Front } })
     }
 }
 
-priv fn toggle_preferences(mut a: App, mut cmds: ui.Cmds<Msg>) {
+priv fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
     if a.wins.find_index({ w => w.settings }) is .Some(_) {
         cmds.send(.In { tab: 0, msg: .Settings { msg: .Close } })
         return
+    }
+    // Settings is about the project of the tab it is opened from.
+    a.opener = if a.win_at(win) is .Some(w) { a.wins[w].tab } else { 0 }
+    a.cx.front = if a.tab_at(a.opener) is .Some(i) {
+        .Some(Front { workspace: a.tabs[i].project.workspace.clone(), session: a.tabs[i].project.session.clone() })
+    } else {
+        .None
     }
     let id = a.fresh()
     a.wins.push(Win { id, settings: true })
@@ -305,7 +319,10 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .Notify { text } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text } } })
         .CopyText { text } => a.clip = .Some(text)
         .Upload { win, key, rgba, w: width, h } => a.cx.images.push(win, key, move rgba, width, h)
-        .TogglePreferences => toggle_preferences(mut a, mut cmds)
+        .TogglePreferences => {
+            let win = a.wins[w].id
+            toggle_preferences(mut a, win, mut cmds)
+        }
         .ClosePreferences => a.wins.retain { w => !w.settings }
         .PatchPrefs { patch } => {
             let body = std.json.object()

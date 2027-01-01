@@ -28,7 +28,13 @@ pub struct Cx {
     pub memory: u64 = 33_554_432
     /// Uploaded pictures, by window and key.
     pub images: cn.app.chat.media.Images = cn.app.chat.media.Images {}
+    /// The project in front of the user, which Settings is about; none on the start screen.
+    pub front: Option<Front> = .None
 }
+
+/// The project open in the window that leads, and its conversation.
+@derive(Eq)
+pub struct Front { pub workspace: str, pub session: Option<str> = .None }
 
 pub fn Cx.pref_bool(cx: Cx, key: str, otherwise: bool) -> bool { cn.client.bool_at(cx.prefs, key) ?? otherwise }
 
