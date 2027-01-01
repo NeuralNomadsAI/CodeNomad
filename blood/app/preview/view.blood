@@ -17,7 +17,10 @@ priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v
     let at = s.page_at(session)
     let native = s.engines.find_index { k => k == "page:$session" } is .Some(_)
     let ground = v.style(ui.Style { bg: .Some(c.surface_canvas) })
-    v.col("screen", ui.Box { h: .Fill, style: ground }) { mut v =>
+    // Where a page is drawn nothing is painted. A hidden one leaves the window's own background.
+    let hole = s.shows(session, floating, false)
+    let behind = if hole { ui.StyleId.none() } else { ground }
+    v.col("screen", ui.Box { h: .Fill }) { mut v =>
         let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS) })
         v.row("toolbar", ui.Box { style: bar, gap: cn.theme.SPACE_XS, align: .Center }) { mut v =>
             if !floating && s.sidecar is .Some(car) {
@@ -44,7 +47,7 @@ priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v
         cn.theme.divider(mut v, t, "line")
         if s.strip && at is .Some(i) {
             let current = s.pages[i].viewport
-            v.col("sizes", ui.Box { pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS) }) { mut v =>
+            v.col("sizes", ui.Box { pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS), style: ground }) { mut v =>
                 for line in 0..2 {
                     v.row_ix(line, ui.Box { gap: cn.theme.SPACE_XS, justify: .Center }) { mut v =>
                         for k in line * 3..line * 3 + 3 {
@@ -57,7 +60,8 @@ priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v
             }
         }
         // The native view is placed over this box; what it says shows while there is none.
-        v.col("viewport", ui.Box { h: .Fill, justify: .Center, gap: cn.theme.SPACE_SM }) { mut v =>
+        v.col("viewport", ui.Box { h: .Fill, justify: .Center, gap: cn.theme.SPACE_SM, style: behind }) { mut v =>
+            if hole { return }
             if !floating && s.sidecar is .Some(car) {
                 card(mut v, t, car.car.name.clone(), car.url.clone())
             } else if at is .Some(i) {

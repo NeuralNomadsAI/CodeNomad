@@ -1,0 +1,121 @@
+/// `press`: a chord such as `Enter`, `Shift+Tab` or `Mod+K`, as the key events of a US keyboard.
+namespace cn.app.preview
+
+const MOD_SHIFT: u32 = 8
+
+priv struct KeyDef { key: str, code: str, vk: u32, text: Option<str> = .None, location: Option<u32> = .None }
+
+priv fn modifier_alias(part: str, macos: bool) -> Option<str> {
+    match part.lower() {
+        "mod" => .Some(if macos { "Meta" } else { "Control" })
+        "alt" | "option" => .Some("Alt")
+        "control" | "ctrl" => .Some("Control")
+        "meta" | "cmd" | "command" => .Some("Meta")
+        "shift" => .Some("Shift")
+        _ => .None
+    }
+}
+
+priv fn modifier_def(name: str) -> (KeyDef, u32) {
+    let (vk, bit): (u32, u32) = match name { "Alt" => (18, 1), "Control" => (17, 2), "Meta" => (91, 4), _ => (16, MOD_SHIFT) }
+    (KeyDef { key: name.clone(), code: "${name}Left", vk, location: .Some(1) }, bit)
+}
+
+priv fn key(name: str, vk: u32) -> KeyDef { KeyDef { key: name.clone(), code: name.clone(), vk } }
+
+priv fn named_key(main: str) -> Option<KeyDef> {
+    let lower = main.lower()
+    for n in 1..13 { if lower == "f$n" { return .Some(key("F$n", 111 + n.to_u32())) } }
+    .Some(match lower {
+        "enter" | "return" => KeyDef { text: .Some("\r"), ..key("Enter", 13) }
+        "tab" => key("Tab", 9)
+        "escape" | "esc" => key("Escape", 27)
+        "backspace" => key("Backspace", 8)
+        "delete" | "del" => key("Delete", 46)
+        "space" | " " => KeyDef { key: " ", code: "Space", vk: 32, text: .Some(" ") }
+        "arrowup" | "up" => key("ArrowUp", 38)
+        "arrowdown" | "down" => key("ArrowDown", 40)
+        "arrowleft" | "left" => key("ArrowLeft", 37)
+        "arrowright" | "right" => key("ArrowRight", 39)
+        "home" => key("Home", 36)
+        "end" => key("End", 35)
+        "pageup" | "pgup" => key("PageUp", 33)
+        "pagedown" | "pgdn" => key("PageDown", 34)
+        "insert" => key("Insert", 45)
+        "contextmenu" => key("ContextMenu", 93)
+        _ => return .None
+    })
+}
+
+priv const DIGIT_SHIFTED: str = ")!@#$%^&*("
+priv const PUNCTUATION: str = "`~-_=+[{]}\\|;:'\",<.>/?"
+priv const PUNCTUATION_CODES: [str; 11] = ["Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash"]
+priv const PUNCTUATION_VKS: [u32; 11] = [192, 189, 187, 219, 221, 220, 186, 222, 188, 190, 191]
+
+/// The physical key of one character, typing its shifted symbol with Shift.
+priv fn char_key(ch: u8, shift: bool) -> Option<KeyDef> {
+    let one: fn(u8) -> str = { b => std.text.from_utf8_lossy([b]) }
+    let upper = if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }
+    if upper >= 'A' && upper <= 'Z' {
+        let typed = one(if shift { upper } else { ch })
+        return .Some(KeyDef { key: typed.clone(), code: "Key${one(upper)}", vk: upper.to_u32(), text: .Some(typed) })
+    }
+    for d in 0..10 {
+        let digit = '0' + d.to_u8()
+        let shifted = DIGIT_SHIFTED.byte(d)
+        if ch != digit && ch != shifted { continue }
+        let typed = one(if shift { shifted } else { ch })
+        return .Some(KeyDef { key: typed.clone(), code: "Digit${one(digit)}", vk: digit.to_u32(), text: .Some(typed) })
+    }
+    for i in 0..11 {
+        let shifted = PUNCTUATION.byte(i * 2 + 1)
+        if ch != PUNCTUATION.byte(i * 2) && ch != shifted { continue }
+        let typed = one(if shift { shifted } else { ch })
+        return .Some(KeyDef { key: typed.clone(), code: PUNCTUATION_CODES[i].clone(), vk: PUNCTUATION_VKS[i], text: .Some(typed) })
+    }
+    .None
+}
+
+priv fn press_event(kind: str, d: KeyDef, modifiers: u32, text: Option<str>) -> cn.webview.KeyboardEvent {
+    cn.webview.KeyboardEvent {
+        kind: kind.clone(), key: d.key.clone(), code: d.code.clone(), windows_virtual_key_code: d.vk, modifiers,
+        text: text.clone(), location: d.location,
+    }
+}
+
+/// The events of `chord`, modifiers pressed around its key.
+pub fn key_chord(chord: str, macos: bool) -> Result<Vec<cn.webview.KeyboardEvent>, str> {
+    let parts: Vec<str> = []
+    if chord == "+" { parts.push("+") } else { for p in chord.split("+") { parts.push(p.trim().clone()) } }
+    if parts.is_empty() || parts.any({ p => p.is_empty() }) || chord.len() > 64 { return .Err("Unknown key ${std.json.encode(chord)}") }
+    let main = parts[parts.len() - 1].clone()
+    let modifiers: Vec<str> = []
+    for i in 0..parts.len() - 1 {
+        let .Some(name) = modifier_alias(parts[i], macos) else {
+            return .Err("Unknown modifier ${std.json.encode(parts[i])} in ${std.json.encode(chord)}; use Control, Shift, Alt, Meta or Mod")
+        }
+        if !modifiers.contains(name) { modifiers.push(name.clone()) }
+    }
+    let unknown = "Unknown key ${std.json.encode(main)}; use a character or a key name such as Enter, Escape, Tab or ArrowDown"
+    let def = if named_key(main) is .Some(d) { d } else {
+        if main.len() != 1 { return .Err(unknown) }
+        let .Some(d) = char_key(main.byte(0), modifiers.contains("Shift")) else { return .Err(unknown) }
+        d
+    }
+    let out: Vec<cn.webview.KeyboardEvent> = []
+    let bits: u32 = 0
+    for name in modifiers {
+        let (d, bit) = modifier_def(name)
+        bits = bits | bit
+        out.push(press_event("rawKeyDown", d, bits, .None))
+    }
+    let text: Option<str> = if bits & (15u32 ^ MOD_SHIFT) != 0 { .None } else { def.text.clone() }
+    out.push(press_event(if text is .Some(_) { "keyDown" } else { "rawKeyDown" }, def, bits, text))
+    out.push(press_event("keyUp", def, bits, .None))
+    for i in 0..modifiers.len() {
+        let (d, bit) = modifier_def(modifiers[modifiers.len() - 1 - i])
+        bits = bits & (15u32 ^ bit)
+        out.push(press_event("keyUp", d, bits, .None))
+    }
+    .Ok(move out)
+}

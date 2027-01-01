@@ -1,0 +1,194 @@
+/// `snapshot`: a bounded readout of the page's accessibility tree, as an indented outline with the
+/// references the other actions take.
+namespace cn.app.preview
+
+const TREE_BYTES: u64 = 8388608
+const MAX_NODES: u64 = 20000
+
+/// References never reuse a number of a retired document: `next` only grows.
+pub struct Refs {
+    /// Node of the engine to reference.
+    live: Map<u64, u64> = Map.new()
+    next: u64 = 0
+}
+
+pub fn Refs.clear(mut r: Refs) { r.live = Map.new() }
+
+fn Refs.issue(mut r: Refs, node: u64) -> u64 {
+    if r.live.get_view(node) is .Some(n) { return n }
+    r.next += 1
+    r.live.insert(node, r.next)
+    r.next
+}
+
+/// A first reference that an earlier run of the application did not issue.
+pub fn Refs.seed(mut r: Refs, now_ms: u64) { if r.next == 0 { r.next = now_ms * 1000 } }
+
+/// The node `reference` names, such as `e12` or `@e12`.
+pub fn Refs.resolve(r: Refs, reference: str) -> Option<u64> {
+    let text: str = reference.clone()
+    while text.starts_with("@") { text = text[1..].clone() }
+    if !text.starts_with("e") { return .None }
+    let wanted = std.num.parse_u64(text[1..]) ?? return .None
+    for (node, n) in r.live.entries() { if n == wanted { return .Some(node) } }
+    .None
+}
+
+priv fn str_of(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// An attribute of a node: CDP wraps it in `{value}`.
+priv fn attr(node: std.json.Value, key: str, cdp: bool) -> str {
+    let .Some(raw) = node.get_view(key) else { return "" }
+    if !cdp { return raw.as_str() ?? "" }
+    str_of(raw, "value")
+}
+
+priv fn property(node: std.json.Value, wanted: str, cdp: bool) -> Option<std.json.Value> {
+    let list = node.get_view("properties")?
+    for i in 0..list.len() {
+        let .Some(p) = list.at_view(i) else { continue }
+        if str_of(p, "name") != wanted { continue }
+        let value = p.get_view("value")?
+        if !cdp { return .Some(value.to_owned()) }
+        return .Some(value.get_view("value")?.to_owned())
+    }
+    .None
+}
+
+priv fn is_true(v: Option<std.json.Value>) -> bool { v is .Some(x) && (x.as_bool() == .Some(true) || x.as_str() == .Some("true")) }
+priv fn is_mixed(v: std.json.Value) -> bool { v.as_str() == .Some("mixed") }
+
+priv fn states(node: std.json.Value, role: str, cdp: bool) -> str {
+    if node.get_view("properties") is .None { return "" }
+    let out = ""
+    if role == "checkbox" || role == "radio" || role == "switch" || role == "menuitemcheckbox" || role == "menuitemradio" {
+        if property(node, "checked", cdp) is .Some(v) {
+            out.push(if is_true(.Some(v.clone())) { " checked" } else if is_mixed(v) { " checked=mixed" } else { " unchecked" })
+        }
+    }
+    if property(node, "pressed", cdp) is .Some(v) {
+        if is_true(.Some(v.clone())) { out.push(" pressed") } else if is_mixed(v) { out.push(" pressed=mixed") }
+    }
+    if property(node, "expanded", cdp) is .Some(v) { out.push(if is_true(.Some(v.clone())) { " expanded" } else { " collapsed" }) }
+    if is_true(property(node, "selected", cdp)) { out.push(" selected") }
+    for state in ["disabled", "focused", "required", "readonly", "multiselectable", "modal", "busy"] {
+        if is_true(property(node, state, cdp)) { out.push(" $state") }
+    }
+    if property(node, "invalid", cdp) is .Some(v) && v.as_str() is .Some(s) && s != "false" { out.push(" invalid") }
+    if role != "textbox" && role != "searchbox" && role != "spinbutton" && role != "Date" && role != "DateTime" && role != "InputTime"
+        && property(node, "editable", cdp) is .Some(v) && !(v.as_str() ?? "").is_empty() {
+        out.push(" editable")
+    }
+    if role == "heading" && property(node, "level", cdp) is .Some(v) && v.as_u64() is .Some(level) { out.push(" level=$level") }
+    if role == "link" && property(node, "url", cdp) is .Some(v) && v.as_str() is .Some(url) && !url.is_empty() {
+        out.push(" url=${std.json.encode(cn.webview.first_chars(url, 120))}")
+    }
+    out
+}
+
+priv fn interactive(role: str) -> bool {
+    match role {
+        "button" | "link" | "textbox" | "searchbox" | "combobox" | "checkbox" | "radio" | "switch" | "slider" | "spinbutton"
+            | "tab" | "menuitem" | "menuitemcheckbox" | "menuitemradio" | "option" | "treeitem" | "listbox" => true
+        _ => false
+    }
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xc0 { n += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    n
+}
+
+priv fn u64_of(v: std.json.Value, key: str) -> Option<u64> { v.get_view(key)?.as_u64() }
+
+/// The outline of `tree` for `command` (`ref`, `query`, `budget`), and the address it is of.
+pub fn render_snapshot(tree: std.json.Value, command: std.json.Value, url: str, cdp: bool, mut refs: Refs) -> Result<std.json.Value, str> {
+    let unavailable = "The native preview accessibility tree is unavailable"
+    let holder: Option<std.json.Value> = if cdp { .Some(tree.clone()) } else if tree.get_view("result") is .Some(r) { .Some(r.to_owned()) } else { .None }
+    let .Some(holder) = holder else { return .Err(unavailable) }
+    let .Some(nodes) = holder.get_view("nodes") else { return .Err(unavailable) }
+    if !nodes.is_array() || nodes.len() > MAX_NODES { return .Err(unavailable) }
+    let (id_key, children_key, ref_key) = if cdp { ("nodeId", "childIds", "backendDOMNodeId") } else { ("id", "children", "node") }
+    let by_id: Map<str, u64> = Map.new()
+    let live: Set<u64> = Set.new()
+    let subordinates: Set<str> = Set.new()
+    for i in 0..nodes.len() {
+        let .Some(node) = nodes.at_view(i) else { continue }
+        if u64_of(node, ref_key) is .Some(n) { live.insert(n) }
+        if node.get_view(id_key) is .Some(id) && id.as_str() is .Some(id) { by_id.insert(id, i) }
+        if node.get_view(children_key) is .Some(kids) {
+            for k in 0..kids.len() { if kids.at_view(k) is .Some(x) && x.as_str() is .Some(x) { subordinates.insert(x) } }
+        }
+    }
+    let kept: Map<u64, u64> = Map.new()
+    for (node, n) in refs.live.entries() { if live.contains(node) { kept.insert(node, n) } }
+    refs.live = move kept
+    let query: Option<str> = if command.get_view("query") is .Some(q) && q.as_str() is .Some(q) { .Some(q.lower()) } else { .None }
+    let budget = std.num.max(128, std.num.min(u64_of(command, "budget") ?? 20000, 100000))
+    let roots: Vec<u64> = []
+    if command.get_view("ref") is .Some(r) && r.as_str() is .Some(raw) {
+        let wanted = refs.resolve(raw)
+        let found: Option<u64> = .None
+        for i in 0..nodes.len() {
+            let .Some(node) = nodes.at_view(i) else { continue }
+            let ignored = node.get_view("ignored") is .Some(x) && x.as_bool() == .Some(true)
+            if wanted is .Some(w) && u64_of(node, ref_key) == .Some(w) && !ignored { found = .Some(i); break }
+        }
+        let .Some(root) = found else { return .Err("Unknown or stale ref in this preview") }
+        roots.push(root)
+    } else {
+        for i in 0..nodes.len() {
+            let .Some(node) = nodes.at_view(i) else { continue }
+            if node.get_view(id_key) is .Some(id) && id.as_str() is .Some(id) && !subordinates.contains(id) { roots.push(i) }
+        }
+    }
+    // Node and depth, the next one last.
+    let pending: Vec<(u64, u64)> = []
+    for i in 0..roots.len() { pending.push((roots[roots.len() - 1 - i], 0)) }
+    let visited: Set<u64> = Set.new()
+    let output = ""
+    let collapsed = false
+    while (try pending.pop()) is .Ok((index, depth)) {
+        let .Some(node) = nodes.at_view(index) else { continue }
+        if node.get_view(id_key) is .None || !visited.insert(index) { continue }
+        let role = attr(node, "role", cdp)
+        let name = attr(node, "name", cdp)
+        // CDP may give form values apart from the names. WebKit's reader masks password values.
+        let value = if cdp { "" } else { attr(node, "value", cdp) }
+        let marks = states(node, role, cdp)
+        let ignored = node.get_view("ignored") is .Some(x) && x.as_bool() == .Some(true)
+        let visible = !ignored && role != "" && role != "none" && role != "generic" && role != "presentation" && role != "InlineTextBox"
+            && (!name.is_empty() || !value.is_empty() || interactive(role) || (role != "StaticText" && role != "paragraph" && role != "text"))
+        let matches = if query is .Some(q) { role.lower().contains(q) || name.lower().contains(q) || value.lower().contains(q) } else { true }
+        if visible && matches {
+            let indent = ""
+            for _ in 0..std.num.min(depth, 24) { indent.push("  ") }
+            let line = "$indent- ${cn.webview.first_chars(role, 80)}"
+            if !name.is_empty() { line.push(" ${std.json.encode(cn.webview.first_chars(name, 120))}") }
+            if u64_of(node, ref_key) is .Some(n) { line.push(" [e${refs.issue(n)}]") }
+            if !value.is_empty() { line.push(" value=${std.json.encode(cn.webview.first_chars(value, 120))}") }
+            line.push(marks)
+            let cost = units(line) + 1
+            if cost > budget { collapsed = true; break }
+            output.push(line)
+            output.push("\n")
+            budget -= cost
+        }
+        if node.get_view(children_key) is .Some(kids) {
+            for k in 0..kids.len() {
+                let .Some(x) = kids.at_view(kids.len() - 1 - k) else { continue }
+                let .Some(id) = x.as_str() else { continue }
+                if by_id.get_view(id) is .Some(i) { pending.push((i, depth + (if visible { 1 } else { 0 }))) }
+            }
+        }
+    }
+    let out = std.json.object()
+    out.push("snapshot", .Str { value: output.trim_end().clone() })
+    out.push("collapsed", .Bool { value: collapsed })
+    out.push("url", .Str { value: url.clone() })
+    .Ok(out.finish())
+}

@@ -1,0 +1,674 @@
+/// The semantic actions on a page, as one function of the command and of what the page answered so
+/// far: a question without an answer stops it, and it runs again once the answer is there. The native
+/// view belongs to the window's thread, which therefore never waits.
+namespace cn.app.preview
+
+const VALUE_LIMIT: u64 = 200
+const FIELD_UNCONFIRMED: str = "Text input was sent, but the field value could not be read; inspect before retrying."
+
+/// What the engine needs next. The state answers some itself and the window loop the others.
+pub enum Ask {
+    Op { op: cn.webview.PageOp }
+    /// The node of a reference of a snapshot.
+    Node { reference: str }
+    /// The page is still the one the action started on; answers its address.
+    Check
+    Tree
+    Events { after: u64 }
+    /// Writes the files and hands them to the input.
+    Files { node: u64, files: std.json.Value }
+    /// The wall clock, in milliseconds.
+    Clock
+    Sleep { ms: u64 }
+}
+
+priv enum Stop { Wait { ask: Ask }, No { why: str } }
+
+priv enum Pressed {
+    Button { button: str, x: f64, y: f64 }
+    Key { event: cn.webview.KeyboardEvent }
+}
+
+/// What the action is allowed and where it runs.
+pub struct Host {
+    pub url: str
+    /// WebView2: uploads and evaluation go through its protocol.
+    pub cdp: bool
+    pub macos: bool
+    /// Wall clock, in milliseconds.
+    pub deadline: u64
+}
+
+priv struct Session {
+    log: Vec<Result<std.json.Value, str>>
+    at: u64 = 0
+    url: str
+    cdp: bool
+    macos: bool
+    deadline: u64
+    delivered: bool = false
+    intercepting: bool = false
+    held: Vec<Pressed> = []
+    pointer: Option<(f64, f64)> = .None
+}
+
+pub enum Outcome {
+    Need { ask: Ask }
+    Done { result: Result<std.json.Value, str> }
+}
+
+pub fn is_page_action(action: str) -> bool {
+    match action {
+        "snapshot" | "screenshot" | "evaluate" | "click" | "upload" | "hover" | "drag" | "type" | "select" | "checked"
+            | "scroll" | "press" | "wait" | "diagnostics" | "response-body" => true
+        _ => false
+    }
+}
+
+priv fn page_moved(message: str) -> bool {
+    let m = message.lower()
+    m.contains("changed") || m.contains("stale") || m.contains("no longer current") || m.contains("navigation")
+}
+
+priv fn gone(reference: str) -> str { "$reference is no longer in the page; inspect again" }
+priv fn unconfirmed(reference: str) -> str { "Cannot confirm the pointer target for $reference; inspect again" }
+
+priv fn mutation(function: str) -> Option<str> {
+    match function {
+        "programmatic-click" => .Some("click")
+        "option-click" => .Some("option selection")
+        "select" | "select-values" => .Some("selection")
+        "set-value" => .Some("field update")
+        "delete-selection" => .Some("text deletion")
+        "focus" => .Some("focus change")
+        "prepare" => .Some("field preparation")
+        _ => .None
+    }
+}
+
+priv fn page_error(reference: str, description: str) -> str {
+    let end = description.find("\n") catch { _ => description.len() }
+    let first = description[..end].clone()
+    let rejected = "The page rejected the action on $reference: ${cn.webview.first_chars(first, VALUE_LIMIT)}"
+    let start = first.find("codenomad:") catch { _ => return rejected }
+    let rest = first[start + 10..].clone()
+    let cut = rest.find(":") catch { _ => rest.len() }
+    let code = rest[..cut].clone()
+    let detail: str = if cut < rest.len() { rest[cut + 1..].clone() } else { "" }
+    let quoted = std.json.encode(cn.webview.first_chars(detail, VALUE_LIMIT))
+    match code {
+        "gone" => gone(reference)
+        "not-select" => "$reference is not a native select; click it to open its menu, then click the option"
+        "is-select" => "Clicking the native select $reference is not available in the CodeNomad browser. Use select with the exact HTML option values."
+        "no-option" => "No option $quoted in $reference; inspect it to see its options"
+        "options-changed" => "The options of $reference changed during focus; inspect again"
+        "option-disabled" => "Option $quoted of $reference is disabled"
+        "single" => "$reference takes exactly one value"
+        "disabled" => "$reference is disabled"
+        "readonly" => "$reference is read-only"
+        "insert-refused" => "The page refused text input in $reference"
+        "delete-refused" => "The page refused to delete the selection in $reference"
+        "not-editable" => "$reference is not a text field"
+        "not-text" => "$reference is not a text field; use click"
+        "unfocusable" => "$reference cannot take focus (hidden, disabled or behind a dialog); reveal it, then inspect again"
+        "invalid-value" => "$quoted is not a valid value for $reference"
+        "action-root" => "Page changed during action; inspect again"
+        "action-tab" => "The active tab changed during the action; inspect again"
+        "has-box" => "$reference now has a box; inspect before clicking"
+        _ => rejected
+    }
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }
+priv fn text_of(v: std.json.Value, key: str) -> Option<str> { v.get_view(key)?.as_str() }
+priv fn truthy(v: std.json.Value) -> bool { v.as_bool() == .Some(true) }
+priv fn number_of(v: std.json.Value, key: str) -> Option<f64> { v.get_view(key)?.as_f64() }
+
+priv fn required(command: std.json.Value, key: str) -> str fails { Stop } {
+    let value = text_of(command, key) ?? ""
+    if value.is_empty() { fail .No { why: "Missing required $key" } }
+    value
+}
+
+priv fn reply(url: str, more: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    o.push("url", .Str { value: url.clone() })
+    for (key, value) in more { o.push(key, value.clone()) }
+    o.finish()
+}
+
+priv fn refused(why: str) -> Stop { .No { why: why.clone() } }
+
+// ---- Questions ----
+
+priv fn Session.ask(mut s: Session, move ask: Ask) -> std.json.Value fails { Stop } {
+    if s.at >= s.log.len() { fail .Wait { ask } }
+    let i = s.at
+    s.at += 1
+    match s.log[i] { .Ok(v) => v.clone(), .Err(why) => fail .No { why: why.clone() } }
+}
+
+/// The answer or the refusal; a question without an answer still stops.
+priv fn Session.attempt(mut s: Session, move ask: Ask) -> Result<std.json.Value, str> fails { Stop } {
+    try { .Ok(s.ask(ask)?) } catch {
+        Stop.No { why } => .Err(why.clone())
+        Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+    }
+}
+
+priv fn Session.op(mut s: Session, move op: cn.webview.PageOp) -> std.json.Value fails { Stop } { s.ask(.Op { op })? }
+
+priv fn Session.check(mut s: Session) fails { Stop } {
+    let url = s.ask(.Check)?
+    s.url = url.as_str() ?? s.url.clone()
+}
+
+priv fn Session.node(mut s: Session, reference: str) -> u64 fails { Stop } {
+    s.ask(.Node { reference: reference.clone() })?.as_u64() ?? 0
+}
+
+priv fn Session.now(mut s: Session) -> u64 fails { Stop } { s.ask(.Clock)?.as_u64() ?? 0 }
+
+// ---- Elements ----
+
+priv fn Session.element(mut s: Session, reference: str, node: u64) -> str fails { Stop } {
+    let value = match s.attempt(.Op { op: .Resolve { node } })? {
+        .Ok(v) => v.clone()
+        .Err(why) => fail refused(if why.contains("not supported") || why.contains("changed") { why.clone() } else { gone(reference) })
+    }
+    s.check()?
+    let handle = text_of(value, "handle") ?? ""
+    if handle.is_empty() { fail refused(gone(reference)) }
+    handle
+}
+
+priv fn Session.call_on(mut s: Session, reference: str, handle: str, function: str, move args: Vec<cn.webview.PageArg>, by_value: bool) -> std.json.Value fails { Stop } {
+    let changing = mutation(function)
+    let result = s.op(.Call { function: function.clone(), handle: .Some(handle.clone()), args })?
+    if text_of(result, "exception") is .Some(raised) { fail refused(page_error(reference, raised)) }
+    let may_have_run = changing.is_some() && (function != "option-click" || !field(result, "value").is_null())
+    let checked: Result<(), str> = try { .Ok(s.check()?) } catch {
+        Stop.No { why } => .Err(why.clone())
+        Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+    }
+    if checked is .Err(why) {
+        if function == "programmatic-click" && page_moved(why) { s.delivered = true }
+        if may_have_run && function != "programmatic-click" {
+            fail refused("The ${changing ?? ""} was sent, but its result could not be confirmed; inspect before retrying.")
+        }
+        fail refused(why)
+    }
+    if !by_value {
+        let h = text_of(result, "handle") ?? ""
+        if h.is_empty() { fail refused(gone(reference)) }
+        return .Str { value: h }
+    }
+    if (function == "receives" || function == "receives-wheel") && result.get_view("value") is .None { fail refused(unconfirmed(reference)) }
+    field(result, "value")
+}
+
+/// Refuses when something else would receive the pointer.
+priv fn Session.receives(mut s: Session, reference: str, node: u64, at: (f64, f64), wheel: bool) fails { Stop } {
+    let hit = s.op(.HitTest { x: std.f64.floor(at.0).to_i64(), y: std.f64.floor(at.1).to_i64() })?
+    s.check()?
+    let other_node = field(hit, "node").as_u64() ?? 0
+    if other_node == 0 { fail refused(unconfirmed(reference)) }
+    if other_node == node { return }
+    let target = s.element(reference, node)?
+    let other = s.element(reference, other_node)?
+    let covered = s.call_on(reference, target, if wheel { "receives-wheel" } else { "receives" }, [.Handle { id: other }], true)?
+    if covered.is_null() { return }
+    let .Some(blocker) = covered.as_str() else { fail refused(unconfirmed(reference)) }
+    fail refused("$reference is covered by $blocker; close or move it first, then inspect again")
+}
+
+priv enum Aim { Point { x: f64, y: f64 }, NoBox, Unusable }
+
+priv fn Session.aim(mut s: Session, reference: str, node: u64, scroll: bool, wheel: bool) -> Aim fails { Stop } {
+    if scroll {
+        if s.attempt(.Op { op: .ScrollIntoView { node } })? is .Err(why) && (why.contains("not supported") || why.contains("changed")) {
+            fail refused(why)
+        }
+        s.check()?
+    }
+    let geometry = s.op(.Geometry { node })?
+    s.check()?
+    let viewport = s.op(.Viewport)?
+    let .Some(quads) = geometry.get_view("quads") else { fail refused(unconfirmed(reference)) }
+    if !quads.is_array() { fail refused(unconfirmed(reference)) }
+    if quads.len() == 0 { return .NoBox }
+    let width = number_of(viewport, "width") ?? 0.0
+    let height = number_of(viewport, "height") ?? 0.0
+    for i in 0..quads.len() {
+        let .Some(q) = quads.at_view(i) else { continue }
+        if q.len() != 8 { continue }
+        let n: [f64; 8] = [0.0; 8]
+        let ok = true
+        for k in 0..8u64 { if q.at_view(k) is .Some(x) && x.as_f64() is .Some(v) { n[k] = v } else { ok = false } }
+        if !ok { continue }
+        let sum = 0.0
+        for k in 0..4u64 {
+            let next = (k + 1) % 4
+            sum += n[k * 2] * n[next * 2 + 1] - n[next * 2] * n[k * 2 + 1]
+        }
+        let area = std.f64.abs(sum) / 2.0
+        if !std.f64.is_finite(area) || area < 1.0 { continue }
+        let min_x = std.f64.max(std.f64.min(std.f64.min(n[0], n[2]), std.f64.min(n[4], n[6])), 0.0)
+        let max_x = std.f64.min(std.f64.max(std.f64.max(n[0], n[2]), std.f64.max(n[4], n[6])), width)
+        let min_y = std.f64.max(std.f64.min(std.f64.min(n[1], n[3]), std.f64.min(n[5], n[7])), 0.0)
+        let max_y = std.f64.min(std.f64.max(std.f64.max(n[1], n[3]), std.f64.max(n[5], n[7])), height)
+        if max_x - min_x < 1.0 || max_y - min_y < 1.0 { return .Unusable }
+        let at = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+        s.receives(reference, node, at, wheel)?
+        return .Point { x: at.0, y: at.1 }
+    }
+    .Unusable
+}
+
+/// A click must not open the system's file picker, which nobody could close.
+priv fn Session.guard_picker(mut s: Session) fails { Stop } {
+    if !s.cdp || s.intercepting { return }
+    let _ = s.op(.SetFileChooserIntercept { enabled: true })?
+    s.intercepting = true
+}
+
+// ---- Input ----
+
+priv fn Session.pointer_event(mut s: Session, kind: str, x: f64, y: f64, button: Option<str>, buttons: Option<u32>, clicks: Option<u32>) fails { Stop } {
+    let _ = s.op(.Pointer { event: cn.webview.PointerEvent { kind: kind.clone(), x, y, button: button.clone(), buttons, click_count: clicks } })?
+    s.pointer = .Some((x, y))
+    if button is .Some(b) {
+        if kind == "mousePressed" || kind == "mouseReleased" { s.held.retain { h => !(h is .Button { button, .. } && button == b) } }
+        if kind == "mousePressed" {
+            s.held.push(.Button { button: b.clone(), x, y })
+            s.delivered = true
+        }
+    }
+}
+
+priv fn Session.move_to(mut s: Session, x: f64, y: f64) fails { Stop } { s.pointer_event("mouseMoved", x, y, .None, .None, .None)? }
+
+priv fn Session.key_event(mut s: Session, event: cn.webview.KeyboardEvent) fails { Stop } {
+    let down = event.kind == "keyDown" || event.kind == "rawKeyDown"
+    let modifier = event.key == "Alt" || event.key == "Control" || event.key == "Meta" || event.key == "Shift"
+    let code = event.code.clone()
+    let _ = s.op(.Keyboard { event: event.clone() })?
+    if down || event.kind == "keyUp" { s.held.retain { h => !(h is .Key { event } && event.code == code) } }
+    if down {
+        s.held.push(.Key { event: cn.webview.KeyboardEvent { kind: "keyUp", modifiers: 0, text: .None, ..event.clone() } })
+        if !modifier { s.delivered = true }
+    }
+}
+
+/// Lets go of what is held, and of the page's handles.
+priv fn Session.cleanup(mut s: Session, moved: bool) fails { Stop } {
+    let held = std.mem.replace(mut s.held, [])
+    if !moved {
+        for i in 0..held.len() {
+            let op: cn.webview.PageOp = match held[held.len() - 1 - i] {
+                .Button { button, x, y } => {
+                    let (x, y) = s.pointer ?? (x, y)
+                    .Pointer { event: cn.webview.PointerEvent { kind: "mouseReleased", x, y, button: .Some(button.clone()), buttons: .Some(0), click_count: .Some(1) } }
+                }
+                .Key { event } => .Keyboard { event: event.clone() }
+            }
+            if s.attempt(.Op { op })? is .Err(why) && page_moved(why) { break }
+        }
+    }
+    let _ = s.attempt(.Op { op: .ReleaseHandles })?
+    if s.intercepting {
+        let _ = s.attempt(.Op { op: .SetFileChooserIntercept { enabled: false } })?
+        s.intercepting = false
+    }
+}
+
+// ---- Actions ----
+
+priv fn Session.click(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let reference = required(command, "ref")?
+    let node = s.node(reference)?
+    let right = text_of(command, "button") == .Some("right")
+    let button: str = if right { "right" } else { "left" }
+    let no_picker = truthy(field(command, "noFilePicker"))
+    s.guard_picker()?
+    let element = s.element(reference, node)?
+    if no_picker && truthy(s.call_on(reference, element, "file-input", [], true)?) {
+        fail refused("$reference opens a native file picker, which agent actions cannot use")
+    }
+    let selected = s.call_on(reference, element, "option-click", [], true)?
+    if selected.is_array() { return reply(s.url, [("selected", selected.clone())]) }
+    match s.aim(reference, node, true, false)? {
+        .NoBox => {
+            if right { fail refused("$reference has no visible box to $button-click") }
+            let _ = s.call_on(reference, element, "programmatic-click", [], true)?
+        }
+        .Point { x, y } => {
+            s.move_to(x, y)?
+            s.receives(reference, node, (x, y), false)?
+            s.pointer_event("mousePressed", x, y, .Some(button.clone()), .Some(if right { 2 } else { 1 }), .Some(1))?
+            s.pointer_event("mouseReleased", x, y, .Some(button.clone()), .Some(0), .Some(1))?
+            s.check()?
+        }
+        .Unusable => fail refused("$reference has no visible box to click")
+    }
+    reply(s.url, [])
+}
+
+priv fn Session.hover(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let reference = required(command, "ref")?
+    let node = s.node(reference)?
+    s.guard_picker()?
+    let .Point { x, y } = s.aim(reference, node, true, false)? else { fail refused("$reference has no visible box to hover") }
+    s.move_to(x, y)?
+    s.check()?
+    reply(s.url, [])
+}
+
+priv fn Session.drag(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let from = required(command, "ref")?
+    let to = required(command, "to")?
+    let from_node = s.node(from)?
+    let to_node = s.node(to)?
+    s.guard_picker()?
+    let .Point { x, y } = s.aim(from, from_node, false, false)? else { fail refused("$from has no visible box to drag from") }
+    let start = (x, y)
+    let .Point { x, y } = s.aim(to, to_node, false, false)? else { fail refused("$to has no visible box to drag to") }
+    let end = (x, y)
+    s.move_to(start.0, start.1)?
+    s.receives(from, from_node, start, false)?
+    s.pointer_event("mousePressed", start.0, start.1, .Some("left"), .Some(1), .Some(1))?
+    for step in 1..11 {
+        let t = step.to_f64() / 10.0
+        s.pointer_event("mouseMoved", start.0 + (end.0 - start.0) * t, start.1 + (end.1 - start.1) * t, .Some("left"), .Some(1), .None)?
+    }
+    s.pointer_event("mouseReleased", end.0, end.1, .Some("left"), .Some(0), .Some(1))?
+    s.check()?
+    reply(s.url, [])
+}
+
+priv fn Session.scroll(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let dx = 0.0
+    let dy = 0.0
+    if command.get_view("delta") is .Some(delta) && delta.is_object() {
+        dx = number_of(delta, "x") ?? 0.0
+        dy = number_of(delta, "y") ?? 0.0
+    } else {
+        let amount = number_of(command, "amount") ?? 600.0
+        match text_of(command, "direction") ?? "" {
+            "up" => dy = 0.0 - amount
+            "down" => dy = amount
+            "left" => dx = 0.0 - amount
+            "right" => dx = amount
+            _ => fail refused("scroll requires delta or direction")
+        }
+    }
+    if !std.f64.is_finite(dx) || !std.f64.is_finite(dy) { fail refused("scroll delta must be finite") }
+    let x = 0.0
+    let y = 0.0
+    let reference = text_of(command, "ref") ?? ""
+    if !reference.is_empty() {
+        let node = s.node(reference)?
+        let .Point { x: px, y: py } = s.aim(reference, node, true, true)? else { fail refused("$reference has no visible box to scroll") }
+        x = px
+        y = py
+        s.move_to(x, y)?
+        s.receives(reference, node, (x, y), true)?
+    } else {
+        let viewport = s.op(.Viewport)?
+        x = (number_of(viewport, "width") ?? 0.0) / 2.0
+        y = (number_of(viewport, "height") ?? 0.0) / 2.0
+        s.move_to(x, y)?
+    }
+    let _ = s.op(.Wheel { event: cn.webview.WheelEvent { x, y, delta_x: dx, delta_y: dy } })?
+    s.check()?
+    reply(s.url, [])
+}
+
+priv fn Session.upload(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    if !s.cdp { fail refused("File uploads are not supported on this platform") }
+    let reference = required(command, "ref")?
+    let files = field(command, "files")
+    if !files.is_array() || files.len() < 1 || files.len() > 8 { fail refused("Upload requires one to eight files") }
+    let node = s.node(reference)?
+    let input = s.op(.DescribeFileInput { node })?
+    if !truthy(field(input, "fileInput")) { fail refused("$reference is not a file input. Take a new snapshot and use the file input ref.") }
+    if truthy(field(input, "directory")) { fail refused("$reference requires a folder. Use a file input that accepts files.") }
+    if truthy(field(input, "disabled")) { fail refused("$reference is disabled.") }
+    if files.len() > 1 && !truthy(field(input, "multiple")) { fail refused("$reference only accepts one file.") }
+    // A form can submit or navigate on `change` before the engine acknowledges the files.
+    if s.attempt(.Files { node, files: files.clone() })? is .Err(why) {
+        fail refused(if page_moved(why) {
+            "The page changed during the upload to $reference; the files may already be set or submitted. Take a new snapshot before uploading again."
+        } else { why.clone() })
+    }
+    s.delivered = true
+    s.check()?
+    reply(s.url, [])
+}
+
+priv fn Session.type_text(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let reference = required(command, "ref")?
+    let .Some(text) = text_of(command, "text") else { fail refused("type requires ref and text") }
+    let clear = field(command, "clear").as_bool() ?? true
+    let node = s.node(reference)?
+    s.guard_picker()?
+    let element = s.element(reference, node)?
+    if s.attempt(.Op { op: .ScrollIntoView { node } })? is .Err(why) && (why.contains("not supported") || why.contains("changed")) {
+        fail refused(why)
+    }
+    s.check()?
+    let target = s.call_on(reference, element, "field", [], false)?.as_str() ?? ""
+    let mode = s.call_on(reference, target, "prepare", [.Flag { value: clear }], true)?.as_str() ?? "insert"
+    let sent = true
+    if mode == "value" || mode == "append" {
+        let _ = s.call_on(reference, target, "set-value", [.Text { value: text.clone() }, .Flag { value: mode == "append" }], true)?
+    } else if !text.is_empty() {
+        let result = s.op(.InsertText { handle: target.clone(), text: text.clone() })?
+        if text_of(result, "exception") is .Some(raised) { fail refused(page_error(reference, raised)) }
+        let _: () = try { s.check()? } catch {
+            Stop.No { .. } => fail refused(FIELD_UNCONFIRMED.clone())
+            Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+        }
+    } else if clear {
+        let _ = s.call_on(reference, target, "delete-selection", [], true)?
+    } else {
+        sent = false
+    }
+    let read: Result<std.json.Value, str> = try { .Ok(s.call_on(reference, target, "read-value", [], true)?) } catch {
+        Stop.No { why } => .Err(why.clone())
+        Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+    }
+    match move read {
+        .Ok(value) => if value.as_str() is .Some(_) { return reply(s.url, [("value", value.clone())]) } else if !sent { fail refused("Invalid field value") }
+        .Err(why) => if !sent { fail refused(why) }
+    }
+    fail refused(FIELD_UNCONFIRMED.clone())
+}
+
+priv fn Session.select(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let reference = required(command, "ref")?
+    let list = field(command, "values")
+    if !list.is_array() { fail refused("select requires ref and values") }
+    let values: Vec<str> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(x) && x.as_str() is .Some(v) { values.push(v.clone()) } }
+    let by_value = truthy(field(command, "byValue"))
+    let node = s.node(reference)?
+    s.guard_picker()?
+    let element = s.element(reference, node)?
+    let selected = s.call_on(reference, element, if by_value { "select-values" } else { "select" }, [.Texts { items: values }], true)?
+    reply(s.url, [("selected", selected.clone())])
+}
+
+priv fn Session.checked(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let reference = required(command, "ref")?
+    let node = s.node(reference)?
+    let element = s.element(reference, node)?
+    let value = s.call_on(reference, element, "checked-state", [], true)?
+    let checked: std.json.Value = if value.as_bool() is .Some(_) { value.clone() } else { .Null }
+    reply(s.url, [("checked", checked)])
+}
+
+priv fn Session.press(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let chord = text_of(command, "key") ?? ""
+    if chord.is_empty() { fail refused("press requires key") }
+    let events: Vec<cn.webview.KeyboardEvent> = match key_chord(chord, s.macos) { .Ok(e) => e.clone(), .Err(why) => fail refused(why) }
+    s.guard_picker()?
+    let reference = text_of(command, "ref") ?? ""
+    if !reference.is_empty() {
+        let node = s.node(reference)?
+        let element = s.element(reference, node)?
+        let _ = s.call_on(reference, element, "focus", [], true)?
+    }
+    for event in events { s.key_event(event)? }
+    s.check()?
+    let focused: Option<str> = .None
+    match s.attempt(.Op { op: .Call { function: "active-element", handle: .None, args: [] } })? {
+        .Ok(active) => if text_of(active, "handle") is .Some(handle) {
+            let described: Result<std.json.Value, str> = try { .Ok(s.call_on("the focused element", handle, "describe", [], true)?) } catch {
+                Stop.No { why } => .Err(why.clone())
+                Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+            }
+            match described {
+                .Ok(v) => focused = v.as_str()
+                .Err(why) => if page_moved(why) { fail refused(why) }
+            }
+        }
+        .Err(why) => if page_moved(why) { fail refused(why) }
+    }
+    if focused is .Some(f) { reply(s.url, [("focused", .Str { value: f.clone() })]) } else { reply(s.url, []) }
+}
+
+priv fn Session.evaluate(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    if !s.cdp { fail refused("JavaScript evaluation is not supported on this platform") }
+    if !field(command, "frameID").is_null() { fail refused("frameID is not supported in this preview; omit it") }
+    let .Some(script) = text_of(command, "script") else { fail refused("evaluate requires script") }
+    if !within_units(script, cn.webview.MAX_SCRIPT_UNITS) { fail refused("The JavaScript script exceeds 100,000 UTF-16 code units") }
+    let handle: Option<str> = .None
+    if !field(command, "ref").is_null() {
+        let reference = required(command, "ref")?
+        let node = s.node(reference)?
+        let found: Result<str, str> = try { .Ok(s.element(reference, node)?) } catch {
+            Stop.No { why } => .Err(why.clone())
+            Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+        }
+        match found {
+            .Ok(h) => handle = .Some(h.clone())
+            .Err(why) => fail refused(if why == gone(reference) { "Unknown or stale ref in this preview" } else { why.clone() })
+        }
+    }
+    let now = s.now()?
+    let result = s.op(.Evaluate { script: script.clone(), handle, timeout_ms: s.deadline.saturating_sub(now) })?
+    s.check()?
+    if text_of(result, "error") is .Some(why) { fail refused(why) }
+    let .Some(value) = result.get_view("value") else { fail refused("The preview returned no JavaScript value") }
+    reply(s.url, [("value", value.to_owned())])
+}
+
+priv fn within_units(script: str, max: u64) -> bool {
+    if script.len() <= max { return true }
+    let n: u64 = 0
+    for i in 0..script.len() {
+        let b = script.byte(i)
+        if b < 0x80 || b >= 0xc0 { n += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    n <= max
+}
+
+/// Waits for a text to show, or to go.
+priv fn Session.wait(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    let text = text_of(command, "text") ?? ""
+    if text.is_empty() { fail refused("wait requires text") }
+    let absent = truthy(field(command, "gone"))
+    let literal = truthy(field(command, "literal"))
+    let timeout = std.num.min(field(command, "timeout").as_u64() ?? 5000, 15000)
+    let started = s.now()?
+    // A look that found nothing is forgotten, so that a long wait stays cheap to run again.
+    let mark = s.at
+    loop {
+        let root = s.op(.Call { function: "document-root", handle: .None, args: [] })?
+        s.check()?
+        let found = false
+        if text_of(root, "handle") is .Some(handle) {
+            found = truthy(s.call_on("the page", handle, if literal { "body-text-includes" } else { "contains" }, [.Text { value: text.clone() }], true)?)
+        }
+        let now = s.now()?
+        let waited = now.saturating_sub(started)
+        if found != absent {
+            return reply(s.url, [("found", .Bool { value: found }), ("waitedMs", std.json.Value.from_u64(waited))])
+        }
+        if waited >= timeout || now >= s.deadline {
+            let shown = std.json.encode(text)
+            fail refused(if absent { "$shown is still shown after $timeout ms" } else { "$shown did not appear within $timeout ms" })
+        }
+        let _ = s.ask(.Sleep { ms: std.num.max(1, std.num.min(std.num.min(timeout - waited, 200), s.deadline - now)) })?
+        s.log.truncate(mark)
+        s.at = mark
+    }
+}
+
+priv fn Session.perform(mut s: Session, command: std.json.Value) -> std.json.Value fails { Stop } {
+    match text_of(command, "action") ?? "" {
+        "snapshot" => s.ask(.Tree)?
+        "screenshot" => {
+            let raw = s.op(.Screenshot)?
+            let data = text_of(raw, "data") ?? ""
+            if data.is_empty() || data.len() > 16 * 1024 * 1024 { fail refused("Browser screenshot is unavailable or too large") }
+            let image = std.json.object()
+            image.push("mime", .Str { value: "image/png" })
+            image.push("data", .Str { value: data })
+            let o = std.json.object()
+            o.push("image", image.finish())
+            o.push("url", .Str { value: s.url.clone() })
+            o.finish()
+        }
+        "diagnostics" => s.ask(.Events { after: field(command, "after").as_u64() ?? 0 })?
+        "response-body" => {
+            let request = text_of(command, "request") ?? ""
+            if request.is_empty() { fail refused("response-body requires request") }
+            let frame = text_of(command, "session") ?? ""
+            s.op(.ResponseBody { request, session: if frame.is_empty() { .None } else { .Some(frame) } })?
+        }
+        "click" => s.click(command)?
+        "upload" => s.upload(command)?
+        "hover" => s.hover(command)?
+        "drag" => s.drag(command)?
+        "type" => s.type_text(command)?
+        "select" => s.select(command)?
+        "checked" => s.checked(command)?
+        "evaluate" => s.evaluate(command)?
+        "scroll" => s.scroll(command)?
+        "press" => s.press(command)?
+        "wait" => s.wait(command)?
+        _ => fail refused("This browser action is not implemented by this preview host")
+    }
+}
+
+priv fn Session.whole(mut s: Session, command: std.json.Value) -> Result<std.json.Value, str> fails { Stop } {
+    let result: Result<std.json.Value, str> = try { .Ok(s.perform(command)?) } catch {
+        Stop.No { why } => .Err(why.clone())
+        Stop.Wait { ask } => fail .Wait { ask: ask.clone() }
+    }
+    let moved = result is .Err(why) && page_moved(why)
+    let delivered = s.delivered
+    let url = s.url.clone()
+    s.cleanup(moved)?
+    // Input that moved the page on (followed link, submitted form) succeeded.
+    let action = text_of(command, "action") ?? ""
+    if moved && delivered && (action == "click" || action == "press" || action == "upload") {
+        return .Ok(reply(url, [("pageChanged", .Bool { value: true })]))
+    }
+    result
+}
+
+/// Runs `command` as far as `log` answers. The log is cut back where a wait starts over.
+pub fn perform(command: std.json.Value, host: Host, mut log: Vec<Result<std.json.Value, str>>) -> Outcome {
+    let s = Session {
+        log: std.mem.replace(mut log, []), url: host.url.clone(), cdp: host.cdp, macos: host.macos, deadline: host.deadline,
+    }
+    let outcome: Outcome = try { .Done { result: s.whole(command)? } } catch {
+        Stop.Wait { ask } => .Need { ask: ask.clone() }
+        Stop.No { why } => .Done { result: .Err(why.clone()) }
+    }
+    log = std.mem.replace(mut s.log, [])
+    outcome
+}

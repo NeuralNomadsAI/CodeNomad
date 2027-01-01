@@ -1,0 +1,68 @@
+/// The files of `upload`, written where the engine can read them.
+namespace cn.app.preview
+
+const MAX_UPLOAD_BYTES: u64 = 5242880
+const INVALID_UPLOAD: str = "Invalid browser upload data"
+const TOO_LARGE: str = "The selected upload files exceed 5 MiB in total."
+const STAGING_FAILED: str = "CodeNomad could not prepare temporary upload files."
+
+/// A directory of admitted files and their paths.
+pub struct Staged {
+    pub dir: str
+    pub paths: Vec<str>
+}
+
+pub fn windows_filename(name: str) -> bool {
+    if name.is_empty() || name.ends_with(".") || name.ends_with(" ") { return false }
+    let units: u64 = 0
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 0x20 || b == 0x7f || "\\/:<>|\"?*".contains(std.text.from_utf8_lossy([b])) { return false }
+        if b < 0x80 || b >= 0xc0 { units += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    if units > 255 { return false }
+    let end = name.find(".") catch { _ => name.len() }
+    let stem = name[..end].trim_end().upper()
+    if stem == "CON" || stem == "NUL" || stem == "PRN" || stem == "AUX" || stem == "CONIN$" || stem == "CONOUT$" { return false }
+    if !stem.starts_with("COM") && !stem.starts_with("LPT") { return true }
+    let number = stem[3..].clone()
+    !(number == "¹" || number == "²" || number == "³" || (number.len() == 1 && number.byte(0) >= '1' && number.byte(0) <= '9'))
+}
+
+/// Each file gets a folder of its own: two server paths can carry the same name.
+pub fn stage(files: std.json.Value, base: str) -> Result<Staged, str> needs { std.sys.Fs, std.sys.Random } {
+    if !files.is_array() || files.len() < 1 || files.len() > 8 { return .Err(INVALID_UPLOAD.clone()) }
+    let dir = "$base/codenomad-upload-${cn.app.settings.speech.uuid()}"
+    let result = write_files(files, dir)
+    if result is .Err(why) {
+        unstage(dir)
+        return .Err(why.clone())
+    }
+    result
+}
+
+priv fn write_files(files: std.json.Value, dir: str) -> Result<Staged, str> needs { std.sys.Fs } {
+    let remaining = MAX_UPLOAD_BYTES
+    let paths: Vec<str> = []
+    for i in 0..files.len() {
+        let .Some(file) = files.at_view(i) else { return .Err(INVALID_UPLOAD.clone()) }
+        let name = cn.client.str_at(file, "name") ?? ""
+        if !windows_filename(name) { return .Err("This file name cannot be used on Windows. Rename the file before uploading it.") }
+        let .Some(data) = cn.client.str_at(file, "data") else { return .Err(INVALID_UPLOAD.clone()) }
+        if data.len() > (remaining + 2) / 3 * 4 { return .Err(TOO_LARGE.clone()) }
+        let .Ok(bytes) = try std.enc.base64_decode_vec(std.bytes.of_str(data), .Standard) else { return .Err(INVALID_UPLOAD.clone()) }
+        if bytes.len() > remaining { return .Err(TOO_LARGE.clone()) }
+        remaining -= bytes.len()
+        let slot = "$dir/$i"
+        let path = "$slot/$name"
+        let written = try {
+            std.sys.Fs.make_dir_all(slot)?
+            std.sys.Fs.write(path, bytes)?
+        }
+        if written is .Err(_) { return .Err(STAGING_FAILED.clone()) }
+        paths.push(if std.path.host_flavor() is .Windows { path.replace("/", "\\") } else { path.clone() })
+    }
+    .Ok(Staged { dir: dir.clone(), paths })
+}
+
+pub fn unstage(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(dir) catch { _ => () } }

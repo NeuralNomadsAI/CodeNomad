@@ -15,6 +15,8 @@ pub struct Page {
     pub session: str
     /// The tab has the page: shown, behind the chat or floating. Otherwise only its history is kept.
     pub open: bool = false
+    /// The conversation whose page opened this one in a window of its own; empty for a page of the tab.
+    pub opener: str = ""
     /// Displayed instead of the conversation.
     pub shown: bool = false
     pub target: str
@@ -44,6 +46,12 @@ pub struct Page {
     pub view_loading: bool = false
     pub success: bool = false
     pub title: str = ""
+    /// The references its snapshots gave out, for the document shown.
+    pub refs: Refs = Refs {}
+    /// WebKit names the document its reader last saw.
+    pub read_token: str = ""
+    /// Folders of uploaded files, which the engine may read as long as the view lives.
+    pub uploads: Vec<str> = []
 }
 
 pub fn Page.new(session: str, history: History, restricted: bool) -> Page {

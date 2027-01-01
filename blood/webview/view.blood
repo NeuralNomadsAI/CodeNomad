@@ -51,6 +51,8 @@ struct State {
     diagnostics: Diagnostics
     mobile: Mobile = Mobile {}
     starts_mobile: bool = false
+    /// The profile's own reload is under way.
+    rescale: bool = false
     comment_context: Option<i64> = .None
     comment_generation: u64 = 0
     calls: Map<u64, Waiting> = Map.new()
@@ -194,7 +196,7 @@ fn State.mobile_answer(mut s: State, ok: bool) needs { Native } {
         s.start()
     } else if current && !s.mobile.failed && s.mobile.needs_reload {
         s.mobile.needs_reload = false
-        let _ = Native.command(s.raw, 0)
+        s.rescale = Native.command(s.raw, 0) != 0
     }
     if !current {
         let wanted = s.mobile.desired
@@ -341,6 +343,8 @@ fn State.pump(mut s: State, now_ms: u64) needs { Native } {
             queue_event(mut s.events, .SourceChanged { url: lossy(a) })
             queue_event(mut s.events, .HistoryChanged { can_go_back: back, can_go_forward: forward })
         } else if head.kind == EV_COMPLETED {
+            // A reload restores the pinch zoom the page had before the phone's screen.
+            if s.rescale { s.rescale = false; let _ = s.send(call("Emulation.resetPageScaleFactor", "{}"), .Raw { ticket: 0 }) }
             queue_event(mut s.events, .NavigationCompleted { success: ok, can_go_back: back, can_go_forward: forward })
         } else if head.kind == EV_HISTORY {
             s.history_pending = false

@@ -5,7 +5,7 @@ priv fn folders() -> cn.app.preview.Folders {
 }
 
 /// A frame of the window, then what the views reported, as the loop does.
-priv fn turn(mut r: cn.app.testing.Rig, mut views: cn.app.preview.Views, now: u64) needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
+priv fn turn(mut r: cn.app.testing.Rig, mut views: cn.app.preview.Views, now: u64) needs { cn.webview.WebView, cn.client.Api, std.sys.Random, cn.webview.Places } {
     let msgs = views.turn(mut r.app, r.app.wins[0].id, 7, 1.0, r.scene, now)
     for m in move msgs { r.send(move m) }
 }
@@ -17,7 +17,7 @@ test "a view follows its page: placed, hidden under a popup, navigated, read for
     let tab = r.tab().project.tab
     r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
     r.tell(tab, .Preview { msg: .Toggle })
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, http.Client.Stub(http.ClientStubConfig.empty()), cn.client.Api.Live, cn.webview.Native.Fake } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, http.Client.Stub(http.ClientStubConfig.empty()), cn.client.Api.Live, cn.webview.Native.Fake, cn.webview.Places } {
         provide { cn.webview.WebView.Live } {
             let views = cn.app.preview.Views.new(folders())
             turn(mut r, mut views, 0)

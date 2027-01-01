@@ -196,7 +196,7 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                 if t.preview.floating is .None { continue }
                 let tab = t.project.tab
                 sh.window_with(cn.app.preview.float_window(tab), t.project.name, ui.app.WindowSpec {
-                    kind: .Standard { initial_size: ui.Size { w: 900.0, h: 700.0 }, min: .Some(ui.Size { w: 360.0, h: 320.0 }) }
+                    kind: .Standard { initial_size: ui.Size { w: 1024.0, h: 768.0 }, min: .Some(ui.Size { w: 480.0, h: 360.0 }) }
                     theme: a.cx.theme.mode()
                 })
                 sh.on_close(.In { tab, msg: .Preview { msg: .Redock } })
@@ -282,6 +282,8 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
         for m in move said {
             let _ = r.send(mut a, front, move m) { mut a, move m, mut cmds => step(mut a, move m, mut cmds) }
         }
+        // What the views are asked now is done at the next turn, which nothing else may bring.
+        if a.tabs.any({ t => !t.preview.commands.is_empty() }) { r.wake_now() }
         for t in move std.mem.replace(mut a.toasts, []) {
             if sender is .Some(s) {
                 match move s.show(t.title, t.body, t.id, false) {

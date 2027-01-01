@@ -20,6 +20,13 @@ priv fn answers(mut r: cn.app.testing.Rig) -> Vec<(str, bool, str)> {
     out
 }
 
+/// The ticket of the step the view was last asked.
+priv fn step(mut r: cn.app.testing.Rig) -> u64 {
+    let ticket: u64 = 0
+    for (_, c) in std.mem.replace(mut r.app.tabs[0].preview.commands, []) { if c is .Page { ticket: t, .. } { ticket = t } }
+    ticket
+}
+
 test "an agent opens a page, is told when it loaded, reads it and is refused what moved" {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
     r.app.tabs[0].project.backend = .Some(cn.client.Backend { conn: 2, base: "http://127.0.0.1:9898/", client_id: "test" })
@@ -46,4 +53,56 @@ test "an agent opens a page, is told when it loaded, reads it and is refused wha
     say(mut r, "5", "browser.probe", "null", "\"other:1\"")
     let a = answers(mut r)
     assert a.len() == 3 && !a[0].1 && !a[1].1 && a[2].2 == "Browser preview target changed"
+
+    // An action runs step by step through the view, then cleans up.
+    say(mut r, "6", "browser.execute", "{\"action\":\"snapshot\"}", "\"reg:1\"")
+    send(mut r, .Stepped { ticket: step(mut r), result: .Ok("{\"nodes\":[{\"nodeId\":\"1\",\"backendDOMNodeId\":4,\"role\":{\"value\":\"button\"},\"name\":{\"value\":\"Go\"}}]}") })
+    send(mut r, .Stepped { ticket: step(mut r), result: .Ok("{}") })
+    let a = answers(mut r)
+    assert a.len() == 1 && a[0].0 == "6" && a[0].1 && a[0].2.contains("button \\\"Go\\\"")
+
+    // A child window is a page of its own until it is closed.
+    say(mut r, "7", "browser.execute", "{\"action\":\"popup\",\"url\":\"http://localhost:5000/p\"}", "\"reg:1\"")
+    let key: str = ""
+    for (_, c) in std.mem.replace(mut r.app.tabs[0].preview.commands, []) { if c is .Popup { key: k, .. } { key = k.clone() } }
+    assert !key.is_empty() && answers(mut r).is_empty()
+    send(mut r, .Opened { key: key.clone() })
+    send(mut r, .Attached { key: key.clone(), registration: "kid" })
+    send(mut r, .Engine { key: key.clone(), event: .NavigationStarting { url: "http://localhost:5000/p" } })
+    send(mut r, .Engine { key: key.clone(), event: .SourceChanged { url: "http://localhost:5000/p" } })
+    send(mut r, .Engine { key: key.clone(), event: .NavigationCompleted { success: true, can_go_back: false, can_go_forward: false } })
+    let a = answers(mut r)
+    assert a.len() == 1 && a[0].0 == "7" && a[0].1 && a[0].2.contains("kid:2")
+
+    say(mut r, "8", "browser.probe", "null", "null")
+    let a = answers(mut r)
+    assert a[0].2.contains("\"popupCapable\":true") && a[0].2.contains("kid:2")
+
+    say(mut r, "9", "browser.execute", "{\"action\":\"close-popup\"}", "\"kid:2\"")
+    say(mut r, "10", "browser.probe", "null", "\"kid:2\"")
+    let a = answers(mut r)
+    assert a.len() == 2 && a[0].1 && a[1].2 == "Browser preview target changed"
+
+    // A press that makes its window close itself went through.
+    say(mut r, "11", "browser.execute", "{\"action\":\"popup\",\"url\":\"http://localhost:5000/p\"}", "\"reg:1\"")
+    for (_, c) in std.mem.replace(mut r.app.tabs[0].preview.commands, []) { if c is .Popup { key: k, .. } { key = k.clone() } }
+    send(mut r, .Opened { key: key.clone() })
+    send(mut r, .Attached { key: key.clone(), registration: "two" })
+    send(mut r, .Engine { key: key.clone(), event: .NavigationStarting { url: "http://localhost:5000/p" } })
+    send(mut r, .Engine { key: key.clone(), event: .SourceChanged { url: "http://localhost:5000/p" } })
+    send(mut r, .Engine { key: key.clone(), event: .NavigationCompleted { success: true, can_go_back: false, can_go_forward: false } })
+    let _ = answers(mut r)
+    say(mut r, "12", "browser.execute", "{\"action\":\"press\",\"key\":\"Enter\"}", "\"two:2\"")
+    let pressed = false
+    for _ in 0..12 {
+        let asked: Option<(u64, cn.webview.PageOp)> = .None
+        for (_, c) in std.mem.replace(mut r.app.tabs[0].preview.commands, []) { if c is .Page { ticket, op, .. } { asked = .Some((ticket, op.clone())) } }
+        let .Some((ticket, op)) = asked else { break }
+        if op is .Keyboard { event } && event.kind == "keyUp" { pressed = true; break }
+        let result: Result<str, str> = match page(.Op { op: op.clone() }, 10) { .Ok(v) => .Ok(v.encode()), .Err(why) => .Err(why.clone()) }
+        send(mut r, .Stepped { ticket, result })
+    }
+    send(mut r, .Detached { key: key.clone() })
+    let a = answers(mut r)
+    assert pressed && a.len() == 1 && a[0].0 == "12" && a[0].1 && a[0].2.contains("\"pageChanged\":true")
 }

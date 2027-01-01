@@ -2,19 +2,22 @@ namespace cn.app
 
 test "a tab moves and hides, the others' tabs keep their names and Status stays" {
     let l = RightTabs { order: ["git", "pkg.other"] }
-    let all: Vec<Area> = [.Status, .Files, .Git]
-    assert l.ordered(all.clone()) == [.Git, .Status, .Files]
-    l.shift(all.clone(), .Files, false)
-    assert l.ordered(all.clone()) == [.Git, .Files, .Status] && l.order.contains("pkg.other")
-    l.show(.Status, false)
-    l.show(.Files, false)
-    assert l.shows(.Status) && !l.shows(.Files)
+    let all: Vec<str> = ["status", "files", "git"]
+    assert l.ordered(all.clone()) == ["git", "status", "files"]
+    l.shift(all.clone(), "files", false)
+    assert l.ordered(all.clone()) == ["git", "files", "status"] && l.order.contains("pkg.other")
+    // An extension moves within its own row and keeps the others where they were.
+    l.shift(["pkg.first", "pkg.other"], "pkg.first", false)
+    assert l.ordered(["pkg.other", "pkg.first"]) == ["pkg.first", "pkg.other"] && l.ordered(all.clone()) == ["git", "files", "status"]
+    l.show("status", false)
+    l.show("pkg.other", false)
+    assert l.shows("status") && !l.shows("pkg.other")
 }
 
 test "hiding the tab a window shows goes back to Status" {
     let r = cn.app.testing.Rig.new(1400.0, 800.0)
     let win = r.app.wins[0].id
     r.send(.Panel { win, area: .Files })
-    r.send(.ShowPanelTab { area: .Files, on: false })
+    r.send(.ShowPanelTab { id: "files", on: false })
     assert r.app.wins[0].panel == .Status
 }

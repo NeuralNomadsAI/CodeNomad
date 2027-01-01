@@ -1,4 +1,5 @@
-/// The right panel's tab order and hidden tabs, kept in the file whose sections the Status panel keeps.
+/// The right panel's tab order and hidden tabs, extensions included, kept in the file whose sections the
+/// Status panel keeps.
 namespace cn.app
 
 pub struct RightTabs {
@@ -7,7 +8,7 @@ pub struct RightTabs {
     unsaved: bool = false
 }
 
-/// The name a tab has in the saved file.
+/// The name a tab has in the saved file; an extension's is its id.
 priv fn tab_id(area: Area) -> str {
     match area {
         .Files => "files"
@@ -17,47 +18,47 @@ priv fn tab_id(area: Area) -> str {
     }
 }
 
-fn RightTabs.shows(l: RightTabs, area: Area) -> bool { area == .Status || !l.hidden.contains(tab_id(area)) }
+fn RightTabs.shows(l: RightTabs, id: str) -> bool { id == "status" || !l.hidden.contains(id) }
 
 /// The chosen order first, then what it doesn't name.
-fn RightTabs.ordered(l: RightTabs, all: Vec<Area>) -> Vec<Area> {
-    let out: Vec<Area> = []
-    for id in l.order { for area in all { if tab_id(area) == id && !out.contains(area) { out.push(area) } } }
-    for area in all { if !out.contains(area) { out.push(area) } }
+fn RightTabs.ordered(l: RightTabs, all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in l.order { if all.contains(id) && !out.contains(id) { out.push(id.clone()) } }
+    for id in all { if !out.contains(id) { out.push(id.clone()) } }
     out
 }
 
-fn RightTabs.shift(mut l: RightTabs, all: Vec<Area>, area: Area, down: bool) {
+/// Moves a tab among `all`, the tabs of its row.
+fn RightTabs.shift(mut l: RightTabs, all: Vec<str>, id: str, down: bool) {
     let order = l.ordered(all)
-    let .Some(i) = order.find_index({ x => x == area }) else { return }
+    let .Some(i) = order.find_index({ x => x == id }) else { return }
     if (down && i + 1 >= order.len()) || (!down && i == 0) { return }
-    l.put(all, area, order[if down { i + 1 } else { i - 1 }])
+    l.put(all, id, order[if down { i + 1 } else { i - 1 }])
 }
 
-/// Gives `area` the place of `target`, as a tab dragged over it.
-fn RightTabs.put(mut l: RightTabs, all: Vec<Area>, area: Area, target: Area) {
+/// Gives `id` the place of `target`, as a tab dragged over it.
+fn RightTabs.put(mut l: RightTabs, all: Vec<str>, id: str, target: str) {
     let order = l.ordered(all)
-    let .Some(from) = order.find_index({ x => x == area }) else { return }
+    let .Some(from) = order.find_index({ x => x == id }) else { return }
     let .Some(to) = order.find_index({ x => x == target }) else { return }
     if from == to { return }
     let ids: Vec<str> = []
     for i in 0..order.len() {
         if i == from { continue }
-        if i == to && to < from { ids.push(tab_id(area)) }
-        ids.push(tab_id(order[i]))
-        if i == to && to > from { ids.push(tab_id(area)) }
+        if i == to && to < from { ids.push(id.clone()) }
+        ids.push(order[i].clone())
+        if i == to && to > from { ids.push(id.clone()) }
     }
-    // The other applications' tabs keep their names in the file.
-    for id in l.order { if !ids.contains(id) { ids.push(id.clone()) } }
+    // The other row's and the other applications' tabs keep their names in the file.
+    for name in l.order { if !ids.contains(name) { ids.push(name.clone()) } }
     l.order = move ids
     l.unsaved = true
 }
-fn RightTabs.show(mut l: RightTabs, area: Area, on: bool) {
-    let id = tab_id(area)
-    if on { l.hidden.retain { x => x != id } } else if l.shows(area) && area != .Status { l.hidden.push(move id) }
+
+fn RightTabs.show(mut l: RightTabs, id: str, on: bool) {
+    if on { l.hidden.retain { x => x != id } } else if l.shows(id) && id != "status" { l.hidden.push(id.clone()) }
     l.unsaved = true
 }
-
 fn RightTabs.reset(mut l: RightTabs) {
     l.order.clear()
     l.hidden.clear()
@@ -88,24 +89,96 @@ pub fn RightTabs.flush(mut l: RightTabs) needs { std.sys.Env, std.sys.Fs } {
 
 /// The right panel's tabs as the user arranged them.
 fn App.shown_panels(a: App) -> Vec<Area> {
+    let all = panel_areas()
     let out: Vec<Area> = []
-    for area in a.right_tabs.ordered(panel_areas()) { if a.right_tabs.shows(area) { out.push(area) } }
+    for id in a.right_tabs.ordered([tab_id(x) for x in all]) {
+        if a.right_tabs.shows(id) { for area in all { if tab_id(area) == id { out.push(area) } } }
+    }
     out
 }
 
-/// Which tabs show, and in which order.
-fn customize(a: App, ids: Vec<Area>, mut v: ui.View<Msg>) {
+/// A tab of the application dragged over another.
+fn App.drag_panel_tab(mut a: App, area: Area, target: Area) {
+    a.right_tabs.put([tab_id(x) for x in panel_areas()], tab_id(area), tab_id(target))
+}
+
+/// The running extensions docked in `tab`'s panel, in the order they were installed.
+priv fn App.extension_ids(a: App, tab: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if a.tab_at(tab) is .Some(i) { for e in a.tabs[i].panels.extensions { if !e.floating { out.push(e.package.id.clone()) } } }
+    out
+}
+
+fn App.show_panel_tab(mut a: App, id: str, on: bool) {
+    a.right_tabs.show(id, on)
+    if a.right_tabs.shows(id) { return }
+    for i in 0..a.wins.len() {
+        let area = a.wins[i].panel
+        let gone = if area == .Panels { a.tab_at(a.wins[i].tab) is .Some(t) && a.tabs[t].panels.active == id } else { tab_id(area) == id }
+        if gone { a.wins[i].panel = .Status }
+    }
+}
+
+/// Moves a tab of window `win`'s panel within its row: the application's or the extensions'.
+fn App.move_panel_tab(mut a: App, win: u64, id: str, down: bool) {
+    let all: Vec<str> = [tab_id(x) for x in panel_areas()]
+    if !all.contains(id) {
+        let .Some(w) = a.win_at(win) else { return }
+        all = a.extension_ids(a.wins[w].tab)
+    }
+    a.right_tabs.shift(all, id, down)
+}
+
+/// The extensions' tabs, under the application's own.
+fn extension_tabs(a: App, w: Win, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
+    let .Some(i) = a.tab_at(w.tab) else { return }
+    let s: view cn.app.panels.State = a.tabs[i].panels
+    let ids: Vec<str> = [id.clone() for id in a.right_tabs.ordered(a.extension_ids(w.tab)) if a.right_tabs.shows(id)]
+    if ids.is_empty() { return }
+    panels(w.tab, "extensions", mut v) { mut v =>
+        v.row("extensions", ui.Box { h: .Fixed { pt: t.target(28.0) }, align: .Center, gap: cn.theme.SPACE_XS, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            for id in ids {
+                let .Some(k) = s.extensions.find_index({ e => e.package.id == id }) else { continue }
+                let e: view cn.app.panels.Extension = s.extensions[k]
+                let on = w.panel == .Panels && s.active == id
+                // They share the width: a name too long is cut, and its tooltip says it.
+                let st = v.style(ui.Style { hover_bg: .Some(t.c.surface_hover), bg: if on { .Some(t.c.surface_hover) } else { .None }, pad: ui.Insets.xy(cn.theme.SPACE_SM, 0.0) })
+                v.row(id, ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, gap: cn.theme.SPACE_XS }) { mut v =>
+                    v.on_click(.Choose { id: id.clone() })
+                    v.describe_label(e.package.name)
+                    if on { v.describe(ui.SELECTED, "") }
+                    v.col("name", ui.Box {}) { mut v => cn.theme.cut_label(mut v, "text", e.package.name, .Button, if on { t.c.text_primary } else { t.c.text_muted }) }
+                    if !e.badge.is_empty() { cn.theme.chip(mut v, t, "badge", e.badge, .Metadata) }
+                }
+            }
+        }
+    }
+}
+
+/// Which tabs show, and in which order.
+fn customize(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let win = w.id
     v.col("customize", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        for i in 0..ids.len() {
-            let area = ids[i]
-            let name: str = t.tr(panel_name(area)).to_owned()
-            let on = a.right_tabs.shows(area)
-            v.row_at("tab", i, ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-                cn.theme.checkbox(mut v, t, "on", name, on, cn.theme.ChoiceLook { disabled: area == .Status }, .ShowPanelTab { area, on: !on })
-                v.spacer("gap", .Fill, .Fixed(1.0))
-                cn.theme.icon_button(mut v, t, "up", "↑ $name", .ArrowUp, cn.theme.IconButtonLook { disabled: i == 0 }, .MovePanelTab { area, down: false })
-                cn.theme.icon_button(mut v, t, "down", "↓ $name", .ArrowDown, cn.theme.IconButtonLook { disabled: i + 1 == ids.len() }, .MovePanelTab { area, down: true })
+        let own: Vec<str> = [tab_id(x) for x in panel_areas()]
+        let rows: Vec<Vec<str>> = [a.right_tabs.ordered(own), a.right_tabs.ordered(a.extension_ids(w.tab))]
+        for r in 0..rows.len() {
+            let row: view Vec<str> = rows[r]
+            for i in 0..row.len() {
+                let id = row[i].clone()
+                let name: str = t.tr("instanceShell.rightPanel.tabs.status").to_owned()
+                for area in panel_areas() { if tab_id(area) == id { name = t.tr(panel_name(area)).to_owned() } }
+                if r == 1 && a.tab_at(w.tab) is .Some(tab) {
+                    for e in a.tabs[tab].panels.extensions { if e.package.id == id { name = e.package.name.clone() } }
+                }
+                let on = a.right_tabs.shows(id)
+                v.row_at("tab-$r", i, ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                    cn.theme.checkbox(mut v, t, "on", name, on, cn.theme.ChoiceLook { disabled: id == "status" }, .ShowPanelTab { id: id.clone(), on: !on })
+                    v.spacer("gap", .Fill, .Fixed(1.0))
+                    cn.theme.icon_button(mut v, t, "up", "↑ $name", .ArrowUp, cn.theme.IconButtonLook { disabled: i == 0 }, .MovePanelTab { win, id: id.clone(), down: false })
+                    cn.theme.icon_button(mut v, t, "down", "↓ $name", .ArrowDown, cn.theme.IconButtonLook { disabled: i + 1 == row.len() }, .MovePanelTab { win, id: id.clone(), down: true })
+                }
             }
         }
         cn.theme.button(mut v, t, "reset", t.tr("instanceShell.rightPanel.customize.reset"), cn.theme.ButtonLook { size: .Small }, .ResetPanelTabs)

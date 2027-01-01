@@ -131,7 +131,8 @@ fn grip(a: App, w: Win, side: Side, width: f32, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let i = side.at()
     let win = w.id
-    v.row(if i == 0 { "left-edge" } else { "right-edge" }, ui.Box { w: .Fixed(GRIP), h: .Fill }) { mut v =>
+    let ground = v.style(ui.Style { bg: .Some(a.cx.theme.c.surface_canvas) })
+    v.row(if i == 0 { "left-edge" } else { "right-edge" }, ui.Box { w: .Fixed(GRIP), h: .Fill, style: ground }) { mut v =>
         v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(.ResetPanel { win, side }) } else { .Pass } }
         cn.theme.splitter(mut v, t, "grip", t.tr(side.name()), width, PANEL_MIN[i], w.panels.most(i), true, i == 1, w.panels.split, { e => Msg.Split { win, side, e } })
     }

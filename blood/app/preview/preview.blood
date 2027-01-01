@@ -55,6 +55,8 @@ pub enum Msg {
     /// The window loop holds a view for `key`.
     Attached { key: str, registration: str }
     Detached { key: str }
+    /// A page opened a window, whose view is `key`.
+    Opened { key: str }
     /// Wakes the loop while the page is being read for a comment.
     Tick
     Engine { key: str, event: cn.webview.WebViewEvent }
@@ -67,7 +69,10 @@ pub enum Msg {
     Polled { hold: str, ok: bool }
     Repoll { hold: str }
     Expired { id: str }
-    Shot { request: str, result: Result<str, str> }
+    /// The view answered a step of an action.
+    Stepped { ticket: u64, result: Result<str, str> }
+    Staged { ticket: u64, result: Result<Staged, str> }
+    Slept { ticket: u64 }
 }
 
 pub enum Job {
@@ -77,6 +82,8 @@ pub enum Job {
     Poll { session: str, hold: str, renew: bool, idle: bool, has_preview: bool }
     Answer { session: str, hold: str, id: str, result: Result<std.json.Value, str> }
     Release { session: str, hold: str }
+    Stage { ticket: u64, files: std.json.Value }
+    Unstage { dirs: Vec<str> }
 }
 
 priv fn remote(b: Option<cn.client.Backend>) -> bool {
@@ -149,11 +156,32 @@ fn State.open(mut s: State, p: cn.app.Project, session: str, typed: Option<str>,
     s.navigate(i, target, p, host_page, mut fx)
 }
 
+/// The page of a child window, named `<conversation>#<n>`.
+fn State.child(mut s: State, session: str) {
+    let root: str = session.split("#")[0].clone()
+    if s.page_at(session) is .Some(_) || !(s.page_at(root) is .Some(i) && s.pages[i].open) { return }
+    let page = Page.new(session, History.new("about:blank"), false)
+    page.open = true
+    page.opener = move root
+    s.pages.push(move page)
+}
+
+/// A child window is gone, and everything about it.
+fn State.drop_child(mut s: State, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(i) = s.page_at(session) else { return }
+    if s.flight is .Some(f) && f.session == session { s.fail_flight(CHANGED, mut fx) }
+    if !s.pages[i].uploads.is_empty() { fx.run(.Unstage { dirs: std.mem.replace(mut s.pages[i].uploads, []) }) }
+    let key = "page:$session"
+    s.engines.retain { k => k != key }
+    s.commands.retain { c => c.0 != key }
+    let _ = try s.pages.remove(i)
+}
+
 /// Closes the tab's page, keeping its history for a quick reopen.
 priv fn State.close(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
     s.release(i, mut fx)
     let session = s.pages[i].session.clone()
-    if s.floating == .Some(session) { s.floating = .None }
+    if s.floating == .Some(session.clone()) { s.floating = .None }
     s.pages[i].open = false
     s.pages[i].shown = false
     s.pages[i].loading = false
@@ -163,6 +191,8 @@ priv fn State.close(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
     // A late answer for it releases its grant.
     s.pages[i].request = 0
     if s.pages[i].restricted { s.pages[i].resolved = "" }
+    let children: Vec<str> = [p.session.clone() for p in s.pages if p.opener == session]
+    for child in children { s.drop_child(child, mut fx) }
 }
 
 priv fn State.quiet(mut s: State) {
@@ -236,6 +266,8 @@ priv fn State.observe(mut s: State, i: u64, move event: cn.webview.WebViewEvent,
         .NavigationStarting { .. } => {
             s.picked = .None
             s.pages[i].revision += 1
+            s.pages[i].refs.clear()
+            s.pages[i].read_token = ""
             s.pages[i].view_loading = true
             s.pages[i].success = false
         }
@@ -258,6 +290,8 @@ priv fn State.observe(mut s: State, i: u64, move event: cn.webview.WebViewEvent,
         _ => ()
     }
     if committed is .Some(address) {
+        // A change within the document makes another one for an agent too.
+        if !s.pages[i].restricted && s.pages[i].target != address { s.pages[i].revision += 1 }
         if !s.pages[i].restricted {
             s.pages[i].resolved = address.clone()
             s.pages[i].record_native(address, could_forward)
@@ -429,7 +463,17 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
             if s.floating is .Some(session) && s.page_at(session) is .Some(i) { s.pages[i].shown = true }
             s.floating = .None
         }
-        .Detached { key } => s.engines.retain { k => k != key }
+        .Detached { key } => {
+            s.engines.retain { k => k != key }
+            if key.starts_with("page:") && s.page_at(key[5..].clone()) is .Some(i) {
+                if !s.pages[i].opener.is_empty() {
+                    s.cut_short(key[5..].clone(), mut fx)
+                    return s.drop_child(key[5..].clone(), mut fx)
+                }
+                if !s.pages[i].uploads.is_empty() { fx.run(.Unstage { dirs: std.mem.replace(mut s.pages[i].uploads, []) }) }
+            }
+        }
+        .Opened { key } => if key.starts_with("page:") { s.child(key[5..].clone()) }
         .Attached { key, registration } => {
             if !s.has_view(key) { s.engines.push(key.clone()) }
             s.commands.retain { c => c.0 != key }
@@ -440,12 +484,19 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
                 s.pages[i].view_loading = true
                 s.pages[i].native_known = false
                 s.pages[i].native_restore = .Some(s.pages[i].history.clone())
+                s.pages[i].refs.clear()
+                s.pages[i].read_token = ""
             }
         }
         .Engine { key, event } => {
             if key.starts_with("page:") {
                 let session = key[5..].clone()
-                if s.page_at(session) is .Some(i) { s.observe(i, move event, mut fx) }
+                let .Some(i) = s.page_at(session) else { return }
+                if event is .InitFailed { .. } && !s.pages[i].opener.is_empty() {
+                    if s.flight is .Some(f) && f.session == session { s.fail_flight("Cannot open a child browser window", mut fx) }
+                    return s.drop_child(session, mut fx)
+                }
+                s.observe(i, move event, mut fx)
             } else if s.sidecar is .Some(c) && key == "sidecar:${c.car.id}" && event is .SourceChanged { url } {
                 let car = c.clone()
                 car.url = url.clone()
@@ -460,7 +511,9 @@ pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mu
         .Polled { hold, ok } => s.polled(_cx, hold, ok, mut fx)
         .Repoll { hold } => s.repoll(_cx, hold, mut fx)
         .Expired { id } => s.expired(id, mut fx)
-        .Shot { request, result } => s.shot(request, result.clone(), mut fx)
+        .Stepped { ticket, result } => s.stepped(_cx, ticket, result.clone(), mut fx)
+        .Staged { ticket, result } => s.staged(_cx, ticket, result.clone(), mut fx)
+        .Slept { ticket } => s.slept(_cx, ticket, mut fx)
         .ShowSideCar { car } => if p.backend is .Some(b) {
             s.quiet()
             s.sidecar = .Some(SideCarView.new(car, b.base))
@@ -510,11 +563,13 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.
     draw_note(s, cx, mut v)
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Random } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .Create { request, session, url, host_page } => tell(.Relayed { request, session: session.clone(), host_page, reply: create(b, session, url, host_page) })
         // Best effort: the server expires what is left.
         .Delete { key } => { let _ = try release(b, key) }
+        .Stage { ticket, files } => tell(.Staged { ticket, result: stage(files, std.sys.temp_dir()) })
+        .Unstage { dirs } => for dir in dirs { unstage(dir) }
         other => bridge_work(move other, b, tell)
     }
 }

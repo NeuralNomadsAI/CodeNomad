@@ -1,6 +1,5 @@
 /// The bridge that lets agents drive a preview: the tab holds its conversation's browser, long-polls
-/// what the server asks of it and answers. Opening, navigating and screenshots; the semantic page
-/// actions (snapshot, click, type...) are not ported.
+/// what the server asks of it and answers. Page actions run in `actions.blood`, step by step.
 namespace cn.app.preview
 
 const RENEW_MS: u64 = 15000
@@ -9,6 +8,12 @@ const CHANGED: str = "Browser preview target changed"
 const BUSY: str = "Browser preview target changed or is busy"
 const INCOMPLETE: str = "Browser preview navigation did not complete"
 const UNAVAILABLE: str = "Browser preview is unavailable"
+const NO_CHILD: str = "A child browser window is unavailable. Close an existing child window first."
+const MAX_POPUPS: u64 = 8
+const EXPIRED: str = "Browser preview request expired. An input may have taken effect; inspect before retrying."
+/// A page that had input is drawn a while longer when nobody shows it.
+const SETTLE_MS: u64 = 500
+const MAX_UPLOADS: u64 = 16
 
 /// The lease on a conversation's browser.
 pub struct Hold {
@@ -19,11 +24,24 @@ pub struct Hold {
     pub renewed_ms: u64 = 0
 }
 
-/// A request of the agent waiting for the view: a navigation, or a screenshot.
+/// A request of the agent waiting for the view: a navigation, or the action of `run`.
 pub struct Flight {
     pub id: str
     pub session: str
-    pub screenshot: bool = false
+    pub run: Option<Run> = .None
+}
+
+/// A page action and what the page answered so far.
+pub struct Run {
+    command: std.json.Value
+    registration: str
+    /// The document it started on.
+    witness: str
+    deadline: u64
+    log: Vec<Result<std.json.Value, str>> = []
+    /// Names the step waited for; an answer to another one is late.
+    ticket: u64 = 0
+    asked: Option<Ask> = .None
 }
 
 priv fn State.reply(s: State, id: str, move result: Result<std.json.Value, str>, mut fx: cn.app.Fx<Msg, Job>) {
@@ -135,14 +153,30 @@ pub fn State.heard(mut s: State, cx: cn.app.Cx, p: cn.app.Project, hold: str, re
     }
     let page = s.page_at(session)
     let target: str = if cn.client.str_at(params, "target") is .Some(t) { t.to_owned() } else { "" }
+    // The page acted on: the conversation's, or a window it opened.
+    let subject = session.clone()
     if !target.is_empty() && !(page is .Some(i) && target.starts_with("${s.pages[i].registration}:")) {
-        return s.refuse(id, CHANGED, mut fx)
+        for i in 0..s.pages.len() {
+            if s.pages[i].opener == session && s.listed(i) && target.starts_with("${s.pages[i].registration}:") { subject = s.pages[i].session.clone() }
+        }
+        if subject == session { return s.refuse(id, CHANGED, mut fx) }
     }
-    let current = s.current_page(session)
+    let child = subject != session
+    let page = s.page_at(subject)
+    let current = s.current_page(subject)
     if method == "browser.probe" {
         let has = page is .Some(i) && s.pages[i].open
-        let shown = page is .Some(i) && (s.pages[i].shown || s.floating == .Some(session.clone()))
-        let o = if current is .Some(i) { s.describe(i) } else {
+        let shown = child || (page is .Some(i) && (s.pages[i].shown || s.floating == .Some(session.clone())))
+        let o = if current is .Some(i) {
+            let o = s.describe(i)
+            if !child && !s.pages[i].restricted {
+                let popups = std.buf.new<std.json.Value>()
+                for k in 0..s.pages.len() { if s.pages[k].opener == session && s.listed(k) { popups.push(s.describe(k).finish()) } }
+                o.push("popupCapable", .Bool { value: true })
+                o.push("popups", .List { items: move popups })
+            }
+            o
+        } else {
             let none = std.json.object()
             none.push("available", .Bool { value: false })
             none
@@ -158,11 +192,45 @@ pub fn State.heard(mut s: State, cx: cn.app.Cx, p: cn.app.Project, hold: str, re
     let left = std.num.min(deadline.saturating_sub(cx.now), EXPIRY_LIMIT_MS)
     let witnessed = current is .Some(i) && target == s.pages[i].witness()
     let busy = s.flight.is_some() || (current is .Some(i) && s.pages[i].view_loading)
-    if action == "screenshot" {
-        if !witnessed || busy { return s.refuse(id, BUSY, mut fx) }
-        s.flight = .Some(Flight { id: id.clone(), session: session.clone(), screenshot: true })
-        s.commands.push(("page:$session", .Screenshot { request: id.clone() }))
+    if action == "popup" || action == "focus-popup" || action == "close-popup" {
+        let closing = action == "close-popup"
+        // A window may be closed while it loads or an action on it waits.
+        let held = if s.flight is .Some(f) { !(closing && f.session == subject) } else { false }
+        let .Some(i) = current else { return s.refuse(id, BUSY, mut fx) }
+        if s.pages[i].restricted || !witnessed || held || (!closing && s.pages[i].view_loading) { return s.refuse(id, BUSY, mut fx) }
+        if child {
+            if closing {
+                s.drop_child(subject, mut fx)
+            } else if action == "focus-popup" {
+                s.send_view(subject, .Focus)
+            } else {
+                return s.refuse(id, NO_CHILD, mut fx)
+            }
+            return s.reply(id, .Ok(std.json.object().finish()), mut fx)
+        }
+        if action != "popup" { return s.refuse(id, "Expected the session preview", mut fx) }
+        if s.pages.count({ p => p.opener == session }) >= MAX_POPUPS { return s.refuse(id, NO_CHILD, mut fx) }
+        let url: Option<str> = if cn.client.str_at(command, "url") is .Some(u) && is_allowed_url(u) { normalize_url(u) } else { .None }
+        let .Some(url) = url else { return s.refuse(id, "Browser child window requires an HTTP(S) URL", mut fx) }
+        let focus = if command.get_view("focus") is .Some(f) { f.as_bool() != .Some(false) } else { true }
+        s.requests += 1
+        let opened = "$session#a${s.requests}"
+        s.child(opened)
+        s.send_view(session, .Popup { url, focus, key: "page:$opened" })
+        s.flight = .Some(Flight { id: id.clone(), session: opened })
         return fx.after(left.to_i64(), .Expired { id })
+    }
+    if is_page_action(action) {
+        let .Some(i) = current else { return s.refuse(id, BUSY, mut fx) }
+        if !witnessed || busy { return s.refuse(id, BUSY, mut fx) }
+        s.pages[i].refs.seed(cx.now)
+        let run = Run {
+            command: command.to_owned(), registration: s.pages[i].registration.clone(), witness: s.pages[i].witness()
+            deadline: cx.now + left
+        }
+        s.flight = .Some(Flight { id: id.clone(), session: subject.clone(), run: .Some(move run) })
+        fx.after(left.to_i64(), .Expired { id })
+        return s.drive(cx, mut fx)
     }
     let opening = action == "open"
     if !opening && action != "navigate" && action != "back" && action != "forward" && action != "reload" {
@@ -171,14 +239,16 @@ pub fn State.heard(mut s: State, cx: cn.app.Cx, p: cn.app.Project, hold: str, re
     // No address: the preview button's opening, which leaves an existing document alone.
     let reveal = opening && cn.client.str_at(command, "url") is .None
     if s.flight.is_some() || (!reveal && busy) || (!opening && !witnessed) { return s.refuse(id, BUSY, mut fx) }
-    s.flight = .Some(Flight { id: id.clone(), session: session.clone() })
+    s.flight = .Some(Flight { id: id.clone(), session: subject.clone() })
+    // Diagnostics of the page left are not this opening's, even for a change of fragment only.
+    if opening && !reveal && s.has_view("page:$subject") { s.commands.push(("page:$subject", .Forget)) }
     fx.after(left.to_i64(), .Expired { id: id.clone() })
     if action == "back" || action == "forward" || action == "reload" {
         let .Some(i) = current else { return s.fail_flight(CHANGED, mut fx) }
-        let native = s.has_view("page:$session")
+        let native = s.has_view("page:$subject")
         if action == "back" && !s.pages[i].can_back(native) { return s.fail_flight("No previous page in browser history", mut fx) }
         if action == "forward" && !s.pages[i].can_forward(native) { return s.fail_flight("No next page in browser history", mut fx) }
-        if action == "reload" { s.send_view(session, .Reload) } else { s.step_page(i, p, action == "forward", mut fx) }
+        if action == "reload" { s.send_view(subject, .Reload) } else { s.step_page(i, p, action == "forward", mut fx) }
         return
     }
     let url: Option<str> = if cn.client.str_at(command, "url") is .Some(u) && is_allowed_url(u) { normalize_url(u) } else { .None }
@@ -188,7 +258,18 @@ pub fn State.heard(mut s: State, cx: cn.app.Cx, p: cn.app.Project, hold: str, re
         s.pages[i].revision += 1
         return s.land_flight(s.document(i), mut fx)
     }
-    s.open(p, session, url, reveal, mut fx)
+    if !child { return s.open(p, session, url, reveal, mut fx) }
+    if url is .Some(address) {
+        s.pages[current ?? return].view_loading = true
+        s.send_view(subject, .Navigate { url: address.clone() })
+    }
+}
+
+/// Whether the agent may list the child window at `i`.
+priv fn State.listed(s: State, i: u64) -> bool {
+    let p: view Page = s.pages[i]
+    if !p.open || p.registration.is_empty() || !s.has_view("page:${p.session}") { return false }
+    p.target.is_empty() || p.target == "about:blank" || is_allowed_url(p.target)
 }
 
 priv fn allows(params: std.json.Value, workspace: str) -> bool {
@@ -197,7 +278,7 @@ priv fn allows(params: std.json.Value, workspace: str) -> bool {
     false
 }
 
-priv fn State.fail_flight(mut s: State, why: str, mut fx: cn.app.Fx<Msg, Job>) {
+fn State.fail_flight(mut s: State, why: str, mut fx: cn.app.Fx<Msg, Job>) {
     if std.mem.replace(mut s.flight, .None) is .Some(f) { s.refuse(f.id, why, mut fx) }
 }
 
@@ -208,7 +289,7 @@ priv fn State.land_flight(mut s: State, move result: std.json.Value, mut fx: cn.
 /// The page finished loading: what waited for it is answered.
 pub fn State.loaded(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(f) = s.flight else { return }
-    if f.screenshot || f.session != s.pages[i].session { return }
+    if f.run.is_some() || f.session != s.pages[i].session { return }
     if s.pages[i].success && is_allowed_url(s.pages[i].target) { s.land_flight(s.document(i), mut fx) }
     else { s.fail_flight(INCOMPLETE, mut fx) }
 }
@@ -218,24 +299,211 @@ pub fn State.unavailable(mut s: State, session: str, mut fx: cn.app.Fx<Msg, Job>
     if s.flight is .Some(f) && f.session == session { s.fail_flight(UNAVAILABLE, mut fx) }
 }
 
-pub fn State.shot(mut s: State, id: str, result: Result<str, str>, mut fx: cn.app.Fx<Msg, Job>) {
+/// Runs the action as far as its answers go: answers what the application knows, asks the view the rest.
+priv fn State.drive(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    loop {
+        let .Some(f) = s.flight else { return }
+        let .Some(run) = f.run else { return }
+        let flight = f.clone()
+        let r = run.clone()
+        let .Some(i) = s.page_at(flight.session) else { return s.end_run(.Err(CHANGED), mut fx) }
+        let host = Host {
+            url: s.pages[i].target.clone(), cdp: std.os.target() is .Windows, macos: std.os.target() is .MacOs
+            deadline: r.deadline
+        }
+        let outcome = perform(r.command, host, mut r.log)
+        let ask: Ask = match move outcome {
+            .Need { ask } => ask.clone()
+            .Done { result } => return s.end_run(result.clone(), mut fx)
+        }
+        s.requests += 1
+        r.ticket = s.requests
+        r.asked = .Some(ask.clone())
+        let now = cx.now
+        let answer: Option<Result<std.json.Value, str>> = match ask {
+            .Clock => .Some(.Ok(std.json.Value.from_u64(now)))
+            .Check => .Some(if s.holds(i, r, false) { .Ok(.Str { value: s.pages[i].target.clone() }) } else { .Err(CHANGED) })
+            .Node { reference } => .Some(if !s.holds(i, r, false) { .Err(CHANGED) }
+                else if s.pages[i].refs.resolve(reference) is .Some(node) { .Ok(std.json.Value.from_u64(node)) }
+                else { .Err("Unknown or stale ref in this preview") })
+            .Tree => s.send_step(i, r, .Tree, mut fx)
+            .Op { op } => s.send_step(i, r, op.clone(), mut fx)
+            .Events { after } => {
+                if s.holds(i, r, false) { s.commands.push(("page:${flight.session}", .Events { ticket: r.ticket, after })); .None }
+                else { .Some(.Err(CHANGED)) }
+            }
+            .Files { files, .. } => {
+                if s.pages[i].uploads.len() >= MAX_UPLOADS { .Some(.Err("This preview has reached its temporary upload limit. Close and reopen the preview to upload more files.")) }
+                else { fx.run(.Stage { ticket: r.ticket, files: files.clone() }); .None }
+            }
+            .Sleep { ms } => { fx.after(ms.to_i64(), .Slept { ticket: r.ticket }); .None }
+        }
+        let waits = answer is .None
+        if answer is .Some(a) { r.log.push(a.clone()) }
+        flight.run = .Some(move r)
+        s.flight = .Some(move flight)
+        if waits { return }
+    }
+}
+
+/// Whether the view still shows what the action started on; `changed` allows a new document, to clean up.
+priv fn State.holds(s: State, i: u64, r: Run, changed: bool) -> bool {
+    let p: view Page = s.pages[i]
+    if !p.open || p.registration != r.registration || !s.has_view("page:${p.session}") { return false }
+    changed || (!p.view_loading && p.witness() == r.witness)
+}
+
+/// Hands one operation to the view; answers at once what it may not do.
+priv fn State.send_step(mut s: State, i: u64, r: Run, move op: cn.webview.PageOp, mut fx: cn.app.Fx<Msg, Job>) -> Option<Result<std.json.Value, str>> {
+    let cleanup = op is .ReleaseHandles || (op is .SetFileChooserIntercept { enabled } && !enabled)
+    if !s.holds(i, r, cleanup) { return .Some(.Err(CHANGED)) }
+    if s.pages[i].restricted && op is .Evaluate { .. } { return .Some(.Err("JavaScript evaluation is not supported in proxied previews")) }
+    let session = s.pages[i].session.clone()
+    let document = s.pages[i].read_token.clone()
+    s.commands.push(("page:$session", .Page { ticket: r.ticket, op, document }))
+    .None
+}
+
+/// The answer to the step `ticket` named, if the action still waits for it.
+priv fn State.give(mut s: State, cx: cn.app.Cx, ticket: u64, move answer: Result<std.json.Value, str>, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(f) = s.flight else { return }
-    if f.id != id { return }
-    let data: Option<str> = if result is .Ok(raw) && (try std.json.Value.parse(raw)) is .Ok(v) && cn.client.str_at(v, "data") is .Some(d) && !d.is_empty() && d.len() <= 16 * 1024 * 1024 { .Some(d.to_owned()) } else { .None }
-    let .Some(data) = data else { return s.fail_flight("Browser screenshot is unavailable or too large", mut fx) }
-    let image = std.json.object()
-    image.push("mime", .Str { value: "image/png" })
-    image.push("data", .Str { value: data.clone() })
-    let out = std.json.object()
-    out.push("image", image.finish())
-    out.push("url", .Str { value: if s.page_at(f.session) is .Some(i) { s.pages[i].target.clone() } else { "" } })
-    s.land_flight(out.finish(), mut fx)
+    let .Some(run) = f.run else { return }
+    if run.ticket != ticket || run.asked is .None { return }
+    let flight = f.clone()
+    let r = run.clone()
+    r.asked = .None
+    r.log.push(move answer)
+    flight.run = .Some(move r)
+    s.flight = .Some(move flight)
+    s.drive(cx, mut fx)
+}
+
+pub fn State.slept(mut s: State, cx: cn.app.Cx, ticket: u64, mut fx: cn.app.Fx<Msg, Job>) { s.give(cx, ticket, .Ok(.Null), mut fx) }
+
+pub fn State.staged(mut s: State, cx: cn.app.Cx, ticket: u64, result: Result<Staged, str>, mut fx: cn.app.Fx<Msg, Job>) {
+    let waiting = s.flight is .Some(f) && f.run is .Some(r) && r.ticket == ticket && r.asked is .Some(.Files { .. })
+    match result {
+        .Ok(files) => {
+            if !waiting { return fx.run(.Unstage { dirs: [files.dir.clone()] }) }
+            let .Some(f) = s.flight else { return }
+            let flight = f.clone()
+            let .Some(run) = flight.run else { return }
+            let r = run.clone()
+            let .Some(i) = s.page_at(flight.session) else { return }
+            let .Some(.Files { node, .. }) = r.asked else { return }
+            // Only a dispatched batch backs the input's files.
+            let answer = s.send_step(i, r, .SetFileInputFiles { node, files: files.paths.clone() }, mut fx)
+            if answer is .Some(a) {
+                fx.run(.Unstage { dirs: [files.dir.clone()] })
+                s.give(cx, ticket, a.clone(), mut fx)
+            } else {
+                s.pages[i].uploads.push(files.dir.clone())
+            }
+        }
+        .Err(why) => s.give(cx, ticket, .Err(why.clone()), mut fx)
+    }
+}
+
+/// The view's answer to a step, made into what the engine reads.
+pub fn State.stepped(mut s: State, cx: cn.app.Cx, ticket: u64, result: Result<str, str>, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(f) = s.flight else { return }
+    let .Some(run) = f.run else { return }
+    if run.ticket != ticket || run.asked is .None { return }
+    let asked = run.asked.clone()
+    let command = run.command.clone()
+    let session = f.session.clone()
+    let .Some(i) = s.page_at(session) else { return }
+    let .Ok(raw) = result else {
+        let .Err(why) = result else { return }
+        return s.give(cx, ticket, .Err(if asked is .Some(.Tree) { "Browser preview snapshot is unavailable" } else { why.clone() }), mut fx)
+    }
+    // A relayed page's output names the site, not the relay.
+    let text = if s.pages[i].restricted && s.pages[i].grant.site is .Some(site) { site.text(raw) } else { raw.clone() }
+    let answer: Result<std.json.Value, str> = match asked {
+        .Some(.Tree) => s.read_tree(i, text, command)
+        .Some(.Events { .. }) => (try std.json.Value.parse(text)).ok().ok_or("Browser diagnostics are unavailable")
+        _ => s.read_reply(i, text, asked)
+    }
+    s.give(cx, ticket, move answer, mut fx)
+}
+
+priv fn State.read_tree(mut s: State, i: u64, text: str, command: std.json.Value) -> Result<std.json.Value, str> {
+    if text.len() > TREE_BYTES { return .Err("The native preview accessibility tree is too large") }
+    let .Ok(tree) = try std.json.Value.parse(text) else { return .Err("The native preview accessibility tree is unavailable") }
+    let cdp = std.os.target() is .Windows
+    if !cdp {
+        let token = cn.client.str_at(tree, "document") ?? ""
+        if token.is_empty() || token.len() > 128 { return .Err("The native preview accessibility tree is unavailable") }
+        let previous = std.mem.replace(mut s.pages[i].read_token, token.to_owned())
+        if !previous.is_empty() && previous != token {
+            s.pages[i].revision += 1
+            s.pages[i].refs.clear()
+            return .Err("The browser document changed; take a new snapshot")
+        }
+        if previous.is_empty() && command.get_view("ref") is .Some(r) && r.is_str() { return .Err("Unknown or stale ref in this preview") }
+    }
+    let url = s.pages[i].target.clone()
+    render_snapshot(tree, command, url, cdp, mut s.pages[i].refs)
+}
+
+/// An operation's reply. WebKit's reader answers `{"document": token, "result": ...}`.
+priv fn State.read_reply(mut s: State, i: u64, text: str, asked: Option<Ask>) -> Result<std.json.Value, str> {
+    let .Ok(reply) = try std.json.Value.parse(text) else { return .Err("Invalid browser page response") }
+    if std.os.target() is .Windows { return .Ok(move reply) }
+    let token = cn.client.str_at(reply, "document") ?? ""
+    if token.is_empty() || token.len() > 128 { return .Err(CHANGED) }
+    let previous = std.mem.replace(mut s.pages[i].read_token, token.to_owned())
+    let result: std.json.Value = if reply.get_view("result") is .Some(r) { r.to_owned() } else { .Null }
+    if !previous.is_empty() && previous != token {
+        s.pages[i].revision += 1
+        s.pages[i].refs.clear()
+        // Replacing the document root retires the token without a navigation: the press arrived.
+        if asked is .Some(.Op { op }) && op is .Pointer { event } && event.kind == "mousePressed" { return .Ok(.Null) }
+        return .Err("Browser page document changed; inspect again")
+    }
+    if result.get_view("refused") is .Some(x) && x.as_bool() == .Some(true) { return .Err("Browser page document changed; inspect again") }
+    if cn.client.str_at(result, "error.code") == .Some("unsupported") { return .Err("This browser action is not supported in WebKit previews") }
+    .Ok(move result)
+}
+
+/// A window closed itself under an action: what the action still asks is refused, and input already
+/// delivered counts as done.
+fn State.cut_short(mut s: State, session: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(f) = s.flight else { return }
+    let .Some(run) = f.run else { return }
+    if f.session != session { return }
+    let r = run.clone()
+    let url: str = if s.page_at(session) is .Some(i) { s.pages[i].target.clone() } else { "" }
+    for _ in 0..32 {
+        r.log.push(.Err(CHANGED))
+        let host = Host { url: url.clone(), cdp: std.os.target() is .Windows, macos: std.os.target() is .MacOs, deadline: r.deadline }
+        if move perform(r.command, host, mut r.log) is .Done { result } { return s.end_run(result.clone(), mut fx) }
+    }
+}
+
+/// The action is over: the agent gets its result, and a hidden page may rest.
+priv fn State.end_run(mut s: State, move result: Result<std.json.Value, str>, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(f) = std.mem.replace(mut s.flight, .None) else { return }
+    s.reply(f.id, move result, mut fx)
+    let key = "page:${f.session}"
+    if s.has_view(key) {
+        let input = f.run is .Some(r) && r.log.len() > 0
+        s.commands.push((key.clone(), .Rest { settle: if input { SETTLE_MS } else { 0 } }))
+        fx.after((SETTLE_MS + 50).to_i64(), .Tick)
+    }
 }
 
 pub fn State.expired(mut s: State, id: str, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.flight is .Some(f) && f.id == id {
-        s.fail_flight("Browser preview request expired. An input may have taken effect; inspect before retrying.", mut fx)
+    let .Some(f) = s.flight else { return }
+    if f.id != id { return }
+    let key = "page:${f.session}"
+    if f.run.is_none() { return s.fail_flight(EXPIRED, mut fx) }
+    // What the action held in the page is let go; its file picker guard too.
+    if s.has_view(key) {
+        s.commands.push((key.clone(), .Page { ticket: 0, op: .ReleaseHandles, document: "" }))
+        s.commands.push((key.clone(), .Page { ticket: 0, op: .SetFileChooserIntercept { enabled: false }, document: "" }))
     }
+    s.end_run(.Err(EXPIRED), mut fx)
 }
 
 /// The requests of the bridge, on a thread of its own: a poll lasts until the server has something.

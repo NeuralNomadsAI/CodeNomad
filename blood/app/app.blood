@@ -126,8 +126,8 @@ pub enum Msg {
     Split { win: u64, side: Side, e: cn.theme.SplitEvent }
     ResetPanel { win: u64, side: Side }
     Customize { win: u64 }
-    ShowPanelTab { area: Area, on: bool }
-    MovePanelTab { area: Area, down: bool }
+    ShowPanelTab { id: str, on: bool }
+    MovePanelTab { win: u64, id: str, down: bool }
     ResetPanelTabs
     /// The window grew and shows its right panel again.
     PanelsMoved { win: u64 }
@@ -291,11 +291,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Split { win, side, e } => if a.win_at(win) is .Some(w) { a.wins[w].panels.drag(side, e); a.keep_widths(w) }
         .ResetPanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.reset(side); a.keep_widths(w) }
         .Customize { win } => if a.win_at(win) is .Some(w) { a.wins[w].customizing = !a.wins[w].customizing }
-        .ShowPanelTab { area, on } => {
-            a.right_tabs.show(area, on)
-            for i in 0..a.wins.len() { if !on && a.wins[i].panel == area && !a.right_tabs.shows(area) { a.wins[i].panel = .Status } }
-        }
-        .MovePanelTab { area, down } => a.right_tabs.shift(panel_areas(), area, down)
+        .ShowPanelTab { id, on } => a.show_panel_tab(id, on)
+        .MovePanelTab { win, id, down } => a.move_panel_tab(win, id, down)
         .ResetPanelTabs => a.right_tabs.reset()
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
             a.wins[w].customizing = false
@@ -327,7 +324,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.wins[w].panel_strip.apply(e, mut cmds)
             let all = a.shown_panels()
             if e is .Pick { at, .. } && at < all.len() { cmds.send(.Panel { win, area: all[at] }) }
-            if e is .Move { from, to } && from < all.len() && to < all.len() { a.right_tabs.put(panel_areas(), all[from], all[to]) }
+            if e is .Move { from, to } && from < all.len() && to < all.len() { a.drag_panel_tab(all[from], all[to]) }
         }
         .Caption { win, ask } => a.caption = .Some((win, ask))
         .LayoutMoved => cmds.after(std.time.millis(LAYOUT_MS), .LayoutDue { noted: a.noted.clone() })

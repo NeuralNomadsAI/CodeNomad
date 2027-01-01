@@ -1,0 +1,139 @@
+namespace cn.app.preview.tests
+
+priv fn json(text: str) -> std.json.Value { (try std.json.Value.parse(text)).ok() ?? .Null }
+
+/// What one question is called in a test's trace.
+priv fn label(ask: cn.app.preview.Ask) -> str {
+    match ask {
+        .Op { op } => match op {
+            .Call { function, .. } => function.clone()
+            .Pointer { event } => event.kind.clone()
+            .Keyboard { event } => "${event.kind} ${event.key}"
+            .Resolve { node } => "resolve $node"
+            .SetFileChooserIntercept { enabled } => "chooser $enabled"
+            .HitTest { .. } => "hit"
+            .Geometry { .. } => "geometry"
+            .Viewport => "viewport"
+            .ReleaseHandles => "release"
+            .InsertText { text, .. } => "insert $text"
+            _ => "op"
+        }
+        .Node { reference } => "node $reference"
+        .Check => "check"
+        .Clock => "clock"
+        .Sleep { .. } => "sleep"
+        _ => "other"
+    }
+}
+
+/// A page with one visible element; `hit` is the node under the pointer.
+fn page(ask: cn.app.preview.Ask, hit: u64) -> Result<std.json.Value, str> {
+    match ask {
+        .Node { reference } => if reference == "e1" { .Ok(json("10")) } else { .Err("Unknown or stale ref in this preview") }
+        .Check => .Ok(.Str { value: "https://example.test/" })
+        .Op { op } => .Ok(match op {
+            .Resolve { node } => json("{\"handle\":\"h$node\"}")
+            .Call { function, .. } => if function == "receives" { json("{\"value\":\"button B\"}") }
+                else if function == "field" { json("{\"handle\":\"f\"}") }
+                else if function == "prepare" { json("{\"value\":\"insert\"}") }
+                else if function == "read-value" { json("{\"value\":\"Ada\"}") }
+                else { json("{\"value\":null}") }
+            .Geometry { .. } => json("{\"quads\":[[10,10,30,10,30,30,10,30]]}")
+            .Viewport => json("{\"width\":100,\"height\":100}")
+            .HitTest { .. } => json("{\"node\":$hit}")
+            _ => json("{}")
+        })
+        _ => .Ok(.Null)
+    }
+}
+
+/// Runs `command` to its end; `stop_at` makes the first question so named fail as a moved page does.
+priv fn run(command: str, hit: u64, stop_at: str, mut seen: Vec<str>) -> Result<str, str> {
+    let log: Vec<Result<std.json.Value, str>> = []
+    let now: u64 = 1000
+    for _ in 0..400 {
+        let host = cn.app.preview.Host { url: "https://example.test/", cdp: true, macos: false, deadline: 60000 }
+        match cn.app.preview.perform(json(command), host, mut log) {
+            .Done { result } => return match result { .Ok(v) => .Ok(v.encode()), .Err(why) => .Err(why.clone()) }
+            .Need { ask } => {
+                let name = label(ask)
+                let failing = !stop_at.is_empty() && name == stop_at && !seen.contains(stop_at)
+                seen.push(name)
+                if ask is .Sleep { .. } { now += 200 }
+                let answer: Result<std.json.Value, str> = if failing { .Err("Browser preview target changed") }
+                    else if ask is .Clock { .Ok(std.json.Value.from_u64(now)) }
+                    else { page(ask, hit) }
+                log.push(move answer)
+            }
+        }
+    }
+    .Err("the action never ended")
+}
+
+test "a click presses only a target that would receive it" {
+    let seen: Vec<str> = []
+    assert run("{\"action\":\"click\",\"ref\":\"e1\"}", 10, "", mut seen) == .Ok("{\"url\":\"https://example.test/\"}")
+    assert seen.contains("mousePressed") && seen.contains("mouseReleased") && seen.contains("chooser false") && seen.contains("release")
+
+    let covered: Vec<str> = []
+    assert run("{\"action\":\"click\",\"ref\":\"e1\"}", 20, "", mut covered)
+        == .Err("e1 is covered by button B; close or move it first, then inspect again")
+    assert !covered.contains("mousePressed") && covered.contains("release")
+
+    let stale: Vec<str> = []
+    assert run("{\"action\":\"click\",\"ref\":\"e9\"}", 10, "", mut stale) == .Err("Unknown or stale ref in this preview")
+}
+
+test "a press that moved the page on succeeded; one refused before it did not" {
+    let seen: Vec<str> = []
+    assert run("{\"action\":\"click\",\"ref\":\"e1\"}", 10, "mouseReleased", mut seen)
+        == .Ok("{\"url\":\"https://example.test/\",\"pageChanged\":true}")
+    // Nothing is released into the replacing page.
+    assert seen.find_index { s => s == "mouseReleased" } == seen.find_index { s => s == "release" }.map({ move i => i - 1 })
+
+    let early: Vec<str> = []
+    assert run("{\"action\":\"click\",\"ref\":\"e1\"}", 10, "geometry", mut early) == .Err("Browser preview target changed")
+}
+
+test "typing and keys go through fixed operations" {
+    let seen: Vec<str> = []
+    assert run("{\"action\":\"type\",\"ref\":\"e1\",\"text\":\"Ada\"}", 10, "", mut seen)
+        == .Ok("{\"url\":\"https://example.test/\",\"value\":\"Ada\"}")
+    assert seen.contains("insert Ada")
+
+    let keys: Vec<str> = []
+    assert run("{\"action\":\"press\",\"key\":\"Shift+Tab\"}", 10, "", mut keys) == .Ok("{\"url\":\"https://example.test/\"}")
+    assert keys.contains("rawKeyDown Shift") && keys.contains("rawKeyDown Tab") && keys.contains("keyUp Shift")
+}
+
+test "a wait that finds nothing gives up at its time" {
+    let seen: Vec<str> = []
+    assert run("{\"action\":\"wait\",\"text\":\"Done\",\"timeout\":600}", 10, "", mut seen)
+        == .Err("\"Done\" did not appear within 600 ms")
+    assert [s.clone() for s in seen if s == "sleep"].len() == 3
+}
+
+test "a chord types the shifted symbol of its physical key" {
+    let .Ok(events) = cn.app.preview.key_chord("Shift+1", false) else { assert false; return }
+    assert events.len() == 4 && events[1].code == "Digit1" && events[1].key == "!" && events[1].text == .Some("!")
+    let .Ok(shortcut) = cn.app.preview.key_chord("Mod+K", false) else { assert false; return }
+    assert shortcut[0].key == "Control" && shortcut[1].text == .None && shortcut[1].modifiers == 2
+    assert cn.app.preview.key_chord("Hyper+K", false) is .Err(_)
+}
+
+test "a snapshot shows labels and states, and narrows to a reference" {
+    let tree = json("{\"nodes\":[{\"nodeId\":\"1\",\"role\":{\"value\":\"RootWebArea\"},\"childIds\":[\"2\",\"3\"]},{\"nodeId\":\"2\",\"backendDOMNodeId\":41,\"role\":{\"value\":\"checkbox\"},\"name\":{\"value\":\"Agree\"},\"properties\":[{\"name\":\"checked\",\"value\":{\"value\":\"false\"}},{\"name\":\"disabled\",\"value\":{\"value\":true}}]},{\"nodeId\":\"3\",\"backendDOMNodeId\":42,\"role\":{\"value\":\"textbox\"},\"name\":{\"value\":\"Name\"},\"value\":{\"value\":\"unpublished\"}}]}")
+    let refs = cn.app.preview.Refs {}
+    let .Ok(all) = cn.app.preview.render_snapshot(tree, json("{}"), "https://example.test/", true, mut refs) else { assert false; return }
+    let text = cn.client.str_at(all, "snapshot") ?? ""
+    assert text.contains("- checkbox \"Agree\" [e1] unchecked disabled") && !text.contains("unpublished")
+    let .Ok(one) = cn.app.preview.render_snapshot(tree, json("{\"ref\":\"@e2\"}"), "https://example.test/", true, mut refs) else { assert false; return }
+    assert cn.client.str_at(one, "snapshot") == .Some("- textbox \"Name\" [e2]")
+}
+
+test "an upload keeps to names Windows can hold" {
+    assert cn.app.preview.windows_filename("CV Révisé.pdf")
+    for name in ["", "..", "a/b", "a\\b", "f.pdf:stream", "NUL.pdf", "lpt².txt", "cv.pdf."] {
+        assert !cn.app.preview.windows_filename(name)
+    }
+}

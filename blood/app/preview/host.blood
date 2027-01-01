@@ -7,7 +7,17 @@ pub enum Command {
     Back
     Forward
     Reload
-    Screenshot { request: str }
+    /// One step of an agent's action; `document` is the one WebKit must still have.
+    Page { ticket: u64, op: cn.webview.PageOp, document: str }
+    Events { ticket: u64, after: u64 }
+    /// Forgets the diagnostics.
+    Forget
+    /// The action ended: a hidden page need not be drawn after `settle` milliseconds.
+    Rest { settle: u64 }
+    /// Opens a child window of this page for an agent: its view is held as `key`.
+    Popup { url: str, focus: bool, key: str }
+    /// Brings a child window forward.
+    Focus
 }
 
 pub struct Wish {
@@ -29,6 +39,20 @@ pub struct Wish {
     pub visible: bool
 }
 
+/// Whether something of the window lies over the conversation: the native view would still take its
+/// mouse, so the page is hidden.
+pub fn covered(w: cn.app.Win) -> bool { !w.popups.is_empty() || w.palette.is_some() || w.panels.over.is_some() }
+
+/// Whether the page is drawn now, so that the application paints nothing behind its place.
+pub fn State.shows(s: State, session: str, floating: bool, covered: bool) -> bool {
+    if covered { return false }
+    if !floating && s.sidecar is .Some(car) { return s.has_view("sidecar:${car.car.id}") }
+    let shown: str = if floating { s.floating.clone() ?? "" } else { session.clone() }
+    let .Some(i) = s.page_at(shown) else { return false }
+    let p: view Page = s.pages[i]
+    p.open && (floating || p.shown) && p.error.is_empty() && !p.loading && p.can_load() && s.has_view("page:$shown")
+}
+
 /// The window of a tab's floating preview.
 pub fn float_window(tab: u64) -> u64 { 4_294_967_296 + tab }
 
@@ -47,8 +71,7 @@ pub fn wish(a: cn.app.App, win: u64, scene: ui.Scene<cn.app.Msg>) -> Option<Wish
     let i = a.tab_at(tab)?
     let s: view State = a.tabs[i].preview
     let room = scene.rect_of(viewport_id(floating))
-    // A popup of the window would be drawn under the view.
-    let covered = a.win_at(win) is .Some(w) && !a.wins[w].popups.is_empty()
+    let covered = a.win_at(win) is .Some(w) && covered(a.wins[w])
     let session = a.tabs[i].project.session ?? ""
     s.wish(tab, session, floating, room, covered)
 }
