@@ -38,6 +38,45 @@ static HWND window(const uint8_t *title, size_t len) {
     return f.found;
 }
 
+// The digit keys (bit n-1 for key n) which type AZERTY's character unshifted in `layout`.
+static uint32_t digit_row(HKL layout) {
+    static const wchar_t row[] = L"&\u00e9\"'(-\u00e8_\u00e7";
+    uint32_t keys = 0;
+    // VkKeyScanExW gives the key in the low byte and the modifiers above, so a bare digit is unshifted.
+    for (int i = 0; i < 9; i++)
+        if (VkKeyScanExW(row[i], layout) == '1' + i) keys |= 1u << i;
+    return keys;
+}
+
+static BOOL CALLBACK own_thread(HWND w, LPARAM p) {
+    DWORD pid = 0, thread = GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    *(DWORD *)p = thread;
+    return FALSE;
+}
+
+// A layout belongs to a thread: the window's, whoever asks.
+uint32_t cnh_window_digit_row(void) {
+    DWORD thread = 0;
+    EnumWindows(own_thread, (LPARAM)&thread);
+    return thread ? digit_row(GetKeyboardLayout(thread)) : 0;
+}
+
+// The same for the layout named `id`, such as 0000040C, loaded without making it the current one.
+uint32_t cnh_layout_digit_row(const uint8_t *id, size_t len) {
+    wchar_t name[16];
+    HKL held[64];
+    int n = GetKeyboardLayoutList(64, held);
+    if (!wide(id, len, name, 16)) return 0;
+    HKL layout = LoadKeyboardLayoutW(name, KLF_NOTELLSHELL);
+    if (!layout) return 0;
+    uint32_t keys = digit_row(layout);
+    for (int i = 0; i < n; i++)
+        if (held[i] == layout) return keys;
+    UnloadKeyboardLayout(layout);
+    return keys;
+}
+
 bool cnh_window_raise(const uint8_t *title, size_t len) {
     HWND w = window(title, len);
     if (!w) return false;

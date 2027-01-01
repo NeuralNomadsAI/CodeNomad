@@ -268,6 +268,17 @@ test "a Question that just appeared ignores submit keys; a click, or a key later
     assert sent(r) == ["answer {\"q0\":\"safe\"}"]
 }
 
+test "AZERTY's characters pick an answer only where the layout types digits with them" {
+    for (row, sends) in [(0u32, 0u64), (0x1FF, 1)] {
+        let r = open("", QUESTION)
+        r.send(.Layout { digit_row: row })
+        tell(mut r, .Armed { serial: r.tab().agent.serial })
+        // The second answer's key: é in AZERTY.
+        r.key(.Char { ch: 'é' }, ui.Mods {})
+        assert sent(r).len() == sends
+    }
+}
+
 test "a key never sends a Question left blank; the button does" {
     let r = open("", QUESTION)
     tell(mut r, .Armed { serial: r.tab().agent.serial })

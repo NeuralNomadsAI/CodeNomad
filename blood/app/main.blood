@@ -97,16 +97,23 @@ priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
     }
 }
 
-/// Says how the desktop looks, then again each time that changes.
-priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, std.sys.Clock } {
+/// Says how the desktop looks and what the keyboard layout types, then again each time that changes.
+priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, cn.host.window.WindowSys, std.sys.Clock } {
     let said: Option<cn.host.look.Look> = .None
+    let typed = 0u32
     while !bus.closed() {
         let look = cn.host.look.read()
         if said != .Some(look) {
             said = .Some(look)
             bus.say(.Look { look })
         }
-        std.sys.Clock.sleep(std.time.millis(500))
+        let digit_row = cn.host.window.digit_row()
+        if typed != digit_row {
+            typed = digit_row
+            bus.say(.Layout { digit_row })
+        }
+        // Short enough that no key follows a change of layout before it is read.
+        std.sys.Clock.sleep(std.time.millis(100))
     }
 }
 

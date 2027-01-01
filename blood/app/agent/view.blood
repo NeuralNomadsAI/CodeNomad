@@ -76,15 +76,17 @@ priv const SHIFT_A: [u32; 2] = ['A', 'a']
 /// What AZERTY's unshifted digit keys type.
 priv const AZERTY: [u32; 9] = ['&', 'é', '"', '\'', '(', '-', 'è', '_', 'ç']
 
-/// The keys which choose the `n`th answer: the digit, the digit with Shift, and AZERTY's character,
-/// since `ui` names no physical key.
-priv fn digit_keys(n: u64) -> [(u32, ui.Mods); 3] {
+/// The keys which choose the `n`th answer: the digit, the digit with Shift, and AZERTY's character
+/// where `row` says that digit key types it, since `ui` names no physical key.
+priv fn digit_keys(n: u64, row: u32) -> Vec<(u32, ui.Mods)> {
     let digit = '0' + n.to_u32()
-    [(digit, ui.Mods {}), (digit, ui.Mods { shift: true }), (AZERTY[n - 1], ui.Mods {})]
+    let keys: Vec<(u32, ui.Mods)> = [(digit, ui.Mods {}), (digit, ui.Mods { shift: true })]
+    if row & (1u32 << (n - 1).to_u32()) != 0 { keys.push((AZERTY[n - 1], ui.Mods {})) }
+    keys
 }
 
 /// The dock's window-wide keys. `content` is the node the fields are under.
-priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) {
+priv fn shortcuts(s: State, content: ui.Id, requests: u64, row: u32, mut v: ui.View<Msg>) {
     let serial = s.serial
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
@@ -111,15 +113,15 @@ priv fn shortcuts(s: State, content: ui.Id, requests: u64, mut v: ui.View<Msg>) 
         v.key(.Enter, cmd, .Pressed { serial, key: "send", act: .Submit })
         // With several questions a digit answers the card which has the keyboard.
         if is_question(s.forms[i]) && s.forms[i].fields.len() == 1 {
-            for n in 1..10 { for (ch, mods) in digit_keys(n) { v.key(.Char { ch }, mods, .Digit { serial, content, at: 0, n: n }) } }
+            for n in 1..10 { for (ch, mods) in digit_keys(n, row) { v.key(.Char { ch }, mods, .Digit { serial, content, at: 0, n: n }) } }
         }
     }
 }
 
 /// The keys of a Question's choice card, the control just declared.
-priv fn card_keys(s: State, content: ui.Id, at: u64, key: str, value: str, mut v: ui.View<Msg>) {
+priv fn card_keys(s: State, content: ui.Id, at: u64, key: str, value: str, row: u32, mut v: ui.View<Msg>) {
     let serial = s.serial
-    for n in 1..10 { for (ch, mods) in digit_keys(n) { v.on_key(.Char { ch }, mods, .Digit { serial, content, at, n: n }) } }
+    for n in 1..10 { for (ch, mods) in digit_keys(n, row) { v.on_key(.Char { ch }, mods, .Digit { serial, content, at, n: n }) } }
     let field = key.clone()
     let picked = value.clone()
     // `on_input` and not `on_key`, which does not tell a held Enter apart.
@@ -141,7 +143,7 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let keys = s.keys()
     if keys.is_empty() || s.selected.is_empty() { return }
     let look = looks(cx, mut v)
-    shortcuts(s, v.scope_id().child("req").index(s.serial).child("body").child("content"), keys.len(), mut v)
+    shortcuts(s, v.scope_id().child("req").index(s.serial).child("body").child("content"), keys.len(), cx.digit_row, mut v)
     let c = cx.theme.c
     let panel = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.all(8.0) })
     v.col_at("req", s.serial, ui.Box { gap: 8.0, style: panel }) { mut v =>
@@ -329,7 +331,7 @@ priv fn one(s: State, cx: cn.app.Cx, look: Looks, f: cn.client.agent_api.Form, c
                 let line = if offered[n].hint.is_empty() { "${n + 1}. $name" } else { "${n + 1}. $name - ${offered[n].hint}" }
                 v.col_at("option", n, ui.Box {}) { mut v =>
                     control(s, cx, mut v, "pick", line, if picked { look.chosen } else { look.option }, .Some(.Choose { serial, field: key.clone(), value: value.clone() }))
-                    if is_question(f) { card_keys(s, content, at, key, value, mut v) }
+                    if is_question(f) { card_keys(s, content, at, key, value, cx.digit_row, mut v) }
                 }
             }
             if multiple && custom {

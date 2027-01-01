@@ -93,6 +93,8 @@ pub enum Msg {
     Event { event: Event }
     /// The desktop changed its appearance.
     Look { look: cn.host.look.Look }
+    /// The keyboard layout changed.
+    Layout { digit_row: u32 }
     SelectTab { win: u64, tab: u64 }
     Caption { win: u64, ask: cn.host.window.Command }
     CloseTab { tab: u64 }
@@ -208,6 +210,7 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .In { tab, msg } => route(mut a, tab, move msg, mut cmds)
         .Event { event } => tell(mut a, event, mut cmds)
+        .Layout { digit_row } => a.cx.digit_row = digit_row
         .Look { look } => {
             a.cx.look = look
             restyle(mut a)
