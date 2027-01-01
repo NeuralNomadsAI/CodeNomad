@@ -2,9 +2,9 @@
 namespace cn.app.settings
 
 @derive(Copy, Eq, Show)
-pub enum Page { Appearance, Behavior, Bridges, Voice, Info, OpenCode, Memory, Remote, Servers, SideCars, Notifications, Advanced }
+pub enum Page { Appearance, Behavior, Bridges, Voice, Info, OpenCode, Memory, Remote, Servers, SideCars, Notifications, Advanced, Providers }
 
-pub const PAGES: [Page; 12] = [.Appearance, .Behavior, .Bridges, .Voice, .Info, .OpenCode, .Memory, .Remote, .Servers, .SideCars, .Notifications, .Advanced]
+pub const PAGES: [Page; 13] = [.Appearance, .Behavior, .Bridges, .Voice, .Info, .OpenCode, .Memory, .Remote, .Servers, .SideCars, .Notifications, .Advanced, .Providers]
 
 /// What a section shows, top to bottom. A section with nothing is not listed.
 pub fn Section.pages(s: Section) -> Vec<Page> {
@@ -19,6 +19,7 @@ pub fn Section.pages(s: Section) -> Vec<Page> {
         .Remote => [.Remote]
         .Servers => [.Servers]
         .SideCars => [.SideCars]
+        .Providers => [.Providers]
         _ => []
     }
 }
@@ -38,6 +39,7 @@ pub fn Page.key(p: Page) -> str {
         .Remote => "remote"
         .Servers => "servers"
         .SideCars => "sidecars"
+        .Providers => "providers"
     }
 }
 
@@ -54,6 +56,7 @@ pub struct Pages {
     pub info: cn.app.settings.info.State = cn.app.settings.info.State {}
     pub opencode: cn.app.settings.opencode.State = cn.app.settings.opencode.State {}
     pub memory: cn.app.settings.memory.State = cn.app.settings.memory.State {}
+    pub providers: cn.app.settings.providers.State = cn.app.settings.providers.State {}
 }
 
 pub enum PageMsg {
@@ -69,6 +72,7 @@ pub enum PageMsg {
     Info { msg: cn.app.settings.info.Msg }
     OpenCode { msg: cn.app.settings.opencode.Msg }
     Memory { msg: cn.app.settings.memory.Msg }
+    Providers { msg: cn.app.settings.providers.Msg }
 }
 
 pub enum PageJob {
@@ -84,6 +88,7 @@ pub enum PageJob {
     Info { job: cn.app.settings.info.Job }
     OpenCode { job: cn.app.settings.opencode.Job }
     Memory { job: cn.app.settings.memory.Job }
+    Providers { job: cn.app.settings.providers.Job }
 }
 
 /// Moves what a page asked for into the settings' own list; its popups carry its name.
@@ -113,6 +118,7 @@ pub fn update_page(mut s: State, cx: cn.app.Cx, move msg: PageMsg, mut out: cn.a
         .Info { msg } => { let f = cn.app.Fx.new<cn.app.settings.info.Msg, cn.app.settings.info.Job>(); cn.app.settings.info.update(mut s.pages.info, cx, move msg, mut f); take(mut out, move f, .Info, { move m => .Info { msg: m } }, { move j => .Info { job: j } }) }
         .OpenCode { msg } => { let f = cn.app.Fx.new<cn.app.settings.opencode.Msg, cn.app.settings.opencode.Job>(); cn.app.settings.opencode.update(mut s.pages.opencode, cx, move msg, mut f); take(mut out, move f, .OpenCode, { move m => .OpenCode { msg: m } }, { move j => .OpenCode { job: j } }) }
         .Memory { msg } => { let f = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>(); cn.app.settings.memory.update(mut s.pages.memory, cx, move msg, mut f); take(mut out, move f, .Memory, { move m => .Memory { msg: m } }, { move j => .Memory { job: j } }) }
+        .Providers { msg } => { let f = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>(); cn.app.settings.providers.update(mut s.pages.providers, cx, move msg, mut f); take(mut out, move f, .Providers, { move m => .Providers { msg: m } }, { move j => .Providers { job: j } }) }
     }
 }
 
@@ -130,6 +136,7 @@ pub fn event_page(mut s: State, cx: cn.app.Cx, page: Page, e: cn.app.Event, mut 
         .Info => { let f = cn.app.Fx.new<cn.app.settings.info.Msg, cn.app.settings.info.Job>(); cn.app.settings.info.event(mut s.pages.info, cx, e, mut f); take(mut out, move f, .Info, { move m => .Info { msg: m } }, { move j => .Info { job: j } }) }
         .OpenCode => { let f = cn.app.Fx.new<cn.app.settings.opencode.Msg, cn.app.settings.opencode.Job>(); cn.app.settings.opencode.event(mut s.pages.opencode, cx, e, mut f); take(mut out, move f, .OpenCode, { move m => .OpenCode { msg: m } }, { move j => .OpenCode { job: j } }) }
         .Memory => { let f = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>(); cn.app.settings.memory.event(mut s.pages.memory, cx, e, mut f); take(mut out, move f, .Memory, { move m => .Memory { msg: m } }, { move j => .Memory { job: j } }) }
+        .Providers => { let f = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>(); cn.app.settings.providers.event(mut s.pages.providers, cx, e, mut f); take(mut out, move f, .Providers, { move m => .Providers { msg: m } }, { move j => .Providers { job: j } }) }
     }
 }
 
@@ -145,6 +152,8 @@ pub fn leave_page(mut s: State, cx: cn.app.Cx, page: Page, mut out: cn.app.Fx<Ms
         .Info => ()
         .OpenCode => ()
         .Memory => ()
+        // Cancels a sign-in and forgets a typed key.
+        .Providers => update_page(mut s, cx, .Providers { msg: .Leave }, mut out)
     }
 }
 
@@ -163,6 +172,7 @@ pub fn draw_section(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             .Info => v.scope("info", { (move m: cn.app.settings.info.Msg) -> Msg => .Page { msg: .Info { msg: m } } }) { mut v => cn.app.settings.info.draw(s.pages.info, cx, mut v) }
             .OpenCode => v.scope("opencode", { (move m: cn.app.settings.opencode.Msg) -> Msg => .Page { msg: .OpenCode { msg: m } } }) { mut v => cn.app.settings.opencode.draw(s.pages.opencode, cx, mut v) }
             .Memory => v.scope("memory", { (move m: cn.app.settings.memory.Msg) -> Msg => .Page { msg: .Memory { msg: m } } }) { mut v => cn.app.settings.memory.draw(s.pages.memory, cx, mut v) }
+            .Providers => v.scope("providers", { (move m: cn.app.settings.providers.Msg) -> Msg => .Page { msg: .Providers { msg: m } } }) { mut v => cn.app.settings.providers.draw(s.pages.providers, cx, mut v) }
         }
     }
 }
@@ -186,11 +196,12 @@ pub fn popup_page(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             .Info => v.scope("info", { (move m: cn.app.settings.info.Msg) -> Msg => .Page { msg: .Info { msg: m } } }) { mut v => cn.app.settings.info.popup(s.pages.info, cx, own, mut v) }
             .OpenCode => v.scope("opencode", { (move m: cn.app.settings.opencode.Msg) -> Msg => .Page { msg: .OpenCode { msg: m } } }) { mut v => cn.app.settings.opencode.popup(s.pages.opencode, cx, own, mut v) }
             .Memory => v.scope("memory", { (move m: cn.app.settings.memory.Msg) -> Msg => .Page { msg: .Memory { msg: m } } }) { mut v => cn.app.settings.memory.popup(s.pages.memory, cx, own, mut v) }
+            .Providers => v.scope("providers", { (move m: cn.app.settings.providers.Msg) -> Msg => .Page { msg: .Providers { msg: m } } }) { mut v => cn.app.settings.providers.popup(s.pages.providers, cx, own, mut v) }
         }
     }
 }
 
-pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
+pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     match move job {
         .Appearance { job } => cn.app.settings.appearance.work(move job, b, { move m => tell(.Appearance { msg: m }) })
         .Behavior { job } => cn.app.settings.behavior.work(move job, b, { move m => tell(.Behavior { msg: m }) })
@@ -204,5 +215,6 @@ pub fn work_page(move job: PageJob, b: cn.client.Backend, tell: |move PageMsg| -
         .Info { job } => cn.app.settings.info.work(move job, b, { move m => tell(.Info { msg: m }) })
         .OpenCode { job } => cn.app.settings.opencode.work(move job, b, { move m => tell(.OpenCode { msg: m }) })
         .Memory { job } => cn.app.settings.memory.work(move job, b, { move m => tell(.Memory { msg: m }) })
+        .Providers { job } => cn.app.settings.providers.work(move job, b, { move m => tell(.Providers { msg: m }) })
     }
 }

@@ -2,9 +2,9 @@
 
 ## Pages not drawn yet
 
-- Providers (accounts, sign-in, models, web search, images), Integrations, Missions, Stats: not ported.
-  Providers model visibility is ported as logic only. Providers, Integrations and Stats call the server per
-  workspace, and a Settings page is not told which project is open.
+- Integrations, Missions, Stats: not ported.
+- Providers has sign-in, accounts and model visibility; not its web search, images or voice cards. The sign-in
+  takes the list's place instead of opening a dialog, and the provider picker has no search.
 - Memory shows the global entries only, with Forget: no project scope, editing or tidying.
 - OpenCode has no executable path picker, environment variables or saved-server picker.
 - Config Files: state and calls are ported, nothing draws them. An area needs a multi-line input it can own:

@@ -1,0 +1,550 @@
+/// The sign-in of one provider: its method, the fields it asks for and the attempt in progress.
+/// A key typed here lives in `Flow` until the sign-in ends, and goes nowhere but to the server.
+namespace cn.app.settings.providers
+
+const POLL_MS: i64 = 1000
+
+@derive(Eq, Show)
+pub enum Problem {
+    /// A message key.
+    Key { key: str }
+    /// The server's own words.
+    Said { text: str }
+}
+
+pub fn Problem.text(p: Problem, t: cn.theme.Theme) -> str {
+    match p {
+        .Key(key) => t.tr(key).to_owned()
+        .Said(text) => text.clone()
+    }
+}
+
+pub fn problem_of(e: cn.client.settings.provider_auth.AuthError, fallback: str) -> Problem {
+    match e {
+        .Unsupported => .Key("integrations.connection.unsupported")
+        .Message(text) => .Said(text.clone())
+        .Failed => .Key(fallback.clone())
+    }
+}
+
+/// Where the requests of a sign-in go.
+@derive(Eq)
+pub struct Site { pub workspace: str, pub directory: str, pub integration: str }
+
+pub fn Site.duplicate(s: Site) -> Site { Site { workspace: s.workspace.clone(), directory: s.directory.clone(), integration: s.integration.clone() } }
+
+@derive(Copy, Eq, Show)
+pub enum Stage { Prompts, Authorizing, Code, Waiting }
+
+/// An attempt the server keeps: it is cancelled when the sign-in is left.
+pub struct Attempt { pub id: str, pub url: str, pub instructions: str, pub command: bool }
+
+pub struct Flow {
+    pub site: Site
+    pub method: u64 = 0
+    pub stage: Stage = .Prompts
+    pub key: str = ""
+    pub code: str = ""
+    pub answers: Map<str, std.json.Value> = []
+    /// What the text fields hold, by field.
+    pub texts: Map<str, str> = []
+    pub attempt: Option<Attempt> = .None
+    /// What a running command says.
+    pub waiting: str = ""
+    pub problem: Option<Problem> = .None
+    pub copied: bool = false
+    /// The operation awaited.
+    pub seq: u64 = 0
+}
+
+pub enum Start {
+    Key { key: str }
+    External { method: str }
+    OAuth { method: str }
+    Command { method: str }
+}
+
+pub enum Begun {
+    Done
+    /// `code`: the user brings a code back; otherwise the attempt is polled.
+    Running { attempt: Attempt, code: bool }
+    Failed { problem: Problem }
+}
+
+pub enum Step {
+    Method { index: u64 }
+    Key { value: str }
+    Text { field: u64, value: str }
+    Flag { field: u64, on: bool }
+    Choose { field: u64, value: str }
+    Toggle { field: u64, value: str }
+    Link { field: u64 }
+    Submit
+    Begun { seq: u64, site: Site, outcome: Begun }
+    Code { value: str }
+    SubmitCode
+    Coded { seq: u64, problem: Option<Problem> }
+    Poll { seq: u64 }
+    Polled { seq: u64, state: Option<cn.client.settings.provider_auth.AttemptPoll>, problem: Option<Problem> }
+    Open
+    Copy
+    /// Gives the attempt up and asks again.
+    Cancel
+    Close
+}
+
+/// What typing `text` in a field answers.
+pub fn typed(field: cn.client.settings.provider_auth.FormField, text: str, mut answers: Map<str, std.json.Value>) {
+    match field.kind {
+        .Text { .. } => answers.insert(field.key.clone(), cn.client.value.string(text))
+        .Number { integer, .. } => {
+            let trimmed = text.trim().clone()
+            if trimmed.is_empty() {
+                let _ = answers.remove(field.key)
+                return
+            }
+            let value: std.json.Value = .Null
+            if integer {
+                let n: Option<i64> = try std.num.parse_i64(trimmed)
+                if n is .Some(found) { value = std.json.Value.from_i64(found) }
+            } else {
+                let n: Option<f64> = try std.num.parse_f64(trimmed)
+                if n is .Some(found) && found.is_finite() { value = std.json.Value.from_f64(found) }
+            }
+            answers.insert(field.key.clone(), value)
+        }
+        .Multiselect { options, .. } => {
+            let chosen: Vec<str> = []
+            for item in picked(answers, field.key) { if options.any({ o => o.value == item }) { chosen.push(item.clone()) } }
+            for part in text.split(",") {
+                let word = part.trim().clone()
+                if !word.is_empty() && !chosen.contains(word) { chosen.push(word) }
+            }
+            answers.insert(field.key.clone(), list(chosen))
+        }
+        .Boolean { .. } | .External { .. } => ()
+    }
+}
+
+/// The values a multiple choice holds.
+pub fn picked(answers: Map<str, std.json.Value>, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(found) = answers.get_view(key) else { return out }
+    if !found.is_array() { return out }
+    for i in 0..found.len() { if found.at_view(i) is .Some(item) && item.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+pub fn list(values: Vec<str>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for s in values { items.push(cn.client.value.string(s)) }
+    .List { items }
+}
+
+/// The form of a method; a command has none.
+pub fn fields_of(m: cn.client.settings.provider_auth.AuthMethod) -> Option<view Vec<cn.client.settings.provider_auth.FormField>> {
+    match m {
+        .Key { form, .. } | .OAuth { form, .. } | .External { form, .. } => .Some(form)
+        .Command { .. } => .None
+    }
+}
+
+pub fn can_submit(flow: Flow, method: cn.client.settings.provider_auth.AuthMethod) -> bool {
+    if flow.stage != .Prompts { return false }
+    if fields_of(method) is .Some(fields) {
+        for field in fields {
+            if !cn.client.settings.provider_auth.is_field_complete(field, flow.answers) { return false }
+        }
+    }
+    !(method is .Key { .. } && flow.key.trim().is_empty())
+}
+
+/// A sign-in opened on a method's first screen.
+pub fn Flow.choose(mut f: Flow, method: u64, m: cn.client.settings.provider_auth.AuthMethod) {
+    f.method = method
+    f.stage = .Prompts
+    f.key = ""
+    f.code = ""
+    f.answers = Map.new()
+    f.texts = Map.new()
+    if fields_of(m) is .Some(fields) {
+        f.answers = cn.client.settings.provider_auth.initial_form_answers(fields.view_of())
+        for field in fields {
+            match field.kind {
+                .Text { .. } => if f.answers.get_view(field.key) is .Some(v) && v.as_str() is .Some(s) { f.texts.insert(field.key.clone(), s.clone()) }
+                .Number { .. } => if f.answers.get_view(field.key) is .Some(v) { f.texts.insert(field.key.clone(), v.encode()) }
+                _ => ()
+            }
+        }
+    }
+    f.attempt = .None
+    f.waiting = ""
+    f.problem = .None
+    f.copied = false
+}
+
+/// Asks the server to drop the attempt, if one runs.
+pub fn cancel(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let flow = s.flow.take() ?? return
+    if flow.attempt.take() is .Some(attempt) {
+        fx.run(.Cancel { site: flow.site.duplicate(), attempt: attempt.id.clone(), command: attempt.command })
+    }
+    s.flow = .Some(flow)
+}
+
+pub fn close(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    cancel(mut s, mut fx)
+    s.flow = .None
+}
+
+priv fn fresh(mut s: State) -> u64 {
+    s.ops += 1
+    s.ops
+}
+
+pub fn step(mut s: State, move msg: Step, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Begun { seq, site, outcome } => {
+            let awaited = s.flow is .Some(f) && f.seq == seq && f.stage == .Authorizing
+            if !awaited {
+                // Left while the server was starting it.
+                if outcome is .Running { attempt, .. } { fx.run(.Cancel { site, attempt: attempt.id.clone(), command: attempt.command }) }
+                return
+            }
+            match move outcome {
+                .Done => {
+                    s.flow = .None
+                    s.load(mut fx)
+                }
+                .Running { attempt, code } => {
+                    let url = attempt.url.clone()
+                    let flow = s.flow.take() ?? return
+                    flow.attempt = .Some(attempt)
+                    flow.stage = if code { .Code } else { .Waiting }
+                    s.flow = .Some(flow)
+                    if cn.client.settings.provider_auth.is_http_url(url) { fx.act(.OpenUrl { url }) }
+                    if !code { fx.after(0, .Flow { step: .Poll { seq } }) }
+                }
+                .Failed(problem) => {
+                    let flow = s.flow.take() ?? return
+                    flow.stage = .Prompts
+                    flow.problem = .Some(problem)
+                    s.flow = .Some(flow)
+                }
+            }
+        }
+        .Coded { seq, problem } => {
+            if !(s.flow is .Some(f) && f.seq == seq && f.stage == .Authorizing) { return }
+            match move problem {
+                .None => {
+                    // The attempt is settled: nothing to cancel.
+                    s.flow = .None
+                    s.load(mut fx)
+                }
+                .Some(found) => {
+                    let flow = s.flow.take() ?? return
+                    flow.stage = .Code
+                    flow.problem = .Some(found)
+                    s.flow = .Some(flow)
+                }
+            }
+        }
+        .Polled { seq, state, problem } => {
+            let flow = s.flow.take() ?? return
+            if flow.seq != seq || flow.stage != .Waiting {
+                s.flow = .Some(flow)
+                return
+            }
+            match state {
+                .Some(.Complete) => {
+                    s.load(mut fx)
+                    return
+                }
+                .Some(.Pending(message)) => {
+                    if message is .Some(m) { flow.waiting = m.clone() }
+                    fx.after(POLL_MS, .Flow { step: .Poll { seq } })
+                }
+                .Some(.Failed(message)) => {
+                    flow.attempt = .None
+                    flow.stage = .Prompts
+                    flow.problem = .Some(if message is .Some(m) { .Said(m.clone()) } else { .Key("settings.providers.errors.authorizationFailed") })
+                }
+                .Some(.Expired) => {
+                    flow.attempt = .None
+                    flow.stage = .Prompts
+                    flow.problem = .Some(.Key("settings.providers.errors.authorizationFailed"))
+                }
+                .None => {
+                    // It may still be running over there.
+                    if flow.attempt.take() is .Some(attempt) {
+                        fx.run(.Cancel { site: flow.site.duplicate(), attempt: attempt.id.clone(), command: attempt.command })
+                    }
+                    flow.stage = .Prompts
+                    flow.problem = problem
+                }
+            }
+            s.flow = .Some(flow)
+        }
+        .Poll { seq } => {
+            let .Some(flow) = s.flow else { return }
+            if flow.seq != seq || flow.stage != .Waiting { return }
+            if flow.attempt is .Some(a) { fx.run(.Poll { seq, site: flow.site.duplicate(), attempt: a.id.clone(), command: a.command }) }
+        }
+        .Close => close(mut s, mut fx)
+        .Cancel => {
+            cancel(mut s, mut fx)
+            let seq = fresh(mut s)
+            let flow = s.flow.take() ?? return
+            flow.stage = .Prompts
+            flow.code = ""
+            flow.waiting = ""
+            flow.problem = .None
+            flow.copied = false
+            flow.seq = seq
+            s.flow = .Some(flow)
+        }
+        other => edit(mut s, move other, mut fx)
+    }
+}
+
+/// The steps of the user's own, which need the method on screen.
+priv fn edit(mut s: State, move msg: Step, mut fx: cn.app.Fx<Msg, Job>) {
+    let flow = s.flow.take() ?? return
+    let seq = fresh(mut s)
+    let at = s.provider_index(flow.site.integration)
+    let .Some(p) = at else {
+        s.flow = .Some(flow)
+        return
+    }
+    let .Some(snapshot) = s.snapshot.take() else {
+        s.flow = .Some(flow)
+        return
+    }
+    let methods = snapshot.providers[p].methods.view_of()
+    match move msg {
+        .Method { index } => if index < methods.len() && index != flow.method && flow.stage == .Prompts {
+            flow.choose(index, methods[index])
+        }
+        .Key { value } => flow.key = value
+        .Code { value } => flow.code = value
+        .Text { field, value } => if fields_of(methods[flow.method]) is .Some(fields) && field < fields.len() {
+            flow.texts.insert(fields[field].key.clone(), value.clone())
+            typed(fields[field], value, mut flow.answers)
+        }
+        .Flag { field, on } => if fields_of(methods[flow.method]) is .Some(fields) && field < fields.len() {
+            flow.answers.insert(fields[field].key.clone(), .Bool { value: on })
+        }
+        .Choose { field, value } => if fields_of(methods[flow.method]) is .Some(fields) && field < fields.len() {
+            flow.texts.insert(fields[field].key.clone(), value.clone())
+            flow.answers.insert(fields[field].key.clone(), cn.client.value.string(value))
+        }
+        .Toggle { field, value } => if fields_of(methods[flow.method]) is .Some(fields) && field < fields.len() {
+            let chosen = picked(flow.answers, fields[field].key)
+            let next: Vec<str> = [c.clone() for c in chosen if c != value]
+            if next.len() == chosen.len() { next.push(value) }
+            flow.answers.insert(fields[field].key.clone(), list(next))
+        }
+        .Link { field } => if fields_of(methods[flow.method]) is .Some(fields) && field < fields.len() && fields[field].kind is .External { url } {
+            fx.act(.OpenUrl { url: url.clone() })
+        }
+        .Open => if flow.attempt is .Some(a) && cn.client.settings.provider_auth.is_http_url(a.url) { fx.act(.OpenUrl { url: a.url.clone() }) }
+        .Copy => if flow.attempt is .Some(a) {
+            fx.act(.CopyText { text: a.url.clone() })
+            flow.copied = true
+        }
+        .Submit => if can_submit(flow, methods[flow.method]) && !s.busy_writing() {
+            let answer: Option<std.json.Value> = if fields_of(methods[flow.method]) is .Some(fields) {
+                cn.client.settings.provider_auth.build_form_answer(fields.view_of(), flow.answers)
+            } else {
+                .None
+            }
+            let start: Start = match methods[flow.method] {
+                .Key { .. } => .Key { key: flow.key.trim().clone() }
+                .External { id, .. } => .External { method: id.clone() }
+                .OAuth { id, .. } => .OAuth { method: id.clone() }
+                .Command { id, .. } => .Command { method: id.clone() }
+            }
+            flow.stage = .Authorizing
+            flow.problem = .None
+            flow.seq = seq
+            fx.run(.Connect { seq, site: flow.site.duplicate(), start, answer })
+        }
+        .SubmitCode => if flow.stage == .Code && !flow.code.trim().is_empty() && flow.attempt is .Some(a) {
+            flow.stage = .Authorizing
+            flow.problem = .None
+            flow.seq = seq
+            fx.run(.Code { seq, site: flow.site.duplicate(), attempt: a.id.clone(), code: flow.code.trim().clone() })
+        }
+        _ => ()
+    }
+    s.snapshot = .Some(snapshot)
+    s.flow = .Some(flow)
+}
+
+/// Asks the server; the dialog's answers go with the request.
+pub fn begin(b: cn.client.Backend, site: Site, move start: Start, move answer: Option<std.json.Value>) -> Begun needs { cn.client.Api } {
+    try {
+        match move start {
+            .Key { key } => {
+                cn.client.settings.provider_auth.connect_key(b, site.workspace, site.directory, site.integration, key, answer)?
+                Begun.Done
+            }
+            .External { method } => {
+                cn.client.settings.provider_auth.connect_external(b, site.workspace, site.directory, site.integration, method, answer)?
+                Begun.Done
+            }
+            .OAuth { method } => {
+                let found = cn.client.settings.provider_auth.oauth_connect(b, site.workspace, site.directory, site.integration, method, answer)?
+                let code = found.mode is .Code
+                Begun.Running {
+                    attempt: Attempt { id: found.attempt_id.clone(), url: found.url.clone(), instructions: found.instructions.clone(), command: false }
+                    code
+                }
+            }
+            .Command { method } => {
+                let id = cn.client.settings.provider_auth.command_connect(b, site.workspace, site.directory, site.integration, method)?
+                Begun.Running { attempt: Attempt { id, url: "", instructions: "", command: true }, code: false }
+            }
+        }
+    } catch {
+        e => Begun.Failed { problem: problem_of(e, "settings.providers.errors.authorizationFailed") }
+    }
+}
+
+priv fn secret_format(format: Option<str>) -> bool {
+    format is .Some(f) && (std.text.eq_ignore_ascii_case(f.clone(), "password") || std.text.eq_ignore_ascii_case(f.clone(), "secret"))
+}
+
+priv fn input(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, name: str, hint: str, value: str, secret: bool, enabled: bool,
+    send: |move str| -> Msg)
+{
+    cn.app.settings.note(mut v, t, "$key-name", name)
+    if secret {
+        // Never disabled: a disabled field of the theme writes its value out.
+        cn.theme.password_field(mut v, t, key, name, hint, value, cn.theme.FieldLook {}, .Some(.Flow { step: .Submit }), { move s => send(move s) })
+        return
+    }
+    cn.theme.text_field(mut v, t, key, name, hint, value, cn.theme.FieldLook { disabled: !enabled }, { move s => send(move s) })
+}
+
+priv fn field(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, f: cn.client.settings.provider_auth.FormField, flow: Flow, enabled: bool) {
+    v.col_at("field", i, ui.Box { gap: 4.0 }) { mut v =>
+        let text: str = flow.texts.get_cloned(f.key) ?? ""
+        let look = cn.theme.ChoiceLook { disabled: !enabled }
+        match f.kind {
+            .Text { placeholder, format, options, custom, .. } => {
+                if !options.is_empty() {
+                    cn.app.settings.note(mut v, t, "title", f.title.clone())
+                    for j in 0..options.len() {
+                        let on = text == options[j].value
+                        v.col_at("option", j, ui.Box {}) { mut v =>
+                            cn.theme.radio(mut v, t, "choice", options[j].label, on, look, .Flow { step: .Choose { field: i, value: options[j].value.clone() } })
+                        }
+                    }
+                }
+                if options.is_empty() || custom {
+                    let hint: str = placeholder ?? ""
+                    input(mut v, t, "text", f.title, hint, text, secret_format(format), enabled, { move value => .Flow { step: .Text { field: i, value } } })
+                }
+            }
+            .Number { .. } => input(mut v, t, "number", f.title, "", text, false, enabled, { move value => .Flow { step: .Text { field: i, value } } })
+            .Boolean { .. } => {
+                let on = flow.answers.get_view(f.key) is .Some(found) && found.as_bool() == .Some(true)
+                cn.theme.checkbox(mut v, t, "on", f.title, on, look, .Flow { step: .Flag { field: i, on: !on } })
+            }
+            .Multiselect { options, custom, .. } => {
+                cn.app.settings.note(mut v, t, "title", f.title.clone())
+                let chosen = picked(flow.answers, f.key)
+                for j in 0..options.len() {
+                    let on = chosen.contains(options[j].value)
+                    v.col_at("option", j, ui.Box {}) { mut v =>
+                        cn.theme.checkbox(mut v, t, "choice", options[j].label, on, look, .Flow { step: .Toggle { field: i, value: options[j].value.clone() } })
+                    }
+                }
+                if custom { input(mut v, t, "custom", f.title, "", text, false, enabled, { move value => .Flow { step: .Text { field: i, value } } }) }
+            }
+            .External { .. } => cn.app.settings.button(mut v, t, "link", f.title.clone(), .Plain, enabled, .Flow { step: .Link { field: i } })
+        }
+        if f.description is .Some(d) { cn.app.settings.note(mut v, t, "description", d.clone()) }
+    }
+}
+
+/// The sign-in, in place of the provider list.
+pub fn view(flow: Flow, provider: cn.client.settings.provider_auth.ListedProvider, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let title: str = t.tr("settings.providers.auth.title").to_owned().replace("{provider}", provider.name)
+    cn.app.settings.card(mut v, t, "connect", title) { mut v =>
+        if flow.problem is .Some(p) { cn.app.settings.problem(mut v, t, "problem", p.text(t)) }
+        let open = flow.stage == .Prompts
+        if provider.methods.len() > 1 {
+            cn.app.settings.note(mut v, t, "method-title", t.tr("settings.providers.method.title").to_owned())
+            for i in 0..provider.methods.len() {
+                let name: str = provider.methods[i].display_label(t.tr("settings.providers.method.api").to_owned(), t.tr("settings.providers.method.oauth").to_owned())
+                v.col_at("method", i, ui.Box {}) { mut v =>
+                    cn.theme.radio(mut v, t, "choice", name, i == flow.method, cn.theme.ChoiceLook { disabled: !open }, .Flow { step: .Method { index: i } })
+                }
+            }
+        }
+        if flow.method >= provider.methods.len() { return }
+        if flow.stage == .Prompts || flow.stage == .Authorizing {
+            if provider.methods[flow.method] is .Key { .. } {
+                let name: str = t.tr("settings.providers.apiKey.label").to_owned()
+                input(mut v, t, "key", name, t.tr("settings.providers.apiKey.placeholder").to_owned(), flow.key, true, open,
+                    { move value => .Flow { step: .Key { value } } })
+            }
+            if provider.methods[flow.method] is .Command { command, .. } {
+                let line: str = std.text.join(command.clone(), " ")
+                cn.app.settings.line(mut v, t, "command", line)
+                cn.app.settings.note(mut v, t, "command-info", t.tr("settings.providers.command.description").to_owned())
+            }
+            if fields_of(provider.methods[flow.method]) is .Some(fields) {
+                for i in 0..fields.len() {
+                    if cn.client.settings.provider_auth.is_field_visible(fields[i], flow.answers) { field(mut v, t, i, fields[i], flow, open) }
+                }
+            }
+        }
+        if flow.stage == .Code {
+            let told: str = if flow.attempt is .Some(a) && !a.instructions.is_empty() { a.instructions.clone() }
+                else { t.tr("settings.providers.oauth.enterCode").to_owned() }
+            cn.app.settings.line(mut v, t, "instructions", told)
+            let name: str = t.tr("settings.providers.oauth.codeLabel").to_owned()
+            input(mut v, t, "code", name, t.tr("settings.providers.oauth.codePlaceholder").to_owned(), flow.code, false, true,
+                { move value => .Flow { step: .Code { value } } })
+            v.key(.Enter, ui.Mods {}, .Flow { step: .SubmitCode })
+        }
+        if flow.stage == .Waiting {
+            let command = flow.attempt is .Some(a) && a.command
+            cn.theme.loading(mut v, t, "waiting", t.tr(if command { "settings.providers.command.waitingTitle" } else { "settings.providers.oauth.waitingTitle" }).to_owned())
+            let detail: str = if command {
+                if flow.waiting.is_empty() { t.tr("settings.providers.command.waitingMessage").to_owned() } else { flow.waiting.clone() }
+            } else if flow.attempt is .Some(a) {
+                a.instructions.clone()
+            } else {
+                ""
+            }
+            if !detail.is_empty() { cn.app.settings.line(mut v, t, "detail", detail) }
+        }
+        if (flow.stage == .Code || flow.stage == .Waiting) && flow.attempt is .Some(a) && cn.client.settings.provider_auth.is_http_url(a.url) {
+            v.row("link", ui.Box { gap: 8.0 }) { mut v =>
+                cn.app.settings.button(mut v, t, "open", t.tr("settings.providers.oauth.openPage").to_owned(), .Plain, true, .Flow { step: .Open })
+                let copy = if flow.copied { "settings.providers.oauth.linkCopied" } else { "settings.providers.oauth.copyLink" }
+                cn.app.settings.button(mut v, t, "copy", t.tr(copy).to_owned(), .Plain, true, .Flow { step: .Copy })
+            }
+        }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.settings.button(mut v, t, "close", t.tr("settings.providers.actions.close").to_owned(), .Plain, true, .Flow { step: .Close })
+            if flow.stage == .Code || flow.stage == .Waiting {
+                cn.app.settings.button(mut v, t, "cancel", t.tr("settings.providers.oauth.cancelWait").to_owned(), .Plain, true, .Flow { step: .Cancel })
+            }
+            if flow.stage == .Code {
+                cn.app.settings.button(mut v, t, "submit-code", t.tr("settings.providers.oauth.submitCode").to_owned(), .Primary,
+                    !flow.code.trim().is_empty(), .Flow { step: .SubmitCode })
+            }
+            if flow.stage == .Prompts || flow.stage == .Authorizing {
+                let label = if flow.stage == .Authorizing { "settings.providers.actions.working" } else { "settings.providers.actions.continue" }
+                cn.app.settings.button(mut v, t, "continue", t.tr(label).to_owned(), .Primary,
+                    can_submit(flow, provider.methods[flow.method]), .Flow { step: .Submit })
+            }
+        }
+    }
+}

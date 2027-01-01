@@ -1,0 +1,343 @@
+/// Settings > Providers: the open project's providers, their saved accounts and which of their models show.
+namespace cn.app.settings.providers
+
+/// The catalogue is about one Location: none without a project in front.
+pub struct State {
+    pub front: Option<cn.app.Front> = .None
+    pub snapshot: Option<cn.client.settings.provider_auth.CatalogSnapshot> = .None
+    /// The catalogue request awaited, if `loading`.
+    pub seq: u64 = 0
+    pub loading: bool = false
+    pub failed: Option<Problem> = .None
+    /// The provider the Connect button signs in to.
+    pub chosen: str = ""
+    /// The provider whose accounts the popup lists.
+    pub listing: str = ""
+    pub flow: Option<Flow> = .None
+    ops: u64 = 0
+    /// The account write in flight.
+    pub writing: Option<u64> = .None
+    /// By provider.
+    pub errors: Map<str, Problem> = []
+    pub rename: Option<Rename> = .None
+    /// The provider whose models are listed.
+    pub managing: Option<str> = .None
+    pub search: str = ""
+    pub visibility: Visibility = Visibility {}
+}
+
+pub struct Rename { pub provider: str, pub credential: str, pub text: str }
+
+pub enum Write {
+    Activate { credential: str }
+    Rename { credential: str, label: str }
+    Remove { credential: str }
+    AutoSelect { enabled: bool }
+}
+
+pub enum Msg {
+    Loaded { seq: u64, snapshot: Option<cn.client.settings.provider_auth.CatalogSnapshot>, problem: Option<Problem> }
+    Refresh
+    Providers { at: ui.Id }
+    Pick { id: str }
+    Connect { id: str }
+    Flow { step: Step }
+    Accounts { at: ui.Id, id: str }
+    Activate { id: str, credential: str }
+    StartRename { id: str, credential: str, label: str }
+    RenameText { value: str }
+    SaveRename
+    CancelRename
+    Remove { id: str, credential: str }
+    AutoSelect { id: str, enabled: bool }
+    Wrote { seq: u64, id: str, selection: Option<cn.client.settings.provider_auth.AccountSelection>, problem: Option<Problem> }
+    Manage { id: str }
+    Back
+    Search { value: str }
+    Toggle { provider: str, model: str }
+    ShowAll { visible: bool }
+    ConfigRead { id: u64, document: Option<std.json.Value> }
+    ConfigSaved { id: u64, outcome: cn.client.settings.PatchOutcome }
+    /// The page goes off screen.
+    Leave
+}
+
+pub enum Job {
+    Load { seq: u64, workspace: str, session: Option<str> }
+    Connect { seq: u64, site: Site, start: Start, answer: Option<std.json.Value> }
+    Code { seq: u64, site: Site, attempt: str, code: str }
+    Poll { seq: u64, site: Site, attempt: str, command: bool }
+    Cancel { site: Site, attempt: str, command: bool }
+    Write { seq: u64, site: Site, write: Write }
+    ReadConfig { id: u64 }
+    SaveConfig { id: u64, patch: std.json.Value }
+}
+
+pub fn State.provider_index(s: State, id: str) -> Option<u64> {
+    let .Some(snapshot) = s.snapshot else { return .None }
+    snapshot.providers.find_index { p => p.id == id }
+}
+
+pub fn State.busy_writing(s: State) -> bool { s.writing is .Some(_) }
+
+/// Nothing is changed over a catalogue that is being read or could not be.
+pub fn State.frozen(s: State) -> bool { s.loading || s.failed is .Some(_) || s.busy_writing() || s.flow is .Some(_) }
+
+/// The provider Connect offers: the chosen one while it can be, else the first that can.
+pub fn State.connectable(s: State) -> Option<str> {
+    let .Some(snapshot) = s.snapshot else { return .None }
+    if snapshot.providers.any({ p => p.id == s.chosen && p.is_configurable() }) { return .Some(s.chosen.clone()) }
+    for p in snapshot.providers { if p.is_configurable() { return .Some(p.id.clone()) } }
+    .None
+}
+
+/// Reads the catalogue again; what is on screen stays meanwhile.
+pub fn State.load(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(front) = s.front else { return }
+    s.seq += 1
+    s.loading = true
+    s.failed = .None
+    fx.run(.Load { seq: s.seq, workspace: front.workspace.clone(), session: front.session.clone() })
+}
+
+/// Forgets what belongs to the Location on screen.
+priv fn reset(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    close(mut s, mut fx)
+    s.snapshot = .None
+    s.seq += 1
+    s.loading = false
+    s.failed = .None
+    s.writing = .None
+    s.errors = Map.new()
+    s.rename = .None
+    s.managing = .None
+    s.search = ""
+}
+
+priv fn pump(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    match s.visibility.next(s.managing is .Some(_)) {
+        .Some(.Read { id }) => fx.run(.ReadConfig { id })
+        .Some(.Save { id, patch }) => fx.run(.SaveConfig { id, patch })
+        .None => ()
+    }
+}
+
+/// Takes the catalogue; a sign-in or a rename about something gone is dropped.
+priv fn adopt(mut s: State, move snapshot: cn.client.settings.provider_auth.CatalogSnapshot, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.flow is .Some(flow) {
+        let kept = snapshot.providers.any { p => p.id == flow.site.integration && flow.method < p.methods.len() }
+            && cn.client.apis.same_path(snapshot.directory, flow.site.directory)
+        if !kept { close(mut s, mut fx) }
+    }
+    if s.rename is .Some(r) {
+        let kept = snapshot.providers.any { p => p.id == r.provider && p.connections.any { c => c.credential_id() == .Some(r.credential.clone()) } }
+        if !kept { s.rename = .None }
+    }
+    if s.managing is .Some(id) && !snapshot.providers.any({ p => p.id == id }) { s.managing = .None }
+    s.snapshot = .Some(snapshot)
+}
+
+priv fn write(mut s: State, id: str, move change: Write, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.frozen() { return }
+    let .Some(front) = s.front else { return }
+    let .Some(snapshot) = s.snapshot else { return }
+    let site = Site { workspace: front.workspace.clone(), directory: snapshot.directory.clone(), integration: id.clone() }
+    let _ = s.errors.remove(id)
+    s.ops += 1
+    s.writing = .Some(s.ops)
+    fx.run(.Write { seq: s.ops, site, write: change })
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Loaded { seq, snapshot, problem } => {
+            if seq != s.seq { return }
+            s.loading = false
+            s.failed = problem
+            if snapshot is .Some(found) { adopt(mut s, move found, mut fx) }
+        }
+        .Refresh => s.load(mut fx)
+        .Providers { at } => fx.popup("connectable", .At { id: at })
+        .Pick { id } => {
+            fx.act(.ClosePopup)
+            s.chosen = id
+        }
+        .Connect { id } => {
+            if s.frozen() { return }
+            let .Some(front) = s.front else { return }
+            let .Some(p) = s.provider_index(id) else { return }
+            let .Some(snapshot) = s.snapshot else { return }
+            if !snapshot.providers[p].can_connect() { return }
+            let flow = Flow { site: Site { workspace: front.workspace.clone(), directory: snapshot.directory.clone(), integration: id.clone() } }
+            flow.choose(0, snapshot.providers[p].methods[0])
+            s.rename = .None
+            s.flow = .Some(flow)
+        }
+        .Flow { step: next } => step(mut s, move next, mut fx)
+        .Accounts { at, id } => {
+            s.listing = id
+            fx.popup("accounts", .At { id: at })
+        }
+        .Activate { id, credential } => {
+            fx.act(.ClosePopup)
+            let active = s.provider_index(id) is .Some(p) && s.snapshot is .Some(snapshot) && snapshot.providers[p].connections.len() > 0
+                && snapshot.providers[p].connections[0].credential_id() == .Some(credential.clone())
+            if !active { write(mut s, id, .Activate { credential }, mut fx) }
+        }
+        .StartRename { id, credential, label } => if !s.frozen() { s.rename = .Some(Rename { provider: id, credential, text: label }) }
+        .RenameText { value } => {
+            let r = s.rename.take() ?? return
+            r.text = value
+            s.rename = .Some(r)
+        }
+        .CancelRename => s.rename = .None
+        .SaveRename => if s.rename is .Some(r) && cn.client.settings.provider_auth.credential_label(r.text) is .Some(label) {
+            write(mut s, r.provider.clone(), .Rename { credential: r.credential.clone(), label }, mut fx)
+        }
+        .Remove { id, credential } => write(mut s, id, .Remove { credential }, mut fx)
+        .AutoSelect { id, enabled } => write(mut s, id, .AutoSelect { enabled }, mut fx)
+        .Wrote { seq, id, selection, problem } => {
+            if s.writing != .Some(seq) { return }
+            s.writing = .None
+            if problem is .Some(found) {
+                s.errors.insert(id, found)
+            } else {
+                if s.rename is .Some(r) && r.provider == id { s.rename = .None }
+                if selection is .Some(value) && s.provider_index(id) is .Some(p) {
+                    let snapshot = s.snapshot.take() ?? return
+                    snapshot.providers[p].account_selection = value
+                    s.snapshot = .Some(snapshot)
+                }
+            }
+            s.load(mut fx)
+        }
+        .Manage { id } => if !s.frozen() {
+            s.managing = .Some(id)
+            s.search = ""
+            s.visibility.reopen()
+            pump(mut s, mut fx)
+        }
+        .Back => {
+            s.managing = .None
+            pump(mut s, mut fx)
+        }
+        .Search { value } => s.search = value
+        .Toggle { provider, model } => {
+            s.visibility.toggle(provider, model)
+            pump(mut s, mut fx)
+        }
+        .ShowAll { visible } => {
+            if s.managing is .Some(id) && s.provider_index(id) is .Some(p) && s.snapshot is .Some(snapshot) {
+                let pairs: Vec<(str, str)> = [(m.provider_id.clone(), m.id.clone()) for m in snapshot.providers[p].models]
+                s.visibility.show_all(pairs.view_of(), visible)
+            }
+            pump(mut s, mut fx)
+        }
+        .ConfigRead { id, document } => {
+            s.visibility.read_done(id, document)
+            pump(mut s, mut fx)
+        }
+        .ConfigSaved { id, outcome } => {
+            s.visibility.save_done(id, outcome)
+            pump(mut s, mut fx)
+        }
+        .Leave => {
+            close(mut s, mut fx)
+            s.rename = .None
+            s.managing = .None
+        }
+    }
+}
+
+/// Follows the project in front: another one starts over.
+priv fn follow(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.front != cx.front {
+        reset(mut s, mut fx)
+        s.front = if cx.front is .Some(f) {
+            .Some(cn.app.Front { workspace: f.workspace.clone(), session: f.session.clone() })
+        } else {
+            .None
+        }
+    }
+    s.load(mut fx)
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => {
+            s.writing = .None
+            s.visibility.invalidate()
+            follow(mut s, cx, mut fx)
+            pump(mut s, mut fx)
+        }
+        .Session => follow(mut s, cx, mut fx)
+        .Offline => {
+            close(mut s, mut fx)
+            s.seq += 1
+            s.loading = false
+        }
+        .Server { topic, workspace, data } => {
+            if topic == "storage.configChanged" {
+                s.visibility.invalidate()
+                pump(mut s, mut fx)
+            } else if s.front is .Some(front) && front.workspace == workspace
+                && cn.client.settings.providers.provider_change(data.clone()) is .Some(_) {
+                s.load(mut fx)
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.tasks.Tasks } {
+    match move job {
+        .Load { seq, workspace, session } => try {
+            let snapshot = cn.client.settings.provider_auth.load_catalog(b, workspace, session)?
+            tell(.Loaded { seq, snapshot: .Some(snapshot), problem: .None })
+        } catch {
+            e => tell(.Loaded { seq, snapshot: .None, problem: .Some(problem_of(e, "settings.providers.errors.loadFailed")) })
+        }
+        .Connect { seq, site, start, answer } => {
+            let outcome = begin(b, site, move start, move answer)
+            tell(.Flow { step: .Begun { seq, site, outcome } })
+        }
+        .Code { seq, site, attempt, code } => try {
+            cn.client.settings.provider_auth.oauth_complete(b, site.workspace, site.directory, site.integration, attempt, code)?
+            tell(.Flow { step: .Coded { seq, problem: .None } })
+        } catch {
+            e => tell(.Flow { step: .Coded { seq, problem: .Some(problem_of(e, "settings.providers.errors.authorizationFailed")) } })
+        }
+        .Poll { seq, site, attempt, command } => try {
+            let state = if command {
+                cn.client.settings.provider_auth.command_status(b, site.workspace, site.directory, site.integration, attempt)?
+            } else {
+                cn.client.settings.provider_auth.oauth_status(b, site.workspace, site.directory, site.integration, attempt)?
+            }
+            tell(.Flow { step: .Polled { seq, state: .Some(state), problem: .None } })
+        } catch {
+            e => tell(.Flow { step: .Polled { seq, state: .None, problem: .Some(problem_of(e, "settings.providers.errors.authorizationFailed")) } })
+        }
+        .Cancel { site, attempt, command } => if command {
+            cn.client.settings.provider_auth.command_cancel(b, site.workspace, site.directory, site.integration, attempt)
+        } else {
+            cn.client.settings.provider_auth.oauth_cancel(b, site.workspace, site.directory, site.integration, attempt)
+        }
+        .Write { seq, site, write: change } => try {
+            let selection: Option<cn.client.settings.provider_auth.AccountSelection> = .None
+            match move change {
+                .Activate { credential } => cn.client.settings.provider_auth.activate_credential(b, site.workspace, site.directory, credential)?
+                .Rename { credential, label } => cn.client.settings.provider_auth.rename_credential(b, site.workspace, site.directory, credential, label)?
+                .Remove { credential } => cn.client.settings.provider_auth.remove_credential(b, site.workspace, site.directory, credential)?
+                .AutoSelect { enabled } => selection = .Some(cn.client.settings.provider_auth.set_account_auto_select(b, site.workspace, site.directory, site.integration, enabled)?)
+            }
+            tell(.Wrote { seq, id: site.integration.clone(), selection, problem: .None })
+        } catch {
+            e => tell(.Wrote { seq, id: site.integration.clone(), selection: .None, problem: .Some(problem_of(e, "settings.accounts.error")) })
+        }
+        .ReadConfig { id } => {
+            let document: Option<std.json.Value> = try cn.client.settings.Owner.Config.read(b)
+            tell(.ConfigRead { id, document })
+        }
+        .SaveConfig { id, patch } => tell(.ConfigSaved { id, outcome: cn.client.settings.Owner.Config.patch(b, patch, false) })
+    }
+}

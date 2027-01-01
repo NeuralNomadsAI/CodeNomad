@@ -1,0 +1,25 @@
+/// The page inside the Settings window.
+namespace cn.app.settings.providers
+
+test "the open project is read, Connect shows the sign-in, and leaving the section forgets it" {
+    let r = cn.app.testing.Rig.new(1000.0, 800.0)
+    let tab = r.tab().project.tab
+    r.send(.SelectTab { win: r.app.wins[0].id, tab })
+    r.settings(.Providers)
+    assert r.app.own.settings.pages.providers.loading
+    let parsed = try std.json.Value.parse(r#"[{"id":"groq","name":"Groq","methods":[{"type":"key"}],"connections":[]}]"#)
+    let none = try std.json.Value.parse("[]")
+    assert parsed is .Ok(_) && none is .Ok(_)
+    if parsed is .Ok(i) && none is .Ok(e) {
+        let rows: Option<Vec<cn.client.settings.provider_auth.ListedProvider>> =
+            try cn.client.settings.provider_auth.parse_catalog(i.clone(), e.clone(), e.clone(), e.clone())
+        let snapshot = cn.client.settings.provider_auth.CatalogSnapshot { directory: "/repo", providers: rows ?? [] }
+        r.tell(0, .Settings { msg: .Page { msg: .Providers { msg: .Loaded { seq: r.app.own.settings.pages.providers.seq, snapshot: .Some(snapshot), problem: .None } } } })
+    }
+    let page = cn.app.testing.page(.Providers, "providers")
+    r.click(page.child("providers").child("connect").child("button"))
+    assert r.app.own.settings.pages.providers.flow is .Some(_)
+    assert r.shows(page.child("connect").child("actions").child("continue"))
+    r.tell(0, .Settings { msg: .Select { section: .General } })
+    assert r.app.own.settings.pages.providers.flow is .None
+}

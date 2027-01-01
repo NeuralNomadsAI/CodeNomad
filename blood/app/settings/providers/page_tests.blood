@@ -1,0 +1,126 @@
+namespace cn.app.settings.providers.page_tests
+
+priv fn json(text: str) -> std.json.Value {
+    let parsed = try std.json.Value.parse(text)
+    assert parsed.is_ok()
+    parsed.ok() ?? .Null
+}
+
+priv fn cx(workspace: str) -> cn.app.Cx {
+    let front: Option<cn.app.Front> = if workspace.is_empty() { .None } else { .Some(cn.app.Front { workspace: workspace.clone() }) }
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online, front }
+}
+
+priv struct Did { jobs: Vec<cn.app.settings.providers.Job>, urls: u64 }
+
+priv fn send(mut s: cn.app.settings.providers.State, move msg: cn.app.settings.providers.Msg) -> Did {
+    let fx = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>()
+    cn.app.settings.providers.update(mut s, cx("ws1"), move msg, mut fx)
+    let urls = 0u64
+    for a in fx.acts { if a is .OpenUrl { .. } { urls += 1 } }
+    Did { jobs: std.mem.take(mut fx.jobs), urls }
+}
+
+priv fn hear(mut s: cn.app.settings.providers.State, workspace: str, e: cn.app.Event) -> Did {
+    let fx = cn.app.Fx.new<cn.app.settings.providers.Msg, cn.app.settings.providers.Job>()
+    cn.app.settings.providers.event(mut s, cx(workspace), e, mut fx)
+    Did { jobs: std.mem.take(mut fx.jobs), urls: 0 }
+}
+
+/// `acme` has two saved accounts and signs in with a key or a browser; `beta` is not set up.
+priv fn catalog() -> cn.client.settings.provider_auth.CatalogSnapshot {
+    let integrations = json("[{\"id\":\"acme\",\"name\":\"Acme\",\"methods\":[{\"type\":\"key\"},{\"type\":\"oauth\",\"id\":\"web\",\"label\":\"Browser\"}],\"connections\":[{\"type\":\"credential\",\"id\":\"c1\",\"label\":\"work\"},{\"type\":\"credential\",\"id\":\"c2\",\"label\":\"home\"}]},{\"id\":\"beta\",\"name\":\"Beta\",\"methods\":[{\"type\":\"key\"}],\"connections\":[]}]")
+    let providers: Option<Vec<cn.client.settings.provider_auth.ListedProvider>> =
+        try cn.client.settings.provider_auth.parse_catalog(integrations, json("[]"), json("[]"), json("[]"))
+    assert providers is .Some(_)
+    cn.client.settings.provider_auth.CatalogSnapshot { directory: "/repo", providers: providers ?? [] }
+}
+
+priv fn loaded() -> cn.app.settings.providers.State {
+    let s = cn.app.settings.providers.State {}
+    let did = hear(mut s, "ws1", .Online)
+    let seq = if did.jobs[0] is .Load { seq, .. } { seq } else { 0 }
+    let _ = send(mut s, .Loaded { seq, snapshot: .Some(catalog()), problem: .None })
+    s
+}
+
+priv fn seq_of(did: Did) -> u64 {
+    assert did.jobs.len() == 1
+    match did.jobs[0] {
+        .Connect { seq, .. } | .Load { seq, .. } | .Write { seq, .. } => seq
+        _ => 0
+    }
+}
+
+priv fn running(id: str) -> cn.app.settings.providers.Begun {
+    .Running { attempt: cn.app.settings.providers.Attempt { id: id.clone(), url: "https://example.com/auth", instructions: "", command: false }, code: false }
+}
+
+priv fn site() -> cn.app.settings.providers.Site { cn.app.settings.providers.Site { workspace: "ws1", directory: "/repo", integration: "acme" } }
+
+test "a key goes out once, with the request, and is forgotten when the sign-in ends" {
+    let s = loaded()
+    let _ = send(mut s, .Connect { id: "beta" })
+    assert send(mut s, .Flow { step: .Submit }).jobs.is_empty()
+    let _ = send(mut s, .Flow { step: .Key { value: "  sk-test  " } })
+    let did = send(mut s, .Flow { step: .Submit })
+    assert did.jobs[0] is .Connect { start, .. } && start is .Key { key } && key == "sk-test"
+    let seq = seq_of(did)
+    // A second press waits for the first.
+    assert send(mut s, .Flow { step: .Submit }).jobs.is_empty()
+    let after = send(mut s, .Flow { step: .Begun { seq, site: site(), outcome: .Done } })
+    assert s.flow is .None && after.jobs[0] is .Load { .. }
+}
+
+test "leaving a sign-in cancels the attempt, also one the server starts afterwards" {
+    let s = loaded()
+    let _ = send(mut s, .Connect { id: "acme" })
+    let _ = send(mut s, .Flow { step: .Method { index: 1 } })
+    let seq = seq_of(send(mut s, .Flow { step: .Submit }))
+    let opened = send(mut s, .Flow { step: .Begun { seq, site: site(), outcome: running("a1") } })
+    assert opened.urls == 1
+    let left = send(mut s, .Leave)
+    assert s.flow is .None && left.jobs[0] is .Cancel { attempt, .. } && attempt == "a1"
+
+    let _ = send(mut s, .Connect { id: "acme" })
+    let _ = send(mut s, .Flow { step: .Method { index: 1 } })
+    let late = seq_of(send(mut s, .Flow { step: .Submit }))
+    let _ = send(mut s, .Flow { step: .Close })
+    let did = send(mut s, .Flow { step: .Begun { seq: late, site: site(), outcome: running("a2") } })
+    assert did.urls == 0 && did.jobs[0] is .Cancel { attempt, .. } && attempt == "a2"
+}
+
+test "another project starts over, and an answer about the previous one is ignored" {
+    let s = loaded()
+    let asked = hear(mut s, "ws1", .Session)
+    let old = seq_of(asked)
+    let _ = hear(mut s, "ws2", .Session)
+    assert s.snapshot is .None
+    let _ = send(mut s, .Loaded { seq: old, snapshot: .Some(catalog()), problem: .None })
+    assert s.snapshot is .None
+    let none = hear(mut s, "", .Session)
+    assert none.jobs.is_empty() && !s.loading && s.front is .None
+}
+
+test "choosing the account in use writes nothing; another one is written, then everything is read again" {
+    let s = loaded()
+    assert send(mut s, .Activate { id: "acme", credential: "c1" }).jobs.is_empty()
+    let did = send(mut s, .Activate { id: "acme", credential: "c2" })
+    let seq = seq_of(did)
+    assert send(mut s, .Remove { id: "acme", credential: "c1" }).jobs.is_empty()
+    let after = send(mut s, .Wrote { seq, id: "acme", selection: .None, problem: .Some(.Key { key: "settings.accounts.error" }) })
+    assert s.errors.contains("acme") && after.jobs[0] is .Load { .. }
+}
+
+test "a field answers with its own type, and an unreadable number keeps the form closed" {
+    let fields = cn.client.settings.provider_auth.form_fields(
+        json("{\"form\":[{\"type\":\"integer\",\"key\":\"n\",\"required\":true},{\"type\":\"multiselect\",\"key\":\"m\",\"custom\":true,\"options\":[{\"value\":\"a\"}]}]}"), "form")
+    let answers: Map<str, std.json.Value> = []
+    cn.app.settings.providers.typed(fields[0], "12", mut answers)
+    assert cn.client.settings.provider_auth.is_field_complete(fields[0], answers)
+    cn.app.settings.providers.typed(fields[0], "12a", mut answers)
+    assert !cn.client.settings.provider_auth.is_field_complete(fields[0], answers)
+    answers.insert("m", cn.app.settings.providers.list(["a"]))
+    cn.app.settings.providers.typed(fields[1], "x, x ,y", mut answers)
+    assert cn.app.settings.providers.picked(answers, "m") == ["a", "x", "y"]
+}

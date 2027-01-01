@@ -29,6 +29,7 @@ pub fn main() -> u8 {
                         created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
                     }], error: .None } } } })
                 }
+                if s == .Providers { providers(mut r) }
                 if s == .Remote { remote(mut r) }
                 if s == .Servers { servers(mut r) }
                 if s == .SideCars { sidecars(mut r) }
@@ -74,6 +75,20 @@ priv fn opencode(mut r: cn.app.testing.Rig) {
         let reply = cn.app.settings.opencode.Reply { status: s, extras: cn.app.settings.opencode.extras(found) }
         r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Read { reply: .Some(reply), recheck: false } } } })
         r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Server { level: "INFO", login: .Some(.Off) } } } })
+    }
+}
+
+priv fn providers(mut r: cn.app.testing.Rig) {
+    let integrations = try std.json.Value.parse(r#"[{"id":"anthropic","name":"Anthropic","methods":[{"type":"key"}],"connections":[{"type":"credential","id":"c1","label":"work"},{"type":"credential","id":"c2","label":"home"}]},{"id":"openai","name":"OpenAI","methods":[{"type":"key"}],"connections":[{"type":"env","name":"OPENAI_API_KEY"}]},{"id":"groq","name":"Groq","methods":[{"type":"key"}],"connections":[]}]"#)
+    let models = try std.json.Value.parse(r#"[{"id":"claude-sonnet","name":"Claude Sonnet","providerID":"anthropic"},{"id":"gpt-6","name":"GPT-6","providerID":"openai"}]"#)
+    let named = try std.json.Value.parse(r#"[{"id":"anthropic","integrationID":"anthropic"},{"id":"openai","integrationID":"openai"}]"#)
+    let none = try std.json.Value.parse("[]")
+    if integrations is .Ok(i) && models is .Ok(m) && named is .Ok(p) && none is .Ok(search) {
+        let rows: Option<Vec<cn.client.settings.provider_auth.ListedProvider>> = try cn.client.settings.provider_auth.parse_catalog(i.clone(), p.clone(), m.clone(), search.clone())
+        if rows is .Some(found) {
+            let snapshot = cn.client.settings.provider_auth.CatalogSnapshot { directory: "/repo", providers: found }
+            r.tell(0, .Settings { msg: .Page { msg: .Providers { msg: .Loaded { seq: r.app.own.settings.pages.providers.seq, snapshot: .Some(snapshot), problem: .None } } } })
+        }
     }
 }
 
