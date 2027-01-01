@@ -1,0 +1,492 @@
+/// Settings > Stats: usage figures of the OpenCode service, or of the open project.
+///
+/// A read asks for the owner, the server's cached figures (default view only) and fresh ones, side by
+/// side. Figures of another OpenCode owner are never shown.
+namespace cn.app.settings.stats
+
+pub const READY: bool = true
+
+pub const PAGE: u64 = 25
+const DEBOUNCE_MS: u64 = 50
+const COOLDOWN_MS: u64 = 5000
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Refresh, Unauthorized, GlobalScope, Forbidden, Workspace, Unavailable, TooLarge, InvalidRange, Unexpected }
+
+pub fn Failure.key(f: Failure) -> str {
+    match f {
+        .Refresh | .Unexpected => "settings.usage.error"
+        .Unauthorized => "settings.usage.errorAuth"
+        .GlobalScope => "settings.usage.errorGlobalScope"
+        .Forbidden => "settings.usage.errorForbidden"
+        .Workspace => "settings.usage.errorWorkspace"
+        .Unavailable => "settings.usage.errorUnavailable"
+        .TooLarge => "settings.usage.errorTooLarge"
+        .InvalidRange => "settings.usage.errorInvalidRange"
+    }
+}
+
+/// Asking again without a change cannot help.
+priv fn Failure.lasts(f: Failure) -> bool { !(f is .Refresh || f is .Unexpected) }
+
+priv fn failure_of(e: cn.client.settings.stats.StatsError) -> Failure {
+    match e {
+        .Unauthorized => .Unauthorized
+        .GlobalScopeNotAllowed => .GlobalScope
+        .Forbidden { .. } => .Forbidden
+        .WorkspaceUnavailable => .Workspace
+        .Unavailable => .Unavailable
+        .TooLarge => .TooLarge
+        .InvalidRequest { .. } => .InvalidRange
+        .UnexpectedResponse => .Unexpected
+        .TemporaryUnavailable | .Transport { .. } => .Refresh
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Nav { First, Previous, Next, Last }
+
+/// The read in flight, then what it proved.
+priv struct Flight {
+    seq: u64
+    query: Option<cn.client.settings.stats.StatsQuery> = .None
+    proof: cn.client.settings.stats.Proof = cn.client.settings.stats.Proof {}
+    /// The fresh figures answered.
+    fresh: bool = false
+    rejected: bool = false
+}
+
+pub struct State {
+    workspace: str = ""
+    /// The period the server saved.
+    days: Option<u64> = .None
+    /// The period of a filtered view, which is not saved.
+    filtered_days: Option<u64> = .None
+    pub scope: cn.client.settings.stats.StatsScope = .Service
+    pub tools: cn.client.settings.stats.ToolMode = .Off
+    /// Whole periods before `anchor`.
+    offset: u64 = 0
+    anchor: Option<u64> = .None
+    pub models_page: u64 = 0
+    pub tools_page: u64 = 0
+    pub snapshot: Option<cn.client.settings.stats.Snapshot> = .None
+    flight: Option<Flight> = .None
+    pub failure: Option<Failure> = .None
+    pub stale: bool = false
+    pub help: bool = false
+    /// The period just chosen, to save it.
+    explicit: Option<u64> = .None
+    restore: bool = true
+    seq: u64 = 0
+    timer: u64 = 0
+    /// Something changed while a read was in flight.
+    again: bool = false
+    not_before: u64 = 0
+}
+
+pub enum Msg {
+    Owner { seq: u64, proof: Option<cn.client.settings.stats.Proof> }
+    Cache { seq: u64, cache: Option<cn.client.settings.stats.Cached> }
+    Fresh { seq: u64, snapshot: Option<cn.client.settings.stats.Snapshot>, failure: Option<Failure> }
+    Scope { index: u64 }
+    Tools { index: u64 }
+    Periods { at: ui.Id }
+    Period { days: u64 }
+    Older
+    Newer
+    Latest
+    Refresh
+    Models { nav: Nav }
+    ToolPage { nav: Nav }
+    Help
+    Due { timer: u64 }
+}
+
+pub enum Job {
+    Owner { seq: u64, workspace: str }
+    Cached { seq: u64, workspace: str, zone: str, days: Option<u64> }
+    Fresh { seq: u64, workspace: str, zone: str, days: u64, to: u64, restore: bool }
+    Filtered { seq: u64, workspace: str, zone: str, query: cn.client.settings.stats.StatsQuery }
+}
+
+pub fn State.project(s: State) -> bool { !s.workspace.is_empty() }
+
+priv fn State.is_default(s: State) -> bool {
+    s.scope == .Service && s.tools == .Off && s.offset == 0 && s.anchor is .None
+}
+
+pub fn State.busy(s: State) -> bool { if s.flight is .Some(f) { !f.fresh } else { false } }
+
+pub fn State.active_days(s: State) -> u64 {
+    if s.is_default() { s.days ?? 7 } else { s.filtered_days ?? s.days ?? 7 }
+}
+
+pub fn State.anchored(s: State) -> bool { s.anchor is .Some(_) }
+
+priv fn listed(days: u64) -> bool {
+    for d in cn.client.settings.stats.PERIODS {
+        if d == days { return true }
+    }
+    false
+}
+
+/// The `[from, to)` window `offset` periods before `to`.
+pub fn window(to: u64, days: u64, offset: u64) -> Option<(u64, u64)> {
+    if !listed(days) || to == 0 || to > cn.client.settings.stats.MAX_EPOCH_MS {
+        return .None
+    }
+    let span = days * cn.client.settings.stats.DAY
+    if offset >= to / span { return .None }
+    let end = to - offset * span
+    .Some((end - span, end))
+}
+
+priv fn State.end(s: State, now: u64) -> u64 {
+    if s.anchor is .Some(a) { return a }
+    if s.snapshot is .Some(snap) { return snap.stats.range.to }
+    now
+}
+
+pub fn State.can_step_older(s: State, now: u64) -> bool { window(s.end(now), s.active_days(), s.offset + 1) is .Some(_) }
+
+pub fn State.can_step_newer(s: State) -> bool { s.offset > 0 }
+
+/// The window on screen, or the one asked for.
+pub fn State.range(s: State) -> Option<(u64, u64)> {
+    if s.snapshot is .Some(snap) { return .Some((snap.stats.range.from, snap.stats.range.to)) }
+    if s.anchor is .Some(a) { return window(a, s.active_days(), s.offset) }
+    .None
+}
+
+priv fn State.query(s: State, now: u64) -> Option<cn.client.settings.stats.StatsQuery> {
+    let (from, to) = window(s.anchor ?? now, s.active_days(), if s.anchor is .Some(_) { s.offset } else { 0 }) ?? return .None
+    .Some(cn.client.settings.stats.StatsQuery { from, to, scope: s.scope, tools: s.tools })
+}
+
+/// `(page, pages, first, past the last)`.
+pub fn slice(total: u64, page: u64) -> (u64, u64, u64, u64) {
+    if total == 0 { return (0, 0, 0, 0) }
+    let pages = (total + PAGE - 1) / PAGE
+    let at = std.num.min(page, pages - 1)
+    (at, pages, at * PAGE, std.num.min((at + 1) * PAGE, total))
+}
+
+priv fn turn(page: u64, total: u64, nav: Nav) -> u64 {
+    let (at, pages, _, _) = slice(total, page)
+    if pages <= 1 { return 0 }
+    match nav {
+        .First => 0
+        .Previous => if at == 0 { 0 } else { at - 1 }
+        .Next => std.num.min(at + 1, pages - 1)
+        .Last => pages - 1
+    }
+}
+
+priv fn State.model_count(s: State) -> u64 { if s.snapshot is .Some(snap) { snap.stats.models.len() } else { 0 } }
+
+priv fn State.tool_count(s: State) -> u64 {
+    if s.snapshot is .Some(snap) && snap.stats.tools is .Some(tools) && tools is .Detail { usage, .. } { usage.len() } else { 0 }
+}
+
+priv fn State.clamp(mut s: State) {
+    s.models_page = slice(s.model_count(), s.models_page).0
+    s.tools_page = slice(s.tool_count(), s.tools_page).0
+}
+
+/// Starts a read, dropping the one in flight.
+priv fn start(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    s.flight = .None
+    s.again = false
+    if cx.link != .Online || s.workspace.is_empty() { return }
+    let default = s.is_default()
+    let query: Option<cn.client.settings.stats.StatsQuery> = .None
+    if !default {
+        query = s.query(cx.now)
+        if query is .None {
+            s.snapshot = .None
+            s.failure = .Some(.InvalidRange)
+            s.stale = true
+            return
+        }
+    }
+    s.seq += 1
+    let seq = s.seq
+    s.failure = .None
+    s.flight = .Some(Flight { seq, query })
+    let restore = s.restore && default
+    let explicit = s.explicit.take()
+    let workspace = s.workspace.clone()
+    let zone = cx.zone.clone()
+    fx.run(.Owner { seq, workspace: workspace.clone() })
+    if restore { fx.run(.Cached { seq, workspace: workspace.clone(), zone: zone.clone(), days: explicit }) }
+    if query is .Some(query) {
+        fx.run(.Filtered { seq, workspace, zone, query })
+    } else {
+        fx.run(.Fresh { seq, workspace, zone, days: s.days ?? 7, to: cx.now, restore: (restore && explicit is .None) || s.days is .None })
+    }
+}
+
+/// Another filter or window: nothing on screen answers it.
+priv fn refilter(mut s: State, cx: cn.app.Cx, was_default: bool, days: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    s.snapshot = .None
+    s.failure = .None
+    s.models_page = 0
+    s.tools_page = 0
+    if s.is_default() {
+        s.filtered_days = .None
+        s.anchor = .None
+        s.explicit = .None
+        s.restore = true
+    } else if was_default {
+        s.filtered_days = .Some(days)
+        s.explicit = .None
+        s.restore = false
+    }
+    start(mut s, cx, mut fx)
+}
+
+priv fn period(mut s: State, cx: cn.app.Cx, days: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    if !listed(days) { return }
+    let moved = s.offset > 0 || s.anchor is .Some(_)
+    let default = s.scope == .Service && s.tools == .Off
+    let same = if default { s.days == .Some(days) } else { s.active_days() == days }
+    if !moved && same { return }
+    s.snapshot = .None
+    s.failure = .None
+    s.models_page = 0
+    s.tools_page = 0
+    s.offset = 0
+    s.anchor = .None
+    if default {
+        s.filtered_days = .None
+        s.explicit = .Some(days)
+        s.days = .Some(days)
+        s.restore = true
+    } else {
+        s.filtered_days = .Some(days)
+        s.explicit = .None
+        s.restore = false
+    }
+    start(mut s, cx, mut fx)
+}
+
+priv fn reject(mut s: State, failure: Failure) {
+    s.snapshot = .None
+    s.failure = .Some(failure)
+    s.stale = true
+}
+
+/// What the owner or the cache proved about who the figures are of.
+priv fn proved(mut s: State, proof: cn.client.settings.stats.Proof, move cache: Option<cn.client.settings.stats.Cached>) {
+    let f = s.flight.take() ?? return
+    if f.rejected || (f.fresh && s.failure is .Some(failure) && failure != .Refresh) {
+        s.flight = .Some(move f)
+        return
+    }
+    if f.fresh && s.failure is .None {
+        if s.snapshot is .Some(snap) && cache is .None && snap.proof.conflicts(proof) {
+            reject(mut s, .Refresh)
+            f.rejected = true
+        } else {
+            let held = std.mem.replace(mut s.snapshot, .None)
+            if move held is .Some(snap) {
+                let cn.client.settings.stats.Snapshot { scope, project_id, proof: known, stats } = move snap
+                let known = known
+                known.adopt_identity(proof)
+                s.snapshot = .Some(cn.client.settings.stats.Snapshot { scope, project_id, proof: known, stats })
+            }
+        }
+        s.flight = .Some(move f)
+        return
+    }
+    if cache is .Some(_) && f.proof.different_owner(proof) {
+        s.flight = .Some(move f)
+        return
+    }
+    if s.snapshot is .Some(snap) && snap.proof.conflicts(proof) { s.snapshot = .None }
+    if move cache is .Some(c) {
+        s.days = .Some(c.days)
+        let cn.client.settings.stats.Cached { days, snapshot, .. } = move c
+        if snapshot is .Some(_) {
+            s.snapshot = move snapshot
+        } else if s.snapshot is .Some(held) && held.days() != days {
+            s.snapshot = .None
+        }
+        s.clamp()
+    }
+    if f.proof.conflicts(proof) || f.proof.identity is .None || proof.identity is .Some(_) { f.proof = proof.clone() }
+    s.flight = .Some(move f)
+}
+
+priv fn settle(mut s: State, cx: cn.app.Cx, move snapshot: Option<cn.client.settings.stats.Snapshot>, failure: Option<Failure>, mut fx: cn.app.Fx<Msg, Job>) {
+    let f = s.flight.take() ?? return
+    f.fresh = true
+    s.not_before = cx.now + COOLDOWN_MS
+    if move snapshot is .Some(found) {
+        let fresh = found
+        if f.proof.different_owner(fresh.proof) {
+            reject(mut s, .Unexpected)
+            f.rejected = true
+        } else {
+            fresh.proof.adopt_identity(f.proof)
+            if f.query is .None { s.days = .Some(fresh.days()) }
+            s.snapshot = .Some(move fresh)
+            s.clamp()
+            s.failure = .None
+            s.stale = s.again
+        }
+    } else {
+        let failure = failure ?? .Refresh
+        s.failure = .Some(failure)
+        s.stale = true
+        if failure != .Refresh { s.snapshot = .None }
+        if failure.lasts() { s.again = false }
+    }
+    s.flight = .Some(move f)
+    if std.mem.replace(mut s.again, false) { later(mut s, cx, mut fx) }
+}
+
+priv fn later(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    s.timer += 1
+    let wait = if s.not_before > cx.now { s.not_before - cx.now } else { DEBOUNCE_MS }
+    fx.after(wait.to_i64(), .Due { timer: s.timer })
+}
+
+priv fn current(s: State, seq: u64) -> bool { if s.flight is .Some(f) { f.seq == seq } else { false } }
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Owner { seq, proof } => if current(s, seq) && proof is .Some(proof) { proved(mut s, proof, .None) }
+        .Cache { seq, cache } => if current(s, seq) && s.is_default() {
+            s.restore = false
+            if move cache is .Some(c) {
+                let proof = c.proof.clone()
+                proved(mut s, proof, .Some(move c))
+            }
+        }
+        .Fresh { seq, snapshot, failure } => if current(s, seq) && s.busy() { settle(mut s, cx, move snapshot, failure, mut fx) }
+        .Scope { index } => {
+            let scope: cn.client.settings.stats.StatsScope = if index == 0 { .Service } else { .Project }
+            if scope != s.scope {
+                let was = s.is_default()
+                let days = s.active_days()
+                s.scope = scope
+                refilter(mut s, cx, was, days, mut fx)
+            }
+        }
+        .Tools { index } => {
+            let tools: cn.client.settings.stats.ToolMode = match index { 0 => .Off, 1 => .Summary, _ => .Detail }
+            if tools != s.tools {
+                let was = s.is_default()
+                let days = s.active_days()
+                s.tools = tools
+                refilter(mut s, cx, was, days, mut fx)
+            }
+        }
+        .Periods { at } => fx.popup("periods", .At { id: at })
+        .Period { days } => {
+            fx.act(.ClosePopup)
+            period(mut s, cx, days, mut fx)
+        }
+        .Older => if s.can_step_older(cx.now) {
+            let was = s.is_default()
+            let days = s.active_days()
+            s.anchor = .Some(s.end(cx.now))
+            s.offset += 1
+            refilter(mut s, cx, was, days, mut fx)
+        }
+        .Newer => if s.offset > 0 {
+            let days = s.active_days()
+            s.offset -= 1
+            refilter(mut s, cx, false, days, mut fx)
+        }
+        .Latest => if s.anchor is .Some(_) {
+            let days = s.active_days()
+            s.offset = 0
+            s.anchor = .None
+            refilter(mut s, cx, false, days, mut fx)
+        }
+        .Refresh => if !s.busy() {
+            s.stale = true
+            start(mut s, cx, mut fx)
+        }
+        .Models { nav } => s.models_page = turn(s.models_page, s.model_count(), nav)
+        .ToolPage { nav } => s.tools_page = turn(s.tools_page, s.tool_count(), nav)
+        .Help => s.help = !s.help
+        .Due { timer } => if timer == s.timer && !s.busy() { start(mut s, cx, mut fx) }
+    }
+}
+
+/// Reads the project in front, forgetting what another one showed.
+priv fn enter(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
+    let workspace: str = if cx.front is .Some(front) { front.workspace.clone() } else { "" }
+    if workspace != s.workspace {
+        s = State { workspace: workspace.clone(), seq: s.seq, timer: s.timer }
+    }
+    if s.is_default() { s.restore = true }
+    if s.failure == .Some(.Unauthorized) { s.failure = .None }
+    s.stale = true
+    start(mut s, cx, mut fx)
+}
+
+/// The page left the screen: its filters stay.
+pub fn leave(mut s: State) {
+    s.flight = .None
+    s.help = false
+    s.timer += 1
+    if s.snapshot is .Some(_) { s.stale = true }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    match e {
+        .Online => enter(mut s, cx, mut fx)
+        .Session => {
+            let workspace: str = if cx.front is .Some(front) { front.workspace.clone() } else { "" }
+            if workspace != s.workspace { enter(mut s, cx, mut fx) }
+        }
+        .Offline => {
+            leave(mut s)
+            s.stale = true
+        }
+        .Server { topic, data, .. } => {
+            let kind: str = if cn.client.stream.route_of(data) is .Some(route) { route.native.clone() } else { topic.clone() }
+            let .Some(removed) = cn.client.settings.stats.event(kind) else { return }
+            // A window that ended in the past gains nothing from new turns.
+            if (s.failure is .Some(f) && f.lasts()) || (!removed && s.anchor is .Some(_)) { return }
+            s.stale = true
+            if removed && s.busy() {
+                start(mut s, cx, mut fx)
+            } else if s.busy() {
+                s.again = true
+            } else {
+                later(mut s, cx, mut fx)
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    match move job {
+        .Owner { seq, workspace } => {
+            let proof: Option<cn.client.settings.stats.Proof> = try cn.client.settings.stats.owner(b, workspace)
+            tell(.Owner { seq, proof })
+        }
+        .Cached { seq, workspace, zone, days } => {
+            let cache: Option<cn.client.settings.stats.Cached> = try cn.client.settings.stats.cached(b, workspace, zone, days)
+            tell(.Cache { seq, cache })
+        }
+        .Fresh { seq, workspace, zone, days, to, restore } => {
+            let reply: Msg = try {
+                Msg.Fresh { seq, snapshot: .Some(cn.client.settings.stats.fresh(b, workspace, zone, days, to, restore)?), failure: .None }
+            } catch { e => Msg.Fresh { seq, snapshot: .None, failure: .Some(failure_of(e)) } }
+            tell(move reply)
+        }
+        .Filtered { seq, workspace, zone, query } => {
+            let reply: Msg = try {
+                Msg.Fresh { seq, snapshot: .Some(cn.client.settings.stats.fresh_filtered(b, workspace, zone, query)?), failure: .None }
+            } catch { e => Msg.Fresh { seq, snapshot: .None, failure: .Some(failure_of(e)) } }
+            tell(move reply)
+        }
+    }
+}

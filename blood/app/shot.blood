@@ -31,6 +31,7 @@ pub fn main() -> u8 {
                 }
                 if s == .Providers { providers(mut r) }
                 if s == .ConfigFiles { config_files(mut r) }
+                if s == .Stats { stats(mut r) }
                 if s == .Remote { remote(mut r) }
                 if s == .Servers { servers(mut r) }
                 if s == .SideCars { sidecars(mut r) }
@@ -107,6 +108,27 @@ priv fn config_files(mut r: cn.app.testing.Rig) {
     }) } } } })
 }
 
+priv fn stats(mut r: cn.app.testing.Rig) {
+    let day = cn.client.settings.stats.DAY
+    let to: u64 = 1_798_761_600_000
+    let activity: Vec<cn.client.settings.stats.Day> = []
+    for i in 0u64..7 { activity.push(cn.client.settings.stats.Day { date: "2026-12-${25 + i}", steps: 40 + (i * 37) % 90 }) }
+    let snapshot = cn.client.settings.stats.Snapshot {
+        scope: .Service, project_id: .None, proof: cn.client.settings.stats.Proof {},
+        stats: cn.client.settings.stats.Stats {
+            range: cn.client.settings.stats.Range { from: to - 7 * day, to }, sessions: 42, subagents: 17, prompts: 310, steps: 1284,
+            tokens: cn.client.settings.stats.Tokens { input: 4210332, output: 512904, reasoning: 90311, cache_read: 30119822, cache_write: 1200441 },
+            cost: 18.42, tools: .None, active_days: 6, streak: 4, activity,
+            models: [
+                cn.client.settings.stats.Model { model: cn.client.settings.stats.ModelId { provider: "anthropic", id: "claude-sonnet", variant: .Some("high") }, steps: 900,
+                    tokens: cn.client.settings.stats.Tokens { input: 3000000, output: 400000, reasoning: 0, cache_read: 0, cache_write: 0 }, cost: 14.1 }
+                cn.client.settings.stats.Model { model: cn.client.settings.stats.ModelId { provider: "openai", id: "gpt-6", variant: .None }, steps: 384,
+                    tokens: cn.client.settings.stats.Tokens { input: 1210332, output: 112904, reasoning: 90311, cache_read: 0, cache_write: 0 }, cost: 4.32 }
+            ],
+        },
+    }
+    r.tell(0, .Settings { msg: .Page { msg: .Stats { msg: .Fresh { seq: 1, snapshot: .Some(snapshot), failure: .None } } } })
+}
 /// What the picture shows. An area that lands adds its own sample state here.
 priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(w, h)

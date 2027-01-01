@@ -1,0 +1,247 @@
+/// The Stats page: filters, the period, then the figures, tools, models and daily activity.
+namespace cn.app.settings.stats
+
+priv const CHART_H: f32 = 80.0
+
+/// `1,234,567`.
+pub fn grouped(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    let len = digits.len()
+    for i in 0..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        out.push_byte(digits.byte(i))
+    }
+    out
+}
+
+/// A tool's median duration, or a dash.
+pub fn duration(t: cn.theme.Theme, ms: Option<f64>) -> str {
+    let .Some(ms) = ms else { return "–" }
+    if !(ms >= 0.0) || ms > 1.0e12 { return "–" }
+    if ms < 999.5 {
+        let tenths = (ms * 10.0 + 0.5).to_u64()
+        let value = if ms < 10.0 && tenths % 10 != 0 { "${tenths / 10}.${tenths % 10}" } else { "${(ms + 0.5).to_u64()}" }
+        return t.tr("settings.usage.durationMs").to_owned().replace("{value}", value)
+    }
+    if ms < 59950.0 {
+        let tenths = ((ms + 50.0) / 100.0).to_u64()
+        return t.tr("settings.usage.durationSec").to_owned().replace("{value}", "${tenths / 10}.${tenths % 10}")
+    }
+    let s = ((ms + 500.0) / 1000.0).to_u64()
+    t.tr("settings.usage.durationMinSec").to_owned().replace("{min}", grouped(s / 60)).replace("{sec}", "${s % 60}")
+}
+
+/// `2026-12-31 18:05` on this computer.
+priv fn stamp(cx: cn.app.Cx, ms: u64) -> str {
+    let at = std.time.format_rfc3339(std.time.Timestamp { ns: (ms.to_i64() + cx.utc_offset * 1000) * 1_000_000 })
+    if at.len() < 16 { return at }
+    "${at[0..10]} ${at[11..16]}"
+}
+
+priv fn period_name(s: State, t: cn.theme.Theme, days: u64) -> str {
+    t.tr(if s.anchored() { "settings.usage.windowDays" } else { "settings.usage.days" }).to_owned().replace("{count}", "$days")
+}
+
+priv fn metric(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, name: str, value: str) {
+    let quiet = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    let big = v.style(ui.Style { font: cn.theme.font(.BodyMedium), color: .Some(t.c.text_primary) })
+    v.col_at("metric", i, ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, quiet)
+        v.text_box("value", value, .Fill, .Hug, big)
+    }
+}
+
+priv fn metrics(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, columns: u64, all: [(str, str)]) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        let rows = (all.len() + columns - 1) / columns
+        for r in 0..rows {
+            v.row_ix(r, ui.Box { gap: 12.0 }) { mut v =>
+                for c in 0..columns {
+                    let i = r * columns + c
+                    if i < all.len() {
+                        metric(mut v, t, c, t.tr(all[i].0).to_owned(), all[i].1.clone())
+                    } else {
+                        v.col_at("blank", c, ui.Box { w: .Fill }) { mut _v => () }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One line of a table: a name that takes the room left, then numbers.
+priv fn cells(mut v: ui.View<Msg>, t: cn.theme.Theme, i: u64, head: bool, all: [str]) {
+    let name = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(if head { t.c.text_muted } else { t.c.text_primary }) })
+    let number = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(if head { t.c.text_muted } else { t.c.text_secondary }), text_align: .Some(.Right) })
+    let width: f32 = if v.width() < 700.0 { 56.0 } else { 96.0 }
+    v.row_ix(i, ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+        v.text_box("name", all[0], .Fill, .Hug, name)
+        for c in 1..all.len() {
+            v.col_at("cell", c, ui.Box { w: .Fixed(width) }) { mut v => v.text_box("text", all[c], .Fill, .Hug, number) }
+        }
+    }
+}
+
+priv fn pages(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, total: u64, page: u64, turn: |Nav| -> Msg) {
+    let (at, count, start, end) = slice(total, page)
+    if count <= 1 { return }
+    let summary = t.tr("settings.usage.listRange").to_owned()
+        .replace("{start}", grouped(start + 1)).replace("{end}", grouped(end)).replace("{total}", grouped(total))
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.note(mut v, t, "summary", summary)
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            cn.app.settings.button(mut v, t, "first", t.tr("settings.usage.pageFirst"), .Plain, at > 0, turn(.First))
+            cn.app.settings.button(mut v, t, "previous", t.tr("settings.usage.pagePrevious"), .Plain, at > 0, turn(.Previous))
+            cn.app.settings.button(mut v, t, "next", t.tr("settings.usage.pageNext"), .Plain, at + 1 < count, turn(.Next))
+            cn.app.settings.button(mut v, t, "last", t.tr("settings.usage.pageLast"), .Plain, at + 1 < count, turn(.Last))
+        }
+    }
+}
+
+priv fn tools(mut v: ui.View<Msg>, t: cn.theme.Theme, columns: u64, s: State, stats: cn.client.settings.stats.Stats) {
+    let .Some(tools) = stats.tools else { return }
+    let .Some(totals) = tools.totals() else { return }
+    v.col("tools", ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.heading(mut v, t, "heading", t.tr("settings.usage.toolsHeading"))
+        metrics(mut v, t, "totals", columns, [
+            ("settings.usage.toolCalls", grouped(totals.calls)), ("settings.usage.toolSucceeded", grouped(totals.succeeded))
+            ("settings.usage.toolFailed", grouped(totals.failed)), ("settings.usage.toolUnfinished", grouped(totals.unfinished))
+        ])
+        if tools is .Detail { usage, .. } {
+            if usage.is_empty() {
+                cn.app.settings.note(mut v, t, "empty", t.tr("settings.usage.toolEmpty"))
+            } else {
+                let (_, _, start, end) = slice(usage.len(), s.tools_page)
+                v.col("table", ui.Box {}) { mut v =>
+                    cells(mut v, t, 0, true, [
+                        t.tr("settings.usage.tool").to_owned(), t.tr("settings.usage.toolCalls").to_owned()
+                        t.tr("settings.usage.toolSucceeded").to_owned(), t.tr("settings.usage.toolFailed").to_owned()
+                        t.tr("settings.usage.toolUnfinished").to_owned(), t.tr("settings.usage.toolDurationP50").to_owned()
+                    ])
+                    for i in start..end {
+                        let u: view cn.client.settings.stats.ToolUsage = usage[i]
+                        cells(mut v, t, i - start + 1, false, [
+                            u.name.clone(), grouped(u.totals.calls), grouped(u.totals.succeeded), grouped(u.totals.failed)
+                            grouped(u.totals.unfinished), duration(t, u.duration_p50_ms)
+                        ])
+                    }
+                }
+                pages(mut v, t, "pages", usage.len(), s.tools_page, { nav => .ToolPage { nav } })
+            }
+        }
+    }
+}
+
+priv fn models(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, stats: cn.client.settings.stats.Stats) {
+    v.col("models", ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.heading(mut v, t, "heading", t.tr("settings.usage.models"))
+        let (_, _, start, end) = slice(stats.models.len(), s.models_page)
+        v.col("table", ui.Box {}) { mut v =>
+            cells(mut v, t, 0, true, [
+                t.tr("settings.usage.model").to_owned(), t.tr("settings.usage.steps").to_owned()
+                t.tr("settings.usage.input").to_owned(), t.tr("settings.usage.output").to_owned(), t.tr("settings.usage.cost").to_owned()
+            ])
+            for i in start..end {
+                let m: view cn.client.settings.stats.Model = stats.models[i]
+                let name = "${m.model.provider}/${m.model.id}"
+                if m.model.variant is .Some(variant) {
+                    name.push(" · ")
+                    name.push(variant)
+                }
+                cells(mut v, t, i - start + 1, false, [
+                    name.clone(), grouped(m.steps), grouped(m.tokens.input), grouped(m.tokens.output), cn.app.chat.dollars(m.cost)
+                ])
+            }
+        }
+        pages(mut v, t, "pages", stats.models.len(), s.models_page, { nav => .Models { nav } })
+    }
+}
+
+priv fn activity(mut v: ui.View<Msg>, t: cn.theme.Theme, stats: cn.client.settings.stats.Stats) {
+    v.col("activity", ui.Box { gap: 4.0 }) { mut v =>
+        cn.app.settings.heading(mut v, t, "heading", t.tr("settings.usage.activity"))
+        if stats.activity.is_empty() { return }
+        let most: u64 = 1
+        for day in stats.activity { most = std.num.max(most, day.steps) }
+        let fill = v.style(ui.Style { bg: .Some(t.c.accent) })
+        let gap: f32 = if stats.activity.len() > 90 { 0.0 } else { 2.0 }
+        v.row("bars", ui.Box { h: .Fixed(CHART_H), gap }) { mut v =>
+            for i in 0..stats.activity.len() {
+                let day: view cn.client.settings.stats.Day = stats.activity[i]
+                let name = "${day.date} · ${t.tr("settings.usage.steps")}: ${grouped(day.steps)}"
+                let high: f32 = CHART_H * (day.steps.to_f64() / most.to_f64()).to_f32()
+                v.col_at("day", i, ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                    v.describe_label(name)
+                    cn.theme.tip(mut v, t, name)
+                    v.rect("bar", ui.Box { w: .Fill, h: .Fixed(high), style: fill })
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    cn.app.settings.card(mut v, t, "stats", t.tr("settings.usage.title")) { mut v =>
+        cn.app.settings.note(mut v, t, "scope", t.tr(if s.scope == .Service { "settings.usage.scope" } else { "settings.usage.scopeProjectDescription" }))
+        if !s.project() {
+            cn.app.settings.note(mut v, t, "none", t.tr("settings.usage.noProject"))
+            return
+        }
+        cn.app.settings.setting(mut v, t, "scopes", t.tr("settings.usage.scopeLabel")) { mut v =>
+            cn.theme.segmented(mut v, t, "scope", t.tr("settings.usage.scopeLabel"), [
+                t.tr("settings.usage.scopeService").to_owned(), t.tr("settings.usage.scopeProject").to_owned()
+            ], if s.scope == .Service { 0 } else { 1 }, { i => .Scope { index: i } })
+        }
+        cn.app.settings.setting(mut v, t, "modes", t.tr("settings.usage.toolsLabel")) { mut v =>
+            cn.theme.segmented(mut v, t, "tools", t.tr("settings.usage.toolsLabel"), [
+                t.tr("settings.usage.toolsNone").to_owned(), t.tr("settings.usage.toolsSummary").to_owned(), t.tr("settings.usage.toolsDetail").to_owned()
+            ], match s.tools { .Off => 0, .Summary => 1, .Detail => 2 }, { i => .Tools { index: i } })
+        }
+        let at = v.scope_id().child("period")
+        cn.app.settings.picker(mut v, t, "period", t.tr("settings.usage.period"), period_name(s, t, s.active_days()), .Periods { at })
+        v.row("steps", ui.Box { gap: 8.0 }) { mut v =>
+            cn.app.settings.button(mut v, t, "older", t.tr("settings.usage.periodPrevious"), .Plain, s.can_step_older(cx.now), .Older)
+            cn.app.settings.button(mut v, t, "newer", t.tr("settings.usage.periodNext"), .Plain, s.can_step_newer(), .Newer)
+            if s.anchored() { cn.app.settings.button(mut v, t, "latest", t.tr("settings.usage.periodLatest"), .Plain, true, .Latest) }
+            cn.app.settings.button(mut v, t, "refresh", t.tr("settings.providers.refresh"), .Plain, !s.busy() && cx.link == .Online, .Refresh)
+        }
+        if s.range() is .Some(range) {
+            cn.app.settings.note(mut v, t, "range", "${stamp(cx, range.0)} – ${stamp(cx, range.1)} · ${cx.zone}")
+        }
+        if s.busy() && s.snapshot is .None { cn.theme.loading(mut v, t, "loading", t.tr("settings.usage.loading")) }
+        if s.stale && s.snapshot is .Some(_) { cn.app.settings.note(mut v, t, "cached", t.tr("settings.usage.cached")) }
+        if s.failure is .Some(failure) { cn.app.settings.problem(mut v, t, "error", t.tr(failure.key())) }
+        if s.snapshot is .Some(snap) {
+            let columns: u64 = if v.width() >= 700.0 { 4 } else { 2 }
+            let stats: view cn.client.settings.stats.Stats = snap.stats
+            metrics(mut v, t, "metrics", columns, [
+                ("settings.usage.sessions", grouped(stats.sessions)), ("settings.usage.subagents", grouped(stats.subagents))
+                ("settings.usage.prompts", grouped(stats.prompts)), ("settings.usage.steps", grouped(stats.steps))
+                ("settings.usage.input", grouped(stats.tokens.input)), ("settings.usage.output", grouped(stats.tokens.output))
+                ("settings.usage.reasoning", grouped(stats.tokens.reasoning)), ("settings.usage.cacheRead", grouped(stats.tokens.cache_read))
+                ("settings.usage.cacheWrite", grouped(stats.tokens.cache_write)), ("settings.usage.activeDays", grouped(stats.active_days))
+                ("settings.usage.streak", grouped(stats.streak)), ("settings.usage.cost", cn.app.chat.dollars(stats.cost))
+            ])
+            cn.theme.icon_button(mut v, t, "hint", t.tr("settings.usage.cost"), .Info, cn.theme.IconButtonLook { side: 20.0 }, .Help)
+            if s.help { cn.app.settings.note(mut v, t, "help", t.tr("settings.usage.costHint")) }
+            tools(mut v, t, columns, s, stats)
+            models(mut v, t, s, stats)
+            activity(mut v, t, stats)
+        }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name != "periods" { return }
+    cn.app.settings.options(mut v, "periods") { mut v =>
+        for i in 0..cn.client.settings.stats.PERIODS.len() {
+            let days = cn.client.settings.stats.PERIODS[i]
+            v.col_at("row", i, ui.Box {}) { mut v =>
+                cn.app.settings.option(mut v, t, "option", period_name(s, t, days), s.active_days() == days, .Period { days })
+            }
+        }
+    }
+}

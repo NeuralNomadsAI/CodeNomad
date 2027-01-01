@@ -2,7 +2,9 @@
 
 ## Pages not drawn yet
 
-- Integrations, Missions, Stats: not ported.
+- Integrations, Missions: not ported.
+- Stats: dates are numeric and counts use a comma in every language; the section shows even on a server without
+  statistics, which then says so.
 - Providers has sign-in, accounts and model visibility; not its web search, images or voice cards. The sign-in
   takes the list's place instead of opening a dialog, and the provider picker has no search.
 - Memory shows the global entries only, with Forget: no project scope, editing or tidying.

@@ -1,0 +1,106 @@
+namespace cn.app.settings.stats
+
+const NOW: u64 = 1_800_000_000_000
+
+priv fn cx(project: bool) -> cn.app.Cx {
+    let front: Option<cn.app.Front> = if project { .Some(cn.app.Front { workspace: "ws1", session: .None }) } else { .None }
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online, now: NOW, front }
+}
+
+priv struct Page {
+    s: State = State {}
+    jobs: Vec<Job> = []
+    waits: bool = false
+}
+
+priv fn Page.send(mut p: Page, move msg: Msg) {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    update(mut p.s, cx(true), move msg, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn Page.hear(mut p: Page, e: cn.app.Event, project: bool = true) {
+    let fx = cn.app.Fx.new<Msg, Job>()
+    event(mut p.s, cx(project), e, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn owner(name: str) -> cn.client.settings.stats.Proof {
+    cn.client.settings.stats.Proof { owner: .Some(name.clone()), identity: .Some("id"), connection: .Some("c1") }
+}
+
+priv fn figures(name: str, from: u64, to: u64) -> cn.client.settings.stats.Snapshot {
+    cn.client.settings.stats.Snapshot {
+        scope: .Service, project_id: .None, proof: owner(name),
+        stats: cn.client.settings.stats.Stats {
+            range: cn.client.settings.stats.Range { from, to }, sessions: 3, subagents: 0, prompts: 4, steps: 5,
+            tokens: cn.client.settings.stats.Tokens { input: 1, output: 2, reasoning: 0, cache_read: 0, cache_write: 0 },
+            cost: 0.5, tools: .None, active_days: 1, streak: 1, models: [], activity: [],
+        },
+    }
+}
+
+priv fn answered(p: Page) -> u64 {
+    if p.jobs.len() > 0 && p.jobs[0] is .Owner { seq, .. } { seq } else { 0 }
+}
+
+test "the open project is read with the saved period, and none without a project" {
+    let p = Page {}
+    p.hear(.Online, false)
+    assert p.jobs.is_empty() && !p.s.project()
+    p.hear(.Online)
+    assert p.jobs.len() == 3 && p.jobs[1] is .Cached { .. } && p.jobs[2] is .Fresh { days: 7, restore: true, .. }
+    let seq = answered(p)
+    p.send(.Owner { seq, proof: .Some(owner("me")) })
+    p.send(.Fresh { seq, snapshot: .Some(figures("me", NOW - 30 * cn.client.settings.stats.DAY, NOW)), failure: .None })
+    assert p.s.snapshot is .Some(_) && p.s.active_days() == 30 && !p.s.stale && !p.s.busy()
+}
+
+test "another owner's figures are never shown, and an old answer is ignored" {
+    let p = Page {}
+    p.hear(.Online)
+    let seq = answered(p)
+    p.send(.Owner { seq, proof: .Some(owner("me")) })
+    p.send(.Fresh { seq, snapshot: .Some(figures("other", NOW - 7 * cn.client.settings.stats.DAY, NOW)), failure: .None })
+    assert p.s.snapshot is .None && p.s.failure == .Some(.Unexpected)
+    p.send(.Refresh)
+    p.send(.Fresh { seq, snapshot: .Some(figures("me", NOW - 7 * cn.client.settings.stats.DAY, NOW)), failure: .None })
+    assert p.s.snapshot is .None && p.s.busy()
+}
+
+test "a filter or an older window asks for exactly that, and coming back restores the saved view" {
+    let p = Page {}
+    p.hear(.Online)
+    p.send(.Tools { index: 2 })
+    assert p.jobs.len() == 2 && p.jobs[1] is .Filtered { query, .. } && query.tools == .Detail && query.to == NOW
+    p.send(.Tools { index: 0 })
+    assert p.jobs[2] is .Fresh { .. }
+    p.send(.Older)
+    assert p.jobs[1] is .Filtered { query, .. } && query.to == NOW - 7 * cn.client.settings.stats.DAY
+    p.send(.Latest)
+    assert p.jobs[2] is .Fresh { .. }
+}
+
+test "new work during a read is read after it, and a lasting failure is not retried" {
+    let p = Page {}
+    p.hear(.Online)
+    let seq = answered(p)
+    p.hear(.Server { topic: "session.execution.succeeded", workspace: "ws1", data: .Null })
+    assert p.jobs.is_empty() && p.s.busy()
+    p.send(.Fresh { seq, snapshot: .Some(figures("me", NOW - 7 * cn.client.settings.stats.DAY, NOW)), failure: .None })
+    assert p.s.stale
+    p.send(.Due { timer: p.s.timer })
+    assert p.jobs.len() >= 2
+    let next = answered(p)
+    p.send(.Fresh { seq: next, snapshot: .None, failure: .Some(.Unavailable) })
+    p.hear(.Server { topic: "session.execution.succeeded", workspace: "ws1", data: .Null })
+    assert p.jobs.is_empty() && p.s.snapshot is .None
+}
+
+test "durations and counts read as the Rust application writes them" {
+    let t = cn.theme.Theme.built_in("", true, false, false, .En)
+    assert grouped(1234567) == "1,234,567" && grouped(12) == "12"
+    assert duration(t, .Some(0.0)) == "0 ms" && duration(t, .Some(1500.0)) == "1.5 s" && duration(t, .Some(61000.0)) == "1m 1s"
+    assert duration(t, .None) == "–"
+    assert slice(60, 9) == (2, 3, 50, 60)
+}
