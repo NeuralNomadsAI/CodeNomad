@@ -116,12 +116,12 @@ priv fn activation(body: std.json.Value) -> Option<cn.server.plugin_controls.eng
 }
 
 /// `PATCH plugin-controls`.
-pub fn patch_controls(env: cn.server.plugin_controls.engine.Env, body: std.json.Value) -> cn.server.usage.Answer
+pub fn patch_controls(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open, body: std.json.Value) -> cn.server.usage.Answer
     needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
         std.sys.Random, cn.server.fs_util.Native } {
     let .Some(request) = activation(body) else { return invalid(INVALID_ACTIVATION) }
     try {
-        let result = cn.server.plugin_controls.engine.mutate(env, request)?
+        let result = cn.server.plugin_controls.engine.mutate(env, open, request)?
         let target = cn.server.settings.obj()
         cn.server.settings.put(mut target, "scope", cn.server.settings.jstr(result.target.scope))
         cn.server.settings.put(mut target, "path", cn.server.settings.jstr(result.target.path))
@@ -164,14 +164,14 @@ priv fn add_request(body: std.json.Value) -> Option<AddRequest> {
 }
 
 /// `POST plugin-sources`, with the reviewed integration catalog.
-pub fn post_source(env: cn.server.plugin_controls.engine.Env, body: std.json.Value,
+pub fn post_source(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open, body: std.json.Value,
     catalog: Vec<cn.server.integrations.Entry>) -> cn.server.usage.Answer
     needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
         std.sys.Random, cn.server.fs_util.Native } {
     let .Some(request) = add_request(body) else { return invalid(INVALID_SOURCE) }
     try {
         added(cn.server.plugin_controls.sources.add(
-            env, request.location, request.project, request.spec, catalog, ADD_SECONDS)?)
+            env, open, request.location, request.project, request.spec, catalog, ADD_SECONDS)?)
     } catch {
         e => sources_error(e)
     }
@@ -210,12 +210,12 @@ priv fn remove_request(body: std.json.Value) -> Option<RemoveRequest> {
 }
 
 /// `DELETE plugin-sources`.
-pub fn delete_source(env: cn.server.plugin_controls.engine.Env, body: std.json.Value) -> cn.server.usage.Answer
+pub fn delete_source(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open, body: std.json.Value) -> cn.server.usage.Answer
     needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
         std.sys.Random, cn.server.fs_util.Native } {
     let .Some(r) = remove_request(body) else { return invalid(INVALID_SOURCE) }
     try {
-        added(cn.server.plugin_controls.sources.remove(env, r.location, r.project, r.revision, r.target, r.index)?)
+        added(cn.server.plugin_controls.sources.remove(env, open, r.location, r.project, r.revision, r.target, r.index)?)
     } catch {
         e => sources_error(e)
     }

@@ -56,7 +56,7 @@ priv fn known_ids(snapshot: cn.server.plugin_controls.snapshot.Snapshot) -> Vec<
 
 /// `POST /api/workspaces/:id/plugin-sources`, with the reviewed catalog (empty when unavailable)
 /// and the time after which nothing more is written.
-pub fn add(env: cn.server.plugin_controls.engine.Env, location: cn.server.plugin_controls.engine.RequestLocation,
+pub fn add(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open, location: cn.server.plugin_controls.engine.RequestLocation,
     project: bool, spec: str, catalog: Vec<cn.server.integrations.Entry>, seconds: u64)
     -> Added
     needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
@@ -65,12 +65,12 @@ pub fn add(env: cn.server.plugin_controls.engine.Env, location: cn.server.plugin
     if cn.server.plugin_controls.spec.validate_plugin_source_spec(spec) is .Some(refused) {
         fail coded(422, cn.server.plugin_controls.spec.code_name(refused.code))
     }
-    cn.server.plugin_controls.engine.lock_queue(env.fence, ADD_QUEUE)
-    defer cn.server.plugin_controls.engine.unlock_queue(env.fence, ADD_QUEUE)
+    cn.server.plugin_controls.engine.lock_queue(open, ADD_QUEUE)
+    defer cn.server.plugin_controls.engine.unlock_queue(open, ADD_QUEUE)
     let deadline = std.sys.Clock.now() + seconds * 1_000_000_000
     let identities = checked(env, location, project, spec, catalog)?
     if std.sys.Clock.now() >= deadline { fail coded(503, "timeout") }
-    write_source(env, location, project, spec, catalog, identities, deadline)?
+    write_source(env, open, location, project, spec, catalog, identities, deadline)?
     Added { scope: if project { "project" } else { "global" }, spec: spec.clone() }
 }
 
@@ -125,13 +125,13 @@ priv fn appended(d: cn.server.subagent_depth.document.Document, spec: str, check
     }
 }
 
-priv fn write_source(env: cn.server.plugin_controls.engine.Env,
+priv fn write_source(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open,
     location: cn.server.plugin_controls.engine.RequestLocation, project: bool, spec: str,
     catalog: Vec<cn.server.integrations.Entry>, checked: Checked, deadline: u64)
     needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
         std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
-    cn.server.plugin_controls.engine.edit_document(env, location, project, deadline,
+    cn.server.plugin_controls.engine.edit_document(env, open, location, project, deadline,
         { d => try { appended(d, spec, checked, catalog)? } })?
 }
 
@@ -146,7 +146,7 @@ priv fn removal_error(e: cn.server.subagent_depth.document.DocError) -> cn.serve
 }
 
 /// `DELETE` of the entry at `index` declaring `target`, or with no index of an orphan plugin id.
-pub fn remove(env: cn.server.plugin_controls.engine.Env, location: cn.server.plugin_controls.engine.RequestLocation,
+pub fn remove(env: cn.server.plugin_controls.engine.Env, open: cn.server.workspaces.Open, location: cn.server.plugin_controls.engine.RequestLocation,
     project: bool, expected_revision: str, target: str, index: Option<u64>) -> Added
     needs { cn.server.subagent_depth.Host, cn.server.plugin_controls.engine.Connection, std.sys.Fs, std.sys.Clock,
         std.sys.Random, cn.server.fs_util.Native }
@@ -154,7 +154,7 @@ pub fn remove(env: cn.server.plugin_controls.engine.Env, location: cn.server.plu
     if !is_expected_revision(expected_revision) { fail stale() }
     let removal = Removal { project, target: target.clone(), index }
     try {
-        cn.server.plugin_controls.engine.edit_plugin_documents(env, location, project, expected_revision,
+        cn.server.plugin_controls.engine.edit_plugin_documents(env, open, location, project, expected_revision,
             { view => try { plan(view, removal)? } })?
     } catch {
         cn.server.subagent_depth.Fail.Status(status, message) => {

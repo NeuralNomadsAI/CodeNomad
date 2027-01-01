@@ -25,13 +25,6 @@ pub struct Env {
     pub cache: str,
     /// CodeNomad's data folder, where the Missions switch lives.
     pub data: str,
-    pub fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>,
-}
-
-/// Gives back its share of the fence.
-pub fn release(move env: Env) {
-    let Env { workspace, key, cache, data, fence } = env
-    std.sync.Shared.release_mutex(move fence)
 }
 
 pub struct RequestLocation {
@@ -328,13 +321,13 @@ pub fn queue_key(workspace: str, directory: str, project: bool) -> str {
     "${workspace}\nproject\n${std.text.lower(d[..end].clone())}"
 }
 
-pub fn lock_queue(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, key: str)
+pub fn lock_queue(open: cn.server.workspaces.Open, key: str)
     needs { std.sys.Clock } {
-    while !std.sync.Shared.with_mutex(fence, { mut f => f.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+    while !open.state.with({ mut tabs => tabs.fence.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
 }
 
-pub fn unlock_queue(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, key: str) {
-    std.sync.Shared.with_mutex(fence, { mut f => f.unlock(key) })
+pub fn unlock_queue(open: cn.server.workspaces.Open, key: str) {
+    open.state.with({ mut tabs => tabs.fence.unlock(key) })
 }
 
 /// The identity a worktree deletion is refused against, for an owned Location.
@@ -369,19 +362,19 @@ pub struct ActivationResult {
 }
 
 /// `PATCH /api/workspaces/:id/plugin-controls`.
-pub fn mutate(env: Env, request: Activation) -> ActivationResult
+pub fn mutate(env: Env, open: cn.server.workspaces.Open, request: Activation) -> ActivationResult
     needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
     let key = queue_key(env.workspace, request.location.directory, request.project)
-    lock_queue(env.fence, key)
-    defer unlock_queue(env.fence, key)
+    lock_queue(open, key)
+    defer unlock_queue(open, key)
     let ctx = read_context(env, request.location)?
     let .Some(at) = target_at(ctx.eval.targets, request.project) else { fail refuse(503, NO_SCOPE) }
     let identity = checkout_identity(env, ctx.eval.location.directory)?
-    let admission = std.sync.Shared.with_mutex(env.fence, { mut f => f.enter([identity.clone()]) })
+    let admission = open.state.with({ mut tabs => tabs.fence.enter([identity.clone()]) })
     let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
-    defer std.sync.Shared.with_mutex(env.fence, { mut f => f.leave(move entered) })
-    activate(env, request, mut ctx, at)?
+    defer open.state.with({ mut tabs => tabs.fence.leave(move entered) })
+    activate(env, open, request, mut ctx, at)?
 }
 
 /// One candidate edit of the target document.
@@ -439,7 +432,7 @@ priv fn proven(evaluated: cn.server.plugin_controls.snapshot.Evaluated,
         { entry => entry.document == position || entry.entry_index < prefixes[entry.document] })
 }
 
-priv fn activate(env: Env, request: Activation, mut ctx: ReadContext, at: u64) -> ActivationResult
+priv fn activate(env: Env, open: cn.server.workspaces.Open, request: Activation, mut ctx: ReadContext, at: u64) -> ActivationResult
     needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
     verify_entrypoints(mut ctx)?
@@ -603,13 +596,13 @@ pub fn publish_two(first: cn.server.subagent_depth.document.Document, first_text
 }
 
 /// One document edit for `POST /plugin-sources`: nothing is written after `deadline` (`Clock.now`).
-pub fn edit_document(env: Env, location: RequestLocation, project: bool, deadline: u64,
+pub fn edit_document(env: Env, open: cn.server.workspaces.Open, location: RequestLocation, project: bool, deadline: u64,
     change: (cn.server.subagent_depth.document.Document) -> Result<str, cn.server.subagent_depth.Fail>)
     needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
     let key = queue_key(env.workspace, location.directory, project)
-    lock_queue(env.fence, key)
-    defer unlock_queue(env.fence, key)
+    lock_queue(open, key)
+    defer unlock_queue(open, key)
     let pinned = acquire(env, location)?
     let config = native("/api/config", pinned.directory)
     assert_current(pinned.connection)?
@@ -621,9 +614,9 @@ pub fn edit_document(env: Env, location: RequestLocation, project: bool, deadlin
     let targets = targets_of(global, pinned.directory, entries)?
     let .Some(at) = target_at(targets, project) else { fail refuse(503, NO_SCOPE) }
     let identity = checkout_identity(env, pinned.directory)?
-    let admission = std.sync.Shared.with_mutex(env.fence, { mut f => f.enter([identity.clone()]) })
+    let admission = open.state.with({ mut tabs => tabs.fence.enter([identity.clone()]) })
     let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
-    defer std.sync.Shared.with_mutex(env.fence, { mut f => f.leave(move entered) })
+    defer open.state.with({ mut tabs => tabs.fence.leave(move entered) })
     let d = load(targets[at].io_path)?
     assert_current(pinned.connection)?
     let updated = match change(d) { .Ok(found) => found.clone(), .Err(e) => fail e.clone() }
@@ -685,27 +678,27 @@ priv fn view_target(ctx: ReadContext, evaluated: cn.server.plugin_controls.snaps
 
 /// `editPluginDocuments`, for `DELETE /plugin-sources`: the confirmed `scope` is published after
 /// the documents that depend on it.
-pub fn edit_plugin_documents(env: Env, location: RequestLocation, project: bool, expected_revision: str,
+pub fn edit_plugin_documents(env: Env, open: cn.server.workspaces.Open, location: RequestLocation, project: bool, expected_revision: str,
     edit: (DocumentsView) -> Result<Vec<Update>, cn.server.subagent_depth.Fail>)
     needs { cn.server.subagent_depth.Host, Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
     // Global then Project, always in that order.
     let global_key = queue_key(env.workspace, location.directory, false)
-    lock_queue(env.fence, global_key)
-    defer unlock_queue(env.fence, global_key)
+    lock_queue(open, global_key)
+    defer unlock_queue(open, global_key)
     let project_key = queue_key(env.workspace, location.directory, true)
-    lock_queue(env.fence, project_key)
-    defer unlock_queue(env.fence, project_key)
+    lock_queue(open, project_key)
+    defer unlock_queue(open, project_key)
     let ctx = read_context(env, location)?
     if target_at(ctx.eval.targets, project).is_none() { fail refuse(503, NO_SCOPE) }
     let identity = checkout_identity(env, ctx.eval.location.directory)?
-    let admission = std.sync.Shared.with_mutex(env.fence, { mut f => f.enter([identity.clone()]) })
+    let admission = open.state.with({ mut tabs => tabs.fence.enter([identity.clone()]) })
     let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
-    defer std.sync.Shared.with_mutex(env.fence, { mut f => f.leave(move entered) })
-    remove_confirmed(env, mut ctx, project, expected_revision, edit)?
+    defer open.state.with({ mut tabs => tabs.fence.leave(move entered) })
+    remove_confirmed(env, open, mut ctx, project, expected_revision, edit)?
 }
 
-priv fn remove_confirmed(env: Env, mut ctx: ReadContext, project: bool, expected_revision: str,
+priv fn remove_confirmed(env: Env, open: cn.server.workspaces.Open, mut ctx: ReadContext, project: bool, expected_revision: str,
     edit: (DocumentsView) -> Result<Vec<Update>, cn.server.subagent_depth.Fail>)
     needs { Connection, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {

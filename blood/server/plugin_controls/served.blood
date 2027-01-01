@@ -1,0 +1,54 @@
+/// `/api/workspaces/:id/plugin-controls` and `plugin-sources` over the running server.
+namespace cn.server.plugin_controls
+
+/// The area's field in `App`: the key of this process's document revisions.
+pub struct Revisions { pub key: Vec<u8> }
+
+pub fn Revisions.new() -> Revisions needs { std.sys.Random } {
+    // Without randomness every revision is refused rather than forgeable.
+    Revisions { key: std.sys.Random.bytes(32) ?? [] }
+}
+
+priv layer Current(app: cn.server.App, link: Option<cn.server.opencode.Link>): cn.server.plugin_controls.engine.Connection {
+    fn identity() -> str {
+        let .Some(found) = link else { return "".clone() }
+        if app.opencode.is_current(found.id) { "${found.id}" } else { "".clone() }
+    }
+}
+
+priv fn environment(app: cn.server.App, id: str) -> cn.server.plugin_controls.engine.Env {
+    cn.server.plugin_controls.engine.Env {
+        workspace: id.clone(),
+        key: app.plugin_controls.key.clone(),
+        // Variables set in the settings for OpenCode are not applied to this path.
+        cache: cn.server.sessions.history.cache_dir(app.launch.env, std.os.windows()) ?? "".clone(),
+        data: app.launch.data.clone(),
+    }
+}
+
+priv fn reply(mut ex: cn.server.Ex, answer: cn.server.usage.Answer) needs { cn.server.Machine } {
+    ex.json(answer.status.to_u16(), answer.body.encode())
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let controls = "/api/workspaces/:id/plugin-controls"
+    let sources = "/api/workspaces/:id/plugin-sources"
+    let get = ex.on(.Get, controls)
+    let patch = !get && ex.on(.Patch, controls)
+    let post = !get && !patch && ex.on(.Post, sources)
+    let delete = !get && !patch && !post && ex.on(.Delete, sources)
+    if !(get || patch || post || delete) { return false }
+    let id = ex.params[0].clone()
+    let body: std.json.Value = .Null
+    if !get { body = cn.server.opencode_settings.json_body(mut ex)? }
+    let link = cn.server.opencode_settings.link_for(app, id)
+    provide { cn.server.opencode_settings.Served(app, link), Current(app, link) } {
+        let env = environment(app, id)
+        if get { reply(mut ex, cn.server.plugin_controls.routes.get_controls(env, ex.query)) }
+        if patch { reply(mut ex, cn.server.plugin_controls.routes.patch_controls(env, app.open, body)) }
+        // The published integration catalog is not fetched yet.
+        if post { reply(mut ex, cn.server.plugin_controls.routes.post_source(env, app.open, body, [])) }
+        if delete { reply(mut ex, cn.server.plugin_controls.routes.delete_source(env, app.open, body)) }
+    }
+    true
+}

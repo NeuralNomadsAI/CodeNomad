@@ -1,5 +1,5 @@
-- Not routed: `routes.blood` needs a live `subagent_depth.Host` and `engine.Connection` (OpenCode client, workspace ownership).
-- The integration catalog is validated and matched, not fetched or persisted: `post_source` takes it as an argument.
+- `post_source` is given an empty integration catalog, which is not fetched or persisted: the native-integration refusals (`global-only`, already loaded) do not apply.
+- OpenCode environment variables from the settings are not applied when finding its cache folder (Git plugin versions).
 - A write checks the connection identity, not a revoked principal or a replaced workspace. The 20 s add deadline is checked between steps; OpenCode reads are not cancelled.
 - A body string with an unpaired surrogate fails JSON parsing (400) instead of answering 403 or 409.
 - Plugin ids outside ASCII sort by code point, not by the English collator.

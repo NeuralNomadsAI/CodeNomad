@@ -25,23 +25,23 @@ test "a web search choice edits one scope and keeps what else the file says" {
         let file = std.path.join(global, "opencode.jsonc")
         std.sys.write_text(file, "{\n  // keep me\n  \"websearch\": { \"provider\": \"alpha\", \"future\": 42 }\n}\n")?
         let config = "[{\"type\":\"directory\",\"path\":${std.json.encode(global)}},{\"type\":\"document\",\"path\":${std.json.encode(file)},\"info\":{\"websearch\":{\"provider\":\"alpha\"}}}]"
-        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
-        defer std.sync.Shared.release_mutex(move fence)
+        let open = cn.server.workspaces.Open.new()
+        defer cn.server.workspaces.Open.close(move open)
         provide { OneWorkspace(project, config) } {
             let before = get("w", "directory=${encoded(project)}")
             assert before.status == 200
             assert before.body.encode().contains("\"effective\":\"alpha\"")
-            assert put(fence, "w", change(project, "global", "\"beta\"")).status == 204
+            assert put(open, "w", change(project, "global", "\"beta\"")).status == 204
             let text = std.sys.Fs.read_text(file)?
             assert text.contains("// keep me") && text.contains("\"beta\"") && text.contains("42")
-            assert put(fence, "w", change(project, "project", "false")).status == 204
+            assert put(open, "w", change(project, "project", "false")).status == 204
             let local = std.path.join(std.path.join(project, ".opencode"), "opencode.jsonc")
             assert std.sys.Fs.read_text(local)?.contains("\"websearch\": false")
-            assert put(fence, "w", change(project, "project", "null")).status == 204
+            assert put(open, "w", change(project, "project", "null")).status == 204
             assert !std.sys.Fs.read_text(local)?.contains("websearch")
-            assert put(fence, "w", change(project, "other", "null")).status == 400
-            assert put(fence, "w", change(global, "project", "null")).status == 403
-            assert put(fence, "x", change(project, "project", "null")).status == 404
+            assert put(open, "w", change(project, "other", "null")).status == 400
+            assert put(open, "w", change(global, "project", "null")).status == 403
+            assert put(open, "x", change(project, "project", "null")).status == 404
         }
     }
 }

@@ -73,21 +73,21 @@ priv fn write_scope(snapshot: Snapshot, project: bool,
 
 /// `editConfigDocument`: the per-file queue, ownership and layers read again, then the
 /// worktree-deletion fence admits the write or refuses it at once.
-pub fn edit_config(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, directory: str,
+pub fn edit_config(open: cn.server.workspaces.Open, id: str, directory: str,
     project: bool,
     change: (cn.server.subagent_depth.document.Document, Snapshot) -> Result<str, cn.server.subagent_depth.Fail>)
     needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
     let key = queue_key(id, directory, project)
-    while !std.sync.Shared.with_mutex(fence, { mut f => f.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
-    defer std.sync.Shared.with_mutex(fence, { mut f => f.unlock(key) })
+    while !open.state.with({ mut tabs => tabs.fence.try_lock(key) }) { std.sys.Clock.sleep(std.time.millis(10)) }
+    defer open.state.with({ mut tabs => tabs.fence.unlock(key) })
     let snapshot = read_context(id, directory)?
     let .Some(checkout) = cn.server.subagent_depth.Host.checkout(id, snapshot.location) else {
         fail refuse(403, "Location is not owned by an active worktree")
     }
     let identity = cn.server.worktrees.worktree_identity(checkout)
-    let admission = std.sync.Shared.with_mutex(fence, { mut f => f.enter([identity.clone()]) })
+    let admission = open.state.with({ mut tabs => tabs.fence.enter([identity.clone()]) })
     let .Ok(entered) = move admission else { fail refuse(409, "Worktree deletion is in progress") }
-    defer std.sync.Shared.with_mutex(fence, { mut f => f.leave(move entered) })
+    defer open.state.with({ mut tabs => tabs.fence.leave(move entered) })
     write_scope(snapshot, project, change)?
 }

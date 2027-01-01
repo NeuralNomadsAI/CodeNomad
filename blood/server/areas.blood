@@ -32,6 +32,7 @@ pub struct App {
     pub pair: cn.server.pair.Desk
     pub speech: cn.server.speech.Gateway
     pub sessions: cn.server.sessions.State
+    pub plugin_controls: cn.server.plugin_controls.Revisions
     pub diagnostics: std.sync.Mutex<diagnostics.Recent>
     pub direct: cn.server.direct.Live
 }
@@ -66,6 +67,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         pair: cn.server.pair.Desk.new(),
         speech: cn.server.speech.Gateway.new(),
         sessions: cn.server.sessions.State.new(),
+        plugin_controls: cn.server.plugin_controls.Revisions.new(),
         diagnostics: std.sync.Mutex.new(diagnostics.Recent.new()),
         direct: cn.server.direct.Live.new(launch.data),
     }
@@ -101,6 +103,7 @@ pub fn App.close(move app: App) {
         sessions,
         diagnostics,
         direct,
+        plugin_controls: _,
     } = move app
     cn.server.speech.Gateway.close(move speech)
     cn.server.direct.Live.close(move direct)
@@ -174,6 +177,8 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
     if workspaces.route(app, mut ex)? { return true }
     if worktrees.route(app, mut ex)? { return true }
     if settings.route(app, mut ex)? { return true }
+    if cn.server.opencode_settings.route(app, mut ex)? { return true }
+    if cn.server.plugin_controls.route(app, mut ex)? { return true }
     if memory.route(app, mut ex)? { return true }
     if extensions.route(app, mut ex) { return true }
     if speech.serve(app, mut ex)? { return true }
@@ -193,6 +198,9 @@ pub fn capabilities() -> Vec<str> {
     all.push("linked-worktrees")
     all.push("force-worktree-delete")
     all.push("temporary-workspaces")
+    all.push("plugin-controls")
+    all.push("websearch-settings")
+    all.push("image-settings")
     all
 }
 

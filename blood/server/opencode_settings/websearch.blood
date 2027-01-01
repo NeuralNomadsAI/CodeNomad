@@ -133,12 +133,12 @@ pub fn get(id: str, raw: str) -> cn.server.usage.Answer
 }
 
 /// `PUT`, with a body the HTTP layer accepted as JSON.
-pub fn put(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str, body: std.json.Value)
+pub fn put(open: cn.server.workspaces.Open, id: str, body: std.json.Value)
     -> cn.server.usage.Answer
     needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } {
     let .Some(change) = parse_change(body) else { return error_answer(400, INVALID) }
     try {
-        edit_config(fence, id, change.directory, change.project,
+        edit_config(open, id, change.directory, change.project,
             { document, _ => try { try { edit_websearch(document, change.provider)? } catch { e => fail file_fail(e) } } })?
         cn.server.usage.Answer { status: 204, body: .Null }
     } catch {

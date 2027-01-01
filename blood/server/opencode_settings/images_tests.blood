@@ -40,19 +40,19 @@ test "image choices go to Global, and media storage also to the Project file tha
         std.sys.write_text(local, "{ \"experimental\": { \"media_blob\": false } }")?
         let head = "{\"type\":\"directory\",\"path\":${std.json.encode(global)}}"
         let config = "[$head,${entry(shared, "{\"media_blob\":false}")},${entry(local, "{\"media_blob\":false}")}]"
-        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
-        defer std.sync.Shared.release_mutex(move fence)
+        let open = cn.server.workspaces.Open.new()
+        defer cn.server.workspaces.Open.close(move open)
         provide { Catalog(project, config) } {
             let before = read_images("w", project, true)?.encode()
             assert before.contains("\"generation\":{\"global\":true,\"effective\":true,\"models\":[{\"ref\":\"openai/gpt-image\",\"name\":\"gpt-image\"}]}")
             assert before.contains("\"mediaStorage\":{\"global\":false,\"effective\":false,\"project\":{")
-            assert put_images(fence, "w", request(project, "\"generation\":\"openai/gpt-image\""), true).status == 204
+            assert put_images(open, "w", request(project, "\"generation\":\"openai/gpt-image\""), true).status == 204
             let text = std.sys.Fs.read_text(shared)?
             assert text.contains("// preserved") && text.contains("\"model\": \"openai/gpt-image\"")
-            assert put_images(fence, "w", request(project, "\"mediaStorage\":true"), true).status == 204
+            assert put_images(open, "w", request(project, "\"mediaStorage\":true"), true).status == 204
             assert std.sys.Fs.read_text(shared)?.contains("\"media_blob\": true")
             assert std.sys.Fs.read_text(local)?.contains("\"media_blob\": true")
-            assert put_images(fence, "w", request(project, "\"generation\":\"nope\""), true).status == 400
+            assert put_images(open, "w", request(project, "\"generation\":\"nope\""), true).status == 400
         }
     }
 }
@@ -72,11 +72,11 @@ test "a save never hides experimental settings inherited from a lower file" {
         std.sys.write_text(shared, "{ \"shell\": \"keep\" }")?
         let head = "{\"type\":\"directory\",\"path\":${std.json.encode(global)}}"
         let config = "[$head,${entry(lower, "{\"subagent_depth\":1}")},{\"type\":\"document\",\"path\":${std.json.encode(shared)},\"info\":{}}]"
-        let fence = std.sync.Shared.new_mutex(cn.server.worktrees.FenceState {})
-        defer std.sync.Shared.release_mutex(move fence)
+        let open = cn.server.workspaces.Open.new()
+        defer cn.server.workspaces.Open.close(move open)
         provide { Catalog(project, config) } {
             assert read_images("w", project, true)?.encode().contains("\"blockedBy\":{")
-            let refused = put_images(fence, "w", request(project, "\"generation\":false"), true)
+            let refused = put_images(open, "w", request(project, "\"generation\":false"), true)
             assert refused.status == 409 && refused.body.encode().contains("hide inherited experimental")
             assert std.sys.Fs.read_text(shared)? == "{ \"shell\": \"keep\" }"
         }

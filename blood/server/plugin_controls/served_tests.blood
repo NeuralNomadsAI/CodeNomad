@@ -1,0 +1,86 @@
+/// The mounted routes: a fake OpenCode over HTTP, a workspace and files in a folder of their own.
+namespace cn.server.plugin_controls
+
+priv fn served_config(global_dir: str, global: str) -> str {
+    "[{\"type\":\"directory\",\"path\":${std.json.encode(global_dir)}},{\"type\":\"document\",\"path\":${std.json.encode(global)},\"info\":{\"plugins\":[\"acme-plugin@1.0.0\"]}}]"
+}
+
+priv fn asked(app: cn.server.App, method: str, path: str, body: str) -> str needs { cn.server.Machine } {
+    let got = cn.server.call(app, method, path, [("content-type", "application/json")], body)
+    "${got.status} ${got.body}"
+}
+
+priv fn requests(app: cn.server.App, project: str) -> Vec<str> needs { cn.server.Machine } {
+    let query = "directory="
+    std.url.encode_component(mut query, project)
+    let place = "\"location\":{\"directory\":${std.json.encode(project)}}"
+    scope {
+        let served = fork { app.opencode.run() }
+        let base = "/api/workspaces/w"
+        let out = [
+            asked(app, "GET", "$base/plugin-controls?$query", ""),
+            asked(app, "PATCH", "$base/plugin-controls",
+                "{$place,\"pluginId\":\"acme.plugin\",\"scope\":\"global\",\"enabled\":false}"),
+            asked(app, "GET", "$base/websearch-settings?$query", ""),
+            asked(app, "GET", "$base/image-settings?$query", ""),
+            asked(app, "POST", "$base/plugin-sources", "{$place,\"scope\":\"project\",\"spec\":\"added-plugin\"}"),
+            asked(app, "GET", "/api/workspaces/none/plugin-controls?$query", ""),
+            asked(app, "PATCH", "$base/plugin-controls", "not json"),
+        ]
+        app.opencode.stop()
+        served.join_ok()
+        out
+    }
+}
+
+test "the mounted routes read and edit a workspace's files through the OpenCode in use" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = cn.server.fs_util.canonicalize(cn.server.opencode.scratch("controls"))?
+        defer std.sys.Fs.remove_tree(dir) catch { _ => () }
+        let global_dir = cn.server.settings.host_join(dir, "global")
+        let project = cn.server.settings.host_join(dir, "project")
+        std.sys.Fs.make_dir_all(global_dir)?
+        std.sys.Fs.make_dir_all(project)?
+        let global = cn.server.settings.host_join(global_dir, "opencode.json")
+        std.sys.write_text(global, "{ \"plugins\": [\"acme-plugin@1.0.0\"] }")?
+        let cli = cn.server.opencode.fake_cli(dir)
+        let app = cn.server.App.new(.{
+            data: dir.clone(), root: dir.clone(), env: cn.server.git_exec.environment_snapshot(),
+            opencode: cli.binary.clone(),
+        })
+        defer app.close()
+        let opening = cn.server.workspaces.Opening {
+            id: "w".clone(), path: project.clone(), binary: cli.binary.clone(),
+            location: std.json.Value.parse("{\"directory\":\"native\"}")?,
+        }
+        let registered = app.open.state.with({ mut tabs =>
+            let done = (try tabs.store.register(move opening, "2027-01-01T00:00:00.000Z")).is_ok()
+            if tabs.store.index("w") is .Some(at) { tabs.store.workspaces[at].status = "ready".clone() }
+            done
+        })
+        assert registered
+        let runtime = "{\"data\":[{\"id\":\"acme.plugin\",\"source\":{\"type\":\"package\",\"target\":\"acme-plugin@1.0.0\"},\"state\":{\"status\":\"active\"}}]}"
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/info", cn.server.opencode_wire.Told { body: "{\"version\":\"2.6.7\",\"pid\":7,\"urls\":[]}" }),
+            ("/openapi.json", cn.server.opencode_wire.Told { body: cn.server.opencode.declared("", "") }),
+            ("/api/config", cn.server.opencode_wire.Told { body: served_config(global_dir, global) }),
+            ("/api/plugin", cn.server.opencode_wire.Told { body: runtime }),
+        ])
+        defer cn.server.opencode_wire.Fake.close(move fake)
+        let answers = fake.run({ e =>
+            cn.server.opencode.put(dir, "password.txt", "pw\n")
+            cn.server.opencode.put(cn.server.settings.host_join(dir, "config"), "service.json", "{\"password\":\"pw\"}")
+            cn.server.opencode.put(dir, "status.txt", "${e.url}\n")
+            requests(app, project)
+        })
+        let shown = std.text.join(answers, "\n")
+        let expected = ["200 ", "200 ", "200 ", "200 ", "200 ", "404 ", "400 "]
+        for i in 0..expected.len() {
+            if !answers[i].starts_with(expected[i]) { std.sys.Stdio.write_out("$shown\n")? }
+            assert answers[i].starts_with(expected[i])
+        }
+        assert answers[0].contains("\"id\":\"acme.plugin\"")
+        assert std.sys.Fs.read_text(global)?.contains("\"-acme.plugin\"")
+        assert std.sys.Fs.read_text(std.path.join(project, ".opencode/opencode.jsonc"))?.contains("added-plugin")
+    }
+}

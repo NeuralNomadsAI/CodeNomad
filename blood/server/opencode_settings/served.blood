@@ -1,0 +1,105 @@
+/// `/api/workspaces/:id/websearch-settings` and `image-settings` over the running server: its
+/// workspaces, their ownership and the OpenCode in use.
+namespace cn.server.opencode_settings
+
+priv const BODY_MAX: u64 = 1_048_576
+
+/// The OpenCode one request talks to, absent for an unknown workspace or an unreachable OpenCode.
+pub fn link_for(app: cn.server.App, id: str) -> Option<cn.server.opencode.Link> needs { std.sys.Clock } {
+    if !app.open.state.with({ mut tabs => tabs.store.index(id).is_some() }) { return .None }
+    match try app.opencode.acquire(std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS) {
+        .Ok(link) => .Some(link.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn endpoint_of(link: Option<cn.server.opencode.Link>) -> Option<cn.server.opencode_wire.Endpoint> {
+    let .Some(found) = link else { return .None }
+    .Some(found.e.clone())
+}
+
+priv fn owner_of(app: cn.server.App, link: Option<cn.server.opencode.Link>, id: str, directory: str)
+    -> Option<cn.server.worktrees.Owned> needs { cn.server.Machine } {
+    provide { cn.server.worktrees.Attached(endpoint_of(link)) } {
+        match try cn.server.worktrees.resolve(app, id, directory, false) {
+            .Ok(found) => found,
+            .Err(_) => .None,
+        }
+    }
+}
+
+/// `link` is taken once, so that the whole request talks to one OpenCode.
+pub layer Served(app: cn.server.App, link: Option<cn.server.opencode.Link>): cn.server.subagent_depth.Host
+    needs { cn.server.Machine } {
+    fn exists(id: str) -> bool { app.open.state.with({ mut tabs => tabs.store.index(id).is_some() }) }
+    fn ready(id: str) -> bool {
+        link.is_some() && app.open.state.with({ mut tabs =>
+            tabs.store.index(id) is .Some(at) && tabs.store.workspaces[at].status == "ready"
+        })
+    }
+    fn owned(id: str, directory: str) -> Option<str> {
+        let found = owner_of(app, link, id, directory)?
+        .Some(found.directory.clone())
+    }
+    fn checkout(id: str, location: str) -> Option<str> {
+        let found = owner_of(app, link, id, location)?
+        .Some(found.checkout.clone())
+    }
+    fn get(path: str, seconds: u64, max: u64) -> Option<std.json.Value> {
+        let .Some(e) = endpoint_of(link) else { return .None }
+        let sent = try e.fetch(cn.server.opencode_wire.call(path).within(seconds * 1000), max)
+        let .Ok(reply) = sent else { return .None }
+        if reply.status != 200 { return .None }
+        let value: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+        value
+    }
+}
+
+/// The JSON body, `null` for anything else: the strict parsers refuse it.
+pub fn json_body(mut ex: cn.server.Ex) -> std.json.Value
+    needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+    match cn.server.settings.request_body(mut ex, BODY_MAX)? {
+        .Json(value) => value.clone(),
+        _ => .Null,
+    }
+}
+
+priv fn send(mut ex: cn.server.Ex, answer: cn.server.usage.Answer) needs { cn.server.Machine } {
+    if answer.status == 204 { ex.send(204, "", "") }
+    else { ex.json(answer.status.to_u16(), answer.body.encode()) }
+}
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/websearch-settings") {
+        let id = ex.params[0].clone()
+        provide { Served(app, link_for(app, id)) } { send(mut ex, get(id, ex.query)) }
+        return true
+    }
+    if ex.on(.Put, "/api/workspaces/:id/websearch-settings") {
+        let id = ex.params[0].clone()
+        let body = json_body(mut ex)?
+        provide { Served(app, link_for(app, id)) } { send(mut ex, put(app.open, id, body)) }
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/image-settings") {
+        let id = ex.params[0].clone()
+        let link = link_for(app, id)
+        let per_key = per_key_of(link)
+        provide { Served(app, link) } { send(mut ex, get_images(id, ex.query, per_key)) }
+        return true
+    }
+    if ex.on(.Put, "/api/workspaces/:id/image-settings") {
+        let id = ex.params[0].clone()
+        let body = json_body(mut ex)?
+        let link = link_for(app, id)
+        let per_key = per_key_of(link)
+        provide { Served(app, link) } { send(mut ex, put_images(app.open, id, body, per_key)) }
+        return true
+    }
+    false
+}
+
+priv fn per_key_of(link: Option<cn.server.opencode.Link>) -> bool {
+    let .Some(found) = link else { return false }
+    cn.server.opencode.per_key_experimental_flags(found.e.version)
+}

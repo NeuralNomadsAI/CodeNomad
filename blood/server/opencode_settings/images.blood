@@ -334,7 +334,7 @@ priv fn global_edit(document: cn.server.subagent_depth.document.Document, curren
     }
 }
 
-pub fn update_images(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str,
+pub fn update_images(open: cn.server.workspaces.Open, id: str,
     directory: str, change: ImageChange, per_key: bool)
     needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native }
     fails { cn.server.subagent_depth.Fail } {
@@ -348,11 +348,11 @@ pub fn update_images(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.F
         let (_, found) = media_layer(c.snapshot, per_key)
         if found is .Some(target) { project = .Some(target.io.clone()) }
     }
-    edit_config(fence, id, directory, false,
+    edit_config(open, id, directory, false,
         { document, current => try global_edit(document, current, global.io, global.path, project.clone(), change, per_key) })?
     let .MediaStorage(flag) = change else { return }
     let .Some(requested) = project else { return }
-    edit_config(fence, id, directory, true, { document, current =>
+    edit_config(open, id, directory, true, { document, current =>
         try {
             let (_, found) = media_layer(current, per_key)
             if found is .None { fail changed() }
@@ -377,12 +377,12 @@ pub fn get_images(id: str, raw: str, per_key: bool) -> cn.server.usage.Answer
 }
 
 /// `PUT`, with a body the HTTP layer accepted as JSON.
-pub fn put_images(fence: std.sync.Shared<std.sync.Mutex<cn.server.worktrees.FenceState>>, id: str,
+pub fn put_images(open: cn.server.workspaces.Open, id: str,
     body: std.json.Value, per_key: bool) -> cn.server.usage.Answer
     needs { cn.server.subagent_depth.Host, std.sys.Fs, std.sys.Clock, std.sys.Random, cn.server.fs_util.Native } {
     let .Some((directory, change)) = parse_image_change(body) else { return error_answer(400, IMAGE_INVALID) }
     try {
-        update_images(fence, id, directory, change, per_key)?
+        update_images(open, id, directory, change, per_key)?
         cn.server.usage.Answer { status: 204, body: .Null }
     } catch {
         e => image_failure(e)
