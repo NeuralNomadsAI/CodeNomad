@@ -187,7 +187,7 @@ pub enum Place {
     Dialog
     /// The same, which only its own buttons close.
     Alert
-    /// Beside a node, taking no input: a hover preview. It goes when another popup opens or on `ClosePreview`.
+    /// Beside a node, leaving the rest usable: a hover preview. It goes with Escape, when another popup opens or on `ClosePreview`.
     Hover { id: ui.Id }
     /// A panel at the window's top end which leaves the rest usable; Escape closes it.
     Float

@@ -40,7 +40,7 @@ priv fn fallback(block: cn.app.Block) -> str {
 /// What a mark is called: its excerpt once read, else its tool or its kind.
 pub fn State.label(s: State, cx: cn.app.Cx, t: cn.app.state.Talk, x: Mark) -> str {
     let said = s.excerpt(t, x, 220)
-    if !said.is_empty() { return said }
+    if !said.is_empty() { return spoken(said) }
     let tool = s.marks.tool(x)
     if tool.len() > 0 { tool.to_owned() } else { cx.theme.tr(fallback(x.block)).to_owned() }
 }

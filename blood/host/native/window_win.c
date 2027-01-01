@@ -137,10 +137,13 @@ static LRESULT CALLBACK framed(HWND w, UINT message, WPARAM wp, LPARAM lp) {
         if (message != WM_NCMOUSEMOVE) return 0;
         break;
     }
-    case WM_MOUSELEAVE:
-        // The pointer only entered the part Windows takes for its own maximize button.
-        if (over_maximize(w, f)) return 0;
+    case WM_MOUSELEAVE: {
+        // The pointer only entered the part Windows takes for its own maximize button. Or this desktop gets no input, as
+        // a trial's hidden one: no pointer is there to leave, and a posted move stays where it put it.
+        POINT at;
+        if (!GetCursorPos(&at) || over_maximize(w, f)) return 0;
         break;
+    }
     case WM_NCDESTROY:
         SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)next);
         RemovePropW(w, FRAME);

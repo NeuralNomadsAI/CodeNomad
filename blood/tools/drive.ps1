@@ -46,7 +46,7 @@ public static class Drive {
         PostMessage(w, alt ? 0x105u : 0x101u, (IntPtr)vk, unchecked((IntPtr)(int)(0xC0000001 | (uint)flag))); Thread.Sleep(held ? 150 : 400);
         if (held) { SetKeyboardState(was); AttachThreadInput(ours, theirs, false); Thread.Sleep(200); }
     }
-    static IntPtr hover = IntPtr.Zero; static volatile bool watching; static Thread watcher; static List<double[]> waits; static bool deaf;
+    static volatile bool watching; static Thread watcher; static List<double[]> waits; static bool deaf;
     static string Focus(IntPtr w) {
         var e = AutomationElement.FromHandle(w).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true));
         if (e == null) return "nothing"; var b = e.Current.BoundingRectangle;
@@ -88,13 +88,10 @@ public static class Drive {
             }
             else if (verb == "shot") {
                 GetClientRect(w, out r);
-                // The real pointer is elsewhere, so the window soon hears that it left: keep saying where it is.
-                var on = hover != IntPtr.Zero; var moves = new Thread(() => { while (on) { PostMessage(w, 0x200, IntPtr.Zero, hover); Thread.Sleep(4); } }); moves.Start(); if (on) Thread.Sleep(500);
                 using (var b = new Bitmap(r.R, r.B, PixelFormat.Format32bppArgb)) {
                     using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); var ok = PrintWindow(w, dc, 3); g.ReleaseHdc(dc); log.AppendLine("shot " + ok + " " + r.R + "x" + r.B); }
                     b.Save(arg, ImageFormat.Png);
                 }
-                on = false; moves.Join();
             }
             else if (verb == "click") { var p = arg.Split(','); var pt = Point(int.Parse(p[0]), int.Parse(p[1]));
                 PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(400); }
@@ -111,12 +108,12 @@ public static class Drive {
                     }
                     continue;
                 }
-                PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(verb == "over" ? 500 : 80); if (verb == "over") { hover = pt; continue; } PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(600);
+                PostMessage(w, 0x200, IntPtr.Zero, pt); Thread.Sleep(verb == "over" ? 500 : 80); if (verb == "over") continue; PostMessage(w, 0x201, (IntPtr)1, pt); Thread.Sleep(80); PostMessage(w, 0x202, IntPtr.Zero, pt); Thread.Sleep(600);
             }
             else if (verb == "type") { foreach (var ch in arg) { PostMessage(w, 0x102, (IntPtr)ch, (IntPtr)1); Thread.Sleep(15); } Thread.Sleep(300); }
             else if (verb == "key") Key(w, arg);
             else if (verb == "file") { SendMessage(GetDlgItem(w, 1148), 0xC, IntPtr.Zero, arg); Thread.Sleep(200); PostMessage(w, 0x111, (IntPtr)1, GetDlgItem(w, 1)); Thread.Sleep(600); }
-            else if (verb == "hover") { var p = arg.Split(','); PostMessage(w, 0x200, IntPtr.Zero, hover = Point(int.Parse(p[0]), int.Parse(p[1]))); Thread.Sleep(500); }
+            else if (verb == "hover") { var p = arg.Split(','); PostMessage(w, 0x200, IntPtr.Zero, Point(int.Parse(p[0]), int.Parse(p[1]))); Thread.Sleep(500); }
             else if (verb == "drag") { var p = Array.ConvertAll(arg.Split(','), int.Parse); PostMessage(w, 0x200, IntPtr.Zero, Point(p[0], p[1])); Thread.Sleep(80); PostMessage(w, 0x201, (IntPtr)1, Point(p[0], p[1])); Thread.Sleep(80);
                 for (var i = 1; i <= 10; i++) { PostMessage(w, 0x200, (IntPtr)1, Point(p[0] + (p[2] - p[0]) * i / 10, p[1] + (p[3] - p[1]) * i / 10)); Thread.Sleep(30); } PostMessage(w, 0x202, IntPtr.Zero, Point(p[2], p[3])); Thread.Sleep(400); }
             else if (verb == "wheel") { var p = Array.ConvertAll(arg.Split(','), int.Parse); var origin = new RECT(); ClientToScreen(w, ref origin); PostMessage(w, 0x200, IntPtr.Zero, Point(p[0], p[1])); Thread.Sleep(80); PostMessage(w, 0x20A, (IntPtr)(p[2] * 120 << 16), Point(p[0] + origin.L, p[1] + origin.T)); Thread.Sleep(30); }

@@ -5,6 +5,8 @@ namespace cn.app.timeline
 pub const READY: bool = true
 
 const PEEK_MS: i64 = 80
+/// A preview stays this long after the pointer left its mark or itself, as in the Rust application.
+const CLOSE_MS: i64 = 160
 /// Server events are gathered this long before the index is read again.
 const REFRESH_MS: i64 = 1000
 
@@ -35,6 +37,12 @@ pub struct State {
     hover_id: ui.Id = ui.Id.none()
     peek_seq: u64 = 0
     peeking: bool = false
+    /// The mark whose preview is open.
+    peeked: u64 = 0
+    /// The pointer is on the preview.
+    over: bool = false
+    /// Counts the previews: each starts at its top.
+    shown: u64 = 0
     /// What the preview shows.
     pub peek: Peek = Peek {}
     asking: bool = false
@@ -61,6 +69,9 @@ pub enum Msg {
     Reading { target: cn.app.Target }
     Hover { at: u64, id: ui.Id }
     Leave { at: u64 }
+    /// The pointer came onto the preview, or left it.
+    Over { inside: bool }
+    Unpeek { seq: u64 }
     Peek { seq: u64 }
     Excerpts { read: u64, asked: Vec<str>, rows: Vec<cn.client.timeline.Excerpt> }
     Search { msg: SearchMsg }
@@ -110,10 +121,17 @@ priv fn load(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<M
 priv fn unhover(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     s.hover = .None
     s.peek_seq += 1
+    s.over = false
     if s.peeking {
         s.peeking = false
         fx.act(.ClosePreview)
     }
+}
+
+/// Closes the preview shortly, unless the pointer reaches it or its mark again.
+priv fn leaving(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    s.peek_seq += 1
+    if s.peeking { fx.after(CLOSE_MS, .Unpeek { seq: s.peek_seq }) }
 }
 
 /// The mark of the block the conversation is at.
@@ -181,6 +199,9 @@ priv fn peek(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<M
     s.peek.fonts = fonts
     s.peek.page = cn.richtext.markdown(body, cn.richtext.Look {}, PEEK_UNITS)
     s.peeking = true
+    s.peeked = i
+    s.over = false
+    s.shown += 1
     fx.popup("peek", .Hover { id: s.hover_id })
 }
 
@@ -277,12 +298,26 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Hover { at, id } => {
             if s.hover == .Some(at) || at >= s.marks.len() { return }
+            // Back from the preview to its mark: it stays as it is.
+            if s.peeking && s.peeked == at {
+                s.hover = .Some(at)
+                s.peek_seq += 1
+                return
+            }
             unhover(mut s, mut fx)
             s.hover = .Some(at)
             s.hover_id = id
             fx.after(PEEK_MS, .Peek { seq: s.peek_seq })
         }
-        .Leave { at } => if s.hover == .Some(at) { unhover(mut s, mut fx) }
+        .Leave { at } => if s.hover == .Some(at) {
+            s.hover = .None
+            leaving(mut s, mut fx)
+        }
+        .Over { inside } => if s.peeking {
+            s.over = inside
+            if inside { s.peek_seq += 1 } else { leaving(mut s, mut fx) }
+        }
+        .Unpeek { seq } => if seq == s.peek_seq && !s.over { unhover(mut s, mut fx) }
         .Peek { seq } => {
             if seq != s.peek_seq { return }
             let .Some(i) = s.hover else { return }
@@ -376,11 +411,21 @@ pub fn arrange(mut s: State, host: u64, room: f32) -> bool needs { ui.WindowHost
     let moved = room != s.room
     s.room = room
     let laid = s.peeking && lay(mut s.peek, host)
-    moved || laid
+    let quoted = s.search.open && s.search.lay(host)
+    moved || laid || quoted
 }
 
 /// The application closed the popup `name`.
-pub fn closed(mut s: State, name: str) { if name == "search" { s.search.open = false } }
+pub fn closed(mut s: State, name: str) {
+    if name == "search" {
+        s.search.open = false
+    } else if name == "peek" {
+        // Escape: it stays closed until the pointer or the keyboard reaches a mark again.
+        s.peeking = false
+        s.over = false
+        s.peek_seq += 1
+    }
+}
 
 pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     if p.session is .None { return }
@@ -429,7 +474,7 @@ priv fn keep(store: cn.app.platform.storage.Store, generation: u64, outline: cn.
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Fs } {
     match move job {
         .Keep { store, generation, outline } => keep(store, generation, outline)
         .Outline { read, session, known } => tell(try { .Loaded { read, outline: outline(b.in_session(session, known.directory), known, read, tell)? } } catch { _ => .Failed { read } })

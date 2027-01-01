@@ -3,18 +3,33 @@ namespace cn.app.timeline
 
 const PANEL_W: f32 = 420.0
 const EXCERPT_UNITS: u64 = 400
+/// An excerpt's width: the panel's, less its padding and a row's.
+const QUOTE_W: f32 = PANEL_W - 36.0
+/// The Rust application's heights of the hits and of the preview under them.
+const HITS_H: f32 = 288.0
+const PREVIEW_H: f32 = 256.0
+
+priv fn quote_space() -> cn.richtext.Space { cn.richtext.Space {} }
+
+/// A quoted text, its search words marked.
+priv fn quoted(s: Search, cx: cn.app.Cx, page: cn.richtext.Page, i: u64, mut v: ui.View<Msg>) {
+    let .Some(f) = s.fonts else { return }
+    v.stack_at("quote", i, ui.Box { w: .Fill, h: .Fixed(page.height()) }) { mut v =>
+        page.draw(mut v, f.1, cn.app.rich.inks(cx.theme), quote_space(), 0, 0.0, page.height(), .None, { _, _, _ => () })
+    }
+}
 
 priv fn send(move msg: SearchMsg) -> Msg { .Search { msg } }
 
 /// The line under the query: progress, the count, or why there is nothing.
-priv fn status(s: Search, cx: cn.app.Cx) -> str {
+priv fn status(s: Search, listed: u64, cx: cn.app.Cx) -> str {
     let t = cx.theme
     if !s.found.note.is_empty() { return t.tr(s.found.note).to_owned() }
     if !s.query.trim().is_empty() && !searchable(s.query) { return t.tr("messageSection.search.count.empty").to_owned() }
     if s.running { return t.tr("messageSection.search.searching").to_owned() }
     if !s.answered { return "" }
-    if s.found.hits.is_empty() { return t.tr("messageSection.search.count.none").to_owned() }
-    "${s.found.hits.len()}${if s.found.cursor is .Some(_) { "+" } else { "" }}"
+    if listed == 0 { return t.tr("messageSection.search.count.none").to_owned() }
+    "$listed${if s.found.cursor is .Some(_) { "+" } else { "" }}"
 }
 
 pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<Msg>) {
@@ -42,60 +57,68 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
             v.spacer("gap", .Fill, .Fixed(1.0))
             cn.theme.checkbox(mut v, t, "technical", t.tr("history.technical"), s.technical, cn.theme.ChoiceLook {}, send(.Technical { on: !s.technical }))
         }
-        let line = status(s, cx)
+        let listed: u64 = 0
+        for i in 0..s.found.hits.len() { if s.offered(p, i) { listed += 1 } }
+        let line = status(s, listed, cx)
         if !line.is_empty() { v.text("status", line, muted) }
         if s.found.capped { v.text_box("capped", t.tr("history.rankedCapped"), .Fill, .Hug, muted) }
         if s.found.excluded { v.text_box("excluded", t.tr("history.rankedExcluded"), .Fill, .Hug, muted) }
         if !s.refused.is_empty() { v.text_box("refused", t.tr(s.refused), .Fill, .Hug, muted) }
-        let most = v.vp().h * 0.6
-        v.scroll("hits", ui.Box { max_h: most, gap: 2.0 }) { mut v =>
-            for i in 0..s.found.hits.len() { hit(s, p, cx, i, mut v) }
+        v.scroll("hits", ui.Box { max_h: std.f32.min(v.vp().h * 0.4, HITS_H), gap: 2.0 }) { mut v =>
+            for i in 0..s.found.hits.len() { if s.offered(p, i) { hit(s, p, cx, i, mut v) } }
             if s.found.cursor is .Some(_) && !s.running && s.found.note.is_empty() {
                 cn.theme.button(mut v, t, "more", t.tr("sessionList.loadMore.label"), cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Small) }, send(.More))
             }
         }
+        if s.selected is .Some(i) && s.offered(p, i) && s.other is .Some(other) { preview(s, cx, s.found.hits[i], other, mut v) }
     }
 }
 
-/// Runs of white space as one space.
-priv fn one_line(text: str) -> str {
-    let out = ""
-    for word in std.text.split_whitespace(text) {
-        if !out.is_empty() { out.push(" ") }
-        out.push(word)
+/// The hit of another conversation: whose it is, where it works and how old, over what it says.
+priv fn preview(s: Search, cx: cn.app.Cx, h: cn.client.search.Hit, other: Other, mut v: ui.View<Msg>) {
+    let c = cx.theme.c
+    let t: view cn.theme.Theme = cx.theme
+    let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
+    let title = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_primary) })
+    let back = v.style(ui.Style { bg: .Some(c.surface_secondary), clip_children: true })
+    v.col("preview", ui.Box { pad: ui.Insets.all(8.0), gap: 6.0, style: back }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("title", name(s, cx, h.session), .Fill, .Fixed(16.0), title)
+            if !other.about.worktree.is_empty() { v.text("worktree", other.about.worktree, muted) }
+            if other.about.age is .Some(age) { v.text("age", cn.app.launcher.ago(cx.theme, 0, age), muted) }
+            cn.theme.button(mut v, t, "open", t.tr("history.openSession"), cn.theme.ButtonLook { size: t.sized(.Small) }, send(.OpenSession))
+        }
+        if !other.read { v.text("reading", t.tr("messageSection.search.searching"), muted) }
+        if other.about.failed { v.text("failed", t.tr("messageSection.search.failed"), muted) }
+        v.scroll("blocks", ui.Box { max_h: std.f32.min(v.vp().h * 0.25, PREVIEW_H), gap: 6.0 }) { mut v =>
+            for i in 0..other.blocks.len() { quoted(s, cx, other.blocks[i], i, mut v) }
+        }
     }
-    out
 }
+
+priv fn name(s: Search, cx: cn.app.Cx, session: str) -> str {
+    if s.titles.get_view(session) is .Some(found) && !found.is_empty() { found.to_owned() } else { cx.theme.tr("sessionList.session.untitled").to_owned() }
+}
+
 
 priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let h: view cn.client.search.Hit = s.found.hits[i]
     let chosen = s.selected == .Some(i)
-    let elsewhere = !(p.session is .Some(open) && open == h.session)
     let row = v.style(ui.Style {
         bg: if chosen { .Some(c.selection_neutral_strong) } else { .None }
         hover_bg: .Some(if chosen { c.selection_neutral_strong } else { c.surface_hover })
     })
     let who = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_muted) })
-    let said = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
     v.col_at("hit", i, ui.Box { pad: ui.Insets.all(6.0), gap: 2.0, style: row }) { mut v =>
         v.on_click(send(.Select { at: i }))
-        if s.everywhere {
-            let name: view str = if s.titles.get_view(h.session) is .Some(found) && !found.is_empty() { found } else { cx.theme.tr("sessionList.session.untitled") }
-            v.text_box("session", name, .Fill, .Hug, who)
-        }
+        if s.everywhere { v.text_box("session", name(s, cx, h.session), .Fill, .Hug, who) }
         let kind = match h.kind {
             .Text => "history.text"
             .Tool => "history.tool"
             .Reasoning => "history.reasoning"
         }
         v.text_box("kind", cx.theme.tr(kind), .Fill, .Hug, who)
-        v.text_box("excerpt", cut(one_line(h.excerpt), EXCERPT_UNITS), .Fill, .Hug, said)
-    }
-    if chosen && elsewhere {
-        v.col_at("preview", i, ui.Box { pad: ui.Insets.xy(12.0, 6.0), gap: 6.0 }) { mut v =>
-            if !s.text.is_empty() { v.text_box("text", cut(s.text, 1200), .Fill, .Hug, said) }
-            cn.theme.button(mut v, cx.theme, "open", cx.theme.tr("history.openSession"), cn.theme.ButtonLook { size: cx.theme.sized(.Small) }, send(.OpenSession))
-        }
+        if i < s.quotes.len() { quoted(s, cx, s.quotes[i], i, mut v) }
     }
 }

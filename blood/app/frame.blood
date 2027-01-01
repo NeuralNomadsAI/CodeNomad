@@ -241,7 +241,7 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
     v.stack_at("popup", i, ui.Box { h: .Fill, style: over }) { mut v =>
         // No window is numbered 0: an alert takes Escape and does nothing of it.
         let leave: u64 = if alert { 0 } else { w.id }
-        if !hover { v.key(.Escape, ui.Mods {}, .ClosePopup { win: leave }) }
+        v.key(.Escape, ui.Mods {}, .ClosePopup { win: leave })
         if modal {
             v.rect("outside", ui.Box.fill())
             v.on_click(.ClosePopup { win: leave })
@@ -255,7 +255,7 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
             style: through
         }) { mut v =>
             let panel = v.style(ui.Style {
-                overlay: true, blocks_input: !hover, bg: .Some(c.surface_overlay), border_w: 1.0, border: .Some(c.border_base), clip_children: true
+                overlay: true, blocks_input: true, bg: .Some(c.surface_overlay), border_w: 1.0, border: .Some(c.border_base), clip_children: true
                 shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.24
                 direction: if a.cx.theme.rtl() { .RightToLeft } else { .LeftToRight }
             })

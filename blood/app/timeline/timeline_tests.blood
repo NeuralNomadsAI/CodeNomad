@@ -158,6 +158,9 @@ priv fn users(n: u64) -> Vec<cn.client.timeline.Entry> {
     out
 }
 
+/// The preview on screen: each is a new one, which starts at its top.
+priv fn preview_id(r: cn.app.testing.Rig) -> ui.Id { cn.app.testing.popup(0, "timeline").child("peek").index(r.tab().timeline.shown).child("all") }
+
 priv fn mark_at(i: u64) -> ui.Id { cn.app.testing.at(.Timeline).child("rail").child("marks").index(i).child("mark") }
 
 test "a conversation that opens reads its index, and one left behind never comes back" {
@@ -191,7 +194,7 @@ test "a hover preview leaves the rail usable and goes with the pointer" {
     r.tell(tab, .Timeline { msg: .Excerpts { read: r.tab().timeline.read, asked: ["msg_1"], rows: [cn.client.timeline.Excerpt { id: "msg_1", text: "hello", tools: "" }] } })
     r.tell(tab, .Timeline { msg: .Hover { at: 1, id: mark_at(1) } })
     r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
-    let body = cn.app.testing.popup(0, "timeline").child("peek").child("body")
+    let body = preview_id(r)
     assert r.shows(body)
     r.click(mark_at(3))
     assert r.tab().timeline.current == .Some(3) && !r.shows(body)
@@ -444,8 +447,7 @@ test "the keyboard previews a mark, with the card's header over a call's output"
         r.input(.Focus { id: mark_at(at) })
         r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
         r.lay()
-        let peek = cn.app.testing.popup(0, "timeline").child("peek")
-        assert r.shows(peek.child("head").child("title"))
+        assert r.shows(preview_id(r).child("head").child("title"))
         assert r.tab().timeline.peek.page.height() > 0.0
         r.input(.Focus { id: mark_at(0) })
         assert r.tab().timeline.hover == .Some(0)
@@ -522,4 +524,41 @@ pub fn bench_scroll_10k(mut b: std.perf.Bencher) -> u64 {
         n += 1
     }
     n
+}
+
+test "a preview waits for the pointer to reach it and closes once the pointer has left, or on Escape" {
+    let r = loaded(users(5))
+    let tab = r.tab().project.tab
+    r.tell(tab, .Timeline { msg: .Excerpts { read: r.tab().timeline.read, asked: ["msg_1"], rows: [cn.client.timeline.Excerpt { id: "msg_1", text: "hello", tools: "" }] } })
+    r.tell(tab, .Timeline { msg: .Hover { at: 1, id: mark_at(1) } })
+    r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
+    let shown = preview_id(r)
+    r.tell(tab, .Timeline { msg: .Leave { at: 1 } })
+    let left = r.tab().timeline.peek_seq
+    r.tell(tab, .Timeline { msg: .Over { inside: true } })
+    r.tell(tab, .Timeline { msg: .Unpeek { seq: left } })
+    assert r.shows(shown)
+    r.tell(tab, .Timeline { msg: .Over { inside: false } })
+    r.tell(tab, .Timeline { msg: .Unpeek { seq: r.tab().timeline.peek_seq } })
+    assert !r.shows(shown)
+    r.tell(tab, .Timeline { msg: .Hover { at: 1, id: mark_at(1) } })
+    r.tell(tab, .Timeline { msg: .Peek { seq: r.tab().timeline.peek_seq } })
+    r.key(.Escape, ui.Mods {})
+    assert !r.shows(preview_id(r)) && !r.tab().timeline.peeking
+}
+
+test "the hits of a conversation being deleted are neither listed nor stepped to" {
+    let r = loaded(users(3))
+    say(mut r, .Open)
+    say(mut r, .Query { text: "needle" })
+    say(mut r, .Found { seq: r.tab().timeline.search.seq, found: cn.app.timeline.Found { hits: [hit("ses_1", 0), hit("ses_2", 1), hit("ses_1", 2)] } })
+    let _ = r.app.tabs[0].project.deleting.insert("ses_2")
+    say(mut r, .Step { by: 1 })
+    say(mut r, .Step { by: 1 })
+    let hits = cn.app.testing.popup(0, "timeline").child("search").child("hits").child("hit")
+    assert r.tab().timeline.search.selected == .Some(2) && r.shows(hits.index(2)) && !r.shows(hits.index(1))
+}
+
+test "a mark is spoken without its Markdown signs" {
+    assert cn.app.timeline.spoken("**Bold** `code`\n\n## [a link](https://example.org)") == "Bold code a link"
 }

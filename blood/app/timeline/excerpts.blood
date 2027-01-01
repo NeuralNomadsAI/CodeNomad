@@ -19,6 +19,19 @@ pub fn cut(text: view str, limit: u64) -> str {
     out
 }
 
+/// Runs of white space as one space.
+fn one_line(text: str) -> str {
+    let out = ""
+    for word in std.text.split_whitespace(text) {
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+/// The words `source` draws, without its Markdown signs, on one line: what a screen reader says.
+pub fn spoken(source: str) -> str { one_line(cn.richtext.markdown(source).text()) }
+
 /// The message of a mark.
 pub fn State.message(s: State, x: Mark) -> view str from { s } {
     if x.entry >= UNLISTED { s.marks.unlisted[(x.entry - UNLISTED).to_u64()][..] } else { s.outline.entries[x.entry.to_u64()].id[..] }

@@ -101,20 +101,28 @@ pub fn draw_peek(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let title = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_primary) })
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
-    let clip = v.style(ui.Style { clip_children: true })
-    v.col("peek", ui.Box { w: .Fixed(PEEK_W), gap: 6.0, pad: ui.Insets.all(PEEK_PAD) }) { mut v =>
-        if !s.peek.title.is_empty() {
-            v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                cn.theme.icon(mut v, "glyph", s.peek.icon, 12.0, c.text_muted)
-                v.text_box("title", s.peek.title, .Hug, .Hug, title)
-                v.text_box("detail", s.peek.detail, .Fill, .Fixed(16.0), muted)
+    let most = std.f32.min(PEEK_H, v.vp().h - 32.0)
+    let over = s.over
+    v.col_at("peek", s.shown, ui.Box { w: .Fixed(PEEK_W) }) { mut v =>
+        v.scroll("all", ui.Box { max_h: most, gap: 6.0, pad: ui.Insets.all(PEEK_PAD) }) { mut v =>
+            if !s.peek.title.is_empty() {
+                v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    cn.theme.icon(mut v, "glyph", s.peek.icon, 12.0, c.text_muted)
+                    v.text_box("title", s.peek.title, .Hug, .Hug, title)
+                    v.text_box("detail", s.peek.detail, .Fill, .Fixed(16.0), muted)
+                }
             }
-        }
-        v.col("body", ui.Box { max_h: PEEK_H, style: clip }) { mut v =>
             let .Some(f) = s.peek.fonts else { return }
             let h = s.peek.page.height()
             v.stack("text", ui.Box { h: .Fixed(h) }) { mut v =>
-                s.peek.page.draw(mut v, f.1, cn.app.rich.inks(cx.theme), space(), 0, 0.0, std.f32.min(h, PEEK_H), .None, { _, _, _ => () })
+                s.peek.page.draw(mut v, f.1, cn.app.rich.inks(cx.theme), space(), 0, 0.0, h, .None, { _, _, _ => () })
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
+            match ev.kind {
+                .Move => if over { .Pass } else { .Send(.Over { inside: true }) }
+                .Leave => .Send(.Over { inside: false })
+                _ => .Pass
             }
         }
     }

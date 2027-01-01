@@ -5,6 +5,9 @@ const DEBOUNCE_MS: i64 = 250
 /// Hits a literal search gathers before it waits for "show more".
 const PAGE_HITS: u64 = 32
 const QUERY_UNITS: u64 = 200
+/// What the preview of another conversation's hit quotes: as many characters, as many blocks.
+const BLOCK_UNITS: u64 = 4096
+const BLOCKS: u64 = 32
 
 /// What one request answers. `note` is the message to show instead of hits, empty for a page.
 pub struct Found {
@@ -16,6 +19,32 @@ pub struct Found {
     /// The ranked window left matches out: a bound was reached, or some conversations are elsewhere.
     capped: bool = false
     excluded: bool = false
+}
+
+/// What the hit of another conversation says.
+pub struct About {
+    /// The checkout it works in; empty when unknown or when the project is not a repository.
+    worktree: str = ""
+    /// How old the message is; `.None` when the server does not say.
+    age: Option<u64> = .None
+    blocks: Vec<str> = []
+    failed: bool = false
+}
+
+/// The selected hit of another conversation.
+pub struct Other {
+    /// The answer has arrived.
+    read: bool = false
+    about: About = About {}
+    /// The excerpt, then what the message says, its matches marked.
+    blocks: Vec<cn.richtext.Page> = []
+}
+
+/// A text with the search's words marked, laid out by `arrange`.
+priv fn quote(text: str, terms: [str]) -> cn.richtext.Page {
+    let page = cn.richtext.Page { blocks: [cn.richtext.Block.plain(.Body, text.clone())] }
+    let _ = page.mark(terms)
+    page
 }
 
 pub fn searchable(query: str) -> bool {
@@ -40,8 +69,11 @@ pub struct Search {
     until: u64 = 0
     titles: Map<str, str>
     selected: Option<u64> = .None
-    /// The text of the selected hit of another conversation.
-    text: str = ""
+    /// The excerpt of each hit, as `found.hits` lists them.
+    quotes: Vec<cn.richtext.Page> = []
+    other: Option<Other> = .None
+    /// The window's text host the fonts belong to.
+    fonts: Option<(u64, cn.richtext.Fonts)> = .None
     /// Why the selected hit cannot be shown, as a message key.
     refused: str = ""
 }
@@ -54,8 +86,29 @@ pub fn Search.reset(mut s: Search) {
     s.answered = false
     s.found = Found {}
     s.selected = .None
-    s.text = ""
+    s.quotes.clear()
+    s.other = .None
     s.refused = ""
+}
+
+/// Whether a hit is listed: not while its conversation is being deleted.
+pub fn Search.offered(s: Search, p: cn.app.Project, i: u64) -> bool { !p.deleting.contains_str(s.found.hits[i].session) }
+
+/// Between two pictures: lays the excerpts out. Says whether a height changed.
+pub fn Search.lay(mut s: Search, host: u64) -> bool needs { ui.WindowHost } {
+    if s.fonts is .None || (s.fonts is .Some(f) && f.0 != host) {
+        s.fonts = .Some((host, cn.richtext.Fonts.new(host, cn.app.rich.faces())))
+        for i in 0..s.quotes.len() { s.quotes[i].touch() }
+    }
+    let .Some(f) = s.fonts else { return false }
+    let moved = false
+    for i in 0..s.quotes.len() { moved = s.quotes[i].layout(f.1, quote_space(), QUOTE_W) || moved }
+    if std.mem.replace(mut s.other, .None) is .Some(found) {
+        let o = move found
+        for i in 0..o.blocks.len() { moved = o.blocks[i].layout(f.1, quote_space(), QUOTE_W) || moved }
+        s.other = .Some(move o)
+    }
+    moved
 }
 
 pub enum SearchMsg {
@@ -71,14 +124,14 @@ pub enum SearchMsg {
     Titled { session: str, title: str }
     Select { at: u64 }
     Step { by: i64 }
-    Read { seq: u64, text: str }
+    Read { seq: u64, at: u64, about: About }
     OpenSession
 }
 
 pub enum SearchJob {
     Query { seq: u64, session: str, query: str, everywhere: bool, technical: bool, cursor: Option<str> }
     Titles { sessions: Vec<str> }
-    Read { seq: u64, session: str, message: str }
+    Read { seq: u64, at: u64, session: str, message: str }
 }
 
 /// The field, on the first popup level: the panel takes the keyboard when it opens.
@@ -132,13 +185,14 @@ priv fn show(mut s: Search, cx: cn.app.Cx, at: u64, mut fx: cn.app.Fx<Msg, Job>)
 priv fn select(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, at: u64, mut fx: cn.app.Fx<Msg, Job>) {
     if at >= s.found.hits.len() { return }
     s.selected = .Some(at)
-    s.text = ""
+    s.other = .None
     s.refused = ""
     let h = s.found.hits[at]
     if p.session is .Some(open) && open == h.session {
         show(mut s, cx, at, mut fx)
     } else {
-        fx.run(.Search { job: .Read { seq: s.seq, session: h.session.clone(), message: h.message.clone() } })
+        s.other = .Some(Other { blocks: [quote(cut(h.excerpt, BLOCK_UNITS), terms(s.query, s.everywhere))] })
+        fx.run(.Search { job: .Read { seq: s.seq, at, session: h.session.clone(), message: h.message.clone() } })
     }
 }
 
@@ -185,6 +239,7 @@ pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: 
             for h in move hits {
                 if s.found.hits.view_of().any({ o => o.session == h.session && o.message == h.message }) { continue }
                 if s.everywhere && !s.titles.contains_str(h.session) && !untitled.view_of().any({ id => id == h.session }) { untitled.push(h.session.clone()) }
+                s.quotes.push(quote(cut(one_line(h.excerpt), EXCERPT_UNITS), terms(s.query, s.everywhere)))
                 s.found.hits.push(h)
             }
             s.found.scanned = s.found.scanned.saturating_add(scanned)
@@ -204,18 +259,35 @@ pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: 
         .Titled { session, title } => { s.titles.insert(move session, move title) }
         .Select { at } => select(mut s, cx, p, at, mut fx)
         .Step { by } => {
-            let n = s.found.hits.len()
+            let listed: Vec<u64> = []
+            for i in 0..s.found.hits.len() { if s.offered(p, i) { listed.push(i) } }
+            let n = listed.len()
             if n == 0 {
                 // Enter before the debounce searches at once.
                 if !s.running && !s.answered { start(mut s, p, mut fx) }
                 return
             }
-            let at = if s.selected is .Some(i) { (i.to_i64() + by + n.to_i64()) % n.to_i64() } else if by > 0 { 0 } else { n.to_i64() - 1 }
-            select(mut s, cx, p, at.to_u64(), mut fx)
+            let now: Option<u64> = if s.selected is .Some(i) { listed.view_of().find_index({ j => j == i }) } else { .None }
+            let at = if now is .Some(i) { (i.to_i64() + by + n.to_i64()) % n.to_i64() } else if by > 0 { 0 } else { n.to_i64() - 1 }
+            select(mut s, cx, p, listed[at.to_u64()], mut fx)
         }
-        .Read { seq, text } => if seq == s.seq { s.text = text }
+        .Read { seq, at, about } => if seq == s.seq && s.selected == .Some(at) {
+            let words = terms(s.query, s.everywhere)
+            let excerpt: view str = s.found.hits[at].excerpt
+            let quoted: Vec<cn.richtext.Page> = []
+            for block in about.blocks { if block != excerpt { quoted.push(quote(cut(block, BLOCK_UNITS), words)) } }
+            if std.mem.replace(mut s.other, .None) is .Some(found) {
+                let o = move found
+                o.blocks.truncate(1)
+                for page in move quoted { o.blocks.push(page) }
+                o.about = About { blocks: [], ..about }
+                o.read = true
+                s.other = .Some(move o)
+            }
+        }
         .OpenSession => {
             let .Some(at) = s.selected else { return }
+            if !s.offered(p, at) { return }
             fx.act(.OpenSession { tab: p.tab, session: .Some(s.found.hits[at].session.clone()) })
             show(mut s, cx, at, mut fx)
         }
@@ -234,12 +306,70 @@ priv fn search(b: cn.client.Backend, query: str, everywhere: bool, technical: bo
     }
 }
 
+priv fn record(b: cn.client.Backend, session: str) -> std.json.Value needs { cn.client.Api } fails { cn.client.Error } {
+    // The server then says which checkout it lists the conversation under.
+    let request = cn.client.get(b.instance("session/${cn.client.seg(session)}")).header("x-codenomad-session-placement", "1")
+    cn.client.ask_json(b, request)?
+}
+
 priv fn record_title(b: cn.client.Backend, session: str) -> str needs { cn.client.Api } fails { cn.client.Error } {
-    let v = cn.client.ask_json(b, cn.client.get(b.instance("session/${cn.client.seg(session)}")))?
+    let v = record(b, session)?
     cn.client.value.text(v.get_view("data") ?? v, "title")
 }
 
-pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+/// How the checkout of a conversation is called; empty outside a repository.
+priv fn worktree_of(b: cn.client.Backend, session: str) -> str needs { cn.client.Api } fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal } {
+    let v = record(b, session)?
+    let slug = cn.client.value.text(v.get_view("data") ?? v, "listWorktreeSlug")
+    if slug.is_empty() { return "" }
+    let list = cn.client.git.worktrees_of(b, false)?
+    if list.repository != .Git { return "" }
+    for tree in list.trees {
+        if tree.slug == slug && !tree.missing { return (tree.label ?? tree.branch ?? tree.slug).clone() }
+    }
+    ""
+}
+
+/// Quotes as much of `text` as the preview still has room for.
+priv fn quoting(mut out: Vec<str>, mut left: u64, text: view str) {
+    if left == 0 || text.is_empty() || out.len() == BLOCKS { return }
+    let whole = text.to_owned()
+    let part = whole[..cn.richtext.clip(whole, left)].clone()
+    let used = cn.richtext.units(part)
+    left -= if used < left { used } else { left }
+    out.push(part)
+}
+
+/// The words of a message, as its preview quotes them.
+priv fn blocks(m: cn.client.Message) -> Vec<str> {
+    let out: Vec<str> = []
+    let left = BLOCK_UNITS
+    if m.role != "assistant" || m.parts.is_empty() { quoting(mut out, mut left, m.body) }
+    for part in m.parts {
+        match part {
+            .Text(t) => quoting(mut out, mut left, t.text)
+            .Reasoning(r) => quoting(mut out, mut left, r.text)
+            .Tool(t) => {
+                quoting(mut out, mut left, t.name)
+                quoting(mut out, mut left, t.output)
+                quoting(mut out, mut left, t.error)
+            }
+            _ => ()
+        }
+    }
+    out
+}
+
+priv fn read_about(b: cn.client.Backend, session: str, message: str) -> About needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error, cn.client.history.ResidentLimit } {
+    let read = cn.client.search.preview(b, message)?
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let age: Option<u64> = .None
+    if read.created is .Some(at) { age = .Some(if now > at { now - at } else { 0 }) }
+    let worktree = try { worktree_of(b, session)? } catch { _ => "" }
+    About { worktree, age, blocks: blocks(read.row) }
+}
+
+pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
     match move job {
         .Query { seq, session, query, everywhere, technical, cursor } => tell(try {
             .Search { msg: .Found { seq, found: search(b.in_session(session, .None), query, everywhere, technical, cursor)? } }
@@ -248,9 +378,9 @@ pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -
             let title = try { record_title(b, id)? } catch { _ => "" }
             tell(.Search { msg: .Titled { session: id, title } })
         }
-        .Read { seq, session, message } => {
-            let text = try { cn.client.search.preview(b.in_session(session, .None), message)?.row.body } catch { _ => "" }
-            tell(.Search { msg: .Read { seq, text } })
+        .Read { seq, at, session, message } => {
+            let found = try { read_about(b.in_session(session, .None), session, message)? } catch { _ => About { failed: true } }
+            tell(.Search { msg: .Read { seq, at, about: found } })
         }
     }
 }
