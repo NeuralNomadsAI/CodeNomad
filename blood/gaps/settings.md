@@ -1,5 +1,4 @@
-- Saved settings are not broadcast (`storage.configChanged`, `storage.stateChanged`): `App` has no event hub. `change_event` builds the payload; the Rust side effects of a `ui` or `server` write (search cache, wake lock, release feed, memory instruction entry, OpenCode binary adoption, preview owner reconciliation) wait for their areas.
-- Device tabs of paired devices are hidden and never renamed `deviceName`: there is no device registry yet.
+- A `ui` write does not clear the search cache, and a write of the saved servers does not reconcile the preview owners: those areas have no entry for it yet.
 - Notifications: choosing a system notification does not ask the OS for permission (needed on macOS), and a drag does not check several boxes at once. Needs the platform's notification service.
 - Appearance: custom palettes (editing colors, presets, the 1.x theme selection) and interface fonts are not ported (`ui` takes no font family from the app).
 - Advanced: the environment variables editor is not ported (the `server` document is not read here yet).

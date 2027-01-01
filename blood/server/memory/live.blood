@@ -1,0 +1,29 @@
+/// What a conversation gets of memory, from the folder OpenCode places it in.
+namespace cn.server.memory
+
+fn conversation_folder(app: cn.server.App, session: str) -> Result<str, MemoryError> needs { cn.server.Machine } {
+    let unavailable: Result<str, MemoryError> = .Err(refuse(.Unreadable, "Memory session is unavailable"))
+    let link = app.opencode.acquire(std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS) catch { _ => return unavailable }
+    let found: Result<Option<str>, cn.server.opencode_wire.Lookup> = try {
+        cn.server.opencode_wire.folder(link.e.record(session, cn.server.opencode_wire.Budget.new())?)?
+    }
+    let place = match found { .Ok(place) => place.clone(), .Err(_) => return unavailable }
+    if place is .Some(directory) {
+        if cn.server.direct.target_of(app, directory) is .Some(t) { return .Ok(t.directory.clone()) }
+    }
+    .Err(refuse(.Invalid, "Session location is not owned"))
+}
+
+/// What a conversation is told of memory; absent while it is off or unreadable.
+pub fn titles_of(app: cn.server.App, session: str) -> Option<str> needs { cn.server.Machine } {
+    provide { OpenedProjects(app) } {
+        let read = try session_titles(app.settings, store_of(app), session)
+        match read { .Ok(.Some(titles)) => .Some(session_context(titles)), _ => .None }
+    }
+}
+
+/// Whether `session` is in a folder this server serves, and memory on for it.
+pub fn wanted_for(app: cn.server.App, session: str) -> Option<bool> needs { cn.server.Machine } {
+    if conversation_folder(app, session) is .Err(_) { return .None }
+    try { .Some(enabled(app.settings)?) } catch { _ => .None }
+}

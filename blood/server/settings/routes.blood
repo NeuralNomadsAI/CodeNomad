@@ -20,9 +20,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Patch, "/api/storage/config/:owner") {
         let body = request_body(mut ex, cn.server.BODY)?
         let saved = try {
-            patch_config(app.settings, ex.params[0], conditional_modes(ex.query), body, ex.channel is .Some(_))?
+            patch_config(app.settings, ex.params[0], conditional_modes(ex.query), body, ex.channel is .Some(_),
+                { saved => announce(app, .Config, ex.params[0], saved) })?
         } catch { e => fail refused(e) }
-        if ex.params[0] == "ui" { app.wake.follow(saved) }
+        if ex.params[0] == "server" { cn.server.workspaces.adopt_command(app) }
         ex.json(200, saved.encode())
         return true
     }
@@ -33,7 +34,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
             ex.set(SERVER_PROFILES_REVISION, state_revision(field(doc, "remoteServers")))
             ex.set(RECENT_FOLDERS_REVISION, state_revision(field(doc, "recentFolders")))
         }
-        visible_tabs(mut doc, device_of(ex.caller), { _ => .None })
+        visible_tabs(mut doc, device_of(ex.caller), { id => cn.server.devices.paired_name(app, id) })
         ex.json(200, doc.encode())
         return true
     }
@@ -45,7 +46,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
             recent: header_values(ex.headers, RECENT_FOLDERS_REVISION),
             now_ms: std.sys.Clock.wall().ns.to_u64() / 1_000_000,
         }
-        let saved = try { patch_state(app.settings, request)? } catch { e => fail refused(e) }
+        let saved = try { patch_state(app.settings, request, { id => cn.server.devices.paired_name(app, id) },
+            { saved => announce(app, .State, "ui", saved) })? } catch { e => fail refused(e) }
         let .Some(saved) = saved else { fail no_route() }
         ex.json(200, saved.encode())
         return true
@@ -97,7 +99,8 @@ priv fn check_config(name: str, remote: bool, before: std.json.Value, after: std
 
 /// `PATCH /api/storage/config/:owner`, or `?conditional=missions-v1` for the Missions preferences.
 /// `remote` requests come through the HTTPS listener and are never local.
-pub fn patch_config(s: Settings, name: str, modes: Vec<str>, body: Body, remote: bool) -> std.json.Value
+pub fn patch_config(s: Settings, name: str, modes: Vec<str>, body: Body, remote: bool,
+    committed: (std.json.Value) -> ()) -> std.json.Value
     needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
     let patch = match body {
         .Absent => obj(),
@@ -109,14 +112,14 @@ pub fn patch_config(s: Settings, name: str, modes: Vec<str>, body: Body, remote:
     if mode == "missions-v1" {
         let saved = s.apply_conditional(name, patch,
             { before, after => if remote { refusal_of(try check_host_only(before, after)) } else { .None } },
-            { _ => () })?
+            committed)?
         return sanitized(name, saved)
     }
     if !mode.is_empty() && mode != "atomic-v1" { fail .Invalid("Unknown conditional patch mode") }
     if patch.is_null() { patch = obj() }
     if name == "server" { check_voice_conversation_patch(patch)? }
     let saved = s.patch_checked(.Config, name, patch, { before, after => check_config(name, remote, before, after) },
-        { _ => () })?
+        committed)?
     sanitized(name, saved.value)
 }
 
@@ -187,7 +190,7 @@ priv fn own_tabs(patch: std.json.Value, caller: Option<str>, remote: bool, now_m
 priv fn profile_list(doc: std.json.Value) -> Option<std.json.Value> { field(at(doc, "ui"), "remoteServers") }
 
 /// The saved owner as the caller reads it; `.None` when this write has no route.
-pub fn patch_state(s: Settings, request: StatePatch) -> Option<std.json.Value>
+pub fn patch_state(s: Settings, request: StatePatch, name_of: (str) -> Option<str>, committed: (std.json.Value) -> ()) -> Option<std.json.Value>
     needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
     let patch = match request.body {
         .Absent => obj(),
@@ -219,18 +222,24 @@ pub fn patch_state(s: Settings, request: StatePatch) -> Option<std.json.Value>
             return .Some(Failure.RecentFoldersChanged)
         }
         .None
-    }, { _ => () })?
+    }, committed)?
     let value = saved.value.clone()
-    if value.is_object() { visible_tabs(mut value, request.caller, { _ => .None }) }
+    if value.is_object() { visible_tabs(mut value, request.caller, name_of) }
     .Some(value)
 }
 
 /// Forgets the saved tabs of a device that is no longer paired.
-pub fn forget_device_tabs(s: Settings, id: str) needs { std.sys.Fs, std.sys.Clock } {
-    if !has(at(s.owner(.State, "ui"), "deviceTabs"), id) { return }
+pub fn forget_device_tabs(app: cn.server.App, id: str) needs { cn.server.Machine } {
+    if !has(at(app.settings.owner(.State, "ui"), "deviceTabs"), id) { return }
     let gone = obj()
     put(mut gone, id, .Null)
     let patch = obj()
     put(mut patch, "deviceTabs", gone)
-    let _ = try s.patch(.State, "ui", patch)
+    let _ = try app.settings.patch_checked(.State, "ui", patch, { _, _ => .None }, { saved => announce(app, .State, "ui", saved) })
+}
+
+/// Shows the new name of a paired device beside its saved tabs.
+pub fn device_tabs_renamed(app: cn.server.App, id: str) needs { cn.server.Machine } {
+    let doc = app.settings.owner(.State, "ui")
+    if has(at(doc, "deviceTabs"), id) { announce(app, .State, "ui", doc) }
 }

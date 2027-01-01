@@ -105,6 +105,11 @@ pub fn Inventory.current(i: Inventory, id: str) -> Option<Snapshot> needs { cn.s
     .Some(snapshot.clone())
 }
 
+/// What was last read of `id`, however old.
+pub fn Inventory.last(i: Inventory, id: str) -> Option<Snapshot> {
+    i.cache.with({ mut c => if c.entries.lookup(id) is .Some(entry) { .Some(entry.value.clone()) } else { .None } })
+}
+
 priv fn Inventory.publish(i: Inventory, id: str, serial: u64, value: Snapshot, at: u64) -> bool {
     i.cache.with({ mut c =>
         if c.serial != serial {

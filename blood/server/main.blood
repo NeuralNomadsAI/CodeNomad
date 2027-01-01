@@ -3,7 +3,7 @@ namespace cn.server
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let args: Vec<str> = []
-    let i: u64 = 1
+    let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
     let vars: Map<str, str> = Map.new()
     for v in std.sys.Env.vars() { vars.insert(v.0.clone(), v.1.clone()) }

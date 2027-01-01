@@ -132,9 +132,9 @@ fn visits(app: cn.server.App) -> Vec<(str, str, Option<u64>)> needs { std.sys.Fs
 
 /// Whether another folder beside `key` had the same former name; None when that cannot be told.
 fn sibling(scope: str, key: str) -> Option<bool> needs { std.sys.Fs, cn.server.fs_util.Native } {
-    let parent = std.path.parent(key) ?? ""
+    let parent = std.path.parent_in(std.path.host_flavor(), key) ?? ""
     if key == scope || scope.is_empty() && (parent.is_empty() || parent == key) { return .Some(false) }
-    let leaf = std.path.file_name(key) ?? return .None
+    let leaf = std.path.file_name_in(std.path.host_flavor(), key) ?? return .None
     if !cn.server.fs_util.under(scope, parent) { return .None }
     let real = cn.server.fs_util.resolve_under(scope, parent) ?? return .None
     let found = false

@@ -1,7 +1,6 @@
-/// The project folder a memory request may name, from the opened workspaces.
+/// The project folder a memory request may name, from the opened workspaces or its conversation.
 namespace cn.server.memory
 
-/// A session's folder (the agent's `memory` tool) is refused until that tool is plugged.
 pub layer OpenedProjects(app: cn.server.App): Projects needs { cn.server.Machine } {
     fn ui_folder(context: std.json.Value) -> Result<str, MemoryError> {
         let workspace: str = cn.server.settings.text_of(context, "workspaceId") ?? "".clone()
@@ -23,7 +22,5 @@ pub layer OpenedProjects(app: cn.server.App): Projects needs { cn.server.Machine
             .None => .Err(refuse(.Invalid, "Project location is not owned")),
         }
     }
-    fn session_folder(session: str) -> Result<str, MemoryError> {
-        .Err(refuse(.Unreadable, "Memory session is unavailable"))
-    }
+    fn session_folder(session: str) -> Result<str, MemoryError> { conversation_folder(app, session) }
 }

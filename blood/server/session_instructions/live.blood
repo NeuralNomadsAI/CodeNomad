@@ -1,0 +1,89 @@
+/// The instruction entries over the running server.
+namespace cn.server.session_instructions
+
+const WRITE_MS: u64 = 2000
+
+pub struct Entries {
+    written: std.sync.Shared<std.sync.Mutex<Written>>
+    /// Whether the OpenCode attachment of that ID has the entries route.
+    priv route: std.sync.Mutex<(u64, bool)>
+    /// Conversations that start working.
+    priv starting: std.sync.Channel<(u64, str)>
+}
+
+pub fn Entries.new() -> Entries {
+    Entries {
+        written: std.sync.Shared.new_mutex(Written.new())
+        route: std.sync.Mutex.new((0, false))
+        starting: std.sync.Channel.unbounded<(u64, str)>()
+    }
+}
+
+pub fn Entries.close(move e: Entries) {
+    let Entries { written, route, starting } = move e
+    written.release_mutex()
+    let _ = route.into_inner()
+    starting.release()
+}
+
+pub layer Live(app: cn.server.App, endpoint: u64): Host needs { cn.server.Machine } {
+    fn current(endpoint: u64) -> bool { app.opencode.is_current(endpoint) }
+    // Nothing tells yet whether another server runs, nor whether a preview can be driven: gaps/session_instructions.md.
+    fn shared() -> bool { false }
+    fn speaks(endpoint: u64, session: str) -> bool { true }
+    fn preview_available() -> bool { false }
+    fn titles(session: str) -> Titles {
+        if !has_route(app, endpoint) { return Titles { supported: false } }
+        Titles { supported: true, value: cn.server.memory.titles_of(app, session) }
+    }
+    fn entries_supported() -> bool { has_route(app, endpoint) }
+    fn owns() -> bool { app.opencode.is_current(endpoint) && !app.stops() }
+    fn write(endpoint: u64, path: str, body: Option<str>) -> Option<u64> {
+        let .Some(link) = app.opencode.last() else { return .None }
+        if link.id != endpoint { return .None }
+        let c = match body { .Some(text) => cn.server.opencode_wire.json_call(.Put, path, text), .None => cn.server.opencode_wire.call(path) }
+        if body.is_none() { c.method = .Delete }
+        match try link.e.fetch((move c).within(WRITE_MS), 65_536) { .Ok(r) => .Some(r.status.to_u64()), .Err(_) => .None }
+    }
+    fn pause() { std.sys.Clock.sleep(std.time.millis(10)) }
+}
+
+const ROUTE: str = "/api/experimental/session/{sessionID}/instructions/entries"
+
+priv fn offers(doc: str, path: str, method: str) -> bool { cn.server.opencode_wire.json.has(doc, ["paths", path.clone(), method.clone()]) }
+
+/// Asked of each OpenCode once.
+priv fn has_route(app: cn.server.App, endpoint: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let kept = app.instructions.route.with({ mut r => (r.0, r.1) })
+    if kept.0 == endpoint { return kept.1 }
+    let .Some(link) = app.opencode.last() else { return false }
+    if link.id != endpoint { return false }
+    let .Ok(r) = try link.e.fetch(cn.server.opencode_wire.call("/openapi.json").within(5000), 8_388_608) else { return false }
+    if !r.ok() { return false }
+    let doc = r.text()
+    let found = offers(doc, ROUTE, "get") && offers(doc, "$ROUTE/{key}", "put") && offers(doc, "$ROUTE/{key}", "delete")
+    app.instructions.route.with({ mut r => r = (endpoint, found) })
+    found
+}
+
+/// Before a turn this server sends.
+pub fn before_turn(app: cn.server.App, endpoint: u64, session: str, memory_enabled: bool) needs { cn.server.Machine } {
+    provide { Live(app, endpoint) } { sync(app.instructions.written, endpoint, session, memory_enabled) }
+}
+
+/// Notes a conversation that starts working, for `follow`.
+pub fn heard(e: Entries, endpoint: u64, kind: str, event: str) {
+    if kind != "session.execution.started" { return }
+    let value = std.json.Value.parse(event) catch { std.json.Bad { .. } => return }
+    if std.sync.Shared.with_mutex(e.written, { mut w => w.observe(kind, value) }) is .Some(session) { let _ = e.starting.send((endpoint, session.clone())) }
+}
+
+/// Writes the entries of the conversations that start working elsewhere, until the server stops.
+pub fn follow(app: cn.server.App) needs { cn.server.Machine } {
+    while !app.stops() {
+        if app.instructions.starting.recv_timeout(1_000_000_000) is .Ok(next) {
+            let enabled = cn.server.memory.wanted_for(app, next.1)
+            provide { Live(app, next.0) } { started(app.instructions.written, next.0, next.1, enabled) }
+        }
+    }
+}

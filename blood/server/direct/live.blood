@@ -147,8 +147,7 @@ pub layer Host.Served(app: cn.server.App): Host needs { cn.server.Machine } {
     fn environment() -> Option<Environment> { environment_of(app) }
     // No tool link yet: gaps/direct.md.
     fn await_tools(directory: str) {}
-    // No live instruction entries yet: gaps/direct.md.
-    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) {}
+    fn sync_instructions(endpoint: u64, session_id: str, memory_enabled: bool) { cn.server.session_instructions.before_turn(app, endpoint, session_id, memory_enabled) }
     fn permissions_stale(record: std.json.Value) -> bool { supervised(json_at(record, "permissions")) }
     // Fails closed until the permission refresh is ported: gaps/direct.md.
     fn refresh_permissions(endpoint: u64, record: std.json.Value) -> str { "failed to refresh session permissions" }
@@ -176,8 +175,8 @@ priv fn fenced(mut fence: cn.server.worktrees.FenceState, session_id: str, check
 // ---- The folder of a session
 
 /// The checkout of an open project that owns `directory`, else its own checkout within the server's root.
-priv fn target_of(app: cn.server.App, directory: str) -> Option<Target> needs { cn.server.Machine } {
-    let scope = app.launch.root.clone()
+pub fn target_of(app: cn.server.App, directory: str) -> Option<Target> needs { cn.server.Machine } {
+    let scope = app.launch.scope()
     let open: Vec<str> = app.open.state.with { mut tabs => [w.id.clone() for w in tabs.store.workspaces] }
     let attached: Option<cn.server.opencode_wire.Endpoint> = match app.opencode.link() { .Some(link) => .Some(link.e.clone()), .None => .None }
     for id in open {

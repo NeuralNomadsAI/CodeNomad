@@ -1,5 +1,15 @@
-/// What a committed write tells clients. Nothing broadcasts it yet: `App` has no event hub.
+/// What a committed write tells clients.
 namespace cn.server.settings
+
+/// Tells every interface, before another write of this document can commit.
+pub fn announce(app: cn.server.App, kind: Kind, name: str, value: std.json.Value) needs { cn.server.Machine } {
+    if kind == .Config && name == "ui" { app.wake.follow(value) }
+    if kind == .Config && name == "server" {
+        let on = at(value, "memoryEnabled") == std.json.Value.Bool(true)
+        std.sync.Shared.with_mutex(app.instructions.written, { mut w => w.memory_setting(on) })
+    }
+    cn.server.publish(app, change_event(kind, name, value).encode())
+}
 
 /// The `storage.configChanged` or `storage.stateChanged` event of a saved owner: no secrets, and no
 /// content for the state owners that name sessions.

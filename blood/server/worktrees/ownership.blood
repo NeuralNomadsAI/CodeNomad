@@ -12,10 +12,25 @@ priv fn catalogue_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
     app.worktrees.validated(app.git, app.launch.scope(), id, opened)?
 }
 
-priv fn fresh_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
+/// Reads the catalogue, and tells the interfaces when it is no longer the one they were shown.
+fn fresh_of(app: cn.server.App, id: str, opened: Opened) -> Snapshot
     needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks, Native } fails { cn.server.fs_util.Refusal } {
-    app.worktrees.read(app.git, app.launch.scope(), id, opened)?
+    let before = app.worktrees.last(id)
+    let found = app.worktrees.read(app.git, app.launch.scope(), id, opened)?
+    if before is .Some(old) && !alike(old, found) {
+        app.feed.emit("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":${std.json.encode(id)}}")
+    }
+    found
 }
+
+priv fn alike(a: Snapshot, b: Snapshot) -> bool {
+    match (a, b) {
+        (.Git(x), .Git(y)) => x.project == y.project && x.json() == y.json(),
+        (.NotGit, .NotGit) | (.Unreadable, .Unreadable) | (.MissingGit, .MissingGit) => true,
+        _ => false,
+    }
+}
+
 // ---- Filesystem-only Git discovery
 
 pub struct Discovered { root: str, admin: str, common: str }

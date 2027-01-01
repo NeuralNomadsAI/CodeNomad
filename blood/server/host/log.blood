@@ -40,10 +40,10 @@ pub fn log_to(destination: str, level: str, data: str) -> LogTo {
 
 /// `server.log` becomes `server.previous.log`.
 fn previous(file: str) -> str {
-    let name = std.path.file_name(file) ?? return "$file.previous"
+    let name = std.path.file_name_in(std.path.host_flavor(), file) ?? return "$file.previous"
     let dot = name.rfind(".") ?? 0
     let next = if dot == 0 { "$name.previous" } else { "${name[0..dot]}.previous${name[dot..name.len()]}" }
-    std.path.join(std.path.parent(file) ?? "", next)
+    std.path.join(std.path.parent_in(std.path.host_flavor(), file) ?? "", next)
 }
 
 fn is_link(path: str) -> bool needs { std.sys.Fs } {
@@ -54,11 +54,11 @@ fn is_link(path: str) -> bool needs { std.sys.Fs } {
 fn append(to: LogTo, line: str, most: u64) needs { std.sys.Fs, cn.server.fs_util.Native } fails { std.sys.IoError } {
     let lock_file = "${to.file}.lock"
     if to.folder.is_empty() {
-        std.sys.Fs.make_dir_all(std.path.parent(to.file) ?? ".")?
+        std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), to.file) ?? ".")?
     } else {
         if !(std.sys.Fs.exists(to.file) ?? false) {
             cn.server.fs_util.private_directory(to.folder)?
-            cn.server.fs_util.private_directory(std.path.parent(to.file) ?? to.folder.clone())?
+            cn.server.fs_util.private_directory(std.path.parent_in(std.path.host_flavor(), to.file) ?? to.folder.clone())?
         }
         for path in [to.file.clone(), lock_file.clone()] { if is_link(path) { fail std.sys.io(std.sys.IoKind.Invalid, path) } }
     }

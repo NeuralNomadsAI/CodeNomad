@@ -26,9 +26,9 @@ pub fn Source.open(asked: str, program: str) -> Source needs { std.sys.Fs } {
     let dir = asked.clone()
     let kind = "override"
     if dir.is_empty() {
-        let folder = std.path.parent(program) ?? return Source {}
+        let folder = std.path.parent_in(std.path.host_flavor(), program) ?? return Source {}
         dir = std.path.join(folder, "public")
-        let contents = std.path.parent(folder) ?? ""
+        let contents = std.path.parent_in(std.path.host_flavor(), folder) ?? ""
         if folder.ends_with("Contents/MacOS") {
             let resources = std.path.join(contents, "Resources/public")
             if is_file(std.path.join(resources, "index.html")) || !is_file(std.path.join(dir, "index.html")) { dir = resources }

@@ -46,9 +46,16 @@ ex.relay(move up)                     // answers 101 with the headers set, then 
 
 - `ex.caller` is `.Device { id, epoch }`. What outlives the request keeps both, and checks `devices.current(app, id, epoch)` before it publishes: a revocation, or a device that signs out, moves the epoch.
 - The device's own requests and streams are cut by the core. What an area holds for it ends in `areas.blood`: `revoked(app, id)` (all devices when `id` is empty), `device_removed`, `device_renamed`. One line per area in each; they run outside every lock of the registry.
-- `publish(app, event)` sends an event to the open interfaces.
 - The tunnel: `devices.set_tunnel(app, url, connected)` opens and closes it to devices; its requests carry `Channel { ingress: true, .. }`. `pair.open_tunnel` and `pair.close_tunnel`, once it is connected and before it closes, let `codenomad pair` reach it.
 - `/previews/` over HTTPS goes to `remote_preview` in `auth/remote.blood`, before the devices are read; the previews area replaces its 404.
+
+## OpenCode and its events
+
+- `app.opencode.acquire(until)` waits for the connection and gives a `Link`: `link.e.fetch(cn.server.opencode_wire.call(path).within(ms), max)`, `json_call` for a body. `link.id` names this attachment; `app.opencode.is_current(id)` says whether it still is the one in use. Call `app.opencode.failed(link, why)` when it does not answer. `std.http.Client.Live` refuses OpenCode's address.
+- To follow OpenCode: one line in `heard(app, endpoint, kind, event)` of `areas.blood`, called in order, outside every lock, on the task that reads the stream. Return at once: put what takes time in the area's `Channel`, for its background task. `lost(app)` is called when the stream breaks.
+- `publish(app, event)` sends a JSON event to every open interface.
+- Folders: `cn.server.worktrees.workspace_folder(app, id)` for an open project, `resolve` for a folder of it, `cn.server.direct.target_of(app, directory)` for the folder of a conversation. Confine a path with `launch.scope()`, empty when every folder is allowed, never with `launch.root`.
+- A layer may take the server: `pub layer Live(app: cn.server.App): Host needs { . }`, then `provide { Live(app) } { . }`.
 
 ## Shared state
 
@@ -69,7 +76,7 @@ ex.relay(move up)                     // answers 101 with the headers set, then 
 - `app.log.write(.Warn, "area", text)` writes `logs/server.log`. Never a secret, a link or a message.
 - `app.launch.data` is the folder of `config.yaml`, `state.yaml` and the rest. Both servers must read the same files: same names, same shapes, unknown keys kept. YAML goes through `cn.server.settings`. Replace a file with `std.sys.Fs.write_atomic`; hold the area's mutex over read, change and write.
 - Short commands: `std.sys.Process.run_status` with a timeout. A process that lives on, or has children: `cn.host`, never a kill by parent ID.
-- `std.sys.Env` cannot be used from a task. Read it in `main` and add a field to `Launch`.
+- `std.sys.Env` cannot be used from a task: `app.launch.env` is the one the server started with.
 
 ## Tests
 

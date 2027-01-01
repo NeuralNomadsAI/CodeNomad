@@ -103,7 +103,7 @@ pub fn restart_refusal(app: cn.server.App) -> str needs { std.sys.Fs } {
 
 /// The captured folder, or one that still exists.
 fn Start.folder(s: Start) -> str needs { std.sys.Fs } {
-    for one in [s.cwd.clone(), std.path.parent(s.exe) ?? "", s.temp.clone()] {
+    for one in [s.cwd.clone(), std.path.parent_in(std.path.host_flavor(), s.exe) ?? "", s.temp.clone()] {
         let there: Option<std.sys.Stat> = try std.sys.Fs.stat(one)
         if there is .Some(found) && found.kind == std.sys.FileKind.Dir { return one.clone() }
     }

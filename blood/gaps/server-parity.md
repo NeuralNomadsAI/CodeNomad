@@ -136,7 +136,6 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 - `discord.delete_config` · DELETE api/discord/config · server-bridges (logic ported, being wired in its worktree) · status 501
 - `settings.stats.fresh_filtered` · GET api/workspaces/{id}/service-usage · server-usage (logic ported, no route) · status 501
 - `native_developer.next_request` · GET api/native-developer/channel · unassigned (server/automation) (logic ported, no route) · status 501
-- `settings.watch.follow change` · GET api/events · server-core (staged: `publish` → feed) · a saved setting is never sent to open windows
 - `automations.list` · GET api/workspaces/{id}/sessions/{session}/automations · server-sessions (written in its worktree, not landed) · status 501
 - `automations.mutate unknown` · POST api/workspaces/{id}/sessions/{session}/automations/aut_trialnone/pause · server-sessions (written in its worktree, not landed) · status 501
 - `automations.delete_done` · DELETE api/workspaces/{id}/sessions/{session}/automations/done · server-sessions (written in its worktree, not landed) · status 501

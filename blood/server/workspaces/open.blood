@@ -178,3 +178,11 @@ pub fn open_route(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Ma
 priv fn answer(mut ex: cn.server.Ex, why: Denial) needs { cn.server.Machine } {
     ex.send(why.status, why.kind, std.bytes.of_str(why.body))
 }
+
+/// Uses the OpenCode command the settings name now, unless the server was started with one. The running one goes on.
+pub fn adopt_command(app: cn.server.App) needs { cn.server.Machine } {
+    if app.opencode.is_pinned() { return }
+    app.opencode.adopt(app.opencode.selected().path)
+    let binary = app.opencode.binary()
+    app.open.state.with({ mut tabs => for w in mut tabs.store.workspaces { w.binary = binary.clone() } })
+}

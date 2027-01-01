@@ -2,6 +2,6 @@
 - `--upgrade`, `--remove-login-entry` and `/api/server/update` answer that they are not ported: there is no Blood server archive to install yet.
 - `codenomad pair` does not check the Windows owner of the registration it reads.
 - `/api/meta` lists only the capabilities whose routes work.
-- The computer stays awake for the setting only: `App.wake.observe` awaits the event stream. On Linux, an inhibitor that dies is not taken again before the next need.
+- On Linux, the inhibitor that keeps the computer awake: one that dies is not taken again before the next need.
 - `App.last_tabs` is never filled: the OpenCode proxy calls `set` when a message leaves a tab.
 - Interface files are served from `--ui-dir` or `public` beside the executable. `--ui-dev-server` is not ported, and a module packed with Brotli only is not unpacked for a browser that refuses it: Blood has no Brotli decoder.

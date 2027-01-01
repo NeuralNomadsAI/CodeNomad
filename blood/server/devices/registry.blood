@@ -252,7 +252,7 @@ fn read(file: str, known: str) -> Disk needs { std.sys.Fs } fails { Broken } {
 
 fn lock_file(file: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { Broken } {
     if file.is_empty() { fail Broken { text: "No data folder" } }
-    std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".") catch { e => fail Broken { text: "$e" } }
+    std.sys.Fs.make_dir_all(std.path.parent_in(std.path.host_flavor(), file) ?? ".") catch { e => fail Broken { text: "$e" } }
     std.sys.Fs.lock_path("$file.lock") catch { e => fail Broken { text: "$e" } }
 }
 

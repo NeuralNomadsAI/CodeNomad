@@ -19,6 +19,7 @@ pub struct App {
     pub open: cn.server.workspaces.Open
     pub opencode: cn.server.opencode.Connection
     pub feed: cn.server.events.Feed
+    pub instructions: cn.server.session_instructions.Entries
     pub temporary: cn.server.temporary_workspaces.Temporary
     pub releases: meta.Releases
     pub git: cn.server.git_exec.Git
@@ -32,6 +33,7 @@ pub struct App {
     /// `observe` each event of OpenCode's stream, `forget` when it is lost.
     pub wake: host.Wake
     pub pair: cn.server.pair.Desk
+    /// Live calls and dictations.
     pub speech: cn.server.speech.Gateway
     pub sessions: cn.server.sessions.State
     pub plugin_controls: cn.server.plugin_controls.Revisions
@@ -58,6 +60,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         open: cn.server.workspaces.Open.new(),
         opencode: cn.server.opencode.Connection.new(cn.server.opencode.Host.of(launch), launch.opencode, !launch.opencode.is_empty()),
         feed: cn.server.events.Feed.new(),
+        instructions: cn.server.session_instructions.Entries.new(),
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.scope()),
         releases: meta.Releases.new(),
         git: cn.server.git_exec.Git.new(launch.env.clone()),
@@ -97,6 +100,7 @@ pub fn App.close(move app: App) {
         open,
         opencode,
         feed,
+        instructions,
         temporary,
         releases,
         git,
@@ -127,6 +131,7 @@ pub fn App.close(move app: App) {
     cn.server.workspaces.Open.close(move open)
     cn.server.opencode.Connection.close(move opencode)
     cn.server.events.Feed.close(move feed)
+    cn.server.session_instructions.Entries.close(move instructions)
     cn.server.temporary_workspaces.Temporary.close(move temporary)
     releases.close()
     last_tabs.close()
@@ -214,6 +219,15 @@ fn dispatch(app: App, mut ex: Ex) -> bool needs { Machine } fails { fs_util.Refu
 /// What this server can do, as `/api/meta` lists it. An area adds its own once its routes work.
 pub fn capabilities() -> Vec<str> {
     let all: Vec<str> = []
+    all.push("workspaces")
+    all.push("events")
+    all.push("workspace-clone")
+    all.push("previews")
+    all.push("sidecars")
+    all.push("remote-control")
+    all.push("device-tabs")
+    all.push("device-tab-windows")
+    all.push("settings-atomic-patches")
     all.push("speech")
     all.push("direct-attachments")
     all.push("server-shutdown")
@@ -237,11 +251,29 @@ fn revoked(app: App, id: str) needs { Machine } {
 }
 
 /// A paired device was removed for good, or renamed: whatever an area keeps under its id.
-fn device_removed(_app: App, _id: str) needs { Machine } {}
-fn device_renamed(_app: App, _id: str) needs { Machine } {}
+fn device_removed(app: App, id: str) needs { Machine } { settings.forget_device_tabs(app, id) }
+fn device_renamed(app: App, id: str) needs { Machine } { settings.device_tabs_renamed(app, id) }
 
 /// Sends an event to every open interface.
 fn publish(app: App, event: str) needs { Machine } { app.feed.emit(event.clone()) }
+
+/// An event of OpenCode's stream, in order, outside every lock. What takes time goes to a task of the area.
+fn heard(app: App, endpoint: u64, kind: str, event: str) needs { Machine } {
+    app.wake.observe(kind, opencode_wire.json.str_or(event, ["data", "sessionID"], ""))
+    app.direct.hear(endpoint, kind, event)
+    // What the voice watcher and the phone alerts read; not the other events, some of which are large.
+    if ["server.connected", "session.deleted", "session.step.started", "session.retry.scheduled"].any({ k => k == kind })
+        || ["session.execution.", "session.compaction.", "permission.", "form."].any({ k => kind.starts_with(k) }) {
+        if (try std.json.Value.parse(event)) is .Ok(value) {
+            cn.server.push.observe(app, value.clone())
+            app.speech.observe(value)
+        }
+    }
+    session_instructions.heard(app.instructions, endpoint, kind, event)
+}
+
+/// OpenCode's stream was lost: what was learned from it no longer holds.
+fn lost(app: App) needs { Machine } { app.wake.forget() }
 
 /// Runs without HTTPS until `App.stop`.
 pub fn run(app: App, listener: std.os.Fd) needs { Machine } {
@@ -261,6 +293,10 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { devices.sweep(app) })
         tasks.push_linear(fork { host.stay_awake(app) })
         tasks.push_linear(fork { cn.server.remote_control.run_tunnels(app) })
+        tasks.push_linear(fork { extensions.publish_extension_files(app) })
+        tasks.push_linear(fork { app.feed.run(app) })
+        tasks.push_linear(fork { app.direct.run(app) })
+        tasks.push_linear(fork { session_instructions.follow(app) })
         // Tasks cannot share the keys of the HTTPS listener: it runs on this one.
         if remote is .Some(_) { listen(app, listener, remote) }
         tasks.push_linear(fork { app.feed.run(app) })

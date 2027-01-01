@@ -15,6 +15,11 @@ pub fn daemon(app: cn.server.App, opened: Opened) -> Option<cn.server.opencode_w
     }
 }
 
+/// The OpenCode in use, never searched for.
+pub fn attached_now(app: cn.server.App) -> Option<cn.server.opencode_wire.Endpoint> {
+    match app.opencode.link() { .Some(link) => .Some(link.e.clone()), .None => .None }
+}
+
 /// After a change of our own: catalogues are read again, and an open workspace's readers told.
 pub fn announce(app: cn.server.App, id: str) {
     app.worktrees.invalidate(true)

@@ -51,7 +51,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         let body = cn.server.settings.request_body(mut ex, 1_048_576)?
         let outcome: Result<std.json.Value, MemoryError> = try {
             let .Some(flag) = wanted_flag(body) else { fail refuse(.Invalid, "Invalid memory preference") }
-            enabled_body(set_enabled(app.settings, store_of(app), flag, { => !ex.live() })?)
+            let now = set_enabled(app.settings, store_of(app), flag, { => !ex.live() })?
+            std.sync.Shared.with_mutex(app.instructions.written, { mut w => w.memory_setting(now) })
+            cn.server.publish(app, "{\"type\":\"memory.changed\"}")
+            enabled_body(now)
         }
         reply(mut ex, outcome)
         return true

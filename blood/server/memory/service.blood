@@ -1,5 +1,4 @@
 /// The preference, authorized targets and the operations the Preferences and the agent tool share.
-/// Nothing broadcasts `memory.changed` yet: `App` has no event hub.
 namespace cn.server.memory
 
 /// Who asks: the Preferences, with the project they have open, or a conversation's `memory` tool.

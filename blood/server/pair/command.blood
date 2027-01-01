@@ -9,7 +9,7 @@ const UNKNOWN: str = "Invitation change outcome is unknown. Check with `codenoma
 /// one: links are credentials, which no log may keep.
 pub fn command(config: str, usual: str, what: cn.server.host.Pairing, terminal: bool) -> str needs { cn.server.Machine } fails { Said } {
     let again = pair_command(config, usual)
-    let answer = asked(std.path.parent(config) ?? "", what, terminal, again)?
+    let answer = asked(std.path.parent_in(std.path.host_flavor(), config) ?? "", what, terminal, again)?
     match what {
         .Pair { .. } | .Invite { .. } => printed(answer, again)?,
         .Invites => std.json.encode_pretty(answer),
