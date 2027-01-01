@@ -57,7 +57,7 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint:
 /// screen readers and automation still read its value. `submit` is what Enter sends.
 pub fn password_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, move submit: Option<Msg>, send: |move str| -> Msg) {
     // Monospace, so the caret, which follows the hidden text, lands right after the bullets.
-    let shown = FieldLook { secret: true, role: .Mono, ..look }
+    let shown = FieldLook { secret: true, role: if value.is_empty() { look.role } else { .Mono }, ..look }
     let dots = ""
     for _ in value.chars() { dots.push("\u{2022}") }
     // The copy and cut keys send the value back, so they never reach the field.
