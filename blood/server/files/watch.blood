@@ -1,0 +1,224 @@
+/// Watches of the directories a client lists, reported as file events to every interface.
+namespace cn.server.files
+
+const MAX_WATCHES: u64 = 256
+const TICK_NS: u64 = 100_000_000
+const IDLE_NS: u64 = 1_000_000_000
+/// The id of a report that stands for every watch: the system lost events.
+const LOST: u64 = 65535
+
+shareable extern service Watcher {
+    fn watch_open() -> i64 = "cn_watch_open"
+    fn watch_add(watcher: i64, path: [u8]) -> i64 = "cn_watch_add"
+    fn watch_remove(watcher: i64, id: i64) = "cn_watch_remove"
+    fn watch_poll(watcher: i64, mut out: [u8]) -> i64 = "cn_watch_poll"
+    fn watch_close(watcher: i64) = "cn_watch_close"
+}
+
+/// `key` of `root`, as listed, watched as `target`. Entries on one target share a native watch.
+struct Watched { workspace: str, root: str, key: str, target: str, identity: str, native: i64 }
+
+struct Watching {
+    native: i64 = 0
+    entries: Vec<Watched> = Vec.new()
+}
+
+/// What changed under one watch: 1 in the directory, 2 its `.gitignore`, 4 its `.ignore`.
+struct Changed { entry: Watched, flags: u8 }
+
+pub struct Watches { priv state: std.sync.Mutex<Watching> }
+
+pub fn Watches.new() -> Watches { Watches { state: std.sync.Mutex.new(Watching {}) } }
+
+/// The native watches end with `run`.
+pub fn Watches.close(move w: Watches) {
+    let Watches { state } = move w
+    let _ = state.into_inner()
+}
+
+/// Lets go of a native watch no entry uses.
+fn release(mut s: Watching, native: i64) needs { Watcher } {
+    if !s.entries.any({ e => e.native == native }) { Watcher.watch_remove(s.native, native) }
+}
+
+fn identity_at(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let found: Option<str> = try { cn.server.fs_util.host_identity(path)? }
+    found
+}
+
+/// Watches `target`, the directory `key` of `root` resolved to. The oldest watch makes room.
+pub fn Watches.observe(w: Watches, workspace: str, root: str, key: str, target: str) needs { cn.server.git_exec.Machine, Watcher } {
+    let .Some(identity) = identity_at(target) else { return }
+    let wanted = Watched { workspace: workspace.clone(), root: root.clone(), key: key.clone(), target: target.clone(), identity, native: 0 }
+    w.state.with({ mut s => add(mut s, wanted.clone()) })
+}
+
+fn position(entries: Vec<Watched>, wanted: Watched) -> Option<u64> {
+    for i in 0u64..entries.len() {
+        if entries[i].workspace == wanted.workspace && entries[i].root == wanted.root && entries[i].key == wanted.key { return .Some(i) }
+    }
+    .None
+}
+
+fn add(mut s: Watching, wanted: Watched) needs { Watcher } {
+    if position(s.entries, wanted) is .Some(at) {
+        if s.entries.try_remove(at) is .Some(previous) {
+            if previous.target == wanted.target && previous.identity == wanted.identity {
+                s.entries.push(previous.clone())
+                return
+            }
+            release(mut s, previous.native)
+        }
+    }
+    if s.entries.len() >= MAX_WATCHES {
+        if s.entries.try_remove(0u64) is .Some(oldest) { release(mut s, oldest.native) }
+    }
+    if s.native == 0 { s.native = Watcher.watch_open() }
+    if s.native == 0 { return }
+    let native: i64 = -1
+    let replaced: i64 = -1
+    for e in s.entries {
+        if e.target == wanted.target {
+            if e.identity == wanted.identity { native = e.native } else { replaced = e.native }
+        }
+    }
+    if native < 0 {
+        native = Watcher.watch_add(s.native, std.bytes.of_str(wanted.target))
+        if native < 0 { return }
+        // The directory was replaced under the watches that shared its path: they follow the new one.
+        if replaced >= 0 {
+            for i in 0u64..s.entries.len() {
+                if s.entries[i].target == wanted.target {
+                    s.entries[i].native = native
+                    s.entries[i].identity = wanted.identity.clone()
+                }
+            }
+            release(mut s, replaced)
+        }
+    }
+    let entry = wanted.clone()
+    entry.native = native
+    s.entries.push(entry)
+}
+
+/// Forgets the watches of workspaces no longer in `open`.
+fn Watches.keep(w: Watches, open: Vec<str>) needs { Watcher } {
+    w.state.with({ mut s =>
+        let gone: Vec<i64> = Vec.new()
+        for e in s.entries { if !open.contains(e.workspace) { gone.push(e.native) } }
+        if !gone.is_empty() {
+            s.entries.retain({ e => open.contains(e.workspace) })
+            gone.sort()
+            gone.dedup()
+            for native in gone { release(mut s, native) }
+        }
+    })
+}
+
+/// What the system reports since the last call, per watch.
+fn Watches.changes(w: Watches) -> Vec<Changed> needs { Watcher } {
+    w.state.with({ mut s =>
+        let found: Vec<Changed> = Vec.new()
+        if s.native != 0 {
+            let out: Vec<u8> = Vec.filled(1536u64, 0u8)
+            let n: i64 = Watcher.watch_poll(s.native, mut out)
+            let at = 0u64
+            while at + 3u64 <= n.to_u64() {
+                let id: u64 = out[at].to_u64() + out[at + 1u64].to_u64() * 256u64
+                for e in s.entries {
+                    if id == LOST || e.native.to_u64() == id { found.push(Changed { entry: e.clone(), flags: out[at + 2u64] }) }
+                }
+                at += 3u64
+            }
+        }
+        found
+    })
+}
+
+/// Drops a watch whose listed path now leads elsewhere, once its change is reported.
+fn Watches.check(w: Watches, e: Watched) needs { cn.server.git_exec.Machine, Watcher } {
+    let path = cn.server.fs_util.join(e.root, e.key)
+    let real: Option<str> = try { cn.server.fs_util.canonicalize(path)? }
+    if real == .Some(e.target.clone()) && identity_at(path) == .Some(e.identity.clone()) { return }
+    w.state.with({ mut s =>
+        if position(s.entries, e) is .Some(at) && s.entries[at].native == e.native {
+            if s.entries.try_remove(at) is .Some(stale) { release(mut s, stale.native) }
+        }
+    })
+}
+
+fn open_workspaces(app: cn.server.App) -> Vec<(str, str)> {
+    app.open.state.with({ mut tabs => [(w.id.clone(), w.path.clone()) for w in tabs.store.workspaces] })
+}
+
+fn changed_event(id: str, changes: Vec<Changed>) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("type", "workspace.filesChanged")
+        w.field_str("workspaceId", id)
+        w.field_array("changes") { mut w =>
+            for c in changes {
+                if c.entry.workspace == id {
+                    w.object { mut w =>
+                        w.field_str("directory", c.entry.root)
+                        w.field_str("path", c.entry.key)
+                    }
+                }
+            }
+        }
+    }
+    w.finish()
+}
+
+/// One round: forgets closed workspaces, then publishes what changed. Returns the next pause.
+fn Watches.report(w: Watches, app: cn.server.App) -> u64 needs { cn.server.git_exec.Machine, Watcher, std.tasks.Tasks } {
+    let open = open_workspaces(app)
+    w.keep([o.0.clone() for o in open])
+    let changes = w.changes()
+    let told: Vec<str> = Vec.new()
+    let rules: Vec<str> = Vec.new()
+    let folders: Vec<str> = Vec.new()
+    for c in changes {
+        if !told.contains(c.entry.workspace) {
+            told.push(c.entry.workspace.clone())
+            app.feed.emit(changed_event(c.entry.workspace, changes))
+        }
+        if c.flags & 6u8 != 0u8 {
+            for (bit, name) in [(2u8, ".gitignore"), (4u8, ".ignore")] {
+                if c.flags & bit != 0u8 {
+                    let file = cn.server.fs_util.join(c.entry.target, name)
+                    app.search.file_saved(file, file)
+                }
+            }
+        }
+        if c.flags & 2u8 != 0u8 {
+            rules.push(c.entry.workspace.clone())
+            folders.push(c.entry.target.clone())
+        }
+        w.check(c.entry)
+    }
+    // A changed `.gitignore` redraws the whole tree, of nested workspaces too.
+    for (id, path) in open {
+        if rules.contains(id) || folders.any({ f => cn.server.fs_util.under(f, path) }) {
+            let event = std.json.Writer.new()
+            event.object { mut event =>
+                event.field_str("type", "workspace.nativeFilesystemChanged")
+                event.field_str("workspaceId", id)
+            }
+            app.feed.emit(event.finish())
+        }
+    }
+    let idle = w.state.with({ mut s => s.entries.is_empty() })
+    if idle { IDLE_NS } else { TICK_NS }
+}
+
+/// Until the server stops.
+pub fn Watches.run(w: Watches, app: cn.server.App) needs { cn.server.Machine } {
+    let pause: u64 = IDLE_NS
+    while app.pause(pause) { pause = w.report(app) }
+    w.state.with({ mut s =>
+        if s.native != 0 { Watcher.watch_close(s.native) }
+        s.native = 0
+        s.entries.clear()
+    })
+}

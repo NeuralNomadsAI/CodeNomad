@@ -63,7 +63,8 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Get, "/api/workspaces/:id/files") {
         let folder = selected(app, ex)?
         let path: str = ex.field("path") ?? "."
-        let rows = list(folder, path, app.settings.respect_gitignore())?
+        let id = ex.params[0].clone()
+        let rows = list(folder, path, app.settings.respect_gitignore(), { key, physical => app.watches.observe(id, folder, key, physical) })?
         let _ = cn.server.worktrees.workspace_folder(app, ex.params[0])?
         ex.json(200, rows)
         return true

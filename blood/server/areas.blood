@@ -29,6 +29,8 @@ pub struct App {
     pub git: cn.server.git_exec.Git
     /// File search candidates, shared by scans.
     pub search: cn.server.search.Cache
+    /// Watches of the listed directories.
+    pub watches: cn.server.files.Watches
     /// Folders being initialized as repositories.
     pub initializing: std.sync.Mutex<Vec<str>>
     pub worktrees: cn.server.worktrees.Inventory
@@ -76,6 +78,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         releases: meta.Releases.new(),
         git: cn.server.git_exec.Git.new(launch.env.clone()),
         search: cn.server.search.Cache.new(),
+        watches: cn.server.files.Watches.new(),
         initializing: std.sync.Mutex.new(Vec.new()),
         worktrees: cn.server.worktrees.Inventory.new(),
         settings: cn.server.settings.Settings.new(cn.server.settings.Location.resolve(
@@ -122,6 +125,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
         releases,
         git,
         search,
+        watches,
         initializing,
         worktrees,
         settings: _,
@@ -146,6 +150,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
     cn.server.direct.Live.close(move direct)
     cn.server.git_exec.Git.close(move git)
     cn.server.search.Cache.close(move search)
+    cn.server.files.Watches.close(move watches)
     let _ = initializing.into_inner()
     cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
@@ -339,6 +344,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { cn.server.push.watch(app) })
         tasks.push_linear(fork { app.bridges.run(app) })
         tasks.push_linear(fork { native_browser.run(app) })
+        tasks.push_linear(fork { app.watches.run(app) })
         tasks.push_linear(fork { missions.run(app) })
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) }

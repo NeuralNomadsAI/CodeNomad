@@ -1,0 +1,2 @@
+- Folder watches stay while no interface is connected (the Rust server releases them after 60 s): the event feed has no public subscriber check. Unblock: a `pub fn Feed.connected` in `cn.server.events`.
+- The macOS branch of `files/native/watch.c` (FSEvents) has never been compiled: only Windows runs its tests, and Linux was only checked with `gcc -fsyntax-only`. Unblock: build and run `server/files` on both.

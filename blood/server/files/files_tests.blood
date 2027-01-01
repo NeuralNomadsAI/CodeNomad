@@ -69,16 +69,16 @@ test "listing, preview and content read the project's files" {
         write(dir, "b.txt", "hi")?
         write(dir, "A.log", "x")?
         write(dir, ".gitignore", "*.log\n")?
-        let all = list(dir, "/", false)?
+        let all = list(dir, "/", false, { _, _ => () })?
         assert at(all, ".git") < at(all, ".gitignore") && at(all, ".gitignore") < at(all, "A.log")
         assert at(all, "A.log") < at(all, "b.txt") && at(all, "b.txt") < at(all, "sub")
         assert all.contains("\"path\":\"b.txt\"") && all.contains("\"type\":\"file\"") && all.contains("\"size\":2}")
         assert all.contains("\"directoryIdentity\":\"")
-        let kept = list(dir, ".", true)?
+        let kept = list(dir, ".", true, { _, _ => () })?
         assert !kept.contains("A.log") && kept.contains("b.txt")
         for bad in [".git", "..", "missing"] {
             let refused = try {
-                let _ = list(dir, bad, false)?
+                let _ = list(dir, bad, false, { _, _ => () })?
                 false
             } catch {
                 cn.server.fs_util.Refusal { .. } => true,

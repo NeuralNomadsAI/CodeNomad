@@ -92,7 +92,8 @@ fn pad(value: i64, width: u64) -> str {
 struct Row { name: str, path: str, absolute: str, directory: bool, modified: str, identity: str, size: u64 }
 
 /// `GET files`: one directory of the checkout, links guarded, optionally filtered by `.gitignore`.
-pub fn list(folder: str, path: str, respect_gitignore: bool) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+/// `watched` hears the listed path and the directory it resolved to, before it is read.
+pub fn list(folder: str, path: str, respect_gitignore: bool, watched: (str, str) -> ()) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
     let key = workspace_path(folder, path, true)?
     cn.server.fs_util.check_root(folder)?
     let target = cn.server.fs_util.links.target(folder, key)
@@ -107,6 +108,7 @@ pub fn list(folder: str, path: str, respect_gitignore: bool) -> str needs { cn.s
         },
     }
     cn.server.fs_util.links.guard_resolved(folder, physical)?
+    watched(key, physical)
     let rows = entries(folder, key, physical, respect_gitignore)?
     rows.sort_by_key({ r => std.text.lower(r.name) })
     let w = std.json.Writer.new()

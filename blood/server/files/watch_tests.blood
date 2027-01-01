@@ -1,0 +1,73 @@
+namespace cn.server.files
+
+/// The `(workspace, key, flags)` reported until `wanted` is among them.
+fn reported(w: Watches, workspace: str, key: str) -> u8 needs { Watcher, std.sys.Clock } {
+    for _ in 0u64..200u64 {
+        for c in w.changes() {
+            if c.entry.workspace == workspace && c.entry.key == key { return c.flags }
+        }
+        std.time.sleep(std.time.millis(25))
+    }
+    0u8
+}
+
+fn count(w: Watches) -> u64 { w.state.with({ mut s => s.entries.len() }) }
+
+test "listed directories report their changes, shared and replaced ones too" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.server.files.Watcher } {
+        let temp = std.r#test.TempDir.with_prefix("watch")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = cn.server.fs_util.canonicalize(temp.path())?
+        let a = cn.server.fs_util.join(root, "a")
+        let b = cn.server.fs_util.join(root, "b")
+        std.sys.Fs.make_dir_all(a)?
+        std.sys.Fs.make_dir_all(b)?
+        let w = Watches.new()
+        defer Watches.close(move w)
+        w.observe("one", root, "a", a)
+        w.observe("two", root, "b", b)
+        w.observe("three", root, "b", b)
+        std.sys.write_text(cn.server.fs_util.join(a, "new.txt"), "hello")?
+        assert reported(w, "one", "a") == 1u8
+        // Closing a workspace leaves the watches the others share.
+        w.keep(["two"])
+        assert count(w) == 1u64
+        std.sys.write_text(cn.server.fs_util.join(b, ".gitignore"), "*.log\n")?
+        assert reported(w, "two", "b") & 2u8 == 2u8
+        // A directory replaced under its path: listing it again watches the new one.
+        std.sys.Fs.rename(b, cn.server.fs_util.join(root, "old"))?
+        std.sys.Fs.make_dir_all(b)?
+        w.observe("four", root, "b", b)
+        w.keep(["four"])
+        std.sys.write_text(cn.server.fs_util.join(b, "after.txt"), "ok")?
+        assert reported(w, "four", "b") == 1u8
+        // A watched folder does not hold up the removal of its tree, as when a worktree goes.
+        let tree = cn.server.fs_util.join(root, "tree")
+        let sub = cn.server.fs_util.join(tree, "sub")
+        std.sys.Fs.make_dir_all(sub)?
+        w.observe("four", root, "tree/sub", sub)
+        std.sys.Fs.remove_tree(tree)?
+        assert (try std.sys.Fs.lstat(tree)) is .Err(_)
+        assert reported(w, "four", "tree/sub") == 1u8
+        w.keep([])
+    }
+}
+
+test "the oldest watch makes room" {
+    provide { std.sys.Host, cn.server.fs_util.Native, cn.server.files.Watcher } {
+        let temp = std.r#test.TempDir.with_prefix("watch-cap")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = cn.server.fs_util.canonicalize(temp.path())?
+        let w = Watches.new()
+        defer Watches.close(move w)
+        for i in 0u64..MAX_WATCHES + 1u64 {
+            let key: str = "d-$i"
+            let path = cn.server.fs_util.join(root, key)
+            std.sys.Fs.make_dir_all(path)?
+            w.observe("one", root, key, path)
+        }
+        assert count(w) == MAX_WATCHES
+        assert w.state.with({ mut s => !s.entries.any({ e => e.key == "d-0" }) })
+        w.keep([])
+    }
+}
