@@ -136,6 +136,7 @@ try {
     Step 'a prompt that calls a tool' {
         Send $first 'use a tool'
         Wait-Until 'tool card' { Has 'shell Read the history' } | Out-Null
+        Press 'Allow Once'
         Wait-End $first 'use a tool' 'succeeded'
         if (!(Messages $first | ForEach-Object content | Where-Object { $_.type -eq 'tool' -and $_.state.status -eq 'completed' })) { throw 'OpenCode has no completed tool call' }
         Shot 'tool'
