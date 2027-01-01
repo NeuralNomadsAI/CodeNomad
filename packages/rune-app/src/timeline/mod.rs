@@ -1,4 +1,5 @@
 //! The visible conversation owns structure and selection; the reader owns bodies.
+mod backfill;
 #[cfg(test)]
 mod filter_jump_tests;
 mod filters;
@@ -15,6 +16,7 @@ pub(crate) mod search_hit;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
+pub(crate) use backfill::{MAX_BACKFILL_PAGES, OlderBackfill};
 pub(crate) use filters::{context_visible, inferred_websearch, reasoning_visible};
 pub(super) use lifecycle::bump_width_probe;
 pub(crate) use lifecycle::{
@@ -236,6 +238,7 @@ pub(crate) struct Timeline {
     detached: bool,
     pub(crate) paging: Option<(Sender<()>, crate::transport::HistoryEdge)>,
     pub(crate) page_retry: Option<crate::transport::HistoryEdge>,
+    pub(crate) backfill: OlderBackfill,
     reading_line: reading_line::Blocks,
     previews: preview::Previews,
     search: search::Search,
@@ -244,6 +247,10 @@ pub(crate) struct Timeline {
 impl Timeline {
     pub(crate) fn mark_structure_changed(&mut self) {
         self.changed = true;
+    }
+
+    pub(crate) fn history_viewport_scroll(&self) -> rune_theme_codenomad::timeline::ScrollPosition {
+        self.scroll.get().viewport
     }
 
     pub(crate) fn excerpt_scope(&self) -> Option<u64> {

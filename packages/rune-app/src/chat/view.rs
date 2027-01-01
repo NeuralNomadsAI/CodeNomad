@@ -187,6 +187,7 @@ pub(crate) fn pending_selection_view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
+    s.transcript_display.timeline.backfill.note_rendered();
     let showing_web = crate::preview::is_showing_for_active_session(s);
     let preview_width = cx
         .layout_size("session-stack")

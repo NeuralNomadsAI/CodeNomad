@@ -602,6 +602,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= timeline::sync_rail_filters(s);
     }
+    chat::reader::poll_backfill(s, tx);
     changed |= timeline::search::settle_destination_with(s, tx, launcher::bind_search);
     #[cfg(any(target_arch = "wasm32", mobile))]
     {

@@ -229,6 +229,7 @@ pub(super) fn handle_sync(
         }
         chat::session_cache::remember(s);
     }
+    chat::reader::arm_backfill(s, true);
     Step::Applied
 }
 
@@ -291,7 +292,7 @@ pub(super) fn install_initial_preview(
     true
 }
 
-pub(super) fn reuse_unchanged_rows(
+pub(crate) fn reuse_unchanged_rows(
     previous: &[crate::history::Row],
     next: &mut [crate::history::Row],
 ) -> bool {

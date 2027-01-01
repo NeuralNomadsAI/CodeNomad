@@ -10,6 +10,7 @@ mod workspace;
 mod tests;
 
 pub(crate) use outgoing::drain_outgoing_incoming_deleted;
+pub(crate) use sync::reuse_unchanged_rows;
 
 use crate::{
     State, chat,

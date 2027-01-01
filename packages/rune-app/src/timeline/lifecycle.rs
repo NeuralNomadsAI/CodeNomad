@@ -1,4 +1,4 @@
-use super::{RebindState, Timeline, WidthProbe, cancel_jump, navigation, owner, search};
+use super::{RebindState, Timeline, WidthProbe, navigation, owner, search};
 use crate::{State, transport::Event};
 use std::collections::HashMap;
 
@@ -15,6 +15,7 @@ pub(crate) fn first_window_visible(s: &mut State) {
 
 pub(crate) fn filters_changed(s: &mut State) {
     s.rail_filter_revision = s.rail_filter_revision.wrapping_add(1);
+    crate::timeline::owner(s).backfill.arm(true);
     (s.wake)();
 }
 
@@ -47,7 +48,7 @@ fn invalidate_outline(s: &mut State) {
     if let Some((clock, seen)) = &mut t.mutation {
         *seen = clock.get();
     }
-    cancel_jump(s);
+    navigation::cancel_jump_without_stopping_backfill(s);
     search::invalidate(s);
 }
 
@@ -90,7 +91,7 @@ pub(super) fn suspend_view(s: &mut State, keep_outline: bool) {
     if !keep_outline {
         search::close(s);
     }
-    cancel_jump(s);
+    navigation::cancel_jump_without_stopping_backfill(s);
     navigation::clear_browse(s);
     s.transcript_display.reading_mut().discard_passage();
     let t = owner(s);
@@ -111,7 +112,7 @@ pub(crate) fn go_offline(s: &mut State) {
     t.previews = Default::default();
     t.online = false;
     t.refresh = true;
-    cancel_jump(s);
+    navigation::cancel_jump_without_stopping_backfill(s);
     search::invalidate(s);
 }
 

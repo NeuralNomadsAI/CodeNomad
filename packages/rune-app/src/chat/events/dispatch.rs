@@ -180,6 +180,20 @@ pub(super) fn dispatch_event(
             }
             Step::Applied
         }
+        Event::OlderBackfillOffered {
+            page,
+            admit,
+            cancelled,
+        } => {
+            if chat::reader::admit_backfill(s, &cancelled, || admit.accept()) {
+                chat::reader::install_backfill_older(s, page);
+            }
+            Step::Applied
+        }
+        Event::OlderBackfillFailed(cancelled) => {
+            chat::reader::fail_backfill(s, &cancelled);
+            Step::Applied
+        }
         Event::Reconnecting => {
             connection::handle_reconnecting(s, false);
             Step::Applied
