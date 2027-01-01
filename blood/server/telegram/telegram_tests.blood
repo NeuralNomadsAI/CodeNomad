@@ -26,7 +26,7 @@ test "only commands for this bot pair or steer it" {
 }
 
 test "a configured bot pairs a chat, mirrors a question and takes the answer" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         std.test.with_temp_dir("cn-telegram", |dir| {
             let log = "$dir/log"
             provide {
@@ -38,6 +38,7 @@ test "a configured bot pairs a chat, mirrors a question and takes the answer" {
                     defer cn.server.direct.Direct.close(move d)
                     let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
                     defer cn.server.bridge.release(move st)
+                    let stopping = std.sync.WaitFlag.new()
 
                     cn.server.bridge.answers("/bot$TOKEN/", [("getMe", 200, ME)])
                     let (status, body) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"botToken\":\"$TOKEN\",\"enabled\":true,\"autoMirrorNewThreads\":true}")
@@ -47,7 +48,7 @@ test "a configured bot pairs a chat, mirrors a question and takes the answer" {
                     assert code.starts_with("CN-")
 
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 200, message_update(7, 42, 9, "/pair@mybot $code")), ("sendMessage", 200, SENT)])
-                    assert poll_once(st, d) is .Again
+                    assert poll_once(st, d, stopping) is .Again
                     assert cn.server.bridge.last("sendMessage").contains("bridges.paired")
 
                     let choices: Vec<cn.server.direct.Choice> = []
@@ -60,17 +61,17 @@ test "a configured bot pairs a chat, mirrors a question and takes the answer" {
                     // A bot's message in the paired chat reaches nothing.
                     let bot = message_update(7, 42, 9, "ship it").replace("\"is_bot\":false", "\"is_bot\":true")
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 200, bot)])
-                    assert poll_once(st, d) is .Again
+                    assert poll_once(st, d, stopping) is .Again
                     assert cn.server.bridge.count(log, "prompt ") == 0
 
                     // A press by anyone but the pairing user is ignored.
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 200, press_update(8, 8, data)), ("answerCallbackQuery", 200, OK)])
-                    assert poll_once(st, d) is .Again
+                    assert poll_once(st, d, stopping) is .Again
                     assert cn.server.bridge.last("getUpdates").contains("\"offset\":8") && cn.server.bridge.posted("answerCallbackQuery").len() == 0
 
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 200, press_update(9, 9, data)), ("answerCallbackQuery", 200, OK),
                         ("editMessageReplyMarkup", 200, OK)])
-                    assert poll_once(st, d) is .Again
+                    assert poll_once(st, d, stopping) is .Again
                     assert cn.server.bridge.last("answerCallbackQuery").contains("bridges.sent")
                     assert cn.server.bridge.posted("editMessageReplyMarkup").len() == 1
                     let got = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
@@ -82,7 +83,7 @@ test "a configured bot pairs a chat, mirrors a question and takes the answer" {
 }
 
 test "a refused token stops the poll, and no error shows it" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         std.test.with_temp_dir("cn-telegram", |dir| {
             let log = "$dir/log"
             provide {
@@ -94,6 +95,7 @@ test "a refused token stops the poll, and no error shows it" {
                     defer cn.server.direct.Direct.close(move d)
                     let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
                     defer cn.server.bridge.release(move st)
+                    let stopping = std.sync.WaitFlag.new()
                     let configure = "{\"botToken\":\"$TOKEN\",\"enabled\":true}"
                     let echo = "{\"ok\":false,\"error_code\":400,\"description\":\"bad /bot$TOKEN/getMe\"}"
 
@@ -112,9 +114,9 @@ test "a refused token stops the poll, and no error shows it" {
                     let (status, _) = cn.server.bridge.ask(st, d, "PUT", "config", configure)
                     assert status == 200
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 500, "<html>")])
-                    assert poll_once(st, d) is .Failed
+                    assert poll_once(st, d, stopping) is .Failed
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 401, "{\"ok\":false,\"error_code\":401,\"description\":\"revoked $TOKEN\"}")])
-                    assert poll_once(st, d) is .Idle
+                    assert poll_once(st, d, stopping) is .Idle
                     let (_, shown) = cn.server.bridge.ask(st, d, "GET", "status", "")
                     assert shown.contains("[redacted]") && !shown.contains("AAaaBB") && shown.contains("\"running\":false")
                 }
@@ -124,7 +126,7 @@ test "a refused token stops the poll, and no error shows it" {
 }
 
 test "a binding creates its topic, after turning topics on" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         std.test.with_temp_dir("cn-telegram", |dir| {
             let log = "$dir/log"
             provide {
@@ -136,6 +138,7 @@ test "a binding creates its topic, after turning topics on" {
                     defer cn.server.direct.Direct.close(move d)
                     let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
                     defer cn.server.bridge.release(move st)
+                    let stopping = std.sync.WaitFlag.new()
                     cn.server.bridge.answers("/bot$TOKEN/", [("getMe", 200, ME)])
                     let _ = cn.server.bridge.ask(st, d, "PUT", "config", "{\"botToken\":\"$TOKEN\",\"enabled\":true}")
                     st.with(|mut s| cn.server.bridge.paired(mut s, "42", "42")?)
@@ -146,7 +149,7 @@ test "a binding creates its topic, after turning topics on" {
                     for row in [("bindings/bad", "{\"chatId\":42}", 400u16), ("bindings/dth_none", "{\"chatId\":42}", 404u16),
                         ("bindings/$thread", "{}", 400), ("bindings/$thread", "{\"chatId\":0}", 400),
                         ("bindings/$thread", "{\"chatId\":42,\"createTopic\":true,\"messageThreadId\":3}", 400),
-                        ("bindings/$thread", "{\"chatId\":43}", 400)]
+                        ("bindings/$thread", "{\"chatId\":43}", 400), ("bindings/$thread", "{\"chatId\":42,\"createTopic\":null}", 400)]
                     {
                         let (status, _) = cn.server.bridge.ask(st, d, "PUT", row.0, row.1)
                         assert status == row.2
@@ -158,6 +161,10 @@ test "a binding creates its topic, after turning topics on" {
 
                     let (tested, result) = cn.server.bridge.ask(st, d, "POST", "test", "{\"threadId\":\"$thread\"}")
                     assert tested == 200 && result.contains("\"messageThreadId\":5") && result.contains("\"messageId\":100")
+                    let (blank, _) = cn.server.bridge.ask(st, d, "POST", "test", "{\"threadId\":\"\"}")
+                    let stranger = cn.server.direct.Caller { id: 13 }
+                    let turned_away = cn.server.bridge.handle(st, d, stranger, "GET", "status", "")
+                    assert blank == 400 && turned_away is .Some(reply) && reply.status == 401
                     let (unbound, _) = cn.server.bridge.ask(st, d, "DELETE", "bindings/$thread", "")
                     let (unpaired, _) = cn.server.bridge.ask(st, d, "DELETE", "chats/42", "")
                     let (gone, _) = cn.server.bridge.ask(st, d, "DELETE", "config", "")
@@ -167,5 +174,91 @@ test "a binding creates its topic, after turning topics on" {
                 }
             }
         })?
+    }
+}
+
+/// The stub, except that a long poll waits, as Telegram's does.
+layer Stalled(log: str): http.Client needs { http.Client, std.sys.Fs, std.tasks.Tasks } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        stall(req.url, log)
+        http.Client.open(req)?
+    }
+
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        for req in reqs { stall(req.url, log) }
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+
+    ..
+}
+
+priv fn stall(url: str, log: str) needs { std.sys.Fs, std.tasks.Tasks } {
+    if !url.ends_with("/getUpdates") { return }
+    cn.server.bridge.note(log, "polling")
+    let _ = try std.tasks.sleep(std.time.millis(30000))
+}
+
+test "a new configuration or a stop cancels the long poll under way" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        std.test.with_temp_dir("cn-telegram", |dir| {
+            let log = "$dir/log"
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Telegram.Messages, Telegram.Setup, Stalled(log) } {
+                    let d = cn.server.direct.Direct.new(dir)
+                    defer cn.server.direct.Direct.close(move d)
+                    let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Telegram, dir))
+                    defer cn.server.bridge.release(move st)
+                    let stopping = std.sync.WaitFlag.new()
+                    cn.server.bridge.answers("/bot$TOKEN/", [("getMe", 200, ME)])
+                    let (status, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"botToken\":\"$TOKEN\",\"enabled\":true}")
+                    assert status == 200
+
+                    scope {
+                        let poll = fork { poll_once(st, d, stopping) }
+                        assert cn.server.bridge.eventually(|| cn.server.bridge.count(log, "polling") == 1)
+                        let from = std.sys.Clock.now()
+                        let (off, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"enabled\":false}")
+                        let got = poll.join_ok()
+                        assert off == 200 && got is .Again
+                        assert std.sys.Clock.now() - from < 5000000000
+                    }
+                    assert poll_once(st, d, stopping) is .Idle
+
+                    let (on, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"enabled\":true}")
+                    assert on == 200
+                    scope {
+                        let poll = fork { poll_once(st, d, stopping) }
+                        assert cn.server.bridge.eventually(|| cn.server.bridge.count(log, "polling") == 2)
+                        stopping.notify_all()
+                        // Uncancelled, the poll would end on the stub's missing route, as a failure.
+                        assert poll.join_ok() is .Again
+                    }
+                }
+            }
+        })?
+    }
+}
+
+test "the real client gives up a waiting request when it is cancelled" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.LiteralLookup, tls.Unaudited } {
+        // `Client.Live`'s exchange, allowed to reach this computer in clear for the test.
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            // Connections queue on a listener that never accepts: no answer ever comes.
+            let door = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move door)
+            let port = std.sys.Net.local_port(door)?
+            let from = std.sys.Clock.now()
+            race {
+                {
+                    let _ = try cn.server.bridge.exchange("Fake", http.ClientRequest.get("http://127.0.0.1:$port/"), 20000)
+                },
+                std.sys.Clock.sleep(std.time.millis(500)),
+            }
+            let took = std.sys.Clock.now() - from
+            assert took >= 500000000 && took < 5000000000
+        }
     }
 }

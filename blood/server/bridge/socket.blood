@@ -1,59 +1,19 @@
-/// The WebSocket the Slack and Discord bridges listen on.
+/// The live connections of Slack and Discord, over `cn.ws`.
 namespace cn.server.bridge
 
-pub enum Frame {
-    Text { data: str },
-    /// Anything else from the peer: it is still there.
-    Alive,
-    /// Nothing within the wait.
-    Quiet,
-    Closed { code: u16, reason: str },
-    Lost,
-}
-
-/// Opens `url`, which must be `wss://`: the client refuses plain text and private addresses.
-pub fn open_socket(url: str, max_bytes: u64) -> http.WsConn
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
-    fails { http.WsConnError }
-{
-    let limits = http.WsClientConfig { max_message_bytes: max_bytes, max_frame_bytes: max_bytes }
-    http.WsConn.connect(url, [], .None, http.WsDialConfig { connect_timeout_ms: 15000, client: limits })?
-}
-
-pub fn read_frame(mut conn: http.WsConn, wait_ms: u64) -> Frame
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
-{
-    let deadline = http.read_deadline(std.sys.Clock.now(), wait_ms)
-    try {
-        let .Some(event) = conn.next_event(deadline)? else { return .Lost }
-        match event {
-            http.WsEvent.Message(message) => match message {
-                http.WsMessage.Text(data) => .Text { data: data.clone() },
-                http.WsMessage.Binary(_) => .Alive,
-            },
-            http.WsEvent.Closed(how) => match how {
-                http.WsClosed.Clean(close) => match close {
-                    http.WsClose.Status { code, reason } => .Closed { code, reason: reason.clone() },
-                    http.WsClose.NoStatus => .Closed { code: 1005, reason: "" },
-                },
-                http.WsClosed.Abnormal => .Lost,
-            },
-            _ => .Alive,
-        }
-    } catch {
-        http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) =>
-            if std.sys.Clock.now() >= deadline { .Quiet } else { .Lost },
-    }
-}
-
-/// False when the frame did not leave.
-pub fn send_frame(mut conn: http.WsConn, text: str) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls }
-{
-    try {
-        conn.send_text(text, http.read_deadline(std.sys.Clock.now(), 5000))?
-        true
-    } catch { http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => false }
-}
+/// How long a connection waits before looking at its deadlines and the configuration again.
+pub const TICK_MS: u64 = 250
+const CONNECT_NS: u64 = 15000000000
 
 pub fn now_ms_monotonic() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+/// One connection to a messenger's `wss:` address, whose certificate the roots judge.
+// A stop or a new configuration is seen when the attempt ends, 15 seconds at most; `Handle.cut`
+// would end it at once.
+pub fn connect(url: str, max: u64) -> cn.ws.Socket
+    needs { cn.ws.Io, http.HostLookup, std.sys.TlsRoots }
+    fails { cn.ws.Failed }
+{
+    let wire = cn.ws.Wire.new() catch { e => fail cn.ws.Failed.Network { err: e } }
+    cn.ws.Socket.connect(move wire, url, [], .None, max, CONNECT_NS)?
+}

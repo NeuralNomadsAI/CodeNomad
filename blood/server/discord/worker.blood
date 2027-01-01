@@ -1,8 +1,17 @@
-/// The gateway connection: one socket, heartbeats, resume and reconnection.
+/// The gateway connection: one socket, heartbeats, resume and reconnection. Events are handled by a
+/// second task, in the order they came, so that a slow one never holds the heartbeat.
 namespace cn.server.discord
 
 const HELLO_MS: u64 = 15000
 const MAX_FRAME_BYTES: u64 = 4194304
+/// Events waiting for their turn; past it they are dropped.
+const QUEUE: u64 = 128
+
+/// An event and the configuration whose connection brought it.
+priv enum Job {
+    Message { snap: cn.server.bridge.Snapshot, data: std.json.Value },
+    Press { snap: cn.server.bridge.Snapshot, application: str, data: std.json.Value },
+}
 
 priv struct Ran { exit: Exit, ready: bool, resume: Option<Resume> }
 
@@ -14,13 +23,16 @@ priv fn report(st: std.sync.Mutex<cn.server.bridge.Store>, epoch: u64, running: 
     if ran || told { cn.server.bridge.publish(st, cn.server.direct.now_ms()) }
 }
 
+priv fn lost(resumable: bool, reason: str) -> Step { .End { exit: .Reconnect { resumable, reason: reason.clone(), close: 1000 } } }
+
+priv fn queue(inbox: std.sync.Channel<Job>, move job: Job) {
+    match move inbox.try_send(move job) { .Ok(_) => {}, .Err(_) => {} }
+}
+
 /// Runs one connection until it is over, or `.None` when the configuration left `snap`'s.
-/// Events are handled on this task, between two reads.
-priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct,
-    snap: cn.server.bridge.Snapshot, mut conn: http.WsConn, mut link: Link, stopping: std.sync.WaitFlag)
-    -> Option<Ran>
-    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, tls.Tls }
+priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, snap: cn.server.bridge.Snapshot, mut conn: cn.ws.Socket,
+    mut link: Link, stopping: std.sync.WaitFlag, inbox: std.sync.Channel<Job>) -> Option<Ran>
+    needs { cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock, cn.ws.Io }
 {
     let opened = cn.server.bridge.now_ms_monotonic()
     let due: u64 = 0
@@ -31,19 +43,23 @@ priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Di
         let now = cn.server.bridge.now_ms_monotonic()
         let steps: Vec<Step> = []
         if link.beat_ms == 0 && now - opened >= HELLO_MS {
-            steps.push(.End { exit: .Reconnect { resumable: false, reason: "Discord gateway Hello timed out" } })
+            steps.push(.End { exit: .Reconnect { resumable: false, reason: "Discord gateway Hello timed out", close: 4000 } })
         } else if due != 0 && now >= due {
             steps.push(beat(mut link))
             due = now + link.beat_ms
         } else {
-            let wait = if due != 0 && due - now < 1000 { due - now + 1 } else { 1000 }
-            match cn.server.bridge.read_frame(mut conn, wait) {
-                .Text { data } => for step in receive_frame(mut link, snap.token, data) { steps.push(step.clone()) },
-                .Closed { code, reason } => steps.push(.End { exit: closed(mut link, snap.token, code, reason) }),
-                .Lost => steps.push(.End { exit: .Reconnect {
-                    resumable: link.resume is .Some(_), reason: "Discord gateway closed unexpectedly",
-                } }),
-                .Alive | .Quiet => {}
+            let tick = cn.server.bridge.TICK_MS
+            let wait = if due != 0 && due - now < tick { due - now + 1 } else { tick }
+            match conn.recv(.Some(wait * 1000000)) {
+                .Text { text } => for step in receive_frame(mut link, snap.token, text) { steps.push(step.clone()) },
+                .Closed { code, reason } => steps.push(if code == cn.ws.LOST {
+                    lost(link.resume is .Some(_), "Discord gateway closed unexpectedly")
+                } else if code == cn.ws.NO_CODE {
+                    lost(link.resume is .Some(_), "Discord gateway closed connection")
+                } else {
+                    .End { exit: closed(mut link, snap.token, code, reason) }
+                }),
+                .Binary { .. } | .Ping | .Pong | .Bell | .Timeout => {}
             }
         }
         if link.beat_ms != 0 && due == 0 {
@@ -53,8 +69,8 @@ priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Di
         for step in steps {
             let wall = cn.server.direct.now_ms()
             match step {
-                .Send { frame } => if !cn.server.bridge.send_frame(mut conn, frame) {
-                    let exit: Exit = .Reconnect { resumable: true, reason: "Discord gateway write failed" }
+                .Send { frame } => if !conn.say(frame) {
+                    let exit: Exit = .Reconnect { resumable: true, reason: "Discord gateway write failed", close: 4000 }
                     return .Some(Ran { exit, ready, resume: link.resume.clone() })
                 },
                 .Ready { application: id } => {
@@ -69,8 +85,10 @@ priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Di
                     report(st, snap.epoch, true, "")
                 }
                 .Acked => { st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, wall)) }
-                .Message { data } => on_message(st, d, snap, data, wall),
-                .Press { data } => on_press(st, d, snap, application, data),
+                .Message { data } => queue(inbox, .Message { snap: snap.clone(), data: data.clone() }),
+                .Press { data } => queue(inbox, .Press {
+                    snap: snap.clone(), application: application.clone(), data: data.clone(),
+                }),
                 .End { exit } => return .Some(Ran { exit: exit.clone(), ready, resume: link.resume.clone() }),
             }
         }
@@ -78,11 +96,11 @@ priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Di
     .None
 }
 
-/// Listens until the server stops.
-pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
-    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup,
-        tls.Tls }
+/// Reconnects until the server stops.
+priv fn connections(st: std.sync.Mutex<cn.server.bridge.Store>, stopping: std.sync.WaitFlag,
+    inbox: std.sync.Channel<Job>)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.TlsRoots, http.HostLookup, cn.ws.Io }
 {
     let failures: u64 = 0
     let resume: Option<Resume> = .None
@@ -122,14 +140,26 @@ pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direc
         resume = .None
         let link = new_link(url, move held)
         let ran: Option<Ran> = try {
-            let conn = cn.server.bridge.open_socket(versioned(url), MAX_FRAME_BYTES)?
-            let ran = drive(st, d, snap, mut conn, mut link, stopping)
-            conn.close(http.WsClose.normal(), 250)
+            let conn = cn.server.bridge.connect(versioned(url), MAX_FRAME_BYTES)?
+            let ran = drive(st, snap, mut conn, mut link, stopping, inbox)
+            let leaving: u16 = match ran {
+                .Some(r) => match r.exit { .Reconnect { close, .. } => close, .Refused { .. } => 1000 },
+                .None => 1000,
+            }
+            conn.close(leaving, "")
             move ran
         } catch {
-            http.WsConnError.Protocol(_) | http.WsConnError.Transport(_) => .Some(Ran {
-                exit: .Reconnect { resumable: false, reason: "Could not connect to Discord gateway" }, ready: false,
-                resume: .None,
+            e => .Some(Ran {
+                exit: .Reconnect {
+                    resumable: false,
+                    reason: if e is .Timeout {
+                        "Discord gateway connection timed out"
+                    } else {
+                        "Could not connect to Discord gateway"
+                    },
+                    close: 1000,
+                },
+                ready: false, resume: .None,
             })
         }
         let .Some(ended) = ran else { continue }
@@ -139,7 +169,7 @@ pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direc
                 report(st, epoch, false, reason)
                 std.u64.MAX
             }
-            .Reconnect { resumable, reason } => {
+            .Reconnect { resumable, reason, .. } => {
                 let again = resumable && ended.ready
                 if again { resume = ended.resume.clone() }
                 if reason == "" {
@@ -158,5 +188,37 @@ pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direc
         }
         if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
     }
-    st.with(|mut s| cn.server.bridge.stop(mut s))
+}
+
+/// Handles the queued events one after the other, until the queue closes.
+priv fn consume(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag,
+    inbox: std.sync.Channel<Job>)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+{
+    while true {
+        let job = inbox.recv() ?? return
+        if stopping.is_set() { continue }
+        match job {
+            Job.Message { snap, data } => on_message(st, d, snap, data, cn.server.direct.now_ms()),
+            Job.Press { snap, application, data } => on_press(st, d, snap, application, data),
+        }
+    }
+}
+
+/// Listens until the server stops.
+pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
+    needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, http.HostLookup, cn.ws.Io, std.tasks.Tasks }
+{
+    let inbox = std.sync.Channel.new<Job>(QUEUE)
+    scope {
+        let consumer = fork { consume(st, d, stopping, inbox) }
+        let revoker = fork { cn.server.bridge.revoke_on_stop(st, stopping) }
+        connections(st, stopping, inbox)
+        std.sync.Channel.close(inbox)
+        consumer.join_ok()
+        revoker.join_ok()
+    }
+    std.sync.Channel.release(move inbox)
 }

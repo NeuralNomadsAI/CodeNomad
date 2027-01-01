@@ -47,6 +47,13 @@ pub fn flag_field(kind: Kind, body: std.json.Value, key: str) -> Option<bool> fa
     .Some(value)
 }
 
+/// A switch that is off when absent; unlike the other members, null is refused.
+pub fn switch_field(kind: Kind, body: std.json.Value, key: str) -> bool fails { Refused } {
+    let .Some(member) = body.get_view(key) else { return false }
+    let .Some(value) = member.as_bool() else { fail payload_error(kind) }
+    value
+}
+
 pub fn int_field(kind: Kind, body: std.json.Value, key: str) -> Option<i64> fails { Refused } {
     let .Some(member) = body.get_view(key) else { return .None }
     if member.is_null() { return .None }
@@ -60,8 +67,9 @@ pub fn checked_place(kind: Kind, raw: str) -> str fails { Refused } {
     let t = raw.trim()
     match kind {
         Kind.Telegram => {
-            let id = std.num.parse_i64(t) catch { _ => fail bad("Invalid Telegram chatId") }
+            let id = std.num.parse_i64(raw) catch { _ => fail bad("Invalid Telegram chatId") }
             if id == 0 { fail bad("Telegram chatId must be non-zero") }
+            return "$id"
         }
         Kind.Discord => if !snowflake(t) { fail bad("Discord channelId must be a valid numeric snowflake") },
         Kind.Slack => if !slack_id(t, "D") { fail bad("Slack channelId must be a valid DM channel ID (D...)") },
@@ -168,8 +176,9 @@ priv fn test_message(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, call
     let kind = kind_of(st)
     let k = st.with(|mut s| keys(s.kind))
     let body = if raw == "" { std.json.object().finish() } else { read_body(kind, "test", raw)? }
-    let thread = text_field(kind, body, "threadId")? ?? ""
-    if thread != "" && !cn.server.direct.valid_thread_id(thread) { fail bad("Invalid direct thread ID") }
+    let given = text_field(kind, body, "threadId")?
+    if given is .Some(id) && !cn.server.direct.valid_thread_id(id) { fail bad("Invalid direct thread ID") }
+    let thread = given ?? ""
     let place = place_field(kind, body, k.place)? ?? ""
     let target = st.with(|mut s| test_target(mut s, thread, place)?)
     let name = match thread_of(d, thread) {
@@ -205,6 +214,7 @@ priv fn serve(st: std.sync.Mutex<Store>, d: cn.server.direct.Direct, caller: cn.
     needs { Setup, cn.server.direct.Host, Messenger, Vault, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
     fails { ApiError, Refused, StoreError }
 {
+    still_live(caller)?
     let kind = kind_of(st)
     let now = cn.server.direct.now_ms()
     let parts = path.split("/")

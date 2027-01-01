@@ -178,10 +178,26 @@ pub enum Polled {
     Failed,
 }
 
+/// The long poll, or `.None` when it was cancelled: the configuration left `epoch`, or the server stops.
+priv fn fetch(st: std.sync.Mutex<cn.server.bridge.Store>, epoch: u64, token: str, offset: Option<i64>,
+    stopping: std.sync.WaitFlag) -> Option<Vec<Update>>
+    needs { http.Client, std.tasks.Tasks }
+    fails { cn.server.bridge.ApiError }
+{
+    race {
+        Option<Vec<Update>>.Some(get_updates(token, offset)?),
+        {
+            let _ = cn.server.bridge.wait_change(st, epoch, std.u64.MAX, stopping)
+            Option<Vec<Update>>.None
+        },
+    }
+}
+
 /// One long poll and what it brought. Updates of a configuration that changed meanwhile are dropped.
-pub fn poll_once(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct) -> Polled
+pub fn poll_once(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
+    -> Polled
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks }
 {
     let epoch = st.with(|mut s| s.epoch)
     let taken = try {
@@ -202,7 +218,7 @@ pub fn poll_once(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct
     st.with(|mut s| cn.server.bridge.set_running(mut s, snap.epoch, true))
     let offset: Option<i64> = match snap.last_update { .Some(n) => .Some(n + 1), .None => .None }
     try {
-        let updates = get_updates(snap.token, offset)?
+        let .Some(updates) = fetch(st, snap.epoch, snap.token, offset, stopping)? else { return .Again }
         let now = cn.server.direct.now_ms()
         st.with(|mut s| cn.server.bridge.set_seen(mut s, snap.epoch, now))
         for u in updates {
@@ -227,21 +243,24 @@ pub fn poll_once(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct
     }
 }
 
-/// Polls until the server stops. A configuration change is seen when the poll under way ends.
+/// Polls until the server stops.
 pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock }
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks }
 {
-    let failures: u64 = 0
-    while !stopping.is_set() {
-        let epoch = st.with(|mut s| s.epoch)
-        let wait: u64 = match poll_once(st, d) {
-            .Again => { failures = 0; 0 }
-            .Idle => std.u64.MAX,
-            .Unreadable => 5000,
-            .Failed => { failures += 1; cn.server.bridge.backoff_ms(failures - 1) }
+    scope {
+        let revoker = fork { cn.server.bridge.revoke_on_stop(st, stopping) }
+        let failures: u64 = 0
+        while !stopping.is_set() {
+            let epoch = st.with(|mut s| s.epoch)
+            let wait: u64 = match poll_once(st, d, stopping) {
+                .Again => { failures = 0; 0 }
+                .Idle => std.u64.MAX,
+                .Unreadable => 5000,
+                .Failed => { failures += 1; cn.server.bridge.backoff_ms(failures - 1) }
+            }
+            if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
         }
-        if !cn.server.bridge.wait_change(st, epoch, wait, stopping) { break }
+        revoker.join_ok()
     }
-    st.with(|mut s| cn.server.bridge.stop(mut s))
 }

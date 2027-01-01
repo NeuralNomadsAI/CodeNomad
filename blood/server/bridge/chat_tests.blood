@@ -44,9 +44,9 @@ pub fn served(status: u64, body: str) -> Option<cn.server.direct.Answer> {
 }
 
 /// A server around `direct` whose OpenCode refuses any prompt saying "lost".
-pub layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { std.sys.Fs } {
+pub layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { std.sys.Fs, std.sys.Clock } {
     fn emit(event: str) { note(log, "event $event") }
-    fn caller_live(caller: cn.server.direct.Caller) -> bool { true }
+    fn caller_live(caller: cn.server.direct.Caller) -> bool { caller.id != 13 }
     fn endpoint() -> Option<u64> { .Some(1) }
     fn current(endpoint: u64) -> bool { true }
 
@@ -58,9 +58,18 @@ pub layer cn.server.direct.Host.Logged(log: str): cn.server.direct.Host needs { 
         let route = if parts.len() > 4 { parts[4].clone() } else { "" }
         if route == "prompt" {
             note(log, "prompt ${call.body}")
+            // A slow agent: what a connection does meanwhile is seen.
+            if call.body.contains("slow") {
+                std.sys.Clock.sleep(std.time.millis(800))
+                note(log, "slow done")
+            }
             return served(if call.body.contains("lost") { 502 } else { 200 }, "{}")
         }
         if route == "background" { return served(204, "") }
+        if route == "form" && parts.len() > 5 {
+            if call.method != "GET" { return served(204, "") }
+            return served(200, "{\"data\":{\"id\":\"${parts[5]}\",\"sessionID\":\"ses_a\",\"state\":{\"status\":\"pending\"}}}")
+        }
         if route == "permission" || route == "form" { return served(200, "{\"data\":[]}") }
         if route == "message" { return served(404, "{}") }
         served(200, "{}")
@@ -251,6 +260,106 @@ test "a message two threads could claim is refused, and a wrong code pairs nobod
                 // A reply to a message says which thread.
                 receive(st, d, epoch, "tok", incoming(.Telegram, "1", "7", "3", "go", thread), 1)
                 assert replies(d, thread)?.contains("go|tg_msg_1_3|telegram:1")
+            }
+        })?
+    }
+}
+
+priv fn json(text: str) -> std.json.Value { cn.server.direct.parse_json(text) ?? .Null }
+
+/// OpenCode announces a form of two questions.
+priv fn asked(id: str) -> std.json.Value {
+    json("{\"type\":\"form.created\",\"data\":{\"form\":{\"id\":\"$id\",\"sessionID\":\"ses_a\",\"title\":\"Question\",\"metadata\":{\"kind\":\"question\"},\"fields\":[{\"key\":\"db\",\"type\":\"string\",\"description\":\"Which database?\",\"options\":[{\"value\":\"sqlite\",\"label\":\"SQLite\"},{\"value\":\"pg\",\"label\":\"Postgres\"}]},{\"key\":\"port\",\"type\":\"integer\",\"description\":\"Which port?\"}],\"state\":{\"status\":\"pending\"}}}}")
+}
+
+priv fn card(d: cn.server.direct.Direct) -> (str, str)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { cn.server.direct.Failure }
+{
+    let thread = d.store.with { mut s => s.list_for_session("ses_a", .None)? }[0].clone()
+    (thread.id.clone(), thread.messages[thread.messages.len() - 1].id.clone())
+}
+
+test "a second press changes nothing, and another button then only clears" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-bridge", |dir| {
+            let log = "$dir/log"
+            provide { Vault.Fake(false), Messenger.Logged(log), cn.server.direct.Host.Logged(log) } {
+                let d = cn.server.direct.Direct.new(dir)
+                defer cn.server.direct.Direct.close(move d)
+                let st = std.sync.Mutex.new(open_store(.Telegram, dir))
+                defer release(move st)
+                let u = setup(.Telegram)
+                u.auto_mirror = .Some(true)
+                let _ = st.with(|mut s| update(mut s, u, 0)?)
+                st.with(|mut s| paired(mut s, "1", "7")?)
+                let choices: Vec<cn.server.direct.Choice> = Vec.new()
+                choices.push(cn.server.direct.Choice { id: "y", label: "Yes" })
+                choices.push(cn.server.direct.Choice { id: "n", label: "No" })
+                let (thread, question) = agent_says(d, "Ship it?", .Question, choices)?
+                mirror(st, d, thread, question)
+                let yes = logged(log).split("[Yes=")[1].split("]")[0].clone()
+                let no = logged(log).split("[No=")[1].split("]")[0].clone()
+                let .Some(who) = st.with(|mut s| principal(mut s, "1", "7")) else { assert false; return }
+                for _ in 0..2 {
+                    match click(st, d, yes, "1", "") {
+                        Click.Choice { callback } => assert choose(st, d, who, callback, "7") is .Delivered,
+                        _ => assert false,
+                    }
+                }
+                assert count(log, "prompt ") == 1 && replies(d, thread)?.len() == 1
+                assert click(st, d, no, "1", "") is .Answered
+            }
+        })?
+    }
+}
+
+test "a form is answered by a button and typed text, and no answer becomes a prompt" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-bridge", |dir| {
+            let log = "$dir/log"
+            provide { Vault.Fake(false), Messenger.Logged(log), cn.server.direct.Host.Logged(log) } {
+                let d = cn.server.direct.Direct.new(dir)
+                defer cn.server.direct.Direct.close(move d)
+                let st = std.sync.Mutex.new(open_store(.Telegram, dir))
+                defer release(move st)
+                let u = setup(.Telegram)
+                u.auto_mirror = .Some(true)
+                let _ = st.with(|mut s| update(mut s, u, 0)?)
+                st.with(|mut s| paired(mut s, "1", "7")?)
+                let epoch = st.with(|mut s| s.epoch)
+
+                cn.server.direct.observe(d, 1, asked("form_1"))
+                let (thread, first) = card(d)?
+                mirror(st, d, thread, first)
+                let postgres = logged(log).split("[Postgres=")[1].split("]")[0].clone()
+                let .Some(who) = st.with(|mut s| principal(mut s, "1", "7")) else { assert false; return }
+                match click(st, d, postgres, "1", "") {
+                    Click.Form { callback, action } => assert press_form(st, d, who, "tok", callback, action, "101") == "",
+                    _ => assert false,
+                }
+                assert count(log, "edit 1#101 ") == 1 && count(log, "Which port?") == 1
+
+                receive(st, d, epoch, "tok", incoming(.Telegram, "1", "7", "2", "soon", ""), 1)
+                assert count(log, "bridges.form.sendNumber") == 1
+                receive(st, d, epoch, "tok", incoming(.Telegram, "1", "7", "3", "8080", ""), 1)
+                mirror(st, d, thread, first)
+                assert count(log, "prompt ") == 0 && logged(log).contains("✓ Postgres\\n✓ 8080")
+
+                // Nothing waits for text any more: a message goes to the agent again, even a path.
+                receive(st, d, epoch, "tok", incoming(.Telegram, "1", "7", "4", "/var/log/app.log", ""), 1)
+                assert count(log, "prompt ") == 1
+
+                // Answered in the conversation: the buttons go here too.
+                cn.server.direct.observe(d, 1, asked("form_2"))
+                let (_, second) = card(d)?
+                mirror(st, d, thread, second)
+                let posted = count(log, "post ")
+                let edits = count(log, "edit ")
+                cn.server.direct.observe(d, 1, json("{\"type\":\"form.replied\",\"data\":{\"sessionID\":\"ses_a\",\"id\":\"form_2\",\"answer\":{\"db\":\"sqlite\",\"port\":1}}}"))
+                mirror(st, d, thread, second)
+                assert count(log, "edit ") == edits + 1 && count(log, "post ") == posted
+                assert logged(log).contains("✓ SQLite\\n✓ 1")
             }
         })?
     }

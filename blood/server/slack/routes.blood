@@ -39,7 +39,7 @@ pub layer Slack.Setup: cn.server.bridge.Setup needs { http.Client, cn.server.bri
             fail cn.server.bridge.bad("Invalid Slack request payload")
         }
         let given = cn.server.bridge.text_field(.Slack, body, "threadTs")?
-        let create = cn.server.bridge.flag_field(.Slack, body, "createThread")? ?? false
+        let create = cn.server.bridge.switch_field(.Slack, body, "createThread")?
         let asked = cn.server.bridge.text_field(.Slack, body, "threadLabel")? ?? ""
         if create && given is .Some(_) { fail cn.server.bridge.bad("Specify either createThread or threadTs, not both") }
         let sub = ""

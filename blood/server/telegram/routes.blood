@@ -35,7 +35,7 @@ pub layer Telegram.Setup: cn.server.bridge.Setup needs { http.Client, cn.server.
             fail cn.server.bridge.bad("Invalid Telegram request payload")
         }
         let topic = cn.server.bridge.int_field(.Telegram, body, "messageThreadId")?
-        let create = cn.server.bridge.flag_field(.Telegram, body, "createTopic")? ?? false
+        let create = cn.server.bridge.switch_field(.Telegram, body, "createTopic")?
         let asked = cn.server.bridge.text_field(.Telegram, body, "topicName")? ?? ""
         if create && topic is .Some(_) {
             fail cn.server.bridge.bad("Specify either createTopic or messageThreadId, not both")

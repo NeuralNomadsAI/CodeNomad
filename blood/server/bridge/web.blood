@@ -61,16 +61,24 @@ pub fn int_at(v: std.json.Value, key: str) -> Option<i64> {
 /// An id the messenger writes as a number, from its text.
 pub fn json_id(id: str) -> std.json.Value { std.json.Value.from_i64(std.num.parse_i64(id) ?? 0) }
 
-/// Waits up to `ms`, less when the configuration leaves `epoch`. False when the server stops.
+/// Waits up to `ms`, less when the configuration leaves `epoch`. False when the server stops or the
+/// wait is cancelled.
 pub fn wait_change(st: std.sync.Mutex<Store>, epoch: u64, ms: u64, stopping: std.sync.WaitFlag) -> bool {
     let left = ms
     while left > 0 {
         if st.with(|mut s| s.epoch) != epoch { return true }
-        let slice = if left < 1000 { left } else { 1000 }
-        if stopping.wait_cancel(.Some(slice * 1000000)) { return false }
+        let slice = if left < 250 { left } else { 250 }
+        // A cancelled wait answers false at once: looping on would never end.
+        if stopping.wait_cancel(.Some(slice * 1000000)) || std.tasks.scope_cancelled() { return false }
         left -= slice
     }
     true
+}
+
+/// Ends every permission as soon as the server stops, whatever the loop is busy with.
+pub fn revoke_on_stop(st: std.sync.Mutex<Store>, stopping: std.sync.WaitFlag) {
+    let _ = stopping.wait_cancel(.None)
+    st.with(|mut s| stop(mut s))
 }
 
 /// Seconds between reconnections, after `failures` in a row.

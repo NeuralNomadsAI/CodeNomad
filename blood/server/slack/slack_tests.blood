@@ -104,6 +104,9 @@ test "a paired channel gets questions with buttons and only its user answers" {
                         deliver(st, d, message("D111", "U222", "4.000001", "go", ",\"thread_ts\":\"100.000100\""))
                         let after = std.text.join(cn.server.bridge.replies(d, thread)?, "\n")
                         assert after.contains("go|sl_msg_D111_4.000001|slack:U222")
+                        let (nulled, _) = cn.server.bridge.ask(st, d, "PUT", "bindings/$thread",
+                            "{\"channelId\":\"D111\",\"createThread\":null}")
+                        assert nulled == 400
                     }
                 }
             }
@@ -155,6 +158,142 @@ test "Slack's refusals keep the tokens out, and a binding opens its thread" {
                         assert bound == 200 && body.contains("\"threadTs\":\"100.000100\"")
                         let (tested, result) = cn.server.bridge.ask(st, d, "POST", "test", "{\"threadId\":\"$thread\"}")
                         assert tested == 200 && result.contains("\"messageTs\":\"100.000100\"") && result.contains("\"threadTs\":\"100.000100\"")
+                    }
+                }
+            }
+        })?
+    }
+}
+
+priv fn shown(st: std.sync.Mutex<cn.server.bridge.Store>) -> str needs { cn.server.bridge.Vault, std.sys.Fs } {
+    try { st.with(|mut s| cn.server.bridge.status(mut s, 0)?).encode() } catch { _ => "" }
+}
+
+test "the socket acknowledges at once, handles in order, pings, reconnects, and stopping ends permissions" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, cn.tls.Native, http.LiteralLookup } {
+        std.test.with_temp_dir("cn-slack-live", |dir| {
+            let log = "$dir/log"
+            provide { std.sys.TlsRoots.Test, cn.tls.Live(.None) } {
+                let (server, ca) = cn.server.bridge.peer_tls(dir)?
+                defer tls.Tls.close_server(move server)
+                std.sys.TlsRoots.Test.set_pem(ca)
+                provide {
+                    cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                    cn.server.direct.Host.Logged(log)
+                } {
+                    provide { Slack.Messages } {
+                        provide { Slack.Setup } {
+                            let d = cn.server.direct.Direct.new(dir)
+                            defer cn.server.direct.Direct.close(move d)
+                            let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Slack, dir))
+                            defer cn.server.bridge.release(move st)
+                            let door = cn.server.listen_local(0)?
+                            defer std.sys.Net.close_quiet(move door)
+                            let port = std.sys.Net.local_port(door)?
+                            let open = "{\"ok\":true,\"url\":\"wss://127.0.0.1:$port/link\"}"
+                            cn.server.bridge.answers("/api/", [("auth.test", 200, AUTH), ("apps.connections.open", 200, open),
+                                ("chat.postMessage", 200, SENT)])
+                            let (status, _) = cn.server.bridge.ask(st, d, "PUT", "config",
+                                "{\"botToken\":\"$BOT\",\"appToken\":\"$APP\",\"enabled\":true,\"autoMirrorNewThreads\":true}")
+                            assert status == 200
+                            st.with(|mut s| cn.server.bridge.paired(mut s, "D111", "U222")?)
+                            let (thread, hello) = cn.server.bridge.agent_says(d, "Hello", .Info, Vec.new())?
+                            cn.server.bridge.mirror(st, d, thread, hello)
+                            let in_thread = ",\"thread_ts\":\"100.000100\""
+
+                            let stopping = std.sync.WaitFlag.new()
+                            scope {
+                                defer stopping.notify_all()
+                                                                let worker = fork { run_with(st, d, Timing { hello_ms: 5000, idle_ms: 2000, pong_ms: 1000 }, stopping) }
+
+                                let (first, target) = cn.server.bridge.visit(door, server)
+                                assert target == "/link" && shown(st).contains("\"running\":false")
+                                assert first.say("{\"type\":\"hello\"}")
+                                assert cn.server.bridge.eventually(|| shown(st).contains("\"running\":true"))
+                                let (kept, body) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"autoMirrorNewThreads\":false}")
+                                assert kept == 200 && body.contains("\"running\":true")
+
+                                // Both are acknowledged while the first is still with the agent.
+                                assert first.say(message("D111", "U222", "5.000001", "slow one", in_thread))
+                                assert first.say(message("D111", "U222", "5.000002", "then this", in_thread))
+                                assert cn.server.bridge.heard(mut first) == "{\"envelope_id\":\"e-5.000001\"}"
+                                assert cn.server.bridge.heard(mut first) == "{\"envelope_id\":\"e-5.000002\"}"
+                                assert first.ping() && cn.server.bridge.heard(mut first) == "pong"
+                                assert cn.server.bridge.count(log, "slow done") == 0
+                                assert cn.server.bridge.eventually(|| cn.server.bridge.count(log, "then this") > 0)
+                                let delivered = cn.server.bridge.logged(log)
+                                assert delivered.split("slow done")[0].contains("slow one") && !delivered.split("slow done")[0].contains("then this")
+
+                                assert first.say("{\"type\":\"disconnect\",\"reason\":\"refresh_requested\"}")
+                                assert cn.server.bridge.heard(mut first) == "closed 1000"
+                                first.close(1000, "")
+                                let (second, _) = cn.server.bridge.visit(door, server)
+                                assert second.say("{\"type\":\"hello\"}")
+                                // A silent peer is pinged; one that answers stays, one that does not is left.
+                                assert cn.server.bridge.heard(mut second) == "ping"
+                                assert cn.server.bridge.heard(mut second) == "ping"
+                                std.sys.Clock.sleep(std.time.millis(3500))
+                                let (third, _) = cn.server.bridge.visit(door, server)
+                                assert shown(st).contains("keepalive timed out") && shown(st).contains("\"running\":false")
+                                second.drop()
+                                assert third.say("{\"type\":\"hello\"}")
+                                assert cn.server.bridge.eventually(|| shown(st).contains("\"running\":true"))
+                                third.drop()
+                                assert cn.server.bridge.eventually(|| shown(st).contains("Slack Socket Mode transport error")
+                                    || shown(st).contains("Slack Socket Mode connection closed"))
+
+                                let (fourth, _) = cn.server.bridge.visit(door, server)
+                                assert fourth.say("{\"type\":\"hello\"}")
+                                let who = st.with(|mut s| cn.server.bridge.principal(mut s, "D111", "U222"))
+                                assert who is .Some(_)
+                                assert fourth.say(message("D111", "U222", "6.000001", "slow again", in_thread))
+                                assert cn.server.bridge.heard(mut fourth) == "{\"envelope_id\":\"e-6.000001\"}"
+                                assert cn.server.bridge.eventually(|| cn.server.bridge.count(log, "slow again") > 0)
+                                stopping.notify_all()
+                                assert cn.server.bridge.eventually(|| who is .Some(p) && !st.with(|mut s| cn.server.bridge.live(s, p)))
+                                assert cn.server.bridge.count(log, "slow done") == 1
+                                fourth.drop()
+                                worker.join_ok()
+                            }
+                        }
+                    }
+                }
+            }
+        })?
+    }
+}
+
+test "a locked store refuses what needs its tokens until both are replaced" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("cn-slack", |dir| {
+            let log = "$dir/log"
+            let foreign = r#"{"version":1,"botTokenProtected":{"scheme":"macos-keychain","service":"s","account":"a"},"appTokenProtected":{"scheme":"macos-keychain","service":"s","account":"b"},"teamId":"T1","botUserId":"UBOT","enabled":true}"#
+            std.sys.Fs.write("$dir/slack-bridge.json", std.bytes.of_str(foreign))?
+            provide {
+                cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                cn.server.direct.Host.Logged(log)
+            } {
+                provide { Slack.Messages } {
+                    provide { Slack.Setup } {
+                        let d = cn.server.direct.Direct.new(dir)
+                        defer cn.server.direct.Direct.close(move d)
+                        let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Slack, dir))
+                        defer cn.server.bridge.release(move st)
+                        cn.server.bridge.answers("/api/", [("auth.test", 200, AUTH)])
+                        for row in [("PUT", "config", "{\"autoMirrorNewThreads\":true}"),
+                            ("PUT", "config", "{\"botToken\":\"$BOT\"}"), ("POST", "pairing", "")]
+                        {
+                            let (status, body) = cn.server.bridge.ask(st, d, row.0, row.1, row.2)
+                            assert status == 503 && !body.contains("AAAAbbbb")
+                        }
+                        assert cn.server.bridge.posted("auth.test").len() == 0
+                        assert std.sys.Fs.read_text("$dir/slack-bridge.json")? == foreign
+                        cn.server.bridge.answers("/api/", [("auth.test", 200, AUTH), ("apps.connections.open", 200, OPEN)])
+                        let (status, body) = cn.server.bridge.ask(st, d, "PUT", "config",
+                            "{\"botToken\":\"$BOT\",\"appToken\":\"$APP\"}")
+                        assert status == 200 && !body.contains("AAAAbbbb") && !body.contains("EEEEffff")
+                        let (gone, _) = cn.server.bridge.ask(st, d, "DELETE", "config", "")
+                        assert gone == 204
                     }
                 }
             }

@@ -1,0 +1,92 @@
+/// A `wss:` messenger on this computer, for the live loops of Slack and Discord.
+namespace cn.server.bridge
+
+const WAIT_NS: u64 = 10000000000
+
+/// A TLS listener's key and certificate, made below `dir`, and the authority that signs it.
+pub fn peer_tls(dir: str) -> (tls.Server, Vec<u8>)
+    needs { cn.tls.Native, cn.tls.Endpoint, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    fails { cn.tls.Error, tls.Error, std.sys.IoError }
+{
+    let made = cn.tls.material(cn.tls.Settings { dir: "$dir/tls", ip: "127.0.0.1", name: "localhost" })?
+    let ca = std.sys.Fs.read("$dir/tls/ca-cert.pem")?
+    (cn.tls.Endpoint.serve(made)?, ca)
+}
+
+/// The next connection, if one comes before `until`.
+priv fn accepted(door: std.os.Fd, until: u64) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Clock } {
+    loop {
+        match move (try std.sys.Net.accept_nonblocking(door)) {
+            .Ok(fd) => return .Some(move fd),
+            .Err(_) => {}
+        }
+        if std.sys.Clock.now() >= until { return .None }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    .None
+}
+
+/// The next connection, which has to come within ten seconds.
+pub fn visit(door: std.os.Fd, server: tls.Server) -> (cn.ws.Socket, str) needs { cn.ws.Io } {
+    loop {
+        if move visitor(door, server, 10000) is .Some(met) { return move met }
+        assert false
+    }
+}
+
+/// The next connection within `ms`, its upgrade answered, and the target it asked for.
+pub fn visitor(door: std.os.Fd, server: tls.Server, ms: u64) -> Option<(cn.ws.Socket, str)> needs { cn.ws.Io } {
+    std.sys.Net.set_nonblocking(door, true) ?? ()
+    let .Some(fd) = accepted(door, std.sys.Clock.now() + ms * 1000000) else { return .None }
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    // A fake that cannot answer is one no connection reached.
+    let wire = match move (try cn.ws.Wire.new()) {
+        .Ok(w) => w,
+        .Err(_) => { std.sys.Net.close_quiet(move fd); return .None }
+    }
+    let session = match move (try cn.ws.session(server)) {
+        .Ok(c) => c,
+        .Err(_) => { wire.close(); std.sys.Net.close_quiet(move fd); return .None }
+    }
+    let met: Result<(), cn.ws.Failed> = try wire.accept(move fd, move session, std.sys.Clock.now() + WAIT_NS)
+    if met is .Err(_) { wire.close(); return .None }
+    let scan: u64 = 0
+    let end: Option<u64> = .None
+    while end is .None && wire.wait(.Some(std.sys.Clock.now() + WAIT_NS)) == .Data {
+        end = try http.scan_head(wire.unread(), mut scan)
+    }
+    let headers: Vec<(str, str)> = []
+    let target = ""
+    for line in std.text.from_utf8_lossy(wire.unread()[0..end ?? 0]).split("\r\n") {
+        if line.starts_with("GET ") { target = line.split(" ")[1].clone() }
+        let at = line.find(":") ?? continue
+        headers.push((line[0..at].lower(), line[at + 1..line.len()].trim()))
+    }
+    wire.take(end ?? 0)
+    match move (try cn.ws.Socket.accept(move wire, cn.ws.key_of(headers) ?? "", .None, 1048576)) {
+        .Ok(socket) => .Some((move socket, target)),
+        .Err(_) => .None,
+    }
+}
+
+/// What the bridge says next, in words.
+pub fn heard(mut s: cn.ws.Socket) -> str needs { cn.ws.Io } {
+    match s.recv(.Some(WAIT_NS)) {
+        .Text { text } => text.clone(),
+        .Binary { .. } => "binary",
+        .Ping => "ping",
+        .Pong => "pong",
+        .Bell => "bell",
+        .Timeout => "timeout",
+        .Closed { code, .. } => "closed $code",
+    }
+}
+
+/// Whether `check` becomes true within ten seconds.
+pub fn eventually(check: || -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..1000u64 {
+        if check() { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}

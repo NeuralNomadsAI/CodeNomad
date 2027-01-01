@@ -359,3 +359,77 @@ test "tokens are checked and masked, codes normalised, text bounded" {
     assert truncate_chars("abcd", 3) == "ab\u{2026}"
     assert label("  a\u{7}  b\t c ", 3) == .Some("a b")
 }
+
+/// A credential store that says what it keeps and drops. It refuses a token saying "REFUSE" and,
+/// while `<log>.locked` exists, every opening.
+layer Vault.Counted(log: str): Vault needs { std.sys.Fs } {
+    fn protects() -> bool { true }
+
+    fn seal(scope: Scope, plaintext: str) -> Sealed fails { VaultError } {
+        if plaintext.contains("REFUSE") { fail VaultError { message: "store refused" } }
+        let entropy = scope.entropy
+        note(log, "seal $entropy|$plaintext")
+        .Dpapi { ciphertext: "$entropy|$plaintext" }
+    }
+
+    fn open(scope: Scope, sealed: Sealed) -> str fails { VaultError } {
+        if logged("$log.locked") == "" && sealed is .Dpapi { ciphertext } {
+            let entropy = scope.entropy
+            return ciphertext.replace("$entropy|", "")
+        }
+        fail VaultError { message: "locked" }
+    }
+
+    fn discard(scope: Scope, sealed: Sealed) fails { VaultError } {
+        if sealed is .Dpapi { ciphertext } { note(log, "discard $ciphertext") }
+    }
+}
+
+test "a credential that is not kept leaves the system's store, and a refused rotation keeps the old one" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("cn-bridge", |dir| {
+            let log = "$dir/log"
+            provide { Vault.Counted(log) } {
+                let s = open_store(.Slack, dir)
+                let half = setup(.Slack)
+                half.app = .Some("xapp-REFUSE")
+                assert try { update(mut s, half, 0)? } is .Err(.Secret { .. })
+                assert count(log, "seal ") == 1 && count(log, "discard ") == 1
+                assert !std.sys.Fs.exists("$dir/slack-bridge.json")?
+
+                let _ = update(mut s, setup(.Slack), 0)?
+                let refused = no_change()
+                refused.token = .Some("xoxb-REFUSE")
+                assert try { update(mut s, refused, 0)? } is .Err(.Secret { .. })
+                let .Some(kept) = snapshot(mut s)? else { assert false; return }
+                assert kept.token == SL && count(log, "discard ") == 1
+
+                let rotated = no_change()
+                rotated.token = .Some("xoxb-SYNTHETIC-TEST-TOKEN-000002")
+                let _ = update(mut s, rotated, 0)?
+                assert count(log, "discard ") == 2 && logged(log).split("discard ")[2].contains(SL)
+                delete_config(mut s)?
+                assert count(log, "discard ") == 4
+            }
+        })?
+    }
+}
+
+test "a token that unlocks starts a new epoch, which wakes the worker" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("cn-bridge", |dir| {
+            let log = "$dir/log"
+            provide { Vault.Counted(log) } {
+                let first = open_store(.Telegram, dir)
+                let _ = update(mut first, setup(.Telegram), 0)?
+                std.sys.Fs.write("$log.locked", std.bytes.of_str("1"))?
+                let s = open_store(.Telegram, dir)
+                assert snapshot(mut s)? is .None
+                let locked_at = s.epoch
+                assert snapshot(mut s)? is .None && s.epoch == locked_at
+                std.sys.Fs.remove("$log.locked")?
+                assert snapshot(mut s)? is .Some(_) && s.epoch == locked_at + 1
+            }
+        })?
+    }
+}

@@ -23,7 +23,8 @@ pub struct Link {
 
 /// Why a connection is over.
 pub enum Exit {
-    Reconnect { resumable: bool, reason: str },
+    /// `close` is the code to leave with: Discord forgets a session closed with 1000.
+    Reconnect { resumable: bool, reason: str, close: u16 },
     /// A refused token, or a configuration Discord will keep refusing.
     Refused { reason: str },
 }
@@ -43,7 +44,9 @@ pub fn new_link(url: str, move resume: Option<Resume>) -> Link {
     Link { url: url.clone(), resume, seq, beat_ms: 0, identified: false, awaiting_ack: false }
 }
 
-priv fn reconnect(resumable: bool, reason: str) -> Exit { .Reconnect { resumable, reason: reason.clone() } }
+priv fn reconnect(resumable: bool, reason: str) -> Exit { leave(resumable, reason, 4000) }
+
+priv fn leave(resumable: bool, reason: str, close: u16) -> Exit { .Reconnect { resumable, reason: reason.clone(), close } }
 
 priv fn seq_value(seq: Option<i64>) -> std.json.Value {
     match seq { .Some(n) => std.json.Value.from_i64(n), .None => .Null }
@@ -103,7 +106,7 @@ pub fn receive_frame(mut link: Link, token: str, text: str) -> Vec<Step> {
     let data = cn.server.direct.json_at(payload, "d")
     if op == 10 {
         let .Some(interval) = cn.server.bridge.int_at(data, "heartbeat_interval") else {
-            out.push(.End { exit: reconnect(false, "Discord gateway sent malformed Hello") })
+            out.push(.End { exit: leave(false, "Discord gateway sent malformed Hello", 1002) })
             return out
         }
         let asked = if interval < 0 { 0 } else { interval.to_u64() }
@@ -123,7 +126,8 @@ pub fn receive_frame(mut link: Link, token: str, text: str) -> Vec<Step> {
     } else if op == 9 {
         let resumable = (data.as_bool() ?? false) && link.resume is .Some(_)
         if !resumable { link.resume = .None }
-        out.push(.End { exit: reconnect(resumable, "Discord gateway invalidated session") })
+        let code: u16 = if resumable { 4000 } else { 1000 }
+        out.push(.End { exit: leave(resumable, "Discord gateway invalidated session", code) })
     } else if op == 0 {
         let event = cn.server.direct.json_text(payload, "t")
         if event == "READY" {

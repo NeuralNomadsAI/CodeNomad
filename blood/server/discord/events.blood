@@ -12,7 +12,7 @@ pub fn strip_mention(text: str, bot_id: str) -> str {
     let t = text.trim()
     if bot_id == "" { return t }
     for mention in ["<@$bot_id>", "<@!$bot_id>"] {
-        if t.starts_with(mention) { return t.replace(mention, "").trim() }
+        if t.starts_with(mention) { return t[mention.len()..t.len()].trim() }
     }
     t
 }
@@ -56,7 +56,7 @@ pub fn on_message(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direc
     let author = member(m, "author")
     let user = cn.server.direct.json_text(author, "id")
     if user == "" || cn.server.direct.json_flag(author, "bot") || user == snap.bot_id { return }
-    if cn.server.direct.json_text(m, "webhook_id") != "" { return }
+    if !member(m, "webhook_id").is_null() { return }
     let text = strip_mention(cn.server.direct.json_text(m, "content"), snap.bot_id)
     let channel = cn.server.direct.json_text(m, "channel_id")
     let id = cn.server.direct.json_text(m, "id")

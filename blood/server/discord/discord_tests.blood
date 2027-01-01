@@ -110,7 +110,8 @@ test "a paired channel gets questions with buttons and only its user answers" {
 
                     cn.server.bridge.answers("/api/v10/", [("channels/111/messages", 200, SENT),
                         ("channels/111/messages/555", 200, SENT), ("interactions/777/itok/callback", 204, "")])
-                    on_message(st, d, snap, message("111", "222", "1", code, ",\"webhook_id\":\"5\""), 1)
+                    on_message(st, d, snap, message("111", "222", "1", code, ",\"webhook_id\":\"\""), cn.server.direct.now_ms())
+                    on_message(st, d, snap, parsed("{\"id\":\"1\",\"channel_id\":\"111\",\"content\":\"$code\",\"author\":{\"id\":\"222\",\"bot\":true}}"), cn.server.direct.now_ms())
                     assert cn.server.bridge.posted("messages").len() == 0
                     on_message(st, d, snap, message("111", "222", "2", code, ""), cn.server.direct.now_ms())
                     assert cn.server.bridge.last("messages").contains("bridges.paired")
@@ -144,6 +145,124 @@ test "a paired channel gets questions with buttons and only its user answers" {
                     assert bound == 200 && unknown == 400 && tested == 200 && result.contains("\"messageId\":\"555\"")
                     let (extra, _) = cn.server.bridge.ask(st, d, "PUT", "config", "{\"enabeld\":false}")
                     assert extra == 400
+                }
+            }
+        })?
+    }
+}
+
+/// The next frame that says `wanted`, acknowledging the heartbeats that come before it.
+priv fn frame_with(mut s: cn.ws.Socket, wanted: str) -> str needs { cn.ws.Io } {
+    loop {
+        let got = cn.server.bridge.heard(mut s)
+        if got.contains(wanted) || !got.contains("\"op\":1,") { return got }
+        let _ = s.say("{\"op\":11}")
+    }
+    ""
+}
+
+priv fn reply_event(seq: u64, id: str, content: str) -> str {
+    "{\"op\":0,\"s\":$seq,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"$id\",\"channel_id\":\"111\",\"content\":\"$content\",\"author\":{\"id\":\"222\",\"username\":\"ana\"},\"message_reference\":{\"message_id\":\"555\",\"channel_id\":\"111\"}}}"
+}
+
+priv fn ready_event(resume_url: str) -> str {
+    "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s1\",\"resume_gateway_url\":\"$resume_url\",\"application\":{\"id\":\"888\"}}}"
+}
+
+priv fn shown(st: std.sync.Mutex<cn.server.bridge.Store>) -> str needs { cn.server.bridge.Vault, std.sys.Fs } {
+    try { st.with(|mut s| cn.server.bridge.status(mut s, 0)?).encode() } catch { _ => "" }
+}
+
+test "the gateway beats while an event is handled, resumes, identifies again and stops on a refused token" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, cn.tls.Native, http.LiteralLookup } {
+        std.test.with_temp_dir("cn-discord-live", |dir| {
+            let log = "$dir/log"
+            provide { std.sys.TlsRoots.Test, cn.tls.Live(.None) } {
+                let (server, ca) = cn.server.bridge.peer_tls(dir)?
+                defer tls.Tls.close_server(move server)
+                std.sys.TlsRoots.Test.set_pem(ca)
+                provide {
+                    cn.server.bridge.Vault.Fake(false), http.Client.Stub(http.ClientStubConfig.empty()),
+                    cn.server.direct.Host.Logged(log)
+                } {
+                    provide { Discord.Messages, Discord.Setup } {
+                        let d = cn.server.direct.Direct.new(dir)
+                        defer cn.server.direct.Direct.close(move d)
+                        let st = std.sync.Mutex.new(cn.server.bridge.open_store(.Discord, dir))
+                        defer cn.server.bridge.release(move st)
+                        let door = cn.server.listen_local(0)?
+                        defer std.sys.Net.close_quiet(move door)
+                        let port = std.sys.Net.local_port(door)?
+                        let base = "wss://127.0.0.1:$port"
+                        cn.server.bridge.answers("/api/v10/", [("users/@me", 200, ME),
+                            ("gateway/bot", 200, "{\"url\":\"$base/link\"}"), ("channels/111/messages", 200, SENT)])
+                        let (status, _) = cn.server.bridge.ask(st, d, "PUT", "config",
+                            "{\"botToken\":\"$TOKEN\",\"enabled\":true,\"autoMirrorNewThreads\":true}")
+                        assert status == 200
+                        st.with(|mut s| cn.server.bridge.paired(mut s, "111", "222")?)
+                        let (thread, said) = cn.server.bridge.agent_says(d, "Hello", .Info, Vec.new())?
+                        cn.server.bridge.mirror(st, d, thread, said)
+                        let hello = "{\"op\":10,\"d\":{\"heartbeat_interval\":1000}}"
+
+                        let stopping = std.sync.WaitFlag.new()
+                        scope {
+                            defer stopping.notify_all()
+                            let worker = fork { run(st, d, stopping) }
+
+                            let (first, target) = cn.server.bridge.visit(door, server)
+                            assert target == "/link?v=10&encoding=json"
+                            assert first.say(hello)
+                            let identify = frame_with(mut first, "\"op\":2")
+                            assert identify.contains("\"intents\":4608") && identify.contains(TOKEN)
+                            assert first.say(ready_event("$base/resume"))
+                            assert cn.server.bridge.eventually(|| shown(st).contains("\"running\":true"))
+                            // The connection still answers while the agent has the first message.
+                            assert first.say(reply_event(2, "41", "slow one"))
+                            assert first.say(reply_event(3, "42", "then this"))
+                            assert cn.server.bridge.eventually(|| cn.server.bridge.count(log, "slow one") > 0)
+                            assert first.say("{\"op\":1}")
+                            assert frame_with(mut first, "\"op\":1,").contains("\"d\":3")
+                            assert cn.server.bridge.count(log, "slow done") == 0
+                            assert cn.server.bridge.eventually(|| cn.server.bridge.count(log, "then this") > 0)
+                            let delivered = cn.server.bridge.logged(log).split("slow done")[0].clone()
+                            assert delivered.contains("slow one") && !delivered.contains("then this")
+                            // No acknowledgement any more: the session is kept for the next connection.
+                            let last = cn.server.bridge.heard(mut first)
+                            let last = if last.contains("\"op\":1,") { cn.server.bridge.heard(mut first) } else { last }
+                            let last = if last.contains("\"op\":1,") { cn.server.bridge.heard(mut first) } else { last }
+                            assert last == "closed 4000"
+                            first.close(1000, "")
+
+                            let (second, resumed_at) = cn.server.bridge.visit(door, server)
+                            assert resumed_at == "/resume?v=10&encoding=json" && second.say(hello)
+                            let resume = frame_with(mut second, "\"op\":6")
+                            assert resume.contains("\"session_id\":\"s1\"") && resume.contains("\"seq\":3")
+                            assert second.say("{\"op\":0,\"s\":4,\"t\":\"RESUMED\",\"d\":{}}")
+                            assert cn.server.bridge.eventually(|| shown(st).contains("\"running\":true"))
+                            assert second.say("{\"op\":9,\"d\":false}")
+                            assert frame_with(mut second, "closed") == "closed 1000"
+                            second.close(1000, "")
+
+                            let (third, _) = cn.server.bridge.visit(door, server)
+                            assert third.say(hello) && frame_with(mut third, "\"op\":2").contains("\"op\":2")
+                            // A resume address nobody answers is left for the gateway's own.
+                            assert third.say(ready_event("wss://127.0.0.1:1/gone"))
+                            assert cn.server.bridge.eventually(|| shown(st).contains("\"running\":true"))
+                            third.drop()
+
+                            let (fourth, fresh_at) = cn.server.bridge.visit(door, server)
+                            assert fresh_at == "/link?v=10&encoding=json" && fourth.say(hello)
+                            assert frame_with(mut fourth, "\"op\":2").contains("\"op\":2")
+                            fourth.close(4004, "bad token")
+                            assert cn.server.bridge.eventually(|| shown(st).contains("authentication failed"))
+                            let more = cn.server.bridge.visitor(door, server, 2000)
+                            assert more is .None
+                            if move more is .Some((extra, _)) { extra.drop() }
+                            assert shown(st).contains("\"running\":false")
+                            stopping.notify_all()
+                            worker.join_ok()
+                        }
+                    }
                 }
             }
         })?

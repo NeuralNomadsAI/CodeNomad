@@ -265,10 +265,11 @@ priv fn first_load(s: Store, raw: Raw, mut created: Vec<(bool, Sealed)>) -> Doc
 }
 
 /// The content, loaded once. A plaintext token is sealed where that is possible, and a locked one
-/// is tried again each time.
+/// is tried again each time; unlocking starts a new epoch, which wakes the worker.
 priv fn current(mut s: Store) -> Doc needs { Vault, std.sys.Fs } fails { StoreError } {
     if s.doc is .Some(d) {
         let next = d.clone()
+        let was_locked = lock_reason(next) != ""
         if next.token is .Locked { sealed, .. } {
             let again = sealed.clone()
             next.token = open_token(s.kind, false, again)
@@ -277,6 +278,7 @@ priv fn current(mut s: Store) -> Doc needs { Vault, std.sys.Fs } fails { StoreEr
             let again = sealed.clone()
             next.app = open_token(s.kind, true, again)
         }
+        if was_locked && lock_reason(next) == "" { s.epoch += 1 }
         s.doc = .Some(next.clone())
         return next
     }
