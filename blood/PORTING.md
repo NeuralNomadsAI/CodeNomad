@@ -1,6 +1,6 @@
 # CodeNomad in Blood
 
-A port of CodeNomad from Rust and Rune to [Blood](https://github.com/anomalyco/blood) 0.0.28 and its `ui` package. The Rust sources in this branch are the reference; they do not change here. What is left to do, in order, is in [TODO.md](TODO.md): the coordinator keeps it, and your report says which of its lines moved.
+A port of CodeNomad from Rust and Rune to [Blood](https://github.com/anomalyco/blood) 0.0.28 and its `ui` package. The Rust sources in this branch are the reference; they do not change here. What is left to do, in order, is in `.codenomad/BLOOD-TODO.md` of the main checkout, outside Git: the coordinator keeps it, and your report says which of its lines moved.
 
 ## Packages
 
