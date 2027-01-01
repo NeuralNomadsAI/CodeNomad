@@ -326,13 +326,14 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let .Some(c) = s.confirm else { return }
     let title = v.style(ui.Style { font: cn.theme.font(.BodyMedium), color: .Some(cx.theme.c.text_primary) })
     let text = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(cx.theme.c.text_secondary) })
-    v.col("confirm", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.text("title", cx.theme.tr("sessionState.cleanup.deepConfirm.title"), title)
+    let w = cn.theme.dialog_width(mut v, 360.0)
+    cn.app.dialog_title(mut v, cx.theme, w, cx.theme.tr("sessionState.cleanup.deepConfirm.title").to_owned(), .Cancel)
+    v.col("confirm", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         v.text_box("message", cx.theme.tr("sessionState.cleanup.deepConfirm.message"), .Fill, .Hug, text)
         v.text_box("detail", cx.theme.tr("sessionState.cleanup.deepConfirm.detail"), .Fill, .Hug, text)
         v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("sessionState.cleanup.deepConfirm.cancelLabel"), true, .Cancel)
-            cn.app.status.button(cx, mut v, "confirm", cx.theme.tr("sessionState.cleanup.deepConfirm.confirmLabel"), c.candidates is .Some(_), .Confirm)
+            cn.theme.button(mut v, cx.theme, "confirm", cx.theme.tr("sessionState.cleanup.deepConfirm.confirmLabel"), cn.theme.ButtonLook { kind: .Danger, size: cx.theme.sized(.Small), disabled: c.candidates is .None }, .Confirm)
         }
     }
 }

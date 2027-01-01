@@ -106,8 +106,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let connected = cx.link == .Online
     cn.app.settings.card(mut v, t, "memory", "") { mut v =>
-        cn.app.settings.switch(mut v, t, "enabled", t.tr("settings.memory.title"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
-        cn.app.settings.note(mut v, t, "info", t.tr("settings.memory.info"))
+        cn.app.settings.explained_switch(mut v, t, "enabled", t.tr("settings.memory.title"), t.tr("settings.memory.info"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
         if s.draft is .Some(d) {
             editor(mut v, t, s, d, connected)
             return

@@ -6,6 +6,8 @@ pub struct Meta {
     pub ui: str = ""
     pub ui_source: str = ""
     pub capabilities: Vec<str> = []
+    /// Whether the saved servers can be changed from here, when the server says.
+    pub servers_manageable: Option<bool> = .None
     pub update: Option<Offer> = .None
 }
 
@@ -35,6 +37,7 @@ pub fn meta_of(v: std.json.Value) -> Meta {
         ui: (cn.client.str_at(v, "ui.version") ?? "").to_owned()
         ui_source: (cn.client.str_at(v, "ui.source") ?? "").to_owned()
         capabilities: caps
+        servers_manageable: cn.client.bool_at(v, "serversManageable")
         update: if cn.app.updates.offered(v) is .Some((version, url)) { .Some(Offer { version: version.clone(), url: url.clone() }) } else { .None }
     }
 }

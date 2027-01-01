@@ -58,6 +58,12 @@ pub struct State {
     renaming_on: str = ""
     /// The repository's stars on GitHub; 0 until GitHub says.
     stars: u64 = 0
+    /// The server being added from Browse: what is typed, why it failed, and the address whose certificate was refused.
+    server_address: str = ""
+    server_error: str = ""
+    server_untrusted: Option<str> = .None
+    server_skip_tls: bool = false
+    adding: bool = false
 }
 
 pub enum Msg {
@@ -79,6 +85,10 @@ pub enum Msg {
     /// Drops what this computer keeps to sign in to the picked server.
     Forget
     Stars { count: u64 }
+    ServerAddress { text: str }
+    ServerSkipTls
+    AddServer
+    ServerAdded { done: cn.app.settings.servers.Done }
     Admitted { turn: u64, result: Admission }
     Query { text: str }
     Open { path: str, name: str }
@@ -149,6 +159,7 @@ pub enum Job {
     Admit { host: cn.client.Backend, profile: cn.client.settings.servers.RemoteServerProfile, login: Option<(str, str)>, pairing: Option<str> = .None, turn: u64 }
     Forget { host: cn.client.Backend, id: str, turn: u64 }
     Stars
+    AddServer { job: cn.app.settings.servers.Job }
 }
 
 priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
@@ -183,6 +194,43 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             if s.stars == 0 { fx.run(.Stars) }
         }
         .Stars { count } => s.stars = count
+        .ServerAddress { text } => {
+            if s.server_untrusted.is_some() { s.server_skip_tls = false }
+            s.server_untrusted = .None
+            s.server_error = ""
+            s.server_address = text.clone()
+        }
+        .ServerSkipTls => s.server_skip_tls = !s.server_skip_tls
+        .AddServer => {
+            let value: str = s.server_address.trim()
+            if s.adding || value.is_empty() { return }
+            match move cn.app.settings.servers.add_job(value, cn.app.settings.secrets_allowed(cx), s.server_untrusted.is_some() && s.server_skip_tls) {
+                .Err(e) => s.server_error = cx.theme.tr(e.key()).to_owned()
+                .Ok(job) => {
+                    s.adding = true
+                    s.server_error = ""
+                    if job is .Add { entry: .Some(_), .. } { s.server_address = "" }
+                    fx.run(.AddServer { job })
+                }
+            }
+        }
+        .ServerAdded { done } => {
+            s.adding = false
+            match move done {
+                .Saved { .. } => {
+                    s.server_address = ""
+                    s.server_untrusted = .None
+                    // The list shown here is read anew.
+                    s.read += 1
+                    fx.run(.Load { read: s.read })
+                }
+                .AddFailed { error, tls_url, server } => {
+                    s.server_error = if server.is_empty() { cx.theme.tr(error.key()).to_owned() } else { "$server: ${cx.theme.tr(error.key())}" }
+                    s.server_untrusted = tls_url
+                }
+                _ => ()
+            }
+        }
         .Loaded { read, recents, meta, last_clone_parent, now, servers, devices, sidecars, history, times, own_name } => if read == s.read {
             s.recents = recents
             if s.at is .None {
@@ -480,7 +528,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Ms
     }
 }
 
-pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) { home(s, cx, mut v) }
+/// `open`: the folders that have a tab.
+pub fn draw(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>) { home(s, cx, open, mut v) }
 
 /// Asks for the name of the project at `chosen`, known to the server `on`.
 priv fn State.ask_name(mut s: State, name: str, on: str, mut fx: cn.app.Fx<Msg, Job>) {
@@ -531,6 +580,9 @@ priv fn load(b: cn.client.Backend, read: u64) -> Msg needs { cn.client.Api, std.
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } {
     match move job {
         .Stars => if read_stars() is .Some(count) { tell(.Stars { count }) }
+        .AddServer { job } => if move job is .Add { base_url, entry, tls_pin, skip_tls } {
+            tell(.ServerAdded { done: cn.app.settings.servers.run_add(b, move base_url, move entry, move tls_pin, skip_tls) })
+        }
         .Load { read } => tell(load(b, read))
         .Open { path, name, claim, on } => {
             let made = try create_workspace(b, path, name, claim)

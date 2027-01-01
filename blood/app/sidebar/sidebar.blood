@@ -134,15 +134,18 @@ pub fn state_of(p: cn.app.Project, id: str) -> Option<(str, cn.theme.Tone)> {
     said(p, r.id, status_of(p, r, Map.new<str, u64>()))
 }
 
+/// The shield of a state that waits for the user.
+pub fn state_glyph(key: str) -> Option<cn.theme.Icon> { if key.starts_with("sessionList.status.needs") { .Some(.ShieldAlert) } else { .None } }
+
 priv fn said(p: cn.app.Project, id: str, s: Status) -> Option<(str, cn.theme.Tone)> {
     match s {
         .Quiet => .None
         .Idle => .Some(("sessionList.status.idle", .Success))
-        .Interrupted => .Some(("sessionList.status.interrupted", .Warning))
+        .Interrupted => .Some(("sessionList.status.interrupted", .Stopped))
         .Compacting => .Some(("sessionList.status.compacting", .Compacting))
         .Working => .Some(("sessionList.status.working", .Working))
         .Retrying => .Some(("sessionList.status.retrying", .Danger))
-        .Asks => .Some((if p.data.pending.permissions.any({ x => x.session_id == id }) { "sessionList.status.needsPermission" } else { "sessionList.status.needsInput" }, .Warning))
+        .Asks => .Some((if p.data.pending.permissions.any({ x => x.session_id == id }) { "sessionList.status.needsPermission" } else { "sessionList.status.needsInput" }, .Danger))
     }
 }
 
@@ -196,7 +199,8 @@ pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mu
     }
 }
 
-priv fn row_h(cx: cn.app.Cx) -> f32 { cx.theme.target(cn.theme.SELECTOR_H) }
+/// A row and the line under it.
+priv fn row_h(cx: cn.app.Cx) -> f32 { cx.theme.target(cn.theme.SELECTOR_H) + 1.0 }
 
 /// The list was scrolled to `top` in a window `tall` points tall. Says whether other rows must be drawn.
 pub fn State.scrolled(mut s: State, cx: cn.app.Cx, top: f32, tall: f32) -> bool {
@@ -272,7 +276,7 @@ priv fn head(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { h: .Fixed(cn.theme.PANEL_HEADER_H), align: .Center, gap: cn.theme.SPACE_XS, pad }) { mut v =>
         cn.theme.icon_button(mut v, t, "back", t.tr("sessionList.history.back"), if t.rtl() { .ArrowRight } else { .ArrowLeft }, cn.theme.IconButtonLook { disabled: !p.data.visits.can_go(true, shown), ..look }, .Back)
         cn.theme.icon_button(mut v, t, "forward", t.tr("sessionList.history.forward"), if t.rtl() { .ArrowLeft } else { .ArrowRight }, cn.theme.IconButtonLook { disabled: !p.data.visits.can_go(false, shown), ..look }, .Forward)
-        v.row("title", ui.Box { justify: .Center }) { mut v => cn.theme.label(mut v, "text", t.tr("sessionList.header.title"), .Button, t.c.text_primary) }
+        v.row("title", ui.Box { justify: .Center }) { mut v => cn.theme.label(mut v, "text", std.text.upper(t.tr("sessionList.header.title")), .Section, t.c.text_muted) }
         cn.theme.icon_button(mut v, t, "new", cx.with_keys(t.tr("sessionList.actions.newSession.title").to_owned(), "session-new"), .PlusSquare, look, .New)
         cn.theme.icon_button(mut v, t, "filter", t.tr("sessionList.filter.ariaLabel"), .Search, cn.theme.IconButtonLook { on: .Some(s.tools.open), ..look }, .Tools { msg: .Toggle })
     }
@@ -287,7 +291,7 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
     let favorite = s.tools.favorites.contains(r.id)
     let on = p.session is .Some(id) && id == r.id
     let name = if r.title.is_empty() { t.tr("sessionList.session.untitled").to_owned() } else { r.title.clone() }
-    let look = cn.theme.RowLook { tone: .Session, selected: on, indent: l.depth.to_f32() * 12.0, open: if l.children { .Some(l.open) } else { .None } }
+    let look = cn.theme.RowLook { tone: .Session, selected: on, indent: l.depth.to_f32() * 16.0, gap: cn.theme.SPACE_XS, open: if l.children { .Some(l.open) } else { .None } }
     v.col(r.id, ui.Box { h: .Fixed(row_h(cx)) }) { mut v =>
         let place = v.scope_id().child("row")
         cn.theme.list_row(mut v, t, "row", name, look, .Open { id: r.id.clone() }) { mut v =>
@@ -304,6 +308,7 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
             let child = r.parent is .Some(_)
             let ink = if child { c.message_assistant_border } else { c.message_user_border }
             cn.theme.icon(mut v, "icon", if child { .Bot } else { .User }, cn.theme.ICON, if on { ink } else { cn.theme.glass(c.surface_secondary, ink, 0.6) })
+            v.spacer("before-title", .Fixed(cn.theme.SPACE_XS), .Fixed(1.0))
             cn.theme.row_title(mut v, t, name, if on { c.text_primary } else { c.text_secondary }, if on { .None } else { .Some(c.surface_hover) }) { mut v =>
                 if !favorite { star(s, t, r.id, false, mut v) }
                 let more = v.scope_id().child("more")
@@ -312,8 +317,8 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
             if r.archived { cn.theme.chip(mut v, t, "archived", t.tr("sessionList.status.archived"), .Metadata) }
             if said(p, r.id, status) is .Some((key, tone)) {
                 if status == .Idle || status == .Interrupted {
-                    cn.theme.chip_button(mut v, t, "status", t.tr(key), t.fill("sessionList.status.clearAriaLabel", [("status", t.tr(key).to_owned())]), tone, .Clear { id: r.id.clone() })
-                } else { cn.theme.chip(mut v, t, "status", t.tr(key), tone) }
+                    cn.theme.state_button(mut v, t, "status", t.tr(key), t.fill("sessionList.status.clearAriaLabel", [("status", t.tr(key).to_owned())]), tone, .Clear { id: r.id.clone() })
+                } else { cn.theme.state_chip(mut v, t, "status", t.tr(key), tone, state_glyph(key)) }
             }
             if favorite { star(s, t, r.id, true, mut v) }
         }

@@ -179,7 +179,7 @@ priv fn bridge(c: Card, t: cn.theme.Theme, k: Kind, mut v: ui.View<CardMsg>) {
     } else {
         ("", false)
     }
-    cn.theme.card(mut v, t, "card", cn.theme.CardLook { fill: .Some(t.c.surface_secondary), pad: 0.0, gap: 0.0 }) { mut v =>
+    cn.app.settings.card(mut v, t, "card", "") { mut v =>
         cn.theme.disclosure(mut v, t, "head", tr(t, key(k, "title")), open, .Toggle) { mut v =>
             if !badge.is_empty() { cn.theme.chip(mut v, t, "badge", badge, if warning { .Warning } else { .Success }) }
         }

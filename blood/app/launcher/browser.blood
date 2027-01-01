@@ -157,8 +157,8 @@ pub fn Browser.draw(b: Browser, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     let c = t.c
     let w = std.num.min<f32>(600.0, v.width() - 48.0)
     let busy = b.loading || b.creating
+    cn.app.dialog_title(mut v, t, w, t.tr("directoryBrowser.goTo").to_owned(), .CloseDialog)
     v.col("folders", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        words(mut v, "title", t, t.tr("directoryBrowser.goTo"), .Heading, c.text_primary)
         v.row("address", ui.Box { gap: 8.0, align: .End }) { mut v =>
             v.col("path", ui.Box { gap: 4.0 }) { mut v =>
                 input(mut v, t, "field", t.tr("directoryBrowser.currentFolder.inputAriaLabel"), t.tr("directoryBrowser.currentFolder.inputPlaceholder"), b.typed, false, .Browser { msg: .Go }) { move text => .Browser { msg: .Typed { text } } }

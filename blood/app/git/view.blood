@@ -220,8 +220,9 @@ priv fn discard_dialog(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Look, mut 
     let sections = if d.also_unstaged.is_empty() { section_name(t, d.section) } else { both.clone() }
     let scope = "$sections · ${t.count("gitPanel.files", d.ids.len())}"
     let deleted: view str = t.tr("window.menu.native.delete")
-    v.col("discard", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, DIALOG_W)), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.text("title", t.tr("instanceShell.gitChanges.discard.title"), l.title)
+    let w = cn.theme.dialog_width(mut v, DIALOG_W)
+    cn.app.dialog_title(mut v, t, w, t.tr("instanceShell.gitChanges.discard.title").to_owned(), .CancelDiscard)
+    v.col("discard", ui.Box { w: .Fixed(w), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         v.text("message", t.fill("instanceShell.gitChanges.discard.confirmMessage", [("label", scope)]), l.text)
         v.scroll("paths", ui.Box { h: .Hug, max_h: 240.0 }) { mut v =>
             for i in 0..d.paths.len() {
@@ -277,8 +278,9 @@ priv fn create_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     let c = t.c
     let d: view cn.app.git.Create = s.dialogs.create
     if !d.open { return }
-    v.col("create-tree", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, DIALOG_W)), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.text("title", t.tr("instanceShell.worktree.create.fromCurrentBranch"), l.title)
+    let w = cn.theme.dialog_width(mut v, DIALOG_W)
+    cn.app.dialog_title(mut v, t, w, t.tr("instanceShell.worktree.create.fromCurrentBranch").to_owned(), .Dialog { msg: .Close })
+    v.col("create-tree", ui.Box { w: .Fixed(w), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         v.text("about", t.tr("instanceShell.worktree.create.description"), l.muted)
         v.text("from", t.fill("sessionList.worktree.tooltip", [("worktree", s.label_of(s.session_slug))]), l.muted)
         cn.theme.text_field(mut v, t, "name", t.tr("instanceShell.worktree.create.name"), t.tr("instanceShell.worktree.create.name"), d.name, cn.theme.FieldLook {}, { move text => .Dialog { msg: .Name { text: text.clone() } } })
@@ -312,8 +314,9 @@ priv fn remove_dialog(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
     if !d.open { return }
     let removable = s.removable()
     let h: ui.Sizing = .Fixed(t.target(cn.theme.CONTROL_H))
-    v.col("remove-tree", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, DIALOG_W)), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        v.text("title", t.tr("instanceShell.worktree.delete.action"), l.title)
+    let w = cn.theme.dialog_width(mut v, DIALOG_W)
+    cn.app.dialog_title(mut v, t, w, t.tr("instanceShell.worktree.delete.action").to_owned(), .Dialog { msg: .Close })
+    v.col("remove-tree", ui.Box { w: .Fixed(w), h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         v.text("about", t.tr("instanceShell.worktree.delete.description"), l.muted)
         v.text("target", t.fill("instanceShell.worktree.delete.target", [("slug", s.label_of(d.target))]), l.text)
         if removable.len() > 1 {

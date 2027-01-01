@@ -74,6 +74,7 @@ pub struct RowLook {
     height: f32 = 36.0
     /// Space before the content, such as a tree's indent.
     indent: f32 = 0.0
+    gap: f32 = 8.0
     divider: bool = false
 }
 
@@ -86,20 +87,25 @@ pub fn list_row<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, look: R
             .Session => t.c.session_active
         }
     }
+    // A session's row is framed when read, and always over a line.
+    let session = look.tone == .Session
     let st = v.style(ui.Style {
         bg: .Some(rest)
         hover_bg: if look.disabled || look.selected { .None } else { .Some(t.c.surface_hover_overlay) }
-        border_w: if look.selected && look.tone == .Highlight { 1.0 } else { 0.0 }
-        border: .Some(t.c.list_highlight_border)
-        pad: ui.Insets { left: SPACE_MD + look.indent, right: SPACE_SM, top: SPACE_XS, bottom: SPACE_XS }
+        border_w: if look.selected && look.tone != .Neutral { 1.0 } else { 0.0 }
+        border: .Some(if session { t.c.border_strong } else { t.c.list_highlight_border })
+        pad: ui.Insets { left: (if session { SPACE_SM } else { SPACE_MD }) + look.indent, right: SPACE_SM, top: SPACE_XS, bottom: SPACE_XS }
         opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
     })
     v.col(key, ui.Box {}) { mut v =>
-        v.row("row", ui.Box { style: st, min_h: t.target(look.height), gap: SPACE_SM, align: .Center }) { mut v =>
+        v.row("row", ui.Box { style: st, min_h: t.target(look.height), gap: look.gap, align: .Center }) { mut v =>
             pressable(mut v, name, state_flags(look.open, .None, look.disabled) | ui.SELECTABLE | (if look.selected { ui.SELECTED } else { 0 }), move msg)
             body(mut v)
         }
-        if look.divider { divider(mut v, t, "line") }
+        if session {
+            v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(t.c.border_base) }), h: .Fixed { pt: 1.0 } })
+            v.decorative()
+        } else if look.divider { divider(mut v, t, "line") }
     }
 }
 
@@ -215,6 +221,38 @@ pub fn chip_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, name
         label(mut v, "text", text, .Tag, ink)
         v.decorative()
     }
+}
+
+/// What a session is doing, in capitals after a dot, or after `glyph`, in a framed pill.
+pub fn state_chip<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, tone: Tone, glyph: Option<Icon> = .None) {
+    let (bg, ink, _) = t.tone(tone)
+    v.row(key, ui.Box { style: v.style(state_style(bg, ink)), w: .Hug, h: .Fixed { pt: STATE_H }, gap: SPACE_XS, align: .Center }) { mut v =>
+        v.describe_label(text)
+        state_face(mut v, text, ink, glyph)
+    }
+}
+
+/// A state chip that does `msg` when pressed; `name` says what.
+pub fn state_button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, text: str, name: str, tone: Tone, move msg: Msg) {
+    let (bg, ink, _) = t.tone(tone)
+    let st = v.style(ui.Style { hover_bg: .Some(glass(t.c.surface_secondary, ink, 0.22)), ..state_style(bg, ink) })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: STATE_H }, gap: SPACE_XS, align: .Center }) { mut v =>
+        pressable(mut v, name, state_flags(.None, .None, false), move msg)
+        tip(mut v, t, name)
+        state_face(mut v, text, ink, .None)
+    }
+}
+
+const STATE_H: f32 = 19.0
+
+priv fn state_style(bg: ui.Color, ink: ui.Color) -> ui.Style {
+    ui.Style { bg: .Some(bg), border_w: 1.0, border: .Some(ink.with_alpha(0.28)), corners: .Capsule, pad: ui.Insets.xy(6.0, 0.0) }
+}
+
+priv fn state_face<Msg>(mut v: ui.View<Msg>, text: str, ink: ui.Color, glyph: Option<Icon>) {
+    if glyph is .Some(g) { icon(mut v, "icon", g, 12.0, ink) } else { status_dot(mut v, "dot", ink, 6.0) }
+    label(mut v, "text", std.text.upper(text), .Tag, ink)
+    v.decorative()
 }
 
 /// A round status light: 8 points, or 6 in a chip. Say the state in words next to it.

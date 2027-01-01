@@ -100,13 +100,12 @@ priv fn catalogue(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
             v.col_at("provider", listed, ui.Box { gap: 4.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
                 if listed > 1 { cn.theme.divider(mut v, t, "line") }
                 v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    cn.app.settings.heading(mut v, t, "name", p.name.clone())
+                    cn.app.settings.explained(mut v, t, "name", p.name.clone(), summary(t, p))
                     if p.models.len() > 0 {
                         cn.app.settings.button(mut v, t, "models", t.tr("settings.providers.actions.manageModels"), .Plain, !s.frozen(),
                             .Manage { id: p.id.clone() })
                     }
                 }
-                cn.app.settings.note(mut v, t, "summary", summary(t, p))
                 if s.errors.get_view(p.id) is .Some(problem) { cn.app.settings.problem(mut v, t, "error", problem.text(t)) }
                 if p.connections.len() > 0 || p.can_connect() { account(s, t, p, mut v) }
             }

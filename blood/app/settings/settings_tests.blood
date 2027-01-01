@@ -18,19 +18,19 @@ test "a merge patch merges objects, removes with null and replaces the rest" {
 
 test "the gear opens Settings, a choice shows at once, and later ones wait for the write in flight" {
     let r = cn.app.testing.Rig.new(1100.0, 760.0)
-    r.click(ui.key("window").child("frame").child("bar").child("settings"))
+    r.click(ui.key("window").child("frame").child("bar").child("tools").child("settings"))
     r.front = r.app.wins.len() - 1
     r.draw()
     let row = cn.app.testing.page(.General, "behavior").child("behavior").child("openLinksExternally").child("box")
-    let awake = cn.app.testing.page(.General, "behavior").child("behavior").child("keepComputerAwake").child("box")
+    let corner = cn.app.testing.page(.General, "behavior").child("behavior").child("scrollControlsInTimelineCorner").child("box")
     r.tell(0, .Settings { msg: .Store { msg: .Saved { owner: .Config, doc: doc(r#"{"settings":{}}"#) } } })
     r.click(row)
-    r.click(awake)
-    assert r.app.cx.pref_bool("openLinksExternally", false) && r.app.cx.pref_bool("keepComputerAwake", false)
+    r.click(corner)
+    assert r.app.cx.pref_bool("openLinksExternally", false) && r.app.cx.pref_bool("scrollControlsInTimelineCorner", false)
     assert writes(r) == [r#"{"settings":{"openLinksExternally":true}}"#]
     r.app.work.clear()
     r.tell(0, .Settings { msg: .Store { msg: .Saved { owner: .Config, doc: doc(r#"{"settings":{"openLinksExternally":true}}"#) } } })
-    assert writes(r) == [r#"{"settings":{"keepComputerAwake":true}}"#]
+    assert writes(r) == [r#"{"settings":{"scrollControlsInTimelineCorner":true}}"#]
 }
 
 test "a refused choice keeps showing until Retry sends it again, or a read finds it saved" {

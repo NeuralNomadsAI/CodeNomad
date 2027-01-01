@@ -97,6 +97,7 @@ pub enum Msg {
     LoginSaved { state: Option<cn.client.settings.opencode_actions.LoginStartState>, error: Option<str> }
     Logs
     RefreshLogs
+    CloseLogs
     LogsRead { logs: Option<cn.client.settings.opencode_actions.OpenCodeLogs> }
 }
 
@@ -246,6 +247,7 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
             s.logs_failed = false
             fx.run(.Logs)
         }
+        .CloseLogs => fx.act(.ClosePopup)
         .RefreshLogs => if !s.logs_loading {
             s.logs_loading = true
             s.logs_failed = false
@@ -415,12 +417,16 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.app.settings.picker(mut v, t, "choice", t.tr("settings.opencode.logLevel.title"), shown, .Levels { at })
         }
         if s.log_level_failed { cn.app.settings.problem(mut v, t, "level-failed", t.tr("settings.preferenceSaveFailed")) }
-        cn.app.settings.button(mut v, t, "logs", t.tr("settings.opencode.logs.open"), .Plain, true, .Logs)
+        v.row("logs-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.app.settings.button(mut v, t, "logs", t.tr("settings.opencode.logs.open"), .Plain, true, .Logs)
+            cn.app.settings.about(mut v, t, t.tr("settings.opencode.logs.info"), Option<Msg>.None)
+        }
     }
     if s.login is .Some(state) {
         cn.app.settings.card(mut v, t, "login", "") { mut v =>
-            cn.app.settings.switch(mut v, t, "start", t.tr("settings.loginStart.title"), state == .On, state != .Unavailable && !s.login_busy, .Login)
-            cn.app.settings.note(mut v, t, "info", t.tr(if state == .Unavailable { "settings.loginStart.unavailable" } else { "settings.loginStart.info" }))
+            let why: view str = if state == .Unavailable { "" } else { t.tr("settings.loginStart.info") }
+            cn.app.settings.explained_switch(mut v, t, "start", t.tr("settings.loginStart.title"), why, state == .On, state != .Unavailable && !s.login_busy, .Login)
+            if state == .Unavailable { cn.app.settings.note(mut v, t, "info", t.tr("settings.loginStart.unavailable")) }
             if s.login_error is .Some(key) { cn.app.settings.problem(mut v, t, "error", t.tr(key)) }
         }
     }
@@ -447,9 +453,9 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             }
         }
     } else if name == "logs" {
-        v.col("logs", ui.Box { w: .Fixed(std.num.min(v.width() - 32.0, 720.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-            cn.app.settings.heading(mut v, t, "title", t.tr("settings.opencode.logs.title"))
-            cn.app.settings.note(mut v, t, "info", t.tr("settings.opencode.logs.info"))
+        let w = std.num.min(v.width() - 32.0, 720.0)
+        cn.app.dialog_title(mut v, t, w, t.tr("settings.opencode.logs.title").to_owned(), .CloseLogs)
+        v.col("logs", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
             if s.logs_loading { cn.app.settings.note(mut v, t, "loading", t.tr("instanceInfo.loading")) }
             if s.logs_failed { cn.app.settings.problem(mut v, t, "failed", t.tr("settings.opencode.logs.failed")) }
             if s.logs is .Some(logs) {

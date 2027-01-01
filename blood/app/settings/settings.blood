@@ -242,6 +242,10 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     v.row("frame", ui.Box.fill()) { mut v =>
         if !narrow {
             v.col("nav", ui.Box { w: .Fixed(NAV_W), h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
+                v.col("title", ui.Box { h: .Fixed(t.target(HEADER_H)), justify: .Center, pad: ui.Insets.xy(cn.theme.SPACE_LG, 0.0) }) { mut v =>
+                    cn.theme.section_header(mut v, t, "text", t.tr("settings.title"), "", cn.theme.HeadingLook { icon: .Some(.Settings) }, { mut _v => })
+                }
+                cn.theme.divider(mut v, t, "under")
                 v.scroll("sections", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
                     v.describe_label(t.tr("settings.navigationAriaLabel"))
                     entries(s, t, mut v)
@@ -249,7 +253,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             }
             v.rect("nav-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
         }
-        v.col("pane", ui.Box.fill()) { mut v =>
+        v.col("pane", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_secondary) }) }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(t.target(HEADER_H)), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: chrome }) { mut v =>
                 if narrow {
                     let at = v.scope_id().child("picker")
@@ -264,7 +268,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             v.rect("under", ui.Box { h: .Fixed(1.0), style: edge })
             // Each section keeps its own scroll position.
             v.scroll(s.section.label_key(), ui.Box { h: .Fill }) { mut v =>
-                v.col("section", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+                v.col("section", ui.Box { gap: 4.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
                     if s.store.failed() {
                         v.row("unsaved", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                             cn.app.settings.problem(mut v, t, "text", t.tr("settings.startup.saveError"))

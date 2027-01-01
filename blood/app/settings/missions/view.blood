@@ -30,8 +30,8 @@ priv fn field_name(t: cn.theme.Theme, field: Field) -> str {
 }
 
 priv fn defaults(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: bool) {
-    cn.app.settings.card(mut v, t, "defaults", t.tr("missions.defaults.title")) { mut v =>
-        cn.app.settings.note(mut v, t, "hint", t.tr("missions.defaults.hint"))
+    cn.app.settings.card(mut v, t, "defaults", "") { mut v =>
+        cn.app.settings.explained(mut v, t, "title", t.tr("missions.defaults.title"), t.tr("missions.defaults.hint"))
         if s.config is .None {
             if s.unread {
                 cn.app.settings.problem(mut v, t, "unread", t.tr("missions.defaults.unavailable"))
@@ -111,8 +111,8 @@ pub fn depths(snapshot: cn.client.settings.missions.DepthSnapshot) -> Vec<u64> {
 
 priv fn depth(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: bool) {
     if !s.project() { return }
-    cn.app.settings.card(mut v, t, "depth", t.tr("missions.depth.label")) { mut v =>
-        cn.app.settings.note(mut v, t, "hint", t.tr("missions.depth.hint"))
+    cn.app.settings.card(mut v, t, "depth", "") { mut v =>
+        cn.app.settings.explained(mut v, t, "title", t.tr("missions.depth.label"), "${t.tr("missions.depth.hint")}\n${t.tr("missions.depth.nesting.rule")}")
         if s.depth is .Some(snapshot) {
             let writable = connected && !s.depth_writing && s.depth_problem is .None && snapshot.project is .Some(_) && snapshot.capability is .Some(_)
             if writable {
@@ -132,7 +132,6 @@ priv fn depth(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, connected: bool)
                     else { "missions.depth.nesting.generalDenied" }
                 cn.app.settings.note(mut v, t, "nesting", t.tr(key))
             }
-            cn.app.settings.note(mut v, t, "rule", t.tr("missions.depth.nesting.rule"))
             if snapshot.project is .Some(project) {
                 cn.app.settings.note(mut v, t, "target", "${t.tr("missions.settings.projectTarget")}: ${project.path}")
                 if project.depth is .Some(_) && project.nesting_skipped { cn.app.settings.problem(mut v, t, "skipped", t.tr("missions.depth.nesting.skipped")) }

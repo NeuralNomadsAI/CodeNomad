@@ -1,4 +1,4 @@
-/// The application's own caption: its tab strip moves the window and holds the caption buttons.
+/// The application's own caption: the bar above the tabs moves the window and holds the caption buttons.
 /// Windows only; elsewhere the system's caption stays.
 namespace cn.app.platform.desktop
 
@@ -11,21 +11,12 @@ fn area(r: ui.Rect) -> cn.host.window.Area {
     cn.host.window.Area { x: std.f32.round(r.x).to_i32(), y: std.f32.round(r.y).to_i32(), width: std.f32.round(r.w).to_i32(), height: std.f32.round(r.h).to_i32() }
 }
 
-/// The bar's empty part: its spacer or title, else what follows the new-tab button.
-fn empty(scene: ui.Scene<cn.app.Msg>, bar: ui.Id, rtl: bool) -> Option<ui.Rect> {
-    if scene.rect_of(bar.child("gap")) is .Some(gap) { return .Some(gap) }
-    let tabs = scene.rect_of(bar.child("tabs")) ?? return .None
-    let add = scene.rect_of(bar.child("tabs").child("add")) ?? return .None
-    let x = if rtl { tabs.x } else { add.right() }
-    .Some(ui.Rect { x, y: tabs.y, w: std.f32.max(if rtl { add.x - x } else { tabs.right() - x }, 0.0), h: tabs.h })
-}
-
-/// Follows the strip's layout, after each picture. A `covered` strip, under a popup, moves nothing:
+/// Follows the caption's layout, after each picture. A `covered` caption, under a popup, moves nothing:
 /// a click there closes the popup.
-pub fn set_caption(window: u64, scene: ui.Scene<cn.app.Msg>, rtl: bool, covered: bool) needs { cn.host.window.WindowSys } {
-    let bar = ui.key("window").child("frame").child("bar")
+pub fn set_caption(window: u64, scene: ui.Scene<cn.app.Msg>, covered: bool) needs { cn.host.window.WindowSys } {
+    let bar = ui.key("window").child("frame").child("caption")
     let .Some(all) = scene.rect_of(ui.key("window")) else { return }
-    let .Some(gap) = empty(scene, bar, rtl) else { return }
+    let .Some(gap) = scene.rect_of(bar.child("gap")) else { return }
     let .Some(maximize) = scene.rect_of(bar.child("maximize")) else { return }
     let drag = if covered { cn.host.window.Area {} } else { area(gap) }
     let _ = cn.host.window.set_frame(window, drag, area(maximize), std.f32.round(all.w).to_i32())

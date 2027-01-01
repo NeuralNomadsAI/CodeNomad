@@ -299,17 +299,24 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let muted = cn.app.status.muted(cx, mut v)
     let label = cn.app.status.label(cx, mut v)
     let bad = cn.app.status.warn(cx, mut v)
-    v.col("dialog", ui.Box { w: .Fixed(std.num.min<f32>(460.0, v.width() - 64.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    let w = std.num.min<f32>(460.0, v.width() - 64.0)
+    let heading: str = match s.asking {
+        .Nothing => ""
+        .Delete { .. } => cx.theme.tr("instanceShell.automations.delete.title").to_owned()
+        .ClearDone => cx.theme.tr("instanceShell.automations.clearDone.title").to_owned()
+        .Detail { id } => if find(s, id) is .Some(i) { s.items[i].name.clone() } else { "" }
+        .Edit { .. } => cx.theme.tr("instanceShell.automations.actions.edit").to_owned()
+    }
+    if !heading.is_empty() { cn.app.dialog_title(mut v, cx.theme, w, heading, .Close) }
+    v.col("dialog", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         match s.asking {
             .Nothing => ()
             .Delete { id } => {
                 let .Some(i) = find(s, id) else { return }
-                v.text("title", cx.theme.tr("instanceShell.automations.delete.title"), label)
                 v.text_box("message", cx.theme.fill("instanceShell.automations.delete.message", [("name", s.items[i].name.clone())]), .Fill, .Hug, muted)
                 confirm_row(cx, mut v, "instanceShell.automations.actions.delete")
             }
             .ClearDone => {
-                v.text("title", cx.theme.tr("instanceShell.automations.clearDone.title"), label)
                 let count = s.items.count { a => a.status == .Done }
                 v.text_box("message", cx.theme.fill("instanceShell.automations.clearDone.message", [("count", "$count")]), .Fill, .Hug, muted)
                 confirm_row(cx, mut v, "instanceShell.automations.clearDone.confirm")
@@ -317,7 +324,6 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             .Detail { id } => {
                 let .Some(i) = find(s, id) else { return }
                 let a: view cn.client.automations.Automation = s.items[i]
-                v.text_box("name", a.name, .Fill, .Hug, label)
                 v.text_box("trigger", "${cx.theme.tr("instanceShell.automations.detail.trigger")}: ${a.trigger.summary()}", .Fill, .Hug, muted)
                 if a.expires_local is .Some(x) { v.text("expires", "${cx.theme.tr("instanceShell.automations.detail.expires")}: $x", muted) }
                 let what = match a.payload {
@@ -332,7 +338,6 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 }
             }
             .Edit { before, draft, saving, error } => {
-                v.text_box("title", cx.theme.tr("instanceShell.automations.actions.edit"), .Fill, .Hug, label)
                 field(cx, mut v, "name", cx.theme.tr("instanceShell.automations.edit.name"), draft.name) { x => .Name { text: x.clone() } }
                 let schedule = "instanceShell.automations.edit.${draft.kind.key()}"
                 field(cx, mut v, "schedule", cx.theme.tr(schedule), draft.schedule) { x => .Schedule { text: x.clone() } }
@@ -341,7 +346,7 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 if !error.is_empty() { v.text_box("error", error, .Fill, .Hug, bad) }
                 v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                     cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("alertDialog.actions.cancel"), true, .Close)
-                    cn.app.status.button(cx, mut v, "save", cx.theme.tr("missions.control.save"), !saving, .Save)
+                    cn.theme.button(mut v, cx.theme, "save", cx.theme.tr("missions.control.save"), cn.theme.ButtonLook { kind: .Primary, size: cx.theme.sized(.Small), disabled: saving }, .Save)
                 }
             }
         }
@@ -351,7 +356,7 @@ pub fn popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 priv fn confirm_row(cx: cn.app.Cx, mut v: ui.View<Msg>, confirm: str) {
     v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
         cn.app.status.button(cx, mut v, "cancel", cx.theme.tr("alertDialog.actions.cancel"), true, .Close)
-        cn.app.status.button(cx, mut v, "confirm", cx.theme.tr(confirm), true, .Confirm)
+        cn.theme.button(mut v, cx.theme, "confirm", cx.theme.tr(confirm), cn.theme.ButtonLook { kind: .Danger, size: cx.theme.sized(.Small) }, .Confirm)
     }
 }
 

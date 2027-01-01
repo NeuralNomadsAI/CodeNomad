@@ -2,9 +2,9 @@
 namespace cn.app
 
 const PALETTE_W: f32 = 672.0
-const HEADING_H: f32 = 28.0
-const LINE_H: f32 = 28.0
-const TALL_H: f32 = 44.0
+const HEADING_H: f32 = 42.0
+const LINE_H: f32 = 36.0
+const TALL_H: f32 = 52.0
 const PALETTE_PAD: f32 = 8.0
 const MAX_SESSIONS: u64 = 100
 /// Sessions ranked between two pictures: a project can hold 20,000.
@@ -233,7 +233,7 @@ fn draw_palette(a: App, w: Win, p: Palette, mut v: ui.View<Msg>) {
                         let e: view Entry = list[i]
                         if i == 0 || e.heading != list[i - 1].heading {
                             v.row(e.heading, ui.Box { h: .Fixed(HEADING_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                                cn.theme.label(mut v, "text", t.tr(e.heading), .Section, c.text_muted)
+                                cn.theme.label(mut v, "text", std.text.upper(t.tr(e.heading)), .Section, c.text_muted)
                             }
                         }
                         line_of(a, win, i, e, at == .Some(i), mut v)
@@ -259,7 +259,7 @@ priv fn line_of(a: App, win: u64, i: u64, e: Entry, on: bool, mut v: ui.View<Msg
         v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }) | (if e.off { ui.DISABLED } else { 0 }), e.keys)
         v.col("text", ui.Box {}) { mut v =>
             v.decorative()
-            cn.theme.cut_label(mut v, "name", e.name, .Label, c.text_primary)
+            cn.theme.cut_label(mut v, "name", e.name, .Button, c.text_primary)
             if !e.detail.is_empty() { cn.theme.cut_label(mut v, "detail", e.detail, .Small, c.text_muted) }
         }
         if !e.keys.is_empty() {

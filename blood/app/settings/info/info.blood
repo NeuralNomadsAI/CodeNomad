@@ -308,9 +308,11 @@ priv fn updates(s: State, cx: cn.app.Cx, meta: std.json.Value, mut v: ui.View<Ms
         if value(meta, "updateFeed") is .Some(feed) && known_feed(feed) {
             cn.app.settings.setting(mut v, t, "feed", t.tr("settings.info.updates.feed")) { mut v =>
                 let at = v.scope_id().child("choice")
-                cn.app.settings.picker(mut v, t, "choice", t.tr("settings.info.updates.feed"), t.tr("settings.info.updates.feed.$feed"), .Feeds { at })
+                v.row("line", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    cn.app.settings.about(mut v, t, t.tr("settings.info.updates.feed.help"), Option<Msg>.None)
+                    cn.app.settings.picker(mut v, t, "choice", t.tr("settings.info.updates.feed"), t.tr("settings.info.updates.feed.$feed"), .Feeds { at })
+                }
             }
-            cn.app.settings.note(mut v, t, "help", t.tr("settings.info.updates.feed.help"))
         }
         if s.feed_failed { cn.app.settings.problem(mut v, t, "unsaved", t.tr("settings.info.updates.feed.saveFailed")) }
     }

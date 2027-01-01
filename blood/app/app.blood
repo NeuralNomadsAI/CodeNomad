@@ -458,7 +458,8 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         }
     }
     if a.wins[w].hint.follow(scene) { moved = true }
-    let chosen = a.tabs_in(win).find_index { t => t == a.wins[w].tab }
+    let open = a.tabs_in(win)
+    let chosen: Option<u64> = if a.wins[w].tab == 0 { .Some(open.len()) } else { open.find_index { t => t == a.wins[w].tab } }
     if a.wins[w].strip.follow(scene, strip_id(), chosen, a.cx.theme.rtl()) { moved = true }
     let side = (if a.wins[w].panels.over == .Some(.Right) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("right").child("head").child("tabs")
     let panel = a.wins[w].panel

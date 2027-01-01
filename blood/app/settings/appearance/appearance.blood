@@ -95,6 +95,7 @@ pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             cn.theme.segmented(mut v, t, "choice", contrast_title, labels.view_of(), chosen(CONTRASTS, value), { i => .Contrast { value: CONTRASTS[i].clone() } })
         }
         let title = t.tr("settings.appearance.colorScheme.title")
+        cn.theme.divider(mut v, t, "palette-rule")
         cn.app.settings.setting(mut v, t, "palette", title) { mut v =>
             let is_dark = dark(cx.appearance, cx.look)
             let now = selection(cx.appearance, is_dark)

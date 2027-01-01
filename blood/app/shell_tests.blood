@@ -139,7 +139,7 @@ test "on a narrow window one button lists the tabs" {
 
 test "on a narrower one a menu stands for the application's buttons" {
     let r = three(560.0)
-    let bar = ui.key("window").child("frame").child("bar")
+    let bar = ui.key("window").child("frame").child("bar").child("tools")
     assert !r.shows(bar.child("settings")) && three(700.0).shows(bar.child("settings"))
     r.click(bar.child("more"))
     r.click(ui.key("window").child("popup").index(0).child("place").child("panel").child("actions").child("settings.title"))

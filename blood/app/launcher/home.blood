@@ -3,63 +3,76 @@ namespace cn.app.launcher
 
 const SHELL_MAX_W: f32 = 960.0
 
-pub fn home(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+pub fn home(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
     let compact = v.width() < cn.app.COMPACT_W
     let pad: f32 = if compact { 12.0 } else { 24.0 }
     let w = std.num.min<f32>(SHELL_MAX_W, v.width() - 2.0 * pad)
-    let h = std.num.clamp<f32>(v.vp().h - 260.0, 256.0, 560.0)
-    v.scroll("page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_canvas) }) }) { mut v =>
-        v.col("centred", ui.Box { align: .Center, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+    let h = std.num.clamp<f32>(v.vp().h - 365.0, 256.0, 560.0)
+    let online = cx.link == .Online
+    v.scroll("page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.surface_chrome) }) }) { mut v =>
+        v.col("centred", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.xy(pad, 12.0) }) { mut v =>
+            // One at each end of the page.
+            if online && (s.meta.has("workspace-clone") || s.meta.has("temporary-workspaces")) {
+                v.row("actions", ui.Box { align: .Center }) { mut v =>
+                    if s.meta.has("workspace-clone") { cn.theme.button(mut v, t, "clone", t.tr("folderSelection.clone.button").to_owned(), cn.theme.ButtonLook { size: t.sized(.Large), icon: .Some(.GitBranch), disabled: !s.opening.is_empty() }, .CloneOpen) }
+                    v.spacer("gap", .Fill, .Fixed(1.0))
+                    if s.meta.has("temporary-workspaces") { cn.theme.button(mut v, t, "temporary", t.tr("newTab.temporary").to_owned(), cn.theme.ButtonLook { size: t.sized(.Large), icon: .Some(.Hourglass), disabled: !s.opening.is_empty() }, .Temporary) }
+                }
+            }
             v.col("shell", ui.Box { w: .Fixed(w), gap: 12.0, align: .Center }) { mut v =>
                 let title = v.style(ui.Style { font: cn.theme.font(.Title), color: .Some(c.text_primary) })
                 cn.theme.logo(mut v, t, "logo", t.tr("folderSelection.logoAlt"), 64.0)
                 v.text("title", t.tr("window.title.main"), title)
-                if cx.link != .Online {
+                if !online {
+                    links(s, cx, mut v)
                     v.col("single", ui.Box { w: .Fixed(std.num.min<f32>(480.0, w)) }) { mut v => connect_card(s, cx, mut v) }
                 } else {
-                    if s.meta.has("workspace-clone") || s.meta.has("temporary-workspaces") {
-                        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                            if s.meta.has("temporary-workspaces") { button(mut v, t, "temporary", t.tr("folderSelection.temporary.button"), false, s.opening.is_empty(), .Temporary) }
-                            if s.meta.has("workspace-clone") { button(mut v, t, "clone", t.tr("folderSelection.clone.button"), false, s.opening.is_empty(), .CloneOpen) }
-                            v.spacer("gap", .Fill, .Fixed(1.0))
-                        }
-                    }
+                    links(s, cx, mut v)
                     if compact {
                         browse_card(s, cx, mut v, ui.Box {})
-                        tabs_card(s, cx, mut v, ui.Box { h: .Fixed(h) })
+                        tabs_card(s, cx, open, mut v, ui.Box { h: .Fixed(h) })
                     } else {
                         let half = (w - 12.0) / 2.0
                         v.row("columns", ui.Box { gap: 12.0 }) { mut v =>
                             browse_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
-                            tabs_card(s, cx, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
+                            tabs_card(s, cx, open, mut v, ui.Box { w: .Fixed(half), h: .Fixed(h) })
                         }
                     }
                 }
                 if !s.opening.is_empty() { words(mut v, "opening", t, t.tr("rune.loading"), .Label, c.text_muted) }
                 if !s.error.is_empty() { words(mut v, "error", t, s.error, .Label, c.error) }
-                footer(s, cx, mut v)
+                if online { version(s, cx, mut v) }
             }
         }
     }
 }
 
-priv fn footer(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    if cx.link != .Online { return }
+priv fn links(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
+    // The help has no Brazilian edition yet.
+    let tag = t.catalogue.locale.tag()
+    let language: str = if tag == "pt-BR" { "en" } else { tag }
+    let repository = "https://github.com/NeuralNomadsAI/CodeNomad"
+    v.row("links", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        cn.theme.button(mut v, t, "sponsor", t.tr("newTab.sponsor").to_owned(), cn.theme.ButtonLook { size: t.sized(.Large), icon: .Some(.Heart) }, .Visit { url: "https://codenomad.neuralnomadsai.org/$language/sponsor.html" })
+        cn.theme.icon_button(mut v, t, "github", t.tr("folderSelection.links.github"), .Github, look, .Visit { url: repository.clone() })
+        if s.stars == 0 {
+            cn.theme.icon_button(mut v, t, "star", t.tr("folderSelection.links.github"), .Star, look, .Visit { url: repository.clone() })
+        } else {
+            cn.theme.button(mut v, t, "star", cn.app.settings.stats.grouped(s.stars), cn.theme.ButtonLook { size: t.sized(.Large), icon: .Some(.Star) }, .Visit { url: repository.clone() })
+        }
+        cn.theme.icon_button(mut v, t, "discord", t.tr("folderSelection.links.discord"), .Discord, look, .Visit { url: "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945" })
+    }
+}
+
+/// The versions and, beside them, the newer release there is.
+priv fn version(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let line = s.meta.line(t)
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
-    v.row("links", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        // The help has no Brazilian edition yet.
-        let tag = t.catalogue.locale.tag()
-        let language: str = if tag == "pt-BR" { "en" } else { tag }
-        let sponsor = t.tr("newTab.sponsor")
-        quiet(mut v, t, "sponsor", sponsor, sponsor, .Visit { url: "https://codenomad.neuralnomadsai.org/$language/sponsor.html" })
-        let github: str = if s.stars == 0 { "GitHub" } else { "GitHub ★ ${cn.app.chat.compact(s.stars)}" }
-        quiet(mut v, t, "github", github, t.tr("folderSelection.links.github"), .Visit { url: "https://github.com/NeuralNomadsAI/CodeNomad" })
-        quiet(mut v, t, "discord", "Discord", t.tr("folderSelection.links.discord"), .Visit { url: "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945" })
-    }
     if !line.is_empty() { v.text("version", line, muted) }
     let served: Option<(str, str)> = if s.meta.update is .Some(o) { .Some((o.version.clone(), o.url.clone())) } else { .None }
     if cn.app.updates.shown(cx.release, served) is .Some((version, url)) {
@@ -79,63 +92,90 @@ priv fn computer(cx: cn.app.Cx) -> str {
     cx.theme.tr(if here { "folderSelection.browseMenu.thisComputer" } else { "folderSelection.browseMenu.remoteComputer" }).to_owned()
 }
 
+/// A row of Browse: an icon and a name, then what `end` draws. The one the screen is about is in the accent.
+fn source_row(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, glyph: cn.theme.Icon, name: str, on: bool, move msg: Msg, end: |mut ui.View<Msg>| -> ()) {
+    let ink = if on { t.c.accent } else { t.c.text_primary }
+    cn.theme.list_row(mut v, t, key, name, cn.theme.RowLook { height: cn.theme.SELECTOR_H }, move msg) { mut v =>
+        cn.theme.icon(mut v, "icon", glyph, cn.theme.ICON, ink)
+        words(mut v, "name", t, name, .Label, ink)
+        end(mut v)
+    }
+}
+
 priv fn browse_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
     let t: view cn.theme.Theme = cx.theme
-    let c = t.c
     let mine = s.at is .None && paired(cx)
     let count = t.count("newTab.items", 1 + s.servers.len() + s.devices.len() + if mine { 1u64 } else { 0 })
     card(mut v, t, "browse", t.tr("folderSelection.browseMenu.title"), count, box) { mut v =>
+        if s.at is .None && (s.meta.servers_manageable ?? cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_)) { add_server(s, cx, mut v) }
         // A paired device shows its own history first; the computer's is the next row.
         let here = s.at is .None && s.device == (if mine { "computer" } else { "" })
-        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if here { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
-        v.row("computer", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
-            v.on_click(if here { Msg.Browse } else if mine { Msg.Device { id: "computer" } } else { Msg.Computer { id: "" } })
-            v.describe_click_label(computer(cx))
-            words(mut v, "name", t, computer(cx), .Label, c.text_primary)
+        source_row(mut v, t, "computer", .Laptop, computer(cx), here, if here { Msg.Browse } else if mine { Msg.Device { id: "computer" } } else { Msg.Computer { id: "" } }) { mut v =>
+            cn.theme.icon_button(mut v, t, "folders", t.tr("hotkeys.action.browse-folder"), .Folder, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_H) }, .Browse)
         }
         if mine {
             let on = s.device.is_empty()
             let name: str = if !s.own_name.is_empty() { s.own_name.clone() } else { match std.os.target() { .Windows => "Windows", .MacOs => "macOS", _ => "Linux" } }
-            let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
-            v.row("own", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
-                v.on_click(if on { Msg.Browse } else { Msg.Device { id: "" } })
-                v.describe_click_label(name)
-                words(mut v, "name", t, name, .Label, c.text_primary)
-            }
+            source_row(mut v, t, "own", .Smartphone, name, on, if on { Msg.Browse } else { Msg.Device { id: "" } }) { mut _v => }
         }
         computers(s, cx, mut v)
         device_rows(s, cx, mut v)
-        quiet(mut v, t, "folders", t.tr("hotkeys.action.browse-folder"), t.tr("hotkeys.action.browse-folder"), .Browse)
-        divider(mut v, t, "end")
-        if s.at is .None && s.meta.has("sidecars") { quiet(mut v, t, "sidecars", t.tr("settings.nav.sidecars"), t.tr("settings.nav.sidecars"), .SideCars) }
+        if s.at is .None && s.meta.has("sidecars") {
+            v.spacer("rest", .Fill, .Fill)
+            divider(mut v, t, "end")
+            source_row(mut v, t, "sidecars", .AppWindow, t.tr("settings.nav.sidecars").to_owned(), false, .SideCars) { mut _v => }
+        }
     }
 }
 
+/// Saves another server, by its address or a pairing link.
+priv fn add_server(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let hint = t.tr("folderSelection.browseMenu.addField")
+    let band = v.style(ui.Style { bg: .Some(t.c.surface_field) })
+    v.row("add", ui.Box { h: .Fixed(t.target(46.0)), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 6.0, top: 0.0, bottom: 0.0 }, style: band }) { mut v =>
+        v.stack("field", ui.Box {}) { mut v =>
+            cn.theme.text_field(mut v, t, "text", hint, hint, s.server_address, cn.theme.FieldLook { bare: true, disabled: s.adding }, { move text => Msg.ServerAddress { text } })
+            v.on_key(.Enter, ui.Mods {}, .AddServer)
+        }
+        cn.theme.icon_button(mut v, t, "submit", t.tr("folderSelection.browseMenu.add"), .Plus, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_H), disabled: s.adding || s.server_address.trim().is_empty() }, .AddServer)
+    }
+    if !s.server_error.is_empty() { v.col("why", ui.Box { pad: ui.Insets.xy(12.0, 4.0) }) { mut v => words(mut v, "text", t, s.server_error, .Small, t.c.error) } }
+    if s.server_untrusted is .Some(_) {
+        v.row("untrusted", ui.Box { pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+            cn.theme.checkbox(mut v, t, "skip-tls", t.tr("folderSelection.browseMenu.skipTls"), s.server_skip_tls, cn.theme.ChoiceLook {}, .ServerSkipTls)
+        }
+    }
+    divider(mut v, t, "under-add")
+}
 /// What the button for a new tab offers on a right click (Rust `new_instance_launcher`).
 fn recent_popup(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.col("recent-tabs", ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 48.0)) }) { mut v =>
         if s.meta.has("temporary-workspaces") { button(mut v, t, "temporary", t.tr("folderSelection.temporary.button"), false, s.opening.is_empty(), .Temporary) }
-        recent_card(s, cx, mut v, ui.Box { h: .Fixed(std.num.clamp<f32>(v.vp().h - 200.0, 200.0, 420.0)) })
+        recent_card(s, cx, [], mut v, ui.Box { h: .Fixed(std.num.clamp<f32>(v.vp().h - 200.0, 200.0, 420.0)) })
     }
 }
 
 /// This computer's recent tabs, or those of the device picked in Browse.
-priv fn tabs_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
-    if s.devices.find_index({ d => d.id == s.device }) is .Some(i) { device_card(s, cx, s.devices[i], mut v, box) } else { recent_card(s, cx, mut v, box) }
+priv fn tabs_card(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>, box: ui.Box) {
+    if s.devices.find_index({ d => d.id == s.device }) is .Some(i) { device_card(s, cx, s.devices[i], mut v, box) } else { recent_card(s, cx, open, mut v, box) }
 }
 
-priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
+priv fn recent_card(s: State, cx: cn.app.Cx, open: [str], mut v: ui.View<Msg>, box: ui.Box) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
     let all = s.listed(cx)
     let shown = all.filter { r => matches(r, s.query) }
     card(mut v, t, "recent", t.tr("newInstanceLauncher.recentTitle"), t.count("newTab.items", shown.len()), box) { mut v =>
         if !all.is_empty() {
-            v.col("search", ui.Box { pad: ui.Insets.xy(12.0, 6.0), gap: 2.0 }) { mut v =>
-                input(mut v, t, "field", "", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, false, .OpenFirst) { move text => .Query { text } }
+            let band = v.style(ui.Style { bg: .Some(c.surface_field) })
+            v.stack("search", ui.Box { h: .Fixed(t.target(46.0)), align: .Center, style: band }) { mut v =>
+                cn.theme.search_field(mut v, t, "field", t.tr("newInstanceLauncher.searchPlaceholder"), s.query, "", cn.theme.SearchLook { size: .Large, band: true }, { move text => Msg.Query { text } })
+                v.on_key(.Enter, ui.Mods {}, .OpenFirst)
                 v.on_key(.Escape, ui.Mods {}, .Query { text: "" })
             }
+            divider(mut v, t, "under-search")
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
             let note = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
@@ -149,16 +189,16 @@ priv fn recent_card(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>, box: ui.Box) {
             } else if shown.is_empty() {
                 v.text("none", t.tr("newInstanceLauncher.noMatch"), note)
             }
-            for r in shown { recent_row(s, cx, r, mut v) }
+            for r in shown { recent_row(s, cx, r, open.any({ p => same_folder(p, r.path) }), mut v) }
         }
     }
 }
 
-priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
+priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, opened: bool, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let c = t.c
-    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0), hover_bg: .Some(c.surface_hover) })
-    let name = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(c.text_primary) })
+    let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), hover_bg: .Some(c.surface_hover) })
+    let name = v.style(ui.Style { font: cn.theme.font(.BodySemibold), color: .Some(c.text_primary) })
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
     let stopped = r.sidecar && s.running(r.path) is .None
     let sub: str = if !r.sidecar { display_path(r.path) } else if !stopped { t.tr("folderSelection.recent.sidecar").to_owned() } else { "${t.tr("folderSelection.recent.sidecar")} · ${t.tr("sidecars.status.stopped")}" }
@@ -167,13 +207,18 @@ priv fn recent_row(s: State, cx: cn.app.Cx, r: Recent, mut v: ui.View<Msg>) {
         v.row("line", ui.Box { align: .Center, gap: 8.0, style: row }) { mut v =>
             if !stopped { v.on_click(if r.sidecar { Msg.OpenSideCar { id: r.path.clone() } } else { Msg.Open { path: r.path.clone(), name: r.name.clone() } }) }
             v.describe_click_label("${r.title()} · $sub")
+            cn.theme.icon(mut v, "icon", if r.sidecar { .AppWindow } else { .Folder }, cn.theme.ICON, c.text_secondary)
             v.col("details", ui.Box { gap: 2.0 }) { mut v =>
                 v.text_box("name", r.title(), .Fill, .Hug, name)
-                v.row("meta", ui.Box { gap: 8.0 }) { mut v =>
-                    v.text_box("path", sub, .Fill, .Hug, muted)
+                v.row("meta", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    if r.sidecar { v.text_box("path", sub, .Fill, .Hug, muted) } else {
+                        v.text("host", "${computer(cx)} ·", muted)
+                        v.text_box("path", sub, .Fill, .Hug, v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_muted) }))
+                    }
                     if !when.is_empty() { v.text("when", when, muted) }
                 }
             }
+            if opened { cn.theme.status_dot(mut v, "open", c.success) }
             let more = v.scope_id().child("more")
             cn.theme.icon_button(mut v, t, "more", t.tr("folderSelection.recent.actions"), .MoreHorizontal, cn.theme.IconButtonLook { side: t.target(cn.theme.CONTROL_SMALL_H) }, .Menu { path: r.path.clone(), at: more, sidecar: r.sidecar })
         }
@@ -191,8 +236,9 @@ pub fn menu(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 pub fn rename(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    v.col("rename", ui.Box { w: .Fixed(std.num.min<f32>(360.0, v.width() - 48.0)), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
-        words(mut v, "title", t, t.tr("folderSelection.recent.rename"), .Small, t.c.text_muted)
+    let w = std.num.min<f32>(360.0, v.width() - 48.0)
+    cn.app.dialog_title(mut v, t, w, t.tr("folderSelection.recent.rename").to_owned(), .CloseDialog)
+    v.col("rename", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
         cn.theme.edit_field(mut v, t, "field", t.tr("folderSelection.recent.rename"), s.renaming, cn.theme.FieldLook {}) { move change => .Name { change } }
         v.on_key(.Enter, ui.Mods {}, .SaveName)
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>

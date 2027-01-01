@@ -78,12 +78,7 @@ fn device_rows(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = t.c
     for d in s.devices {
         let on = s.device == d.id
-        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
-        v.row(d.id, ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
-            v.on_click(.Device { id: d.id.clone() })
-            v.describe_click_label(d.name)
-            words(mut v, "name", t, d.name, .Label, c.text_primary)
-        }
+        source_row(mut v, t, d.id, .Smartphone, d.name.clone(), on, .Device { id: d.id.clone() }) { mut _v => }
     }
 }
 

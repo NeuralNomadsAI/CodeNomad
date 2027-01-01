@@ -62,7 +62,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                 } else {
                     if docked[0] is .Some(width) && w.panels.over != .Some(.Left) {
                         left(a, w, .Fixed(width), mut v)
-                        grip(a, w, .Left, width, mut v)
+                        edge(a, .Left, mut v)
                     }
                     v.col("main", ui.Box.fill()) { mut v =>
                         header(a, w, docked, mut v)
@@ -84,7 +84,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                         }
                     }
                     if docked[1] is .Some(width) && w.panels.over != .Some(.Right) {
-                        grip(a, w, .Right, width, mut v)
+                        edge(a, .Right, mut v)
                         right(a, w, .Fixed(width), mut v)
                     }
                 }
@@ -92,6 +92,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
             direct_dock(a, mut v)
         }
         if !start && !alone && !w.settings {
+            grips(a, w, docked, mut v)
             if w.panels.over is .Some(side) { over(a, w, side, mut v) }
             corners(a, w, mut v)
         }
@@ -265,6 +266,11 @@ priv fn popup(a: App, w: Win, i: u64, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+/// A dialog's title bar, as wide as the body drawn under it.
+pub fn dialog_title<M>(mut v: ui.View<M>, t: cn.theme.Theme, width: f32, title: str, move close: M) {
+    v.col("head", ui.Box { w: .Fixed(width) }) { mut v => cn.theme.window_header(mut v, t, "bar", title, move close, { mut _v => }) }
 }
 
 /// A labelled button of any size, its label centred. Areas use the controls of `cn.theme` as they land.

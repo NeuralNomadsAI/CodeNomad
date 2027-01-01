@@ -3,7 +3,7 @@
 namespace cn.app
 
 /// Below it, one button stands for the four menus.
-const MENUS_W: f32 = 1000.0
+const MENUS_W: f32 = 506.0
 const ALL_MENUS: str = "window.menu.ariaLabel"
 const MENUS: [str; 4] = ["window.menu.file", "window.menu.view", "window.menu.window", "window.menu.help"]
 
@@ -49,7 +49,7 @@ fn menu_bar(a: App, w: Win, wide: f32, mut v: ui.View<Msg>) {
     }
     for name in MENUS {
         let id = v.scope_id().child(name)
-        cn.theme.button(mut v, t, name, t.tr(name).to_owned(), cn.theme.ButtonLook { kind: .Ghost, size: .Small }, .ShellPopup { win, name: name.clone(), at: id })
+        cn.theme.button(mut v, t, name, t.tr(name).to_owned(), cn.theme.ButtonLook { kind: .Ghost, size: .Small, muted: true }, .ShellPopup { win, name: name.clone(), at: id })
     }
 }
 

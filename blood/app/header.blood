@@ -5,11 +5,11 @@ namespace cn.app
 pub const HEADER_LINE: f32 = 54.0
 const TITLE_H: f32 = 18.0
 /// From this width on, the connection is also said in words.
-const WORDS_W: f32 = 600.0
+const WORDS_W: f32 = 410.0
 /// Under these widths one menu stands for the buttons: the conversation's, then the room of the line, without and with a state.
 const FOLD_W: f32 = 480.0
 const FOLD_ROOM: f32 = 380.0
-const FOLD_ROOM_STATE: f32 = 460.0
+const FOLD_ROOM_STATE: f32 = 530.0
 
 fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
@@ -24,7 +24,7 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
             v.spacer("before", .Fill, .Fixed(1.0))
             let state: Option<(str, cn.theme.Tone)> = if p.session is .Some(id) { cn.app.sidebar.state_of(p, id) } else { .None }
             if state is .Some((name, tone)) {
-                cn.theme.chip(mut v, t, "state", t.tr(name), tone)
+                cn.theme.state_chip(mut v, t, "state", t.tr(name), tone, cn.app.sidebar.state_glyph(name))
                 v.spacer("after", .Fill, .Fixed(1.0))
             }
             let look = cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }
@@ -40,15 +40,15 @@ fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
                 }
             }
             let (color, connection) = cn.app.link.state_of(a.cx, a.link_of(p.server))
-            if room >= WORDS_W {
-                cn.theme.label(mut v, "link", t.tr(connection), .Small, t.c.text_muted)
-                // The dot says it to a screen reader.
-                v.decorative()
-            }
             // A saved server's tab shows that server's connection.
             if p.server.is_empty() { draw_area(a, 0, .Link, mut v) } else {
                 cn.theme.status_dot(mut v, "saved-link", color)
                 v.describe_label(t.tr(connection))
+            }
+            if room >= WORDS_W {
+                cn.theme.label(mut v, "link", t.tr(connection), .Small, t.c.text_muted)
+                // The dot says it to a screen reader.
+                v.decorative()
             }
         }
         // The list names the open session; without it, the header does.

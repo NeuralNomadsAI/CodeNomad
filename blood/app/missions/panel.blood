@@ -263,7 +263,8 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     if which != "delete" { return }
     let c = t.c
     let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })
-    v.col("delete", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), max_w: 420.0 }) { mut v =>
+    cn.app.dialog_title(mut v, t, 420.0, t.tr("missions.control.delete").to_owned(), .Cancel)
+    v.col("delete", ui.Box { w: .Fixed(420.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
         let title = if s.rows.find_index({ r => s.removing == .Some(r.id.clone()) }) is .Some(i) { name(s.rows[i].title.clone(), s.rows[i].objective) } else { "" }
         v.text("ask", t.fill("missions.control.deleteConfirm", [("title", title)]), text)
         cn.theme.checkbox(mut v, t, "again", t.tr("missions.control.dontAskAgain"), s.dont_ask, cn.theme.ChoiceLook {}, .DontAsk)

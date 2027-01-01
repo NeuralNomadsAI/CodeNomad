@@ -317,7 +317,7 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
     let cx: view Cx = a.cx
     match area {
         .Link => v.scope("link", { (move m: cn.app.link.Msg) -> Msg => .In { tab: 0, msg: .Link { msg: m } } }) { mut v => cn.app.link.draw(a.own.link, cx, mut v) }
-        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.draw(a.own.launcher, cx, mut v) }
+        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.draw(a.own.launcher, cx, a.open_paths(), mut v) }
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.draw(a.own.settings, cx, mut v) }
         .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.draw(a.own.notifications, cx, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.draw(a.own.direct, cx, mut v) }

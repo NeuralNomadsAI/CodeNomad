@@ -45,6 +45,7 @@ pub fn toggles<M: std.Storable>(mut v: ui.View<M>, cx: cn.app.Cx, key: str, list
             // An empty message key translates to itself.
             let info: view str = t.tr(list[i].info)
             let help: Option<M> = if list[i].help.is_empty() { .None } else { .Some(open(help_url(cx, list[i].help))) }
+            if i > 0 { cn.theme.divider(mut v, t, "${list[i].key}-rule") }
             cn.app.settings.check(mut v, t, list[i].key, t.tr(list[i].title), info, move help, on, known, set(list[i].patch(!on)))
         }
     }

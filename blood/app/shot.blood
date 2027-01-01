@@ -217,7 +217,7 @@ fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
         "tab" => r.send(.ShellPopup { win, name: "tab", at: ui.key("window").child("frame").child("bar").child("tabs").child("tab").index(tab) })
         "filter" => r.click(cn.app.testing.at(.Sidebar).child("head").child("filter"))
         "sessions" => r.send(.TogglePanel { win, side: .Left })
-        "actions" => r.click(ui.key("window").child("frame").child("bar").child("more"))
+        "actions" => r.click(ui.key("window").child("frame").child("bar").child("tools").child("more"))
         "tabs" => r.click(ui.key("window").child("frame").child("bar").child("picker-place").child("picker"))
         _ => r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_1").child("row").child("row").child("actions").child("more"))
     }

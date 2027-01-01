@@ -117,46 +117,44 @@ priv fn find(s: State, id: str) -> Option<Profile> {
 
 priv fn copy_all(list: [Profile]) -> Vec<Profile> { [p.duplicate() for p in list] }
 
+/// What typing `value` asks for: the job that adds the server, or why there is none. The start screen has the same
+/// field.
+pub fn add_job(value: str, secrets: bool, skip_tls: bool) -> Result<Job, ServerError> {
+    if carries_credentials(value) { return .Err(.Credentials) }
+    let link = classify_link(value)
+    if link is .None { return .Err(if looks_like_pairing_link(value) { .PairingLinkInvalid } else { .Invalid }) }
+    let .Some(link) = move link else { return .Err(.Invalid) }
+    if link is .Pairing { .. } && !secrets { return .Err(.SecretEntryForbidden) }
+    .Ok(match move link {
+        .Address { base_url } => .Add { base_url, entry: .None, tls_pin: .None, skip_tls }
+        .Pairing { base_url, entry, tls_pin } => .Add { base_url, entry: .Some(entry), tls_pin, skip_tls: false }
+    })
+}
+
 /// The inline field: an address, or a pairing link.
 priv fn add(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     let value: str = s.add_input.trim()
     if s.busy || value.is_empty() { return }
     s.add_error = .None
     s.add_error_server = ""
-    if carries_credentials(value) {
-        s.add_input = ""
-        s.add_error = .Some(ServerError.Credentials.key())
-        return
-    }
-    let link = classify_link(value)
-    if link is .None {
-        let e: ServerError = if looks_like_pairing_link(value) { .PairingLinkInvalid } else { .Invalid }
-        s.add_error = .Some(e.key())
-        return
-    }
-    let .Some(link) = move link else { return }
-    if link is .Pairing { .. } && !s.secrets {
-        s.add_input = ""
-        s.add_error = .Some(ServerError.SecretEntryForbidden.key())
-        return
-    }
-    if !s.loaded {
-        s.add_error = .Some(ServerError.Save.key())
-        return
-    }
-    s.busy = true
-    match move link {
-        .Address { base_url } => {
-            let skip_tls = s.tls_failed_for == .Some(base_url.clone()) && s.add_skip_tls
-            fx.run(.Add { base_url, entry: .None, tls_pin: .None, skip_tls })
+    let skip_tls = s.tls_failed_for is .Some(failed) && classify_link(value) is .Some(.Address { base_url }) && base_url == failed && s.add_skip_tls
+    match move add_job(value, s.secrets, skip_tls) {
+        .Err(e) => {
+            // A secret does not stay on screen.
+            if e == .Credentials || e == .SecretEntryForbidden { s.add_input = "" }
+            s.add_error = .Some(e.key())
         }
-        .Pairing { base_url, entry, tls_pin } => {
-            s.add_input = ""
-            fx.run(.Add { base_url, entry: .Some(entry), tls_pin, skip_tls: false })
+        .Ok(job) => {
+            if !s.loaded {
+                s.add_error = .Some(ServerError.Save.key())
+                return
+            }
+            s.busy = true
+            if job is .Add { entry: .Some(_), .. } { s.add_input = "" }
+            fx.run(move job)
         }
     }
 }
-
 priv fn refuse(mut s: State, e: ServerError) {
     if s.editor is .Some(_) {
         let .Some(ed) = std.mem.replace(mut s.editor, .None) else { return }
@@ -438,8 +436,9 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
     let .Some(ed) = s.editor else { return }
     let t: view cn.theme.Theme = cx.theme
     let free = !s.busy
-    v.col("editor", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 420.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        cn.app.settings.heading(mut v, t, "title", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }))
+    let w = cn.theme.dialog_width(mut v, 420.0)
+    cn.app.dialog_title(mut v, t, w, t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }).to_owned(), .Cancel)
+    v.col("editor", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         cn.app.settings.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
         cn.app.settings.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
         cn.app.settings.note(mut v, t, "url-hint", t.tr("folderSelection.servers.dialog.urlHint"))
@@ -496,7 +495,8 @@ priv fn now_iso() -> str needs { std.sys.Clock } {
     std.time.format_rfc3339(std.sys.Clock.wall())
 }
 
-priv fn run_add(b: cn.client.Backend, move base_url: str, move entry: Option<str>, move tls_pin: Option<str>, skip_tls: bool) -> Done needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
+/// Checks the server answers, then saves it in the list.
+pub fn run_add(b: cn.client.Backend, move base_url: str, move entry: Option<str>, move tls_pin: Option<str>, skip_tls: bool) -> Done needs { cn.client.Api, std.sys.Clock, std.sys.Random } {
     let paired = entry is .Some(_)
     let server = if paired { link_default_name(base_url) } else { "" }
     let normalized = base_url.clone()

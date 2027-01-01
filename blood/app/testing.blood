@@ -147,7 +147,7 @@ pub fn at(area: cn.app.Area) -> ui.Id {
         .Missions => body.child("right").child("missions")
         .Status => body.child("right").child("status")
         .Panels => body.child("right").child("panels")
-        .Notifications => ui.key("window").child("frame").child("bar").child("notifications")
+        .Notifications => ui.key("window").child("frame").child("bar").child("tools").child("notifications")
         .Settings => ui.key("window").child("frame").child("settings")
         _ => body
     }

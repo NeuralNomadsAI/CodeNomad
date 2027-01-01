@@ -197,12 +197,7 @@ fn computers(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     for p in s.servers {
         let on = s.at is .Some(at) && at.profile.id == p.id
         let name = s.server_name(p.id)
-        let row = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), bg: if on { .Some(c.session_active) } else { .None }, hover_bg: .Some(c.surface_hover) })
-        v.row(p.id, ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 8.0, style: row }) { mut v =>
-            v.on_click(if on { Msg.Browse } else { Msg.Computer { id: p.id.clone() } })
-            v.describe_click_label(name)
-            words(mut v, "name", t, name, .Label, c.text_primary)
-        }
+        source_row(mut v, t, p.id, .Server, name, on, if on { Msg.Browse } else { Msg.Computer { id: p.id.clone() } }) { mut _v => }
     }
     admission(s, cx, mut v)
 }

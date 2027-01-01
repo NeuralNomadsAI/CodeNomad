@@ -10,7 +10,7 @@ const RIGHT_SHARE: f32 = 0.35
 /// A window opens this wide.
 pub const WINDOW_W: f32 = 1280.0
 /// The line that resizes a panel.
-const GRIP: f32 = 5.0
+const GRIP: f32 = 1.0
 
 @derive(Copy, Eq, Show)
 pub enum Side { Left, Right }
@@ -127,12 +127,31 @@ pub fn decode_widths(bytes: [u8]) -> [Option<f32>; 2] {
 fn App.keep_widths(mut a: App, w: u64) { if a.wins[w].panels.split.from is .None { a.widths = a.wins[w].panels.chosen } }
 
 /// The line between a panel and the conversation.
-fn grip(a: App, w: Win, side: Side, width: f32, mut v: ui.View<Msg>) {
+fn edge(a: App, side: Side, mut v: ui.View<Msg>) {
+    v.rect(if side == .Left { "left-edge" } else { "right-edge" }, ui.Box { w: .Fixed(GRIP), h: .Fill, style: v.style(ui.Style { bg: .Some(a.cx.theme.c.border_base) }) })
+}
+
+/// Over each of those lines, a handle wider than it: five points that can be caught, one that is seen.
+fn grips(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
+    let through = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, right: 0.0, top: bar_h(a.cx.theme) + 1.0, bottom: 0.0 } })
+    v.row("grips", ui.Box { h: .Fill, style: through }) { mut v =>
+        if docked[0] is .Some(width) && w.panels.over != .Some(.Left) {
+            v.spacer("before", .Fixed(width - 2.0), .Fill)
+            grip(a, w, .Left, width, mut v)
+        }
+        v.spacer("between", .Fill, .Fill)
+        if docked[1] is .Some(width) && w.panels.over != .Some(.Right) {
+            grip(a, w, .Right, width, mut v)
+            v.spacer("after", .Fixed(width - 2.0), .Fill)
+        }
+    }
+}
+
+priv fn grip(a: App, w: Win, side: Side, width: f32, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let i = side.at()
     let win = w.id
-    let ground = v.style(ui.Style { bg: .Some(a.cx.theme.c.surface_canvas) })
-    v.row(if i == 0 { "left-edge" } else { "right-edge" }, ui.Box { w: .Fixed(GRIP), h: .Fill, style: ground }) { mut v =>
+    v.row(if i == 0 { "left" } else { "right" }, ui.Box { w: .Hug, h: .Fill }) { mut v =>
         v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(.ResetPanel { win, side }) } else { .Pass } }
         cn.theme.splitter(mut v, t, "grip", t.tr(side.name()), width, PANEL_MIN[i], w.panels.most(i), true, i == 1, w.panels.split, { e => Msg.Split { win, side, e } })
     }

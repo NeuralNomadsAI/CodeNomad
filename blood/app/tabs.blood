@@ -7,9 +7,13 @@ const UPRIGHT_W: f32 = 900.0
 /// Below it, one menu stands for the application's buttons.
 const MENU_W: f32 = 640.0
 const BAR_PAD: f32 = 8.0
+const TAB_TOP: f32 = 3.0
 
-/// The height of the title bar.
-fn bar_h(t: cn.theme.Theme) -> f32 { cn.theme.tab_bar_h(t) }
+/// The height of the tabs' bar: the tabs stand on its bottom edge.
+fn tabs_h(t: cn.theme.Theme) -> f32 { cn.theme.tab_bar_h(t) + TAB_TOP }
+
+/// The height of the title bars.
+fn bar_h(t: cn.theme.Theme) -> f32 { tabs_h(t) + if cn.app.platform.desktop.own_caption() { cn.theme.CHROME_H } else { 0.0 } }
 
 /// The tab strip of a window.
 fn strip_id() -> ui.Id { ui.key("window").child("frame").child("bar").child("tabs") }
@@ -20,6 +24,9 @@ pub fn App.tabs_in(a: App, win: u64) -> Vec<u64> {
     for t in a.tabs { if t.project.win == win { out.push(t.project.tab) } }
     out
 }
+
+/// The folders of this server's that have a tab.
+fn App.open_paths(a: App) -> Vec<str> { [t.project.path.clone() for t in a.tabs if t.project.server.is_empty() && !t.project.path.is_empty()] }
 
 /// Puts a tab before the `to`th of the others of its window.
 fn App.move_tab(mut a: App, tab: u64, to: u64) {
@@ -86,6 +93,8 @@ fn App.strip(mut a: App, win: u64, e: cn.theme.TabEvent, mut cmds: ui.Cmds<Msg>)
     match e {
         .Pick { at, .. } if at < tabs.len() => cmds.send(.SelectTab { win, tab: tabs[at] })
         .Close { at } if at < tabs.len() => cmds.send(.CloseTab { tab: tabs[at] })
+        // The start screen's tab: closing it goes back to the last project's.
+        .Close { at } if at == tabs.len() && !tabs.is_empty() => cmds.send(.SelectTab { win, tab: tabs[tabs.len() - 1] })
         .New => cmds.send(.SelectTab { win, tab: 0 })
         .NewMenu => cmds.send(.In { tab: win, msg: .Launcher { msg: .Recent { at: strip_id().child("add") } } })
         .Move { from, to } if from < tabs.len() => a.move_tab(tabs[from], to)
@@ -96,28 +105,35 @@ fn App.strip(mut a: App, win: u64, e: cn.theme.TabEvent, mut cmds: ui.Cmds<Msg>)
     }
 }
 
+/// The menu bar where the application draws its caption, then the tabs and the application's buttons.
 fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme
     let c = t.c
     let win = w.id
     let wide = v.width()
-    let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(BAR_PAD, 0.0) })
-    v.row("bar", ui.Box { h: .Fixed(bar_h(t)), align: .Center, gap: 4.0, style: bar }) { mut v =>
+    caption(a, win, mut v) { mut v =>
+        cn.theme.logo(mut v, t, "logo", "CodeNomad", 16.0)
+        v.spacer("after-logo", .Fixed(cn.theme.SPACE_SM), .Fixed(1.0))
+        menu_bar(a, w, wide, mut v)
+        v.spacer("gap", .Fill, .Fill)
+    }
+    let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets { left: BAR_PAD, right: 0.0, top: TAB_TOP, bottom: 0.0 } })
+    v.row("bar", ui.Box { h: .Fixed(tabs_h(t)), align: .End, gap: 4.0, style: bar }) { mut v =>
         let add = a.cx.with_keys(t.tr("instanceTabs.new.title").to_owned(), "new-instance")
         let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
+        let tools = tabs_h(t) - TAB_TOP - 4.0
         let vp = v.vp()
-        menu_bar(a, w, wide, mut v)
         if wide < NARROW_W || (t.touch && vp.h > vp.w && wide <= UPRIGHT_W) {
             if a.tabs.any({ tab => tab.project.win == win }) { picker(a, w, mut v) }
             let at = v.scope_id().child("add")
-            v.col("add", ui.Box { w: .Hug, h: .Fill, justify: .Center }) { mut v =>
+            v.col("add", ui.Box { w: .Hug, h: .Fixed(tools), justify: .Center }) { mut v =>
                 // As on the strip: the recent tabs.
                 let recent = Msg.In { tab: win, msg: .Launcher { msg: .Recent { at } } }
                 v.on_right_click(recent.clone())
                 v.on_key(.Down, ui.Mods { opt: true }, recent)
                 cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
             }
-            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.spacer("fill", .Fill, .Fixed(1.0))
         } else {
             let tabs: Vec<cn.theme.Tab> = []
             let chosen: Option<u64> = .None
@@ -130,48 +146,66 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
                     close: if on { a.cx.with_keys(t.tr("instanceTab.actions.close.ariaLabel").to_owned(), "close-instance") } else { "" }
                 })
             }
+            // The start screen has a tab of its own, after the projects'.
+            if w.tab == 0 {
+                chosen = .Some(tabs.len())
+                tabs.push(cn.theme.Tab { title: t.tr("newTab.title").to_owned(), closable: !tabs.is_empty() })
+            }
             let rename: Vec<(ui.KeyIn, ui.Mods)> = []
             for k in a.cx.chords("instance-rename") { rename.push((k.key, k.mods)) }
             cn.theme.tab_strip(mut v, t, "tabs", tabs, chosen, cn.theme.TabsLook { add, rename, out: true }, w.strip, { e => Msg.Strip { win, e } })
         }
-        // The header of a conversation shows it.
-        if w.tab == 0 { draw_area(a, 0, .Link, mut v) }
-        if wide < MENU_W {
-            more(a, win, mut v)
-        } else {
-            let settings = t.tr("settings.title").to_owned()
-            cn.theme.icon_button(mut v, t, "settings", "$settings (${PREFERENCES.text()})", .Settings, look, .TogglePreferences { win })
-            draw_area(a, 0, .Notifications, mut v)
-            v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
-            if a.cx.link == .Online { cn.theme.icon_button(mut v, t, "remote", t.tr("instanceTabs.remote.title"), .MonitorUp, look, .Remote { win }) }
+        v.row("tools", ui.Box { w: .Hug, h: .Fixed(tools), align: .Center, gap: 4.0 }) { mut v =>
+            // The header of a conversation shows it; here only trouble is worth a mark.
+            if w.tab == 0 && a.cx.link != .Online { draw_area(a, 0, .Link, mut v) }
+            v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(c.border_base) }) })
+            v.spacer("after", .Fixed(0.0), .Fixed(1.0))
+            if wide < MENU_W {
+                more(a, win, mut v)
+            } else {
+                let settings = t.tr("settings.title").to_owned()
+                cn.theme.icon_button(mut v, t, "settings", "$settings (${PREFERENCES.text()})", .Settings, look, .TogglePreferences { win })
+                draw_area(a, 0, .Notifications, mut v)
+                v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
+                if a.cx.link == .Online { cn.theme.icon_button(mut v, t, "remote", t.tr("instanceTabs.remote.title"), .MonitorUp, look, .Remote { win }) }
+            }
         }
-        caption_buttons(a, win, mut v)
     }
     line(a, "under", mut v)
 }
 
 /// The bar of a window without tabs: its title, then the caption buttons.
 fn plain_bar(a: App, win: u64, title: str, mut v: ui.View<Msg>) {
-    if !cn.app.platform.desktop.own_caption() { return }
     let c = a.cx.theme.c
-    let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(BAR_PAD, 0.0) })
-    v.row("bar", ui.Box { h: .Fixed(bar_h(a.cx.theme)), align: .Center, gap: 4.0, style: bar }) { mut v =>
-        v.row("gap", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => cn.theme.cut_label(mut v, "title", title, .BodyMedium, c.text_primary) }
-        caption_buttons(a, win, mut v)
+    caption(a, win, mut v) { mut v =>
+        v.row("gap", ui.Box { h: .Fill, align: .Center }) { mut v => cn.theme.cut_label(mut v, "title", title, .Small, c.text_primary) }
     }
-    line(a, "under", mut v)
 }
 
-/// Minimize, maximize and close, where the application draws its own caption.
-priv fn caption_buttons(a: App, win: u64, mut v: ui.View<Msg>) {
+/// The caption the application draws: what `start` shows, its part named "gap" moving the window, then
+/// minimize, maximize and close.
+priv fn caption(a: App, win: u64, mut v: ui.View<Msg>, start: |mut ui.View<Msg>| -> ()) {
     if !cn.app.platform.desktop.own_caption() { return }
     let t: view cn.theme.Theme = a.cx.theme
-    let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
-    cn.theme.icon_button(mut v, t, "minimize", t.tr("window.controls.minimize").to_owned(), .Minus, look, .Caption { win, ask: .Minimize })
-    cn.theme.icon_button(mut v, t, "maximize", t.tr("window.controls.maximize").to_owned(), if a.maximized.contains(win) { .Copy } else { .Square }, look, .Caption { win, ask: .Maximize })
-    cn.theme.icon_button(mut v, t, "close", t.tr("window.controls.close").to_owned(), .XMark, look, .Caption { win, ask: .Close })
+    let st = v.style(ui.Style { bg: .Some(t.c.surface_canvas), pad: ui.Insets { left: cn.theme.SPACE_MD, right: 0.0, top: 0.0, bottom: 0.0 } })
+    v.row("caption", ui.Box { h: .Fixed(cn.theme.CHROME_H), align: .Center, style: st }) { mut v =>
+        start(mut v)
+        caption_button(t, mut v, "minimize", t.tr("window.controls.minimize").to_owned(), .Minus, .Caption { win, ask: .Minimize })
+        caption_button(t, mut v, "maximize", t.tr("window.controls.maximize").to_owned(), if a.maximized.contains(win) { .Copy } else { .Square }, .Caption { win, ask: .Maximize })
+        caption_button(t, mut v, "close", t.tr("window.controls.close").to_owned(), .XMark, .Caption { win, ask: .Close })
+    }
 }
 
+priv fn caption_button(t: cn.theme.Theme, mut v: ui.View<Msg>, key: str, name: str, glyph: cn.theme.Icon, move msg: Msg) {
+    let st = v.style(ui.Style { hover_bg: .Some(if key == "close" { t.c.error } else { t.c.surface_hover_overlay }) })
+    v.row(key, ui.Box { w: .Fixed(46.0), h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(name)
+        cn.theme.tip(mut v, t, name)
+        cn.theme.icon(mut v, "icon", glyph, 12.0, t.c.text_secondary)
+        v.decorative()
+    }
+}
 /// The button that stands for the application's, and how many notices and messages wait unread.
 priv fn more(a: App, win: u64, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = a.cx.theme

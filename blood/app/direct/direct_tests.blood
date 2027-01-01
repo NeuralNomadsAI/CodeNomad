@@ -273,6 +273,6 @@ test "the title bar opens Direct and shows what is unread" {
     send(mut r, .Close)
     r.window = 0
     r.input(.Resize { width: 1280.0, height: 800.0 })
-    let button = ui.key("window").child("frame").child("bar").child("direct").child("unread")
+    let button = ui.key("window").child("frame").child("bar").child("tools").child("direct").child("unread")
     assert r.shows(button)
 }
