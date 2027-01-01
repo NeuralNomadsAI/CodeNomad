@@ -1,4 +1,4 @@
-/// `cn.app.chat.tools.gallery OUT.png [PAGE] [light]`: draws every kind of card to a picture, without a window.
+/// `cn.app.chat.tools.gallery OUT.png [PAGE] [light] [WIDTH]`: draws every kind of card to a picture, without a window.
 namespace cn.app.chat.tools.gallery
 
 struct Sample { s: cn.app.chat.tools.State, cx: cn.app.Cx, p: cn.app.Project, left: Vec<cn.client.content.Tool>, right: Vec<cn.client.content.Tool> }
@@ -8,13 +8,16 @@ pub fn main() -> u8 {
         let out = std.sys.Env.arg(0) ?? "cards.png"
         let page = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 0
         let dark = (std.sys.Env.arg(2) ?? "") != "light"
-        let (w, h): (f32, f32) = (1280.0, 1700.0)
+        // A narrow width draws one column, as a phone does.
+        let w = (std.num.parse_u64(std.sys.Env.arg(3) ?? "") ?? 1280).to_f32()
+        let narrow = w < 700.0
+        let h: f32 = if narrow { 3200.0 } else { 1700.0 }
         let sh = ui.Window.open(w, h, "cards", if dark { .Dark } else { .Light }, .Headless { scale: .Scale1x })
         defer sh.close()
         if !sh.is_open() { return 2 }
         cn.app.rich.load(mut sh)
         let all = samples(page)
-        let half = (all.len() + 1) / 2
+        let half = if narrow { all.len() } else { (all.len() + 1) / 2 }
         let prefs = std.json.Value.parse(r#"{"toolCallExpansionDefaults":{"preset":"everything"}}"#) ?? .Null
         let app = Sample {
             s: cn.app.chat.tools.State {}
@@ -42,7 +45,7 @@ pub fn main() -> u8 {
         app.s.read("ses_child", .Some(cn.app.chat.tools.Steps { steps: [read, grep, shell] }))
         for tool in move all { if app.left.len() < half { app.left.push(tool) } else { app.right.push(tool) } }
         // A column's width, inside a card.
-        let inner = (w - 28.0) / 2.0 - 26.0
+        let inner = if narrow { w - 16.0 - 26.0 } else { (w - 28.0) / 2.0 - 26.0 }
         let host = sh.host_text().handle
         for i in 0..app.left.len() { let _ = app.s.fit(prefs, "m1", app.left[i], cn.app.chat.tools.Delivery {}, 0, host, inner, h) }
         for i in 0..app.right.len() { let _ = app.s.fit(prefs, "m1", app.right[i], cn.app.chat.tools.Delivery {}, 0, host, inner, h) }
@@ -122,6 +125,21 @@ fn samples(page: u64) -> Vec<cn.client.content.Tool> {
         let lost = tool("browser_screenshot", "completed", "{}")
         lost.pictures = [cn.client.content.Picture { mime: "image/png", source: .Unavailable }]
         out.push(lost)
+    } else if page == 3 {
+        for (name, input) in [("read", r#"{"filePath":"/repo/demo/src/gone.rs"}"#), ("edit", r#"{"filePath":"/repo/demo/src/lib.rs"}"#), ("apply_patch", "{}"), ("execute", r#"{"code":"await tools.missing()"}"#), ("todowrite", "{}")] {
+            let failed = tool(name, "error", input)
+            failed.error = "The file /repo/demo/src/gone.rs was not found, or a program outside this application changed it meanwhile."
+            out.push(failed)
+        }
+        let task = tool("task", "error", r#"{"description":"Audit the list","subagent_type":"explore","prompt":"Find every place that lists sessions."}"#)
+        task.error = "The subagent was interrupted."
+        out.push(task)
+        let done = tool("task", "completed", r#"{"description":"Name the ports","subagent_type":"general","prompt":"Which ports are used?"}"#)
+        done.output = "The server listens on **9898**; the interface's development server on `3000`."
+        out.push(done)
+        out.push(tool("question", "running", r#"{"questions":[{"question":"Which port should the server use?","options":[{"label":"9898"}]}]}"#))
+        out.push(tool("websearch", "running", r#"{"query":"blood language"}"#))
+        out.push(tool("edit", "running", r#"{"filePath":"/repo/demo/src/lib.rs","oldString":"let old = 1;","newString":"let next = 2;"}"#))
     } else {
         let patch = tool("apply_patch", "completed", "{}")
         patch.metadata = json(r#"{"files":[{"relativePath":"src/a.rs","type":"update","diff":"@@ -1 +1 @@\n-old\n+new"},{"relativePath":"src/b.rs","type":"add","diff":"@@ -0,0 +1 @@\n+created"}]}"#)

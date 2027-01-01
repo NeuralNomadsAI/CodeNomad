@@ -61,6 +61,8 @@ pub enum Reply {
     Later { msg: Msg }
     Media { msg: cn.app.chat.media.Msg }
     Delete { key: str, calls: Vec<(str, str)> }
+    /// A link in a card's text was pressed.
+    Follow { href: str }
 }
 
 /// Whether a card or a group offers to delete its calls.
@@ -85,7 +87,7 @@ pub fn update(mut s: State, p: cn.app.Project, move msg: Msg) -> Reply {
             let dragged = s.panes[i].doc.dragging
             match s.panes[i].doc.input(ev) {
                 .Copy { text } => return .Act { act: .CopyText { text } }
-                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") { return .Act { act: .OpenUrl { url: href } } }
+                .Open { href, .. } => return .Follow { href }
                 _ => ()
             }
             if !dragged && s.panes[i].doc.dragging { return .Later { msg: .Drag { key } } }

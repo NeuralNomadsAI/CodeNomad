@@ -23,11 +23,6 @@ pub fn target(href: str, project: str) -> Option<Target> {
     .Some(.File { path: inside(path, project)?, line })
 }
 
-/// What the link asks of the application. The Files panel takes its paths once it has landed.
-pub fn open(href: str, p: cn.app.Project) -> Option<cn.app.Act> {
-    if target(href, p.path)? is .Web { url } { .Some(.OpenUrl { url }) } else { .None }
-}
-
 fn hex(b: u8) -> Option<u8> {
     if b >= '0' && b <= '9' { .Some(b - '0') }
     else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) }

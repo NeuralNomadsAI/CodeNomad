@@ -85,6 +85,8 @@ pub enum Msg {
     Address { text: str }
     Password { text: str }
     Connect
+    /// The sign-in of the connection in use expired.
+    SignedOut
     SignedIn { up: cn.app.link.Msg }
     SignInFailed { error: cn.client.Error }
 }
@@ -275,7 +277,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
                 fx.run(.SignIn { address, password: s.password.clone() })
             }
         }
+        .SignedOut => fx.act(.Popup { name: "signin", place: .Dialog })
         .SignedIn { up } => {
+            fx.act(.Dismiss { name: "signin" })
             s.signing = false
             s.password = ""
             fx.act(.Tell { msg: .Link { msg: up } })
@@ -364,6 +368,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
         "menu" => menu(s, cx, mut v)
         "rename" => rename(s, cx, mut v)
         "disconnected" => disconnected(s, cx, mut v)
+        "signin" => v.col("signin", ui.Box { w: .Fixed(420.0) }) { mut v => connect_card(s, cx, mut v) }
         _ => ()
     }
 }

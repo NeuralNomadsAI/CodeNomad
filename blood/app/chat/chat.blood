@@ -162,6 +162,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 .Later { msg } => fx.after(DRAG_MS, .Tool { msg })
                 .Media { msg } => media(mut s, cx, p, move msg, mut fx)
                 .Delete { key, calls } => delete(mut s, cx, t, key, calls, mut fx)
+                .Follow { href } => follow(href, p, mut fx)
             }
         }
         .Deleted { session, key, ok } => if session == t.session {

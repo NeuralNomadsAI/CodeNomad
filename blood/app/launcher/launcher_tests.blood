@@ -135,6 +135,18 @@ test "a password signs in here; without one the connection opens the server" {
     assert r.app.work.any { w => w.job is .Launcher { job: .SignIn { .. } } }
 }
 
+test "an expired sign-in asks for the password over any screen, until it is given" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let backend = cn.client.Backend { conn: 1, base: "http://127.0.0.1:4000/", client_id: "test" }
+    let up = cn.app.link.Msg.Up { backend, projects: [cn.app.link.Found { workspace: "w", name: "demo", path: "/demo" }], prefs: .Null }
+    r.tell(0, .Link { msg: up.clone() })
+    let tabs = r.app.tabs.len()
+    r.tell(0, .Link { msg: .Down { why: "unauthorized" } })
+    assert r.app.wins[0].popups.any { p => p.name == "signin" }
+    r.tell(0, .Launcher { msg: .SignedIn { up } })
+    assert r.app.wins[0].popups.is_empty() && r.app.tabs.len() == tabs
+}
+
 test "the arrows walk the folders and Enter opens the focused one" {
     let r = started()
     r.tell(0, .Launcher { msg: .Browse })

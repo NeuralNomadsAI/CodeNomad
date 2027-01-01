@@ -78,7 +78,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.waiting = false
             s.backend = .None
             fx.leave("events")
-            fx.act(.SetLink { link: .Failed { why }, backend: .None })
+            // The connection card is only on the home screen: an expired sign-in brings it here.
+            if why == "unauthorized" { fx.act(.Tell { msg: .Launcher { msg: .SignedOut } }) }
+            fx.act(.SetLink { link: .Failed { why: if why == "unauthorized" { "" } else { why } }, backend: .None })
             fx.after(RETRY_MS, .Retry)
         }
         // The tabs and what they hold stay; their folders are opened there again.
