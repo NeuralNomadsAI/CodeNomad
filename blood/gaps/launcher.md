@@ -1,7 +1,9 @@
 # launcher
 
-- Saved servers (list, add, open through the relay) are not on the start screen: no relay in `cn.client` yet.
-- Pairing links, QR scanning and device approval: no exchange or TLS pin in `cn.client`. Only an address and a password connect.
+- Saved servers are not on the start screen. `cn.client.settings.servers` has the list and the relay, but a tab of one
+  belongs to another server than the one `link` listens to: the frame needs an event stream per server.
+- Pairing by QR code and device approval are not ported; a pasted link is. Pairing has not been tried against a real
+  server.
 - SideCars, the `+` popover and recent tabs of other devices are not ported.
 - Temporary projects: the tab strip has no close, so their keep/discard dialog has nowhere to go; creating one is left out.
 - Closing a tab does not release its workspace record (the frame's `CloseTab`).

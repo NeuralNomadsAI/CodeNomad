@@ -31,3 +31,19 @@ test "a refused password waits for one, and an attempt a sign-in overtook change
     // Online once the events arrive.
     assert r.app.cx.link == .Connecting
 }
+
+test "a pairing is found again at the next launch, and a link that can't pair is not retried" {
+    provide { std.sys.MemFs } {
+        let dir: str = if std.os.target() is .Windows { "C:\\profile" } else { "/profile" }
+        let .Ok(store) = try cn.app.platform.storage.Store.open(dir) else { assert false; return }
+        let pin = cn.client.ServerPin { leaf: "ab12", key: .Some("cd34") }
+        cn.app.link.keep_pairing(store, cn.app.link.Saved { origin: "https://studio:9898", credential: "device_1", pin: .Some(pin) })
+        let found = cn.app.link.saved_pairing(store)
+        assert found is .Some(s) && s.origin == "https://studio:9898" && s.credential == "device_1" && s.pin is .Some(p) && p.leaf == "ab12" && p.key == .Some("cd34")
+    }
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.tell(0, .Link { msg: .Connect { address: "https://studio:9898/remote-pair#used" } })
+    r.app.work.clear()
+    r.tell(0, .Link { msg: .Unusable { attempt: r.app.own.link.attempt, key: "remoteBrowse.pairingExpired" } })
+    assert r.app.cx.link is .Failed { .. } && r.app.work.is_empty()
+}

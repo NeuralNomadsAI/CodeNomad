@@ -20,12 +20,16 @@ pub enum Msg {
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
     Down { why: str }
     Refused { attempt: u64, error: cn.client.Error }
+    /// What was typed can't connect, and trying again would not change it.
+    Unusable { attempt: u64, key: str }
+    /// The server is at `address` now.
+    Moved { address: str }
     /// The server's events arrive, or stopped arriving.
     Stream { up: bool }
     Heard { event: cn.app.Event }
 }
 
-pub enum Job { Open { address: str, attempt: u64 }, Listen { backend: cn.client.Backend } }
+pub enum Job { Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }, Listen { backend: cn.client.Backend } }
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
@@ -33,10 +37,18 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.address = address
             fx.act(.Tell { msg: .Launcher { msg: .Address { text: s.address.clone() } } })
             if !s.address.is_empty() { fx.act(.SetLink { link: .Connecting, backend: .None }) }
-            open(mut s, mut fx)
+            open(mut s, cx, mut fx)
         }
         // The last failure stays on screen until the answer.
-        .Retry => if !s.waiting && cx.link != .Online { open(mut s, mut fx) }
+        .Retry => if !s.waiting && cx.link != .Online { open(mut s, cx, mut fx) }
+        .Moved { address } => {
+            s.address = address
+            fx.act(.Tell { msg: .Launcher { msg: .Address { text: s.address.clone() } } })
+        }
+        .Unusable { attempt, key } => if attempt == s.attempt {
+            s.waiting = false
+            fx.act(.SetLink { link: .Failed { why: cx.theme.tr(key).to_owned() }, backend: .None })
+        }
         .Up { backend, projects, prefs } => {
             s.attempt += 1
             s.waiting = false
@@ -77,11 +89,11 @@ pub fn why(t: cn.theme.Theme, e: cn.client.Error) -> str {
     }
 }
 
-priv fn open(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn open(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
     if s.address.is_empty() { return }
     s.attempt += 1
     s.waiting = true
-    fx.run(.Open { address: s.address.clone(), attempt: s.attempt })
+    fx.run(.Open { address: s.address.clone(), attempt: s.attempt, store: cx.store.clone() })
 }
 
 pub fn event(mut _s: State, _cx: cn.app.Cx, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
@@ -102,9 +114,9 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs } {
     match move job {
-        .Open { address, attempt } => tell(try { read(cn.client.Api.open(address)?)? } catch { error => .Refused { attempt, error } })
+        .Open { address, attempt, store } => reach(address, attempt, store, tell)
         .Listen { backend } => listen(backend, live, tell)
     }
 }

@@ -1,0 +1,84 @@
+/// A server this device is paired with: pairing from a link, and coming back at the next launch.
+namespace cn.app.link
+
+/// Rune's file and format, private to this account.
+const PAIRED_FILE: str = "paired-device.json"
+const PAIRED_LIMIT: u64 = 4096
+
+@derive(Eq)
+pub struct Saved {
+    pub origin: str
+    pub credential: str
+    pub pin: Option<cn.client.ServerPin> = .None
+}
+
+pub fn saved_pairing(store: cn.app.platform.storage.Store) -> Option<Saved> needs { std.sys.Fs } {
+    let read = try store.load(PAIRED_FILE, PAIRED_LIMIT)
+    let .Ok(found) = move read else { return .None }
+    let .Some(bytes) = move found else { return .None }
+    let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { return .None }
+    if cn.client.value.int(v, "version") != .Some(1) { return .None }
+    let .Some(origin) = cn.client.str_at(v, "origin") else { return .None }
+    let .Some(credential) = cn.client.str_at(v, "credential") else { return .None }
+    if !origin.starts_with("https://") || !cn.client.pairing.valid_credential(credential) { return .None }
+    let key: Option<str> = if cn.client.str_at(v, "tlsKey") is .Some(k) { .Some(k.to_owned()) } else { .None }
+    let pin: Option<cn.client.ServerPin> = if cn.client.str_at(v, "tlsPin") is .Some(leaf) {
+        .Some(cn.client.ServerPin { leaf: leaf.to_owned(), key })
+    } else { .None }
+    .Some(Saved { origin: origin.to_owned(), credential: credential.to_owned(), pin })
+}
+
+/// Without a profile, or when it can't be written, the next launch asks to pair again.
+pub fn keep_pairing(store: cn.app.platform.storage.Store, saved: Saved) needs { std.sys.Fs } {
+    let out = std.json.object()
+    out.push("version", cn.client.value.number(1))
+    out.push("origin", cn.client.value.string(saved.origin))
+    out.push("credential", cn.client.value.string(saved.credential))
+    if saved.pin is .Some(p) {
+        out.push("tlsPin", cn.client.value.string(p.leaf))
+        if p.key is .Some(key) { out.push("tlsKey", cn.client.value.string(key)) }
+    }
+    let text = out.finish().encode()
+    let _ = try store.update(PAIRED_FILE, PAIRED_LIMIT, { _ => std.bytes.of_str(text) })
+}
+
+/// What was typed in the server's field: a pairing link, or the address of a server, paired or not.
+fn reach(address: str, attempt: u64, store: Option<cn.app.platform.storage.Store>, tell: |move Msg| -> ())
+    needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs } {
+    match cn.client.pairing.read_input(address) {
+        .Pairing(link) => {
+            let host = std.sys.Env.var_non_empty("COMPUTERNAME") ?? std.sys.Env.var_non_empty("HOSTNAME") ?? ""
+            let paired = try cn.client.pairing.pair(link, cn.client.pairing.computer_label(host))
+            match move paired {
+                .Err(refusal) => tell(.Unusable { attempt, key: refusal.message_key().clone() })
+                .Ok(p) => {
+                    if store is .Some(s) { keep_pairing(s, Saved { origin: p.origin.clone(), credential: p.credential.clone(), pin: p.pin.clone() }) }
+                    // The link works once: from now on the server is reached by its address.
+                    tell(.Moved { address: p.origin.clone() })
+                    tell(try { read(p.backend.clone())? } catch { error => .Refused { attempt, error } })
+                }
+            }
+        }
+        .Address(at) => tell(try { come_back(at, attempt, store)? } catch { error => .Refused { attempt, error } })
+        .Credentials => tell(.Unusable { attempt, key: "folderSelection.browseMenu.errorCredentials" })
+        .Insecure | .Invalid => tell(.Unusable { attempt, key: "remoteBrowse.pairingLinkInvalid" })
+    }
+}
+
+/// Opens `address`, with this device's credential when it is the paired server.
+fn come_back(address: str, attempt: u64, store: Option<cn.app.platform.storage.Store>) -> Msg
+    needs { cn.client.Api, cn.client.Pins, std.sys.Fs } fails { cn.client.Error } {
+    let saved: Option<Saved> = if store is .Some(s) { saved_pairing(s) } else { .None }
+    let origin: str = try { std.url.parse(address)?.origin() } catch { _ => "" }
+    let .Some(saved) = move saved else { return read(cn.client.Api.open(address)?)? }
+    if saved.origin != origin { return read(cn.client.Api.open(address)?)? }
+    let b = cn.client.pairing.return_to(saved.origin, saved.credential, saved.pin.clone())?
+    let up = read(b) catch {
+        cn.client.Error.Status { status: 401, .. } => return .Unusable { attempt, key: "remoteBrowse.pairingExpired" }
+        e => fail e
+    }
+    // The server's key outlives its certificate.
+    let pin = cn.client.Pins.pin_of(b.conn)
+    if pin != saved.pin && store is .Some(s) { keep_pairing(s, Saved { origin: saved.origin.clone(), credential: saved.credential.clone(), pin }) }
+    up
+}

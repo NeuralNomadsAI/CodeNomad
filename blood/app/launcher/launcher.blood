@@ -207,7 +207,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             let address = s.address.trim().clone()
             if address.is_empty() || s.signing { return }
             s.sign_in_error = ""
-            if s.password.is_empty() {
+            if s.password.is_empty() || cn.client.pairing.is_link(address) {
                 fx.act(.Tell { msg: .Link { msg: .Connect { address } } })
             } else {
                 s.signing = true
