@@ -14,7 +14,7 @@ test "decisions are read for the answers on screen only, and show under theirs w
         r.app.work.clear()
         tell(mut r, .Rested)
         let asked: Vec<str> = []
-        for w in r.app.work { if w.job is .Chat { job: .Answers { message, .. } } { asked.push(message.clone()) } }
+        for w in r.app.work { if w.job is .Chat { job: .Answers { message, .. } } && !message.is_empty() { asked.push(message.clone()) } }
         assert !asked.is_empty() && asked.len() < 8
         r.app.work.clear()
         tell(mut r, .Rested)
@@ -28,5 +28,30 @@ test "decisions are read for the answers on screen only, and show under theirs w
         tell(mut r, .Answers { session: "ses_a", message: asked[0].clone(), more: false, found: .Some(cn.client.interruption_receipts.ReceiptPage { receipts: [], next: .None }) })
         let gone = "${asked[0]}/r"
         assert !r.tab().chat.items.any({ i => i.key == gone })
+    }
+}
+
+test "decisions tied to no message fold before the first one, once the start of the conversation is there" {
+    provide { ui.WindowHost } {
+        let r = open(0, 6)
+        r.app.cx.link = .Online
+        r.app.work.clear()
+        tell(mut r, .Rested)
+        assert r.app.work.any({ w => w.job is .Chat { job: .Answers { message: "", .. } } })
+        tell(mut r, .Answers { session: "ses_a", message: "", more: false, found: .Some(decided("per_1")) })
+        wheel(mut r, -9000.0)
+        let shut = r.tab().chat.doc.pages[0].height()
+        assert r.tab().chat.items[0].key == "receipts" && shut > 20.0
+        tell(mut r, .Turn { key: "receipts" })
+        assert r.tab().chat.items[0].key == "receipts" && r.tab().chat.doc.pages[0].height() > shut + 30.0
+        // The first message changes: its line stays.
+        put(mut r, read(0, 8))
+        assert r.tab().chat.items[0].key == "receipts"
+
+        let r = open(100, 110)
+        r.app.cx.link = .Online
+        r.app.work.clear()
+        tell(mut r, .Rested)
+        assert !r.app.work.any({ w => w.job is .Chat { job: .Answers { message: "", .. } } })
     }
 }

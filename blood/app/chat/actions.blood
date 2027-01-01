@@ -212,7 +212,7 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
             tell(.Ended { session, id, what, end: if !ok { .Failed } else if what == .Edit { .Text { text } } else { .Done } })
         }
         .Answers { session, message, next } => {
-            let found: Option<cn.client.interruption_receipts.ReceiptPage> = try cn.client.interruption_receipts.permission_receipts(b.in_session(session, .None), .Some(message.clone()), next)
+            let found: Option<cn.client.interruption_receipts.ReceiptPage> = try cn.client.interruption_receipts.permission_receipts(b.in_session(session, .None), if message.is_empty() { .None } else { .Some(message.clone()) }, next)
             tell(.Answers { session, message, more: next is .Some(_), found })
         }
         .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }

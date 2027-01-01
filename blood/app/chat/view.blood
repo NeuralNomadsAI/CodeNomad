@@ -22,7 +22,7 @@ pub fn room_of(i: Item, open: bool) -> ui.Insets {
             if i.is_user() { ui.Insets { left: 13.0, top: 12.0 + HEAD_H + 8.0, right: 12.0, bottom: 12.0 + files + RULE } }
             else { ui.Insets { left: 11.4, top: 9.6 + HEAD_H + 8.0, right: 12.0, bottom: 9.6 + files + end } }
         }
-        .Tool { .. } | .Group | .Answers => ui.Insets { bottom: (if i.tall > 0.0 { i.tall } else { CARD_H }) + RULE }
+        .Tool { .. } | .Group | .Answers | .Session => ui.Insets { bottom: (if i.tall > 0.0 { i.tall } else { CARD_H }) + RULE }
         .Usage { .. } => ui.Insets { bottom: USAGE_H + end }
         .Redo => ui.Insets { bottom: REDO_H }
         _ => ui.Insets { left: 12.0, top: FOLD_H + (if open { 4.0 } else { 0.0 }), right: 12.0, bottom: (if open { 12.0 } else { 0.0 }) + RULE }
@@ -121,6 +121,12 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w, h), fill: back })
     if words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 1.0, h), fill: accent }) }
     if i.last || !words { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, h - RULE, w, RULE), fill: c.border_base }) }
+    if i.show is .Session {
+        v.col("tool", ui.Box { h: .Fixed(h - RULE), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.col("call", ui.Box {}) { mut v => if s.answers.get_view_str("") is .Some(a) { draw_answers(a, t, "", is_open(s, i), mut v) } }
+        }
+        return
+    }
     if i.show is .Tool { .. } || i.show is .Group || i.show is .Answers {
         tool(s, cx, p, i, h - RULE, mut v)
         return
@@ -192,7 +198,7 @@ priv fn tool(s: State, cx: cn.app.Cx, p: cn.app.Project, i: Item, h: f32, mut v:
     let m: view cn.client.Message = p.data.talk.rows[r]
     v.col("tool", ui.Box { h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         if i.show is .Answers {
-            if s.answers.get_view(m.id) is .Some(a) { v.col("call", ui.Box {}) { mut v => draw_answers(a, cx.theme, m.id, mut v) } }
+            if s.answers.get_view(m.id) is .Some(a) { v.col("call", ui.Box {}) { mut v => draw_answers(a, cx.theme, m.id, true, mut v) } }
             return
         }
         v.scope("call", { move m => .Tool { msg: m } }) { mut v =>

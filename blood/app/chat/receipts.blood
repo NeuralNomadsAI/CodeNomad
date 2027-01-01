@@ -1,4 +1,4 @@
-/// How the permissions an answer asked for were decided, under that answer.
+/// How permissions were decided: under the answer that asked for them, and before the first message for the others (`""`).
 namespace cn.app.chat
 
 /// Scrolling past an answer asks nothing.
@@ -34,6 +34,7 @@ priv fn read_answers(mut s: State, cx: cn.app.Cx, t: cn.app.state.Talk, mut fx: 
     if cx.link != .Online || s.items.is_empty() || s.doc.view_h <= 0.0 { return }
     let at = s.doc.list.shown()
     let last = ""
+    if t.older is .None && !(s.answers.get_view(last) is .Some(a) && (a.reading || !a.stale)) { ask_answers(mut s, t.session, last, .None, mut fx) }
     for i in at.first..std.num.min<u64>(at.end, s.items.len()) {
         if s.items[i].role != "assistant" || s.items[i].id == last { continue }
         last = s.items[i].id.clone()
@@ -81,11 +82,20 @@ priv fn all_of(s: State, m: cn.client.Message) -> Vec<Item> {
     out
 }
 
-priv fn draw_answers(a: Answers, t: cn.theme.Theme, message: str, mut v: ui.View<Msg>) {
+priv fn draw_answers(a: Answers, t: cn.theme.Theme, message: str, open: bool, mut v: ui.View<Msg>) {
     let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
     v.col("answers", ui.Box { gap: 8.0, style: pad }) { mut v =>
-        cn.theme.label(mut v, "title", t.tr("permissionReceipts.title"), .SmallMedium, t.c.text_secondary)
+        if !message.is_empty() { cn.theme.label(mut v, "title", t.tr("permissionReceipts.title"), .SmallMedium, t.c.text_secondary) } else {
+            v.row("title", ui.Box { gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.c.surface_hover) }) }) { mut v =>
+                let name = t.fill("permissionReceipts.session", [("count", "${a.list.len()}")])
+                v.on_click(.Turn { key: "receipts" })
+                v.describe_click_label(name)
+                cn.theme.chevron(mut v, t, "mark", open)
+                cn.theme.label(mut v, "name", name, .SmallMedium, t.c.text_secondary)
+            }
+        }
         for one in a.list {
+            if !open { break }
             cn.theme.card(mut v, t, one.request_id, cn.theme.CardLook { gap: 4.0 }) { mut v =>
                 v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     let decision = match one.decision { .Once => "permissionReceipts.once", .Always => "permissionReceipts.always", .Reject => "permissionReceipts.reject" }
@@ -100,7 +110,7 @@ priv fn draw_answers(a: Answers, t: cn.theme.Theme, message: str, mut v: ui.View
             }
         }
         if a.failed { cn.theme.label(mut v, "failed", t.tr("permissionReceipts.error"), .Body, t.c.text_secondary) }
-        if a.failed || a.next is .Some(_) {
+        if a.failed || (open && a.next is .Some(_)) {
             cn.theme.button(mut v, t, "more", t.tr(if a.failed { "permissionReceipts.retry" } else { "permissionReceipts.more" }), cn.theme.ButtonLook { disabled: a.reading }, .MoreAnswers { message: message.clone() })
         }
     }

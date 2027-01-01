@@ -18,6 +18,8 @@ pub enum Shown {
     Group
     /// How the permissions it asked for were decided.
     Answers
+    /// The decisions that belong to no message, before the first one.
+    Session
     /// The answer was cut short.
     Ended { stopped: bool }
     /// A prompt that waits its turn; `row` is its place in `queue`.
@@ -79,6 +81,8 @@ pub struct Item {
     tall: f32 = 0.0
     /// The attachments drawn under the text of `Words`.
     files: u64 = 0
+    /// `rev` in that picture: a card never drawn, or drawn with less in it, takes another one to know its height.
+    seen: u64 = std.u64.MAX
 }
 
 pub fn Item.is_user(i: Item) -> bool { i.role == "user" }

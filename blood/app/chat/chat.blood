@@ -166,7 +166,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             _ => fx.act(.ClosePopup)
         }
         .Zones { found } => for (day, off) in move found { s.zones.insert(day, off) }
-        .Rested => read_answers(mut s, cx, t, mut fx)
+        .Rested => {
+            read_answers(mut s, cx, t, mut fx)
+            tell_place(mut s, t, mut fx)
+        }
         .Answers { session, message, more, found } => if session == t.session { take_answers(mut s, message, more, move found) }
         .MoreAnswers { message } => more_answers(mut s, t.session, message, mut fx)
         .Laid => {
@@ -261,8 +264,8 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
             for id in s.answers.keys() { stale_answers(mut s, id) }
             rest(mut s, mut fx)
         }
-        .Server { data, .. } => if cn.client.is_at(data, "type", "permission.receiptsChanged") && cn.client.is_at(data, "sessionId", p.data.talk.session) && cn.client.str_at(data, "messageId") is .Some(id) {
-            stale_answers(mut s, id.to_owned())
+        .Server { data, .. } => if cn.client.is_at(data, "type", "permission.receiptsChanged") && cn.client.is_at(data, "sessionId", p.data.talk.session) {
+            stale_answers(mut s, (cn.client.str_at(data, "messageId") ?? "").to_owned())
             rest(mut s, mut fx)
         }
         _ => ()
@@ -319,10 +322,20 @@ priv fn tick(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
 priv fn report(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
     if s.items.is_empty() || s.doc.view_h <= 0.0 || s.goal is .Some(_) { return }
     rest(mut s, mut fx)
+    tell_place(mut s, t, mut fx)
+}
+
+/// The page being read, and whether the end of the conversation is on screen.
+priv fn reading(s: State, t: cn.app.state.Talk) -> (u64, bool) {
     let end = t.newer is .None && below(s) < 1.0
-    let i = std.num.min<u64>(s.doc.hit(0.0, if end { s.doc.view_h - 4.0 } else { 4.0 }).page, s.items.len() - 1)
+    (std.num.min<u64>(s.doc.hit(0.0, if end { s.doc.view_h - 4.0 } else { 4.0 }).page, s.items.len() - 1), end)
+}
+
+priv fn tell_place(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.items.is_empty() || s.doc.view_h <= 0.0 || s.goal is .Some(_) { return }
+    let (i, end) = reading(s, t)
     let place: Option<cn.app.state.Place> = .None
-    if !end && !(s.items[i].show is .Queued) && !(s.items[i].show is .Redo) {
+    if !end && !(s.items[i].show is .Queued) && !(s.items[i].show is .Redo) && !(s.items[i].show is .Session) {
         let first = i
         while first > 0 && s.items[first - 1].id == s.items[i].id { first -= 1 }
         place = .Some(cn.app.state.Place { message: s.items[i].id.clone(), offset: (ui.engine.points(s.doc.list.rows.top(first)) - s.doc.offset()).to_f64() })
@@ -367,7 +380,7 @@ priv fn block_of(p: cn.client.content.Part) -> Option<cn.app.Block> {
 
 /// The message a page shows, as an index of `Talk.rows`.
 pub fn row_at(t: cn.app.state.Talk, i: Item) -> Option<u64> {
-    if i.show is .Queued || i.show is .Redo { return .None }
+    if i.show is .Queued || i.show is .Redo || i.show is .Session { return .None }
     // An older page put before it moves it until the next `arrange`.
     if i.row < t.rows.len() && t.rows[i.row].id == i.id { .Some(i.row) } else { t.rows.find_index({ m => m.id == i.id }) }
 }
@@ -396,6 +409,7 @@ pub fn is_open(s: State, i: Item) -> bool {
         .Reasoning { .. } => s.filter.thinking_open
         .Usage { .. } => s.filter.usage_open
         .Ended { stopped } => !stopped
+        .Session => false
         .Context => i.role == "compaction" || s.filter.system_open
         _ => true
     }
@@ -410,7 +424,9 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
     let wide = s.doc.width != room.w
     // Before the pages change: the picture shows them as they were.
     let size = measure(mut s, rect)
-    // What changed is drawn, then its cards measured.
+    // What the timeline, the history and the clock have to be told. A new word or a page laid out for the first time is
+    // right in the picture that follows: asking for a second one each time made half the pictures of a scroll be drawn twice.
+    let again = s.all || s.remade || s.shape != t.shape || s.doc.width != room.w || s.doc.view_h != room.h
     if settle(mut s, t, cx.prefs) { size = true }
     if s.veiled && s.goal is .Some(g) && t.rows.any({ m => m.id == g.message }) {
         s.veiled = false
@@ -423,6 +439,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
         s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
         s.doc.refont()
         size = true
+        again = true
     }
     // The end of the pages is not the end of the conversation while more follow.
     if t.newer is .Some(_) { s.doc.follow = false } else if s.to_end {
@@ -456,22 +473,36 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, p: cn.app.Project, host: u64, room: 
                 let _ = s.doc.layout(f, room.w, room.h)
             }
             s.goal = .None
-            size = true
+            again = true
         } else {
-            if s.doc.layout(f, room.w, room.h) { size = true }
+            let _ = s.doc.layout(f, room.w, room.h)
             if !wide && !s.doc.follow && was is .Some(y) && held_place(mut s) is .Some(now) && now != y {
                 if s.doc.list.scroll_by(now - y) { let _ = s.doc.layout(f, room.w, room.h) }
             }
         }
     }
-    if !size && !s.items.is_empty() {
+    if !s.items.is_empty() {
         s.held_at = std.num.min<u64>(s.doc.hit(0.0, 0.0).page, s.items.len() - 1)
         s.held = s.items[s.held_at].key.clone()
     }
-    if fit_cards(mut s, cx, t, host, room) { size = true }
-    if !size { s.acted = false }
+    if fit_cards(mut s, cx, t, host, room) || unseen(s, t) { again = true }
+    if !again { s.acted = false }
     want_pictures(mut s, cx, p)
-    if size || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() { .Some(.Laid) } else { .None }
+    if again || lost(s, t) || near(s, t) is .Some(_) || s.pictures.wanted() { .Some(.Laid) } else { .None }
+}
+
+/// A card on screen has to be measured, a date placed, the clock started, or the timeline moved.
+priv fn unseen(s: State, t: cn.app.state.Talk) -> bool {
+    if !s.days.is_empty() || (t.running && !s.ticking) { return true }
+    if s.items.is_empty() || s.doc.view_h <= 0.0 { return false }
+    let at = s.doc.list.shown()
+    for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
+        let card = match s.items[r].show { .Tool { .. } | .Group | .Answers | .Session => true, _ => false }
+        if card && s.items[r].seen != s.items[r].rev { return true }
+    }
+    if s.pinned || s.goal is .Some(_) { return false }
+    let now = target_of(t, s.items[reading(s, t).0])
+    now is .Some(_) && now != s.told
 }
 
 /// Lays out the text inside the cards on screen, before they are drawn.
@@ -547,7 +578,8 @@ priv fn measure(mut s: State, rect: |ui.Id| -> Option<ui.Rect>) -> bool {
     let at = s.doc.list.shown()
     let changed = false
     for r in at.first..std.num.min<u64>(at.end, s.items.len()) {
-        let name: view str = match s.items[r].show { .Tool { .. } => "card", .Group => "group", .Answers => "answers", _ => continue }
+        let name: view str = match s.items[r].show { .Tool { .. } => "card", .Group => "group", .Answers | .Session => "answers", _ => continue }
+        s.items[r].seen = s.items[r].rev
         let .Some(card) = rect(pages.index(r).child("tool").child("call").child(name)) else { continue }
         if card.h <= 0.0 || card.h == s.items[r].tall { continue }
         // A card that starts above the view and ends in it grows upwards when nobody touched it: what is
@@ -652,6 +684,11 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
         let now: Vec<Item> = []
         for r in 0..shown { now.append_move(all_of(s, rows[r])) }
         now = grouped(move now, rows, 0, s.cards, prefs)
+        if t.older is .None && s.answers.get_view_str("") is .Some(a) && a.shows() {
+            let all: Vec<Item> = [Item { key: "receipts", id: "", role: "session", show: .Session, last: true }]
+            all.append_move(now)
+            now = all
+        }
         let before = now.len()
         if !late {
             for i in 0..t.queue.len() { now.push(Item { key: "queued/${t.queue[i].id}", id: t.queue[i].id.clone(), role: "user", show: .Queued, last: true, row: i }) }
@@ -666,7 +703,7 @@ priv fn settle(mut s: State, t: cn.app.state.Talk, prefs: std.json.Value) -> boo
         if r < shown {
             let end = s.items.len() - s.tail
             let start = end
-            while start > 0 && s.items[start - 1].row >= r { start -= 1 }
+            while start > 0 && s.items[start - 1].row >= r && !(s.items[start - 1].show is .Session) { start -= 1 }
             // The calls just before may lead to a group.
             let from = r
             while start > 0 && (s.items[start - 1].show is .Tool { .. } || s.items[start - 1].show is .Group) {
@@ -701,7 +738,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
     let r = row
     for k in 0..m {
         let queued = now[k].show is .Queued
-        let own = !queued && !(now[k].show is .Redo)
+        let own = !queued && !(now[k].show is .Redo) && !(now[k].show is .Session)
         if own {
             while t.rows[r].id != now[k].id { r += 1 }
             now[k].row = r
@@ -715,6 +752,7 @@ priv fn swap(mut s: State, t: cn.app.state.Talk, from: u64, to: u64, row: u64, m
         if kept {
             now[k].sig = s.items[at].sig
             now[k].tall = s.items[at].tall
+            now[k].seen = s.items[at].seen
             now[k].md = std.mem.replace(mut s.items[at].md, cn.richtext.Markdown {})
             // Its message did not change.
             if own && !s.all && s.items[at].rev == now[k].rev {

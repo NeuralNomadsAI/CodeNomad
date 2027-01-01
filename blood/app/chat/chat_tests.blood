@@ -135,6 +135,8 @@ test "a conversation opened again shows the place it was left at" {
     provide { ui.WindowHost } {
         let r = open(0, 80)
         wheel(mut r, -2500.0)
+        // The pages it came upon were taller than guessed: the place is told once the view rests.
+        tell(mut r, .Rested)
         let (key, y) = top(r)
         go(mut r, "ses_b")
         put(mut r, read(0, 4))
