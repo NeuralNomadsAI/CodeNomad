@@ -63,9 +63,12 @@ priv fn failed(mut ex: cn.server.Ex) needs { cn.server.Machine } { ex.refuse(cn.
 priv fn relay(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let source = client_headers(ex)
     let method = ex.method.name().clone()
-    if upgrade_requested(source) || !routed(method) {
-        // Tunnelling waits for a raw socket from the HTTP core.
+    if !routed(method) {
         failed(mut ex)
+        return
+    }
+    if upgrade_requested(source) {
+        socket(app, mut ex, source, method)?
         return
     }
     let (id, request_path) = match split_route(ex.path) {
@@ -80,17 +83,12 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machin
     let .Some(record) = found else { fail cn.server.fs_util.refusal(404, "SideCar not found") }
     let query: Option<str> = if ex.query.is_empty() { .None } else { .Some(ex.query.clone()) }
     let target = target_url(record, request_path, query)?
-    // ponytail: the HTTPS listeners join this list with the remote gate.
-    if own_listener(Listeners { local: app.launch.port, https: .None, ingress: .None }, target) is .Some(refused) { fail refused }
-    if !record.insecure {
-        failed(mut ex)
-        return
-    }
+    if own_listener(listeners(app), target) is .Some(refused) { fail refused }
     let headers = request_headers(source, target, cn.server.sidecars.DEFAULT_COOKIE, false)
     let body = payload(mut ex, source, method)?
     frame_body(mut headers, method, body.clone())
-    let up = try { Upstream.connect(std.sys.SocketAddr.localhost(url_port(target)))? } catch {
-        std.sys.IoError { .. } => {
+    let up = try { dial(app, record, target)? } catch {
+        _ => {
             failed(mut ex)
             return
         },
@@ -107,8 +105,73 @@ priv fn relay(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machin
     up.close()
 }
 
-priv fn Upstream.write_text(mut up: Upstream, text: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let bytes = std.bytes.Bytes.new()
-    bytes.push_str(text)
+priv fn listeners(app: cn.server.App) -> Listeners {
+    let https = app.launch.remote.port
+    Listeners { local: app.launch.port, https: if https > 0 { .Some(https) } else { .None }, ingress: .None }
+}
+
+priv fn dial(app: cn.server.App, record: SideCar, target: std.url.Url) -> Upstream needs { cn.server.Machine } fails { cn.ws.Failed } {
+    let trusted: Option<tls.TrustStore> = if record.insecure { .None } else { .Some(roots(app, false)) }
+    Upstream.connect("127.0.0.1", "127.0.0.1", url_port(target), trusted)?
+}
+
+/// `rejectUpgrade`: an empty answer that closes the connection.
+priv fn reject(mut ex: cn.server.Ex, status: u16) needs { cn.server.Machine } {
+    ex.last()
+    ex.send(status, "", "")
+}
+
+/// A WebSocket to a SideCar: the handshake through a parsed answer, its cookies filtered, then both sockets joined.
+priv fn socket(app: cn.server.App, mut ex: cn.server.Ex, source: http.ClientHeaders, method: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    // The path as the reference's URL parser normalizes it.
+    let path = try { std.url.resolve("http://localhost/", ex.path)?.path } catch { std.Malformed { .. } => "" }
+    let named: Option<str> = match upgrade_id(path) { .Some(id) => decode_component(id), .None => .None }
+    let .Some(id) = named else {
+        reject(mut ex, 404)
+        return
+    }
+    if !std.text.eq_ignore_ascii_case(header(source, "upgrade") ?? "", "websocket") {
+        reject(mut ex, 400)
+        return
+    }
+    let found = records(app).find({ r => r.id == id })
+    let .Some(record) = found else {
+        reject(mut ex, 404)
+        return
+    }
+    let query: Option<str> = if ex.query.is_empty() { .None } else { .Some(ex.query.clone()) }
+    let target = target_url(record, path, query)?
+    if own_listener(listeners(app), target) is .Some(_) {
+        reject(mut ex, 404)
+        return
+    }
+    let headers = request_headers(source, target, cn.server.sidecars.DEFAULT_COOKIE, true)
+    let up = try { dial(app, record, target)? } catch {
+        _ => {
+            reject(mut ex, 502)
+            return
+        },
+    }
+    let answer: Option<Head> = if up.request(method, origin_form(target), headers) { up.head(mut ex, method) } else { .None }
+    let .Some(head) = answer else {
+        reject(mut ex, 502)
+        up.close()
+        return
+    }
+    let out = response_cookies(head.headers, cn.server.sidecars.DEFAULT_COOKIE)
+    if head.status != 101 {
+        ex.last()
+        up.pipe(mut ex, head.status, out)
+        up.close()
+        return
+    }
+    out.remove("connection")
+    out.remove("upgrade")
+    let _ = add_headers(mut ex, out)
+    ex.relay(up.into_wire())
+}
+
+priv fn Upstream.write_text(mut up: Upstream, text: str) -> bool needs { cn.ws.Io } {
+    let bytes: [u8] = text
     up.write(bytes)
 }

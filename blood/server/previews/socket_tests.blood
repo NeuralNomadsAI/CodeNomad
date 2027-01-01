@@ -1,0 +1,169 @@
+/// WebSockets through both relays, and a TLS upstream, through real sockets.
+namespace cn.server.previews
+
+/// Accepts one handshake and echoes what follows until the relay hangs up; returns the request's head.
+priv fn echo(door: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    let head = std.bytes.Bytes.new()
+    for _ in 0..500 {
+        let found = try std.sys.Net.accept_nonblocking(door)
+        match move found {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, false) ?? ()
+                while !std.text.from_utf8_lossy(head.view_of()).contains("\r\n\r\n") {
+                    if (std.sys.Net.recv(fd, mut head) ?? 0u64) == 0 { break }
+                }
+                std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-accept: ok\r\nset-cookie: codenomad_session=x\r\n\r\n") ?? ()
+                let got = std.bytes.Bytes.new()
+                while (std.sys.Net.recv(fd, mut got) ?? 0u64) > 0 {
+                    std.sys.Net.send(fd, got.view_of()) ?? ()
+                    got.consume(got.len())
+                }
+                std.sys.Net.close_quiet(move fd)
+                break
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+        }
+    }
+    head.into_str_lossy()
+}
+
+/// Reads until `text` arrived or the connection ended.
+priv fn until(fd: std.os.Fd, text: str) -> str needs { std.sys.Net } {
+    let got = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(got.view_of()).contains(text) {
+        if (std.sys.Net.recv(fd, mut got) ?? 0u64) == 0 { break }
+    }
+    got.into_str_lossy()
+}
+
+/// Opens a WebSocket on `path`, sends `ping` and returns the handshake answer and the echo; then runs `end`
+/// and waits for the connection to be cut.
+priv fn talk(port: u16, path: str, end: () -> ()) -> (str, str) needs { std.sys.Net } {
+    let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) ?? return ("refused", "")
+    std.sys.Net.send(fd, "GET $path HTTP/1.1\r\nhost: 127.0.0.1:$port\r\norigin: http://127.0.0.1:$port\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\ncookie: codenomad_session=secret; theme=dark\r\n\r\n") ?? ()
+    let head = until(fd, "\r\n\r\n")
+    std.sys.Net.send(fd, "ping") ?? ()
+    let echoed = until(fd, "ping")
+    end()
+    let _ = until(fd, "never sent")
+    std.sys.Net.close_quiet(move fd)
+    (head, echoed)
+}
+
+test "a preview joins WebSockets and deleting it cuts them" {
+    provide { cn.server.Machine } {
+        let door = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move door)
+        let port = std.sys.Net.local_port(door)?
+        let upstream = cn.server.listen_local(0)?
+        defer std.sys.Net.close_quiet(move upstream)
+        let there = std.sys.Net.local_port(upstream)?
+        let app = cn.server.App.new(.{ port, auth: .{ skip: true } })
+        defer app.close()
+        scope {
+            let served = fork { cn.server.run(app, door) }
+            let token = created(port, "http://127.0.0.1:$there/")
+            let site = fork { echo(upstream) }
+            let (head, echoed) = talk(port, "/previews/$token/hmr?v=1", { => let _ = ask(port, "DELETE /api/previews/$token", "", "") })
+            let asked = site.join_ok()
+            assert asked.starts_with("GET /hmr?v=1 HTTP/1.1\r\n") && asked.contains("upgrade: websocket\r\n")
+            assert !asked.contains("cookie")
+            assert head.starts_with("HTTP/1.1 101") && head.contains("sec-websocket-accept: ok\r\n")
+            assert !head.contains("set-cookie")
+            assert echoed == "ping"
+            app.stop()
+            served.join_ok()
+        }
+    }
+}
+
+test "a SideCar joins WebSockets without the application's cookie, until the server stops" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { cn.server.Machine } {
+            let dir = std.r#test.TempDir.with_prefix("cn-sidecar-ws")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let upstream = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move upstream)
+            let there = std.sys.Net.local_port(upstream)?
+            std.sys.Fs.write_atomic("${dir.path()}/config.yaml", "server:\n  sidecars:\n    - id: docs\n      kind: port\n      name: Docs\n      port: $there\n      insecure: true\n")?
+            let door = cn.server.listen_local(0)?
+            defer std.sys.Net.close_quiet(move door)
+            let port = std.sys.Net.local_port(door)?
+            let app = cn.server.App.new(.{ port, data: dir.path().clone(), auth: .{ skip: true } })
+            defer app.close()
+            scope {
+                let served = fork { cn.server.run(app, door) }
+                let site = fork { echo(upstream) }
+                let (head, echoed) = talk(port, "/sidecars/docs/live", { => app.stop() })
+                let asked = site.join_ok()
+                assert asked.starts_with("GET /live HTTP/1.1\r\n")
+                assert asked.contains("cookie: theme=dark") && !asked.contains("secret")
+                assert head.starts_with("HTTP/1.1 101") && !head.contains("set-cookie")
+                assert echoed == "ping"
+                served.join_ok()
+            }
+        }
+    }
+}
+
+/// One TLS visitor of `listener`, answered with `answer`; true once it sent a whole request.
+priv fn serve_tls(listener: std.os.Fd, keys: tls.Server, answer: str) -> bool needs { cn.server.Machine } {
+    let until = std.sys.Clock.now() + 10_000_000_000
+    while std.sys.Clock.now() < until {
+        let found = try std.sys.Net.accept_nonblocking(listener)
+        match move found {
+            .Ok(fd) => {
+                std.sys.Net.set_nonblocking(fd, true) ?? ()
+                let wire = cn.ws.Wire.new() ?? { std.sys.Net.close_quiet(move fd); return false }
+                let session = try cn.ws.session(keys)
+                let ready = match move session {
+                    .Ok(s) => { let shaken = try wire.accept(move fd, move s, until); shaken is .Ok(_) },
+                    .Err(_) => { std.sys.Net.close_quiet(move fd); false },
+                }
+                let asked = false
+                while ready && !asked && wire.wait(.Some(until)) is .Data {
+                    asked = std.text.from_utf8_lossy(wire.unread()).contains("\r\n\r\n")
+                }
+                if asked { let _ = wire.push(answer) }
+                wire.finish()
+                return asked
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(10)),
+        }
+    }
+    false
+}
+
+test "an HTTPS SideCar is trusted through NODE_EXTRA_CA_CERTS only" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { cn.server.Machine } {
+            let dir = std.r#test.TempDir.with_prefix("cn-sidecar-tls")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let certificates = std.path.join(dir.path(), "tls")
+            let bind = cn.server.host.Bind { ip: "127.0.0.1", port: 0, fallback: false }
+            let site = cn.server.host.open(cn.server.host.Tls { bind, name: "localhost", dir: certificates.clone(), key: "", cert: "", ca: "", sans: "" }, [])?
+            defer site.close()
+            std.sys.Fs.write_atomic("${dir.path()}/config.yaml", "server:\n  sidecars:\n    - id: docs\n      kind: port\n      name: Docs\n      port: ${site.about.port}\n      insecure: false\n")?
+            let ca = std.path.join(certificates, "ca-cert.pem")
+            for trusted in [true, false] {
+                let door = cn.server.listen_local(0)?
+                defer std.sys.Net.close_quiet(move door)
+                let port = std.sys.Net.local_port(door)?
+                let env: Vec<(str, str)> = []
+                if trusted { env.push(("NODE_EXTRA_CA_CERTS", ca.clone())) }
+                let app = cn.server.App.new(.{ port, data: dir.path().clone(), env, auth: .{ skip: true } })
+                defer app.close()
+                scope {
+                    let served = fork { cn.server.run(app, door) }
+                    let asked = fork { ask(port, "GET /sidecars/docs/", "", "") }
+                    let arrived = serve_tls(site.fd, site.keys, "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\nsecure")
+                    let got = asked.join_ok()
+                    assert arrived == trusted
+                    assert if trusted { got.starts_with("HTTP/1.1 200") && got.ends_with("secure") } else { got.starts_with("HTTP/1.1 502") }
+                    app.stop()
+                    served.join_ok()
+                }
+            }
+        }
+    }
+}

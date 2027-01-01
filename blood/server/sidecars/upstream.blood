@@ -1,19 +1,16 @@
-/// One HTTP/1.1 exchange with a cleartext upstream, streamed both ways. SideCars and previews relay
+/// One HTTP/1.1 exchange with an upstream, plain or TLS, streamed both ways. SideCars and previews relay
 /// through it.
 namespace cn.server.sidecars
 
 const HEAD_MAX: u64 = 65_536
-const PIECE: u64 = 65_536
+const CONNECT_NS: u64 = 10_000_000_000
 /// From the connection to the answer's head, the request's body included.
 const ANSWER_WAIT_NS: u64 = 15_000_000_000
 /// How often a quiet upstream is left to ask whether the client still listens.
 const SLICE_NS: u64 = 250_000_000
 
 pub linear struct Upstream {
-    priv fd: std.os.Fd
-    priv poller: std.sys.Poller
-    priv events: Vec<std.sys.PollEvent>
-    priv rx: std.bytes.Bytes
+    priv wire: cn.ws.Wire
     priv left: u64
     priv coded: Option<http.ChunkedDecoder>
     priv until_close: bool
@@ -25,44 +22,51 @@ pub struct Head { status: u16, headers: http.ClientHeaders }
 @derive(Copy, Eq)
 pub enum Piece { More, End, Cut }
 
-const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
+/// The one address a name was checked as: nothing resolves it again.
+priv layer Pinned(move ip: str): http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { [ip.clone()] }
+}
 
-pub fn Upstream.connect(addr: std.sys.SocketAddr) -> Upstream needs { cn.ws.Io } fails { std.sys.IoError } {
-    let deadline = std.sys.Clock.now() + ANSWER_WAIT_NS
-    let fd: std.os.Fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 10, nsec: 0 }))?
-    errdefer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.set_nonblocking(fd, true)?
-    let poller = std.sys.Poll.open()?
-    std.sys.Poll.register(mut poller, fd.borrow().raw_fd(), WIRE, std.sys.Interest.of(.Readable))?
-    Upstream { fd, poller, events: [], rx: std.bytes.Bytes.new(), left: 0, coded: .None, until_close: false, deadline }
+/// Connects to `ip`, over TLS when `roots` is given, where the certificate must name `host`.
+pub fn Upstream.connect(host: str, ip: str, port: u16, roots: Option<tls.TrustStore>) -> Upstream needs { cn.ws.Io } fails { cn.ws.Failed } {
+    let now = std.sys.Clock.now()
+    let wire = cn.ws.Wire.new() ?? fail .NoAddress
+    errdefer wire.close()
+    provide { Pinned(ip.clone()) } { wire.dial(host, port, roots, now + CONNECT_NS)? }
+    Upstream { wire, left: 0, coded: .None, until_close: false, deadline: now + ANSWER_WAIT_NS }
+}
+
+/// What a TLS upstream is checked against: the public authorities for a site, plus `NODE_EXTRA_CA_CERTS`,
+/// which alone can certify a SideCar on 127.0.0.1.
+pub fn roots(app: cn.server.App, public: bool) -> tls.TrustStore needs { std.sys.Fs, cn.tls.Native } {
+    let pem: Vec<u8> = if public { cn.tls.mozilla_roots() } else { [] }
+    for pair in app.launch.env {
+        if pair.0 != "NODE_EXTRA_CA_CERTS" { continue }
+        try {
+            let text = std.sys.Fs.read_text(pair.1)?
+            pem.push_bytes(std.bytes.of_str(text).view_of())
+        } catch { _ => () }
+    }
+    tls.TrustStore.from_pem(pem.view_of()) ?? tls.TrustStore.new()
 }
 
 pub fn Upstream.close(move up: Upstream) needs { cn.ws.Io } {
-    let Upstream { fd, poller, .. } = move up
-    std.sys.Poll.close(mut poller) ?? ()
-    std.sys.Net.close_quiet(move fd)
+    let Upstream { wire, .. } = move up
+    wire.close()
 }
 
-/// False once the upstream takes no more, or has not taken it all by the deadline.
-pub fn Upstream.write(mut up: Upstream, bytes: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let at: u64 = 0
-    while at < bytes.len() {
-        if std.sys.Clock.now() >= up.deadline { return false }
-        let sent = std.sys.Net.send_from(up.fd, bytes, at) catch {
-            std.sys.IoError { kind, .. } => if kind is .WouldBlock { 0u64 } else { return false }
-        }
-        at += sent
-        if sent == 0 {
-            let raw = up.fd.borrow().raw_fd()
-            std.sys.Poll.modify(mut up.poller, raw, WIRE, std.sys.Interest.of(.Writable)) ?? return false
-            let _ = std.sys.Poll.wait(mut up.poller, mut up.events, .Some(SLICE_NS)) ?? return false
-            std.sys.Poll.modify(mut up.poller, raw, WIRE, std.sys.Interest.of(.Readable)) ?? return false
-        }
-    }
-    true
+/// The connection itself, for `Ex.relay` once the upstream has answered 101.
+pub fn Upstream.into_wire(move up: Upstream) -> cn.ws.Wire {
+    let Upstream { wire, .. } = move up
+    wire
 }
 
-pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: http.ClientHeaders) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+/// False once the upstream takes no more (30 seconds without progress) or the deadline has passed.
+pub fn Upstream.write(mut up: Upstream, bytes: [u8]) -> bool needs { cn.ws.Io } {
+    std.sys.Clock.now() < up.deadline && up.wire.push(bytes)
+}
+
+pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: http.ClientHeaders) -> bool needs { cn.ws.Io } {
     let out = std.bytes.Bytes.new()
     out.push_str("$method $target HTTP/1.1\r\n")
     for entry in headers.entries() {
@@ -72,7 +76,7 @@ pub fn Upstream.request(mut up: Upstream, method: str, target: str, headers: htt
         out.push_str("\r\n")
     }
     out.push_str("\r\n")
-    up.write(out)
+    up.write(out.view_of())
 }
 
 @derive(Copy, Eq)
@@ -81,12 +85,10 @@ priv enum Fill { Data, Eof, Stopped }
 priv fn Upstream.fill(mut up: Upstream, mut ex: cn.server.Ex, deadline: Option<u64>) -> Fill needs { cn.ws.Io } {
     while true {
         if deadline is .Some(until) && std.sys.Clock.now() >= until { return .Stopped }
-        let ready = std.sys.Poll.wait(mut up.poller, mut up.events, .Some(SLICE_NS)) ?? return .Stopped
-        if ready > 0 {
-            let got = std.sys.Net.recv_upto(up.fd, mut up.rx, PIECE) catch {
-                std.sys.IoError { kind, .. } => if kind is .WouldBlock { continue } else { return .Stopped }
-            }
-            return if got == 0 { .Eof } else { .Data }
+        match up.wire.wait(.Some(std.sys.Clock.now() + SLICE_NS)) {
+            .Data => return .Data,
+            .Closed => return .Eof,
+            .Bell | .Timeout => (),
         }
         let _ = ex.wait(.Some(0))
         if !ex.live() { return .Stopped }
@@ -141,13 +143,13 @@ priv fn parse_reply(raw: [u8]) -> Option<Head> {
 /// Reads the answer's head by the deadline and sets how its body ends.
 pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Option<Head> needs { cn.ws.Io } {
     while true {
-        let found = head_end(up.rx.view_of())
+        let found = head_end(up.wire.unread())
         let .Some(end) = found else {
-            if up.rx.len() > HEAD_MAX || up.fill(mut ex, .Some(up.deadline)) != .Data { return .None }
+            if up.wire.unread().len() > HEAD_MAX || up.fill(mut ex, .Some(up.deadline)) != .Data { return .None }
             continue
         }
-        let head = parse_reply(up.rx.view_range(0, end))?
-        up.rx.consume(end + 2)
+        let head = parse_reply(up.wire.unread()[0..end])?
+        up.wire.take(end + 2)
         if head.status < 200 && head.status != 101 { continue }
         let coding = header_tokens(head.headers, "transfer-encoding")
         if method == "HEAD" || head.status == 204 || head.status == 304 || head.status == 101 {
@@ -171,18 +173,19 @@ pub fn Upstream.next(mut up: Upstream, mut ex: cn.server.Ex, mut into: std.bytes
     while true {
         if up.coded.is_some() {
             let decoder = std.mem.replace(mut up.coded, Option.None) ?? return .End
-            let used = try { decoder.feed(up.rx.view_of(), mut into)? } catch { _ => return .Cut }
-            up.rx.consume(used)
+            let used = try { decoder.feed(up.wire.unread(), mut into)? } catch { _ => return .Cut }
+            up.wire.take(used)
             let done = decoder.is_done()
             if !done { up.coded = .Some(decoder) }
             if into.len() > before { return .More }
             if done { return .End }
         } else if !up.until_close && up.left == 0 {
             return .End
-        } else if !up.rx.is_empty() {
-            let n = if up.until_close { up.rx.len() } else { std.num.min(up.left, up.rx.len()) }
-            into.push_bytes(up.rx.view_range(0, n))
-            up.rx.consume(n)
+        } else if !up.wire.unread().is_empty() {
+            let have = up.wire.unread().len()
+            let n = if up.until_close { have } else { std.num.min(up.left, have) }
+            into.push_bytes(up.wire.unread()[0..n])
+            up.wire.take(n)
             if !up.until_close { up.left -= n }
             return .More
         }
