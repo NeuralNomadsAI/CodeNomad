@@ -24,8 +24,8 @@ priv fn asking(permission: str, form: str) -> cn.app.testing.Rig {
 }
 
 /// Runs what the dock asked for against `steps`: how each reply ended, and the calls made.
-priv fn served(mut r: cn.app.testing.Rig, move steps: Vec<cn.client.scripted.Step>) -> (Vec<cn.app.agent.Outcome>, Vec<str>) {
-    provide { cn.client.scripted.Script(move steps), std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+priv fn served(mut r: cn.app.testing.Rig, move steps: Vec<cn.client.scripted.Step>) -> (Vec<cn.app.agent.Outcome>, Vec<str>) needs { std.tasks.Tasks } {
+    provide { cn.client.scripted.Script(move steps), std.sys.Clock.Fixed } {
         let ended: Vec<cn.app.agent.Outcome> = []
         for w in move std.mem.take(mut r.app.work) {
             let cn.app.Work { job, backend, tab: _ } = move w
@@ -48,7 +48,7 @@ priv fn listed(call: str, row: str) -> cn.client.scripted.Step { cn.client.scrip
 priv fn detail(row: str) -> cn.client.scripted.Step { cn.client.scripted.step("GET $BASE/permission/per_1", 200, "{\"data\":$row}") }
 
 /// Allows `ASK` while the server shows `now` and ends the post with `status`.
-priv fn allowed(now: str, status: u16) -> (str, u64) {
+priv fn allowed(now: str, status: u16) -> (str, u64) needs { std.tasks.Tasks } {
     let r = asking(ASK, "")
     press_button(mut r, "decisions", "once")
     let posted = cn.client.scripted.Step { call: "POST $BASE/permission/per_1/reply", body: r#"{"decision":"once","message":""}"#, status }
@@ -66,28 +66,36 @@ priv fn said(ended: Vec<cn.app.agent.Outcome>) -> str {
 }
 
 test "an approval reads the request again and leaves once" {
-    assert allowed(ASK, 200) == ("done", 3)
+    provide { std.tasks.PoolTasks } {
+        assert allowed(ASK, 200) == ("done", 3)
+    }
 }
 
 test "an approval the server does not confirm is not posted again" {
-    assert allowed(ASK, 502) == ("failed", 3)
+    provide { std.tasks.PoolTasks } {
+        assert allowed(ASK, 502) == ("failed", 3)
+    }
 }
 
 test "an approval of a request which changed is not posted" {
-    assert allowed(CHANGED, 200) == ("failed", 2)
+    provide { std.tasks.PoolTasks } {
+        assert allowed(CHANGED, 200) == ("failed", 2)
+    }
 }
 test "a denial is posted without reading anything first" {
-    let r = asking(ASK, "")
-    press_button(mut r, "decisions", "reject")
-    let reply = "POST $BASE/permission/per_1/reply"
-    let (ended, calls) = served(mut r, [cn.client.scripted.ok(reply, r#"{"decision":"reject","message":""}"#, "{}")])
-    assert ended.len() == 1 && ended[0] == .Done
-    assert calls == [reply]
+    provide { std.tasks.PoolTasks } {
+        let r = asking(ASK, "")
+        press_button(mut r, "decisions", "reject")
+        let reply = "POST $BASE/permission/per_1/reply"
+        let (ended, calls) = served(mut r, [cn.client.scripted.ok(reply, r#"{"decision":"reject","message":""}"#, "{}")])
+        assert ended.len() == 1 && ended[0] == .Done
+        assert calls == [reply]
+    }
 }
 
 /// Answers the question `shown` while the server lists `now` and ends the post with `status`: what
 /// came of it, and how many calls were made.
-priv fn answered(shown: str, now: str, status: u16) -> (str, u64) {
+priv fn answered(shown: str, now: str, status: u16) -> (str, u64) needs { std.tasks.Tasks } {
     let r = asking("", shown)
     r.tell(r.tab().project.tab, .Agent { msg: .Text { serial: r.tab().agent.serial, field: "name", text: "Ada" } })
     press_button(mut r, "answers", "submit")
@@ -99,30 +107,38 @@ priv fn answered(shown: str, now: str, status: u16) -> (str, u64) {
 priv fn name_field() -> str { form_of(r#"{"key":"name","type":"string"}"#) }
 
 test "a refused answer keeps the server's words" {
-    assert answered(name_field(), name_field(), 400) == ("refused: nope: name", 2)
+    provide { std.tasks.PoolTasks } {
+        assert answered(name_field(), name_field(), 400) == ("refused: nope: name", 2)
+    }
 }
 
 test "an answer the server does not confirm is not posted again" {
-    assert answered(name_field(), name_field(), 500) == ("failed", 2)
+    provide { std.tasks.PoolTasks } {
+        assert answered(name_field(), name_field(), 500) == ("failed", 2)
+    }
 }
 
 test "an answer is not posted to a question which changed" {
-    assert answered(name_field(), form_of(r#"{"key":"name","type":"string","maxLength":1}"#), 200) == ("failed", 1)
+    provide { std.tasks.PoolTasks } {
+        assert answered(name_field(), form_of(r#"{"key":"name","type":"string","maxLength":1}"#), 200) == ("failed", 1)
+    }
 }
 test "a cancellation deletes the question, and a local date and time is sent as an instant" {
-    let shown = form_of(r#"{"key":"at","type":"string","format":"date-time"}"#)
-    let r = asking("", shown)
-    press_button(mut r, "answers", "cancel")
-    let delete = "DELETE $BASE/form/frm_1"
-    let (ended, calls) = served(mut r, [listed("form", shown), cn.client.scripted.step(delete, 204, "")])
-    assert ended.len() == 1 && ended[0] == .Done
-    assert calls.len() == 2
+    provide { std.tasks.PoolTasks } {
+        let shown = form_of(r#"{"key":"at","type":"string","format":"date-time"}"#)
+        let r = asking("", shown)
+        press_button(mut r, "answers", "cancel")
+        let delete = "DELETE $BASE/form/frm_1"
+        let (ended, calls) = served(mut r, [listed("form", shown), cn.client.scripted.step(delete, 204, "")])
+        assert ended.len() == 1 && ended[0] == .Done
+        assert calls.len() == 2
 
-    let r = asking("", shown)
-    r.tell(r.tab().project.tab, .Agent { msg: .Text { serial: r.tab().agent.serial, field: "at", text: "2026-11-26 14:30" } })
-    press_button(mut r, "answers", "submit")
-    let sent = cn.client.scripted.ok("POST $BASE/form/frm_1/reply", r#"{"answer":{"at":"2026-11-26T14:30:00.000Z"}}"#, "{}")
-    let (ended, _) = served(mut r, [listed("form", shown), sent])
-    assert ended.len() == 1 && ended[0] == .Done
+        let r = asking("", shown)
+        r.tell(r.tab().project.tab, .Agent { msg: .Text { serial: r.tab().agent.serial, field: "at", text: "2026-11-26 14:30" } })
+        press_button(mut r, "answers", "submit")
+        let sent = cn.client.scripted.ok("POST $BASE/form/frm_1/reply", r#"{"answer":{"at":"2026-11-26T14:30:00.000Z"}}"#, "{}")
+        let (ended, _) = served(mut r, [listed("form", shown), sent])
+        assert ended.len() == 1 && ended[0] == .Done
+    }
 }
 
