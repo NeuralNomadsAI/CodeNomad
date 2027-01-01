@@ -20,5 +20,6 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "regex", source: .Blood }
         Dep { name: "motion", source: .Blood }
+        Dep { name: "mermaid", source: .Blood }
     ]
 }

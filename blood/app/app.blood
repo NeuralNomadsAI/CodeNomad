@@ -299,6 +299,9 @@ pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec
     if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
         if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
     }
+    if scene.rect_of(centre_id().child("reader").child("files").child("reader").child("body")) is .Some(room) {
+        if cn.app.files.arrange(mut a.tabs[i].files, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Files { msg: m } }) }
+    }
     out
 }
 

@@ -4,7 +4,7 @@ namespace cn.app.files
 /// Rows realised beyond each edge.
 const OVER: u64 = 8
 
-struct Look { text: ui.StyleId, muted: ui.StyleId, note: ui.StyleId, code: ui.StyleId, number: ui.StyleId }
+struct Look { text: ui.StyleId, muted: ui.StyleId, note: ui.StyleId, code: ui.StyleId }
 
 priv fn look(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Look {
     let c = cx.theme.c
@@ -13,7 +13,6 @@ priv fn look(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Look {
         muted: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
         note: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted), pad: ui.Insets.all(12.0) })
         code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary) })
-        number: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_muted) })
     }
 }
 
@@ -43,20 +42,16 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let c = t.c
     let l = look(cx, mut v)
     v.col("panel", ui.Box.fill()) { mut v =>
-        if !s.reader.path.is_empty() {
-            viewer(s, cx, l, mut v)
+        v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            let hint = t.tr("files.contentSearch.placeholder")
+            cn.theme.text_field(mut v, t, "search", hint, hint, s.query, cn.theme.FieldLook {}, { move text => .Query { text: text.clone() } })
+            v.on_key(.Enter, ui.Mods {}, .Search)
+            cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, cn.theme.IconButtonLook { side: t.target(26.0) }, .Refresh)
+        }
+        if s.searched || s.searching != 0 || s.search_failed is .Some(_) {
+            hits(s, cx, l, mut v)
         } else {
-            v.row("head", ui.Box { h: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-                let hint = t.tr("files.contentSearch.placeholder")
-                cn.theme.text_field(mut v, t, "search", hint, hint, s.query, cn.theme.FieldLook {}, { move text => .Query { text: text.clone() } })
-                v.on_key(.Enter, ui.Mods {}, .Search)
-                cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, cn.theme.IconButtonLook { side: t.target(26.0) }, .Refresh)
-            }
-            if s.searched || s.searching != 0 || s.search_failed is .Some(_) {
-                hits(s, cx, l, mut v)
-            } else {
-                tree(s, cx, l, mut v)
-            }
+            tree(s, cx, l, mut v)
         }
     }
 }
@@ -117,31 +112,6 @@ priv fn hits(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
                     v.describe_click_label(hit.path)
                     v.text_box("path", "${hit.path}:${hit.line}", .Fill, .Hug, l.muted)
                     v.text_box("text", hit.text.trim(), .Fill, .Hug, l.code)
-                }
-            }
-        }
-    }
-}
-
-priv fn viewer(s: State, cx: cn.app.Cx, l: Look, mut v: ui.View<Msg>) {
-    let t: view cn.theme.Theme = cx.theme
-    let c = t.c
-    v.row("title", ui.Box { h: .Fixed(t.target(32.0)), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        let side = t.target(cn.theme.CONTROL_SMALL_H)
-        cn.theme.icon_button(mut v, t, "back", t.tr("instanceShell.rightPanel.tabs.files"), .ArrowLeft, cn.theme.IconButtonLook { side, mirror: t.rtl() }, .CloseFile)
-        v.text_box("path", s.reader.path, .Fill, .Hug, l.text)
-        let more = v.scope_id().child("more")
-        cn.theme.icon_button(mut v, t, "more", t.tr("gitPanel.actions"), .MoreHorizontal, cn.theme.IconButtonLook { side }, .Menu { path: s.reader.path.clone(), at: more })
-    }
-    if s.reader.failed is .Some(why) { v.text("failed", t.tr(why), l.note) }
-    if s.reader.loading && s.reader.lines.is_empty() { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
-    scroller(mut v) { mut v =>
-        let at = shown(s, s.reader.lines.len(), LINE_H)
-        v.col("rows", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: at.2, right: 0.0, bottom: 0.0 } }) { mut v =>
-            for i in at.0..at.1 {
-                v.row_at("line", i, ui.Box { h: .Fixed(LINE_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                    v.text_box("number", "${i + 1}", .Fixed(40.0), .Hug, l.number)
-                    v.text_box("text", s.reader.lines[i], .Fill, .Hug, l.code)
                 }
             }
         }

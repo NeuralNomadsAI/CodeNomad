@@ -102,6 +102,7 @@ pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, J
                 return
             }
             s.close_preview()
+            fx.act(.Tell { msg: .Files { msg: .CloseFile } })
             s.reader.doc.follow = false
             let _ = s.reader.doc.scroll_by(-s.reader.doc.offset())
             s.reader.target = .Some(move target)

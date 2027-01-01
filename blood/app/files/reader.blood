@@ -1,0 +1,184 @@
+/// The open file, in the conversation's place: numbered source, or Markdown and Mermaid drawn.
+namespace cn.app.files
+
+priv const DRAG_MS: i64 = 16
+
+pub struct Reader {
+    pub path: str = ""
+    /// The file's text as written, without its byte order mark.
+    pub text: str = ""
+    pub loading: bool = false
+    /// A message key: binary, too large, unreadable.
+    pub failed: Option<str> = .None
+    /// Markdown and Mermaid show their source instead of the drawing.
+    pub source: bool = false
+    pub wrap: bool = true
+    /// The page no longer matches what is above.
+    dirty: bool = false
+    pub doc: cn.richtext.Doc = cn.richtext.Doc.new([])
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    read: u64 = 0
+}
+
+pub enum ReaderMsg {
+    Source
+    Wrap
+    CopyContent
+    CopyName
+    Text { ev: ui.InputEvent }
+    DragOn
+    Laid
+}
+
+/// The text of a file; `.None` for a binary one.
+pub fn text_of(bytes: [u8]) -> Option<str> {
+    for i in 0..bytes.len() { if bytes[i] == 0 { return .None } }
+    let text: str = std.text.from_utf8_lossy(bytes)
+    .Some(if text.starts_with("\u{feff}") { text[3..].clone() } else { text })
+}
+
+/// Whether a file has a drawing besides its source.
+pub fn drawn_as(path: str) -> Option<str> {
+    let name = std.text.ascii_lower_str(path)
+    if name.ends_with(".md") || name.ends_with(".markdown") || name.ends_with(".mdx") { .Some("markdown") }
+    else if name.ends_with(".mmd") || name.ends_with(".mermaid") { .Some("mermaid") }
+    else { .None }
+}
+
+/// `href` seen from the folder of `path`, when it names a file inside the checkout.
+pub fn linked(path: str, href: str) -> Option<str> {
+    if href.contains(":") || href.starts_with("#") || href.starts_with("/") || href.starts_with("\\") { return .None }
+    let parts: Vec<str> = []
+    for part in path.split("/") { parts.push(part.clone()) }
+    let _ = parts.try_pop()
+    let target = href.split("#")[0].clone()
+    for part in target.split("/") {
+        if part == ".." {
+            if parts.try_pop() is .None { return .None }
+        } else if !part.is_empty() && part != "." {
+            parts.push(part.clone())
+        }
+    }
+    if parts.is_empty() { return .None }
+    let out: str = parts[0].clone()
+    for i in 1..parts.len() {
+        out.push("/")
+        out.push(parts[i])
+    }
+    .Some(out)
+}
+
+/// The file's page: drawn when it can be and its source isn't asked for.
+fn page_of(text: str, path: str, source: bool, wrap: bool, move diagrams: mermaid.Style) -> cn.richtext.Page {
+    let drawn = if source { Option<str>.None } else { drawn_as(path) }
+    if drawn is .Some(kind) {
+        let body: str = if kind == "mermaid" { "```mermaid\n$text\n```" } else { text.clone() }
+        let page = cn.richtext.Page { pad: ui.Insets.xy(16.0, 12.0) }
+        let md = cn.richtext.Markdown { look: cn.richtext.Look { breaks: false }, limit: cn.client.files.MAX_FILE_BYTES, live: false, diagrams: .Some(diagrams) }
+        md.push(mut page, body)
+        return page
+    }
+    let shown: str = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    let end = if shown.ends_with("\n") { shown.len() - 1 } else { shown.len() }
+    cn.richtext.source_page(shown[0..end].clone(), path, wrap)
+}
+
+pub fn State.close_file(mut s: State) {
+    if s.reader.path.is_empty() { return }
+    let kept = std.mem.replace(mut s.reader.fonts, .None)
+    s.reader = Reader { fonts: move kept, host: s.reader.host, wrap: s.reader.wrap, dirty: true }
+}
+
+/// Lays the file out for the room it has, between two pictures.
+pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<Msg> needs { ui.WindowHost } {
+    let changed = s.reader.doc.width != room.w || s.reader.doc.view_h != room.h
+    if s.reader.fonts is .None || s.reader.host != host {
+        s.reader.host = host
+        s.reader.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
+        s.reader.doc.refont()
+        changed = true
+    }
+    if s.reader.dirty {
+        s.reader.dirty = false
+        let pages: Vec<cn.richtext.Page> = []
+        if !s.reader.path.is_empty() && s.reader.failed is .None && !(s.reader.loading && s.reader.text.is_empty()) {
+            let diagrams = if cx.theme.dark { mermaid.Style.dark() } else { mermaid.Style.light() }
+            pages.push(page_of(s.reader.text, s.reader.path, s.reader.source, s.reader.wrap, diagrams))
+        }
+        let shown = s.reader.doc.pages.len()
+        s.reader.doc.splice(0, shown, move pages)
+        changed = true
+    }
+    if s.reader.fonts is .Some(f) { s.reader.doc.layout(f, room.w, room.h) }
+    if changed { .Some(.Reader { msg: .Laid }) } else { .None }
+}
+
+pub fn reader_update(mut s: State, move msg: ReaderMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Source => {
+            s.reader.source = !s.reader.source
+            s.reader.dirty = true
+        }
+        .Wrap => {
+            s.reader.wrap = !s.reader.wrap
+            s.reader.dirty = true
+        }
+        .CopyContent => fx.act(.CopyText { text: s.reader.text.clone() })
+        .CopyName => fx.act(.CopyText { text: s.reader.path.clone() })
+        .Text { ev } => {
+            match s.reader.doc.input(ev) {
+                .Copy { text } => fx.act(.CopyText { text })
+                .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") {
+                    fx.act(.OpenUrl { url: href.clone() })
+                } else if linked(s.reader.path, href) is .Some(path) {
+                    s.open(path, mut fx)
+                }
+                _ => ()
+            }
+            if ev.kind is .Down { .. } && s.reader.doc.dragging { fx.after(DRAG_MS, .Reader { msg: .DragOn }) }
+        }
+        .DragOn => if s.reader.doc.dragging {
+            let _ = s.reader.doc.drag_on(DRAG_MS.to_f32() / 1000.0)
+            fx.after(DRAG_MS, .Reader { msg: .DragOn })
+        }
+        .Laid => ()
+    }
+}
+
+pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let l = look(cx, mut v)
+    v.col("reader", ui.Box.fill()) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(t.target(32.0)), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            let side = t.target(cn.theme.CONTROL_SMALL_H)
+            let small = cn.theme.IconButtonLook { side }
+            let back = t.tr(if p.session is .Some(_) { "gitPanel.backChat" } else { "sessionPreview.close" })
+            cn.theme.icon_button(mut v, t, "back", back, .ArrowLeft, cn.theme.IconButtonLook { side, mirror: t.rtl() }, .CloseFile)
+            v.text_box("path", s.reader.path, .Fill, .Hug, l.text)
+            cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, small, .Refresh)
+            let text = s.reader.failed is .None && !(s.reader.loading && s.reader.text.is_empty())
+            if text {
+                if drawn_as(s.reader.path) is .Some(kind) {
+                    let label = t.tr(if !s.reader.source { "instanceShell.filesShell.showSource" } else if kind == "mermaid" { "markdown.mermaid.preview" } else { "instanceShell.filesShell.previewMarkdown" })
+                    cn.theme.button(mut v, t, "source", label, cn.theme.ButtonLook {}, .Reader { msg: .Source })
+                }
+                if s.reader.source || drawn_as(s.reader.path) is .None {
+                    let label = t.tr(if s.reader.wrap { "instanceShell.filesShell.disableWordWrap" } else { "instanceShell.filesShell.enableWordWrap" })
+                    cn.theme.button(mut v, t, "wrap", label, cn.theme.ButtonLook {}, .Reader { msg: .Wrap })
+                }
+                cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeBlock.copy.label"), .Copy, small, .Reader { msg: .CopyContent })
+            }
+            cn.theme.icon_button(mut v, t, "name", t.tr("instanceShell.filesShell.actions.copyPath"), .Link2, small, .Reader { msg: .CopyName })
+        }
+        if s.reader.failed is .Some(why) { v.text("failed", t.tr(why), l.note) }
+        if s.reader.loading && s.reader.text.is_empty() { v.text("loading", t.tr("instanceInfo.loading"), l.note) }
+        v.col("body", ui.Box.fill()) { mut v =>
+            if s.reader.fonts is .Some(f) {
+                s.reader.doc.draw(mut v, "doc", f, cn.app.rich.inks(t), { _, mut v => let _ = v.is_probe }, { _, _, mut v => let _ = v.is_probe }, { move ev => .Reader { msg: .Text { ev } } })
+            }
+        }
+        v.key(.Escape, ui.Mods {}, .CloseFile)
+    }
+}

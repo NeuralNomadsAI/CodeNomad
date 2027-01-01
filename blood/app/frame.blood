@@ -38,9 +38,11 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                         header(a, w, docked, mut v)
                         v.row("talk", ui.Box.fill()) { mut v =>
                             v.col("centre", ui.Box.fill()) { mut v =>
-                                // A file's diff takes the conversation's place while it is open.
-                                if a.tab_at(w.tab) is .Some(i) && w.panels.is_shown(.Right) && a.tabs[i].git.reader.target is .Some(_) {
+                                // An open diff or file takes the conversation's place.
+                                if a.tab_at(w.tab) is .Some(i) && a.tabs[i].git.reader.target is .Some(_) {
                                     v.col("reader", ui.Box.fill()) { mut v => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab: w.tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.reader_view(a.tabs[i].git, a.cx, mut v) } }
+                                } else if a.tab_at(w.tab) is .Some(i) && !a.tabs[i].files.reader.path.is_empty() {
+                                    v.col("reader", ui.Box.fill()) { mut v => v.scope("files", { (move m: cn.app.files.Msg) -> Msg => .In { tab: w.tab, msg: .Files { msg: m } } }) { mut v => cn.app.files.reader_view(a.tabs[i].files, a.cx, a.tabs[i].project, mut v) } }
                                 } else {
                                     v.col("chat", ui.Box.fill()) { mut v => draw_area(a, w.tab, a.conversation_area(w.tab), mut v) }
                                 }

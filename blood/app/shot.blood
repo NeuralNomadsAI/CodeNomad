@@ -1,5 +1,5 @@
 /// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN [LOOK]]]`: draws a sample of the application, of a Settings section, of Direct or a
-/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `missions`) or of a conversation (`chat`, `empty`), to a picture, without a window.
+/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `file`, `markdown`, `missions`) or of a conversation (`chat`, `empty`), to a picture, without a window.
 /// `shot_looks.blood` lists the looks and more screens.
 namespace cn.app.shot
 
@@ -40,7 +40,8 @@ pub fn main() -> u8 {
         if section == "git" || section == "diff" || section == "history" { git_sample(mut r) }
         if section == "diff" { diff_sample(mut r) }
         if section == "history" { history_sample(mut r) }
-        if section == "files" { files_sample(mut r) }
+        if section == "files" || section == "file" || section == "markdown" { files_sample(mut r) }
+        if section == "file" || section == "markdown" { reader_sample(mut r, section) }
         if section == "chat" || section == "empty" { cn.app.chat.sample.scene(mut r, section) }
         if section.starts_with("missions") { cn.app.missions.sample(mut r, section) }
         if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
@@ -236,6 +237,14 @@ priv fn git_sample(mut r: cn.app.testing.Rig) {
     r.tell(tab, .Git { msg: .Trees { read: r.tab().git.trees_read, trees } })
     changed(mut r)
     r.tell(tab, .Git { msg: .Draft { text: "feat(blood): port the Git panel" } })
+}
+
+priv fn reader_sample(mut r: cn.app.testing.Rig, section: str) {
+    let tab = r.tab().project.tab
+    let path = if section == "file" { "blood/app/app.blood" } else { "README.md" }
+    let text = if section == "file" { "/// The application's state.\nnamespace cn.app\n\npub const TITLE: str = \"CodeNomad\"\n\npub fn update(mut a: App, move msg: Msg) {\n    // One message at a time.\n    a.seq += 1\n}\n" } else { "# CodeNomad\n\nA desktop application for **OpenCode**, see [the guide](docs/help/git.md).\n\n- Sessions\n- Files and Git\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n```mermaid\nflowchart LR\n  Agent --> Diff --> Commit\n```\n" }
+    r.tell(tab, .Files { msg: .Open { path: path.clone() } })
+    r.tell(tab, .Files { msg: .Read { read: r.tab().files.reader.read, text: text.clone() } })
 }
 
 priv fn diff_sample(mut r: cn.app.testing.Rig) {

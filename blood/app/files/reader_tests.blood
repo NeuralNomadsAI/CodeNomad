@@ -1,0 +1,56 @@
+namespace cn.app.files.tests
+
+priv fn centre(name: str) -> ui.Id { ui.key("window").child("frame").child("body").child("centre").child(name) }
+
+priv fn read(mut r: cn.app.testing.Rig, text: str) needs { ui.WindowHost } {
+    let read = r.tab().files.reader.read
+    files(mut r, .Read { read, text: text.clone() })
+    r.lay()
+}
+
+test "a file takes the conversation's place, drawn or numbered, and stays put when read again unchanged" {
+    provide { ui.WindowHost } {
+        let r = opened()
+        r.click(row("a.md"))
+        assert r.shows(centre("reader")) && !r.shows(centre("chat"))
+        read(mut r, "# Title\n\ntext")
+        assert r.tab().files.reader.doc.pages[0].text() == "Title\n\ntext"
+        files(mut r, .Reader { msg: .Source })
+        r.lay()
+        assert r.tab().files.reader.doc.pages[0].text() == "# Title\n\ntext"
+
+        let width = r.tab().files.reader.doc.width
+        read(mut r, "# Title\n\ntext")
+        assert r.tab().files.reader.doc.pages.len() == 1 && r.tab().files.reader.doc.width == width
+
+        r.click(row("zeta.txt"))
+        read(mut r, "a\r\n\tb\n")
+        assert r.tab().files.reader.doc.pages[0].text() == "a\n    b" && !r.tab().files.reader.source
+        r.key(.Escape, ui.Mods {})
+        assert r.tab().files.reader.path == "" && r.shows(centre("chat"))
+    }
+}
+
+test "a file and a diff replace each other" {
+    let r = opened()
+    let tab = r.tab().project.tab
+    r.click(row("zeta.txt"))
+    r.tell(tab, .Git { msg: .Reader { msg: .Open { target: cn.app.git.Preview { source: .Local { section: .Unstaged }, path: "zeta.txt" } } } })
+    assert r.tab().files.reader.path == "" && r.tab().git.reader.target is .Some(_)
+    r.click(row("zeta.txt"))
+    assert r.tab().files.reader.path == "zeta.txt" && r.tab().git.reader.target is .None
+}
+
+test "a link of a document opens only files of the checkout" {
+    for row in [
+        ("docs/a.md", "b.md", "docs/b.md")
+        ("docs/a.md", "../README.md#part", "README.md")
+        ("a.md", "./src/x.rs", "src/x.rs")
+        ("a.md", "../outside.md", "")
+        ("a.md", "#part", "")
+        ("a.md", "mailto:a@b.c", "")
+        ("a.md", "/etc/passwd", "")
+    ] {
+        assert (cn.app.files.linked(row.0, row.1) ?? "") == row.2
+    }
+}
