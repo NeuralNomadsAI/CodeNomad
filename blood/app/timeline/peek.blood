@@ -2,7 +2,8 @@
 namespace cn.app.timeline
 
 const PEEK_W: f32 = 360.0
-const PEEK_H: f32 = 320.0
+/// The Rust application's; past it the preview scrolls.
+const PEEK_H: f32 = 420.0
 const PEEK_PAD: f32 = 12.0
 /// `dev-docs/TEXT_DISPLAY_BOUNDS.md`
 const PEEK_UNITS: u64 = 4096
@@ -118,12 +119,13 @@ pub fn draw_peek(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
                 s.peek.page.draw(mut v, f.1, cn.app.rich.inks(cx.theme), space(), 0, 0.0, h, .None, { _, _, _ => () })
             }
         }
-        v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
-            match ev.kind {
-                .Move => if over { .Pass } else { .Send(.Over { inside: true }) }
-                .Leave => .Send(.Over { inside: false })
-                _ => .Pass
-            }
+    }
+    // On the column: a scroll container takes no handler.
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { (move ev: ui.InputEvent) -> ui.Reply<Msg> =>
+        match ev.kind {
+            .Move => if over { .Pass } else { .Send(.Over { inside: true }) }
+            .Leave => .Send(.Over { inside: false })
+            _ => .Pass
         }
     }
 }

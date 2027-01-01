@@ -21,10 +21,17 @@ pub struct Found {
     excluded: bool = false
 }
 
-/// What the hit of another conversation says.
-pub struct About {
+/// What names a conversation over its hits.
+pub struct Label {
+    title: str = ""
     /// The checkout it works in; empty when unknown or when the project is not a repository.
     worktree: str = ""
+    /// It cannot be read: deleted since it was indexed, for one.
+    unavailable: bool = false
+}
+
+/// What the hit of another conversation says.
+pub struct About {
     /// How old the message is; `.None` when the server does not say.
     age: Option<u64> = .None
     blocks: Vec<str> = []
@@ -67,7 +74,7 @@ pub struct Search {
     found: Found = Found {}
     /// How many hits the current literal request still looks for.
     until: u64 = 0
-    titles: Map<str, str>
+    titles: Map<str, Label>
     selected: Option<u64> = .None
     /// The excerpt of each hit, as `found.hits` lists them.
     quotes: Vec<cn.richtext.Page> = []
@@ -78,7 +85,7 @@ pub struct Search {
     refused: str = ""
 }
 
-pub fn Search.new() -> Search { Search { titles: Map.new<str, str>() } }
+pub fn Search.new() -> Search { Search { titles: Map.new<str, Label>() } }
 
 pub fn Search.reset(mut s: Search) {
     s.seq += 1
@@ -121,7 +128,7 @@ pub enum SearchMsg {
     More
     Found { seq: u64, found: Found }
     Failed { seq: u64, everywhere: bool }
-    Titled { session: str, title: str }
+    Titled { session: str, label: Label }
     Select { at: u64 }
     Step { by: i64 }
     Read { seq: u64, at: u64, about: About }
@@ -256,7 +263,7 @@ pub fn update_search(mut s: Search, cx: cn.app.Cx, p: cn.app.Project, move msg: 
             s.answered = true
             s.found.note = if everywhere { "history.rankedUnavailable" } else { "messageSection.search.failed" }
         }
-        .Titled { session, title } => { s.titles.insert(move session, move title) }
+        .Titled { session, label } => { s.titles.insert(move session, move label) }
         .Select { at } => select(mut s, cx, p, at, mut fx)
         .Step { by } => {
             let listed: Vec<u64> = []
@@ -312,22 +319,21 @@ priv fn record(b: cn.client.Backend, session: str) -> std.json.Value needs { cn.
     cn.client.ask_json(b, request)?
 }
 
-priv fn record_title(b: cn.client.Backend, session: str) -> str needs { cn.client.Api } fails { cn.client.Error } {
-    let v = record(b, session)?
-    cn.client.value.text(v.get_view("data") ?? v, "title")
+/// The project's checkouts, when it is a repository.
+priv fn checkouts(b: cn.client.Backend) -> Vec<cn.client.git.Worktree> needs { cn.client.Api } fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal } {
+    let list = cn.client.git.worktrees_of(b, false)?
+    if list.repository == .Git { list.trees.clone() } else { [] }
 }
 
-/// How the checkout of a conversation is called; empty outside a repository.
-priv fn worktree_of(b: cn.client.Backend, session: str) -> str needs { cn.client.Api } fails { cn.client.Error, cn.client.git.GitError, cn.client.git.Refusal } {
+priv fn label(b: cn.client.Backend, session: str, trees: [cn.client.git.Worktree]) -> Label needs { cn.client.Api } fails { cn.client.Error } {
     let v = record(b, session)?
-    let slug = cn.client.value.text(v.get_view("data") ?? v, "listWorktreeSlug")
-    if slug.is_empty() { return "" }
-    let list = cn.client.git.worktrees_of(b, false)?
-    if list.repository != .Git { return "" }
-    for tree in list.trees {
-        if tree.slug == slug && !tree.missing { return (tree.label ?? tree.branch ?? tree.slug).clone() }
+    let data = v.get_view("data") ?? v
+    let slug = cn.client.value.text(data, "listWorktreeSlug")
+    let worktree = ""
+    for tree in trees {
+        if tree.slug == slug && !tree.missing { worktree = (tree.label ?? tree.branch ?? tree.slug).clone() }
     }
-    ""
+    Label { title: cn.client.value.text(data, "title"), worktree }
 }
 
 /// Quotes as much of `text` as the preview still has room for.
@@ -360,13 +366,12 @@ priv fn blocks(m: cn.client.Message) -> Vec<str> {
     out
 }
 
-priv fn read_about(b: cn.client.Backend, session: str, message: str) -> About needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error, cn.client.history.ResidentLimit } {
+priv fn read_about(b: cn.client.Backend, message: str) -> About needs { cn.client.Api, std.sys.Clock } fails { cn.client.Error, cn.client.history.ResidentLimit } {
     let read = cn.client.search.preview(b, message)?
     let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     let age: Option<u64> = .None
     if read.created is .Some(at) { age = .Some(if now > at { now - at } else { 0 }) }
-    let worktree = try { worktree_of(b, session)? } catch { _ => "" }
-    About { worktree, age, blocks: blocks(read.row) }
+    About { age, blocks: blocks(read.row) }
 }
 
 pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
@@ -374,12 +379,15 @@ pub fn work_search(move job: SearchJob, b: cn.client.Backend, tell: |move Msg| -
         .Query { seq, session, query, everywhere, technical, cursor } => tell(try {
             .Search { msg: .Found { seq, found: search(b.in_session(session, .None), query, everywhere, technical, cursor)? } }
         } catch { _ => .Search { msg: .Failed { seq, everywhere } } })
-        .Titles { sessions } => for id in move sessions {
-            let title = try { record_title(b, id)? } catch { _ => "" }
-            tell(.Search { msg: .Titled { session: id, title } })
+        .Titles { sessions } => {
+            let trees = try { checkouts(b)? } catch { _ => [] }
+            for id in move sessions {
+                let label = try { label(b.in_session(id, .None), id, trees.view_of())? } catch { _ => Label { unavailable: true } }
+                tell(.Search { msg: .Titled { session: id, label } })
+            }
         }
         .Read { seq, at, session, message } => {
-            let found = try { read_about(b.in_session(session, .None), session, message)? } catch { _ => About { failed: true } }
+            let found = try { read_about(b.in_session(session, .None), message)? } catch { _ => About { failed: true } }
             tell(.Search { msg: .Read { seq, at, about: found } })
         }
     }

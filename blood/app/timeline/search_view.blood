@@ -65,17 +65,27 @@ pub fn draw_search(s: Search, p: cn.app.Project, cx: cn.app.Cx, mut v: ui.View<M
         if s.found.excluded { v.text_box("excluded", t.tr("history.rankedExcluded"), .Fill, .Hug, muted) }
         if !s.refused.is_empty() { v.text_box("refused", t.tr(s.refused), .Fill, .Hug, muted) }
         v.scroll("hits", ui.Box { max_h: std.f32.min(v.vp().h * 0.4, HITS_H), gap: 2.0 }) { mut v =>
-            for i in 0..s.found.hits.len() { if s.offered(p, i) { hit(s, p, cx, i, mut v) } }
+            let above: str = ""
+            for i in 0..s.found.hits.len() {
+                if !s.offered(p, i) { continue }
+                // Hits of the whole workspace stand under their conversation's name.
+                let session: view str = s.found.hits[i].session
+                if s.everywhere && above != session {
+                    heading(s, p, cx, i, mut v)
+                    above = session.to_owned()
+                }
+                hit(s, cx, i, mut v)
+            }
             if s.found.cursor is .Some(_) && !s.running && s.found.note.is_empty() {
                 cn.theme.button(mut v, t, "more", t.tr("sessionList.loadMore.label"), cn.theme.ButtonLook { kind: .Ghost, size: t.sized(.Small) }, send(.More))
             }
         }
-        if s.selected is .Some(i) && s.offered(p, i) && s.other is .Some(other) { preview(s, cx, s.found.hits[i], other, mut v) }
+        if s.selected is .Some(i) && s.offered(p, i) && s.other is .Some(other) { preview(s, p, cx, s.found.hits[i], other, mut v) }
     }
 }
 
 /// The hit of another conversation: whose it is, where it works and how old, over what it says.
-priv fn preview(s: Search, cx: cn.app.Cx, h: cn.client.search.Hit, other: Other, mut v: ui.View<Msg>) {
+priv fn preview(s: Search, p: cn.app.Project, cx: cn.app.Cx, h: cn.client.search.Hit, other: Other, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let t: view cn.theme.Theme = cx.theme
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) })
@@ -83,8 +93,8 @@ priv fn preview(s: Search, cx: cn.app.Cx, h: cn.client.search.Hit, other: Other,
     let back = v.style(ui.Style { bg: .Some(c.surface_secondary), clip_children: true })
     v.col("preview", ui.Box { pad: ui.Insets.all(8.0), gap: 6.0, style: back }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.text_box("title", name(s, cx, h.session), .Fill, .Fixed(16.0), title)
-            if !other.about.worktree.is_empty() { v.text("worktree", other.about.worktree, muted) }
+            v.text_box("title", name(s, p, cx, h.session), .Fill, .Fixed(16.0), title)
+            if s.titles.get_view(h.session) is .Some(l) && !l.worktree.is_empty() { v.text("worktree", l.worktree, muted) }
             if other.about.age is .Some(age) { v.text("age", cn.app.launcher.ago(cx.theme, 0, age), muted) }
             cn.theme.button(mut v, t, "open", t.tr("history.openSession"), cn.theme.ButtonLook { size: t.sized(.Small) }, send(.OpenSession))
         }
@@ -96,12 +106,34 @@ priv fn preview(s: Search, cx: cn.app.Cx, h: cn.client.search.Hit, other: Other,
     }
 }
 
-priv fn name(s: Search, cx: cn.app.Cx, session: str) -> str {
-    if s.titles.get_view(session) is .Some(found) && !found.is_empty() { found.to_owned() } else { cx.theme.tr("sessionList.session.untitled").to_owned() }
+priv fn name(s: Search, p: cn.app.Project, cx: cn.app.Cx, session: str) -> str {
+    if s.titles.get_view(session) is .Some(l) {
+        if l.unavailable { return cx.theme.tr("history.sessionUnavailable").to_owned() }
+        if !l.title.is_empty() { return l.title.clone() }
+    } else if p.data.sessions.find(session.clone()) is .Some(row) && !row.title.is_empty() {
+        return row.title.clone()
+    }
+    cx.theme.tr("sessionList.session.untitled").to_owned()
+}
+
+/// The conversation of the hits from the `i`th on, with its checkout.
+priv fn heading(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let who = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(cx.theme.c.text_muted) })
+    let session: str = s.found.hits[i].session.clone()
+    v.row_at("group", i, ui.Box { pad: ui.Insets.xy(6.0, 4.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("session", name(s, p, cx, session), .Fill, .Fixed(16.0), who)
+        if s.titles.get_view(session) is .Some(l) && !l.worktree.is_empty() {
+            v.row("worktree", ui.Box { w: .Hug }) { mut v =>
+                cn.theme.chip(mut v, t, "name", l.worktree, .Metadata)
+                cn.theme.tip(mut v, t, t.fill("sessionList.worktree.tooltip", [("worktree", l.worktree.clone())]))
+            }
+        }
+    }
 }
 
 
-priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
+priv fn hit(s: Search, cx: cn.app.Cx, i: u64, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let h: view cn.client.search.Hit = s.found.hits[i]
     let chosen = s.selected == .Some(i)
@@ -112,7 +144,6 @@ priv fn hit(s: Search, p: cn.app.Project, cx: cn.app.Cx, i: u64, mut v: ui.View<
     let who = v.style(ui.Style { font: cn.theme.font(.SmallMedium), color: .Some(c.text_muted) })
     v.col_at("hit", i, ui.Box { pad: ui.Insets.all(6.0), gap: 2.0, style: row }) { mut v =>
         v.on_click(send(.Select { at: i }))
-        if s.everywhere { v.text_box("session", name(s, cx, h.session), .Fill, .Hug, who) }
         let kind = match h.kind {
             .Text => "history.text"
             .Tool => "history.tool"

@@ -1,4 +1,1 @@
-- Rail glyphs are stroked approximations; tools other than shell, read, edit, search, web, subagent and question share the grid.
-- A preview is cut at 320 points and cannot be scrolled.
-- A mark's spoken name keeps its excerpt's Markdown signs.
-- Search: a hit of another conversation previews its message text only; hits of conversations being deleted stay listed.
+- The corner's First and Latest don't dim at the end already reached: the transcript does not say where it is.

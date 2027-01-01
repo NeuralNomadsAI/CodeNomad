@@ -77,9 +77,11 @@ pub fn draw_corner(cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let back = v.style(ui.Style { bg: .Some(c.surface_secondary) })
     let edge = v.style(ui.Style { bg: .Some(c.border_base) })
-    v.row("corner", ui.Box { w: .Fixed(WIDTH + 1.0), h: .Fixed(CORNER_H), align: .Center, style: back }) { mut v =>
+    v.rect("rule", ui.Box { w: .Fixed(WIDTH + 1.0), h: .Fixed(1.0), style: edge })
+    v.row("corner", ui.Box { w: .Fixed(WIDTH + 1.0), h: .Fixed(CORNER_H - 1.0), align: .Center, style: back }) { mut v =>
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
-        let look = cn.theme.IconButtonLook { side: WIDTH / 2.0 }
+        // The Rust application's 9-point arrows.
+        let look = cn.theme.IconButtonLook { side: WIDTH / 2.0, glyph: 9.0 }
         cn.theme.icon_button(mut v, cx.theme, "first", cx.theme.tr("messageSection.scroll.toFirstAriaLabel"), .ScrollToFirst, look, .First)
         cn.theme.icon_button(mut v, cx.theme, "latest", cx.theme.tr("messageSection.scroll.toLatestAriaLabel"), .ScrollToLatest, look, .Latest)
     }
