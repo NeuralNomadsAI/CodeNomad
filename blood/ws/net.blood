@@ -1,63 +1,167 @@
 /// Names and addresses: what `std.sys.Net` and `std.sys.Dns` leave out.
 namespace cn.ws
 
-pub shareable extern service Native {
-    priv fn lookup(host: [u8]) -> u64 = "cn_net_lookup"
-    priv fn lookup_found(id: u64, mut out: [u8]) -> i64 = "cn_net_lookup_found"
-    priv fn lookup_end(id: u64) = "cn_net_lookup_end"
-    priv fn peer(fd: i32, mut out: [u8]) -> i64 = "cn_net_peer"
-    priv fn interfaces(mut out: [u8]) -> i64 = "cn_net_interfaces"
-}
+/// A word of the system's that C takes as a pointer.
+@derive(Copy) @repr(transparent)
+priv struct Address { priv raw: u64 }
 
-priv fn lines(move raw: Vec<u8>, len: i64) -> Vec<str> {
-    raw.truncate(len.to_u64())
-    let out: Vec<str> = []
-    for line in raw.into_str_lossy().split("\n") { if !line.is_empty() { out.push(line.clone()) } }
-    out
+pub shareable extern service Native {
+    @c_symbol("cn_ws_resolve") priv fn resolver() -> std.ffi.CFn<u64>;
+    @target(os: "windows")
+    priv fn create_thread(security: Option<Address>, stack: u64, entry: std.ffi.CFn<u64>, given: Address, flags: u32, id: Option<Address>) -> u64 = "CreateThread"
+    @target(os: "windows")
+    priv fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    @target(os: "windows")
+    priv fn adapters(family: u32, flags: u32, reserved: Option<Address>, @ptr mut out: [u64], mut size: u32) -> u32 = "GetAdaptersAddresses"
+    @target(os: "linux", os: "macos")
+    priv fn pthread_create(mut id: u64, attributes: Option<Address>, entry: std.ffi.CFn<u64>, given: Address) -> i32 = "pthread_create"
+    @target(os: "linux", os: "macos")
+    priv fn pthread_detach(id: Address) -> i32 = "pthread_detach"
+    @target(os: "linux", os: "macos")
+    priv fn getifaddrs(mut head: Option<std.ffi.Ptr<u8>>) -> i32 = "getifaddrs"
+    @target(os: "linux", os: "macos")
+    priv fn freeifaddrs(head: std.ffi.Ptr<u8>) = "freeifaddrs"
+    priv fn copy(mut to: u64, from: Address, size: std.ffi.CSize) -> Option<Address> = "memcpy"
 }
 
 /// The address at the other end of a connected socket; empty when it left or, on Windows, for an IPv6 one:
 /// `std` keeps the real handle to itself there.
-pub fn peer(fd: std.os.Fd) -> str needs { Native, std.os.Libc } {
-    let out = Vec.filled<u8>(64, 0)
-    if std.os.windows() {
+pub fn peer(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    if std.os.target() is .Windows {
         let v4 = std.os.peer_addr(fd) ?? return ""
         return std.sys.Ipv4Addr.from_bits(v4).text()
     }
-    let n = Native.peer(fd.borrow().raw_fd(), mut out)
-    out.truncate(n.to_u64())
-    out.into_str_lossy()
+    let found = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0u8; 120] }
+    let size = std.os.SockLen { len: 128 }
+    let at = try { let _ = std.os.Libc.getpeername(fd.borrow().raw_fd(), mut found, mut size)?; std.os.sockaddr_decode(found, size.len)? } catch { _ => return "" }
+    match at { .V4 { ip, .. } => ip.text(), .V6 { ip, .. } => ip.text() }
 }
 
-/// The addresses of this computer's interfaces in use, and whether each is a loopback one.
-pub fn interfaces() -> Vec<(str, bool)> needs { Native } {
-    let raw = Vec.filled<u8>(65_536, 0)
-    let n = Native.interfaces(mut raw)
-    let out: Vec<(str, bool)> = []
-    for line in lines(move raw, n) { out.push((line[1..line.len()].clone(), line.starts_with("1"))) }
+/// The eight bytes the system keeps at `at`.
+priv fn word(at: u64) -> u64 needs { Native } {
+    let out: u64 = 0
+    let _ = Native.copy(mut out, Address { raw: at }, std.ffi.CSize.from_u64(8))
     out
 }
 
+/// The address in a `sockaddr` of the system's, none for another family. Reads no further than the family goes.
+priv fn ip_at(at: u64) -> Option<str> needs { Native } {
+    if at == 0 { return .None }
+    let head = word(at)
+    // macOS has a length before a family of one byte.
+    let (family, six): (u64, u64) = if std.os.target() is .MacOs { ((head >> 8) & 255, 30) } else { (head & 65_535, if std.os.target() is .Windows { 23 } else { 10 }) }
+    if family == 2 { return .Some(std.sys.Ipv4Addr.from_bits(std.os.htonl((head >> 32).to_u32())).text()) }
+    if family != six { return .None }
+    let all: [u8; 16] = [0u8; 16]
+    for half: u64 in 0..2 {
+        let bytes = word(at + 8 + half * 8)
+        for i: u64 in 0..8 { all[half * 8 + i] = ((bytes >> (i * 8)) & 255).to_u8() }
+    }
+    .Some(std.sys.Ipv6Addr.from_octets(all).text())
+}
+
+priv fn keep<T>(_v: T) {}
+
+/// The addresses of this computer's interfaces in use, and whether each is a loopback one.
+pub fn interfaces() -> Vec<(str, bool)> needs { Native } {
+    let out: Vec<(str, bool)> = []
+    if std.os.target() is .Windows {
+        let size: u32 = 32_768
+        let list: Vec<u64> = []
+        for _ in 0..4 {
+            list = Vec.filled<u64>(size.to_u64() / 8 + 1, 0)
+            // Without anycast, multicast, name servers and friendly names.
+            let code = Native.adapters(0, 0x2e, .None, mut list, mut size)
+            if code == 0 { break }
+            list = []
+            if code != 111 { return out }
+        }
+        if list.is_empty() { return out }
+        defer keep(list)
+        // IP_ADAPTER_ADDRESSES: Next at 8, FirstUnicastAddress at 24, IfType at 100, OperStatus at 104. The first is the buffer's.
+        let (next, unicast, kind, state) = (list[1], list[3], list[12] >> 32, list[13] & 0xffff_ffff)
+        while true {
+            let one = if state == 1 { unicast } else { 0 }
+            while one != 0 {
+                if ip_at(word(one + 16)) is .Some(ip) { out.push((ip, kind == 24)) }
+                one = word(one + 8)
+            }
+            if next == 0 { break }
+            let at = next
+            next = word(at + 8)
+            unicast = word(at + 24)
+            kind = word(at + 96) >> 32
+            state = word(at + 104) & 0xffff_ffff
+        }
+        return out
+    }
+    let head: Option<std.ffi.Ptr<u8>> = .None
+    if Native.getifaddrs(mut head) != 0 { return out }
+    let .Some(first) = head else { return out }
+    defer Native.freeifaddrs(first)
+    // ifaddrs: ifa_next at 0, ifa_flags at 16, ifa_addr at 24. IFF_UP is 1, IFF_LOOPBACK 8, IFF_RUNNING 64.
+    let at = first.raw()
+    while at != 0 {
+        let flags = word(at + 16)
+        if flags & 65 == 65 { if ip_at(word(at + 24)) is .Some(ip) { out.push((ip, flags & 8 != 0)) } }
+        at = word(at)
+    }
+    out
+}
+
+/// `answer` is what the name resolves to, once known.
+priv linear struct Asked { host: str, answer: std.sync.Shared<std.sync.Mutex<Option<Vec<str>>>> }
+
+/// The thread of one name.
+@c_fn("cn_ws_resolve")
+fn resolving(ticket: u64) -> u64 {
+    let .Some(asked) = std.hot.try_box_into_inner<Asked>(ticket) else { return 0 }
+    let Asked { host, answer } = move asked
+    let found: Vec<str> = provide { std.sys.Dns.Live } { std.sys.Dns.resolve(host) ?? [] }
+    answer.with_mutex { mut a => a = .Some(found.clone()) }
+    answer.release_mutex()
+    0
+}
+
+/// Starts [[resolving]] on a thread outside Blood's scopes, which wait for theirs; false when the system refuses one.
+priv fn start(ticket: u64) -> bool needs { Native } {
+    let given = Address { raw: ticket }
+    if std.os.target() is .Windows {
+        let thread = Native.create_thread(.None, 0, Native.resolver(), given, 0, .None)
+        if thread != 0 { let _ = Native.close_handle(thread) }
+        return thread != 0
+    }
+    let id: u64 = 0
+    if Native.pthread_create(mut id, .None, Native.resolver(), given) != 0 { return false }
+    let _ = Native.pthread_detach(Address { raw: id })
+    true
+}
+
 /// A name being resolved on a thread of its own, which goes on alone when it is given up. A literal has its answer at once.
-linear struct Job { id: u64, known: Vec<str> }
+linear struct Job { answer: std.sync.Shared<std.sync.Mutex<Option<Vec<str>>>> }
 
 fn Job.new(host: str) -> Job needs { Native } {
     let bare = if host.len() > 2 && host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
-    if http.parse_ip(bare) is .Some(_) { return Job { id: 0, known: [bare] } }
-    Job { id: Native.lookup(bare), known: [] }
+    if http.parse_ip(bare) is .Some(_) { return Job { answer: std.sync.Shared.new_mutex<Option<Vec<str>>>(.Some([bare])) } }
+    let answer = std.sync.Shared.new_mutex<Option<Vec<str>>>(.None)
+    let unasked: Option<Asked> = match move std.hot.try_box_new_shared<Asked>(Asked { host: bare, answer: answer.share() }) {
+        .Ok(ticket) => if start(ticket) { Option<Asked>.None } else { std.hot.try_box_into_inner<Asked>(ticket) },
+        .Err(asked) => .Some(move asked),
+    }
+    if move unasked is .Some(asked) {
+        let Asked { answer: other, .. } = move asked
+        other.with_mutex { mut a => a = .Some([]) }
+        other.release_mutex()
+    }
+    Job { answer: move answer }
 }
 
 /// The addresses, none for an unknown name; `.None` while it is not over.
-fn Job.found(j: Job) -> Option<Vec<str>> needs { Native } {
-    if j.id == 0 { return .Some(j.known.clone()) }
-    let raw = Vec.filled<u8>(4096, 0)
-    let n = Native.lookup_found(j.id, mut raw)
-    if n < 0 { .None } else { .Some(lines(move raw, n)) }
-}
+fn Job.found(j: Job) -> Option<Vec<str>> { j.answer.with_mutex { mut a => a.clone() } }
 
-fn Job.end(move j: Job) needs { Native } {
-    let Job { id, .. } = move j
-    if id != 0 { Native.lookup_end(id) }
+fn Job.end(move j: Job) {
+    let Job { answer } = move j
+    answer.release_mutex()
 }
 
 /// The pause before looking again, from half a millisecond to 20.

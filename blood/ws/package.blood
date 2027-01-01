@@ -10,10 +10,9 @@ Package {
         Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["cn_net_*"]
-        common: Link { c_sources: ["native/net.c"], c_flags: ["-std=c17", "-O2", "-Wall", "-Wextra"] }
+        symbols: ["cn_ws_resolve", "CreateThread", "CloseHandle", "GetAdaptersAddresses", "pthread_create", "pthread_detach", "getifaddrs", "freeifaddrs", "memcpy"]
         linux: Link { ld_flags: ["-pthread"] }
         macos: Link { ld_flags: ["-pthread"] }
-        windows: Link { libs: ["ws2_32", "iphlpapi"] }
+        windows: Link { libs: ["iphlpapi"] }
     }
 }
