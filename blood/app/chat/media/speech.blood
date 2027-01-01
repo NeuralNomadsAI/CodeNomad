@@ -1,0 +1,68 @@
+/// Reading a reply aloud, one at a time: with the server's voice, or with this computer's.
+namespace cn.app.chat.media
+
+/// The reply being read.
+struct Speaking {
+    id: u64
+    message: str
+    /// Sound is coming out; before that it is being made.
+    playing: bool = false
+}
+
+/// What the button of `message` shows.
+@derive(Copy, Eq)
+pub enum Speech { Idle, Loading, Playing }
+
+pub fn State.speech(s: State, message: str) -> Speech {
+    if s.speaking is .Some(x) && x.message == message { if x.playing { .Playing } else { .Loading } } else { .Idle }
+}
+
+/// The playback to end before the conversation is left.
+pub fn State.playback(s: State) -> Option<u64> { if s.speaking is .Some(x) { .Some(x.id) } else { .None } }
+
+/// Starts the reading of `message`: the job that makes and plays it.
+pub fn State.say(mut s: State, id: u64, message: str, text: str, language: str) -> Job {
+    s.speaking = .Some(Speaking { id, message: message.clone() })
+    .Speak { id, text: text.clone(), language: language.clone() }
+}
+
+/// The text a reply is read from.
+pub fn spoken_text(m: cn.client.Message) -> str {
+    let out = ""
+    for p in m.parts {
+        if p is .Text(t) && !t.text.trim().is_empty() {
+            if !out.is_empty() { out.push("\n\n") }
+            out.push(t.text)
+        }
+    }
+    if out.is_empty() { m.body.clone() } else { out }
+}
+
+/// The server's voice when it can give a sound this computer plays, else the computer's own.
+fn make(b: Option<cn.client.Backend>, text: str, language: str) -> Option<cn.app.settings.speech.Clip> needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    let base = cn.app.settings.speech.data_base()
+    let own = base is .Some(dir) && cn.app.settings.speech.reads_with_system(dir)
+    let system = cn.app.settings.speech.Audio.devices().system_voice
+    if b is .Some(at) {
+        let caps: Option<cn.app.settings.speech.Capabilities> = match cn.app.settings.speech.read_caps(at) {
+            .Loaded(c) => .Some(c)
+            _ => .None
+        }
+        let format: cn.app.settings.speech.Format = if caps is .Some(c) && c.tts_formats.any({ f => f == "wav" }) { .Wav } else { .Mp3 }
+        if cn.app.settings.speech.voice_of(caps, .Buffered, format, own, system) == .Some(.Server) {
+            return cn.app.settings.speech.synthesize(at, text, format)
+        }
+    }
+    if system { cn.app.settings.speech.Audio.speak(text, language) } else { .None }
+}
+
+/// Makes the sound and plays it; returns when it ended. A `.Hush` of `id` cuts it.
+fn read_aloud(b: Option<cn.client.Backend>, id: u64, text: str, language: str, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, std.sys.Env, std.sys.Fs } {
+    let .Some(clip) = make(b, text, language) else {
+        tell(.Spoken { id, failed: true })
+        return
+    }
+    tell(.Speaking { id })
+    let played = try { cn.app.settings.speech.Audio.play(id, clip)? }
+    tell(.Spoken { id, failed: played is .Err(_) })
+}

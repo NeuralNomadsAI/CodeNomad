@@ -142,3 +142,33 @@ test "an open subagent card follows its session and shows its steps" {
         assert more > card + 40.0
     }
 }
+
+/// The readings asked for and the ones cut, in order.
+fn sounds(r: cn.app.testing.Rig) -> (Vec<u64>, Vec<u64>) {
+    let (said, cut): (Vec<u64>, Vec<u64>) = ([], [])
+    for w in r.app.work {
+        match w.job {
+            .Chat { job: .Media { job: .Speak { id, .. }, .. } } => said.push(id)
+            .Chat { job: .Media { job: .Hush { id }, .. } } => cut.push(id)
+            _ => ()
+        }
+    }
+    (said, cut)
+}
+
+test "a reply is read aloud, stopped by its button, and cut when the conversation is left" {
+    provide { ui.WindowHost } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        go(mut r, "ses_a")
+        r.app.work.clear()
+        put(mut r, read(0, 4))
+        tell(mut r, .Media { msg: .Speak { message: "msg_3" } })
+        tell(mut r, .Media { msg: .Speak { message: "msg_3" } })
+        let (said, cut) = sounds(r)
+        assert said.len() == 1 && cut == said
+        tell(mut r, .Media { msg: .Speak { message: "msg_3" } })
+        go(mut r, "ses_b")
+        let (said, cut) = sounds(r)
+        assert said.len() == 2 && cut == said
+    }
+}

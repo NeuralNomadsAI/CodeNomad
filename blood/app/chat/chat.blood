@@ -259,6 +259,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
 pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Session => {
+            if s.pictures.playback() is .Some(id) { fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } }) }
             s = State { fonts: std.mem.replace(mut s.fonts, .None), host: s.host, zones: std.mem.replace(mut s.zones, Map.new<u64, i64>()) }
             s.doc.follow = true
             // Where it was left.
@@ -296,11 +297,24 @@ priv fn media(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: cn.app.c
             fx.run(.Media { session: p.data.talk.session.clone(), job: .Save { item } })
         }
         .Saved { path } => fx.act(.Notify { text: if path is .Some(at) { at.clone() } else { cx.theme.tr("rune.save_error").to_owned() } })
+        .Say { message, old } => {
+            if old is .Some(id) { fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } }) }
+            if p.data.talk.rows.find_index({ m => m.id == message }) is .Some(r) {
+                let text = cn.app.chat.media.spoken_text(p.data.talk.rows[r])
+                if !text.trim().is_empty() {
+                    let job = s.pictures.say(std.sync.next_unique_id(), message, text, cx.theme.catalogue.locale.tag())
+                    // It lasts as long as the reading: a thread of its own.
+                    fx.follow("speech", .Media { session: p.data.talk.session.clone(), job })
+                }
+            }
+        }
+        .Hush { id } => fx.run(.Media { session: p.data.talk.session.clone(), job: .Hush { id } })
+        .Unread => fx.act(.Notify { text: cx.theme.tr("messageItem.actions.speak.error.generate").to_owned() })
     }
 }
 
 /// Runs on a worker.
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if job is .Steps { session, child } {
         let found = cn.app.chat.tools.read_steps(b.in_session(session, b.directory), child)
         tell(.Tool { msg: .Steps { child: child.clone(), found } })

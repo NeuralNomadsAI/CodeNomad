@@ -151,6 +151,14 @@ priv fn around(s: State, cx: cn.app.Cx, p: cn.app.Project, r: u64, mut v: ui.Vie
             v.col("space", ui.Box {}) { mut v => let _ = v.is_probe }
             let list = actions(s, cx, talk, i)
             v.row("actions", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                if !user && i.first && i.show is .Words { .. } && row_at(talk, i) is .Some(r) && talk.rows[r].completed {
+                    let (icon, name): (cn.theme.Icon, str) = match s.pictures.speech(i.id) {
+                        .Idle => (.Volume2, "messageItem.actions.speak")
+                        .Loading => (.LoaderCircle, "messageItem.actions.stopSpeech")
+                        .Playing => (.Square, "messageItem.actions.stopSpeech")
+                    }
+                    cn.theme.icon_button(mut v, t, "speak", t.tr(name), icon, cn.theme.IconButtonLook { side: t.target(24.0) }, .Media { msg: .Speak { message: i.id.clone() } })
+                }
                 for a in list {
                     let look = cn.theme.IconButtonLook { side: t.target(24.0), kind: if a.danger { .Danger } else { .Action }, disabled: a.off }
                     cn.theme.icon_button(mut v, t, "${a.what}", t.tr(a.name), a.icon, look, .Do { id: i.id.clone(), what: a.what })

@@ -75,6 +75,7 @@ pub struct State {
     zoom: f32 = 1.0
     x: f32 = 0.0
     y: f32 = 0.0
+    speaking: Option<Speaking> = .None
 }
 
 pub enum Job {
@@ -82,6 +83,9 @@ pub enum Job {
     /// A file of the project.
     File { key: str, directory: str, path: str }
     Save { item: Item }
+    /// `language` is for the computer's voice.
+    Speak { id: u64, text: str, language: str }
+    Hush { id: u64 }
 }
 
 /// The largest file fetched to be shown.
@@ -100,6 +104,11 @@ pub enum Msg {
     Save { key: str }
     /// Where the file went; none when it could not be written.
     Saved { path: Option<str> }
+    /// Reads a reply aloud, or stops it.
+    Speak { message: str }
+    /// The sound of reading `id` started.
+    Speaking { id: u64 }
+    Spoken { id: u64, failed: bool }
 }
 
 /// What an update asks of the area that holds the state.
@@ -109,6 +118,12 @@ pub enum Reply {
     /// Give `find(rows, key)` to `State.save`.
     Find { key: str }
     Saved { path: Option<str> }
+    /// Cut playback `old`, then `State.say` the text of `message`.
+    Say { message: str, old: Option<u64> }
+    /// Run `.Hush`.
+    Hush { id: u64 }
+    /// It could not be read aloud.
+    Unread
 }
 
 /// The same as `need` for a file of the project.
@@ -172,12 +187,29 @@ pub fn update(mut s: State, win: u64, move msg: Msg) -> Reply {
         }
         .Save { key } => .Find { key }
         .Saved { path } => .Saved { path }
+        .Speak { message } => {
+            let old = s.playback()
+            if s.speech(message) != .Idle {
+                s.speaking = .None
+                return if old is .Some(id) { .Hush { id } } else { .Done }
+            }
+            .Say { message, old }
+        }
+        .Speaking { id } => {
+            if s.speaking is .Some(x) && x.id == id { s.speaking = .Some(Speaking { id, message: x.message.clone(), playing: true }) }
+            .Done
+        }
+        .Spoken { id, failed } => {
+            if s.playback() != .Some(id) { return .Done }
+            s.speaking = .None
+            if failed { .Unread } else { .Done }
+        }
     }
 }
 
 priv fn within(v: f32, most: f32) -> f32 { std.f32.max(std.f32.min(v, most), 0.0 - most) }
 
-pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ()) needs { cn.client.Api, cn.app.settings.speech.Audio, http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     match move job {
         .Load { key, mime, source } => {
             let answer: Msg = try { loaded(key, source.bytes(b, mime)?) } catch { _ => .Failed { key: key.clone() } }
@@ -188,6 +220,8 @@ pub fn work(move job: Job, b: Option<cn.client.Backend>, tell: |move Msg| -> ())
             tell(move answer)
         }
         .Save { item } => tell(.Saved { path: save(b, item) })
+        .Speak { id, text, language } => read_aloud(b, id, text, language, tell)
+        .Hush { id } => cn.app.settings.speech.Audio.halt(id)
     }
 }
 
