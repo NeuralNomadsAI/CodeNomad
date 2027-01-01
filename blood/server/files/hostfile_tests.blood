@@ -1,0 +1,38 @@
+namespace cn.server.files
+
+/// The text of a host file, or the refusal.
+fn host(root: str, input: str) -> str needs { cn.server.git_exec.Machine } {
+    try {
+        let file = host_file(root, root, false, input, MAX)?
+        std.text.from_utf8_lossy(file.read()?.view_of())
+    } catch {
+        cn.server.fs_util.Refusal { message, .. } => message.clone(),
+    }
+}
+
+test "the restricted reader stays under the server root, through links too" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("host")?
+        defer std.r#test.TempDir.close(move temp)?
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let root = cn.server.fs_util.join(base, "root")
+        let away = cn.server.fs_util.join(base, "away")
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(root, "in"))?
+        std.sys.Fs.make_dir_all(away)?
+        std.sys.write_text(cn.server.fs_util.join(root, "in/a.txt"), "inside")?
+        std.sys.write_text(cn.server.fs_util.join(away, "s.txt"), "secret")?
+        std.test.make_dir_link(cn.server.fs_util.join(root, "near"), cn.server.fs_util.join(root, "in"))?
+        std.test.make_dir_link(cn.server.fs_util.join(root, "far"), away.clone())?
+        for good in ["in/a.txt", "near/a.txt", "in/../in/a.txt"] { assert host(root, good.clone()) == "inside" }
+        assert host(root, cn.server.fs_util.join(root, "in/a.txt")) == "inside"
+        for bad in ["far/s.txt", "../away/s.txt", "//host/share", "far/missing"] { assert host(root, bad.clone()) == "Access outside of root is not allowed" }
+        assert host(root, "in") == "Selected path is not a file" && host(root, ".") == "Selected path is not a file"
+        assert host(root, "") == "Path is required" && host(root, "in/none").starts_with("ENOENT: ")
+    }
+}
+
+test "byte ranges are read as the player sends them" {
+    assert byte_range("bytes=2-", 10u64) == .Some((2u64, 10u64)) && byte_range("bytes=0-3", 10u64) == .Some((0u64, 4u64))
+    assert byte_range("bytes=-4", 10u64) == .Some((6u64, 10u64)) && byte_range("bytes=0-99", 10u64) == .Some((0u64, 10u64))
+    for bad in ["bytes=10-", "bytes=5-2", "bytes=a-", "items=0-1", "bytes=-"] { assert byte_range(bad.clone(), 10u64) is .None }
+}

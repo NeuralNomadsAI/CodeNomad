@@ -1,0 +1,406 @@
+/// fuzzysort 2.0.4 `single` and `go`, as the reference file search uses them. JavaScript works in
+/// UTF-16 code units: lengths, indexes and `indexOf` follow them here too.
+namespace cn.server.search
+
+/// The easter egg of the reference library: it matches anything.
+const FARZHER: str = "farzher"
+/// `charCodeAt` past the end of a lowercased string (NaN): equal to nothing.
+const SEARCH_NAN: u32 = 65536
+const TARGET_NAN: u32 = 65537
+
+fn units(text: str) -> Vec<u16> {
+    let out: Vec<u16> = Vec.new()
+    for c in text.chars() {
+        let u: u32 = c
+        if u < 65536u32 {
+            out.push(u.to_u16())
+        } else {
+            let v = u - 65536u32
+            out.push((55296u32 + v / 1024u32).to_u16())
+            out.push((56320u32 + v % 1024u32).to_u16())
+        }
+    }
+    out
+}
+
+fn bit_of(code: u32) -> u32 {
+    if code >= 97u32 && code <= 122u32 { code - 97u32 }
+    else if code >= 48u32 && code <= 57u32 { 26u32 }
+    else if code <= 127u32 { 30u32 }
+    else { 31u32 }
+}
+
+/// One text ready to be searched for or in: `codes` has one lowercased unit per unit of the text.
+struct Text { units: Vec<u16>, codes: Vec<u32>, lower: Vec<u16>, bits: u32, spaced: bool }
+
+/// Characters the final-sigma rule looks through: punctuation inside words and combining marks.
+fn case_ignorable(c: std.text.Char) -> bool {
+    let u: u32 = c
+    u >= 768u32 && u <= 879u32 || [39u32, 46, 58, 94, 96, 168, 173, 175, 180, 183, 184, 8216, 8217, 8228, 8231].any({ n => n == u })
+}
+
+fn cased(one: str) -> bool { std.text.lower(one) != one || std.text.upper(one) != one }
+
+/// Whether the next character that counts is a cased letter.
+fn cased_follows(text: str) -> bool {
+    for c in text.chars() {
+        if !case_ignorable(c) {
+            let one: str = ""
+            one.push_char(c)
+            return cased(one)
+        }
+    }
+    false
+}
+
+/// JavaScript `toLowerCase`, which `std.text.lower` differs from: `İ` becomes two code points,
+/// and a `Σ` that ends a word is `ς`.
+pub fn js_lower(text: str) -> str {
+    if !text.contains("İ") && !text.contains("Σ") { return std.text.lower(text) }
+    let out: str = ""
+    let at = 0u64
+    let after_cased = false
+    while at < text.len() {
+        let end = at + 1u64
+        while end < text.len() && !text.is_char_boundary(end) { end += 1u64 }
+        let one: str = text[at..end].clone()
+        if one == "İ" {
+            out.push("i\u{307}")
+        } else if one == "Σ" && after_cased && !cased_follows(text[end..text.len()].clone()) {
+            out.push("ς")
+        } else {
+            out.push(std.text.lower(one))
+        }
+        let ignored = false
+        for c in one.chars() { ignored = case_ignorable(c) }
+        if !ignored { after_cased = cased(one) }
+        at = end
+    }
+    out
+}
+
+fn lower_info(text: str, nan: u32) -> Text {
+    let original = units(text)
+    let lower = units(js_lower(text))
+    let codes: Vec<u32> = Vec.new()
+    let bits = 0u32
+    let spaced = false
+    for i in 0u64..original.len() {
+        let code: u32 = if i < lower.len() { lower[i].to_u32() } else { nan }
+        codes.push(code)
+        if code == 32u32 { spaced = true } else { bits = bits | (1u32 << bit_of(code)) }
+    }
+    Text { units: original, codes, lower, bits, spaced }
+}
+
+pub struct Search {
+    farzher: bool
+    empty: bool
+    main: Text
+    words: Vec<Text>
+}
+
+fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let seen: std.Set<str> = std.Set.new()
+    // JavaScript's `\s+`, non-breaking and wide spaces included.
+    let spaced: str = ""
+    for c in text.chars() {
+        let u: u32 = c
+        if cn.server.settings.js_space(u) { spaced.push(" ") } else { spaced.push_char(c) }
+    }
+    for word in std.text.split(spaced, " ") {
+        if !word.is_empty() && seen.insert(word.clone()) { out.push(word.clone()) }
+    }
+    out
+}
+
+pub fn Search.new(query: str) -> Search {
+    let trimmed = cn.server.workspaces.js_trim(query)
+    let main = lower_info(trimmed, SEARCH_NAN)
+    let words: Vec<Text> = Vec.new()
+    if main.spaced {
+        for word in words_of(trimmed) { words.push(lower_info(word, SEARCH_NAN)) }
+    }
+    Search { farzher: query == FARZHER, empty: query.is_empty(), main, words }
+}
+
+/// `prepareNextBeginningIndexes` on the original (not lowercased) units.
+fn next_beginnings(original: Vec<u16>) -> Vec<u64> {
+    let beginnings: Vec<u64> = Vec.new()
+    let was_upper = false
+    let was_alphanum = false
+    for i in 0u64..original.len() {
+        let code = original[i]
+        let upper = code >= 65u16 && code <= 90u16
+        let alphanum = upper || code >= 97u16 && code <= 122u16 || code >= 48u16 && code <= 57u16
+        if upper && !was_upper || !was_alphanum || !alphanum { beginnings.push(i) }
+        was_upper = upper
+        was_alphanum = alphanum
+    }
+    let len = original.len()
+    let next: Vec<u64> = Vec.new()
+    let last: Option<u64> = if beginnings.is_empty() { .None } else { .Some(beginnings[0u64]) }
+    let at = 0u64
+    for i in 0u64..len {
+        if last is .Some(b) && b > i {
+            next.push(b)
+        } else {
+            at += 1u64
+            last = if at < beginnings.len() { .Some(beginnings[at]) } else { .None }
+            next.push(last ?? len)
+        }
+    }
+    next
+}
+
+fn index_of(haystack: Vec<u16>, needle: Vec<u16>, from: u64) -> Option<u64> {
+    if needle.is_empty() { return .Some(std.num.min(from, haystack.len())) }
+    if needle.len() > haystack.len() { return .None }
+    for i in from..haystack.len() - needle.len() + 1u64 {
+        let same = true
+        for j in 0u64..needle.len() {
+            if haystack[i + j] != needle[j] { same = false
+                break }
+        }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+@derive(Copy)
+struct Found { score: f64, first: u64 }
+
+/// `algorithm`: the score and first matched index, `None` for NULL.
+fn algorithm(word: Text, target: Text) -> Option<Found> {
+    let want = word.codes.len()
+    let have = target.codes.len()
+    if want == 0u64 || have == 0u64 { return .None }
+    let simple: Vec<u64> = Vec.new()
+    let si = 0u64
+    let ti = 0u64
+    loop {
+        if word.codes[si] == target.codes[ti] {
+            simple.push(ti)
+            si += 1u64
+            if si == want { break }
+        }
+        ti += 1u64
+        if ti >= have { return .None }
+    }
+    let next = next_beginnings(target.units)
+    let strict: Vec<u64> = Vec.new()
+    let success = false
+    si = 0u64
+    ti = if simple[0u64] == 0u64 { 0u64 } else { next[simple[0u64] - 1u64] }
+    let backtrack = 0u64
+    if ti != have {
+        loop {
+            if ti >= have {
+                if si == 0u64 { break }
+                backtrack += 1u64
+                if backtrack > 200u64 { break }
+                si -= 1u64
+                let last = strict[strict.len() - 1u64]
+                strict.truncate(strict.len() - 1u64)
+                ti = next[last]
+            } else if word.codes[si] == target.codes[ti] {
+                strict.push(ti)
+                si += 1u64
+                if si == want {
+                    success = true
+                    break
+                }
+                ti += 1u64
+            } else {
+                ti = next[ti]
+            }
+        }
+    }
+    let substring = index_of(target.lower, word.lower, simple[0u64])
+    if substring is .Some(at) && !success {
+        for i in 0u64..simple.len() { simple[i] = at + i }
+    }
+    // `_nextBeginningIndexes[substringIndex-1]`: undefined at -1 and past the end.
+    let begins = match substring {
+        .Some(at) => at > 0u64 && at - 1u64 < next.len() && next[at - 1u64] == at,
+        .None => false,
+    }
+    let score: f64 = 0.0
+    let groups: f64 = 0.0
+    let previous = 0u64
+    let first = 0u64
+    let final = 0u64
+    for i in 0u64..want {
+        let at = if success { strict[i] } else { simple[i] }
+        if i == 0u64 { first = at } else if at != previous + 1u64 {
+            score -= at.to_f64()
+            groups += 1.0
+        }
+        previous = at
+        final = at
+    }
+    let unmatched = final.to_f64() - first.to_f64() - (want.to_f64() - 1.0)
+    score -= (12.0 + unmatched) * groups
+    if first != 0u64 { score -= first.to_f64() * first.to_f64() * 0.2 }
+    if !success {
+        score *= 1000.0
+    } else {
+        let unique: f64 = 1.0
+        loop (i: u64 = next[0u64]) {
+            if i >= have { break }
+            unique += 1.0
+            continue(next[i])
+        }
+        if unique > 24.0 { score *= (unique - 24.0) * 10.0 }
+    }
+    let bonus: f64 = 1.0 + want.to_f64() * want.to_f64() * 1.0
+    if substring is .Some(_) { score /= bonus }
+    if begins { score /= bonus }
+    score -= have.to_f64() - want.to_f64()
+    .Some(Found { score, first })
+}
+
+/// `score`: with spaces, every word must match; the whole text wins when it scores higher.
+fn score_of(s: Search, target: Text) -> Option<f64> {
+    if !s.main.spaced {
+        return match algorithm(s.main, target) { .Some(f) => .Some(f.score), .None => .None }
+    }
+    let total: f64 = 0.0
+    let first_seen = 0u64
+    for word in s.words {
+        let .Some(found) = algorithm(word, target) else { return .None }
+        total += found.score
+        if found.first < first_seen { total -= first_seen.to_f64() - found.first.to_f64() }
+        first_seen = found.first
+    }
+    if algorithm(s.main, target) is .Some(whole) && whole.score > total { return .Some(whole.score) }
+    // `result.score = score` on the last word's result (NULL without one).
+    if s.words.is_empty() { .None } else { .Some(total) }
+}
+
+/// The target `single` sees, or `None` when it lacks a needed character. `lowered` is `go`'s key.
+fn prepared(s: Search, text: str, lowered: bool) -> Option<Text> {
+    let shown: str = if lowered { js_lower(text) } else { text.clone() }
+    let target = lower_info(shown, TARGET_NAN)
+    if s.main.bits & target.bits != s.main.bits { return .None }
+    .Some(target)
+}
+
+/// `fuzzysort.single(search, target)`.
+pub fn single(s: Search, text: str) -> Option<f64> {
+    if s.farzher { return .Some(0.0) }
+    if s.empty || text.is_empty() { return .None }
+    let .Some(target) = prepared(s, text, false) else { return .None }
+    score_of(s, target)
+}
+
+/// Whether `single` on the lowercased text would answer.
+pub fn matches(s: Search, text: str) -> bool {
+    if s.farzher { return true }
+    if s.empty || text.is_empty() { return false }
+    if !ascii_only(text) { return single(s, js_lower(text)) is .Some(_) }
+    // `single`'s character classes first: a separator such as a tab or a wide space counts there.
+    let bits = 0u32
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        let code: u32 = if b >= 65u8 && b <= 90u8 { b.to_u32() + 32u32 } else { b.to_u32() }
+        if code != 32u32 { bits = bits | (1u32 << bit_of(code)) }
+    }
+    if s.main.bits & bits != s.main.bits { return false }
+    if s.main.spaced {
+        return !s.words.is_empty() && s.words.all({ w => subsequence(w.codes, text) })
+    }
+    subsequence(s.main.codes, text)
+}
+
+fn subsequence(codes: Vec<u32>, text: str) -> bool {
+    if codes.is_empty() { return false }
+    let si = 0u64
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        let low: u32 = if b >= 65u8 && b <= 90u8 { b.to_u32() + 32u32 } else { b.to_u32() }
+        if low == codes[si] {
+            si += 1u64
+            if si == codes.len() { return true }
+        }
+    }
+    false
+}
+
+@derive(Copy)
+pub struct Hit { pub score: f64, pub index: u64 }
+
+/// The library's FastPriorityQueue: a min-heap on the score.
+fn add(mut queue: Vec<Hit>, item: Hit) {
+    queue.push(item)
+    let a = queue.len() - 1u64
+    while a > 0u64 {
+        let parent = (a - 1u64) / 2u64
+        if item.score >= queue[parent].score { break }
+        queue[a] = queue[parent]
+        a = parent
+    }
+    queue[a] = item
+}
+
+/// Its bottom-up percolation of the root.
+fn down(mut queue: Vec<Hit>) {
+    let size = queue.len()
+    let value = queue[0u64]
+    let a = 0u64
+    let c = 1u64
+    while c < size {
+        let s = c + 1u64
+        a = c
+        if s < size && queue[s].score < queue[c].score { a = s }
+        queue[(a - 1u64) / 2u64] = queue[a]
+        c = 1u64 + a * 2u64
+    }
+    while a > 0u64 {
+        let parent = (a - 1u64) / 2u64
+        if value.score >= queue[parent].score { break }
+        queue[a] = queue[parent]
+        a = parent
+    }
+    queue[a] = value
+}
+
+/// `fuzzysort.go(search, targets, {key, limit})`: the hits in their final order, ties included.
+/// `lowered` searches the lowercased keys. A `limit` of 0 means none, as `||` does.
+pub fn go(s: Search, keys: [str], limit: u64, lowered: bool) -> Vec<Hit> {
+    let queue: Vec<Hit> = Vec.new()
+    if s.farzher {
+        if keys.len() > 0u64 { queue.push(Hit { score: 0.0, index: 0u64 }) }
+        return queue
+    }
+    if s.empty { return queue }
+    for i in 0u64..keys.len() {
+        if keys[i].is_empty() { continue }
+        let .Some(target) = prepared(s, keys[i], lowered) else { continue }
+        let .Some(score) = score_of(s, target) else { continue }
+        if limit == 0u64 || queue.len() < limit {
+            add(mut queue, Hit { score, index: i })
+        } else if score > queue[0u64].score {
+            queue[0u64] = Hit { score, index: i }
+            down(mut queue)
+        }
+    }
+    let results: Vec<Hit> = Vec.new()
+    while !queue.is_empty() {
+        results.push(queue[0u64])
+        let last = queue[queue.len() - 1u64]
+        queue.truncate(queue.len() - 1u64)
+        if !queue.is_empty() {
+            queue[0u64] = last
+            down(mut queue)
+        }
+    }
+    results.reverse()
+    results
+}
+
+fn ascii_only(text: str) -> bool {
+    for i in 0u64..text.len() { if text.byte(i) >= 128u8 { return false } }
+    true
+}

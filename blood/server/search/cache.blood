@@ -1,0 +1,123 @@
+/// One candidate list per root for a single scope (`type`, query), 30 s to live, scans shared
+/// per root and scope, at most two at once.
+namespace cn.server.search
+
+const TTL_NS: u64 = 30_000_000_000
+const MAX_ACTIVE_SCANS: u64 = 2
+const MAX_LINKED_ROOTS_KEPT: u64 = 1024
+
+struct Cached { scope: str, expires_at: u64, owners: str, scan: Scan }
+
+struct State {
+    /// Grows with every save: a scan it overtook is not kept.
+    serial: u64 = 0
+    roots: Map<str, Cached> = Map.new()
+    running: Vec<str> = Vec.new()
+}
+
+pub struct Cache {
+    priv state: std.sync.Mutex<State>
+    priv flights: std.sync.SingleFlight<str, Scan, cn.server.fs_util.Refusal>
+}
+
+pub fn Cache.new() -> Cache {
+    Cache { state: std.sync.Mutex.new(State {}), flights: std.sync.SingleFlight.new<str, Scan, cn.server.fs_util.Refusal>() }
+}
+
+pub fn Cache.close(move c: Cache) {
+    let Cache { state, flights } = move c
+    let _ = state.into_inner()
+    flights.release()
+}
+
+/// The kept candidates of `root` for this scope, opened by the same workspaces.
+fn Cache.kept(c: Cache, root: str, scope: str, owners: str, now: u64) -> Option<Vec<Entry>> {
+    c.state.with({ mut s =>
+        let found: Option<Vec<Entry>> = .None
+        let stale = false
+        if s.roots.lookup(root) is .Some(cached) && cached.scope == scope {
+            if cached.expires_at <= now || cached.owners != owners { stale = true } else { found = .Some(cached.scan.entries.clone()) }
+        }
+        if stale { let _ = s.roots.shift_remove(root) }
+        found
+    })
+}
+
+/// `None` when two scans already run.
+fn Cache.scan(c: Cache, root: str, scope: str, owners: str, q: str, kind: str, respect_gitignore: bool) -> Option<Vec<Entry>> needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } {
+    let key: str = "$root\0$scope\0$owners"
+    let (admitted, leads, serial) = c.state.with({ mut s =>
+        let joins = s.running.any({ k => k == key })
+        if !joins && s.running.len() >= MAX_ACTIVE_SCANS {
+            (false, false, s.serial)
+        } else {
+            if !joins { s.running.push(key.clone()) }
+            (true, !joins, s.serial)
+        }
+    })
+    if !admitted { return .None }
+    let flight: str = "$key\0$serial"
+    let ran = try c.flights.run_cloned(flight, { => .Ok(collect(root, q, kind, respect_gitignore)) })
+    if leads { c.state.with({ mut s => s.running.retain { k => k != key } }) }
+    let .Ok(done) = ran else { return .None }
+    let .Ok(scan) = done else { return .None }
+    let expires_at = std.sys.Clock.now() + TTL_NS
+    c.state.with({ mut s =>
+        if s.serial == serial { s.roots.insert(root.clone(), Cached { scope: scope.clone(), expires_at, owners: owners.clone(), scan: scan.clone() }) }
+    })
+    .Some(scan.entries.clone())
+}
+
+fn affected(root: str, cached: Cached, changed: str) -> bool {
+    changed == root || cn.server.fs_util.under(root, changed)
+        // Saturated scans cannot rule out a dependency.
+        || cached.scan.links.len() == MAX_LINKED_ROOTS_KEPT
+        || cached.scan.links.any({ l => l == changed || cn.server.fs_util.under(l, changed) })
+}
+
+/// Forgets what a saved file may have changed: `path` as named, `target` as written.
+pub fn Cache.file_saved(c: Cache, path: str, target: str) {
+    let scopes: Vec<str> = Vec.new()
+    for changed in [path.clone(), target.clone()] {
+        if cn.server.fs_util.ignore.ignore_file_scope(changed) is .Some(found) { scopes.push(found.0.clone()) }
+    }
+    c.state.with({ mut s =>
+        s.serial += 1u64
+        let stale: Vec<str> = Vec.new()
+        for root in s.roots.keys_view() {
+            if s.roots.lookup(root) is .Some(cached) {
+                if affected(root, cached, path) || affected(root, cached, target)
+                    || scopes.any({ dir => dir == root || cn.server.fs_util.under(dir, root) }) {
+                    stale.push(root.clone())
+                }
+            }
+        }
+        for root in stale { let _ = s.roots.shift_remove(root) }
+    })
+}
+
+/// The candidates ranked against `q`, `None` when busy.
+pub fn search(c: Cache, root: str, q: str, limit: Option<u64>, kind: str, refresh: bool, respect_gitignore: bool, owners: str) -> Option<Vec<Entry>> needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } {
+    let limit: u64 = match limit { .Some(l) if l > 0u64 => std.num.min(l, 200u64), _ => 100u64 }
+    let lowered = std.text.lower(q)
+    let scope: str = if respect_gitignore { "$kind\0gi\0$lowered" } else { "$kind\0$lowered" }
+    let cached: Option<Vec<Entry>> = if refresh { .None } else { c.kept(root, scope, owners, std.sys.Clock.now()) }
+    let entries: Vec<Entry> = match cached {
+        .Some(found) => found.clone(),
+        .None => {
+            let .Some(found) = c.scan(root, scope, owners, q, kind, respect_gitignore) else { return .None }
+            found.clone()
+        },
+    }
+    let keys: Vec<str> = Vec.new()
+    let at: Vec<u64> = Vec.new()
+    for i in 0u64..entries.len() {
+        if kind == "all" || entries[i].kind == kind {
+            keys.push(entries[i].path.clone())
+            at.push(i)
+        }
+    }
+    let out: Vec<Entry> = Vec.new()
+    for hit in go(Search.new(q), keys.view_of(), limit, true) { out.push(entries[at[hit.index]].clone()) }
+    .Some(out)
+}

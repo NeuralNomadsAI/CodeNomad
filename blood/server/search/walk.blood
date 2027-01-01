@@ -1,0 +1,127 @@
+/// `GET files/search` candidates. Links and junctions are followed like `fs.stat`, outside the
+/// project included; a branch never re-enters a directory it already traverses. Ignored names,
+/// `.git` included, are skipped as in the reference.
+namespace cn.server.search
+
+const MAX_CANDIDATES: u64 = 8000
+const MAX_LINKED_ROOTS: u64 = 1024
+
+pub struct Entry {
+    pub name: str
+    pub path: str
+    pub absolute_path: str
+    pub kind: str
+    pub size: Option<u64>
+    pub modified_at: str
+}
+
+/// A scan's candidates and the folders outside the root they depend on.
+pub struct Scan { pub entries: Vec<Entry>, pub links: Vec<str> }
+
+fn vcs(name: str) -> bool {
+    [".git", ".hg", ".svn"].any({ n => name.eq_ignore_ascii_case(n) })
+}
+
+fn default_ignored(name: str) -> bool {
+    ["node_modules", "dist", "build", ".next", ".nuxt", ".turbo", ".cache", "coverage"].any({ n => name.eq_ignore_ascii_case(n) })
+}
+
+struct Pending { relative: str, ancestors: Vec<str>, linked: bool, depth: u64 }
+
+fn identity(real: str) -> str { if std.os.windows() { std.text.lower(real) } else { real.clone() } }
+
+fn record(mut links: Vec<str>, path: str) {
+    if links.len() < MAX_LINKED_ROOTS && !links.any({ l => l == path }) { links.push(path.clone()) }
+}
+
+fn outside(root: str, path: str) -> bool { path != root && !cn.server.fs_util.under(root, path) }
+
+fn real_path(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    try { .Some(cn.server.fs_util.canonicalize(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+fn listed(dir: str) -> Option<Vec<std.sys.DirEntry>> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Depth first from the end of the queue, pre-filtered by the fuzzy match.
+pub fn collect(root: str, query: str, filter: str, respect_gitignore: bool) -> Scan needs { cn.server.git_exec.Machine } {
+    let prepared = Search.new(query)
+    let rules = cn.server.fs_util.ignore.Matcher.for_ancestors(root, respect_gitignore, true)
+    let queue: Vec<Pending> = Vec.new()
+    queue.push(Pending { relative: "", ancestors: Vec.new(), linked: true, depth: rules.depth() })
+    let out = Scan { entries: Vec.new(), links: Vec.new() }
+    while out.entries.len() < MAX_CANDIDATES && !queue.is_empty() {
+        let last = queue[queue.len() - 1u64].clone()
+        queue.truncate(queue.len() - 1u64)
+        let Pending { relative, ancestors, linked, depth } = move last
+        let .Some(absolute) = real_path(if relative.is_empty() { root.clone() } else { cn.server.fs_util.join(root, relative) }) else { continue }
+        if linked && outside(root, absolute) { record(mut out.links, absolute) }
+        let real = identity(absolute)
+        if ancestors.any({ a => a == real }) { continue }
+        ancestors.push(real)
+        let .Some(names) = listed(absolute) else { continue }
+        if !std.os.windows() { names.sort_by_key({ e => e.name.clone() }) }
+        let hints = cn.server.fs_util.ignore.Hints {}
+        for e in names { hints.observe(e.name) }
+        rules.truncate(depth)
+        rules.enter(relative, absolute, respect_gitignore, true, hints)
+        for e in names {
+            let path: str = if relative.is_empty() { e.name.clone() } else { "$relative/${e.name}" }
+            let at = cn.server.fs_util.join(absolute, e.name)
+            let is_dir = e.kind == std.sys.FileKind.Dir
+            let follow = !is_dir && e.kind != std.sys.FileKind.File
+            if is_dir && vcs(e.name) { continue }
+            let decided: Option<cn.server.fs_util.ignore.Decision> = if is_dir { .Some(rules.check(path, true)) } else { .None }
+            if decided is .Some(d) && (d == .Ignored || d == .None && default_ignored(e.name)) { continue }
+            // A matching dangling file link still depends on a future write.
+            let (directory, stat) = match kind_of(at, is_dir, follow) { .Some(found) => found, .None => continue }
+            if directory && vcs(e.name) { continue }
+            let decision = match decided { .Some(d) => d, .None => rules.check(path, directory) }
+            if decision == .Ignored { continue }
+            let skipped = directory && decision == .None && default_ignored(e.name)
+            if directory && !skipped {
+                queue.push(Pending { relative: path.clone(), ancestors: ancestors.clone(), linked: follow, depth: rules.depth() })
+            }
+            let kind: str = if directory { "directory" } else { "file" }
+            if filter != "all" && kind != filter || !matches(prepared, path) { continue }
+            let found: Option<std.sys.Stat> = if follow && !directory {
+                // Only matching file links need their target, recorded before it is read.
+                let real: Option<str> = try {
+                    .Some(cn.server.fs_util.links.write_target(at, true, false)?)
+                } catch {
+                    cn.server.fs_util.Refusal { .. } => .None,
+                }
+                let .Some(target) = real else { continue }
+                if outside(root, target) { record(mut out.links, target) }
+                stat_of(target)
+            } else {
+                match stat { .Some(s) => .Some(s), .None => stat_of(at) }
+            }
+            let .Some(meta) = found else { continue }
+            out.entries.push(Entry {
+                name: e.name.clone(), path: path.clone(),
+                absolute_path: std.path.normalize_in(std.path.host_flavor(), cn.server.fs_util.join(root, path)),
+                kind, size: if directory { .None } else { .Some(meta.len) },
+                modified_at: cn.server.workspaces.iso_millis(std.time.Timestamp { ns: meta.modified.ns + 500_000 }),
+            })
+            if out.entries.len() >= MAX_CANDIDATES { break }
+        }
+    }
+    out
+}
+
+fn stat_of(path: str) -> Option<std.sys.Stat> needs { cn.server.git_exec.Machine } {
+    try { .Some(cn.server.fs_util.follow(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether the entry is a directory, with the stat a link already cost; `None` to skip it.
+fn kind_of(at: str, is_dir: bool, follow: bool) -> Option<(bool, Option<std.sys.Stat>)> needs { cn.server.git_exec.Machine } {
+    if !follow { return .Some((is_dir, .None)) }
+    try {
+        let stat = cn.server.fs_util.follow(at)?
+        .Some((stat.kind == std.sys.FileKind.Dir, .Some(stat)))
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Some((false, .None)) } else { .None },
+    }
+}

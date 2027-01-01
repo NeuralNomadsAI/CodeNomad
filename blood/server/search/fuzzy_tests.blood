@@ -1,0 +1,56 @@
+namespace cn.server.search
+
+fn bits(score: f64) -> str { std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(std.f64.to_bits(score), 16u64)) }
+
+fn single_bits(query: str, target: str) -> str {
+    match single(Search.new(query), target) { .Some(s) => bits(s), .None => "none" }
+}
+
+/// `index:score` of each hit, in order.
+fn ranked(query: str, keys: [str], limit: u64, lowered: bool) -> str {
+    let out: Vec<str> = Vec.new()
+    for hit in go(Search.new(query), keys, limit, lowered) { out.push("${hit.index}:${bits(hit.score)}") }
+    std.text.join(out, " ")
+}
+
+test "scores and order are the reference library's, bit for bit" {
+    provide { std.sys.Host } {
+        let all = cases("fuzzy-cases.json")?
+        let names = all.get("pool")?
+        let pool: Vec<str> = Vec.new()
+        for i in 0u64..names.len() { pool.push(names.at(i)?.as_str() ?? "") }
+        let lower = all.get("lower")?
+        for i in 0u64..pool.len() { std.test.assert_eq_str("lower(${pool[i]})", js_lower(pool[i]), lower.at(i)?.as_str() ?? "") }
+        let singles = all.get("single")?
+        for i in 0u64..singles.len() {
+            let case = singles.at(i)?
+            let query: str = case.at(0u64)?.as_str() ?? ""
+            let target: str = pool[case.at(1u64)?.as_u64() ?? 0u64].clone()
+            let wanted: str = case.at(2u64)?.as_str() ?? "none"
+            std.test.assert_eq_str("single($query, $target)", single_bits(query, target), wanted)
+            std.test.assert_eq("matches($query, $target)", matches(Search.new(query), target), (single(Search.new(query), js_lower(target)) is .Some(_)))
+        }
+        let runs = all.get("go")?
+        for i in 0u64..runs.len() {
+            let case = runs.at(i)?
+            let query: str = case.get("search")?.as_str() ?? ""
+            let chosen = case.get("targets")?
+            let targets: Vec<str> = Vec.new()
+            for j in 0u64..chosen.len() { targets.push(pool[chosen.at(j)?.as_u64() ?? 0u64].clone()) }
+            let limit: u64 = case.get("limit")?.as_u64() ?? 0u64
+            let results = case.get("results")?
+            let wanted: Vec<str> = Vec.new()
+            for j in 0u64..results.len() {
+                let hit = results.at(j)?
+                let index: u64 = hit.at(0u64)?.as_u64() ?? 0u64
+                let score: str = hit.at(1u64)?.as_str() ?? ""
+                wanted.push("$index:$score")
+            }
+            std.test.assert_eq_str("go($query)", ranked(query, targets.view_of(), limit, false), std.text.join(wanted, " "))
+            let lowered: Vec<str> = Vec.new()
+            for t in targets { lowered.push(js_lower(t)) }
+            std.test.assert_eq_str("lowered($query)", ranked(query, targets.view_of(), limit, true), ranked(query, lowered.view_of(), limit, false))
+        }
+        assert singles.len() + runs.len() >= 2000u64
+    }
+}

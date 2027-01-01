@@ -1,0 +1,221 @@
+/// The file search query as the reference reads it: Fastify's parser (`+` as space, percent
+/// decoding that keeps the raw text when invalid, repeated keys as arrays) then the zod schema,
+/// whose ZodError message is the refusal.
+namespace cn.server.search
+
+enum Field { Missing, One { value: str }, Many }
+
+pub struct Query {
+    pub directory: Option<str>
+    pub q: str
+    pub limit: Option<u64>
+    pub kind: Option<str>
+    pub refresh: Option<bool>
+}
+
+fn part(text: str) -> str {
+    let spaced = text.replace("+", " ")
+    let decoded: str = ""
+    let valid = try {
+        std.enc.push_percent_decode(mut decoded, spaced)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+    }
+    if valid && !decoded.is_empty() { decoded } else { spaced }
+}
+
+const KEYS: [str; 5] = ["directory", "q", "limit", "type", "refresh"]
+
+/// fast-querystring `parse`, keeping only the keys the schema reads.
+fn fields(raw: str) -> Vec<Field> {
+    let out: Vec<Field> = Vec.new()
+    for _ in KEYS { out.push(Field.Missing) }
+    for segment in std.text.split(raw, "&") {
+        if segment.is_empty() { continue }
+        let at = segment.find("=") ?? segment.len()
+        let key: str = segment[0u64..at].clone()
+        if key.contains("%") || key.contains("+") { key = part(key) }
+        let value: str = if at < segment.len() { segment[at + 1u64..segment.len()].clone() } else { "" }
+        if value.contains("%") || value.contains("+") || value.contains("=") { value = part(value) }
+        for i in 0u64..5u64 {
+            if KEYS[i] == key { out[i] = if out[i] is .Missing { Field.One { value: value.clone() } } else { Field.Many } }
+        }
+    }
+    out
+}
+
+/// JavaScript `Number(text)`.
+pub fn number(text: str) -> f64 {
+    let t = cn.server.workspaces.js_trim(text)
+    if t.is_empty() { return 0.0 }
+    let nan = 0.0 / 0.0
+    if t == "Infinity" || t == "+Infinity" { return 1.0 / 0.0 }
+    if t == "-Infinity" { return -1.0 / 0.0 }
+    if t.len() >= 2u64 && t.byte(0u64) == 48u8 {
+        let marker = t.byte(1u64)
+        let radix: u32 = if marker == 120u8 || marker == 88u8 { 16u32 }
+            else if marker == 111u8 || marker == 79u8 { 8u32 }
+            else if marker == 98u8 || marker == 66u8 { 2u32 }
+            else { 0u32 }
+        if radix != 0u32 { return in_radix(t, radix) }
+    }
+    if !decimal(t) { return nan }
+    std.num.parse_f64(t) catch { _ => nan }
+}
+
+fn in_radix(t: str, radix: u32) -> f64 {
+    let nan = 0.0 / 0.0
+    if t.len() == 2u64 { return nan }
+    let n = 0.0
+    for i in 2u64..t.len() {
+        let b = t.byte(i).to_u32()
+        let digit: u32 = if b >= 48u32 && b <= 57u32 { b - 48u32 }
+            else if b >= 97u32 && b <= 102u32 { b - 87u32 }
+            else if b >= 65u32 && b <= 70u32 { b - 55u32 }
+            else { radix }
+        if digit >= radix { return nan }
+        n = n * radix.to_f64() + digit.to_f64()
+    }
+    n
+}
+
+/// `[+-]digits[.digits][e[+-]digits]` with at least one digit before the exponent.
+fn decimal(t: str) -> bool {
+    let n = t.len()
+    let i: u64 = if t.byte(0u64) == 43u8 || t.byte(0u64) == 45u8 { 1u64 } else { 0u64 }
+    let start = i
+    let whole = digits_from(t, i)
+    i = i + whole
+    let fraction = 0u64
+    if i < n && t.byte(i) == 46u8 {
+        fraction = digits_from(t, i + 1u64)
+        i = i + 1u64 + fraction
+    }
+    if i == start || whole + fraction == 0u64 { return false }
+    if i < n && (t.byte(i) == 101u8 || t.byte(i) == 69u8) {
+        i += 1u64
+        if i < n && (t.byte(i) == 43u8 || t.byte(i) == 45u8) { i += 1u64 }
+        let exponent = digits_from(t, i)
+        if exponent == 0u64 { return false }
+        i += exponent
+    }
+    i == n
+}
+
+fn digits_from(t: str, from: u64) -> u64 {
+    let i = from
+    while i < t.len() && t.byte(i) >= 48u8 && t.byte(i) <= 57u8 { i += 1u64 }
+    i - from
+}
+
+fn quoted(s: str) -> str {
+    let w = std.json.Writer.new()
+    w.str(s)
+    w.finish()
+}
+
+/// One zod issue: `before` are the members in front of `path`, then the message.
+fn issue(before: [(str, str)], key: str, message: str) -> str {
+    let out: str = "  {\n"
+    for pair in before {
+        let line: str = "    \"${pair.0}\": ${pair.1},\n"
+        out.push(line)
+    }
+    let tail: str = "    \"path\": [\n      \"$key\"\n    ],\n    \"message\": ${quoted(message)}\n  }"
+    out.push(tail)
+    out
+}
+
+fn expected_string(key: str, received: str) -> str {
+    let message: str = "Invalid input: expected string, received $received"
+    issue([("expected", "\"string\""), ("code", "\"invalid_type\"")], key, message)
+}
+
+/// A trimmed `z.string().trim().min(1)`: the value, or its issue.
+fn string(field: Field, key: str, short: str, mut issues: Vec<str>) -> Option<str> {
+    match field {
+        .Missing => .None,
+        .Many => {
+            issues.push(expected_string(key, "array"))
+            .None
+        },
+        .One { value } => {
+            let v = cn.server.workspaces.js_trim(value)
+            if !v.is_empty() { return .Some(v) }
+            issues.push(issue([("origin", "\"string\""), ("code", "\"too_small\""), ("minimum", "1"), ("inclusive", "true")], key, short))
+            .None
+        },
+    }
+}
+
+const SAFE: f64 = 9007199254740991.0
+
+fn limit(field: Field, mut issues: Vec<str>) -> Option<u64> {
+    let n: f64 = match field {
+        .Missing => return .None,
+        .One { value } => number(value),
+        .Many => 0.0 / 0.0,
+    }
+    let key = "limit"
+    if n != n || n - n != 0.0 {
+        let received: str = if n != n { "NaN" } else if n > 0.0 { "Infinity" } else { "-Infinity" }
+        let shown = quoted(received)
+        let message: str = "Invalid input: expected number, received $received"
+        issues.push(issue([("expected", "\"number\""), ("code", "\"invalid_type\""), ("received", shown.clone())], key, message))
+        return .None
+    }
+    if std.f64.trunc(n) != n {
+        issues.push(issue([("expected", "\"int\""), ("format", "\"safeint\""), ("code", "\"invalid_type\"")], key, "Invalid input: expected int, received number"))
+        return .None
+    }
+    let before = issues.len()
+    let note = "\"Integers must be within the safe integer range.\""
+    if n > SAFE {
+        issues.push(issue([("code", "\"too_big\""), ("maximum", "9007199254740991"), ("note", note), ("origin", "\"int\""), ("inclusive", "true")], key, "Too big: expected int to be <=9007199254740991"))
+    } else if n < -SAFE {
+        issues.push(issue([("code", "\"too_small\""), ("minimum", "-9007199254740991"), ("note", note), ("origin", "\"int\""), ("inclusive", "true")], key, "Too small: expected int to be >=-9007199254740991"))
+    }
+    if n <= 0.0 {
+        issues.push(issue([("origin", "\"number\""), ("code", "\"too_small\""), ("minimum", "0"), ("inclusive", "false")], key, "Too small: expected number to be >0"))
+    }
+    if n > 200.0 {
+        issues.push(issue([("origin", "\"number\""), ("code", "\"too_big\""), ("maximum", "200"), ("inclusive", "true")], key, "Too big: expected number to be <=200"))
+    }
+    if issues.len() == before { .Some(n.to_u64()) } else { .None }
+}
+
+/// Parses and validates the raw query; the failure carries the ZodError message.
+pub fn parse(raw: str) -> Query fails { cn.server.fs_util.Refusal } {
+    let found = fields(raw)
+    let issues: Vec<str> = Vec.new()
+    let directory = string(found[0u64], "directory", "Too small: expected string to have >=1 characters", mut issues)
+    let q: Option<str> = if found[1u64] is .Missing {
+        issues.push(expected_string("q", "undefined"))
+        .None
+    } else {
+        string(found[1u64], "q", "Query is required", mut issues)
+    }
+    let count = limit(found[2u64], mut issues)
+    let kind: Option<str> = match found[3u64] {
+        .Missing => .None,
+        .One { value } if value == "all" || value == "file" || value == "directory" => .Some(value.clone()),
+        _ => {
+            issues.push(issue([("code", "\"invalid_value\""), ("values", "[\n      \"all\",\n      \"file\",\n      \"directory\"\n    ]")], "type", "Invalid option: expected one of \"all\"|\"file\"|\"directory\""))
+            .None
+        },
+    }
+    let refresh: Option<bool> = match found[4u64] {
+        .Missing => .None,
+        .One { value } => .Some(value == "true"),
+        .Many => {
+            issues.push(expected_string("refresh", "array"))
+            .None
+        },
+    }
+    if !issues.is_empty() {
+        let message: str = "[\n${std.text.join(issues, ",\n")}\n]"
+        fail cn.server.fs_util.refusal(400u16, message)
+    }
+    Query { directory, q: q ?? "", limit: count, kind, refresh }
+}

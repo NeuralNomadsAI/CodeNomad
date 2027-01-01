@@ -1,0 +1,94 @@
+/// `GET files/media`: seekable playback of the file the document reader would open. The file is
+/// never loaded whole.
+namespace cn.server.files
+
+const CHUNK: u64 = 64 * 1024
+
+fn media_type(path: str) -> str {
+    let parts = std.text.split(path, ".")
+    let ext = std.text.ascii_lower_str(parts[parts.len() - 1u64])
+    for row in [
+        ("mp4", "video/mp4"), ("m4v", "video/mp4"), ("mov", "video/quicktime"), ("webm", "video/webm"), ("mkv", "video/x-matroska"),
+        ("avi", "video/x-msvideo"), ("ogv", "video/ogg"), ("mpeg", "video/mpeg"), ("mpg", "video/mpeg"), ("wmv", "video/x-ms-wmv"),
+        ("flv", "video/x-flv"), ("3gp", "video/3gpp"), ("3gpp", "video/3gpp"),
+    ] {
+        if ext == row.0 { return row.1.clone() }
+    }
+    "application/octet-stream"
+}
+
+/// `bytes=a-b`, `bytes=a-` or `bytes=-n` as start and end (excluded); `None` when unsatisfiable.
+fn byte_range(value: str, len: u64) -> Option<(u64, u64)> {
+    if !value.starts_with("bytes=") { return .None }
+    let spec: str = value[6u64..value.len()].clone()
+    let dash = spec.find("-") ?? spec.len()
+    if dash == spec.len() { return .None }
+    let a: str = spec[0u64..dash].clone()
+    let b: str = spec[dash + 1u64..spec.len()].clone()
+    let first: Option<u64> = if a.is_empty() { .None } else { .Some(std.text.parse_u64(a) catch { _ => return .None }) }
+    let last: Option<u64> = if b.is_empty() { .None } else { .Some(std.text.parse_u64(b) catch { _ => return .None }) }
+    let (start, end) = match first {
+        .Some(at) => (at, match last { .Some(to) => if to >= len { len } else { to + 1u64 }, .None => len }),
+        .None => {
+            let .Some(tail) = last else { return .None }
+            (if tail >= len { 0u64 } else { len - tail }, len)
+        },
+    }
+    if start < end { .Some((start, end)) } else { .None }
+}
+
+/// Answers with the file at `real`, named `name`; `pinned` refuses another file or revision, and
+/// `host` checks that the opened file is in the host reader's scope.
+pub fn serve_media(mut ex: cn.server.Ex, real: str, name: str, pinned: Option<str>, host: Option<HostFile>) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    try {
+        let fd = std.sys.Fs.open(real, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let stat = std.sys.Fs.stat_fd(fd)?
+        if host is .Some(file) { file.admit(stat)? }
+        if stat.kind != std.sys.FileKind.File { fail cn.server.fs_util.unavailable() }
+        // Pins successive seeks to the opened file and revision without hashing gigabytes.
+        let revision: str = "${cn.server.fs_util.identity_of(stat)} ${stat.len} ${stat.modified.ns}"
+        let digest = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(revision).view_of()))
+        let tag: str = "\"${digest[0u64..16u64]}\""
+        if pinned is .Some(expected) && expected != tag {
+            ex.send(412, "", "")
+            return
+        }
+        ex.set("etag", tag)
+        if ex.header("if-none-match") == .Some(tag.clone()) {
+            ex.send(304, "", "")
+            return
+        }
+        ex.set("accept-ranges", "bytes")
+        ex.set("cache-control", "private, no-store")
+        ex.set("x-content-type-options", "nosniff")
+        ex.set("content-security-policy", "default-src 'none'; sandbox")
+        let status = 200u16
+        let (start, end) = match ex.header("range") {
+            .Some(value) => {
+                let .Some(found) = byte_range(value, stat.len) else {
+                    let total: str = "bytes */${stat.len}"
+                    ex.set("content-range", total)
+                    ex.send(416, "", "")
+                    return
+                }
+                status = 206u16
+                let shown: str = "bytes ${found.0}-${found.1 - 1u64}/${stat.len}"
+                ex.set("content-range", shown)
+                found
+            },
+            .None => (0u64, stat.len),
+        }
+        if !ex.sized(status, media_type(name), end - start) { return }
+        let at = start
+        while at < end {
+            let piece = std.bytes.Bytes.new()
+            let read = std.sys.Fs.read_at(fd, at, std.num.min(CHUNK, end - at), mut piece)?
+            if read == 0u64 || !ex.write(piece.view_of()) { return }
+            at += read
+        }
+    } catch {
+        std.sys.IoError { .. } => fail cn.server.fs_util.unavailable(),
+        _ => ?,
+    }
+}

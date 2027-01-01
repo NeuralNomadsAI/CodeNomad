@@ -42,6 +42,20 @@ fn required(ex: cn.server.Ex) -> str fails { cn.server.fs_util.Refusal } {
 }
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if host_route(app, mut ex)? { return true }
+    if ex.on(.Get, "/api/workspaces/:id/files/media") {
+        let folder = selected(app, ex)?
+        let name = required(ex)?
+        let path = workspace_path(folder, name, false)?
+        cn.server.fs_util.links.guard(folder, path)?
+        let real: str = try {
+            cn.server.fs_util.canonicalize(cn.server.fs_util.links.target(folder, path))?
+        } catch {
+            std.sys.IoError { .. } => fail cn.server.fs_util.unavailable(),
+        }
+        serve_media(mut ex, real, name, ex.field("version"), .None)?
+        return true
+    }
     if ex.on(.Get, "/api/workspaces/:id/files") {
         let folder = selected(app, ex)?
         let path: str = ex.field("path") ?? "."
@@ -68,6 +82,26 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         return true
     }
     false
+}
+
+/// `/api/filesystem/files/*`: the host file reader. Its refusals are plain text, as the reference answers them.
+fn host_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let content_asked = ex.on(.Get, "/api/filesystem/files/content")
+    if !content_asked && !ex.on(.Get, "/api/filesystem/files/media") { return false }
+    let done = try {
+        let path: str = ex.field("path") ?? ""
+        if path.is_empty() { fail cn.server.fs_util.refusal(400u16, "Path is required") }
+        let l = app.launch
+        let file = host_file(l.root, l.home, l.unrestricted, path, if content_asked { MAX } else { std.u64.MAX })?
+        if content_asked {
+            let shown = host_content(file, path, ex.field("encoding"))?
+            ex.json(200, shown)
+        } else {
+            serve_media(mut ex, file.path.clone(), path, ex.field("version"), .Some(file))?
+        }
+    }
+    if done is .Err(e) { ex.send(e.status, "text/plain; charset=utf-8", e.message) }
+    true
 }
 
 @derive(std.Json)
@@ -124,6 +158,7 @@ fn save_request(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Mach
     if !alias.is_empty() { lock(app, alias)? }
     defer if !alias.is_empty() { unlock(app, alias) }
     let tag = put(folder, app.launch.data, path, request.contents, expected, { => cn.server.git.is_open(app, id) })?
+    app.search.file_saved(logical, target)
     tell_saved(app, id, folder, key)
     ex.set("etag", tag)
     ex.send(204, "", "")

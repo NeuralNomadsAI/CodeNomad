@@ -1,0 +1,285 @@
+/// `GET /api/filesystem/files/*`: a file under the server root, or on any local drive with
+/// `--unrestricted-root`. Links are followed one hop at a time, and a target is judged before
+/// any call reaches it (an SMB or pipe target is never touched).
+namespace cn.server.files
+
+const OUTSIDE_ROOT: str = "Access outside of root is not allowed"
+const NOT_LOCAL: str = "Path is not a local file"
+const NOT_A_FILE: str = "Selected path is not a file"
+const MAX_HOPS: u64 = 40
+
+fn is_alpha_drive(text: str) -> bool { text.len() >= 2u64 && std.text.is_ascii_alpha(text.byte(0u64)) && text.byte(1u64) == 58u8 }
+
+fn bad(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, message) }
+
+/// What a refused scope says; `confined` is the server root, empty when unrestricted.
+fn violation(confined: str) -> cn.server.fs_util.Refusal { bad(if confined.is_empty() { NOT_LOCAL } else { OUTSIDE_ROOT }) }
+
+fn io_message(e: std.sys.IoError, call: str, path: str) -> cn.server.fs_util.Refusal {
+    let message = node_error(e.kind, call, path)
+    bad(message)
+}
+
+/// The names of a path after its drive or share, `.` dropped.
+fn names_of(path: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for part in std.text.split(cn.server.fs_util.slash_path(path), "/") {
+        if !part.is_empty() && part != "." { out.push(part.clone()) }
+    }
+    out
+}
+
+/// The components of `path` after `root`'s, `None` when it does not start with them.
+fn below_root(root: str, path: str) -> Option<Vec<str>> {
+    let want = names_of(root)
+    let have = names_of(path)
+    if have.len() < want.len() { return .None }
+    for i in 0u64..want.len() {
+        let same = want[i] == have[i] || i == 0u64 && std.os.windows() && want[i].eq_ignore_ascii_case(have[i])
+        if !same { return .None }
+    }
+    let out: Vec<str> = Vec.new()
+    for i in want.len()..have.len() { out.push(have[i].clone()) }
+    .Some(out)
+}
+
+/// `C:\`, `\\server\share\` or `/` of an absolute path, and the components after it.
+fn split_base(path: str) -> (str, Vec<str>) {
+    let names = names_of(path)
+    let skip = 0u64
+    let base: str = "/"
+    if std.os.windows() {
+        if path.starts_with("\\\\") && names.len() >= 2u64 {
+            base = "\\\\${names[0u64]}\\${names[1u64]}\\"
+            skip = 2u64
+        } else if !names.is_empty() {
+            base = "${names[0u64]}\\"
+            skip = 1u64
+        }
+    }
+    let out: Vec<str> = Vec.new()
+    for i in skip..names.len() { out.push(names[i].clone()) }
+    (base, out)
+}
+
+struct Target { base: Option<str>, tail: Vec<str>, trailing: bool }
+
+/// Refuses device, pipe and stream spellings, drive or root relative forms and targets outside
+/// the root; `base` is where an absolute target starts, `None` for a relative one.
+fn link_target(target: str, confined: str) -> Target fails { cn.server.fs_util.Refusal } {
+    let raw = cn.server.fs_util.simplify(target)
+    if raw.is_empty() || raw.len() > 32768u64 || raw.contains("\0") || raw.starts_with("//") { fail violation(confined) }
+    if !std.os.windows() && raw.starts_with("\\\\") { fail violation(confined) }
+    let trailing = raw.ends_with("/") || std.os.windows() && raw.ends_with("\\")
+    let absolute = if !std.os.windows() {
+        raw.starts_with("/")
+    } else if is_alpha_drive(raw) {
+        let rooted = raw.len() >= 3u64 && (raw.byte(2u64) == 92u8 || raw.byte(2u64) == 47u8)
+        if !rooted || raw[2u64..raw.len()].contains(":") { fail violation(confined) }
+        true
+    } else if !confined.is_empty() && cn.server.fs_util.unc_share_absolute(confined) && cn.server.fs_util.unc_share_absolute(raw) {
+        true
+    } else {
+        if raw.starts_with("\\") || raw.starts_with("/") || raw.contains(":") { fail violation(confined) }
+        false
+    }
+    if !absolute { return Target { base: .None, tail: names_of(raw), trailing } }
+    let lexical = std.path.normalize_in(flavor(), raw)
+    if !confined.is_empty() {
+        if !within(confined, lexical) { fail bad(OUTSIDE_ROOT) }
+        let .Some(tail) = below_root(confined, raw) else { fail bad(OUTSIDE_ROOT) }
+        return Target { base: .Some(confined.clone()), tail: tail.clone(), trailing }
+    }
+    if !cn.server.fs_util.local_absolute(lexical) { fail bad(NOT_LOCAL) }
+    let (base, tail) = split_base(raw)
+    Target { base: .Some(base.clone()), tail: tail.clone(), trailing }
+}
+
+fn within(root: str, path: str) -> bool { path == root || cn.server.fs_util.under(root, path) }
+
+fn link_of(path: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    try { .Some(std.sys.Fs.read_link(path)?) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Walks `candidate` hop by hop before any open, and answers the file it leads to.
+fn walk(candidate: str, confined: str, max: u64) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let current: str = ""
+    let pending: Vec<str> = Vec.new()
+    if confined.is_empty() {
+        let (base, names) = split_base(candidate)
+        if names.any({ n => n == ".." }) { fail bad(NOT_LOCAL) }
+        current = base.clone()
+        pending = names.clone()
+    } else {
+        let .Some(names) = below_root(confined, candidate) else { fail bad(OUTSIDE_ROOT) }
+        if names.any({ n => n == ".." }) { fail bad(OUTSIDE_ROOT) }
+        current = confined.clone()
+        pending = names.clone()
+    }
+    // The next component is the last, so that a link's target can be pushed on top.
+    pending.reverse()
+    let hops = MAX_HOPS
+    let followed = false
+    while !pending.is_empty() {
+        let name = pending[pending.len() - 1u64].clone()
+        pending.truncate(pending.len() - 1u64)
+        if name == ".." {
+            let up: Option<(str, str)> = cn.server.fs_util.split_leaf(current)
+            if !confined.is_empty() {
+                if current == confined { fail bad(OUTSIDE_ROOT) }
+                let .Some(split) = up else { fail bad(OUTSIDE_ROOT) }
+                current = split.0.clone()
+                if !within(confined, current) { fail bad(OUTSIDE_ROOT) }
+            } else if up is .Some(split) {
+                current = split.0.clone()
+            }
+            continue
+        }
+        current = cn.server.fs_util.join(current, name)
+        if !confined.is_empty() {
+            if !within(confined, current) { fail bad(OUTSIDE_ROOT) }
+        } else if !cn.server.fs_util.local_absolute(current) {
+            fail bad(NOT_LOCAL)
+        }
+        let stat: std.sys.Stat = try {
+            std.sys.Fs.lstat(current)?
+        } catch {
+            std.sys.IoError { kind, path } => fail if !confined.is_empty() && followed {
+                bad(OUTSIDE_ROOT)
+            } else {
+                io_message(std.sys.IoError { kind, path: path.clone() }, "open", current)
+            },
+        }
+        if link_of(current) is .Some(target) {
+            followed = true
+            if hops == 0u64 { fail bad(if confined.is_empty() { "Too many symbolic links" } else { OUTSIDE_ROOT }) }
+            hops -= 1u64
+            let parsed = link_target(target, confined)?
+            match parsed.base {
+                .Some(base) => current = base.clone(),
+                .None => {
+                    let .Some(split) = cn.server.fs_util.split_leaf(current) else { fail violation(confined) }
+                    current = split.0.clone()
+                },
+            }
+            if parsed.trailing && pending.is_empty() { fail bad(NOT_A_FILE) }
+            for i in 0u64..parsed.tail.len() { pending.push(parsed.tail[parsed.tail.len() - 1u64 - i].clone()) }
+            continue
+        }
+        if stat.kind == std.sys.FileKind.Symlink { fail violation(confined) }
+        if !pending.is_empty() {
+            if stat.kind != std.sys.FileKind.Dir {
+                if !confined.is_empty() && followed { fail bad(OUTSIDE_ROOT) }
+                fail io_message(std.sys.IoError { kind: std.sys.IoKind.NotDir, path: current.clone() }, "open", current)
+            }
+            continue
+        }
+        if stat.kind != std.sys.FileKind.File { fail bad(NOT_A_FILE) }
+        if stat.len > max { fail large() }
+        return current
+    }
+    fail bad(NOT_A_FILE)
+}
+
+/// The lexical candidate of a request path under the server root.
+fn restricted_candidate(root: str, input: str) -> str fails { cn.server.fs_util.Refusal } {
+    if input.len() > 32768u64 || input.contains("\0") || input.starts_with("//") { fail bad(OUTSIDE_ROOT) }
+    if input == "." || input == "./" || input == "/" { return root.clone() }
+    let absolute = if std.os.windows() {
+        if is_alpha_drive(input) {
+            if input.len() < 3u64 || input.byte(2u64) != 92u8 && input.byte(2u64) != 47u8 { fail bad(OUTSIDE_ROOT) }
+            true
+        } else if cn.server.fs_util.unc_share_absolute(input) {
+            true
+        } else {
+            if input.starts_with("/") || input.starts_with("\\") { fail bad(OUTSIDE_ROOT) }
+            false
+        }
+    } else {
+        input.starts_with("/")
+    }
+    if absolute {
+        let candidate = std.path.normalize_in(flavor(), input)
+        if !within(root, candidate) { fail bad(OUTSIDE_ROOT) }
+        return candidate
+    }
+    let parts: Vec<str> = Vec.new()
+    for part in names_of(input) {
+        if part == ".." {
+            if parts.is_empty() { fail bad(OUTSIDE_ROOT) }
+            parts.truncate(parts.len() - 1u64)
+        } else {
+            parts.push(part.clone())
+        }
+    }
+    let candidate: str = if parts.is_empty() { root.clone() } else { cn.server.fs_util.join(root, std.text.join(parts, "/")) }
+    if !within(root, candidate) { fail bad(OUTSIDE_ROOT) }
+    candidate
+}
+
+/// A host file that passed every check, ready to be opened.
+pub struct HostFile { pub path: str, confined: str, max: u64 }
+
+/// Resolves a request path to a regular file of at most `max` bytes.
+pub fn host_file(root: str, home: str, unrestricted: bool, input: str, max: u64) -> HostFile needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if input.is_empty() { fail bad("Path is required") }
+    if unrestricted {
+        if input.starts_with("\\\\") || input.starts_with("//") { fail bad(NOT_LOCAL) }
+        let found = resolved(root, home, .Some(input.clone()))
+        if found == DRIVES { fail bad(NOT_A_FILE) }
+        if !cn.server.fs_util.local_absolute(found) { fail bad(NOT_LOCAL) }
+        return HostFile { path: walk(found, "", max)?, confined: "", max }
+    }
+    let same = try { cn.server.fs_util.canonicalize(root)? == root } catch { std.sys.IoError { .. } => false }
+    if !same { fail bad(OUTSIDE_ROOT) }
+    let candidate = restricted_candidate(root, input)?
+    let path = walk(candidate, root, max)?
+    if path == root { fail bad(NOT_A_FILE) }
+    HostFile { path, confined: root.clone(), max }
+}
+
+/// Checks the file just opened as `held`: it must be one that sits in scope, so that a component
+/// swapped after the walk cannot redirect the read.
+pub fn HostFile.admit(f: HostFile, held: std.sys.Stat) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let refused = violation(f.confined)
+    let real: str = try { cn.server.fs_util.canonicalize(f.path)? } catch { std.sys.IoError { .. } => fail refused }
+    let admitted = if f.confined.is_empty() { cn.server.fs_util.local_absolute(real) } else { within(f.confined, real) }
+    if !admitted { fail refused }
+    let same = try { cn.server.fs_util.identity_of(std.sys.Fs.lstat(real)?) == cn.server.fs_util.identity_of(held) } catch { std.sys.IoError { .. } => false }
+    if !same { fail refused }
+    if held.kind != std.sys.FileKind.File { fail bad(NOT_A_FILE) }
+    if held.len > f.max { fail large() }
+}
+
+/// The bytes of the admitted file.
+pub fn HostFile.read(f: HostFile) -> Vec<u8> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    try {
+        let fd = std.sys.Fs.open(f.path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        f.admit(std.sys.Fs.stat_fd(fd)?)?
+        let bytes = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded_fd(fd, f.max + 1u64)?)
+        if bytes.len() > f.max { fail large() }
+        bytes
+    } catch {
+        std.sys.IoError { kind, path } => fail io_message(std.sys.IoError { kind, path: path.clone() }, "open", f.path),
+        _ => ?,
+    }
+}
+
+/// `GET filesystem/files/content`.
+pub fn host_content(file: HostFile, shown: str, encoding: Option<str>) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let encoding: str = match encoding {
+        .Some(e) if e == "base64" => "base64",
+        .Some(e) if e != "utf-8" => fail bad("Invalid encoding"),
+        _ => "utf-8",
+    }
+    let bytes = file.read()?
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("path", shown)
+        w.field_str("contents", if encoding == "base64" { std.enc.base64_str(bytes.view_of(), .Standard) } else { std.text.from_utf8_lossy(bytes.view_of()) })
+        w.field_str("encoding", encoding)
+        w.field_str("version", version(bytes.view_of()))
+    }
+    w.finish()
+}

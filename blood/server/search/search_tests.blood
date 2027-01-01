@@ -1,0 +1,135 @@
+namespace cn.server.search
+
+/// The Rust server's recorded answers of the reference libraries.
+fn cases(name: str) -> std.json.Value needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let path: str = "../packages/server-rs/tests/fixtures/$name"
+    std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+}
+
+fn write(dir: str, name: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = cn.server.fs_util.join(dir, name)
+    if cn.server.fs_util.split_leaf(path) is .Some(split) { std.sys.Fs.make_dir_all(split.0)? }
+    std.sys.write_text(path, content)?
+}
+
+/// The paths found, sorted and comma separated.
+fn found(c: Cache, root: str, q: str, kind: str, gitignore: bool) -> str needs { cn.server.git_exec.Machine, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(entries) = search(c, root, q, .None, kind, false, gitignore, "") else { return "busy" }
+    let paths: Vec<str> = Vec.new()
+    for e in entries { paths.push(e.path.clone()) }
+    paths.sort()
+    std.text.join(paths, ",")
+}
+
+test "tooling folders are skipped and entries are shaped like the reference" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("search")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = cn.server.fs_util.canonicalize(temp.path())?
+        for name in [".git/needle", "Node_Modules/needle", "src/Needle.TS"] { write(root, name.clone(), "12345")? }
+        let c = Cache.new()
+        defer c.close()
+        let .Some(entries) = search(c, root, "needle", .None, "all", false, false, "") else { std.test.fail_msg("busy")
+            return }
+        assert entries.len() == 1u64
+        let e = entries[0u64].clone()
+        assert e.name == "Needle.TS" && e.path == "src/Needle.TS" && e.kind == "file" && e.size == .Some(5u64)
+        assert e.absolute_path == cn.server.fs_util.join(cn.server.fs_util.join(root, "src"), "Needle.TS")
+        assert e.modified_at.ends_with("Z") && e.modified_at.len() == 24u64
+        let .Some(folders) = search(c, root, "src", .None, "directory", false, false, "") else { return }
+        assert folders.len() == 1u64 && folders[0u64].size is .None
+    }
+}
+
+test "a linked folder is indexed under both names and a cycle is listed once" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cycle")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = cn.server.fs_util.canonicalize(temp.path())?
+        write(root, "b/needle.txt", "")?
+        std.test.make_dir_link(cn.server.fs_util.join(root, "a"), cn.server.fs_util.join(root, "b"))?
+        std.test.make_dir_link(cn.server.fs_util.join(root, "cycle"), root.clone())?
+        let c = Cache.new()
+        defer c.close()
+        assert found(c, root, "needle", "file", false) == "a/needle.txt,b/needle.txt"
+        assert found(c, root, "cycle", "all", false) == "cycle"
+    }
+}
+
+test ".ignore always applies and .gitignore on request, negations included" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("ignore")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = cn.server.fs_util.canonicalize(temp.path())?
+        write(root, ".gitignore", "gitignored_dir/\n*.secret\n.env\n")?
+        write(root, ".ignore", "generated/\npartial/*\n!partial/keep-needle.txt\n!.env\n!dist/\n")?
+        for name in ["generated/drop-needle.txt", "partial/drop-needle.txt", "partial/keep-needle.txt", "gitignored_dir/git-needle.txt", "dist/dist-needle.txt", "app.secret", ".env"] {
+            write(root, name.clone(), "")?
+        }
+        let c = Cache.new()
+        defer c.close()
+        assert found(c, root, "needle", "file", false) == "dist/dist-needle.txt,gitignored_dir/git-needle.txt,partial/keep-needle.txt"
+        assert found(c, root, "needle", "file", true) == "dist/dist-needle.txt,partial/keep-needle.txt"
+        assert found(c, root, "secret", "file", true) == ""
+        assert found(c, root, ".env", "file", true) == ".env"
+    }
+}
+
+test "a kept scan lasts until a save under its root" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let temp = std.r#test.TempDir.with_prefix("cache")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = cn.server.fs_util.canonicalize(temp.path())?
+        write(root, "one.txt", "")?
+        let c = Cache.new()
+        defer c.close()
+        assert found(c, root, "txt", "file", false) == "one.txt"
+        write(root, "two.txt", "")?
+        assert found(c, root, "txt", "file", false) == "one.txt"
+        let saved = cn.server.fs_util.join(root, "two.txt")
+        c.file_saved(saved, saved)
+        assert found(c, root, "txt", "file", false) == "one.txt,two.txt"
+    }
+}
+
+test "queries are read and refused like Fastify and zod do" {
+    provide { std.sys.Host } {
+        let all = cases("search-query-cases.json")?
+        let count = 0u64
+        for i in 0u64..all.len() {
+            let case = all.at(i)?
+            let raw: str = case.get("query")?.as_str() ?? ""
+            let (got, wanted) = try {
+                let q = parse(raw)?
+                let limit: str = match q.limit { .Some(l) => "$l", .None => "" }
+                let refresh: str = match q.refresh { .Some(r) => "$r", .None => "" }
+                let shown: str = "${q.q}|${q.directory ?? ""}|$limit|${q.kind ?? ""}|$refresh"
+                (shown, expected_query(case)?)
+            } catch {
+                cn.server.fs_util.Refusal { message, .. } => (message.clone(), case.get("error")?.as_str() ?? "accepted"),
+                _ => ?,
+            }
+            std.test.assert_eq_str("$raw", got, wanted)
+            count += 1u64
+        }
+        assert count >= 100u64
+    }
+}
+
+fn member_of(ok: std.json.Value, key: str, quoted: bool) -> str {
+    match ok.get_view(key) {
+        .Some(v) => if quoted { v.encode() } else { v.as_str() ?? "" },
+        .None => "",
+    }
+}
+
+fn expected_query(case: std.json.Value) -> str fails { std.NotFound } {
+    if case.get_view("ok") is .None { return "refused" }
+    let ok = case.get("ok")?
+    let q = member_of(ok, "q", false)
+    let directory = member_of(ok, "directory", false)
+    let limit = member_of(ok, "limit", true)
+    let kind = member_of(ok, "type", false)
+    let refresh = member_of(ok, "refresh", true)
+    "$q|$directory|$limit|$kind|$refresh"
+}

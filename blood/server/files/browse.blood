@@ -111,17 +111,17 @@ fn inside(app: cn.server.App, asked: Option<str>, files: bool) -> str needs { cn
 fn flavor() -> std.path.PathFlavor { if std.os.windows() { .Windows } else { .Posix } }
 
 /// The server root by default, else an absolute path or one relative to the home folder.
-fn resolved(app: cn.server.App, asked: Option<str>) -> str {
+fn resolved(root: str, home: str, asked: Option<str>) -> str {
     let text = asked ?? ""
-    if text == "" || text == "." || text == "./" { return app.launch.root.clone() }
+    if text == "" || text == "." || text == "./" { return root.clone() }
     if std.os.windows() && text == DRIVES { return DRIVES }
     let tidy = std.path.normalize_in(flavor(), text)
     if cn.server.fs_util.workspace_absolute(tidy) { return tidy }
     // A rooted Windows path takes the home folder's drive.
     let below: str = if std.os.windows() && tidy.starts_with("\\") {
-        "${app.launch.home[0..std.num.min<u64>(2, app.launch.home.len())]}$tidy"
+        "${home[0..std.num.min<u64>(2, home.len())]}$tidy"
     } else {
-        std.path.join_in(flavor(), app.launch.home, tidy)
+        std.path.join_in(flavor(), home, tidy)
     }
     std.path.normalize_in(flavor(), below)
 }
@@ -158,7 +158,7 @@ fn drives(app: cn.server.App) -> str needs { cn.server.Machine } {
 }
 
 fn anywhere(app: cn.server.App, asked: Option<str>, files: bool) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    let current = resolved(app, asked)
+    let current = resolved(app.launch.root, app.launch.home, asked)
     if current == DRIVES { return drives(app) }
     if !cn.server.fs_util.workspace_absolute(current) { fail cn.server.fs_util.refusal(400u16, "Path is not a local folder") }
     let listed: Result<Vec<Found>, std.sys.IoError> = try found_in(current, files)
@@ -201,7 +201,7 @@ fn make_folder(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machi
     }
     // `folder` is where to create, `path` what the page is told.
     let (folder, path) = if app.launch.unrestricted {
-        let folder = resolved(app, parent)
+        let folder = resolved(app.launch.root, app.launch.home, parent)
         if folder == DRIVES { ex.send(400, "text/plain; charset=utf-8", "Cannot create folders at drive root"); return }
         (folder.clone(), std.path.join_in(flavor(), folder, name))
     } else {
