@@ -206,6 +206,8 @@ pub enum Act {
     ShowPanel { area: Area }
     /// Sends another area of the same tab one of its messages.
     Tell { msg: AreaMsg }
+    /// Sends the other tabs on the same folder of the same server a message of that area.
+    Share { msg: AreaMsg }
     Notify { text: str }
     CopyText { text: str }
     /// As `CopyText`, and `done` comes back to the area's tab once the clipboard holds the text, or `lost` when it never will.

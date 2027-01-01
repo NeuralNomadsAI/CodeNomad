@@ -145,6 +145,8 @@ fn App.attach(mut a: App, i: u64, workspace: str, name: str, path: str, mut cmds
     let server = a.tabs[i].project.server.clone()
     a.tabs[i].project.backend = a.backend_of(server, workspace)
     if was && a.link_of(server) == .Online { tell_one(mut a, i, .Online, mut cmds) }
+    // A restored window shows its panel before the folder is open: the panel is told now.
+    if a.wins.find_index({ x => x.tab == a.tabs[i].project.tab }) is .Some(w) { shown(mut a, w, mut cmds) }
 }
 
 /// Asks for a workspace for the tabs on screen that have none.

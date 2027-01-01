@@ -123,10 +123,15 @@ fn purge(dir: str) -> ClearOutcome needs { std.sys.Fs } {
         sweep_blobs(dir, [])?
         true
     } catch { _ => false }
+    let files = try {
+        let drafts = cn.app.platform.join(dir, FILE_DRAFTS_DIR)
+        for name in draft_names(drafts, "", [])? { remove_file(drafts, name)? }
+        true
+    } catch { _ => false }
     ClearOutcome {
         state_ok: done(dir, STATE_FILE) && done(dir, cn.app.LAYOUT_FILE) && blobs
         outlines_ok: done(dir, OUTLINES_FILE)
-        drafts_ok: done(dir, FILE_DRAFTS_FILE) && done(dir, SETTINGS_DRAFTS_FILE)
+        drafts_ok: done(dir, FILE_DRAFTS_FILE) && done(dir, SETTINGS_DRAFTS_FILE) && files
         preview_history_ok: done(dir, PREVIEW_HISTORY_FILE)
         transcripts_ok: done(dir, TRANSCRIPTS_FILE)
     }

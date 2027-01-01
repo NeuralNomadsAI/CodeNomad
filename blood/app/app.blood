@@ -689,7 +689,8 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .ClosePreview => drop_preview(mut a, w)
         .ClosePopup => close_popup(mut a, w, mut cmds)
-        .Dismiss { name } => for i in 0..a.wins.len() { a.wins[i].popups.retain { p => p.area != area || (p.tab != tab && !area.shared()) || p.name != name } }
+        // What answers an event is carried out as the shell's, whichever area asked.
+        .Dismiss { name } => for i in 0..a.wins.len() { a.wins[i].popups.retain { p => (p.area != area && area != .Shell) || (p.tab != tab && !area.shared()) || p.name != name } }
         .FocusPopup { name, path } => {
             let level = a.wins[w].popups.find_index { p => p.area == area && p.tab == tab && p.name == name }
             if level is .Some(i) {
@@ -765,6 +766,13 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             shown(mut a, w, mut cmds)
         }
         .Tell { msg } => cmds.send(.In { tab, msg })
+        .Share { msg } => if a.tab_at(tab) is .Some(i) {
+            for t in a.tabs {
+                if t.project.tab != tab && t.project.server == a.tabs[i].project.server && cn.client.server_path.same(t.project.path, a.tabs[i].project.path) {
+                    cmds.send(.In { tab: t.project.tab, msg: msg.clone() })
+                }
+            }
+        }
         .Notify { text } => cmds.send(.In { tab: 0, msg: .Notifications { msg: .Notice { text } } })
         .Leave { key } => a.left.push(Left { tab, area, key })
         .CopyText { text } => {

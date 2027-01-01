@@ -34,6 +34,11 @@ pub struct State {
     pub named: cn.app.files.Names = cn.app.files.Names {}
     /// Unsaved text, by checkout and path.
     pub drafts: Vec<Draft> = []
+    /// Drafts to write, by checkout and path; see `kept.blood`.
+    changed: Vec<(str, str)> = []
+    keeping: bool = false
+    unkept: bool = false
+    recall: Recall = .Waiting
 }
 
 pub enum Msg {
@@ -181,9 +186,9 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.reader.dirty = true
             }
             s.reader.version = version
-            s.disk_read()
+            s.disk_read(mut fx)
         }
-        .Edit { msg } => edit_update(mut s, move msg, mut fx)
+        .Edit { msg } => edit_update(mut s, cx, p, move msg, mut fx)
         .Picture { read, key, rgba, w, h } => if read == s.reader.read {
             s.reader.loading = false
             if s.reader.picture != .Some(key.clone()) {
@@ -322,7 +327,7 @@ fn words(e: cn.client.files.FileError) -> str {
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.host.collate.CollateSys } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, cn.host.collate.CollateSys, std.sys.Fs } {
     match move job {
         .SessionAt { session } => {
             let found = try {

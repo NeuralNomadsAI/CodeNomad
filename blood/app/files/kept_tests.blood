@@ -1,0 +1,154 @@
+namespace cn.app.files.tests
+
+/// A profile of its own, in memory.
+priv fn profile(name: str) -> cn.app.platform.storage.Store needs { std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    cn.app.platform.storage.Store.open(cn.app.platform.join(if std.os.target() is .Windows { "C:\\cn-files" } else { "/cn-files" }, name))?
+}
+
+/// `zeta.txt` of an application on `store`, its server known and its drafts read.
+priv fn launch(store: cn.app.platform.storage.Store) -> cn.app.testing.Rig needs { ui.WindowHost, std.sys.Fs } fails { cn.app.platform.storage.Error } {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.app.cx.store = .Some(store.clone())
+    r.app.cx.generation = store.generation()?
+    r.app.tabs[0].project.data.server = .Some("srv")
+    settle(mut r)
+    show(mut r)
+    r
+}
+
+priv fn show(mut r: cn.app.testing.Rig) needs { ui.WindowHost, std.sys.Fs } {
+    let win = r.app.wins[std.num.min<u64>(r.front, r.app.wins.len() - 1)].id
+    r.send(.Panel { win, area: .Files })
+    let tab = front(r)
+    let read = if r.app.tabs[tab].files.tree.dirs.get_view(".") is .Some(d) { d.read } else { 0 }
+    say(mut r, tab, .Listed { path: ".", read, entries: [entry("zeta.txt", false)] })
+}
+
+/// The tab of the window the test acts on, as an index.
+priv fn front(r: cn.app.testing.Rig) -> u64 { r.app.tab_at(r.app.wins[r.front].tab) ?? 0 }
+
+priv fn say(mut r: cn.app.testing.Rig, i: u64, move msg: cn.app.files.Msg) needs { ui.WindowHost, std.sys.Fs } {
+    r.tell(r.app.tabs[i].project.tab, .Files { msg })
+    r.lay()
+}
+
+/// Does what was asked of the disk, in order, as the application's writer does.
+priv fn settle(mut r: cn.app.testing.Rig) needs { ui.WindowHost, std.sys.Fs } {
+    r.lay()
+    while r.app.work.find_index({ w => w.job.in_order() && w.job is .Files { .. } }) is .Some(i) {
+        let w = r.app.work.remove(i) ?? return
+        let .Files { job: .Edit { job } } = w.job.clone() else { continue }
+        let said = std.sync.Mutex.new(Vec.new<cn.app.files.EditMsg>())
+        cn.app.files.keep_work(move job, { move m => said.with { mut all => all.push(m) } })
+        for m in move said.into_inner() {
+            let cmds = ui.Cmds.new<cn.app.Msg>()
+            cn.app.update(mut r.app, .In { tab: w.tab, msg: .Files { msg: .Edit { msg: m } } }, mut cmds)
+        }
+        r.lay()
+    }
+}
+
+/// Opens `zeta.txt` and answers its read with `text`; `.None` when it is gone.
+priv fn open(mut r: cn.app.testing.Rig, text: Option<str>) needs { ui.WindowHost, std.sys.Fs } {
+    r.click(row("zeta.txt"))
+    r.lay()
+    let i = front(r)
+    let read = r.app.tabs[i].files.reader.read
+    if text is .Some(disk) { say(mut r, i, .Read { read, disk: disk.clone(), version: "v1" }) }
+    else { say(mut r, i, .ReadFailed { read, why: "filesPanel.error.notFound" }) }
+}
+
+priv fn type_x(mut r: cn.app.testing.Rig) needs { ui.WindowHost, std.sys.Fs } {
+    if !r.shows(field()) { press(mut r, part("head").child("edit")) }
+    typed(mut r, "x")
+}
+
+/// The timer that follows a change.
+priv fn due(mut r: cn.app.testing.Rig) needs { ui.WindowHost, std.sys.Fs } {
+    let i = front(r)
+    say(mut r, i, .Edit { msg: .Persist })
+    settle(mut r)
+}
+
+priv fn draft(r: cn.app.testing.Rig, i: u64) -> str {
+    let s: view cn.app.files.State = r.app.tabs[i].files
+    if s.drafts.len() == 1 { "${s.drafts[0].base}|${s.drafts[0].version}|${s.drafts[0].text}" } else { "${s.drafts.len()} drafts" }
+}
+
+test "unsaved text, its file and the version it started from come back after a quit and after a kill" {
+    provide { ui.WindowHost, std.sys.MemFs } {
+        for quit in [true, false] {
+            let store = profile("quit-$quit")?
+            let r = launch(store)?
+            open(mut r, .Some("a\r\n"))
+            type_x(mut r)
+            // Quitting writes what the timer didn't yet; a killed process has what the timer wrote.
+            if quit {
+                r.app.stop()
+                settle(mut r)
+            } else {
+                due(mut r)
+            }
+            let again = launch(store)?
+            open(mut again, .Some("a\r\n"))
+            assert "$quit ${draft(again, 0)}" == "$quit a\r\n|v1|xa\n"
+            assert again.shows(field()) && again.tab().files.reader.field.text() == "xa\n" && again.tab().files.drafts[0].error is .None
+
+            // Given up, it doesn't come back.
+            press(mut again, part("head").child("refresh"))
+            press(mut again, part("ask").child("confirm"))
+            due(mut again)
+            let last = launch(store)?
+            assert last.tab().files.drafts.is_empty()
+        }
+    }
+}
+
+test "a file changed or deleted while the application was away is not written without being asked" {
+    provide { ui.WindowHost, std.sys.MemFs } {
+        let store = profile("away")?
+        let r = launch(store)?
+        open(mut r, .Some("a\n"))
+        type_x(mut r)
+        due(mut r)
+
+        let changed = launch(store)?
+        open(mut changed, .Some("agent\n"))
+        assert changed.tab().files.drafts[0].error == .Some("filesPanel.draftConflict")
+        save_over(mut changed, "agent\n", "v2")
+        assert writes(changed) == "" && changed.shows(part("ask").child("confirm"))
+
+        let gone = launch(store)?
+        open(mut gone, .None)
+        assert gone.shows(field()) && gone.tab().files.reader.field.text() == "xa\n"
+        press(mut gone, part("head").child("save"))
+        let id = gone.tab().files.drafts[0].saving
+        say(mut gone, 0, .Edit { msg: .Unsaved { id, why: "filesPanel.error.notFound", maybe: false } })
+        assert writes(gone) == "" && draft(gone, 0) == "a\n|v1|xa\n"
+    }
+}
+
+test "two windows on a folder edit one draft, and a save in one settles it in both" {
+    provide { ui.WindowHost, std.sys.MemFs } {
+        let store = profile("two")?
+        let r = launch(store)?
+        r.send(.NewWindow)
+        r.app.tabs.push(cn.app.Tab { project: cn.app.Project { tab: r.app.fresh(), key: "second", win: r.app.wins[1].id, workspace: "ws1", name: "demo", path: "/repo/demo", backend: r.tab().project.backend.clone() } })
+        r.app.wins[1].tab = r.app.tabs[1].project.tab
+        r.app.tabs[1].project.data.server = .Some("srv")
+        say(mut r, 1, .SessionAt { directory: "/repo/demo" })
+        open(mut r, .Some("a\n"))
+        type_x(mut r)
+        assert draft(r, 1) == "a\n|v1|xa\n"
+
+        // Saved from the first window: neither keeps it, here or after a restart.
+        save_over(mut r, "a\n", "v1")
+        let id = r.tab().files.drafts[0].saving
+        say(mut r, 0, .Edit { msg: .Saved { id, contents: "xa\n", version: "v2" } })
+        assert r.tab().files.drafts.is_empty() && r.app.tabs[1].files.drafts.is_empty()
+        settle(mut r)
+        due(mut r)
+        let last = launch(store)?
+        assert last.tab().files.drafts.is_empty()
+    }
+}

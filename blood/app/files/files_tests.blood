@@ -96,3 +96,18 @@ test "a changed file reads its folder again, and another checkout starts over" {
     files(mut r, .Listed { path: ".", read: old, entries: [entry("stale", false)] })
     assert r.tab().files.directory == "/repo/feat" && r.tab().files.tree.lines.len() == 1
 }
+
+test "a window restored on Files lists them once the server answers" {
+    let was = cn.app.testing.Rig.new(1200.0, 800.0)
+    was.send(.Panel { win: was.app.wins[0].id, area: .Files })
+    was.app.cx.store = .Some(cn.app.platform.storage.Store { dir: "/none" })
+    let _ = was.app.moved()
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.app = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
+    r.app.reopen(cn.app.decode_layouts(cn.app.encode_layouts([was.app.noted.clone()])))
+    r.draw()
+    let b = cn.client.Backend { conn: 1, base: "http://127.0.0.1:1/", client_id: "test", server: "srv" }
+    r.tell(0, .Link { msg: .Up { backend: b, prefs: .Null, projects: [cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }] } })
+    r.tell(0, .Link { msg: .Stream { up: true } })
+    assert r.app.work.any({ w => w.job is .Files { job: .List { .. } } })
+}

@@ -1,0 +1,186 @@
+/// Drafts outlive the application. Each is a file of the profile's store, written shortly after it
+/// changes and when its tab closes, read back when the project's server is known, and shared between the
+/// windows that show the folder. Nothing is kept while restoring is turned off.
+namespace cn.app.files
+
+priv const KEEP_MS: i64 = 300
+
+/// What a draft is outside the tab that edits it.
+pub struct Kept {
+    pub directory: str
+    pub path: str
+    pub base: str
+    pub version: str
+    pub text: str
+    pub unsure: Option<str> = .None
+}
+
+/// Reading back the drafts of the last launch.
+@derive(Copy, Eq)
+pub enum Recall { Waiting, Asked, Done }
+
+priv fn State.find_draft(s: State, directory: str, path: str) -> Option<u64> {
+    s.drafts.find_index { d => d.directory == directory && d.path == path }
+}
+
+priv fn State.kept_of(s: State, directory: str, path: str) -> Option<Kept> {
+    let i = s.find_draft(directory, path) ?? return .None
+    let d: view Draft = s.drafts[i]
+    .Some(Kept { directory: d.directory.clone(), path: d.path.clone(), base: d.base.clone(), version: d.version.clone(), text: d.text.clone(), unsure: d.unsure.clone() })
+}
+
+priv fn draft_of(move k: Kept, back: bool) -> Draft {
+    let Kept { directory, path, base, version, text, unsure } = move k
+    Draft { directory, path, base, version, text, unsure, back }
+}
+
+/// A draft changed here: the other windows show it at once, the disk soon.
+fn State.touch(mut s: State, directory: str, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    fx.act(.Share { msg: .Files { msg: .Edit { msg: .Shared { directory: directory.clone(), path: path.clone(), kept: s.kept_of(directory, path) } } } })
+    if !s.changed.any({ c => c.0 == directory && c.1 == path }) { s.changed.push((directory.clone(), path.clone())) }
+    s.keep_soon(KEEP_MS, mut fx)
+}
+
+priv fn State.keep_soon(mut s: State, ms: i64, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.keeping { return }
+    s.keeping = true
+    fx.after(ms, .Edit { msg: .Persist })
+}
+
+/// Writes what changed, now. Nothing is written before the server says which one it is.
+pub fn State.persist(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(store) = cx.store else {
+        s.changed.clear()
+        return
+    }
+    let .Some(server) = p.data.server else { return }
+    for (directory, path) in move std.mem.replace(mut s.changed, []) {
+        let name = draft_name(server, p.path, directory, path)
+        let bytes: Vec<u8> = if s.kept_of(directory, path) is .Some(k) { encode(server, p.path, k) } else { [] }
+        fx.run(.Edit { job: .Persist { store: store.clone(), admitted: cx.generation, name, bytes, directory: directory.clone(), path: path.clone() } })
+    }
+}
+
+priv fn draft_name(server: str, root: str, directory: str, path: str) -> str {
+    let id = cn.app.platform.storage.digest_of(std.bytes.of_str("$server\n$root\n$directory\n$path"))
+    "${id[..32]}.json"
+}
+
+priv fn encode(server: str, root: str, k: Kept) -> Vec<u8> {
+    let o = std.json.object()
+    o.push("server", cn.client.value.string(server))
+    o.push("root", cn.client.value.string(root))
+    o.push("directory", cn.client.value.string(k.directory))
+    o.push("path", cn.client.value.string(k.path))
+    o.push("base", cn.client.value.string(k.base))
+    o.push("version", cn.client.value.string(k.version))
+    o.push("text", cn.client.value.string(k.text))
+    if k.unsure is .Some(sent) { o.push("unsure", cn.client.value.string(sent)) }
+    std.bytes.of_str(o.finish().encode())
+}
+
+/// A draft of this server's project; `.None` for another's or a damaged file.
+priv fn decode(bytes: [u8], server: str, root: str) -> Option<Kept> {
+    let .Ok(v) = try std.json.Value.parse_bytes(bytes) else { return .None }
+    if cn.client.value.text(v, "server") != server || !cn.client.server_path.same(cn.client.value.text(v, "root"), root) { return .None }
+    let directory = cn.client.value.text(v, "directory")
+    let path = cn.client.value.text(v, "path")
+    if directory.is_empty() || path.is_empty() || v.get_view("text") is .None { return .None }
+    let unsure: Option<str> = if cn.client.str_at(v, "unsure") is .Some(sent) { .Some(sent.to_owned()) } else { .None }
+    .Some(Kept { directory, path, base: cn.client.value.text(v, "base"), version: cn.client.value.text(v, "version"), text: cn.client.value.text(v, "text"), unsure })
+}
+
+/// Asks once for the drafts of the last launch.
+fn State.ask_back(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.recall != .Waiting { return }
+    let .Some(store) = cx.store else { return }
+    let .Some(server) = p.data.server else { return }
+    s.recall = .Asked
+    fx.run(.Edit { job: .Recall { store: store.clone(), server: server.clone(), root: p.path.clone() } })
+}
+
+/// A draft came from the store or from another window: the open file may show it.
+priv fn State.shows_draft(mut s: State, directory: str, path: str) {
+    if directory != s.directory || path != s.reader.path { return }
+    s.reader.editing = true
+    s.reader.dirty = true
+}
+
+priv fn State.put_back(mut s: State, move found: Vec<Kept>, mut fx: cn.app.Fx<Msg, Job>) {
+    s.recall = .Done
+    for k in move found {
+        // One that is here already was typed or shared since.
+        if s.find_draft(k.directory, k.path) is .Some(_) { continue }
+        let (directory, path) = (k.directory.clone(), k.path.clone())
+        s.drafts.push(draft_of(move k, true))
+        s.shows_draft(directory, path)
+    }
+    if !s.reader.loading && s.reader.failed is .None && !s.reader.version.is_empty() { s.disk_read(mut fx) }
+}
+
+/// What another window made of a draft.
+priv fn State.take_shared(mut s: State, directory: str, path: str, move kept: Option<Kept>, mut fx: cn.app.Fx<Msg, Job>) {
+    let at = s.find_draft(directory, path)
+    if kept is .Some(_) {
+        let .Some(k) = move kept else { return }
+        if at is .Some(i) {
+            let Kept { base, version, text, unsure, .. } = move k
+            s.drafts[i].base = base
+            s.drafts[i].version = version
+            s.drafts[i].text = text
+            s.drafts[i].unsure = unsure
+        } else {
+            s.drafts.push(draft_of(move k, false))
+        }
+        s.shows_draft(directory, path)
+    } else if at is .Some(i) && s.drafts[i].saving == 0 {
+        let _ = try s.drafts.remove(i)
+        if directory == s.directory && path == s.reader.path {
+            s.reader.asking = false
+            s.reader.dirty = true
+            s.read(s.reader.path.clone(), mut fx)
+        }
+    }
+}
+
+pub fn keep_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Persist => {
+            s.keeping = false
+            s.persist(cx, p, mut fx)
+            // The server hasn't said which one it is yet.
+            if !s.changed.is_empty() { s.keep_soon(1000, mut fx) }
+        }
+        .Persisted { generation } => {
+            s.unkept = false
+            if generation is .Some(now) { fx.act(.Admit { generation: now }) }
+        }
+        .NotPersisted { directory, path } => {
+            // Said once, tried again until it works.
+            if !std.mem.replace(mut s.unkept, true) { fx.act(.Notify { text: cx.theme.tr("filesPanel.draftLimit").to_owned() }) }
+            if !s.changed.any({ c => c.0 == directory && c.1 == path }) { s.changed.push((directory.clone(), path.clone())) }
+            s.keep_soon(5000, mut fx)
+        }
+        .Recalled { drafts } => s.put_back(move drafts, mut fx)
+        // A store that can't be read keeps its files for the next launch.
+        .NotRecalled => s.recall = .Done
+        .Shared { directory, path, kept } => s.take_shared(directory, path, move kept, mut fx)
+        _ => ()
+    }
+}
+
+fn keep_work(move job: EditJob, tell: |move EditMsg| -> ()) needs { std.sys.Fs } {
+    match move job {
+        .Persist { store, admitted, name, bytes, directory, path } => tell(try {
+            let written = store.save_file_draft(admitted, name, bytes)?
+            let generation: Option<u64> = if written { .None } else { .Some(store.generation()?) }
+            .Persisted { generation }
+        } catch { _ => .NotPersisted { directory: directory.clone(), path: path.clone() } })
+        .Recall { store, server, root } => tell(try {
+            let found: Vec<Kept> = []
+            for bytes in store.file_drafts()? { if decode(bytes, server, root) is .Some(k) { found.push(k) } }
+            .Recalled { drafts: found }
+        } catch { _ => .NotRecalled })
+        _ => ()
+    }
+}

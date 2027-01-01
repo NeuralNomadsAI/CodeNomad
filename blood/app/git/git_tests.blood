@@ -147,6 +147,13 @@ test "a confirmation never outlives what it described" {
     }
 }
 
+test "a file changing on disk closes the confirmation and its backdrop" {
+    let r = loaded()
+    r.click(row("unstaged", "src/a.rs").child("discard"))
+    r.send(.Event { event: .Server { topic: "workspace.nativeFilesystemChanged", workspace: "ws1", data: .Null } })
+    assert r.tab().git.discard is .None && r.app.wins[0].popups.is_empty()
+}
+
 test "nothing is discarded without a conversation, a complete list, or a read that answers the index" {
     for case in 0..4 {
         let r = loaded()

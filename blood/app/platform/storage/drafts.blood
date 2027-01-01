@@ -6,6 +6,7 @@
 namespace cn.app.platform.storage
 
 pub const DRAFTS_DIR: str = "composer-drafts"
+const FILE_DRAFTS_DIR: str = "file-drafts"
 const MAX_DRAFT_FILE: u64 = 67_108_864
 
 pub struct DraftFile {
@@ -84,6 +85,30 @@ pub fn Store.take_drafts(s: Store, key: str, open: [str], mine: [str], ours: |[u
             try { std.sys.Fs.rename(cn.app.platform.join(dir, name), cn.app.platform.join(dir, now))? } catch { _ => continue }
         }
         out.push(DraftFile { name: now, bytes })
+    }
+    out
+}
+
+/// Writes the unsaved text of one edited file; empty bytes forget it. `false` as for `save_draft`.
+pub fn Store.save_file_draft(s: Store, admitted: u64, name: str, bytes: [u8]) -> bool needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    if !enabled(s.dir)? || generation(s.dir)? != admitted { return false }
+    let dir = cn.app.platform.join(s.dir, FILE_DRAFTS_DIR)
+    prepare_directory(dir)?
+    if bytes.len() == 0 { remove_file(dir, name)? } else { save_file(dir, name, MAX_DRAFT_FILE, bytes)? }
+    true
+}
+
+/// The unsaved texts of edited files; one that can't be read is left where it is.
+pub fn Store.file_drafts(s: Store) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let lock = hold(s)?
+    defer lock.release()
+    let out: Vec<Vec<u8>> = []
+    if !enabled(s.dir)? { return out }
+    let dir = cn.app.platform.join(s.dir, FILE_DRAFTS_DIR)
+    for name in draft_names(dir, "", [])? {
+        if (try { read_file(dir, name, MAX_DRAFT_FILE)? } catch { _ => .None }) is .Some(bytes) { out.push(bytes.clone()) }
     }
     out
 }

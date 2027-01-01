@@ -22,6 +22,8 @@ pub struct Draft {
     pub saving: u64 = 0
     /// The disk text and version found instead of `base`, waiting for the user's choice.
     theirs: Option<(str, str)> = .None
+    /// Read back at launch and not compared with the file yet.
+    back: bool = false
 }
 
 pub enum EditMsg {
@@ -36,11 +38,22 @@ pub enum EditMsg {
     Keep
     AskDiscard
     Discard
+    /// Time to write the drafts that changed.
+    Persist
+    /// `generation` is the store's new one when it refused the write.
+    Persisted { generation: Option<u64> }
+    NotPersisted { directory: str, path: str }
+    Recalled { drafts: Vec<Kept> }
+    NotRecalled
+    /// Another window changed the draft of a file; `.None` when it is gone.
+    Shared { directory: str, path: str, kept: Option<Kept> }
 }
 
 pub enum EditJob {
     Check { directory: str, path: str, id: u64 }
     Write { directory: str, path: str, id: u64, contents: str, version: str }
+    Persist { store: cn.app.platform.storage.Store, admitted: u64, name: str, bytes: Vec<u8>, directory: str, path: str }
+    Recall { store: cn.app.platform.storage.Store, server: str, root: str }
 }
 
 pub fn lf(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
@@ -105,7 +118,7 @@ fn State.fill_field(mut s: State) {
 }
 
 /// Keeps the field's text as the file's draft, which goes once nothing of it is unsaved.
-priv fn State.edited(mut s: State) {
+priv fn State.edited(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     let text = s.reader.field.text()
     let i = s.draft_at() ?? {
         // From what the field was filled with: a later disk text is found at the save.
@@ -117,6 +130,7 @@ priv fn State.edited(mut s: State) {
         let _ = try s.drafts.remove(i)
         s.reader.dirty = true
     }
+    s.touch(s.directory.clone(), s.reader.path.clone(), mut fx)
 }
 
 /// The disk, then the draft: what the choice asked for is about.
@@ -140,26 +154,27 @@ fn State.lay_field(mut s: State) needs { ui.WindowHost } {
     }
 }
 
-/// Applies what was typed, which takes the window's text measures.
-pub fn catch_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+/// Reads back the drafts once their project is known, and applies what was typed, which takes the window's text measures.
+pub fn catch_up(mut s: State, cx: cn.app.Cx, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    s.ask_back(cx, p, mut fx)
     let typed = std.mem.replace(mut s.reader.typed, [])
     if typed.is_empty() { return }
     for ev in typed {
         if !s.editing() || s.asked().is_some() { continue }
         let .Some(f) = s.reader.fonts else { return }
         match s.reader.field.input(f, ev) {
-            .Changed => s.edited()
+            .Changed => s.edited(mut fx)
             .Copy { text, cut } => {
                 fx.act(.CopyText { text })
-                if cut { s.edited() }
+                if cut { s.edited(mut fx) }
             }
             .Paste => if ui.engine.host_clipboard_read(s.reader.host) is .Some(text) {
                 s.reader.field.insert(f, text)
-                s.edited()
+                s.edited(mut fx)
             }
             .Enter { .. } => {
                 s.reader.field.insert(f, "\n")
-                s.edited()
+                s.edited(mut fx)
             }
             _ => ()
         }
@@ -173,12 +188,14 @@ priv fn State.write(mut s: State, i: u64, contents: str, version: str, mut fx: c
     s.drafts[i].unsure = .Some(contents.clone())
     let directory = s.drafts[i].directory.clone()
     let path = s.drafts[i].path.clone()
-    fx.run(.Edit { job: .Write { directory, path, id: s.next, contents: contents.clone(), version: version.clone() } })
+    fx.run(.Edit { job: .Write { directory: directory.clone(), path: path.clone(), id: s.next, contents: contents.clone(), version: version.clone() } })
+    s.touch(directory, path, mut fx)
 }
 
 /// The disk holds `contents` now.
-priv fn State.settled(mut s: State, i: u64, contents: str, version: str) {
+priv fn State.settled(mut s: State, i: u64, contents: str, version: str, mut fx: cn.app.Fx<Msg, Job>) {
     let d = s.drafts.remove(i) ?? return
+    let (directory, path) = (d.directory.clone(), d.path.clone())
     if d.directory == s.directory && d.path == s.reader.path {
         s.reader.disk = contents.clone()
         s.reader.version = version.clone()
@@ -186,21 +203,28 @@ priv fn State.settled(mut s: State, i: u64, contents: str, version: str) {
         s.reader.dirty = true
     }
     if d.text != edit_text(contents) {
-        s.drafts.push(Draft { base: contents.clone(), version: version.clone(), saving: 0, unsure: .None, error: .None, theirs: .None, ..d })
+        s.drafts.push(Draft { base: contents.clone(), version: version.clone(), saving: 0, unsure: .None, error: .None, theirs: .None, back: false, ..d })
     }
+    s.touch(directory, path, mut fx)
 }
 
 /// A disk text reached the reader.
-fn State.disk_read(mut s: State) {
-    if s.draft_at() is .Some(i) {
-        // A save that went through shows on disk.
-        if s.drafts[i].saving == 0 && s.reader.disk == wired(s.drafts[i].base, s.drafts[i].text) {
-            s.settled(i, s.reader.disk.clone(), s.reader.version.clone())
-        }
+fn State.disk_read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = s.draft_at() ?? return
+    if s.drafts[i].saving != 0 { return }
+    // The write whose answer was lost.
+    if s.drafts[i].unsure == .Some(s.reader.disk.clone()) { s.drafts[i].base = s.reader.disk.clone() }
+    // A save that went through shows on disk.
+    if s.reader.disk == wired(s.drafts[i].base, s.drafts[i].text) {
+        s.settled(i, s.reader.disk.clone(), s.reader.version.clone(), mut fx)
+    } else if s.drafts[i].back {
+        s.drafts[i].back = false
+        // Changed while it was away: said at once, decided at the save.
+        if s.reader.disk != s.drafts[i].base { s.drafts[i].error = .Some("filesPanel.draftConflict") }
     }
 }
 
-pub fn edit_update(mut s: State, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn edit_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
         .Toggle => {
             s.reader.editing = !s.reader.editing
@@ -225,7 +249,7 @@ pub fn edit_update(mut s: State, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>)
             let mine = wired(s.drafts[i].base, s.drafts[i].text)
             if s.drafts[i].unsure == .Some(disk.clone()) { s.drafts[i].base = disk.clone() }
             if disk == mine {
-                s.settled(i, disk, version)
+                s.settled(i, disk, version, mut fx)
             } else if version.is_empty() {
                 s.drafts[i].saving = 0
                 s.drafts[i].error = .Some("filesPanel.readOnly")
@@ -240,13 +264,16 @@ pub fn edit_update(mut s: State, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>)
         }
         .Saved { id, contents, version } => {
             let i = s.saving_at(id) ?? return
-            s.settled(i, contents, version)
+            s.settled(i, contents, version, mut fx)
         }
         .Unsaved { id, why, maybe } => {
             let i = s.saving_at(id) ?? return
             s.drafts[i].saving = 0
             s.drafts[i].error = .Some(why.clone())
-            if !maybe { s.drafts[i].unsure = .None }
+            if !maybe {
+                s.drafts[i].unsure = .None
+                s.touch(s.drafts[i].directory.clone(), s.drafts[i].path.clone(), mut fx)
+            }
         }
         .Overwrite => {
             let i = s.draft_at() ?? return
@@ -268,10 +295,12 @@ pub fn edit_update(mut s: State, move msg: EditMsg, mut fx: cn.app.Fx<Msg, Job>)
         .Discard => {
             let i = s.draft_at() ?? return
             let _ = try s.drafts.remove(i)
+            s.touch(s.directory.clone(), s.reader.path.clone(), mut fx)
             s.reader.asking = false
             s.reader.dirty = true
             s.read(s.reader.path.clone(), mut fx)
         }
+        other => keep_update(mut s, cx, p, move other, mut fx)
     }
 }
 
@@ -292,7 +321,7 @@ priv fn save_words(e: cn.client.files.FileError) -> str {
     }
 }
 
-pub fn edit_work(move job: EditJob, b: cn.client.Backend, tell: |move EditMsg| -> ()) needs { cn.client.Api } {
+pub fn edit_work(move job: EditJob, b: cn.client.Backend, tell: |move EditMsg| -> ()) needs { cn.client.Api, std.sys.Fs } {
     match move job {
         .Check { directory, path, id } => tell(try {
             let (disk, version) = disk_of(cn.client.files.preview_path(b, directory, path)?)
@@ -315,6 +344,7 @@ pub fn edit_work(move job: EditJob, b: cn.client.Backend, tell: |move EditMsg| -
             maybe: e is .Transport || e is .Server || e is .UnexpectedResponse || e is .Unavailable
             why: save_words(e)
         } })
+        other => keep_work(move other, tell)
     }
 }
 
