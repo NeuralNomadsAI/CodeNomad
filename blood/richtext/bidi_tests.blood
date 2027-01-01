@@ -1,0 +1,43 @@
+namespace cn.richtext
+
+// Characters are 10 wide here (`test_fonts`), and a Hebrew letter is two bytes.
+
+test "a Hebrew line is placed from the right, wrapped or not" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let b = Block.plain(.Body, "אבג דה")
+        b.layout(f, 500.0)
+        assert b.caret(0u64).0 == 60.0
+        assert b.caret(6u64).0 == 30.0
+        assert b.caret(11u64).0 == 0.0
+        assert b.hit(59.0, 1.0) == 0u64
+        assert b.hit(1.0, 1.0) == 11u64
+        b.layout(f, 40.0)
+        assert b.caret(0u64) == (30.0, 0u64)
+        assert b.caret(7u64) == (20.0, 1u64)
+    }
+}
+
+test "Hebrew inside English is placed from its own right" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let b = Block.plain(.Body, "abc אבג")
+        b.layout(f, 500.0)
+        assert b.caret(2u64).0 == 20.0
+        assert b.caret(4u64).0 == 70.0
+        assert b.caret(6u64).0 == 60.0
+        assert b.hit(46.0, 1.0) == 8u64
+        assert b.hit(68.0, 1.0) == 4u64
+    }
+}
+
+test "the arrows of a Hebrew message go where they point" {
+    provide { ui.WindowHost } {
+        let f = test_fonts()
+        let t = fresh(f, "אבג")
+        let _ = hit_key(mut t, f, .Right)
+        assert t.sel.caret == 4u64
+        let _ = hit_key(mut t, f, .Left)
+        assert t.sel.caret == 6u64
+    }
+}

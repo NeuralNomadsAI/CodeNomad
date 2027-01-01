@@ -180,8 +180,11 @@ pub struct Block {
     /// The width of the line numbers, left of `x`.
     gutter: f32 = 0.0
     scroll: f32 = 0.0
+    /// The x of each byte from the start of its hard line, counted in reading order.
     stops: Vec<f32> = []
     lines: Vec<Line> = []
+    /// Whether something in it reads right to left, and its lines are drawn in pieces.
+    bidi: bool = false
     at_w: f32 = -1.0
 }
 
@@ -217,6 +220,9 @@ fn Block.measure(b: Block, f: Fonts, from: u64, to: u64, mut stops: Vec<f32>) ->
     let xs: Vec<f32> = []
     let x: f32 = 0.0
     let i = from
+    // Where the direction changes in the hard line being measured.
+    let turns: Vec<ui.BidiSpan> = []
+    let next_line = from
     for r in b.run_at(from)..b.runs.len() {
         if i >= to { break }
         let run = b.runs[r]
@@ -228,6 +234,12 @@ fn Block.measure(b: Block, f: Fonts, from: u64, to: u64, mut stops: Vec<f32>) ->
         }
         let cut = f.cut(b.role, run.flags)
         while i < end {
+            if i >= next_line {
+                let (_, eol) = b.hard_line(i)
+                ui.bidi_spans(b.text[i..eol], 0u64, eol - i, mut turns)
+                for k in 0u64..turns.len() { turns[k] = ui.BidiSpan { from: i + turns[k].from, ..turns[k] } }
+                next_line = eol + 1u64
+            }
             let c = b.text.byte(i)
             if c == 10u8 { stops.push(x); x = 0.0; i += 1u64; continue }
             if c == 9u8 {
@@ -246,6 +258,7 @@ fn Block.measure(b: Block, f: Fonts, from: u64, to: u64, mut stops: Vec<f32>) ->
             bytes.clear()
             at.clear()
             while i < end && b.text.byte(i) != 10u8 && b.text.byte(i) != 9u8 {
+                if i > from && turns_at(turns, i) { break }
                 if cut.step > 0.0 && i > from && b.text.byte(i) < 128u8 && (i + 1u64 >= end || b.text.byte(i + 1u64) < 128u8) { break }
                 let next = std.num.min(ui.next_utf8_cluster(b.text, i, n), end)
                 at.push(i - from)
@@ -256,9 +269,10 @@ fn Block.measure(b: Block, f: Fonts, from: u64, to: u64, mut stops: Vec<f32>) ->
             let k = 0u64
             for j in 0u64..(i - from) {
                 if k + 1u64 < at.len() && at[k + 1u64] <= j { k += 1u64 }
-                stops.push(x + (if k < xs.len() { xs[k] } else { 0.0 }))
+                stops.push(x + (if k < xs.len() { std.f32.abs(xs[k] - xs[0]) } else { 0.0 }))
             }
-            if xs.len() > 0u64 { x += xs[xs.len() - 1u64] }
+            // The host places a right-to-left stretch from its right end.
+            if xs.len() > 0u64 { x += std.f32.abs(xs[xs.len() - 1u64] - xs[0]) }
         }
     }
     while i < to { stops.push(x); i += 1u64 }
@@ -301,6 +315,23 @@ pub fn Block.splice(mut b: Block, f: Fonts, at: u64, cut: u64, text: str) needs 
 pub const TODO: str = "[ ]"
 pub const DONE: str = "[x]"
 
+fn turns_at(turns: Vec<ui.BidiSpan>, at: u64) -> bool {
+    for t in turns { if t.from == at { return true } }
+    false
+}
+
+/// Whether anything reads right to left. Hebrew, the first such script, starts at byte 0xD6.
+fn has_rtl(s: str) -> bool {
+    for i in 0u64..s.len() {
+        let c = s.byte(i)
+        if c >= 0xD6u8 && ui.utf8_is_lead(c) {
+            let class = ui.bidi_class(ui.utf8_scalar(s, i, s.len()).0)
+            if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL { return true }
+        }
+    }
+    false
+}
+
 fn is_space(c: u8) -> bool { c == 32u8 || c == 9u8 }
 fn is_alnum(c: u8) -> bool { (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c >= 128u8 }
 
@@ -331,6 +362,7 @@ pub fn Block.layout(mut b: Block, f: Fonts, width: f32) needs { ui.WindowHost } 
     b.measured(f)
     if b.at_w == width { return }
     b.at_w = width
+    b.bidi = has_rtl(b.text)
     b.lines.clear()
     b.wide = 0.0
     let y: f32 = 0.0
@@ -479,6 +511,7 @@ fn Block.adopt(mut b: Block, move old: Block) {
         b.lines = old.lines
         b.h = old.h
         b.wide = old.wide
+        b.bidi = old.bidi
         b.at_w = if b.wrap == old.wrap { old.at_w } else { -1.0 }
         return
     }
@@ -521,12 +554,60 @@ fn Block.lead(b: Block, l: Line) -> f32 {
     match b.align { ui.TextAlign.Left => 0.0, ui.TextAlign.Center => std.f32.max(free / 2.0, 0.0), ui.TextAlign.Right => std.f32.max(free, 0.0) }
 }
 
+/// The bytes of the line ending in a newline that holds byte `at`, without it.
+fn Block.hard_line(b: Block, at: u64) -> (u64, u64) {
+    let (from, to) = (at, at)
+    while from > 0u64 && b.text.byte(from - 1u64) != 10u8 { from -= 1u64 }
+    while to < b.text.len() && b.text.byte(to) != 10u8 { to += 1u64 }
+    (from, to)
+}
+
+/// A stretch of a drawn line in one direction: its bytes, and where it starts from the line's left.
+@derive(Copy)
+struct Piece { from: u64, to: u64, x: f32, rtl: bool }
+
+/// The pieces of line `l`, from left to right.
+fn Block.pieces(b: Block, l: Line) -> Vec<Piece> {
+    let (start, end) = (l.start.to_u64(), l.end.to_u64())
+    let out: Vec<Piece> = []
+    if b.bidi {
+        let (from, to) = b.hard_line(start)
+        let spans: Vec<ui.BidiSpan> = []
+        ui.bidi_spans(b.text[from..to], start - from, end - from, mut spans)
+        let x: f32 = 0.0
+        // The space a right-to-left line wraps at hangs past its left edge.
+        if ui.bidi_rtl(b.text[from..to]) {
+            let ink = end
+            while ink > start && is_space(b.text.byte(ink - 1u64)) { ink -= 1u64 }
+            x = b.stops[ink] - b.stops[end]
+        }
+        for s in spans {
+            out.push(Piece { from: from + s.from, to: from + s.to, x, rtl: s.rtl })
+            x += b.stops[from + s.to] - b.stops[from + s.from]
+        }
+    }
+    if out.is_empty() { out.push(Piece { from: start, to: end, x: 0.0, rtl: false }) }
+    out
+}
+
+/// Where byte `at` of piece `p` stands, from the line's left.
+fn Block.x_in(b: Block, p: Piece, at: u64) -> f32 {
+    p.x + if p.rtl { b.stops[p.to] - b.stops[at] } else { b.stops[at] - b.stops[p.from] }
+}
+
+/// The left edge of bytes `from..to` of piece `p`, from the line's left.
+fn Block.left_of(b: Block, p: Piece, from: u64, to: u64) -> f32 { b.x_in(p, if p.rtl { to } else { from }) }
+
 /// The boundary between two characters of line `k` nearest to `x`.
 fn Block.byte_at(b: Block, k: u64, x: f32) -> u64 {
     if k >= b.lines.len() { return 0u64 }
     let l = b.lines[k]
-    let (start, end) = (l.start.to_u64(), l.end.to_u64())
-    let goal = x - b.lead(l) + b.stops[start]
+    let at = x - b.lead(l)
+    let pieces = b.pieces(l)
+    let p = pieces[0]
+    for q in pieces { if at >= q.x { p = q } }
+    let (start, end) = (p.from, p.to)
+    let goal = if p.rtl { b.stops[end] - (at - p.x) } else { b.stops[start] + (at - p.x) }
     let lo = start
     let hi = end
     while lo < hi {
@@ -553,7 +634,11 @@ pub fn Block.caret(b: Block, at: u64, upper: bool = false) -> (f32, u64) {
     if upper && k > 0u64 && b.lines[k].start.to_u64() == at && b.lines[k - 1u64].end.to_u64() == at { k -= 1u64 }
     let l = b.lines[k]
     let at = std.num.min(at, l.end.to_u64())
-    (b.lead(l) + b.stops[at] - b.stops[l.start.to_u64()], k)
+    let pieces = b.pieces(l)
+    let p = pieces[0]
+    // The piece the byte starts in; at the end of the line, the one it ends.
+    for q in pieces { if at >= q.from && at < q.to { p = q; break } else if at == q.to { p = q } }
+    (b.lead(l) + b.x_in(p, at), k)
 }
 
 /// The run holding byte `at`.
@@ -571,17 +656,20 @@ fn Block.run_at(b: Block, at: u64) -> u64 {
 pub fn Block.link_at(b: Block, x: f32, y: f32) -> Option<str> {
     if b.links.len() == 0u64 || b.lines.len() == 0u64 || y < 0.0 || y >= b.h { return .None }
     let l = b.lines[b.line_at_y(y)]
-    let left = b.lead(l) - b.stops[l.start.to_u64()]
-    let from = l.start.to_u64()
-    let r = b.run_at(from)
-    while r < b.runs.len() && from < l.end.to_u64() {
-        let run = b.runs[r]
-        let to = std.num.min(run.end.to_u64(), l.end.to_u64())
-        if run.link > 0u32 && x >= left + b.stops[from] && x < left + b.stops[to] {
-            return .Some(b.links[run.link.to_u64() - 1u64].clone())
+    let at = x - b.lead(l)
+    for p in b.pieces(l) {
+        let from = p.from
+        let r = b.run_at(from)
+        while r < b.runs.len() && from < p.to {
+            let run = b.runs[r]
+            let to = std.num.min(run.end.to_u64(), p.to)
+            let left = b.left_of(p, from, to)
+            if run.link > 0u32 && at >= left && at < left + b.stops[to] - b.stops[from] {
+                return .Some(b.links[run.link.to_u64() - 1u64].clone())
+            }
+            from = to
+            r += 1u64
         }
-        from = to
-        r += 1u64
     }
     .None
 }

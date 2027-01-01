@@ -371,6 +371,9 @@ fn Input.key(mut t: Input, f: Fonts, key: ui.KeyIn, mods: ui.Mods, now: u64) -> 
         .Undo => if !t.read_only && t.step_back(f, false) { .Changed } else { .None },
         .Redo => if !t.read_only && t.step_back(f, true) { .Changed } else { .None },
         .Move { unit, right, extend } => {
+            let (from, to) = t.block.hard_line(caret)
+            let flip = key is .Left | .Right && !(unit is .Line) && ui.bidi_rtl(t.block.text[from..to])
+            let right = right != flip
             if unit is .Line {
                 let (_, k) = t.block.caret(caret, t.upper)
                 let l = t.block.lines[k]

@@ -92,68 +92,81 @@ fn Block.paint<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, ox: f32, o
     while i < n && b.lines[i].y < clip.y1 {
         let l = b.lines[i]
         let (start, end) = (l.start.to_u64(), l.end.to_u64())
-        let zero = b.stops[start]
-        let x0 = ox + b.lead(l) - zero
+        let x0 = ox + b.lead(l)
+        let pieces = b.pieces(l)
         let y = oy + l.y
-        let (k0, at0) = (b.run_at(start), start)
-        while at0 < end && k0 < b.runs.len() {
-            let stop = std.num.min(b.runs[k0].end.to_u64(), end)
-            b.paint_back(mut v, f, k, b.runs[k0], at0, stop, x0, y, l)
-            at0 = stop
-            k0 += 1u64
+        for p in pieces {
+            let (k0, at0) = (b.run_at(p.from), p.from)
+            while at0 < p.to && k0 < b.runs.len() {
+                let stop = std.num.min(b.runs[k0].end.to_u64(), p.to)
+                b.paint_back(mut v, f, k, b.runs[k0], at0, stop, p, x0, y, l)
+                at0 = stop
+                k0 += 1u64
+            }
         }
         for hit in b.found {
-            let a = std.num.max(hit.0, start)
-            let z = std.num.min(hit.1, end)
-            if a < z { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.stops[a], y, b.stops[z] - b.stops[a], l.h), fill: k.found, radius: 2.0 }) }
+            for p in pieces {
+                let a = std.num.max(hit.0, p.from)
+                let z = std.num.min(hit.1, p.to)
+                if a < z { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.left_of(p, a, z), y, b.stops[z] - b.stops[a], l.h), fill: k.found, radius: 2.0 }) }
+            }
         }
         if sel is .Some(part) && part.0 <= end && part.1 > start {
-            let a = std.num.max(part.0, start)
-            let z = std.num.min(part.1, end)
+            for p in pieces {
+                let a = std.num.max(part.0, p.from)
+                let z = std.num.min(part.1, p.to)
+                if a < z { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.left_of(p, a, z), y, b.stops[z] - b.stops[a], l.h), fill: k.select }) }
+            }
             // A selected line end shows as a sliver, so an empty line shows too.
-            let past = part.1 > end && (end == b.text.len() || b.text.byte(end) == 10u8)
-            let w = b.stops[z] - b.stops[a] + (if past { 5.0 } else { 0.0 })
-            if w > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.stops[a], y, w, l.h), fill: k.select }) }
+            if part.1 > end && (end == b.text.len() || b.text.byte(end) == 10u8) {
+                let (from, to) = b.hard_line(start)
+                let at = if b.bidi && ui.bidi_rtl(b.text[from..to]) { x0 - 5.0 } else { x0 + b.stops[end] - b.stops[start] }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, y, 5.0, l.h), fill: k.select })
+            }
         }
         // Only the characters in view of a line that may be far wider than its box.
         let from = start
         let to = end
         if b.rows.len() > 0u64 && b.rows[l.row.to_u64()].kind is .Skip {
             let cut = f.cut(b.role, 0u8)
-            let at = ui.Rect.new(x0 + zero, y + l.base - cut.rise - l.h / 2.0, b.stops[end] - zero + 20.0, l.h)
+            let at = ui.Rect.new(x0, y + l.base - cut.rise - l.h / 2.0, b.stops[end] - b.stops[start] + 20.0, l.h)
             let _ = v.paint_text(b.text[start..end], ui.PaintText { at, color: k.diff.skip, font: cut.font })
             i += 1u64
             continue
         }
-        if !b.wrap && b.stops[end] - zero > clip.x1 - clip.x0 {
+        if !b.wrap && !b.bidi && b.stops[end] - b.stops[start] > clip.x1 - clip.x0 {
             from = b.byte_at(i, clip.x0)
             from = if from > start { ui.prev_utf8_cluster(b.text, 0u64, from) } else { from }
             to = b.byte_at(i, clip.x1)
             to = if to < end { ui.next_utf8_cluster(b.text, to, end) } else { to }
         }
-        let r = b.run_at(from)
-        while from < to && r < b.runs.len() {
-            let run = b.runs[r]
-            let stop = std.num.min(run.end.to_u64(), to)
-            b.paint_run(mut v, f, k, run, from, stop, x0, y, l)
-            from = stop
-            r += 1u64
+        for p in pieces {
+            let at = std.num.max(from, p.from)
+            let till = std.num.min(to, p.to)
+            let r = b.run_at(at)
+            while at < till && r < b.runs.len() {
+                let run = b.runs[r]
+                let stop = std.num.min(run.end.to_u64(), till)
+                b.paint_run(mut v, f, k, run, at, stop, p, x0, y, l)
+                at = stop
+                r += 1u64
+            }
         }
         i += 1u64
     }
 }
 
-fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, x0: f32, y: f32, l: Line) {
+fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, p: Piece, x0: f32, y: f32, l: Line) {
     let cut = f.cut(b.role, run.flags)
     let color = k.of(b, run)
     if run.flags & ATOM != 0u8 {
-        if b.maths.get_view(run.tint.to_u64()) is .Some(m) { paint_math(mut v, m, cut, color, x0 + b.stops[from], y + l.base) }
+        if b.maths.get_view(run.tint.to_u64()) is .Some(m) { paint_math(mut v, m, cut, color, x0 + b.left_of(p, from, to), y + l.base) }
         return
     }
-    let left = x0 + b.stops[from]
     let ink_to = to
     while ink_to > from && is_space(b.text.byte(ink_to - 1u64)) { ink_to -= 1u64 }
-    let right = x0 + b.stops[ink_to]
+    let left = x0 + b.left_of(p, from, ink_to)
+    let wide = b.stops[ink_to] - b.stops[from]
     let size = cut.font.effective_pt()
     let h = l.h
     let top = y + l.base - cut.rise - h / 2.0
@@ -163,30 +176,33 @@ fn Block.paint_run<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: R
         let stop = at
         while stop < ink_to && b.text.byte(stop) != 9u8 && stop - at < PIECE { stop += 1u64 }
         if stop < ink_to { while stop > at + 1u64 && !ui.utf8_is_lead(b.text.byte(stop)) { stop -= 1u64 } }
-        let x = x0 + b.stops[at]
+        let x = x0 + b.left_of(p, at, stop)
         // Wider than the text: the host shortens a run that does not fit its box.
-        let w = x0 + b.stops[stop] - x + size
-        let _ = v.paint_text(b.text[at..stop], ui.PaintText { at: ui.Rect.new(x, top, w, h), color, font: cut.font })
+        let w = b.stops[stop] - b.stops[at] + size
+        let spot = ui.PaintText { at: ui.Rect.new(x, top, w, h), color, font: cut.font }
+        // Drawn alone, brackets and points would forget they read right to left: the mark tells.
+        if p.rtl { let _ = v.paint_text("\u{200f}${b.text[at..stop]}", spot) }
+        else { let _ = v.paint_text(b.text[at..stop], spot) }
         at = stop
     }
     if run.flags & UNDER != 0u8 {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base + 2.0, right - left, 1.0), fill: color })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base + 2.0, wide, 1.0), fill: color })
     }
     if run.flags & STRIKE != 0u8 {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base - size * 0.3, right - left, 1.0), fill: color })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y + l.base - size * 0.3, wide, 1.0), fill: color })
     }
 }
 
 /// What is behind a run. It goes under the selection.
-fn Block.paint_back<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, x0: f32, y: f32, l: Line) {
-    let left = x0 + b.stops[from]
+fn Block.paint_back<Msg>(b: Block, mut v: ui.View<Msg>, f: Fonts, k: Inks, run: Run, from: u64, to: u64, p: Piece, x0: f32, y: f32, l: Line) {
     if run.back != 0u32 {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, y, x0 + b.stops[to] - left, l.h), fill: k.tint(run.back, k.inline_back) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + b.left_of(p, from, to), y, b.stops[to] - b.stops[from], l.h), fill: k.tint(run.back, k.inline_back) })
     } else if run.flags & INLINE_CODE != 0u8 && !(b.role is .Code) {
         let ink_to = to
         while ink_to > from && is_space(b.text.byte(ink_to - 1u64)) { ink_to -= 1u64 }
         let size = f.cut(b.role, run.flags).font.effective_pt()
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 2.0, y + l.base - size * 1.05, x0 + b.stops[ink_to] - left + 4.0, size * 1.4), fill: k.inline_back, radius: 3.0 })
+        let left = x0 + b.left_of(p, from, ink_to)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left - 2.0, y + l.base - size * 1.05, b.stops[ink_to] - b.stops[from] + 4.0, size * 1.4), fill: k.inline_back, radius: 3.0 })
     }
 }
 
