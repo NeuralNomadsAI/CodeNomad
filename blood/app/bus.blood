@@ -62,7 +62,7 @@ pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sys.Env
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_jobs() }
 }
 
-priv fn Bus.take_jobs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+priv fn Bus.take_jobs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     while true {
         let w = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
         run(move w, b.live) { move m => b.say(move m) }
@@ -74,7 +74,7 @@ pub fn Bus.serve_long(b: Bus) needs { Bell, cn.client.Api, std.sys.Clock, std.sy
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()) } { b.take_longs() }
 }
 
-priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     scope {
         let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
@@ -88,7 +88,7 @@ priv fn Bus.take_longs(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.spee
     }
 }
 
-priv fn Bus.last(b: Bus, id: u64) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+priv fn Bus.last(b: Bus, id: u64) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let found: Option<(Work, std.tasks.CancelSource)> = b.longs.with { mut all =>
         for l in all { if l.id == id { return .Some((l.work.clone(), l.stop.share())) } }
         .None

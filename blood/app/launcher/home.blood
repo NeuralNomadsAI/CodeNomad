@@ -48,6 +48,15 @@ priv fn footer(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let line = s.meta.line(t)
     let muted = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    v.row("links", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        // The help has no Brazilian edition yet.
+        let tag = t.catalogue.locale.tag()
+        let language: str = if tag == "pt-BR" { "en" } else { tag }
+        let sponsor = t.tr("newTab.sponsor")
+        quiet(mut v, t, "sponsor", sponsor, sponsor, .Visit { url: "https://codenomad.neuralnomadsai.org/$language/sponsor.html" })
+        quiet(mut v, t, "github", "GitHub", t.tr("folderSelection.links.github"), .Visit { url: "https://github.com/NeuralNomadsAI/CodeNomad" })
+        quiet(mut v, t, "discord", "Discord", t.tr("folderSelection.links.discord"), .Visit { url: "https://discord.com/channels/1391832426048651334/1458412028325793887/1464701235683917945" })
+    }
     if !line.is_empty() { v.text("version", line, muted) }
     if s.meta.update is .Some(o) {
         v.row("release", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>

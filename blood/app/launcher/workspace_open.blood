@@ -1,0 +1,92 @@
+/// Opening a project's checkout on this computer: the file manager, a terminal or an editor.
+namespace cn.app.launcher
+
+@derive(Copy, Eq, Show)
+pub enum Target { Folder, Terminal, VsCode, Cursor, Zed, VsCodium }
+
+priv fn add(mut out: Vec<std.sys.Command>, folder: str, program: str, args: Vec<str>) {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = folder.clone()
+    out.push(cmd)
+}
+
+/// The programs that can open `folder`, the preferred one first. The first that starts is the one.
+pub fn programs(os: std.os.Os, target: Target, folder: str) -> Vec<std.sys.Command> needs { std.sys.Env } {
+    let out: Vec<std.sys.Command> = []
+    let path: str = if os is .Windows { folder.replace("/", "\\") } else { folder }
+    match os {
+        .Windows => match target {
+            .Folder => add(mut out, path, "explorer.exe", [path.clone()])
+            // `start` gives the shell its own window, in the folder this command runs in.
+            .Terminal => add(mut out, path, "cmd.exe", ["/D", "/C", "start", "", "powershell.exe", "-NoExit"])
+            _ => {
+                let (folder_name, exe, system_wide) = match target {
+                    .VsCode => ("Microsoft VS Code", "Code.exe", true)
+                    .Cursor => ("cursor", "Cursor.exe", false)
+                    .Zed => ("Zed", "Zed.exe", false)
+                    _ => ("VSCodium", "VSCodium.exe", true)
+                }
+                if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(at) { add(mut out, path, "$at\\Programs\\$folder_name\\$exe", [path.clone()]) }
+                if system_wide && std.sys.Env.var_non_empty("ProgramFiles") is .Some(at) { add(mut out, path, "$at\\$folder_name\\$exe", [path.clone()]) }
+            }
+        }
+        .MacOs => {
+            let apps: Vec<str> = match target {
+                .Folder => ["Finder"]
+                .Terminal => ["Terminal", "iTerm"]
+                .VsCode => ["Visual Studio Code"]
+                .Cursor => ["Cursor"]
+                .Zed => ["Zed"]
+                .VsCodium => ["VSCodium"]
+            }
+            for app in apps { add(mut out, path, "/usr/bin/open", ["-a", app.clone(), path.clone()]) }
+        }
+        _ => match target {
+            .Folder => {
+                add(mut out, path, "xdg-open", [path.clone()])
+                add(mut out, path, "gio", ["open", path.clone()])
+            }
+            .Terminal => {
+                if std.sys.Env.var_non_empty("TERMINAL") is .Some(own) { add(mut out, path, own, []) }
+                for name in ["xdg-terminal-exec", "x-terminal-emulator", "gnome-terminal", "konsole", "kitty", "alacritty", "wezterm", "xterm"] {
+                    add(mut out, path, name, [])
+                }
+            }
+            .VsCode => add(mut out, path, "code", [path.clone()])
+            .Cursor => add(mut out, path, "cursor", [path.clone()])
+            .Zed => for name in ["zeditor", "zed"] { add(mut out, path, name, [path.clone()]) }
+            .VsCodium => add(mut out, path, "codium", [path.clone()])
+        }
+    }
+    out
+}
+
+/// Starts `cmd` and leaves it running. `false` when there is no such program.
+priv fn start(move cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    let spawned = try cn.host.spawn_detached(cmd)
+    let .Ok(child) = move spawned else { return false }
+    match move child.detach() {
+        .Ok(_) => ()
+        .Err(e) => {
+            let std.sys.IoDetachError { child, error: _ } = move e
+            let _ = try child.close_exit()
+        }
+    }
+    true
+}
+
+/// The server's word on where the checkout is, not the list on screen, then the program.
+pub fn open_checkout(b: cn.client.Backend, slug: str, target: Target) -> Msg needs { cn.client.Api, std.sys.Env, std.sys.Process } {
+    try {
+        let folder = cn.client.git.workspace_checkout(b, slug)?
+        for cmd in programs(std.os.target(), target, folder) {
+            if start(cmd.clone()) { return .CheckoutOpened }
+        }
+        .CheckoutFailed { why: "settings.info.actions.failed" }
+    } catch {
+        cn.client.git.GitError.CheckoutUnavailable => .CheckoutFailed { why: "gitPanel.error.checkoutUnavailable" }
+        cn.client.git.Refusal { .. } => .CheckoutFailed { why: "settings.info.actions.failed" }
+        _ => .CheckoutFailed { why: "rune.failed" }
+    }
+}

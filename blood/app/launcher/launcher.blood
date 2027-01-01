@@ -51,6 +51,12 @@ pub enum Msg {
     SaveName
     Remove
     ViewRelease
+    /// A page of the project.
+    Visit { url: str }
+    /// Opens the checkout `slug` (`root`, or a worktree) of a local server's workspace.
+    OpenCheckout { workspace: str, slug: str, target: Target }
+    CheckoutOpened
+    CheckoutFailed { why: str }
     Address { text: str }
     Password { text: str }
     Connect
@@ -67,6 +73,7 @@ pub enum Job {
     CloneRepository { url: str, destination: str, cleanup: bool, claim: str, open_error: str, fallback: str }
     SaveCloneParent { parent: str }
     SignIn { address: str, password: str }
+    OpenCheckout { workspace: str, slug: str, target: Target }
 }
 
 priv fn claim(mut s: State, cx: cn.app.Cx) -> str {
@@ -173,6 +180,13 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.run(.Change { edit: .Remove { path: s.chosen.clone() } })
         }
         .ViewRelease => if s.meta.update is .Some(o) { fx.act(.OpenUrl { url: o.url.clone() }) }
+        .Visit { url } => fx.act(.OpenUrl { url })
+        // Only a server on this computer has its folders here.
+        .OpenCheckout { workspace, slug, target } => if cx.backend is .Some(b) && cn.client.loopback_origin(b.base) is .Some(_) {
+            fx.run(.OpenCheckout { workspace, slug, target })
+        }
+        .CheckoutOpened => ()
+        .CheckoutFailed { why } => fx.act(.Notify { text: "${cx.theme.tr("commands.openWorkspace.failed.title")}: ${cx.theme.tr(why)}" })
         .Address { text } => s.address = text
         .Password { text } => s.password = text
         .Connect => {
@@ -291,7 +305,7 @@ priv fn load(b: cn.client.Backend, read: u64) -> Msg needs { cn.client.Api, std.
     }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Process } {
     match move job {
         .Load { read } => tell(load(b, read))
         .Open { path, name, claim } => {
@@ -321,6 +335,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let _ = try cn.client.ask(b, cn.client.patch(url).json(body.finish().encode()))
         }
         .SignIn { address, password } => tell(sign_in(address, password))
+        .OpenCheckout { workspace, slug, target } => tell(open_checkout(b.in_workspace(workspace), slug, target))
     }
 }
 

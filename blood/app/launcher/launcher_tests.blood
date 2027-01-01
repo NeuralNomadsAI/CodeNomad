@@ -163,3 +163,14 @@ test "cutting out of the masked password field leaves it, and a refused one says
     r.tell(0, .Launcher { msg: .SignInFailed { error: .Status { status: 401, body: "" } } })
     assert r.app.own.launcher.sign_in_error == "The username or password is incorrect."
 }
+
+test "only a server on this computer has its folders opened here" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let asked = cn.app.launcher.Msg.OpenCheckout { workspace: "w", slug: "root", target: .Folder }
+    for (base, opens) in [("http://192.168.1.10:9898/", false), ("https://remote.example/", false), ("http://127.0.0.1:9898/", true)] {
+        r.tell(0, .Link { msg: .Up { backend: cn.client.Backend { conn: 1, base: base.clone(), client_id: "test" }, projects: [], prefs: .Null } })
+        r.app.work.clear()
+        r.tell(0, .Launcher { msg: asked.clone() })
+        assert r.app.work.view_of().any({ w => w.job is .Launcher { job: .OpenCheckout { .. } } }) == opens
+    }
+}
