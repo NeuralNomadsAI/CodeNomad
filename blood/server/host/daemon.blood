@@ -59,7 +59,7 @@ pub fn another_serves(usual: str, data: str) -> bool needs { cn.server.Machine }
     let text = std.sys.Fs.read_text(std.path.join(dir, RUNTIME_FILE)) ?? return false
     let record = std.json.decode<std.json.Value>(text) ?? return false
     let pid = cn.server.settings.at(record, "pid").as_u64() ?? 0
-    pid != 0 && pid < 0xFFFF_FFFF && cn.server.remote_control.ProcessNative.pid_alive(pid.to_u32()) != 0
+    pid != 0 && pid < 0xFFFF_FFFF && cn.server.memory.running(pid.to_u32())
 }
 
 /// Whether a window holds `lock`.

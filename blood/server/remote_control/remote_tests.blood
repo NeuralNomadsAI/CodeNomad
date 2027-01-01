@@ -107,7 +107,7 @@ test "one live backend holds the lease; stale and corrupt ones are replaced" {
 }
 
 test "the system knows this process runs" {
-    provide { NativeProcesses } {
+    provide { std.sys.Host, cn.server.memory.Native, NativeProcesses } {
         assert Processes.own() > 0
         assert Processes.alive(Processes.own())
         assert !Processes.alive(0)

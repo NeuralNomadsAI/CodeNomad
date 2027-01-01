@@ -32,6 +32,9 @@ pub fn process_started(pid: u32) -> i64 needs { Native } {
     created.to_i64() + 504_911_232_000_000_000
 }
 
+/// Whether a process holds `pid`. One that may not be asked counts as running.
+pub fn running(pid: u32) -> bool needs { Native } { pid != 0 && pid <= std.i32.MAX.to_u32() && process_started(pid) != 0 }
+
 /// The name this computer's other processes read: COMPUTERNAME on Windows.
 pub fn host_name() -> str needs { Native } {
     if std.os.target() is .Windows {
