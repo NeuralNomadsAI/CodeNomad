@@ -14,7 +14,7 @@ test "Settings is about the tab it was opened from, and none once that project c
     r.send(.SelectTab { win, tab: 0 })
     assert r.app.cx.front == .Some(front)
     r.app.tabs = []
-    r.send(.ToggleLeft { win })
+    r.send(.TogglePanel { win, side: .Left })
     assert r.app.cx.front is .None
     r.app.wins.retain { w => !w.settings }
     r.send(.TogglePreferences { win })

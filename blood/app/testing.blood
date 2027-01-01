@@ -9,6 +9,7 @@ pub struct Rig {
     pub front: u64 = 0
     /// A window outside `app.wins` to draw and act on instead, as Direct's.
     pub window: u64 = 0
+    priv heard: u64 = 0
 }
 
 priv fn Rig.shown(r: Rig) -> u64 {
@@ -59,6 +60,21 @@ pub fn Rig.arrange(mut r: Rig, host: u64) -> bool needs { ui.WindowHost } {
     any
 }
 
+/// Gives a tab these sessions, as if the server had listed them all.
+pub fn Rig.list(mut r: Rig, tab: u64, move rows: Vec<cn.app.state.Session>) {
+    let i = r.app.tab_at(tab) ?? return
+    let read = r.app.tabs[i].project.data.sessions.read
+    r.tell(tab, .State { msg: .Sessions { read, rows } })
+    r.tell(tab, .State { msg: .AllSessions { read } })
+}
+
+/// An event of OpenCode in the first project: its name, and its `data` as JSON.
+pub fn Rig.hears(mut r: Rig, native: str, data: str) {
+    r.heard += 1
+    let text = "{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"id\":\"evt_${r.heard}\",\"type\":\"$native\",\"created\":${r.heard},\"data\":$data}}"
+    r.send(.Event { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", text)) })
+}
+
 /// Sends an area one of its messages, `tab` 0 for the areas that exist once.
 pub fn Rig.tell(mut r: Rig, tab: u64, move msg: cn.app.AreaMsg) { r.send(.In { tab, msg }) }
 
@@ -92,10 +108,10 @@ pub fn at(area: cn.app.Area) -> ui.Id {
     let body = ui.key("window").child("frame").child("body")
     match area {
         .Sidebar => body.child("left").child("sidebar")
-        .Chat => body.child("centre").child("chat").child("chat")
-        .Composer => body.child("centre").child("prompt").child("composer")
-        .Timeline => body.child("rail").child("timeline")
-        .Agent => body.child("centre").child("dock").child("agent")
+        .Chat => cn.app.centre_id().child("chat").child("chat")
+        .Composer => cn.app.centre_id().child("prompt").child("composer")
+        .Timeline => cn.app.talk_id().child("rail").child("timeline")
+        .Agent => cn.app.centre_id().child("dock").child("agent")
         .Launcher => body.child("start").child("launcher")
         .Files => body.child("right").child("files")
         .Git => body.child("right").child("git")

@@ -1,41 +1,26 @@
 namespace cn.app.sidebar.tests
 
-priv fn rows() -> Vec<cn.app.sidebar.Row> {
+priv fn rows() -> Vec<cn.app.state.Session> {
     [
-        cn.app.sidebar.Row { id: "ses_a", title: "First" }
-        cn.app.sidebar.Row { id: "ses_child", title: "Child", parent: .Some("ses_a") }
-        cn.app.sidebar.Row { id: "ses_old", title: "Archived", archived: true }
-        cn.app.sidebar.Row { id: "ses_b", title: "Second" }
+        cn.app.state.Session { id: "ses_a", title: "First" }
+        cn.app.state.Session { id: "ses_child", title: "Child", parent: .Some("ses_a") }
+        cn.app.state.Session { id: "ses_old", title: "Archived", archived: true }
+        cn.app.state.Session { id: "ses_b", title: "Second" }
     ]
 }
 
 priv fn loaded() -> cn.app.testing.Rig {
     let r = cn.app.testing.Rig.new(1200.0, 800.0)
-    r.tell(r.tab().project.tab, .Sidebar { msg: .Rows { read: 1, rows: rows() } })
+    r.list(r.tab().project.tab, rows())
     r
-}
-
-test "a project that opens reads its sessions, and an older answer never replaces a newer one" {
-    let r = cn.app.testing.Rig.new(1200.0, 800.0)
-    let tab = r.tab().project.tab
-    assert r.app.work.any { w => w.job is .Sidebar { job: .Read { read: 1, directory } } && directory == "/repo/demo" }
-    r.tell(tab, .Sidebar { msg: .Refresh })
-    r.tell(tab, .Sidebar { msg: .Rows { read: 2, rows: rows() } })
-    r.tell(tab, .Sidebar { msg: .Rows { read: 1, rows: [] } })
-    assert r.tab().sidebar.rows.len() == 4
 }
 
 test "a click opens a session; children and archived ones are not listed" {
     let r = loaded()
     let list = cn.app.testing.at(.Sidebar).child("rows")
     assert r.shows(list.child("ses_b")) && !r.shows(list.child("ses_child")) && !r.shows(list.child("ses_old"))
-    r.click(list.child("ses_b"))
+    r.click(list.child("ses_b").child("row").child("row"))
     assert r.tab().project.session == .Some("ses_b")
-}
-
-priv fn hears(mut r: cn.app.testing.Rig, native: str, data: str) {
-    let text = "{\"type\":\"instance.event\",\"instanceId\":\"ws1\",\"event\":{\"type\":\"$native\",\"data\":$data}}"
-    r.send(.Event { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", text)) })
 }
 
 priv fn status(r: cn.app.testing.Rig, id: str) -> cn.app.sidebar.Status {
@@ -43,24 +28,38 @@ priv fn status(r: cn.app.testing.Rig, id: str) -> cn.app.sidebar.Status {
     .Quiet
 }
 
-test "a session says it works, asks, then that its answer was not seen; opening it clears that" {
+test "a session says it works, then that its answer was not seen; opening it clears that" {
     let r = loaded()
     let own = "{\"sessionID\":\"ses_a\"}"
-    hears(mut r, "session.execution.started", own)
+    r.hears("session.execution.started", own)
     assert status(r, "ses_a") == .Working
-    hears(mut r, "permission.asked", "{\"id\":\"per_1\",\"sessionID\":\"ses_a\"}")
-    hears(mut r, "permission.asked", "{\"id\":\"per_2\",\"sessionID\":\"ses_a\"}")
-    hears(mut r, "permission.replied", "{\"requestID\":\"per_1\",\"sessionID\":\"ses_a\"}")
-    assert status(r, "ses_a") == .Asks
-    hears(mut r, "permission.replied", "{\"requestID\":\"per_2\",\"sessionID\":\"ses_a\"}")
-    assert status(r, "ses_a") == .Working
-    hears(mut r, "session.execution.succeeded", own)
+    r.hears("session.execution.succeeded", own)
     assert status(r, "ses_a") == .Idle
-    // A read that knows nothing of it keeps it.
-    r.tell(r.tab().project.tab, .Sidebar { msg: .Rows { read: 1, rows: rows() } })
-    assert status(r, "ses_a") == .Idle
-    r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_a"))
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_a" } })
     assert status(r, "ses_a") == .Quiet
+}
+
+test "an interruption shows until its session is opened, and does not come back after" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    r.hears("session.execution.started", "{\"sessionID\":\"ses_a\"}")
+    r.hears("session.execution.interrupted", "{\"sessionID\":\"ses_a\"}")
+    assert status(r, "ses_a") == .Interrupted
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_b" } })
+    assert status(r, "ses_a") == .Quiet
+}
+
+test "a long list draws only what is near the screen, and follows the scroll" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let many: Vec<cn.app.state.Session> = []
+    for i in 0..2000u64 { many.push(cn.app.state.Session { id: "ses_$i", title: "Session $i", updated: 5000 - i }) }
+    r.list(r.tab().project.tab, many)
+    let list = cn.app.testing.at(.Sidebar).child("rows")
+    assert r.shows(list.child("ses_0")) && !r.shows(list.child("ses_500"))
+    let box = r.scene.rect_of(list) ?? ui.Rect.zero()
+    for _ in 0..30 { r.input(.Wheel { x: box.x + 20.0, y: box.y + 20.0, dy: 600.0 }) }
+    assert !r.shows(list.child("ses_0")) && r.shows(list.child("ses_500"))
 }
 
 test "opening a child from elsewhere unfolds its parent, and the arrow folds it again" {
@@ -68,14 +67,16 @@ test "opening a child from elsewhere unfolds its parent, and the arrow folds it 
     let list = cn.app.testing.at(.Sidebar).child("rows")
     r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_child" } })
     assert r.shows(list.child("ses_child"))
-    r.click(list.child("ses_a").child("fold"))
+    r.click(list.child("ses_a").child("row").child("row").child("fold"))
     assert !r.shows(list.child("ses_child"))
 }
 
 test "the menu of a session opens on it, copies its ID and closes; Escape closes it too" {
     let r = loaded()
-    let more = cn.app.testing.at(.Sidebar).child("rows").child("ses_b").child("more")
-    let copy = cn.app.testing.popup(0, "sidebar").child("copy")
+    let more = cn.app.testing.at(.Sidebar).child("rows").child("ses_b").child("row").child("row").child("actions").child("more")
+    let copy = cn.app.testing.popup(0, "sidebar").child("menu").child("copy")
+    // The buttons of a row show on the open one and under the pointer.
+    r.tell(r.tab().project.tab, .Sidebar { msg: .Open { id: "ses_b" } })
     r.click(more)
     assert r.shows(copy)
     r.key(.Escape, ui.Mods {})

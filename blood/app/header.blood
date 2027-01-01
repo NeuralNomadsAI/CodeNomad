@@ -1,0 +1,111 @@
+/// The band above the conversation: how full the model's context is, what the session is doing, the palette and the connection.
+namespace cn.app
+
+/// The part of the header its buttons are centred in.
+pub const HEADER_LINE: f32 = 54.0
+const TITLE_H: f32 = 18.0
+
+fn header(a: App, w: Win, docked: [Option<f32>; 2], mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let i = a.tab_at(w.tab) ?? return
+    let p: view Project = a.tabs[i].project
+    let edges = [if docked[0] is .Some(_) { cn.theme.SPACE_MD } else { corner_w(t) }, if docked[1] is .Some(_) { cn.theme.SPACE_MD } else { corner_w(t) }]
+    let room = v.width() - (docked[0] ?? 0.0) - (docked[1] ?? 0.0) - edges[0] - edges[1]
+    let back = v.style(ui.Style { bg: .Some(t.c.surface_secondary) })
+    v.stack("header", ui.Box { h: .Fixed(cn.theme.PANEL_HEADER_H), style: back }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed(HEADER_LINE), align: .Center, gap: cn.theme.SPACE_XS, pad: ui.Insets { left: edges[0], right: edges[1], top: 0.0, bottom: 0.0 } }) { mut v =>
+            meter(a, p, context_limit(a.tabs[i]), room, mut v)
+            v.spacer("before", .Fill, .Fixed(1.0))
+            if p.session is .Some(id) && cn.app.sidebar.state_of(p, id) is .Some((name, tone)) {
+                cn.theme.chip(mut v, t, "state", t.tr(name), tone)
+                v.spacer("after", .Fill, .Fixed(1.0))
+            }
+            let open = a.cx.with_keys(t.tr("instanceShell.commandPalette.openAriaLabel").to_owned(), "open-command-palette")
+            cn.theme.icon_button(mut v, t, "palette", open, .Command, cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0 }, .Palette { win: w.id })
+            draw_area(a, 0, .Link, mut v)
+        }
+        // The list names the open session; without it, the header does.
+        if docked[0] is .None {
+            v.col("name", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: edges[0], right: edges[1], top: 0.0, bottom: 2.0 } }) { mut v =>
+                v.row("line", ui.Box { h: .Fixed(TITLE_H), justify: .Center }) { mut v => cn.theme.label(mut v, "text", title(a, p), .Small, t.c.text_secondary) }
+            }
+        }
+    }
+    line(a, "under-header", mut v)
+}
+
+priv fn title(a: App, p: Project) -> str {
+    let id = p.session ?? return p.name.clone()
+    if p.data.sessions.find(id) is .Some(s) && !s.title.is_empty() { s.title.clone() } else { a.cx.theme.tr("sessionList.session.untitled").to_owned() }
+}
+
+/// What the last answer left in the context.
+priv fn used(p: Project) -> u64 {
+    let rows: view Vec<cn.client.Message> = p.data.talk.rows
+    for k in 0..rows.len() {
+        let m: view cn.client.Message = rows[rows.len() - 1 - k]
+        if m.role != "assistant" { continue }
+        if m.usage is .Some(u) {
+            let n = u.input + u.cache_read + u.cache_write + u.output + u.reasoning
+            if n > 0 { return n }
+        }
+    }
+    0
+}
+
+/// 272K, 1.5M.
+fn compact_count(n: u64) -> str {
+    if n >= 1_000_000_000 { return tenth(n, 1_000_000_000, "B") }
+    if n >= 1_000_000 { return tenth(n, 1_000_000, "M") }
+    if n >= 1000 { "${(n + 500) / 1000}K" } else { "$n" }
+}
+
+priv fn tenth(n: u64, unit: u64, name: str) -> str {
+    let x = (n * 10 + unit / 2) / unit
+    "${x / 10}.${x % 10}$name"
+}
+
+/// What the model can read at once: at its thinking level, else at its default one.
+fn context_limit(tab: Tab) -> Option<u64> {
+    let ctl: view cn.app.composer.Controls = tab.composer.ctl
+    let .Some(now) = ctl.snap.current else { return .None }
+    let other: Option<u64> = .None
+    for m in ctl.models {
+        if cn.app.composer.pair(m.reference) != cn.app.composer.pair(now) { continue }
+        let .Some(limit) = m.limit else { continue }
+        let level = cn.app.composer.variant(m.reference)
+        if level == cn.app.composer.variant(now) { return limit.available() }
+        if level.is_empty() { other = limit.available() }
+    }
+    other
+}
+
+priv fn meter(a: App, p: Project, limit: Option<u64>, room: f32, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let c = t.c
+    let n = used(p)
+    let share = if limit is .Some(m) { std.f32.min(n.to_f32() / std.num.max(m, 1).to_f32(), 1.0) } else { 0.0 }
+    let most = if limit is .Some(m) { compact_count(m) } else { "--" }
+    let used_name = t.tr("instanceShell.metrics.usedLabel")
+    let most_name = t.tr("instanceShell.metrics.availableLabel")
+    v.row("meter", ui.Box { w: .Hug, align: .Center, gap: cn.theme.SPACE_SM }) { mut v =>
+        v.describe_label("$used_name: $n / $most_name: $most")
+        let ink = if share >= 0.9 { c.error } else if share >= 0.7 { c.warning } else { c.accent }
+        v.canvas_static("dial", ui.Size { w: 18.0, h: 18.0 }) { mut g =>
+            let mid = ui.canvas.Pt { x: 9.0, y: 9.0 }
+            g.arc(mid, 7.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.0, ink: c.border_base })
+            if share > 0.0 { g.arc(mid, 7.5, -1.5708, -1.5708 + 6.2832 * share, ui.canvas.StrokeStyle { width: 2.0, ink }) }
+        }
+        v.decorative()
+        if room < 290.0 { return }
+        let pill = v.style(ui.Style { border_w: 1.0, border: .Some(c.border_base), corners: .Capsule, pad: ui.Insets.xy(cn.theme.SPACE_SM, 2.0) })
+        v.row("counts", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: pill }) { mut v =>
+            v.decorative()
+            if room >= 340.0 { cn.theme.label(mut v, "used-name", used_name, .Small, c.text_muted) }
+            cn.theme.label(mut v, "used", compact_count(n), .Tag, c.text_primary)
+            cn.theme.label(mut v, "slash", "/", .Small, c.text_muted)
+            if room >= 340.0 { cn.theme.label(mut v, "most-name", most_name, .Small, c.text_muted) }
+            cn.theme.label(mut v, "most", most, .Tag, c.text_primary)
+        }
+    }
+}

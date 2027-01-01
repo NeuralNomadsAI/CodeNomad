@@ -3,6 +3,8 @@ namespace cn.app
 
 /// Below it, or when the tabs don't fit, one button stands for them all.
 const NARROW_W: f32 = 768.0
+/// Below it, one menu stands for the application's buttons.
+const MENU_W: f32 = 640.0
 const TAB_H: f32 = 39.0
 /// `ui` has no horizontal scroll: tabs shrink down to this, then give way to the button.
 const TAB_MIN: f32 = 96.0
@@ -112,13 +114,46 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
         let add = a.cx.with_keys(t.tr("instanceTabs.new.title").to_owned(), "new-instance")
         cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
         v.spacer("gap", .Fill, .Fixed(1.0))
-        draw_area(a, 0, .Link, mut v)
+        // The header of a conversation shows it.
+        if w.tab == 0 { draw_area(a, 0, .Link, mut v) }
+        if wide < MENU_W {
+            more(a, win, mut v)
+            return
+        }
         let settings = t.tr("settings.title").to_owned()
         cn.theme.icon_button(mut v, t, "settings", "$settings (${PREFERENCES.text()})", .Settings, look, .TogglePreferences { win })
         draw_area(a, 0, .Notifications, mut v)
         v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.trigger(a.own.direct, a.cx, mut v) }
     }
     line(a, "under", mut v)
+}
+
+/// The button that stands for the application's, and how many notices and messages wait unread.
+priv fn more(a: App, win: u64, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let id = v.scope_id().child("more")
+    let n = cn.app.notifications.unread(a.own.notifications) + a.own.direct.unread()
+    let name = t.tr("messageItem.actions.more").to_owned()
+    let open = a.win_at(win) is .Some(w) && a.wins[w].popups.any({ p => p.area == .Shell && p.name == "actions" })
+    cn.theme.icon_button(mut v, t, "more", if n == 0 { name.clone() } else { "$name ($n)" }, .MoreHorizontal,
+        cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0, open: .Some(open) }, .ShellPopup { win, name: "actions", at: id })
+    if n > 0 { cn.theme.chip(mut v, t, "unread", if n > 9 { "9+" } else { "$n" }, .Accent) }
+}
+
+priv fn count(n: u64) -> str { if n == 0 { "" } else { "$n" } }
+
+priv fn actions(a: App, win: u64, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let lines = [
+        (Area.Settings, "settings.title", cn.theme.Icon.Settings, PREFERENCES.text())
+        (Area.Notifications, "toastHistory.title", cn.theme.Icon.Bell, count(cn.app.notifications.unread(a.own.notifications)))
+        (Area.Direct, "direct.title", cn.theme.Icon.Conversation, count(a.own.direct.unread()))
+    ]
+    v.col("actions", ui.Box { w: .Fixed(220.0), pad: ui.Insets.xy(0.0, cn.theme.SPACE_XS) }) { mut v =>
+        for (area, name, icon, end) in lines {
+            cn.theme.menu_item(mut v, t, name, cn.theme.MenuItem { label: t.tr(name).to_owned(), icon: .Some(icon), shortcut: end.clone() }, false, .Bar { win, area })
+        }
+    }
 }
 
 /// What a tab says about its sessions: an icon or a dot, its colour, and its name.
@@ -209,7 +244,8 @@ priv fn picker(a: App, w: Win, mut v: ui.View<Msg>) {
 }
 
 /// The popups of the shell itself.
-fn shell_popup(a: App, w: Win, _name: str, mut v: ui.View<Msg>) {
+fn shell_popup(a: App, w: Win, name: str, mut v: ui.View<Msg>) {
+    if name == "actions" { return actions(a, w.id, mut v) }
     let t: view cn.theme.Theme = a.cx.theme
     v.scroll("tabs", ui.Box { w: .Fixed(std.f32.min(v.width() - 24.0, 320.0)), h: .Hug }) { mut v =>
         for tab in a.tabs {

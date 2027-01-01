@@ -85,14 +85,17 @@ priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
     ] } })
     r.tell(0, .Link { msg: .Stream { up: true } })
     r.send(.SelectTab { win, tab })
-    r.tell(tab, .Sidebar { msg: .Rows { read: r.tab().sidebar.read, rows: [
-        cn.app.sidebar.Row { id: "ses_1", title: "Port the shell to Blood", updated: 9, status: .Working }
-        cn.app.sidebar.Row { id: "ses_11", title: "Read the reference shell", parent: .Some("ses_1"), updated: 8, status: .Asks }
-        cn.app.sidebar.Row { id: "ses_12", title: "Compare the pictures", parent: .Some("ses_1"), updated: 7 }
-        cn.app.sidebar.Row { id: "ses_2", title: "Fix the session list on narrow windows", updated: 6 }
-        cn.app.sidebar.Row { id: "ses_21", title: "Measure", parent: .Some("ses_2"), updated: 5, status: .Retrying }
-        cn.app.sidebar.Row { id: "ses_3", title: "", updated: 4, status: .Idle }
-    ] } })
+    r.list(tab, [
+        cn.app.state.Session { id: "ses_1", title: "Port the shell to Blood", updated: 9 }
+        cn.app.state.Session { id: "ses_11", title: "Read the reference shell", parent: .Some("ses_1"), updated: 8 }
+        cn.app.state.Session { id: "ses_12", title: "Compare the pictures", parent: .Some("ses_1"), updated: 7 }
+        cn.app.state.Session { id: "ses_2", title: "Fix the session list on narrow windows", updated: 6 }
+        cn.app.state.Session { id: "ses_21", title: "Measure", parent: .Some("ses_2"), updated: 5 }
+        cn.app.state.Session { id: "ses_3", title: "", updated: 4, interrupted: .Some(4) }
+    ])
+    r.hears("session.execution.started", "{\"sessionID\":\"ses_1\"}")
+    r.hears("session.compaction.started", "{\"sessionID\":\"ses_12\"}")
+    r.hears("session.retry.scheduled", "{\"sessionID\":\"ses_21\",\"attempt\":1}")
     r.tell(tab, .Sidebar { msg: .Fold { id: "ses_1" } })
     r.send(.In { tab, msg: .Sidebar { msg: .Open { id: "ses_1" } } })
     r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: conversation() } })
@@ -106,8 +109,11 @@ priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
             r.send(.Palette { win })
             r.send(.PaletteQuery { win, text: "sess" })
         }
+        "plain" => ()
+        "sessions" => r.send(.TogglePanel { win, side: .Left })
+        "actions" => r.click(ui.key("window").child("frame").child("bar").child("more"))
         "tabs" => r.click(ui.key("window").child("frame").child("bar").child("picker-place").child("picker"))
-        _ => r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_2").child("more"))
+        _ => r.click(cn.app.testing.at(.Sidebar).child("rows").child("ses_1").child("row").child("row").child("actions").child("more"))
     }
     r
 }

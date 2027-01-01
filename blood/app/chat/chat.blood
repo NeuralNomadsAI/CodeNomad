@@ -270,7 +270,7 @@ pub fn State.local(s: State, cx: cn.app.Cx, ms: u64) -> u64 {
 }
 
 /// Where the conversation is drawn, for the ids of its nodes.
-pub fn lane() -> ui.Id { ui.key("window").child("frame").child("body").child("centre").child("chat").child("chat").child("lane") }
+pub fn lane() -> ui.Id { cn.app.centre_id().child("chat").child("chat").child("lane") }
 
 priv fn tick(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) {
     if !t.running || s.ticking { return }

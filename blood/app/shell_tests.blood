@@ -92,7 +92,7 @@ test "the palette opens a session of another project" {
     let r = three(1280.0)
     let win = r.app.wins[0].id
     let tools = r.app.tabs[2].project.tab
-    r.tell(tools, .Sidebar { msg: .Rows { read: r.app.tabs[2].sidebar.read, rows: [cn.app.sidebar.Row { id: "ses_zebra", title: "Paint the zebra" }] } })
+    r.list(tools, [cn.app.state.Session { id: "ses_zebra", title: "Paint the zebra" }])
     r.send(.Palette { win })
     r.send(.PaletteQuery { win, text: "zebra" })
     r.key(.Enter, ui.Mods {})
@@ -141,4 +141,62 @@ test "on a narrow window one button lists the tabs" {
     let list = ui.key("window").child("popup").index(0).child("place").child("panel").child("tabs")
     r.click(list.child("tab").index(r.app.tabs[1].project.tab).child("row").child("row"))
     assert shown(r) == "site" && r.app.wins[0].popups.is_empty()
+}
+
+test "on a narrower one a menu stands for the application's buttons" {
+    let r = three(560.0)
+    let bar = ui.key("window").child("frame").child("bar")
+    assert !r.shows(bar.child("settings")) && three(700.0).shows(bar.child("settings"))
+    r.click(bar.child("more"))
+    r.click(ui.key("window").child("popup").index(0).child("place").child("panel").child("actions").child("settings.title"))
+    assert r.app.wins[0].popups.is_empty() && r.app.wins.any({ w => w.settings })
+}
+
+priv fn docks(w: f32) -> (bool, bool) {
+    let r = three(w)
+    let body = ui.key("window").child("frame").child("body")
+    (r.shows(body.child("left")), r.shows(body.child("right")))
+}
+
+test "a panel stands beside the conversation only when the window has room for it" {
+    assert docks(1280.0) == (true, true)
+    // The conversation keeps 390 points: the right panel leaves first.
+    assert docks(900.0) == (true, false)
+    assert docks(560.0) == (false, false)
+}
+
+test "a panel without room opens over the conversation, and choosing a session closes it" {
+    let r = three(560.0)
+    r.list(r.tab().project.tab, [cn.app.state.Session { id: "ses_a", title: "First" }])
+    let list = ui.key("window").child("over").child("left").child("sidebar").child("rows")
+    r.click(ui.key("window").child("corners").child("left"))
+    assert r.shows(list.child("ses_a"))
+    r.click(list.child("ses_a").child("row").child("row"))
+    assert !r.shows(list) && r.tab().project.session == .Some("ses_a")
+}
+
+test "a panel over the conversation goes beside it once the window is wide enough" {
+    let r = three(560.0)
+    r.click(ui.key("window").child("corners").child("left"))
+    r.input(.Resize { width: 1280.0, height: 800.0 })
+    assert r.app.wins[0].panels.over is .None && r.shows(cn.app.testing.at(.Sidebar).child("rows"))
+}
+
+priv fn left(r: cn.app.testing.Rig) -> f32 { r.app.wins[0].panels.docked(1280.0)[0] ?? 0.0 }
+
+test "dragging the line of a panel resizes it within limits; a double click undoes it" {
+    let r = three(1280.0)
+    let win = r.app.wins[0].id
+    let was = left(r)
+    r.send(.Split { win, side: .Left, e: .Start })
+    r.send(.Split { win, side: .Left, e: .Move { by: 40.0 } })
+    assert left(r) == was + 40.0
+    r.send(.Split { win, side: .Left, e: .Move { by: -1000.0 } })
+    assert left(r) == 220.0
+    r.send(.Split { win, side: .Left, e: .Cancel })
+    assert left(r) == was
+    r.send(.Split { win, side: .Left, e: .Step { by: 8.0 } })
+    assert left(r) == was + 8.0
+    r.send(.ResetPanel { win, side: .Left })
+    assert left(r) == was
 }

@@ -1,0 +1,129 @@
+/// The panels on each side of the conversation: beside it when there is room, else over it.
+namespace cn.app
+
+/// The conversation keeps at least this.
+const CENTER_MIN: f32 = 390.0
+const PANEL_MIN: [f32; 2] = [220.0, 200.0]
+const PANEL_MAX: f32 = 16384.0
+const LEFT_W: f32 = 340.0
+const RIGHT_SHARE: f32 = 0.35
+/// A window opens this wide.
+pub const WINDOW_W: f32 = 1280.0
+/// The line that resizes a panel.
+const GRIP: f32 = 5.0
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Right }
+
+fn Side.at(s: Side) -> u64 { if s == .Left { 0 } else { 1 } }
+fn Side.key(s: Side) -> str { if s == .Left { "left" } else { "right" } }
+fn Side.name(s: Side) -> str { if s == .Left { "window.menu.leftPanel" } else { "window.menu.rightPanel" } }
+
+pub struct Panels {
+    /// The user wants it whenever there is room.
+    wanted: [bool; 2] = [true, true]
+    /// The width the user gave it.
+    chosen: [Option<f32>; 2] = [.None, .None]
+    /// The panel drawn over the conversation.
+    pub over: Option<Side> = .None
+    split: cn.theme.SplitState = cn.theme.SplitState {}
+    /// The window's width in its last picture.
+    wide: f32 = WINDOW_W
+    /// The right panel came back with the window's new width.
+    back: bool = false
+}
+
+priv fn Panels.width(p: Panels, i: u64, wide: f32) -> f32 {
+    p.chosen[i] ?? if i == 0 { LEFT_W } else { std.f32.max(std.f32.round(wide * RIGHT_SHARE), PANEL_MIN[1]) }
+}
+
+/// The widths of the panels beside the conversation, in a window `wide` points wide.
+pub fn Panels.docked(p: Panels, wide: f32) -> [Option<f32>; 2] {
+    let room = std.f32.max(wide - CENTER_MIN - 2.0 * GRIP, 0.0)
+    let left = p.width(0, wide)
+    let right = p.width(1, wide)
+    let taken = if p.wanted[0] { left } else { 0.0 }
+    [
+        if p.wanted[0] && room >= PANEL_MIN[0] { .Some(std.f32.min(left, room)) } else { .None }
+        if p.wanted[1] && room >= PANEL_MIN[1] + taken { .Some(std.f32.min(right, room - taken)) } else { .None }
+    ]
+}
+
+pub fn Panels.is_shown(p: Panels, side: Side) -> bool { p.over == .Some(side) || p.docked(p.wide)[side.at()] is .Some(_) }
+
+/// Shows a panel, over the conversation if it doesn't fit beside it.
+pub fn Panels.show(mut p: Panels, side: Side) {
+    if p.is_shown(side) { return }
+    let was = p.wanted[side.at()]
+    p.wanted[side.at()] = true
+    if p.docked(p.wide)[side.at()] is .Some(_) { p.over = .None; return }
+    p.wanted[side.at()] = was
+    p.over = .Some(side)
+}
+
+pub fn Panels.toggle(mut p: Panels, side: Side) {
+    if p.over == .Some(side) { p.over = .None } else if p.is_shown(side) { p.wanted[side.at()] = false } else { p.show(side) }
+}
+
+/// The window has a new width: a panel over the conversation goes beside it once there is room.
+fn Panels.resize(mut p: Panels, wide: f32) -> bool {
+    if p.wide == wide { return false }
+    let was = p.is_shown(.Right)
+    p.wide = wide
+    if p.over is .Some(side) {
+        p.over = .None
+        p.show(side)
+    }
+    if !was && p.is_shown(.Right) { p.back = true }
+    true
+}
+
+/// The widest a panel can be.
+priv fn Panels.most(p: Panels, i: u64) -> f32 {
+    let other = p.docked(p.wide)[1 - i] ?? 0.0
+    std.f32.min(std.f32.max(p.wide - CENTER_MIN - 2.0 * GRIP - other, PANEL_MIN[i]), PANEL_MAX)
+}
+
+fn Panels.drag(mut p: Panels, side: Side, e: cn.theme.SplitEvent) {
+    let i = side.at()
+    let was = p.docked(p.wide)[i] ?? return
+    let size = was
+    let _ = p.split.apply(mut size, PANEL_MIN[i], p.most(i), e)
+    // A width the window has no room for is kept until the user moves the line.
+    if size != was { p.chosen[i] = .Some(size) }
+}
+
+/// Back to the width it had at first.
+fn Panels.reset(mut p: Panels, side: Side) {
+    p.split = cn.theme.SplitState {}
+    p.chosen[side.at()] = .None
+}
+
+/// The line between a panel and the conversation.
+fn grip(a: App, w: Win, side: Side, width: f32, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let i = side.at()
+    let win = w.id
+    v.row(if i == 0 { "left-edge" } else { "right-edge" }, ui.Box { w: .Fixed(GRIP), h: .Fill }) { mut v =>
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(.ResetPanel { win, side }) } else { .Pass } }
+        cn.theme.splitter(mut v, t, "grip", t.tr(side.name()), width, PANEL_MIN[i], w.panels.most(i), true, i == 1, w.panels.split, { e => Msg.Split { win, side, e } })
+    }
+}
+
+/// The room a header leaves for the button of a panel.
+pub fn corner_w(t: cn.theme.Theme) -> f32 { cn.theme.SPACE_XS + t.target(cn.theme.ICON_BUTTON) + cn.theme.SPACE_SM }
+
+/// The buttons that show and hide the panels, always at the same place.
+fn corners(a: App, w: Win, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let through = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: cn.theme.SPACE_XS, right: cn.theme.SPACE_XS, top: bar_h(t) + 1.0, bottom: 0.0 } })
+    v.row("corners", ui.Box { h: .Fixed(bar_h(t) + 1.0 + HEADER_LINE), align: .Center, style: through }) { mut v =>
+        for side in [Side.Left, Side.Right] {
+            if side == .Right { v.spacer("gap", .Fill, .Fixed(1.0)) }
+            let glyph: cn.theme.Icon = if (side == .Left) != t.rtl() { .Left } else { .Right }
+            let id = if side == .Left { "toggle-left-panel" } else { "toggle-right-panel" }
+            cn.theme.icon_button(mut v, t, side.key(), a.cx.with_keys(t.tr(side.name()).to_owned(), id), glyph,
+                cn.theme.IconButtonLook { side: t.target(cn.theme.ICON_BUTTON), glyph: 16.0, on: .Some(w.panels.is_shown(side)) }, .TogglePanel { win: w.id, side })
+        }
+    }
+}

@@ -161,12 +161,9 @@ fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut
     }
 }
 
-/// The toggle, and under it the filters and what the selection can do.
+/// The filters and what the selection can do.
 fn tools_bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
-    v.row("tools", ui.Box { justify: .End, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
-        cn.theme.icon_button(mut v, t, "filter", t.tr("sessionList.filter.ariaLabel"), .Search, cn.theme.IconButtonLook { on: .Some(s.tools.open) }, .Tools { msg: .Toggle })
-    }
     if !s.tools.open { return }
     v.col("filters", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
         let chosen: u64 = match s.tools.shows { .Active => 0, .Archived => 1, .All => 2 }

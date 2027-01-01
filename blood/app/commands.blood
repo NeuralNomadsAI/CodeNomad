@@ -25,8 +25,8 @@ pub fn shell_commands(a: App, w: Win) -> Vec<Command<Msg>> {
     out.push(Command { id: "new-window", group: .System, label: "window.menu.native.newWindow", keys: [NEW_WINDOW], msg: .NewWindow })
     out.push(settings)
     if at is .Some(_) {
-        out.push(Command { id: "toggle-left-panel", group: .System, label: "window.menu.leftPanel", msg: .ToggleLeft { win } })
-        out.push(Command { id: "toggle-right-panel", group: .System, label: "window.menu.rightPanel", msg: .ToggleRight { win } })
+        out.push(Command { id: "toggle-left-panel", group: .System, label: "window.menu.leftPanel", msg: .TogglePanel { win, side: .Left } })
+        out.push(Command { id: "toggle-right-panel", group: .System, label: "window.menu.rightPanel", msg: .TogglePanel { win, side: .Right } })
     }
     out
 }

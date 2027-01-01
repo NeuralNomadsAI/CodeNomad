@@ -1,6 +1,6 @@
 namespace cn.app.git.tests
 
-priv fn centre(name: str) -> ui.Id { ui.key("window").child("frame").child("body").child("centre").child(name) }
+priv fn centre(name: str) -> ui.Id { cn.app.centre_id().child(name) }
 
 priv fn reads(r: cn.app.testing.Rig) -> u64 {
     let n: u64 = 0

@@ -1,6 +1,6 @@
 # How an area plugs into the application
 
-An area (chat, composer, files...) is a folder of `app/` with its own state, messages and drawing. All of them exist and are wired: fill in `app/<area>/`, set `READY` to true, and it appears. `sidebar/` is the example to copy: a request, a list, a popup, tests.
+An area (chat, composer, files...) is a folder of `app/` with its own state, messages and drawing. All of them exist and are wired: fill in `app/<area>/`, set `READY` to true, and it appears. `sidebar/` is the example to copy for a list, a popup, commands and tests, `agent/` for requests.
 
 ## The five functions
 
@@ -18,7 +18,7 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 
 ## Asking for something: `Fx`
 
-- `fx.run(job)`: work on another thread. A late answer to an older question is yours to drop: number your reads, as `sidebar` does. An answer for a closed tab is dropped for you. Eight workers serve everyone: a job that lasts goes through `follow`.
+- `fx.run(job)`: work on another thread. A late answer to an older question is yours to drop: number your reads, as `serial` does in `agent`. An answer for a closed tab is dropped for you. Eight workers serve everyone: a job that lasts goes through `follow`.
 - `fx.follow("key", job)`: a job that lasts, on a thread of its own. It is cancelled when you follow something else under the same key, call `fx.leave("key")`, or when the tab closes. Loop on `!std.tasks.scope_cancelled()`. `link.listen` is the example.
 - `fx.send`, `fx.after(ms, msg)`, `fx.focus(id)`: commands to the window.
 - `fx.act(...)`: a request to the application, listed in `Act` (`contract.blood`): open a session, show a panel, notify, copy. `.Tell { msg: .Composer { msg: ... } }` sends another area of the tab one of its messages. Need a new request? Add a variant and its arm in `app.blood`.
@@ -29,7 +29,9 @@ Every area has `State` (all fields with a default), `Msg`, `Job` and:
 
 ## Live events
 
-`event` receives `.Server { topic, workspace, data }` for each event of the area's project, and for those that name none. `topic` is the `type` of `data`, the whole event: `storage.configChanged`, `workspace.filesChanged`… The events of OpenCode itself all have the topic `instance.event`: `cn.client.stream.route_of(data)` gives their native name, their session and whether they are a piece of streamed text, and `event.data` in `data` holds the rest (`cn.client.str_at(data, "event.data.title")`). `sidebar` reads them. Return at once for those that don't concern you. `.Online` and `.Gap` mean events were missed: read again. The link is `.Online` only once events arrive, so nothing read after `.Online` can be out of date unnoticed.
+`event` receives `.Server { topic, workspace, data }` for each event of the area's project, and for those that name none. `topic` is the `type` of `data`, the whole event: `storage.configChanged`, `workspace.filesChanged`… The events of OpenCode itself all have the topic `instance.event`: `cn.client.stream.route_of(data)` gives their native name, their session and whether they are a piece of streamed text, and `event.data` in `data` holds the rest (`cn.client.str_at(data, "event.data.title")`). Return at once for those that don't concern you. `.Online` and `.Gap` mean events were missed: read again. The link is `.Online` only once events arrive, so nothing read after `.Online` can be out of date unnoticed.
+
+`.Shown { area }` says that the right panel now shows `area`: read there what nobody looked at until now.
 
 A conversation that must check what it reads against the events keeps a listener of its own: give its `work` the `live` that `run` receives in `areas.blood`, as `link` does.
 
@@ -56,6 +58,8 @@ A conversation that must check what it reads against the events keeps a listener
 - Shortcuts: `v.key(...)` in `draw`. On Windows and Linux Ctrl is `cmd`. A popup silences those beneath it.
 
 ## Windows
+
+`panels.blood` decides which side panels stand beside the conversation, and which one lies over it in a narrow window. `v.width()` is the window's width: an area that changes with its own room measures it in `arrange`.
 
 `App.wins` lists them; a tab belongs to one through `Project.win`. An area never needs to know which one it is in.
 

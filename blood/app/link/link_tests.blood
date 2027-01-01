@@ -15,7 +15,7 @@ test "losing the server keeps the tabs, and coming back reads the sessions again
     assert r.app.work.len() == 1 && r.app.work[0].long == .Some("events")
     r.app.work.clear()
     r.tell(0, .Link { msg: .Stream { up: true } })
-    assert r.app.work.any({ w => w.job is .Sidebar { .. } }) && r.tab().project.backend is .Some(b) && b.conn == 2 && b.workspace == "ws1"
+    assert r.app.work.any({ w => w.job is .State { .. } }) && r.tab().project.backend is .Some(b) && b.conn == 2 && b.workspace == "ws1"
 }
 
 test "a refused password waits for one, and an attempt a sign-in overtook changes nothing" {

@@ -10,8 +10,8 @@ pub struct Win {
     pub id: u64
     /// The tab on screen, or 0 for the launcher.
     pub tab: u64 = 0
-    pub left: bool = true
-    pub right: bool = true
+    pub panels: Panels = Panels {}
+    /// What the right panel shows.
     pub panel: Area = .Status
     /// The Settings window: it shows that area alone.
     pub settings: bool = false
@@ -59,8 +59,14 @@ pub enum Msg {
     PaletteRun { win: u64, at: u64 }
     /// Opens a popup of the shell itself.
     ShellPopup { win: u64, name: str, at: ui.Id }
-    ToggleLeft { win: u64 }
-    ToggleRight { win: u64 }
+    /// A line of the menu that stands for the title bar's buttons.
+    Bar { win: u64, area: Area }
+    TogglePanel { win: u64, side: Side }
+    /// The line of a panel is dragged.
+    Split { win: u64, side: Side, e: cn.theme.SplitEvent }
+    ResetPanel { win: u64, side: Side }
+    /// The window grew and shows its right panel again.
+    PanelsMoved { win: u64 }
     Panel { win: u64, area: Area }
     ClosePopup { win: u64 }
     NewWindow
@@ -154,11 +160,21 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ShellPopup { win, name, at } => if a.win_at(win) is .Some(w) { a.wins[w].popups.push(Popup { tab: 0, area: .Shell, name, place: .At { id: at } }) }
-        .ToggleLeft { win } => if a.win_at(win) is .Some(w) { a.wins[w].left = !a.wins[w].left }
-        .ToggleRight { win } => if a.win_at(win) is .Some(w) { a.wins[w].right = !a.wins[w].right }
+        .Bar { win, area } => if a.win_at(win) is .Some(w) {
+            close_popup(mut a, w, mut cmds)
+            cmds.send(match area {
+                .Notifications => .In { tab: 0, msg: .Notifications { msg: .Open } }
+                .Direct => .In { tab: 0, msg: .Direct { msg: .Toggle } }
+                _ => .TogglePreferences { win }
+            })
+        }
+        .TogglePanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.toggle(side); shown(mut a, w, mut cmds) }
+        .PanelsMoved { win } => if a.win_at(win) is .Some(w) { shown(mut a, w, mut cmds) }
+        .Split { win, side, e } => if a.win_at(win) is .Some(w) { a.wins[w].panels.drag(side, e) }
+        .ResetPanel { win, side } => if a.win_at(win) is .Some(w) { a.wins[w].panels.reset(side) }
         .Panel { win, area } => if a.win_at(win) is .Some(w) {
             a.wins[w].panel = area
-            a.wins[w].right = true
+            a.wins[w].panels.show(.Right)
             shown(mut a, w, mut cmds)
         }
         .Focus { id } => cmds.focus(id)
@@ -205,7 +221,7 @@ priv fn drop_preview(mut a: App, w: u64) { a.wins[w].popups.retain { p => !(p.pl
 
 /// Tells the tab on screen which panel it shows.
 priv fn shown(mut a: App, w: u64, mut cmds: ui.Cmds<Msg>) {
-    if !a.wins[w].right { return }
+    if !a.wins[w].panels.is_shown(.Right) { return }
     if a.tab_at(a.wins[w].tab) is .Some(i) { tell_one(mut a, i, .Shown { area: a.wins[w].panel }, mut cmds) }
 }
 
@@ -246,6 +262,12 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
         a.tabs[i].agent.typing = typing
         moved = true
     }
+    let all = scene.rect_of(ui.key("window")) ?? return moved
+    if a.wins[w].panels.resize(all.w) { moved = true }
+    if a.tab_at(a.wins[w].tab) is .Some(i) {
+        let list = (if a.wins[w].panels.over == .Some(.Left) { ui.key("window").child("over") } else { ui.key("window").child("frame").child("body") }).child("left").child("sidebar").child("rows")
+        if a.tabs[i].sidebar.scrolled(a.cx, scene.scroll_of(list), all.h) { moved = true }
+    }
     moved
 }
 
@@ -254,17 +276,17 @@ pub fn App.anchor(mut a: App, win: u64, scene: ui.Scene<Msg>) -> bool {
 pub fn App.arrange(mut a: App, win: u64, scene: ui.Scene<Msg>, host: u64) -> Vec<Msg> needs { ui.WindowHost } {
     let out: Vec<Msg> = []
     let .Some(w) = a.win_at(win) else { return out }
+    if std.mem.replace(mut a.wins[w].panels.back, false) { out.push(.PanelsMoved { win }) }
     let .Some(i) = a.tab_at(a.wins[w].tab) else { return out }
     let tab = a.tabs[i].project.tab
-    let centre = ui.key("window").child("frame").child("body").child("centre")
     if arrange_rail(mut a.tabs[i], a.cx) is .Some(m) { out.push(.In { tab, msg: .Timeline { msg: m } }) }
-    if scene.rect_of(centre.child("chat")) is .Some(room) {
+    if scene.rect_of(centre_id().child("chat")) is .Some(room) {
         if arrange_tab(mut a.tabs[i], a.cx, host, room, { id => scene.rect_of(id) }) is .Some(m) { out.push(.In { tab, msg: .Chat { msg: m } }) }
     }
-    if scene.rect_of(centre.child("prompt")) is .Some(room) {
+    if scene.rect_of(centre_id().child("prompt")) is .Some(room) {
         if cn.app.composer.arrange(mut a.tabs[i].composer, host, room) { out.push(.In { tab, msg: .Composer { msg: .Nothing } }) }
     }
-    if scene.rect_of(centre.child("reader").child("git").child("reader").child("body")) is .Some(room) {
+    if scene.rect_of(centre_id().child("reader").child("git").child("reader").child("body")) is .Some(room) {
         if cn.app.git.arrange(mut a.tabs[i].git, a.cx, host, room) is .Some(m) { out.push(.In { tab, msg: .Git { msg: m } }) }
     }
     out
@@ -327,6 +349,7 @@ priv fn tell_one(mut a: App, i: u64, event: Event, mut cmds: ui.Cmds<Msg>) {
     let out = Fx.new<Msg, Work>()
     let tab = a.tabs[i].project.tab
     tell_tab(mut a.tabs[i], a.cx, event, mut out)
+    a.tabs[i].sidebar.follow(a.tabs[i].project)
     settle(mut a, tab, .Shell, move out, mut cmds)
 }
 
@@ -341,6 +364,7 @@ priv fn route(mut a: App, tab: u64, move msg: AreaMsg, mut cmds: ui.Cmds<Msg>) {
         let .Some(i) = a.tab_at(tab) else { return }
         if area == .Status { a.cx.held = a.held_in(a.tabs[i].project.workspace) }
         update_tab(mut a.tabs[i], a.cx, move msg, mut out)
+        a.tabs[i].sidebar.follow(a.tabs[i].project)
         if area == .Status { a.tabs[i].project.deleting = a.tabs[i].status.sessions.hidden() }
     }
     settle(mut a, tab, area, move out, mut cmds)
@@ -407,6 +431,8 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .OpenSession { tab: target, session } => {
             let .Some(i) = a.tab_at(target) else { return }
+            // The list covers the conversation chosen in it.
+            if a.win_at(a.tabs[i].project.win) is .Some(k) { a.wins[k].panels.over = .None }
             if a.tabs[i].project.session == session { return }
             // A session whose deletion is on its way can't be opened.
             if session is .Some(id) && (a.tabs[i].status.cleanup.deleting(id) || a.tabs[i].status.sessions.deleting(id)) { return }
@@ -415,7 +441,7 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         }
         .ShowPanel { area: panel } => {
             a.wins[w].panel = panel
-            a.wins[w].right = true
+            a.wins[w].panels.show(.Right)
             shown(mut a, w, mut cmds)
         }
         .Tell { msg } => cmds.send(.In { tab, msg })
