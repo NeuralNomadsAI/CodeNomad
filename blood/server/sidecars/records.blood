@@ -414,7 +414,8 @@ pub fn listening(port: i64) -> bool needs { std.sys.Net } {
     if port < 0 || port > 65535 { return false }
     let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port.to_u64().to_u16())
     try {
-        let fd: std.os.Fd = std.sys.Net.connect(addr, .None)?
+        // Windows retries a refused connection for two seconds.
+        let fd: std.os.Fd = std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 0, nsec: 500_000_000 }))?
         std.sys.Net.close(move fd) ?? ()
         true
     } catch {
