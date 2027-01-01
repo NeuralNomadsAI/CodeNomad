@@ -97,7 +97,7 @@ $env:OPENCODE_DISABLE_PROJECT_CONFIG = '1'; $env:OPENCODE_CONFIG_PROJECT_DISABLE
 # The only provider is try-model.mjs, on this machine: no real model can be called.
 $model = Start-Quiet $node "`"$PSScriptRoot\try-model.mjs`"", "`"$Root\model.port`"" 'model'
 $modelPort = Wait-For 'the trial model' { if ($model.HasExited) { throw (Get-Content "$Root\model.err" -Raw) }; Get-Content "$Root\model.port" -Raw -ErrorAction SilentlyContinue }
-$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"permissions":[{"action":"shell","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"}],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{}}}}}'
+$env:OPENCODE_CONFIG_CONTENT = '{"update":"disable","model":"trial/trial","enabled_providers":["trial"],"disabled_providers":["opencode"],"permissions":[{"action":"shell","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"}],"providers":{"trial":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"http://127.0.0.1:' + $modelPort.Trim() + '/v1","apiKey":"none"},"models":{"trial":{},"trial2":{}}}}}'
 # Disabling it refuses direct pairing too; no tunnel opens without `--remote-control`.
 if (!$Pair) { $env:CODENOMAD_REMOTE_CONTROL = 'disabled' }
 # A debug build of the server runs Missions only when asked; everything it writes for them stays in this profile.
