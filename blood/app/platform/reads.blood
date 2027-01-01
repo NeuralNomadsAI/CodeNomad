@@ -1,0 +1,27 @@
+/// Which queued read a free worker takes: what is on screen goes first.
+namespace cn.app.platform
+
+/// Reads for the screen taken in a row before one that waits behind them.
+const MAX_VISIBLE_STREAK: u64 = 4
+
+/// The place, among `len` queued reads, of the one to take: the first that is `shown`, but after
+/// four in a row the first that is not, so that none waits for ever.
+pub fn next_read(len: u64, shown: |u64| -> bool, mut streak: u64) -> u64 {
+    let visible: Option<u64> = .None
+    let hidden: Option<u64> = .None
+    for i in 0..len {
+        if shown(i) {
+            if visible is .None { visible = .Some(i) }
+        } else if hidden is .None { hidden = .Some(i) }
+    }
+    if visible is .Some(v) && hidden is .Some(h) {
+        if streak < MAX_VISIBLE_STREAK {
+            streak += 1
+            return v
+        }
+        streak = 0
+        return h
+    }
+    streak = 0
+    visible ?? 0
+}

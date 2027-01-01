@@ -12,8 +12,21 @@ const PER_FRAME: u64 = 256
 /// A job that lasts, and the way to end it.
 priv linear struct Long { id: u64, area: Area, work: Work, stop: std.tasks.CancelSource }
 
+/// The reads no worker has taken yet, and the tabs on screen.
+priv struct Queue { works: Vec<Work>, shown: Vec<u64>, streak: u64 }
+
+priv fn Queue.take(mut q: Queue) -> Option<Work> {
+    if q.works.is_empty() { return .None }
+    let shown: Vec<bool> = []
+    for w in q.works { shown.push(q.shown.contains(w.tab)) }
+    let at = cn.app.platform.next_read(shown.len(), { i => shown[i] }, mut q.streak)
+    match move (try q.works.remove(at)) { .Ok(w) => .Some(w), .Err(_) => .None }
+}
+
 pub struct Bus {
-    jobs: std.sync.Channel<Work>
+    queued: std.sync.Mutex<Queue>
+    /// One for each queued read.
+    jobs: std.sync.Channel<u64>
     /// Those one thread does one after the other: see `AreaJob.in_order`.
     ordered: std.sync.Channel<Work>
     longs: std.sync.Mutex<Vec<Long>>
@@ -29,7 +42,8 @@ pub struct Bus {
 
 pub fn Bus.new() -> Bus {
     Bus {
-        jobs: std.sync.Channel.unbounded<Work>(), ordered: std.sync.Channel.unbounded<Work>(), longs: std.sync.Mutex.new(Vec.new_linear<Long>())
+        queued: std.sync.Mutex.new(Queue { works: [], shown: [], streak: 0 })
+        jobs: std.sync.Channel.unbounded<u64>(), ordered: std.sync.Channel.unbounded<Work>(), longs: std.sync.Mutex.new(Vec.new_linear<Long>())
         starts: std.sync.Channel.unbounded<u64>(), back: std.sync.Channel.unbounded<Msg>()
         live: cn.client.stream.Live.new(), host: std.sync.Atomic.new<u64>(0), sound: cn.app.speech.Switch.shared()
     }
@@ -47,8 +61,9 @@ pub fn Bus.close(b: Bus) {
 pub fn Bus.close_ordered(b: Bus) { b.ordered.close() }
 
 pub fn Bus.release(move b: Bus) {
-    let Bus { jobs, ordered, longs, starts, back, live, sound, .. } = move b
+    let Bus { queued, jobs, ordered, longs, starts, back, live, sound, .. } = move b
     cn.app.speech.drop_switch(move sound)
+    let _ = std.sync.Mutex.into_inner(move queued)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move ordered)
     std.sync.Mutex.into_inner(move longs).drain_with { move l => Long.end(move l) }
@@ -68,12 +83,20 @@ pub fn Bus.closed(b: Bus) -> bool { b.jobs.is_closed() }
 
 /// One worker.
 pub fn Bus.serve(b: Bus) needs { Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
-    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.jobs) }
+    provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_reads() }
 }
 
 /// The one that writes to the profile's folder.
 pub fn Bus.serve_ordered(b: Bus) needs { Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, std.sys.Process, std.tasks.Tasks } {
     provide { cn.app.settings.speech.Audio.Host(b.sound.share()), cn.app.speech.Mic.Host(b.sound.share()), cn.app.speech.Calls.Host(b.sound.share()) } { b.take_jobs(b.ordered) }
+}
+
+priv fn Bus.take_reads(b: Bus) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    while true {
+        let _ = b.jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        let next: Option<Work> = b.queued.with { mut q => q.take() }
+        if next is .Some(w) { run(move w, b.live) { move m => b.say(move m) } }
+    }
 }
 
 priv fn Bus.take_jobs(b: Bus, from: std.sync.Channel<Work>) needs { cn.app.settings.speech.Audio, cn.app.speech.Mic, cn.app.speech.Calls, Bell, cn.client.Api, http.Client, cn.tls.Native, cn.client.Pins, cn.host.collate.CollateSys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
@@ -128,6 +151,9 @@ pub fn Bus.exchange(b: Bus, mut a: App, take: |mut App, move Msg| -> ()) -> bool
     for t in a.tabs { open.push(t.project.tab) }
     let left: Vec<Left> = std.mem.replace(mut a.left, [])
     let work: Vec<Work> = std.mem.replace(mut a.work, [])
+    let shown: Vec<u64> = [0]
+    for w in a.wins { shown.push(w.tab) }
+    b.queued.with { mut q => q.shown = shown.clone() }
     b.hand_out(left, open, work)
     for _ in 0..PER_FRAME {
         let .Ok(m) = b.back.try_recv() else { return false }
@@ -146,7 +172,12 @@ priv fn Bus.hand_out(b: Bus, left: Vec<Left>, open: Vec<u64>, work: Vec<Work>) {
         end(mut all) { x => !open.contains(x.work.tab) }
         for w in work {
             if w.long is .None {
-                let _ = if w.job.in_order() { b.ordered.try_send(w.clone()) } else { b.jobs.try_send(w.clone()) }
+                if w.job.in_order() {
+                    let _ = b.ordered.try_send(w.clone())
+                } else {
+                    b.queued.with { mut q => q.works.push(w.clone()) }
+                    let _ = b.jobs.try_send(0)
+                }
                 continue
             }
             let area = w.job.area()
