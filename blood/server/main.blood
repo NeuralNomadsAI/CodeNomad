@@ -1,7 +1,10 @@
 /// `serve`: start-up and the end of the process.
 namespace cn.server
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals } { provide { Machine } { command_line() } }
+
+/// What the arguments of this program ask of the server, for the program that holds the window too.
+pub fn command_line() -> u8 needs { Machine, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let args: Vec<str> = []
     let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
@@ -9,7 +12,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
     for v in std.sys.Env.vars() { vars.insert(v.0.clone(), v.1.clone()) }
     let home = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
     if args.len() > 0 && args[0] == "opencode" {
-        let (code, line) = provide { Machine } { opencode.command(args[1..args.len()], opencode.Host.read("")) }
+        let (code, line) = opencode.command(args[1..args.len()], opencode.Host.read(""))
         say(line)
         return code
     }
@@ -34,14 +37,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
     let temp = cn.updater.temp_root()
     let cwd = std.sys.Fs.resolve(".") ?? ""
     match command {
-        .Serve { asked } => provide { Machine } { start(asked, hostname, vars.get_cloned("CODENOMAD_ALLOWED_ORIGINS") ?? "", releases, host.begin(args, vars, cwd, temp)) },
+        .Serve { asked } => start(asked, hostname, vars.get_cloned("CODENOMAD_ALLOWED_ORIGINS") ?? "", releases, host.begin(args, vars, cwd, temp)),
         .Pair { config, what } => {
             let shown = std.sys.Stdio.is_tty(1)
-            let done: Result<str, pair.Said> = provide { Machine } { try pair.command(config, host.config_file(settings.RUST_CONFIG, home, cwd), what, shown) }
+            let done: Result<str, pair.Said> = try pair.command(config, host.config_file(settings.RUST_CONFIG, home, cwd), what, shown)
             match done { .Ok(text) => { say(text); 0 }, .Err(e) => { std.sys.Stdio.eprintln("error: ${e.text}"); 1 } }
         },
         .Print { text } => { say(text); 0 },
-        .RemoveLoginEntry { folder } => provide { Machine } { if cn.server.opencode.login.remove_folder_entry(folder, home, releases.env) { 0 } else { 1 } },
+        .RemoveLoginEntry { folder } => if cn.server.opencode.login.remove_folder_entry(folder, home, releases.env) { 0 } else { 1 },
         _ => { std.sys.Stdio.eprintln("error: this command is not ported yet"); 1 },
     }
 }
@@ -57,6 +60,8 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
     fs_util.private_directory(asked.data) catch { e => fail host.usage("$e") }
     let lock: Option<cn.server.fs_util.FileLock> = if asked.desktop_daemon { .Some(host.lock_profile(asked.data)?) } else { .None }
     defer if move lock is .Some(l) { l.release() }
+    let companion = asked.companion || asked.desktop_daemon && host.another_serves(asked.usual, asked.data)
+    if companion { host.quiet_companion(asked.config) }
     let config = settings.Settings.open(settings.Location.resolve(asked.config, "", "")) catch { _ => fail host.usage("The settings could not be opened") }
     let saved = asked.saved_listener(config)
     let wanted = saved.clone()
@@ -78,7 +83,7 @@ fn serve_until_stopped(asked: host.Asked, hostname: str, origins: str, releases:
         web: web.Source.open(asked.ui_dir, std.sys.Process.self_path() ?? ""),
         releases_api: releases.releases_api.clone(), repository: releases.repository.clone(),
         curl: releases.curl.clone(), scratch: releases.scratch.clone(),
-        config: asked.config.clone(), opencode: asked.opencode.clone(), opencode_on_boot: asked.boot_opencode, companion: asked.companion, temp: releases.temp.clone(), home: releases.home.clone(), env: releases.env.clone(),
+        config: asked.config.clone(), opencode: asked.opencode.clone(), opencode_on_boot: asked.boot_opencode, companion, temp: releases.temp.clone(), home: releases.home.clone(), env: releases.env.clone(),
         tunnel_root: releases.tunnel_root.clone(), remote_control_api: releases.remote_control_api.clone(),
         start: begun.clone(), native_parent: asked.native_parent, background: asked.desktop_daemon, system: host.os_name(),
         remote: if remote is .Some(h) { h.about.clone() } else { host.Remote {} },
@@ -123,7 +128,7 @@ fn serve_app(app: App, asked: host.Asked, listener: std.os.Fd, remote: Option<ho
         // Their reads cannot be interrupted: the process ends without them.
         let input = fork { read_commands(app, asked.native_parent) }
         let signals = fork { host.obey_signals(app) }
-        let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app) } }
+        let requests = fork { if asked.desktop_daemon { host.obey_stop_request(app, asked.usual) } }
         let tunnel = fork { if asked.remote_control { cn.server.remote_control.start_at_launch(app, asked.config, asked.usual) } }
         run_with(app, listener, remote)
         requests.join_ok()

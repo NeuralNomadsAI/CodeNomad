@@ -2,8 +2,20 @@
 /// own, else on the one this device is paired with.
 namespace cn.app.main
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys, cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys, cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.process_exit.ExitSys, cn.host.files.FilesSys, cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing } { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live, cn.webview.Host, cn.webview.Places, cn.panels.QuickJs } {
+pub fn main() -> u8 { provide { std.sys.Host } { provide { Desk } { open() } } }
+
+/// What the window asks of the system.
+pub layer Desk = {
+    std.tasks.PoolTasks, cn.tls.Native, ui.WindowHost, cn.app.Bell, cn.host.ProcessSys, cn.host.audio.AudioSys,
+    cn.host.system_voice.VoiceSys, cn.host.notifications.ToastSys, cn.host.window.WindowSys, cn.host.desktop.DesktopSys,
+    cn.host.second_launch.LaunchSys, cn.host.look.LookSys, cn.host.process_exit.ExitSys, cn.host.files.FilesSys,
+    cn.host.date.DateSys, cn.host.collate.CollateSys, cn.app.platform.desktop.Windowing,
+    cn.webview.Host, cn.webview.Places, cn.panels.QuickJs
+}
+
+/// The application, for the program that holds its server too.
+pub fn open() -> u8 needs { Desk, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    { provide { cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, http.Client.Reactor(cn.client.REACH), cn.client.Api.Live } {
         // Workers may only read the environment's immutable snapshot.
         provide { std.sys.Env.Snapshot } { provide { cn.webview.Native.Live } { provide { cn.webview.WebView.Live } {
             // The snapshot is taken at its first read: before the next line, which changes the environment.

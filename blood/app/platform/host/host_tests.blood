@@ -43,8 +43,9 @@ test "the server gets the user's environment without the desktop's own switches"
     assert kept == [("PATH", "p")]
     let c = config("/data")
     c.environment = kept
+    c.window_lock = "/data/w"
     let env = c.command().env ?? []
-    assert env.contains("CODENOMAD_PROFILE=stable") && env.contains("PATH=p")
+    assert env.contains("CODENOMAD_PROFILE=stable") && env.contains("CODENOMAD_WINDOW_LOCK=/data/w") && env.contains("PATH=p")
 }
 
 test "a running server is joined with its token, and a wrong identity is not" {

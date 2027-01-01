@@ -63,13 +63,57 @@ test "one server per data folder, found through its record until it stops" {
         // A request meant for an earlier start changes nothing.
         std.sys.Fs.write_atomic(std.path.join(data, STOP_FILE), "start-0")?
         scope {
-            let watch = fork { obey_stop_request(app) }
+            let watch = fork { obey_stop_request(app, "") }
             std.sys.Clock.sleep(std.time.millis(700))
             assert !app.stops()
             std.sys.Fs.write_atomic(std.path.join(data, STOP_FILE), "start-1") ?? ()
             watch.join_ok()
         }
         assert app.stops() && !std.sys.Fs.exists(std.path.join(data, STOP_FILE))?
+    }
+}
+
+test "the application's server ends with its last window, and becomes a companion when another CodeNomad serves" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let (data, other) = (std.path.join(dir.path(), "blood"), std.path.join(dir.path(), "rust"))
+        std.sys.Fs.make_dir_all(data)?
+        std.sys.Fs.make_dir_all(other)?
+        let usual = std.path.join(other, "config.yaml")
+        assert !another_serves(usual, data)
+        let record = std.path.join(other, RUNTIME_FILE)
+        std.sys.Fs.write_atomic(record, "{\"pid\":${std.sys.Process.pid()}}")?
+        assert another_serves(usual, data) && !another_serves(usual, other)
+        std.sys.Fs.write_atomic(record, "{\"pid\":0}")?
+        assert !another_serves(usual, data)
+
+        let config = std.path.join(data, "config.yaml")
+        quiet_companion(config)
+        assert std.sys.Fs.read_text(config)?.contains("osNotificationsEnabled: false")
+        std.sys.Fs.write_atomic(config, "mine")?
+        quiet_companion(config)
+        assert std.sys.Fs.read_text(config)? == "mine"
+
+        let held = std.path.join(data, "window.lock")
+        let app = cn.server.App.new(.{ data: data.clone(), start_id: "start", auth: .{ skip: true }, env: [("CODENOMAD_WINDOW_LOCK", held.clone())] })
+        defer app.close()
+        let window = cn.server.fs_util.try_lock_file(held)?
+        assert has_window(held)
+        scope {
+            let watch = fork { obey_stop_request(app, usual) }
+            std.sys.Clock.sleep(std.time.millis(2600))
+            assert !app.stops()
+            if move window is .Some(l) { l.release() }
+            watch.join_ok()
+        }
+        assert app.stops() && !app.restarts()
+
+        // Its window closed while it was starting.
+        let late = cn.server.App.new(.{ data, start_id: "late", auth: .{ skip: true }, env: [("CODENOMAD_WINDOW_LOCK", held)] })
+        defer late.close()
+        obey_stop_request(late, usual)
+        assert late.stops()
     }
 }
 

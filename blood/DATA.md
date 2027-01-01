@@ -19,8 +19,9 @@ one reads it again, both run together, and the Blood one is killed while it writ
 
 ## Beside another CodeNomad on the same OpenCode
 
-Two servers with folders of their own still share OpenCode, and some work there is for one only. `serve --companion` (or `CLI_COMPANION=1`) leaves it
-to the other server; without the option nothing changes. `tools/beside.ps1` opens the application that way, `tools/companion.ps1` proves it.
+Two servers with folders of their own still share OpenCode, and some work there is for one only. A companion leaves it to the other server. The
+application's own server becomes one by itself while `~/.config/codenomad/runtime.json` names a running server, even one that starts later; it stays one
+until its next start. `serve --companion` (or `CLI_COMPANION=1`) asks for it. `tools/companion.ps1` proves it.
 
 | Left to the other server | What two would do |
 | --- | --- |

@@ -1,6 +1,12 @@
 /// A restart: the server starts itself again as it was started, unless the Windows login launcher does so on exit code 75.
 namespace cn.server.host
 
+/// Tells the window of this program, before it reads its environment, that its server is this same program.
+pub fn is_its_own_server() needs { StartNative, std.sys.Env, std.sys.Process } {
+    if !(std.sys.Env.var("CODENOMAD_BLOOD_SERVER") ?? "").is_empty() { return }
+    let _ = StartNative.set_env("CODENOMAD_BLOOD_SERVER", std.sys.Process.self_path() ?? "")
+}
+
 pub shareable extern service StartNative {
     fn set_env(name: [u8], value: [u8]) -> i32 = "cn_set_env"
     fn saved_path(machine: i32, mut out: [u8]) -> i64 = "cn_saved_path"

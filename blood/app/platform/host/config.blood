@@ -34,6 +34,8 @@ pub struct LaunchConfig {
     pub config_file: str
     pub profile: str
     pub config_identity: str
+    /// What a window of this profile holds while it is open.
+    pub window_lock: str = ""
     /// The whole environment the server starts with.
     pub environment: Vec<(str, str)> = []
     pub startup_timeout_ms: u64 = 60_000
@@ -71,6 +73,7 @@ pub fn LaunchConfig.desktop(executable: str, p: cn.app.platform.data_profiles.Pr
         config_file: p.config_file.clone()
         profile: p.key.clone()
         config_identity: p.config_identity.clone()
+        window_lock: p.window_lock_file()
         environment: desktop_environment(inherited)
     }
 }
@@ -91,6 +94,8 @@ pub fn LaunchConfig.command(c: LaunchConfig) -> std.sys.Command {
     std.sys.in_dir(mut cmd, c.working_directory)
     let env = ["$k=$v" for (k, v) in c.environment if !set_here(k)]
     env.push("CLI_CONFIG=${c.config_file}")
+    // The server ends once no window holds it.
+    if !c.window_lock.is_empty() { env.push("CODENOMAD_WINDOW_LOCK=${c.window_lock}") }
     env.push("CODENOMAD_PROFILE=${c.profile}")
     env.push("CODENOMAD_UPDATE_CHANNEL=${c.profile}")
     env.push("CODENOMAD_PROFILE_CONFIG_IDENTITY=${c.config_identity}")
@@ -101,7 +106,7 @@ pub fn LaunchConfig.command(c: LaunchConfig) -> std.sys.Command {
 fn set_here(key: str) -> bool {
     let upper = std.text.ascii_upper_str(key)
     upper == "CLI_CONFIG" || upper == "CODENOMAD_PROFILE" || upper == "CODENOMAD_UPDATE_CHANNEL"
-        || upper == "CODENOMAD_PROFILE_CONFIG_IDENTITY" || upper == "CODENOMAD_NATIVE_PARENT"
+        || upper == "CODENOMAD_PROFILE_CONFIG_IDENTITY" || upper == "CODENOMAD_NATIVE_PARENT" || upper == "CODENOMAD_WINDOW_LOCK"
 }
 
 /// A file that is not a link.

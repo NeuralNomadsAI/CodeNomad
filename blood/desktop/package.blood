@@ -1,0 +1,14 @@
+/// CodeNomad for the desktop, in one program: the window, and its server when it starts itself again with `serve`.
+Package {
+    name: "cn.desktop"
+    version: "0.0.0-blood"
+    entry: "cn.desktop.main"
+    windows: Windows { icon: "icon.ico", product: "CodeNomad", description: "CodeNomad", company: "neuralnomads" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // No console window, for the server either.
+    ffi: Ffi { symbols: [], windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    deps: [
+        Dep { name: "cn.app", source: .Path { path: "../app" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "cn.server", source: .Path { path: "../server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+    ]
+}

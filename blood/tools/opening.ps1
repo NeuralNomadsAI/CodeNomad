@@ -54,9 +54,9 @@ try {
             while (!($p = Get-Process $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app -and $_.StartTime -ge $from } | Select-Object -First 1)) { if ($start.State -eq 'Failed') { Receive-Job $start }; Start-Sleep -Milliseconds 2 }
             $at = [Meter]::Attach($p.Id, 20000); $rest = [Meter]::Settle('', 600, 8000)[2]
             if ($n) { $seen[$app] += , $at; $last[$app] += , [Math]::Max($rest, $at) } elseif ($Pictures) { [Meter]::Shot("$Pictures\$name.png") }
-            # Closed as the user does.
+            # Closed as the user does. A server of its own follows within seconds.
             [Meter]::Send('close'); if (!$p.WaitForExit(5000)) { Stop-Process -Id $p.Id -Force }
-            for ($i = 0; $i -lt 50 -and (Ours); $i++) { Start-Sleep -Milliseconds 100 }
+            for ($i = 0; $i -lt 200 -and (Ours); $i++) { Start-Sleep -Milliseconds 100 }
             if ($left = Ours) { throw "Still running after $name closed: $($left.Path -join ', ')" }
             if ((Users-Port) -ne $port) { throw "The user's port 9898 changed hands: $port, then $(Users-Port)" }
         }

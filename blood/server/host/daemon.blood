@@ -51,10 +51,45 @@ pub fn withdraw(app: cn.server.App) needs { cn.server.Machine } {
     }
 }
 
-/// Stops when the desktop asks for this very start.
-pub fn obey_stop_request(app: cn.server.App) needs { cn.server.Machine } {
+/// Whether another CodeNomad's server runs for this account, in its usual folder: both then work on the same OpenCode.
+/// Ceiling: a crashed server whose process number was taken over counts as running.
+pub fn another_serves(usual: str, data: str) -> bool needs { cn.server.Machine } {
+    let dir = std.path.parent_in(std.path.host_flavor(), usual) ?? return false
+    if dir == data { return false }
+    let text = std.sys.Fs.read_text(std.path.join(dir, RUNTIME_FILE)) ?? return false
+    let record = std.json.decode<std.json.Value>(text) ?? return false
+    let pid = cn.server.settings.at(record, "pid").as_u64() ?? 0
+    pid != 0 && pid < 0xFFFF_FFFF && cn.server.remote_control.ProcessNative.pid_alive(pid.to_u32()) != 0
+}
+
+/// Two windows would show every notification twice: this one starts without, until the user turns them on.
+pub fn quiet_companion(config: str) needs { cn.server.Machine } {
+    if std.sys.Fs.exists(config) ?? true { return }
+    cn.server.fs_util.write_private(config, "ui:\n  settings:\n    osNotificationsEnabled: false\n") catch { _ => () }
+}
+
+/// Whether a window holds `lock`.
+fn has_window(lock: str) -> bool needs { std.sys.Fs } {
+    let got = try cn.server.fs_util.try_lock_file(lock)
+    let free = match move got { .Ok(l) => move l, .Err(_) => return true }
+    if move free is .Some(l) { l.release(); return false }
+    true
+}
+
+/// Stops when the desktop asks for this very start, or 2 s after the last window of its application closed, even killed.
+/// Starts again as a companion when another CodeNomad's server appears.
+pub fn obey_stop_request(app: cn.server.App, usual: str) needs { cn.server.Machine } {
     let file = std.path.join(app.launch.data, STOP_FILE)
+    let window = if app.launch.env.find({ v => v.0 == "CODENOMAD_WINDOW_LOCK" }) is .Some(v) { v.1.clone() } else { "" }
+    let (without, ticks) = (0u64, 0u64)
     while app.pause(500_000_000) {
+        if !window.is_empty() {
+            // Also one that closed while this server was starting.
+            without = if has_window(window) { 0 } else { without + 1 }
+            if without >= 4 { app.stop(); return }
+        }
+        ticks += 1
+        if ticks % 10 == 0 && !app.launch.companion && another_serves(usual, app.launch.data) { let _ = app.restart(); return }
         let asked: Option<str> = try std.sys.Fs.read_text(file)
         if asked != .Some(app.launch.start_id.clone()) { continue }
         std.sys.Fs.remove(file) ?? ()

@@ -1,0 +1,15 @@
+/// `CodeNomad [ADDRESS]` opens the window; `CodeNomad serve` is the server the window starts.
+namespace cn.desktop
+
+const SERVER_COMMANDS: [str; 3] = ["serve", "pair", "opencode"]
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let first = std.sys.Env.arg(0) ?? ""
+        if first.starts_with("--") || SERVER_COMMANDS.any({ c => c == first }) {
+            return provide { cn.server.Machine } { cn.server.command_line() }
+        }
+        provide { cn.server.host.StartNative } { cn.server.host.is_its_own_server() }
+        provide { cn.app.main.Desk } { cn.app.main.open() }
+    }
+}

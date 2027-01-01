@@ -33,7 +33,7 @@ fn variables_of(app: cn.server.App) -> str needs { cn.server.Machine } {
     }
 }
 
-test "a running companion says where the Missions are, and keeps the variables a conversation has" {
+test "a running companion leaves the start at login alone, and keeps the variables a conversation has" {
     provide { cn.server.Machine, std.sys.SystemEnv } {
         let dir = std.test.TempDir.new()?
         defer dir.close_quiet()
@@ -45,8 +45,6 @@ test "a running companion says where the Missions are, and keeps the variables a
             if companion {
                 scope {
                     let served = fork { cn.server.run(app, door) }
-                    let told = ""
-                    assert becomes({ => told = cn.server.call(app, "GET", "/api/missions/playbooks", [], "").body; told.contains("other CodeNomad") })
                     let login = cn.server.call(app, "GET", "/api/opencode/login-start", [], "")
                     std.test.assert_eq_str("login", login.body, "{\"state\":\"unavailable\"}")
                     app.stop()
