@@ -31,6 +31,8 @@ pub struct State {
     picked: Option<(str, str)> = .None
     /// The model last chosen with each agent, by folder and agent, as `provider/model`.
     liked: Vec<(str, str, str)> = []
+    /// Choices to save again with the next prompt.
+    unliked: Vec<(str, str, (str, str))> = []
     /// Chosen before there is a conversation.
     agent: Option<str> = .None
     model: Option<std.json.Value> = .None
@@ -137,6 +139,9 @@ pub enum Msg {
     Checked { session: str, id: str, found: Check }
     PastRead { folder: str, entries: Vec<str>, liked: Vec<cn.client.prompt_history.AgentModel> = [] }
     Wrote { folder: str, n: u64, ok: bool }
+    NotBackgrounded
+    /// The model chosen with an agent was not saved.
+    NotLiked { folder: str, agent: str, model: (str, str) }
     // From other areas.
     /// A prompt that was taken back. In a field with something in it, `keep` puts it under that; without it,
     /// Up still recalls it.
@@ -267,6 +272,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 if s.ctl.agent() is .Some(agent) {
                     let folder = s.folder(p)
                     s.liked.retain { l => !(l.0 == folder && l.1 == agent) }
+                    s.unliked.retain { u => !(u.0 == folder && u.1 == agent) }
                     s.liked.push((folder.clone(), agent.clone(), "${id.0}/${id.1}"))
                     fx.run(.Like { folder, agent, model: id })
                 }
@@ -378,7 +384,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.slots[i].rev += 1
         }
         .Command { name } => { let _ = s.command(cx, p, name, mut fx) }
+        .NotBackgrounded => fx.act(.Notify { text: cx.theme.tr("promptInput.background.error.message").to_owned() })
+        .NotLiked { folder, agent, model } => s.unliked.push((folder.clone(), agent.clone(), model.clone()))
         .Wrote { folder, n, ok } => {
+            if ok { s.unliked.retain { u => u.0 != folder } }
             s.past.wrote(folder, n, ok)
             if ok { s.write_past(mut fx) }
         }
@@ -459,7 +468,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.keeping = true
             fx.after(5000, .Keep)
         }
-        .Recalled { slots } => s.put_back(slots)
+        .Recalled { slots } => {
+            if slots.any({ x => x.lost }) { fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned() }) }
+            s.put_back(slots)
+        }
         .NotRecalled => {
             s.recall = .Done
             fx.act(.Notify { text: cx.theme.tr("rune.attachments_missing").to_owned() })
@@ -665,7 +677,10 @@ priv fn State.last_with(s: State, folder: str, agent: str) -> Option<str> {
 }
 
 priv fn State.write_past(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
-    if s.past.take() is .Some(x) { fx.run(.Remember { folder: x.0.clone(), texts: x.1.clone() }) }
+    if s.past.take() is .Some(x) {
+        let liked = [(u.1.clone(), u.2.clone()) for u in s.unliked if u.0 == x.0]
+        fx.run(.Remember { folder: x.0.clone(), texts: x.1.clone(), liked })
+    }
 }
 
 priv fn State.choose(mut s: State, cx: cn.app.Cx, p: cn.app.Project, key: str, mut fx: cn.app.Fx<Msg, Job>) {

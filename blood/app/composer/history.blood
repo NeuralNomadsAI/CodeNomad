@@ -130,10 +130,11 @@ pub fn Past.wrote(mut h: Past, folder: str, n: u64, ok: bool) {
 }
 
 /// Adds `texts` to what the server holds now: another window may have written since.
-fn remember(b: cn.client.Backend, texts: [str]) -> bool needs { cn.client.Api } {
+fn remember(b: cn.client.Backend, texts: [str], liked: [(str, (str, str))]) -> bool needs { cn.client.Api } {
     let done: Option<bool> = try {
         let d = cn.client.prompt_history.read(b)?
         for t in texts { let _ = d.prepend(t) }
+        for l in liked { let _ = d.set_agent_model(l.0.clone(), l.1.0.clone(), l.1.1.clone()) }
         cn.client.prompt_history.write(b, d)?
     }
     done is .Some(_)

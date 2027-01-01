@@ -177,7 +177,8 @@ test "a draft comes back whole, and what may have been sent still holds its conv
         assert take_saved(store, "srv", "/other", "t1", ["t1"], [])?.is_empty() && take_saved(store, "another", "/repo", "t1", ["t1"], [])?.is_empty()
         // A lost attachment leaves the rest.
         std.sys.Fs.remove("${dir.path()}/composer-draft-blobs/${cn.app.platform.storage.digest_of([1, 2, 3])}")?
-        assert take_saved(store, "srv", "/repo", "t1", ["t1"], [])?[0].draft.parts.len() == 6
+        let left = take_saved(store, "srv", "/repo", "t1", ["t1"], [])?
+        assert left[0].draft.parts.len() == 6 && left[0].lost && !back[0].lost
     }
 }
 

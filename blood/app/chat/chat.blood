@@ -121,6 +121,7 @@ pub enum Msg {
     Deleted { session: str, key: str, ok: bool }
     Do { id: str, what: Do }
     Ended { session: str, id: str, what: Do, end: End }
+    NotBackgrounded
     /// Agrees to `plan`.
     Clean
     Close
@@ -196,6 +197,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Media { msg } => media(mut s, cx, p, move msg, mut fx)
         .NoWait { session } => fx.run(.NoWait { session })
+        .NotBackgrounded => fx.act(.Notify { text: cx.theme.tr("promptInput.background.error.message").to_owned() })
         .Do { id, what } => act(mut s, t, id, what, mut fx)
         .Voice { found } => s.voice = found
         .Ended { session, id, what, end } => ended(mut s, cx, p, session, id, what, move end, mut fx)

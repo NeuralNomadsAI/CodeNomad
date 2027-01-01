@@ -215,7 +215,7 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
             let found: Option<cn.client.interruption_receipts.ReceiptPage> = try cn.client.interruption_receipts.permission_receipts(b.in_session(session, .None), if message.is_empty() { .None } else { .Some(message.clone()) }, next)
             tell(.Answers { session, message, more: next is .Some(_), found })
         }
-        .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }
+        .Background { session } => if (try cn.app.chat.tools.background(b, session)) is .Err(_) { tell(.NotBackgrounded) }
         // The server announces the outcome; a request that fails leaves the notice to press again.
         .NoWait { session } => cn.client.session_actions.cancel_quota_wait(b, session) catch { _ => () }
         _ => ()

@@ -175,6 +175,7 @@ priv fn decode_draft(v: std.json.Value, store: cn.app.platform.storage.Store) ->
 priv fn decode_slot(file: cn.app.platform.storage.DraftFile, store: cn.app.platform.storage.Store) -> Option<Slot> needs { std.sys.Fs } {
     let .Ok(v) = try std.json.Value.parse_bytes(file.bytes) else { return .None }
     let s = Slot { session: cn.client.value.text(v, "session"), file: file.name.clone(), from_disk: true }
+    s.lost = named(file.bytes).any({ d => store.draft_blob(d) is .None })
     if v.get_view("draft") is .Some(d) { s.draft = decode_draft(d, store) }
     for h in items_of(v, "holds") {
         let spare: Option<Draft> = if h.get_view("draft") is .Some(d) { .Some(decode_draft(d, store)) } else { .None }

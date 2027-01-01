@@ -30,7 +30,7 @@ pub enum Job {
     EndEar { id: u64, keep: bool }
     Call { job: CallJob }
     ReadLines { session: str, directory: str, lines: Lines }
-    Remember { folder: str, texts: Vec<str> }
+    Remember { folder: str, texts: Vec<str>, liked: Vec<(str, (str, str))> = [] }
     Choose { session: str, agent: Option<str>, model: Option<std.json.Value> }
     Stop { session: str }
     Check { session: str, id: str }
@@ -164,15 +164,17 @@ pub fn ask(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { 
         }
         .ReadPast { folder } => if (try cn.client.prompt_history.read(b.in_session("", .Some(folder.clone())))) is .Ok(d) { tell(.PastRead { folder, entries: d.history().to_vec(), liked: d.agent_models() }) }
         .Like { folder, agent, model } => {
-            let at = b.in_session("", .Some(folder))
+            let at = b.in_session("", .Some(folder.clone()))
             if (try cn.client.prompt_history.read(at)) is .Ok(held) {
                 let d = held.clone()
-                if d.set_agent_model(agent, model.0, model.1) { let _ = try cn.client.prompt_history.write(at, d) }
+                if d.set_agent_model(agent.clone(), model.0.clone(), model.1.clone()) && (try cn.client.prompt_history.write(at, d)) is .Err(_) {
+                    tell(.NotLiked { folder, agent, model })
+                }
             }
         }
-        .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }
-        .Remember { folder, texts } => {
-            let ok = remember(b.in_session("", .Some(folder.clone())), texts)
+        .Background { session } => if (try cn.app.chat.tools.background(b, session)) is .Err(_) { tell(.NotBackgrounded) }
+        .Remember { folder, texts, liked } => {
+            let ok = remember(b.in_session("", .Some(folder.clone())), texts, liked)
             tell(.Wrote { folder, n: texts.len(), ok })
         }
         .Check { session, id } => {

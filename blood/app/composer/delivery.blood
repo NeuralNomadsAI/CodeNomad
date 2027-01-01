@@ -59,6 +59,8 @@ pub struct Slot {
     file: str = ""
     /// As the last launch left it.
     from_disk: bool = false
+    /// An attachment it was saved with could not be read back.
+    lost: bool = false
     /// Texts which did not leave and whose place was taken since. The composer finds them another.
     spares: Vec<Draft> = []
 }
