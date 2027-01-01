@@ -25,7 +25,7 @@ pub fn main() -> u8 {
                 if s == .Info { info(mut r) }
                 if s == .OpenCode { opencode(mut r) }
                 if s == .General {
-                    r.tell(0, .Settings { msg: .Page { msg: .Memory { msg: .Read { id: r.app.own.settings.pages.memory.seq, enabled: .Some(true), entries: [cn.client.settings.memory.Entry {
+                    r.tell(0, .Settings { msg: .Page { msg: .Memory { msg: .Read { id: r.app.own.settings.pages.memory.seq, enabled: .Some(true), at: cn.app.settings.memory.At {}, entries: [cn.client.settings.memory.Entry {
                         id: "e1", title: "Preferred shell", kind: .Preference, text: "Runs commands in PowerShell on Windows.",
                         created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
                     }], error: .None } } } })

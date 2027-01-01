@@ -1,48 +1,185 @@
-/// The Memory card of Settings > General: the preference and what the agent remembers about the user.
+/// The Memory card of Settings > General: the preference, and what the agent remembers about the user
+/// and about the project in front, to correct or forget.
+///
+/// A draft and a question carry the entry's revision and the place it was read in: the server refuses a
+/// write over an entry changed meanwhile, and one never lands in another project.
 namespace cn.app.settings.memory
+
+const TEXT_LIMIT: u64 = 2000
+
+const KINDS: [cn.client.settings.memory.Kind; 3] = [.Fact, .Preference, .Reference]
+
+/// Where entries were read, and where a write of theirs goes.
+pub struct At {
+    pub scope: cn.client.settings.memory.Scope = .Global
+    pub workspace: str = ""
+    pub directory: Option<str> = .None
+}
+
+pub struct Draft {
+    pub at: At
+    pub id: str
+    pub revision: str
+    pub title: str
+    pub kind: cn.client.settings.memory.Kind
+    pub text: str
+    original: (str, cn.client.settings.memory.Kind, str)
+    /// A write is out.
+    pub busy: bool = false
+    /// Whether the last one sent saved (true) or forgot.
+    sent: Option<bool> = .None
+    /// A message key.
+    pub error: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Ask { Discard, Reload }
+
+pub struct Forget {
+    pub at: At
+    pub id: str
+    pub revision: str
+    pub title: str
+}
 
 pub struct State {
     pub enabled: Option<bool> = .None
     pub saving: bool = false
+    pub scope: cn.client.settings.memory.Scope = .Global
+    front: Option<(str, Option<str>)> = .None
     pub entries: Vec<cn.client.settings.memory.Entry> = []
+    at: At = At {}
     pub loading: bool = false
     /// A message key.
     pub error: Option<str> = .None
     /// The entry waiting for the user to confirm forgetting it.
-    pub forget: Option<str> = .None
+    pub forget: Option<Forget> = .None
+    pub draft: Option<Draft> = .None
+    /// The draft's question, asked in the page.
+    pub ask: Option<Ask> = .None
     pub seq: u64 = 0
+    editor: cn.richtext.Input = cn.richtext.Input {}
+    fonts: Option<cn.richtext.Fonts> = .None
+    host: u64 = 0
+    typed: Vec<ui.InputEvent> = []
 }
 
 pub enum Msg {
-    Read { id: u64, enabled: Option<bool>, entries: Vec<cn.client.settings.memory.Entry>, error: Option<str> }
+    Read { id: u64, enabled: Option<bool>, at: At, entries: Vec<cn.client.settings.memory.Entry>, error: Option<str> }
     Toggle
     Saved { enabled: Option<bool> }
+    Scope { index: u64 }
+    Edit { id: str }
+    Title { text: str }
+    Kind { index: u64 }
+    Text { text: str }
+    Typing { ev: ui.InputEvent }
+    Save
+    Cancel
+    Reload
+    Answer { accept: bool }
+    /// Settings is closing over an unsaved draft.
+    AskClose
     Forget { id: str }
     Confirm { accept: bool }
-    Forgotten { error: Option<str> }
+    Written { id: str, error: Option<str> }
     Retry
 }
 
 pub enum Job {
-    Read { id: u64 }
+    Read { id: u64, scope: cn.client.settings.memory.Scope, front: Option<(str, Option<str>)> }
     Save { on: bool }
-    Forget { id: str, revision: str }
+    /// `fields` saves; none forgets.
+    Write { at: At, id: str, revision: str, fields: Option<(str, cn.client.settings.memory.Kind, str)> }
+}
+
+priv fn Draft.dirty(d: Draft) -> bool {
+    d.title != d.original.0 || d.kind != d.original.1 || d.text != d.original.2
+}
+
+pub fn State.dirty(s: State) -> bool {
+    if s.draft is .Some(d) { d.dirty() } else { false }
+}
+
+fn letters(text: str) -> u64 {
+    let n = 0u64
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+/// Whether the draft's entry is still the one on the server.
+pub fn State.current(s: State) -> bool {
+    let .Some(d) = s.draft else { return false }
+    for i in 0..s.entries.len() {
+        if s.entries[i].id == d.id { return s.entries[i].revision == d.revision }
+    }
+    // Entries of another place say nothing about it.
+    d.at.scope != s.at.scope || d.at.directory != s.at.directory || d.at.workspace != s.at.workspace
+}
+
+pub fn State.can_save(s: State, connected: bool) -> bool {
+    let .Some(d) = s.draft else { return false }
+    connected && !d.busy && d.dirty() && cn.client.settings.memory.valid_title(d.title) && letters(d.text) <= TEXT_LIMIT && s.current()
 }
 
 priv fn read(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
     s.seq += 1
     s.loading = true
-    fx.run(.Read { id: s.seq })
+    fx.run(.Read { id: s.seq, scope: s.scope, front: s.front.clone() })
 }
 
-pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+priv fn open(mut s: State, id: str) {
+    for i in 0..s.entries.len() {
+        let e: view cn.client.settings.memory.Entry = s.entries[i]
+        if e.id != id { continue }
+        s.draft = .Some(Draft {
+            at: s.at.clone()
+            id: e.id.clone()
+            revision: e.revision.clone()
+            title: e.title.clone()
+            kind: e.kind
+            text: e.text.clone()
+            original: (e.title.clone(), e.kind, e.text.clone())
+        })
+        s.editor.set(e.text)
+    }
+}
+
+/// Changes a field of the draft, while no write is out.
+priv fn amend(mut s: State, change: |mut Draft| -> ()) {
+    let .Some(draft) = std.mem.replace(mut s.draft, .None) else { return }
+    let next = draft
+    if !next.busy { change(mut next) }
+    s.draft = .Some(next)
+}
+
+/// A draft whose write got no answer is done when the list shows what was sent.
+priv fn reconcile(mut s: State) {
+    let .Some(d) = s.draft else { return }
+    let .Some(save) = d.sent else { return }
+    if d.at.scope != s.at.scope || d.at.directory != s.at.directory { return }
+    let found: Option<u64> = .None
+    for i in 0..s.entries.len() {
+        if s.entries[i].id == d.id { found = .Some(i) }
+    }
+    let done = if found is .Some(i) {
+        save && s.entries[i].title == d.title && s.entries[i].kind == d.kind && s.entries[i].text == d.text
+    } else {
+        !save
+    }
+    if done { s.draft = .None }
+}
+
+pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    let connected = cx.link == .Online
     match move msg {
         // An answer to an older read changes nothing.
-        .Read { id, enabled, entries, error } => if id == s.seq {
+        .Read { id, enabled, at, entries, error } => if id == s.seq {
             s.loading = false
             s.enabled = enabled
+            s.at = at
             s.entries = entries
-            if error is .Some(_) { s.error = error }
+            if error is .Some(_) { s.error = error } else { reconcile(mut s) }
         }
         .Toggle => if !s.saving && s.enabled is .Some(on) {
             s.saving = true
@@ -54,23 +191,88 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
             if enabled is .None { s.error = .Some("settings.memory.error.unavailable") }
             read(mut s, mut fx)
         }
+        .Scope { index } => {
+            let scope: cn.client.settings.memory.Scope = if index == 1 { .Project } else { .Global }
+            if s.scope != scope && s.draft is .None {
+                s.scope = scope
+                s.entries = []
+                s.error = .None
+                read(mut s, mut fx)
+            }
+        }
+        .Edit { id } => if s.draft is .None { open(mut s, id) }
+        .Title { text } => amend(mut s, { mut d => d.title = text.clone() })
+        .Kind { index } => if index < 3 { amend(mut s, { mut d => d.kind = KINDS[index] }) }
+        .Text { text } => amend(mut s, { mut d => d.text = text.clone() })
+        .Typing { ev } => s.typed.push(ev)
+        .Save => if s.can_save(connected) {
+            let .Some(draft) = std.mem.replace(mut s.draft, .None) else { return }
+            let next = draft
+            next.busy = true
+            next.sent = .Some(true)
+            next.error = .None
+            fx.run(.Write { at: next.at.clone(), id: next.id.clone(), revision: next.revision.clone(), fields: .Some((next.title.clone(), next.kind, next.text.clone())) })
+            s.draft = .Some(next)
+        }
+        .Cancel => if s.draft is .Some(d) && !d.busy {
+            if d.dirty() { s.ask = .Some(.Discard) } else { s.draft = .None }
+        }
+        .Reload => if s.draft is .Some(d) && !d.busy {
+            if d.dirty() {
+                s.ask = .Some(.Reload)
+            } else {
+                reopen(mut s, mut fx)
+            }
+        }
+        .Answer { accept } => {
+            let asked = std.mem.replace(mut s.ask, .None)
+            if !accept { return }
+            match asked {
+                .Some(.Discard) => s.draft = .None
+                .Some(.Reload) => reopen(mut s, mut fx)
+                .None => ()
+            }
+        }
+        .AskClose => s.ask = .Some(.Discard)
         .Forget { id } => {
-            s.forget = .Some(id)
-            fx.popup("forget", .Dialog)
+            let asked: Option<Forget> = .None
+            for i in 0..s.entries.len() {
+                let e: view cn.client.settings.memory.Entry = s.entries[i]
+                if e.id == id { asked = .Some(Forget { at: s.at.clone(), id: e.id.clone(), revision: e.revision.clone(), title: e.title.clone() }) }
+            }
+            if asked is .Some(_) {
+                s.forget = asked
+                fx.popup("forget", .Dialog)
+            }
         }
         .Confirm { accept } => {
             fx.act(.ClosePopup)
-            let asked = std.mem.take(mut s.forget)
-            if accept && asked is .Some(id) {
-                for i in 0..s.entries.len() {
-                    if s.entries[i].id == id {
-                        s.error = .None
-                        fx.run(.Forget { id: id.clone(), revision: s.entries[i].revision.clone() })
-                    }
+            let asked = std.mem.replace(mut s.forget, .None)
+            if !accept || !connected { return }
+            let .Some(found) = asked else { return }
+            let Forget { at, id, revision, .. } = move found
+            if std.mem.replace(mut s.draft, .None) is .Some(draft) {
+                let next = draft
+                if next.id == id {
+                    next.busy = true
+                    next.sent = .Some(false)
+                }
+                s.draft = .Some(next)
+            }
+            s.error = .None
+            fx.run(.Write { at: move at, id: id.clone(), revision: revision.clone(), fields: .None })
+        }
+        .Written { id, error } => {
+            if std.mem.replace(mut s.draft, .None) is .Some(draft) {
+                let next = draft
+                if next.id != id {
+                    s.draft = .Some(next)
+                } else if error is .Some(key) {
+                    next.busy = false
+                    next.error = .Some(key.clone())
+                    s.draft = .Some(next)
                 }
             }
-        }
-        .Forgotten { error } => {
             s.error = error
             read(mut s, mut fx)
         }
@@ -81,79 +283,72 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
     }
 }
 
-pub fn event(mut s: State, _cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+/// The draft is dropped for the entry as the server has it now.
+priv fn reopen(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    let .Some(d) = std.mem.replace(mut s.draft, .None) else { return }
+    s.error = .None
+    open(mut s, d.id)
+    read(mut s, mut fx)
+}
+
+priv fn front(cx: cn.app.Cx) -> Option<(str, Option<str>)> {
+    if cx.front is .Some(f) { .Some((f.workspace.clone(), f.session.clone())) } else { .None }
+}
+
+pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Online => {
             s.error = .None
             s.saving = false
+            // No answer comes for a write the old connection carried.
+            amend_lost(mut s)
+            s.front = front(cx)
             read(mut s, mut fx)
         }
+        .Session => {
+            let now = front(cx)
+            if now != s.front {
+                s.front = now
+                if s.scope == .Project {
+                    s.entries = []
+                    s.error = .None
+                    read(mut s, mut fx)
+                }
+            }
+        }
+        .Server { topic, .. } => if topic == "memory.changed" { read(mut s, mut fx) }
         _ => ()
     }
 }
 
-priv fn kind_key(kind: cn.client.settings.memory.Kind) -> str { "settings.memory.type.${kind.key()}" }
-
-pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
-    let t: view cn.theme.Theme = cx.theme
-    cn.app.settings.card(mut v, t, "memory", t.tr("settings.memory.title")) { mut v =>
-        cn.app.settings.note(mut v, t, "info", t.tr("settings.memory.info"))
-        cn.app.settings.switch(mut v, t, "enabled", t.tr("settings.memory.title"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
-        if s.error is .Some(key) {
-            cn.app.settings.problem(mut v, t, "error", t.tr(key))
-            cn.app.settings.button(mut v, t, "retry", t.tr("settings.memory.retry"), .Plain, !s.loading, .Retry)
-        }
-        if s.enabled != .Some(true) { return }
-        let count = t.tr("settings.memory.count").to_owned()
-            .replace("{count}", "${s.entries.len()}")
-            .replace("{limit}", "${cn.client.settings.memory.Scope.Global.limit()}")
-        cn.app.settings.heading(mut v, t, "scope", "${t.tr("settings.memory.global")} \u{b7} $count")
-        if s.loading && s.entries.is_empty() {
-            cn.app.settings.note(mut v, t, "loading", t.tr("settings.memory.loading"))
-        } else if s.entries.is_empty() {
-            cn.app.settings.note(mut v, t, "empty", t.tr("settings.memory.empty"))
-        }
-        for i in 0..s.entries.len() {
-            let e: view cn.client.settings.memory.Entry = s.entries[i]
-            v.col("entry-$i", ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
-                v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    cn.app.settings.line(mut v, t, "title", e.title.clone())
-                    cn.app.settings.button(mut v, t, "forget", t.tr("settings.memory.forget"), .Plain, true, .Forget { id: e.id.clone() })
-                }
-                cn.app.settings.note(mut v, t, "kind", t.tr(kind_key(e.kind)))
-                cn.app.settings.note(mut v, t, "text", e.text.clone())
-                if e.flagged { cn.app.settings.problem(mut v, t, "flagged", t.tr("settings.memory.warning")) }
-            }
-        }
-    }
+priv fn amend_lost(mut s: State) {
+    let .Some(draft) = std.mem.replace(mut s.draft, .None) else { return }
+    let next = draft
+    next.busy = false
+    s.draft = .Some(next)
 }
 
-pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
-    let t: view cn.theme.Theme = cx.theme
-    if name != "forget" { return }
-    let .Some(id) = s.forget else { return }
-    let title: str = ""
-    for i in 0..s.entries.len() {
-        if s.entries[i].id == id { title = s.entries[i].title.clone() }
-    }
-    v.col("forget", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        cn.app.settings.line(mut v, t, "question", t.tr("settings.memory.forgetConfirm").to_owned().replace("{title}", title))
-        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-            cn.app.settings.button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, true, .Confirm { accept: false })
-            cn.app.settings.button(mut v, t, "confirm", t.tr("settings.memory.forget"), .Danger, true, .Confirm { accept: true })
-        }
-    }
-}
+priv fn refused(e: cn.client.settings.memory.Refused) -> str { e.label.clone() }
 
 pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
     match move job {
-        .Read { id } => {
+        .Read { id, scope, front } => {
             let enabled: Option<bool> = try cn.client.settings.memory.enabled(b)
             let entries: Vec<cn.client.settings.memory.Entry> = []
+            let at = At { scope }
             let error: Option<str> = if enabled is .None { .Some("settings.memory.error.unavailable") } else { .None }
-            if enabled == .Some(true) {
+            if enabled == .Some(true) && (scope == .Global || front is .Some(_)) {
                 try {
-                    let listing = cn.client.settings.memory.list(b, .Global, .None)?
+                    let context: Option<cn.client.settings.memory.Context> = .None
+                    if scope == .Project && front is .Some(f) {
+                        let directory: Option<str> = .None
+                        if f.1 is .Some(session) {
+                            directory = .Some(cn.client.settings.memory.session_folder(b, f.0, session)?)
+                        }
+                        at = At { scope, workspace: f.0.clone(), directory: directory.clone() }
+                        context = .Some(cn.client.settings.memory.Context { workspace: f.0.clone(), directory })
+                    }
+                    let listing = cn.client.settings.memory.list_at(b, scope, context)?
                     let cn.client.settings.memory.Listing { entries: found, .. } = move listing
                     entries = found
                 } catch {
@@ -161,24 +356,37 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                     _ => error = .Some("settings.memory.error.unavailable")
                 }
             }
-            tell(.Read { id, enabled, entries, error })
+            tell(.Read { id, enabled, at, entries, error })
         }
         .Save { on } => {
             let enabled: Option<bool> = try cn.client.settings.memory.set_enabled(b, on)
             tell(.Saved { enabled })
         }
-        .Forget { id, revision } => {
+        .Write { at, id, revision, fields } => {
             let input = std.json.object()
-            input.push("action", .Str { value: "delete" })
-            input.push("id", .Str { value: id })
+            input.push("action", .Str { value: if fields is .Some(_) { "save" } else { "delete" } })
+            input.push("id", .Str { value: id.clone() })
             input.push("revision", .Str { value: revision })
-            try {
-                let _ = cn.client.settings.memory.operation(b, .Global, .None, input.finish())?
-                tell(.Forgotten { error: .None })
-            } catch {
-                cn.client.settings.memory.Refused { label } => tell(.Forgotten { error: .Some(label.clone()) })
-                _ => tell(.Forgotten { error: .Some("settings.memory.error.unavailable") })
+            if fields is .Some(f) {
+                let content = std.json.object()
+                content.push("title", .Str { value: f.0.clone() })
+                content.push("type", .Str { value: f.1.key() })
+                content.push("text", .Str { value: f.2.clone() })
+                input.push("content", content.finish())
             }
+            let context: Option<cn.client.settings.memory.Context> = if at.scope == .Project {
+                .Some(cn.client.settings.memory.Context { workspace: at.workspace.clone(), directory: at.directory.clone() })
+            } else {
+                .None
+            }
+            let error: Option<str> = try {
+                let _ = cn.client.settings.memory.operation(b, at.scope, context, input.finish())?
+                .None
+            } catch {
+                cn.client.settings.memory.Refused { label } => .Some(label.clone())
+                _ => .Some("settings.memory.error.unavailable")
+            }
+            tell(.Written { id, error })
         }
     }
 }

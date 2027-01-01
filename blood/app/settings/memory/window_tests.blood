@@ -1,10 +1,25 @@
 /// The card inside the Settings window.
 namespace cn.app.settings.memory
 
-test "the card is under General and takes the answer to its own read" {
+test "the card is under General, and typing in the text field changes the draft" {
+    provide { ui.WindowHost } {
     let r = cn.app.testing.Rig.new(1000.0, 800.0)
     r.settings(.General)
     let id = r.app.own.settings.pages.memory.seq
-    r.tell(0, .Settings { msg: .Page { msg: .Memory { msg: .Read { id, enabled: .Some(true), entries: [], error: .None } } } })
-    assert r.app.own.settings.pages.memory.enabled == .Some(true)
+    let e = cn.client.settings.memory.Entry {
+        id: "e1", title: "Editor", kind: .Preference, text: "Uses Helix", created: "2026-01-01T00:00:00Z",
+        updated: "2026-01-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
+    }
+    r.tell(0, .Settings { msg: .Page { msg: .Memory { msg: .Read { id, enabled: .Some(true), at: At {}, entries: [e], error: .None } } } })
+    r.tell(0, .Settings { msg: .Page { msg: .Memory { msg: .Edit { id: "e1" } } } })
+    r.lay()
+    assert r.shows(slot_id())
+    assert r.shows(slot_id().child("text"))
+    r.input(.Focus { id: slot_id().child("text") })
+    r.input(.Commit { text: "!" })
+    r.lay()
+    assert r.app.own.settings.pages.memory.draft is .Some(d) && d.text.contains("!") && d.text.contains("Helix")
+    r.tell(0, .Settings { msg: .Close })
+    assert r.app.own.settings.shown && r.app.own.settings.pages.memory.ask is .Some(_)
+    }
 }

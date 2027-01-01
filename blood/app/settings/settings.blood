@@ -118,7 +118,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.shown = true
             appear(mut s, cx, mut fx)
         }
-        .Close => if s.pages.config_files.dirty() || s.pages.config_files.has_unconfirmed_write() {
+        .Close => if s.pages.memory.dirty() {
+            update(mut s, cx, .Select { section: .General }, mut fx)
+            update_page(mut s, cx, .Memory { msg: .AskClose }, mut fx)
+        } else if s.pages.config_files.dirty() || s.pages.config_files.has_unconfirmed_write() {
             // The draft needs its owner's word first.
             update(mut s, cx, .Select { section: .ConfigFiles }, mut fx)
             update_page(mut s, cx, .ConfigFiles { msg: .AskClose }, mut fx)
@@ -161,7 +164,13 @@ priv fn close(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) {
 
 /// Applies what was typed in a page's editor, which takes the window's text measures.
 pub fn catch_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
-    if !s.shown || s.section != .ConfigFiles { return }
+    if !s.shown { return }
+    if s.section == .General {
+        let f = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>()
+        cn.app.settings.memory.catch_up(mut s.pages.memory, mut f)
+        take(mut fx, move f, .Memory, { move m => .Memory { msg: m } }, { move j => .Memory { job: j } })
+    }
+    if s.section != .ConfigFiles { return }
     let f = cn.app.Fx.new<cn.app.settings.config_files.Msg, cn.app.settings.config_files.Job>()
     cn.app.settings.config_files.catch_up(mut s.pages.config_files, cx, mut f)
     take(mut fx, move f, .ConfigFiles, { move m => .ConfigFiles { msg: m } }, { move j => .ConfigFiles { job: j } })
@@ -169,6 +178,10 @@ pub fn catch_up(mut s: State, cx: cn.app.Cx, mut fx: cn.app.Fx<Msg, Job>) needs 
 
 /// Lays a page's editor out. Says whether to draw again.
 pub fn arrange(mut s: State, host: u64, rect: |ui.Id| -> Option<ui.Rect>) -> bool needs { ui.WindowHost } {
+    if s.section == .General {
+        let room = rect(cn.app.settings.memory.slot_id()) ?? return false
+        return cn.app.settings.memory.arrange(mut s.pages.memory, host, room.w)
+    }
     if s.section != .ConfigFiles { return false }
     let room = rect(cn.app.settings.config_files.slot_id()) ?? return false
     let window = rect(ui.key("window")) ?? return false

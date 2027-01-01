@@ -1,37 +1,94 @@
 namespace cn.app.settings.memory.page_tests
 
-priv fn cx() -> cn.app.Cx { cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online } }
-
-priv fn send(mut s: cn.app.settings.memory.State, move msg: cn.app.settings.memory.Msg) -> Vec<cn.app.settings.memory.Job> {
-    let fx = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>()
-    cn.app.settings.memory.update(mut s, cx(), move msg, mut fx)
-    std.mem.take(mut fx.jobs)
+priv fn cx(workspace: str) -> cn.app.Cx {
+    let front = cn.app.Front { workspace: workspace.clone(), session: .Some("ses_1") }
+    cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En), link: .Online, front: .Some(front) }
 }
 
-priv fn entry() -> cn.client.settings.memory.Entry {
+priv struct Page {
+    s: cn.app.settings.memory.State = cn.app.settings.memory.State {}
+    jobs: Vec<cn.app.settings.memory.Job> = []
+}
+
+priv fn Page.send(mut p: Page, move msg: cn.app.settings.memory.Msg) {
+    let fx = cn.app.Fx.new<cn.app.settings.memory.Msg, cn.app.settings.memory.Job>()
+    cn.app.settings.memory.update(mut p.s, cx("ws1"), move msg, mut fx)
+    p.jobs = std.mem.take(mut fx.jobs)
+}
+
+priv fn entry(text: str, revision: str) -> cn.client.settings.memory.Entry {
     cn.client.settings.memory.Entry {
-        id: "e1", title: "Editor", kind: .Preference, text: "Uses Helix", created: "2026-01-01T00:00:00Z",
-        updated: "2026-01-01T00:00:00Z", revision: "a".repeat(64), flagged: false,
+        id: "e1", title: "Editor", kind: .Preference, text: text.clone(), created: "2026-01-01T00:00:00Z",
+        updated: "2026-01-01T00:00:00Z", revision: revision.repeat(64), flagged: false,
     }
 }
 
-test "an entry is forgotten only once confirmed, with the revision that was shown" {
-    let s = cn.app.settings.memory.State {}
-    let jobs = send(mut s, .Retry)
-    let id = if jobs[0] is .Read { id } { id } else { 0 }
-    let _ = send(mut s, .Read { id, enabled: .Some(true), entries: [entry()], error: .None })
-    assert send(mut s, .Forget { id: "e1" }).is_empty()
-    assert send(mut s, .Confirm { accept: false }).is_empty()
-    assert send(mut s, .Confirm { accept: true }).is_empty()
-    let _ = send(mut s, .Forget { id: "e1" })
-    let done = send(mut s, .Confirm { accept: true })
-    assert done.len() == 1 && done[0] is .Forget { revision, .. } && revision == "a".repeat(64)
+/// The server's answer to the read in flight.
+priv fn Page.answer(mut p: Page, text: str, revision: str) {
+    let at = cn.app.settings.memory.At { scope: p.s.scope }
+    p.send(.Read { id: p.s.seq, enabled: .Some(true), at, entries: [entry(text, revision)], error: .None })
+}
+
+priv fn opened() -> Page {
+    let p = Page {}
+    p.send(.Retry)
+    p.answer("Uses Helix", "a")
+    p
+}
+
+priv fn written(jobs: [cn.app.settings.memory.Job]) -> str {
+    if jobs.len() == 1 && jobs[0] is .Write { revision, .. } { revision.clone() } else { "" }
+}
+
+test "an entry is forgotten only once confirmed, with the revision that was asked about" {
+    let p = opened()
+    p.send(.Forget { id: "e1" })
+    assert p.jobs.is_empty()
+    p.send(.Confirm { accept: false })
+    assert p.jobs.is_empty()
+    p.send(.Forget { id: "e1" })
+    // Changed by the agent while the question is open.
+    p.send(.Retry)
+    p.answer("Uses Vim", "b")
+    p.send(.Confirm { accept: true })
+    assert written(p.jobs.view_of()) == "a".repeat(64)
 }
 
 test "an older read does not replace a newer one" {
-    let s = cn.app.settings.memory.State {}
-    let _ = send(mut s, .Retry)
-    let _ = send(mut s, .Retry)
-    let _ = send(mut s, .Read { id: 1, enabled: .Some(true), entries: [entry()], error: .None })
-    assert s.enabled is .None && s.entries.is_empty()
+    let p = Page {}
+    p.send(.Retry)
+    p.send(.Retry)
+    let at = cn.app.settings.memory.At {}
+    p.send(.Read { id: 1, enabled: .Some(true), at, entries: [entry("old", "a")], error: .None })
+    assert p.s.enabled is .None && p.s.entries.is_empty()
+}
+
+test "a draft over an entry changed meanwhile is not saved, and reloading asks before dropping it" {
+    let p = opened()
+    p.send(.Edit { id: "e1" })
+    p.send(.Text { text: "Uses Kakoune" })
+    assert p.s.can_save(true)
+    p.send(.Retry)
+    p.answer("Uses Vim", "b")
+    assert !p.s.can_save(true)
+    p.send(.Save)
+    assert p.jobs.is_empty()
+    p.send(.Reload)
+    assert p.s.draft is .Some(d) && d.text == "Uses Kakoune"
+    p.send(.Answer { accept: true })
+    assert p.s.draft is .Some(next) && next.text == "Uses Vim"
+}
+
+test "a save whose reply was lost is done when the list shows it" {
+    let p = opened()
+    p.send(.Edit { id: "e1" })
+    p.send(.Text { text: "Uses Kakoune" })
+    p.send(.Save)
+    assert written(p.jobs.view_of()) == "a".repeat(64)
+    p.send(.Save)
+    assert p.jobs.is_empty()
+    p.send(.Written { id: "e1", error: .Some("settings.memory.error.unavailable") })
+    assert p.s.draft is .Some(_)
+    p.answer("Uses Kakoune", "b")
+    assert p.s.draft is .None
 }

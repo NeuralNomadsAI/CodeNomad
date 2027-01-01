@@ -9,7 +9,8 @@
   statistics, which then says so.
 - Providers has sign-in, accounts and model visibility; not its web search, images or voice cards. The sign-in
   takes the list's place instead of opening a dialog, and the provider picker has no search.
-- Memory shows the global entries only, with Forget: no project scope, editing or tidying.
+- Memory has no tidying (the cleanup session) and no New / Modified marks. Its editor takes the list's place; a
+  draft stays while the application runs, and quitting drops it without asking.
 - OpenCode has no executable path picker, environment variables or saved-server picker.
 - Config Files: the discard question and the refusal to close over a draft are shown in the page, not in a dialog.
   Quitting by closing the last project window drops a draft without asking.

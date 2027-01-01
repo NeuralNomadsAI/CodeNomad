@@ -1,0 +1,159 @@
+/// The card, its entries and the editor of one. The text field is `cn.richtext.Input`, which only the
+/// window can measure: events wait in `typed` until `catch_up`.
+namespace cn.app.settings.memory
+
+const TEXT_H: f32 = 120.0
+
+pub fn catch_up(mut s: State, mut fx: cn.app.Fx<Msg, Job>) needs { ui.WindowHost } {
+    let typed = std.mem.replace(mut s.typed, [])
+    let f = s.fonts ?? return
+    let .Some(d) = s.draft else { return }
+    let moved = s.editor.text() != d.text
+    if moved { s.editor.set(d.text) }
+    s.editor.read_only = d.busy
+    let changed = false
+    for ev in typed {
+        match s.editor.input(f, ev) {
+            .Changed => changed = true
+            .Enter { .. } => if !s.editor.read_only {
+                s.editor.insert(f, "\n")
+                changed = true
+            }
+            .Copy { text, cut } => {
+                fx.act(.CopyText { text })
+                if cut { changed = true }
+            }
+            .Paste => if ui.engine.host_clipboard_read(s.host) is .Some(text) {
+                s.editor.insert(f, text)
+                changed = true
+            }
+            _ => ()
+        }
+    }
+    let now = s.editor.text()
+    if changed { amend(mut s, { mut draft => draft.text = now.clone() }) }
+    if (moved || !typed.is_empty()) && s.editor.width > 0.0 { s.editor.layout(f, s.editor.width) }
+}
+
+/// Lays the text field out for its slot. Says whether to draw again.
+pub fn arrange(mut s: State, host: u64, width: f32) -> bool needs { ui.WindowHost } {
+    let .Some(d) = s.draft else { return false }
+    let first = s.fonts is .None || s.host != host
+    if first {
+        s.host = host
+        s.fonts = .Some(cn.richtext.Fonts.new(host, cn.app.rich.faces()))
+    }
+    // The border is outside the field.
+    if !first && s.editor.width == width - 2.0 { return false }
+    let f = s.fonts ?? return false
+    s.editor.max_h = 320.0
+    s.editor.set(d.text)
+    s.editor.layout(f, width - 2.0)
+    true
+}
+
+/// The node the text field is laid out in.
+pub fn slot_id() -> ui.Id { cn.app.testing.page(.General, "memory").child("memory").child("slot") }
+
+priv fn kind_key(kind: cn.client.settings.memory.Kind) -> str { "settings.memory.type.${kind.key()}" }
+
+priv fn count(t: cn.theme.Theme, n: u64, limit: u64) -> str {
+    t.tr("settings.memory.count").to_owned().replace("{count}", "$n").replace("{limit}", "$limit")
+}
+
+priv fn editor(mut v: ui.View<Msg>, t: cn.theme.Theme, s: State, d: Draft, connected: bool) {
+    cn.app.settings.field(mut v, t, "title", t.tr("settings.memory.entryTitle"), d.title, !d.busy, { move text => .Title { text } })
+    if !cn.client.settings.memory.valid_title(d.title) { cn.app.settings.problem(mut v, t, "titleInvalid", t.tr("settings.memory.titleInvalid")) }
+    let names: Vec<str> = []
+    let chosen = 0u64
+    for i in 0..3 {
+        names.push(t.tr(kind_key(KINDS[i])).to_owned())
+        if KINDS[i] == d.kind { chosen = i }
+    }
+    cn.theme.segmented(mut v, t, "kind", t.tr("settings.memory.entryType"), names.view_of(), chosen, { index => .Kind { index } })
+    let focused = s.editor.focused
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if focused { t.c.accent } else { t.c.border_base }), bg: .Some(t.c.surface_field) })
+    v.col("slot", ui.Box { style: edge, min_h: TEXT_H, pad: ui.Insets.all(1.0) }) { mut v =>
+        if s.fonts is .Some(f) {
+            s.editor.draw(mut v, "text", t.tr("settings.memory.text"), "", f, cn.app.rich.inks(t), t.c.text_primary, true, { move ev => .Typing { ev } })
+        }
+    }
+    cn.app.settings.note(mut v, t, "length", count(t, letters(d.text), TEXT_LIMIT))
+    if letters(d.text) > TEXT_LIMIT { cn.app.settings.problem(mut v, t, "textInvalid", t.tr("settings.memory.textInvalid")) }
+    let stale = !d.busy && !s.current()
+    if d.error is .Some(key) {
+        cn.app.settings.problem(mut v, t, "failed", t.tr(key))
+    } else if stale {
+        cn.app.settings.problem(mut v, t, "failed", t.tr("settings.memory.error.conflict"))
+    }
+    if s.ask is .Some(_) {
+        cn.app.settings.problem(mut v, t, "discard", t.tr("settings.memory.discard"))
+        v.row("answer", ui.Box { gap: 8.0 }) { mut v =>
+            cn.app.settings.button(mut v, t, "keep", t.tr("settings.memory.cancel"), .Plain, true, .Answer { accept: false })
+            cn.app.settings.button(mut v, t, "drop", t.tr("settings.memory.discardConfirm"), .Danger, true, .Answer { accept: true })
+        }
+        return
+    }
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        cn.app.settings.button(mut v, t, "save", t.tr("settings.memory.save"), .Primary, s.can_save(connected), .Save)
+        cn.app.settings.button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, !d.busy, .Cancel)
+        if stale || d.error is .Some(_) { cn.app.settings.button(mut v, t, "reload", t.tr("settings.memory.reload"), .Plain, !d.busy && connected, .Reload) }
+        cn.app.settings.button(mut v, t, "forget", t.tr("settings.memory.forget"), .Danger, !d.busy && connected && !stale, .Forget { id: d.id.clone() })
+    }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let connected = cx.link == .Online
+    cn.app.settings.card(mut v, t, "memory", t.tr("settings.memory.title")) { mut v =>
+        cn.app.settings.note(mut v, t, "info", t.tr("settings.memory.info"))
+        cn.app.settings.switch(mut v, t, "enabled", t.tr("settings.memory.title"), s.enabled == .Some(true), s.enabled is .Some(_) && !s.saving, .Toggle)
+        if s.draft is .Some(d) {
+            editor(mut v, t, s, d, connected)
+            return
+        }
+        if s.error is .Some(key) {
+            cn.app.settings.problem(mut v, t, "error", t.tr(key))
+            cn.app.settings.button(mut v, t, "retry", t.tr("settings.memory.retry"), .Plain, !s.loading, .Retry)
+        }
+        if s.enabled != .Some(true) { return }
+        let scopes: [str; 2] = [t.tr("settings.memory.global").to_owned(), t.tr("settings.memory.project").to_owned()]
+        cn.theme.segmented(mut v, t, "scopes", t.tr("settings.memory.scope"), scopes, if s.scope == .Project { 1 } else { 0 }, { index => .Scope { index } })
+        if s.scope == .Project && s.front is .None {
+            cn.app.settings.note(mut v, t, "noProject", t.tr("settings.memory.noProject"))
+            return
+        }
+        cn.app.settings.heading(mut v, t, "scope", "${t.tr("settings.memory.entries")} \u{b7} ${count(t, s.entries.len(), s.scope.limit())}")
+        if s.loading && s.entries.is_empty() {
+            cn.app.settings.note(mut v, t, "loading", t.tr("settings.memory.loading"))
+        } else if s.entries.is_empty() && s.error is .None {
+            cn.app.settings.note(mut v, t, "empty", t.tr("settings.memory.empty"))
+        }
+        for i in 0..s.entries.len() {
+            let e: view cn.client.settings.memory.Entry = s.entries[i]
+            v.col("entry-$i", ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    cn.app.settings.line(mut v, t, "title", e.title.clone())
+                    cn.app.settings.button(mut v, t, "edit", t.tr("settings.providers.accounts.edit"), .Plain, true, .Edit { id: e.id.clone() })
+                    cn.app.settings.button(mut v, t, "forget", t.tr("settings.memory.forget"), .Plain, connected, .Forget { id: e.id.clone() })
+                }
+                cn.app.settings.note(mut v, t, "kind", t.tr(kind_key(e.kind)))
+                cn.app.settings.note(mut v, t, "text", e.text.clone())
+                if e.flagged { cn.app.settings.problem(mut v, t, "flagged", t.tr("settings.memory.warning")) }
+            }
+        }
+    }
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    if name != "forget" { return }
+    let .Some(asked) = s.forget else { return }
+    v.col("forget", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        cn.app.settings.line(mut v, t, "question", t.tr("settings.memory.forgetConfirm").to_owned().replace("{title}", asked.title))
+        v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+            cn.app.settings.button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, true, .Confirm { accept: false })
+            cn.app.settings.button(mut v, t, "confirm", t.tr("settings.memory.forget"), .Danger, true, .Confirm { accept: true })
+        }
+    }
+}
