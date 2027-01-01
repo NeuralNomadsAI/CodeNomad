@@ -218,6 +218,12 @@ test "a refresh during a reading of the sessions reads them once more after it, 
     assert b.fx.jobs.count({ j => j is .Sessions { .. } }) == 1
 }
 
+test "a new checkout reads the checkouts again, not every session" {
+    let b = Bench.new()
+    b.d.hear(json("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":\"ws1\"}"), "/repo", mut b.fx)
+    assert b.fx.jobs.count({ j => j is .Checkouts { .. } }) == 1 && !b.fx.jobs.any { j => j is .Sessions { .. } }
+}
+
 test "the saved list shows what was, until the server says what is" {
     let b = Bench.new()
     for r in [listed("ses_a", 2), listed("ses_b", 1), listed("ses_gone", 3)] { b.d.sessions.put(r.clone()) }

@@ -114,6 +114,8 @@ pub enum Job {
     OneSession { id: str, since: u64 }
     Active { since: u64 }
     Recent { read: u64, path: str }
+    /// The checkouts again, with the last used sessions: one may be new.
+    Checkouts { read: u64, path: str }
     Recall { store: cn.app.platform.storage.Store, root: str }
     /// What the windows show, for the next launch.
     Layout { store: cn.app.platform.storage.Store, layout: cn.app.Layout }
@@ -270,8 +272,10 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         .AllAsks { asks, open, complete } => d.pending.take_all(asks, open, complete)
         .Sessions { read, rows } => if read == d.sessions.read { d.sessions.take_page(rows) }
         .Folders { read, folders } => if read == d.sessions.read {
+            // Their requests are read once for each reading, and again only when the checkouts changed.
+            let news = d.sessions.foldered != read || d.sessions.folders != folders
             d.sessions.set_folders(folders)
-            d.scan(path, mut fx)
+            if news { d.scan(path, mut fx) }
         }
         .AllSessions { read } => if read == d.sessions.read {
             d.sessions.finish()
@@ -513,7 +517,8 @@ fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, J
             }
         }
         .Ended { .. } => d.lost = true
-        .Relocated { .. } => d.read_sessions(path, mut fx)
+        // OpenCode says so for every checkout added, and once after a folder opens: the sessions themselves did not move.
+        .Relocated { .. } => fx.run(.Checkouts { read: d.sessions.read, path: path.clone() })
         _ => ()
     }
     if cn.client.is_at(v, "type", "storage.stateChanged") && cn.client.is_at(v, "owner", "quotaWaits") {
@@ -619,6 +624,13 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
         }
         .Active { since } => if move (try read_active(b)) is .Ok((ids, complete)) { tell(.Active { since, ids, complete }) }
         .Recent { read, path } => { let _ = try read_recent(b, path, read, tell) }
+        .Checkouts { read, path } => {
+            let _ = try {
+                let (folders, _) = read_folders(b, path)?
+                tell(.Folders { read, folders })
+                read_recent(b, path, read, tell)?
+            }
+        }
         .Recall { store, root } => {
             let found: Option<(str, Vec<Saved>, Option<Opened>)> = try read_saved(b, store.clone(), root.clone())
             if move found is .Some((server, all, opened)) {
