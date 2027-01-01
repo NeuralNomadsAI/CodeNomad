@@ -1,8 +1,38 @@
-// `/api/workspaces/temporary*` and `/api/workspaces/:id/keep`. `discard` is not served yet.
+// `/api/workspaces/temporary*`, `/api/workspaces/:id/keep` and `/api/workspaces/:id/discard`.
 namespace cn.server.temporary_workspaces
 
 const BODY_LIMIT: u64 = 16_384
 const INVALID_ABANDON: str = "Invalid temporary workspace abandon request"
+const INVALID_DISCARD: str = "Invalid temporary workspace discard request"
+
+/// Tells every reader the folders after each change of them.
+priv fn announce(app: cn.server.App) {
+    for folders in app.temporary.take_changed() {
+        let w = std.json.Writer.new()
+        w.object { mut w =>
+            w.field_str("type", "workspace.temporaryChanged")
+            w.field("folders", folders)
+        }
+        app.feed.emit(w.finish())
+    }
+}
+
+/// No body, `null`, or an object with an optional boolean `onlyIfEmpty`.
+priv fn discard_body(mut ex: cn.server.Ex) -> bool needs { cn.ws.Io } fails { cn.server.fs_util.Refusal } {
+    let invalid = cn.server.fs_util.refusal(400, INVALID_DISCARD)
+    let raw = ex.body(BODY_LIMIT)?
+    if raw.len() == 0 { return false }
+    if !(ex.header("content-type") ?? "".clone()).lower().starts_with("application/json") { fail invalid }
+    let body = std.json.Value.parse_bytes(raw.view_of()) catch {
+        std.json.Bad { .. } => fail cn.server.fs_util.refusal(400, "Invalid JSON")
+    }
+    if body.is_null() { return false }
+    let std.json.Value.Object { .. } = body.clone() else { fail invalid }
+    let .Some(flag) = cn.server.settings.field(body, "onlyIfEmpty") else { return false }
+    let text = flag.encode()
+    if text != "true" && text != "false" { fail invalid }
+    text == "true"
+}
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine }
     fails { cn.server.fs_util.Refusal } {
@@ -14,7 +44,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     }
     if ex.on(.Post, "/api/workspaces/temporary") {
         let made = try create(app.temporary)
-        let _ = app.temporary.take_changed()
+        announce(app)
         match made {
             .Ok(folder) => {
                 let w = std.json.Writer.new()
@@ -31,6 +61,20 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
     if ex.on(.Post, "/api/workspaces/temporary/abandon") {
         let (path, request_id) = abandon_body(mut ex)?
         let done = try abandon(app.open, app.temporary, path, request_id, std.sys.Clock.now() / 1_000_000)
+        settle(app, mut ex, done)
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/discard") {
+        let only_if_empty = discard_body(mut ex)?
+        let e: Option<cn.server.opencode_wire.Endpoint> = .None
+        let why = ""
+        match try app.opencode.acquire(std.sys.Clock.now() + cn.server.opencode.TIMEOUT_NS) {
+            .Ok(link) => e = .Some(link.e.clone()),
+            .Err(refused) => why = refused.text(),
+        }
+        let done = provide { Attached(e.clone(), why.clone()), std.os.Libc } {
+            try discard(app.open, app.temporary, ex.params[0], only_if_empty)
+        }
         settle(app, mut ex, done)
         return true
     }
@@ -60,8 +104,7 @@ priv fn abandon_body(mut ex: cn.server.Ex) -> (str, Option<str>) needs { cn.ws.I
 }
 
 priv fn settle(app: cn.server.App, mut ex: cn.server.Ex, done: Result<(), Denied>) needs { cn.server.Machine } {
-    // No event hub yet: the changes of this request are dropped.
-    let _ = app.temporary.take_changed()
+    announce(app)
     app.feed.workspaces(app)
     match done {
         .Ok(_) => ex.send(204, "", ""),

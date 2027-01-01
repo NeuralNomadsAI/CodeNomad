@@ -15,6 +15,7 @@ priv struct World {
 }
 
 priv layer Fake(move cell: std.sync.Shared<std.sync.Mutex<World>>): Sessions needs { std.sys.Fs } {
+    fn ready() -> Option<str> { .None }
     fn page(query: Vec<(str, str)>) -> Option<std.json.Value> {
         std.sync.Shared.with_mutex(cell, { mut w =>
             w.pages += 1

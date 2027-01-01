@@ -1,0 +1,64 @@
+// `sessions.rs`: what discarding a temporary folder asks of the OpenCode in use.
+namespace cn.server.temporary_workspaces
+
+const SESSION_MS: u64 = 15_000
+const LIST_BYTES: u64 = 16_777_216
+
+priv fn asked(path: str, pairs: Vec<(str, str)>) -> str {
+    let out = path.clone()
+    let mark = "?"
+    for (name, value) in pairs {
+        out.push(mark)
+        std.enc.push_percent(mut out, name, .Component)
+        out.push("=")
+        std.enc.push_percent(mut out, value, .Component)
+        mark = "&"
+    }
+    out
+}
+
+priv fn read(e: Option<cn.server.opencode_wire.Endpoint>, path: str) -> Option<std.json.Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Some(e) = e else { return .None }
+    let sent = try e.fetch(cn.server.opencode_wire.call(path).within(SESSION_MS), LIST_BYTES)
+    let .Ok(reply) = sent else { return .None }
+    if !reply.ok() { return .None }
+    let value: Option<std.json.Value> = try std.json.Value.parse(reply.text())
+    value
+}
+
+/// `connected` is why no OpenCode could be reached, empty with one.
+pub layer Attached(move e: Option<cn.server.opencode_wire.Endpoint>, why: str): Sessions
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn ready() -> Option<str> { if why.is_empty() { .None } else { .Some(why.clone()) } }
+    fn page(query: Vec<(str, str)>) -> Option<std.json.Value> { read(e, asked("/api/session", query)) }
+    fn active() -> Option<std.json.Value> { read(e, "/api/session/active") }
+    fn refusal(session: std.json.Value) -> Option<(u64, str)> {
+        let unread: Option<(u64, str)> = .Some((502, "Workspace instance proxy failed".clone()))
+        let .Some(e) = e else { return unread }
+        let id: str = cn.server.settings.text_of(session, "id") ?? "".clone()
+        let record = session.encode()
+        let folder: str = cn.server.opencode_wire.json.str_or(record, ["location", "directory"], "")
+        let workspace = cn.server.opencode_wire.json.text_at(record, ["location", "workspaceID"])
+        let checked = try e.verify_ordinary(id, folder, workspace, record, cn.server.opencode_wire.Budget.new())
+        match checked {
+            .Ok(_) => .None,
+            .Err(lookup) => match lookup {
+                .Refused { refusal } => .Some((refusal.status.to_u64(), refusal.message.clone())),
+                .Missing => .Some((404, "Session not found".clone())),
+                .Unattempted => unread,
+            },
+        }
+    }
+    fn remove(id: str) -> bool {
+        let .Some(e) = e else { return false }
+        let call = cn.server.opencode_wire.Call { method: .Delete, path: "/api/session/$id" }
+        let sent = try e.fetch(call.within(SESSION_MS), 4096)
+        let .Ok(reply) = sent else { return false }
+        if reply.ok() { return true }
+        // Already gone, as OpenCode says it of this very session.
+        let text = reply.text()
+        reply.status == 404 && cn.server.opencode_wire.json.str_or(text, ["_tag"], "") == "SessionNotFoundError"
+            && cn.server.opencode_wire.json.str_or(text, ["sessionID"], "") == id
+    }
+}

@@ -61,6 +61,8 @@ priv fn swapped() -> Denied { server_error(409, "Temporary workspace folder iden
 
 /// What discarding a folder asks of OpenCode.
 pub service Sessions {
+    /// Why OpenCode cannot be reached.
+    fn ready() -> Option<str>;
     /// `GET /api/session` with `query`; `.None` on a failed or non-success answer.
     fn page(query: Vec<(str, str)>) -> Option<std.json.Value>;
     /// `GET /api/session/active`, same contract.
@@ -346,6 +348,7 @@ priv fn discard_blocked(open: cn.server.workspaces.Open, t: Temporary, id: str, 
         empty?
     }
 
+    if Sessions.ready() is .Some(why) { fail server_error(503, why) }
     let inventory = list_sessions(service)?
     if only_if_empty && !inventory.inside.is_empty() {
         fail denied(409, "temporary_has_conversations", "This temporary instance has conversations")

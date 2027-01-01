@@ -1,0 +1,39 @@
+namespace cn.server.temporary_workspaces
+
+/// Apart from the fake's closure, which cannot provide layers.
+priv fn asked_opencode(e: cn.server.opencode_wire.Endpoint) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { Attached(.Some(e.clone()), "".clone()) } {
+        let _ = Sessions.page([("order".clone(), "asc".clone()), ("limit".clone(), "200".clone())])
+        let session: Option<std.json.Value> = try std.json.Value.parse("{\"id\":\"ses_a\",\"location\":{\"directory\":\"/a\"}}")
+        let refused = match Sessions.refusal(session ?? .Null) { .Some(r) => "${r.0}", .None => "ordinary" }
+        let gone = Sessions.remove("ses_gone")
+        let other = Sessions.remove("ses_other")
+        [refused, "$gone $other"]
+    }
+}
+
+test "a discard reads sessions, refuses a carrier found on reread and counts only its own absence as removed" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let absent = "{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"ses_gone\"}"
+        let fake = cn.server.opencode_wire.Fake.new([
+            ("/api/session".clone(), cn.server.opencode_wire.Told { body: "{}" }),
+            ("/api/session/ses_a".clone(), cn.server.opencode_wire.Told {
+                body: "{\"data\":{\"id\":\"ses_a\",\"title\":\"Mission schedule carrier\",\"location\":{\"directory\":\"/a\"}}}",
+            }),
+            ("/api/session/ses_gone".clone(), cn.server.opencode_wire.Told { status: 404, body: absent.clone() }),
+            ("/api/session/ses_other".clone(), cn.server.opencode_wire.Told { status: 404, body: absent.clone() }),
+        ])
+        defer cn.server.opencode_wire.Fake.close(move fake)
+        let answers = fake.run({ e => asked_opencode(e) })
+        let lines: Vec<str> = ["${a.method} ${a.path}" for a in fake.asked()]
+        for a in answers { lines.push(a.clone()) }
+        std.test.assert_eq("requests", std.text.join(lines, "\n"), std.text.join([
+            "GET /api/session?order=asc&limit=200",
+            "GET /api/session/ses_a",
+            "DELETE /api/session/ses_gone",
+            "DELETE /api/session/ses_other",
+            "403".clone(),
+            "true false".clone(),
+        ], "\n"))
+    }
+}

@@ -184,6 +184,9 @@ pub fn capabilities() -> Vec<str> {
     let all: Vec<str> = []
     all.push("speech")
     all.push("server-shutdown")
+    all.push("linked-worktrees")
+    all.push("force-worktree-delete")
+    all.push("temporary-workspaces")
     all
 }
 
