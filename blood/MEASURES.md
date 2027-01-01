@@ -6,23 +6,35 @@ Rust is the published pre-release `v2.1.2-dev-20261231-014536-bfea9f69`. Blood i
 
 ## A project of 19,197 sessions
 
-18,893 of them are subagents, in 212 worktrees; ten tabs, and a conversation of 2,000 messages. 1 January 2027, one run each, nothing else building. Blood is `109ee41cab`, **before** `b5e1b93ac2`, which is meant to end the freeze: the same run on a build that has it is still to be made.
+18,893 of them are subagents, in 212 worktrees; ten tabs, and a conversation of 2,000 messages. 1 January 2027, 16:30 to 16:53, one after the other, no build running but a third of the processor taken by other programs. Blood is `38732b99bf` (so with `b5e1b93ac2` and `4194047951`) and the glide of the wheel in the conversation, not landed yet.
 
-| | Blood before the fix | Rust |
+| | Blood | Rust |
 | --- | --- | --- |
-| Process to window, ms | 222 | **63** |
-| Password to the complete screen, ms | 916 | 706 |
-| Longest time without an answer after it, ms | 15,520 | **24** |
-| Open the heavy conversation: first change, ms | 294 | **74** |
-| the same, complete, ms | **651** | 1,559 |
-| the same, longest without an answer, ms | 307 | **46** |
-| Scroll the list: frames per second | 84 | **162** |
-| the same, longest gap between frames, ms | 706 | **25** |
-| Typing: key to frame, median and worst, ms | **2.5, 5.2** | 7.9, 13.8 |
-| At rest after an answer, % of a core | 1.95 | **0.47** |
-| Memory, heavy conversation open, MB private (in RAM) | 317 (210) | **228** (218) |
-| Longest without an answer in 60 minutes replayed, ms | not run | 63 |
-| Memory after 60 minutes replayed, MB private (in RAM) | not run | 351 (345) |
+| Process to window, ms | 320 | **93** |
+| Process to a complete sign-in screen, ms | 396 | **117** |
+| Password to the complete screen, ms | 1,161 | **836** |
+| Then until the application rests, s | 11.3 | **5.5** |
+| Longest time without an answer meanwhile, ms | **10** | 34 |
+| Open the heavy conversation: first change, ms | **35** | 62 |
+| the same, complete, ms | **82** | 946 |
+| the same, longest without an answer, ms | **6** | 54 |
+| Scroll it, fast: frames per second, up and down | 94, 93 | **210, 191** |
+| the same: gap between frames, median and 95th percentile, ms | 9.9, 18.9 | **4.2, 11.5** |
+| Scroll the list: frames per second | **226** | 85 |
+| the same: % of a core | **50** | 96 |
+| Typing: key to frame, median and worst, ms | **3.1, 7.4** | 9.2, 15.8 |
+| A long answer streaming: frames per second | 13 | **60** |
+| the same: % of a core | **5** | 97 |
+| At rest, % of a core: conversation open, after the answer | 0, 0.39 | 0.21, 1.02 |
+| Memory on the sign-in screen, MB private (in RAM) | 223 (173) | 183 (180) |
+| Memory, ten tabs | 312 (215) | **203** (216) |
+| Memory, heavy conversation open | 325 (208) | **227** (218) |
+| Memory after 15, 30, 45, 60 minutes replayed, private | 413, 423, 435, 441 | 309, 350, 367, 392 |
+| the same, in RAM | **242, 251, 262, 268** | 303, 342, 360, 384 |
+| Twenty seconds later, private (in RAM) | 442 (**269**) | 365 (356) |
+| Longest time without an answer in those 60 minutes, ms | **26** | 99 |
+
+Before `b5e1b93ac2`, on `109ee41cab`, the window did not answer for 15.5 seconds after the password, 0.3 on opening a conversation, and the list stopped for 0.7 while scrolled.
 
 ## 500 conversations
 
@@ -65,7 +77,7 @@ Ten tabs and the same conversation of 2,000 messages, with long code and 300 too
 
 ## Limits
 
-- **Measure only when nothing builds.** The first figures, landed in `53b46e22ae`, shared the machine with other builds and are withdrawn: Rust scrolled at 82 frames per second there and at 239 here.
+- **Measure only when nothing builds**, which `heavy.ps1` sees to (`quiet.ps1`); it cannot hold the other programs: Rust scrolled the large list at 162 frames per second with nothing else running, at 85 above. The first figures, landed in `53b46e22ae`, shared the machine with other builds and are withdrawn: Rust scrolled at 82 frames per second there and at 239 here.
 - One run of each: a difference under a fifth means nothing.
 - The window is on a hidden desktop and the breakpoint slows each frame, the same for both. Compare the columns; they are not what a user feels.
 - "Password to the complete screen" ends when the picture stops changing. A window that no longer answers does not change either: read it with the line under it.
