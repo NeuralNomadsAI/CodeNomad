@@ -22,6 +22,7 @@ One namespace per area, named after the Rust module: `packages/server-rs/src/git
 ## What a port is
 
 - Speed and Blood's own ways come first in the application. What `ui` cannot do well is built in our fork of Blood, or left out with a line in `gaps/` for the user to decide; it is never imitated with a workaround. Controls and layouts follow `ui` and `ui.kit`, except where CodeNomad has a reason to differ.
+- No new C. Blood's own packages come first, then a system function called from Blood by an `extern service`. The C still here is being replaced; each file leaves in the commit that lands a proven replacement, never before. What one of Blood's packages lacks or does wrong is fixed in our fork (`FORK.md`), with a test.
 - Same data, same wire formats, same files on disk, same limits. Read the area's document in `dev-docs/AREAS.md` and the Rust code before writing; do not port from its name or its comments.
 - Not a transcription. Drop what only served Rust or Rune, use what `std`, Blood's own packages and `ui` already do (`blood pkg search`, `blood map`), and write short, dense code with few comments.
 - The Rust tests are the specification. Port those that state a behaviour, grouped as tables where possible. Skip those that check Rust, Rune or a layout.
