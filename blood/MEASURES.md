@@ -78,8 +78,23 @@ Blood takes 60 MB more than Rust with ten tabs, and 65 MB less in RAM.
 
 - The card's driver: about 77 MB, which drawing on the processor would save.
 - `ui`: the buffers of a scene, about 30 MB. They double at each power of two of elements.
-- `std`: each thread keeps 2 MB for ever. Ten tabs hold 45 to 68 threads, so about 80 MB. That number is ours: eight workers, and one or two threads for each thing a tab listens to. Holding one thread less per listener gave 2 MB, so it was not kept.
+- `std`: each thread commits 2.2 MB on Windows and uses 40 KB of it (issue wanted; same tables as 8244). Ten tabs hold about 25 of Blood's threads at rest, so about 55 MB. The others, 15 at rest and up to 44 in the first two minutes, are the card's driver and Windows.
 - `std`: 8 MB from the first string passed to C.
+
+Blood's threads with ten tabs, 90 seconds after they opened:
+
+| Threads | What they wait for |
+| --- | --- |
+| 1 | The window: what the user does |
+| 8 | A read to do (`Bus.serve`) |
+| 6 | One each: a write to do, a lasting job to start, a stream to open, a request to a paired server, another launch of the application, a click on a notification |
+| 1 | Nothing: it reads the desktop's look ten times a second |
+| 3 | The end of a lasting job |
+| 3 | The event stream: its bytes, its silence, its pings |
+| 3 | The link and the preferences to change, and a request in progress |
+| 2 | Nothing: kept by the pool |
+
+Fewer would gain little: joining the four that wait for rare things into others saves about 9 MB out of 280. `BLOOD_THREADS=4` saves nothing: 279 MB and 40 threads at rest, with it or without. The gain is in `std`.
 
 ## Method
 
