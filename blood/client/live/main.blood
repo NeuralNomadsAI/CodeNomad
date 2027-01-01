@@ -1,0 +1,144 @@
+/// One line per call: `ok` with what was read, or `FAIL` with what went over the wire. Which server
+/// answers is the caller's business: `CN_LIVE_URL`, `CN_LIVE_PASSWORD`, `CN_LIVE_REPOSITORY`.
+namespace cn.live
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => () } }
+
+/// What went over the wire since the last line, and the count of lines.
+shareable service Tape {
+    fn note(line: str);
+    /// Hands over the exchanges since the last line.
+    fn drain() -> Vec<str>;
+    fn count(ok: bool);
+    fn totals() -> (u64, u64);
+}
+
+struct Counts { wire: Vec<str> = [], passed: u64 = 0, failed: u64 = 0 }
+
+layer Tape.Memory: Tape {
+    let counts: std.sync.Mutex<Counts> = std.sync.Mutex.new(Counts {})
+
+    fn note(line: str) { counts.with { mut c => c.wire.push(line.clone()) } }
+    fn drain() -> Vec<str> { counts.with { mut c => std.mem.replace(mut c.wire, []) } }
+    fn count(ok: bool) { counts.with { mut c => if ok { c.passed += 1 } else { c.failed += 1 } } }
+    fn totals() -> (u64, u64) { counts.with { mut c => (c.passed, c.failed) } }
+}
+
+/// Records each exchange passing to the real connection.
+layer Traced: cn.client.Api needs { cn.client.Api, Tape } {
+    fn open(address: str) -> cn.client.Backend fails { cn.client.Error } { cn.client.Api.open(address)? }
+    fn send(b: cn.client.Backend, r: cn.client.Request) -> cn.client.Reply fails { cn.client.Error } {
+        let said = "${r.method} ${r.path}"
+        let got = try cn.client.Api.send(b, r)
+        match move got {
+            .Ok(reply) => {
+                // Also kept for an answer: a line fails as well on a reply it cannot read.
+                let detail = std.text.from_utf8_lossy(reply.body[..std.num.min<u64>(reply.body.len(), 400)])
+                Tape.note("$said ${reply.status} $detail")
+                reply
+            },
+            .Err(e) => {
+                Tape.note("$said $e")
+                fail e.clone()
+            },
+        }
+    }
+    fn set_cookie(b: cn.client.Backend, cookie: str) fails { cn.client.Error } { cn.client.Api.set_cookie(b, cookie)? }
+    fn cookies_for(b: cn.client.Backend, url: str) -> Vec<(str, str)> { cn.client.Api.cookies_for(b, url) }
+    fn forget(b: cn.client.Backend) { cn.client.Api.forget(b) }
+}
+
+fn line(ok: bool, name: str, detail: str) needs { Tape, std.sys.Stdio } {
+    Tape.count(ok)
+    let word: str = if ok { "ok  " } else { "FAIL" }
+    say("$word $name  $detail")
+}
+
+/// `.Some(summary)` when the call answered.
+fn report(name: str, got: Option<str>) needs { Tape, std.sys.Stdio } {
+    let wire = Tape.drain()
+    match got {
+        .Some(summary) => line(true, name, summary),
+        .None => line(false, name, std.text.join(wire, " | ")),
+    }
+}
+
+/// An answer which must also hold what was put there.
+fn expect(name: str, got: Option<(bool, str)>) needs { Tape, std.sys.Stdio } {
+    let wire = Tape.drain()
+    match got {
+        .Some(found) => line(found.0, name, if found.0 { found.1.clone() } else { "${found.1} | ${std.text.join(wire, " | ")}" }),
+        .None => line(false, name, std.text.join(wire, " | ")),
+    }
+}
+
+/// What the server must turn down, where nothing is configured or the thing is unknown: `answer` is in what it said.
+/// `failed` is whether the call did fail.
+fn refused(name: str, answer: str, failed: bool) needs { Tape, std.sys.Stdio } {
+    let wire = Tape.drain()
+    let seen = wire.any { w => w.contains(answer) }
+    line(failed && seen, name, if failed && seen { "refused ${answer.trim()}" } else { "wanted ${answer.trim()} | ${std.text.join(wire, " | ")}" })
+}
+
+struct Target {
+    /// The server alone, the session's backend, and what was opened on it.
+    server: cn.client.Backend
+    b: cn.client.Backend
+    project: cn.client.catalog.Project
+    session: str
+    repository: str
+    url: str
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, tls.Unaudited } {
+        let url = std.sys.Env.var("CN_LIVE_URL") ?? ""
+        let password = std.sys.Env.var("CN_LIVE_PASSWORD") ?? ""
+        let repository = std.sys.Env.var("CN_LIVE_REPOSITORY") ?? ""
+        if url.is_empty() || repository.is_empty() {
+            say("Set CN_LIVE_URL, CN_LIVE_PASSWORD and CN_LIVE_REPOSITORY (see live/run.ps1).")
+            return 2
+        }
+        provide {
+            http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }),
+            cn.client.Api.Live, Tape.Memory, Traced,
+        } {
+            let ran: Option<()> = try run(url, password, repository)
+            if ran.is_none() { report("setup", .None) }
+            let (passed, failed) = Tape.totals()
+            say("$passed ok, $failed failed")
+            if failed == 0 && passed > 0 { 0 } else { 1 }
+        }
+    }
+}
+
+fn run(url: str, password: str, repository: str)
+    needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Net, std.sys.Poll,
+        std.sys.Dns, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+    fails { cn.client.Error, cn.client.catalog.Refusal }
+{
+    let server = cn.client.Api.open(url)?
+    let login = std.json.object()
+    login.push("username", .Str { value: "trial" })
+    login.push("password", .Str { value: password.clone() })
+    let _ = cn.client.ask(server, cn.client.post("api/auth/login").json(login.finish().encode()))?
+    let _ = Tape.drain()
+    let project = cn.client.catalog.open_project(server, repository)?
+    report("catalog.open_project", .Some(project.id.clone()))
+    let workspace = server.in_workspace(project.id)
+    let session = cn.client.catalog.create_untitled_session(workspace, project, repository, .None, .None, false)?
+    report("catalog.create_untitled_session", .Some(session.id.clone()))
+    let t = Target {
+        server, b: workspace.in_session(session.id, .Some(repository.clone())), project, session: session.id.clone(),
+        repository: repository.clone(), url: url.clone(),
+    }
+    settings(t)
+    agent(t)
+    missions(t)
+    repositories(t)
+    hosts(t)
+    bridges(t)
+    unknown(t)
+    // Last: OpenCode then tries to fetch the added plugin, which holds up its other answers.
+    extensions(t)
+}

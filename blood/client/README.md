@@ -36,6 +36,12 @@ provide { cn.tls.Native, cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, htt
 - `device_approval.ask(...)` gives the code to show, then `wait` blocks until someone answers, 5 minutes at most. `snapshot` and `decide` are the server's side.
 - `PinMismatch` means the server showed another certificate: never retry without the pin.
 
+## Against a real server
+
+`pwsh -NoProfile -File blood\client\live\run.ps1 -Build` starts an isolated OpenCode, repository and server, runs every
+call of these modules and prints one line per call. `live/` itself only reads `CN_LIVE_URL`, `CN_LIVE_PASSWORD` and
+`CN_LIVE_REPOSITORY`, so `-Server` points it at any server with the same command line. Add new calls there.
+
 ## Tests
 
 For many calls on one route, `provide { cn.client.Api.Script([(status, body)]) }` answers in order and `ScriptLog.sent()` lists the requests (`api_script_tests.blood`).

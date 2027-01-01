@@ -1,0 +1,207 @@
+/// Writes aimed at things which do not exist, and what is left of each module. A call which could
+/// change the machine or the server itself is named and left out: which server answers is unknown.
+namespace cn.live
+
+const NONE: str = "trial-none"
+
+fn skipped(name: str, why: str) needs { std.sys.Stdio } { say("skip $name  $why") }
+
+/// The call must be turned down by the server: one which fails before anything is sent proves nothing.
+fn failing(name: str, failed: bool) needs { Tape, std.sys.Stdio } {
+    let wire = Tape.drain()
+    let good = failed && !wire.is_empty()
+    let said = std.text.join(wire, " | ")
+    line(good, name, if good { "refused: $said" } else if failed { "nothing was sent" } else { "succeeded | $said" })
+}
+
+fn unknown(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    integration_hosts(t)
+    accounts(t)
+    remote_access(t)
+    saved_servers(t)
+    remaining(t)
+    machine()
+}
+
+fn integration_hosts(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let directory = t.repository.clone()
+    let session = t.session.clone()
+    let installed: Option<()> =
+        try cn.client.settings.integrations.install_catalog(t.b, directory, NONE, .Project)
+    failing("settings.integrations.install_catalog unknown", installed is .None)
+    let hosted: Option<cn.client.settings.integrations.InstallOutcome> =
+        try cn.client.settings.integrations.install_host(t.b, directory, NONE)
+    failing("settings.integrations.install_host unknown", hosted is .None)
+    let bound = cn.client.settings.integrations.read_binding(t.b, directory, NONE, session)
+    expect("settings.integrations.read_binding unknown", .Some((bound == .None || bound == .Unknown, "no binding")))
+    let offers: Option<Vec<cn.client.settings.integrations.HostOffer>> =
+        try cn.client.settings.integrations.list_hosts(t.b, directory, NONE)
+    failing("settings.integrations.list_hosts unknown", offers is .None)
+    let attached: Option<cn.client.settings.integrations.AttachOutcome> =
+        try cn.client.settings.integrations.attach_host(t.b, directory, NONE, session, NONE)
+    failing("settings.integrations.attach_host unknown", attached is .None)
+    let detached: Option<cn.client.settings.integrations.DetachOutcome> =
+        try cn.client.settings.integrations.detach_host(t.b, directory, NONE, session)
+    failing("settings.integrations.detach_host unknown", detached is .None)
+}
+
+fn accounts(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let workspace = t.project.id.clone()
+    let directory = t.repository.clone()
+    let external: Option<()> =
+        try cn.client.settings.provider_auth.connect_external(t.b, workspace, directory, NONE, NONE, .None)
+    failing("settings.provider_auth.connect_external unknown", external is .None)
+    let started: Option<cn.client.settings.provider_auth.OAuthAttempt> =
+        try cn.client.settings.provider_auth.oauth_connect(t.b, workspace, directory, NONE, NONE, .None)
+    failing("settings.provider_auth.oauth_connect unknown", started is .None)
+    let polled: Option<cn.client.settings.provider_auth.AttemptPoll> =
+        try cn.client.settings.provider_auth.oauth_status(t.b, workspace, directory, NONE, NONE)
+    failing("settings.provider_auth.oauth_status unknown", polled is .None)
+    let command: Option<cn.client.settings.provider_auth.AttemptPoll> =
+        try cn.client.settings.provider_auth.command_status(t.b, workspace, directory, NONE, NONE)
+    failing("settings.provider_auth.command_status unknown", command is .None)
+    let completed: Option<()> =
+        try cn.client.settings.provider_auth.oauth_complete(t.b, workspace, directory, NONE, NONE, "code")
+    failing("settings.provider_auth.oauth_complete unknown", completed is .None)
+    cn.client.settings.provider_auth.oauth_cancel(t.b, workspace, directory, NONE, NONE)
+    let _ = Tape.drain()
+    line(true, "settings.provider_auth.oauth_cancel unknown", "sent")
+    cn.client.settings.provider_auth.command_cancel(t.b, workspace, directory, NONE, NONE)
+    let _ = Tape.drain()
+    line(true, "settings.provider_auth.command_cancel unknown", "sent")
+    let run: Option<str> = try cn.client.settings.provider_auth.command_connect(t.b, workspace, directory, NONE, NONE)
+    failing("settings.provider_auth.command_connect unknown", run is .None)
+    let active: Option<()> = try cn.client.settings.provider_auth.activate_credential(t.b, workspace, directory, NONE)
+    // OpenCode answers a credential it does not have as done.
+    report("settings.provider_auth.activate_credential unknown", if active is .Some(_) { .Some("accepted") } else { .None })
+    let renamed: Option<()> =
+        try cn.client.settings.provider_auth.rename_credential(t.b, workspace, directory, NONE, "Trial")
+    report("settings.provider_auth.rename_credential unknown", if renamed is .Some(_) { .Some("accepted") } else { .None })
+    let removed: Option<()> = try cn.client.settings.provider_auth.remove_credential(t.b, workspace, directory, NONE)
+    report("settings.provider_auth.remove_credential unknown", if removed is .Some(_) { .Some("accepted") } else { .None })
+    let selected: Option<cn.client.settings.provider_auth.AccountSelection> =
+        try cn.client.settings.provider_auth.set_account_auto_select(t.b, workspace, directory, NONE, false)
+    failing("settings.provider_auth.set_account_auto_select unknown", selected is .None)
+    let search: Option<()> = try cn.client.settings.websearch.connect_key(t.b, directory, NONE, "key")
+    failing("settings.websearch.connect_key unknown", search is .None)
+    let forgotten: Option<()> = try cn.client.settings.websearch.remove_credential(t.b, directory, NONE)
+    report("settings.websearch.remove_credential unknown", if forgotten is .Some(_) { .Some("accepted") } else { .None })
+}
+
+fn remote_access(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("settings.remote.cancel_start unknown", try {
+        let _ = cn.client.settings.remote.cancel_start(t.b, "00000000-0000-4000-8000-000000000006")?
+        "nothing to cancel"
+    })
+    report("settings.remote.stop", try { let _ = cn.client.settings.remote.stop(t.b)?; "stopped" })
+    report("settings.remote.set_previews", try { let _ = cn.client.settings.remote.set_previews(t.b, false)?; "off" })
+    let paired: Option<cn.client.settings.remote.Pairing> = try cn.client.settings.remote.pairing(t.b, .None, "https://example.invalid")
+    failing("settings.remote.pairing without remote access", paired is .None)
+    let revoked: Option<()> = try cn.client.settings.remote.revoke(t.b, "00000000-0000-4000-8000-000000000005")
+    failing("settings.remote.revoke unknown", revoked is .None)
+    let renamed: Option<cn.client.settings.remote.Device> = try cn.client.settings.remote.rename_device(t.b, "00000000-0000-4000-8000-000000000005", "Trial")
+    failing("settings.remote.rename_device unknown", renamed is .None)
+}
+
+fn add_profile(mut rows: Vec<cn.client.settings.servers.RemoteServerProfile>)
+    -> std.Result<(), cn.client.settings.servers.ServerError>
+{
+    rows.push(cn.client.settings.servers.RemoteServerProfile {
+        id: "00000000-0000-4000-8000-000000000003", name: "Trial server", base_url: "http://127.0.0.1:9",
+    })
+    .Ok(())
+}
+
+fn drop_profile(mut rows: Vec<cn.client.settings.servers.RemoteServerProfile>)
+    -> std.Result<(), cn.client.settings.servers.ServerError>
+{
+    let kept: Vec<cn.client.settings.servers.RemoteServerProfile> = []
+    for row in rows {
+        if row.id != "00000000-0000-4000-8000-000000000003" { kept.push(row.clone()) }
+    }
+    rows = move kept
+    .Ok(())
+}
+
+fn saved_servers(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Random } {
+    report("settings.servers.mutate_profiles add", try {
+        let _ = cn.client.settings.servers.mutate_profiles(t.server, add_profile)?
+        "added"
+    })
+    let profile = cn.client.settings.servers.RemoteServerProfile {
+        id: "00000000-0000-4000-8000-000000000003", name: "Trial server", base_url: "http://127.0.0.1:9",
+    }
+    let admitted: Option<cn.client.settings.servers.Admitted> =
+        try cn.client.settings.servers.admit_profile(t.server, profile)
+    failing("settings.servers.admit_profile unreachable", admitted is .None)
+    let opened: Option<cn.client.Backend> =
+        try cn.client.settings.servers.open_profile(t.server, profile, .None, .None, .None)
+    failing("settings.servers.open_profile unreachable", opened is .None)
+    let joined: Option<()> = try cn.client.settings.servers.save_paired_profile(t.server, .None, profile, "not a link", false)
+    failing("settings.servers.save_paired_profile bad link", joined is .None)
+    report("settings.servers.mutate_profiles remove", try {
+        let _ = cn.client.settings.servers.mutate_profiles(t.server, drop_profile)?
+        "removed"
+    })
+}
+
+fn remaining(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    report("settings.stats.fresh_filtered", try {
+        let query = cn.client.settings.stats.StatsQuery { from: now - 86_400_000, to: now, scope: .Project, tools: .Off }
+        let _ = cn.client.settings.stats.fresh_filtered(t.b, t.project.id, "UTC", query)?
+        "read"
+    })
+    let row = "{\"id\":\"aut_trialnone\",\"name\":\"Trial\",\"status\":\"paused\",\"runCount\":0,\"revision\":\"1\",\"createdAt\":1,\"updatedAt\":1,\"trigger\":{\"type\":\"every\",\"every\":\"1h\"},\"action\":{\"type\":\"prompt\",\"prompt\":\"Trial\"}}"
+    let parsed: Option<cn.client.automations.Automation> = match try std.json.Value.parse(row) {
+        .Ok(value) => cn.client.automations.parse(value),
+        .Err(_) => .None,
+    }
+    if parsed is .Some(before) {
+        let draft = cn.client.automations.Draft { name: "Trial", kind: .Every, schedule: "2h", prompt: "Trial", expires: "" }
+        let edited: Option<cn.client.automations.Edited> =
+            try cn.client.automations.edit(t.b, t.project.id, t.session, before, draft)
+        failing("automations.edit unknown", edited is .None || edited is .Some(.Changed))
+    } else {
+        line(false, "automations.edit unknown", "the row did not parse")
+    }
+    let directory = t.repository.clone()
+    let run: Option<()> = try cn.client.plugins.run_package_action(t.b, directory, NONE, true)
+    failing("plugins.run_package_action unknown", run is .None)
+    let package = cn.client.panel_scripts.Package { id: NONE, name: "Trial", version: "1.0.0",
+        digest: "0000000000000000000000000000000000000000000000000000000000000000" }
+    let installed: Option<cn.client.panel_scripts.Installation> = try cn.client.panel_scripts.install(t.b, package, .None)
+    failing("panel_scripts.install unknown", installed is .None)
+    let bundled: Option<cn.client.panel_scripts.Installation> =
+        try cn.client.panel_scripts.install_integration(t.b, NONE, package, .None)
+    failing("panel_scripts.install_integration unknown", bundled is .None)
+    let junk = b"not a zip".to_vec()
+    let zipped: Option<cn.client.panel_scripts.Installation> =
+        try cn.client.panel_scripts.install_zip(t.b, junk[..], package, .None)
+    failing("panel_scripts.install_zip junk", zipped is .None)
+    let hold = "00000000-0000-4000-8000-000000000004"
+    let _ = try cn.client.native_browser.hold(t.b, false, hold, cn.client.native_browser.Hold { idle: true, has_preview: false })
+    let _ = Tape.drain()
+    report("native_browser.next_request", try { "${cn.client.native_browser.next_request(t.b, false, hold)?.is_some()}" })
+    let _ = try cn.client.native_browser.release(t.b, false, hold)
+    let _ = Tape.drain()
+    report("native_developer.next_request", try {
+        "${cn.client.native_developer.next_request(t.b, "trial-window", .None, false)?.is_some()}"
+    })
+    let _ = try cn.client.native_developer.detach(t.b, "trial-window", .None)
+    let _ = Tape.drain()
+}
+
+fn machine() needs { std.sys.Stdio } {
+    skipped("settings.opencode_actions.install", "installs OpenCode on the server's machine")
+    skipped("settings.opencode_actions.validate_binary", "runs a program on the server's machine")
+    skipped("settings.opencode_actions.set_login_start", "registers the server to start at sign-in")
+    skipped("settings.remote.start", "opens the server to the internet")
+    skipped("settings.remote.set_password", "changes the server's password")
+    skipped("settings.remote.set_direct_setting", "changes where the server listens")
+    skipped("settings.server_admin.apply_update", "updates the server")
+    skipped("settings.server_admin.restart", "restarts the server")
+    skipped("settings.server_admin.shutdown", "stops the server")
+    skipped("settings.server_admin.restart_with_start_id", "restarts the server")
+    skipped("settings.server_admin.wait_for_restart", "waits for a restart")
+}

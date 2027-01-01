@@ -1,0 +1,116 @@
+/// Direct messages, the chat bridges and push. No bot has a token, so nothing leaves the server.
+namespace cn.live
+
+fn bridges(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    direct(t)
+    telegram(t)
+    slack(t)
+    discord(t)
+    push(t)
+}
+
+fn direct(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("direct.list_threads", try { "${cn.client.direct.list_threads(t.b)?.len()} threads" })
+    let thread = "dth_trialnone"
+    let read: Option<cn.client.direct.DirectThread> = try cn.client.direct.get_thread(t.b, thread)
+    refused("direct.get_thread unknown", " 404 ", read is .None)
+    let reply = cn.client.direct.ReplyRequest { client_message_id: "trial-message", text: "Trial" }
+    let sent: Option<cn.client.direct.ReplyResponse> = try cn.client.direct.send_reply(t.b, thread, reply)
+    refused("direct.send_reply unknown", " 404 ", sent is .None)
+    let settled: Option<cn.client.direct.DirectThread> = try cn.client.direct.settle_form(t.b, thread, "frm_trialnone", .None)
+    refused("direct.settle_form unknown", " 404 ", settled is .None)
+    let marked: Option<cn.client.direct.DirectThread> = try cn.client.direct.mark_read(t.b, thread, .None)
+    refused("direct.mark_read unknown", " 404 ", marked is .None)
+}
+
+fn telegram(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("telegram.status", try { let _ = cn.client.telegram.status(t.b)?; "read" })
+    report("telegram.update_config", try {
+        let _ = cn.client.telegram.update_config(t.b, cn.client.telegram.UpdateConfigRequest { enabled: .Some(false) })?
+        "disabled"
+    })
+    let pairing: Option<cn.client.telegram.PairingChallenge> = try cn.client.telegram.create_pairing(t.b)
+    refused("telegram.create_pairing without token", " 400 ", pairing is .None)
+    report("telegram.cancel_pairing", try { cn.client.telegram.cancel_pairing(t.b)?; "cancelled" })
+    let unpaired: Option<cn.client.telegram.TelegramStatus> = try cn.client.telegram.unpair_chat(t.b, 1)
+    refused("telegram.unpair_chat unknown", " 404 ", unpaired is .None)
+    let bound: Option<cn.client.telegram.TelegramStatus> = try cn.client.telegram.set_binding(t.b, "dth_trialnone",
+        cn.client.telegram.SetBindingRequest { chat_id: 1 })
+    failing("telegram.set_binding unknown", bound is .None)
+    report("telegram.remove_binding unknown", try { let _ = cn.client.telegram.remove_binding(t.b, "dth_trialnone")?; "none" })
+    let tested: Option<cn.client.telegram.TestMessageResponse> =
+        try cn.client.telegram.send_test(t.b, cn.client.telegram.TestMessageRequest {})
+    failing("telegram.send_test without token", tested is .None)
+    report("telegram.delete_config", try { cn.client.telegram.delete_config(t.b)?; "deleted" })
+}
+
+fn slack(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("slack.status", try { let _ = cn.client.slack.status(t.b)?; "read" })
+    report("slack.update_config", try {
+        let _ = cn.client.slack.update_config(t.b, cn.client.slack.UpdateConfigRequest { enabled: .Some(false) })?
+        "disabled"
+    })
+    let pairing: Option<cn.client.slack.PairingChallenge> = try cn.client.slack.create_pairing(t.b)
+    refused("slack.create_pairing without token", " 400 ", pairing is .None)
+    report("slack.cancel_pairing", try { cn.client.slack.cancel_pairing(t.b)?; "cancelled" })
+    let unpaired: Option<cn.client.slack.SlackStatus> = try cn.client.slack.unpair_channel(t.b, "D0TRIAL")
+    refused("slack.unpair_channel unknown", " 404 ", unpaired is .None)
+    let bound: Option<cn.client.slack.SlackStatus> = try cn.client.slack.set_binding(t.b, "dth_trialnone",
+        cn.client.slack.SetBindingRequest { channel_id: "D0TRIAL" })
+    failing("slack.set_binding unknown", bound is .None)
+    report("slack.remove_binding unknown", try { let _ = cn.client.slack.remove_binding(t.b, "dth_trialnone")?; "none" })
+    let tested: Option<cn.client.slack.TestMessageResponse> =
+        try cn.client.slack.send_test(t.b, cn.client.slack.TestMessageRequest {})
+    failing("slack.send_test without token", tested is .None)
+    report("slack.delete_config", try { cn.client.slack.delete_config(t.b)?; "deleted" })
+}
+
+fn discord(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("discord.status", try { let _ = cn.client.discord.status(t.b)?; "read" })
+    report("discord.update_config", try {
+        let _ = cn.client.discord.update_config(t.b, cn.client.discord.UpdateConfigRequest { enabled: .Some(false) })?
+        "disabled"
+    })
+    let pairing: Option<cn.client.discord.PairingChallenge> = try cn.client.discord.create_pairing(t.b)
+    refused("discord.create_pairing without token", " 400 ", pairing is .None)
+    report("discord.cancel_pairing", try { cn.client.discord.cancel_pairing(t.b)?; "cancelled" })
+    let unpaired: Option<cn.client.discord.DiscordStatus> = try cn.client.discord.unpair_channel(t.b, "1")
+    refused("discord.unpair_channel unknown", " 404 ", unpaired is .None)
+    let bound: Option<cn.client.discord.DiscordStatus> = try cn.client.discord.set_binding(t.b, "dth_trialnone",
+        cn.client.discord.SetBindingRequest { channel_id: "1" })
+    failing("discord.set_binding unknown", bound is .None)
+    report("discord.remove_binding unknown", try { let _ = cn.client.discord.remove_binding(t.b, "dth_trialnone")?; "none" })
+    let tested: Option<cn.client.discord.TestMessageResponse> =
+        try cn.client.discord.send_test(t.b, cn.client.discord.TestMessageRequest {})
+    failing("discord.send_test without token", tested is .None)
+    report("discord.delete_config", try { cn.client.discord.delete_config(t.b)?; "deleted" })
+}
+
+fn push(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("push.status", try { let _ = cn.client.push.status(t.b)?; "read" })
+    let request = cn.client.push.PushSubscribeRequest {
+        subscription: cn.client.push.PushSubscriptionInfo {
+            endpoint: "https://push.example.invalid/trial",
+            expiration_time: .None,
+            keys: cn.client.push.PushSubscriptionKeys {
+                p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+                auth: "tBHItJI5svbpez7KI4CCXg",
+            },
+        },
+        preferences: cn.client.push.PushPreferences {},
+    }
+    let subscribed: Option<cn.client.push.PushStatus> = try cn.client.push.subscribe(t.b, request)
+    // Web Push is offered to a secure origin only.
+    if subscribed.is_some() {
+        report("push.subscribe", .Some("subscribed"))
+    } else {
+        refused("push.subscribe", " 403 ", true)
+    }
+    let removed: Option<()> = try cn.client.push.unsubscribe(t.b)
+    if removed.is_some() {
+        report("push.unsubscribe", .Some("unsubscribed"))
+    } else {
+        refused("push.unsubscribe", " 403 ", true)
+    }
+    report("push.resolve_route unknown", try { "${cn.client.push.resolve_route(t.b, "trial-route-token-0001")?.is_some()}" })
+}

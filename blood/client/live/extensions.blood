@@ -1,0 +1,62 @@
+/// Automations, plugins and MCP servers. Nothing is installed from the network.
+namespace cn.live
+
+fn extensions(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock } {
+    automations(t)
+    plugins(t)
+}
+
+fn automations(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("automations.list", match cn.client.automations.list(t.b, t.project.id, t.session) {
+        .Rows { items, .. } => .Some("${items.len()} automations"),
+        .Unsupported => .Some("unsupported"),
+        .Unavailable => .None,
+    })
+    let paused: Option<Option<cn.client.automations.Automation>> =
+        try cn.client.automations.mutate(t.b, t.project.id, t.session, "aut_trialnone", .Pause)
+    refused("automations.mutate unknown", " 404 ", paused.is_none())
+    report("automations.delete_done", try {
+        let cleared = cn.client.automations.delete_done(t.b, t.project.id, t.session, [])?
+        "${cleared.deleted} deleted, ${cleared.failed} failed"
+    })
+}
+
+fn plugins(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock } {
+    let repository = t.repository.clone()
+    report("plugins.load", try {
+        let found = cn.client.plugins.load(t.b, .Some(repository.clone()))?
+        "${found.is_some()}"
+    })
+    report("plugins.load_mcp", try {
+        let found = cn.client.plugins.load_mcp(t.b, .Some(repository.clone()))?
+        "${found.is_some()}"
+    })
+    let spec = "cn-trial-plugin"
+    report("plugins.add_source", try { cn.client.plugins.add_source(t.b, repository, .Project, spec)?.clone() })
+    // OpenCode reads the written configuration in its own time.
+    let removal: Option<cn.client.plugins.Removal> = .None
+    for _ in 0..50 {
+        let loaded: Option<Option<cn.client.plugins.Snapshot>> = try cn.client.plugins.load(t.b, .Some(repository.clone()))
+        if loaded is .Some(.Some(snapshot)) {
+            for found in snapshot.removable_for_target(spec) { removal = .Some(found.clone()) }
+        }
+        if removal.is_some() { break }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    if removal is .Some(found) {
+        report("plugins.remove_source", try {
+            cn.client.plugins.remove_source(t.b, repository, found)?
+            "removed"
+        })
+    } else {
+        report("plugins.remove_source", .None)
+    }
+    let toggled: Option<()> = try cn.client.plugins.toggle_mcp(t.b, repository, "trial-none", true)
+    refused("plugins.toggle_mcp unknown", " 404 ", toggled.is_none())
+    let oauth: Option<cn.client.settings.provider_auth.OAuthAttempt> =
+        try cn.client.plugins.start_mcp_oauth(t.b, repository, "trial-none")
+    refused("plugins.start_mcp_oauth unknown", " 404 ", oauth.is_none())
+    let activated: Option<cn.client.plugins.Activation> =
+        try cn.client.plugins.set_activation(t.b, repository, "trial-none", .Project, false, false)
+    refused("plugins.set_activation unknown", " 40", activated.is_none())
+}

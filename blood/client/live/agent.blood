@@ -1,0 +1,112 @@
+/// The session's agent, model, permission requests and forms. No model can be called, so what is
+/// answered is a request which does not exist.
+namespace cn.live
+
+fn choices(_directory: str) -> Option<Vec<cn.client.agent_api.AgentChoice>> {
+    .Some([cn.client.agent_api.AgentChoice { id: "build", name: "Build", primary: true }])
+}
+
+fn agent(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    choosing(t)
+    permissions(t)
+    forms(t)
+    activity(t)
+}
+
+fn choosing(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    report("agent_api.read_provider_names", .Some("${cn.client.agent_api.read_provider_names(t.b, t.repository).len()} names"))
+    match cn.client.agent_api.model_catalog(t.b, t.repository) {
+        .None => report("agent_api.model_catalog", .None),
+        .Some(models) => {
+            report("agent_api.model_catalog", .Some("${models.len()} models"))
+            if models.is_empty() { return }
+            let reference = models[0].reference.clone()
+            report("agent_api.apply_model", try { let _ = cn.client.agent_api.apply_model(t.b, reference)?; "applied" })
+            report("agent_api.agent_action model", try {
+                cn.client.agent_api.agent_action(t.b, .Model(reference.clone()), choices)?
+                "applied"
+            })
+        },
+    }
+    report("agent_api.apply_agent", try { let _ = cn.client.agent_api.apply_agent(t.b, "build", choices)?; "build" })
+    let (snapshot, _) = cn.client.agent_api.read_session(t.b)
+    expect("agent_api.read_session", .Some((
+        snapshot.session_known && snapshot.agent == .Some("build"),
+        "agent ${snapshot.agent ?? "none"}",
+    )))
+    report("agent_api.interrupt", try { cn.client.agent_api.interrupt(t.b)?; "idle" })
+}
+
+fn permissions(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    report("agent_api.permissions_snapshot", match cn.client.agent_api.permissions_snapshot(t.b) {
+        .Some(list) => .Some("${list.rows.len()} requests"),
+        .None => .None,
+    })
+    report("agent_api.permissions_snapshot_for", match cn.client.agent_api.permissions_snapshot_for(t.b, t.session) {
+        .Some(list) => .Some("${list.rows.len()} requests"),
+        .None => .None,
+    })
+    let own = cn.client.agent_api.permission_owner_read(t.b, t.session)
+    report("agent_api.permission_owner_read", if own is .Some(.Ok(_)) { .Some("read") } else { .None })
+    let detail: Option<cn.client.agent_api.Permission> = try cn.client.agent_api.permission_detail(t.b, t.session, "per_trialnone")
+    refused("agent_api.permission_detail unknown", " 404 ", detail.is_none())
+    let reply = cn.client.agent_api.PermissionReply { id: "per_trialnone", decision: "reject", session: t.session.clone() }
+    let replied: Option<()> = try cn.client.agent_api.reply_permission(t.b, reply)
+    refused("agent_api.reply_permission unknown", " 404 ", replied.is_none())
+    report("agent_api.saved_permissions", try {
+        "${cn.client.agent_api.saved_permissions(t.b, .Some(t.repository.clone()))?.items.len()} rules"
+    })
+}
+
+fn forms(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    let scan = cn.client.agent_api.ScanState {}
+    report("agent_api.session_forms_snapshot", match cn.client.agent_api.session_forms_snapshot(t.b) {
+        .Some(found) => .Some("${found.len()} forms"),
+        .None => .None,
+    })
+    let global = cn.client.agent_api.global_forms_only_snapshot(t.b, mut scan)
+    expect("agent_api.global_forms_only_snapshot", .Some((global.global_complete, "${global.forms.len()} forms")))
+    report("agent_api.forms_snapshot_within",
+        match cn.client.agent_api.forms_snapshot_within(t.b, mut scan, 5000, 5000) {
+            .Some(found) => .Some("${found.forms.len()} forms"),
+            .None => .None,
+        })
+    report("agent_api.forms_snapshot", match cn.client.agent_api.forms_snapshot(t.b, mut scan) {
+        .Some(found) => .Some("${found.forms.len()} forms"),
+        .None => .None,
+    })
+    report("agent_api.sweep_pending", match cn.client.agent_api.sweep_pending(
+        t.b, [t.repository.clone()][..], true, mut scan, std.sys.Clock.now() + 5_000_000_000) {
+        .Read(found) => .Some("${found.forms.len()} forms"),
+        .Unsupported => .Some("unsupported"),
+        .Failed => .None,
+    })
+    report("agent_api.pending_forms", try {
+        "${cn.client.agent_api.pending_forms(t.b, .Session)?.len()} forms"
+    })
+    let owner = cn.client.agent_api.form_owner_read(t.b, .Session)
+    report("agent_api.form_owner_read", if owner is .Some(.Ok(_)) { .Some("read") } else { .None })
+    report("agent_api.reconcile_form_owner", match cn.client.agent_api.reconcile_form_owner(t.b, .Session) {
+        .Some(found) => .Some("${found.forms.len()} forms"),
+        .None => .None,
+    })
+    let cancel: cn.client.agent_api.Action = .Cancel { id: "frm_trialnone", owner: .Session }
+    report("agent_api.reconcile_action", match cn.client.agent_api.reconcile_action(t.b, cancel.clone(), mut scan) {
+        .Some(found) => .Some("${found.forms.len()} forms"),
+        .None => .None,
+    })
+    let outcome = cn.client.agent_api.agent_form_action(t.b, cancel, choices)
+    // The pending questions are read first, and this one is not among them.
+    expect("agent_api.agent_form_action unknown", .Some((outcome is .Failed, "not sent")))
+}
+
+fn activity(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    report("agent_api.notification_label", match cn.client.agent_api.notification_label(t.b) {
+        .Some(label) => .Some(label.clone()),
+        .None => .None,
+    })
+    // A session which never ran has no idle time to show.
+    expect("agent_api.session_inactive_at", .Some((!cn.client.agent_api.session_inactive_at(t.b, t.repository), "never ran")))
+    report("agent_api.notification_session",
+        .Some("${cn.client.agent_api.notification_session(t.b, .None).is_some()}"))
+}

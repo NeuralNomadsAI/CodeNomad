@@ -1,0 +1,120 @@
+/// One Mission and one calendar, created, read, changed and deleted again.
+namespace cn.live
+
+fn missions(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let config: Option<std.json.Value> = try cn.client.missions.ui_config(t.b)
+    report("missions.ui_config", if config.is_some() { .Some("read") } else { .None })
+    report("missions.playbooks", try { "${cn.client.missions.playbooks(t.b, .Native)?.playbooks.len()} playbooks" })
+    report("missions.session_selection", try {
+        "agent ${cn.client.missions.session_selection(t.b, t.session)?.agent ?? "none"}"
+    })
+    one_time(t)
+    calendars(t)
+    report("missions.summaries", try { "${cn.client.missions.summaries(t.b)?.rows.len()} rows" })
+}
+
+fn one_time(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    let named: Option<str> = try cn.client.missions.request_id()
+    let .Some(request) = named else { report("missions.request_id", .None); return }
+    let made: Option<cn.client.missions.CreateOutcome> = try cn.client.missions.create(t.b, cn.client.missions.CreateRequest {
+        request_id: request.clone(), objective: "Trial objective", template: .Custom, task_mode: .Some(.Native),
+    })
+    let .Some(.Created { mission }) = made else {
+        report("missions.create", .None)
+        return
+    }
+    report("missions.create", .Some(mission.id.clone()))
+    let id = mission.id.clone()
+    let receipt: Option<cn.client.missions.CreationReceipt> = try cn.client.missions.creation_receipt(t.b, request)
+    report("missions.creation_receipt", if receipt is .Some(.Created { .. }) { .Some("created") } else { .None })
+    // The map is asked of OpenCode's project, which the summaries name.
+    let listed: Option<cn.client.missions.DirectoryPage> = try cn.client.missions.summaries(t.b)
+    let project = if listed is .Some(page) { page.project_id.clone() } else { "" }
+    let read: Option<cn.client.missions.MissionMap> = try cn.client.missions.map(t.b, project, id)
+    report("missions.map", if read is .Some(found) { .Some("${found.tasks.len()} tasks") } else { .None })
+    let revision = mission.revision
+    let text: Option<cn.client.missions.ContentOutcome> =
+        try cn.client.missions.text(t.b, id, .Mission { field: "objective" })
+    let seen: Option<(bool, str)> = match text {
+        .Some(.Text { text, .. }) => .Some((text == "Trial objective", text.clone())),
+        _ => .None,
+    }
+    expect("missions.text", seen)
+    let saved: Option<cn.client.missions.UpdateOutcome> = try cn.client.missions.update(t.b, id, cn.client.missions.UpdateRequest {
+        request_id: cn.client.missions.request_id() ?? "", expected_revision: revision, objective: "Trial objective, edited",
+    })
+    let now: Option<u64> = match saved { .Some(.Saved { revision }) => .Some(revision), _ => .None }
+    report("missions.update", if now is .Some(r) { .Some("revision $r") } else { .None })
+    let at = now ?? revision
+    let edit: Option<cn.client.missions.StepOutcome> = try cn.client.missions.update_step(t.b, id, "trial-none",
+        cn.client.missions.StepEdit { expected_revision: .Some(at), title: .Some("Trial step") })
+    report("missions.update_step unknown", match edit {
+        .Some(.StepNotFound) => .Some("step not found"),
+        _ => .None,
+    })
+    if mission.lifecycle_target is .Some(target) {
+        let paused: Option<cn.client.missions.LifecycleOutcome> = try cn.client.missions.control(t.b, target.clone(),
+            cn.client.missions.LifecycleRequest { action: .Pause, request_id: cn.client.missions.request_id() ?? "", expected_revision: at })
+        // Only a scheduled Mission can be paused.
+        refused("missions.control pause one-time", " 409 ", paused is .Some(.Unconfirmed))
+        report("missions.recover", match cn.client.missions.recover(t.b, target.clone(), at) {
+            .Unconfirmed => .None,
+            .Admitted { .. } => .Some("admitted"),
+            .Busy => .Some("busy"),
+            .UnknownActivity => .Some("unknown activity"),
+            .Conflict => .Some("conflict"),
+            .AlreadyMember => .Some("already member"),
+        })
+    }
+    let latest: Option<cn.client.missions.DirectoryPage> = try cn.client.missions.summaries(t.b)
+    let current = at
+    if latest is .Some(page) {
+        for row in page.rows {
+            if row.id == id { current = row.revision }
+        }
+    }
+    let deleted: Option<cn.client.missions.DeleteOutcome> = try cn.client.missions.delete(t.b, id, cn.client.missions.DeleteRequest {
+        request_id: cn.client.missions.request_id() ?? "", expected_revision: current, delete_managed_sessions: false,
+    })
+    report("missions.delete", match deleted {
+        .Some(.Deleted) => .Some("deleted"),
+        .Some(.PendingCleanup) => .Some("pending cleanup"),
+        _ => .None,
+    })
+}
+
+fn calendars(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    report("missions.calendars", calendar(try cn.client.missions.calendars(t.b, .None)))
+    let id = "trial-calendar"
+    let save = cn.client.missions.CalendarSave {
+        configuration: cn.client.missions.CalendarConfiguration {
+            title: .Some("Trial calendar"), objective: .Some("Trial objective"), template: .Some(.Custom),
+            task_mode: .Some(.Native),
+            launch: .Some(cn.client.missions.LaunchPolicy { when: [.Cron { expression: "0 3 1 1 *", zone: "UTC" }] }),
+        },
+        paused: .Some(true),
+    }
+    let saved: Option<cn.client.missions.CalendarOutcome> = try cn.client.missions.save_calendar(t.b, id, save)
+    report("missions.save_calendar", calendar(saved))
+    let paused: Option<cn.client.missions.CalendarOutcome> =
+        try cn.client.missions.control_calendar(t.b, id, .Pause, .None)
+    report("missions.control_calendar", calendar(paused))
+    let removed: Option<cn.client.missions.CalendarOutcome> = try cn.client.missions.delete_calendar(t.b, id, .None)
+    report("missions.delete_calendar", calendar(removed))
+    let held: Option<cn.client.missions.CalendarOutcome> = try cn.client.missions.calendar_for(t.b, "trial-none")
+    report("missions.calendar_for unknown", calendar(held))
+    let lifecycle: Option<cn.client.missions.LifecycleOutcome> =
+        try cn.client.missions.control_calendar_at_revision(t.b, "trial-none", .Pause, "trial-none", 1)
+    report("missions.control_calendar_at_revision unknown", match lifecycle {
+        .Some(.Rejected) => .Some("rejected"),
+        _ => .None,
+    })
+}
+
+fn calendar(outcome: Option<cn.client.missions.CalendarOutcome>) -> Option<str> {
+    match outcome {
+        .Some(.Ok { views }) => .Some("${views.len()} calendars"),
+        .Some(.Missing) => .Some("missing"),
+        _ => .None,
+    }
+}

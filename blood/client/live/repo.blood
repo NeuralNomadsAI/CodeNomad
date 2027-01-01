@@ -1,0 +1,163 @@
+/// Files, folders, Git, worktrees and workspaces, all inside the trial folder.
+namespace cn.live
+
+fn repositories(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    files(t)
+    folders(t)
+    git(t)
+    worktrees(t)
+    workspaces(t)
+}
+
+fn files(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let repository = t.repository.clone()
+    report("files.list", try { "${cn.client.files.list(t.b, repository, ".")?.len()} entries" })
+    expect("files.preview_of", try {
+        let found = cn.client.files.preview_of(t.b, repository, "README.md")?
+        (found.bytes.len() > 0, "${found.bytes.len()} bytes")
+    })
+    report("files.preview_path", try { "${cn.client.files.preview_path(t.b, repository, "src/main.txt")?.bytes.len()} bytes" })
+    report("files.preview_host_file", try {
+        "${cn.client.files.preview_host_file(t.b, "$repository/README.md")?.bytes.len()} bytes"
+    })
+    let held: Option<cn.client.files.Preview> = try cn.client.files.preview_of(t.b, repository, "src/main.txt")
+    let version: str = if held is .Some(found) { found.version.clone() ?? "" } else { "" }
+    let written: Option<cn.client.files.WriteResult> =
+        try cn.client.files.write(t.b, repository, "src/main.txt", "first line\nchanged line\n", version)
+    report("files.write", match written {
+        .Some(.Saved(_)) => .Some("saved"),
+        _ => .None,
+    })
+    let stale: Option<cn.client.files.WriteResult> =
+        try cn.client.files.write(t.b, repository, "src/main.txt", "lost", version)
+    expect("files.write stale", .Some((stale is .Some(.Conflict(_)), "conflict")))
+    expect("files.search_contents", try {
+        let found = cn.client.files.search_contents(t.b, repository, "changed line", false, 20)?
+        (found.items.len() == 1, "${found.items.len()} matches")
+    })
+    let media: Option<Option<cn.client.files.Media>> = try cn.client.files.open_media(t.b, repository, "README.md", .None)
+    match media {
+        .Some(.Some(found)) => {
+            report("files.open_media", .Some("${found.length} bytes"))
+            report("files.Media.block_at", try { "${found.block_at(t.b, 0)?.len()} bytes" })
+        },
+        _ => report("files.open_media", .None),
+    }
+}
+
+fn folders(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("folders.list home", try { cn.client.folders.list(t.b, .None)?.current.clone() })
+    report("folders.list", try { "${cn.client.folders.list(t.b, .Some(t.repository.clone()))?.folders.len()} folders" })
+    report("folders.create", try { cn.client.folders.create(t.b, .Some(t.repository.clone()), "trial-folder")?.path.clone() })
+}
+
+fn git(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let read: Option<cn.client.git.Worktrees> = try cn.client.git.worktrees_of(t.b, true)
+    let .Some(found) = read else { report("git.worktrees_of", .None); return }
+    report("git.worktrees_of", .Some("${found.trees.len()} trees"))
+    if found.trees.is_empty() { return }
+    let tree = found.trees[0].clone()
+    let slug = tree.slug.clone()
+    expect("git.status_of", try {
+        let status = cn.client.git.status_of(t.b, tree, false)?
+        (status.rows.len() > 0, "${status.rows.len()} changed")
+    })
+    report("git.hide_whitespace_of", try { "${cn.client.git.hide_whitespace_of(t.b)?}" })
+    report("git.local_diff_of", try {
+        let _ = cn.client.git.local_diff_of(t.b, tree, .Unstaged, "src/main.txt", .None)?
+        "read"
+    })
+    report("git.move_paths stage", try {
+        cn.client.git.move_paths(t.b, tree, .Unstaged, ["src/main.txt"][..])?
+        "staged"
+    })
+    report("git.move_paths unstage", try {
+        cn.client.git.move_paths(t.b, tree, .Staged, ["src/main.txt"][..])?
+        cn.client.git.move_paths(t.b, tree, .Unstaged, ["src/main.txt"][..])?
+        "unstaged and staged"
+    })
+    report("git.commit", try {
+        cn.client.git.commit(t.b, slug, "second commit")?
+        "committed"
+    })
+    let history: Option<cn.client.git.Page> = try cn.client.git.history_of(t.b, slug, .None)
+    let .Some(page) = history else { report("git.history_of", .None); return }
+    expect("git.history_of", .Some((page.commits.len() >= 2, "${page.commits.len()} commits")))
+    let .Some(head) = page.head else { return }
+    report("git.commit_details", try { "${cn.client.git.commit_details(t.b, tree, head)?.files.len()} files" })
+    report("git.commit_diff", try {
+        let _ = cn.client.git.commit_diff(t.b, tree, head, "src/main.txt")?
+        "read"
+    })
+    report("git.place_session", try { "${cn.client.git.place_session(t.b, slug)?.len()} sessions" })
+    report("git.workspace_checkout", try { cn.client.git.workspace_checkout(t.b, slug)?.clone() })
+    report("git.placement_activity", try {
+        let _ = cn.client.git.placement_activity(t.b, t.repository)?
+        "read"
+    })
+}
+
+fn worktrees(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let made: Option<cn.client.worktrees.CreatedWorktree> = try cn.client.worktrees.create(t.b, "trial-tree", "root")
+    let .Some(tree) = made else { report("worktrees.create", .None); return }
+    report("worktrees.create", .Some(tree.directory.clone()))
+    let slug = tree.slug.clone()
+    let directory = tree.directory.clone()
+    let _ = try cn.client.files.write(t.b, directory, "untracked.txt", "x", "")
+    let none: Vec<str> = []
+    report("worktrees.discard", try {
+        cn.client.worktrees.discard(t.b, slug, directory, ["README.md"][..], false, none[..])?
+        "discarded"
+    })
+    let history: Option<cn.client.git.Page> = try cn.client.git.history_of(t.b, slug, .None)
+    let head: str = if history is .Some(page) { page.head.clone() ?? "" } else { "" }
+    let reference = "refs/heads/${tree.branch ?? ""}"
+    report("worktrees.amend", try { "${cn.client.worktrees.amend(t.b, slug, head, reference, "second commit, reworded")?.is_some()}" })
+    report("worktrees.remove", try {
+        cn.client.worktrees.remove(t.b, slug, true)?
+        "removed"
+    })
+}
+
+fn workspaces(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("temporary_workspaces.folders", try { "${cn.client.temporary_workspaces.folders(t.server)?.len()} folders" })
+    let made: Option<cn.client.temporary_workspaces.Created> = try cn.client.temporary_workspaces.create(t.server)
+    let .Some(created) = made else { report("temporary_workspaces.create", .None); return }
+    report("temporary_workspaces.create", .Some(created.path.clone()))
+    let opened: Option<cn.client.catalog.Project> = try cn.client.catalog.open_project(t.server, created.path)
+    if opened is .Some(project) {
+        report("git.init", try {
+            cn.client.git.init(t.server.in_workspace(project.id), project.path)?
+            "initialized"
+        })
+        report("temporary_workspaces.keep", try {
+            cn.client.temporary_workspaces.keep(t.server, project.id)?
+            "kept"
+        })
+    } else {
+        report("temporary_workspaces.open", .None)
+    }
+    let second: Option<cn.client.temporary_workspaces.Created> = try cn.client.temporary_workspaces.create(t.server)
+    if second is .Some(other) {
+        let shown: Option<cn.client.catalog.Project> = try cn.client.catalog.open_project(t.server, other.path)
+        if shown is .Some(project) {
+            report("temporary_workspaces.discard", try {
+                cn.client.temporary_workspaces.discard(t.server, project.id, true)?
+                "discarded"
+            })
+        }
+    }
+    let third: Option<cn.client.temporary_workspaces.Created> = try cn.client.temporary_workspaces.create(t.server)
+    if third is .Some(other) {
+        report("temporary_workspaces.abandon", try {
+            cn.client.temporary_workspaces.abandon(t.server, other.path, .None)?
+            "abandoned"
+        })
+    }
+    let clone = cn.client.workspaces_clone.Cloning {
+        repository_url: "file:///${t.repository.replace("\\", "/")}",
+        destination_path: "${t.repository}/trial-folder/clone", cleanup: false,
+    }
+    let cloned: Option<str> = try cn.client.workspaces_clone.clone_repository(t.server, clone)
+    report("workspaces_clone.clone_repository", if cloned is .Some(path) { .Some(path.clone()) } else { .None })
+}

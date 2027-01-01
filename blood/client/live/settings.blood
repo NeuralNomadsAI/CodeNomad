@@ -1,0 +1,202 @@
+/// Every settings call. Writes put back what was there, or add and then remove their own.
+namespace cn.live
+
+fn settings(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    documents(t)
+    config_files(t)
+    memory(t)
+    preferences(t)
+    providers(t)
+    integrations(t)
+    host(t)
+    profiles(t)
+}
+
+/// Changes nothing, so nothing is written back.
+fn keep(mut rows: Vec<std.json.Value>) -> bool { false }
+
+fn documents(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let config: cn.client.settings.Owner = .Config
+    let state: cn.client.settings.Owner = .State
+    report("settings.Owner.read config", try { "${config.read(t.b)?.len()} members" })
+    report("settings.Owner.read state", try { "${state.read(t.b)?.len()} members" })
+    let patch = std.json.object()
+    patch.push("settings", std.json.object().finish())
+    let outcome = config.patch(t.b, patch.finish(), false)
+    report("settings.Owner.patch", match outcome { .Applied(_) => .Some("applied"), _ => .None })
+    report("settings.mutate_recent_folders", match cn.client.settings.mutate_recent_folders(t.b, keep) {
+        .Applied(_) => .Some("applied"),
+        _ => .None,
+    })
+    report("settings.metadata_of", try {
+        "version ${cn.client.apis.text_of(cn.client.settings.metadata_of(t.b)?, "serverVersion") ?? "?"}"
+    })
+    expect("settings.session_directory_of", try {
+        let found = cn.client.settings.session_directory_of(t.b, t.session)?
+        (cn.client.server_path.same(found, t.repository), found.clone())
+    })
+    report("settings.opencode_status_of", try { let _ = cn.client.settings.opencode_status_of(t.b, false)?; "read" })
+    report("settings.accounts_available", .Some("${cn.client.settings.accounts_available(t.b)}"))
+}
+
+fn config_files(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let listed: Option<Vec<cn.client.settings.config_files.File>> = try cn.client.settings.config_files.list(t.b)
+    let .Some(files) = listed else { report("settings.config_files.list", .None); return }
+    report("settings.config_files.list", .Some("${files.len()} files"))
+    if files.is_empty() { return }
+    let id = files[0].id.clone()
+    let read: Option<cn.client.settings.config_files.Content> = try cn.client.settings.config_files.read(t.b, id)
+    let .Some(content) = read else { report("settings.config_files.read", .None); return }
+    report("settings.config_files.read", .Some("$id ${content.contents.len()} bytes"))
+    let text: str = if content.exists { content.contents.clone() } else { "{}\n" }
+    report("settings.config_files.save", try {
+        let _ = cn.client.settings.config_files.save(t.b, id, text, content.version)?
+        "saved"
+    })
+    expect("settings.config_files.read after save", try {
+        let after = cn.client.settings.config_files.read(t.b, id)?
+        (after.contents == text, "${after.contents.len()} bytes")
+    })
+}
+
+fn memory(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let global: cn.client.settings.memory.Scope = .Global
+    let project: cn.client.settings.memory.Scope = .Project
+    let context = cn.client.settings.memory.Context { workspace: t.project.id.clone(), directory: .Some(t.repository.clone()) }
+    report("settings.memory.enabled", try { "${cn.client.settings.memory.enabled(t.b)?}" })
+    expect("settings.memory.set_enabled", try {
+        let on = cn.client.settings.memory.set_enabled(t.b, true)?
+        (on, "$on")
+    })
+    report("settings.memory.session_folder", try { cn.client.settings.memory.session_folder(t.b, t.project.id, t.session)?.clone() })
+    let content = std.json.object()
+    content.push("title", .Str { value: "Trial" })
+    content.push("type", .Str { value: "fact" })
+    content.push("text", .Str { value: "Written by the live test." })
+    let save = std.json.object()
+    save.push("action", .Str { value: "save" })
+    save.push("content", content.finish())
+    // Only an agent may create a memory: the application edits and removes.
+    let created: Option<std.json.Value> = try cn.client.settings.memory.operation(t.b, global, .None, save.finish())
+    refused("settings.memory.operation save new", " 400 ", created.is_none())
+    report("settings.memory.list_at project", try {
+        "${cn.client.settings.memory.list_at(t.b, project, .Some(context))?.entries.len()} entries"
+    })
+    report("settings.memory.list project", try {
+        let of = cn.client.settings.memory.Project { workspace: t.project.id.clone(), session: .Some(t.session.clone()) }
+        "${cn.client.settings.memory.list(t.b, project, .Some(of))?.entries.len()} entries"
+    })
+    report("settings.memory.list_at global", try {
+        "${cn.client.settings.memory.list_at(t.b, global, .None)?.entries.len()} entries"
+    })
+    let delete = std.json.object()
+    delete.push("action", .Str { value: "delete" })
+    delete.push("id", .Str { value: "0123456789abcdef0123456789abcdef" })
+    delete.push("revision", .Str { value: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" })
+    let deleted: Option<std.json.Value> = try cn.client.settings.memory.operation(t.b, global, .None, delete.finish())
+    refused("settings.memory.operation delete unknown", " 409 ", deleted.is_none())
+    report("settings.memory.create_cleanup_session", try {
+        let _ = cn.client.settings.memory.create_cleanup_session(t.b, t.project.id, t.repository, "Trial cleanup")?
+        "created"
+    })
+}
+
+fn preferences(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Clock } {
+    let repository = t.repository.clone()
+    report("settings.images.load", try { "${cn.client.settings.images.load(t.b, repository)?.is_some()}" })
+    report("settings.images.save", try {
+        cn.client.settings.images.save(t.b, repository, .SetMediaStorage(true))?
+        "saved"
+    })
+    report("settings.resolve_workspace_directory", try {
+        cn.client.settings.missions.resolve_workspace_directory(t.b, t.project.id, .Some(t.session.clone()))?.clone()
+    })
+    let read: Option<cn.client.settings.missions.DepthSnapshot> =
+        try cn.client.settings.missions.read_subagent_depth(t.b, t.project.id, repository)
+    match read {
+        .None => report("settings.read_subagent_depth", .None),
+        .Some(depth) => {
+            report("settings.read_subagent_depth", .Some("effective ${depth.effective_depth ?? 0}"))
+            let .Some(own) = depth.project else { return }
+            report("settings.set_subagent_depth", try {
+                let _ = cn.client.settings.missions.set_subagent_depth(t.b, t.project.id, repository, .Some(2), own.expectation)?
+                "written"
+            })
+        },
+    }
+    let config: cn.client.settings.Owner = .Config
+    let saved: Option<std.json.Value> = try config.read(t.b)
+    let expected: Vec<cn.client.settings.missions.Expectation> =
+        [cn.client.settings.missions.expectation_from_ui_config(saved, "missionDeleteSessions")]
+    let patch = std.json.object()
+    patch.push("missionDeleteSessions", .Bool { value: false })
+    report("settings.patch_mission_preferences", match cn.client.settings.missions.patch_mission_preferences(t.b, patch.finish(), expected[..]) {
+        .Applied(_) => .Some("applied"),
+        .Unsupported => .Some("unsupported"),
+        _ => .None,
+    })
+    report("settings.read_mission_catalog", try {
+        let catalog = cn.client.settings.missions.read_mission_catalog(t.b, t.project.id, .Some(t.session.clone()), .None)?
+        "${catalog.agents.len()} agents, ${catalog.models.len()} models"
+    })
+    report("settings.speech.read_capabilities", try { "${cn.client.settings.speech.read_capabilities(t.b)?.is_some()}" })
+    report("settings.speech.read_engine", try { "${cn.client.settings.speech.read_engine(t.b, "desktop")?.is_some()}" })
+    // The engine of the desktop application: a server alone has no such route.
+    let engine: Option<cn.client.settings.speech.Engine> = try cn.client.settings.speech.set_engine(t.b, .Classic)
+    refused("settings.speech.set_engine", " 404 ", engine.is_none())
+    report("settings.stats.owner", try { let _ = cn.client.settings.stats.owner(t.b, t.project.id)?; "read" })
+    report("settings.stats.cached", try { "${cn.client.settings.stats.cached(t.b, t.project.id, "UTC", .None)?.days} days" })
+    report("settings.stats.fresh", try {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        let _ = cn.client.settings.stats.fresh(t.b, t.project.id, "UTC", 7, now.to_u64(), false)?
+        "read"
+    })
+}
+
+fn providers(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.tasks.Tasks } {
+    let workspace = t.project.id.clone()
+    let directory = t.repository.clone()
+    report("settings.providers_of", try { "${cn.client.settings.providers_of(t.b, .Some(t.session.clone()))?.len()} providers" })
+    report("settings.provider_auth.load_catalog", try {
+        let _ = cn.client.settings.provider_auth.load_catalog(t.b, workspace, .Some(t.session.clone()))?
+        "read"
+    })
+    let _ = try cn.client.settings.provider_auth.connect_key(t.b, workspace, directory, "trial-none", "key", .None)
+    report("settings.provider_auth.connect_key", .Some("sent"))
+}
+
+fn integrations(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("settings.integrations.resolve_directory", try {
+        cn.client.settings.integrations.resolve_directory(t.b, .Some(t.session.clone()))?.clone()
+    })
+    report("settings.integrations.load", try {
+        "${cn.client.settings.integrations.load(t.b, t.repository, false)?.integrations.len()} integrations"
+    })
+    report("settings.websearch.load", try { "${cn.client.settings.websearch.load(t.b, .Some(t.session.clone()))?.providers.len()} providers" })
+    report("settings.websearch.save_default", try {
+        cn.client.settings.websearch.save_default(t.b, t.repository, .Project, .Off)?
+        "saved"
+    })
+}
+
+fn host(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("settings.remote.status", try { let _ = cn.client.settings.remote.status(t.b)?; "read" })
+    report("settings.remote.devices", try { "${cn.client.settings.remote.devices(t.b)?.is_some()}" })
+    report("settings.remote.auth_status", try { let _ = cn.client.settings.remote.auth_status(t.b)?; "read" })
+    report("settings.remote.direct_access_meta", try { let _ = cn.client.settings.remote.direct_access_meta(t.b)?; "read" })
+    report("settings.server_admin.check_update", try { let _ = cn.client.settings.server_admin.check_update(t.b, .Server)?; "read" })
+    report("settings.opencode_actions.offer", try { let _ = cn.client.settings.opencode_actions.offer(t.b)?; "read" })
+    report("settings.opencode_actions.logs", try { let _ = cn.client.settings.opencode_actions.logs(t.b)?; "read" })
+    report("settings.opencode_actions.login_start", try { let _ = cn.client.settings.opencode_actions.login_start(t.b)?; "read" })
+}
+
+fn profiles(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Random } {
+    report("settings.servers.list_ssh_hosts", .Some("${cn.client.settings.servers.list_ssh_hosts(t.b).len()} hosts"))
+    // A server does not probe itself, so the address is one where nothing listens.
+    let probed: Option<str> = try cn.client.settings.servers.probe_with_pin(t.b, "http://127.0.0.1:9", false, .None)
+    refused("settings.servers.probe_with_pin", "unreachable", probed.is_none())
+    report("settings.servers.forget", try {
+        cn.client.settings.servers.forget(t.b, "trial-none")?
+        "forgotten"
+    })
+}

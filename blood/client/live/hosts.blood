@@ -1,0 +1,131 @@
+/// What the server offers beyond a session: previews, native channels, side cars, panel scripts,
+/// shells and speech. Without a key, a display or an install, most is read or refused.
+namespace cn.live
+
+fn hosts(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.sys.Dns, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.tasks.Tasks }
+{
+    report("provider_usage.fetch", try { "${cn.client.provider_usage.fetch(t.b, "none", "none")?.supported}" })
+    previews(t)
+    native(t)
+    sidecars(t)
+    panels(t)
+    shells(t)
+    speech(t)
+}
+
+fn previews(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Dns } {
+    let made: Option<cn.client.previews.PreviewSession> =
+        try cn.client.previews.create(t.b, t.session, "http://127.0.0.1:9/", false)
+    report("previews.create", if made is .Some(preview) { .Some(preview.target_url.clone()) } else { .None })
+    if made is .Some(preview) {
+        report("previews.release", try {
+            cn.client.previews.release(t.b, preview.token)?
+            "released"
+        })
+    }
+}
+
+fn native(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let hold = "00000000-0000-4000-8000-000000000001"
+    report("native_browser.hold", try {
+        cn.client.native_browser.hold(t.b, false, hold, cn.client.native_browser.Hold { idle: true, has_preview: false })?
+        "held"
+    })
+    let request = "00000000-0000-4000-8000-000000000002"
+    let answered: Option<()> = try cn.client.native_browser.answer(t.b, false, hold, request, .Err("trial"))
+    refused("native_browser.answer unknown", " 404 ", answered is .None)
+    report("native_browser.release", try {
+        cn.client.native_browser.release(t.b, false, hold)?
+        "released"
+    })
+    let replied: Option<()> = try cn.client.native_developer.answer(t.b, request, .Err("trial"), 5000)
+    refused("native_developer.answer unknown", " 404 ", replied is .None)
+    let downloaded: Option<()> = try cn.client.native_developer.report_download(t.b, request, 5000)
+    refused("native_developer.report_download unknown", " 404 ", downloaded is .None)
+    report("native_developer.detach", try {
+        cn.client.native_developer.detach(t.b, "trial-window", .None)?
+        "detached"
+    })
+}
+
+fn sidecars(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("sidecars.catalog", try { "${cn.client.sidecars.catalog(t.server)?.items.len()} side cars" })
+    let input = cn.client.sidecars.Input { name: "Trial", port: 9, insecure: false, prefix_mode: .Strip }
+    let made: Option<cn.client.sidecars.SideCar> = try cn.client.sidecars.create(t.server, input)
+    let .Some(car) = made else { report("sidecars.create", .None); return }
+    report("sidecars.create", .Some(car.id.clone()))
+    let id = car.id.clone()
+    expect("sidecars.update", try {
+        let renamed = cn.client.sidecars.Input { name: "Trial renamed", port: 9, insecure: false, prefix_mode: .Strip }
+        let now = cn.client.sidecars.update(t.server, id, renamed)?
+        (now.name == "Trial renamed", now.name.clone())
+    })
+    report("sidecars.remove", try {
+        cn.client.sidecars.remove(t.server, id)?
+        "removed"
+    })
+}
+
+fn panels(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    report("panel_scripts.installed", try { "${cn.client.panel_scripts.installed(t.b)?.len()} packages" })
+    report("panel_scripts.integrations", try { "${cn.client.panel_scripts.integrations(t.b)?.len()} packages" })
+    // The public catalogue comes from the network: without one, the server says it is unavailable.
+    let public: Option<Vec<cn.client.panel_scripts.Package>> = try cn.client.panel_scripts.catalog(t.b)
+    if public is .Some(found) {
+        report("panel_scripts.catalog", .Some("${found.len()} packages"))
+    } else {
+        refused("panel_scripts.catalog", " 503 ", true)
+    }
+    let junk = b"not a zip".to_vec()
+    let inspected: Option<cn.client.panel_scripts.Package> = try cn.client.panel_scripts.inspect_zip(t.b, junk[..])
+    failing("panel_scripts.inspect_zip junk", inspected is .None)
+    let id = "trial-none"
+    let digest = "0000000000000000000000000000000000000000000000000000000000000000"
+    let changed: Option<()> = try cn.client.panel_scripts.change(t.b, id, digest, .Some(false))
+    refused("panel_scripts.change unknown", " 40", changed is .None)
+    let sources: Option<Vec<(str, str)>> = try cn.client.panel_scripts.sources(t.b, id, digest)
+    refused("panel_scripts.sources unknown", " 40", sources is .None)
+    let called: Option<std.json.Value> = try cn.client.panel_scripts.call(t.b, id, digest, "trial", .None, .Null)
+    refused("panel_scripts.call unknown", " 40", called is .None)
+    let planned: Option<std.json.Value> =
+        try cn.client.panel_scripts.confirm_worktree(t.b, id, digest, t.session, .Null, .Null)
+    failing("panel_scripts.confirm_worktree unknown", planned is .None)
+    let frame: Option<cn.client.panel_scripts.Frame> =
+        try cn.client.panel_scripts.viewport_frame(t.b, id, digest, .None, .Null, false)
+    failing("panel_scripts.viewport_frame unknown", frame is .Some(.Unavailable) || frame is .None)
+}
+
+fn shells(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio } {
+    let repository = t.repository.clone()
+    report("background_shells.list", try { "${cn.client.background_shells.list(t.b, repository)?.len()} shells" })
+    report("background_shells.load", match cn.client.background_shells.load(t.b, .Some(repository.clone())) {
+        .Shells { shells, .. } => .Some("${shells.len()} shells"),
+        .Unsupported => .Some("unsupported"),
+        .Failed => .None,
+    })
+    let output: Option<cn.client.background_shells.ShellOutput> =
+        try cn.client.background_shells.output(t.b, repository, "sh_trialnone", 0, .None)
+    refused("background_shells.output unknown", " 404 ", output is .None)
+    let ended: Option<()> = try cn.client.background_shells.terminate(t.b, repository, "sh_trialnone")
+    refused("background_shells.terminate unknown", " 404 ", ended is .None)
+}
+
+fn understood(_received: cn.client.live_voice.Received) -> bool { true }
+
+fn speech(t: Target) needs { cn.client.Api, Tape, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock,
+    std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
+{
+    let heard: Option<cn.client.speech.Transcription> = try cn.client.speech.transcribe(t.b,
+        cn.client.speech.Recording { audio: b"RIFF".to_vec(), mime_type: "audio/wav" })
+    failing("speech.transcribe unconfigured", heard is .None)
+    let said: Option<cn.client.speech.Synthesized> = try cn.client.speech.synthesize(t.b, "Trial", .None, false)
+    failing("speech.synthesize unconfigured", said is .None)
+    // Consent belongs to the desktop application: a server alone has no such route.
+    let consented: Option<()> = try cn.client.speech.save_live_voice_consent(t.b, "gemini-live")
+    refused("speech.save_live_voice_consent", " 404 ", consented is .None)
+    let commands = std.sync.Channel.new<cn.client.live_voice.Command>(4)
+    defer commands.release()
+    let reason = cn.client.live_voice.run(t.b, "engine=gemini-live", true, commands, understood)
+    expect("live_voice.run unconfigured", .Some((reason == .Unconfigured, "unconfigured")))
+}
