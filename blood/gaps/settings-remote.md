@@ -7,3 +7,4 @@
 - A saved server does not open in a tab: the shell keeps one server. A SideCar opens in the current project's preview, so it needs a project, and a saved server's SideCars offer no Open.
 - "Last seen" is relative and the link's expiry is in UTC: `std` formats no local time.
 - The Web and mobile settings shell (`settings/web*`) is not ported: this application is the desktop.
+- The HTTPS port field says that empty means 9898. A Blood server then uses 9798: the texts are those of the Rust application, and the server does not say its default. `/api/meta` would have to.

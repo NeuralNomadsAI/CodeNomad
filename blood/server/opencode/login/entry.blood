@@ -71,13 +71,11 @@ fn for_folder(spec: Spec, folder: str, default: str) -> Spec needs { cn.server.M
     }
 }
 
-fn file_name(l: cn.server.settings.Location) -> str { folded(std.path.file_name_in(std.path.host_flavor(), l.config) ?? "") }
-
-/// The entry of the server at `location`, with what it needs to run like this one.
+/// The entry of the server at `location`, with what it needs to run like this one. `default` is the Rust server's folder:
+/// the plain names are its entry's.
 fn spec_of(location: cn.server.settings.Location, default: cn.server.settings.Location, env: [(str, str)]) -> Spec needs { cn.server.Machine } {
     let spec = server_spec()
-    // The desktop sets `CLI_CONFIG` for the default file too: only another file has to be passed.
-    if identity(location.base) != identity(default.base) || file_name(location) != file_name(default) { spec.env.push(("CLI_CONFIG", location.config.clone())) }
+    spec.env.push(("CLI_CONFIG", location.config.clone()))
     // The desktop's profile identity: it selects where this server keeps its Desktop Voice choices.
     for key in ["CODENOMAD_UPDATE_CHANNEL", "CODENOMAD_PROFILE_CONFIG_IDENTITY"] {
         for v in env { if v.0 == key && !v.1.is_empty() { spec.env.push((key.clone(), v.1.clone())) } }

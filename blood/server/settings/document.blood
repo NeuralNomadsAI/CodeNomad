@@ -39,8 +39,12 @@ pub fn Failure.status(f: Failure) -> u16 {
 
 pub fn io_failure(e: std.sys.IoError) -> Failure { .Invalid("$e") }
 
-pub struct Location {
-    pub base: str,
+/// The settings file without `--config`: while Blood is experimental, never the Rust server's.
+pub const DEFAULT_CONFIG: str = "~/.config/codenomad-blood/config.json"
+/// The Rust server's, opened only when it is asked for.
+pub const RUST_CONFIG: str = "~/.config/codenomad/config.json"
+
+pub struct Location {    pub base: str,
     pub config: str,
     pub state: str,
     pub legacy_json: str,
@@ -56,7 +60,7 @@ pub fn is_absolute(path: str) -> bool { std.path.is_abs_in(std.path.host_flavor(
 /// `resolveConfigLocation`: a folder, a YAML file or a legacy JSON file (`~/` is the home folder).
 pub fn Location.resolve(raw: str, home: str, cwd: str) -> Location {
     let trimmed = raw.trim()
-    let input: str = if trimmed.is_empty() { "~/.config/codenomad/config.json" } else { trimmed }
+    let input: str = if trimmed.is_empty() { DEFAULT_CONFIG.clone() } else { trimmed }
     let path = if input.starts_with("~/") {
         let rest = "${input[2..input.len()]}"
         host_join(home, rest)

@@ -5,7 +5,7 @@ const MAX_REPLY: u64 = 32 * 1024
 const REPLY_NS: u64 = 5_000_000_000
 const UNKNOWN: str = "Invitation change outcome is unknown. Check with `codenomad pair --invites` using the same configuration."
 
-/// Prints a link, or the invitations. `config` is the settings file, `usual` the default one, `terminal` whether the output is
+/// Prints a link, or the invitations. `config` is the settings file, `usual` the one `codenomad` uses by itself, `terminal` whether the output is
 /// one: links are credentials, which no log may keep.
 pub fn command(config: str, usual: str, what: cn.server.host.Pairing, terminal: bool) -> str needs { cn.server.Machine } fails { Said } {
     let again = pair_command(config, usual)

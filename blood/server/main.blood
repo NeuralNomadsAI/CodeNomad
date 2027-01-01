@@ -37,7 +37,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Sign
         .Serve { asked } => provide { Machine } { start(asked, hostname, vars.get_cloned("CODENOMAD_ALLOWED_ORIGINS") ?? "", releases, host.begin(args, vars, cwd, temp)) },
         .Pair { config, what } => {
             let shown = std.sys.Stdio.is_tty(1)
-            let done: Result<str, pair.Said> = provide { Machine } { try pair.command(config, host.config_file("", home, cwd), what, shown) }
+            let done: Result<str, pair.Said> = provide { Machine } { try pair.command(config, host.config_file(settings.RUST_CONFIG, home, cwd), what, shown) }
             match done { .Ok(text) => { say(text); 0 }, .Err(e) => { std.sys.Stdio.eprintln("error: ${e.text}"); 1 } }
         },
         .Print { text } => { say(text); 0 },

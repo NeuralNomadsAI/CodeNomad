@@ -202,8 +202,10 @@ fn candidate_data_dirs() -> Vec<str> needs { InstallSys, std.sys.Env } {
         }
     }
     if known_folder(5) is .Some(home) {
-        let default = join(join(home, ".config"), "codenomad")
-        if dirs.is_empty() || !same_path(dirs[0], default) { dirs.push(default) }
+        for name in ["codenomad-blood", "codenomad"] {
+            let default = join(join(home, ".config"), name)
+            if !dirs.any({ d => same_path(d, default) }) { dirs.push(default) }
+        }
     }
     dirs
 }

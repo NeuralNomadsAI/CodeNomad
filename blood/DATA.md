@@ -3,12 +3,14 @@
 What the Rust server and the Rust application keep, and what the Blood versions do with it. Read it before changing a
 file both may open.
 
-- `<data>` is the folder of the settings file: `~/.config/codenomad`. `<app>` is the Rust application's folder for one
+- `<data>` is the folder of the settings file: `~/.config/codenomad` for the Rust server. `<app>` is the Rust application's folder for one
   profile, `CodeNomad/rune/<scope>` under `%LOCALAPPDATA%`, `~/Library/Application Support` or `$XDG_DATA_HOME`.
 - **Same** means read and written in the Rust form, so either version can follow the other.
 - *Both at once* says what happens when a Rust and a Blood server (or application) use the place together.
 - **The Blood application has its own places** (`CodeNomad-Blood`, `~/.config/codenomad-blood`). By itself it shares one
   file with the Rust application: `right-panel-customization.json`.
+- **The Blood server opens `<data>` only when `--config` or `CLI_CONFIG` names it.** Without them it uses `~/.config/codenomad-blood` and, unless
+  other ports are asked for, 9798 (HTTPS) and 9799 (HTTP) instead of 9898 and 9899. `pair` follows the same default.
 - A server of either version holds `server.lock` only when a desktop application started it (`--desktop-daemon`). Two
   servers started by hand on one `<data>` are not refused by either version.
 
@@ -52,7 +54,7 @@ one reads it again, both run together, and the Blood one is killed while it writ
 | `<data>/logs/server.log`, `server.previous.log` | Text lines, 5 MiB; both servers | Same | Nothing | Lock on `server.log.lock` |
 | `<data>/git-empty-hooks/`, `git-commit-message-*` | Empty folder and temporary messages; Git commands | Blood uses its own temporary files | Nothing | Independent |
 | `<data>/automation-bridges/`, `%LOCALAPPDATA%` twin | JSON, windows open to native automation | Not started by the Blood server | Automation does not find Blood windows | Untouched |
-| Login start: task `CodeNomad-Server-Login`, LaunchAgent, `systemd/user` unit | System entries; Rust server | Not read or written | The task keeps starting the Rust server | Untouched |
+| Login start: task `CodeNomad-Server-Login`, LaunchAgent, `systemd/user` unit | System entries; both servers | An entry of its own, named after its folder, which passes `CLI_CONFIG`. Opened on `<data>`, it uses the Rust name | The task keeps starting the Rust server | Separate entries, one per folder |
 
 ## Server: content
 

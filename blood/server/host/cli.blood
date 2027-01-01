@@ -2,6 +2,10 @@
 /// ignored. Options with no ported effect are accepted, or refused when ignoring them would drop what was asked.
 namespace cn.server.host
 
+/// The preferred ports, apart from the Rust server's 9898 and 9899 while Blood is experimental.
+const HTTPS_PORT: u16 = 9798
+const HTTP_PORT: u16 = 9799
+
 enum Kind { Value, Flag, Maybe }
 
 struct Opt { name: str, kind: Kind, variable: str }
@@ -63,7 +67,7 @@ pub struct Asked {
     /// The YAML settings file, and the folder of everything else the server keeps.
     pub config: str
     pub data: str
-    /// The settings file used without `--config`.
+    /// The settings file the installed `codenomad` command uses, the Rust one: for any other, a command shown to the user names it.
     pub usual: str
     pub http: Bind
     pub https: Option<Tls>
@@ -156,6 +160,12 @@ fn known(options: [Opt], name: str) -> Option<Kind> {
 
 /// `home` and `cwd` resolve `--config`.
 pub fn parse(args: [str], vars: Map<str, str>, home: str, cwd: str) -> Command fails { Usage } {
+    // Wherever they stand, even as the missing value of an option: these never start a server, nor does a mistyped command.
+    for a in args {
+        if a == "-v" || a == "--version" { return .Print { text: cn.server.VERSION } }
+        if a == "-h" || a == "--help" { return .Print { text: help() } }
+    }
+    if !serves(args) { fail usage("unknown command '${args[0]}'") }
     let pair = args.len > 0 && args[0] == "pair"
     let given = Given { values: Map.new(), flags: [], vars: vars.clone() }
     let i: u64 = if pair { 1 } else { 0 }
@@ -163,8 +173,6 @@ pub fn parse(args: [str], vars: Map<str, str>, home: str, cwd: str) -> Command f
         let arg = args[i].clone()
         i += 1
         if arg == "--" { break }
-        if arg == "-v" || arg == "--version" { return .Print { text: cn.server.VERSION } }
-        if arg == "-h" || arg == "--help" { return .Print { text: help() } }
         if !pair && (!arg.starts_with("-") || arg == "-") { continue }
         if !pair && arg == "--remove-login-entry" {
             if i >= args.len { fail usage("option '$arg <value>' argument missing") }
@@ -205,7 +213,7 @@ pub fn parse(args: [str], vars: Map<str, str>, home: str, cwd: str) -> Command f
     }
     if given.switch("launch")? { fail usage("--launch is not supported by the Rust server") }
     let _ = given.switch("ui-no-update")?
-    .Serve { asked: serve(given, config, config_file("", home, cwd), cwd)? }
+    .Serve { asked: serve(given, config, config_file(cn.server.settings.RUST_CONFIG, home, cwd), cwd)? }
 }
 
 fn serve(given: Given, config: str, usual: str, cwd: str) -> Asked fails { Usage } {
@@ -220,8 +228,8 @@ fn serve(given: Given, config: str, usual: str, cwd: str) -> Asked fails { Usage
     let http = if given.explicit("http") { given.enabled("http", "false") } else { given.explicit("http-port") }
     let https = given.enabled("https", "true")
     if !https && !http { fail usage("At least one listener must be enabled (--https or --http)") }
-    let https_port = given.port("https-port", 9898)?
-    let http_port = given.port("http-port", 9899)?
+    let https_port = given.port("https-port", HTTPS_PORT)?
+    let http_port = given.port("http-port", HTTP_PORT)?
     let desktop_daemon = given.switch("desktop-daemon")?
     let native_parent = (given.vars.get_cloned("CODENOMAD_NATIVE_PARENT") ?? "") == "1"
     let managed = native_parent || desktop_daemon
@@ -287,7 +295,7 @@ pub fn Asked.yield_http(mut a: Asked) {
 
 /// The YAML settings file `--config` names: itself, or `config.yaml` in the folder it gives. `~/` is the home folder.
 pub fn config_file(raw: str, home: str, cwd: str) -> str {
-    let input = if raw.trim().is_empty() { "~/.config/codenomad/config.json" } else { raw.trim() }
+    let input = if raw.trim().is_empty() { cn.server.settings.DEFAULT_CONFIG.clone() } else { raw.trim() }
     // The host's rules: read as POSIX, a Windows path has no folder and everything lands in the working one.
     let flavor = std.path.host_flavor()
     let path = if input.starts_with("~/") {

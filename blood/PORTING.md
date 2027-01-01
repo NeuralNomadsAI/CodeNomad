@@ -35,4 +35,5 @@ One namespace per area, named after the Rust module: `packages/server-rs/src/git
 - Land often, at least after each module that checks and passes its tests: commit, then `pwsh -NoProfile -File blood\tools\land.ps1 <your own folder>`, such as `app\files`. The whole test suite takes minutes and runs apart; if it finds yours broken, you are told. The run can be cut at any time; what has not landed is lost.
 - Needing something from another area: use what has landed. Otherwise declare the smallest interface you need in your own area and say so in your report.
 - Never touch the user's CodeNomad or OpenCode data, services, ports or windows. Tests use temporary folders and free ports. A window opens only through `D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1`. Start console programs without a window.
+- Run a server program only through `try.ps1`, `compat.ps1` or with an explicit throwaway `--config`, even for `--help`: an older build may open the user's folder.
 - Any repository rule about compiling is about Rust. Checking and testing Blood is expected.

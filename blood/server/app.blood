@@ -14,7 +14,7 @@ pub const VERSION: str = cn.updater.VERSION
 
 /// What `main` learned before the first request.
 pub struct Launch {
-    pub port: u16 = 9898
+    pub port: u16 = 9799
     /// The folder of `config.yaml` and `state.yaml`.
     pub data: str = ""
     /// `--config` or `CLI_CONFIG` as given; empty uses `data`.

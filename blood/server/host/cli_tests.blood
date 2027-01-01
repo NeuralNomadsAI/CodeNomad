@@ -20,20 +20,20 @@ fn refusal(args: [str]) -> str {
 fn https(a: Asked) -> str { match a.https { .Some(t) => "${t.bind.ip} ${t.bind.port} ${t.bind.fallback} ${t.name}", .None => "off" } }
 
 test "the desktop's arguments and the defaults" {
-    let base = std.path.join(HOME, ".config/codenomad")
+    let base = std.path.join(HOME, ".config/codenomad-blood")
     let l = launch(["serve", "--host", "127.0.0.1", "--auth-cookie-name", "codenomad_session_42", "--generate-token", "--unrestricted-root", "--https", "true", "--http", "true"])?
     assert l.auth.token && !l.auth.skip && l.unrestricted
     assert l.auth.cookie == "codenomad_session_42" && l.auth.username == "codenomad"
-    assert l.http.port == 9899 && l.http.fallback
-    assert https(l) == "127.0.0.1 9898 true localhost"
+    assert l.http.port == 9799 && l.http.fallback
+    assert https(l) == "127.0.0.1 9798 true localhost"
     assert l.data.replace("\\", "/") == base.replace("\\", "/")
     assert l.auth.file == std.path.join(l.data, "auth.json")
     assert l.auth.idle == 86_400_000_000_000
     let dev = launch(["--https", "false", "--http", "true", "--http-port", "0", "--ui-dev-server", "http://localhost:3000"])?
     assert https(dev) == "off" && dev.http.port == 0 && !dev.http.fallback && dev.ui_dev == "http://localhost:3000"
     let table: Vec<(str, str)> = [
-        ("LOCALHOST", "127.0.0.1 9898 true localhost"), ("[::ffff:10.1.2.3]", "10.1.2.3 9898 true 10.1.2.3"),
-        ("::1", "::1 9898 true [::1]"), ("0.0.0.0", "0.0.0.0 9898 true localhost"), ("::", ":: 9898 true localhost"),
+        ("LOCALHOST", "127.0.0.1 9798 true localhost"), ("[::ffff:10.1.2.3]", "10.1.2.3 9798 true 10.1.2.3"),
+        ("::1", "::1 9798 true [::1]"), ("0.0.0.0", "0.0.0.0 9798 true localhost"), ("::", ":: 9798 true localhost"),
     ]
     for row in table { std.test.assert_eq(row.0, https(launch(["--host", row.0.clone()])?), row.1) }
     let daemon = launch(["--desktop-daemon", "--host-from-config", "--start-opencode-on-boot"])?
@@ -48,8 +48,8 @@ test "ports: HTTP follows its port, yields to HTTPS, and `--` ends the options" 
     assert http(launch(["--host", "0.0.0.0", "--http-port=9899"])?) == "9899 false"
     assert http(launch(["--http-port=4100", "--http=false"])?) == "0 true"
     assert http(launch([])?) == "0 true"
-    assert http(launch(["--http=true", "--https-port=9899"])?) == "0 true"
-    assert http(launch(["--http=true", "--", "--http-port=1234"])?) == "9899 true"
+    assert http(launch(["--http=true", "--https-port=9799"])?) == "0 true"
+    assert http(launch(["--http=true", "--", "--http-port=1234"])?) == "9799 true"
     assert launch(["--http-port="])?.http.port == 0
 }
 
@@ -71,7 +71,12 @@ test "the settings file a --config names" {
     assert at("x/custom.yml") == "/work/x/custom.yml"
     assert at("/y/config.json") == "/y/config.yaml"
     assert at("~/z") == "/home/u/z/config.yaml"
-    assert at(" ") == "/home/u/.config/codenomad/config.yaml"
+    assert at(" ") == "/home/u/.config/codenomad-blood/config.yaml"
+    assert at("~/.config/codenomad") == "/home/u/.config/codenomad/config.yaml"
+    // Every reader has the same default: the server, its settings and `pair`.
+    let same = cn.server.settings.Location.resolve("", HOME, "/work").config.replace("\\", "/")
+    assert launch([])?.config.replace("\\", "/") == same && launch([])?.usual != launch([])?.config && same == at("")
+    assert command(["pair"], [])? is .Pair { config, .. } && config.replace("\\", "/") == same
     // What the desktop application hands its server on Windows.
     if std.os.target() is .Windows {
         assert launch(["--config", "C:\\u\\app\\config.json"])?.data == "C:\\u\\app"
@@ -106,7 +111,12 @@ test "the other commands never start a server" {
     assert command(["pair", "--invites"], [])? is .Pair { what: .Invites, .. }
     assert command(["pair", "--revoke-invite", "Ada", "--with-devices"], [])? is .Pair { what: .Revoke { with_devices: true, .. }, .. }
     assert command(["--remove-login-entry", "/scopes/work é"], [])? is .RemoveLoginEntry { folder: "/scopes/work é" }
-    assert command(["serve", "-v"], [])? is .Print { .. }
+    for asked in ["-h", "--help", "-v", "--version"] {
+        for line in [[asked.clone()].to_vec(), ["serve", asked.clone()].to_vec(), ["--desktop-daemon", "--config", asked.clone()].to_vec(), ["--", asked.clone()].to_vec(), ["help", asked.clone()].to_vec(), ["pair", asked.clone()].to_vec()] {
+            assert command(line.view_of(), [])? is .Print { .. }
+        }
+    }
+    assert refusal(["help"]) == "unknown command 'help'" && refusal(["serve", "--verison"]) == "unknown option '--verison'" && refusal(["-V"]) == "unknown option '-V'"
     assert command(["--upgrade"], [])? is .Upgrade { feed: "" }
     assert serves([]) && serves(["serve"]) && serves(["--host"]) && !serves(["root"])
 }

@@ -32,7 +32,7 @@ fn has_entries(env: [(str, str)]) -> bool needs { cn.server.Machine } {
 }
 
 fn current(app: cn.server.App) -> Spec needs { cn.server.Machine } {
-    spec_of(app.settings.location, cn.server.settings.Location.resolve("", app.launch.home, app.launch.home), app.launch.env.view_of())
+    spec_of(app.settings.location, cn.server.settings.Location.resolve(cn.server.settings.RUST_CONFIG, app.launch.home, app.launch.home), app.launch.env.view_of())
 }
 
 /// The chosen OpenCode as an entry can run it: a program, not a script.
@@ -82,7 +82,7 @@ pub fn refresh(app: cn.server.App) needs { cn.server.Machine } {
 
 /// `--remove-login-entry`: the entry of a configuration folder that was deleted. Never the default one.
 pub fn remove_folder_entry(folder: str, home: str, env: Vec<(str, str)>) -> bool needs { cn.server.Machine } {
-    let spec = for_folder(server_spec(), folder, cn.server.settings.Location.resolve("", home, home).base)
+    let spec = for_folder(server_spec(), folder, cn.server.settings.Location.resolve(cn.server.settings.RUST_CONFIG, home, home).base)
     if spec.is_default() || !has_entries(env.view_of()) { return true }
     provide { Installed(env, spec) } { Entries.remove(.Server) is .Ok(_) }
 }

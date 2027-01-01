@@ -69,10 +69,11 @@ test "the default folder keeps its names, and another one gets its own" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let default = place_of(dir.path(), "défaut", "config.yaml")
         let none: Vec<(str, str)> = []
-        assert spec_of(default, default, none.view_of()) == server_spec()
+        let plain = spec_of(default, default, none.view_of())
+        assert plain.is_default() && plain.env == [("CLI_CONFIG", default.config.clone())]
         let profile: Vec<(str, str)> = [("CODENOMAD_UPDATE_CHANNEL", "work"), ("CODENOMAD_PROFILE_CONFIG_IDENTITY", "/é x/config.yaml")]
         let work = spec_of(default, default, profile.view_of())
-        assert work.is_default() && work.env == profile
+        assert work.is_default() && work.env[1..].to_vec() == profile
         let file = place_of(dir.path(), "défaut", "other.yaml")
         assert spec_of(file, default, none.view_of()).env == [("CLI_CONFIG", file.config.clone())]
         let custom = place_of(dir.path(), "émilie café", "config.yaml")
