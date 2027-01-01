@@ -7,20 +7,18 @@ models and the OpenCode proxy reads are identical to Rust's.
 
 ## The application against Blood (`tools/journey.ps1 -Server`)
 
-Sign-in, opening the repository, prompting, a tool call, stopping, switching and Settings pass on the same build.
-Four steps fail, all passing against Rust:
+On `feat/blood` at `a503b8abf6`: sign-in passes, then the session list says "Route not implemented" and nothing else
+can run. server-opencode's commits that open a project and relay OpenCode are not landed.
 
-- Reopening a conversation shows the prompts but no answer or tool card, and "Could not load permission decisions" · server-sessions · `session-history/window|outline` and `permission-receipts` are not routed
-- Files and Git · server-git, not landed
-- Missions · server-missions, not landed
+With those commits applied on an earlier head, sign-in, opening the repository, prompting, a tool call, stopping,
+switching and Settings passed. Four steps failed, all passing against Rust:
 
-Wired on `feat/blood` since, not re-measured: plugin controls, web search and image settings, and `publish` to the
-event stream.
+- Reopening a conversation showed the prompts but no answer or tool card, and "Could not load permission decisions" · server-sessions · `session-history` and `permission-receipts` are on `feat/blood` since, not re-run
+- Files and Git · server-git
+- Missions · server-missions
 
-Not in the list below:
-
-- `GET|POST api/filesystem` (the folder picker) · written in `server/files/browse.blood`, lands after server-opencode's `Launch.unrestricted`
-- `tool_link/places.blood` · server-opencode (not landed) · `now - p.worked` underflows and traps the server when the stamp is newer than `now`; write `now < p.worked + RECENT_NS`
+The list below and the speeds are from that earlier head. Wired on `feat/blood` since, not re-measured: plugin
+controls, web search and image settings, `publish` to the event stream, and the folder picker.
 
 ## Speed
 
