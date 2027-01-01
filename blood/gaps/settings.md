@@ -6,6 +6,6 @@
 - Appearance: custom palettes (editing colors, presets, the 1.x theme selection) and interface fonts are not ported (`ui` takes no font family from the app).
 - Advanced: the environment variables editor is not ported (the `server` document is not read here yet).
 - Behavior and Advanced always change this server's preferences: the server picker's split (permissions, keep awake, respect .gitignore on a remote) is not ported.
-- Shortcuts page: not ported (the definitions, the recorder and the application-wide keys).
-- Transcript: the preset logic is ported (`cn.app.settings.transcript`); the filters popup in the conversation header and the palette's quick preferences need the chat and command palette to call it.
+- Shortcuts page: not ported (list, recorder and saved overrides over `app/keys.blood`).
+- Transcript: the preset logic is ported (`cn.app.settings.transcript`) but nothing calls it: the filters popup of the conversation header and the command palette's quick preferences are not ported.
 - Notification delivery (what is shown, held or suppressed for each event) is not ported: only the routing table (`cn.app.settings.notifications.route`).
