@@ -210,8 +210,10 @@ pub fn read(b: cn.client.Backend) -> Msg needs { cn.client.Api } fails { cn.clie
         projects.push(Found { workspace: id.to_owned(), name: name.to_owned(), path: path.to_owned() })
     }
     let prefs = cn.client.ask_json(b, cn.client.get("api/storage/config/ui"))?
+    let meta = cn.client.ask_json(b, cn.client.get("api/meta"))?
+    let server = (cn.client.str_at(meta, "serverId") ?? "").to_owned()
     // A profile that never saved a setting has the defaults, not unknown settings.
-    .Up { backend: b.clone(), projects, prefs: if cn.client.at(prefs, "settings") is .Some(s) { s.to_owned() } else { cn.client.value.object() } }
+    .Up { backend: cn.client.Backend { server, ..b.clone() }, projects, prefs: if cn.client.at(prefs, "settings") is .Some(s) { s.to_owned() } else { cn.client.value.object() } }
 }
 
 /// The last folder of a path of any system.

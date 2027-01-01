@@ -76,6 +76,8 @@ pub struct State {
     pub pages: Pages = Pages {}
     /// Which server each page that can be about a saved one is about.
     pub targets: Targets = Targets {}
+    /// The pairing request already announced.
+    pub announced: str = ""
     /// The preference documents, whether the window is open or not.
     pub store: cn.app.settings.preferences.State = cn.app.settings.preferences.State {}
     /// Whether the window is open: hidden pages hear nothing.
@@ -95,6 +97,7 @@ pub enum Msg {
     /// A page's job is done, for the server numbered `turn`.
     Answer { page: Page, turn: u64, msg: PageMsg }
     Target { msg: TargetMsg }
+    DeviceWaiting { id: str }
     Store { msg: cn.app.settings.preferences.Msg }
     /// An editor was laid out: draw again.
     Arranged
@@ -105,6 +108,7 @@ pub enum Job {
     /// A page's job for the server it is about: this computer's without `on`.
     Aimed { page: Page, turn: u64, on: Option<cn.client.Backend>, job: PageJob }
     Target { job: TargetJob }
+    WatchDevices
     Store { job: cn.app.settings.preferences.Job }
 }
 
@@ -142,6 +146,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Answer { page, turn, msg } => if turn == turn_of(s, page) { page_update(mut s, cx, move msg, mut fx) }
         .Target { msg } => target(mut s, cx, move msg, mut fx)
+        .DeviceWaiting { id } => announce(mut s, cx, move id, mut fx)
         .Store { msg } => store(mut s, cx, move msg, mut fx)
         .Arranged => ()
     }
@@ -200,6 +205,7 @@ pub fn event(mut s: State, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.app.Fx<Msg
     let f = cn.app.Fx.new<cn.app.settings.preferences.Msg, cn.app.settings.preferences.Job>()
     cn.app.settings.preferences.event(mut s.store, cx, e, mut f)
     keep(mut fx, move f)
+    watch_devices(e, mut fx)
     if !s.shown { return }
     // Another connection: its saved servers may not be these.
     if e is .Offline {
@@ -290,6 +296,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             work_page(move job, to, { move m => tell(.Answer { page, turn, msg: m }) })
         }
         .Target { job } => work_target(move job, b, tell)
+        .WatchDevices => work_devices(b, tell)
         .Store { job } => cn.app.settings.preferences.work(move job, b, { move m => tell(.Store { msg: m }) })
     }
 }

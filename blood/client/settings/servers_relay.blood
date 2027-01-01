@@ -28,6 +28,7 @@ fn relayed(host: cn.client.Backend, id: str, proof: str) -> cn.client.Backend ne
     let base = "${host.base}api/backends/$id/"
     cn.client.Backend {
         conn: host.conn,
+        server: host.server.clone(),
         relay: .Some(cn.client.Relay { base: base.clone(), proof: proof.clone() }),
         base,
         client_id: cn.client.client_id()?,

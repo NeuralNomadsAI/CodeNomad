@@ -1,0 +1,10 @@
+/// The notice of a waiting pairing request.
+namespace cn.app.settings
+
+test "each pairing request is announced once" {
+    let cx = cn.app.Cx { theme: cn.theme.Theme.built_in("", true, false, false, .En) }
+    let s = State {}
+    let fx = cn.app.Fx.new<Msg, Job>()
+    for id in ["a", "a", "b"] { update(mut s, cx, .DeviceWaiting { id: id.clone() }, mut fx) }
+    assert fx.acts.len() == 2
+}

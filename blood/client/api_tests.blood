@@ -22,6 +22,18 @@ test "a call carries what its connection learned, and nothing leaks to another" 
     }
 }
 
+test "every write names the server attached to, and no read does" {
+    let fake = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 200, body: b"{}" })
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, Api.Live } {
+        let b = Backend { server: "srv-1", ..Api.open("http://127.0.0.1:4000")? }
+        let _ = ask(b, post("api/storage/x").json("{}"))?
+        let _ = ask(b.in_workspace("w"), get("api/meta"))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("X-CodeNomad-Expected-Server-Id") == .Some("srv-1")
+        assert !sent[1].headers.contains("X-CodeNomad-Expected-Server-Id")
+    }
+}
+
 test "a refused answer keeps the server's words" {
     let fake = http.ClientStubConfig.empty()
         .with_route(http.StubRoute.text(.Get, .Exact("/no"), 404, "{\"error\":\"Workspace not found\"}"))

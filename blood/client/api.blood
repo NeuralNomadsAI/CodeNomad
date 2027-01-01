@@ -196,6 +196,9 @@ priv fn wire_headers(conns: std.sync.Mutex<Conns>, b: Backend, r: Request, now: 
         if loopback_origin(relay.base) is .Some(here) { q = q.with_header("Origin", here)? }
     }
     for h in r.headers { q = q.with_header(h.0, h.1)? }
+    if !b.server.is_empty() && !(r.method is .Get || r.method is .Head) && url.starts_with(b.base) {
+        q = q.with_header("X-CodeNomad-Expected-Server-Id", b.server)?
+    }
     if !jar.is_empty() { q = q.with_header("Cookie", std.text.join(["${x.0}=${x.1}" for x in jar], "; "))? }
     q.body = r.body.clone()
     q.with_max_response_bytes(r.limit).with_timeout(http.ClientTimeout {

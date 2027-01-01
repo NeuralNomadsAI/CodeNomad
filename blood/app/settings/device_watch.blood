@@ -1,0 +1,23 @@
+/// A device asking to be paired is announced once, whatever is on screen (Rust `remote/approval.rs`).
+namespace cn.app.settings
+
+priv fn watch_devices(e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    let asked = match e {
+        .Online | .Gap => true
+        .Server { topic, .. } => topic == "remoteControl.deviceRequestsChanged"
+        _ => false
+    }
+    if asked { fx.run(.WatchDevices) }
+}
+
+priv fn announce(mut s: State, cx: cn.app.Cx, move id: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.announced == id { return }
+    s.announced = id
+    let body: str = cx.theme.tr("remoteControl.approval.title").to_owned()
+    fx.act(.Tell { msg: .Notifications { msg: .Post { category: .Settings, variant: .Info, title: "", body, lasts_ms: 10000 } } })
+}
+
+priv fn work_devices(b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+    let read = cn.app.settings.remote.approval_work(.Read, b)
+    if move read is .Read { result: .Ok(.Some(request)), .. } { tell(.DeviceWaiting { id: request.id.clone() }) }
+}

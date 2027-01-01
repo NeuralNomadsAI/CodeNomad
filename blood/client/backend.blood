@@ -21,6 +21,9 @@ pub struct Backend {
     /// What `Message content` hides, as the server reads it: rows it leaves out of its windows.
     pub window_filter: str = ""
     pub relay: Option<Relay> = .None
+    /// The identity of the server attached to, as read when connecting. Every write names it, so
+    /// that another server now at this address refuses it; a saved server's relay checks its own.
+    pub server: str = ""
     /// Signed in as a paired device.
     pub paired: bool = false
 }
