@@ -25,7 +25,7 @@ If CodeNomad cannot confirm a creation, choose **Check status** before trying ag
 The list shows the newest Missions first; use **Filter missions** to find one. Click a Mission to see its tasks. With it selected:
 
 - **Summary** shows what was achieved, the obstacles and the coordinator's final report.
-- **Node view**, at the top of the summary, shows the Mission, tasks, loops and sub-Missions in a pan-and-zoom graph (drag to pan, **Zoom to area** with Shift+drag, **Fit graph**). Multi-round loops switch between **Collapsed** and **Expanded**; sub-Missions expand in place or open with breadcrumbs. Click a node to inspect status, verdict, profile and exact assignment message in the side or bottom drawer, edit upcoming steps (title, brief and role), or queue a short instruction for the coordinator; press Enter or double-click a task to open its full page.
+- **Node view**, at the top of the summary, shows the Mission, tasks, loops and sub-Missions in a pan-and-zoom graph (drag to pan, **Zoom to area** with Shift+drag, **Fit graph**). Use **Copy Mermaid** or **Export SVG** in the header to share the current view. Multi-round loops switch between **Collapsed** and **Expanded**; sub-Missions expand in place or open with breadcrumbs. Click a node to inspect status, verdict, profile and exact assignment message in the side or bottom drawer, edit upcoming steps (title, brief and role), or queue a short instruction for the coordinator; press Enter or double-click a task to open its full page.
 - **Open conversation** shows the coordinator. You can write to it there.
 - For a task, choose **Open the task's conversation**.
 

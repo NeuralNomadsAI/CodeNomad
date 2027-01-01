@@ -41,6 +41,16 @@ pub(in crate::missions::reader) fn workflow_camera_labels() -> WorkflowCameraLab
     }
 }
 
+pub(in crate::missions::reader) fn workflow_export_labels()
+-> rune_theme_codenomad::missions::workflow::WorkflowExportLabels {
+    rune_theme_codenomad::missions::workflow::WorkflowExportLabels {
+        toolbar: t("missions.workflow.export.toolbar").to_owned(),
+        copy_mermaid: t("missions.workflow.export.copyMermaid").to_owned(),
+        export_svg: t("missions.workflow.export.svg").to_owned(),
+        download_svg: t("missions.workflow.export.downloadSvg").to_owned(),
+    }
+}
+
 fn mission_label(root: &codenomad_client::missions::Header, summaries: &[Summary]) -> String {
     if let Some(title) = root.title.as_deref().filter(|s| !s.is_empty()) {
         return title.to_owned();

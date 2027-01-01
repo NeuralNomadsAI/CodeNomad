@@ -97,3 +97,39 @@ pub fn mermaid(text: &str, key: &str) -> Result<El, MermaidFallback> {
         _ => MermaidFallback::Failed,
     })
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MermaidSvgError {
+    Loading,
+    TooLarge,
+    Failed,
+}
+
+pub fn mermaid_svg(source: &str) -> Result<String, MermaidSvgError> {
+    if mermaid_limit::over_limit(source) {
+        return Err(MermaidSvgError::TooLarge);
+    }
+    // `may_draw` checks `wasm_host::is_failed()` on `wasm32`, so permanent load failures map to
+    // `Failed` instead of looping on `ModuleUnavailable`.
+    if !rune_kit::mermaid::may_draw(source) {
+        return Err(MermaidSvgError::Failed);
+    }
+    let dark = crate::layout::dark();
+    let t = tokens(dark);
+    let style = (*markdown_style(dark)).diagram_surface(
+        t.color("surface-inset"),
+        rune::Color::TRANSPARENT,
+        t.color("surface-inset"),
+    );
+    rune_kit::mermaid::try_svg(source, &style).map_err(|error| match error {
+        rune_kit::mermaid::MermaidError::ModuleUnavailable => MermaidSvgError::Loading,
+        rune_kit::mermaid::MermaidError::ItemLimitExceeded { .. }
+        | rune_kit::mermaid::MermaidError::DepthLimitExceeded { .. }
+        | rune_kit::mermaid::MermaidError::LayoutLimitExceeded { .. } => MermaidSvgError::TooLarge,
+        _ => MermaidSvgError::Failed,
+    })
+}
+
+pub fn mermaid_web_ready_generation() -> u64 {
+    rune_kit::mermaid::web_ready_generation()
+}

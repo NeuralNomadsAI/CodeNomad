@@ -2,6 +2,7 @@
 //! selection, and bounded background reads of inline-expanded sub-Missions.
 pub(super) mod ask;
 pub(super) mod drawer;
+pub(in crate::missions::reader) mod export;
 pub(super) mod labels;
 pub(super) mod layout;
 pub(super) mod scene;
@@ -89,6 +90,7 @@ pub(crate) struct WorkflowState {
     pub(super) pending_fit: bool,
     pub(super) step_edit: step_edit::StepEditState,
     pub(super) ask: ask::CoordinatorAskState,
+    pub(in crate::missions::reader) export: export::WorkflowExportState,
     sub_generation: u64,
     clock: u64,
     #[cfg(test)]
@@ -111,6 +113,7 @@ impl Default for WorkflowState {
             pending_fit: true,
             step_edit: step_edit::StepEditState::default(),
             ask: ask::CoordinatorAskState::default(),
+            export: export::WorkflowExportState::default(),
             sub_generation: 0,
             clock: 0,
             #[cfg(test)]
@@ -137,7 +140,12 @@ impl WorkflowState {
     pub(super) fn poll_actions(&mut self) -> (bool, step_edit::StepEditEffect, bool) {
         let (edit_changed, edit_effect) = self.step_edit.poll();
         let (ask_changed, ask_sent) = self.ask.poll();
-        (edit_changed || ask_changed, edit_effect, ask_sent)
+        let export_changed = self.export.poll();
+        (
+            edit_changed || ask_changed || export_changed,
+            edit_effect,
+            ask_sent,
+        )
     }
 
     pub(in crate::missions) fn invalidate_sub_mission(&mut self, mission_id: &str) {
@@ -194,6 +202,7 @@ impl WorkflowState {
     pub(super) fn set_mode(&mut self, mode: WorkflowViewMode) {
         if self.mode != mode {
             self.mode = mode;
+            self.export.on_scene_change();
             self.synced_sig = None;
         }
     }
@@ -288,6 +297,7 @@ impl WorkflowState {
         self.selection = None;
         self.step_edit.reset();
         self.ask.reset();
+        self.export.reset();
         self.expanded_subs.clear();
         self.root_id = None;
         self.graph.select_node(None);
@@ -319,6 +329,7 @@ impl WorkflowState {
             return;
         }
         if let Some(child_id) = self.child_mission_for_node(node_id, root_snapshot) {
+            self.export.on_scene_change();
             self.expand_child(&child_id, &root_snapshot.header.root.id);
         }
     }
@@ -326,6 +337,7 @@ impl WorkflowState {
     pub(super) fn collapse_sub_mission(&mut self, node_id: &str, root_snapshot: &Snapshot) -> bool {
         if let Some(child_id) = self.child_mission_for_node(node_id, root_snapshot) {
             let closed = self.remove_expanded_subtree(&child_id, &root_snapshot.header.root.id);
+            self.export.on_scene_change();
             self.synced_sig = None;
             closed
         } else {
@@ -478,6 +490,7 @@ impl WorkflowState {
                 self.expanded_subs.clear();
                 self.step_edit.reset();
                 self.ask.reset();
+                self.export.reset();
                 self.close_drawer();
                 self.sub_generation = self.sub_generation.wrapping_add(1);
                 self.synced_sig = None;

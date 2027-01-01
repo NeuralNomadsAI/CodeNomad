@@ -3,8 +3,8 @@
 //! inspector drawer only.
 use super::{
     super::{
-        ActionTone, CHEVRON_RIGHT, MAXIMIZE_2, MINUS, PLUS, SCAN, StatusTone, status_badge,
-        toolbar_icon_button,
+        ActionTone, CHEVRON_RIGHT, COPY, DOWNLOAD, MAXIMIZE_2, MINUS, PLUS, SCAN, StatusTone,
+        status_badge, toolbar_icon_button,
     },
     WORKFLOW_METRICS,
 };
@@ -36,6 +36,15 @@ pub struct WorkflowCameraLabels {
     pub zoom_in: String,
     pub fit: String,
     pub box_zoom: String,
+}
+
+/// Labels for the compact export toolbar (copy Mermaid text, export standalone SVG).
+#[derive(Clone, Debug)]
+pub struct WorkflowExportLabels {
+    pub toolbar: String,
+    pub copy_mermaid: String,
+    pub export_svg: String,
+    pub download_svg: String,
 }
 
 /// Compact header strip above the workflow canvas: optional breadcrumb trail (shown when inside a
@@ -249,6 +258,57 @@ pub fn workflow_camera_bar<S: 'static>(
             )
             .key("workflow-box-zoom"),
         )
+}
+
+/// Compact export toolbar (copy Mermaid text, export standalone SVG, and web ready-download trigger).
+pub fn workflow_export_bar<S: 'static>(
+    labels: &WorkflowExportLabels,
+    svg_busy: bool,
+    svg_ready: bool,
+    on_copy_mermaid: impl Fn(&mut S, &mut Tx) + 'static,
+    on_export_svg: impl Fn(&mut S, &mut Tx) + 'static,
+    on_download_ready: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let mut bar = row()
+        .key("mission-workflow-export-bar")
+        .role("toolbar")
+        .label(&labels.toolbar)
+        .center_y()
+        .gap(2.0)
+        .child(
+            toolbar_icon_button(
+                &COPY,
+                &labels.copy_mermaid,
+                ActionTone::Neutral,
+                false,
+                false,
+                None,
+                on_copy_mermaid,
+            )
+            .key("workflow-export-mermaid"),
+        )
+        .child(
+            toolbar_icon_button(
+                &DOWNLOAD,
+                &labels.export_svg,
+                ActionTone::Neutral,
+                svg_busy,
+                false,
+                None,
+                on_export_svg,
+            )
+            .key("workflow-export-svg"),
+        );
+    if svg_ready {
+        bar = bar.child(
+            crate::button::Button::primary(&labels.download_svg)
+                .control_size(crate::button::ControlSize::Small)
+                .key("workflow-export-svg-ready")
+                .on_press_tx(on_download_ready)
+                .build(),
+        );
+    }
+    bar
 }
 
 /// Responsive `SplitPane` shell pairing the scrollbar-free workflow canvas with an optional

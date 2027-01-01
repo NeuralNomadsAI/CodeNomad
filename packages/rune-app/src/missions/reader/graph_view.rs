@@ -7,7 +7,10 @@ use super::{
     workflow::{
         WorkflowViewMode,
         drawer::render_drawer,
-        labels::{build_breadcrumbs, workflow_camera_labels, workflow_graph_labels},
+        labels::{
+            build_breadcrumbs, workflow_camera_labels, workflow_export_labels,
+            workflow_graph_labels,
+        },
     },
 };
 use crate::strings::{locale, t};
@@ -19,7 +22,7 @@ use rune_theme_codenomad::{
         self as mtheme, ActionTone,
         workflow::{
             WORKFLOW_METRICS, WorkflowCanvas, WorkflowGraphState, workflow_camera_bar,
-            workflow_header, workflow_loop_switch, workflow_shell,
+            workflow_export_bar, workflow_header, workflow_loop_switch, workflow_shell,
         },
     },
 };
@@ -162,12 +165,65 @@ pub(super) fn graph_body<S: 'static>(
         },
     );
 
+    let export_labels = workflow_export_labels();
+    let copy_owner = scoped.clone();
+    let svg_owner = scoped.clone();
+    let ready_owner = scoped.clone();
+    let export_bar = workflow_export_bar(
+        &export_labels,
+        panel.reader.workflow.export.is_svg_busy(),
+        panel.reader.workflow.export.is_svg_ready(),
+        move |s: &mut S, tx| {
+            if let Some(p) = copy_owner.get(s) {
+                p.reader
+                    .workflow
+                    .export
+                    .copy_mermaid(&p.reader.workflow.cached_scene, tx);
+                p.wake();
+                tx.instant();
+            }
+        },
+        move |s: &mut S, tx| {
+            if let Some(p) = svg_owner.get(s) {
+                let Some(snap) = p.detail.snapshot.as_ref() else {
+                    return;
+                };
+                let title = snap
+                    .header
+                    .root
+                    .title
+                    .as_deref()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or(&snap.header.root.excerpt)
+                    .to_owned();
+                let mission_id = snap.header.root.id.clone();
+                let scene = p.reader.workflow.cached_scene.clone();
+                p.reader.workflow.export.begin_svg_export(
+                    &scene,
+                    &title,
+                    &mission_id,
+                    &svg_owner,
+                    tx,
+                );
+                p.wake();
+                tx.instant();
+            }
+        },
+        move |s: &mut S, tx| {
+            if let Some(p) = ready_owner.get(s) {
+                p.reader.workflow.export.download_ready_svg();
+                p.wake();
+                tx.instant();
+            }
+        },
+    );
+
     let crumb_owner = scoped.clone();
     let header = workflow_header(
         &breadcrumbs,
         plan_note,
         [loop_switch],
-        [camera_bar],
+        [camera_bar, export_bar],
         move |s: &mut S, id, tx| {
             if let Some(p) = crumb_owner.get(s) {
                 p.select_mission(&id);
@@ -335,5 +391,11 @@ pub(super) fn graph_body<S: 'static>(
         }
     });
 
-    col().full_width().remaining().child(header).child(shell)
+    let notice = panel.reader.workflow.export.render_export_notice();
+    col()
+        .full_width()
+        .remaining()
+        .child(header)
+        .children(notice)
+        .child(shell)
 }

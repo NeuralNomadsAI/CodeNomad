@@ -15,8 +15,9 @@ mod rows;
 mod tests;
 pub mod workflow;
 
+pub use crate::attachment::DOWNLOAD;
 pub use crate::file_row_actions::icons::TRASH;
-pub use crate::icons::PLUS;
+pub use crate::icons::{COPY, PLUS};
 pub use crate::shell::icons::{CONVERSATION, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use badges::{

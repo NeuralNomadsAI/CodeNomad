@@ -9,9 +9,10 @@ mod labels;
 #[cfg(test)]
 mod tests;
 
+pub use crate::document_reader::{MermaidSvgError, mermaid_svg, mermaid_web_ready_generation};
 pub use chrome::{
-    WorkflowBreadcrumb, WorkflowCameraLabels, workflow_camera_bar, workflow_drawer,
-    workflow_header, workflow_loop_switch, workflow_shell,
+    WorkflowBreadcrumb, WorkflowCameraLabels, WorkflowExportLabels, workflow_camera_bar,
+    workflow_drawer, workflow_export_bar, workflow_header, workflow_loop_switch, workflow_shell,
 };
 pub use labels::WorkflowGraphLabels;
 
