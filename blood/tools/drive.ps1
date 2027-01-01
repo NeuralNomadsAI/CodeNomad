@@ -1,5 +1,5 @@
 # Drives a window on a hidden desktop: drive.ps1 <desktop> <command>...
-# commands: window:<title> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
+# commands: window:<title, or the number list gives> (the following ones go to it) | list | tree | shot:<png> | click:<x>,<y> (client pixels) | on:<accessible name>[#n] | colour:<accessible name>[#n] (at its centre) | type:<text> | key:<vk>[+shift][+ctrl][+alt] | file:<path> (chosen in an open dialog) | wait:<ms> | close
 #   hover:<x>,<y> | over:<accessible name>[#n] | drag:<x>,<y>,<x>,<y> | wheel:<x>,<y>,<notches, negative down> | size:<w>x<h> (client pixels) | scale:<percent>
 #   focus (what has the keyboard) | tab:<n> (Tab n times, and what has the keyboard after each)
 param([string] $Desktop, [Parameter(ValueFromRemainingArguments)] [string[]] $Commands)
@@ -81,7 +81,7 @@ public static class Drive {
             var at = command.IndexOf(':'); var verb = at < 0 ? command : command.Substring(0, at); var arg = at < 0 ? "" : command.Substring(at + 1);
             if (verb == "list") foreach (var h in Windows(d)) { RECT q; GetClientRect(h, out q); log.AppendLine(h + " " + Title(h) + " " + q.R + "x" + q.B); }
             else if (verb == "window") {
-                var named = Windows(d).Find(h => Title(h) == arg);
+                var named = Windows(d).Find(h => Title(h) == arg || h.ToString() == arg);
                 if (named == IntPtr.Zero) { log.AppendLine("NOT FOUND window " + arg); return; }
                 w = named;
             }

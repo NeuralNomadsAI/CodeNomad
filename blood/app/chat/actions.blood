@@ -216,6 +216,8 @@ pub fn carry_out(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) ne
             tell(.Answers { session, message, more: next is .Some(_), found })
         }
         .Background { session } => cn.app.chat.tools.background(b, session) catch { _ => () }
+        // The server announces the outcome; a request that fails leaves the notice to press again.
+        .NoWait { session } => cn.client.session_actions.cancel_quota_wait(b, session) catch { _ => () }
         _ => ()
     }
 }

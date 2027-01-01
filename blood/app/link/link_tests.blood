@@ -47,3 +47,53 @@ test "a pairing is found again at the next launch, and a link that can't pair is
     r.tell(0, .Link { msg: .Unusable { attempt: r.app.own.link.attempt, key: "remoteBrowse.pairingExpired" } })
     assert r.app.cx.link is .Failed { .. } && r.app.work.is_empty()
 }
+
+priv fn server(conn: u64) -> cn.client.Backend { cn.client.Backend { conn, base: "http://127.0.0.1:4000/", client_id: "test", server: "one" } }
+
+priv fn asked_in(r: cn.app.testing.Rig) -> bool { r.app.wins[0].popups.any { p => p.name == "signin" } }
+
+priv fn reopens(r: cn.app.testing.Rig) -> bool { r.app.work.any { w => w.job is .Link { job: .Reopen { path: "/repo/demo", .. } } } }
+
+test "a restarted server signs the window in again and gets its folder and conversation back" {
+    // It wants its password, takes the credential of a paired device, or still knows the session.
+    for way in ["password", "paired", "session"] {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        r.tell(0, .Link { msg: .Connect { address: "http://127.0.0.1:4000" } })
+        r.tell(0, .Link { msg: .Up { backend: server(2), projects: [cn.app.link.Found { workspace: "ws1", name: "demo", path: "/repo/demo" }], prefs: .Null } })
+        r.tell(0, .Link { msg: .Stream { up: true } })
+        let tab = r.tab().project.tab
+        r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+        r.tell(0, .Link { msg: .Stream { up: false } })
+        r.app.work.clear()
+        if way == "session" {
+            r.tell(0, .Link { msg: .Stream { up: true } })
+            assert r.app.cx.link == .Connecting && r.app.work.len() == 1 && r.app.work[0].job is .Link { job: .Survey { .. } }
+            r.tell(0, .Link { msg: .Surveyed { projects: .Some([]) } })
+        } else {
+            r.tell(0, .Link { msg: .Expired })
+            let attempt = if r.app.work[0].job is .Link { job: .Open { attempt, .. } } { attempt } else { 0 }
+            assert attempt > 0 && !asked_in(r)
+            if way == "password" {
+                r.tell(0, .Link { msg: .Refused { attempt, error: .Status { status: 401, body: "" } } })
+                assert asked_in(r) && r.app.tabs.len() == 1
+            }
+            r.tell(0, .Link { msg: .Up { backend: server(3), projects: [], prefs: .Null } })
+            r.tell(0, .Link { msg: .Stream { up: true } })
+        }
+        assert r.app.cx.link == .Online && !asked_in(r) && reopens(r)
+        r.app.work.clear()
+        r.tell(0, .Link { msg: .Reopened { tab, opened: cn.app.launcher.Opened { workspace: "ws9", name: "demo", path: "/repo/demo" } } })
+        let p: view cn.app.Project = r.tab().project
+        assert r.app.tabs.len() == 1 && p.tab == tab && p.session == .Some("ses_a")
+        assert p.backend is .Some(b) && b.workspace == "ws9" && b.conn == if way == "session" { 2 } else { 3 }
+        // Read again there.
+        assert r.app.work.any { w => w.tab == tab && w.job is .State { .. } }
+    }
+}
+
+test "a stream that stops again before the folders are known doesn't put the window online" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    for up in [false, true, false] { r.tell(0, .Link { msg: .Stream { up } }) }
+    r.tell(0, .Link { msg: .Surveyed { projects: .Some([]) } })
+    assert r.app.cx.link == .Connecting && !r.tab().project.away
+}

@@ -85,6 +85,7 @@ test "once connected the windows follow the server's preferences, and read what 
     r.tell(0, .Link { msg: .Stream { up: false } })
     r.app.work.clear()
     r.tell(0, .Link { msg: .Stream { up: true } })
+    r.tell(0, .Link { msg: .Surveyed { projects: .None } })
     assert r.app.work.any({ w => w.job is .Settings { job: .Store { job: .Follow } } })
     r.app.work.clear()
     r.tell(0, .Settings { msg: .Store { msg: .Noticed { config: false, state: true } } })

@@ -145,10 +145,10 @@ priv fn Live.reach(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sy
     if !l.vouch(job) { return () }
     let pin = cn.client.Pins.pin_of(job.b.conn)
     if pin.is_none() { l.read(job, seen, pings, false); return () }
-    provide { cn.tls.Live(cn.client.tls_pin(pin)), std.sys.TlsRoots.Empty, http.Client.Reactor(cn.client.REACH) } {
+    provide { cn.tls.Live(cn.client.tls_pin(pin)) } { provide { cn.client.Paired, std.sys.TlsRoots.Empty, http.Client.Reactor(cn.client.REACH) } {
         l.read(job, seen, pings, true)
         if cn.tls.Endpoint.learned_key() is .Some(key) { cn.client.Pins.learned(job.b.conn, key) }
-    }
+    } }
 }
 
 priv fn Live.read(l: Live, job: Job, seen: std.sync.Mutex<Stamp>, pings: std.sync.Channel<bool>, pinned: bool)

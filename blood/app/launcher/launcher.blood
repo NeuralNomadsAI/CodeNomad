@@ -108,6 +108,8 @@ pub enum Msg {
     Connect
     /// The sign-in of the connection in use expired.
     SignedOut
+    /// The window is signed in, from here or not.
+    SignedBack
     SignedIn { up: cn.app.link.Msg }
     SignInFailed { error: cn.client.Error }
 }
@@ -343,9 +345,12 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.access_full = false
         }
         .AccessFull { full } => s.access_full = full
-        .SignedOut => fx.act(.Popup { name: "signin", place: .Dialog })
-        .SignedIn { up } => {
+        .SignedOut => {
             fx.act(.Dismiss { name: "signin" })
+            fx.act(.Popup { name: "signin", place: .Dialog })
+        }
+        .SignedBack => fx.act(.Dismiss { name: "signin" })
+        .SignedIn { up } => {
             s.signing = false
             s.password = ""
             fx.act(.Tell { msg: .Link { msg: up } })

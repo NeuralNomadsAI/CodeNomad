@@ -152,7 +152,8 @@ fn Client.take(mut c: Client, move fx: cn.app.Fx<cn.app.state.Msg, cn.app.state.
     let own = cmds
     let now = c.now
     own.drain { move e => if move e is .After { delay_ns, msg } { c.timers.push(Timer { at: now + delay_ns, msg }) } }
-    for j in move jobs { c.jobs.push(j) }
+    // The others are tried for as long as nobody answers, and `Server` only knows the conversation.
+    for j in move jobs { if j is .Talk { .. } || j is .Tail { .. } || j is .Before { .. } || j is .After { .. } { c.jobs.push(j) } }
 }
 
 fn Client.hear(mut c: Client, e: cn.app.Event) {

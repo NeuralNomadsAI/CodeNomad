@@ -243,3 +243,39 @@ test "a request answered while it was read doesn't come back" {
     b.msg(.Asked { asks: asks("ses_b", "per_1") })
     assert b.d.pending.permissions.is_empty()
 }
+
+/// Does what was put off, and says how long the longest wait was.
+fn Bench.due(mut b: Bench) -> u64 {
+    let (all, longest): (Vec<Msg>, u64) = ([], 0)
+    let cmds = std.mem.replace(mut b.fx.cmds, ui.Cmds.new<Msg>())
+    cmds.drain { move e => if move e is .After { delay_ns, msg } { longest = std.num.max<u64>(longest, delay_ns / 1_000_000); all.push(msg) } }
+    for m in move all { b.msg(m) }
+    longest
+}
+
+test "a conversation opened while OpenCode is stalled is read once it answers, however long that takes" {
+    let b = Bench.new()
+    b.d.open("ses_a", mut b.fx)
+    b.d.read_sessions("/repo", mut b.fx)
+    for n in 1..40u64 {
+        b.fx.jobs.clear()
+        b.msg(.Unread { session: "ses_a", read: b.d.talk.read, why: .Retry { why: "stalled" } })
+        b.msg(.NoQueue { session: "ses_a", read: b.d.talk.queue_read })
+        b.msg(.NotAsked { session: "ses_a" })
+        b.msg(.NoSessions { read: b.d.sessions.read, why: "stalled" })
+        // It says so, and goes on.
+        assert (b.d.talk.phase is .Failed(_)) == (n > 4)
+        let ms = b.due()
+        assert ms > 0 && ms <= 10_000
+        assert b.fx.jobs.count({ j => j is .Talk { .. } }) == 1 && b.fx.jobs.count({ j => j is .Queue { .. } }) == 1
+        assert b.fx.jobs.count({ j => j is .Asks { .. } }) == 1 && b.fx.jobs.count({ j => j is .Sessions { .. } }) == 1
+    }
+    b.answer(b.d.count, page([user("msg_1", "hi"), reply("msg_2", "Hello", true)], "null", false))
+    assert b.d.talk.phase == .Ready && b.body() == "Hello"
+    // A conversation left behind is not tried again.
+    b.msg(.NotAsked { session: "ses_a" })
+    b.d.open("ses_b", mut b.fx)
+    b.fx.jobs.clear()
+    let _ = b.due()
+    assert !b.fx.jobs.any { j => j is .Asks { session } && session == "ses_a" }
+}

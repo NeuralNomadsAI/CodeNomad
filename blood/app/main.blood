@@ -106,7 +106,12 @@ priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
 priv fn follow_look(bus: cn.app.Bus) needs { cn.app.Bell, cn.host.look.LookSys, cn.host.window.WindowSys, std.sys.Clock } {
     let said: Option<cn.host.look.Look> = .None
     let typed = 0u32
+    let last = std.sys.Clock.wall().ns
     while !bus.closed() {
+        // The computer slept. Without this the streams would only notice at their next check, up to 15 s later.
+        let now = std.sys.Clock.wall().ns
+        if now - last > 10_000_000_000 { bus.live.probe() }
+        last = now
         let look = cn.host.look.read()
         if said != .Some(look) {
             said = .Some(look)

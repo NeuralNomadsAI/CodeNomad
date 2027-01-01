@@ -317,3 +317,23 @@ test "a code block leaves room for its header in a conversation opened after ano
         assert r.tab().chat.doc.pages[0].blocks.any({ b => b.panel && b.above >= cn.app.rich.CODE_HEAD })
     }
 }
+
+test "a wait for a quota is said under the conversation until it ends, and only the server's can be given up" {
+    provide { ui.WindowHost } {
+        let r = open(0, 4)
+        let (at, wait) = (1_795_887_420_000u64, cn.app.testing.at(.Chat).child("wait"))
+        r.app.cx.now = at - 60_000
+        for waits in ["{\"ses_b\":{\"at\":$at,\"integration\":\"openai\"}}", "{\"ses_a\":{\"at\":$at,\"integration\":\"openai\"}}", "{}"] {
+            r.send(.Event { event: cn.app.link.read_event(cn.client.stream.Frame.read("message", "{\"type\":\"storage.stateChanged\",\"owner\":\"quotaWaits\",\"value\":$waits}")) })
+            r.lay()
+            assert r.shows(wait) == waits.contains("ses_a")
+            if r.shows(wait) { r.click(wait.child("cancel")) }
+        }
+        assert r.app.work.count({ w => w.job is .Chat { job: .NoWait { session: "ses_a" } } }) == 1
+        // OpenCode tries again by itself.
+        live(mut r, "session.retry.scheduled", "\"attempt\":1,\"at\":$at,\"error\":{\"status\":429,\"message\":\"Usage limit reached\"}")
+        assert r.shows(wait) && !r.shows(wait.child("cancel"))
+        live(mut r, "session.execution.succeeded", "\"x\":1")
+        assert !r.shows(wait)
+    }
+}

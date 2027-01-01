@@ -41,7 +41,7 @@ fn overlaps(old: Vec<Overlap>, rows: Vec<cn.client.Message>, live: Vec<cn.client
 
 /// The part of `delta` which the rows don't hold yet, or `.None` when nothing is watched there.
 /// While all that came still occurs in what was read, nothing is new. Text that repeats itself can
-/// be misjudged until the part ends: that event carries it whole.
+/// be misjudged until the part ends, which carries it whole, or the next quiet moment (`Talk.recheck`).
 fn unseen(mut all: Vec<Overlap>, row: str, reasoning: bool, ordinal: u64, delta: str) -> Option<str> {
     if all.is_empty() { return .None }
     let .Some(i) = all.find_index { o => o.row == row && o.reasoning == reasoning && o.ordinal == ordinal } else { return .None }

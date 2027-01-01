@@ -3,7 +3,7 @@
 # OpenCode is read or written; ports are free ones. Closing the application stops everything and removes
 # the profile. All children are in one Job Object, so nothing outlives this script.
 # OpenCode asks before every shell command and file edit. A file "restart" in the profile, holding "server" or
-# "opencode", restarts that one.
+# "opencode", restarts that one; "renewed" restarts the server with another certificate for the same key.
 # Usage: pwsh -NoProfile -File blood\tools\try.ps1 [-Visible] [-Build] [-Keep] [-Desktop name] [-Second] [-Pair]
 #   -Visible  the window opens on the user's desktop instead of the hidden one (only with their consent)
 #   -Build    rebuilds the application (it is built once when missing)
@@ -201,10 +201,10 @@ if ($pairing) { "Pairing    $pairing" }
 # written in it is the one it is opened on.
 do {
     $given = "$(Get-Content "$Root\again" -Raw -ErrorAction SilentlyContinue)".Trim()
-    $command = "cmd.exe /s /c `"`"$App`" $($given ? $given : $url) >> `"$Root\app.log`" 2>&1`""
+    $command = "cmd.exe /s /c `"`"$App`" `"$($given ? $given : $url)`" >> `"$Root\app.log`" 2>&1`""
     Remove-Item "$Root\again" -ErrorAction SilentlyContinue
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
-    @{ root = $Root; url = $url; password = $password; repository = $repo; second = $other; pairing = $pairing; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid } |
+    @{ root = $Root; url = $url; password = $password; repository = $repo; second = $other; pairing = $pairing; desktop = $(if ($Visible) { '' } else { $Desktop }); pid = $appPid; opencode = $daemon.Id } |
         ConvertTo-Json | Set-Content "$Root\try.json"
     $restarts = 0
     while (Get-Process -Id $appPid -ErrorAction SilentlyContinue) {
@@ -214,7 +214,7 @@ do {
             $restarts++
             # Each is one process that this script started; neither is ever stopped by its tree.
             if ($which -eq 'opencode') { Stop-Process -Id $daemon.Id -Force; [void]$daemon.WaitForExit(5000); $daemon = Start-Daemon "opencode$restarts" }
-            else { Stop-Process -Id $web.Id -Force; [void]$web.WaitForExit(5000); $web = Start-Web $Root $first.port $password $extra "server$restarts" }
+            else { if ($which -eq 'renewed') { $extra += '--tlsSANs', 'renewed.example' }; Stop-Process -Id $web.Id -Force; [void]$web.WaitForExit(5000); $web = Start-Web $Root $first.port $password $extra "server$restarts" }
             "Restarted $which."
         }
         Start-Sleep -Milliseconds 200

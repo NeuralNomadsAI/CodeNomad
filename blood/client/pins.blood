@@ -141,8 +141,27 @@ pub fn serve_pins() needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, 
     }
 }
 
+/// Offers no ALPN, and passes on the rest: after a renewal, the server still shows its first certificate,
+/// the one paired devices know, but only to them. Browsers always offer ALPN.
+layer Paired: tls.Tls needs { tls.Tls } {
+    fn open_client(name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>, _alpn: [str], schemes: [tls.SigScheme], seed: [u8; 32], now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
+        tls.Tls.open_client(name, roots, [], schemes, seed, now)?
+    }
+    fn open_server(move config: tls.ServerConfig) -> tls.Server fails { tls.Error, tls.ServerConfigError } { tls.Tls.open_server(move config)? }
+    fn accept(server: tls.Server, seed: [u8; 32]) -> tls.Conn fails { tls.Error } { tls.Tls.accept(server, seed)? }
+    fn close_server(move server: tls.Server) { tls.Tls.close_server(move server) }
+    fn step(c: tls.Conn, mut rx: Vec<u8>, mut tx: Vec<u8>) -> tls.Step fails { tls.Error } { tls.Tls.step(c, mut rx, mut tx)? }
+    fn open_record(c: tls.Conn, mut rx: Vec<u8>, mut plain: Vec<u8>, mut tx: Vec<u8>) -> tls.Opened fails { tls.Error } { tls.Tls.open_record(c, mut rx, mut plain, mut tx)? }
+    fn seal_pair(c: tls.Conn, head: [u8], body: [u8], mut tx: Vec<u8>) fails { tls.Error } { tls.Tls.seal_pair(c, head, body, mut tx)? }
+    fn update_keys(c: tls.Conn, request: tls.UpdateRequest, mut tx: Vec<u8>) fails { tls.Error } { tls.Tls.update_keys(c, request, mut tx)? }
+    fn is_alive(c: tls.Conn) -> bool { tls.Tls.is_alive(c) }
+    fn peer_closed(c: tls.Conn) -> bool { tls.Tls.peer_closed(c) }
+    fn close_notify(move c: tls.Conn, mut tx: Vec<u8>) -> bool { tls.Tls.close_notify(move c, mut tx) }
+    fn close(move c: tls.Conn) { tls.Tls.close(move c) }
+}
+
 priv fn door(conn: u64) needs { Pins, http.Client, http.ClientReactorCtrl, tls.Tls, std.sys.TlsRoots, cn.tls.Native, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    provide { cn.tls.Live(tls_pin(Pins.pin_of(conn))), std.sys.TlsRoots.Empty, http.Client.Reactor(REACH) } {
+    provide { cn.tls.Live(tls_pin(Pins.pin_of(conn))) } { provide { Paired, std.sys.TlsRoots.Empty, http.Client.Reactor(REACH) } {
         scope {
             let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             while Pins.next(conn) is .Some(id) {
@@ -151,7 +170,7 @@ priv fn door(conn: u64) needs { Pins, http.Client, http.ClientReactorCtrl, tls.T
             }
             running.drain_with { move t => std.tasks.Task.join_ok(move t) }
         }
-    }
+    } }
 }
 
 priv fn errand(conn: u64, id: u64) needs { Pins, cn.tls.Endpoint, http.Client } {

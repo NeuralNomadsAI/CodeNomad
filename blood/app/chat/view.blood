@@ -72,6 +72,45 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
             v.col("menu_at", ui.Box { pad: ui.Insets { left: s.menu_x, top: s.menu_y } }) { mut v => v.rect("dot", ui.Box.fixed(1.0, 1.0)) }
         }
     }
+    let .Some(id) = p.session else { return }
+    let .Some((text, held)) = wait_line(s, cx, p, id) else { return }
+    cn.theme.note(mut v, t, "wait", text, .Warning, .Banner) { mut v =>
+        if held { cn.theme.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), cn.theme.ButtonLook {}, .NoWait { session: id.clone() }) }
+    }
+}
+
+/// What the conversation waits for: OpenCode's next try, else the turn the server holds until the
+/// quota is back, which can be given up.
+priv fn wait_line(s: State, cx: cn.app.Cx, p: cn.app.Project, id: str) -> Option<(str, bool)> {
+    let all: view cn.app.state.Sessions = p.data.sessions
+    let parts: Vec<str> = []
+    let at: u64 = 0
+    let held = false
+    match all.doing(id) {
+        .Retrying { next_ms, message, quota, .. } => {
+            if next_ms <= cx.now { return .None }
+            at = next_ms
+            // The composer may already point at another model.
+            let rows: view Vec<cn.client.Message> = p.data.talk.rows
+            let i = rows.len()
+            while i > 0 { i -= 1; if rows[i].role == "assistant" { if !rows[i].meta.provider.is_empty() { parts.push(rows[i].meta.provider.clone()) }; break } }
+            if !quota {
+                let words = std.text.join([w.to_owned() for w in std.text.split_views(message.replace("\n", " "), " ") if !w.is_empty()], " ")
+                if words.len() > 120 { words = "${cn.client.agent_permissions.truncate_utf8(words, 120).0}." }
+                if !words.is_empty() { parts.push(words) }
+            } else { parts.push(cx.theme.tr("sessionList.status.quota").to_owned()) }
+        }
+        .Idle => {
+            let .Some(w) = all.waits.get_view(id) else { return .None }
+            at = w.at
+            held = true
+            parts.push(w.integration.clone())
+            parts.push(cx.theme.tr("sessionList.status.quota").to_owned())
+        }
+        _ => return .None
+    }
+    parts.push(cx.theme.tr("sessionList.status.retryAt").to_owned().replace("{time}", stamp(s.local(cx, at), cx.theme.catalogue.locale)))
+    .Some((std.text.join(parts, " \u{b7} "), held))
 }
 
 /// What a conversation without a message says.

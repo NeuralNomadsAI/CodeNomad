@@ -77,6 +77,7 @@ pub enum Msg {
     Asked { asks: Asks }
     /// Reads again what a session asks.
     Ask { session: str }
+    AskDue { session: str }
     /// The request was answered from here.
     Answered { id: str }
     NotAsked { session: str }
@@ -85,6 +86,7 @@ pub enum Msg {
     Folders { read: u64, folders: Vec<str> }
     AllSessions { read: u64 }
     NoSessions { read: u64, why: str }
+    SessionsDue { read: u64 }
     OneSession { since: u64, row: Session }
     Active { since: u64, ids: Vec<str>, complete: bool }
     Recalled { server: str, all: Vec<Saved>, opened: Option<Opened> }
@@ -234,10 +236,10 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             let known: view Set<str> = d.talk.known
             d.talk.queue.retain { q => !known.contains_str(q.id) }
         }
-        .NoQueue { session, read } => if session == d.talk.session && read == d.talk.queue_read && d.talk.queue_failures < 3 {
+        .NoQueue { session, read } => if session == d.talk.session && read == d.talk.queue_read {
             d.talk.queue_failures += 1
             d.talk.queue_due = true
-            fx.after(200 * d.talk.queue_failures.to_i64(), .QueueDue { session })
+            fx.after(again_ms(d.talk.queue_failures), .QueueDue { session })
         }
         .Asked { asks } => {
             let session = asks.session.clone()
@@ -250,10 +252,12 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
             d.pending.take(asks)
         }
         .Ask { session } => d.ask(session, mut fx)
+        .AskDue { session } => if session == d.talk.session && !d.pending.reading.contains(session) { d.ask(session, mut fx) }
         .Answered { id } => d.pending.settle(id)
         .NotAsked { session } => {
             d.pending.reading.retain { s => s != session }
             if d.pending.again.contains(session) { d.pending.again.retain { s => s != session }; d.ask(session, mut fx) }
+            else if session == d.talk.session { fx.after(again_ms(5), .AskDue { session }) }
         }
         .AllAsks { asks, open, complete } => d.pending.take_all(asks, open, complete)
         .Sessions { read, rows } => if read == d.sessions.read { d.sessions.take_page(rows) }
@@ -265,8 +269,10 @@ fn Data.take(mut d: Data, path: str, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>)
         .NoSessions { read, why } => if read == d.sessions.read {
             d.sessions.loading = false
             d.sessions.failed = .Some(why)
+            fx.after(again_ms(6), .SessionsDue { read })
             d.sessions.rev += 1
         }
+        .SessionsDue { read } => if read == d.sessions.read && !d.sessions.loading { d.read_sessions(path, mut fx) }
         .OneSession { since, row } => {
             let newer = d.sessions.find(row.id) is .Some(r) && r.changed > since
             let gone = d.sessions.gone.get_view(row.id) is .Some(at) && at > since
@@ -296,6 +302,8 @@ pub fn event(mut p: cn.app.Project, cx: cn.app.Cx, e: cn.app.Event, mut fx: cn.a
     }
     match e {
         .Online | .Gap => p.data.refresh(p.path, mut fx)
+        // The next stream begins with them.
+        .Offline => p.data.sessions.waits.clear()
         .Session => {
             let session = p.session.clone() ?? ""
             p.data.open(session, mut fx)
@@ -477,6 +485,10 @@ fn Data.hear(mut d: Data, v: std.json.Value, path: str, mut fx: cn.app.Fx<Msg, J
         .Relocated { .. } => d.read_sessions(path, mut fx)
         _ => ()
     }
+    if cn.client.is_at(v, "type", "storage.stateChanged") && cn.client.is_at(v, "owner", "quotaWaits") {
+        d.sessions.take_waits(v.get_view("value") ?? return)
+        return
+    }
     let .Some(route) = cn.client.stream.route_of(v) else { return }
     let .Some(e) = v.get_view("event") else { return }
     let kind: view str = route.native
@@ -514,7 +526,11 @@ fn Data.outdated(mut d: Data, session: str) {
     d.unsaved += 1
 }
 
-/// A read failed: again a few times, then it says so.
+/// How long after that many failures in a row a read is tried again: OpenCode may stall for minutes without
+/// the connection dropping, and nothing says when it answers again.
+fn again_ms(failures: u64) -> i64 { 75 * (1i64 << std.num.min<u64>(failures, 7).to_i64()) }
+
+/// A read failed: it says so after a few times, and goes on trying.
 fn Talk.unread(mut t: Talk, why: Unread, mut fx: cn.app.Fx<Msg, Job>) {
     t.reading = false
     match why {
@@ -525,8 +541,9 @@ fn Talk.unread(mut t: Talk, why: Unread, mut fx: cn.app.Fx<Msg, Job>) {
         }
         .Retry { why } => {
             t.failures += 1
-            if t.failures <= 4 { t.soon(75 * (1i64 << t.failures.to_i64()), mut fx); return }
-            // Rows already there stay, said to be old: the next connection reads them again.
+            t.soon(again_ms(t.failures), mut fx)
+            if t.failures <= 4 { return }
+            // Rows already there stay, said to be old.
             if t.rows.is_empty() { t.phase = .Failed(why.clone()) } else { t.phase = .Stale }
             t.rev += 1
         }

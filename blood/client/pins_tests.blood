@@ -8,12 +8,16 @@ priv layer Hello: http.Exchange {
     }
 }
 
-test "a pin reaches its own server only, and learns its key" {
+test "a pin reaches its own server only, even renewed since, and learns its key" {
     provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.tls.Live(.None), http.LiteralLookup } {
         let temp = std.r#test.TempDir.with_prefix("cn-client-pins")?
         defer temp.close_quiet()
-        let made = cn.tls.material(cn.tls.Settings { dir: temp.path(), ip: "127.0.0.1", name: "127.0.0.1" })?
-        let leaf = (cn.tls.Leaf.read(made.chain) ?? fail Error.Timeout).sha256
+        let settings = cn.tls.Settings { dir: temp.path(), ip: "127.0.0.1", name: "127.0.0.1" }
+        let leaf = (cn.tls.Leaf.read(cn.tls.material(settings)?.chain) ?? fail Error.Timeout).sha256
+        // Another name makes another certificate: browsers are shown that one.
+        settings.sans = "extra.example"
+        let made = cn.tls.material(settings)?
+        assert (cn.tls.Leaf.read(made.chain) ?? fail Error.Timeout).sha256 != leaf
         let (bound, handle) = http.BoundServer.bind(http.ServerConfig { drain_ms: 200 })?
         defer handle.release()
         let url = "https://127.0.0.1:${bound.port()}"

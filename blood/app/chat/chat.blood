@@ -134,6 +134,8 @@ pub enum Msg {
     Rested
     Answers { session: str, message: str, more: bool, found: Option<cn.client.interruption_receipts.ReceiptPage> }
     MoreAnswers { message: str }
+    /// Gives up the turn the server would start again once the quota is back.
+    NoWait { session: str }
     Voice { found: bool }
 }
 
@@ -149,6 +151,7 @@ pub enum Job {
     Queued { session: str, id: str, what: Do, text: str }
     /// Lets the running command go on while the conversation continues.
     Background { session: str }
+    NoWait { session: str }
     Zones { days: Vec<u64> }
     /// The files of these folders of the project.
     List { root: str, folders: Vec<str>, now: u64 }
@@ -192,6 +195,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             fx.act(cn.app.state.ask(.Retry))
         }
         .Media { msg } => media(mut s, cx, p, move msg, mut fx)
+        .NoWait { session } => fx.run(.NoWait { session })
         .Do { id, what } => act(mut s, t, id, what, mut fx)
         .Voice { found } => s.voice = found
         .Ended { session, id, what, end } => ended(mut s, cx, p, session, id, what, move end, mut fx)

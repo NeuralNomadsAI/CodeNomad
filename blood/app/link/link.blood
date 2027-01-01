@@ -12,6 +12,9 @@ pub struct State {
     /// Counts the folders opened, to name each request.
     claims: u64 = 0
     backend: Option<cn.client.Backend> = .None
+    up: bool = false
+    /// Its events stopped arriving: it may have restarted, with other workspaces.
+    lost: bool = false
 }
 
 pub struct Found { workspace: str, name: str, path: str }
@@ -40,6 +43,8 @@ pub enum Msg {
     /// The server's events arrive, or stopped arriving. `server` is empty for the window's own.
     Stream { up: bool, server: str = "" }
     Heard { event: cn.app.Event, server: str = "" }
+    /// What the server has open, read after its events stopped for a while. `.None`: it can't say.
+    Surveyed { projects: Option<Vec<Found>> }
     /// Opens again the folder of a tab that the server has no workspace for.
     /// `on` is the saved server the tab is on; none for the window's own.
     Reopen { tab: u64, path: str, name: str, on: Option<cn.client.Backend> = .None }
@@ -52,6 +57,7 @@ pub enum Job {
     Access { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
     Decline { request: cn.client.device_approval.Request }
     Listen { backend: cn.client.Backend, server: str = "" }
+    Survey { backend: cn.client.Backend }
     Reopen { backend: cn.client.Backend, tab: u64, path: str, name: str, claim: str }
     /// A new session on this application's own server, from the host.
     Renew
@@ -83,11 +89,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
         }
         .Unusable { attempt, key } => if attempt == s.attempt {
             s.waiting = false
+            if key == "remoteBrowse.pairingExpired" && !cx.open.is_empty() { fx.act(.Tell { msg: .Launcher { msg: .SignedOut } }) }
             fx.act(.SetLink { link: .Failed { why: cx.theme.tr(key).to_owned() }, backend: .None })
         }
         .Up { backend, projects, prefs } => {
             s.attempt += 1
             s.waiting = false
+            s.lost = false
+            fx.act(.Tell { msg: .Launcher { msg: .SignedBack } })
             s.backend = .Some(backend.clone())
             // Online once the events arrive: what the areas read then can't miss a change.
             fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()) })
@@ -105,19 +114,20 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.SetLink { link: .Failed { why: if why == "unauthorized" { "" } else { why } }, backend: .None })
             fx.after(RETRY_MS, .Retry)
         }
-        // A new password ends every session; our own server signs this window in again.
-        .Expired => if s.address.is_empty() {
+        // A new password or a restart ends every session. Our own server signs this window in again, and a
+        // paired one takes its credential; another answers that it wants a password.
+        .Expired => {
+            s.backend = .None
             fx.leave("events")
             fx.act(.SetLink { link: .Connecting, backend: .None })
-            fx.run(.Renew)
-        } else {
-            update(mut s, cx, .Down { why: "unauthorized" }, mut fx)
+            if s.address.is_empty() { fx.run(.Renew) } else { open(mut s, cx, mut fx) }
         }
         // The tabs and what they hold stay; their folders are opened there again.
         .Replaced { backend } => {
             // It serves the same profile.
             let backend = if s.backend is .Some(was) && backend.server.is_empty() { cn.client.Backend { server: was.server.clone(), ..backend } } else { backend }
             s.backend = .Some(backend.clone())
+            s.lost = false
             fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()) })
             fx.follow("events", .Listen { backend })
             fx.act(.Meet { server: .None, projects: [] })
@@ -126,6 +136,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             s.waiting = false
             // A password is asked for, not retried: the card says nothing until one is refused.
             if error.is_unauthorized() {
+                // The card is on the home screen; over what is open, it comes as a dialog.
+                if !cx.open.is_empty() { fx.act(.Tell { msg: .Launcher { msg: .SignedOut } }) }
                 fx.act(.SetLink { link: .Failed { why: "" }, backend: .None })
             } else {
                 fx.act(.SetLink { link: .Failed { why: why(cx.theme, error) }, backend: .None })
@@ -136,7 +148,19 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()), server: server.clone(), identity })
             fx.follow("events/$server", .Listen { backend, server })
         }
-        .Stream { up, server } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: if server.is_empty() { s.backend.clone() } else { .None }, server })
+        .Stream { up, server: "" } => {
+            s.up = up
+            s.lost = s.lost || !up
+            if up && s.lost && s.backend is .Some(b) { fx.run(.Survey { backend: b.clone() }); return }
+            fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: s.backend.clone() })
+        }
+        .Surveyed { projects } => if s.up && s.backend is .Some(b) {
+            s.lost = false
+            // First: nothing is asked of a workspace which is gone.
+            if move projects is .Some(all) { fx.act(.Meet { server: .None, projects: all }) }
+            fx.act(.SetLink { link: .Online, backend: .Some(b.clone()) })
+        }
+        .Stream { up, server } => fx.act(.SetLink { link: if up { .Online } else { .Connecting }, backend: .None, server })
         .Heard { event, server } => fx.act(.Announce { event, server })
         .Reopen { tab, path, name, on } => {
             let backend = on ?? s.backend.clone() ?? return
@@ -144,7 +168,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.run(.Reopen { tab, path, name, claim: "${backend.client_id}-tab-${s.claims}", backend })
         }
         .Reopened { tab, opened } => fx.act(.Attach { tab, opened: .Some(opened), why: "" })
-        .NotReopened { tab, error } => fx.act(.Attach { tab, opened: .None, why: cn.app.launcher.open_failure(cx.theme, error) })
+        .NotReopened { tab, error } => fx.act(.Attach {
+            tab, opened: .None, why: cn.app.launcher.open_failure(cx.theme, error)
+            again: error is .Offline { .. } || error is .NotSent { .. } || error is .Timeout || error.status() >= 500
+        })
     }
 }
 
@@ -193,6 +220,10 @@ pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) 
         .Decline { request } => { let _ = try { request.cancel()? } }
         .Listen { backend, server } => listen(backend, server, live, tell)
         .Reopen { backend, tab, path, name, claim } => tell(try { .Reopened { tab, opened: cn.app.launcher.create_workspace(backend, path, name, claim)? } } catch { error => .NotReopened { tab, error } })
+        .Survey { backend } => match move (try projects_of(backend)) {
+            .Ok(all) => tell(.Surveyed { projects: .Some(all) })
+            .Err(e) => tell(if e.is_unauthorized() { .Expired } else { .Surveyed { projects: .None } })
+        }
         .Renew => tell(match cn.app.platform.boot.renew_session() {
             .Some(b) => try { read(b)? } catch { e => .Down { why: e.message() ?? "$e" } }
             .None => .Down { why: "unauthorized" }
@@ -234,8 +265,7 @@ priv fn listen(b: cn.client.Backend, server: str, live: cn.client.stream.Live, t
     live.forget(id)
 }
 
-/// The server's open projects and settings, on a connection that may already be signed in.
-pub fn read(b: cn.client.Backend) -> Msg needs { cn.client.Api } fails { cn.client.Error } {
+priv fn projects_of(b: cn.client.Backend) -> Vec<Found> needs { cn.client.Api } fails { cn.client.Error } {
     let list = cn.client.ask_json(b, cn.client.get("api/workspaces"))?
     if !list.is_array() { fail cn.client.invalid("invalid workspace inventory") }
     let projects: Vec<Found> = []
@@ -246,6 +276,12 @@ pub fn read(b: cn.client.Backend) -> Msg needs { cn.client.Api } fails { cn.clie
         let name = cn.client.str_at(w, "name") ?? tail(path)
         projects.push(Found { workspace: id.to_owned(), name: name.to_owned(), path: path.to_owned() })
     }
+    projects
+}
+
+/// The server's open projects and settings, on a connection that may already be signed in.
+pub fn read(b: cn.client.Backend) -> Msg needs { cn.client.Api } fails { cn.client.Error } {
+    let projects = projects_of(b)?
     let prefs = cn.client.ask_json(b, cn.client.get("api/storage/config/ui"))?
     let meta = cn.client.ask_json(b, cn.client.get("api/meta"))?
     let server = (cn.client.str_at(meta, "serverId") ?? "").to_owned()

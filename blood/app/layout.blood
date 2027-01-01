@@ -11,6 +11,8 @@ const MAX_WINS: u64 = 16
 const MAX_TABS: u64 = 64
 /// Nothing is written while it still changes.
 const LAYOUT_MS: i64 = 500
+/// Between two tries to open the folder of a tab while the server can't.
+const REOPEN_MS: i64 = 5000
 
 @derive(Eq)
 /// `server` is the saved server the tab is on, empty for the window's own; `identity`, what that one calls itself.

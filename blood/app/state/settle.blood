@@ -89,7 +89,7 @@ fn Talk.try_again(mut t: Talk, running: bool, still: bool, mut fx: cn.app.Fx<Msg
         next = .Some(if next is .Some(n) { std.num.min<i64>(n, ms) } else { ms })
     }
     if next is .Some(ms) { t.soon(ms, mut fx); return }
-    if !still && !t.dirty { t.calm = true; fx.after(1500, .Calm { session: t.session.clone(), heard: t.heard }) }
+    if !still { t.recheck(mut fx) }
 }
 
 /// Puts `rows` on screen, telling the drawing which ones changed.

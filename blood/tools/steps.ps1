@@ -1,4 +1,4 @@
-# What journey.ps1 and panels.ps1 share: steps in the trial's window. The caller sets $root, $desktop, $Pictures, $App and, for another server than try.ps1's, $Server.
+# What journey.ps1, panels.ps1, try-losses.ps1 and try-paired.ps1 share: steps in the trial's window. The caller sets $root, $desktop, $Pictures, $App and, for another server than try.ps1's, $Server.
 $script:failed = 0
 $script:picture = 0
 
@@ -48,9 +48,9 @@ function Api([string] $path, [string] $state = "$root\home\.local\state", $body)
 function Session([string] $title, [string] $state = "$root\home\.local\state") { Api '/api/session' $state | Where-Object title -eq $title }
 function Messages([string] $title, [string] $state = "$root\home\.local\state") { @(Api "/api/session/$((Session $title $state).id)/message?limit=50" $state) }
 # Types a prompt and waits until OpenCode has it.
-function Send([string] $title, [string] $prompt) {
-    Press 'Message'
-    Drive 'window:CodeNomad', "type:$prompt", 'key:13' | Out-Null
+function Send([string] $title, [string] $prompt, [string] $window = 'CodeNomad') {
+    Press 'Message' 0 $window
+    Drive "window:$window", "type:$prompt", 'key:13' | Out-Null
     Wait-Until "prompt '$prompt' in OpenCode" { Messages $title | Where-Object { $_.type -eq 'user' -and $_.text -eq $prompt } } | Out-Null
 }
 # The conversation's run after that prompt ended this way, and the window no longer says it works.
@@ -104,4 +104,36 @@ function Measure-Idle {
     $cpu = ($app_.TotalProcessorTime - $before).TotalMilliseconds
     "CPU {0:n0} ms in 10 s ({1:n1} % of one core), memory {2:n0} MB working set, {3:n0} MB private" -f `
         $cpu, ($cpu / 100), ($app_.WorkingSet64 / 1MB), ($app_.PrivateMemorySize64 / 1MB)
+}
+# What OpenCode recorded: one line per message with words, its ID and its text, oldest first.
+function Recorded([string] $title) {
+    $all = Messages $title; [array]::Reverse($all)
+    foreach ($m in $all) {
+        $text = if ($m.type -eq 'user') { $m.text } elseif ($m.type -eq 'assistant') { ($m.content | Where-Object type -eq 'text' | ForEach-Object text) -join "`n`n" }
+        if ($text) { "$($m.id) $text" }
+    }
+}
+# What the window saved of the rows it shows.
+function Shown([string] $title) {
+    $id = (Session $title).id
+    $file = Get-ChildItem "$root\home" -Recurse -Filter 'recent-transcripts-v1.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$file) { return }
+    $saved = Get-Content $file -Raw | ConvertFrom-Json -Depth 20 | Where-Object session -eq $id
+    foreach ($r in $saved.rows) { "$($r[0]) $($r[2])" }
+}
+function Same([string] $title) {
+    $script:want = ''; $script:got = ''
+    try {
+        Wait-Until 'same text' {
+            $script:want = (Recorded $title | Select-Object -Last 8) -join "`0"; $script:got = (Shown $title | Select-Object -Last 8) -join "`0"
+            $script:want -and $script:want -ceq $script:got
+        } 30 | Out-Null
+    } catch { Set-Content "$Pictures\recorded.txt" $script:want; Set-Content "$Pictures\shown.txt" $script:got; throw "the window holds another text than OpenCode (recorded.txt, shown.txt)" }
+    "$($script:want.Length) characters"
+}
+# The answer to this prompt, sent once, ends; the window then holds what OpenCode recorded.
+function Whole([string] $title, [string] $prompt) {
+    Wait-End $title $prompt 'succeeded'
+    if (@(Messages $title | Where-Object { $_.type -eq 'user' -and $_.text -eq $prompt }).Count -ne 1) { throw "'$prompt' was sent more than once" }
+    Same $title
 }

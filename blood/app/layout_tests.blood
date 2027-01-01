@@ -110,6 +110,20 @@ test "a server that restarts under an open tab changes nothing on screen" {
     }
 }
 
+test "a folder the server can't open yet is asked again by itself, one it refuses waits for the user" {
+    for (status, again) in [(503u16, true), (400, false)] {
+        let r = busy()
+        let demo = r.app.tabs[1].project.tab
+        r.tell(0, .Link { msg: .Stream { up: false } })
+        up(mut r, "srv_1", [])
+        r.app.work.clear()
+        r.tell(0, .Link { msg: .NotReopened { tab: demo, error: .Status { status, body: "" } } })
+        assert !r.app.tabs[1].project.why.is_empty() && asked(r).is_empty()
+        provide { ui.WindowHost } { let _ = r.restless(8) }
+        assert asked(r) == if again { ["/repo/demo"] } else { [] }
+    }
+}
+
 test "the last window closed comes back, one closed before it doesn't" {
     let r = busy()
     r.send(.CloseWindow { win: r.app.wins[1].id })

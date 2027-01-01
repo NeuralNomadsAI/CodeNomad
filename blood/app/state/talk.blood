@@ -159,6 +159,13 @@ fn Talk.soon(mut t: Talk, ms: i64, mut fx: cn.app.Fx<Msg, Job>) {
     fx.after(ms, .Due { session: t.session.clone() })
 }
 
+/// Reads once more when nothing was said for a while: what came beside a read may have been misjudged.
+fn Talk.recheck(mut t: Talk, mut fx: cn.app.Fx<Msg, Job>) {
+    if t.calm || t.dirty { return }
+    t.calm = true
+    fx.after(1500, .Calm { session: t.session.clone(), heard: t.heard })
+}
+
 /// An event didn't fit the rows. Repairs are spaced out: a burst of such events needs one.
 fn Talk.mend(mut t: Talk, mut fx: cn.app.Fx<Msg, Job>) {
     if t.cooling { t.repair = true; return }
@@ -287,7 +294,9 @@ fn Talk.hear_text(mut t: Talk, what: str, e: std.json.Value, mut fx: cn.app.Fx<M
         "started" => cn.client.content.TextEvent.Start { ordinal }
         "delta" => {
             let .Some(said) = cn.client.str_at(e, "data.delta") else { return }
-            let text = unseen(mut t.overlap, id, false, place, said) ?? said.to_owned()
+            let left = unseen(mut t.overlap, id, false, place, said)
+            if left is .Some(_) { t.recheck(mut fx) }
+            let text = left ?? said.to_owned()
             if text.is_empty() { return }
             cn.client.content.TextEvent.Delta { ordinal, text }
         }
@@ -320,7 +329,9 @@ fn Talk.hear_reasoning(mut t: Talk, what: str, e: std.json.Value, created: Optio
         }
         "delta" => {
             let .Some(said) = cn.client.str_at(e, "data.delta") else { return }
-            let text = unseen(mut t.overlap, id, true, ordinal, said) ?? said.to_owned()
+            let left = unseen(mut t.overlap, id, true, ordinal, said)
+            if left is .Some(_) { t.recheck(mut fx) }
+            let text = left ?? said.to_owned()
             if text.is_empty() { return }
             cn.client.content.ReasoningEvent.Delta { ordinal, text }
         }

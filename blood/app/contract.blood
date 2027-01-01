@@ -250,7 +250,8 @@ pub enum Act {
     /// The server answered: who it is, `.None` for the same one, and the projects it has open.
     Meet { server: Option<str>, projects: Vec<cn.app.link.Found> }
     /// What became of a tab's folder: its workspace, or why it didn't open.
-    Attach { tab: u64, opened: Option<cn.app.launcher.Opened>, why: str }
+    /// `again`: it may open later by itself.
+    Attach { tab: u64, opened: Option<cn.app.launcher.Opened>, why: str, again: bool = false }
     /// The state of one server, and its connection; a saved server keeps its last one when `backend` is none.
     SetLink { link: Link, backend: Option<cn.client.Backend>, server: str = "", identity: str = "" }
     SetPrefs { prefs: std.json.Value }

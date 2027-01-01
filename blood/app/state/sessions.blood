@@ -29,6 +29,10 @@ pub enum Doing {
     Retrying { attempt: u64, next_ms: u64, message: str, quota: bool }
 }
 
+/// A turn the server starts again at `at` (wall clock), once its quota is back.
+@derive(Eq)
+pub struct Wait { pub at: u64, pub integration: str }
+
 struct Activity { doing: Doing = .Idle, changed: u64 = 0, unseen: bool = false }
 
 pub struct Sessions {
@@ -43,6 +47,8 @@ pub struct Sessions {
     /// The folders of the project's checkouts.
     pub folders: Vec<str> = []
     activity: Map<str, Activity> = Map.new<str, Activity>()
+    /// By session, as the server last said.
+    pub waits: Map<str, Wait> = Map.new<str, Wait>()
     /// Those deleted or moved away, and when.
     gone: Map<str, u64> = Map.new<str, u64>()
     read: u64 = 0
@@ -57,6 +63,14 @@ pub fn Sessions.find(s: Sessions, id: str) -> Option<view Session> {
 
 pub fn Sessions.doing(s: Sessions, id: str) -> Doing {
     if s.activity.get_view(id) is .Some(a) { a.doing.clone() } else { .Idle }
+}
+
+/// The server tells all the waits at once.
+fn Sessions.take_waits(mut s: Sessions, all: std.json.Value) {
+    let .Object { keys, values } = all else { return }
+    s.waits.clear()
+    for i in 0..keys.len() { if cn.client.u64_at(values[i], "at") is .Some(at) { s.waits.insert(keys[i].clone(), Wait { at, integration: cn.client.value.text(values[i], "integration") }) } }
+    s.rev += 1
 }
 
 pub fn Sessions.is_busy(s: Sessions, id: str) -> bool {
