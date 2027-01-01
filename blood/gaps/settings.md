@@ -8,4 +8,3 @@
 - Behavior and Advanced always change this server's preferences: the server picker's split (permissions, keep awake, respect .gitignore on a remote) is not ported.
 - Shortcuts page: not ported (list, recorder and saved overrides over `app/keys.blood`).
 - Transcript: the preset logic is ported (`cn.app.settings.transcript`) but nothing calls it: the filters popup of the conversation header and the command palette's quick preferences are not ported.
-- Notification delivery (what is shown, held or suppressed for each event) is not ported: only the routing table (`cn.app.settings.notifications.route`).

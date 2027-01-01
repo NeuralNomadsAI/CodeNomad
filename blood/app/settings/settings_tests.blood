@@ -65,9 +65,9 @@ test "the first notification choice writes the whole table, so the older flags k
     let old = doc(r#"{"notifyOnIdle":false}"#)
     let patch = cn.app.settings.notifications.route_patch(old, .Copy, .Screen, false)
     let saved = cn.app.settings.preferences.merge(old, patch)
-    assert !cn.app.settings.notifications.route(saved, .SessionDone, .System)
-    assert cn.app.settings.notifications.route(saved, .NeedsInput, .System)
-    assert !cn.app.settings.notifications.route(saved, .Copy, .Screen)
+    assert !cn.app.settings.notifications.sends(saved, .SessionDone, .System)
+    assert cn.app.settings.notifications.sends(saved, .NeedsInput, .System)
+    assert !cn.app.settings.notifications.sends(saved, .Copy, .Screen)
     let next = cn.app.settings.notifications.route_patch(saved, .Files, .History, false)
     assert next == doc(r#"{"notificationRouting":{"files":{"history":false}}}"#)
 }

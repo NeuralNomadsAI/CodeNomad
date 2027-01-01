@@ -38,7 +38,7 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
             v.row(c.key(), ui.Box { h: .Fixed(t.target(cn.theme.CONTROL_H)), gap: 4.0, align: .Center }) { mut v =>
                 v.col("category", ui.Box {}) { mut v => cn.app.settings.line(mut v, t, "text", name) }
                 for d in DESTINATIONS {
-                    let on = route(cx.prefs, c, d)
+                    let on = sends(cx.prefs, c, d)
                     v.row(d.key(), ui.Box { w: .Fixed(CELL_W), align: .Center, justify: .Center }) { mut v =>
                         let label = "$name: ${t.tr("settings.notifications.routing.${d.key()}")}"
                         cn.theme.checkbox(mut v, t, "box", label, on, cn.theme.ChoiceLook { text: false, disabled: !known }, .Set { patch: route_patch(cx.prefs, c, d, !on) })
