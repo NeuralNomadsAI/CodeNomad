@@ -1,0 +1,183 @@
+/// Which sections the Status panel shows and in what order. Kept in the file the Rust application
+/// uses, so a user's choice carries over.
+namespace cn.app.status
+
+const LAYOUT_BYTES: u64 = 65_536
+
+pub struct Layout {
+    order: Vec<str> = []
+    hidden: Vec<str> = []
+    loaded: bool = false
+    /// The section whose tip is open.
+    tip: str = ""
+}
+
+pub enum LayoutMsg {
+    Open { at: ui.Id }
+    Tip { id: str, at: ui.Id }
+    Toggle { id: str }
+    Move { id: str, down: bool }
+    Reset
+    Loaded { order: Vec<str>, hidden: Vec<str> }
+}
+
+pub enum LayoutJob {
+    Load
+    Save { order: Vec<str>, hidden: Vec<str> }
+}
+
+/// Every section, in its default order.
+fn sections() -> Vec<str> {
+    ["goal", "automations", "tokens", "context-usage", "permissions", "provider-usage", "background-processes", "jobs", "mcp", "plugins"]
+}
+
+fn title_key(id: str) -> str {
+    match id {
+        "goal" => "instanceShell.goal.label"
+        "automations" => "instanceShell.automations.label"
+        "tokens" => "instanceShell.rightPanel.sections.tokens"
+        "context-usage" => "contextUsage.title"
+        "permissions" => "permissions.title"
+        "provider-usage" => "providerUsage.title"
+        "background-processes" => "instanceShell.rightPanel.sections.backgroundProcesses"
+        "jobs" => "jobStatus.title"
+        "mcp" => "instanceShell.rightPanel.sections.mcp"
+        _ => "instanceShell.rightPanel.sections.plugins"
+    }
+}
+
+/// What the section's information tip says.
+fn tip_key(id: str) -> Option<str> {
+    match id {
+        "goal" => .Some("instanceShell.rightPanel.sections.goal.tooltip")
+        "automations" => .Some("instanceShell.rightPanel.sections.automations.tooltip")
+        "tokens" => .Some("instanceShell.rightPanel.sections.tokens.tooltip")
+        "provider-usage" => .Some("providerUsage.tooltip")
+        "background-processes" => .Some("instanceShell.rightPanel.sections.backgroundProcesses.tooltip")
+        "jobs" => .Some("jobStatus.tooltip")
+        "mcp" => .Some("instanceShell.rightPanel.sections.mcp.tooltip")
+        "plugins" => .Some("instanceShell.rightPanel.sections.plugins.tooltip")
+        _ => .None
+    }
+}
+
+/// The saved order first, then what it doesn't name.
+fn Layout.ordered(l: Layout) -> Vec<str> {
+    let all = sections()
+    let out: Vec<str> = []
+    for id in l.order { if all.contains(id) && !out.contains(id) { out.push(id.clone()) } }
+    for id in all { if !out.contains(id) { out.push(id.clone()) } }
+    out
+}
+
+fn Layout.shows(l: Layout, id: str) -> bool { !l.hidden.contains(id) }
+
+fn layout_update(mut l: Layout, move msg: LayoutMsg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Open { at } => {
+            fx.popup("customize", .At { id: at })
+            return
+        }
+        .Tip { id, at } => {
+            l.tip = id
+            fx.popup("tip", .At { id: at })
+            return
+        }
+        .Loaded { order, hidden } => {
+            l.loaded = true
+            l.order = order
+            l.hidden = hidden
+            return
+        }
+        .Toggle { id } => {
+            if l.hidden.contains(id) { l.hidden.retain { x => x != id } } else { l.hidden.push(id) }
+        }
+        .Move { id, down } => {
+            let order = l.ordered()
+            let .Some(i) = order.find_index({ x => x == id }) else { return }
+            if (down && i + 1 >= order.len()) || (!down && i == 0) { return }
+            let j = if down { i + 1 } else { i - 1 }
+            let other = order[j].clone()
+            order[j] = id
+            order[i] = other
+            l.order = order
+        }
+        .Reset => {
+            l.order.clear()
+            l.hidden.clear()
+        }
+    }
+    fx.run(.Layout { job: .Save { order: l.order.clone(), hidden: l.hidden.clone() } })
+}
+
+fn layout_popup(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
+    v.col("customize", ui.Box { w: .Fixed(280.0), gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.text("title", t.tr("instanceShell.rightPanel.customize.title"), head)
+        let order = l.ordered()
+        for i in 0..order.len() {
+            let id: str = order[i].clone()
+            let name: str = t.tr(title_key(id)).to_owned()
+            v.row(id, ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                cn.theme.checkbox(mut v, t, "on", name, l.shows(id), cn.theme.ChoiceLook {}, .Layout { msg: .Toggle { id: id.clone() } })
+                v.spacer("gap", .Fill, .Fixed(1.0))
+                cn.theme.icon_button(mut v, t, "up", "↑ $name", .ArrowUp, cn.theme.IconButtonLook { disabled: i == 0 }, .Layout { msg: .Move { id: id.clone(), down: false } })
+                cn.theme.icon_button(mut v, t, "down", "↓ $name", .ArrowDown, cn.theme.IconButtonLook { disabled: i + 1 == order.len() }, .Layout { msg: .Move { id: id.clone(), down: true } })
+            }
+        }
+        cn.theme.button(mut v, t, "reset", t.tr("instanceShell.rightPanel.customize.reset"), cn.theme.ButtonLook { size: .Small }, .Layout { msg: .Reset })
+    }
+}
+
+/// The open information tip.
+fn tip_popup(l: Layout, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(key) = tip_key(l.tip) else { return }
+    let head = v.style(ui.Style { font: cn.theme.font(.Section), color: .Some(t.c.text_primary) })
+    let text = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_secondary) })
+    v.col("tip", ui.Box { w: .Fixed(300.0), gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.text("name", t.tr(title_key(l.tip)), head)
+        v.text_box("text", t.tr(key), .Fill, .Hug, text)
+    }
+}
+
+priv fn layout_file() -> Option<str> needs { std.sys.Env } {
+    let name = "right-panel-customization.json"
+    if std.sys.Env.var_non_empty("RUNE_STATE_DIR") is .Some(dir) { return .Some(cn.app.platform.join(dir, name)) }
+    let home = cn.app.platform.data_profiles.home_directory() ?? return .None
+    .Some(cn.app.platform.join(cn.app.platform.join(cn.app.platform.join(home, ".config"), "codenomad"), name))
+}
+
+priv fn layout_text(path: str) -> std.json.Value needs { std.sys.Fs } {
+    try {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, LAYOUT_BYTES)?
+        std.json.Value.parse(bytes.to_str()?)?
+    } catch { _ => .Null }
+}
+
+priv fn strings(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(list) = v.get_view(key) else { return out }
+    for i in 0..list.len() {
+        let .Some(x) = list.at_view(i) else { continue }
+        if x.as_str() is .Some(s) { out.push(if s == "yolo-mode" { "permissions" } else { s.clone() }) }
+    }
+    out
+}
+
+fn layout_work(move job: LayoutJob, tell: |move Msg| -> ()) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = layout_file() else { return }
+    let saved = layout_text(path)
+    match move job {
+        .Load => tell(.Layout { msg: .Loaded { order: strings(saved, "statusSectionOrder"), hidden: strings(saved, "hiddenStatusSectionIds") } })
+        .Save { order, hidden } => {
+            // The right panel's tabs share the file: they are kept.
+            let text = "{\"tabOrder\":${std.json.encode(strings(saved, "tabOrder"))},\"hiddenTabIds\":${std.json.encode(strings(saved, "hiddenTabIds"))},\"statusSectionOrder\":${std.json.encode(order)},\"hiddenStatusSectionIds\":${std.json.encode(hidden)}}"
+            let _ = try {
+                std.sys.Fs.make_dir_all(std.path.parent(path) ?? return)?
+                std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+            }
+        }
+    }
+}
