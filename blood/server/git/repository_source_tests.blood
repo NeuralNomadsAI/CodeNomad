@@ -1,0 +1,23 @@
+namespace cn.server.git
+
+fn identity_of(raw: str) -> str {
+    match parse_remote(raw) { .Some(r) => "${r.host} ${r.path}", .None => "" }
+}
+
+test "the forge identity is read without transport credentials" {
+    for case in [
+        ("https://token:x@GitHub.COM:443/Org/Repo.git", "github.com Org/Repo"),
+        ("ssh://git@forge.example:2222/group/sub/Repo", "forge.example group/sub/Repo"),
+        ("http://forge.example:8080/team/Repo.GIT", "forge.example:8080 team/Repo"),
+        ("git@gitlab.com:group/Repo", "gitlab.com group/Repo"), ("git@a-b.example.com:org/repo", "a-b.example.com org/repo"),
+        ("host:a@forge.example:org/repo", "forge.example org/repo"), ("git@host:org/repo\n", "host org/repo"),
+        ("C:/team/repo", ""), ("file:///team/repo", ""), ("https://github.com/only", ""), ("https://github.com/a/%25", ""),
+        ("https://github.com/a/...", ""), ("git@-bad.example:org/repo", ""), ("git@bad-.example:org/repo", ""),
+        ("git@bad..example:org/repo", ""), ("host:a@b:org/repo", ""), ("git@host:org/re\npo", ""),
+    ] {
+        std.test.assert_eq_str(case.0, identity_of(case.0), case.1)
+    }
+    assert scp("host:a@b:org/repo") == .Some(("b", "org/repo")) && scp("host:a@:org/repo") == .Some(("host", "a@:org/repo"))
+    assert scp("git@a@b:org/repo") == .Some(("a@b", "org/repo")) && scp("@host:org/repo") == .Some(("@host", "org/repo"))
+    assert scp("a/b@host:org/repo") is .None && scp("git@host:org/repo\n") is .None
+}

@@ -43,6 +43,10 @@ fn required(ex: cn.server.Ex) -> str fails { cn.server.fs_util.Refusal } {
 
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     if host_route(app, mut ex)? { return true }
+    if ex.on(.Get, "/api/workspaces/:id/files/content-search") {
+        content_search_request(app, mut ex)?
+        return true
+    }
     if ex.on(.Get, "/api/workspaces/:id/files/media") {
         let folder = selected(app, ex)?
         let name = required(ex)?

@@ -18,11 +18,11 @@ pub struct Entry {
 /// A scan's candidates and the folders outside the root they depend on.
 pub struct Scan { pub entries: Vec<Entry>, pub links: Vec<str> }
 
-fn vcs(name: str) -> bool {
+pub fn vcs(name: str) -> bool {
     [".git", ".hg", ".svn"].any({ n => name.eq_ignore_ascii_case(n) })
 }
 
-fn default_ignored(name: str) -> bool {
+pub fn default_ignored(name: str) -> bool {
     ["node_modules", "dist", "build", ".next", ".nuxt", ".turbo", ".cache", "coverage"].any({ n => name.eq_ignore_ascii_case(n) })
 }
 

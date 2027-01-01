@@ -1,0 +1,262 @@
+/// `GET /api/workspaces/:id/repository-source`: which forge the checkout's remote is on, for the
+/// Mission editor. No repository content or credential crosses this route.
+namespace cn.server.git
+
+const PROBE_NS: u64 = 8_000_000_000
+const SOURCE_SLOTS: [str; 4] = ["repository-source-0", "repository-source-1", "repository-source-2", "repository-source-3"]
+
+/// `provider` is "github", "gitlab" or "gitea"; `tea_login` names a self-hosted Gitea login.
+pub struct Repository { pub provider: str, pub host: str, pub repository: str, pub remote: str = "", pub tea_login: str = "" }
+
+struct Remote { host: str, path: str }
+
+fn spaced(text: str) -> bool { text.contains(" ") || text.contains("\t") || text.contains("\r") || text.contains("\n") }
+
+/// `host:path`.
+fn scp_tail(rest: str) -> Option<(str, str)> {
+    let at = rest.find(":") ?? return .None
+    let host: str = rest[0u64..at].clone()
+    let path: str = rest[at + 1u64..rest.len()].clone()
+    if host.is_empty() || path.is_empty() || path.contains("\n") || host.contains("/") || spaced(host) { .None } else { .Some((host, path)) }
+}
+
+/// `host:path`, optionally after `user@`.
+fn scp(raw: str) -> Option<(str, str)> {
+    let at = raw.find("@") ?? raw.len()
+    if at < raw.len() {
+        let user: str = raw[0u64..at].clone()
+        if !user.is_empty() && !user.contains("/") && !spaced(user) {
+            if scp_tail(raw[at + 1u64..raw.len()].clone()) is .Some(found) { return .Some(found.clone()) }
+        }
+    }
+    scp_tail(raw)
+}
+
+fn letters_digits(b: u8) -> bool { b >= 48u8 && b <= 57u8 || b >= 97u8 && b <= 122u8 }
+
+fn dns_host(host: str) -> bool {
+    if host.is_empty() { return false }
+    for label in std.text.split(host, ".") {
+        if label.is_empty() || !letters_digits(label.byte(0u64)) || !letters_digits(label.byte(label.len() - 1u64)) { return false }
+        for i in 0u64..label.len() { if !letters_digits(label.byte(i)) && label.byte(i) != 45u8 { return false } }
+    }
+    true
+}
+
+fn digits(text: str) -> bool {
+    for i in 0u64..text.len() { if text.byte(i) < 48u8 || text.byte(i) > 57u8 { return false } }
+    !text.is_empty()
+}
+
+/// A host name or `[v6]`, with an optional port: no user information or URL delimiter.
+fn web_authority(host: str) -> bool {
+    let end: u64 = if host.starts_with("[") {
+        let close = host.find("]") ?? return false
+        let inside: str = host[1u64..close].clone()
+        for i in 0u64..inside.len() {
+            let b = inside.byte(i)
+            if !std.enc.is_lower_hex_byte(b) && b != 58u8 && b != 46u8 { return false }
+        }
+        close + 1u64
+    } else {
+        let end = host.find(":") ?? host.len()
+        if !dns_host(host[0u64..end].clone()) { return false }
+        end
+    }
+    if end == host.len() { return true }
+    let port: str = host[end + 1u64..host.len()].clone()
+    host.byte(end) == 58u8 && port.len() <= 5u64 && digits(port)
+}
+
+/// Host and path of `http(s)`, `ssh` and `git` URLs; the web port is kept.
+fn from_url(scheme: str, rest: str) -> Option<Remote> {
+    let end = rest.len()
+    for mark in ["/", "?", "#"] {
+        end = std.num.min(end, rest.find(mark) ?? end)
+    }
+    let authority: str = rest[0u64..end].clone()
+    let after = std.text.rfind(authority, "@") ?? authority.len()
+    let bare: str = if after < authority.len() { authority[after + 1u64..authority.len()].clone() } else { authority.clone() }
+    let lowered = std.text.ascii_lower_str(bare)
+    let close = lowered.find("]") ?? 0u64
+    let colon = lowered.find_from(":", close) ?? lowered.len()
+    let name: str = lowered[0u64..colon].clone()
+    let port: str = if colon < lowered.len() { lowered[colon + 1u64..lowered.len()].clone() } else { "" }
+    if name.is_empty() || !port.is_empty() && !digits(port) { return .None }
+    let web = scheme == "http" || scheme == "https"
+    let standard = scheme == "http" && port == "80" || scheme == "https" && port == "443"
+    let host: str = if web && !port.is_empty() && !standard { "$name:$port" } else { name }
+    let tail: str = rest[end..rest.len()].clone()
+    let stop = tail.len()
+    for mark in ["?", "#"] {
+        stop = std.num.min(stop, tail.find(mark) ?? stop)
+    }
+    let path: str = ""
+    try { std.enc.push_percent_decode(mut path, tail[0u64..stop].clone())? } catch { std.Malformed { .. } => return .None }
+    .Some(Remote { host, path })
+}
+
+/// The forge identity of a remote URL, without its transport credentials.
+fn parse_remote(raw: str) -> Option<Remote> {
+    let raw = cn.server.workspaces.js_trim(raw)
+    let mark = raw.find("://") ?? raw.len()
+    let scheme = std.text.ascii_lower_str(raw[0u64..mark].clone())
+    let remote: Remote = if mark < raw.len() && (scheme == "http" || scheme == "https" || scheme == "ssh" || scheme == "git") {
+        let .Some(found) = from_url(scheme, raw[mark + 3u64..raw.len()].clone()) else { return .None }
+        found
+    } else {
+        let .Some((host, path)) = scp(raw) else { return .None }
+        if host.len() == 1u64 && std.text.is_ascii_alpha(host.byte(0u64)) || path.starts_with("/") { return .None }
+        Remote { host: std.text.ascii_lower_str(host), path: path.clone() }
+    }
+    if !web_authority(remote.host) { return .None }
+    let parts: Vec<str> = std.text.split(remote.path, "/")
+    while !parts.is_empty() && parts[0u64].is_empty() { let _ = parts.try_remove(0u64) }
+    while !parts.is_empty() && parts[parts.len() - 1u64].is_empty() { parts.truncate(parts.len() - 1u64) }
+    if parts.len() < 2u64 { return .None }
+    let name = parts[parts.len() - 1u64].clone()
+    if name.len() >= 4u64 && name[name.len() - 4u64..name.len()].clone().eq_ignore_ascii_case(".git") {
+        parts[parts.len() - 1u64] = name[0u64..name.len() - 4u64].clone()
+    }
+    for part in parts {
+        let dots = part.replace(".", "").is_empty()
+        if part.is_empty() || dots { return .None }
+        for i in 0u64..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_alpha(b) && (b < 48u8 || b > 57u8) && b != 95u8 && b != 46u8 && b != 45u8 { return .None }
+        }
+    }
+    .Some(Remote { host: remote.host.clone(), path: std.text.join(parts, "/") })
+}
+
+/// The output of a forge command line, without prompts; `None` unless it succeeds.
+fn probe(env: Vec<(str, str)>, program: str, args: [str]) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.to_vec()
+    let pairs: Vec<str> = Vec.new()
+    for pair in env { if pair.0 != "GH_PROMPT_DISABLED" { pairs.push("${pair.0}=${pair.1}") } }
+    pairs.push("GH_PROMPT_DISABLED=1")
+    cmd.env = .Some(pairs)
+    std.sys.timeout(mut cmd, PROBE_NS)
+    let ran = try std.sys.Process.run_status(cmd)
+    let .Ok(done) = ran else { return .None }
+    let succeeded = match done.status { .Code { code } => code == 0u8, _ => false }
+    if done.timed_out || !succeeded { return .None }
+    .Some(done.stdout.clone())
+}
+
+/// The name of the `tea` login whose URL is on `host`.
+pub fn tea_login(env: Vec<(str, str)>, host: str) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let .Some(listed) = probe(env, "tea", ["logins", "list", "-o", "json"]) else { return .None }
+    let rows: Option<std.json.Value> = try std.json.Value.parse(listed)
+    let .Some(.List { items }) = rows else { return .None }
+    for i in 0..items.len() {
+        let row = items[i].clone()
+        let .Some(url) = cn.server.settings.text_of(row, "url") else { continue }
+        let mark = url.find("://") ?? continue
+        let .Some(found) = from_url(std.text.ascii_lower_str(url[0u64..mark].clone()), url[mark + 3u64..url.len()].clone()) else { continue }
+        if !found.host.eq_ignore_ascii_case(host) { continue }
+        let name = cn.server.settings.text_of(row, "name") ?? continue
+        return if name.is_empty() { .None } else { .Some(name) }
+    }
+    .None
+}
+
+/// The provider of a host, and the `tea` login a self-hosted Gitea needs.
+fn provider(env: Vec<(str, str)>, host: str) -> Option<(str, str)> needs { cn.server.git_exec.Machine } {
+    if host == "github.com" { return .Some(("github", "")) }
+    if host == "gitlab.com" { return .Some(("gitlab", "")) }
+    if host == "codeberg.org" || host == "gitea.com" { return .Some(("gitea", "")) }
+    if probe(env, "gh", ["auth", "status", "--hostname", host.clone()]) is .Some(_) { return .Some(("github", "")) }
+    if probe(env, "glab", ["auth", "status", "--hostname", host.clone()]) is .Some(_) { return .Some(("gitlab", "")) }
+    let .Some(login) = tea_login(env, host) else { return .None }
+    .Some(("gitea", login))
+}
+
+fn git_text(g: cn.server.git_exec.Git, directory: str, args: [str]) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let ran = try cn.server.git_exec.run(g, directory, args, 128u64 * 1024u64)
+    let .Ok(out) = ran else { return .None }
+    if out.code != 0i32 { return .None }
+    .Some(out.text())
+}
+
+/// The first readable remote, `upstream` then `origin` first; else why there is none.
+pub fn repository_of(g: cn.server.git_exec.Git, env: Vec<(str, str)>, directory: str) -> Result<Repository, str> needs { cn.server.git_exec.Machine } {
+    let .Some(listed) = git_text(g, directory, ["remote"]) else { return .Err("no_remote") }
+    let names: Vec<str> = Vec.new()
+    for line in std.text.lines(listed) {
+        let name = line.trim()
+        if !name.is_empty() { names.push(name) }
+    }
+    let ordered: Vec<str> = Vec.new()
+    for wanted in ["upstream", "origin"] { for name in names { if name == wanted { ordered.push(name.clone()) } } }
+    for name in names { if name != "upstream" && name != "origin" { ordered.push(name.clone()) } }
+    for name in ordered {
+        let .Some(url) = git_text(g, directory, ["remote", "get-url", "--", name.clone()]) else { continue }
+        let .Some(remote) = parse_remote(url) else { continue }
+        let .Some((kind, login)) = provider(env, remote.host) else { return .Err("unsupported_host") }
+        return .Ok(Repository { provider: kind, host: remote.host.clone(), repository: remote.path.clone(), remote: name.clone(), tea_login: login })
+    }
+    .Err("no_remote")
+}
+
+fn described(found: Result<Repository, str>) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        match found {
+            .Ok(r) => {
+                w.field_str("status", "ok")
+                w.field_object("repository") { mut w =>
+                    w.field_str("provider", r.provider)
+                    w.field_str("host", r.host)
+                    w.field_str("repository", r.repository)
+                }
+            },
+            .Err(reason) => {
+                w.field_str("status", "unavailable")
+                w.field_str("reason", reason)
+            },
+        }
+    }
+    w.finish()
+}
+
+/// The physical folder `directory` names, when a checkout of this workspace holds it.
+fn owned_directory(app: cn.server.App, id: str, directory: str, foreign: str) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let folder = cn.server.worktrees.workspace_folder(app, id)?
+    let refused = cn.server.fs_util.refusal(403u16, foreign)
+    let real: str = try { cn.server.fs_util.canonicalize(directory)? } catch { std.sys.IoError { .. } => fail refused }
+    let owned = real == folder.path || match catalogue(app, id, false)? {
+        .Git(found) => found.deepest(real) is .Some(_),
+        _ => false,
+    }
+    if !owned { fail refused }
+    real
+}
+
+fn repository_source(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let invalid = cn.server.git_exec.bad("Invalid repository directory")
+    let .Some(directory) = ex.field("directory") else { fail invalid }
+    if directory.is_empty() || cn.server.fs_util.utf16_len(directory) > 4096u64 { fail invalid }
+    let id = ex.params[0].clone()
+    let real = owned_directory(app, id, directory, "Foreign repository directory")?
+    let entered = admitted(app, [real.clone()])?
+    defer leave(app, move entered)
+    let slot: Option<str> = app.open.state.with({ mut tabs =>
+        let slot: Option<str> = .None
+        for name in SOURCE_SLOTS {
+            if tabs.fence.try_lock(name) {
+                slot = .Some(name.clone())
+                break
+            }
+        }
+        slot
+    })
+    let .Some(slot) = slot else { fail cn.server.fs_util.refusal(503u16, "Repository discovery unavailable") }
+    defer app.open.state.with({ mut tabs => tabs.fence.unlock(slot) })
+    let found = repository_of(app.git, app.launch.env, real)
+    let changed = cn.server.git_exec.conflict("Repository directory changed")
+    let again = try { owned_directory(app, id, directory, "Foreign repository directory")? }
+    if again is .Err(_) || (again is .Ok(now) && now != real) { fail changed }
+    ex.json(200, described(found))
+}

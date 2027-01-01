@@ -1,0 +1,66 @@
+namespace cn.server.files
+
+/// `text|start-end,…` of a matching line, or "".
+fn matched(line: str, q: str, case_sensitive: bool) -> str {
+    let .Some((text, ranges)) = match_line(line, q, fold(q), case_sensitive) else { return "" }
+    let shown: Vec<str> = Vec.new()
+    for (from, to) in ranges { shown.push("$from-$to") }
+    "$text|${std.text.join(shown, ",")}"
+}
+
+test "lines match literally, in either case, with byte ranges" {
+    for case in [
+        ("foo Foo FOO", "foo", true, "foo Foo FOO|0-3"), ("foo Foo FOO", "foo", false, "foo Foo FOO|0-3,4-7,8-11"),
+        ("aaaa", "aa", true, "aaaa|0-2,2-4"), ("ÉCOLE école", "école", false, "ÉCOLE école|0-6,7-13"),
+        ("İx", "x", false, "İx|2-3"), ("abc", "x", false, ""), ("a.b", ".", true, "a.b|1-2"),
+    ] {
+        std.test.assert_eq_str("${case.0} ${case.1}", matched(case.0, case.1, case.2), case.3)
+    }
+    assert lines_of("\u{FEFF}a\r\nb\rc\n\nd") == ["a", "b", "c", "", "d"]
+}
+
+test "a long line is cut around its first match" {
+    let line: str = "${"é".repeat(300u64)}needle${"z".repeat(600u64)}"
+    let .Some((text, ranges)) = match_line(line, "needle", "needle", true) else { std.test.fail_msg("no match")
+        return }
+    assert text.len() <= 400u64 && ranges.len() == 1u64
+    let (from, to) = ranges[0u64]
+    assert text[from..to].clone() == "needle" && from <= 120u64
+}
+
+test "the query is strict" {
+    for bad in ["", "q=", "q=a&q=b", "q=%zz", "q=a%0Ab", "q=a&limit=0", "q=a&limit=201", "q=a&limit=x", "q=a&case_sensitive=1"] {
+        let refused = try {
+            let _ = wanted(bad.clone())?
+            false
+        } catch {
+            cn.server.fs_util.Refusal { .. } => true,
+        }
+        assert refused
+    }
+    let given = wanted("q=a+b%21&limit=5&case_sensitive=true&other=1")?
+    assert given.q == "a b!" && given.limit == 5u64 && given.case_sensitive
+}
+
+fn needle_in(path: str) -> str { "{\"path\":\"$path\",\"line\":2,\"text\":\"needle\",\"submatches\":[{\"start\":0,\"end\":6}]}" }
+
+test "the walk stays inside the checkout, skips ignored and binary files, and reports its limits" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("content")?
+        defer std.r#test.TempDir.close(move temp)?
+        let base = cn.server.fs_util.canonicalize(temp.path())?
+        let root = cn.server.fs_util.join(base, "root")
+        for folder in ["root/src", "root/node_modules", "root/.git", "away"] { std.sys.Fs.make_dir_all(cn.server.fs_util.join(base, folder))? }
+        for name in ["root/src/b.txt", "root/a.txt", "root/node_modules/x.txt", "root/.git/config", "root/skip.log", "away/s.txt"] {
+            std.sys.write_text(cn.server.fs_util.join(base, name), "one\nneedle\n")?
+        }
+        std.sys.write_text(cn.server.fs_util.join(root, ".ignore"), "*.log\n")?
+        std.sys.write_text(cn.server.fs_util.join(root, "bin"), "needle\0")?
+        std.test.make_dir_link(cn.server.fs_util.join(root, "far"), cn.server.fs_util.join(base, "away"))?
+        let all = search_content(root, "needle", false, 100u64, false, Limits {}, { => true })
+        let wanted: str = "{\"items\":[${needle_in("a.txt")},${needle_in("src/b.txt")}],\"truncated\":false}"
+        std.test.assert_eq_str("$all", all, wanted)
+        assert search_content(root, "needle", false, 1u64, false, Limits {}, { => true }).ends_with("\"truncated\":true}")
+        assert search_content(root, "needle", false, 100u64, false, Limits { files: 1u64 }, { => true }).ends_with("\"truncated\":true}")
+    }
+}

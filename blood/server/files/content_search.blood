@@ -1,0 +1,343 @@
+/// `GET /api/workspaces/:id/files/content-search`: single-line literal search of the UTF-8 files
+/// physically inside a checkout, bounded in files, bytes, folders, time and answer size.
+namespace cn.server.files
+
+const MAX_QUERY: u64 = 512
+const EXCERPT: u64 = 400
+const EXCERPT_LEAD: u64 = 120
+const MAX_SUBMATCHES: u64 = 32
+const SLOTS: [str; 4] = ["content-search-0", "content-search-1", "content-search-2", "content-search-3"]
+
+pub struct Limits {
+    pub file_bytes: u64 = 5_242_880
+    pub files: u64 = 10_000
+    pub bytes: u64 = 67_108_864
+    pub folders: u64 = 5_000
+    pub duration_ns: u64 = 5_000_000_000
+    pub answer_bytes: u64 = 524_288
+}
+
+struct Wanted { directory: Option<str>, worktree: Option<str>, q: str, case_sensitive: bool, limit: u64 }
+
+fn refused(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, message) }
+
+/// `application/x-www-form-urlencoded`, strict.
+fn form(raw: str) -> str fails { cn.server.fs_util.Refusal } {
+    let spaced = raw.replace("+", " ")
+    let out: str = ""
+    try {
+        std.enc.push_percent_decode(mut out, spaced)?
+    } catch {
+        std.Malformed { .. } => fail refused("Invalid query encoding"),
+    }
+    out
+}
+
+fn once(mut slot: Option<str>, key: str, raw: str) fails { cn.server.fs_util.Refusal } {
+    if slot is .Some(_) {
+        let message: str = "Duplicate query parameter '$key'"
+        fail refused(message)
+    }
+    slot = .Some(form(raw)?)
+}
+
+fn wanted(query: str) -> Wanted fails { cn.server.fs_util.Refusal } {
+    if query.is_empty() { fail refused("Query parameter 'q' is required") }
+    let q: Option<str> = .None
+    let directory: Option<str> = .None
+    let worktree: Option<str> = .None
+    let case_sensitive: Option<str> = .None
+    let limit: Option<str> = .None
+    for segment in std.text.split(query, "&") {
+        if segment.is_empty() { continue }
+        let at = segment.find("=") ?? segment.len()
+        let key = form(segment[0u64..at].clone())?
+        let value: str = if at < segment.len() { segment[at + 1u64..segment.len()].clone() } else { "" }
+        match key {
+            "q" => once(mut q, key, value)?,
+            "directory" => once(mut directory, key, value)?,
+            "worktree" => once(mut worktree, key, value)?,
+            "case_sensitive" => {
+                once(mut case_sensitive, key, value)?
+                let given = case_sensitive ?? ""
+                if given != "true" && given != "false" { fail refused("Invalid 'case_sensitive' parameter") }
+            },
+            "limit" => {
+                once(mut limit, key, value)?
+                let given = limit ?? ""
+                let count: Option<u64> = try std.text.parse_u64(given)
+                if given.is_empty() || given.starts_with("+") || count is .None { fail refused("Invalid 'limit' parameter") }
+                let n = count ?? 0u64
+                if n == 0u64 || n > 200u64 { fail refused("Parameter 'limit' must be between 1 and 200") }
+            },
+            _ => {},
+        }
+    }
+    let .Some(q) = q else { fail refused("Query parameter 'q' is required") }
+    if q.is_empty() { fail refused("Query parameter 'q' must not be empty") }
+    if q.len() > MAX_QUERY { fail refused("Query parameter 'q' is too long") }
+    if q.contains("\r") || q.contains("\n") || q.contains("\0") { fail refused("Query parameter 'q' must be a single line") }
+    let count: u64 = match limit { .Some(text) => std.text.parse_u64(text) catch { _ => 100u64 }, .None => 100u64 }
+    Wanted { directory, worktree, q: q.clone(), case_sensitive: case_sensitive == .Some("true"), limit: count }
+}
+
+fn ascii(text: str) -> bool {
+    for i in 0u64..text.len() { if text.byte(i) >= 128u8 { return false } }
+    true
+}
+
+/// The non-overlapping occurrences of `needle`.
+fn occurrences(line: str, needle: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.new()
+    let at = 0u64
+    while out.len() < MAX_SUBMATCHES {
+        let start = line.find_from(needle, at) catch { _ => break }
+        at = start + needle.len()
+        out.push((start, at))
+    }
+    out
+}
+
+/// Each character lowercased on its own, `İ` to its two code points.
+fn fold(text: str) -> str { std.text.lower(text.replace("İ", "i\u{307}")) }
+
+/// Occurrences ignoring case, as ranges of `line`; `folded` is the lowercased query.
+fn folded_occurrences(line: str, folded: str) -> Vec<(u64, u64)> {
+    if ascii(line) { return occurrences(std.text.ascii_lower_str(line), folded) }
+    // Lowercasing may change lengths: `back` maps a lowercased offset to the line, or `MAX`.
+    let lowered: str = ""
+    let back: Vec<u64> = [0u64]
+    let at = 0u64
+    while at < line.len() {
+        let end = at + 1u64
+        while end < line.len() && !line.is_char_boundary(end) { end += 1u64 }
+        let before = lowered.len()
+        lowered.push(fold(line[at..end].clone()))
+        for _ in before + 1u64..lowered.len() { back.push(std.u64.MAX) }
+        back.push(end)
+        at = end
+    }
+    let out: Vec<(u64, u64)> = Vec.new()
+    let pos = 0u64
+    while out.len() < MAX_SUBMATCHES {
+        let start = lowered.find_from(folded, pos) catch { _ => break }
+        let end = start + folded.len()
+        let (from, to) = (back[start], back[end])
+        if from != std.u64.MAX && to != std.u64.MAX && from < to {
+            out.push((from, to))
+            pos = end
+        } else {
+            pos = start + 1u64
+            while pos < lowered.len() && !lowered.is_char_boundary(pos) { pos += 1u64 }
+        }
+    }
+    out
+}
+
+fn ceiling(line: str, at: u64) -> u64 {
+    let i = std.num.min(at, line.len())
+    while i < line.len() && !line.is_char_boundary(i) { i += 1u64 }
+    i
+}
+
+/// A window of at most `EXCERPT` bytes around the first match, and the matches inside it.
+fn excerpt(line: str, found: Vec<(u64, u64)>) -> (str, Vec<(u64, u64)>) {
+    if line.len() <= EXCERPT { return (line.clone(), found.clone()) }
+    let (first, last) = found[0u64]
+    let budget = std.num.max(EXCERPT, last - first)
+    let lead = std.num.min(budget - (last - first), EXCERPT_LEAD)
+    let start = std.num.min(ceiling(line, if first > lead { first - lead } else { 0u64 }), first)
+    let end = std.num.max(line.floor_char_boundary(std.num.min(start + budget, line.len())), last)
+    if end == line.len() && end - start < budget && start > 0u64 {
+        let extra = budget - (end - start)
+        start = std.num.min(ceiling(line, if start > extra { start - extra } else { 0u64 }), first)
+    }
+    let inside: Vec<(u64, u64)> = Vec.new()
+    for (from, to) in found { if from >= start && to <= end { inside.push((from - start, to - start)) } }
+    (line[start..end].clone(), inside)
+}
+
+/// The excerpt of a line holding `q`, with the byte ranges of its matches.
+fn match_line(line: str, q: str, folded: str, case_sensitive: bool) -> Option<(str, Vec<(u64, u64)>)> {
+    let found = if case_sensitive { occurrences(line, q) } else { folded_occurrences(line, folded) }
+    if found.is_empty() { .None } else { .Some(excerpt(line, found)) }
+}
+
+/// The lines of a file: `\r\n`, `\n` and `\r` each end one; a byte order mark is skipped.
+fn lines_of(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let start: u64 = if text.starts_with("\u{FEFF}") { 3u64 } else { 0u64 }
+    let at = start
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == 10u8 || b == 13u8 {
+            out.push(text[start..at].clone())
+            at += if b == 13u8 && at + 1u64 < text.len() && text.byte(at + 1u64) == 10u8 { 2u64 } else { 1u64 }
+            start = at
+        } else {
+            at += 1u64
+        }
+    }
+    if start < text.len() { out.push(text[start..text.len()].clone()) }
+    out
+}
+
+fn confined(root: str, target: str) -> bool {
+    if target != root && !cn.server.fs_util.under(root, target) { return false }
+    try { cn.server.fs_util.links.guard_resolved(root, target)?
+        true } catch { cn.server.fs_util.Refusal { .. } => false }
+}
+
+/// The text of a regular file of at most `max` bytes that holds no NUL.
+fn searchable(path: str, max: u64) -> Option<str> needs { cn.server.git_exec.Machine } {
+    let bytes: Option<std.bytes.Bytes> = try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let stat = std.sys.Fs.stat_fd(fd)?
+        if stat.kind != std.sys.FileKind.File || stat.len == 0u64 || stat.len > max { .None } else {
+            .Some(std.sys.Fs.read_regular_bounded_fd(fd, max + 1u64)?)
+        }
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let .Some(bytes) = bytes else { return .None }
+    if bytes.len() == 0u64 || bytes.len() > max { return .None }
+    let text: str = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => return .None }
+    if text.contains("\0") { return .None }
+    .Some(text)
+}
+
+struct Folder { relative: str, path: str, depth: u64 }
+
+fn match_row(path: str, line: u64, text: str, found: Vec<(u64, u64)>) -> str {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("path", path)
+        w.field_u64("line", line)
+        w.field_str("text", text)
+        w.field_array("submatches") { mut w =>
+            for (from, to) in found {
+                w.object { mut w =>
+                    w.field_u64("start", from)
+                    w.field_u64("end", to)
+                }
+            }
+        }
+    }
+    w.finish()
+}
+
+fn answer(items: Vec<str>, truncated: bool) -> str {
+    "{\"items\":[${std.text.join(items, ",")}],\"truncated\":$truncated}"
+}
+
+/// Searches depth first in name order. `root` is physical; `live` ends the walk when false.
+pub fn search_content(root: str, q: str, case_sensitive: bool, limit: u64, respect_gitignore: bool, limits: Limits, live: () -> bool) -> str needs { cn.server.git_exec.Machine, std.sys.Clock } {
+    let folded = fold(q)
+    let deadline = std.sys.Clock.now() + limits.duration_ns
+    let rules = cn.server.fs_util.ignore.Matcher.for_ancestors(root, respect_gitignore, true)
+    let stack: Vec<Folder> = Vec.new()
+    stack.push(Folder { relative: "", path: root.clone(), depth: rules.depth() })
+    let visited: Set<str> = Set.new()
+    let items: Vec<str> = Vec.new()
+    let files = 0u64
+    let bytes = 0u64
+    let size = 32u64
+    while !stack.is_empty() {
+        let next = stack[stack.len() - 1u64].clone()
+        stack.truncate(stack.len() - 1u64)
+        let Folder { relative, path, depth } = move next
+        if !live() { break }
+        if std.sys.Clock.now() >= deadline { return answer(items, true) }
+        let real: str = try { cn.server.fs_util.canonicalize(path)? } catch { std.sys.IoError { .. } => continue }
+        if !confined(root, real) { continue }
+        if !visited.insert(if std.os.windows() { std.text.lower(real) } else { real.clone() }) { continue }
+        if visited.len() > limits.folders { return answer(items, true) }
+        let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(real)?) } catch { std.sys.IoError { .. } => .None }
+        let .Some(entries) = listed else { continue }
+        let hints = cn.server.fs_util.ignore.Hints {}
+        let names: Vec<str> = Vec.new()
+        for e in entries {
+            hints.observe(e.name)
+            if cn.server.search.vcs(e.name) { continue }
+            let allowed = try { cn.server.fs_util.check_component(e.name)?
+                true } catch { cn.server.fs_util.Refusal { .. } => false }
+            if allowed { names.push(e.name.clone()) }
+        }
+        names.sort()
+        rules.truncate(depth)
+        rules.enter(relative, real, respect_gitignore, true, hints)
+        let folders: Vec<Folder> = Vec.new()
+        for name in names {
+            if !live() { return answer(items, false) }
+            if std.sys.Clock.now() >= deadline { return answer(items, true) }
+            let shown: str = if relative.is_empty() { name.clone() } else { "$relative/$name" }
+            if shown.len() > 4096u64 { continue }
+            let at = cn.server.fs_util.join(real, name)
+            let stat: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(at)?) } catch { std.sys.IoError { .. } => .None }
+            let .Some(stat) = stat else { continue }
+            let found: (std.sys.Stat, str) = if stat.kind == std.sys.FileKind.Dir || stat.kind == std.sys.FileKind.File {
+                (stat, at.clone())
+            } else {
+                let target: str = try { cn.server.fs_util.canonicalize(at)? } catch { std.sys.IoError { .. } => continue }
+                if !confined(root, target) { continue }
+                let followed: Option<std.sys.Stat> = try { .Some(cn.server.fs_util.follow(target)?) } catch { std.sys.IoError { .. } => .None }
+                let .Some(followed) = followed else { continue }
+                (followed, target.clone())
+            }
+            let (info, read_path) = found
+            if info.kind == std.sys.FileKind.Dir {
+                let decision = rules.check(shown, true)
+                if decision == .Ignored || decision == .None && cn.server.search.default_ignored(name) { continue }
+                folders.push(Folder { relative: shown, path: read_path.clone(), depth: rules.depth() })
+                continue
+            }
+            if info.kind != std.sys.FileKind.File || rules.check(shown, false) == .Ignored { continue }
+            if info.len == 0u64 || info.len > limits.file_bytes { continue }
+            if files >= limits.files || bytes + info.len > limits.bytes { return answer(items, true) }
+            let .Some(text) = searchable(read_path, limits.file_bytes) else { continue }
+            files += 1u64
+            bytes += text.len()
+            let number = 0u64
+            for line in lines_of(text) {
+                number += 1u64
+                let .Some((shown_text, ranges)) = match_line(line, q, folded, case_sensitive) else { continue }
+                if items.len() >= limit { return answer(items, true) }
+                let item = match_row(shown, number, shown_text, ranges)
+                if size + item.len() + 1u64 > limits.answer_bytes { return answer(items, true) }
+                size += item.len() + 1u64
+                items.push(item)
+            }
+        }
+        // Popped from the end: pushed in reverse so that names are visited in order.
+        folders.reverse()
+        for folder in folders { stack.push(folder.clone()) }
+    }
+    answer(items, false)
+}
+
+fn content_search_request(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let query = wanted(ex.query)?
+    let folder = select(app, ex.params[0], query.directory, query.worktree)?
+    let slot: Option<str> = app.open.state.with({ mut tabs =>
+        let slot: Option<str> = .None
+        for name in SLOTS {
+            if tabs.fence.try_lock(name) {
+                slot = .Some(name.clone())
+                break
+            }
+        }
+        slot
+    })
+    let .Some(slot) = slot else {
+        ex.set("retry-after", "1")
+        ex.json(503, "{\"error\":\"Content search is busy\"}")
+        return
+    }
+    defer unlock(app, slot)
+    cn.server.fs_util.check_root(folder)?
+    let root: str = try { cn.server.fs_util.canonicalize(folder)? } catch { std.sys.IoError { .. } => fail cn.server.fs_util.unavailable() }
+    let found = search_content(root, query.q, query.case_sensitive, query.limit, app.settings.respect_gitignore(), Limits {}, { => ex.live() })
+    let _ = cn.server.worktrees.workspace_folder(app, ex.params[0])?
+    ex.json(200, found)
+}

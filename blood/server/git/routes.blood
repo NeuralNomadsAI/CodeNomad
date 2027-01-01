@@ -109,6 +109,10 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         init(app, mut ex)?
         return true
     }
+    if ex.on(.Get, "/api/workspaces/:id/repository-source") {
+        repository_source(app, mut ex)?
+        return true
+    }
     if ex.on(.Get, "/api/workspaces/:id/git-branches") {
         branch_list(app, mut ex)?
         return true
