@@ -57,9 +57,9 @@ pub fn Camera.zoomed(c: Camera, f: Frame, factor: f32, px: f32, py: f32) -> Came
     at_corner(f, px - (px - left) / z * next, py - (py - top) / z * next, next)
 }
 
-priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], view_w: f32, view_h: f32, mut v: ui.View<Msg>) {
+priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], fresh: Vec<str>, view_w: f32, view_h: f32, mut v: ui.View<Msg>) {
     let c = t.c
-    let g = spread(tasks, per_row(view_w - 2.0 * PAD), r.maps, r.expanded)
+    let g = spread(tasks, per_row(view_w - 2.0 * PAD), r.maps, r.expanded, !r.loops_open)
     let frame = Frame { view_w, view_h, w: g.w, h: g.h }
     let camera = r.camera
     let (left, top, z) = camera.placed(frame)
@@ -70,6 +70,16 @@ priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], vi
         v.text("zoom", "${(z * 100.0 + 0.5).to_u64()}%", muted)
         button(mut v, t, "in", t.tr("missions.workflow.camera.zoomIn"), .Read { msg: .Camera { camera: camera.zoomed(frame, ZOOM_STEP, px, py) } })
         button(mut v, t, "fit", t.tr("missions.workflow.camera.fit"), .Read { msg: .Camera { camera: Camera { zoom: 0.0 } } })
+        if g.spots.any({ s => !s.rows.is_empty() || s.round is .Some(_) }) {
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.text("loops", t.tr("missions.workflow.loops.label"), muted)
+            for (key, open) in [("collapsed", false), ("expanded", true)] {
+                let on = r.loops_open == open
+                let fill: Option<ui.Color> = if on { .Some(c.surface_control) } else { .None }
+                let look = cn.theme.ButtonLook { size: .Small, kind: .Ghost, on: .Some(on), fill }
+                cn.theme.button(mut v, t, key, t.tr("missions.workflow.loops.$key"), look, .Read { msg: .Loops { open } })
+            }
+        }
     }
     let clip = v.style(ui.Style { clip_children: true })
     // Laid out at the zoomed size rather than scaled, so that the text stays sharp.
@@ -89,7 +99,7 @@ priv fn nodes(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], vi
         // A box aligned to its end lets what it holds start left of it, or above.
         v.row("left", ui.Box { w: .Fixed(std.num.max(left + room_w, 0.0f32)), justify: .End }) { mut v =>
             v.col("top", ui.Box { w: .Fixed(room_w), h: .Fixed(std.num.max(top + room_h, 0.0f32)), justify: .End }) { mut v =>
-                v.stack("graph", ui.Box.fixed(room_w, room_h)) { mut v => drawing(r, t, tasks, g, z, mut v) }
+                v.stack("graph", ui.Box.fixed(room_w, room_h)) { mut v => drawing(r, t, tasks, fresh, g, z, mut v) }
             }
         }
     }
@@ -100,7 +110,7 @@ priv fn put(key: str, x: f32, y: f32, w: f32, h: f32, mut v: ui.View<Msg>, body:
 }
 
 /// Frames of the expanded sub-Missions, then the lines, then the cards, all `z` times their size.
-priv fn drawing(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], g: Layout, z: f32, mut v: ui.View<Msg>) {
+priv fn drawing(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], fresh: Vec<str>, g: Layout, z: f32, mut v: ui.View<Msg>) {
     let c = t.c
     let group = v.style(ui.Style { bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base) })
     for n in 0..g.spots.len() {
@@ -123,14 +133,19 @@ priv fn drawing(r: Reader, t: cn.theme.Theme, tasks: [cn.client.missions.Task], 
         let spot: view Spot = g.spots[n]
         let x = spot.x + (spot.w - CARD_W) / 2.0
         let y = spot.y + (if spot.open { GROUP_PAD / 2.0 } else { 0.0 })
-        put("at$n", x * z, y * z, CARD_W * z, CARD_H * z, mut v) { mut v =>
+        let tall = if spot.rows.is_empty() { CARD_H } else { spot.h }
+        put("at$n", x * z, y * z, CARD_W * z, tall * z, mut v) { mut v =>
             if spot.sub is .Some(sub) {
-                if r.maps.get_view(sub) is .Some(map) { card(t, spot.sub.clone(), map.tasks[spot.step], z, mut v) }
+                if r.maps.get_view(sub) is .Some(map) { spot_card(t, spot, map.tasks, [], z, mut v) }
             } else {
-                card(t, .None, tasks[spot.step], z, mut v)
+                spot_card(t, spot, tasks, fresh, z, mut v)
             }
         }
     }
+}
+
+priv fn unread_dot(t: cn.theme.Theme, z: f32, mut v: ui.View<Msg>) {
+    cn.theme.icon(mut v, "unread", .CircleDot, 12.0 * z, t.c.accent)
 }
 
 priv fn zoomed_font(role: cn.theme.Role, z: f32) -> ui.Font {
@@ -138,7 +153,47 @@ priv fn zoomed_font(role: cn.theme.Role, z: f32) -> ui.Font {
     ui.Font { size_pt: f.size_pt * z, line_height: f.line_height * z, ..f }
 }
 
-priv fn card(t: cn.theme.Theme, sub: Option<str>, task: cn.client.missions.Task, z: f32, mut v: ui.View<Msg>) {
+priv fn spot_card(t: cn.theme.Theme, spot: Spot, tasks: [cn.client.missions.Task], fresh: [str], z: f32, mut v: ui.View<Msg>) {
+    if spot.rows.is_empty() {
+        let unread = fresh.any({ x => x == tasks[spot.step].id })
+        card(t, spot.sub.clone(), tasks[spot.step], spot.round, unread, z, mut v)
+    } else {
+        loop_card(t, spot, tasks, fresh, z, mut v)
+    }
+}
+
+/// A loop in one card: its stage, then a line for each round's step.
+priv fn loop_card(t: cn.theme.Theme, spot: Spot, tasks: [cn.client.missions.Task], fresh: [str], z: f32, mut v: ui.View<Msg>) {
+    let c = t.c
+    let back = v.style(ui.Style { bg: .Some(c.surface_control), border_w: 1.0, border: .Some(c.border_base), clip_children: true })
+    let line = v.style(ui.Style { hover_bg: .Some(c.surface_hover), pad: ui.Insets.xy(10.0 * z, 0.0) })
+    let head = v.style(ui.Style { pad: ui.Insets.xy(10.0 * z, 0.0) })
+    let title = v.style(ui.Style { font: zoomed_font(.Label, z), color: .Some(c.text_primary) })
+    let meta = v.style(ui.Style { font: zoomed_font(.Small, z), color: .Some(c.text_muted) })
+    let stage = tasks[spot.step].stage.clone() ?? ""
+    v.col("loop:$stage", ui.Box { w: .Fixed(CARD_W * z), h: .Fixed(spot.h * z), style: back }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(LOOP_HEAD * z), gap: 8.0 * z, align: .Center, style: head }) { mut v =>
+            v.text("stage", stage, title)
+            let count: Set<u32> = Set.new()
+            for i in spot.rows { let _ = count.insert(tasks[i].round) }
+            let said = if count.len() == 1 { "missions.workflow.loops.rounds.one" } else { "missions.workflow.loops.rounds.other" }
+            v.text("count", t.tr(said).to_owned().replace("{count}", "${count.len()}"), meta)
+        }
+        for i in spot.rows {
+            let task: view cn.client.missions.Task = tasks[i]
+            let state = step_state(task)
+            v.row(task.id, ui.Box { h: .Fixed(LOOP_ROW * z), gap: 6.0 * z, align: .Center, style: line }) { mut v =>
+                v.on_click(.Read { msg: .Focus { sub: spot.sub.clone(), id: task.id.clone() } })
+                v.describe_click_label(task.title)
+                cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON * z, state_ink(c, state))
+                v.col("text", ui.Box { w: .Fill }) { mut v => v.text("title", "#${task.round} ${task.title}", meta) }
+                if fresh.any({ x => x == task.id }) { unread_dot(t, z, mut v) }
+            }
+        }
+    }
+}
+
+priv fn card(t: cn.theme.Theme, sub: Option<str>, task: cn.client.missions.Task, round: Option<u32>, unread: bool, z: f32, mut v: ui.View<Msg>) {
     let c = t.c
     let state = step_state(task)
     let back = v.style(ui.Style {
@@ -151,10 +206,12 @@ priv fn card(t: cn.theme.Theme, sub: Option<str>, task: cn.client.missions.Task,
         v.on_click(.Read { msg: .Focus { sub: sub.clone(), id: task.id.clone() } })
         v.describe_click_label(task.title)
         cn.theme.icon(mut v, "mark", state.icon(), cn.theme.ICON * z, state_ink(c, state))
-        v.col("text", ui.Box { gap: 2.0 * z }) { mut v =>
+        v.col("text", ui.Box { w: .Fill, gap: 2.0 * z }) { mut v =>
             v.text("title", task.title, title)
             let role = if task.is_sub_mission() { t.tr("missions.node.subMission").to_owned() } else { role_name(t, task.role) }
-            v.text("meta", "${t.tr(state.key())} · $role", meta)
+            let tag = if round is .Some(n) { "#$n · " } else { "" }
+            v.text("meta", "$tag${t.tr(state.key())} · $role", meta)
         }
+        if unread { unread_dot(t, z, mut v) }
     }
 }

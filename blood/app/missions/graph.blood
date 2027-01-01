@@ -39,16 +39,49 @@ priv fn span(row: [u64], sizes: [(f32, f32)]) -> f32 {
 
 /// `sizes` is each step's card, by step index.
 pub fn arrange(steps: [cn.client.missions.Task], per_row: u64, sizes: [(f32, f32)]) -> Graph {
-    let n = steps.len()
-    let g = Graph {}
-    if n == 0 { return g }
-    let wrap = std.num.max(per_row, 1u64)
-    for to in 0..n {
+    layered(waits(steps, [i for i in 0..steps.len()]), per_row, sizes)
+}
+
+/// Who waits for whom, between the cards `card` gives each step.
+priv fn waits(steps: [cn.client.missions.Task], card: [u64]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for to in 0..steps.len() {
         for key in steps[to].blocked_by {
             let .Some(from) = steps.find_index({ s => s.key == key }) else { continue }
-            if from != to && !g.edges.contains((from, to)) { g.edges.push((from, to)) }
+            if card[from] != card[to] && !out.contains((card[from], card[to])) { out.push((card[from], card[to])) }
         }
     }
+    out
+}
+
+/// The stages that ran more than one round.
+pub fn loop_stages(steps: [cn.client.missions.Task]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in steps {
+        let .Some(stage) = s.stage else { continue }
+        if stage.is_empty() || out.any({ x => x == stage }) { continue }
+        if steps.any({ o => o.stage == .Some(stage.clone()) && (o.round > 1 || o.round != s.round) }) { out.push(stage.clone()) }
+    }
+    out
+}
+
+/// The steps of a stage, by round then by their order.
+priv fn rounds(steps: [cn.client.missions.Task], stage: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..steps.len() {
+        if steps[i].stage != .Some(stage.clone()) { continue }
+        let at = out.len()
+        while at > 0 && (steps[out[at - 1]].round > steps[i].round || (steps[out[at - 1]].round == steps[i].round && steps[out[at - 1]].order > steps[i].order)) { at -= 1 }
+        let _ = try out.insert(at, i)
+    }
+    out
+}
+
+priv fn layered(move edges: Vec<(u64, u64)>, per_row: u64, sizes: [(f32, f32)]) -> Graph {
+    let n = sizes.len()
+    let g = Graph { edges }
+    if n == 0 { return g }
+    let wrap = std.num.max(per_row, 1u64)
     let waiting: Vec<u64> = Vec.filled(n, 0u64)
     let linked: Vec<bool> = Vec.filled(n, false)
     for (from, to) in g.edges {
@@ -131,11 +164,18 @@ pub fn arrange(steps: [cn.client.missions.Task], per_row: u64, sizes: [(f32, f32
 /// The room around the steps of a sub-Mission shown in place.
 pub const GROUP_PAD: f32 = 14.0
 
-/// A step's card, or the frame of an expanded sub-Mission with its card on top.
+pub const LOOP_HEAD: f32 = 30.0
+pub const LOOP_ROW: f32 = 26.0
+
+/// A step's card, a folded loop, or the frame of an expanded sub-Mission with its card on top.
 pub struct Spot {
     /// The sub-Mission the step belongs to, `.None` for the Mission read.
     pub sub: Option<str>
     pub step: u64
+    /// The steps of a folded loop, round by round; empty for a step alone.
+    pub rows: Vec<u64> = []
+    /// The round to say on a step's card.
+    pub round: Option<u32> = .None
     pub x: f32
     pub y: f32
     pub w: f32
@@ -152,31 +192,78 @@ pub struct Layout {
     pub h: f32 = 0.0
 }
 
-/// The node view, each expanded sub-Mission whose map is read shown inside its step.
-pub fn spread(tasks: [cn.client.missions.Task], per_row: u64, maps: Map<str, cn.client.missions.MissionMap>, expanded: [str]) -> Layout {
-    let above: Set<str> = Set.new()
-    spread_in(tasks, .None, per_row, maps, expanded, mut above)
+/// What every level of the node view is laid out with.
+priv struct Shown {
+    per_row: u64
+    maps: Map<str, cn.client.missions.MissionMap>
+    expanded: Vec<str>
+    /// Each loop is one card; else its rounds are chained.
+    folded: bool
 }
 
-priv fn spread_in(tasks: [cn.client.missions.Task], sub: Option<str>, per_row: u64, maps: Map<str, cn.client.missions.MissionMap>, expanded: [str], mut above: Set<str>) -> Layout {
-    let inner: Vec<(u64, Layout)> = []
-    let sizes: Vec<(f32, f32)> = Vec.filled(tasks.len(), (CARD_W, CARD_H))
+/// The node view, each expanded sub-Mission whose map is read shown inside its step.
+pub fn spread(tasks: [cn.client.missions.Task], per_row: u64, maps: Map<str, cn.client.missions.MissionMap>, expanded: [str], folded: bool) -> Layout {
+    let above: Set<str> = Set.new()
+    spread_in(tasks, .None, Shown { per_row, maps: maps.clone(), expanded: expanded.to_vec(), folded }, mut above)
+}
+
+priv fn spread_in(tasks: [cn.client.missions.Task], sub: Option<str>, how: Shown, mut above: Set<str>) -> Layout {
+    let loops = loop_stages(tasks)
+    // The card of each step, and the steps of each card.
+    let card: Vec<u64> = Vec.filled(tasks.len(), 0u64)
+    let cards: Vec<Vec<u64>> = []
+    let looped: Vec<bool> = []
     for i in 0..tasks.len() {
-        let .Some(child) = tasks[i].child_mission_id.clone() else { continue }
-        if !expanded.any({ x => x == child }) { continue }
-        let .Some(map) = maps.get_view(child) else { continue }
+        let stage = tasks[i].stage.clone()
+        if how.folded && stage is .Some(stage) && loops.any({ x => x == stage }) {
+            let members = rounds(tasks, stage)
+            // Made once, where the loop's first step stands.
+            if members.any({ x => x < i }) { continue }
+            for m in members { card[m] = cards.len() }
+            cards.push(members)
+            looped.push(true)
+        } else {
+            card[i] = cards.len()
+            cards.push([i])
+            looped.push(false)
+        }
+    }
+    let edges = waits(tasks, card)
+    if !how.folded {
+        for stage in loops {
+            let members = rounds(tasks, stage)
+            for k in 1..members.len() {
+                let (a, b) = (members[k - 1], members[k])
+                if tasks[a].round != tasks[b].round && !edges.contains((card[a], card[b])) { edges.push((card[a], card[b])) }
+            }
+        }
+    }
+    let inner: Vec<(u64, Layout)> = []
+    let sizes: Vec<(f32, f32)> = Vec.filled(cards.len(), (CARD_W, CARD_H))
+    for c in 0..cards.len() {
+        if looped[c] {
+            sizes[c] = (CARD_W, LOOP_HEAD + cards[c].len().to_f32() * LOOP_ROW)
+            continue
+        }
+        let .Some(child) = tasks[cards[c][0]].child_mission_id.clone() else { continue }
+        if !how.expanded.any({ x => x == child }) { continue }
+        let .Some(map) = how.maps.get_view(child) else { continue }
         // A Mission that holds one of its parents is not shown inside itself.
         if !above.insert(child.clone()) { continue }
-        let held = spread_in(map.tasks, .Some(child.clone()), per_row, maps, expanded, mut above)
+        let held = spread_in(map.tasks, .Some(child.clone()), how, mut above)
         let _ = above.remove(child)
-        sizes[i] = (std.num.max(CARD_W, held.w) + 2.0 * GROUP_PAD, CARD_H + held.h + 2.0 * GROUP_PAD)
-        inner.push((i, held))
+        sizes[c] = (std.num.max(CARD_W, held.w) + 2.0 * GROUP_PAD, CARD_H + held.h + 2.0 * GROUP_PAD)
+        inner.push((c, held))
     }
-    let g = arrange(tasks, per_row, sizes)
+    let g = layered(move edges, how.per_row, sizes)
     let out = Layout { w: g.w, h: g.h }
-    for i in 0..tasks.len() {
-        let open = inner.any({ x => x.0 == i })
-        out.spots.push(Spot { sub: sub.clone(), step: i, x: g.x[i], y: g.y[i], w: sizes[i].0, h: sizes[i].1, open })
+    for c in 0..cards.len() {
+        let step = cards[c][0]
+        let open = inner.any({ x => x.0 == c })
+        let rows: Vec<u64> = if looped[c] { cards[c].clone() } else { [] }
+        let tagged = tasks[step].round > 1 || tasks[step].stage is .Some(s) && loops.any({ x => x == s })
+        let round: Option<u32> = if tagged { .Some(tasks[step].round) } else { .None }
+        out.spots.push(Spot { sub: sub.clone(), step, rows, round, x: g.x[c], y: g.y[c], w: sizes[c].0, h: sizes[c].1, open })
     }
     for (from, to) in g.edges {
         out.edges.push((g.x[from] + sizes[from].0 / 2.0, g.y[from] + sizes[from].1, g.x[to] + sizes[to].0 / 2.0, g.y[to]))

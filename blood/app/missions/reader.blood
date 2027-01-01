@@ -14,6 +14,8 @@ pub struct Reader {
     /// The Missions opened on the way to this one.
     pub trail: Vec<str> = []
     pub camera: Camera = Camera {}
+    /// Loops show a card for each step, not one for all their rounds.
+    pub loops_open: bool = false
     /// The sub-Missions shown in place, and their maps.
     pub expanded: Vec<str> = []
     pub maps: Map<str, cn.client.missions.MissionMap> = Map.new()
@@ -72,6 +74,7 @@ pub enum ReaderMsg {
     Expand { id: str }
     Loaded { map: cn.client.missions.MissionMap }
     Camera { camera: Camera }
+    Loops { open: bool }
     Unfold { part: str }
     Show { tab: Tab }
     Close
@@ -113,9 +116,9 @@ priv fn step_of(map: cn.client.missions.MissionMap, step: Option<str>) -> Option
 /// A text to read: its key, the Mission it is in and what to ask for.
 struct Wanted { key: str, mission: str, selector: cn.client.missions.Selector }
 
-priv fn want_report(mission: str, id: str, bodies: Map<str, u64>, mut out: Vec<Wanted>) {
-    for field in ["summary", "next", "evidence"] {
-        if (bodies.lookup(field) ?? 0) == 0 { continue }
+priv fn want_report(mission: str, id: str, bodies: Map<str, u64>, artifact: bool, mut out: Vec<Wanted>) {
+    for field in ["summary", "next", "evidence", "artifact"] {
+        if (bodies.lookup(field) ?? 0) == 0 || (field == "artifact" && !artifact) { continue }
         out.push(Wanted { key: "$mission/$id/$field", mission: mission.clone(), selector: .Report { report: id.clone(), field: field.clone() } })
     }
 }
@@ -129,9 +132,9 @@ priv fn want_step(open: Set<str>, map: cn.client.missions.MissionMap, i: u64, mu
     for field in fields {
         out.push(Wanted { key: "$m/${task.id}/$field", mission: m.clone(), selector: .Task { step: task.key.clone(), field: field.clone() } })
     }
-    if current_report(task) && task.report is .Some(report) { want_report(m, report.id, report.bodies, mut out) }
+    if current_report(task) && task.report is .Some(report) { want_report(m, report.id, report.bodies, task.role == "comparator" || open.contains("artifact"), mut out) }
     for report in map.reports {
-        if report.task_key == task.key && open.contains(report.id) { want_report(m, report.id, report.bodies, mut out) }
+        if report.task_key == task.key && open.contains(report.id) { want_report(m, report.id, report.bodies, true, mut out) }
     }
 }
 
@@ -221,6 +224,7 @@ fn reader_update(mut s: State, p: cn.app.Project, move msg: ReaderMsg, mut fx: c
                     r.maps.insert(id, map)
                 }
                 .Camera { camera } => r.camera = camera
+                .Loops { open } => r.loops_open = open
                 .Unfold { part } => if !r.open.remove(part) { let _ = r.open.insert(part) }
                 .Text { key, text } => {
                     if r.step is .Some(step) && key == "${r.map_id()}/$step/brief" {

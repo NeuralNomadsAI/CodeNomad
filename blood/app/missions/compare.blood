@@ -1,0 +1,58 @@
+/// A report's artifact: a comparison as its verdict and scores, anything else as the server holds it.
+namespace cn.app.missions
+
+priv fn comparison_in(text: str) -> Option<cn.client.missions.CompareArtifact> {
+    let .Ok(value) = try std.json.decode<std.json.Value>(text.clone()) else { return .None }
+    cn.client.missions.CompareArtifact.parse(value)
+}
+
+/// The two models compared, or their roles' names.
+priv fn compared(t: cn.theme.Theme, map: cn.client.missions.MissionMap) -> (str, str) {
+    cn.client.missions.compare_model_names(map.header.root.profiles.clone(), role_name(t, "model-a"), role_name(t, "model-b"))
+}
+
+priv fn score(x: f64) -> str {
+    let whole = x.to_i64()
+    if whole.to_f64() == x { "$whole" } else { "$x" }
+}
+
+priv fn comparison(t: cn.theme.Theme, a: cn.client.missions.CompareArtifact, names: (str, str), mut v: ui.View<Msg>) {
+    let c = t.c
+    let head = v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) })
+    let card = v.style(ui.Style { bg: .Some(c.surface_field), border_w: 1.0, border: .Some(c.border_base), pad: ui.Insets.all(8.0) })
+    v.col("comparison", ui.Box { gap: 8.0 }) { mut v =>
+        v.col("verdict", ui.Box { gap: 2.0, style: card }) { mut v =>
+            v.text("said", "${t.tr("missions.compare.verdict")}: ${t.tr(a.verdict.label_key())}", head)
+            line(t, "a", "A · ${names.0}", c.text_secondary, mut v)
+            line(t, "b", "B · ${names.1}", c.text_secondary, mut v)
+        }
+        line(t, "criteria", t.tr("missions.compare.criteria").to_owned(), c.text_muted, mut v)
+        for i in 0..a.results.len() {
+            let item: view cn.client.missions.CompareResult = a.results[i]
+            v.col("criterion$i", ui.Box { gap: 2.0 }) { mut v =>
+                v.row("scores", ui.Box { gap: 8.0 }) { mut v =>
+                    v.col("name", ui.Box { w: .Fill }) { mut v => v.text("said", item.criterion, head) }
+                    v.text("a", "A ${score(item.a)}", head)
+                    v.text("b", "B ${score(item.b)}", head)
+                }
+                line(t, "observation", item.observation.clone(), c.text_secondary, mut v)
+                for k in 0..item.evidence.len() {
+                    let label: str = match item.evidence[k] {
+                        .File { path, .. } => path.clone()
+                        .Native { message_id, part_id, .. } => "$message_id/$part_id"
+                    }
+                    line(t, "evidence$k", label, c.text_muted, mut v)
+                }
+            }
+        }
+    }
+}
+
+/// An earlier report's artifact, whose text is read or held already.
+priv fn artifact(r: Reader, t: cn.theme.Theme, map: cn.client.missions.MissionMap, id: str, text: str, mut v: ui.View<Msg>) {
+    if comparison_in(text) is .Some(found) {
+        comparison(t, found, compared(t, map), mut v)
+    } else if fold(r, t, "artifact/$id", t.tr("missions.control.artifact").to_owned(), mut v) {
+        section(t, "artifactText", "", text, mut v)
+    }
+}

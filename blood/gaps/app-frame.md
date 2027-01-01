@@ -9,3 +9,4 @@ Compared with the Rust application and `docs/screenshots/newSession.png`, which 
 - The Remote Access button is missing from the title bar and its menu.
 - The conversation header keeps its palette button at every width; the Rust one folds search, transcript filters, preview and rename into a menu.
 - Shortcuts are checked on Windows only.
+- A server restarted under an open window (its event stream only reconnects, `app/link`) leaves the project tab on a workspace the server no longer has, until the window restarts.

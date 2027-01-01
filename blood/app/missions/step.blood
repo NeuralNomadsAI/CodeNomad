@@ -37,13 +37,13 @@ fn step_page(r: Reader, s: State, t: cn.theme.Theme, sessions: cn.app.state.Sess
         if r.edit is .Some(e) && editing {
             editor(r, e, s.fields, t, map.header.root.template, mut v)
         } else {
-            outcome(r, t, m, task, mut v)
+            outcome(r, t, map, task, mut v)
             facts(t, task, mut v)
             links(r, t, map.tasks, i, mut v)
-            history(r, t, m, map.reports, task, mut v)
+            history(r, t, map, task, mut v)
             assignment(r, t, m, task, mut v)
             section(t, "brief", t.tr("missions.control.brief"), full(r, "$m/${task.id}/brief", ""), mut v)
-            technical(r, t, sessions, task, mut v)
+            technical(r, t, m, sessions, task, mut v)
         }
         if coordinated(map.header.root.coordinator_session_id) { ask_box(r.ask, s.fields, t, mut v) }
     }
@@ -87,9 +87,13 @@ priv fn report(r: Reader, t: cn.theme.Theme, m: str, x: cn.client.missions.Repor
     }
 }
 
-priv fn outcome(r: Reader, t: cn.theme.Theme, m: str, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+priv fn outcome(r: Reader, t: cn.theme.Theme, map: cn.client.missions.MissionMap, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
     if current_report(task) && task.report is .Some(x) {
+        let m: str = map.header.root.id.clone()
         report(r, t, m, x, mut v)
+        if task.role == "comparator" && r.texts.lookup("$m/${x.id}/artifact") is .Some(text) && comparison_in(text) is .Some(found) {
+            comparison(t, found, compared(t, map), mut v)
+        }
         return
     }
     if task.status == .Completed {
@@ -178,7 +182,9 @@ priv fn fold(r: Reader, t: cn.theme.Theme, part: str, title: str, mut v: ui.View
 }
 
 /// The results of earlier attempts and those that came too late, newest first.
-priv fn history(r: Reader, t: cn.theme.Theme, m: str, reports: [cn.client.missions.Report], task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+priv fn history(r: Reader, t: cn.theme.Theme, map: cn.client.missions.MissionMap, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+    let m: str = map.header.root.id.clone()
+    let reports: view Vec<cn.client.missions.Report> = map.reports
     let current: str = if current_report(task) && task.report is .Some(x) { x.id.clone() } else { "" }
     let old: Vec<u64> = [k for k in 0..reports.len() if reports[k].task_key == task.key && reports[k].id != current]
     let loaded = old.len() + (if current.is_empty() { 0u64 } else { 1 })
@@ -201,7 +207,7 @@ priv fn history(r: Reader, t: cn.theme.Theme, m: str, reports: [cn.client.missio
                     while at > 0 && every[order[at - 1]].created_at < every[k].created_at { at -= 1 }
                     let _ = try order.insert(at, k)
                 }
-                for k in order { kept(r, t, every[k], mut v) }
+                for k in order { kept(r, t, map, every[k], mut v) }
                 return
             }
             line(t, "unreadable", t.tr("missionsPanel.pages.failed").to_owned(), c.error, mut v)
@@ -210,7 +216,10 @@ priv fn history(r: Reader, t: cn.theme.Theme, m: str, reports: [cn.client.missio
         }
         for back in 0..old.len() {
             let x: view cn.client.missions.Report = reports[old[old.len() - 1 - back]]
-            if fold(r, t, x.id, earlier(t, x.late, x.excerpt), mut v) { report(r, t, m, x, mut v) }
+            if fold(r, t, x.id, earlier(t, x.late, x.excerpt), mut v) {
+                report(r, t, m, x, mut v)
+                if r.texts.lookup("$m/${x.id}/artifact") is .Some(text) { artifact(r, t, map, x.id, text, mut v) }
+            }
         }
     }
 }
@@ -222,13 +231,14 @@ priv fn earlier(t: cn.theme.Theme, late: bool, summary: str) -> str {
 }
 
 /// One result of the whole history, which holds its texts.
-priv fn kept(r: Reader, t: cn.theme.Theme, x: cn.client.missions.FullTaskReport, mut v: ui.View<Msg>) {
+priv fn kept(r: Reader, t: cn.theme.Theme, map: cn.client.missions.MissionMap, x: cn.client.missions.FullTaskReport, mut v: ui.View<Msg>) {
     if !fold(r, t, x.id, earlier(t, x.late, x.summary), mut v) { return }
     v.col("kept/${x.id}", ui.Box { gap: 8.0 }) { mut v =>
         line(t, "outcome", t.tr(outcome_key(x.outcome)).to_owned(), t.c.text_secondary, mut v)
         section(t, "summary", t.tr("missions.control.summary"), x.summary, mut v)
         section(t, "next", t.tr("missions.control.report.next"), std.text.join(x.next, "\n\n"), mut v)
         section(t, "evidence", t.tr("missions.control.report.evidence"), std.text.join(x.evidence, "\n\n"), mut v)
+        if x.artifact is .Some(value) { artifact(r, t, map, x.id, value.encode(), mut v) }
     }
 }
 
@@ -255,7 +265,7 @@ priv fn assignment(r: Reader, t: cn.theme.Theme, m: str, task: cn.client.mission
     }
 }
 
-priv fn technical(r: Reader, t: cn.theme.Theme, sessions: cn.app.state.Sessions, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
+priv fn technical(r: Reader, t: cn.theme.Theme, m: str, sessions: cn.app.state.Sessions, task: cn.client.missions.Task, mut v: ui.View<Msg>) {
     if !fold(r, t, "technical", t.tr("missions.control.task.details").to_owned(), mut v) { return }
     let c = t.c
     let busy = if task.actor_session_id is .Some(id) { sessions.is_busy(id) } else { false }
@@ -268,6 +278,9 @@ priv fn technical(r: Reader, t: cn.theme.Theme, sessions: cn.app.state.Sessions,
         line(t, "activity", "${t.tr("missions.control.activity.title")}: $activity", c.text_secondary, mut v)
         if current_report(task) && task.report is .Some(x) {
             line(t, "business", "${t.tr("missions.control.native.business")}: ${t.tr(outcome_key(x.outcome))}", c.text_secondary, mut v)
+            if (x.bodies.lookup("artifact") ?? 0) > 0 && fold(r, t, "artifact", t.tr("missions.control.artifact").to_owned(), mut v) {
+                remote(r, t, "artifactText", "", "$m/${x.id}/artifact", mut v)
+            }
         }
     }
 }

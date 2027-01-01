@@ -43,7 +43,8 @@ fn reader_draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) 
             } else if r.tab == .Summary {
                 summary(r, s.fields, t, d, mut v)
             } else {
-                nodes(r, t, d.tasks, w, std.num.max(h - 88.0, 120.0), mut v)
+                let fresh: Vec<str> = [x.id.clone() for x in d.tasks if s.seen.unseen(d.header.root.id, x)]
+                nodes(r, t, d.tasks, fresh, w, std.num.max(h - 88.0, 120.0), mut v)
             }
         } else if s.detail_failed {
             v.text("failed", t.tr("missionsPanel.pages.failed"), muted)

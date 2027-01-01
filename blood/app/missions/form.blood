@@ -24,6 +24,12 @@ pub struct Form {
     /// The edited Mission's conversation, whose folder says which agents and models there are.
     pub coordinator: Option<str> = .None
     pub task_mode: Option<cn.client.missions.TaskMode> = .None
+    /// The edited Mission has a conversation of its own, whose model may have been changed there.
+    pub dedicated: bool = false
+    pub live: Option<cn.client.missions.Execution> = .None
+    /// It coordinates from a conversation which keeps its own model.
+    shared: bool = false
+    sync_pending: bool = false
     pub busy: bool = false
     /// Editing waits for the whole texts.
     pub loading: bool = false
@@ -83,6 +89,9 @@ pub fn Form.edit(h: cn.client.missions.MapHeader, zone: str) -> Form {
         parent: parent.clone()
         loading: true
         coordinator: .Some(root.coordinator_session_id.clone())
+        dedicated: root.coordinator_dedicated
+        shared: root.has_recorded_session && !root.coordinator_dedicated
+        sync_pending: root.coordinator_sync_pending
     }
     let kept: Option<cn.client.settings.missions.ProfileChoices> = if root.profile_choices is .Some(v) {
         cn.client.settings.missions.parse_profile_choices(v)
@@ -263,13 +272,14 @@ pub enum FormMsg {
     Submit
     Check
     Cancel
-    Texts { id: str, objective: str, notes: str }
+    Texts { id: str, objective: str, notes: str, live: Option<cn.client.missions.Execution> }
     Unread { id: str }
     Answered { outcome: Saved, started: bool }
 }
 
 pub enum FormJob {
-    Texts { id: str }
+    /// `session` is read for the model it runs with now.
+    Texts { id: str, session: Option<str> }
     Catalog { session: Option<str> }
     Create { request: cn.client.missions.CreateRequest, autostart: bool }
     Check { request: str, autostart: bool }
@@ -331,10 +341,14 @@ pub fn Form.update_request(f: Form) -> cn.client.missions.UpdateRequest {
     if f.notes != was.notes { r.notes = .Some(f.notes.clone()) }
     if f.parent != was.parent { r.parent_id = .Some(f.parent.clone()) }
     let resolved = f.resolved()
-    if f.playbook != was.playbook || f.chosen() != was.choices || (was.follows && resolved != was.profiles) {
+    let applied = if resolved is .Some(found) { found.clone() } else { cn.client.missions.Profiles {} }
+    let coordinator = if applied.coordinator is .Some(c) { c.clone() } else { cn.client.missions.Execution {} }
+    // Its conversation was given another model than the one saved.
+    let drifted = if f.dedicated && f.live is .Some(live) { live != coordinator } else { false }
+    if f.playbook != was.playbook || f.chosen() != was.choices || (was.follows && (resolved != was.profiles || drifted)) {
         r.template = .Some(f.playbook)
-        let applied = if resolved is .Some(found) { found.clone() } else { cn.client.missions.Profiles {} }
-        r.expected_resolved_coordinator = .Some(if applied.coordinator is .Some(c) { c.clone() } else { cn.client.missions.Execution {} })
+        if f.dedicated { r.expected_coordinator = f.live.clone() }
+        r.expected_resolved_coordinator = .Some(coordinator)
         r.profiles = .Some(applied.clone())
         r.profile_choices = .Some(f.chosen().to_json())
     }
@@ -453,8 +467,9 @@ fn form_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FormMsg
                 fx.run(.Form { job: .Check { request: request.clone(), autostart: f.autostart } })
             }
         }
-        .Texts { id, objective, notes } => if f.editing == .Some(id) && f.loading {
+        .Texts { id, objective, notes, live } => if f.editing == .Some(id) && f.loading {
             f.loading = false
+            f.live = live
             f.objective = objective
             f.notes = notes.clone()
             if std.mem.replace(mut f.was, .None) is .Some(was) {
@@ -494,11 +509,12 @@ fn form_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FormMsg
 
 fn form_work(move job: FormJob, b: cn.client.Backend, tell: |move FormMsg| -> ()) needs { cn.client.Api, std.sys.Random } {
     match move job {
-        .Texts { id } => {
+        .Texts { id, session } => {
+            let live: Option<cn.client.missions.Execution> = if session is .Some(s) { (try cn.client.missions.session_selection(b, s)).ok() } else { .None }
             let objective = read_text(b, id, .Mission { field: "objective" })
             let notes = read_text(b, id, .Mission { field: "notes" })
             match (move objective, move notes) {
-                (.Some(objective), .Some(notes)) => tell(.Texts { id, objective, notes })
+                (.Some(objective), .Some(notes)) => tell(.Texts { id, objective, notes, live })
                 _ => tell(.Unread { id })
             }
         }
@@ -649,6 +665,8 @@ fn form_draw(f: Form, s: State, sessions: cn.app.state.Sessions, t: cn.theme.The
             }
         }
         v.text("about", t.tr("${f.playbook.label_key()}.description"), label)
+        if f.shared { v.text("shared", t.tr("missions.control.profiles.sharedCoordinator"), label) }
+        if f.sync_pending { v.text("syncPending", t.tr("missions.control.profiles.syncPending"), label) }
         agents_draw(f, t, mut v)
         v.text("parentLabel", t.tr("missions.create.parent"), label)
         let parent = if f.parent is .Some(id) && s.rows.find_index({ r => r.id == id }) is .Some(i) {

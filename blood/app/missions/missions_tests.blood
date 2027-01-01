@@ -61,6 +61,24 @@ test "a Mission offers only what its state allows" {
     assert offered(.Completed, false, false, .Some(("cal", true))) == ["missionsPanel.action.resume", "missions.scheduling.stop"]
 }
 
+priv fn reads(r: cn.app.testing.Rig) -> u64 {
+    let n: u64 = 0
+    for w in r.app.work { if w.job is .Missions { job: .List { .. } } { n += 1 } }
+    n
+}
+
+test "a change the server tells reads the list again, once however many arrive meanwhile" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    let before = reads(r)
+    r.hears("rpc.codenomad.missions.changed", "{\"missionID\":\"top\",\"revision\":4}")
+    r.hears("rpc.codenomad.missions.changed", "{\"missionID\":\"top\",\"revision\":5}")
+    assert reads(r) == before + 1
+    let read = r.tab().missions.read
+    r.tell(tab, .Missions { msg: .Listed { read, rows: rows(), project: "p", calendars: [], now: 2 } })
+    assert reads(r) == before + 2
+}
+
 test "a deletion is confirmed first, and cancelling deletes nothing" {
     let r = loaded()
     let tab = r.tab().project.tab
@@ -96,6 +114,15 @@ test "an edit sends what changed, and detaching says so" {
     assert same.title is .None && same.parent_id is .None && same.template is .None && same.expected_revision == 7
     f.parent = .None
     assert f.update_request().parent_id == .Some(.None)
+}
+
+test "a coordinator given another model in its own conversation is told to the server" {
+    let f = cn.app.missions.Form.edit(waiting("\"coordinatorDedicated\":true,\"profileChoices\":{},")?.header, "UTC")
+    f.objective = "Goal"
+    assert f.update_request().profile_choices is .None
+    let live = cn.client.missions.Execution { agent: .Some("plan") }
+    f.live = .Some(live.clone())
+    assert f.update_request().expected_coordinator == .Some(live)
 }
 
 test "the node view puts each step under what it waits for, and unlinked ones last" {
@@ -307,14 +334,22 @@ test "an expanded sub-Mission is shown inside its step" {
     let tasks = map("{\"key\":\"a\"},{\"key\":\"child\",\"kind\":\"mission\",\"childMissionID\":\"m\",\"blockedBy\":[\"a\"]}")?.tasks
     let maps: Map<str, cn.client.missions.MissionMap> = Map.new()
     maps.insert("m", map("{\"key\":\"x\"},{\"key\":\"y\",\"blockedBy\":[\"x\"]}")?)
-    let folded = cn.app.missions.spread(tasks, 4, maps, [])
+    let folded = cn.app.missions.spread(tasks, 4, maps, [], true)
     assert folded.spots.len() == 2
-    let open = cn.app.missions.spread(tasks, 4, maps, ["m"])
+    let open = cn.app.missions.spread(tasks, 4, maps, ["m"], true)
     assert open.spots.len() == 4 && open.spots[1].open && open.edges.len() == 2 && open.h > folded.h
     let group = open.spots[1].x
     assert open.spots[2].x >= group && open.spots[2].sub == .Some("m")
 }
 
+test "a loop is one card, or its rounds chained" {
+    let tasks = map("{\"key\":\"r2\",\"stage\":\"review\",\"round\":2},{\"key\":\"r1\",\"stage\":\"review\"},{\"key\":\"ship\",\"blockedBy\":[\"r2\"]}")?.tasks
+    let maps: Map<str, cn.client.missions.MissionMap> = Map.new()
+    let folded = cn.app.missions.spread(tasks, 4, maps, [], true)
+    assert folded.spots.len() == 2 && folded.spots[0].rows == [1u64, 0] && folded.edges.len() == 1
+    let open = cn.app.missions.spread(tasks, 4, maps, [], false)
+    assert open.spots.len() == 3 && open.edges.len() == 2 && open.spots[1].y < open.spots[0].y && open.spots[1].round == .Some(1)
+}
 test "zooming keeps what is under the pointer, and dragging keeps some of the graph in view" {
     let f = cn.app.missions.Frame { view_w: 800.0, view_h: 600.0, w: 400.0, h: 300.0 }
     let c = cn.app.missions.Camera {}
