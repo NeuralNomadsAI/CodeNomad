@@ -293,7 +293,7 @@ impl Engine {
         };
         // Never mutate agent or model mid-turn: OpenCode switches the remainder of an active response.
         match observe::rest(app, endpoint, &self.principal.0, &item.session, stop, opened).await {
-            Ok(seen) if seen.at_rest() => {}
+            Ok(rest) if rest.observed.at_rest() => {}
             Ok(_) | Err(observe::Unread::Stopped) => return Ok(false),
             Err(observe::Unread::Gone) => {
                 let (id, generation) = (item.mission.clone(), item.generation);

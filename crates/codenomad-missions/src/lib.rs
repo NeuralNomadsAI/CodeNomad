@@ -28,7 +28,10 @@ pub use model::{
 pub use old::Old;
 pub use playbook::{check, check_execution, instructions, known_playbook, playbooks};
 pub use store::{Error, Look, Removed, Result, Scheduled, Store, TickOutcome};
-pub use turn::{Ending, Move, Observed, Stop, continue_text, next_move, session_id};
+pub use turn::{
+    Ending, Move, Observed, STUCK_JOB_WAIT, Stop, continue_text, next_move, session_id,
+    stuck_jobs_text,
+};
 
 #[cfg(test)]
 mod tests;

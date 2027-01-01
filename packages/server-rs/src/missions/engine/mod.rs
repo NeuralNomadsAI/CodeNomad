@@ -15,6 +15,8 @@ mod project_scope;
 mod project_scope_tests;
 pub(super) mod rpc;
 mod stop;
+#[cfg(test)]
+mod stuck_jobs_tests;
 mod switch;
 mod sync_profile;
 #[cfg(test)]
@@ -27,7 +29,9 @@ use std::{
     time::Duration,
 };
 
-use codenomad_missions::{Ending, Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move};
+use codenomad_missions::{
+    Ending, Move, Owed, PauseReason, Running, Store, Turn, continue_text, next_move, stuck_jobs_text,
+};
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -333,7 +337,7 @@ impl Engine {
             // The agent first finishes what it does for the Mission before this one.
             if !run.own {
                 match observe::rest(app, &endpoint, &self.principal.0, &session, stop.clone(), None).await {
-                    Ok(seen) if seen.at_rest() => self.guide(app, &endpoint, run, &session).await?,
+                    Ok(rest) if rest.observed.at_rest() => self.guide(app, &endpoint, run, &session).await?,
                     Ok(_) | Err(Unread::Stopped) => return Ok(()),
                     Err(Unread::Gone) => return self.lose(run).await,
                     Err(Unread::Failed(err)) => return Err(err),
@@ -363,8 +367,8 @@ impl Engine {
             return Ok(());
         }
         let (stop_id, failed) = (stop.id.clone(), run.own && stop.ending == Ending::Failed);
-        let seen = match observe::rest(app, &endpoint, &self.principal.0, &session, Some(stop), run.opened).await {
-            Ok(seen) => seen,
+        let rest = match observe::rest(app, &endpoint, &self.principal.0, &session, Some(stop), run.opened).await {
+            Ok(rest) => rest,
             Err(Unread::Stopped) => return Ok(()),
             Err(Unread::Gone) => return self.lose(run).await,
             Err(Unread::Failed(err)) => return Err(err),
@@ -377,9 +381,17 @@ impl Engine {
         let Some(run) = running.iter().find(|open| open.pass == run.pass) else {
             return Ok(());
         };
-        match next_move(turn.as_ref(), run, &seen) {
+        match next_move(turn.as_ref(), run, &rest.observed) {
             Move::Wait => return Ok(()),
-            Move::Pause(reason) => return self.pause(run, reason, Some(stop_id)).await,
+            Move::Pause(reason) => {
+                if reason == PauseReason::Stalled && !rest.quiet_jobs.is_empty() {
+                    log_file::warn(
+                        "missions",
+                        &format!("Mission {} stalled with quiet background jobs: {}", run.mission, rest.quiet_jobs),
+                    );
+                }
+                return self.pause(run, reason, Some(stop_id)).await;
+            }
             Move::Continue => {}
         }
         if !run.own {
@@ -391,11 +403,20 @@ impl Engine {
         if !self.sync_coordinator_for(app, &endpoint, &run.mission, run.opened).await? {
             return Ok(());
         }
-        let (pass, text) = (run.pass.clone(), continue_text(run.stalled));
+        let text = if rest.observed.jobs > 0 && turn.is_none() {
+            log_file::warn(
+                "missions",
+                &format!("Mission {} waking coordinator after quiet background jobs: {}", run.mission, rest.quiet_jobs),
+            );
+            stuck_jobs_text(run.stalled, &rest.quiet_jobs)
+        } else {
+            continue_text(run.stalled).to_owned()
+        };
+        let pass = run.pass.clone();
         let failures = if failed { run.failures + 1 } else { 0 };
         let turn = self
             .record(move |store| {
-                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text, failures }, now())
+                store.prepare_turn(&pass, &Owed { session: &session, stop: &stop_id, text: &text, failures }, now())
             })
             .await?;
         self.deliver(app, &endpoint, run, turn).await
