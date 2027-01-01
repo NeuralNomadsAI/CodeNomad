@@ -1,0 +1,82 @@
+/// What a picture can be drawn in, and the screens that need data of their own.
+namespace cn.app.shot
+
+/// `LOOK` is a comma-separated list: a palette's id, `light`, `hc` (high contrast), `touch`, a language's tag.
+fn dress(mut r: cn.app.testing.Rig, look: str) {
+    let words = look.split(",")
+    let id: str = ""
+    let locale: cn.theme.strings.Locale = .En
+    for w in words {
+        for p in cn.theme.PALETTES { if p.id == w && w != "light" { id = w.clone() } }
+        for l in cn.theme.strings.LOCALES { if l.tag() == w { locale = l } }
+    }
+    r.app.cx.theme = cn.theme.Theme.built_in(id, !words.contains("light"), words.contains("hc"), words.contains("touch"), locale)
+}
+
+/// `missions`, `mission-steps`, `mission-form`, `mission-delete`, `git-discard`, `git-create`, `git-remove`, `git-tree`, `cards`, `cards-1`.
+fn with_data(mut r: cn.app.testing.Rig, screen: str) {
+    if screen.starts_with("mission") { missions(mut r, screen) }
+    if screen.starts_with("git-") { git_dialog(mut r, screen) }
+    if screen.starts_with("cards") {
+        r.key(.Escape, ui.Mods {})
+        let page: u64 = if screen == "cards-1" { 1 } else { 0 }
+        let parts: Vec<cn.client.content.Part> = []
+        for tool in move cn.app.chat.tools.gallery.samples(page) { parts.push(.Tool(tool)) }
+        let rows: Vec<cn.client.Message> = [cn.client.Message { id: "msg_4", role: "assistant", completed: true, body: "", usage: .None, parts }]
+        r.app.cx.prefs = std.json.Value.parse(r#"{"toolCallExpansionDefaults":{"preset":"everything"}}"#) ?? .Null
+        r.tell(r.tab().project.tab, cn.app.chat.sample.answer(r, cn.app.state.Reading { page: cn.client.history.Page { rows } }))
+    }
+}
+
+priv fn mission(id: str, title: str, parent: Option<str>, state: cn.client.missions.RunState, status: cn.client.missions.Status, steps: u64) -> cn.client.missions.Summary {
+    cn.client.missions.Summary {
+        id: id.clone(), parent_id: parent.clone(), title: .Some(title.clone()), objective: "", status, run_state: .Some(state)
+        coordinator_session_id: "ses_$id", updated_at: 1_798_751_045_000.0, revision: 3, finish_sequence: .None, task_count: .Some(steps)
+    }
+}
+
+priv fn missions(mut r: cn.app.testing.Rig, screen: str) {
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.key(.Escape, ui.Mods {})
+    r.send(.Panel { win, area: .Missions })
+    r.tell(tab, .Missions { msg: .Refresh })
+    let rows = [
+        mission("m", "Port the window to Blood and compare it with the reference pictures", .None, .Running, .Active, 5)
+        mission("sub", "Measure the long conversation", .Some("m"), .Running, .Active, 2)
+        mission("p", "Nightly check of the released installers", .None, .Paused, .Active, 3)
+        mission("done", "Find why the session list jumps", .None, .Stopped, .Completed, 4)
+        mission("bad", "Sign the macOS build", .None, .Stopped, .Failed, 1)
+    ]
+    r.tell(tab, .Missions { msg: .Listed { read: r.tab().missions.read, rows: rows.to_vec(), project: "p", calendars: [], now: 1_798_751_045_000 } })
+    r.tell(tab, .Missions { msg: .Select { id: "m" } })
+    let plan = r#"{"id":"t1","key":"read","title":"Read the reference window","role":"architect","status":"completed","sessionID":"s1","updatedAt":1798740000000},{"id":"t2","key":"draw","title":"Draw the title bar, the session list and the conversation","role":"implementer","status":"running","sessionID":"s2","blockedBy":["read"],"updatedAt":1798751045000},{"id":"t3","key":"test","title":"Compare the pictures","role":"reviewer","status":"pending","blockedBy":["draw"]},{"id":"t4","key":"sign","title":"Sign the macOS build","role":"implementer","status":"failed","blockedBy":["read"],"updatedAt":1798745000000},{"id":"t5","key":"ship","title":"Publish","role":"implementer","status":"blocked","blockedBy":["test","sign"]}"#
+    let text = "{\"projectID\":\"p\",\"directory\":\"/repo/demo\",\"mission\":{\"id\":\"m\",\"title\":\"Port the window to Blood and compare it with the reference pictures\",\"excerpt\":\"The window must be recognisable at a glance.\",\"status\":\"running\",\"scheduled\":false,\"open\":true,\"sessionID\":\"ses_m\",\"revision\":3,\"updatedAt\":1798751045000,\"template\":\"delivery\",\"plan\":[$plan]}}"
+    if cn.client.missions.decode_map(text, "p", "m") is .Some(map) { r.tell(tab, .Missions { msg: .Loaded { read: r.tab().missions.detail_read, map } }) }
+    if screen == "mission-steps" { r.tell(tab, .Missions { msg: .Read { msg: .Step { id: "t2" } } }) }
+    if screen == "mission-form" { r.tell(tab, .Missions { msg: .Create }) }
+    if screen == "mission-delete" { r.tell(tab, .Missions { msg: .Delete }) }
+}
+
+priv fn tree(slug: str, branch: str) -> cn.client.git.Worktree {
+    cn.client.git.Worktree { slug: slug.clone(), label: .None, directory: "/repo/$slug", service_directory: .None, branch: .Some(branch.clone()), head: .Some("a".repeat(40)), missing: false }
+}
+
+priv fn git_dialog(mut r: cn.app.testing.Rig, screen: str) {
+    let tab = r.tab().project.tab
+    git_sample(mut r)
+    let trees = cn.client.git.Worktrees {
+        repository: .Git, trees: [tree("root", "main"), tree("feat", "feature/blood-port-of-the-window"), tree("fix", "fix/list")]
+        default_directory: .None, non_removable: Set.new<str>()
+    }
+    r.tell(tab, .Git { msg: .Trees { read: r.tab().git.trees_read, trees } })
+    changed(mut r)
+    if screen == "git-discard" { r.tell(tab, .Git { msg: .AskDiscard { id: "unstaged:blood/app/contract.blood" } }) }
+    if screen == "git-create" { r.tell(tab, .Git { msg: .Dialog { msg: .OpenCreate } }) }
+    if screen == "git-remove" {
+        r.tell(tab, .Git { msg: .Dialog { msg: .OpenRemove { slug: "feat" } } })
+        r.tell(tab, .Git { msg: .Dialog { msg: .CanForce { yes: true } } })
+        r.tell(tab, .Git { msg: .Dialog { msg: .RemoveFailed { error: cn.client.worktrees.ActionError.invalid("contains modified or untracked files") } } })
+    }
+    if screen == "git-tree" { r.tell(tab, .Git { msg: .Browse { at: cn.app.testing.at(.Git).child("panel").child("tree") } }) }
+}

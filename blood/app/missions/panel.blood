@@ -8,7 +8,7 @@ const RUNS: u64 = 5
 pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     v.row("bar", ui.Box { h: .Fixed(t.target(cn.theme.SELECTOR_H)), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        button(mut v, t, "create", "+ ${t.tr("missions.control.create")}", .Create)
+        cn.theme.button(mut v, t, "create", t.tr("missions.control.create"), cn.theme.ButtonLook { size: .Small, icon: .Some(.Plus) }, .Create)
         button(mut v, t, "refresh", t.tr("missions.control.refresh"), .Refresh)
     }
     if !s.rows.is_empty() {
@@ -262,7 +262,8 @@ pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, which: str, mut v: ui.
     let c = t.c
     let text = v.style(ui.Style { font: cn.theme.font(.Body), color: .Some(c.text_primary) })
     v.col("delete", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), max_w: 420.0 }) { mut v =>
-        v.text("ask", t.tr("missions.control.deleteConfirm"), text)
+        let title = if s.rows.find_index({ r => s.removing == .Some(r.id.clone()) }) is .Some(i) { name(s.rows[i].title.clone(), s.rows[i].objective) } else { "" }
+        v.text("ask", t.fill("missions.control.deleteConfirm", [("title", title)]), text)
         cn.theme.checkbox(mut v, t, "again", t.tr("missions.control.dontAskAgain"), s.dont_ask, cn.theme.ChoiceLook {}, .DontAsk)
         v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             button(mut v, t, "cancel", t.tr("missions.control.cancel"), .Cancel)

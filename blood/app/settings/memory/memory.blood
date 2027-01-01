@@ -136,7 +136,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
     for i in 0..s.entries.len() {
         if s.entries[i].id == id { title = s.entries[i].title.clone() }
     }
-    v.col("forget", ui.Box { w: .Fixed(360.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    v.col("forget", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
         cn.app.settings.line(mut v, t, "question", t.tr("settings.memory.forgetConfirm").to_owned().replace("{title}", title))
         v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
             cn.app.settings.button(mut v, t, "cancel", t.tr("settings.memory.cancel"), .Plain, true, .Confirm { accept: false })

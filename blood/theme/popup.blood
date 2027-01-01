@@ -1,6 +1,9 @@
 /// What floats over the page: popups, menus and selects.
 namespace cn.theme
 
+/// The width of a dialog that would like `want`: less when the window is narrower, its margins kept.
+pub fn dialog_width<Msg>(mut v: ui.View<Msg>, want: f32) -> f32 { std.f32.min(want, v.width() - 2.0 * SPACE_XL) }
+
 /// The control that opened something, and its place in the window.
 @derive(Copy, Eq)
 pub struct Anchor { rect: ui.Rect = ui.Rect.zero(), id: ui.Id = ui.Id.none() }

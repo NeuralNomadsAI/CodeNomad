@@ -60,7 +60,12 @@ priv fn workspace_of(b: cn.client.Backend, body: str, request: str) -> Opened ne
 
 /// The message that says why a folder stayed closed.
 pub fn open_failure(t: cn.theme.Theme, e: cn.client.Error) -> str {
-    if e.status() == 426 { return t.tr("rune.opencode_update_required").to_owned() }
+    if e is .Status { status: 426, body } {
+        let said = std.json.Value.parse(body) ?? .Null
+        let installed = (cn.client.str_at(said, "actualVersion") ?? "?").to_owned()
+        let minimum = (cn.client.str_at(said, "minimumVersion") ?? "?").to_owned()
+        return t.fill("rune.opencode_update_required", [("installed", installed), ("minimum", minimum)])
+    }
     if e is .Status { status: 400, body } && refused(400, body) { return "${t.tr("rune.open_error")} $body" }
     t.tr("rune.open_error").to_owned()
 }

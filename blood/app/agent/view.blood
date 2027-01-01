@@ -49,7 +49,7 @@ priv fn looks(cx: cn.app.Cx, mut v: ui.View<Msg>) -> Looks {
         body: v.style(ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_primary) }),
         muted: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.text_muted) }),
         code: v.style(ui.Style { font: cn.theme.font(.MonoSmall), color: .Some(c.text_primary) }),
-        panel: v.style(ui.Style { bg: .Some(c.surface_code), pad: ui.Insets.all(8.0) }),
+        panel: v.style(ui.Style { bg: .Some(c.surface_code), pad: ui.Insets.all(8.0), direction: .LeftToRight }),
         error: v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(c.error) }),
         button,
         primary: cn.theme.ButtonLook { kind: .Primary, ..button },

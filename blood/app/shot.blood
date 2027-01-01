@@ -1,5 +1,6 @@
-/// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN]]`: draws a sample of the application, of a Settings section, of Direct or a
+/// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN [LOOK]]]`: draws a sample of the application, of a Settings section, of Direct or a
 /// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`) or of a conversation (`chat`, `empty`), to a picture, without a window.
+/// `shot_looks.blood` lists the looks and more screens.
 namespace cn.app.shot
 
 pub fn main() -> u8 {
@@ -7,10 +8,13 @@ pub fn main() -> u8 {
         let out = std.sys.Env.arg(0) ?? "shot.png"
         let w = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 1280
         let h = std.num.parse_u64(std.sys.Env.arg(2) ?? "") ?? 800
-        let sh = ui.Window.open(w.to_f32(), h.to_f32(), cn.app.TITLE, .Dark, .Headless { scale: .Scale1x })
+        let look = std.sys.Env.arg(4) ?? ""
+        let sh = ui.Window.open(w.to_f32(), h.to_f32(), cn.app.TITLE, .Dark, .Headless { scale: if look.split(",").contains("2x") { .Retina2x } else { .Scale1x } })
         defer sh.close()
         if !sh.is_open() { return 2 }
         let r = sample(w.to_f32(), h.to_f32(), std.sys.Env.arg(3) ?? "")
+        // Before the screen opens, or its colours would be caught on their way from the first palette.
+        dress(mut r, look)
         let section = std.sys.Env.arg(3) ?? ""
         for s in cn.app.settings.SECTIONS {
             if "$s" == section || "$s".ends_with(".$section") {
@@ -31,6 +35,7 @@ pub fn main() -> u8 {
             }
         }
         if section == "launcher" || section == "connect" || section == "folders" || section == "clone" { launcher(mut r, section) }
+        with_data(mut r, section)
         if section == "git" || section == "diff" || section == "history" { git_sample(mut r) }
         if section == "diff" { diff_sample(mut r) }
         if section == "history" { history_sample(mut r) }
@@ -193,6 +198,18 @@ priv fn answer(mut r: cn.app.testing.Rig, path: str, move entries: Vec<cn.client
     r.tell(r.tab().project.tab, .Files { msg: .Listed { path: path.clone(), read, entries } })
 }
 
+/// Answers the last status read.
+fn changed(mut r: cn.app.testing.Rig) {
+    let tab = r.tab().project.tab
+    let rows: Vec<cn.client.git.Status> = [
+        cn.client.git.Status { path: "blood/app/git/git.blood", original_path: .None, staged: change("added", 412, 0), unstaged: .None, whitespace_only: false }
+        cn.client.git.Status { path: "blood/app/contract.blood", original_path: .None, staged: .None, unstaged: change("modified", 6, 1), whitespace_only: false }
+        cn.client.git.Status { path: "docs/help/git.md", original_path: .None, staged: .None, unstaged: change("deleted", 0, 38), whitespace_only: false }
+        cn.client.git.Status { path: "notes.txt", original_path: .None, staged: .None, unstaged: change("untracked", 3, 0), whitespace_only: false }
+    ]
+    r.tell(tab, .Git { msg: .Status { read: r.tab().git.status_read, status: cn.client.git.StatusInventory { rows, truncated: false } } })
+}
+
 priv fn git_sample(mut r: cn.app.testing.Rig) {
     let tab = r.tab().project.tab
     let win = r.app.wins[0].id
@@ -201,13 +218,7 @@ priv fn git_sample(mut r: cn.app.testing.Rig) {
     let main = cn.client.git.Worktree { slug: "root", label: .None, directory: "/repo/demo", service_directory: .None, branch: .Some("main"), head: .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), missing: false }
     let trees = cn.client.git.Worktrees { repository: .Git, trees: [main], default_directory: .None, non_removable: Set.new<str>() }
     r.tell(tab, .Git { msg: .Trees { read: r.tab().git.trees_read, trees } })
-    let rows: Vec<cn.client.git.Status> = [
-        cn.client.git.Status { path: "blood/app/git/git.blood", original_path: .None, staged: change("added", 412, 0), unstaged: .None, whitespace_only: false }
-        cn.client.git.Status { path: "blood/app/contract.blood", original_path: .None, staged: .None, unstaged: change("modified", 6, 1), whitespace_only: false }
-        cn.client.git.Status { path: "docs/help/git.md", original_path: .None, staged: .None, unstaged: change("deleted", 0, 38), whitespace_only: false }
-        cn.client.git.Status { path: "notes.txt", original_path: .None, staged: .None, unstaged: change("untracked", 3, 0), whitespace_only: false }
-    ]
-    r.tell(tab, .Git { msg: .Status { read: r.tab().git.status_read, status: cn.client.git.StatusInventory { rows, truncated: false } } })
+    changed(mut r)
     r.tell(tab, .Git { msg: .Draft { text: "feat(blood): port the Git panel" } })
 }
 

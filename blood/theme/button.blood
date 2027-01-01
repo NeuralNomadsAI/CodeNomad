@@ -105,8 +105,9 @@ pub fn button<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, label: str, look: Bu
     v.row(key, ui.Box { style: st, w, h: .Fixed { pt: look.size.height() }, gap: SPACE_XS + 2.0, align: .Center, justify: .Center }) { mut v =>
         pressable(mut v, label, state_flags(look.open, look.on, look.disabled), move msg)
         if look.icon is .Some(g) { icon(mut v, "icon", g, look.size.glyph(), ink) }
-        let text = v.style(ui.Style { font: font(if look.size == .Mini || look.size == .Small { .SmallMedium } else { .Button }), color: .Some(ink) })
-        v.text("label", label, text)
+        let f = font(if look.size == .Mini || look.size == .Small { .SmallMedium } else { .Button })
+        // One line: where the row is too narrow, the label ends in an ellipsis and is still read whole.
+        v.text_box("label", label, .Hug, .Fixed { pt: f.line_height }, v.style(ui.Style { font: f, color: .Some(ink) }))
         v.decorative()
         if look.trailing is .Some(g) { icon(mut v, "trailing", g, look.size.glyph(), ink) }
     }

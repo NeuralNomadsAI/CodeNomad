@@ -1,5 +1,6 @@
 # app/agent gaps
 
+- The requested diff has no colours for added and removed lines, unlike a tool card's.
 - `ui` reports no repeat for typed characters: the key which last answered answers again only after 1.1 s without it, where Rune takes a second press at once.
 - The dock's keys step aside while `ui` sees a field focused. A composer drawn as anything else has to take its own keys, Ctrl+Enter included.
 - The app does not emit server events yet, so the queues are read on connect, on a session change and after a reply.

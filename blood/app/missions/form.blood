@@ -619,7 +619,7 @@ fn form_draw(f: Form, s: State, sessions: cn.app.state.Sessions, t: cn.theme.The
             t.tr("missions.create.parentNone").to_owned()
         }
         let at = v.scope_id().child("parent")
-        button(mut v, t, "parent", "$parent ▾", .Form { msg: .PickParent { at } })
+        cn.theme.button(mut v, t, "parent", parent, cn.theme.ButtonLook { size: .Small, trailing: .Some(.ChevronDown) }, .Form { msg: .PickParent { at } })
         if f.editing is .None || f.was_launch is .Some(_) {
             v.text("whenLabel", t.tr("missions.scheduling.when"), label)
             cn.theme.radio(mut v, t, "now", t.tr("missions.scheduling.once"), f.rows is .None, cn.theme.ChoiceLook {}, .Form { msg: .Scheduled { on: false } })
@@ -716,7 +716,7 @@ priv fn row_draw(r: Row, at: u64, count: u64, t: cn.theme.Theme, mut v: ui.View<
     v.col("row$at", ui.Box { gap: 4.0, style: card }) { mut v =>
         v.row("head", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             let anchor = v.scope_id().child("kind")
-            button(mut v, t, "kind", "${t.tr(r.kind.key())} ▾", .Form { msg: .PickKind { at, anchor } })
+            cn.theme.button(mut v, t, "kind", t.tr(r.kind.key()), cn.theme.ButtonLook { size: .Small, trailing: .Some(.ChevronDown) }, .Form { msg: .PickKind { at, anchor } })
             v.spacer("gap", .Fill, .Fixed(1.0))
             if count > 1 {
                 let arrow = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted) }
@@ -729,9 +729,7 @@ priv fn row_draw(r: Row, at: u64, count: u64, t: cn.theme.Theme, mut v: ui.View<
                     cn.app.press(mut v, "down", "↓", .Fixed(24.0), .Fixed(24.0), arrow, .Form { msg: .MoveUp { at: at + 1 } })
                     v.describe_click_label("$called ↓")
                 }
-                let st = ui.Style { font: cn.theme.font(.Label), color: .Some(c.text_muted) }
-                cn.app.press(mut v, "remove", "×", .Fixed(24.0), .Fixed(24.0), st, .Form { msg: .RemoveRow { at } })
-                v.describe_click_label(t.fill("missions.scheduling.removeCriterion", [("number", "${at + 1}")]))
+                cn.theme.close_button(mut v, t, "remove", t.fill("missions.scheduling.removeCriterion", [("number", "${at + 1}")]), .Form { msg: .RemoveRow { at } })
             }
         }
         match r.kind {

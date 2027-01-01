@@ -414,7 +414,7 @@ pub fn popup(s: State, cx: cn.app.Cx, name: str, mut v: ui.View<Msg>) {
             }
         }
     } else if name == "stop" {
-        v.col("stop", ui.Box { w: .Fixed(360.0), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.col("stop", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 360.0)), gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
             cn.app.settings.line(mut v, t, "question", t.tr("settings.info.server.stop.confirm"))
             v.row("actions", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                 cn.app.settings.button(mut v, t, "cancel", t.tr("alertDialog.actions.cancel"), .Plain, true, .StopChoice { accept: false })

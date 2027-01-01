@@ -402,7 +402,7 @@ pub fn popup(s: State, cx: cn.app.Cx, _name: str, mut v: ui.View<Msg>) {
     let .Some(ed) = s.editor else { return }
     let t: view cn.theme.Theme = cx.theme
     let free = !s.busy
-    v.col("editor", ui.Box { w: .Fixed(420.0), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+    v.col("editor", ui.Box { w: .Fixed(cn.theme.dialog_width(mut v, 420.0)), gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
         cn.app.settings.heading(mut v, t, "title", t.tr(if ed.original is .Some(_) { "folderSelection.remoteProject.edit" } else { "folderSelection.browseMenu.add" }))
         cn.app.settings.line(mut v, t, "url-label", t.tr("settings.servers.dialog.url"))
         cn.app.settings.field(mut v, t, "url", t.tr("folderSelection.servers.dialog.urlPlaceholder"), ed.base_url, free) { move text => Msg.EditUrl { text } }
