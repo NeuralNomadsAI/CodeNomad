@@ -6,6 +6,9 @@ const PREFIX_W: f32 = 640.0
 /// Under this width the three choices stand closer, and under the next their names take the room of the arrows.
 const COMPACT_W: f32 = 460.0
 const ARROW_W: f32 = 260.0
+/// The list of models. It opens over its button where half the window holds it.
+const MODELS_W: f32 = 380.0
+const LIST_H: f32 = 320.0
 
 const ESCAPE: cn.app.Chord = cn.app.Chord { key: .Escape, mods: ui.Mods {} }
 
@@ -111,13 +114,27 @@ priv fn parts(d: Draft, t: cn.theme.Theme, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// The height of the list: it ends after a whole row.
+priv fn list_h(m: Menu, t: cn.theme.Theme) -> f32 {
+    let (title, detail) = (cn.theme.font(.Label).line_height, cn.theme.font(.Small).line_height)
+    let h: f32 = 0.0
+    for i in 0..m.rows.len() {
+        let two = match m.rows[i] { .Command { detail, .. } | .Agent { detail, .. } | .Skill { detail, .. } => !detail.is_empty(), _ => false }
+        let next = h + std.f32.max(t.target(cn.theme.CONTROL_H), 8.0 + title + (if two { 2.0 + detail } else { 0.0 }))
+        if i == 0 || m.rows[i - 1].section() != m.rows[i].section() { next += 10.0 + cn.theme.font(.Section).line_height }
+        if next > LIST_H { return h }
+        h = next
+    }
+    LIST_H
+}
+
 /// The list for the command or the mention at the caret, over the field.
 priv fn list(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
     let m: view Menu = s.menu
     if !m.open() { return }
     v.stack("list", ui.Box { h: .Fixed(0.0) }) { mut v => v.col("up", ui.Box { h: .Fill, justify: .End }) { mut v =>
         let st = v.style(ui.Style { overlay: true, bg: .Some(t.c.surface_overlay), border_w: 1.0, border: .Some(t.c.border_base), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.24 })
-        v.scroll("rows", ui.Box { style: st, max_h: 320.0 }) { mut v =>
+        v.scroll("rows", ui.Box { style: st, max_h: list_h(m, t) }) { mut v =>
             v.describe_label(t.tr(if m.slash() { "unifiedPicker.title.command" } else { "unifiedPicker.title.mention" }))
             if m.rows.is_empty() || m.busy {
                 let text = if m.busy { "unifiedPicker.loading.searching" } else if m.failed { "promptInput.skills.error" } else { "unifiedPicker.empty" }
@@ -280,7 +297,7 @@ pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.Vi
         }
         cn.theme.divider(mut v, t, "line")
     }
-    v.scroll("rows", ui.Box { w: .Fixed(if s.pick == .Thinking { 220.0 } else { std.f32.min(380.0, v.vp().w - 18.0) }), max_h: 360.0 }) { mut v =>
+    v.scroll("rows", ui.Box { w: .Fixed(if s.pick == .Thinking { 220.0 } else { std.f32.min(MODELS_W, v.vp().w - 18.0) }), max_h: 360.0 }) { mut v =>
         if n == 0 { v.row("empty", ui.Box { pad: ui.Insets.all(12.0) }) { mut v => cn.theme.label(mut v, "text", t.tr("unifiedPicker.empty"), .Small, t.c.text_muted) } }
         for i in 0..n {
             let r: view Choice = rows[i]

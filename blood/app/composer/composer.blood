@@ -42,6 +42,8 @@ pub struct State {
     /// A row of the list to take, with Tab, as a path only.
     take: Option<(u64, bool, bool)> = .None
     pick: Pick = .Agent
+    /// The right edge of the prompt in the window.
+    right: f32 = 0.0
     query: str = ""
     at: u64 = 0
     menu: Menu = Menu {}
@@ -252,7 +254,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             let rows = s.rows(cx)
             for i in 0..rows.len() { if rows[i].on { s.at = i } }
             // In a narrow window the list needs all the width: it starts where the bar does.
-            let wide = pick != .Model || s.field.width >= COMPACT_W
+            let wide = pick != .Model || s.right >= 2.0 * (MODELS_W + 8.0)
             fx.popup("pick", .At { id: if wide { at } else { cn.app.testing.at(.Composer).child("area").child("bar").child("choices") } })
             if pick != .Thinking { fx.focus(search_id()) }
         }
@@ -924,6 +926,7 @@ pub fn arrange(mut s: State, host: u64, room: ui.Rect) -> bool needs { ui.Window
         s.fonts = .Some(cn.richtext.Fonts.new(host, faces()))
         s.aside.refont()
     }
+    s.right = room.x + room.w
     let max_h = std.f32.max(std.f32.floor((room.y + room.h) * 0.6), MIN_H)
     // Borders are outside the field.
     if !first && s.field.width == room.w - 2.0 && s.field.max_h == max_h { return false }
