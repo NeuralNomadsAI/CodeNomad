@@ -1,0 +1,33 @@
+namespace cn.app.sidebar.filter_tests
+
+priv fn rows() -> Vec<cn.app.sidebar.Row> {
+    [
+        cn.app.sidebar.Row { id: "ses_1", title: "Port the shell", directory: "/repo", updated: 1 }
+        cn.app.sidebar.Row { id: "ses_2", title: "Shell tests", directory: "/repo/wt/a", updated: 2, parent: .Some("ses_1"), favorite: true }
+        cn.app.sidebar.Row { id: "ses_3", title: "Old shell", directory: "/repo", updated: 3, archived: true }
+        cn.app.sidebar.Row { id: "ses_4", title: "Release", directory: "/repo/wt/a", updated: 4 }
+    ]
+}
+
+priv fn kept(f: cn.app.sidebar.Filter) -> (str, u64) {
+    let all = rows()
+    let (lines, hidden) = cn.app.sidebar.matches(all, ["/repo", "/repo/wt/a"], f, .Activity)
+    let out = ""
+    for l in lines { out.push(all[l.row].id[4..]) }
+    (out, hidden)
+}
+
+test "the search keeps titles and ids, and tells how many subsessions it leaves out" {
+    assert kept(cn.app.sidebar.Filter {}) == ("41", 0)
+    assert kept(cn.app.sidebar.Filter { text: " SHELL" }) == ("1", 1)
+    assert kept(cn.app.sidebar.Filter { text: "shell", kids: true }) == ("21", 0)
+    assert kept(cn.app.sidebar.Filter { text: "ses_4" }) == ("4", 0)
+}
+
+test "the search narrows to archived sessions, favorites and one checkout" {
+    assert kept(cn.app.sidebar.Filter { archive: .Archived }) == ("3", 0)
+    assert kept(cn.app.sidebar.Filter { archive: .All, kids: true }) == ("2431", 0)
+    assert kept(cn.app.sidebar.Filter { favorites: true, kids: true }) == ("2", 0)
+    assert kept(cn.app.sidebar.Filter { folder: "/repo/wt/a" }) == ("4", 0)
+    assert kept(cn.app.sidebar.Filter { folder: "/repo" }) == ("1", 0)
+}

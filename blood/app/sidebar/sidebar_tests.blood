@@ -91,9 +91,9 @@ test "the filters reach archived sessions, and a selection takes sub-conversatio
     let tab = r.tab().project.tab
     let list = cn.app.testing.at(.Sidebar).child("rows")
     r.tell(tab, .Sidebar { msg: .Tools { msg: .Toggle } })
-    r.tell(tab, .Sidebar { msg: .Tools { msg: .Show { shows: .Archived } } })
+    r.tell(tab, .Sidebar { msg: .Tools { msg: .Narrow { filter: cn.app.sidebar.Filter { archive: .Archived } } } })
     assert r.shows(list.child("ses_old")) && !r.shows(list.child("ses_b"))
-    r.tell(tab, .Sidebar { msg: .Tools { msg: .Show { shows: .All } } })
+    r.tell(tab, .Sidebar { msg: .Tools { msg: .Narrow { filter: cn.app.sidebar.Filter { archive: .All, kids: true } } } })
     for id in ["ses_a", "ses_child"] { r.tell(tab, .Sidebar { msg: .Tools { msg: .Select { id: id.clone() } } }) }
     r.tell(tab, .Sidebar { msg: .Tools { msg: .DeleteSelected } })
     assert !r.app.work.any { w => w.job is .Status { job: .Sessions { job: .DeleteMatching { .. } } } }
@@ -102,4 +102,22 @@ test "the filters reach archived sessions, and a selection takes sub-conversatio
     assert r.app.work.any { w => w.job is .Status { job: .Sessions { job: .DeleteMatching { target } } } && target.id == "ses_child" }
     assert !r.app.work.any { w => w.job is .Status { job: .Sessions { job: .DeleteMatching { target } } } && target.id == "ses_a" }
     assert !r.shows(list.child("ses_a")) && !r.shows(list.child("ses_child"))
+}
+
+test "the search finds subsessions on demand, and the order chosen is saved" {
+    let r = loaded()
+    let bar = cn.app.testing.at(.Sidebar).child("filters")
+    let list = cn.app.testing.at(.Sidebar).child("rows")
+    r.click(cn.app.testing.at(.Sidebar).child("head").child("filter"))
+    r.input(.Commit { text: "chi" })
+    assert !r.shows(list.child("ses_a")) && !r.shows(list.child("ses_child"))
+    r.click(bar.child("hidden"))
+    assert r.shows(list.child("ses_child")) && !r.shows(list.child("ses_a"))
+    r.click(bar.child("more").child("reset"))
+    assert r.shows(list.child("ses_a")) && !r.shows(list.child("ses_child"))
+    r.click(bar.child("order").child("sort"))
+    r.click(cn.app.testing.popup(0, "sidebar").child("list").child("name"))
+    assert r.app.wins[0].popups.is_empty() && cn.client.str_at(r.app.cx.prefs, "sessionSort") == .Some("name")
+    r.click(bar.child("more").child("reset"))
+    assert cn.client.str_at(r.app.cx.prefs, "sessionSort") == .Some("activity")
 }

@@ -170,6 +170,7 @@ priv fn sample(w: f32, h: f32, screen: str) -> cn.app.testing.Rig {
             r.send(.PaletteQuery { win, text: "sess" })
         }
         "plain" => ()
+        "filter" => r.click(cn.app.testing.at(.Sidebar).child("head").child("filter"))
         "sessions" => r.send(.TogglePanel { win, side: .Left })
         "actions" => r.click(ui.key("window").child("frame").child("bar").child("more"))
         "tabs" => r.click(ui.key("window").child("frame").child("bar").child("picker-place").child("picker"))

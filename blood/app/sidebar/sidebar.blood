@@ -21,6 +21,8 @@ pub struct State {
     from: Source = Source {}
     /// The open session whose parents were unfolded.
     revealed: Option<str> = .None
+    /// The matches the filters leave out for being main sessions or subsessions.
+    hidden: u64 = 0
     menu: str = ""
     tools: Tools = Tools {}
     /// The first row to draw and how many.
@@ -41,6 +43,8 @@ pub enum Msg {
     Rename
     Archive
     Delete
+    /// Every session under the one of the menu was seen.
+    Seen
     Tools { msg: ToolsMsg }
 }
 
@@ -72,12 +76,32 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         // The same entry restores an archived one.
         .Archive => ask(s, .Archive { id: s.menu.clone(), archived: !archived(s) }, mut fx)
         .Delete => ask(s, .AskDelete { id: s.menu.clone(), title: title_of(s), favorite: s.holds_favorite(s.menu) }, mut fx)
+        .Seen => {
+            fx.act(.ClosePopup)
+            for id in s.under(s.menu) {
+                let r = p.data.sessions.find(id) ?? continue
+                if r.interrupted is .Some(at) { s.seen.insert(id.clone(), at) }
+                if p.data.sessions.is_unseen(id) { fx.act(cn.app.state.ask(.Seen { session: id.clone() })) }
+            }
+            s.from = Source {}
+        }
         .Tools { msg } => tools(mut s, cx, p, move msg, mut fx)
     }
 }
 
 priv fn archived(s: State) -> bool {
     if (s.rows.find_index { r => r.id == s.menu }) is .Some(i) { s.rows[i].archived } else { false }
+}
+
+/// A session and those under it.
+priv fn State.under(s: State, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    let i: u64 = 0
+    while i < out.len() {
+        for r in s.rows { if r.parent is .Some(up) && up == out[i] && !out.contains(r.id) { out.push(r.id.clone()) } }
+        i += 1
+    }
+    out
 }
 
 priv fn title_of(s: State) -> str {
@@ -133,6 +157,7 @@ pub fn State.follow(mut s: State, p: cn.app.Project) {
         rows.push(Row {
             id: r.id.clone(), title: r.title.clone(), parent: r.parent.clone(), directory: r.directory.clone()
             updated: r.updated, created: r.created, archived: r.archived, status: status_of(p, r, s.seen)
+            place: cn.client.server_path.basename(checkout(p.data.sessions.folders, r.directory))
         })
     }
     s.rows = rows
@@ -154,17 +179,24 @@ fn State.at(s: State, id: str) -> Option<u64> { s.rows.find_index { r => r.id ==
 
 fn State.arrange(mut s: State, p: cn.app.Project) {
     for i in 0..s.rows.len() { s.rows[i].favorite = s.tools.favorites.contains(s.rows[i].id) }
-    s.lines = s.shown(p)
+    let (lines, hidden) = s.shown(p)
+    s.lines = lines
+    s.hidden = hidden
     // What is no longer listed is no longer selected.
     let listed = s.listed(p)
     s.tools.selected.retain { id => listed.contains(id) }
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+pub fn event(mut s: State, cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
     match e {
         .Online | .Gap => fx.send(.Tools { msg: .Read })
+        .Prefs => ()
         .Server { topic, data, .. } => if topic == "storage.stateChanged" && cn.client.is_at(data, "owner", "sessionFavorites") { fx.send(.Tools { msg: .Read }) }
         _ => ()
+    }
+    if s.sort != sort_of(cx) {
+        s.sort = sort_of(cx)
+        s.arrange(p)
     }
 }
 
@@ -217,7 +249,7 @@ pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
         cn.theme.note(mut v, t, "failed", why, .Danger, .Banner) { mut v => cn.theme.button(mut v, t, "retry", t.tr("sessionList.loadError.retry"), cn.theme.ButtonLook {}, .Refresh) }
     } else if s.lines.is_empty() {
         if p.data.sessions.complete {
-            cn.theme.empty_state(mut v, t, "empty", t.tr(if !s.tools.filtered() { "rune.empty_sessions" } else if s.tools.favorites_only { "sessionList.favorite.empty" } else { "unifiedPicker.empty" }), "")
+            cn.theme.empty_state(mut v, t, "empty", t.tr(if !s.tools.filtered() { "rune.empty_sessions" } else if s.tools.filter.favorites { "sessionList.favorite.empty" } else { "unifiedPicker.empty" }), "")
         } else {
             v.col("loading", ui.Box { pad: ui.Insets.all(cn.theme.SPACE_MD) }) { mut v => cn.theme.loading(mut v, t, "text", t.tr("sessionList.loading.initial")) }
         }
@@ -289,12 +321,16 @@ priv fn row(s: State, cx: cn.app.Cx, p: cn.app.Project, l: Line, mut v: ui.View<
 
 priv fn item(cx: cn.app.Cx, label: str, glyph: cn.theme.Icon) -> cn.theme.MenuItem { cn.theme.MenuItem { label: cx.theme.tr(label).to_owned(), icon: .Some(glyph) } }
 
-pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
+pub fn popup(s: State, cx: cn.app.Cx, p: cn.app.Project, name: str, mut v: ui.View<Msg>) {
+    if name != "session" { return choices(s, cx, p, name, mut v) }
     let t: view cn.theme.Theme = cx.theme
     let star = s.tools.favorites.contains(s.menu)
     v.col("menu", ui.Box { w: .Fixed(220.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
         if s.tools.ready() && !s.tools.saving.contains(s.menu) {
             cn.theme.menu_item(mut v, t, "favorite", item(cx, if star { "sessionList.favorite.remove" } else { "sessionList.favorite.add" }, if star { .StarFilled } else { .Star }), false, .Tools { msg: .Favorite })
+        }
+        if s.under(s.menu).any({ x => s.at(x) is .Some(i) && (s.rows[i].status == .Idle || s.rows[i].status == .Interrupted) }) {
+            cn.theme.menu_item(mut v, t, "seen", item(cx, "sessionList.expand.markRead", .Check), false, .Seen)
         }
         cn.theme.menu_item(mut v, t, "rename", item(cx, "sessionList.actions.rename.title", .Pencil), false, .Rename)
         cn.theme.menu_item(mut v, t, "copy", item(cx, "sessionList.actions.copyId.title", .Copy), false, .CopyId)

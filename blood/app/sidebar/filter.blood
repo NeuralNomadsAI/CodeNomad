@@ -1,0 +1,44 @@
+/// What the search bar of the session list keeps.
+namespace cn.app.sidebar
+
+@derive(Copy, Eq, Show)
+pub enum Archive { Active, Archived, All }
+
+/// As it starts, it changes nothing: the list shows its families.
+@derive(Eq)
+pub struct Filter {
+    text: str = ""
+    archive: Archive = .Active
+    /// A checkout's folder, or every one.
+    folder: str = ""
+    mains: bool = true
+    kids: bool = false
+    favorites: bool = false
+}
+
+/// The checkout that holds `directory`: the deepest of `folders`.
+pub fn checkout(folders: [str], directory: str) -> str {
+    let best = ""
+    for f in folders { if f.len() > best.len() && cn.client.server_path.within(directory, f) { best = f.clone() } }
+    best
+}
+
+/// The sessions `f` keeps, without their families, and how many more it would with main sessions and subsessions.
+pub fn matches(rows: [Row], folders: [str], f: Filter, sort: Sort) -> (Vec<Line>, u64) {
+    let want = f.text.trim().lower()
+    let found: Vec<u64> = []
+    let hidden: u64 = 0
+    for i in 0..rows.len() {
+        let r: view Row = rows[i]
+        if r.id.starts_with("ses_cn_schedule_") { continue }
+        if f.archive != .All && r.archived != (f.archive == .Archived) { continue }
+        if f.favorites && !r.favorite { continue }
+        if !f.folder.is_empty() && checkout(folders, r.directory) != f.folder { continue }
+        if !want.is_empty() && !r.title.lower().contains(want) && !r.id.lower().contains(want) { continue }
+        if if r.parent is .Some(_) { f.kids } else { f.mains } { found.push(i) } else { hidden += 1 }
+    }
+    found.sort_by { (a: u64, b: u64) -> Ordering => before(rows[a], rows[b], rows[a].status == .Asks, rows[b].status == .Asks, sort) }
+    let out: Vec<Line> = []
+    for i in found { out.push(Line { row: i, depth: 0 }) }
+    (out, if want.is_empty() { 0 } else { hidden })
+}

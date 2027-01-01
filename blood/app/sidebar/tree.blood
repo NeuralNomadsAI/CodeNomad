@@ -14,7 +14,7 @@ pub fn Status.rank(s: Status) -> u64 {
 pub fn Status.live(s: Status) -> bool { s.rank() >= 3 }
 
 @derive(Copy, Eq, Show)
-pub enum Sort { Activity, Created, Name }
+pub enum Sort { Activity, Created, Name, Worktree }
 
 @derive(Eq)
 pub struct Row {
@@ -22,6 +22,8 @@ pub struct Row {
     title: str
     parent: Option<str> = .None
     directory: str = ""
+    /// The name of its checkout.
+    place: str = ""
     updated: u64 = 0
     created: u64 = 0
     archived: bool = false
@@ -67,18 +69,6 @@ pub fn lines(rows: [Row], open: Set<str>, selected: Option<str>, sort: Sort) -> 
     out
 }
 
-/// One level, for a filtered list: what asks first, then favorites, then the latest.
-pub fn flat(rows: [Row], keep: |Row| -> bool, sort: Sort) -> Vec<Line> {
-    let top: Vec<Node> = []
-    for i in 0..rows.len() {
-        if !rows[i].id.starts_with("ses_cn_schedule_") && keep(rows[i]) { top.push(Node { row: i, depth: 0, live: false, asks: rows[i].status == .Asks, below: .Quiet, kids: [] }) }
-    }
-    order(rows, mut top, sort)
-    let out: Vec<Line> = []
-    for n in top { flatten(rows, n, Set.new<str>(), mut out) }
-    out
-}
-
 priv fn keeps(rows: [Row], n: Node) -> bool { n.live || !rows[n.row].archived }
 
 priv fn node(rows: [Row], kids: Map<str, Vec<u64>>, selected: Option<str>, sort: Sort, i: u64, depth: u64, archived: bool) -> Option<Node> {
@@ -105,12 +95,17 @@ priv fn node(rows: [Row], kids: Map<str, Vec<u64>>, selected: Option<str>, sort:
 
 priv fn order(rows: [Row], mut nodes: Vec<Node>, sort: Sort) {
     nodes.sort_by { (a: Node, b: Node) -> Ordering =>
-        let x: view Row = rows[a.row]
-        let y: view Row = rows[b.row]
-        if sort == .Name { return x.title.trim().lower().cmp(y.title.trim().lower()).then(x.id.cmp(y.id)) }
-        let (p, q) = if sort == .Created { (x.created, y.created) } else { (x.updated, y.updated) }
-        b.asks.cmp(a.asks).then(y.favorite.cmp(x.favorite)).then(q.cmp(p)).then(y.id.cmp(x.id))
+        before(rows[a.row], rows[b.row], a.asks, b.asks, sort)
     }
+}
+
+/// The order of two sessions side by side. What asks for the user comes first, then favorites, unless names order them.
+fn before(x: Row, y: Row, x_asks: bool, y_asks: bool, sort: Sort) -> Ordering {
+    let named = x.title.trim().lower().cmp(y.title.trim().lower()).then(x.id.cmp(y.id))
+    if sort == .Name { return named }
+    if sort == .Worktree { return x.place.lower().cmp(y.place.lower()).then(named) }
+    let (p, q) = if sort == .Created { (x.created, y.created) } else { (x.updated, y.updated) }
+    y_asks.cmp(x_asks).then(y.favorite.cmp(x.favorite)).then(q.cmp(p)).then(y.id.cmp(x.id))
 }
 
 priv fn flatten(rows: [Row], n: Node, open: Set<str>, mut out: Vec<Line>) {

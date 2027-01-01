@@ -1,0 +1,66 @@
+/// The search bar of the session list and the lists it opens.
+namespace cn.app.sidebar
+
+const SORTS: [(Sort, str, str); 4] = [
+    (.Activity, "activity", "sessionList.sort.activity"), (.Created, "created", "sessionList.sort.created")
+    (.Name, "name", "sessionList.sort.name"), (.Worktree, "worktree", "sessionList.sort.worktree")
+]
+
+/// The order the user chose, in `Cx.prefs`.
+fn sort_of(cx: cn.app.Cx) -> Sort {
+    let word = cn.client.value.text(cx.prefs, "sessionSort")
+    for s in SORTS { if s.1 == word { return s.0 } }
+    .Activity
+}
+
+priv fn to(move filter: Filter) -> Msg { .Tools { msg: .Narrow { filter } } }
+
+fn search_bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let f: view Filter = s.tools.filter
+    let gap = cn.theme.SPACE_SM
+    cn.theme.search_field(mut v, t, "text", t.tr("sessionList.filter.placeholder"), f.text, if s.tools.filtered() { "${s.lines.len()}" } else { "" }, cn.theme.SearchLook {}, { move x => to(Filter { text: move x, ..f.to_owned() }) })
+    v.row("order", ui.Box { gap }) { mut v =>
+        for x in SORTS { if x.0 == s.sort { choice(t, "sort", "sessionList.sort.ariaLabel", t.tr(x.2), mut v) } }
+        if p.data.sessions.folders.len() > 1 {
+            choice(t, "folder", "sessionList.worktreeFilter.ariaLabel", if f.folder.is_empty() { t.tr("sessionList.worktreeFilter.all").to_owned() } else { cn.client.server_path.basename(f.folder) }, mut v)
+        }
+    }
+    let labels: Vec<str> = [t.tr("sessionList.archiveFilter.active").to_owned(), t.tr("sessionList.archiveFilter.archived").to_owned(), t.tr("sessionList.archiveFilter.all").to_owned()]
+    let chosen: u64 = match f.archive { .Active => 0, .Archived => 1, .All => 2 }
+    cn.theme.segmented(mut v, t, "archive", t.tr("sessionList.archiveFilter.ariaLabel"), labels, chosen, { i => to(Filter { archive: if i == 1 { Archive.Archived } else if i == 2 { Archive.All } else { Archive.Active }, ..f.to_owned() }) })
+    cn.theme.checkbox(mut v, t, "mains", t.tr("sessionList.filter.includeMainSessions"), f.mains, cn.theme.ChoiceLook {}, to(Filter { mains: !f.mains, ..f.to_owned() }))
+    cn.theme.checkbox(mut v, t, "kids", t.tr("sessionList.filter.includeSubsessions"), f.kids, cn.theme.ChoiceLook {}, to(Filter { kids: !f.kids, ..f.to_owned() }))
+    v.row("more", ui.Box { gap, align: .Center }) { mut v =>
+        // A favorite is often a subsession.
+        cn.theme.checkbox(mut v, t, "favorites", t.tr("sessionList.favorite.only"), f.favorites, cn.theme.ChoiceLook {}, to(Filter { favorites: !f.favorites, kids: !f.favorites || f.kids, ..f.to_owned() }))
+        v.spacer("gap", .Fill, .Fixed(1.0))
+        if s.tools.filtered() || s.sort != .Activity { cn.theme.button(mut v, t, "reset", t.tr("sessionList.filter.reset"), cn.theme.ButtonLook { kind: .Ghost, size: .Small }, .Tools { msg: .Reset }) }
+    }
+    if s.hidden > 0 {
+        cn.theme.button(mut v, t, "hidden", t.count("sessionList.filter.showHidden", s.hidden), cn.theme.ButtonLook { kind: .Link, size: .Small }, to(Filter { mains: true, kids: true, ..f.to_owned() }))
+    }
+}
+
+priv fn choice(t: cn.theme.Theme, key: str, name: str, value: str, mut v: ui.View<Msg>) {
+    let at = v.scope_id().child(key)
+    cn.theme.picker(mut v, t, key, t.tr(name), value, "", cn.theme.SelectLook {}, false, .Tools { msg: .Pick { what: key.clone(), at } })
+}
+
+/// The list a choice of the bar opens.
+fn choices(s: State, cx: cn.app.Cx, p: cn.app.Project, what: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let f: view Filter = s.tools.filter
+    v.scroll("list", ui.Box { w: .Fixed(220.0), h: .Hug, pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
+        if what == "sort" {
+            for x in SORTS { line(mut v, t, x.1, t.tr(x.2), x.0 == s.sort, .Tools { msg: .SortBy { sort: x.0 } }) }
+        } else {
+            line(mut v, t, "all", t.tr("sessionList.worktreeFilter.all"), f.folder.is_empty(), to(Filter { folder: "", ..f.to_owned() }))
+            for path in p.data.sessions.folders { line(mut v, t, path, cn.client.server_path.basename(path), f.folder == path, to(Filter { folder: path.clone(), ..f.to_owned() })) }
+        }
+    }
+}
+
+priv fn line(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str, label: str, checked: bool, move msg: Msg) {
+    cn.theme.menu_item(mut v, t, key, cn.theme.MenuItem { label: label.clone(), checked }, false, move msg)
+}

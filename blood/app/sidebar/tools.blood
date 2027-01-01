@@ -2,15 +2,11 @@
 /// the status area, as a single deletion is.
 namespace cn.app.sidebar
 
-@derive(Copy, Eq, Show)
-pub enum Shows { Active, Archived, All }
-
 const FAVORITE_TRIES: u64 = 4
 
 pub struct Tools {
     open: bool = false
-    shows: Shows = .Active
-    favorites_only: bool = false
+    filter: Filter = Filter {}
     selected: Vec<str> = []
     favorites: Set<str> = Set.new<str>()
     /// The server's copy they were read from and how old it is; empty until they are read.
@@ -24,8 +20,11 @@ pub struct Tools {
 
 pub enum ToolsMsg {
     Toggle
-    Show { shows: Shows }
-    FavoritesOnly
+    /// What the bar keeps, whole.
+    Narrow { filter: Filter }
+    Pick { what: str, at: ui.Id }
+    SortBy { sort: Sort }
+    Reset
     Select { id: str }
     SelectAll
     Clear
@@ -39,7 +38,7 @@ pub enum ToolsMsg {
 
 fn Tools.ready(t: Tools) -> bool { !t.source.is_empty() }
 
-fn Tools.filtered(t: Tools) -> bool { t.open && (t.shows != .Active || t.favorites_only) }
+fn Tools.filtered(t: Tools) -> bool { t.open && t.filter != Filter {} }
 
 priv fn Tools.apply(mut t: Tools, move snapshot: cn.client.session_actions.FavoritesSnapshot) {
     let cn.client.session_actions.FavoritesSnapshot { source, revision, records } = move snapshot
@@ -50,12 +49,20 @@ priv fn Tools.apply(mut t: Tools, move snapshot: cn.client.session_actions.Favor
     t.favorites = records
 }
 
-/// The rows, as the filters show them.
-fn State.shown(s: State, p: cn.app.Project) -> Vec<Line> {
-    if !s.tools.filtered() { return lines(s.rows, s.unfolded, p.session, s.sort) }
-    let shows = s.tools.shows
-    let only = s.tools.favorites_only
-    flat(s.rows, { r => (shows == .All || r.archived == (shows == .Archived)) && (!only || r.favorite) }, s.sort)
+/// The rows, as the filters show them, and how many matches are left out for being main sessions or subsessions.
+fn State.shown(s: State, p: cn.app.Project) -> (Vec<Line>, u64) {
+    if s.tools.filtered() { matches(s.rows, p.data.sessions.folders, s.tools.filter, s.sort) } else { (lines(s.rows, s.unfolded, p.session, s.sort), 0) }
+}
+
+priv fn save_sort(mut s: State, sort: Sort, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.sort == sort { return }
+    s.sort = sort
+    for x in SORTS {
+        if x.0 != sort { continue }
+        let patch = std.json.object()
+        patch.push("sessionSort", .Str(x.1.clone()))
+        fx.act(.PatchPrefs { patch: patch.finish() })
+    }
 }
 
 /// The session `id` and those above it.
@@ -105,15 +112,25 @@ fn tools(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: ToolsMsg, mut
         .Toggle => {
             s.tools.open = !s.tools.open
             s.tools.selected.clear()
+            // Over the conversation, the keyboard of a phone would cover the list.
+            if s.tools.open { fx.focus(ui.key("window").child("frame").child("body").child("left").child("sidebar").child("filters").child("text").child("text")) }
             s.arrange(p)
         }
-        .Show { shows } => {
-            s.tools.shows = shows
+        .Narrow { filter } => {
+            fx.act(.Dismiss { name: "folder" })
+            if filter.favorites && !s.tools.ready() { fx.send(.Tools { msg: .Read }) }
+            s.tools.filter = filter
             s.arrange(p)
         }
-        .FavoritesOnly => {
-            s.tools.favorites_only = !s.tools.favorites_only
-            if s.tools.favorites_only && !s.tools.ready() { fx.send(.Tools { msg: .Read }) }
+        .Pick { what, at } => fx.popup(what, .At { id: at })
+        .SortBy { sort } => {
+            fx.act(.Dismiss { name: "sort" })
+            save_sort(mut s, sort, mut fx)
+            s.arrange(p)
+        }
+        .Reset => {
+            s.tools.filter = Filter {}
+            save_sort(mut s, .Activity, mut fx)
             s.arrange(p)
         }
         .Select { id } => {
@@ -166,10 +183,7 @@ fn tools_bar(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     if !s.tools.open { return }
     v.col("filters", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-        let chosen: u64 = match s.tools.shows { .Active => 0, .Archived => 1, .All => 2 }
-        let labels: Vec<str> = [t.tr("sessionList.archiveFilter.active").to_owned(), t.tr("sessionList.archiveFilter.archived").to_owned(), t.tr("sessionList.archiveFilter.all").to_owned()]
-        cn.theme.segmented(mut v, t, "shows", t.tr("sessionList.archiveFilter.ariaLabel"), labels, chosen, { i => .Tools { msg: .Show { shows: if i == 1 { Shows.Archived } else if i == 2 { Shows.All } else { Shows.Active } } } })
-        cn.theme.checkbox(mut v, t, "favorites", t.tr("sessionList.favorite.only"), s.tools.favorites_only, cn.theme.ChoiceLook {}, .Tools { msg: .FavoritesOnly })
+        search_bar(s, cx, p, mut v)
         let all = s.listed(p)
         cn.theme.checkbox(mut v, t, "all", t.tr("sessionList.selection.selectAllLabel"), all.len() > 0 && s.tools.selected.len() == all.len(), cn.theme.ChoiceLook { mixed: s.tools.selected.len() > 0 && s.tools.selected.len() < all.len() }, .Tools { msg: .SelectAll })
         let n = s.tools.selected.len()
