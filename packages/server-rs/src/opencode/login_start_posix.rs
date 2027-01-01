@@ -234,7 +234,7 @@ fn unit_for(spec: Spec, launch: &Launch, path: Option<&str>) -> Result<String, F
     };
     let description = spec.description;
     Ok(format!(
-        "[Unit]\nDescription={description}\n{condition}\n[Service]\nType=simple\n{environment}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+        "[Unit]\nDescription={description}\n{condition}StartLimitIntervalSec=120s\nStartLimitBurst=5\n\n[Service]\nType=simple\n{environment}ExecStart={argv}\nRestart=on-abnormal\nRestartPreventExitStatus=SIGKILL\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
     ))
 }
 
@@ -264,6 +264,7 @@ fn server_artifacts_use_server_identity_and_condition_path_exists() {
     assert!(linux.contains("\"--desktop-daemon\""));
     assert!(linux.contains("\"--start-opencode-on-boot\""));
     assert!(linux.contains("Restart=on-abnormal\n"));
+    assert!(linux.contains("\nStartLimitIntervalSec=120s\nStartLimitBurst=5\n\n[Service]\n"));
 
     let macos = plist_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
     assert!(macos.contains("<string>org.codenomad.server-login</string>"));

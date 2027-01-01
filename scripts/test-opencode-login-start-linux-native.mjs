@@ -59,6 +59,8 @@ const escapeUnit = value => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"'
 const commandLine = [cli, "serve", "--service"].map(value => `"${escapeUnit(value).replaceAll("$", () => "$$")}"`).join(" ")
 const plannedUnitDigest = () => digestOf(`[Unit]
 Description=CodeNomad: start OpenCode at login
+StartLimitIntervalSec=120s
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -241,6 +243,8 @@ await withLoginStartRoutes(account, cli, async route => {
       const contents = await readFile(unit, "utf8")
       assert.match(contents, /^Restart=on-abnormal\nRestartPreventExitStatus=SIGKILL$/m)
       assert.match(contents, /^WantedBy=default.target$/m)
+      assert.match(contents, /^StartLimitIntervalSec=120s$/m)
+      assert.match(contents, /^StartLimitBurst=5$/m)
     } catch (error) {
       await cleanup.cleanup()
       throw error
