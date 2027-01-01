@@ -225,7 +225,9 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
                             // A dead login unit is revived here: two discoveries found no daemon, so
                             // starting it cannot race a live one, and the binary the unit names is the
                             // one acquisition is about to use.
-                            match revive_login_unit(&lifecycle, &environment, deadline).await {
+                            match revive_login_unit(inner, flight_id, generation, &lifecycle, &environment, deadline)
+                                .await
+                            {
                                 Some(found) => found,
                                 None => {
                                     // The revival can spend tens of seconds in systemctl and sleeps; a flight
@@ -312,15 +314,24 @@ async fn run_acquire(inner: &NativeInner, flight_id: u64, deadline: Instant) -> 
 /// it, revive a failed login unit (a systemd start-limit lock-out) and adopt the
 /// daemon systemd started — a unit this call started (`Started`) or one already
 /// active but possibly not yet registered (`Registering`). The whole revival — the
-/// systemctl calls, the settling wait and the discoveries — is bounded by `deadline`;
-/// on timeout it is `None` (a dropped `systemctl` child dies via `kill_on_drop`).
+/// systemctl calls, the settling wait and the discoveries — is bounded by `deadline`
+/// (an already-expired one skips it entirely) and abandoned (`None`) when the
+/// acquisition flight is superseded or the binary switched, as well as on timeout
+/// (a dropped `systemctl` child dies via `kill_on_drop`).
 async fn revive_login_unit(
+    inner: &NativeInner,
+    flight_id: u64,
+    generation: u64,
     lifecycle: &daemon::Lifecycle,
     environment: &[(String, String)],
     deadline: Instant,
 ) -> Option<Endpoint> {
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let still_current = || is_active_flight(inner, flight_id) && inner.generation.load(Ordering::SeqCst) == generation;
     tokio::time::timeout_at(deadline, async {
-        match super::login_start::revive_opencode_login(lifecycle, environment).await {
+        match super::login_start::revive_opencode_login(lifecycle, environment, &still_current).await {
             super::login_start::LoginUnitRevival::Idle => return None,
             // `systemctl start` returns when systemd forks the unit's daemon, before it
             // registers; give it a bounded head start so acquisition adopts it instead of

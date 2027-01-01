@@ -154,12 +154,13 @@ impl Owner {
         Ok(())
     }
 
-    /// The `Environment=` variables the installed unit pins.
-    pub async fn pinned_environment(&self) -> Vec<(String, String)> {
+    /// The `Environment=` variables the installed unit pins, or `None` when a line is
+    /// not the form `unit_for` writes (not covered).
+    pub async fn pinned_environment(&self) -> Option<Vec<(String, String)>> {
         if self.wanted.is_none() || !matches!(self.entry().await, Ok(InstalledEntry::Owned { .. })) {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        self.content().ok().flatten().map(|text| unit_pinned_environment(&text)).unwrap_or_default()
+        self.content().ok().flatten().and_then(|text| unit_pinned_environment(&text))
     }
 
     /// `reset-failed` plus `start` on an owned, linked unit in systemd's `failed`
@@ -174,6 +175,7 @@ impl Owner {
         &self,
         expected_binary: &std::path::Path,
         claim: &std::sync::atomic::AtomicBool,
+        still_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<LoginUnitRevival, Failure> {
         if self.wanted.is_none() || !matches!(self.entry().await?, InstalledEntry::Owned { .. }) {
             return Ok(LoginUnitRevival::Idle);
@@ -192,6 +194,12 @@ impl Owner {
         let settle_by = std::time::Instant::now() + REVIVE_SETTLE;
         let mut state = self.active_state().await;
         loop {
+            // A superseded acquisition (its flight is gone or the binary changed) is
+            // abandoned here: before reset-failed/start, before spending the claim,
+            // and without waiting out the settle window.
+            if !still_current() {
+                return Ok(LoginUnitRevival::Idle);
+            }
             match revive_action(state.as_deref(), claim.load(std::sync::atomic::Ordering::SeqCst)) {
                 ReviveAction::Start => {
                     if claim.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -237,7 +245,7 @@ impl super::LoginOwner for Owner {
         self.reset_failed().await
     }
 
-    async fn pinned_environment(&self) -> Vec<(String, String)> {
+    async fn pinned_environment(&self) -> Option<Vec<(String, String)>> {
         self.pinned_environment().await
     }
 
@@ -245,8 +253,9 @@ impl super::LoginOwner for Owner {
         &self,
         expected_binary: &std::path::Path,
         claim: &std::sync::atomic::AtomicBool,
+        still_current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<LoginUnitRevival, Failure> {
-        self.revive_failed(expected_binary, claim).await
+        self.revive_failed(expected_binary, claim, still_current).await
     }
 }
 
@@ -378,17 +387,44 @@ fn unit_exec_start(text: &str) -> Option<PathBuf> {
 }
 
 /// The variables the unit's `Environment=` lines pin, unescaped the way `unit_for`
-/// wrote them (`\\`, `\"`, `%%`; names are never escaped).
-fn unit_pinned_environment(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .filter_map(|line| {
-            let value = line.strip_prefix("Environment=\"")?.strip_suffix('"')?;
-            let (name, value) = value.split_once('=')?;
-            let unescape =
-                |s: &str| s.replace("\\\\", "\u{0}").replace("\\\"", "\"").replace("%%", "%").replace('\u{0}', "\\");
-            Some((name.to_owned(), unescape(value)))
-        })
-        .collect()
+/// wrote them (`\\`, `\"`, `%%`; names are never escaped), or `None` when any
+/// `Environment=`/`EnvironmentFile=` line is not the exact form `unit_for` writes.
+fn unit_pinned_environment(text: &str) -> Option<Vec<(String, String)>> {
+    let unescape = |s: &str| s.replace("\\\\", "\u{0}").replace("\\\"", "\"").replace("%%", "%").replace('\u{0}', "\\");
+    let mut pinned = Vec::new();
+    for line in text.lines() {
+        if !line.starts_with("Environment=") && !line.starts_with("EnvironmentFile=") {
+            continue;
+        }
+        // Exactly one quoted assignment, the only form the writer emits: an
+        // `Environment="NAME=value"` line with the closing quote at line end, a
+        // non-empty name and a value the writer could have written — unquoted,
+        // multi-assignment and `EnvironmentFile=` lines never match.
+        let assignment = line.strip_prefix("Environment=\"")?.strip_suffix('"')?;
+        let (name, value) = assignment.split_once('=')?;
+        if name.is_empty() || !writer_escaped_value(value) {
+            return None;
+        }
+        pinned.push((name.to_owned(), unescape(value)));
+    }
+    Some(pinned)
+}
+
+/// `true` when `value` is a form the `Environment=` writer emits between the quotes:
+/// a `\` only as `\\` or `\"`, never a raw `"` (every quote is escaped).
+fn writer_escaped_value(value: &str) -> bool {
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return false,
+            '\\' => match chars.next() {
+                Some('\\') | Some('"') => {}
+                _ => return false,
+            },
+            _ => {}
+        }
+    }
+    true
 }
 
 #[test]
@@ -587,7 +623,7 @@ async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone(
 
     // Absent entry: nothing to reset or revive.
     assert_eq!(
-        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim, &|| true).await,
         Ok(LoginUnitRevival::Idle)
     );
     assert_eq!(owner.reset_failed().await, Ok(()));
@@ -597,7 +633,7 @@ async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone(
     std::fs::write(&unit_file, "[Unit]\nDescription=User custom service\n\n[Service]\nExecStart=/opt/custom\n")
         .unwrap();
     assert_eq!(
-        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim, &|| true).await,
         Ok(LoginUnitRevival::Idle)
     );
     assert_eq!(owner.reset_failed().await, Ok(()));
@@ -606,7 +642,7 @@ async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone(
     // Owned unit file without the wants link: entry() reports Absent, systemd is never queried.
     owner.write_artifact(&launch).unwrap();
     assert_eq!(
-        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        owner.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim, &|| true).await,
         Ok(LoginUnitRevival::Idle)
     );
     assert_eq!(owner.reset_failed().await, Ok(()));
@@ -615,7 +651,7 @@ async fn revive_and_reset_leave_absent_foreign_unlinked_and_plist_entries_alone(
     let plist = Owner { spec: super::SERVER_SPEC, file: root.join("server.plist"), wanted: None };
     plist.install(&launch).await.unwrap();
     assert_eq!(
-        plist.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim).await,
+        plist.revive_failed(std::path::Path::new("/fixture/codenomad-rs"), &claim, &|| true).await,
         Ok(LoginUnitRevival::Idle)
     );
     assert_eq!(plist.reset_failed().await, Ok(()));
@@ -639,9 +675,29 @@ fn unit_environment_lines_round_trip() {
         Spec { env: &[("CLI_CONFIG", "/home/josé user/a & <b> 100% $x \"y\"/config.yaml")], ..super::SERVER_SPEC };
     let launch = super::server_launch_for("/opt/codenomad-rs");
     let unit = unit_for(spec, &launch, Some("/usr/bin")).unwrap();
-    let mut pinned = unit_pinned_environment(&unit);
-    assert_eq!(pinned.remove(0), ("PATH".to_owned(), "/usr/bin".to_owned()));
-    assert_eq!(pinned, vec![("CLI_CONFIG".to_owned(), "/home/josé user/a & <b> 100% $x \"y\"/config.yaml".to_owned())]);
+    assert_eq!(
+        unit_pinned_environment(&unit),
+        Some(vec![
+            ("PATH".to_owned(), "/usr/bin".to_owned()),
+            ("CLI_CONFIG".to_owned(), "/home/josé user/a & <b> 100% $x \"y\"/config.yaml".to_owned()),
+        ])
+    );
+}
+
+#[test]
+fn unit_environment_lines_reject_forms_the_unit_writer_never_emits() {
+    let launch = super::server_launch_for("/opt/codenomad-rs");
+    let unit = unit_for(super::SERVER_SPEC, &launch, Some("/usr/bin")).unwrap();
+    let quoted = "Environment=\"PATH=/usr/bin\"";
+    // An unquoted assignment: a hand-edited pin the guard does not see.
+    let unquoted = unit.replacen(quoted, "Environment=PATH=/usr/bin", 1);
+    assert_eq!(unit_pinned_environment(&unquoted), None);
+    // Multiple assignments on one line.
+    let multi = unit.replacen(quoted, "Environment=\"A=1\" \"B=2\"", 1);
+    assert_eq!(unit_pinned_environment(&multi), None);
+    // An `EnvironmentFile=` the guard does not read.
+    let file = unit.replacen(quoted, "EnvironmentFile=/etc/opencode/env", 1);
+    assert_eq!(unit_pinned_environment(&file), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -659,7 +715,7 @@ async fn revive_refuses_a_unit_whose_execstart_runs_another_binary() {
     // The unit runs another executable: revive refuses before querying systemd,
     // and the once-per-process claim is not spent.
     assert_eq!(
-        owner.revive_failed(std::path::Path::new("/elsewhere/opencode"), &claim).await,
+        owner.revive_failed(std::path::Path::new("/elsewhere/opencode"), &claim, &|| true).await,
         Ok(LoginUnitRevival::Idle)
     );
     assert!(!claim.load(std::sync::atomic::Ordering::SeqCst));
