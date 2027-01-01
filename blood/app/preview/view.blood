@@ -1,0 +1,110 @@
+/// The toolbar, the device sizes, and the place the native view covers.
+namespace cn.app.preview
+
+priv fn glyph(p: Preset) -> cn.theme.Icon {
+    match p {
+        .Responsive => .Maximize2
+        .Desktop => .Monitor
+        .Tablet => .Tablet
+        .Mobile => .Smartphone
+        .TabletLandscape | .MobileLandscape => .RotateCw
+    }
+}
+
+priv fn draw_screen(s: State, cx: cn.app.Cx, session: str, floating: bool, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let c = t.c
+    let at = s.page_at(session)
+    let native = s.engines.find_index { k => k == "page:$session" } is .Some(_)
+    let ground = v.style(ui.Style { bg: .Some(c.surface_canvas) })
+    v.col("screen", ui.Box { h: .Fill, style: ground }) { mut v =>
+        let bar = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS) })
+        v.row("toolbar", ui.Box { style: bar, gap: cn.theme.SPACE_XS, align: .Center }) { mut v =>
+            if !floating && s.sidecar is .Some(car) {
+                nav(mut v, t, car.history.can_back(), car.history.can_forward(), false)
+                cn.theme.label(mut v, "base", car.locked_label(), .Label, c.text_muted)
+                address(mut v, t, t.tr("sidecars.path").to_owned(), "/", car.draft ?? car.path_of(car.url))
+                cn.theme.icon_button(mut v, t, "external", t.tr("remoteAccess.address.open").to_owned(), .ExternalLink, cn.theme.IconButtonLook {}, .External)
+            } else if at is .Some(i) {
+                let p: view Page = s.pages[i]
+                nav(mut v, t, p.can_back(native), p.can_forward(native), p.loading)
+                address(mut v, t, t.tr("sessionPreview.open.label").to_owned(), t.tr("sessionPreview.open.placeholder").to_owned(), p.address())
+                cn.theme.icon_button(mut v, t, "devices", t.tr("browserFrame.viewport").to_owned(), glyph(p.viewport), cn.theme.IconButtonLook { open: .Some(s.strip) }, .Strip)
+                if !floating {
+                    let unusable = !p.can_load() || p.loading || !p.error.is_empty()
+                    cn.theme.icon_button(mut v, t, "comment", t.tr("sessionPreview.comment.mode").to_owned(), .MessageCircleQuestion, cn.theme.IconButtonLook { on: .Some(s.commenting), disabled: unusable }, .Commenting)
+                    cn.theme.icon_button(mut v, t, "detach", t.tr("sessionPreview.detach").to_owned(), .DetachWindow, cn.theme.IconButtonLook {}, .Detach)
+                } else {
+                    cn.theme.icon_button(mut v, t, "redock", t.tr("sessionPreview.redock").to_owned(), .DockBack, cn.theme.IconButtonLook {}, .Redock)
+                }
+                cn.theme.icon_button(mut v, t, "external", t.tr("remoteAccess.address.open").to_owned(), .ExternalLink, cn.theme.IconButtonLook { disabled: p.restricted }, .External)
+            }
+            cn.theme.close_button(mut v, t, "close", t.tr("sessionPreview.close").to_owned(), .Close)
+        }
+        cn.theme.divider(mut v, t, "line")
+        if s.strip && at is .Some(i) {
+            let current = s.pages[i].viewport
+            v.col("sizes", ui.Box { pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS) }) { mut v =>
+                for line in 0..2 {
+                    v.row_ix(line, ui.Box { gap: cn.theme.SPACE_XS, justify: .Center }) { mut v =>
+                        for k in line * 3..line * 3 + 3 {
+                            let preset = PRESETS[k]
+                            let look = cn.theme.ButtonLook { kind: .Ghost, size: .Small, icon: .Some(glyph(preset)), on: .Some(preset == current) }
+                            cn.theme.button(mut v, t, preset.label(), t.tr(preset.label()).to_owned(), look, .Pick { preset })
+                        }
+                    }
+                }
+            }
+        }
+        // The native view is placed over this box; what it says shows while there is none.
+        v.col("viewport", ui.Box { h: .Fill, justify: .Center, gap: cn.theme.SPACE_SM }) { mut v =>
+            if !floating && s.sidecar is .Some(car) {
+                card(mut v, t, car.car.name.clone(), car.url.clone())
+            } else if at is .Some(i) {
+                let p: view Page = s.pages[i]
+                if !p.error.is_empty() {
+                    cn.theme.note(mut v, t, "error", t.tr(p.error).to_owned(), .Danger, .Box, { mut _v => })
+                } else if p.loading {
+                    cn.theme.loading(mut v, t, "loading", t.tr("rune.loading").to_owned())
+                } else if !p.can_load() {
+                    card(mut v, t, t.tr("sessionPreview.title").to_owned(), t.tr("rune.connect_error").to_owned())
+                } else {
+                    card(mut v, t, p.target.clone(), "")
+                }
+            }
+        }
+    }
+}
+
+priv fn nav(mut v: ui.View<Msg>, t: cn.theme.Theme, back: bool, forward: bool, loading: bool) {
+    let rtl = t.rtl()
+    cn.theme.icon_button(mut v, t, "back", t.tr("sidecars.back").to_owned(), .ArrowLeft, cn.theme.IconButtonLook { disabled: !back, mirror: rtl }, .Back)
+    cn.theme.icon_button(mut v, t, "forward", t.tr("sessionPreview.forward").to_owned(), .ArrowRight, cn.theme.IconButtonLook { disabled: !forward, mirror: rtl }, .Forward)
+    cn.theme.icon_button(mut v, t, "reload", t.tr("sidecars.refresh").to_owned(), .RefreshCw, cn.theme.IconButtonLook { disabled: loading }, .Reload)
+}
+
+priv fn address(mut v: ui.View<Msg>, t: cn.theme.Theme, name: str, hint: str, value: str) {
+    cn.theme.text_field(mut v, t, "address", name, hint, value, cn.theme.FieldLook {}) { move s => .Edit { text: s } }
+    v.on_key(.Enter, ui.Mods {}, .Submit)
+}
+
+priv fn card(mut v: ui.View<Msg>, t: cn.theme.Theme, title: str, detail: str) {
+    cn.theme.empty_state(mut v, t, "card", title, detail)
+}
+
+/// The content of the comment dialog.
+priv fn draw_note(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = cx.theme
+    let .Some(e) = s.picked else { return }
+    v.col("note", ui.Box { w: .Fixed(420.0), gap: cn.theme.SPACE_SM, pad: ui.Insets.all(cn.theme.SPACE_LG) }) { mut v =>
+        cn.theme.label(mut v, "title", t.tr("sessionPreview.comment.title").to_owned(), .Heading, t.c.text_primary)
+        cn.theme.cut_label(mut v, "element", e.summary(), .Label, t.c.text_primary)
+        if !e.selector.is_empty() { cn.theme.cut_label(mut v, "selector", e.selector.clone(), .MonoSmall, t.c.text_muted) }
+        cn.theme.text_field(mut v, t, "input", t.tr("sessionPreview.comment.label").to_owned(), t.tr("sessionPreview.comment.prompt").to_owned(), s.note.clone(), cn.theme.FieldLook {}) { move x => .Note { text: x } }
+        v.on_key(.Enter, ui.Mods {}, .AddNote)
+        v.row("actions", ui.Box { gap: cn.theme.SPACE_SM, justify: .End }) { mut v =>
+            cn.theme.button(mut v, t, "cancel", t.tr("sessionPreview.comment.cancel").to_owned(), cn.theme.ButtonLook {}, .CancelNote)
+            cn.theme.button(mut v, t, "add", t.tr("sessionPreview.comment.add").to_owned(), cn.theme.ButtonLook { kind: .Primary, disabled: s.note.trim().is_empty() }, .AddNote)
+        }
+    }
+}

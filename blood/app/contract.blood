@@ -3,7 +3,7 @@ namespace cn.app
 
 /// The areas of the application. Each has its own folder and namespace, `cn.app.chat` for `.Chat`.
 @derive(Copy, Eq, Show)
-pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct }
+pub enum Area { Shell, State, Link, Sidebar, Launcher, Settings, Chat, Composer, Timeline, Files, Git, Missions, Preview, Agent, Status, Notifications, Direct, Panels }
 
 @derive(Eq, Show)
 pub enum Link { Offline, Connecting, Online, Failed { why: str } }
@@ -121,6 +121,8 @@ pub enum Event {
     Server { topic: str, workspace: str, data: std.json.Value }
     /// Events were lost: read again what they would have told.
     Gap
+    /// Text to append to the prompt.
+    Prefill { text: str }
 }
 
 /// The headings of the command palette.
@@ -193,6 +195,8 @@ pub enum Act {
     Leave { key: str }
     /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
     PatchAppearance { patch: std.json.Value }
+    /// Appends to the tab's prompt: its areas get `Event.Prefill`.
+    Prefill { text: str }
     // From the areas of the shell only.
     /// A notification of the system; a click on it comes back with `id`.
     Toast { id: u64, title: str, body: str }

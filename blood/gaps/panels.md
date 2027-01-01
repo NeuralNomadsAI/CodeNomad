@@ -1,6 +1,6 @@
 # Gaps: panels
 
-- No area of the application shows a panel yet: it has to open the installed ones, run `take_calls`, `poll` and `render`, and hold the pictures of `Painter`.
+- `app/panels` runs the installed and bundled panels. Missing there: catalogue, ZIP import and permission review; pictures (`images.read`) and viewport frames; the worktree confirmation; `links.open` of a file or SideCar; floating panels; `.Server` change signals.
 - `ui.field` is one line whatever its `rows`: the theme has no text area yet.
 - `ui.virtualList` draws its first 1,000 rows and ignores `onVisibleRows` and `scrollToIndex`: the visible range has to come back from the scene.
 - `ui.rich` draws its runs in one style; `cn.richtext` could do better.

@@ -1,0 +1,84 @@
+/// The one door to the native view: what the window loop must show, and where. The view is drawn over
+/// the window, so it is hidden whenever anything of the application is drawn above its place.
+namespace cn.app.preview
+
+pub enum Command {
+    Navigate { url: str }
+    Back
+    Forward
+    Reload
+    Screenshot { request: str }
+}
+
+pub struct Wish {
+    /// Names the page; another key is another view.
+    pub key: str
+    pub tab: u64
+    pub kind: cn.webview.ViewKind
+    pub url: str
+    pub restricted: bool
+    /// The place of the page in the window, in points.
+    pub at: ui.Rect
+    /// Below 1 when a device size does not fit.
+    pub zoom: f32
+    pub mobile: Option<(u32, u32)>
+    /// The path a SideCar stays under; the connection's session goes with it.
+    pub scope: Option<str> = .None
+    /// The page's script reports the element clicked.
+    pub comment: bool
+    pub visible: bool
+}
+
+/// The window of a tab's floating preview.
+pub fn float_window(tab: u64) -> u64 { 4_294_967_296 + tab }
+
+/// Where the page is drawn, in the conversation's place or in its own window.
+pub fn viewport_id(floating: bool) -> ui.Id {
+    if floating { return ui.key("float").child("screen").child("viewport") }
+    cn.app.centre_id().child("chat").child("preview").child("screen").child("viewport")
+}
+
+/// What window `win` shows. A tab keeps its view alive, hidden, under a popup.
+pub fn wish(a: cn.app.App, win: u64, scene: ui.Scene<cn.app.Msg>) -> Option<Wish> {
+    let floating = a.win_at(win) is .None
+    // A window just closed is drawn once more.
+    if floating && win < float_window(0) { return .None }
+    let tab = if a.win_at(win) is .Some(w) { a.wins[w].tab } else { win - float_window(0) }
+    let i = a.tab_at(tab)?
+    let s: view State = a.tabs[i].preview
+    let room = scene.rect_of(viewport_id(floating))
+    // A popup of the window would be drawn under the view.
+    let covered = a.win_at(win) is .Some(w) && !a.wins[w].popups.is_empty()
+    let session = a.tabs[i].project.session ?? ""
+    s.wish(tab, session, floating, room, covered)
+}
+
+pub fn State.wish(s: State, tab: u64, session: str, floating: bool, room: Option<ui.Rect>, covered: bool) -> Option<Wish> {
+    let room = room?
+    if !floating && s.sidecar is .Some(car) {
+        return .Some(Wish {
+            key: "sidecar:${car.car.id}", tab, kind: .SideCar, url: car.url.clone(), restricted: false, at: room, zoom: 1.0,
+            mobile: .None, scope: car.scope(), comment: false, visible: !covered,
+        })
+    }
+    let shown: str = if floating { s.floating.clone() ?? "" } else { session.clone() }
+    let i = s.page_at(shown)?
+    let p: view Page = s.pages[i]
+    if !p.open || (!floating && !p.shown) || !p.can_load() { return .None }
+    let (at, zoom) = p.viewport.fit(room)?
+    .Some(Wish {
+        key: "page:$shown", tab, kind: .WebPreview, url: p.resolved.clone(), restricted: p.restricted, at, zoom,
+        mobile: p.viewport.mobile(), comment: s.commenting && !floating, visible: !covered && p.error.is_empty() && !p.loading,
+    })
+}
+
+/// The floating preview's window.
+pub fn floating_window(a: cn.app.App, win: u64, mut v: ui.View<cn.app.Msg>) {
+    if win < float_window(0) { return }
+    let tab = win - float_window(0)
+    let .Some(i) = a.tab_at(tab) else { return }
+    let cx: view cn.app.Cx = a.cx
+    v.scope("float", { (move m: Msg) -> cn.app.Msg => .In { tab, msg: .Preview { msg: m } } }) { mut v =>
+        draw_screen(a.tabs[i].preview, cx, a.tabs[i].preview.floating ?? "", true, mut v)
+    }
+}

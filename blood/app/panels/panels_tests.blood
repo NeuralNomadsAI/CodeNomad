@@ -1,0 +1,49 @@
+namespace cn.app.panels.tests
+
+priv fn package(id: str, permissions: Vec<str>) -> cn.client.panel_scripts.Package {
+    cn.client.panel_scripts.Package { id: id.clone(), name: id.clone(), version: "1", permissions: permissions.clone(), digest: "d", enabled: true }
+}
+
+priv fn send(mut r: cn.app.testing.Rig, move msg: cn.app.panels.Msg) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Panels { msg: move msg })
+}
+
+priv fn turn(mut r: cn.app.testing.Rig, mut scripts: cn.app.panels.Scripts) needs { cn.panels.QuickJs } {
+    let msgs = scripts.turn(mut r.app, 0)
+    for m in move msgs { r.send(move m) }
+}
+
+const SCRIPT: str = r#"
+    const codenomad = require("@codenomad");
+    let said = "idle";
+    module.exports = {
+        render() {
+            return <col>
+                <button label="Copy" onPress={async () => { said = await codenomad.clipboard.writeText("hello"); }} />
+                <text>{said}</text>
+            </col>;
+        },
+    };
+"#
+
+test "a script draws, its call is run by the window and answered back" {
+    provide { cn.panels.QuickJs } {
+        let r = cn.app.testing.Rig.new(1200.0, 800.0)
+        let scripts = cn.app.panels.Scripts.new()
+        send(mut r, .Listed { packages: .Some([package("p", ["panel.clipboard"])]) })
+        send(mut r, .Sources { id: "p", digest: "d", modules: .Some([("init.tsx", SCRIPT)]) })
+        turn(mut r, mut scripts)
+        let e: view cn.app.panels.Extension = r.tab().panels.extensions[0]
+        assert e.drawn && !e.failed && e.tree.len() == 1
+        send(mut r, .Listed { packages: .Some([]) })
+        turn(mut r, mut scripts)
+        scripts.close()
+    }
+}
+
+test "links and the clipboard are checked before the window acts" {
+    assert cn.app.panels.web_address(" https://example.org/a ") == .Some("https://example.org/a")
+    for bad in ["file:///c", "https://u:p@example.org/", "javascript:alert(1)", ""] { assert cn.app.panels.web_address(bad) is .None }
+    assert cn.app.panels.method_name(.WorktreesList) == "worktrees.list"
+}

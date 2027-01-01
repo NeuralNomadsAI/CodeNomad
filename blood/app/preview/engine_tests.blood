@@ -1,0 +1,47 @@
+namespace cn.app.preview.tests
+
+priv fn folders() -> cn.app.preview.Folders {
+    cn.app.preview.Folders { profile: "dev", config_identity: "/c", default_identity: "/c", local_data: "/data", os: .Linux }
+}
+
+/// A frame of the window, then what the views reported, as the loop does.
+priv fn turn(mut r: cn.app.testing.Rig, mut views: cn.app.preview.Views, now: u64) needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
+    let msgs = views.turn(mut r.app, r.app.wins[0].id, 7, 1.0, r.scene, now)
+    for m in move msgs { r.send(move m) }
+}
+
+priv fn said(log: Vec<str>, start: str) -> bool { log.find_index { l => l.starts_with(start) } is .Some(_) }
+
+test "a view follows its page: placed, hidden under a popup, navigated, read for comments, closed" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    r.tell(tab, .Preview { msg: .Toggle })
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, http.Client.Stub(http.ClientStubConfig.empty()), cn.client.Api.Live, cn.webview.Native.Fake } {
+        provide { cn.webview.WebView.Live } {
+            let views = cn.app.preview.Views.new(folders())
+            turn(mut r, mut views, 0)
+            turn(mut r, mut views, 1)
+            let log = cn.webview.FakeEngine.log()
+            assert said(log, "open 0 0 ") && said(log, "navigate http://localhost:3000") && said(log, "bounds ") && said(log, "visible 1 1")
+
+            r.tell(tab, .Preview { msg: .Open { url: "http://localhost:4000" } })
+            turn(mut r, mut views, 2)
+            assert said(cn.webview.FakeEngine.log(), "navigate http://localhost:4000/")
+
+            cn.webview.FakeEngine.answer("Page.getFrameTree", .Some("{\"frameTree\":{\"frame\":{\"id\":\"f\"}}}"))
+            cn.webview.FakeEngine.answer("Page.createIsolatedWorld", .Some("{\"executionContextId\":3}"))
+            cn.webview.FakeEngine.answer("Runtime.evaluate", .Some("{\"result\":{\"value\":\"{\\\"url\\\":\\\"http://localhost:4000/\\\",\\\"pagePath\\\":\\\"/\\\",\\\"tagName\\\":\\\"button\\\"}\"}}"))
+            r.tell(tab, .Preview { msg: .Commenting })
+            for step in 0..6 { turn(mut r, mut views, 200 + step * 200) }
+            assert r.app.wins[0].popups.len() == 1
+            assert said(cn.webview.FakeEngine.log(), "visible 0 ")
+
+            r.key(.Escape, ui.Mods {})
+            r.tell(tab, .Preview { msg: .Close })
+            turn(mut r, mut views, 5000)
+            assert said(cn.webview.FakeEngine.log(), "close 1")
+            assert r.tab().preview.engines.is_empty()
+        }
+    }
+}

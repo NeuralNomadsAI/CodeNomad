@@ -2,7 +2,7 @@
 namespace cn.app
 
 /// The right panel's tabs, in their first order.
-const PANELS: [Area; 4] = [.Status, .Files, .Git, .Missions]
+const PANELS: [Area; 5] = [.Status, .Files, .Git, .Missions, .Panels]
 
 /// The column of the conversation: `chat`, `dock` and `prompt` are in it, and the timeline's `rail` beside it.
 pub fn centre_id() -> ui.Id { talk_id().child("centre") }
@@ -13,7 +13,8 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
         v.col("direct-window", ui.Box.fill()) { mut v => draw_area(a, 0, .Direct, mut v) }
         return
     }
-    let .Some(w) = a.win_at(win) else { return }
+    // Any other window is a floating preview.
+    let .Some(w) = a.win_at(win) else { return cn.app.preview.floating_window(a, win, mut v) }
     let w: view Win = a.wins[w]
     let c = a.cx.theme.c
     let docked = if w.tab == 0 { [Option<f32>.None, .None] } else { w.panels.docked(v.width()) }
@@ -41,7 +42,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
                                 if a.tab_at(w.tab) is .Some(i) && w.panels.is_shown(.Right) && a.tabs[i].git.reader.target is .Some(_) {
                                     v.col("reader", ui.Box.fill()) { mut v => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab: w.tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.reader_view(a.tabs[i].git, a.cx, mut v) } }
                                 } else {
-                                    v.col("chat", ui.Box.fill()) { mut v => draw_area(a, w.tab, .Chat, mut v) }
+                                    v.col("chat", ui.Box.fill()) { mut v => draw_area(a, w.tab, a.conversation_area(w.tab), mut v) }
                                 }
                                 v.col("dock", ui.Box {}) { mut v => draw_area(a, w.tab, .Agent, mut v) }
                                 v.col("prompt", ui.Box {}) { mut v => draw_area(a, w.tab, .Composer, mut v) }
@@ -76,6 +77,20 @@ priv fn rail(a: App, w: Win, room: bool, mut v: ui.View<Msg>) {
     v.col("rail", ui.Box { w: if room { .Hug } else { .Fixed(0.0) }, h: .Fill, style: clip }) { mut v => draw_area(a, w.tab, .Timeline, mut v) }
 }
 
+/// The preview takes the conversation's place.
+priv fn App.conversation_area(a: App, tab: u64) -> Area {
+    if a.tab_at(tab) is .Some(i) && a.tabs[i].preview.covers(a.tabs[i].project.session) { .Preview } else { .Chat }
+}
+
+fn preview_button(a: App, w: Win, mut v: ui.View<Msg>) {
+    let .Some(i) = a.tab_at(w.tab) else { return }
+    if a.tabs[i].project.session is .None { return }
+    let t: view cn.theme.Theme = a.cx.theme
+    let on = a.conversation_area(w.tab) == .Preview
+    let name: str = t.tr(if on { "sessionPreview.chat.button" } else { "sessionPreview.open.button" }).to_owned()
+    cn.theme.icon_button(mut v, t, "preview", name, .Globe, cn.theme.IconButtonLook { on: .Some(on) }, .In { tab: w.tab, msg: .Preview { msg: .Toggle } })
+}
+
 /// A panel the window has no room for, over the conversation.
 priv fn over(a: App, w: Win, side: Side, mut v: ui.View<Msg>) {
     let st = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, right: 0.0, top: bar_h(a.cx.theme) + 1.0, bottom: 0.0 } })
@@ -106,6 +121,7 @@ priv fn panel_name(area: Area) -> str {
         .Files => "instanceShell.rightPanel.tabs.files"
         .Git => "instanceShell.rightPanel.tabs.gitChanges"
         .Missions => "instanceShell.rightPanel.tabs.missions"
+        .Panels => "panelExtensions.title"
         _ => "instanceShell.rightPanel.tabs.status"
     }
 }

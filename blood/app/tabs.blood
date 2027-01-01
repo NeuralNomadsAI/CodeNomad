@@ -114,6 +114,7 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
         let add = a.cx.with_keys(t.tr("instanceTabs.new.title").to_owned(), "new-instance")
         cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
         v.spacer("gap", .Fill, .Fixed(1.0))
+        preview_button(a, w, mut v)
         // The header of a conversation shows it.
         if w.tab == 0 { draw_area(a, 0, .Link, mut v) }
         if wide < MENU_W {

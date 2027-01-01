@@ -21,6 +21,7 @@ pub struct Tab {
     pub git: cn.app.git.State = cn.app.git.State {}
     pub missions: cn.app.missions.State = cn.app.missions.State {}
     pub preview: cn.app.preview.State = cn.app.preview.State {}
+    pub panels: cn.app.panels.State = cn.app.panels.State {}
     pub agent: cn.app.agent.State = cn.app.agent.State {}
     pub status: cn.app.status.State = cn.app.status.State {}
 }
@@ -40,6 +41,7 @@ pub enum AreaMsg {
     Git { msg: cn.app.git.Msg }
     Missions { msg: cn.app.missions.Msg }
     Preview { msg: cn.app.preview.Msg }
+    Panels { msg: cn.app.panels.Msg }
     Agent { msg: cn.app.agent.Msg }
     Direct { msg: cn.app.direct.Msg }
 }
@@ -59,6 +61,7 @@ pub enum AreaJob {
     Git { job: cn.app.git.Job }
     Missions { job: cn.app.missions.Job }
     Preview { job: cn.app.preview.Job }
+    Panels { job: cn.app.panels.Job }
     Agent { job: cn.app.agent.Job }
     Direct { job: cn.app.direct.Job }
 }
@@ -88,6 +91,7 @@ pub fn AreaMsg.area(m: AreaMsg) -> Area {
         .Git { .. } => .Git
         .Missions { .. } => .Missions
         .Preview { .. } => .Preview
+        .Panels { .. } => .Panels
         .Agent { .. } => .Agent
         .Direct { .. } => .Direct
     }
@@ -111,6 +115,7 @@ pub fn AreaJob.area(j: AreaJob) -> Area {
         .Agent { .. } => .Agent
         .Direct { .. } => .Direct
         .State { .. } => .State
+        .Panels { .. } => .Panels
     }
 }
 
@@ -130,6 +135,7 @@ pub fn Area.ready(a: Area) -> bool {
         .Git => cn.app.git.READY
         .Missions => cn.app.missions.READY
         .Preview => cn.app.preview.READY
+        .Panels => cn.app.panels.READY
         .Agent => cn.app.agent.READY
         .Direct => cn.app.direct.READY
     }
@@ -167,6 +173,7 @@ pub fn update_tab(mut t: Tab, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>)
         .Git { msg } => { let f = Fx.new<cn.app.git.Msg, cn.app.git.Job>(); cn.app.git.update(mut t.git, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Git { msg: m } }, { move j => .Git { job: j } }) }
         .Missions { msg } => { let f = Fx.new<cn.app.missions.Msg, cn.app.missions.Job>(); cn.app.missions.update(mut t.missions, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Missions { msg: m } }, { move j => .Missions { job: j } }) }
         .Preview { msg } => { let f = Fx.new<cn.app.preview.Msg, cn.app.preview.Job>(); cn.app.preview.update(mut t.preview, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Preview { msg: m } }, { move j => .Preview { job: j } }) }
+        .Panels { msg } => { let f = Fx.new<cn.app.panels.Msg, cn.app.panels.Job>(); cn.app.panels.update(mut t.panels, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Panels { msg: m } }, { move j => .Panels { job: j } }) }
         .Agent { msg } => { let f = Fx.new<cn.app.agent.Msg, cn.app.agent.Job>(); cn.app.agent.update(mut t.agent, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Agent { msg: m } }, { move j => .Agent { job: j } }) }
         .Status { msg } => { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.update(mut t.status, cx, t.project, move msg, mut f); out.take(move f, tab, t.project.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
         _ => ()
@@ -193,6 +200,7 @@ pub fn tell_tab(mut t: Tab, cx: Cx, e: Event, mut out: Fx<Msg, Work>) {
     { let f = Fx.new<cn.app.git.Msg, cn.app.git.Job>(); cn.app.git.event(mut t.git, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Git { msg: m } }, { move j => .Git { job: j } }) }
     { let f = Fx.new<cn.app.missions.Msg, cn.app.missions.Job>(); cn.app.missions.event(mut t.missions, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Missions { msg: m } }, { move j => .Missions { job: j } }) }
     { let f = Fx.new<cn.app.preview.Msg, cn.app.preview.Job>(); cn.app.preview.event(mut t.preview, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Preview { msg: m } }, { move j => .Preview { job: j } }) }
+    { let f = Fx.new<cn.app.panels.Msg, cn.app.panels.Job>(); cn.app.panels.event(mut t.panels, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Panels { msg: m } }, { move j => .Panels { job: j } }) }
     { let f = Fx.new<cn.app.agent.Msg, cn.app.agent.Job>(); cn.app.agent.event(mut t.agent, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Agent { msg: m } }, { move j => .Agent { job: j } }) }
     { let f = Fx.new<cn.app.status.Msg, cn.app.status.Job>(); cn.app.status.event(mut t.status, cx, t.project, e, mut f); out.take(move f, tab, t.project.backend, { move m => .Status { msg: m } }, { move j => .Status { job: j } }) }
 }
@@ -253,6 +261,7 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
                 .Git => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.draw(t.git, cx, t.project, mut v) }
                 .Missions => v.scope("missions", { (move m: cn.app.missions.Msg) -> Msg => .In { tab, msg: .Missions { msg: m } } }) { mut v => cn.app.missions.draw(t.missions, cx, t.project, mut v) }
                 .Preview => v.scope("preview", { (move m: cn.app.preview.Msg) -> Msg => .In { tab, msg: .Preview { msg: m } } }) { mut v => cn.app.preview.draw(t.preview, cx, t.project, mut v) }
+                .Panels => v.scope("panels", { (move m: cn.app.panels.Msg) -> Msg => .In { tab, msg: .Panels { msg: m } } }) { mut v => cn.app.panels.draw(t.panels, cx, t.project, mut v) }
                 .Agent => v.scope("agent", { (move m: cn.app.agent.Msg) -> Msg => .In { tab, msg: .Agent { msg: m } } }) { mut v => cn.app.agent.draw(t.agent, cx, t.project, mut v) }
                 .Status => v.scope("status", { (move m: cn.app.status.Msg) -> Msg => .In { tab, msg: .Status { msg: m } } }) { mut v => cn.app.status.draw(t.status, cx, t.project, mut v) }
                 _ => ()
@@ -283,6 +292,7 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
                 .Git => v.scope("git", { (move m: cn.app.git.Msg) -> Msg => .In { tab, msg: .Git { msg: m } } }) { mut v => cn.app.git.popup(t.git, cx, t.project, p.name, mut v) }
                 .Missions => v.scope("missions", { (move m: cn.app.missions.Msg) -> Msg => .In { tab, msg: .Missions { msg: m } } }) { mut v => cn.app.missions.popup(t.missions, cx, t.project, p.name, mut v) }
                 .Preview => v.scope("preview", { (move m: cn.app.preview.Msg) -> Msg => .In { tab, msg: .Preview { msg: m } } }) { mut v => cn.app.preview.popup(t.preview, cx, t.project, p.name, mut v) }
+                .Panels => v.scope("panels", { (move m: cn.app.panels.Msg) -> Msg => .In { tab, msg: .Panels { msg: m } } }) { mut v => cn.app.panels.popup(t.panels, cx, t.project, p.name, mut v) }
                 .Agent => v.scope("agent", { (move m: cn.app.agent.Msg) -> Msg => .In { tab, msg: .Agent { msg: m } } }) { mut v => cn.app.agent.popup(t.agent, cx, t.project, p.name, mut v) }
                 .Status => v.scope("status", { (move m: cn.app.status.Msg) -> Msg => .In { tab, msg: .Status { msg: m } } }) { mut v => cn.app.status.popup(t.status, cx, t.project, p.name, mut v) }
                 _ => ()
@@ -310,6 +320,7 @@ pub fn run(move w: Work, live: cn.client.stream.Live, tell: |move Msg| -> ()) ne
         .Git { job } => cn.app.git.work(move job, b, { move m => tell(.In { tab, msg: .Git { msg: m } }) })
         .Missions { job } => cn.app.missions.work(move job, b, { move m => tell(.In { tab, msg: .Missions { msg: m } }) })
         .Preview { job } => cn.app.preview.work(move job, b, { move m => tell(.In { tab, msg: .Preview { msg: m } }) })
+        .Panels { job } => cn.app.panels.work(move job, b, { move m => tell(.In { tab, msg: .Panels { msg: m } }) })
         .Direct { job } => cn.app.direct.work(move job, b, { move m => tell(.In { tab, msg: .Direct { msg: m } }) })
         .Agent { job } => cn.app.agent.work(move job, b, { move m => tell(.In { tab, msg: .Agent { msg: m } }) })
     }

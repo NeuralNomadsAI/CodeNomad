@@ -1,0 +1,150 @@
+namespace cn.app.preview.tests
+
+priv fn opened() -> cn.app.testing.Rig {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    r.tell(tab, .Preview { msg: .Toggle })
+    r
+}
+
+priv fn send(mut r: cn.app.testing.Rig, move msg: cn.app.preview.Msg) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Preview { msg: move msg })
+}
+
+priv fn wish(r: cn.app.testing.Rig) -> Option<cn.app.preview.Wish> { cn.app.preview.wish(r.app, r.app.wins[0].id, r.scene) }
+
+test "the button shows the conversation's page, the address bar walks its journal" {
+    let r = opened()
+    let shown = wish(r)
+    assert shown is .Some(w) && w.visible && w.url == "http://localhost:3000" && w.at.w > 400.0 && w.at.h > 400.0
+    send(mut r, .Edit { text: "localhost:5173/a" })
+    r.send(.In { tab: r.tab().project.tab, msg: .Preview { msg: .Submit } })
+    assert wish(r) is .Some(w) && w.url == "http://localhost:5173/a"
+    send(mut r, .Back)
+    assert wish(r) is .Some(w) && w.url == "http://localhost:3000"
+    send(mut r, .Forward)
+    assert wish(r) is .Some(w) && w.url == "http://localhost:5173/a"
+    send(mut r, .Edit { text: "javascript:alert(1)" })
+    send(mut r, .Submit)
+    assert r.tab().preview.pages[0].error == "sessionPreview.open.invalidUrl"
+    send(mut r, .Toggle)
+    assert wish(r) is .None
+    // The history is there for a quick reopen.
+    send(mut r, .Toggle)
+    assert wish(r) is .Some(w) && w.url == "http://localhost:5173/a"
+}
+
+test "a popup of the window never ends up behind the view" {
+    let r = opened()
+    send(mut r, .Commenting)
+    send(mut r, .Selected { key: "page:ses_a", url: "http://localhost:3000/", element: cn.app.preview.Element { path: "/", tag: "button" } })
+    assert r.app.wins[0].popups.len() == 1
+    assert wish(r) is .Some(w) && !w.visible
+    r.key(.Escape, ui.Mods {})
+    assert wish(r) is .Some(w) && w.visible
+}
+
+test "a device size fits the page in its place; the strip offers the six" {
+    let r = opened()
+    send(mut r, .Strip)
+    send(mut r, .Pick { preset: .Mobile })
+    assert !r.tab().preview.strip
+    assert wish(r) is .Some(w) && w.mobile == .Some((390, 844)) && w.at.w < 400.0 && w.zoom <= 1.0
+}
+
+test "a note on an element goes to the prompt and returns to the conversation" {
+    let r = opened()
+    send(mut r, .Commenting)
+    let target = cn.app.preview.Element { path: "/old", tag: "button", label: "Save" }
+    send(mut r, .Selected { key: "page:ses_a", url: "http://localhost:3000/", element: target })
+    assert r.app.wins[0].popups.is_empty()
+    send(mut r, .Selected { key: "page:ses_a", url: "http://localhost:3000/", element: cn.app.preview.Element { path: "/", tag: "button", label: "Save" } })
+    send(mut r, .Note { text: "Use the primary colour" })
+    send(mut r, .AddNote)
+    assert r.app.wins[0].popups.is_empty() && !r.tab().preview.covers(.Some("ses_a"))
+}
+
+test "the quote cannot be left by what the page says" {
+    let q = cn.app.preview.quote("Comment", cn.app.preview.Element { path: "/a`b", tag: "div", role: "tab", selector: "a\nb" }, "Note")
+    assert q == "\n\n> Comment\n> `` /a`b ``\n> ` div role=\"tab\" `\n> ` a b `\n\nNote\n\n"
+}
+
+priv fn relayed(mut r: cn.app.testing.Rig) {
+    r.app.tabs[0].project.backend = .Some(cn.client.Backend { conn: 2, base: "https://desk.example:9898/", client_id: "test" })
+}
+
+priv fn jobs(mut r: cn.app.testing.Rig) -> Vec<cn.app.preview.Job> {
+    let out: Vec<cn.app.preview.Job> = []
+    for w in move std.mem.replace(mut r.app.work, []) {
+        let cn.app.Work { job, .. } = move w
+        if move job is .Preview { job: mine } { out.push(move mine) }
+    }
+    out
+}
+
+priv fn answer(mut r: cn.app.testing.Rig, request: u64, token: str) {
+    send(mut r, .Relayed { request, session: "ses_a", host_page: false, reply: .Created {
+        token: token.clone(), release: token.clone(), target: "http://localhost:3000/", proxy_url: "/previews/$token/",
+    } })
+}
+
+test "a relayed page shows once its grant arrives; late and closed grants are released" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    relayed(mut r)
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    // The conversation's browser is held: not what this test reads.
+    let _ = jobs(mut r)
+    r.tell(tab, .Preview { msg: .Toggle })
+    let asked = jobs(mut r)
+    assert asked.len() == 1 && asked[0] is .Create { request: 1, host_page, .. } && host_page
+    assert wish(r) is .None
+    send(mut r, .Open { url: "http://localhost:3000/next" })
+    let again = jobs(mut r)
+    assert again.len() == 1 && again[0] is .Create { request: 2, .. }
+    answer(mut r, 1, "late")
+    let released = jobs(mut r)
+    assert released.len() == 1 && released[0] is .Delete { key } && key == "late"
+    answer(mut r, 2, "tok")
+    assert wish(r) is .Some(w) && w.restricted && w.url == "https://desk.example:9898/previews/tok/"
+    send(mut r, .Close)
+    let closed = jobs(mut r)
+    assert closed.len() == 1 && closed[0] is .Delete { key } && key == "tok"
+}
+
+test "a detached page leaves the conversation, and closing its window brings it back" {
+    let r = opened()
+    send(mut r, .Detach)
+    let float = cn.app.preview.float_window(r.tab().project.tab)
+    assert !r.tab().preview.covers(.Some("ses_a")) && r.tab().preview.floating == .Some("ses_a")
+    send(mut r, .Open { url: "http://localhost:4000" })
+    assert r.tab().preview.floating == .Some("ses_a") && !r.tab().preview.covers(.Some("ses_a"))
+    assert r.tab().preview.wish(1, "ses_a", true, .Some(ui.Rect { x: 0.0, y: 0.0, w: 600.0, h: 400.0 }), false) is .Some(w) && w.url == "http://localhost:4000/"
+    assert float > 4_000_000_000
+    send(mut r, .Redock)
+    assert wish(r) is .Some(w) && w.visible
+}
+
+test "a relay that keeps previews off is told apart, and an older one retries without the host page" {
+    let fake = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/previews"), 404, "{}"))
+        .with_route(http.StubRoute.text(.Post, .Exact("/api/backends/a/preview-capabilities"), 404, "{\"error\":\"unknown\"}"))
+    provide { http.Client.Stub(move fake), std.sys.Clock.Fixed, std.sys.Random.Live, cn.client.Api.Live } {
+        let b = cn.client.Api.open("http://127.0.0.1:4000")?
+        assert cn.app.preview.create(b, "ses_a", "localhost:3000", true) is .Failed { key } && key == "sessionPreview.off"
+        let relay = cn.client.Backend { relay: .Some(cn.client.Relay { base: "http://127.0.0.1:4000/api/backends/a/", proof: "p" }), base: "http://127.0.0.1:4000/api/backends/a/", ..b }
+        assert cn.app.preview.create(relay, "ses_a", "localhost:3000", true) is .Failed { key } && key == "rune.connect_error"
+        assert http.ClientStubCtrl.requests().len() == 3
+    }
+}
+
+test "a relayed content address must stay under its token or capability" {
+    let base = "http://127.0.0.1:9/api/backends/a/"
+    assert cn.app.preview.relay_content(base, "tok", "cap", "/previews/cap/.") == .Some(("cap", "http://127.0.0.1:9/previews/cap/."))
+    assert cn.app.preview.relay_content(base, "tok", "cap", "http://x.preview.localhost:5/previews/tok/.") == .Some(("tok", "http://x.preview.localhost:5/previews/tok/."))
+    for bad in ["/previews/other/.", "https://x/previews/tok/.", "http://x/previews/cap/."] {
+        assert cn.app.preview.relay_content(base, "tok", "cap", bad) is .None
+    }
+}

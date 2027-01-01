@@ -1,24 +1,520 @@
-/// The web preview.
+/// The web preview of a conversation, and SideCar pages.
 namespace cn.app.preview
 
 /// Whether there is anything to show. The frame offers the area once this is true.
-pub const READY: bool = false
+pub const READY: bool = true
 
-pub struct State {}
-
-pub enum Msg { Nothing }
-pub enum Job { Nothing }
-
-pub fn update(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, move msg: Msg, mut _fx: cn.app.Fx<Msg, Job>) {
-    match msg { .Nothing => () }
+pub struct State {
+    pub pages: Vec<Page> = []
+    pub sidecar: Option<SideCarView> = .None
+    pub requests: u64 = 0
+    /// The row of device sizes is open.
+    pub strip: bool = false
+    pub commenting: bool = false
+    /// The element being commented on, and the note.
+    pub picked: Option<Element> = .None
+    pub note: str = ""
+    /// The conversation whose page has its own window.
+    pub floating: Option<str> = .None
+    /// The keys the window loop holds a view for.
+    pub engines: Vec<str> = []
+    /// For those views, by key; the window loop takes them.
+    pub commands: Vec<(str, Command)> = []
+    /// A native view can be made on this system.
+    pub hold: Option<Hold> = .None
+    pub flight: Option<Flight> = .None
 }
 
-pub fn event(mut _s: State, _cx: cn.app.Cx, _p: cn.app.Project, _e: cn.app.Event, mut _fx: cn.app.Fx<Msg, Job>) {}
+pub fn State.page_at(s: State, session: str) -> Option<u64> { s.pages.find_index { p => p.session == session } }
 
-pub fn draw(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, mut _v: ui.View<Msg>) {}
+/// Whether the preview takes the conversation's place.
+pub fn State.covers(s: State, session: Option<str>) -> bool {
+    s.sidecar is .Some(_) || (session is .Some(id) && s.page_at(id) is .Some(i) && s.pages[i].shown)
+}
 
-pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
+pub enum Msg {
+    /// The preview button.
+    Toggle
+    Open { url: str }
+    Close
+    Edit { text: str }
+    Submit
+    Back
+    Forward
+    Reload
+    External
+    Strip
+    Pick { preset: Preset }
+    Commenting
+    Selected { key: str, url: str, element: Element }
+    Note { text: str }
+    AddNote
+    CancelNote
+    Detach
+    Redock
+    /// The window loop holds a view for `key`.
+    Attached { key: str, registration: str }
+    Detached { key: str }
+    /// Wakes the loop while the page is being read for a comment.
+    Tick
+    Engine { key: str, event: cn.webview.WebViewEvent }
+    /// The server answered a relayed preview request.
+    Relayed { request: u64, session: str, host_page: bool, reply: Relayed }
+    ShowSideCar { car: cn.client.sidecars.SideCar }
+    Titled { key: str, title: str }
+    Held { session: str, hold: str }
+    Heard { hold: str, request: std.json.Value }
+    Polled { hold: str, ok: bool }
+    Repoll { hold: str }
+    Expired { id: str }
+    Shot { request: str, result: Result<str, str> }
+}
 
-pub fn work(move job: Job, _b: cn.client.Backend, _tell: |move Msg| -> ()) needs { cn.client.Api } {
-    match job { .Nothing => () }
+pub enum Job {
+    Create { request: u64, session: str, url: str, host_page: bool }
+    Delete { key: str }
+    Hold { session: str }
+    Poll { session: str, hold: str, renew: bool, idle: bool, has_preview: bool }
+    Answer { session: str, hold: str, id: str, result: Result<std.json.Value, str> }
+    Release { session: str, hold: str }
+}
+
+priv fn remote(b: Option<cn.client.Backend>) -> bool {
+    b is .Some(x) && (x.relay is .Some(_) || cn.client.loopback_origin(x.base) is .None)
+}
+
+priv fn State.release(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    let grant = std.mem.replace(mut s.pages[i].grant, Grant {})
+    if !grant.key.is_empty() { fx.run(.Delete { key: grant.key.clone() }) }
+}
+
+priv fn State.request(mut s: State, i: u64, address: str, host_page: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    s.requests += 1
+    s.pages[i].loading = true
+    s.pages[i].request = s.requests
+    s.pages[i].resolved = ""
+    fx.run(.Create { request: s.requests, session: s.pages[i].session.clone(), url: address.clone(), host_page })
+}
+
+fn State.has_view(s: State, key: str) -> bool { s.engines.find_index { k => k == key } is .Some(_) }
+
+fn State.send_view(mut s: State, session: str, move c: Command) {
+    let key = "page:$session"
+    if s.has_view(key) { s.commands.push((key.clone(), move c)) }
+}
+
+/// A missing URL reveals the existing document. History steps have already moved the journal.
+priv fn State.navigate(mut s: State, i: u64, to: Option<str>, p: cn.app.Project, host_page: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let remote = remote(p.backend)
+    let base: str = if p.backend is .Some(b) { b.base.clone() } else { "" }
+    s.pages[i].error = ""
+    let target = to ?? s.pages[i].target.clone()
+    let resolved: Option<str> = if remote { s.pages[i].proxy_url_for(base, target) } else { .None }
+    if to is .None && s.pages[i].restricted == remote && (!remote || resolved is .Some(_)) { return }
+    if to is .Some(address) {
+        s.pages[i].draft = .None
+        s.pages[i].target = address.clone()
+        s.pages[i].visit(address)
+    }
+    s.pages[i].restricted = remote
+    if resolved is .Some(content) {
+        s.pages[i].resolved = content.clone()
+    } else {
+        s.release(i, mut fx)
+        if remote { return s.request(i, target, host_page, mut fx) }
+        s.pages[i].resolved = target.clone()
+    }
+    s.pages[i].loading = false
+    let session = s.pages[i].session.clone()
+    let address = s.pages[i].resolved.clone()
+    s.send_view(session, .Navigate { url: address })
+}
+
+/// Opens the conversation's page in this tab, on `url` or where it was.
+fn State.open(mut s: State, p: cn.app.Project, session: str, typed: Option<str>, host_page: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let target: Option<str> = if typed is .Some(text) { normalize_url(text) } else { .None }
+    let i = s.page_at(session) ?? {
+        let start: str = target ?? DEFAULT_URL.clone()
+        s.pages.push(Page.new(session, History.new(start), remote(p.backend)))
+        s.pages.len() - 1
+    }
+    s.sidecar = .None
+    s.pages[i].open = true
+    // The floating preview is this page: navigate it there instead of showing a second one.
+    s.pages[i].shown = s.floating != .Some(session.clone())
+    if typed is .Some(_) && target is .None {
+        s.pages[i].error = "sessionPreview.open.invalidUrl"
+        return
+    }
+    s.navigate(i, target, p, host_page, mut fx)
+}
+
+/// Closes the tab's page, keeping its history for a quick reopen.
+priv fn State.close(mut s: State, i: u64, mut fx: cn.app.Fx<Msg, Job>) {
+    s.release(i, mut fx)
+    let session = s.pages[i].session.clone()
+    if s.floating == .Some(session) { s.floating = .None }
+    s.pages[i].open = false
+    s.pages[i].shown = false
+    s.pages[i].loading = false
+    s.pages[i].native_known = false
+    s.pages[i].native_restore = .None
+    s.pages[i].draft = .None
+    // A late answer for it releases its grant.
+    s.pages[i].request = 0
+    if s.pages[i].restricted { s.pages[i].resolved = "" }
+}
+
+priv fn State.quiet(mut s: State) {
+    s.strip = false
+    s.commenting = false
+    s.picked = .None
+    s.note = ""
+}
+
+/// The page the message is about: the floating one in its window, else the conversation's.
+priv fn State.current(s: State, p: cn.app.Project) -> Option<u64> {
+    let session = p.session?
+    let i = s.page_at(session)
+    if i is .Some(at) && s.pages[at].shown { return i }
+    if s.floating is .Some(f) { return s.page_at(f) }
+    .None
+}
+
+priv fn State.step(mut s: State, p: cn.app.Project, forward: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.sidecar is .Some(_) {
+        let car = std.mem.replace(mut s.sidecar, .None)
+        if car is .Some(c) {
+            let key = "sidecar:${c.car.id}"
+            if s.has_view(key) {
+                s.commands.push((key.clone(), if forward { .Forward } else { .Back }))
+            } else if (if forward { c.history.forward() } else { c.history.back() }) is .Some(address) {
+                c.url = address.clone()
+                c.draft = .None
+            }
+            s.sidecar = .Some(c.clone())
+        }
+        return
+    }
+    if s.current(p) is .Some(i) { s.step_page(i, p, forward, mut fx) }
+}
+
+fn State.step_page(mut s: State, i: u64, p: cn.app.Project, forward: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    let session = s.pages[i].session.clone()
+    let key = "page:$session"
+    let native = s.has_view(key)
+    if native && s.pages[i].native_known {
+        if (if forward { s.pages[i].native_forward } else { s.pages[i].native_back }) {
+            s.pages[i].error = ""
+            let _ = if forward { s.pages[i].history.forward() } else { s.pages[i].history.back() }
+            s.strip = false
+            s.commands.push((key.clone(), if forward { .Forward } else { .Back }))
+        } else if s.pages[i].restore_step(forward) is .Some(address) {
+            s.strip = false
+            s.navigate(i, .Some(address), p, false, mut fx)
+        }
+        return
+    }
+    let to = if forward { s.pages[i].history.forward() } else { s.pages[i].history.back() }
+    if to is .Some(address) {
+        s.strip = false
+        s.navigate(i, .Some(address), p, false, mut fx)
+    }
+}
+
+/// What the view reports about the page `session` shows.
+priv fn State.observe(mut s: State, i: u64, move event: cn.webview.WebViewEvent, mut fx: cn.app.Fx<Msg, Job>) {
+    let could_forward = s.pages[i].native_known && s.pages[i].native_forward
+    let gained_back = false
+    let committed: Option<str> = .None
+    let finished = false
+    match move event {
+        .InitFailed { error } => {
+            s.pages[i].error = init_error_key(error)
+            s.unavailable(s.pages[i].session.clone(), mut fx)
+        }
+        .NavigationStarting { .. } => {
+            s.picked = .None
+            s.pages[i].revision += 1
+            s.pages[i].view_loading = true
+            s.pages[i].success = false
+        }
+        .SourceChanged { url } => if is_allowed_url(url) { committed = .Some(url.clone()) }
+        .NavigationCompleted { success, can_go_back, can_go_forward } => {
+            s.pages[i].view_loading = false
+            s.pages[i].success = success
+            finished = true
+            gained_back = s.pages[i].native_known && !s.pages[i].native_back && can_go_back
+            s.pages[i].native_back = can_go_back
+            s.pages[i].native_forward = can_go_forward
+            s.pages[i].native_known = true
+        }
+        .HistoryChanged { can_go_back, can_go_forward } => {
+            gained_back = s.pages[i].native_known && !s.pages[i].native_back && can_go_back
+            s.pages[i].native_back = can_go_back
+            s.pages[i].native_forward = can_go_forward
+            s.pages[i].native_known = true
+        }
+        _ => ()
+    }
+    if committed is .Some(address) {
+        if !s.pages[i].restricted {
+            s.pages[i].resolved = address.clone()
+            s.pages[i].record_native(address, could_forward)
+        } else if !s.pages[i].loading && s.pages[i].grant.site is .Some(site) && site.logical(address) is .Some(logical) {
+            s.pages[i].resolved = address.clone()
+            s.pages[i].record_native(logical, could_forward)
+        }
+    }
+    if finished { s.loaded(i, mut fx) }
+    // A fresh view starts with no native steps. Its first push can branch at the restored URL
+    // without changing the address or the native Forward flag.
+    if (could_forward || gained_back) && !s.pages[i].native_forward && s.pages[i].history.can_forward() {
+        s.pages[i].history.discard_forward()
+        if s.pages[i].native_restore is .Some(h) {
+            let kept = h.clone()
+            kept.discard_forward()
+            s.pages[i].native_restore = .Some(move kept)
+        }
+    }
+}
+
+priv fn init_error_key(e: cn.webview.WebViewError) -> str {
+    match e {
+        .InvalidUrl => "sessionPreview.open.invalidUrl"
+        .UnsupportedPlatform => "sessionPreview.embeddedUnavailable"
+        _ => "rune.open_error"
+    }
+}
+
+priv fn same_address(a: str, b: str) -> bool {
+    let .Ok(x) = try std.url.parse(a) else { return false }
+    let .Ok(y) = try std.url.parse(b) else { return false }
+    x.href() == y.href()
+}
+
+/// The page's own path of what its view reports: a relayed one is under its grant.
+priv fn State.picked_path(s: State, i: u64, path: str) -> Option<str> {
+    let p: view Page = s.pages[i]
+    if !p.restricted || p.resolved == p.target { return .Some(path.clone()) }
+    let prefix = "/previews/${p.grant.token}"
+    if !path.starts_with("$prefix/") { return .None }
+    .Some(path[prefix.len()..].clone())
+}
+
+/// Whether `path`, reported by the page, is the page shown.
+priv fn State.on_page(s: State, i: u64, path: str) -> bool {
+    let p: view Page = s.pages[i]
+    let .Ok(shown) = try std.url.parse(p.target) else { return false }
+    p.error.is_empty() && !p.loading && path_url(p.target, path) == .Some(shown.href())
+}
+
+pub fn update(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => {
+            if s.sidecar is .Some(_) { s.sidecar = .None }
+            else if p.session is .Some(session) {
+                if s.floating == .Some(session.clone()) {
+                    s.floating = .None
+                    if s.page_at(session) is .Some(i) { s.pages[i].shown = true }
+                } else if s.page_at(session) is .Some(i) && s.pages[i].shown {
+                    s.quiet()
+                    s.close(i, mut fx)
+                } else {
+                    // On another computer, the button shows the page open on the server's.
+                    s.open(p, session, .None, true, mut fx)
+                }
+            }
+        }
+        .Open { url } => if p.session is .Some(session) { s.open(p, session, .Some(url.clone()), false, mut fx) }
+        .Close => {
+            s.quiet()
+            if s.sidecar is .Some(_) { s.sidecar = .None }
+            else if s.current(p) is .Some(i) { s.close(i, mut fx) }
+        }
+        .Edit { text } => {
+            if s.sidecar is .Some(c) {
+                let car = c.clone()
+                car.draft = .Some(text.clone())
+                s.sidecar = .Some(move car)
+            } else if s.current(p) is .Some(i) {
+                s.pages[i].typed(text)
+            }
+        }
+        .Submit => {
+            if s.sidecar is .Some(c) {
+                let car = c.clone()
+                let typed: str = car.draft.clone() ?? car.path_of(car.url)
+                car.go(typed)
+                let key = "sidecar:${car.car.id}"
+                if s.has_view(key) { s.commands.push((key.clone(), .Navigate { url: car.url.clone() })) }
+                s.sidecar = .Some(move car)
+            } else if s.current(p) is .Some(i) {
+                let typed = s.pages[i].address()
+                s.strip = false
+                if normalize_url(typed) is .Some(address) {
+                    s.navigate(i, .Some(address), p, false, mut fx)
+                } else {
+                    s.pages[i].error = "sessionPreview.open.invalidUrl"
+                }
+            }
+        }
+        .Back => s.step(p, false, mut fx)
+        .Forward => s.step(p, true, mut fx)
+        .Reload => {
+            if s.sidecar is .Some(c) {
+                let key = "sidecar:${c.car.id}"
+                if s.has_view(key) { s.commands.push((key.clone(), .Reload)) }
+            } else if s.current(p) is .Some(i) && !s.pages[i].loading {
+                s.strip = false
+                s.pages[i].error = ""
+                if s.pages[i].restricted && !s.pages[i].can_load() {
+                    let target = s.pages[i].target.clone()
+                    s.request(i, target, false, mut fx)
+                } else {
+                    let session = s.pages[i].session.clone()
+                    s.send_view(session, .Reload)
+                }
+            }
+        }
+        .External => {
+            if s.sidecar is .Some(c) { fx.act(.OpenUrl { url: c.url.clone() }) }
+            else if s.current(p) is .Some(i) && !s.pages[i].restricted && is_allowed_url(s.pages[i].target) {
+                fx.act(.OpenUrl { url: s.pages[i].target.clone() })
+            }
+        }
+        .Strip => s.strip = !s.strip
+        .Pick { preset } => {
+            if s.current(p) is .Some(i) { s.pages[i].viewport = preset }
+            s.strip = false
+        }
+        .Commenting => {
+            let on = !s.commenting
+            s.quiet()
+            s.commenting = on
+            if on { fx.after(100, .Tick) }
+        }
+        .Tick => if s.commenting { fx.after(100, .Tick) }
+        .Selected { key, url, element } => {
+            if s.commenting && p.session is .Some(session) && key == "page:$session" && s.page_at(session) is .Some(i)
+                && s.pages[i].shown && same_address(url, s.pages[i].resolved) && s.picked_path(i, element.path) is .Some(path) && s.on_page(i, path) {
+                s.picked = .Some(Element { path, ..element.clone() })
+                s.note = ""
+                fx.popup("comment", .Dialog)
+            }
+        }
+        .Note { text } => s.note = text.clone()
+        .AddNote => {
+            let text = s.note.trim().clone()
+            if text.is_empty() { return }
+            let .Some(e) = s.picked else { return }
+            let .Some(i) = s.current(p) else { return }
+            if !s.on_page(i, e.path) { return }
+            let markdown = quote(_cx.theme.tr("sessionPreview.comment.title").to_owned(), e, text)
+            s.quiet()
+            s.pages[i].shown = false
+            fx.act(.ClosePopup)
+            fx.act(.Prefill { text: markdown })
+        }
+        .CancelNote => {
+            s.picked = .None
+            fx.act(.ClosePopup)
+        }
+        .Detach => if s.current(p) is .Some(i) {
+            s.quiet()
+            s.floating = .Some(s.pages[i].session.clone())
+            s.pages[i].shown = false
+        }
+        .Redock => {
+            if s.floating is .Some(session) && s.page_at(session) is .Some(i) { s.pages[i].shown = true }
+            s.floating = .None
+        }
+        .Detached { key } => s.engines.retain { k => k != key }
+        .Attached { key, registration } => {
+            if !s.has_view(key) { s.engines.push(key.clone()) }
+            s.commands.retain { c => c.0 != key }
+            for i in 0..s.pages.len() {
+                if key != "page:${s.pages[i].session}" { continue }
+                s.pages[i].registration = registration.clone()
+                s.pages[i].revision = 0
+                s.pages[i].view_loading = true
+                s.pages[i].native_known = false
+                s.pages[i].native_restore = .Some(s.pages[i].history.clone())
+            }
+        }
+        .Engine { key, event } => {
+            if key.starts_with("page:") {
+                let session = key[5..].clone()
+                if s.page_at(session) is .Some(i) { s.observe(i, move event, mut fx) }
+            } else if s.sidecar is .Some(c) && key == "sidecar:${c.car.id}" && event is .SourceChanged { url } {
+                let car = c.clone()
+                car.url = url.clone()
+                car.history.visit(url)
+                s.sidecar = .Some(move car)
+            }
+        }
+        .Relayed { request, session, host_page, reply } => relayed(mut s, p, request, session, host_page, move reply, mut fx)
+        .Titled { key, title } => if key.starts_with("page:") && s.page_at(key[5..].clone()) is .Some(i) { s.pages[i].title = title.clone() }
+        .Held { session, hold } => s.held(_cx, session, hold, mut fx)
+        .Heard { hold, request } => s.heard(_cx, p, hold, request, mut fx)
+        .Polled { hold, ok } => s.polled(_cx, hold, ok, mut fx)
+        .Repoll { hold } => s.repoll(_cx, hold, mut fx)
+        .Expired { id } => s.expired(id, mut fx)
+        .Shot { request, result } => s.shot(request, result.clone(), mut fx)
+        .ShowSideCar { car } => if p.backend is .Some(b) {
+            s.quiet()
+            s.sidecar = .Some(SideCarView.new(car, b.base))
+        }
+    }
+}
+
+priv fn relayed(mut s: State, p: cn.app.Project, request: u64, session: str, host_page: bool, move reply: Relayed, mut fx: cn.app.Fx<Msg, Job>) {
+    let i = s.page_at(session)
+    let wanted = i is .Some(at) && s.pages[at].request == request
+    match move reply {
+        .Failed { key } => if wanted && i is .Some(at) {
+            s.pages[at].loading = false
+            s.pages[at].resolved = ""
+            s.pages[at].error = key.clone()
+            s.unavailable(session.clone(), mut fx)
+        }
+        .Created { token, release, target, proxy_url } => {
+            if !wanted {
+                fx.run(.Delete { key: release.clone() })
+                return
+            }
+            let .Some(at) = i else { return }
+            let .Some(b) = p.backend else { return }
+            s.release(at, mut fx)
+            let resolved = absolute(b.base, proxy_url)
+            s.pages[at].loading = false
+            s.pages[at].error = ""
+            s.pages[at].resolved = resolved.clone()
+            s.pages[at].grant = Grant { site: Site.new(resolved, target, token), token: token.clone(), key: release.clone(), base: b.base.clone() }
+            if host_page && target != s.pages[at].target { s.pages[at].adopt_host_page(target) }
+            s.send_view(session, .Navigate { url: resolved })
+        }
+    }
+}
+
+pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, mut fx: cn.app.Fx<Msg, Job>) {
+    if e is .Session { s.quiet() }
+    if e is .Session | .Online { s.follow(p, mut fx) }
+}
+
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    draw_screen(s, cx, p.session ?? "", false, mut v)
+}
+
+pub fn popup(s: State, cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut v: ui.View<Msg>) {
+    draw_note(s, cx, mut v)
+}
+
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Random } {
+    match move job {
+        .Create { request, session, url, host_page } => tell(.Relayed { request, session: session.clone(), host_page, reply: create(b, session, url, host_page) })
+        // Best effort: the server expires what is left.
+        .Delete { key } => { let _ = try release(b, key) }
+        other => bridge_work(move other, b, tell)
+    }
 }

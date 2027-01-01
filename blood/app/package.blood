@@ -9,6 +9,7 @@ Package {
         Dep { name: "cn.richtext", source: .Path { path: "../richtext" }, allow_ffi: true }
         Dep { name: "cn.theme", source: .Path { path: "../theme" }, allow_ffi: true }
         Dep { name: "cn.host", source: .Path { path: "../host" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler], allow_ffi: true }
+        Dep { name: "cn.panels", source: .Path { path: "../panels" }, allow_ffi: true }
         Dep { name: "cn.webview", source: .Path { path: "../webview" }, allow_ffi: true }
         Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
         Dep { name: "image", source: .Blood }

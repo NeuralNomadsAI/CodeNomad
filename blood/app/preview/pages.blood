@@ -1,0 +1,148 @@
+/// The page a tab keeps for each conversation: its address, journal and grant on a relayed server.
+namespace cn.app.preview
+
+/// A preview the server relays. `url` is the content address, empty for none.
+pub struct Grant {
+    pub token: str = ""
+    /// What releases it: the relay capability of a saved server's preview, else the token.
+    pub key: str = ""
+    /// The server that issued it.
+    pub base: str = ""
+    pub site: Option<Site> = .None
+}
+
+pub struct Page {
+    pub session: str
+    /// The tab has the page: shown, behind the chat or floating. Otherwise only its history is kept.
+    pub open: bool = false
+    /// Displayed instead of the conversation.
+    pub shown: bool = false
+    pub target: str
+    /// What the view loads.
+    pub resolved: str = ""
+    pub grant: Grant = Grant {}
+    pub request: u64 = 0
+    /// The address being typed; none follows the page.
+    pub draft: Option<str> = .None
+    pub history: History
+    /// The engine has reported its own history.
+    pub native_known: bool = false
+    pub native_back: bool = false
+    pub native_forward: bool = false
+    /// The journal to walk once a recreated view's own history ends.
+    pub native_restore: Option<History> = .None
+    /// The message key of what keeps the page from showing.
+    pub error: str = ""
+    pub loading: bool = false
+    /// Loaded through the server's relay.
+    pub restricted: bool = false
+    pub viewport: Preset = .Responsive
+    /// Names the view an agent acts on; another view is another one.
+    pub registration: str = ""
+    /// Grows with every new document.
+    pub revision: u64 = 0
+    pub view_loading: bool = false
+    pub success: bool = false
+    pub title: str = ""
+}
+
+pub fn Page.new(session: str, history: History, restricted: bool) -> Page {
+    let url = history.current() ?? DEFAULT_URL.clone()
+    let resolved = if restricted { "" } else { url.clone() }
+    Page { session: session.clone(), history: history.clone(), restricted, resolved, target: url }
+}
+
+pub fn Page.address(p: Page) -> str { p.draft.clone() ?? p.target.clone() }
+
+pub fn Page.typed(mut p: Page, text: str) {
+    p.draft = if text == p.target { .None } else { .Some(text.clone()) }
+}
+
+pub fn Page.can_load(p: Page) -> bool {
+    !p.resolved.is_empty() && (!p.restricted || !p.grant.token.is_empty())
+}
+
+/// The content address of `target` under the current grant: Back entries stay usable only within
+/// the issuing server and application origin.
+pub fn Page.proxy_url_for(p: Page, base: str, target: str) -> Option<str> {
+    if p.grant.token.is_empty() || p.grant.base != base { return .None }
+    let current = split_origin(url(p.target)?)
+    let next = split_origin(url(target)?)
+    if current.0 != next.0 { return .None }
+    if p.resolved == p.target {
+        let serves = p.grant.site is .Some(site) && site.serves(target)
+        return if serves { .Some(target.clone()) } else { .None }
+    }
+    let resolved = split_origin(url(p.resolved)?)
+    let prefix = "/previews/${p.grant.token}"
+    if !resolved.1.starts_with("$prefix/") { return .None }
+    .Some("${resolved.0}$prefix${next.1}")
+}
+
+priv fn Page.set_location(mut p: Page, address: str) {
+    if p.draft is .Some(typed) && typed == p.target { p.draft = .None }
+    p.target = address.clone()
+}
+
+pub fn Page.visit(mut p: Page, address: str) {
+    if p.history.current() != .Some(address.clone()) && p.native_restore is .Some(h) {
+        let kept = h.clone()
+        kept.discard_forward()
+        p.native_restore = .Some(move kept)
+    }
+    p.history.visit(address)
+}
+
+pub fn Page.record_location(mut p: Page, address: str) {
+    p.set_location(address)
+    p.visit(address)
+}
+
+/// Shows the page open on the server's computer instead of the one asked for. A preview that never
+/// went anywhere forgets its default address.
+pub fn Page.adopt_host_page(mut p: Page, address: str) {
+    if p.history.len() == 1 && p.history.current() == .Some(DEFAULT_URL.clone()) { p.history = History.new(address) }
+    p.record_location(address)
+}
+
+/// A navigation the engine reports.
+pub fn Page.record_native(mut p: Page, address: str, could_forward: bool) {
+    if p.history.reconcile(address, p.native_forward, could_forward) {
+        p.set_location(address)
+    } else if p.native_known && !p.native_back {
+        p.set_location(address)
+        p.history.replace_current(address)
+    } else {
+        p.record_location(address)
+    }
+}
+
+pub fn Page.can_back(p: Page, native: bool) -> bool {
+    if native && p.native_known {
+        p.native_back || (p.native_restore is .Some(h) && h.can_back())
+    } else {
+        p.history.can_back()
+    }
+}
+
+pub fn Page.can_forward(p: Page, native: bool) -> bool {
+    if native && p.native_known {
+        p.native_forward || (p.native_restore is .Some(h) && h.can_forward())
+    } else {
+        p.history.can_forward()
+    }
+}
+
+/// A step past the end of a recreated view's own history.
+pub fn Page.restore_step(mut p: Page, forward: bool) -> Option<str> {
+    let .Some(restored) = std.mem.replace(mut p.native_restore, .None) else { return .None }
+    let step = if forward { restored.forward() } else { restored.back() }
+    let out: Option<str> = .None
+    if step is .Some(address) {
+        let own = if forward { p.history.forward() } else { p.history.back() }
+        if own != .Some(address.clone()) { p.history = restored.clone() }
+        out = .Some(address.clone())
+    }
+    p.native_restore = .Some(restored)
+    out
+}

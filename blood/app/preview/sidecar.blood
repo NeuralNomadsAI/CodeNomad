@@ -16,6 +16,12 @@ pub fn SideCarView.new(car: cn.client.sidecars.SideCar, base: str) -> SideCarVie
     SideCarView { car: car.clone(), base: base.clone(), history: History.new(url), url }
 }
 
+/// The path of the SideCar on the server, which its page cannot leave.
+pub fn SideCarView.scope(s: SideCarView) -> Option<str> {
+    let .Ok(u) = try std.url.parse(s.root()) else { return .None }
+    .Some(u.path.clone())
+}
+
 /// The part of the address that cannot be edited.
 pub fn SideCarView.locked_label(s: SideCarView) -> str {
     let host = "${s.car.name}:${s.car.port}"

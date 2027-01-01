@@ -1,0 +1,111 @@
+/// The running scripts, one for each extension of each tab. The window loop turns them: they need the
+/// engine, which an area's `update` does not have.
+namespace cn.app.panels
+
+linear struct Running {
+    tab: u64
+    id: str
+    digest: str
+    panel: cn.panels.Panel
+}
+
+pub linear struct Scripts {
+    priv running: Vec<Running>
+    /// When the loop was last asked to come back.
+    priv due: u64
+}
+
+pub fn Scripts.new() -> Scripts { Scripts { running: Vec.new_linear<Running>(), due: 0 } }
+
+priv fn to(tab: u64, move msg: Msg) -> cn.app.Msg { .In { tab, msg: .Panels { msg: move msg } } }
+
+priv fn Scripts.find(r: Scripts, tab: u64, id: str) -> Option<u64> {
+    for i in 0..r.running.len() { if r.running[i].tab == tab && r.running[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Whether the tab still lists this package as it was started.
+priv fn wanted(a: cn.app.App, tab: u64, id: str, digest: str) -> bool {
+    let .Some(t) = a.tab_at(tab) else { return false }
+    let .Some(i) = a.tabs[t].panels.find(id) else { return false }
+    a.tabs[t].panels.extensions[i].package.digest == digest
+}
+
+priv fn Scripts.drop_at(mut r: Scripts, i: u64) needs { cn.panels.QuickJs } {
+    let .Ok(gone) = try r.running.remove(i) else { return }
+    let Running { panel, .. } = move gone
+    panel.close()
+}
+
+priv fn context(a: cn.app.App, t: u64) -> cn.panels.Context {
+    cn.panels.Context { session: a.tabs[t].project.session.clone(), locale: a.cx.theme.catalogue.locale.tag(), dark: a.cx.theme.dark }
+}
+
+/// Starts what arrived, stops what is gone, and runs each script once.
+pub fn Scripts.turn(mut r: Scripts, mut a: cn.app.App, now_ms: u64) -> Vec<cn.app.Msg> needs { cn.panels.QuickJs } {
+    let out: Vec<cn.app.Msg> = []
+    let i = r.running.len()
+    while i > 0 {
+        i -= 1
+        if !wanted(a, r.running[i].tab, r.running[i].id, r.running[i].digest) { r.drop_at(i) }
+    }
+    for t in 0..a.tabs.len() {
+        let tab = a.tabs[t].project.tab
+        for k in 0..a.tabs[t].panels.extensions.len() {
+            if a.tabs[t].panels.extensions[k].modules is .None { continue }
+            let modules = std.mem.replace(mut a.tabs[t].panels.extensions[k].modules, .None)
+            let id = a.tabs[t].panels.extensions[k].package.id.clone()
+            let digest = a.tabs[t].panels.extensions[k].package.digest.clone()
+            if r.find(tab, id) is .Some(old) { r.drop_at(old) }
+            let sources: Vec<cn.panels.Module> = []
+            if move modules is .Some(files) { for (path, source) in files { sources.push(cn.panels.Module { path: path.clone(), source: source.clone() }) } }
+            let allowed = permissions(a.tabs[t].panels.extensions[k].package)
+            match try cn.panels.Panel.open(sources, allowed, context(a, t), cn.panels.words(a.cx.theme)) {
+                .Ok(panel) => r.running.push_linear(Running { tab, id: id.clone(), digest: digest.clone(), panel })
+                .Err(_) => out.push(to(tab, .Broken { id: id.clone() }))
+            }
+        }
+    }
+    let next: Option<(u64, u64)> = .None
+    for j in 0..r.running.len() {
+        let tab = r.running[j].tab
+        let .Some(t) = a.tab_at(tab) else { continue }
+        let id = r.running[j].id.clone()
+        r.running[j].panel.set_context(context(a, t))
+        let fired: Vec<(str, cn.panels.Fire)> = []
+        let answers: Vec<(str, u64, Result<std.json.Value, str>)> = []
+        for f in move std.mem.replace(mut a.tabs[t].panels.fired, []) {
+            if f.0 == id { fired.push(f) } else { a.tabs[t].panels.fired.push(f) }
+        }
+        for x in move std.mem.replace(mut a.tabs[t].panels.answers, []) {
+            if x.0 == id { answers.push(x) } else { a.tabs[t].panels.answers.push(x) }
+        }
+        for (_, fire) in fired { r.running[j].panel.fire(fire.clone()) }
+        for (_, call, answer) in answers {
+            // A change the script made to its notes is one it hears of.
+            r.running[j].panel.settle(call, answer.clone())
+        }
+        if r.running[j].panel.poll() is .Some(ms) && (next ?? (ms + 1, tab)).0 > ms { next = .Some((ms, tab)) }
+        let calls = r.running[j].panel.take_calls()
+        if !calls.is_empty() { out.push(to(tab, .Calls { id: id.clone(), digest: r.running[j].digest.clone(), calls: move calls })) }
+        let _ = r.running[j].panel.take_log()
+        if r.running[j].panel.render() {
+            if r.running[j].panel.error() is .Some(_) && r.running[j].panel.tree.is_empty() { out.push(to(tab, .Broken { id: id.clone() })) }
+            else { out.push(to(tab, .Drawn { id: id.clone(), tree: r.running[j].panel.tree.clone() })) }
+        }
+    }
+    // One wake-up for the earliest timer, asked again only when it moves: nothing else may turn the
+    // loop by then.
+    if next is .Some((ms, tab)) && (r.due <= now_ms || now_ms + ms + 20 < r.due) {
+        r.due = now_ms + ms
+        out.push(to(tab, .Sleep { ms: ms.to_i64() }))
+    }
+    out
+}
+pub fn Scripts.close(move r: Scripts) needs { cn.panels.QuickJs } {
+    let Scripts { running, .. } = move r
+    Vec.drain_with(move running) { move x =>
+        let Running { panel, .. } = move x
+        panel.close()
+    }
+}

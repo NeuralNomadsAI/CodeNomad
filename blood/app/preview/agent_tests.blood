@@ -1,0 +1,49 @@
+namespace cn.app.preview.tests
+
+priv fn say(mut r: cn.app.testing.Rig, id: str, method: str, command: str, target: str) {
+    let text = "{\"id\":\"$id\",\"method\":\"$method\",\"deadline\":60000,\"params\":{\"sessionID\":\"ses_a\",\"target\":$target,\"command\":$command}}"
+    let request = (try std.json.Value.parse(text)).ok() ?? .Null
+    send(mut r, .Heard { hold: "h", request })
+}
+
+/// The answers the window queued, as `(request, ok, text)`.
+priv fn answers(mut r: cn.app.testing.Rig) -> Vec<(str, bool, str)> {
+    let out: Vec<(str, bool, str)> = []
+    for job in move jobs(mut r) {
+        if move job is .Answer { id, result, .. } {
+            match result {
+                .Ok(v) => out.push((id.clone(), true, v.encode()))
+                .Err(why) => out.push((id.clone(), false, why.clone()))
+            }
+        }
+    }
+    out
+}
+
+test "an agent opens a page, is told when it loaded, reads it and is refused what moved" {
+    let r = cn.app.testing.Rig.new(1200.0, 800.0)
+    r.app.tabs[0].project.backend = .Some(cn.client.Backend { conn: 2, base: "http://127.0.0.1:9898/", client_id: "test" })
+    let tab = r.tab().project.tab
+    r.tell(tab, .Sidebar { msg: .Open { id: "ses_a" } })
+    send(mut r, .Held { session: "ses_a", hold: "h" })
+    let _ = jobs(mut r)
+
+    say(mut r, "1", "browser.probe", "null", "null")
+    let a = answers(mut r)
+    assert a.len() == 1 && a[0].1 && a[0].2.contains("\"available\":false") && a[0].2.contains("\"owns\":true")
+
+    say(mut r, "2", "browser.execute", "{\"action\":\"open\",\"url\":\"http://localhost:5000\"}", "null")
+    assert answers(mut r).is_empty() && r.tab().preview.covers(.Some("ses_a"))
+    send(mut r, .Attached { key: "page:ses_a", registration: "reg" })
+    send(mut r, .Engine { key: "page:ses_a", event: .NavigationStarting { url: "http://localhost:5000/" } })
+    send(mut r, .Engine { key: "page:ses_a", event: .SourceChanged { url: "http://localhost:5000/" } })
+    send(mut r, .Engine { key: "page:ses_a", event: .NavigationCompleted { success: true, can_go_back: false, can_go_forward: false } })
+    let a = answers(mut r)
+    assert a.len() == 1 && a[0].0 == "2" && a[0].1 && a[0].2.contains("reg:")
+
+    say(mut r, "3", "browser.execute", "{\"action\":\"back\"}", "\"reg:0\"")
+    say(mut r, "4", "browser.execute", "{\"action\":\"click\"}", "null")
+    say(mut r, "5", "browser.probe", "null", "\"other:1\"")
+    let a = answers(mut r)
+    assert a.len() == 3 && !a[0].1 && !a[1].1 && a[2].2 == "Browser preview target changed"
+}

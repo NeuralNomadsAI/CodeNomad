@@ -1,0 +1,70 @@
+/// A note on an element of the page, quoted into the prompt.
+namespace cn.app.preview
+
+/// What the page's script reports about the element picked.
+@derive(Eq, Show)
+pub struct Element {
+    pub path: str
+    pub tag: str
+    pub label: str = ""
+    pub role: str = ""
+    pub selector: str = ""
+}
+
+priv fn bounded(v: std.json.Value, key: str, limit: u64) -> Option<str> {
+    let .Some(s) = cn.client.str_at(v, key) else { return .None }
+    if s.len() <= limit { .Some(s.to_owned()) } else { .None }
+}
+
+pub fn element(v: std.json.Value) -> Option<Element> {
+    let path = bounded(v, "pagePath", 2048)?
+    let tag = bounded(v, "tagName", 128)?
+    if tag.is_empty() { return .None }
+    for i in 0..tag.len() { if !std.text.is_ascii_alnum(tag.byte(i)) && tag.byte(i) != '-' { return .None } }
+    .Some(Element {
+        path, tag
+        label: bounded(v, "ariaLabel", 512) ?? bounded(v, "text", 512) ?? ""
+        role: bounded(v, "role", 128) ?? ""
+        selector: bounded(v, "selector", 1024) ?? ""
+    })
+}
+
+/// What `read_comment` answers: the page's address and the element picked on it.
+pub fn selection(result: str) -> Option<(str, Element)> {
+    if result.len() > 8192 { return .None }
+    let .Ok(v) = try std.json.Value.parse(result) else { return .None }
+    let url = cn.client.str_at(v, "url")?
+    .Some((url.to_owned(), element(v)?))
+}
+
+/// `button "Save"`, or `div role="tab"` without a label.
+pub fn Element.summary(e: Element) -> str {
+    if !e.label.is_empty() { "${e.tag} \"${e.label}\"" }
+    else if !e.role.is_empty() { "${e.tag} role=\"${e.role}\"" }
+    else { e.tag.clone() }
+}
+
+/// Markdown inline code that `value` cannot leave.
+priv fn inline_code(value: str) -> str {
+    let plain = std.bytes.Bytes.new()
+    let run: u64 = 0
+    let longest: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        plain.push_byte(if c < 32 || c == 127 { ' ' } else { c })
+        run = if c == '`' { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    let fence = std.text.repeat("`", longest + 1)
+    "$fence ${std.text.from_utf8_lossy(plain)} $fence"
+}
+
+pub fn quote(title: str, e: Element, text: str) -> str {
+    let described = e.tag.clone()
+    if !e.role.is_empty() { described.push(" role=\"${e.role}\"") }
+    if !e.label.is_empty() { described.push(" \"${e.label}\"") }
+    let out = "\n\n> $title\n> ${inline_code(e.path)}\n> ${inline_code(described)}"
+    if !e.selector.is_empty() { out.push("\n> ${inline_code(e.selector)}") }
+    out.push("\n\n$text\n\n")
+    out
+}

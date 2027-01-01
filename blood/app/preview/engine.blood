@@ -1,0 +1,268 @@
+/// The native views behind the wishes: one for each page a window shows, kept hidden while something
+/// else takes its place, and closed with its page.
+namespace cn.app.preview
+
+const MAX_POPUPS: u64 = 8
+const COMMENT_EVERY_MS: u64 = 100
+
+/// Where the views keep their sign-ins, shared with the other CodeNomad applications of the profile.
+pub struct Folders {
+    pub profile: str
+    pub config_identity: str
+    pub default_identity: str
+    pub local_data: str
+    pub os: std.os.Os
+}
+
+pub fn Folders.read() -> Folders needs { std.sys.Env, std.sys.Fs } {
+    let home = cn.app.platform.data_profiles.home_directory() ?? ""
+    // A relative CODENOMAD_BLOOD_CONFIG is read from the home: there is no working directory to ask for.
+    let launch = cn.app.platform.data_profiles.Launch.read(home, home)
+    let p = pick(mut launch, "")
+    let choices = cn.app.platform.data_profiles.read_choices(p.choices_dir()) ?? ""
+    if !choices.is_empty() { p = pick(mut launch, choices) }
+    Folders {
+        profile: p.key.clone(), config_identity: p.config_identity.clone(), default_identity: p.default_identity.clone()
+        local_data: std.path.parent_in(cn.app.platform.data_profiles.flavor(p.os), p.data_dir) ?? "", os: p.os
+    }
+}
+
+/// An unusable `CODENOMAD_PROFILE` opens the stable profile's pages.
+priv fn pick(mut launch: cn.app.platform.data_profiles.Launch, choices: str) -> cn.app.platform.data_profiles.Profile {
+    loop {
+        match try cn.app.platform.data_profiles.select(launch, choices) {
+            .Ok(p) => break p
+            .Err(_) => ()
+        }
+        launch.profile = ""
+        launch.channel = ""
+    }
+}
+
+struct Held {
+    tab: u64
+    /// In the floating window.
+    floating: bool
+    win: u64
+    key: str
+    restricted: bool
+    /// None when the engine refused it.
+    view: Option<cn.webview.View> = .None
+    /// The phone size and zoom in effect.
+    profile: Option<(Option<(u32, u32)>, f32)> = .None
+    commenting: bool = false
+    /// The read in flight.
+    comment: Option<u64> = .None
+    asked_ms: u64 = 0
+    /// The screenshot in flight and the request it answers.
+    shot: Option<(u64, str)> = .None
+}
+
+pub struct Views {
+    folders: Folders
+    held: Vec<Held> = []
+    /// Windows the pages opened.
+    popups: Vec<cn.webview.View> = []
+}
+
+pub fn Views.new(move folders: Folders) -> Views { Views { folders } }
+
+/// `msg` for the preview of `tab`.
+priv fn to(tab: u64, move msg: Msg) -> cn.app.Msg { .In { tab, msg: .Preview { msg: move msg } } }
+
+/// Whether the tab still has the page of `key`.
+priv fn State.alive(s: State, key: str) -> bool {
+    if key.starts_with("page:") { return s.page_at(key[5..].clone()) is .Some(i) && s.pages[i].open }
+    s.sidecar is .Some(c) && key == "sidecar:${c.car.id}"
+}
+
+priv fn Views.drop_at(mut v: Views, i: u64, mut out: Vec<cn.app.Msg>) needs { cn.webview.WebView } {
+    let .Ok(h) = try v.held.remove(i) else { return }
+    if h.view is .Some(view) { cn.webview.WebView.close(view) }
+    out.push(to(h.tab, .Detached { key: h.key.clone() }))
+}
+
+/// After a window's frame: makes its views match what it wishes, and reports what they said.
+/// `handle` is the native window, 0 while it has none.
+pub fn Views.turn(
+    mut v: Views, mut a: cn.app.App, win: u64, handle: u64, scale: f64, scene: ui.Scene<cn.app.Msg>, now_ms: u64,
+) -> Vec<cn.app.Msg> needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
+    let out: Vec<cn.app.Msg> = []
+    let i = v.held.len()
+    while i > 0 {
+        i -= 1
+        let kept = a.tab_at(v.held[i].tab) is .Some(t) && a.tabs[t].preview.alive(v.held[i].key)
+        if !kept { v.drop_at(i, mut out) }
+    }
+    let floating = a.win_at(win) is .None
+    let wished = wish(a, win, scene)
+    if wished is .Some(w) && handle != 0 { v.place(a, w, floating, win, handle, scale, mut out) }
+    for j in 0..v.held.len() {
+        if v.held[j].win != win { continue }
+        let held = wished is .Some(w) && w.tab == v.held[j].tab && w.key == v.held[j].key
+        if !held && v.held[j].view is .Some(view) { cn.webview.WebView.set_visible(view, false) }
+        let commenting = held && wished is .Some(w) && w.comment && w.visible
+        v.comments(j, commenting, now_ms)
+    }
+    v.commands(mut a, mut out)
+    v.poll(mut out)
+    out
+}
+
+priv fn Views.find(v: Views, tab: u64, key: str) -> Option<u64> { v.held.find_index { h => h.tab == tab && h.key == key } }
+
+priv fn Views.place(
+    mut v: Views, a: cn.app.App, w: Wish, floating: bool, win: u64, handle: u64, scale: f64, mut out: Vec<cn.app.Msg>,
+) needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
+    // Another page in the same place goes.
+    let i = v.held.len()
+    while i > 0 {
+        i -= 1
+        let stale = v.held[i].tab == w.tab && if v.held[i].key == w.key { v.held[i].restricted != w.restricted } else { v.held[i].floating == floating }
+        if stale { v.drop_at(i, mut out) }
+    }
+    if v.find(w.tab, w.key) is .None { v.open(a, w, floating, win, handle, mut out) }
+    let .Some(j) = v.find(w.tab, w.key) else { return }
+    let .Some(view) = v.held[j].view else { return }
+    if v.held[j].win != win {
+        cn.webview.WebView.set_visible(view, false)
+        if (try { cn.webview.WebView.reparent(view, handle)? }) is .Err(_) { return v.drop_at(j, mut out) }
+        v.held[j].win = win
+        v.held[j].floating = floating
+    }
+    let at = cn.webview.Bounds.from_logical(w.at.x.to_f64(), w.at.y.to_f64(), w.at.w.to_f64(), w.at.h.to_f64(), scale)
+    let placed = false
+    if at is .Some(b) { placed = (try { cn.webview.WebView.set_bounds(view, b, scale)? }) is .Ok(_) }
+    if placed && v.held[j].profile != .Some((w.mobile, w.zoom)) {
+        // A change may take several turns: asked again until the engine has it.
+        if cn.webview.WebView.set_preview_profile(view, w.mobile, w.zoom.to_f64()) { v.held[j].profile = .Some((w.mobile, w.zoom)) }
+    }
+    cn.webview.WebView.set_visible(view, placed && w.visible)
+}
+
+priv fn Views.open(
+    mut v: Views, a: cn.app.App, w: Wish, floating: bool, win: u64, handle: u64, mut out: Vec<cn.app.Msg>,
+) needs { cn.webview.WebView, cn.client.Api, std.sys.Random } {
+    let f = v.folders
+    let storage = cn.webview.resolve_storage(f.profile, f.config_identity, f.default_identity, f.local_data, w.kind,
+        cn.app.platform.data_profiles.flavor(f.os))
+    let cookies: Vec<cn.webview.CookieSeed> = []
+    if w.scope.is_some() && a.tab_at(w.tab) is .Some(t) && a.tabs[t].project.backend is .Some(b) {
+        cookies = seeds(b, w.url)
+    }
+    let config = cn.webview.CreateConfig {
+        window: handle, kind: w.kind, storage_directory: storage.storage_directory.clone()
+        data_store_identifier: storage.data_store_identifier, initial_url: w.url.clone(), initial_mobile: w.mobile
+        restricted: w.restricted, initial_cookies: move cookies, allowed_path_prefix: w.scope.clone()
+    }
+    let held = Held { tab: w.tab, floating, win, key: w.key.clone(), restricted: w.restricted }
+    out.push(to(w.tab, .Attached { key: w.key.clone(), registration: cn.app.settings.speech.uuid() }))
+    match try cn.webview.WebView.create(config) {
+        .Ok(view) => held.view = .Some(view)
+        .Err(error) => {
+            out.push(to(w.tab, .Engine { key: w.key.clone(), event: .InitFailed { error } }))
+        }
+    }
+    v.held.push(move held)
+}
+
+/// The connection's session, for a page the server authenticates.
+priv fn seeds(b: cn.client.Backend, address: str) -> Vec<cn.webview.CookieSeed> needs { cn.client.Api } {
+    let .Ok(u) = try std.url.parse(address) else { return [] }
+    let secure = u.scheme == "https"
+    [cn.webview.CookieSeed { name: c.0.clone(), value: c.1.clone(), domain: u.host.clone(), path: "/", secure, http_only: true }
+        for c in cn.client.Api.cookies_for(b, address)]
+}
+
+priv fn Views.comments(mut v: Views, i: u64, on: bool, now_ms: u64) needs { cn.webview.WebView } {
+    let .Some(view) = v.held[i].view else { return }
+    if !on {
+        if v.held[i].commenting { cn.webview.WebView.stop_comment(view) }
+        v.held[i].commenting = false
+        v.held[i].comment = .None
+        return
+    }
+    v.held[i].commenting = true
+    if v.held[i].comment.is_some() || now_ms < v.held[i].asked_ms + COMMENT_EVERY_MS { return }
+    v.held[i].asked_ms = now_ms
+    v.held[i].comment = (try { cn.webview.WebView.read_comment(view)? }).ok()
+}
+
+/// What the address bar and the buttons asked of the views.
+priv fn Views.commands(mut v: Views, mut a: cn.app.App, mut out: Vec<cn.app.Msg>) needs { cn.webview.WebView } {
+    for t in 0..a.tabs.len() {
+        if a.tabs[t].preview.commands.is_empty() { continue }
+        let tab = a.tabs[t].project.tab
+        for (key, c) in std.mem.replace(mut a.tabs[t].preview.commands, []) {
+            if c is .Screenshot { request } {
+                let asked = request.clone()
+                if v.find(tab, key) is .Some(i) && v.held[i].view is .Some(view) {
+                    match try { cn.webview.WebView.page_op(view, .Screenshot, "")? } {
+                        .Ok(ticket) => v.held[i].shot = .Some((ticket, asked.clone()))
+                        .Err(e) => out.push(to(tab, .Shot { request: asked.clone(), result: .Err(e.code()) }))
+                    }
+                } else {
+                    out.push(to(tab, .Shot { request: asked.clone(), result: .Err("no view") }))
+                }
+                continue
+            }
+            let .Some(i) = v.find(tab, key) else { continue }
+            // A view that failed has no page to act on: the next turn builds another.
+            let .Some(view) = v.held[i].view else {
+                if c is .Reload | .Navigate { .. } { v.drop_at(i, mut out) }
+                continue
+            }
+            match c {
+                .Navigate { url } => { let _ = try { cn.webview.WebView.navigate(view, url)? } }
+                .Back => cn.webview.WebView.go_back(view)
+                .Forward => cn.webview.WebView.go_forward(view)
+                .Reload => cn.webview.WebView.reload(view)
+                .Screenshot { .. } => ()
+            }
+        }
+    }
+}
+
+priv fn Views.poll(mut v: Views, mut out: Vec<cn.app.Msg>) needs { cn.webview.WebView } {
+    for i in 0..v.held.len() {
+        let .Some(view) = v.held[i].view else { continue }
+        let updates = cn.webview.WebView.poll(view)
+        let tab = v.held[i].tab
+        let key = v.held[i].key.clone()
+        for e in updates.events {
+            // A view without an engine is rebuilt by the next reload.
+            if e is .InitFailed { .. } { cn.webview.WebView.close(view); v.held[i].view = .None }
+            if e is .NavigationCompleted { .. } { out.push(to(tab, .Titled { key: key.clone(), title: cn.webview.WebView.title(view) ?? "" })) }
+            out.push(to(tab, .Engine { key: key.clone(), event: e.clone() }))
+        }
+        for r in updates.replies {
+            if v.held[i].shot is .Some(s) && s.0 == r.ticket {
+                let result: Result<str, str> = match r.result { .Ok(text) => .Ok(text.clone()), .Err(e) => .Err(e.code()) }
+                out.push(to(tab, .Shot { request: s.1.clone(), result }))
+                v.held[i].shot = .None
+                continue
+            }
+            if v.held[i].comment != .Some(r.ticket) { continue }
+            v.held[i].comment = .None
+            if r.result is .Ok(text) && selection(text) is .Some((url, element)) {
+                out.push(to(tab, .Selected { key: key.clone(), url, element }))
+            }
+        }
+        for p in updates.popups {
+            if v.popups.len() < MAX_POPUPS && cn.webview.WebView.show_popup(p.view, p.on_screen) { v.popups.push(p.view) }
+            else { cn.webview.WebView.close(p.view) }
+        }
+    }
+    let i = v.popups.len()
+    while i > 0 {
+        i -= 1
+        if !cn.webview.WebView.poll(v.popups[i]).closed { continue }
+        let gone = try v.popups.remove(i)
+        if gone is .Ok(view) { cn.webview.WebView.close(view) }
+    }
+}
+
+pub fn Views.close(mut v: Views) needs { cn.webview.WebView } {
+    for h in std.mem.replace(mut v.held, []) { if h.view is .Some(view) { cn.webview.WebView.close(view) } }
+    for p in std.mem.replace(mut v.popups, []) { cn.webview.WebView.close(p) }
+}

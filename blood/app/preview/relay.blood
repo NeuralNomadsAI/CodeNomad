@@ -1,0 +1,80 @@
+/// `/api/previews`, or the local host's `preview-capabilities` for a saved server.
+namespace cn.app.preview
+
+pub enum Relayed {
+    Created { token: str, release: str, target: str, proxy_url: str }
+    Failed { key: str }
+}
+
+priv fn route(b: cn.client.Backend) -> str { if b.relay is .Some(_) { "preview-capabilities" } else { "api/previews" } }
+
+priv fn failed(key: str) -> Relayed { .Failed { key: key.clone() } }
+
+/// With `host_page`, the page the application on the server's computer shows comes first.
+pub fn create(b: cn.client.Backend, session: str, address: str, host_page: bool) -> Relayed needs { cn.client.Api } {
+    let .Some(address) = normalize_url(address) else { return failed("sessionPreview.open.invalidUrl") }
+    let ask_host = host_page
+    loop {
+        let body = std.json.object()
+        body.push("sessionId", .Str { value: session.trim().clone() })
+        body.push("url", .Str { value: address.clone() })
+        if ask_host { body.push("openPage", .Bool { value: true }) }
+        let .Ok(reply) = try cn.client.Api.send(b, cn.client.post(route(b)).json(body.finish().encode())) else { break failed("rune.connect_error") }
+        if reply.status == 404 {
+            // The server hides the route itself; the local host's relay names the cause.
+            let off = b.relay is .None || (try reply.json()) is .Ok(v) && cn.client.is_at(v, "error", "previews_off")
+            if off { break failed("sessionPreview.off") }
+            // An older relay refuses a field it does not know.
+            if !ask_host { break failed("rune.connect_error") }
+            ask_host = false
+            continue
+        }
+        if !reply.is_ok() { break failed("rune.connect_error") }
+        let .Ok(v) = try reply.json() else { break failed("rune.connect_error") }
+        break accept(b, v)
+    }
+}
+
+priv fn text(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(s) = cn.client.str_at(v, key) else { return .None }
+    if s.is_empty() { .None } else { .Some(s.to_owned()) }
+}
+
+priv fn accept(b: cn.client.Backend, v: std.json.Value) -> Relayed {
+    let .Some(token) = text(v, "token") else { return failed("rune.connect_error") }
+    let .Some(target) = text(v, "targetUrl") else { return failed("rune.connect_error") }
+    let .Some(proxy_url) = text(v, "proxyUrl") else { return failed("rune.connect_error") }
+    if b.relay is .None { return .Created { release: token.clone(), token, target, proxy_url } }
+    let .Some(capability) = text(v, "capability") else { return failed("rune.connect_error") }
+    let .Some(content) = text(v, "contentUrl") else { return failed("rune.connect_error") }
+    if relay_content(b.base, token, capability, content) is .Some((token, url)) {
+        .Created { token, release: capability, target, proxy_url: url }
+    } else {
+        failed("rune.connect_error")
+    }
+}
+
+priv fn within(path: str, token: str) -> bool { path.starts_with("/previews/$token/") }
+
+/// The path token and absolute content URL of a relayed preview. The host serves it from an isolated
+/// loopback origin that keeps the remote token in its path, or, to a remote client, from a path of
+/// its own named after the capability.
+pub fn relay_content(base: str, token: str, capability: str, content: str) -> Option<(str, str)> {
+    if content.starts_with("/") {
+        let at = std.text.rfind(base, "api/backends/") catch { _ => return .None }
+        if !within(content, capability) { return .None }
+        return .Some((capability.clone(), "${std.text.trim_bytes(base[..at].clone(), { c => c == '/' })}$content"))
+    }
+    let .Ok(u) = try std.url.parse(content) else { return .None }
+    if u.scheme == "http" && within(u.path.clone(), token) { .Some((token.clone(), content.clone())) } else { .None }
+}
+
+/// The server answers a path or a whole address.
+priv fn absolute(base: str, address: str) -> str {
+    if address.starts_with("http://") || address.starts_with("https://") { return address.clone() }
+    "${std.text.trim_bytes(base, { c => c == '/' })}/${std.text.trim_bytes(address, { c => c == '/' })}${if address.ends_with("/") { "/" } else { "" }}"
+}
+
+pub fn release(b: cn.client.Backend, key: str) needs { cn.client.Api } fails { cn.client.Error } {
+    let _ = cn.client.Api.send(b, cn.client.delete("${route(b)}/${cn.client.sidecars.encode_component(key)}"))?
+}
