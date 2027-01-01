@@ -143,6 +143,42 @@ test "a hover preview leaves the rail usable and goes with the pointer" {
     assert r.tab().timeline.current == .Some(3) && !r.shows(body)
 }
 
+/// The message of the mark the rail holds current.
+priv fn current(r: cn.app.testing.Rig) -> u64 {
+    let s: view cn.app.timeline.State = r.tab().timeline
+    if s.current is .Some(i) { s.marks.list[i].entry.to_u64() } else { u64.MAX }
+}
+
+priv fn scroll(mut r: cn.app.testing.Rig, dy: f32) needs { ui.WindowHost } {
+    let ev = ui.InputEvent { kind: .Wheel { dx: 0.0, dy, precise: true }, x: 300.0, y: 300.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    cn.app.chat.tests.tell(mut r, .Text { ev })
+}
+
+test "the current mark follows the reading place, and a clicked one stays until the reader scrolls" {
+    provide { ui.WindowHost } {
+        let r = cn.app.chat.tests.open(0, 80)
+        let tab = r.tab().project.tab
+        let entries: Vec<cn.client.timeline.Entry> = []
+        for i in 0..80u64 {
+            let kind: cn.client.timeline.Kind = if i % 2 == 0 { .User } else { .Assistant }
+            entries.push(cn.client.timeline.Entry { id: "msg_$i", seq: i + 1, kind, text: .Some(1) })
+        }
+        r.tell(tab, .Timeline { msg: .Loaded { read: r.tab().timeline.read, outline: cn.client.timeline.Outline { entries } } })
+        scroll(mut r, -100.0)
+        scroll(mut r, 100.0)
+        assert current(r) == 79
+        scroll(mut r, -6000.0)
+        let up = current(r)
+        assert up < 70
+        // The last but one cannot reach the top of the transcript: the click still holds.
+        r.tell(tab, .Timeline { msg: .Jump { at: 78 } })
+        r.lay()
+        assert current(r) == 78
+        scroll(mut r, -6000.0)
+        assert current(r) < 70
+    }
+}
+
 priv fn hit(session: str, n: u64) -> cn.client.search.Hit {
     cn.client.search.Hit { session: session.clone(), message: "msg_$n", role: "user", part: 0, kind: .Text, excerpt: "needle $n" }
 }

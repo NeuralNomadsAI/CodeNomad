@@ -45,6 +45,8 @@ pub struct State {
     days: Vec<u64> = []
     /// What the timeline and the project's state were last told is being read.
     told: Option<cn.app.Target> = .None
+    /// A block was asked to be shown: it stays the one being read until the reader moves.
+    pinned: bool = false
     place: Option<cn.app.state.Place> = .None
     /// The page at the top of the last settled picture, which keeps its place while others are measured.
     held: str = ""
@@ -165,6 +167,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Text { ev } => {
             if ev.kind is .Wheel { .. } { s.asked = .None }
+            if ev.kind is .Wheel { .. } || ev.kind is .Down { .. } { s.pinned = false }
             match s.doc.input(ev) {
                 .Copy { text } => fx.act(.CopyText { text })
                 .Open { href, .. } => if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("mailto:") { fx.act(.OpenUrl { url: href }) }
@@ -187,6 +190,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Latest => {
             s.doc.follow = true
             s.goal = .None
+            s.pinned = false
             if t.newer is .Some(_) {
                 s.to_end = true
                 fx.act(cn.app.state.ask(.Latest))
@@ -200,7 +204,10 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             if s.sought { fx.act(cn.app.state.ask(.Around { message: target.message.clone() })) }
             s.veiled = true
             s.goal_y = 0.0
-            s.goal = .Some(target)
+            s.goal = .Some(target.clone())
+            s.pinned = true
+            s.told = .None
+            fx.act(.Tell { msg: .Timeline { msg: .Reading { target } } })
         }
         .Turn { key } => {
             if !s.turned.remove(key) { let _ = s.turned.insert(key) }
@@ -279,7 +286,7 @@ priv fn report(mut s: State, t: cn.app.state.Talk, mut fx: cn.app.Fx<Msg, Job>) 
         fx.act(cn.app.state.ask(.At { place }))
     }
     let now = target_of(t, s.items[i])
-    if now is .None || now == s.told { return }
+    if s.pinned || now is .None || now == s.told { return }
     s.told = now.clone()
     if move now is .Some(target) { fx.act(.Tell { msg: .Timeline { msg: .Reading { target } } }) }
 }
