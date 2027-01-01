@@ -22,6 +22,8 @@ pub struct App {
     pub temporary: cn.server.temporary_workspaces.Temporary
     pub releases: meta.Releases
     pub git: cn.server.git_exec.Git
+    /// Folders being initialized as repositories.
+    pub initializing: std.sync.Mutex<Vec<str>>
     pub worktrees: cn.server.worktrees.Inventory
     /// The owners of `config.yaml` and `state.yaml`, read afresh at each use.
     pub settings: cn.server.settings.Settings
@@ -59,6 +61,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         temporary: cn.server.temporary_workspaces.Temporary.new(launch.data, launch.scope()),
         releases: meta.Releases.new(),
         git: cn.server.git_exec.Git.new(launch.env.clone()),
+        initializing: std.sync.Mutex.new(Vec.new()),
         worktrees: cn.server.worktrees.Inventory.new(),
         settings: cn.server.settings.Settings.new(cn.server.settings.Location.resolve(
             if launch.config.is_empty() { launch.data.clone() } else { launch.config.clone() }, launch.home, launch.root),
@@ -97,6 +100,7 @@ pub fn App.close(move app: App) {
         temporary,
         releases,
         git,
+        initializing,
         worktrees,
         settings: _,
         last_tabs,
@@ -116,6 +120,7 @@ pub fn App.close(move app: App) {
     cn.server.integrations.Catalog.close(move integrations)
     cn.server.direct.Live.close(move direct)
     cn.server.git_exec.Git.close(move git)
+    let _ = initializing.into_inner()
     cn.server.extensions.Jobs.close(move extensions)
     cn.server.worktrees.Inventory.close(move worktrees)
     let _ = diagnostics.into_inner()

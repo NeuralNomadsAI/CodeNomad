@@ -5,7 +5,7 @@ const PUT_LIMIT: u64 = 32 * 1024 * 1024
 
 /// The folder a request names: the workspace's own, or the checkout `worktree` or `directory` points to.
 fn select(app: cn.server.App, id: str, directory: Option<str>, worktree: Option<str>) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    let folder = cn.server.git.opened(app, id)?
+    let folder = cn.server.worktrees.workspace_folder(app, id)?
     if directory is .Some(d) && !cn.server.fs_util.admits_scoped_for(app.launch.root, folder.path, d) { fail cn.server.fs_util.not_owned() }
     let slug: Option<str> = match worktree { .Some(s) if !s.is_empty() => .Some(s.clone()), _ => .None }
     let own = (slug is .None || slug == .Some("root"))
@@ -46,7 +46,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         let folder = selected(app, ex)?
         let path: str = ex.field("path") ?? "."
         let rows = list(folder, path, app.settings.respect_gitignore())?
-        let _ = cn.server.git.opened(app, ex.params[0])?
+        let _ = cn.server.worktrees.workspace_folder(app, ex.params[0])?
         ex.json(200, rows)
         return true
     }
@@ -73,6 +73,22 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 struct SaveBody { contents: str, expected_version: Option<str> = .None }
+
+/// Tells readers which folder changed, and for a `.gitignore` every workspace its rules may reach.
+fn tell_saved(app: cn.server.App, id: str, folder: str, key: str) {
+    let at = std.text.rfind(key, "/") ?? key.len()
+    let parent: str = if at == key.len() || at == 0u64 { "." } else { key[0u64..at].clone() }
+    cn.server.git.files_changed(app, id, folder, parent)
+    let name: str = if at == key.len() { key.clone() } else { key[at + 1u64..key.len()].clone() }
+    if !name.eq_ignore_ascii_case(".gitignore") { return }
+    let below: str = if parent == "." { folder.clone() } else { cn.server.fs_util.join(folder, parent) }
+    let open: Vec<(str, str)> = app.open.state.with({ mut tabs => [(w.id.clone(), w.path.clone()) for w in tabs.store.workspaces] })
+    for (other, path) in open {
+        if other == id || cn.server.fs_util.under(below, path) {
+            app.feed.emit("{\"type\":\"workspace.nativeFilesystemChanged\",\"workspaceId\":${cn.server.opencode_wire.json.quoted(other)}}")
+        }
+    }
+}
 
 /// One save at a time per key, as `fence::serialize`.
 fn lock(app: cn.server.App, key: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
@@ -108,6 +124,7 @@ fn save_request(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Mach
     if !alias.is_empty() { lock(app, alias)? }
     defer if !alias.is_empty() { unlock(app, alias) }
     let tag = put(folder, app.launch.data, path, request.contents, expected, { => cn.server.git.is_open(app, id) })?
+    tell_saved(app, id, folder, key)
     ex.set("etag", tag)
     ex.send(204, "", "")
 }

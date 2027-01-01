@@ -1,0 +1,148 @@
+/// `POST /api/workspaces/:id/git-init`: only the opened folder, through OpenCode's `vcs.init`.
+namespace cn.server.git
+
+const FIND_NS: u64 = 20_000_000_000
+
+fn refused(status: u16, message: str, code: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.Refusal { status, code: code.clone(), message: message.clone() } }
+fn mismatch() -> cn.server.fs_util.Refusal { refused(409u16, "Only the opened folder can be initialized", "git_init_directory_mismatch") }
+fn exists() -> cn.server.fs_util.Refusal { refused(409u16, "Folder already belongs to a Git repository", "git_init_repository_exists") }
+fn failed() -> cn.server.fs_util.Refusal { refused(502u16, "Git initialization failed", "git_init_failed") }
+fn unverified() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503u16, "Git ownership could not be verified") }
+
+/// Fails unless `path` is a plain folder outside every repository.
+fn outside_repository(app: cn.server.App, path: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let same = try { cn.server.fs_util.canonicalize(path)? == path } catch { std.sys.IoError { .. } => false }
+    if !same { fail unverified() }
+    let out = cn.server.git_exec.run_probe(app.git, path, ["rev-parse", "--show-toplevel"], 16_384u64)?
+    if out.code == 0i32 { fail exists() }
+    if !out.not_a_repository() { fail unverified() }
+}
+
+fn overlap(left: str, right: str) -> bool {
+    left == right || cn.server.fs_util.under(left, right) || cn.server.fs_util.under(right, left)
+}
+
+/// Opens that still have the identity the request was admitted with.
+fn still_opened(folder: str, value: str, identity: str) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    try {
+        cn.server.fs_util.check_directory(folder, .Some(value.clone()))?
+        if cn.server.fs_util.host_identity(folder)? != identity { fail mismatch() }
+    } catch {
+        std.sys.IoError { .. } => fail mismatch(),
+        cn.server.fs_util.Refusal { .. } => fail mismatch(),
+    }
+}
+
+fn answered(e: cn.server.opencode_wire.Endpoint, move call: cn.server.opencode_wire.Call, ms: u64) -> cn.server.opencode_wire.Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let sent = try e.fetch(call.within(ms), 4_194_304u64)
+    let .Ok(reply) = sent else { fail failed() }
+    reply
+}
+
+/// `path?name=value&…`.
+fn located(path: str, directory: str, provider: bool) -> str {
+    let out: str = "$path?location%5Bdirectory%5D="
+    std.enc.push_percent(mut out, directory, .Component)
+    if provider { out.push("&provider=git") }
+    out
+}
+
+/// The folders under `root` whose repository it now is: none has its own in between.
+fn belongs(root: str, candidate: str) -> bool needs { std.sys.Fs } {
+    if candidate == root { return true }
+    if !cn.server.fs_util.under(root, candidate) { return false }
+    let at = candidate.clone()
+    while at != root {
+        let marker = cn.server.fs_util.join(at, ".git")
+        let absent = try {
+            let _ = std.sys.Fs.lstat(marker)?
+            false
+        } catch {
+            std.sys.IoError { kind, .. } => match kind { .NotFound => true, _ => false },
+        }
+        if !absent { return false }
+        let .Some(split) = cn.server.fs_util.split_leaf(at) else { return false }
+        at = split.0.clone()
+    }
+    true
+}
+
+fn announce_init(app: cn.server.App, root: str) needs { std.sys.Fs } {
+    let open: Vec<(str, str)> = app.open.state.with({ mut tabs => [(w.id.clone(), w.path.clone()) for w in tabs.store.workspaces] })
+    for (id, path) in open {
+        if !belongs(root, path) { continue }
+        files_changed(app, id, path, ".")
+        app.feed.emit("{\"type\":\"workspace.worktreesChanged\",\"workspaceId\":${cn.server.opencode_wire.json.quoted(id)}}")
+    }
+}
+
+@derive(std.Json)
+struct InitBody { directory: str }
+
+fn init(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let request = body<InitBody>(mut ex)?
+    let id = ex.params[0].clone()
+    let opened = cn.server.worktrees.workspace_folder(app, id)?
+    let identity: str = try {
+        cn.server.fs_util.check_directory(opened.path, .Some(request.directory.clone()))?
+        cn.server.fs_util.host_identity(opened.path)?
+    } catch {
+        std.sys.IoError { .. } => fail mismatch(),
+        cn.server.fs_util.Refusal { .. } => fail mismatch(),
+    }
+    let entered = admitted(app, [opened.path.clone()])?
+    defer leave(app, move entered)
+    // One initialization at a time for a folder and those inside or around it.
+    let reserved = app.initializing.with({ mut active =>
+        if active.any({ other => overlap(other, opened.path) }) { false } else {
+            active.push(opened.path.clone())
+            true
+        }
+    })
+    if !reserved { fail refused(409u16, "Git initialization is already in progress", "git_init_in_progress") }
+    defer app.initializing.with({ mut active => active.retain({ other => other != opened.path }) })
+    outside_repository(app, opened.path)?
+    if opened.service.is_empty() { fail mismatch() }
+    let found = try app.opencode.acquire(std.sys.Clock.now() + FIND_NS)
+    let .Ok(link) = found else { fail failed() }
+    let current = answered(link.e, cn.server.opencode_wire.call(located("/api/location", opened.service, false)), 5_000u64)?
+    if !current.ok() { fail failed() }
+    let value: Option<std.json.Value> = try std.json.Value.parse(current.text())
+    let .Some(value) = value else { fail failed() }
+    let target: Option<str> = match cn.server.settings.field(value, "project") {
+        .Some(project) => cn.server.settings.text_of(project, "directory"),
+        .None => .None,
+    }
+    let .Some(target) = target else { fail mismatch() }
+    outside_repository(app, opened.path)?
+    still_opened(opened.path, target, identity)?
+    let now = cn.server.worktrees.workspace_folder(app, id)?
+    if now.path != opened.path || now.service != opened.service { fail cn.server.fs_util.refusal(404u16, "Workspace not found") }
+    // A handler runs to its end even when the client leaves, so the caches are never left stale.
+    let call = cn.server.opencode_wire.json_call(.Post, located("/api/vcs/init", opened.service, true), "")
+    let reply = answered(link.e, move call, 15_000u64)?
+    if reply.status == 409u16 { fail exists() }
+    if reply.status == 501u16 { fail refused(501u16, "Git initialization is unsupported", "git_init_unsupported") }
+    if !reply.ok() { fail failed() }
+    app.worktrees.invalidate(true)
+    announce_init(app, opened.path)
+    ex.json(200, "{\"ok\":true}")
+}
+
+/// After a Git change in `co`: the workspaces opened there, or on another view of its checkout.
+pub fn git_changed(app: cn.server.App, opened: str, co: Checkout) needs { std.sys.Clock } {
+    let open: Vec<(str, str)> = app.open.state.with({ mut tabs => [(w.id.clone(), w.path.clone()) for w in tabs.store.workspaces] })
+    for (id, path) in open {
+        if path == opened {
+            files_changed(app, id, co.folder, ".")
+        } else if app.worktrees.shown(id) is .Some(.Git(found)) {
+            for tree in found.trees {
+                if tree.layout.root == co.root && !tree.nested_missing {
+                    files_changed(app, id, tree.path, ".")
+                    break
+                }
+            }
+        }
+    }
+}

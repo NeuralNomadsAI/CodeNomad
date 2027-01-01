@@ -1,27 +1,13 @@
 /// The Git routes of a checkout: `/api/workspaces/:id/worktrees/:slug/git-*`.
 namespace cn.server.git
 
-/// The folder of an open workspace, as the disk and OpenCode name it.
-pub fn opened(app: cn.server.App, id: str) -> cn.server.worktrees.Opened fails { cn.server.fs_util.Refusal } {
-    let found: Option<cn.server.worktrees.Opened> = app.open.state.with({ mut tabs =>
-        let found: Option<cn.server.worktrees.Opened> = .None
-        if tabs.store.index(id) is .Some(at) {
-            let service: str = cn.server.settings.text_of(tabs.store.workspaces[at].location, "directory") ?? "".clone()
-            found = .Some(cn.server.worktrees.Opened { path: tabs.store.workspaces[at].path.clone(), service })
-        }
-        found
-    })
-    let .Some(found) = found else { fail cn.server.fs_util.refusal(404u16, "Workspace not found") }
-    found
-}
-
 pub fn is_open(app: cn.server.App, id: str) -> bool { app.open.state.with({ mut tabs => tabs.store.index(id) is .Some(_) }) }
 
 /// The workspace's worktrees: the kept catalogue, or with `again` a new scan.
 pub fn catalogue(app: cn.server.App, id: str, again: bool) -> cn.server.worktrees.Snapshot needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    let folder = opened(app, id)?
-    // No OpenCode connection in `App` yet.
-    provide { cn.server.worktrees.NoNative } {
+    let folder = cn.server.worktrees.workspace_folder(app, id)?
+    let e = cn.server.worktrees.daemon(app, folder)
+    provide { cn.server.worktrees.Attached(e.clone()) } {
         if again {
             app.worktrees.read(app.git, app.launch.root, id, folder)?
         } else {
@@ -32,7 +18,7 @@ pub fn catalogue(app: cn.server.App, id: str, again: bool) -> cn.server.worktree
 
 /// The opened checkout, which needs no catalogue: the workspace folder and Git's top level of it.
 fn opened_checkout(app: cn.server.App, id: str) -> Checkout needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
-    let folder = opened(app, id)?.path.clone()
+    let folder = cn.server.worktrees.workspace_folder(app, id)?.path.clone()
     cn.server.fs_util.check_root(folder)?
     let found = cn.server.git_exec.run(app.git, folder, ["rev-parse", "--show-toplevel"], 64u64 * 1024u64)?
     let refused = cn.server.git_exec.bad("Workspace is not a Git repository")
@@ -104,7 +90,25 @@ fn required(ex: cn.server.Ex, name: str) -> str fails { cn.server.fs_util.Refusa
     value
 }
 
+/// Tells an open workspace's readers that files changed in `path` of `directory`.
+pub fn files_changed(app: cn.server.App, id: str, directory: str, path: str) {
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("type", "workspace.filesChanged")
+        w.field_str("workspaceId", id)
+        w.field_array("changes") { mut w => w.object { mut w =>
+            w.field_str("directory", directory)
+            w.field_str("path", path)
+        } }
+    }
+    app.feed.emit(w.finish())
+}
+
 pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Post, "/api/workspaces/:id/git-init") {
+        init(app, mut ex)?
+        return true
+    }
     if ex.on(.Get, "/api/workspaces/:id/git-branches") {
         branch_list(app, mut ex)?
         return true
@@ -145,7 +149,7 @@ fn reads(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Mac
         let commit = ex.params[2].clone()
         let co = checkout(app, ex.params[0], ex.params[1])?
         let shown = commit_details(app.git, co.folder, commit, ex.field("path"))?
-        let _ = opened(app, ex.params[0])?
+        let _ = cn.server.worktrees.workspace_folder(app, ex.params[0])?
         ex.json(200, shown)
         return true
     }
@@ -159,6 +163,7 @@ fn changes(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.M
         let request = body<PathsBody>(mut ex)?
         if request.paths.is_empty() { fail cn.server.git_exec.bad("Invalid path count") }
         let id = ex.params[0].clone()
+        let opened = cn.server.worktrees.workspace_folder(app, id)?.path.clone()
         let co = checkout(app, id, ex.params[1])?
         let entered = admitted(app, [co.root.clone()])?
         defer leave(app, move entered)
@@ -167,6 +172,7 @@ fn changes(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.M
         } else {
             unstage(app.git, co, request.paths.view_of(), { => is_open(app, id) })?
         }
+        git_changed(app, opened, co)
         ex.json(200, "{\"ok\":true}")
         return true
     }
@@ -196,19 +202,24 @@ fn changes(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.M
 
 fn discard_request(app: cn.server.App, mut ex: cn.server.Ex, request: Discard) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let id = ex.params[0].clone()
+    let opened = cn.server.worktrees.workspace_folder(app, id)?.path.clone()
     let co = checkout(app, id, ex.params[1])?
     let entered = admitted(app, [co.root.clone()])?
     defer leave(app, move entered)
+    // A discard that fails part way has already changed files.
+    defer git_changed(app, opened, co)
     discard(app.git, co, request, { => is_open(app, id) })?
     ex.json(200, "{\"ok\":true}")
 }
 
 fn commit_request(app: cn.server.App, mut ex: cn.server.Ex, message: str, amend: Option<(str, str)>) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
     let id = ex.params[0].clone()
+    let opened = cn.server.worktrees.workspace_folder(app, id)?.path.clone()
     let co = checkout(app, id, ex.params[1])?
     let entered = admitted(app, [co.root.clone()])?
     defer leave(app, move entered)
     let head = commit(app.git, co, app.launch.data, message, amend)?
+    git_changed(app, opened, co)
     let w = std.json.Writer.new()
     w.object { mut w =>
         w.field_bool("ok", true)
@@ -222,7 +233,7 @@ fn branch_list(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machi
     let .Some(directory) = ex.field("directory") else { fail invalid }
     if directory.is_empty() || cn.server.fs_util.utf16_len(directory) > 4096u64 { fail invalid }
     let id = ex.params[0].clone()
-    let folder = opened(app, id)?
+    let folder = cn.server.worktrees.workspace_folder(app, id)?
     let foreign = cn.server.fs_util.refusal(403u16, "Foreign branch directory")
     let real: str = try { cn.server.fs_util.canonicalize(directory)? } catch { std.sys.IoError { .. } => fail foreign }
     let owned = real == folder.path || match catalogue(app, id, false)? {
