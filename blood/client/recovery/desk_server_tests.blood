@@ -1,0 +1,100 @@
+/// Against a real server and OpenCode, only when `blood/tools/try-desk.cmd` started them.
+namespace cn.client.recovery
+
+priv layer Outside = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.SystemEnv, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, tls.Disabled, std.sys.TlsRoots.Empty, Counted }
+
+/// What a window would show: its rows, kept up with the events.
+priv struct Screen { rows: Vec<cn.client.Message> = [], log: str = "", previews: u64 = 0, busy: bool = false }
+
+priv fn Screen.follow(mut s: Screen, d: Desk) {
+    for e in d.take() {
+        match e {
+            .Preview { rows, .. } => { s.previews += 1; s.rows = rows.clone() },
+            .Rows { page, .. } | .Paged { page, .. } => s.rows = page.rows.clone(),
+            .Row { row, .. } => s.rows.push(row.clone()),
+            .Text { id, event } => if find(s.rows, id) is .Some(i) { let _ = try cn.client.content.apply_text(mut s.rows[i], event) },
+            .Running(busy) => s.busy = busy,
+            _ => {},
+        }
+        if !e.is_words() { s.log.push("${told(e)} ") }
+    }
+}
+
+/// The answers, without the rows OpenCode adds after them.
+priv fn Screen.answers(s: Screen) -> Vec<str> { [r.body.clone() for r in s.rows if r.role == "assistant"] }
+
+priv fn Screen.text(s: Screen) -> str { let a = s.answers(); if a.is_empty() { "" } else { a[a.len() - 1].clone() } }
+
+/// Until `done`, 60 s at most.
+@inline
+priv fn Screen.until(mut s: Screen, d: Desk, done: |view Screen| -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..6000 {
+        s.follow(d)
+        if done(s) { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+priv fn prompt(d: Desk, l: cn.client.stream.Live, id: str, text: str) {
+    d.post(l, .Send(Dispatch { attempt: id.clone(), what: .Prompt(cn.client.prompt.Prompt { id: .Some(id.clone()), text: text.clone() }), instructions: .Some(cn.client.session_instructions.SessionInstructions {}) }))
+}
+
+const LAST_WORDS: str = "2. Second"
+
+test "a real conversation is shown, answered, and whole again after a loss" {
+    provide { Outside } {
+        let .Some(url) = std.sys.Env.var("CN_DESK_URL") else { return () }
+        let password = std.sys.Env.var("CN_TRIAL_PASSWORD") ?? ""
+        let folder = std.sys.Env.var("CN_TRIAL_REPOSITORY") ?? ""
+        provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }), cn.client.Api.Live } {
+            let b = cn.client.Api.open(url)?
+            let _ = cn.client.ask(b, cn.client.post("api/auth/login").json("{\"username\":\"codenomad\",\"password\":\"$password\"}"))?
+            let _ = cn.client.attest(b)?
+            let project = cn.client.catalog.open_project(b, folder)?
+            let session = cn.client.catalog.create_session(b, project, "Desk", .None, .None, false)?
+            let here = b.in_workspace(project.id).in_session(session.id, .Some(folder.clone()))
+            let live = cn.client.stream.Live.new()
+            defer live.close()
+            let desk = Desk.open(live, here)
+            defer desk.close(live)
+            let second = Desk.open(live, here)
+            defer second.close(live)
+            scope {
+                let serving = fork { live.serve() }
+                let running = fork { desk.run(live) }
+                let s = Screen {}
+                desk.post(live, .Show { generation: 1, target: .Some(.Latest), older_page: false })
+                assert s.until(desk) { x => x.log.contains("()") }
+                prompt(desk, live, "msg_00000000000001trialtrial01", "hello")
+                let answered = s.until(desk) { x => x.answers().len() == 1 && !x.busy && x.text().contains(LAST_WORDS) }
+                if !answered { same("${s.log} | ${s.text()}", "") }
+                let whole = s.text()
+
+                prompt(desk, live, "msg_00000000000002trialtrial02", "slow")
+                let half = s.until(desk) { x => x.answers().len() == 2 && x.text().len() > 40 }
+                if !half { same(std.text.join(["${r.role}:${r.body.len()}" for r in s.rows], " "), "") }
+                // The network drops in the middle of an answer.
+                let stream = live.with { mut h => cn.client.stream.stream_of(h, desk.id) }
+                live.with { mut h => h.abort(stream, false) }
+                assert s.until(desk) { x => x.log.contains("lost") }
+                let back = s.until(desk) { x => x.answers().len() == 2 && !x.busy && x.text() == whole }
+                if !back { same("${s.log} | ${s.text()}", whole) }
+
+                // Opened again, it shows its last messages first.
+                let other = fork { second.run(live) }
+                let t = Screen {}
+                second.post(live, .Show { generation: 1, target: .Some(.Latest), older_page: false })
+                assert t.until(second) { x => x.log.contains("idle") && x.answers().len() == 2 && x.text() == whole }
+                let models = cn.client.get(here.instance("model"))
+                assert (try cn.client.ask(here, models)) is .Ok(first) && (try cn.client.ask(here, models)) is .Ok(again) && first.body == again.body
+                let _ = dbg("rows ${std.text.join(["${r.role}:${r.body.len()}" for r in t.rows], " ")} | previews ${t.previews}")
+                desk.post(live, .Close)
+                second.post(live, .Close)
+                std.tasks.Task.join_ok(move running)
+                std.tasks.Task.join_ok(move other)
+                std.tasks.Task.cancel(move serving)
+            }
+        }
+    }
+}

@@ -110,7 +110,7 @@ priv fn sweep(mut running: Vec<Work>, l: cn.client.stream.Live, r: Reader) needs
 }
 
 /// Only extends an answer.
-priv fn Event.is_words(e: Event) -> bool { e is .Text { event: .Delta { .. }, .. } || e is .Reasoning { event: .Delta { .. }, .. } || e is .Tool { .. } }
+fn Event.is_words(e: Event) -> bool { e is .Text { event: .Delta { .. }, .. } || e is .Reasoning { event: .Delta { .. }, .. } || e is .Tool { .. } }
 
 /// Does it, unless rung first.
 priv fn Desk.work(d: Desk, l: cn.client.stream.Live, id: u64) needs { cn.client.Api, std.tasks.Tasks } {

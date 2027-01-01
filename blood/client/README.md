@@ -73,6 +73,10 @@ provide { cn.tls.Native, cn.tls.Mozilla, cn.tls.Live(.None), http.DnsLookup, htt
 call of these modules and prints one line per call. `live/` itself only reads `CN_LIVE_URL`, `CN_LIVE_PASSWORD` and
 `CN_LIVE_REPOSITORY`, so `-Server` points it at any server with the same command line. Add new calls there.
 
+`pwsh -NoProfile -File blood\tools\try.ps1 -App blood\tools\try-desk.cmd -Keep` opens a real conversation with `recovery.Desk`, sends,
+loses the stream in the middle of an answer and opens it again. The result is `desk.log` in the profile it prints.
+`blood\tools\try-server.ps1` tries sign-in, events and pings alone.
+
 ## Tests
 
 For many calls on one route, `provide { cn.client.Api.Script([(status, body)]) }` answers in order and `ScriptLog.sent()` lists the requests (`api_script_tests.blood`).

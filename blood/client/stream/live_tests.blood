@@ -12,6 +12,9 @@ priv struct Seen {
     name: str = "a"
     /// The client checked it before its first stream.
     checked: bool = false
+    meta_status: u16 = 200
+    /// The path it never answers.
+    silent: str = "-"
     stream_status: u16 = 200
     /// Sent on each stream once it is open, piece by piece.
     script: Vec<str> = []
@@ -58,7 +61,12 @@ priv fn say(fd: std.os.Fd, text: str) needs { std.sys.Net } { std.sys.Net.send(f
 /// Answers one connection. A stream stays open until its client leaves.
 priv fn answer_one(move fd: std.os.Fd, seen: std.sync.Mutex<Seen>) needs { std.sys.Net } {
     let text = request(fd)
-    if text.starts_with("GET /api/events?") {
+    if text.starts_with(seen.with { mut s => s.silent.clone() }) {
+        let rest = std.bytes.Bytes.new()
+        seen.with { mut s => s.streams += 1 }
+        let _ = std.sys.Net.recv_upto(fd, mut rest, 16) catch { _ => 0 }
+        seen.with { mut s => s.left += 1 }
+    } else if text.starts_with("GET /api/events?") {
         let (status, script, ends) = seen.with { mut s => s.streams += 1; (s.stream_status, s.script.clone(), s.ends) }
         if status != 200 { say(fd, "HTTP/1.1 $status No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") } else {
             say(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
@@ -71,7 +79,7 @@ priv fn answer_one(move fd: std.os.Fd, seen: std.sync.Mutex<Seen>) needs { std.s
         }
     } else if text.starts_with("GET /api/meta ") {
         let body = "{\"apiContract\":1,\"serverId\":\"${seen.with { mut s => s.name.clone() }}\"}"
-        say(fd, "HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")
+        say(fd, "HTTP/1.1 ${seen.with { mut s => s.meta_status }} Meta\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")
     } else if text.starts_with("POST /api/client-connections/pong ") {
         let status = seen.with { mut s => s.pongs.push(text.clone()); s.pong_status }
         say(fd, "HTTP/1.1 $status Pong\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -225,3 +233,37 @@ test "a stream opens again only on the server it knew" {
         }?
     }
 }
+test "a check refused ends the stream for good, and a silent server is given up" {
+    provide { Machine } {
+        with_server(Seen { checked: true, ends: true }) { live, b, seen =>
+            let id = live.listen(.Catalogue, .None)
+            // Left while the server thinks about who it is: the stream ends at once.
+            seen.with { mut s => s.silent = "GET /api/meta " }
+            let _ = live.connect(id, b)
+            assert until(seen, 1, 0, 0)
+            live.forget(id)
+            assert until(seen, 1, 1, 0)
+            // Neither answers after a sleep.
+            for path in ["GET /api/meta ", "GET /api/events?"] {
+                seen.with { mut s => s.silent = path.clone(); s.streams = 0 }
+                let next = live.listen(.Catalogue, .None)
+                while live.connect(next, b).is_none() { live.wait(next, 50) }
+                assert until(seen, 1, 0, 0)
+                Ahead.set(Ahead.get() + 20)
+                live.probe()
+                assert hear_within(live, next, 100) == "-"
+                Ahead.set(Ahead.get() + 30)
+                live.probe()
+                assert hear(live, next, 1) == "closed"
+                live.forget(next)
+            }
+            seen.with { mut s => s.silent = "-"; s.meta_status = 401 }
+            let last = live.listen(.Catalogue, .None)
+            while live.connect(last, b).is_none() { live.wait(last, 50) }
+            assert hear(live, last, 1) == "refused"
+            live.forget(last)
+        }?
+    }
+}
+
+priv fn hear_within(l: Live, id: u64, ms: u64) -> str { l.wait(id, ms); l.with { mut h => take(mut h, id) } }
