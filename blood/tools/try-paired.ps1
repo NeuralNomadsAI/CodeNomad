@@ -24,7 +24,7 @@ try {
         $pid_ = $script:trial.pid
         # Opened again on the link, as a click on it does.
         Set-Content "$root\again" $script:trial.pairing
-        Wait-Until 'connect card' { Has 'Server address or link' } | Out-Null
+        Wait-Until 'connect card' { Has-Card } | Out-Null
         Drive 'window:CodeNomad', 'close' | Out-Null
         Wait-Until 'the application again' { $now = Read-Trial; $now -and $now.pid -ne $pid_ } | Out-Null
         Press 'Browse for a folder'
@@ -54,7 +54,7 @@ try {
         $since = [DateTime]::Now
         Whole $first 'a renewed long answer'
         'whole {0:n0} s after the restart' -f ([DateTime]::Now - $since).TotalSeconds
-        if (Has 'Server address or link') { throw 'the device was asked to sign in' }
+        if (Has-Card) { throw 'the device was asked to sign in' }
         Send $first 'after the renewal'
         Whole $first 'after the renewal'
         Shot 'renewed'

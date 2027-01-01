@@ -62,11 +62,14 @@ function Wait-End([string] $title, [string] $prompt, [string] $outcome) {
     } | Out-Null
     Wait-Until 'window at rest' { !(Has 'Working') } | Out-Null
 }
+# Before sign-in the application speaks the desktop's language; afterwards the trial's server says English.
+function Has-Card { (Has 'Server address or link') -or (Has 'Adresse ou lien du serveur') }
+function Press-Card([string] $name, [string] $french, [int] $nth = 0) { Press ((Has 'Adresse ou lien du serveur') ? $french : $name) $nth }
 function Sign-In {
-    Wait-Until 'connect card' { Has 'Server address or link' } | Out-Null
-    Press 'Password' 1
+    Wait-Until 'connect card' { Has-Card } | Out-Null
+    Press-Card 'Password' 'Mot de passe' 1
     Drive 'window:CodeNomad', "type:$($script:trial.password)" | Out-Null
-    Press 'Connect'
+    Press-Card 'Connect' 'Se connecter'
 }
 function Read-Trial { try { Get-Content "$root\try.json" -Raw -ErrorAction Stop | ConvertFrom-Json } catch {} }
 # The application itself: the child of the shell that redirects its output.
@@ -92,7 +95,7 @@ function Restart-App([scriptblock] $shown = {}) {
     New-Item "$root\again" -ItemType File | Out-Null
     Drive 'window:CodeNomad', 'close' | Out-Null
     Wait-Until 'the application again' { $now = Read-Trial; $now -and $now.pid -ne $pid_ } 90 | Out-Null
-    Wait-Until 'connect card' { Has 'Server address or link' } | Out-Null
+    Wait-Until 'connect card' { Has-Card } | Out-Null
     & $shown | Out-Null
     Sign-In
 }

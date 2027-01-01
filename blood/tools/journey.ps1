@@ -59,7 +59,7 @@ Start-Trial '-Second', '-Fill', "`"$PSScriptRoot\try-scale.mjs`""
 try {
     Step 'start the server, OpenCode and the application' -Needed {
         $script:trial = Wait-Until 'trial' { Read-Trial } 180
-        Wait-Until 'connect card' { Has 'Server address or link' } | Out-Null
+        Wait-Until 'connect card' { Has-Card } | Out-Null
         Shot 'start'
     }
     # What a newer or another CodeNomad could have saved: members this application does not know must stay.
@@ -152,7 +152,7 @@ try {
             Press 'New tab (Ctrl+N)'
             Press 'Second server'
             Wait-Until 'its sign-in' { Has 'Username' } | Out-Null
-            Press 'Password' 1
+            Press-Card 'Password' 'Mot de passe' 1
             Drive 'window:CodeNomad', "type:$($other.password)" | Out-Null
             Press 'Connect'
             Wait-Until 'admission' { !(Has 'Username') } | Out-Null

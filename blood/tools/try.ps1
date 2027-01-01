@@ -90,6 +90,9 @@ $env:CODENOMAD_MISSIONS_ENGINE = 'server'
 
 function Start-Daemon($log) { Start-Quiet $OpenCode 'serve', '--service', '--hostname', '127.0.0.1', '--port', '0', '--print-logs' $log }
 function Start-Web($side, $port, $password, [string[]] $extra, $log) {
+    # The steps name what they press in English.
+    New-Item -ItemType Directory "$side\server" -Force | Out-Null
+    if (!(Test-Path "$side\server\config.yaml")) { Set-Content "$side\server\config.yaml" "ui:`n  settings:`n    locale: en" }
     $env:CODENOMAD_SERVER_PASSWORD = $password
     Start-Quiet $Server (@('serve', '--config', "`"$side\server\config.json`"", '--http=true', '--http-port', "$port", '--workspace-root', "`"$side`"") + $extra) $log
     Remove-Item env:CODENOMAD_SERVER_PASSWORD

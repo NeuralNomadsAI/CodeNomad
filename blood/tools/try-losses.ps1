@@ -59,12 +59,12 @@ try {
         Drive "window:CodeNomad", 'type:not sent yet' | Out-Null
         Start-Sleep 2
         Set-Content "$root\restart" 'server'
-        Wait-Until 'sign-in card' { Has 'Server address or link' } | Out-Null
+        Wait-Until 'sign-in card' { Has-Card } | Out-Null
         Shot 'signed-out'
-        Press 'Password' 1
+        Press-Card 'Password' 'Mot de passe' 1
         Drive "window:CodeNomad", "type:$($script:trial.password)", 'key:13' | Out-Null
         $since = [DateTime]::Now
-        Wait-Until 'card gone' { !(Has 'Server address or link') } | Out-Null
+        Wait-Until 'card gone' { !(Has-Card) } | Out-Null
         Whole $first 'a killed long answer'; Shot 'server-back'
         'whole {0:n0} s after signing in' -f ([DateTime]::Now - $since).TotalSeconds
         Press 'Message'
