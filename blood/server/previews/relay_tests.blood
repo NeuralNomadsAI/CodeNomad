@@ -88,7 +88,7 @@ test "request bodies cross the relay, sized or chunked" {
             body.push("END")
             let sized = through(port, upstream, "${post}content-length: ${body.len()}\r\n\r\n$body", "END", answer_of("content-length: 2", "ok"))
             assert sized.1.contains("content-length: 200003\r\n") && sized.1.ends_with(body)
-            assert sized.0.starts_with("HTTP/1.1 200") && dechunked(sized.0) == "ok"
+            assert sized.0.starts_with("HTTP/1.1 200") && sized.0.contains("content-length: 2\r\n") && sized.0.ends_with("\r\n\r\nok")
 
             let chunked = through(
                 port, upstream, "${post}transfer-encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\nEND\r\n0\r\n\r\n",
@@ -96,7 +96,12 @@ test "request bodies cross the relay, sized or chunked" {
             )
             assert chunked.1.contains("transfer-encoding: chunked\r\n") && !chunked.1.contains("content-length")
             assert dechunked(chunked.1) == "abcEND"
-            assert chunked.0.starts_with("HTTP/1.1 200") && dechunked(chunked.0) == "ok"
+            assert chunked.0.starts_with("HTTP/1.1 200") && chunked.0.ends_with("\r\n\r\nok")
+
+            // A HEAD answer keeps the length of the body it does not send.
+            let head = "HEAD /previews/$token/x HTTP/1.1\r\nhost: 127.0.0.1:$port\r\nconnection: close\r\n\r\n"
+            let peeked = through(port, upstream, head, "\r\n\r\n", answer_of("content-length: 5", ""))
+            assert peeked.0.contains("content-length: 5\r\n") && peeked.0.ends_with("\r\n\r\n")
             app.stop()
             served.join_ok()
         }

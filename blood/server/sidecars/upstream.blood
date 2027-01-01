@@ -154,6 +154,7 @@ pub fn Upstream.head(mut up: Upstream, mut ex: cn.server.Ex, method: str) -> Opt
             up.left = 0
         } else if coding.any({ t => std.text.eq_ignore_ascii_case(t, "chunked") }) {
             up.coded = .Some(http.ChunkedDecoder.new())
+            head.headers.remove("content-length")
         } else if header(head.headers, "content-length") is .Some(length) {
             up.left = std.num.parse_u64(length) ?? return .None
         } else {
@@ -201,7 +202,9 @@ pub fn Upstream.pipe(mut up: Upstream, mut ex: cn.server.Ex, status: u16, header
         ex.send(status, kind, "")
         return
     }
-    if !ex.stream(status, kind) || ex.method is .Head { return }
+    let length: Option<u64> = try { .Some(std.num.parse_u64(header(headers, "content-length") ?? "")?) } catch { _ => .None }
+    let started = if length is .Some(n) { ex.sized(status, kind, n) } else { ex.stream(status, kind) }
+    if !started || ex.method is .Head { return }
     let piece = std.bytes.Bytes.new()
     while up.next(mut ex, mut piece) == .More {
         if !ex.write(piece.view_of()) { return }
