@@ -6,11 +6,9 @@ opening a project, sessions, messages, agents, models, files, Git and the OpenCo
 
 ## The application against Blood (`tools/journey.ps1 -Server`)
 
-On the same head, 14 of 17 steps pass. Three fail, all passing against Rust:
+With saved servers written, 16 of 17 steps pass, a saved server in its own tab and reopening among them. One fails, passing against Rust:
 
 - A prompt that calls a tool: `Allow Once` shows "Control failed", and the conversation stays blocked · server-opencode · the relay answers 501 to `once` and `always`, only `reject` works (gaps/opencode.md)
-- A saved server in a tab of its own: "Server unreachable" · server-previews · `POST api/remote-servers/probe` is not written
-- Reopening on the last conversation: the application comes back on New tab · cause not looked for; the step follows the two above
 
 Refused on purpose until ported, and not met by the journey: a new conversation while the settings say Supervised, and a
 message relayed to a conversation whose rules CodeNomad wrote · server-opencode · status 503.
@@ -48,16 +46,14 @@ Blood 250 ms CPU, 19 MB working set, 63 MB private, 31 threads.
 
 ## Differences in answers that succeed
 
-- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `saved-profile-open`, `opencode-admin`, `conversation-permissions`, `server-self-update`, `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
+- `GET api/meta` · each area · `capabilities` leaves out `workspace-files`, `history-prefetch`, `opencode-admin`, `conversation-permissions`, `server-self-update`, `desktop-update`. Each area adds its name to `capabilities` in `server/areas.blood` once its routes answer.
 
 The comparison also shows 503 for the reads of Missions: only one server may run the Missions of an OpenCode, and there the
 Rust one does. Alone, Blood answers them.
 
-## Calls that fail (7)
+## Calls that fail (5)
 
 - `settings.server_admin.check_update` · GET api/server/update · server-core (not ported by decision (gaps/server-core.md)) · status 501
-- `settings.servers.probe_with_pin` · POST api/remote-servers/probe · server-previews (not written) · status 501
-- `settings.servers.forget` · POST api/remote-servers/trial-none/forget · server-previews (not written) · status 501
 - `native_developer.answer unknown` · POST api/native-developer/channel/{id}/reply · unassigned (server/automation) (logic ported, no route) · status 501
 - `native_developer.report_download unknown` · POST api/native-developer/channel/{id}/reply · unassigned (server/automation) (logic ported, no route) · status 501
 - `native_developer.detach` · DELETE api/native-developer/channel · unassigned (server/automation) (logic ported, no route) · status 501
@@ -67,4 +63,4 @@ Rust one does. Alone, Blood answers them.
 
 - `GET|PUT api/workspaces/{id}/provider-accounts/{x}`, `DELETE api/quota-waits/{x}` · server-usage (logic ported, no route)
 - `GET|POST api/desktop/update`, `POST api/server/update` · server-core (not ported by decision)
-- `GET api/remote-servers/ssh-hosts`, `POST api/remote-servers/{id}/connect|browse` · server-previews (not written)
+- `GET api/remote-servers/ssh-hosts` · server-previews (SSH not ported, gaps/previews.md)
