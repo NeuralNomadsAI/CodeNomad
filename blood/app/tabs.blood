@@ -63,6 +63,7 @@ fn title_bar(a: App, w: Win, mut v: ui.View<Msg>) {
         let add = a.cx.with_keys(t.tr("instanceTabs.new.title").to_owned(), "new-instance")
         let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
         let vp = v.vp()
+        menu_bar(a, w, wide, mut v)
         if wide < NARROW_W || (t.touch && vp.h > vp.w && wide <= UPRIGHT_W) {
             if a.tabs.any({ tab => tab.project.win == win }) { picker(a, w, mut v) }
             cn.theme.icon_button(mut v, t, "new", add, .Plus, cn.theme.IconButtonLook { on: if w.tab == 0 { .Some(true) } else { .None }, ..look }, .SelectTab { win, tab: 0 })
@@ -176,6 +177,7 @@ priv fn picker(a: App, w: Win, mut v: ui.View<Msg>) {
 /// The popups of the shell itself.
 fn shell_popup(a: App, w: Win, name: str, tab: u64, mut v: ui.View<Msg>) {
     if name == "actions" { return actions(a, w.id, mut v) }
+    if name.starts_with("window.menu.") { return menu_popup(a, w, name, mut v) }
     let t: view cn.theme.Theme = a.cx.theme
     if name == "tab" {
         v.col("menu", ui.Box { w: .Fixed(220.0), pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>

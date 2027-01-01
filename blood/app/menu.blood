@@ -1,0 +1,129 @@
+/// The menus of the caption the application draws itself (Rust `platform/titlebar/{menubar,items}.rs`).
+/// A line runs the command of that name, or one of `App.menu`'s own actions.
+namespace cn.app
+
+/// Below it, one button stands for the four menus.
+const MENUS_W: f32 = 1000.0
+const ALL_MENUS: str = "window.menu.ariaLabel"
+const MENUS: [str; 4] = ["window.menu.file", "window.menu.view", "window.menu.window", "window.menu.help"]
+
+priv fn own_action(item: str) -> bool {
+    match item { "quit" | "timeline" | "fullscreen" | "minimize" | "maximize" | "close" | "sponsor" | "updates" | "about" => true, _ => false }
+}
+
+/// The lines of a menu: what each runs, and its label. Nothing to run is a heading, or without a label a line.
+priv fn lines(menu: str) -> Vec<(str, str)> {
+    match menu {
+        "window.menu.file" => [
+            ("open-workspace-folder", "window.menu.native.openFolder"), ("open-workspace-terminal", "window.menu.native.openTerminal"),
+            ("", "window.menu.native.openIn"), ("open-workspace-editor-vscode", "VS Code"), ("open-workspace-editor-cursor", "Cursor"),
+            ("open-workspace-editor-zed", "Zed"), ("open-workspace-editor-vscodium", "VSCodium"),
+            ("", ""), ("quit", "window.menu.native.quit"),
+        ]
+        "window.menu.view" => [
+            ("toggle-left-panel", "window.menu.leftPanel"), ("toggle-right-panel", "window.menu.rightPanel"),
+            ("timeline", "window.menu.timeline"), ("", ""), ("fullscreen", "window.menu.native.fullScreen"),
+        ]
+        "window.menu.window" => [
+            ("new-window", "window.menu.native.newWindow"), ("new-instance", "commands.newInstance.label"),
+            ("open-command-palette", "commandPalette.title"), ("", ""), ("minimize", "window.menu.native.minimize"),
+            ("maximize", "window.menu.native.maximize"), ("", ""), ("close", "window.menu.native.closeWindow"),
+        ]
+        _ => [
+            ("sponsor", "commands.openSponsor.label"), ("updates", "window.menu.native.getUpdates"), ("", ""),
+            ("about", "commands.openAbout.label"),
+        ]
+    }
+}
+
+/// The buttons that open the menus, at the start of the title bar.
+fn menu_bar(a: App, w: Win, wide: f32, mut v: ui.View<Msg>) {
+    if !cn.app.platform.desktop.own_caption() { return }
+    let t: view cn.theme.Theme = a.cx.theme
+    let win = w.id
+    if wide < MENUS_W {
+        let id = v.scope_id().child("menus")
+        let look = cn.theme.IconButtonLook { side: t.target(cn.theme.TOUCH_COMPACT), glyph: 16.0 }
+        cn.theme.icon_button(mut v, t, "menus", t.tr(ALL_MENUS).to_owned(), .Rows, look, .ShellPopup { win, name: ALL_MENUS, at: id })
+        return
+    }
+    for name in MENUS {
+        let id = v.scope_id().child(name)
+        cn.theme.button(mut v, t, name, t.tr(name).to_owned(), cn.theme.ButtonLook { kind: .Ghost, size: .Small }, .ShellPopup { win, name: name.clone(), at: id })
+    }
+}
+
+priv fn menu_heading(mut v: ui.View<Msg>, t: cn.theme.Theme, key: str) {
+    v.col(key, ui.Box { pad: ui.Insets.xy(cn.theme.SPACE_SM, cn.theme.SPACE_XS) }) { mut v =>
+        cn.theme.label(mut v, "title", t.tr(key).to_owned(), .Section, t.c.text_muted)
+    }
+}
+
+/// One menu, or all four under their names.
+fn menu_popup(a: App, w: Win, menu: str, mut v: ui.View<Msg>) {
+    let t: view cn.theme.Theme = a.cx.theme
+    let all = commands(a, w)
+    let open = a.tab_at(w.tab) is .Some(_)
+    let shown: Vec<str> = []
+    if menu == ALL_MENUS { for name in MENUS { shown.push(name.clone()) } } else { shown.push(menu.clone()) }
+    v.scroll("menu", ui.Box { w: .Fixed(260.0), h: .Hug, pad: ui.Insets.all(cn.theme.SPACE_XS) }) { mut v =>
+        for name in shown {
+            if menu == ALL_MENUS { menu_heading(mut v, t, name) }
+            let n: u64 = 0
+            for (item, label) in lines(name) {
+                n += 1
+                if item.is_empty() {
+                    if label.is_empty() { line(a, "$name-$n", mut v) } else { menu_heading(mut v, t, label) }
+                    continue
+                }
+                let off = !own_action(item) || (item == "timeline" && !open)
+                let shortcut = ""
+                for c in all {
+                    if c.id != item { continue }
+                    off = c.off
+                    let chords = a.cx.chords_of(c)
+                    if !chords.is_empty() { shortcut = chords[0].text() }
+                }
+                let text = if label.contains(".") { t.tr(label).to_owned() } else { label.clone() }
+                let checked = open && match item {
+                    "timeline" => a.cx.pref_bool("showMessageTimeline", true)
+                    "toggle-left-panel" => w.panels.is_shown(.Left)
+                    "toggle-right-panel" => w.panels.is_shown(.Right)
+                    _ => false
+                }
+                cn.theme.menu_item(mut v, t, item, cn.theme.MenuItem { label: text, shortcut, checked, disabled: off }, false, .Menu { win: w.id, item: item.clone() })
+            }
+        }
+    }
+}
+
+/// Runs a line of a menu.
+fn App.menu(mut a: App, win: u64, item: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(w) = a.win_at(win) else { return }
+    close_popup(mut a, w, mut cmds)
+    match item {
+        "quit" => {
+            let _ = a.moved()
+            a.leaves = true
+            cmds.quit()
+        }
+        "timeline" => {
+            let body = std.json.object()
+            let settings = std.json.object()
+            settings.push("showMessageTimeline", .Bool { value: !a.cx.pref_bool("showMessageTimeline", true) })
+            body.push("settings", settings.finish())
+            cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .Config, patch: body.finish() } } } })
+        }
+        "fullscreen" => cmds.fullscreen()
+        "minimize" => cmds.send(.Caption { win, ask: .Minimize })
+        "maximize" => cmds.send(.Caption { win, ask: .Maximize })
+        "close" => cmds.send(.Caption { win, ask: .Close })
+        "sponsor" => cmds.send(.In { tab: 0, msg: .Launcher { msg: .Visit { url: "https://neuralnomadsai.github.io/CodeNomad/sponsor.html" } } })
+        "about" => a.settings_at(win, .Info, mut cmds)
+        "updates" => {
+            a.settings_at(win, .Info, mut cmds)
+            cmds.send(.In { tab: 0, msg: .Updates { msg: .Check } })
+        }
+        _ => cmds.send(.Run { win, id: item.clone() })
+    }
+}

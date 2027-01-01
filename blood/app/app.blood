@@ -138,6 +138,8 @@ pub enum Msg {
     TogglePreferences { win: u64 }
     /// Opens Settings on Remote Access.
     Remote { win: u64 }
+    /// A line of a caption menu.
+    Menu { win: u64, item: str }
     /// The tabs of the right panel.
     PanelStrip { win: u64, e: cn.theme.TabEvent }
     Focus { id: ui.Id }
@@ -319,11 +321,8 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if a.wins.find_index({ w => w.is_main() }) is .None { cmds.quit() }
         }
         .TogglePreferences { win } => toggle_preferences(mut a, win, mut cmds)
-        .Remote { win } => {
-            if a.win_at(win) is .Some(w) { a.wins[w].popups.retain { p => p.area != .Shell } }
-            if a.wins.find_index({ w => w.settings }) is .Some(i) { a.raise = .Some(a.wins[i].id) } else { toggle_preferences(mut a, win, mut cmds) }
-            cmds.send(.In { tab: 0, msg: .Settings { msg: .Select { section: .Remote } } })
-        }
+        .Remote { win } => a.settings_at(win, .Remote, mut cmds)
+        .Menu { win, item } => a.menu(win, item, mut cmds)
         .PanelStrip { win, e } => if a.win_at(win) is .Some(w) {
             a.wins[w].panel_strip.apply(e, mut cmds)
             let all = a.shown_panels()
@@ -341,6 +340,13 @@ pub fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.cx.front = .None
         cmds.send(.In { tab: 0, msg: .Settings { msg: .Front } })
     }
+}
+
+/// Opens Settings, or raises it, on a section.
+fn App.settings_at(mut a: App, win: u64, section: cn.app.settings.Section, mut cmds: ui.Cmds<Msg>) {
+    if a.win_at(win) is .Some(w) { a.wins[w].popups.retain { p => p.area != .Shell } }
+    if a.wins.find_index({ w => w.settings }) is .Some(i) { a.raise = .Some(a.wins[i].id) } else { toggle_preferences(mut a, win, mut cmds) }
+    cmds.send(.In { tab: 0, msg: .Settings { msg: .Select { section } } })
 }
 
 priv fn toggle_preferences(mut a: App, win: u64, mut cmds: ui.Cmds<Msg>) {
