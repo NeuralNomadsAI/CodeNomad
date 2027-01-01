@@ -209,6 +209,28 @@ test "the widths given to the panels come back" {
     assert r.app.wins[1].panels.docked(1280.0)[0] == .Some(364.0)
 }
 
+test "what is asked in a second window happens there" {
+    let r = three(1280.0)
+    let first = r.app.wins[0].tab
+    r.send(.NewWindow)
+    let second = r.app.wins[1].id
+    r.tell(second, .Launcher { msg: .Browse })
+    assert r.app.wins[0].popups.is_empty() && r.app.wins[1].popups.len() == 1
+    r.send(.ClosePopup { win: second })
+    // A project already open in the first window opens in this one too.
+    let demo = r.app.tabs[0].project.workspace.clone()
+    r.tell(second, .Launcher { msg: .Opened { opened: cn.app.launcher.Opened { workspace: demo, name: "demo", path: "/repo/demo" } } })
+    assert r.app.tabs.len() == 4 && r.app.tabs[3].project.win == second && r.app.wins[1].tab == r.app.tabs[3].project.tab && r.app.wins[0].tab == first
+    r.send(.Bar { win: second, area: .Notifications })
+    assert r.app.wins[0].popups.is_empty() && r.app.wins[1].popups.len() == 1
+    r.send(.RenameTab { tab: r.app.tabs[3].project.tab })
+    assert r.app.wins[0].popups.is_empty() && r.app.wins[1].popups.len() == 1
+    // An answer that comes once the window is closed isn't lost.
+    r.send(.CloseWindow { win: second })
+    r.tell(second, .Launcher { msg: .Opened { opened: cn.app.launcher.Opened { workspace: "ws9", name: "late", path: "/repo/late" } } })
+    assert r.app.tabs.len() == 4 && r.app.tabs[3].project.win == r.app.wins[0].id
+}
+
 test "a tab is renamed from its menu" {
     let r = three(1280.0)
     r.send(.Strip { win: r.app.wins[0].id, e: .Menu { at: 1 } })

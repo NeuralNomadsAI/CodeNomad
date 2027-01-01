@@ -42,7 +42,8 @@ try {
         Press $child.title
         Wait-Until 'its words while it works' { (Has 'Working') -and (Tree) -match 'A slow look' } | Out-Null
         Shot 'subagent'
-        Whole $child.title 'A slow look'
+        # OpenCode says who asks before the prompt itself.
+        Whole $child.title (Messages $child.title | Where-Object type -eq 'user').text
         Press $first
         Whole $first 'explore this'
     }

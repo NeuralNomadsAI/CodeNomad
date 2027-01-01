@@ -206,7 +206,7 @@ fn draw_away(a: App, i: u64, mut v: ui.View<Msg>) {
         v.text_box("path", p.path, .Hug, .Hug, v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) }))
         if p.why.is_empty() {
             if !p.server.is_empty() && a.own.launcher.asking(p.server) {
-                v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v =>
+                v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: p.win, msg: .Launcher { msg: m } } }) { mut v =>
                     v.col("sign-in", ui.Box { w: .Fixed(360.0), h: .Hug }) { mut v => cn.app.launcher.admission(a.own.launcher, a.cx, mut v) }
                 }
                 cn.app.launcher.button(mut v, t, "close", t.tr("instanceDisconnected.actions.closeInstance"), false, true, .CloseTab { tab })

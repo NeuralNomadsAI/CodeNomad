@@ -45,7 +45,7 @@ pub fn draw(win: u64, a: App, mut v: ui.View<Msg>) {
             v.row("body", ui.Box.fill()) { mut v =>
                 if start {
                     // Without a server, the launcher is where one connects.
-                    v.col("start", ui.Box.fill()) { mut v => if away is .Some(i) && a.cx.backend is .Some(_) { draw_away(a, i, mut v) } else { draw_area(a, 0, .Launcher, mut v) } }
+                    v.col("start", ui.Box.fill()) { mut v => if away is .Some(i) && a.cx.backend is .Some(_) { draw_away(a, i, mut v) } else { draw_area(a, w.id, .Launcher, mut v) } }
                 } else {
                     if docked[0] is .Some(width) && w.panels.over != .Some(.Left) {
                         left(a, w, .Fixed(width), mut v)

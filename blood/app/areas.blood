@@ -130,6 +130,14 @@ pub fn AreaJob.area(j: AreaJob) -> Area {
     }
 }
 
+/// One for every window: its messages bear a window's ID, or 0, where the others' bear their tab's.
+pub fn Area.shared(a: Area) -> bool {
+    match a {
+        .Link | .Launcher | .Settings | .Notifications | .Direct | .Updates | .Automation => true
+        _ => false
+    }
+}
+
 pub fn Area.ready(a: Area) -> bool {
     match a {
         .Shell | .State => true
@@ -163,7 +171,7 @@ priv fn Fx.take<M, J>(mut out: Fx<Msg, Work>, move fx: Fx<M, J>, tab: u64, backe
     out.acts.append_move(move acts)
 }
 
-pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>) {
+pub fn update_own(mut o: Own, cx: Cx, win: u64, move msg: AreaMsg, mut out: Fx<Msg, Work>) {
     match move msg {
         .Link { msg } => { let f = Fx.new<cn.app.link.Msg, cn.app.link.Job>(); cn.app.link.update(mut o.link, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Link { msg: m } }, { move j => .Link { job: j } }) }
         .Launcher { msg } => {
@@ -172,12 +180,12 @@ pub fn update_own(mut o: Own, cx: Cx, move msg: AreaMsg, mut out: Fx<Msg, Work>)
             // The start screen can be about a saved server: its jobs go there.
             for j in move std.mem.replace(mut f.jobs, []) {
                 let backend: Option<cn.client.Backend> = if o.launcher.aimed(j) is .Some(b) { .Some(b) } else { cx.backend.clone() }
-                out.jobs.push(Work { tab: 0, job: .Launcher { job: move j }, backend })
+                out.jobs.push(Work { tab: win, job: .Launcher { job: move j }, backend })
             }
-            out.take(move f, 0, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } })
+            out.take(move f, win, cx.backend, { move m => .Launcher { msg: m } }, { move j => .Launcher { job: j } })
         }
         .Settings { msg } => { let f = Fx.new<cn.app.settings.Msg, cn.app.settings.Job>(); cn.app.settings.update(mut o.settings, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Settings { msg: m } }, { move j => .Settings { job: j } }) }
-        .Notifications { msg } => { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.update(mut o.notifications, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
+        .Notifications { msg } => { let f = Fx.new<cn.app.notifications.Msg, cn.app.notifications.Job>(); cn.app.notifications.update(mut o.notifications, cx, move msg, mut f); out.take(move f, win, cx.backend, { move m => .Notifications { msg: m } }, { move j => .Notifications { job: j } }) }
         .Direct { msg } => { let f = Fx.new<cn.app.direct.Msg, cn.app.direct.Job>(); cn.app.direct.update(mut o.direct, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Direct { msg: m } }, { move j => .Direct { job: j } }) }
         .Updates { msg } => { let f = Fx.new<cn.app.updates.Msg, cn.app.updates.Job>(); cn.app.updates.update(mut o.updates, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Updates { msg: m } }, { move j => .Updates { job: j } }) }
         .Automation { msg } => { let f = Fx.new<cn.app.automation.Msg, cn.app.automation.Job>(); cn.app.automation.update(mut o.automation, cx, move msg, mut f); out.take(move f, 0, cx.backend, { move m => .Automation { msg: m } }, { move j => .Automation { job: j } }) }
@@ -268,7 +276,7 @@ pub fn commands(a: App, w: Win) -> Vec<Command<Msg>> {
         take_commands(mut out, cn.app.timeline.commands(t.project), tab, { move m => .Timeline { msg: m } })
         // The launcher has no tab of its own. Its commands open folders of this computer, which a saved server's are not.
         if t.project.server.is_empty() {
-            take_commands(mut out, cn.app.launcher.commands(a.cx, t.project), 0, { move m => .Launcher { msg: m } })
+            take_commands(mut out, cn.app.launcher.commands(a.cx, t.project), t.project.win, { move m => .Launcher { msg: m } })
         }
         take_commands(mut out, cn.app.chat.commands(t.chat, a.cx, t.project), tab, { move m => .Chat { msg: m } })
     }
@@ -296,9 +304,9 @@ pub fn draw_area(a: App, tab: u64, area: Area, mut v: ui.View<Msg>) {
     let cx: view Cx = a.cx
     match area {
         .Link => v.scope("link", { (move m: cn.app.link.Msg) -> Msg => .In { tab: 0, msg: .Link { msg: m } } }) { mut v => cn.app.link.draw(a.own.link, cx, mut v) }
-        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.draw(a.own.launcher, cx, mut v) }
+        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.draw(a.own.launcher, cx, mut v) }
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.draw(a.own.settings, cx, mut v) }
-        .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.draw(a.own.notifications, cx, mut v) }
+        .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.draw(a.own.notifications, cx, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.draw(a.own.direct, cx, mut v) }
         .Updates => v.scope("updates", { (move m: cn.app.updates.Msg) -> Msg => .In { tab: 0, msg: .Updates { msg: m } } }) { mut v => cn.app.updates.draw(a.own.updates, cx, mut v) }
         .Automation => v.scope("automation", { (move m: cn.app.automation.Msg) -> Msg => .In { tab: 0, msg: .Automation { msg: m } } }) { mut v => cn.app.automation.draw(a.own.automation, cx, mut v) }
@@ -329,9 +337,9 @@ pub fn draw_popup(a: App, p: Popup, mut v: ui.View<Msg>) {
     let tab = p.tab
     match p.area {
         .Link => v.scope("link", { (move m: cn.app.link.Msg) -> Msg => .In { tab: 0, msg: .Link { msg: m } } }) { mut v => cn.app.link.popup(a.own.link, cx, p.name, mut v) }
-        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab: 0, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.popup(a.own.launcher, cx, p.name, mut v) }
+        .Launcher => v.scope("launcher", { (move m: cn.app.launcher.Msg) -> Msg => .In { tab, msg: .Launcher { msg: m } } }) { mut v => cn.app.launcher.popup(a.own.launcher, cx, p.name, mut v) }
         .Settings => v.scope("settings", { (move m: cn.app.settings.Msg) -> Msg => .In { tab: 0, msg: .Settings { msg: m } } }) { mut v => cn.app.settings.popup(a.own.settings, cx, p.name, mut v) }
-        .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab: 0, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.popup(a.own.notifications, cx, p.name, mut v) }
+        .Notifications => v.scope("notifications", { (move m: cn.app.notifications.Msg) -> Msg => .In { tab, msg: .Notifications { msg: m } } }) { mut v => cn.app.notifications.popup(a.own.notifications, cx, p.name, mut v) }
         .Direct => v.scope("direct", { (move m: cn.app.direct.Msg) -> Msg => .In { tab: 0, msg: .Direct { msg: m } } }) { mut v => cn.app.direct.popup(a.own.direct, cx, p.name, mut v) }
         .Updates => v.scope("updates", { (move m: cn.app.updates.Msg) -> Msg => .In { tab: 0, msg: .Updates { msg: m } } }) { mut v => cn.app.updates.popup(a.own.updates, cx, p.name, mut v) }
         .Automation => v.scope("automation", { (move m: cn.app.automation.Msg) -> Msg => .In { tab: 0, msg: .Automation { msg: m } } }) { mut v => cn.app.automation.popup(a.own.automation, cx, p.name, mut v) }
