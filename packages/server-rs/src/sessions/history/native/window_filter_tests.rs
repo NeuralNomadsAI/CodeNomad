@@ -213,3 +213,58 @@ fn an_outline_stops_reading_parts_once_their_sum_passes_the_limit() {
     };
     assert_eq!(entries.iter().map(|entry| (entry.id.as_str(), entry.text)).collect::<Vec<_>>(), [("m1", 1)]);
 }
+
+#[test]
+fn filtered_windows_redistribute_unused_budget_near_edges_without_duplicates() {
+    let conn = database(false);
+    // Odd seqs are visible text steps; even seqs are hidden tool steps.
+    for seq in 1..=500i64 {
+        let data = if seq % 2 == 1 {
+            step(json!([{ "type": "text", "text": "ok" }]))
+        } else {
+            step(json!([tool(&format!("t{seq}"))]))
+        };
+        insert(&conn, seq, "assistant", data);
+    }
+
+    for (target, first, last, has_older, has_newer) in [
+        (NavigationTarget::After { message_id: "m489".into() }, "m101", "m499", true, false),
+        (NavigationTarget::After { message_id: "m9".into() }, "m1", "m399", false, true),
+        (NavigationTarget::Before { message_id: "m9".into() }, "m1", "m399", false, true),
+        (NavigationTarget::Before { message_id: "m489".into() }, "m101", "m499", true, false),
+        (NavigationTarget::Around { message_id: "m499".into() }, "m101", "m499", true, false),
+        (NavigationTarget::Around { message_id: "m9".into() }, "m1", "m399", false, true),
+    ] {
+        let label = format!("{target:?}");
+        let w = read(&conn, target, false, &|| false).unwrap();
+        let shown = ids(&w);
+        assert_eq!(shown.len(), 200, "{label}");
+        assert_eq!(shown.first().copied(), Some(first), "{label}");
+        assert_eq!(shown.last().copied(), Some(last), "{label}");
+        let unique: std::collections::HashSet<_> = shown.iter().copied().collect();
+        assert_eq!(unique.len(), shown.len(), "duplicate IDs in {label}");
+        assert_eq!(!w["older"].is_null(), has_older, "{label}");
+        assert_eq!(!w["newer"].is_null(), has_newer, "{label}");
+    }
+}
+
+#[test]
+fn filtered_after_does_not_redistribute_when_forward_side_hits_scan_cap() {
+    let conn = database(false);
+    for seq in 1..=30i64 {
+        insert(&conn, seq, "assistant", step(json!([{ "type": "text", "text": "before" }])));
+    }
+    insert(&conn, 31, "assistant", step(json!([{ "type": "text", "text": "anchor" }])));
+    let cap = super::window_scan::FILTER_MAX_SCAN as i64;
+    for seq in 32..=(31 + cap + 20) {
+        insert(&conn, seq, "assistant", step(json!([tool(&format!("t{seq}"))])));
+    }
+    let w = read(&conn, NavigationTarget::After { message_id: "m31".into() }, false, &|| false).unwrap();
+    let shown = ids(&w);
+    // 16 rows ending at m31 plus 1 hidden boundary shell holding the newer cursor.
+    assert_eq!(shown.len(), 17, "shown len={}", shown.len());
+    assert_eq!(shown[0], "m16");
+    assert_eq!(shown[15], "m31");
+    assert!(!w["older"].is_null());
+    assert!(!w["newer"].is_null());
+}
