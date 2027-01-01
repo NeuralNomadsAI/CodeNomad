@@ -113,9 +113,11 @@ discovery refresh. Create, remove, place and Git initialization
 require validation: even a cached display read waits for a new scan.
 Repository scans (`POST /api/worktree/refresh`, `GET /api/worktree`,
 `git worktree list`, sibling verification) are coalesced and cached per
-`(common, common_id, kind)` across open workspaces on the same repository and
-across HTTP and SSE lanes, while keeping `sse_entries` separate and honoring
-immediate invalidation (`worktree.updated`, blocking resets, and `?fresh=true`).
+`(common, common_id, kind)` across open workspaces on the same repository,
+keeping `Registered` reads independent of `Discovery`, keeping `sse_entries`
+separate (SSE joins an in-flight `Discovery` scan or reuses a completed one
+within the event freshness window), and honoring immediate invalidation (`worktree.updated`,
+blocking resets, and `?fresh=true`).
 Freshness TTL scales with scan duration (`12×`, clamped `10 s` to `180 s`),
 failure backoff scales with scan duration (`4×`, clamped `10 s` to `60 s`), and
 SSE event freshness keeps a `4 s` floor (`2/5` of TTL). On a warm cache miss

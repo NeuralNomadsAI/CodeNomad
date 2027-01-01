@@ -18,8 +18,8 @@ pub(in crate::worktrees) use http::{history_catalogue, http_list, media_http_rea
 pub(crate) use http::{http_read, http_read_with_local, warm_http_snapshot};
 pub(in crate::worktrees) use last_known::{LastKnownLookup, ReadProof, git_unusable, last_known_catalogue};
 pub(super) use repo::{
-    MAX_AGE, RepoFlightError, RepoFlightRef, RepoScanEntry, RepoScanKey, acquire_repo_scan, adaptive_event_fresh,
-    adaptive_retry_backoff, adaptive_ttl, project_shared_scan, reusable_root_proof_for_repo,
+    MAX_AGE, RepoFlightError, RepoFlightRef, RepoScanEntry, RepoScanKey, RepoScanKind, acquire_repo_scan,
+    adaptive_event_fresh, adaptive_retry_backoff, adaptive_ttl, project_shared_scan, reusable_root_proof_for_repo,
 };
 pub(in crate::worktrees) use revisions::{authority_revision, event_revision, workspace_revision};
 use serde_json::Value;
@@ -49,8 +49,7 @@ pub(crate) enum ReadMode {
     /// otherwise waits for a validated scan (coalescing concurrent callers and serializing
     /// behind any invalidated in-flight scan).
     Validated,
-    /// Try the native registrations without initiating strategy discovery (joins an active
-    /// repository `Discovery` flight when one is already running).
+    /// Try the native registrations without initiating or waiting on strategy discovery.
     Registered,
     /// Explicit fresh scan (`?fresh=true`, live-check mismatch): ignores any cached value and
     /// waits for a new scan (still serializing behind an invalidated in-flight scan).
@@ -428,6 +427,10 @@ impl InventoryCache {
 
     pub(in crate::worktrees) fn stamp(&self) -> u64 {
         self.serial
+    }
+
+    pub(in crate::worktrees::inventory) fn blocking_reset(&self) -> u64 {
+        self.blocking_reset
     }
 
     pub(in crate::worktrees) fn valid(&self, stamp: u64, project: Option<&str>) -> bool {

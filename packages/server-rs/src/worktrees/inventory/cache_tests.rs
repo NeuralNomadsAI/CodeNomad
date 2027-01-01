@@ -133,9 +133,19 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                     url.query_pairs().find(|(k, _)| k == "location[directory]").map(|(_, v)| v.into_owned())
                 })
                 .unwrap_or_else(|| f.root.to_string_lossy().into_owned());
+            let req_path = StdPath::new(&requested);
+            let project_dir = f
+                .extra
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|dir| req_path.starts_with(dir.as_path()))
+                .max_by_key(|dir| dir.as_os_str().len())
+                .cloned()
+                .unwrap_or_else(|| f.root.clone());
             Json(json!({
                 "directory": requested,
-                "project": {"id": "project_cache", "directory": f.root, "canonical": f.root}
+                "project": {"id": "project_cache", "directory": project_dir, "canonical": f.root}
             }))
             .into_response()
         }

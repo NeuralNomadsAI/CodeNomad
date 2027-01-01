@@ -114,6 +114,7 @@ pub(super) async fn run_http_scan(
                         Some(PrecheckedScan::from_proof(&proof)),
                         None,
                         force_fresh,
+                        false,
                         &mut phases,
                     ))
                     .await
@@ -347,6 +348,7 @@ pub(super) async fn run_http_scan(
                         Some(PrecheckedScan::local_only(*local)),
                         prefetched_location,
                         force_fresh,
+                        false,
                         &mut phases,
                     ))
                     .await

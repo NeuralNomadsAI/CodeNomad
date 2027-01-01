@@ -407,28 +407,32 @@ async fn cold_verify_session_list_batch_skips_full_refresh_and_still_rejects_unr
     let linked_a_s = fx.linked_a.to_string_lossy().into_owned();
     let foreign_s = foreign.to_string_lossy().into_owned();
 
+    let miss_s = fx.miss_dir.to_string_lossy().into_owned();
     let batch = verify_session_list_batch(
         &fx.app,
         &fx.ws,
         "proj_owned",
-        &[root_s.clone(), linked_a_s.clone(), foreign_s.clone()],
+        &[root_s.clone(), linked_a_s.clone(), foreign_s.clone(), miss_s.clone()],
     )
     .await
     .unwrap();
     assert_eq!(batch.get(&root_s), Some(&true));
     assert_eq!(batch.get(&linked_a_s), Some(&true));
     assert_eq!(batch.get(&foreign_s), Some(&false));
+    assert_eq!(batch.get(&miss_s), Some(&false));
     assert_eq!(
         fx.mock.refreshes.load(Ordering::Relaxed),
         0,
-        "cold small batch with registered linked checkout must not trigger POST /api/worktree/refresh"
+        "cold small batch with registered linked checkout, foreign repo, and plain non-Git folder must not trigger POST /api/worktree/refresh"
     );
 
-    let miss_s = fx.miss_dir.to_string_lossy().into_owned();
-    let fallback = verify_session_list_batch(&fx.app, &fx.ws, "proj_owned", &[miss_s.clone()]).await.unwrap();
-    assert_eq!(fallback.get(&miss_s), Some(&false));
+    let unreg = fx.dir.0.join("repo-wt-unreg");
+    git_run(&fx.root, &["worktree", "add", "-b", "wt-unreg", unreg.to_str().unwrap()]).await;
+    let unreg_s = dunce::canonicalize(&unreg).unwrap().to_string_lossy().into_owned();
+    let fallback = verify_session_list_batch(&fx.app, &fx.ws, "proj_owned", &[unreg_s.clone()]).await.unwrap();
+    assert_eq!(fallback.get(&unreg_s), Some(&false));
     assert!(
         fx.mock.refreshes.load(Ordering::Relaxed) >= 1,
-        "unregistered same-repo directory must fall back to a validated inventory refresh"
+        "unregistered same-repo worktree must fall back to a validated inventory refresh"
     );
 }
