@@ -56,7 +56,8 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint:
 /// A password: bullets instead of the text, and copying or cutting it does nothing. `ui` has no such field, so
 /// screen readers and automation still read its value. `submit` is what Enter sends.
 pub fn password_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, hint: str, value: str, look: FieldLook, move submit: Option<Msg>, send: |move str| -> Msg) {
-    let shown = FieldLook { secret: true, ..look }
+    // Monospace, so the caret, which follows the hidden text, lands right after the bullets.
+    let shown = FieldLook { secret: true, role: .Mono, ..look }
     let dots = ""
     for _ in value.chars() { dots.push("\u{2022}") }
     // The copy and cut keys send the value back, so they never reach the field.
@@ -70,7 +71,7 @@ pub fn password_field<Msg>(mut v: ui.View<Msg>, t: Theme, key: str, name: str, h
         if move submit is .Some(m) { v.on_key(.Enter, ui.Mods {}, move m) }
         let pad = v.style(ui.Style { pad: ui.Insets.xy(if look.bare { 0.0 } else { SPACE_SM }, 0.0) })
         v.row("mask", ui.Box { style: pad, h: .Fixed { pt: t.target(look.size.height()) }, align: .Center }) { mut v =>
-            label(mut v, "dots", dots, look.role, t.c.text_primary)
+            label(mut v, "dots", dots, .Mono, t.c.text_primary)
             v.decorative()
         }
     }
