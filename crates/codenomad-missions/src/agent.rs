@@ -149,7 +149,7 @@ pub fn act_with_defaults(
     // The user can still talk to a paused agent, to correct the plan or end the Mission.
     if mission.status != Status::Running && matches!(action, Action::Start { .. }) {
         return Err(Error::Conflict(
-            "The Mission is paused: start no work until the user resumes it".into(),
+            "The Mission is paused: start no work until it is resumed (use tools.missions.control with action \"resume\" when asked, preserving voluntary user pauses)".into(),
         ));
     }
     match action {
@@ -376,7 +376,7 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
         }
         steps.push(told_step);
     }
-    Ok(json!({
+    let mut body = json!({
         "id": mission.id,
         "title": mission.title,
         "objective": mission.objective,
@@ -384,7 +384,11 @@ fn view(store: &Store, mission: &str, pass: &Pass) -> Result<Value> {
         "status": name(&mission.status),
         "pass": pass.number,
         "steps": steps,
-    }))
+    });
+    if let Some(reason) = &pass.paused {
+        body["paused"] = name(reason);
+    }
+    Ok(body)
 }
 
 /// The attempt that tells where each step stands. `attempts` are in order.

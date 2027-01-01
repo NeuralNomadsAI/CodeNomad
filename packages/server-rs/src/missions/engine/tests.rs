@@ -26,10 +26,10 @@ use tokio_util::sync::CancellationToken;
 use super::{Engine, Record};
 use crate::{App, Shared, Workspace, auth, opencode::Native, shared::panic_guard::Lock};
 
-const SESSION: &str = "ses_coordinator";
+pub(super) const SESSION: &str = "ses_coordinator";
 
 /// One OpenCode conversation. A message accepted by OpenCode starts a turn that ends at once.
-struct Fake {
+pub(super) struct Fake {
     directory: PathBuf,
     /// Where the conversation is now.
     place: Mutex<PathBuf>,
@@ -215,12 +215,12 @@ async fn opencode(State(fake): State<Arc<Fake>>, request: Request) -> Response {
     }
 }
 
-struct Fixture {
-    app: Shared,
-    fake: Arc<Fake>,
-    engine: Engine,
-    mission: String,
-    file: PathBuf,
+pub(super) struct Fixture {
+    pub(super) app: Shared,
+    pub(super) fake: Arc<Fake>,
+    pub(super) engine: Engine,
+    pub(super) mission: String,
+    pub(super) file: PathBuf,
 }
 
 fn reopen(file: &Path) -> Record {
@@ -239,7 +239,7 @@ async fn fixture(name: &str) -> Fixture {
 }
 
 /// A Mission that was just launched.
-async fn launched(name: &str, new: NewMission) -> Fixture {
+pub(super) async fn launched(name: &str, new: NewMission) -> Fixture {
     let root = crate::shared::test_dir(name);
     let directory = root.join("workspace");
     std::fs::create_dir_all(&directory).unwrap();
@@ -428,7 +428,7 @@ impl Fixture {
         tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
         (reqwest::Client::builder().no_proxy().build().unwrap(), base)
     }
-    async fn tick(&mut self) {
+    pub(super) async fn tick(&mut self) {
         let directory = self.fake.directory.to_str().unwrap().to_owned();
         self.engine.links.keep(&self.app, &[&directory].into(), &self.engine.principal.0);
         self.linked(&directory).await;
@@ -443,18 +443,18 @@ impl Fixture {
         };
         tokio::time::timeout(Duration::from_secs(10), linked).await.expect("the tools");
     }
-    async fn call(&self, session: &str, tool: &str, arguments: Value) -> Value {
+    pub(super) async fn call(&self, session: &str, tool: &str, arguments: Value) -> Value {
         let params = json!({ "name": tool, "arguments": arguments, "_meta": { "ai.opencode/sessionID": session } });
         ask(self.fake.tools.lock().await.as_mut().unwrap(), "tools/call", params).await
     }
     fn sends(&self) -> usize {
         self.fake.sends.lock().unwrap().len()
     }
-    fn stop(&self, id: &str, outcome: &'static str) {
+    pub(super) fn stop(&self, id: &str, outcome: &'static str) {
         *self.fake.stop.lock().unwrap() = Some((id.into(), outcome));
         *self.fake.stopped.lock().unwrap() = super::now();
     }
-    fn state(&self) -> (MissionStatus, Option<PauseReason>) {
+    pub(super) fn state(&self) -> (MissionStatus, Option<PauseReason>) {
         let store = self.engine.store.lock().unwrap();
         (store.mission(&self.mission).unwrap().status, store.current_pass(&self.mission).unwrap().unwrap().paused)
     }

@@ -926,6 +926,41 @@ fn every_visible_change_moves_the_revision() {
     moved(&store, "stop");
 }
 
+#[test]
+fn read_exposes_pause_reason_only_while_paused_and_refuses_start() {
+    let mut store = Store::in_memory().unwrap();
+    let new = NewMission {
+        session: Some("ses_1".into()),
+        ..Default::default()
+    };
+    let mission = store.create(&new, 1).unwrap();
+    let pass = store.open_pass(&mission.id, &manual(), 2).unwrap().unwrap();
+    store
+        .change_plan(&mission.id, &[task("a", &[])], &[], 3)
+        .unwrap();
+
+    let running = try_call(&mut store, "ses_1", "read", json!({}), 4).unwrap();
+    assert_eq!(running["status"], "running");
+    assert!(running.get("paused").is_none());
+
+    store
+        .pause(&pass.id, PauseReason::Interrupted, Some("s1"), 5)
+        .unwrap();
+    let paused = try_call(&mut store, "ses_1", "read", json!({}), 6).unwrap();
+    assert_eq!(paused["status"], "paused");
+    assert_eq!(paused["paused"], "interrupted");
+    let refused = try_call(&mut store, "ses_1", "start", json!({ "step": "a" }), 7).unwrap_err();
+    assert!(refused.contains("tools.missions.control"), "{refused}");
+
+    store
+        .resume(&pass.id, Some(&owed("s1", "Continue")), 8)
+        .unwrap();
+    let resumed = try_call(&mut store, "ses_1", "read", json!({}), 9).unwrap();
+    assert_eq!(resumed["status"], "running");
+    assert!(resumed.get("paused").is_none());
+    assert!(try_call(&mut store, "ses_1", "start", json!({ "step": "a" }), 10).is_ok());
+}
+
 fn run(stalled: i64) -> Running {
     Running {
         mission: String::new(),
