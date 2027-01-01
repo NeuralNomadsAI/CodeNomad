@@ -57,6 +57,12 @@ test "a configured bot pairs a chat, mirrors a question and takes the answer" {
                     let data = cn.server.bridge.quoted_after(cn.server.bridge.last("sendMessage"), "\"callback_data\":\"")
                     assert data.starts_with("c:") && data.len() == 24 && cn.server.bridge.last("sendMessage").contains("Ship it?")
 
+                    // A bot's message in the paired chat reaches nothing.
+                    let bot = message_update(7, 42, 9, "ship it").replace("\"is_bot\":false", "\"is_bot\":true")
+                    cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 200, bot)])
+                    assert poll_once(st, d) is .Again
+                    assert cn.server.bridge.count(log, "prompt ") == 0
+
                     // A press by anyone but the pairing user is ignored.
                     cn.server.bridge.answers("/bot$TOKEN/", [("getUpdates", 200, press_update(8, 8, data)), ("answerCallbackQuery", 200, OK)])
                     assert poll_once(st, d) is .Again

@@ -37,6 +37,7 @@ test "every envelope is acknowledged and only a person's direct message or own b
         (message("C111", "U222", "10.000001", "hi", ""), false), (message("D111", "UBOT", "10.000001", "hi", ""), false),
         (message("D111", "U222", "10", "hi", ""), false), (message("D111", "U222", "10.000001", "hi", ",\"thread_ts\":7"), false),
         (press("T1", "U222", "tok", "tok"), true), (press("T1", "U222", "tok", "other"), false),
+        (press("T1", "U222", "tok", "tok").replace("\"text\":", "\"thread_ts\":7,\"text\":"), false),
         (good.replace("\"im\"", "\"channel\""), false)]
     {
         let .Some(envelope) = parse_envelope(row.0, "UBOT") else { assert false; return }
@@ -74,6 +75,10 @@ test "a paired channel gets questions with buttons and only its user answers" {
                         let code = cn.server.bridge.json_field(pairing, "code")
 
                         cn.server.bridge.answers("/api/", [("chat.postMessage", 200, SENT), ("chat.update", 200, OK)])
+                        // Another workspace neither pairs with the code nor spends an attempt.
+                        deliver(st, d, message("D111", "U222", "1.000000", code, "").replace("\"T1\"", "\"T2\""))
+                        let (_, before) = cn.server.bridge.ask(st, d, "GET", "status", "")
+                        assert before.contains("\"remainingAttempts\":10") && before.contains("\"pairedChannels\":[]")
                         deliver(st, d, message("D111", "U222", "1.000001", "pair CN-AAAAA-AAAAA", ""))
                         assert cn.server.bridge.posted("chat.postMessage").len() == 0
                         deliver(st, d, message("D111", "U222", "2.000001", code, ""))

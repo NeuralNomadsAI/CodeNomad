@@ -295,6 +295,53 @@ test "inbound routing fails closed whenever two threads could claim a message" {
     }
 }
 
+test "disabling or stopping ends every permission, and a stopped bridge keeps its cursor" {
+    provide { std.sys.Host, Vault.Fake(false) } {
+        std.test.with_temp_dir("cn-bridge", |dir| {
+            let s = open_store(.Telegram, dir)
+            let _ = update(mut s, setup(.Telegram), 0)?
+            paired(mut s, "1", "7")?
+            let .Some(p) = principal(mut s, "1", "7") else { assert false; return }
+            let off = no_change()
+            off.enabled = .Some(false)
+            let _ = update(mut s, off, 0)?
+            assert !live(s, p) && principal(mut s, "1", "7") is .None && snapshot(mut s)? is .None
+
+            let on = no_change()
+            on.enabled = .Some(true)
+            let _ = update(mut s, on, 0)?
+            let (code, _) = issue_code(mut s, 1000)?
+            assert !status(mut s, 1001)?.encode().contains(normalize_code(code) ?? "")
+            let .Some(again) = principal(mut s, "1", "7") else { assert false; return }
+            advance(mut s, s.epoch, 39)?
+            advance(mut s, s.epoch - 1, 45)?
+            stop(mut s)
+            advance(mut s, s.epoch, 40)?
+            assert !live(s, again) && principal(mut s, "1", "7") is .None
+            assert pair(mut s, .None, normalize_code(code) ?? "", who(.Telegram, "2", "8"), 1001)? is .NoChallenge
+            let reopened = open_store(.Telegram, dir)
+            let .Some(snap) = snapshot(mut reopened)? else { assert false; return }
+            assert snap.last_update == .Some(39)
+        })?
+    }
+}
+
+test "a test message goes only where its thread is bound, never to a fallback" {
+    provide { std.sys.Host, Vault.Fake(false) } {
+        std.test.with_temp_dir("cn-bridge", |dir| {
+            let s = open_store(.Discord, dir)
+            let _ = update(mut s, setup(.Discord), 0)?
+            paired(mut s, "1", "7")?
+            paired(mut s, "2", "7")?
+            let _ = bind(mut s, Binding { thread: "a", place: "2", sub: "", label: "", at: 0 }, .None, 0)?
+            assert test_target(mut s, "a", "")?.place == "2"
+            assert try { test_target(mut s, "b", "")? } is .Err(.NotFound { .. })
+            assert try { test_target(mut s, "a", "1")? } is .Err(.Invalid { .. })
+            assert try { test_target(mut s, "", "3")? } is .Err(.Invalid { .. })
+        })?
+    }
+}
+
 test "tokens are checked and masked, codes normalised, text bounded" {
     assert check_token(.Telegram, false, " $TG ")? == TG
     for bad in ["", "123:short", "abcdefghij:SYNTHETIC_TEST_TOKEN_ABCDEF", "999000111:has space in the secret part"] {
