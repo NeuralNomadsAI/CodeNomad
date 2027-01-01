@@ -76,7 +76,7 @@ pub fn Inventory.shown(i: Inventory, id: str) -> Option<Snapshot> needs { std.sy
         if c.entries.lookup(id) is .Some(entry) {
             if !entry.required {
                 found = .Some(entry.value.clone())
-                if (entry.expired || now - entry.at >= MAX_AGE_NS) && !entry.queued && now >= entry.retry_at {
+                if (entry.expired || now >= entry.at + MAX_AGE_NS) && !entry.queued && now >= entry.retry_at {
                     let next = entry.clone()
                     next.queued = true
                     c.entries.insert(id.clone(), move next)
@@ -96,7 +96,7 @@ pub fn Inventory.current(i: Inventory, id: str) -> Option<Snapshot> needs { cn.s
     let found = i.cache.with({ mut c =>
         let found: Option<Snapshot> = .None
         if c.entries.lookup(id) is .Some(entry) {
-            if !entry.expired && !entry.required && now - entry.at < MAX_AGE_NS { found = .Some(entry.value.clone()) }
+            if !entry.expired && !entry.required && now < entry.at + MAX_AGE_NS { found = .Some(entry.value.clone()) }
         }
         found
     })

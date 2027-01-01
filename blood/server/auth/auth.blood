@@ -110,7 +110,7 @@ pub fn cookie_name(value: str) -> str {
 }
 
 fn Auth.expired(a: Auth, s: Session, now: u64) -> bool {
-    now - s.seen >= a.settings.idle || now - s.born >= a.settings.absolute
+    now >= s.seen + a.settings.idle || now >= s.born + a.settings.absolute
 }
 
 fn Auth.prune(a: Auth, mut s: State, now: u64) {

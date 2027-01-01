@@ -305,7 +305,7 @@ pub fn Git.record_available(g: Git, generation: u64) {
 /// The cached availability, when younger than ten seconds.
 pub fn Git.known_available(g: Git) -> Option<bool> {
     let now = std.perf.now_ns()
-    g.available.with { mut a => if now - a.at < AVAILABLE_TTL_NS { a.known } else { .None } }
+    g.available.with { mut a => if now < a.at + AVAILABLE_TTL_NS { a.known } else { .None } }
 }
 
 /// Whether `git --version` answers, cached ten seconds; `None` when it could not be checked.

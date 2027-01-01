@@ -253,9 +253,9 @@ pub fn Accounts.claim(mut a: Accounts, identity: str, age: Age, now: u64) -> Cla
     if age != .New {
         if found < a.readings.len() {
             let answered = a.readings[found].answered
-            if a.readings[found].answer is .Some(kept) && now - answered < READING_TTL_MS { return .Reuse(kept.clone()) }
+            if a.readings[found].answer is .Some(kept) && now < answered + READING_TTL_MS { return .Reuse(kept.clone()) }
         }
-        if age == .Known || (found < a.readings.len() && now - a.readings[found].asked < READING_TTL_MS) {
+        if age == .Known || (found < a.readings.len() && now < a.readings[found].asked + READING_TTL_MS) {
             return .Reuse(.Failed { definite: false })
         }
     }
