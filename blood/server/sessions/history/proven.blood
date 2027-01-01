@@ -1,0 +1,120 @@
+/// Single reads of the proven database, and the writes of a cleanup.
+namespace cn.server.sessions.history
+
+/// What is read; each answer is JSON. A conversation is the one `w` describes.
+pub enum ProvenRead {
+    /// What forking after `message` needs.
+    Fork { w: Witness, message: str }
+    /// One attached file: its base64, or an object saying why not.
+    File { w: Witness, req: UserFileRequest }
+    /// What a cleanup of one answer would remove, or of all older messages without `message`.
+    Clean { w: Witness, message: Option<str> }
+    /// A page of what a cleanup can remove.
+    Cleanable { w: Witness, token: Option<str> }
+    /// Whether a staged undo leaves `message`.
+    Visible { w: Witness, message: str }
+    Literal { scope: SearchScope, query: str, technical: bool, token: Option<str> }
+    Ranked { scope: SearchScope, req: RankedRequest, token: Option<str> }
+    /// The images of a conversation, one of them, or its path.
+    Images { w: Witness, prompts: bool, token: Option<str> }
+    Image { w: Witness, target: GalleryTarget }
+    ImagePath { w: Witness, target: GalleryTarget }
+    /// The Images conversation of a folder, as OpenCode names it.
+    Companion { directory: str, project: str }
+}
+
+pub fn read_proven(app: cn.server.App, link: cn.server.opencode.Link, read: ProvenRead, deadline: u64) -> str needs { cn.server.Machine } fails { Stop } {
+    let found = locate(app, link, deadline)?
+    let daemon = daemon_of(app, link)
+    provide { Upstream.Running(app, link), Cancel.Until(app, link.id, deadline), Checkouts.Git(app.git) } {
+        let db = live_snapshot(daemon, found.path, found.file)?
+        defer db.close()
+        let out = read_in(db, found.blobs, read, app.sessions.history.key) catch {
+            Stop.Blocked { reason } => fail Stop.Blocked(reason)
+            Stop.Cancelled => fail Stop.Cancelled
+            Stop.Fallback { cause } => fail Stop.Fallback(cause)
+            e => fail sql_stop(e)
+        }
+        stop_if_cancelled()?
+        out
+    }
+}
+
+priv fn read_in(db: cn.sqlite.Db, blobs: Option<str>, read: ProvenRead, key: Vec<u8>) -> str
+    needs { cn.sqlite.Sqlite, std.sys.Fs, cn.server.fs_util.Native, std.sys.Clock, Checkouts, Cancel } fails { cn.sqlite.Error, Stop } {
+    verify_schema(db)?
+    let split = detect_split(db)?
+    match read {
+        .Fork { w, message } => {
+            let _ = verify_session(db, w)?
+            fork_boundary(db, w.id, message)?
+        }
+        .File { w, req } => {
+            let _ = verify_session(db, w)?
+            match read_user_file(db, blobs, req, w.revert)? { .File { data } => data.clone(), other => other.json() }
+        }
+        .Clean { w, message } => if message is .Some(id) { preview_answer(db, cleaned_scope(w, split, blobs), id)? } else { preview_trim(db, cleaned_scope(w, split, blobs))? }
+        .Cleanable { w, token } => list_cleanable(db, cleaned_scope(w, split, blobs), token)?
+        .Visible { w, message } => {
+            let _ = verify_session(db, w)?
+            let boundary = w.revert ?? fail Stop.Fallback("session_revert_mismatch")
+            "${is_media_visible(db, w.id, boundary, message)?}"
+        }
+        .Literal { scope, query, technical, token } => search_literal(db, split, scope, query, technical, token)?
+        .Ranked { scope, req, token } => search_ranked(db, split, scope, req, Terms.new(req.query, req.technical), token, key)?
+        .Images { w, prompts, token } => {
+            let _ = verify_session(db, w)?
+            list_gallery(db, Gallery.new(Scope { session: w.id.clone(), boundary: w.revert.clone(), split }, w.project, w.directory, blobs)?, prompts, token)?
+        }
+        .Image { w, target } => {
+            let _ = verify_session(db, w)?
+            read_gallery_image(db, Scope { session: w.id.clone(), boundary: w.revert.clone(), split }, target, blobs)?
+        }
+        .ImagePath { w, target } => {
+            let _ = verify_session(db, w)?
+            gallery_reference(db, Gallery.new(Scope { session: w.id.clone(), boundary: w.revert.clone(), split }, w.project, w.directory, blobs)?, target)?
+        }
+        .Companion { directory, project } => images_conversation(db, directory, project, IMAGES_SCAN)?
+    }
+}
+
+fn cleaned_scope(w: Witness, split: bool, blobs: Option<str>) -> CleanScope {
+    CleanScope { session: w.id.clone(), directory: w.directory.clone(), project: w.project.clone(), split, blobs: blobs.clone() }
+}
+
+/// `read_proven`, or none when the database gives no answer; why is then in the log, once.
+pub fn read_or_none(app: cn.server.App, link: cn.server.opencode.Link, action: str, read: ProvenRead, deadline: u64) -> Option<str> needs { cn.server.Machine } {
+    let out = read_proven(app, link, read, deadline) catch {
+        why => {
+            app.sessions.history.give_up(daemon_of(app, link), why)
+            app.sessions.history.tell(app, action, why)
+            return if why is .Blocked { reason } { .Some(blocked_json(reason)) } else { .None }
+        }
+    }
+    .Some(out)
+}
+
+/// The conversation as its record describes it, for a read.
+pub fn Placement.witness(p: Placement) -> Option<Witness> { witness_of(p.record) }
+
+pub fn witness_of(record: str) -> Option<Witness> {
+    let doc = parse_doc(record) ?? return .None
+    Witness.from_json(doc.root())
+}
+
+priv fn none_of(write: CleanWrite, reason: str) -> Vec<Result<Pruned, str>> { [.Err(reason.clone()) for _ in 0..write.results()] }
+
+/// Makes `write` in the conversation `w` describes while it is `wanted`. One cleanup writes at a time: the key
+/// of their proof holds one value, needed until the transaction ends.
+fn write_clean(app: cn.server.App, link: cn.server.opencode.Link, w: Witness, write: CleanWrite, wanted: || -> bool) -> Vec<Result<Pruned, str>> needs { cn.server.Machine } {
+    let daemon = daemon_of(app, link)
+    let found = expected(app.sessions.history, app, link, daemon, std.sys.Clock.now() + PROOF_NS) catch { _ => return none_of(write, UNSUPPORTED) }
+    app.sessions.history.writing.acquire(1)
+    defer app.sessions.history.writing.release(1)
+    provide { Upstream.Running(app, link) } {
+        write_history(daemon, found, app.sessions.history.bindings, write.results(), wanted, { db, mut m =>
+            let split = detect_split(db) catch { _ => return none_of(write, UNSUPPORTED) }
+            write.run(db, mut m, cleaned_scope(w, split, found.blobs))
+        })
+    }
+}

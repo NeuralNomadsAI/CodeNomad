@@ -1,0 +1,77 @@
+/// The routes about one conversation: `/api/workspaces/<tab>/sessions/<conversation>/...`.
+namespace cn.server.sessions
+
+pub fn conversation_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if ex.on(.Get, "/api/workspaces/:id/sessions/:session/jobs") {
+        ex.set("cache-control", "no-store")
+        if !ex.query.is_empty() { fail cn.server.fs_util.refusal(400, "Session jobs does not accept query parameters") }
+        let (found, a) = jobs_read(app, ex)?
+        ex.json(200, jobs.jobs_json(found, a.link.can.job_cancel))
+        return true
+    }
+    if ex.on(.Post, "/api/workspaces/:id/sessions/:session/jobs/cancel") {
+        ex.set("cache-control", "no-store")
+        cancel_job(app, mut ex)?
+        ex.json(200, "{}")
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/sessions/:session/context/usage") {
+        ex.set("cache-control", "no-store")
+        if !ex.query.is_empty() { fail cn.server.fs_util.refusal(400, "Session context usage does not accept query parameters") }
+        let a = admit(app, ex.params[0], ex.params[1], "Session context usage", "is", 12)?
+        let answer = a.read(app, "/api/experimental/session/${a.session}/context/usage?topItems=1&includeText=false", 2097152)?
+        let shown = context_usage.project(answer, a.session)?
+        a.check(app, ex)?
+        ex.json(200, shown)
+        return true
+    }
+    if ex.on(.Get, "/api/workspaces/:id/sessions/:session/export") {
+        ex.set("cache-control", "no-store")
+        let hidden = transfer.sanitized(if ex.query.is_empty() { .None } else { .Some(ex.query.clone()) })?
+        let a = admit(app, ex.params[0], ex.params[1], "Session export", "is", 30)?
+        // A failed export that hides is never asked again in clear text.
+        let answer = a.read(app, "/api/experimental/session/${a.session}/export?sanitize=$hidden", transfer.MAX_ANSWER_BYTES)?
+        let file = transfer.exported_file(answer, transfer.Exported { session: a.session.clone(), project: a.project.clone(), directory: a.directory.clone() }, hidden)?
+        a.check(app, ex)?
+        ex.json(200, file)
+        return true
+    }
+    false
+}
+
+/// The jobs of the conversation in the path, admitted and checked again.
+priv fn jobs_read(app: cn.server.App, ex: cn.server.Ex) -> (Vec<jobs.Job>, Access) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let a = admit(app, ex.params[0], ex.params[1], "Session jobs", "are", 12)?
+    let answer = a.read(app, "/api/experimental/job?sessionID=${a.session}&descendants=false", 2097152)?
+    let found = jobs.jobs_of(answer, a.session)?
+    a.check(app, ex)?
+    (found, a)
+}
+
+priv fn cancel_job(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let body = ex.json_body(cn.server.BODY)?
+    let id = cn.server.settings.at(body, "id").as_str() ?? fail cn.server.fs_util.refusal(422, "Invalid job")
+    if body.len() != 1 { fail cn.server.fs_util.refusal(422, "Invalid job") }
+    // Also keeps `.` and `..`, which a path drops, out of the request below.
+    if !cn.server.opencode_wire.valid_id(id) { fail cn.server.fs_util.refusal(400, "Invalid job ID") }
+    let (found, a) = jobs_read(app, ex)?
+    let unsupported = cn.server.fs_util.Refusal { status: 501, message: "Stopping jobs is not supported by this OpenCode runtime", code: "unsupported" }
+    if !a.link.can.job_cancel { fail unsupported }
+    if !jobs.can_stop(found, id) { return }
+    // Not quiet: OpenCode tells the conversation that its job was cancelled.
+    let call = cn.server.opencode_wire.json_call(.Post, "/api/experimental/job/$id/cancel", "").within(left_ms(a.deadline))
+    let reply = a.link.e.fetch(call, MAX_REFUSAL) catch {
+        e => {
+            app.opencode.failed(a.link, e.why)
+            fail cn.server.fs_util.refusal(503, "Session job could not be stopped")
+        }
+    }
+    if reply.ok() { return }
+    match reply.status { 404 | 405 | 501 => fail unsupported, _ => fail cn.server.fs_util.refusal(503, "Session job could not be stopped") }
+}
+
+/// What remains until `deadline`, for a request that always gets a little.
+fn left_ms(deadline: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if deadline > now { std.num.max((deadline - now) / 1_000_000, 1) } else { 1 }
+}

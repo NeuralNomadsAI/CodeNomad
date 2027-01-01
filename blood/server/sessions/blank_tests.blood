@@ -1,0 +1,73 @@
+namespace cn.server.sessions
+
+test "a cleanup and the writes of one conversation exclude each other, and a doubtful deletion holds both" {
+    let f = Fence.new()
+    assert f.enter_cleanup("ses_a")
+    assert !f.enter_cleanup("ses_a") && !f.enter_write("ses_a") && f.enter_write("ses_b")
+    f.leave_cleanup("ses_a")
+    assert f.enter_write("ses_a") && f.enter_write("ses_a")
+    f.leave_write("ses_a")
+    assert !f.enter_cleanup("ses_a")
+    f.leave_write("ses_a")
+    assert f.doubt("ses_a") && f.is_doubted("ses_a") && !f.enter_cleanup("ses_a") && !f.enter_write("ses_a")
+    f.saw_gone("ses_a")
+    assert !f.is_doubted("ses_a") && f.enter_cleanup("ses_a")
+    // OpenCode says it is gone before the answer of its deletion is lost.
+    f.saw_gone("ses_a")
+    assert !f.doubt("ses_a") && !f.is_doubted("ses_a")
+    f.close()
+}
+
+test "only a clear answer confirms a deletion" {
+    provide { cn.server.Machine } {
+        for (status, expected) in [(204u16, 200u16), (200, 200), (202, 503), (500, 503), (404, 503)] {
+            let f = Fence.new()
+            let fake = cn.server.opencode_wire.Fake.new([("/api/session/ses_a", cn.server.opencode_wire.Told { status })])
+            let got = fake.run({ e => ["${delete_blank(f, e, "ses_a")}"] })
+            let asked = fake.asked()
+            assert asked.len() == 1 && asked[0].method == "DELETE" && "$status ${got[0]}" == "$status $expected" && f.is_doubted("ses_a") == (expected == 503)
+            fake.close()
+            f.close()
+        }
+    }
+}
+
+test "only a complete page without rows is empty, and only a session's ID is taken" {
+    for (page, expected) in [
+        (r#"{"data":[],"cursor":{}}"#, true), (r#"{"data":[],"cursor":{"next":null,"previous":null}}"#, true), (r#"{"data":[],"cursor":{"next":"more"}}"#, false),
+        (r#"{"data":[],"cursor":{"previous":"p"}}"#, false), (r#"{"data":[{"id":"m1"}],"cursor":{}}"#, false), (r#"{"data":[]}"#, false), (r#"{}"#, false),
+    ] { assert "$page ${is_empty_page(page)}" == "$page $expected" }
+    assert is_session_id("ses_abc123") && is_session_id("ses_cn_schedule_abc") && !is_session_id("bad_id") && !is_session_id("ses") && !is_session_id("ses_a/b")
+}
+
+test "a conversation is removed only while it is blank, idle, ours and nobody's favorite" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("blank")?
+        let empty = say("{\"data\":[],\"cursor\":{}}")
+        let none = say("{\"data\":[]}")
+        let allowed = say("{\"location\":{\"directory\":${history.json_str(b.repo)}},\"data\":[]}")
+        let asks = say("{\"location\":{\"directory\":${history.json_str(b.repo)}},\"data\":[{\"id\":\"p\"}]}")
+        for (name, path, answer, deleted) in [
+            ("blank", "", empty.clone(), true), ("has a child", "/api/session", say("{\"data\":[{\"id\":\"ses_2\"}],\"cursor\":{}}"), false),
+            ("has a message", "/api/session/ses_1/message", say("{\"data\":[{\"id\":\"m\"}],\"cursor\":{}}"), false), ("is running", "/api/session/active", say("{\"data\":{\"ses_1\":{\"type\":\"busy\"}}}"), false),
+            ("has a queued prompt", "/api/session/ses_1/inbox", say("{\"data\":[{\"id\":\"q\"}]}"), false), ("has a question", "/api/session/ses_1/form", say("{\"data\":[{\"id\":\"f\"}]}"), false),
+            ("may have a request", "/api/permission/request", asks, false), ("is a fork", "/api/session/ses_1", b.record(",\"fork\":{\"sessionID\":\"ses_0\"}"), false),
+            ("is undone", "/api/session/ses_1", b.record(",\"revert\":{\"messageID\":\"m\"}"), false), ("cannot be read", "/api/session/active", cn.server.opencode_wire.Told { status: 502 }, false),
+        ] {
+            let rules: Vec<(str, cn.server.opencode_wire.Told)> = []
+            if !path.is_empty() { rules.push((path.clone(), answer.clone())) }
+            for (at, usual) in [
+                ("/api/session", empty.clone()), ("/api/session/ses_1/message", empty.clone()), ("/api/session/active", say("{\"data\":{}}")), ("/api/session/ses_1/inbox", none.clone()),
+                ("/api/session/ses_1/form", none.clone()), ("/api/permission/request", allowed.clone()), ("/api/session/ses_1", b.record("")),
+            ] { if at != path { rules.push((at.clone(), usual.clone())) } }
+            let seen = b.serve(rules, { app, fake =>
+                let got = post(app, "session-cleanup/ses_1", [], "")
+                let sent: u64 = 0
+                for a in fake.asked() { if a.method == "DELETE" { sent += 1 } }
+                [got, "$sent"]
+            })
+            std.test.assert_eq_str(name, "${seen[0]} ${seen[1]}", "200 {\"deleted\":$deleted} ${if deleted { 1u64 } else { 0 }}")
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

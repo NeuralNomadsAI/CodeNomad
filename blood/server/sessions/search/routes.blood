@@ -1,0 +1,358 @@
+/// `session-history/query` and `session-history/ranked`: a search over the checkouts of the open folder. Only what
+/// belongs to them is shown, and each folder is proven again before the answer leaves.
+namespace cn.server.sessions.search
+
+const SEARCH_NS: u64 = 15_000_000_000
+const MAX_FOLDERS: u64 = 32
+/// As many hits as are read of each folder.
+const EACH: u64 = 40
+const BLOCKED: str = r#"{"status":"blocked","reason":"unavailable"}"#
+const COUNTS: [str; 5] = ["scanned", "candidates", "judged", "skipped", "prefilterBypassed"]
+
+/// The request cannot be answered now.
+struct Unanswered {}
+
+/// One search: where it runs and the folders already proven.
+struct Hunt { place: cn.server.sessions.Place, link: cn.server.opencode.Link, deadline: u64, shown: cn.server.worktrees.Display }
+
+priv fn elsewhere() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, "History location does not belong to workspace") }
+
+fn Hunt.stands(h: Hunt, app: cn.server.App) -> bool needs { std.sys.Clock } {
+    std.sys.Clock.now() < h.deadline && app.opencode.is_current(h.link.id) && h.place.is_open(app)
+}
+
+/// Whether no deletion crossed `folder` since the search began.
+fn Hunt.is_shown(h: Hunt, app: cn.server.App, folder: str) -> bool { app.open.state.with({ mut tabs => tabs.fence.still_shown(h.shown, folder) }) }
+
+/// The checkout of `folder` when the open folder owns it.
+fn Hunt.owner(h: Hunt, app: cn.server.App, folder: str) -> Option<str> needs { cn.server.Machine } {
+    let found = h.place.owner(app, h.link, folder, h.deadline) ?? return .None
+    let owned = found ?? return .None
+    if h.is_shown(app, folder) && h.is_shown(app, owned.checkout) { .Some(owned.checkout.clone()) } else { .None }
+}
+
+/// The folders a search covers, as OpenCode names them.
+fn Hunt.folders(h: Hunt, app: cn.server.App) -> Vec<str> needs { cn.server.Machine } fails { Unanswered } {
+    let opened = h.place.opened
+    let all: Vec<str> = [opened.service.clone()]
+    let snapshot = provide { cn.server.worktrees.Attached(.Some(h.link.e.clone())) } {
+        app.worktrees.validated(app.git, app.launch.root, h.place.tab, opened) catch { _ => fail Unanswered {} }
+    }
+    match snapshot {
+        .Git(catalogue) => for t in catalogue.trees { all.push(t.service.clone()) }
+        .NotGit => ()
+        _ => fail Unanswered {}
+    }
+    if !h.stands(app) { fail Unanswered {} }
+    separate_folders(move all, std.os.windows())
+}
+
+/// The project OpenCode gives `folder`, which it must name as it is given.
+fn Hunt.project(h: Hunt, folder: str) -> str needs { cn.server.Machine } fails { Unanswered, cn.server.fs_util.Refusal } {
+    let path = "/api/location"
+    cn.server.sessions.push_query(mut path, "location[directory]", folder)
+    let reply = cn.server.opencode_wire.Budget.until(h.deadline).get(h.link.e, path, 131_072) catch { _ => fail Unanswered {} }
+    if !reply.ok() || !cn.server.opencode_wire.json.valid(reply.body) { fail Unanswered {} }
+    let told = if cn.server.opencode_wire.json.has(reply.body, ["data"]) { cn.server.opencode_wire.json.raw_at(reply.body, ["data"]) } else { reply.text() }
+    let named = cn.server.opencode_wire.json.text_at(told, ["directory"]) ?? fail Unanswered {}
+    if cn.server.opencode_wire.json.has(told, ["workspaceID"]) {
+        if (cn.server.opencode_wire.json.text_at(told, ["workspaceID"]) ?? "").trim().is_empty() { fail Unanswered {} }
+        fail elsewhere()
+    }
+    if named != folder { fail elsewhere() }
+    cn.server.opencode_wire.json.text_at(told, ["project", "id"]) ?? fail Unanswered {}
+}
+
+pub fn search_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let ranked = ex.on(.Post, "/api/workspaces/:id/session-history/ranked")
+    if !ranked && !ex.on(.Post, "/api/workspaces/:id/session-history/query") { return false }
+    let tab = ex.params[0].clone()
+    let invalid = cn.server.fs_util.refusal(400, if ranked { "Invalid ranked history query" } else { "Invalid history query" })
+    let body = ex.body(if ranked { 65_536 } else { 16_384 })?
+    let doc = std.json.Doc.parse_bytes(body.view_of()) ?? fail invalid
+    let out = if ranked {
+        let (req, token) = ranked_query(doc.root()) ?? fail invalid
+        find_ranked(app, tab, req, token)?
+    } else { find_literal(app, tab, literal_query(doc.root()) ?? fail invalid)? }
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    ex.json(200, out)
+    true
+}
+
+priv fn hunt(app: cn.server.App, tab: str) -> Hunt needs { cn.server.Machine } fails { Unanswered, cn.server.fs_util.Refusal } {
+    let place = cn.server.sessions.place(app, tab)?
+    let deadline = std.sys.Clock.now() + SEARCH_NS
+    let link = app.opencode.acquire(deadline) catch { _ => fail Unanswered {} }
+    let shown = app.open.state.with({ mut tabs => tabs.fence.capture_display(place.opened.path) })
+    Hunt { place, link, deadline, shown }
+}
+
+// ---- Words in the order they were written
+
+pub fn find_literal(app: cn.server.App, tab: str, q: LiteralQuery) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    literal_page(app, tab, q) catch {
+        Unanswered {} => BLOCKED
+        r => fail r
+    }
+}
+
+priv fn literal_page(app: cn.server.App, tab: str, q: LiteralQuery) -> str needs { cn.server.Machine } fails { Unanswered, cn.server.fs_util.Refusal } {
+    let h = hunt(app, tab)?
+    let foreign = cn.server.fs_util.refusal(403, "Session does not belong to workspace")
+    // A conversation is searched where it is; else every checkout, one after the other.
+    let placed: Option<cn.server.sessions.history.Placement> = if q.session is .Some(session) {
+        .Some(cn.server.sessions.history.capture(app, tab, session, h.deadline) catch {
+            r => {
+                if r.status == 403 { fail foreign }
+                fail Unanswered {}
+            }
+        })
+    } else { .None }
+    let folders: Vec<str> = []
+    if placed is .Some(p) { folders.push(p.directory.clone()) } else { folders = h.folders(app)? }
+    let at = FolderCursor.resume(tab, q, folders, q.token) ?? fail cn.server.fs_util.refusal(400, "Invalid history cursor")
+    let folder = folders[at.index].clone()
+    if h.owner(app, folder).is_none() {
+        if !h.stands(app) { fail Unanswered {} }
+        fail elsewhere()
+    }
+    let read: cn.server.sessions.history.ProvenRead = if placed is .Some(p) {
+        let w = p.witness() ?? fail Unanswered {}
+        if q.purpose == "prune" { .Cleanable { w, token: at.page.clone() } } else {
+            .Literal { scope: cn.server.sessions.history.SearchScope { directory: folder.clone(), project: w.project.clone(), session: .Some(w.id.clone()) }, query: q.query.clone(), technical: q.technical, token: at.page.clone() }
+        }
+    } else {
+        .Literal { scope: cn.server.sessions.history.SearchScope { directory: folder.clone(), project: h.project(folder)? }, query: q.query.clone(), technical: q.technical, token: at.page.clone() }
+    }
+    let text = cn.server.sessions.history.read_or_none(app, h.link, "search", read, h.deadline) ?? fail Unanswered {}
+    if placed is .Some(p) { let _ = p.latest(app, h.deadline) catch { _ => fail Unanswered {} } }
+    let doc = std.json.Doc.parse(text) ?? fail Unanswered {}
+    let page = doc.root()
+    if str_at(page, "status") != .Some("page") { return text }
+    let owners = page.get("sessions") ?? fail Unanswered {}
+    let mine = h.own_rows(app, [owners], q.session)?
+    if h.owner(app, folder).is_none() || !h.stands(app) { fail Unanswered {} }
+    let next = at.next(str_at(page, "cursor"), folders.len()) ?? fail Unanswered {}
+    let out: Vec<str> = ["\"status\":\"page\""]
+    for key in ["scanned", "tools", "reasoning", "skipped"] { out.push("\"$key\":${sum(mine.rows, key) ?? fail Unanswered {}}") }
+    let hits: Vec<str> = []
+    if page.get("hits") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(hit) { if mine.ids.contains(str_at(hit, "sessionID") ?? "") { hits.push(raw(hit)) } }
+    }
+    out.push("\"hits\":[${std.text.join(hits, ",")}]")
+    let kept = if q.session is .Some(session) { mine.ids.contains(session) } else { false }
+    out.push("\"candidates\":${if kept && page.get("candidates") is .Some(c) { raw(c) } else { "[]" }}")
+    out.push("\"cursor\":$next")
+    "{${std.text.join(out, ",")}}"
+}
+
+priv fn raw(n: std.json.DocNode) -> str { std.text.from_utf8_lossy(n.raw_bytes()) }
+
+/// Conversations an answer counts, as JSON objects.
+struct Mine { rows: Vec<str> = [], ids: Set<str> = [], folders: Vec<str> = [], left_out: bool = false }
+
+/// Those of `lists` whose folder this tab owns. Fails when one is listed twice, or is not `only`.
+fn Hunt.own_rows(h: Hunt, app: cn.server.App, lists: [std.json.DocNode], only: Option<str>) -> Mine needs { cn.server.Machine } fails { Unanswered } {
+    let mine = Mine {}
+    let refused: Set<str> = []
+    for list in lists {
+        let it = list.elems()
+        while it.next(list) is .Some(row) {
+            let id = str_at(row, "sessionID") ?? fail Unanswered {}
+            if only is .Some(one) && id != one { fail Unanswered {} }
+            let folder = str_at(row, "directory") ?? fail Unanswered {}
+            if row.get("workspaceID").is_none() && !refused.contains(folder) && !mine.folders.contains(folder) {
+                if h.owner(app, folder).is_some() { mine.folders.push(folder.clone()) } else {
+                    if !h.stands(app) { fail Unanswered {} }
+                    let _ = refused.insert(folder.clone())
+                }
+            }
+            if row.get("workspaceID").is_some() || refused.contains(folder) { mine.left_out = true; continue }
+            if !mine.ids.insert(id) { fail Unanswered {} }
+            mine.rows.push(raw(row))
+        }
+    }
+    mine
+}
+
+/// The sum of `key` over `rows`; none past what JSON carries exactly.
+fn sum(rows: Vec<str>, key: str) -> Option<u64> {
+    let total: u64 = 0
+    for row in rows {
+        let n = cn.server.opencode_wire.json.u64_at(row, [key.clone()]) ?? return .None
+        total = total.checked_add(n) ?? return .None
+    }
+    if total > 9_007_199_254_740_991 { .None } else { .Some(total) }
+}
+
+// ---- The best matches first
+
+/// Where a ranked search goes on: how many messages were examined, and the page of each folder not over yet.
+struct Onward { examined: u64, pages: Vec<(u64, str)> }
+
+priv fn Onward.json(o: Onward) -> str {
+    let pages = [ "{\"index\":${p.0},\"page\":${json_str(p.1)}}" for p in o.pages ]
+    "{\"examined\":${o.examined},\"pages\":[${std.text.join(pages, ",")}]}"
+}
+
+fn Onward.read(text: str, folders: u64) -> Option<Onward> {
+    let doc = std.json.Doc.parse(text) ?? return .None
+    let out = Onward { examined: (doc.root().get("examined") ?? return .None).as_u64() ?? return .None, pages: [] }
+    let list = doc.root().get("pages") ?? return .None
+    let it = list.elems()
+    while it.next(list) is .Some(p) {
+        let index = (p.get("index") ?? return .None).as_u64() ?? return .None
+        let page = str_at(p, "page") ?? return .None
+        if index >= folders || !is_page(page) || out.pages.any({ q => q.0 == index }) { return .None }
+        out.pages.push((index, page))
+    }
+    if out.pages.is_empty() { .None } else { .Some(out) }
+}
+
+priv fn is_page(page: str) -> bool { !page.is_empty() && cn.server.extensions.utf16_len(page) <= 1024 }
+
+pub fn find_ranked(app: cn.server.App, tab: str, req: cn.server.sessions.history.RankedRequest, token: Option<str>) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    ranked_page(app, tab, req, token) catch {
+        Unanswered {} => BLOCKED
+        r => fail r
+    }
+}
+
+priv fn ranked_page(app: cn.server.App, tab: str, req: cn.server.sessions.history.RankedRequest, token: Option<str>) -> str
+    needs { cn.server.Machine } fails { Unanswered, cn.server.fs_util.Refusal } {
+    let h = hunt(app, tab)?
+    let folders = h.folders(app)?
+    let covered = std.num.min(folders.len(), MAX_FOLDERS)
+    let named = std.text.join([json_str(f) for f in folders], ",")
+    let binding = cn.server.sessions.history.sha_hex("[${json_str(tab)},${json_str(h.place.opened.service)},[$named],${h.link.id},${json_str(req.query)},${req.technical},${json_str(req.since ?? "")},${json_str(req.until ?? "")},${req.limit}]")
+    let before: Option<Onward> = .None
+    if token is .Some(token) {
+        let invalid = cn.server.fs_util.refusal(400, "Invalid ranked history cursor")
+        let value = cn.server.sessions.history.unseal(app.sessions.history.key, binding, token) ?? fail invalid
+        before = .Some(Onward.read(value, covered) ?? fail invalid)
+    }
+    let asked = req.clone()
+    asked.limit = EACH
+    let answers: Vec<(u64, str)> = []
+    for i in 0..covered {
+        let page: Option<str> = .None
+        if before is .Some(b) {
+            let at = b.pages.find_index({ p => p.0 == i })
+            if at is .Some(n) { page = .Some(b.pages[n].1.clone()) } else { continue }
+        }
+        if h.owner(app, folders[i]).is_none() {
+            if !h.stands(app) { fail Unanswered {} }
+            fail elsewhere()
+        }
+        let scope = cn.server.sessions.history.SearchScope { directory: folders[i].clone(), project: h.project(folders[i])? }
+        let text = cn.server.sessions.history.read_or_none(app, h.link, "rankedSearch", .Ranked { scope, req: asked.clone(), token: page }, h.deadline) ?? fail Unanswered {}
+        if cn.server.opencode_wire.json.text_at(text, ["status"]) != .Some("ranked") { return text }
+        answers.push((i, text))
+    }
+    let examined = if before is .Some(b) { b.examined } else { 0 }
+    let merged = Merged { capped: covered < folders.len() }
+    let rows: Vec<str> = []
+    for n in 0..answers.len() {
+        let doc = std.json.Doc.parse(answers[n].1) ?? fail Unanswered {}
+        merged.take(answers[n].0, doc.root())?
+        let listed = cn.server.opencode_wire.json.elements(answers[n].1, ["sessions"]) ?? fail Unanswered {}
+        for row in listed { rows.push(row.clone()) }
+    }
+    let owners = std.json.Doc.parse("[${std.text.join(rows, ",")}]") ?? fail Unanswered {}
+    let mine = h.own_rows(app, [owners.root()], .None)?
+    if mine.left_out { merged.exclude("foreign_directory") }
+    // Each folder shown is still ours once everything was read.
+    for folder in mine.folders { if h.owner(app, folder).is_none() { fail Unanswered {} } }
+    for i in 0..covered { if !h.is_shown(app, folders[i]) { fail Unanswered {} } }
+    if !h.stands(app) { fail Unanswered {} }
+    merged.answer(mine, examined, req.limit, app.sessions.history.key, binding) ?? fail Unanswered {}
+}
+
+/// The answers of several folders as one.
+struct Merged { capped: bool, excluded: Vec<str> = [], pages: Vec<(u64, str)> = [], hits: Vec<(u64, u64, str, str)> = [] }
+
+priv fn Merged.exclude(mut m: Merged, reason: str) { if !m.excluded.contains(reason) { m.excluded.push(reason.clone()) } }
+
+fn Merged.take(mut m: Merged, folder: u64, root: std.json.DocNode) fails { Unanswered } {
+    if str_at(root, "cursor") is .Some(page) {
+        if !is_page(page) { fail Unanswered {} }
+        m.pages.push((folder, page.clone()))
+    }
+    let hits = root.get("hits") ?? fail Unanswered {}
+    let rank: u64 = 0
+    let it = hits.elems()
+    while it.next(hits) is .Some(hit) {
+        m.hits.push((rank, folder, str_at(hit, "sessionID") ?? fail Unanswered {}, raw(hit)))
+        rank += 1
+    }
+    if root.get("exclusions") is .Some(list) {
+        let all = list.elems()
+        while all.next(list) is .Some(reason) { m.exclude(reason.as_str() ?? "") }
+    }
+    if root.get("capped") is .Some(c) && c.as_bool() == .Some(true) { m.capped = true }
+}
+
+/// The first hit of each conversation, then the others, in the order of their ranks.
+fn Merged.answer(mut m: Merged, mine: Mine, examined: u64, limit: u64, key: [u8], binding: str) -> Option<str> {
+    m.hits.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } })
+    let (first, rest): (Vec<str>, Vec<str>) = ([], [])
+    let seen: Set<str> = []
+    for hit in m.hits {
+        if !mine.ids.contains(hit.2) { continue }
+        if seen.insert(hit.2.clone()) { first.push(hit.3.clone()) } else { rest.push(hit.3.clone()) }
+    }
+    for hit in rest { first.push(hit.clone()) }
+    first.truncate(limit)
+    let matched: u64 = 0
+    for row in mine.rows { if (cn.server.opencode_wire.json.u64_at(row, ["matchedMessages"]) ?? 0) > 0 { matched += 1 } }
+    let out: Vec<str> = ["\"version\":1,\"status\":\"ranked\",\"capped\":${m.capped},\"exclusions\":[${std.text.join([json_str(x) for x in m.excluded], ",")}],\"matchedSessions\":$matched,\"examinedBefore\":$examined"]
+    for name in COUNTS { out.push("\"$name\":${sum(mine.rows, name) ?? return .None}") }
+    let cursor = "null"
+    if !m.pages.is_empty() {
+        let onward = Onward { examined: examined + (sum(mine.rows, "scanned") ?? return .None), pages: m.pages.clone() }
+        let token = cn.server.sessions.history.seal(key, binding, onward.json())
+        if token.len() > 32_768 { return .None }
+        cursor = "\"$token\""
+    }
+    out.push("\"cursor\":$cursor,\"hits\":[${std.text.join(first, ",")}]")
+    .Some("{${std.text.join(out, ",")}}")
+}
+
+// ---- `tools.codenomad.session_search`
+
+const UNAVAILABLE: str = "Session search unavailable: unsupported_storage."
+const LATE: str = "Session search did not finish in time; other searches may be running. Try again, or narrow the dates with since and until."
+const MOVED: str = "Session search caller location changed"
+
+/// Answers the tool's call from the conversation `session`, which came from `folder`.
+pub fn call(app: cn.server.App, session: str, folder: str, input: std.json.DocNode) -> Result<str, str> needs { cn.server.Machine } {
+    let req = match tool_request(input) { .Ok(r) => r.clone(), .Err(why) => return .Err(why.clone()) }
+    let deadline = std.sys.Clock.now() + SEARCH_NS
+    let link = app.opencode.link() ?? return .Ok(UNAVAILABLE)
+    let before = caller(app, link, session, folder) catch { NotCalled { why } => return .Err(why.clone()) }
+    let scope = cn.server.sessions.history.SearchScope { directory: before.0.clone(), project: before.1.clone() }
+    let found = cn.server.sessions.history.read_or_none(app, link, "rankedSearch", .Ranked { scope, req, token: .None }, deadline)
+    let after = caller(app, link, session, folder) catch { NotCalled { why } => return .Err(why.clone()) }
+    if after != before { return .Err(MOVED) }
+    let text = found ?? return .Ok(if std.sys.Clock.now() >= deadline { LATE } else { UNAVAILABLE })
+    let doc = std.json.Doc.parse(text) ?? return .Ok(UNAVAILABLE)
+    .Ok(words(doc.root()) ?? UNAVAILABLE)
+}
+
+struct NotCalled { why: str }
+
+/// The folder and project of the calling conversation, when this server has its folder open.
+priv fn caller(app: cn.server.App, link: cn.server.opencode.Link, session: str, folder: str) -> (str, str) needs { cn.server.Machine } fails { NotCalled } {
+    let unread = NotCalled { why: "Session search could not read the calling conversation" }
+    let foreign = NotCalled { why: "Session location is not owned" }
+    let deadline = std.sys.Clock.now() + 4_000_000_000
+    let record = link.e.record(session, cn.server.opencode_wire.Budget.until(deadline)) catch { _ => fail unread }
+    let directory = (cn.server.opencode_wire.folder(record) ?? .None) ?? fail foreign
+    if !cn.server.sessions.open_tabs(app).any({ tab => cn.server.sessions.shows(app, link, tab, directory) }) { fail foreign }
+    // The call is that of one folder.
+    let project = cn.server.sessions.project_of(link, folder, deadline) ?? fail unread
+    let same = folder == directory || cn.server.worktrees.worktree_identity(folder) == cn.server.worktrees.worktree_identity(directory)
+    if !same || cn.server.opencode_wire.json.text_at(record, ["projectID"]) != .Some(project.clone()) { fail NotCalled { why: MOVED } }
+    (directory, project)
+}

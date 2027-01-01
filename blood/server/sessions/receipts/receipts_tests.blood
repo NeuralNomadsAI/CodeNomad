@@ -1,0 +1,138 @@
+/// What was allowed or refused must stay true, whichever news comes first, and stay readable.
+namespace cn.server.sessions.receipts
+
+priv fn asked_in(json: str) -> Asked {
+    let doc = std.json.Doc.parse(json) ?? std.json.Doc.new()
+    asked_of(doc.root()) ?? Asked { request: "unread", session: "unread" }
+}
+
+priv fn full(request: str, session: str) -> Asked {
+    Asked { request: request.clone(), session: session.clone(), resources: ["a.rs"], action: .Some("edit"), message: .Some("Edit"), source: .Some(Source { message: "msg_1", call: "call_1" }) }
+}
+
+test "a denial sent before the whole request is completed later, and its tabs told again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-receipts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = folder_of(dir.path(), "scope", "ses_1")
+        let r = Receipts.new()
+        defer r.close()
+        let file = file_in(folder, "per_1")
+        r.prepare(folder, asked_in(r#"{"id":"per_1","sessionID":"ses_1","action":"edit","resources":["a.rs"]}"#))?
+        let told = r.confirm(folder, "per_1", "reject", .Some("not now"), 7, ["tab_a"])?
+        assert told.events("ses_1") == [r#"{"type":"permission.receiptsChanged","instanceId":"tab_a","sessionId":"ses_1"}"#]
+        let whole = asked_in(r#"{"id":"per_1","sessionID":"ses_1","action":"other","message":"Edit a.rs","resources":["b"],"source":{"type":"tool","messageID":"msg_1","id":"call_1"}}"#)
+        let told = r.ask(folder, whole, ["tab_b"])?
+        assert told == Told { tabs: ["tab_a", "tab_b"], message: .Some("msg_1"), again: true }
+        assert told.events("ses_1").len() == 4
+        let record = read(file)? ?? fail cn.server.fs_util.unavailable()
+        assert record == Record {
+            asked: Asked { request: "per_1", session: "ses_1", resources: ["a.rs"], action: .Some("edit"), message: .Some("Edit a.rs"), source: .Some(Source { message: "msg_1", call: "call_1" }) }
+            answer: .Some(Answer { decision: "reject", origin: "codenomad", at: 7, reason: .Some("not now") })
+        }
+        // Told once: nothing is missing any more.
+        assert r.ask(folder, whole, ["tab_b"])? == Told {}
+        // An answer of another origin is left as it is.
+        std.sys.Fs.write_atomic(file, r#"{"request":{"requestId":"per_1","sessionId":"ses_1","resources":[]},"receipt":{"requestId":"per_1","sessionId":"ses_1","resources":[],"decision":"once","origin":"yolo","resolvedAt":42}}"#)?
+        assert r.ask(folder, whole, ["tab_b"])? == Told {}
+        let record = read(file)? ?? fail cn.server.fs_util.unavailable()
+        assert record.asked.source == .None && record.asked.action == .None
+    }
+}
+
+test "OpenCode's news of an answer, and the one given here, agree on one decision" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-receipts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = folder_of(dir.path(), "scope", "ses_1")
+        let r = Receipts.new()
+        defer r.close()
+        for (request, heard, given, expected) in [
+            ("same", "once", "once", "codenomad once 5"), ("other", "always", "reject", "native always 5"), ("first", "", "reject", "codenomad reject 9"),
+        ] {
+            r.prepare(folder, full(request, "ses_1"))?
+            if !heard.is_empty() { let _ = r.settle(folder, "ses_1", request, heard, 5, ["tab"])? }
+            let _ = r.confirm(folder, request, given, .None, 9, ["tab"])?
+            // A repeated news changes nothing.
+            let _ = r.settle(folder, "ses_1", request, "always", 11, ["tab"])?
+            let record = read(file_in(folder, request))? ?? fail cn.server.fs_util.unavailable()
+            let answer = record.answer ?? fail cn.server.fs_util.unavailable()
+            assert "$request ${answer.origin} ${answer.decision} ${answer.at}" == "$request $expected"
+        }
+        // Answered before anything was known of it.
+        assert r.settle(folder, "ses_1", "late", "once", 5, ["tab"])?.message == .None
+        assert r.ask(folder, full("late", "ses_1"), [])? == Told { tabs: ["tab"], message: .Some("msg_1"), again: true }
+        // A damaged file is never written over.
+        std.sys.Fs.write_atomic(file_in(folder, "bad"), "{")?
+        let refused: Option<Told> = try r.settle(folder, "ses_1", "bad", "once", 5, [])
+        assert refused == .None && std.sys.Fs.read_text(file_in(folder, "bad"))? == "{"
+        // A deleted conversation keeps nothing, and an answer on its way does not bring it back.
+        r.forget(folder)?
+        r.forget(folder)?
+        assert r.confirm(folder, "same", "once", .None, 9, ["tab"])? == Told {}
+        assert read(file_in(folder, "same"))?.is_none()
+    }
+}
+
+test "pages hold what the client admits and skip nothing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("cn-receipts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = folder_of(dir.path(), "scope", "ses_1")
+        let r = Receipts.new()
+        defer r.close()
+        let long = "\u{1f510}".repeat(2048)
+        for i in 0..14 {
+            let asked = Asked { request: "per_$i", session: "ses_1", resources: [long.clone() for _ in 0..64] }
+            r.prepare(folder, asked)?
+            let _ = r.confirm(folder, "per_$i", "once", .None, 1, [])?
+        }
+        r.prepare(folder, full("anchored", "ses_1"))?
+        let _ = r.confirm(folder, "anchored", "once", .None, 1, [])?
+        r.prepare(folder, full("unanswered", "ses_1"))?
+        let found: Set<str> = Set.new()
+        let cursor: Option<str> = .None
+        let pages: u64 = 0
+        loop {
+            let json = page(folder, "ses_1", Wanted { message: .None, cursor: cursor.clone(), limit: 100 })?
+            assert json.len() <= 6291456
+            pages += 1
+            let doc = std.json.Doc.parse(json)?
+            let rows = doc.root().get("receipts") ?? break
+            let it = rows.elems()
+            while it.next(rows) is .Some(row) { assert found.insert(text_at(row, "requestId") ?? "") }
+            let next = text_at(doc.root(), "next") ?? break
+            assert next > (cursor ?? "")
+            cursor = .Some(next)
+        }
+        assert found.len() == 14 && pages > 1
+        let one = page(folder, "ses_1", Wanted { message: .Some("msg_1"), cursor: .None, limit: 1 })?
+        assert one.contains("\"requestId\":\"anchored\"") && !one.contains("per_")
+        // A file of another conversation is not shown.
+        let refused: Option<str> = try page(folder, "ses_2", Wanted { message: .None, cursor: .None, limit: 100 })
+        assert refused == .None
+    }
+}
+
+test "texts are cut as JavaScript cuts them, and queries read strictly" {
+    for (text, expected) in [
+        ("ok \u{1f510}", "ok \u{1f510}"), ("é".repeat(3000), "é".repeat(3000)), ("x".repeat(5000), "x".repeat(4096)),
+        ("${"a".repeat(4094)}\u{1f510}tail", "${"a".repeat(4094)}\u{1f510}"), ("${"a".repeat(4095)}\u{1f510}tail", "${"a".repeat(4095)}\u{fffd}"),
+    ] { assert clip(text) == expected }
+    let name = "${"a0".repeat(32)}.json"
+    for (query, expected) in [
+        ("messageId=msg_1", "msg_1  100"), ("unanchored=true&limit=5&cursor=$name", "- $name 5"), ("", "invalid"), ("unanchored=false", "invalid"),
+        ("messageId=a&unanchored=true", "invalid"), ("messageId=", "invalid"), ("messageId=a&messageId=b", "invalid"), ("messageId=a&limit=0", "invalid"),
+        ("messageId=a&limit=101", "invalid"), ("messageId=a&other=1", "invalid"), ("messageId=a&cursor=${name}x", "invalid"),
+        ("messageId=a&cursor=${name.replace("a", "A")}", "invalid"), ("messageId=a&cursor=..%2F$name", "invalid"),
+    ] {
+        let got = if wanted("ses_1", query) is .Some(w) { "${w.message ?? "-"} ${w.cursor ?? ""} ${w.limit}" } else { "invalid" }
+        assert "$query $got" == "$query $expected"
+    }
+    assert wanted("msg_1", "unanchored=true").is_none()
+}
+
+test "receipts stay where the other servers of this machine keep them" {
+    let (config, place, platform) = if std.os.windows() { ("C:/Users/Me/.config/opencode", "c:\\\\users\\\\me\\\\.config\\\\opencode", "win32") } else if std.os.macos() { ("/Users/Me", "/Users/Me", "darwin") } else { ("/home/Me", "/home/Me", "linux") }
+    assert scope_of(config, "secret") == digest("[\"host:$platform\",\"$place\",\"${digest("[\"basic\",\"opencode\",\"secret\"]")}\"]")
+}

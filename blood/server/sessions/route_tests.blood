@@ -1,0 +1,273 @@
+namespace cn.server.sessions
+
+/// An open folder and the OpenCode of these tests, whose database is a file of its own.
+struct Bench { dir: str, repo: str, db: str, host: cn.server.opencode.Host }
+
+fn under(dir: str, name: str) -> str { cn.server.settings.host_join(dir, name) }
+fn say(body: str) -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: body.clone() } }
+fn slashed(path: str) -> str { path.replace("\\", "/") }
+
+fn bench(name: str) -> Bench needs { cn.server.Machine, std.sys.Env } fails { std.sys.IoError, cn.sqlite.Error } {
+    let dir = cn.server.fs_util.canonicalize(cn.server.opencode.scratch(name))?
+    let share = under(under(dir, "share"), "opencode")
+    let b = Bench { repo: under(dir, "repo"), db: under(share, "opencode.db"), host: cn.server.opencode.Host.read(""), dir }
+    std.sys.Fs.make_dir_all(b.repo)?
+    std.sys.Fs.make_dir_all(share)?
+    let db = cn.sqlite.Db.open(b.db, .Create)?
+    defer db.close()
+    db.exec(history.BASE_DDL)?
+    db.exec("CREATE TABLE space(space TEXT NOT NULL, key TEXT NOT NULL, value TEXT, revision INTEGER NOT NULL, PRIMARY KEY(space, key))")?
+    let _ = db.run("INSERT INTO session_v2 VALUES('ses_1','prj_1',NULL,?,NULL,100,200)", [.Text(slashed(b.repo))])?
+    history.insert_message(db, "ses_1", "m1", "user", 1, 101, "{\"time\":{\"created\":101},\"text\":\"hello native\"}")?
+    history.insert_message(db, "ses_1", "m2", "assistant", 2, 102, "{\"time\":{\"created\":102,\"completed\":103},\"content\":[{\"type\":\"text\",\"text\":\"native reply\"}]}")?
+    b
+}
+
+/// Writes to the database as OpenCode would.
+fn Bench.sql(b: Bench, text: str, args: [cn.sqlite.Value]) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(b.db, .Write)?
+    defer db.close()
+    if args.is_empty() { db.exec(text)? } else { let _ = db.run(text, args)? }
+}
+fn Bench.add(b: Bench, session: str, id: str, kind: str, seq: i64, at: i64, data: str) needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(b.db, .Write)?
+    defer db.close()
+    history.insert_message(db, session, id, kind, seq, at, data)?
+}
+
+/// OpenCode's record of `ses_1`.
+fn Bench.record(b: Bench, more: str) -> cn.server.opencode_wire.Told {
+    say("{\"data\":{\"id\":\"ses_1\",\"projectID\":\"prj_1\",\"location\":{\"directory\":${history.json_str(b.repo)}},\"time\":{\"created\":100,\"updated\":200}$more}}")
+}
+
+/// Runs `body` on a server with the folder open as `w1`, in front of an OpenCode answering `rules`.
+fn Bench.serve(b: Bench, rules: Vec<(str, cn.server.opencode_wire.Told)>, body: (cn.server.App, cn.server.opencode_wire.Fake) -> Vec<str>) -> Vec<str> needs { cn.server.Machine } {
+    let all: Vec<(str, cn.server.opencode_wire.Told)> = [
+        ("/api/info", say("{\"version\":\"2.6.7\",\"pid\":${std.sys.Process.pid()},\"urls\":[]}"))
+        ("/openapi.json", say(cn.server.opencode.declared("{\"paths\":{", "{\"paths\":{\"/api/experimental/session/import\":{\"post\":{}},\"/api/experimental/job/{id}/cancel\":{\"post\":{}},")))
+        ("/api/location", say("{\"directory\":${history.json_str(b.repo)},\"project\":{\"id\":\"prj_1\",\"directory\":${history.json_str(b.repo)},\"canonical\":${history.json_str(b.repo)}}}"))
+    ]
+    for r in rules { all.push((r.0.clone(), r.1.clone())) }
+    let fake = cn.server.opencode_wire.Fake.new(all)
+    let out = fake.run({ e =>
+        cn.server.opencode.stopped_cli(b.dir, e.url)
+        cn.server.opencode.put(b.dir, "status.txt", "${e.url}\n")
+        let env = b.host.env.clone()
+        env.push(("XDG_DATA_HOME", under(b.dir, "share")))
+        let app = cn.server.App.new(cn.server.Launch {
+            port: 9899, data: under(b.dir, "data"), env, temp: b.host.temp.clone(), opencode: cn.server.opencode.fake_cli(b.dir).binary, auth: .{ skip: true }
+        })
+        let place = cn.server.settings.obj()
+        cn.server.settings.put(mut place, "directory", cn.server.settings.jstr(b.repo))
+        app.open.state.with({ mut tabs => let _ = try tabs.store.register(cn.server.workspaces.Opening { id: "w1", path: b.repo.clone(), binary: "", location: place }, "") })
+        let out = scope {
+            let served = fork { app.opencode.run() }
+            let _ = try app.opencode.acquire(std.sys.Clock.now() + 20 * SECOND_NS)
+            let out = body(app, fake)
+            app.opencode.stop()
+            served.join_ok()
+            out
+        }
+        app.close()
+        out
+    })
+    fake.close()
+    out
+}
+
+fn post(app: cn.server.App, path: str, headers: Vec<(str, str)>, body: str) -> str needs { cn.server.Machine } {
+    let all: Vec<(str, str)> = [("content-type", "application/json")]
+    for h in headers { all.push((h.0.clone(), h.1.clone())) }
+    let got = cn.server.call(app, "POST", "/api/workspaces/w1/$path", all, body)
+    "${got.status} ${got.body}"
+}
+fn get(app: cn.server.App, path: str) -> str needs { cn.server.Machine } {
+    let got = cn.server.call(app, "GET", "/api/workspaces/w1/$path", [], "")
+    "${got.status} ${got.body}"
+}
+
+/// How often OpenCode was asked for a path holding `part`.
+fn asked(fake: cn.server.opencode_wire.Fake, part: str) -> u64 {
+    let n: u64 = 0
+    for a in fake.asked() { if a.path.contains(part) { n += 1 } }
+    n
+}
+
+/// Names the database as already proven.
+fn trust(app: cn.server.App, b: Bench) needs { cn.server.Machine } {
+    let link = app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000) ?? return
+    let daemon = history.daemon_of(app, link)
+    app.sessions.history.bindings.with({ mut known =>
+        known.remember(daemon, .File { path: b.db.clone(), blobs: .None })
+        known.prove(daemon, b.db, history.file_identity(b.db) ?? "")
+    })
+}
+
+/// What OpenCode does with the value of a proof, while its answer is held.
+/// The first `skip` proofs are left aside.
+fn store_proof(fake: cn.server.opencode_wire.Fake, path: str, skip: u64) needs { cn.server.Machine } {
+    for _ in 0..1000u64 {
+        let n: u64 = 0
+        for a in fake.asked() {
+            if a.path != "/api/experimental/space/write" { continue }
+            n += 1
+            if n <= skip { continue }
+            let change = cn.server.settings.at(cn.server.settings.json(a.body), "changes").at(0) ?? return
+            let db = cn.sqlite.Db.open(path, .Write) ?? return
+            let args: Vec<cn.sqlite.Value> = []
+            for name in ["space", "key", "value"] { args.push(.Text(cn.server.settings.at(change, name).as_str() ?? "")) }
+            let _ = try db.run("INSERT OR REPLACE INTO space VALUES(?,?,?,1)", args)
+            db.close()
+            return
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+}
+
+const LATEST: str = "{\"sessionID\":\"ses_1\",\"target\":{\"kind\":\"latest\"}}"
+
+test "windows, outlines and previews come from the database, once OpenCode has shown it writes there" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("history")?
+        let proof = cn.server.opencode_wire.Told { body: "{\"spaces\":[{\"space\":\"s\",\"revision\":1}]}", hold_ms: 600 }
+        let seen = b.serve([("/api/session/ses_1", b.record("")), ("/api/experimental/space/write", proof)], { app, fake =>
+            let out: Vec<str> = []
+            scope {
+                let stored = fork { store_proof(fake, b.db, 0) }
+                out.push(post(app, "session-history/window", [], LATEST))
+                stored.join_ok()
+            }
+            out.push(post(app, "session-history/outline", [], "{\"sessionID\":\"ses_1\"}"))
+            out.push(post(app, "session-history/outlinePreview", [], "{\"sessionID\":\"ses_1\",\"messageIDs\":[\"m1\",\"m2\"]}"))
+            out.push(post(app, "session-history/window", [], "{\"sessionID\":\"ses_1\"}"))
+            out.push("${asked(fake, "/space/write")}")
+            out
+        })
+        for (i, marks) in [
+            (0u64, ["200 {", "\"status\":\"window\"", "hello native", "native reply"]), (1, ["200 {", "\"status\":\"outline\"", "\"m1\"", "\"m2\""]),
+            (2, ["200 {", "\"status\":\"previews\"", "hello native", "native reply"]), (3, ["400 {", "Invalid history navigation request", "", ""]), (4, ["1", "", "", ""]),
+        ] { for mark in marks { if !seen[i].contains(mark) { std.test.assert_eq_str("answer $i", seen[i], mark) } } }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a conversation that is undone, moved, elsewhere or unknown to the database is not answered" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("placement")?
+        let undone = b.record(",\"revert\":{\"messageID\":\"m2\"}")
+        let moved = say("{\"id\":\"ses_1\",\"projectID\":\"prj_2\",\"location\":{\"directory\":${history.json_str(b.repo)}},\"time\":{\"created\":100,\"updated\":200}}")
+        let foreign = say("{\"id\":\"ses_1\",\"projectID\":\"prj_1\",\"location\":{\"directory\":${history.json_str(b.dir)}},\"time\":{\"created\":100,\"updated\":200}}")
+        let other = say("{\"id\":\"ses_1\",\"projectID\":\"prj_1\",\"location\":{\"directory\":${history.json_str(b.repo)}},\"time\":{\"created\":99,\"updated\":200}}")
+        for (records, expected) in [
+            ([b.record(""), undone.clone()], "200 {\"status\":\"blocked\",\"reason\":\"conflict\"}"), ([b.record(""), moved.clone()], "200 {\"status\":\"blocked\",\"reason\":\"conflict\"}"),
+            ([foreign.clone(), foreign.clone()], "403 {\"error\":\"Session does not belong to workspace\"}"), ([other.clone(), other.clone()], "200 {\"status\":\"blocked\",\"reason\":\"unavailable\"}"),
+        ] {
+            let seen = b.serve([("/api/session/ses_1", records[0].clone()), ("/api/session/ses_1", records[1].clone())], { app, _ =>
+                trust(app, b)
+                [post(app, "session-history/window", [], LATEST)]
+            })
+            std.test.assert_eq_str("placement", seen[0], expected)
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a stamp does not depend on the order OpenCode writes an undo in" {
+    let one = r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"messageID":"msg_1","files":[{"z":1,"a":2}]}}"#
+    let other = r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"},"revert":{"files":[{"a":2,"z":1}],"messageID":"msg_1"}}"#
+    assert history.stamp_of(one) == std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(r#"["ses_1","proj_1","/repo",{"files":[{"a":2,"z":1}],"messageID":"msg_1"}]"#)))
+    assert history.stamp_of(one) == history.stamp_of(other)
+    assert history.stamp_of(r#"{"id":"ses_1","projectID":"proj_1","location":{"directory":"/repo"}}"#) == std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(r#"["ses_1","proj_1","/repo",null]"#)))
+}
+
+test "jobs, context and export answer for a conversation of the folder" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("reads")?
+        let info = "{\"id\":\"ses_1\",\"projectID\":\"prj_1\",\"location\":{\"directory\":${history.json_str(b.repo)}}}"
+        let seen = b.serve([
+            ("/api/session/ses_1", b.record("")), ("/api/session/ses_2", cn.server.opencode_wire.Told { status: 404, body: cn.server.opencode_wire.not_found("ses_2") }),
+            ("/api/experimental/job", say("{\"data\":[{\"id\":\"sub\",\"sessionID\":\"ses_1\",\"kind\":\"subagent\",\"status\":\"running\",\"time\":{\"started\":1}}]}")),
+            ("/api/experimental/job/sub/cancel", say("{}")),
+            ("/api/experimental/session/ses_1/export", say("{\"data\":{\"info\":$info,\"messages\":[]}}")),
+        ], { app, fake =>
+            let out: Vec<str> = [get(app, "sessions/ses_1/jobs"), get(app, "sessions/ses_2/jobs"), get(app, "sessions/ses_1/export?sanitize=false"), get(app, "sessions/ses_1/export"),
+                get(app, "sessions/ses_1/context/usage"), post(app, "sessions/ses_1/jobs/cancel", [], "{\"id\":\"sub\"}"), post(app, "sessions/ses_1/jobs/cancel", [], "{\"id\":\"other\"}")]
+            out.push("${asked(fake, "/cancel")}")
+            out
+        })
+        for (i, expected) in [
+            (0u64, "200 {\"jobs\":[{\"id\":\"sub\",\"sessionId\":\"ses_1\",\"kind\":\"subagent\",\"status\":\"running\",\"startedMs\":1}],\"canCancel\":true}"), (1, "404 {\"error\":\"Session not found\"}"),
+            (2, "200 {\"info\":$info,\"messages\":[]}"), (3, "502 {\"error\":\"Session export was not sanitized\"}"),
+            (4, "501 {\"error\":\"Session context usage is not supported by this OpenCode runtime\",\"code\":\"unsupported\"}"), (5, "200 {}"), (6, "200 {}"), (7, "1"),
+        ] { std.test.assert_eq_str("read $i", seen[i], expected) }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "switching a conversation to Supervised adds the rules and notes them as CodeNomad's" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("modes")?
+        let asks = "[{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"ask\"},{\"action\":\"shell\",\"resource\":\"*\",\"effect\":\"ask\"}]"
+        let (before, after) = (b.record(",\"permissions\":[]"), b.record(",\"permissions\":$asks"))
+        let taken = cn.server.opencode_wire.Told { status: 204 }
+        // The records read before the change, the change, then what it gave.
+        let path = "/api/session/ses_1"
+        let seen = b.serve([(path.clone(), before.clone()), (path.clone(), before.clone()), (path.clone(), before.clone()), (path.clone(), before.clone()), (path.clone(), taken), (path.clone(), after), ("/api/config", say("[]"))], { app, fake =>
+            let json: Vec<(str, str)> = [("content-type", "application/json")]
+            let out: Vec<str> = []
+            for body in ["{\"mode\":\"loose\"}", "{\"mode\":\"supervised\",\"x\":1}", "{\"mode\":\"supervised\"}"] {
+                let got = cn.server.call(app, "PUT", "/api/workspaces/w1/sessions/ses_1/permission-mode", json, body)
+                out.push("${got.status} ${got.body}")
+            }
+            out.push(get(app, "sessions/ses_1/permission-mode"))
+            for a in fake.asked() { if a.method == "PATCH" { out.push(a.body.clone()) } }
+            out
+        })
+        for (i, expected) in [
+            (0u64, "400 {\"error\":\"Invalid conversation permission mode request\"}"), (1, "400 {\"error\":\"Invalid conversation permission mode request\"}"),
+            (2, "200 {\"mode\":\"supervised\"}"), (3, "200 {\"mode\":\"supervised\"}"), (4, "{\"permissions\":$asks}"),
+        ] { std.test.assert_eq_str("mode $i", seen[i], expected) }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "an import opens a file once, and says where it already is" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("import")?
+        let file = "{\"info\":{\"id\":\"ses_9\",\"projectID\":\"far\",\"title\":\"T\",\"time\":{\"created\":5,\"updated\":6}},\"messages\":[{\"id\":\"m\",\"type\":\"user\",\"text\":\"hi\",\"time\":{\"created\":5}}]}"
+        let none = cn.server.opencode_wire.Told { status: 404, body: cn.server.opencode_wire.not_found("ses_9") }
+        let seen = b.serve([("/api/session/ses_9", none), ("/api/session/ses_1", b.record("")), ("/api/experimental/session/import", say("{}"))], { app, fake =>
+            let out: Vec<str> = [post(app, "sessions/import", [], file), post(app, "sessions/import", [], file.replace("ses_9", "ses_1")), post(app, "sessions/import", [], "{}")]
+            for a in fake.asked() { if a.path.contains("/import") { out.push(a.body.clone()) } }
+            out
+        })
+        std.test.assert_eq_str("imported", seen[0], "201 {\"sessionID\":\"ses_9\",\"recorded\":true}")
+        std.test.assert_eq_str("present", seen[1], "409 {\"error\":\"Conversation already present\",\"code\":\"exists\",\"sessionID\":\"ses_1\",\"openable\":true}")
+        std.test.assert_eq_str("no file", seen[2], "400 {\"error\":\"Not an exported conversation\",\"code\":\"invalid\"}")
+        assert seen.len() == 4 && seen[3].contains("\"projectID\":\"prj_1\"") && seen[3].contains("\"location\":{\"directory\":${history.json_str(b.repo)}}") && !seen[3].contains("far")
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "saved rules and receipts are those of the folder and of the conversation" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("receipts")?
+        let config = "[{\"type\":\"directory\",\"path\":${history.json_str(under(b.dir, "config"))}}]"
+        let rule = "{\"data\":[{\"id\":\"r\",\"projectID\":\"prj_1\",\"action\":\"edit\",\"resource\":\"*\",\"time\":{\"created\":1,\"updated\":2}}]}"
+        let seen = b.serve([("/api/session/ses_1", b.record("")), ("/api/config", say(config)), ("/api/permission/saved", say(rule))], { app, _ =>
+            let folder = receipts.folder_of(app.launch.data, receipts.scope_of(under(b.dir, "config"), "pw"), "ses_1")
+            let _ = try app.sessions.receipts.settle(folder, "ses_1", "per_1", "once", 7, [])
+            let outside = "/api/workspaces/w1/permission/saved?directory=" 
+            let encoded = ""
+            std.enc.push_percent(mut encoded, b.dir, .Component)
+            let refused = cn.server.call(app, "GET", "$outside$encoded", [], "")
+            [get(app, "sessions/ses_1/permission-receipts?unanchored=true"), get(app, "sessions/ses_1/permission-receipts"), get(app, "permission/saved"), "${refused.status}"]
+        })
+        for (i, expected) in [
+            (0u64, "200 {\"receipts\":[{\"requestId\":\"per_1\",\"sessionId\":\"ses_1\",\"resources\":[],\"decision\":\"once\",\"origin\":\"native\",\"resolvedAt\":7}]}"),
+            (1, "400 {\"error\":\"Invalid permission receipt query\"}"),
+            (2, "200 {\"projectId\":\"prj_1\",\"items\":[{\"id\":\"r\",\"action\":\"edit\",\"resource\":\"*\",\"createdMs\":1,\"updatedMs\":2}]}"), (3, "403"),
+        ] { std.test.assert_eq_str("list $i", seen[i], expected) }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

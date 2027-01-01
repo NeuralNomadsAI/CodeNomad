@@ -1,0 +1,87 @@
+/// `POST /api/workspaces/<tab>/session-history/<action>`: the window, outline and previews of a conversation. What
+/// cannot be answered is said with a 200, as `{"status":"blocked"}`: the client then reads OpenCode itself.
+namespace cn.server.sessions.history
+
+const ANSWER_NS: u64 = 15_000_000_000
+pub const REFERENCE: str = "reference-v1"
+
+priv fn invalid_read() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400, "Invalid history navigation request") }
+
+pub fn history_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Post, "/api/workspaces/:id/session-history/:action") { return false }
+    let (tab, action) = (ex.params[0].clone(), ex.params[1].clone())
+    let (contract, most) = match action {
+        "outline" => (cn.server.sessions.contracts.OUTLINE, 98_304u64)
+        "outlinePreview" => (cn.server.sessions.contracts.PREVIEWS, 8192u64)
+        "window" => (cn.server.sessions.contracts.WINDOW, 8192u64)
+        _ => return false
+    }
+    let body = ex.body(most)?
+    let doc = std.json.Doc.parse_bytes(body.view_of()) ?? fail invalid_read()
+    let input = doc.root()
+    if !cn.server.sessions.contracts.accepts(contract, input) { fail invalid_read() }
+    let session = str_at(input, "sessionID") ?? fail invalid_read()
+    let asked: Option<HistoryRequest> = match action {
+        "outline" => outline_request(input, ex.all("x-codenomad-outline-tools") == ["1".clone()])
+        "outlinePreview" => preview_request(input)
+        _ => window_request(input, ex.header("x-codenomad-user-files") == .Some(REFERENCE.clone()),
+            if ex.header("x-codenomad-window-filter") is .Some(raw) { WindowFilter.from_header(raw) } else { .None })
+    }
+    let deadline = std.sys.Clock.now() + ANSWER_NS
+    let done = navigate(app, tab, session, asked ?? fail invalid_read(), action == "window", deadline) catch {
+        Stop.Blocked { reason } => {
+            ex.json(200, "{\"status\":\"blocked\",\"reason\":${json_str(reason)}}")
+            return true
+        }
+        Stop.Cancelled => {
+            ex.json(200, "{\"status\":\"blocked\",\"reason\":\"unavailable\"}")
+            return true
+        }
+        Stop.Fallback { cause } => {
+            app.sessions.history.tell(app, action, Stop.Fallback(cause.clone()))
+            let lasting = if lasting_reason(cause) is .Some(reason) { ",\"cause\":\"$reason\"" } else { "" }
+            ex.json(200, "{\"status\":\"blocked\",\"reason\":\"unavailable\"$lasting}")
+            return true
+        }
+        r => fail r
+    }
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    if ex.header("x-codenomad-history-placement").is_some() { ex.set("x-codenomad-history-placement", done.1) }
+    ex.send(200, "application/json", done.0.view_of())
+    true
+}
+
+/// The answer and the stamp of the conversation's place.
+fn navigate(app: cn.server.App, tab: str, session: str, req: HistoryRequest, window: bool, deadline: u64) -> (std.bytes.Bytes, str)
+    needs { cn.server.Machine } fails { Stop, cn.server.fs_util.Refusal } {
+    app.sessions.history.take_slot(window, deadline)?
+    let held = true
+    defer { if held { app.sessions.history.give_slot(window) } }
+    let p = capture(app, tab, session, deadline) catch {
+        r => {
+            if r.status == 403 { fail r }
+            fail Stop.Fallback("placement_unavailable")
+        }
+    }
+    if !is_located(app, p.link) {
+        // A proof can take the whole request: no slot is held while one is made.
+        app.sessions.history.give_slot(window)
+        held = false
+        let found = try locate(app, p.link, deadline)
+        app.sessions.history.take_slot(window, deadline)?
+        held = true
+        if !p.same_revert(p.latest(app, deadline)?) { fail Stop.Blocked("conflict") }
+        let _ = found?
+    }
+    (read_placed(app.sessions.history, app, p, req, deadline)?, p.stamp())
+}
+
+fn History.take_slot(r: History, window: bool, deadline: u64) needs { std.sys.Clock } fails { Stop } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { fail Stop.Cancelled }
+    let left = std.time.nanos(deadline - now)
+    let taken = if window { r.windows.acquire_timeout(1, left) } else { r.outlines.acquire_timeout(1, left) }
+    if !taken { fail Stop.Cancelled }
+}
+
+fn History.give_slot(r: History, window: bool) { if window { r.windows.release(1) } else { r.outlines.release(1) } }

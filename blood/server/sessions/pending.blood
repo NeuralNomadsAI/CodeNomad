@@ -1,0 +1,371 @@
+/// `GET /api/workspaces/<tab>/pending-requests?directories=.[&optionalDirectories=.]`: the questions and permissions
+/// waiting in each folder of the project, from OpenCode's own lists. They live in its memory only: a folder it has
+/// not loaded has nothing pending, and is not asked, which would load it.
+namespace cn.server.sessions
+
+const PENDING_NS: u64 = 30_000_000_000
+/// One deadline for all the reads of an answer.
+const QUEUES_NS: u64 = 2_000_000_000
+/// The largest answer the client reads; refused beyond, it splits its batch.
+const PENDING_BYTES: u64 = 4_194_304
+const REVIEW_BYTES: u64 = 65_536
+
+/// Where a folder stands before the read.
+enum Standing {
+    /// `common` is the repository of a folder other than the opened one.
+    Owned { directory: str, checkout: str, common: Option<str> }
+    /// A conversation's folder that is gone, in a checkout of this project: its own, or that of an ancestor.
+    Missing { directory: Option<str>, checkout: str, ancestor: bool }
+    /// A conversation's folder proven to be elsewhere.
+    Outside { proof: str }
+    Wrong { reason: str }
+}
+
+fn Standing.checkout(s: Standing) -> Option<str> {
+    match s { .Owned { checkout, .. } | .Missing { checkout, .. } => .Some(checkout.clone()), _ => .None }
+}
+
+priv fn no_queues(timed_out: bool) -> cn.server.fs_util.Refusal {
+    .{ status: 503, message: "Pending requests unavailable; retain existing queues", code: if timed_out { "timeout" } else { "" } }
+}
+
+/// One batch: the tab, its OpenCode and the repository of the opened folder.
+struct Batch { here: Place, link: cn.server.opencode.Link, deadline: u64, root: str, common: Option<str> }
+
+priv fn is_gone(path: str) -> bool needs { std.sys.Fs } { cn.server.worktrees.absent(path) }
+
+fn Batch.owner(b: Batch, app: cn.server.App, folder: str) -> Option<cn.server.worktrees.Owned> needs { cn.server.Machine } {
+    b.here.owner(app, b.link, folder, b.deadline) ?? .None
+}
+fn Batch.is_blocked(_b: Batch, app: cn.server.App, checkout: str) -> bool { app.open.state.with({ mut tabs => tabs.fence.is_blocked(checkout) }) }
+fn Batch.repository(_b: Batch, app: cn.server.App, folder: str) -> Option<str> needs { cn.server.Machine } { cn.server.worktrees.common_directory(app.git, folder) ?? .None }
+
+fn Batch.admits(b: Batch, app: cn.server.App, folder: str) -> bool { cn.server.fs_util.admits_for(app.launch.root, b.here.opened.path, folder) }
+
+/// What proves `folder` outside the project: an existing parent for one that is gone, else another repository.
+/// None when it may be inside, or cannot be told; `unknown` is then set.
+fn Batch.outside(b: Batch, app: cn.server.App, folder: str, mut unknown: bool) -> Option<str> needs { cn.server.Machine } {
+    unknown = false
+    if !b.admits(app, folder) { return .None }
+    let flavor = std.path.host_flavor()
+    if is_gone(folder) {
+        if cn.server.worktrees.inside(b.here.opened.path, folder) { return .None }
+        unknown = true
+        let parent = std.path.parent_in(flavor, folder) ?? return .None
+        let real = cn.server.fs_util.canonicalize(parent) ?? return .None
+        return if real == parent { .Some("missing\0$folder\0$parent") } else { .None }
+    }
+    unknown = true
+    let common = b.repository(app, folder) ?? return .None
+    unknown = false
+    if b.common == .Some(common.clone()) { return .None }
+    let real = cn.server.fs_util.canonicalize(folder) ?? return .None
+    .Some("foreign\0$real\0$common")
+}
+
+/// The checkout of the nearest existing ancestor of a folder that is gone, when it is this repository's.
+fn Batch.ancestor(b: Batch, app: cn.server.App, folder: str) -> Option<str> needs { cn.server.Machine } {
+    let at = folder.clone()
+    for _ in 0..64u64 {
+        if !is_gone(at) {
+            let owned = b.owner(app, at) ?? return .None
+            let real = cn.server.fs_util.canonicalize(at) ?? return .None
+            let same = real == (cn.server.fs_util.canonicalize(owned.directory) ?? return .None)
+            let known = b.common.is_some() && b.repository(app, at) == b.common
+            return if same && known && !b.is_blocked(app, owned.checkout) { .Some(owned.checkout.clone()) } else { .None }
+        }
+        let up = std.path.parent_in(std.path.host_flavor(), at) ?? return .None
+        if up == at { return .None }
+        at = up.clone()
+    }
+    .None
+}
+
+fn Batch.stand(b: Batch, app: cn.server.App, folder: str, optional: bool) -> Standing needs { cn.server.Machine } {
+    if !b.admits(app, folder) { return .Wrong { reason: if optional { "unverified" } else { "not-owned" } } }
+    let .Some(owned) = b.owner(app, folder) else {
+        if !optional { return .Wrong { reason: "not-owned" } }
+        if is_gone(folder) && b.ancestor(app, folder) is .Some(checkout) { return .Missing { directory: .None, checkout: checkout.clone(), ancestor: true } }
+        let unknown = false
+        if b.outside(app, folder, mut unknown) is .Some(proof) { return .Outside { proof: proof.clone() } }
+        return .Wrong { reason: if !unknown && !is_gone(folder) { "not-owned" } else { "unverified" } }
+    }
+    if b.is_blocked(app, owned.checkout) { return .Wrong { reason: "deleting" } }
+    if owned.directory == b.root { return .Owned { directory: owned.directory.clone(), checkout: owned.checkout.clone(), common: .None } }
+    if is_gone(owned.directory) {
+        return if optional { .Missing { directory: .Some(owned.directory.clone()), checkout: owned.checkout.clone(), ancestor: false } } else { .Wrong { reason: "missing" } }
+    }
+    let common = b.repository(app, owned.directory)
+    if common.is_none() { return .Wrong { reason: "unverified" } }
+    .Owned { directory: owned.directory.clone(), checkout: owned.checkout.clone(), common }
+}
+
+/// Whether `folder` still stands as it was found.
+fn Batch.still(b: Batch, app: cn.server.App, folder: str, s: Standing) -> bool needs { cn.server.Machine } {
+    match s {
+        .Owned { directory, checkout, common } => {
+            let now = b.owner(app, folder) ?? return false
+            now.directory == directory && now.checkout == checkout && (directory == b.root || b.repository(app, directory) == common)
+        }
+        .Missing { directory, checkout, ancestor } => {
+            let same = match b.owner(app, folder) {
+                .None => directory.is_none()
+                .Some(now) => directory == .Some(now.directory.clone()) && now.checkout == checkout
+            }
+            same && is_gone(directory ?? folder) && (!ancestor || b.ancestor(app, folder) == .Some(checkout.clone()))
+        }
+        .Outside { proof } => {
+            let unknown = false
+            b.owner(app, folder).is_none() && b.outside(app, folder, mut unknown) == .Some(proof.clone())
+        }
+        .Wrong { .. } => true
+    }
+}
+
+/// The folders named by `query`, and which of them are of conversations that may be gone.
+fn pending_folders(query: str) -> Option<(Vec<str>, Vec<str>)> {
+    let (folders, optional): (Vec<str>, Vec<str>) = ([], [])
+    let (named, options): (u64, u64) = (0, 0)
+    for pair in query.split("&") {
+        if pair.is_empty() { continue }
+        let at = pair.find("=") ?? pair.len()
+        let (key, value) = ("", "")
+        std.enc.push_percent_decode_form_lossy(mut key, pair[..at])
+        if at < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[at + 1..]) }
+        let size = std.text.char_count(value)
+        if size < 1 || size > 4096 { return .None }
+        match key {
+            "directories" => {
+                named += 1
+                if !folders.contains(value) { folders.push(value) }
+            }
+            "optionalDirectories" => {
+                options += 1
+                optional.push(value)
+            }
+            _ => return .None
+        }
+    }
+    if named == 0 || named > 64 || options > 64 { .None } else { .Some((folders, optional)) }
+}
+
+pub fn pending_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/pending-requests") { return false }
+    ex.set("cache-control", "no-store")
+    let (folders, optional) = pending_folders(ex.query) ?? fail cn.server.fs_util.refusal(400, "Invalid pending request directories")
+    let here = place(app, ex.params[0])?
+    if !optional.all({ d => folders.contains(d) }) { fail cn.server.fs_util.refusal(400, "Invalid optional pending request directories") }
+    let (status, body) = pending(app, here, folders, optional, std.sys.Clock.now() + PENDING_NS)?
+    ex.json(status, body)
+    true
+}
+
+priv fn pending(app: cn.server.App, here: Place, folders: Vec<str>, optional: Vec<str>, deadline: u64) -> (u16, str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let link = app.opencode.link() ?? fail no_queues(false)
+    let identity = cn.server.fs_util.directory_identity(here.opened.path) ?? fail no_queues(false)
+    let root = here.owner(app, link, here.opened.path, deadline) ?? fail no_queues(false)
+    let root = root ?? fail no_queues(false)
+    let b = Batch { here: here.clone(), link, deadline, root: root.directory.clone(), common: .None }
+    b.common = b.repository(app, b.here.opened.path)
+    let shown = app.open.state.with({ mut tabs => tabs.fence.capture_display(root.checkout) })
+    if !b.stands(app, identity, shown, root.checkout) { fail no_queues(false) }
+
+    let found: Vec<Standing> = []
+    for folder in folders { found.push(b.stand(app, folder, optional.contains(folder))) }
+    let displays: Vec<Option<cn.server.worktrees.Display>> = []
+    for s in found {
+        if s.checkout() is .Some(checkout) { displays.push(.Some(app.open.state.with({ mut tabs => tabs.fence.capture_display(checkout) }))) } else { displays.push(.None) }
+    }
+    // Each folder with its answer, those excluded or refused first.
+    let out: Vec<(u64, str)> = []
+    let (owned, wrong) = (0u64, false)
+    let wanted: Vec<str> = []
+    for i in 0..found.len() {
+        let s = found[i].clone()
+        match s {
+            .Wrong { reason } => { out.push((i, refused_folder(folders[i], reason))); wrong = true }
+            .Owned { directory, .. } => {
+                owned += 1
+                if !wanted.contains(directory) { wanted.push(directory.clone()) }
+            }
+            _ => out.push((i, "{\"directory\":${history.json_str(folders[i])},\"status\":\"excluded\"}"))
+        }
+    }
+    if owned == 0 && wrong {
+        return (403, "{\"error\":\"Directory does not belong to workspace\",\"directories\":[${std.text.join([o.1.clone() for o in out], ",")}]}")
+    }
+    let queues = read_queues(b, wanted)?
+    if !b.stands(app, identity, shown, root.checkout) { fail no_queues(false) }
+
+    let failed: Vec<(u64, str)> = []
+    for i in 0..found.len() {
+        let s = found[i].clone()
+        if s is .Owned { directory, .. } {
+            let answer = queues[wanted.find_index({ w => w == directory }) ?? continue]
+            match answer {
+                .Ok(places) => {
+                    // OpenCode names a place its own way: it must be this folder.
+                    let ours = places.all({ p => if b.owner(app, p.at) is .Some(o) { o.directory == directory } else { false } })
+                    if !ours { failed.push((i, "not-owned")); continue }
+                    let rows: Vec<str> = [p.json.clone() for p in places]
+                    if rows.is_empty() { rows.push("{\"location\":{\"directory\":${history.json_str(directory)}},\"permissions\":[],\"forms\":[]}") }
+                    out.push((i, "{\"directory\":${history.json_str(folders[i])},\"status\":\"ok\",\"locations\":[${std.text.join(rows, ",")}]}"))
+                }
+                .Err(reason) => failed.push((i, reason.clone()))
+            }
+        }
+    }
+    // Every folder is proven again: what changed or is being deleted is not covered by this answer.
+    let gone: Vec<(u64, str)> = []
+    for i in 0..found.len() {
+        let s = found[i].clone()
+        let deleting = false
+        if s.checkout() is .Some(checkout) && displays[i] is .Some(display) {
+            deleting = app.open.state.with({ mut tabs => tabs.fence.is_blocked(checkout) || !tabs.fence.still_shown(display, checkout) })
+        }
+        if deleting || !b.still(app, folders[i], s) { gone.push((i, if deleting { "deleting" } else { "changed" })) }
+    }
+    if !b.stands(app, identity, shown, root.checkout) { fail no_queues(false) }
+    if std.sys.Clock.now() >= deadline { fail no_queues(true) }
+    for f in failed { if !gone.any({ g => g.0 == f.0 }) { gone.push((f.0, f.1.clone())) } }
+    let rows: Vec<str> = []
+    for o in out { if !gone.any({ g => g.0 == o.0 }) { rows.push(o.1.clone()) } }
+    for g in gone { rows.push(refused_folder(folders[g.0], g.1)) }
+    (200, "{\"supported\":true,\"directories\":[${std.text.join(rows, ",")}]}")
+}
+
+priv fn refused_folder(folder: str, reason: str) -> str { "{\"directory\":${history.json_str(folder)},\"status\":\"error\",\"reason\":\"$reason\"}" }
+
+/// The same OpenCode, tab and opened folder, which no deletion crossed.
+fn Batch.stands(b: Batch, app: cn.server.App, identity: str, shown: cn.server.worktrees.Display, checkout: str) -> bool needs { cn.server.Machine } {
+    app.opencode.is_current(b.link.id) && b.here.is_open(app) && (cn.server.fs_util.directory_identity(b.here.opened.path) ?? "") == identity
+        && app.open.state.with({ mut tabs => tabs.fence.still_shown(shown, checkout) && !tabs.fence.is_blocked(checkout) })
+}
+
+// ---- OpenCode's lists
+
+/// The queues of one place OpenCode has loaded, as JSON.
+struct Queues { at: str, json: str }
+
+/// The same folder spelled another way: separators, and letter case on Windows.
+priv fn spelled(folder: str) -> str { cn.server.worktrees.fence_key(folder) }
+
+priv fn listed(b: Batch, path: str, at: str, until: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let full = path.clone()
+    cn.server.sessions.push_query(mut full, "location[directory]", at)
+    let now = std.sys.Clock.now()
+    if now >= until { return .None }
+    let reply = b.link.e.fetch(cn.server.opencode_wire.call(full).within(std.num.max((until - now) / 1_000_000, 1)), PENDING_BYTES) ?? return .None
+    if !reply.ok() || !cn.server.opencode_wire.json.valid(reply.body) { return .None }
+    // Only when OpenCode answered for that place.
+    let told = cn.server.opencode_wire.json.text_at(reply.body, ["location", "directory"]) ?? return .None
+    if spelled(told) == spelled(at) { .Some(cn.server.opencode_wire.json.raw_at(reply.body, ["data"])) } else { .None }
+}
+
+priv fn read_place(b: Batch, at: str, until: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let forms = listed(b, "/api/form", at, until) ?? return .None
+    let permissions: Vec<str> = []
+    for row in cn.server.opencode_wire.json.elements(listed(b, "/api/permission/request", at, until) ?? return .None, []) ?? return .None { permissions.push(shown_permission(row)) }
+    .Some("{\"location\":{\"directory\":${history.json_str(at)}},\"forms\":$forms,\"permissions\":[${std.text.join(permissions, ",")}]}")
+}
+
+/// The queues of each of `folders`, or why they are not covered.
+priv fn read_queues(b: Batch, folders: Vec<str>) -> Vec<Result<Vec<Queues>, str>> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if folders.is_empty() { return [] }
+    let now = std.sys.Clock.now()
+    let until = std.num.min(b.deadline, now + QUEUES_NS)
+    let reply = b.link.e.fetch(cn.server.opencode_wire.call("/api/debug/location").within((until - now) / 1_000_000), PENDING_BYTES) catch {
+        cn.server.opencode_wire.Unanswered { .. } => fail no_queues(std.sys.Clock.now() >= until)
+    }
+    if !reply.ok() { fail no_queues(false) }
+    // Every row must read: an unknown shape must not pass for a closed folder.
+    let loaded: Vec<str> = []
+    for row in cn.server.opencode_wire.json.elements(reply.body, []) ?? fail no_queues(false) { loaded.push(cn.server.opencode_wire.json.text_at(row, ["directory"]) ?? fail no_queues(false)) }
+    let out: Vec<Result<Vec<Queues>, str>> = []
+    let places: Vec<(u64, str)> = []
+    for i in 0..folders.len() {
+        let folder = folders[i].clone()
+        let mine: Vec<str> = [l.clone() for l in loaded if spelled(l) == spelled(folder)]
+        let twice = false
+        // Identical rows differ by an OpenCode workspace, which its lists cannot name.
+        for n in 0..mine.len() { for m in 0..n { if mine[m] == mine[n] { twice = true } } }
+        if twice { out.push(.Err("not-owned")) } else {
+            out.push(.Ok([]))
+            for at in mine { places.push((i, at.clone())) }
+        }
+    }
+    if places.len() > 64 { fail no_queues(false) }
+    // Together, so that a slow folder holds back no other.
+    let answers: Vec<Option<str>> = scope {
+        let reads = Vec.new_linear<std.tasks.Task<Option<str>, std.tasks.NoError>>()
+        for n in 0..places.len() { reads.push_linear(fork { read_place(b, places[n].1, until) }) }
+        let all: Vec<Option<str>> = []
+        for r in move reads { all.push(r.join_ok()) }
+        all
+    }
+    for n in 0..answers.len() {
+        let answer = answers[n].clone()
+        let (i, at) = (places[n].0, places[n].1.clone())
+        if answer is .Some(json) {
+            if out[i] is .Ok(held) {
+                let more = held.clone()
+                more.push(Queues { at, json: json.clone() })
+                out[i] = .Ok(more)
+            }
+        } else { out[i] = .Err("unavailable") }
+    }
+    let size: u64 = 0
+    for i in 0..out.len() {
+        if out[i] is .Ok(held) {
+            let text = "[${std.text.join([q.json.clone() for q in held], ",")}]"
+            if is_known(text) { size += text.len() } else { out[i] = .Err("unavailable") }
+        }
+    }
+    if size > PENDING_BYTES { fail no_queues(false) }
+    out
+}
+
+/// The shape the client reads, with at most 1024 requests of a kind in a folder.
+priv fn is_known(places: str) -> bool {
+    let doc = std.json.Doc.parse(places) ?? return false
+    let (forms, permissions) = (0u64, 0u64)
+    let it = doc.root().elems()
+    while it.next(doc.root()) is .Some(p) {
+        forms += (p.get("forms") ?? return false).len()
+        permissions += (p.get("permissions") ?? return false).len()
+    }
+    forms <= 1024 && permissions <= 1024 && contracts.valid((std.json.Doc.parse(contracts.PENDING) ?? return false).root(), doc.root())
+}
+
+/// A permission of OpenCode's own tools says what the call holds, as in the conversation's own list.
+pub fn shown_permission(row: str) -> str {
+    let action = cn.server.opencode_wire.json.str_or(row, ["action"], "")
+    let message = cn.server.opencode_wire.json.str_or(row, ["message"], "")
+    let doc = std.json.Doc.parse(row) ?? return row.clone()
+    let input = (doc.root().get("metadata") ?? return row.clone()).get("input") ?? return row.clone()
+    if !input.is_object() || (action != "opencode_api" && !action.starts_with("opencode_session_")) || message.len() > REVIEW_BYTES { return row.clone() }
+    let resources: Vec<str> = []
+    for r in cn.server.opencode_wire.json.elements(row, ["resources"]) ?? [] { resources.push(cn.server.opencode_wire.json.str_or(r, [], "")) }
+    let lines: Vec<str> = []
+    let it = input.fields()
+    while it.next(input) is .Some(f) {
+        let value = f.value.as_str()
+        if value is .Some(text) && resources.contains(text) { continue }
+        lines.push("${f.key_str()}: ${value ?? compact(f.value)}")
+    }
+    lines.sort_by_key({ l => l.len() })
+    let text = std.text.join(lines, "\n")
+    if !message.is_empty() { text = if text.is_empty() { message } else { "$message\n$text" } }
+    if text.len() > REVIEW_BYTES {
+        text = "${text[..std.text.floor_char_boundary(text, REVIEW_BYTES - 3)]}…"
+    }
+    let out = std.bytes.Bytes.new()
+    history.write_object(doc.root(), ["message"], [history.Field { key: "message", json: history.json_str(text) }], mut out)
+    out.into_str_lossy()
+}
+
+fn compact(n: std.json.DocNode) -> str {
+    let out = std.bytes.Bytes.new()
+    history.wire(n, mut out)
+    out.into_str_lossy()
+}

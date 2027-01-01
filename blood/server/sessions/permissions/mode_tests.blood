@@ -1,0 +1,133 @@
+/// Only the block CodeNomad recorded may leave a conversation, and only when OpenCode shows it did.
+namespace cn.server.sessions.permissions
+
+const ASK: str = r#"{"action":"edit","resource":"*","effect":"ask"},{"action":"shell","resource":"*","effect":"ask"}"#
+const DENY: str = r#"{"action":"edit","resource":"secret","effect":"deny"}"#
+const OWN: str = r#"{"action":"read","resource":"*","effect":"deny"}"#
+
+/// How the OpenCode of these tests takes a change.
+@derive(Copy, Eq)
+enum Takes { Yes, LostAnswer, Nothing, Otherwise }
+
+struct Held { rules: Vec<Rule>, config: Vec<Rule>, takes: Takes, sent: u64 }
+
+priv layer OneConversation(move cell: std.sync.Shared<std.sync.Mutex<Held>>): Native {
+    fn rules() -> Vec<Rule> fails { cn.server.fs_util.Refusal } { std.sync.Shared.with_mutex(cell, { mut h => h.rules.clone() }) }
+    fn configured() -> Vec<Rule> fails { cn.server.fs_util.Refusal } { std.sync.Shared.with_mutex(cell, { mut h => h.config.clone() }) }
+    fn replace(rules: Vec<Rule>) -> bool fails { cn.server.fs_util.Refusal } {
+        std.sync.Shared.with_mutex(cell, { mut h =>
+            h.sent += 1
+            match h.takes {
+                .Yes | .LostAnswer => { h.rules = rules.clone() }
+                .Nothing => {}
+                .Otherwise => { h.rules = listed(OWN) }
+            }
+            h.takes == .Yes || h.takes == .Otherwise
+        })
+    }
+}
+
+priv fn listed(rules: str) -> Vec<Rule> { rules_in(cn.server.settings.json("[$rules]")) ?? [] }
+
+priv fn session(more: str) -> std.json.Value {
+    cn.server.settings.json("{\"id\":\"ses_1\",\"projectID\":\"p\",\"location\":{\"directory\":\"/repo\"},\"time\":{\"created\":1720000000000}$more}")
+}
+
+/// Runs `steps` in order on one conversation holding `rules`: what each gives, then the rules it ends with.
+priv fn run(rules: str, config: str, more: str, takes: Takes, steps: str) -> str needs { cn.server.Machine, std.sys.Env } {
+    let dir = std.r#test.TempDir.with_prefix("cn-permission-mode") ?? return "no folder"
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let s = cn.server.settings.Settings.new(cn.server.settings.Location.resolve(dir.path(), dir.path(), dir.path()))
+    let cell = std.sync.Shared.new_mutex(Held { rules: listed(rules), config: listed(config), takes, sent: 0 })
+    defer std.sync.Shared.release_mutex(move cell)
+    let out: Vec<str> = []
+    provide { OneConversation(cell.share()) } {
+        for step in steps.split(",") {
+            let now = session("$more,\"permissions\":${rules_json(Native.rules() ?? [])}")
+            let got = match step {
+                "read" => name(try mode_of(s, now))
+                "supervise" => name(try set_mode(s, now, .Supervised))
+                "release" => name(try set_mode(s, now, .Autonomous))
+                "refresh" => if (try refresh(s, now)) is .Err(e) { "${e.status}" } else { "ok" }
+                "created" => if (try confirm_created(s, now, "/repo", "p", listed(config), false)) is .Err(e) { "${e.status}" } else { "ok" }
+                "deny more" => { std.sync.Shared.with_mutex(cell, { mut h => h.config = listed("$ASK,$DENY") }); "-" }
+                "user adds" => { std.sync.Shared.with_mutex(cell, { mut h => h.rules.append_cloned(listed(OWN)) }); "-" }
+                "copies" => { std.sync.Shared.with_mutex(cell, { mut h => h.rules.append_cloned(listed(ASK)) }); "-" }
+                _ => "?"
+            }
+            if got != "-" { out.push(got) }
+        }
+        out.push(rules_json(Native.rules() ?? []))
+    }
+    std.text.join(out, " ")
+}
+
+priv fn name(m: Result<Mode, cn.server.fs_util.Refusal>) -> str {
+    match m { .Ok(.Autonomous) => "autonomous", .Ok(.Supervised) => "supervised", .Err(e) => "${e.status}" }
+}
+
+test "supervising adds one block, and releasing takes out that block alone" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        for (rules, config, steps, expected) in [
+            ("", ASK, "read,supervise,read,release,read", "autonomous supervised supervised autonomous autonomous []"),
+            (OWN, ASK, "supervise,supervise,user adds,release", "supervised supervised autonomous [$OWN,$OWN]"),
+            // Rules already there still decide, after the block that asks.
+            (DENY, ASK, "supervise", "supervised [$DENY,$ASK,$DENY]"),
+            // The same rules without a record are the user's.
+            (ASK, ASK, "read,release,supervise", "autonomous autonomous 409 [$ASK]"),
+            ("$ASK,$OWN", ASK, "created,read", "409 autonomous [$ASK,$OWN]"),
+            (ASK, ASK, "created,created,read,release", "ok ok supervised autonomous []"),
+            // Twice in the rules: which one is ours cannot be told.
+            (ASK, ASK, "created,copies,read,release", "ok supervised 409 [$ASK,$ASK]"),
+        ] { assert run(rules, config, "", .Yes, steps) == expected }
+    }
+}
+
+test "a send brings a recorded block up to the configuration, and nothing else" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        for (more, rules, steps, expected) in [
+            ("", "", "supervise,deny more,refresh,read,release", "supervised ok supervised autonomous []"),
+            ("", "", "supervise,deny more,refresh", "supervised ok [$ASK,$DENY]"),
+            ("", ASK, "deny more,refresh", "ok [$ASK]"),
+            // A subagent without a record of its own keeps the rules it was given.
+            (",\"parentID\":\"ses_0\"", ASK, "deny more,refresh", "ok [$ASK]"),
+            (",\"fork\":{\"sessionID\":\"ses_0\"}", ASK, "read,release,supervise", "supervised 409 409 [$ASK]"),
+            // A fork whose copied rules go on can take a block of its own, and give back that one.
+            (",\"fork\":{\"sessionID\":\"ses_0\"}", "$ASK,$DENY", "read,release,supervise,release", "supervised 409 supervised supervised [$ASK,$DENY]"),
+        ] { assert run(rules, ASK, more, .Yes, steps) == expected }
+    }
+}
+
+test "a change is proven by reading it back, and sent once" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        for (takes, expected) in [
+            (Takes.LostAnswer, "supervised supervised [$ASK]"), (.Nothing, "503 autonomous []"), (.Otherwise, "409 autonomous [$OWN]"),
+        ] { assert run("", ASK, "", takes, "supervise,read") == expected }
+    }
+}
+
+test "the Missions tools are allowed in the plugin's conversations only" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let mark = r#"{"action":"codenomad_mission_tick","resource":"*","effect":"allow"}"#
+        let (one, two) = (r#"{"action":"one","resource":"*","effect":"allow"}"#, r#"{"action":"two","resource":"*","effect":"allow"}"#)
+        let dir = std.r#test.TempDir.with_prefix("cn-permission-mode")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = cn.server.settings.Settings.new(cn.server.settings.Location.resolve(dir.path(), dir.path(), dir.path()))
+        for (rules, expected, sent) in [("$one,$mark,$DENY", "$one,$mark,$two,$DENY", 1u64), (one.clone(), one.clone(), 0), ("$mark,$two,$one", "$mark,$two,$one", 0)] {
+            let cell = std.sync.Shared.new_mutex(Held { rules: listed(rules), config: [], takes: .Yes, sent: 0 })
+            defer std.sync.Shared.release_mutex(move cell)
+            provide { OneConversation(cell.share()) } { allow_mission_tools(s, ["one", "two"])? }
+            assert std.sync.Shared.with_mutex(cell, { mut h => "${h.sent} ${rules_json(h.rules)}" }) == "$sent [$expected]"
+        }
+    }
+}
+
+test "a conversation's record has the name the other servers give it" {
+    let host = if std.os.windows() { "win32" } else if std.os.macos() { "darwin" } else { "linux" }
+    let row = cn.server.settings.json(r#"{"id":"ses_example","time":{"created":1720000000000}}"#)
+    assert key_of(row)? == std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("[\"host:$host\",\"ses_example\",1720000000000]")))
+    if std.os.windows() { assert key_of(row)? == "33b142eb4201b28712a3fe69aa7b911bbb8f3893f4abe8e5cbf3ad8491cebeaa" }
+    for (location, expected) in [
+        (r#"{"directory":"/example"}"#, "/example"), (r#"{"directory":""}"#, "none"), (r#"{"directory":"/example","workspaceID":"w"}"#, "none"), (r#"{"workspaceID":"w"}"#, "none"),
+    ] { assert (directory_of(cn.server.settings.json("{\"location\":$location}")) ?? "none") == expected }
+}

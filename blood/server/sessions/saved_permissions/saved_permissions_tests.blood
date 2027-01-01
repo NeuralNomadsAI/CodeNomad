@@ -1,0 +1,34 @@
+/// The saved rules of another project must neither be asked for nor shown.
+namespace cn.server.sessions.saved_permissions
+
+priv fn asked(query: str) -> str {
+    match (try asked_directory(query)) { .Ok(.Some(d)) => d, .Ok(.None) => "none", .Err(e) => "${e.status}" }
+}
+
+priv fn listed(answer: str) -> str {
+    match (try saved_json(answer, "proj")) { .Ok(json) => json, .Err(e) => "${e.status} ${e.message}" }
+}
+
+test "a request names one folder and never a project" {
+    let long = "a".repeat(4097)
+    for (query, expected) in [
+        ("", "none"), ("directory=%2Frepo%2Fa+b", "/repo/a b"), ("directory=%C3%A9", "é"), ("directory=", "400"), ("directory", "400"), ("directory=a&directory=b", "400"),
+        ("directory=a&", "400"), ("directory=%zz", "400"), ("directory=%f", "400"), ("directory=%FF", "400"), ("directory=a%00", "400"), ("other=1", "400"),
+        ("projectID=x", "403"), ("project%49D=x", "403"), ("workspace", "403"), ("location[projectID]=x", "403"), ("directory=$long", "400"),
+    ] { assert "$query ${asked(query)}" == "$query $expected" }
+}
+
+test "saved rules are listed only when every one is the project's" {
+    let row = r#"{"id":"psv_1","projectID":"proj","action":"edit","resource":"src/*\n","time":{"created":1700000001000,"updated":2},"extra":1}"#
+    assert listed("{\"data\":[$row]}") == r#"{"projectId":"proj","items":[{"id":"psv_1","action":"edit","resource":"src/*\n","createdMs":1700000001000,"updatedMs":2}]}"#
+    assert listed("{\"data\":[]}") == r#"{"projectId":"proj","items":[]}"#
+    assert listed("{\"data\":[${row.replace("\"proj\"", "\"other\"")}]}") == "502 Saved permissions response did not match workspace project"
+    for (from, to) in [
+        ("\"psv_1\"", "\"\""), ("\"psv_1\"", "1"), ("\"edit\"", "\"ed\\nit\""), ("src/*", "a\\u0000"), ("\"updated\":2", "\"updated\":-2"), ("\"updated\":2", "\"updated\":9007199254740992"),
+        ("\"time\"", "\"at\""), ("\"resource\"", "\"path\""),
+    ] { assert "$to ${listed("{\"data\":[${row.replace(from, to)}]}")}" == "$to 502 Invalid saved permissions response" }
+    for bad in ["[]", "{\"data\":{}}", "{\"data\":[1]}", "nothing"] { assert listed(bad) == "502 Invalid saved permissions response" }
+    let rows: Vec<str> = []
+    for _ in 0..2001 { rows.push(row.clone()) }
+    assert listed("{\"data\":[${std.text.join(rows, ",")}]}") == "413 Saved permissions response exceeds item limit"
+}

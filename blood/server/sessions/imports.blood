@@ -1,0 +1,101 @@
+/// `POST /api/workspaces/<tab>/sessions/import`: the file an export writes, opened in the folder of the tab with the
+/// rules a new conversation takes there. OpenCode never overwrites, and nothing is sent twice.
+namespace cn.server.sessions
+
+const IMPORT_MS: u64 = 60_000
+
+priv fn no_import() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "Session import unavailable") }
+priv fn import_unsupported() -> cn.server.fs_util.Refusal {
+    .{ status: 501, message: "Session import is not supported by this OpenCode runtime", code: "unsupported" }
+}
+priv fn until(seconds: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + seconds * 1_000_000_000 }
+
+/// None when no conversation has this ID, else whether this folder may open it.
+priv fn present(app: cn.server.App, here: Place, link: cn.server.opencode.Link, id: str) -> Option<bool> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = until(10)
+    let record = link.e.record(id, cn.server.opencode_wire.Budget.until(deadline)) catch {
+        cn.server.opencode_wire.Lookup.Missing => return .None
+        _ => fail no_import()
+    }
+    let (directory, _) = scope_of(id, record) ?? return .Some(false)
+    let owned = here.owns(app, link, directory, deadline) ?? return .Some(false)
+    .Some(owned.is_some())
+}
+
+priv fn say_exists(mut ex: cn.server.Ex, id: str, openable: bool) needs { cn.server.Machine } {
+    ex.json(409, "{\"error\":\"Conversation already present\",\"code\":\"exists\",\"sessionID\":${history.json_str(id)},\"openable\":$openable}")
+}
+
+/// The rules of a new conversation in `directory` under the user's settings; none when OpenCode decides alone.
+priv fn new_rules(app: cn.server.App, link: cn.server.opencode.Link, directory: str) -> Option<Vec<permissions.Rule>> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let unreadable = cn.server.fs_util.refusal(503, "Conversation permissions unavailable")
+    let ui = app.settings.raw_config_owner("ui") catch { _ => fail unreadable }
+    let chosen = at(at(ui, "settings"), "newConversationPermissions")
+    if chosen.is_null() || chosen.as_str() == .Some("autonomous") { return .None }
+    // Unreadable settings never mean Autonomous.
+    if chosen.as_str() != .Some("supervised") { fail unreadable }
+    .Some(configured_rules(app, link, directory, until(20))?)
+}
+
+priv fn send_import(app: cn.server.App, here: Place, link: cn.server.opencode.Link, payload: str) -> u16 needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !app.opencode.is_current(link.id) || !here.is_open(app) { fail no_import() }
+    let call = cn.server.opencode_wire.json_call(.Post, "/api/experimental/session/import", payload).within(IMPORT_MS)
+    let reply = link.e.fetch(call, 2_097_152) catch {
+        e => {
+            app.opencode.failed(link, e.why)
+            fail no_import()
+        }
+    }
+    reply.status
+}
+
+/// Notes the block the conversation was created with, which a later switch to Autonomous needs.
+priv fn confirm_rules(app: cn.server.App, here: Place, link: cn.server.opencode.Link, id: str, project: str, block: Vec<permissions.Rule>) -> bool needs { cn.server.Machine } {
+    let deadline = until(20)
+    if !app.sessions.turns.take(id, deadline) { return false }
+    defer app.sessions.turns.give(id)
+    let record = link.e.record(id, cn.server.opencode_wire.Budget.until(deadline)) ?? return false
+    if !app.opencode.is_current(link.id) || !here.is_open(app) { return false }
+    let noted = try permissions.confirm_created(app.settings, cn.server.settings.json(record), here.opened.service, project, block, false)
+    noted is .Ok(_)
+}
+
+pub fn import_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Post, "/api/workspaces/:id/sessions/import") { return false }
+    let here = place(app, ex.params[0])?
+    let link = app.opencode.acquire(until(10)) catch { _ => fail no_import() }
+    if !link.can.session_import { fail import_unsupported() }
+    let directory = here.opened.service.clone()
+    let owned = here.owns(app, link, directory, until(10)) ?? fail no_import()
+    if owned.is_none() { fail no_import() }
+    // A parsed file takes several times its 32 MiB: only this many are worked on at once.
+    app.sessions.imports.acquire(1)
+    defer app.sessions.imports.release(1)
+    let file = ex.body(transfer.MAX_EXPORT_BYTES)?
+    let c = transfer.imported(file.view_of())?
+    if present(app, here, link, c.id)? is .Some(openable) {
+        say_exists(mut ex, c.id, openable)
+        return true
+    }
+    let rules = new_rules(app, link, directory)?
+    let project = project_of(link, directory, until(10)) ?? fail no_import()
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    let written: Option<str> = if rules is .Some(block) { .Some(permissions.rules_json(block)) } else { .None }
+    match send_import(app, here, link, c.request(project, directory, written))? {
+        409 => {
+            // It appeared meanwhile, or another conversation holds some of its messages.
+            if present(app, here, link, c.id)? is .Some(openable) {
+                say_exists(mut ex, c.id, openable)
+                return true
+            }
+            fail cn.server.fs_util.Refusal { status: 409, message: "Messages already belong to another conversation", code: "conflict" }
+        }
+        400 => fail cn.server.fs_util.Refusal { status: 400, message: "Not an exported conversation", code: "invalid" }
+        413 => fail cn.server.fs_util.Refusal { status: 413, message: "Session import exceeds size limit", code: "too_large" }
+        404 | 405 | 501 => fail import_unsupported()
+        s => if s < 200 || s >= 300 { fail no_import() }
+    }
+    let recorded = if rules is .Some(block) { confirm_rules(app, here, link, c.id, project, block) } else { true }
+    ex.json(201, "{\"sessionID\":${history.json_str(c.id)},\"recorded\":$recorded}")
+    true
+}

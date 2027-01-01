@@ -1,0 +1,64 @@
+namespace cn.server.sessions.media
+
+priv fn png(size: u64) -> str { "data:image/png;base64,${std.text.repeat("A", size)}" }
+
+priv fn file(uri: str) -> str { "{\"type\":\"file\",\"mime\":\"image/png\",\"uri\":\"$uri\"}" }
+
+/// An answer of OpenCode with one message of `files`, as the tool's part named `numbered`.
+priv fn listing(files: str, numbered: str) -> str {
+    "{\"data\":[{\"id\":\"msg_1\",\"type\":\"assistant\",\"extra\":[1,2],\"content\":[{\"type\":\"tool\"$numbered,\"state\":{\"content\":[$files]}}]}],\"next\":\"c\"}"
+}
+
+test "only the one exact header asks for images apart" {
+    assert !is_deferred([]) && is_deferred(["deferred"]) && !is_deferred(["deferred", "deferred"]) && !is_deferred(["inline"])
+}
+
+test "an image's address is written one way only" {
+    let sha = std.text.repeat("a", 64)
+    let r = parse("/api/workspaces/ws%201/session-media/ses_1/msg_1/0/2/$sha") ?? fail std.Malformed { at: 0 }
+    assert r.workspace == "ws 1" && r.session == "ses_1" && r.message == "msg_1" && r.part == 0 && r.index == 2 && r.digest == sha
+    for bad in [
+        "ws%201/session-media/ses_1/msg_1/01/2/$sha", "ws%201/session-media/ses_1/msg_1/100001/2/$sha", "ws%201/session-media/ses_1/msg_1/0/2/${std.text.repeat("A", 64)}",
+        "ws%2f1/session-media/ses_1/msg_1/0/2/$sha", "ws%001/session-media/ses_1/msg_1/0/2/$sha", "${std.text.repeat("x", 257)}/session-media/ses_1/msg_1/0/2/$sha",
+    ] { assert parse("/api/workspaces/$bad").is_none() }
+}
+
+test "only large images of tools leave their message, and everything else stays as it is" {
+    let prefix: u64 = 22
+    let large = png(INLINE_LIMIT)
+    let pdf = "{\"type\":\"file\",\"mime\":\"application/pdf\",\"uri\":\"data:application/pdf;base64,${std.text.repeat("A", INLINE_LIMIT)}\"}"
+    let files = "${file(png(16))},${file(large)},$pdf"
+    let to = "/api/workspaces/ws%201/session-media/ses_1/msg_1"
+    let digest = cn.server.sessions.history.sha_hex(large)
+    for (numbered, place) in [("", 0u64), (",\"partIndex\":3", 3)] {
+        let got = defer_list("ws 1", "ses_1", listing(files, numbered)) ?? fail std.Malformed { at: 0 }
+        let want = listing("${file(png(16))},${file("$to/$place/1/$digest")},$pdf", numbered)
+        assert cn.server.settings.same(std.json.Value.parse(got)?, std.json.Value.parse(want)?)
+    }
+    // The limit counts what the client counts, and a slash can be written two ways.
+    assert defer_list("w", "s", listing(file(png(INLINE_LIMIT - prefix)), "")).is_none() && defer_list("w", "s", listing(file(png(INLINE_LIMIT - prefix + 1)), "")).is_some()
+    assert defer_list("w", "s", listing(file(large.replace("image/png", "image\\/png")), "")).is_some()
+    for other in ["", "[]", "{}", "null", "not json", "{\"data\":null}", "${listing(files, "")} trailing", "{\"data\":[{\"id\":\"u\",\"type\":\"user\",\"content\":[]}]}"] { assert defer_list("w", "s", other).is_none() }
+}
+
+test "an image is served only as what its bytes are" {
+    let (gif, avif) = (std.enc.base64_str("GIF89a", .Standard), "AAAAFGZ0eXBhdmlmAAAAAG1pZjE=")
+    for (mime, data, served) in [("image/gif", gif.clone(), true), ("image/avif", avif.clone(), true), ("image/png", gif.clone(), false), ("image/svg+xml", std.enc.base64_str("<svg xmlns='http://www.w3.org/2000/svg'/>", .Standard), false), ("image/gif", "R0lGODlh*", false)] {
+        let uri = "data:$mime;base64,$data"
+        let doc = std.json.Doc.parse(listing("{\"type\":\"file\",\"mime\":\"$mime\",\"uri\":\"$uri\"}", ""))?
+        let message = (doc.root().get("data") ?? fail std.Malformed { at: 0 }).at(0) ?? fail std.Malformed { at: 0 }
+        let r = Reference { workspace: "w", session: "s", message: "msg_1", part: 0, index: 0, digest: cn.server.sessions.history.sha_hex(uri) }
+        let got = image_of(r, message)
+        assert got.is_some() == served
+        for wrong in [Reference { workspace: "w", session: "s", message: "msg_2", part: 0, index: 0, digest: r.digest.clone() }, Reference { workspace: "w", session: "s", message: "msg_1", part: 0, index: 1, digest: r.digest.clone() },
+            Reference { workspace: "w", session: "s", message: "msg_1", part: 0, index: 0, digest: std.text.repeat("0", 64) }] { assert image_of(wrong, message).is_none() }
+    }
+}
+
+test "every type of image is known by its first bytes" {
+    for (hex, mime) in [
+        ("89504e470d0a1a0a78787878", "image/png"), ("ffd8ffe0", "image/jpeg"), ("524946463132333457454250", "image/webp"), ("424d${std.text.repeat("00", 24)}", "image/bmp"),
+        ("000001000100${std.text.repeat("00", 16)}", "image/x-icon"), ("00000018667479706d696631000000006d73663161766973", "image/avif"),
+        ("0000000c667479706176696600000000", ""), ("000000206674797061766966000000006d696631", ""), ("", ""),
+    ] { assert (raster(std.enc.hex_decode_vec(hex)?) ?? "") == mime }
+}

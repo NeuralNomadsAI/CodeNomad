@@ -1,0 +1,353 @@
+/// Permission receipts: what a conversation asked and what was answered, one file each, in
+/// `permission-receipts/<OpenCode>/<conversation>/`. The files are those of the other servers of this
+/// folder, so their names and fields stay.
+namespace cn.server.sessions.receipts
+
+/// Two requests (64 resources, action, message and four IDs) and a reason, at up to six JSON bytes per
+/// UTF-16 unit, fit.
+const MAX_FILE: u64 = 4194304
+/// The client admits 6 MiB with the envelope and a file name.
+const MAX_PAGE: u64 = 6291328
+const MAX_SCANNED: u64 = 500
+const MAX_TEXT: u64 = 4096
+
+@derive(Eq)
+pub struct Source { pub message: str, pub call: str }
+
+/// A permission request. What its first news did not say is filled in by a later one.
+@derive(Eq)
+pub struct Asked {
+    pub request: str
+    pub session: str
+    pub resources: Vec<str> = []
+    pub action: Option<str> = .None
+    pub message: Option<str> = .None
+    pub source: Option<Source> = .None
+}
+
+/// Its answer. `origin` is `native` from OpenCode's own news, `codenomad` when it was given here.
+@derive(Eq)
+pub struct Answer { pub decision: str, pub origin: str, pub at: u64, pub reason: Option<str> }
+
+@derive(Eq)
+pub struct Record { pub asked: Asked, pub answer: Option<Answer> }
+
+/// Answered requests whose news was incomplete, with the tabs told of it: they are told again when the rest
+/// arrives.
+struct Waiting { file: str, tabs: Vec<str> }
+
+pub struct Receipts {
+    /// Held over each change of a file. One for all: a slow disk delays every receipt. Upgrade: one per
+    /// conversation.
+    waiting: std.sync.Mutex<Vec<Waiting>>
+}
+
+pub fn Receipts.new() -> Receipts { Receipts { waiting: std.sync.Mutex.new([]) } }
+pub fn Receipts.close(move r: Receipts) { let _ = r.waiting.into_inner() }
+
+/// What the windows are told after a change: `tabs` list their receipts again, those without a message
+/// too when `again`.
+@derive(Eq)
+pub struct Told { pub tabs: Vec<str> = [], pub message: Option<str> = .None, pub again: bool = false }
+
+priv fn unavailable() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(500, "Permission receipt unavailable") }
+fn digest(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) }
+
+/// The place of an OpenCode's receipts: its configuration folder and its password.
+pub fn scope_of(config: str, password: str) -> str {
+    let (place, platform) = if std.os.windows() { (std.text.lower(config.replace("/", "\\")), "win32") } else { (config.clone(), if std.os.macos() { "darwin" } else { "linux" }) }
+    let secret = digest("[\"basic\",\"opencode\",${json_str(password)}]")
+    digest("[\"host:$platform\",${json_str(place)},\"$secret\"]")
+}
+
+pub fn folder_of(data: str, scope: str, session: str) -> str {
+    cn.server.fs_util.join(cn.server.fs_util.join(cn.server.fs_util.join(data, "permission-receipts"), scope), digest(session))
+}
+
+priv fn file_in(folder: str, request: str) -> str { cn.server.fs_util.join(folder, "${digest(request)}.json") }
+
+fn is_record_file(name: str) -> bool { name.len() == 69 && name.ends_with(".json") && std.enc.is_lower_hex(name[..64]) }
+
+priv fn json_str(s: str) -> str { cn.server.sessions.history.json_str(s) }
+priv fn text_at(n: std.json.DocNode, key: str) -> Option<str> { cn.server.sessions.history.str_at(n, key) }
+
+priv fn id_at(n: std.json.DocNode, key: str) -> Option<str> {
+    let id = text_at(n, key) ?? return .None
+    if id.is_empty() || cn.server.sessions.history.utf16_len(id) > 512 { .None } else { .Some(id) }
+}
+
+/// The first 4096 UTF-16 units, where half a pair reads as U+FFFD.
+fn clip(text: str) -> str {
+    if text.len() <= MAX_TEXT { return text.clone() }
+    let out = ""
+    let units: u64 = 0
+    for c in text.chars() {
+        let size: u64 = if c > 0xffff { 2 } else { 1 }
+        if units == MAX_TEXT { break }
+        if units + size > MAX_TEXT {
+            out.push("\u{fffd}")
+            break
+        }
+        out.push_char(c)
+        units += size
+    }
+    out
+}
+
+/// The request in OpenCode's news or list.
+pub fn asked_of(n: std.json.DocNode) -> Option<Asked> {
+    let source: Option<Source> = .None
+    if n.get("source") is .Some(s) && text_at(s, "type") == .Some("tool") {
+        source = .Some(Source { message: id_at(s, "messageID") ?? return .None, call: id_at(s, "id") ?? return .None })
+    }
+    let resources: Vec<str> = []
+    if n.get("resources") is .Some(list) && list.is_array() {
+        let it = list.elems()
+        while it.next(list) is .Some(item) { if item.as_str() is .Some(text) && resources.len() < 64 { resources.push(clip(text)) } }
+    }
+    .Some(Asked { request: id_at(n, "id") ?? return .None, session: id_at(n, "sessionID") ?? return .None, resources, action: clipped(n, "action"), message: clipped(n, "message"), source })
+}
+
+priv fn clipped(n: std.json.DocNode, key: str) -> Option<str> {
+    let text = text_at(n, key) ?? return .None
+    .Some(clip(text))
+}
+
+priv fn asked_json(a: Asked) -> str {
+    let resources: Vec<str> = []
+    for r in a.resources { resources.push(json_str(r)) }
+    let out = "\"requestId\":${json_str(a.request)},\"sessionId\":${json_str(a.session)},\"resources\":[${std.text.join(resources, ",")}]"
+    if a.action is .Some(action) { out.push(",\"action\":${json_str(action)}") }
+    if a.message is .Some(message) { out.push(",\"requestMessage\":${json_str(message)}") }
+    if a.source is .Some(s) { out.push(",\"source\":{\"messageId\":${json_str(s.message)},\"callId\":${json_str(s.call)}}") }
+    out
+}
+
+/// A receipt as clients read it.
+priv fn receipt_json(a: Asked, answer: Answer) -> str {
+    let reason = if answer.reason is .Some(reason) { ",\"reason\":${json_str(reason)}" } else { "" }
+    "{${asked_json(a)},\"decision\":${json_str(answer.decision)},\"origin\":${json_str(answer.origin)},\"resolvedAt\":${answer.at}$reason}"
+}
+
+priv fn stored_asked(n: std.json.DocNode) -> Option<Asked> {
+    let list = n.get("resources") ?? return .None
+    if !list.is_array() { return .None }
+    let resources: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(item) { resources.push(item.as_str() ?? return .None) }
+    let source: Option<Source> = .None
+    if n.get("source") is .Some(s) && !s.is_null() { source = .Some(Source { message: text_at(s, "messageId") ?? return .None, call: text_at(s, "callId") ?? return .None }) }
+    .Some(Asked { request: text_at(n, "requestId") ?? return .None, session: text_at(n, "sessionId") ?? return .None, resources, action: text_at(n, "action"), message: text_at(n, "requestMessage"), source })
+}
+
+priv fn stored(n: std.json.DocNode) -> Option<Record> {
+    let request = n.get("request") ?? return .None
+    let asked = stored_asked(request) ?? return .None
+    let receipt = n.get("receipt") ?? return .Some(Record { asked, answer: .None })
+    if receipt.is_null() { return .Some(Record { asked, answer: .None }) }
+    let at = receipt.get("resolvedAt") ?? return .None
+    .Some(Record { asked, answer: .Some(Answer {
+        decision: text_at(receipt, "decision") ?? return .None, origin: text_at(receipt, "origin") ?? return .None,
+        at: at.as_u64() ?? return .None, reason: text_at(receipt, "reason"),
+    }) })
+}
+
+/// The record in `file`; a damaged one is refused, and so never written over.
+pub fn read(file: str) -> Option<Record> needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let bytes = std.sys.Fs.read_regular_bounded(file, MAX_FILE) catch { e => if e.kind is .NotFound { return .None } else { fail unavailable() } }
+    let doc = std.json.Doc.parse_bytes(bytes) ?? fail unavailable()
+    .Some(stored(doc.root()) ?? fail unavailable())
+}
+
+priv fn write(folder: str, record: Record) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let receipt = if record.answer is .Some(answer) { ",\"receipt\":${receipt_json(record.asked, answer)}" } else { "" }
+    std.sys.Fs.make_dir_all(folder) ?? fail cn.server.fs_util.refusal(503, "Permission receipt unavailable")
+    std.sys.Fs.write_atomic(file_in(folder, record.asked.request), "{\"request\":{${asked_json(record.asked)}}$receipt}") ?? fail cn.server.fs_util.refusal(503, "Permission receipt unavailable")
+}
+
+/// Fills in what `known` lacks. Whether it changed.
+priv fn complete(mut known: Asked, more: Asked) -> bool {
+    let before = known.clone()
+    if known.action.is_none() { known.action = more.action.clone() }
+    if known.message.is_none() { known.message = more.message.clone() }
+    if known.source.is_none() { known.source = more.source.clone() }
+    if known.resources.is_empty() { known.resources = more.resources.clone() }
+    known != before
+}
+
+priv fn is_incomplete(a: Asked) -> bool { a.action.is_none() || a.source.is_none() || a.message.is_none() || a.resources.is_empty() }
+
+priv fn message_of(a: Asked) -> Option<str> { if a.source is .Some(s) { .Some(s.message.clone()) } else { .None } }
+
+priv fn remember(mut waiting: Vec<Waiting>, file: str, tabs: Vec<str>) {
+    for w in mut waiting {
+        if w.file != file { continue }
+        for tab in tabs { if !w.tabs.contains(tab) && w.tabs.len() < 128 { w.tabs.push(tab.clone()) } }
+        return
+    }
+    if waiting.len() >= 1024 { let _ = waiting.remove(0) ?? return }
+    waiting.push(Waiting { file: file.clone(), tabs: tabs.clone() })
+}
+
+priv fn take(mut waiting: Vec<Waiting>, file: str) -> Vec<str> {
+    let at = waiting.find_index({ w => w.file == file }) ?? return []
+    let found = waiting.remove(at) ?? return []
+    found.tabs
+}
+
+/// A request was made. `tabs` are those that show its folder.
+pub fn Receipts.ask(r: Receipts, folder: str, asked: Asked, tabs: Vec<str>) -> Told needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    r.waiting.with { mut waiting =>
+        let file = file_in(folder, asked.request)
+        let .Some(known) = read(file)? else {
+            write(folder, Record { asked: asked.clone(), answer: .None })?
+            return Told {}
+        }
+        let .Some(answer) = known.answer else {
+            if complete(mut known.asked, asked) { write(folder, known)? }
+            return Told {}
+        }
+        // OpenCode's news of the answer, or a denial sent from here, can come before the whole request.
+        if answer.origin != "native" && answer.origin != "codenomad" { return Told {} }
+        let before = message_of(known.asked)
+        if complete(mut known.asked, asked) {
+            write(folder, known)?
+            let told = take(mut waiting, file)
+            for tab in tabs { if !told.contains(tab) { told.push(tab.clone()) } }
+            return Told { tabs: told, message: message_of(known.asked), again: true }
+        }
+        let same = answer.origin == "native" && before.is_some() && before == message_of(asked)
+        Told { message: if same { before } else { .None } }
+    }
+}
+
+/// OpenCode tells that a request was answered.
+pub fn Receipts.settle(r: Receipts, folder: str, session: str, request: str, decision: str, at: u64, tabs: Vec<str>) -> Told
+    needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    r.waiting.with { mut waiting =>
+        let file = file_in(folder, request)
+        let known = read(file)? ?? Record { asked: Asked { request: request.clone(), session: session.clone() }, answer: .None }
+        if known.answer.is_none() {
+            known.answer = .Some(Answer { decision: decision.clone(), origin: "native", at, reason: .None })
+            write(folder, known)?
+        }
+        if is_incomplete(known.asked) { remember(mut waiting, file, tabs) }
+        Told { tabs: tabs.clone(), message: message_of(known.asked) }
+    }
+}
+
+/// An answer given here is about to be sent: keeps its request.
+pub fn Receipts.prepare(r: Receipts, folder: str, asked: Asked) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    r.waiting.with { mut _waiting =>
+        let .Some(known) = read(file_in(folder, asked.request))? else {
+            write(folder, Record { asked: asked.clone(), answer: .None })?
+            return
+        }
+        if known.answer.is_none() && complete(mut known.asked, asked) { write(folder, known)? }
+    }
+}
+
+/// OpenCode took the answer given here. Only OpenCode's own news of the same decision is written over, and a
+/// record removed meanwhile stays removed.
+pub fn Receipts.confirm(r: Receipts, folder: str, request: str, decision: str, reason: Option<str>, now: u64, tabs: Vec<str>) -> Told
+    needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    r.waiting.with { mut waiting =>
+        let file = file_in(folder, request)
+        let .Some(known) = read(file)? else { return Told {} }
+        let at = now
+        if known.answer is .Some(answer) {
+            if answer.origin != "native" || answer.decision != decision { return Told {} }
+            at = answer.at
+        }
+        let why: Option<str> = if reason is .Some(text) { .Some(clip(text)) } else { .None }
+        known.answer = .Some(Answer { decision: decision.clone(), origin: "codenomad", at, reason: why })
+        write(folder, known)?
+        if is_incomplete(known.asked) && !tabs.is_empty() { remember(mut waiting, file, tabs) }
+        Told { tabs: tabs.clone(), message: message_of(known.asked) }
+    }
+}
+
+/// The conversation was deleted.
+pub fn Receipts.forget(r: Receipts, folder: str) needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    r.waiting.with { mut waiting =>
+        std.sys.Fs.remove_tree(folder) catch { e => if e.kind is .NotFound {} else { fail cn.server.fs_util.refusal(503, "Permission receipt unavailable") } }
+        let below = "$folder/"
+        waiting.retain({ w => !w.file.replace("\\", "/").starts_with(below.replace("\\", "/")) })
+    }
+}
+
+/// The events of a change, for the windows.
+pub fn Told.events(t: Told, session: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for tab in t.tabs {
+        let event = "{\"type\":\"permission.receiptsChanged\",\"instanceId\":${json_str(tab)},\"sessionId\":${json_str(session)}"
+        if t.again || t.message.is_none() { out.push("$event}") }
+        if t.message is .Some(message) { out.push("$event,\"messageId\":${json_str(message)}}") }
+    }
+    out
+}
+
+/// What a page of receipts is asked with.
+pub struct Wanted { pub message: Option<str>, pub cursor: Option<str>, pub limit: u64 }
+
+/// `GET .../permission-receipts?messageId=...|unanchored=true[&cursor=...][&limit=...]`.
+pub fn wanted(session: str, query: str) -> Option<Wanted> {
+    if !session.starts_with("ses") || cn.server.sessions.history.utf16_len(session) > 512 { return .None }
+    let out = Wanted { message: .None, cursor: .None, limit: 100 }
+    let seen: Set<str> = Set.new()
+    for pair in query.split("&") {
+        if pair.is_empty() { continue }
+        let at = pair.find("=") ?? pair.len()
+        let (key, value) = ("", "")
+        std.enc.push_percent_decode_form_lossy(mut key, pair[..at])
+        if at < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[at + 1..]) }
+        if !seen.insert(key.clone()) { return .None }
+        match key {
+            "messageId" => {
+                if value.is_empty() || cn.server.sessions.history.utf16_len(value) > 512 { return .None }
+                out.message = .Some(value)
+            }
+            "unanchored" => if value != "true" { return .None }
+            "cursor" => {
+                if !is_record_file(value) { return .None }
+                out.cursor = .Some(value)
+            }
+            "limit" => {
+                out.limit = std.num.parse_u64(value) ?? return .None
+                if out.limit < 1 || out.limit > 100 { return .None }
+            }
+            _ => return .None
+        }
+    }
+    if out.message.is_some() == seen.contains("unanchored") { .None } else { .Some(out) }
+}
+
+/// The receipts of one message, or of none, in the order of their files; `next` starts the page after.
+pub fn page(folder: str, session: str, w: Wanted) -> str needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let names: Vec<str> = []
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(folder) catch { e => if e.kind is .NotFound { [] } else { fail unavailable() } }
+    let after = w.cursor ?? ""
+    for e in entries { if is_record_file(e.name) && e.name > after { names.push(e.name.clone()) } }
+    names.sort()
+    let receipts: Vec<str> = []
+    let left = MAX_PAGE
+    let scanned: u64 = 0
+    for name in names {
+        if receipts.len() >= w.limit || scanned >= MAX_SCANNED { break }
+        if read(cn.server.fs_util.join(folder, name))? is .Some(record) && record.answer is .Some(answer) {
+            if record.asked.session != session { fail unavailable() }
+            if message_of(record.asked) == w.message {
+                let json = receipt_json(record.asked, answer)
+                if json.len() + 1 > left {
+                    if receipts.is_empty() { fail unavailable() }
+                    break
+                }
+                left -= json.len() + 1
+                receipts.push(json)
+            }
+        }
+        scanned += 1
+    }
+    let next = if scanned > 0 && scanned < names.len() { ",\"next\":\"${names[scanned - 1]}\"" } else { "" }
+    "{\"receipts\":[${std.text.join(receipts, ",")}]$next}"
+}

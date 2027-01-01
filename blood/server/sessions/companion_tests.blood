@@ -1,0 +1,25 @@
+namespace cn.server.sessions
+
+test "opening the Images conversation creates one only where the history shows none" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("companion")?
+        b.sql("ALTER TABLE session_v2 ADD COLUMN parent_id TEXT; ALTER TABLE session_v2 ADD COLUMN time_archived INTEGER; ALTER TABLE session_v2 ADD COLUMN metadata TEXT", [])?
+        let created = "{\"status\":\"found\",\"sessionID\":\"ses_new\",\"created\":true}"
+        for (name, how, readable, marked, expected, sent) in [
+            ("none yet", Opening.Lookup, true, false, "{\"status\":\"absent\"}", 0u64), ("opened", .Open, true, false, created.clone(), 1),
+            ("nothing is created unread", .New, false, false, UNKNOWN, 0), ("already there", .Open, true, true, "{\"status\":\"found\",\"sessionID\":\"ses_1\",\"created\":false}", 0), ("a second one", .New, true, true, created.clone(), 1),
+        ] {
+            b.sql("UPDATE session_v2 SET metadata=?", [if marked { .Text("{\"codenomad.companion\":\"design\"}") } else { .Null }])?
+            let seen = b.serve([("/api/session", say("{\"data\":{\"id\":\"ses_new\"}}"))], { app, fake =>
+                let _ = try app.opencode.acquire(std.sys.Clock.now() + 20 * SECOND_NS)
+                if readable { trust(app, b) }
+                let got = images_conversation(app, "w1", .None, how, std.sys.Clock.now() + 5 * SECOND_NS)
+                let posted: Vec<str> = [a.body.clone() for a in fake.asked() if a.path == "/api/session"]
+                let marks = posted.all({ body => body.contains("\"codenomad.companion\":\"design\"") && !body.contains("permissions") })
+                [got, "${posted.len()} $marks"]
+            })
+            std.test.assert_eq_str(name, "${seen[0]} ${seen[1]}", "$expected $sent true")
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

@@ -1,0 +1,70 @@
+/// A conversation as a file: what OpenCode's export must say before it is handed out. Nothing it
+/// holds is dropped, known here or not.
+namespace cn.server.sessions.transfer
+
+pub const MAX_EXPORT_BYTES: u64 = 33554432
+/// With the envelope OpenCode adds.
+pub const MAX_ANSWER_BYTES: u64 = 33558528
+
+/// The conversation an export was asked for, as OpenCode's own record gives it.
+pub struct Exported { pub session: str, pub project: str, pub directory: str, pub elsewhere: bool = false }
+
+/// Whether the file hides text and folders: unless told otherwise.
+pub fn sanitized(query: Option<str>) -> bool fails { cn.server.fs_util.Refusal } {
+    let query = query ?? return true
+    match query {
+        "sanitize=true" => true
+        "sanitize=false" => false
+        _ => fail cn.server.fs_util.refusal(400, "Invalid session export query")
+    }
+}
+
+priv fn plain_directory(raw: str, windows: bool) -> str {
+    let s = if windows { raw.replace("\\", "/") } else { raw.clone() }
+    let end = s.len()
+    while end > 1 && s.byte(end - 1) == '/' && !(windows && end == 3 && s.byte(1) == ':') { end -= 1 }
+    let kept = s[..end].clone()
+    if windows { std.text.ascii_lower_str(kept) } else { kept }
+}
+
+priv fn reveals(exported: str, expected: str, windows: bool) -> bool {
+    let (shown, real) = (plain_directory(exported, windows), plain_directory(expected, windows))
+    shown == real || (real.len() > 1 && shown.contains(real))
+}
+
+/// The file in OpenCode's `answer`. One said to hide the folder that shows it is refused.
+pub fn exported_file(answer: [u8], of: Exported, sanitize: bool) -> str fails { cn.server.fs_util.Refusal } {
+    let doc = std.json.Doc.parse_bytes(answer) ?? fail bad_export("Invalid session export response")
+    let data = doc.root().get("data") ?? fail bad_export("Invalid session export response")
+    if !data.is_object() { fail bad_export("Invalid session export response") }
+    if data.raw_bytes().len() > MAX_EXPORT_BYTES {
+        fail cn.server.fs_util.Refusal { status: 413, message: "Session export exceeds size limit", code: "too_large" }
+    }
+    let said = said_of(data) ?? fail bad_export("Invalid session export response")
+    if said.session != of.session || said.project != of.project { fail bad_export("Session export did not match requested session") }
+    if said.elsewhere { fail bad_export("Session export location mismatch") }
+    if sanitize {
+        if reveals(said.directory, of.directory, std.os.windows()) { fail bad_export("Session export was not sanitized") }
+    } else if said.directory != of.directory { fail bad_export("Session export location mismatch") }
+    std.text.from_utf8(data.raw_bytes().to_vec()) ?? fail bad_export("Invalid session export response")
+}
+
+priv fn bad_export(message: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, message) }
+
+priv fn said_of(data: std.json.DocNode) -> Option<Exported> {
+    let info = data.get("info") ?? return .None
+    let location = info.get("location") ?? return .None
+    let messages = data.get("messages") ?? return .None
+    let directory = text_at(location, "directory") ?? return .None
+    if directory.is_empty() || !messages.is_array() { return .None }
+    .Some(Exported { session: text_at(info, "id") ?? return .None, project: text_at(info, "projectID") ?? return .None, directory, elsewhere: location.get("workspaceID") is .Some(w) && !w.is_null() })
+}
+
+/// Whether OpenCode's 404 is about this conversation, and not a route it does not have.
+pub fn is_missing(answer: [u8], session: str) -> bool {
+    let doc = std.json.Doc.parse_bytes(answer) ?? return false
+    if text_at(doc.root(), "_tag") != .Some("SessionNotFoundError") { return false }
+    doc.root().get("sessionID").is_none() || text_at(doc.root(), "sessionID") == .Some(session.clone())
+}
+
+priv fn text_at(n: std.json.DocNode, key: str) -> Option<str> { cn.server.sessions.history.str_at(n, key) }

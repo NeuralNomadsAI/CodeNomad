@@ -1,0 +1,120 @@
+/// The background jobs of a conversation, as OpenCode lists them: no shell, and only what the Status panel
+/// shows. Commands, paths, prompts, previews and child conversations stay here.
+namespace cn.server.sessions.jobs
+
+const MAX_ROWS: u64 = 1024
+pub const MAX_JOBS: u64 = 256
+const MAX_EPOCH_MS: f64 = 8640000000000000.0
+
+/// One job a client is told of.
+pub struct Job { pub id: str, pub running: bool, json: str }
+
+priv fn bad_jobs() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "Invalid session jobs response") }
+priv fn too_many() -> cn.server.fs_util.Refusal { .{ status: 413, message: "Session jobs exceed row limit", code: "too_large" } }
+
+/// The member, where it is neither absent nor null.
+priv fn given(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
+    let value = n.get(key) ?? return .None
+    if value.is_null() { .None } else { .Some(value) }
+}
+
+/// A whole number of milliseconds from 0 to `most`.
+pub fn epoch(n: std.json.DocNode, most: f64) -> Option<u64> {
+    let x = n.as_f64() ?? return .None
+    if x >= 0.0 && x <= most && std.f64.floor(x) == x { .Some(x.to_u64()) } else { .None }
+}
+
+/// A text shown on one line: no control character, `most` characters at most. Nothing when it is empty.
+priv fn label(n: std.json.DocNode, key: str, most: u64) -> str fails { cn.server.fs_util.Refusal } {
+    let .Some(value) = given(n, key) else { return "" }
+    let raw = value.as_str() ?? fail bad_jobs()
+    let out = ""
+    let count: u64 = 0
+    for c in std.text.trim(raw).chars() {
+        let space = c == '\n' || c == '\r' || c == '\t'
+        if !space && (c < 32 || (c >= 127 && c < 160)) { continue }
+        if count == most { break }
+        if space { out.push(" ") } else { out.push_char(c) }
+        count += 1
+    }
+    std.text.trim(out)
+}
+
+priv fn push_label(mut out: Vec<str>, n: std.json.DocNode, key: str, most: u64) fails { cn.server.fs_util.Refusal } {
+    let text = label(n, key, most)?
+    if !text.is_empty() { out.push("\"$key\":${cn.server.sessions.history.json_str(text)}") }
+}
+
+priv fn push_amount(mut out: Vec<str>, n: std.json.DocNode, key: str, positive: bool) fails { cn.server.fs_util.Refusal } {
+    let .Some(value) = given(n, key) else { return }
+    let x = value.as_f64() ?? fail bad_jobs()
+    if positive && x < 0.0 { fail bad_jobs() }
+    let bytes = std.bytes.Bytes.new()
+    cn.server.sessions.history.push_number(x, mut bytes)
+    out.push("\"$key\":${bytes.into_str_lossy()}")
+}
+
+/// The jobs in OpenCode's `answer` for `session`. A row of another conversation refuses the whole answer.
+pub fn jobs_of(answer: [u8], session: str) -> Vec<Job> fails { cn.server.fs_util.Refusal } {
+    let doc = std.json.Doc.parse_bytes(answer) ?? fail bad_jobs()
+    let rows = doc.root().get("data") ?? fail bad_jobs()
+    if !rows.is_array() { fail bad_jobs() }
+    if rows.len() > MAX_ROWS { fail too_many() }
+    let out: Vec<Job> = []
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        let owner = cn.server.sessions.history.str_at(row, "sessionID") ?? fail bad_jobs()
+        if owner != session { fail cn.server.fs_util.refusal(502, "Session jobs did not match requested session") }
+        let kind = cn.server.sessions.history.str_at(row, "kind") ?? fail bad_jobs()
+        if kind.is_empty() { fail bad_jobs() }
+        match kind { "subagent" | "image" | "video" | "codemode" => {}, _ => continue }
+        if out.len() == MAX_JOBS { fail too_many() }
+        out.push(job(row, session, kind)?)
+    }
+    out
+}
+
+priv fn job(row: std.json.DocNode, session: str, kind: str) -> Job fails { cn.server.fs_util.Refusal } {
+    let id = cn.server.sessions.history.str_at(row, "id") ?? fail bad_jobs()
+    if id.is_empty() || id != std.text.trim(id) || std.text.char_count(id) > 256 || cn.server.direct.has_control(id, false) { fail bad_jobs() }
+    let status = cn.server.sessions.history.str_at(row, "status") ?? fail bad_jobs()
+    match status { "running" | "completed" | "error" | "cancelled" => {}, _ => fail bad_jobs() }
+    let fields: Vec<str> = [
+        "\"id\":${cn.server.sessions.history.json_str(id)}", "\"sessionId\":${cn.server.sessions.history.json_str(session)}",
+        "\"kind\":\"$kind\"", "\"status\":\"$status\"",
+    ]
+    push_label(mut fields, row, "title", 256)?
+    let time = row.get("time") ?? fail bad_jobs()
+    let started = time.get("started") ?? fail bad_jobs()
+    let started = epoch(started, MAX_EPOCH_MS) ?? fail bad_jobs()
+    fields.push("\"startedMs\":$started")
+    if given(time, "completed") is .Some(at) {
+        let at = epoch(at, MAX_EPOCH_MS) ?? fail bad_jobs()
+        fields.push("\"completedMs\":$at")
+    }
+    if given(row, "progress") is .Some(p) {
+        if !p.is_object() { fail bad_jobs() }
+        let parts: Vec<str> = []
+        push_amount(mut parts, p, "progress", false)?
+        push_amount(mut parts, p, "total", false)?
+        push_label(mut parts, p, "phase", 64)?
+        push_label(mut parts, p, "message", 256)?
+        push_amount(mut parts, p, "etaSeconds", true)?
+        if !parts.is_empty() { fields.push("\"progress\":{${std.text.join(parts, ",")}}") }
+    }
+    Job { id, running: status == "running", json: "{${std.text.join(fields, ",")}}" }
+}
+
+/// The reply to a client; `can_cancel` when this OpenCode stops jobs.
+pub fn jobs_json(jobs: Vec<Job>, can_cancel: bool) -> str {
+    let rows: Vec<str> = []
+    for job in jobs { rows.push(job.json.clone()) }
+    "{\"jobs\":[${std.text.join(rows, ",")}]${if can_cancel { ",\"canCancel\":true" } else { "" }}}"
+}
+
+/// Whether `id` may be named to OpenCode, which stops any job by its ID: a running one of this list. One that
+/// ended meanwhile needs nothing.
+pub fn can_stop(jobs: Vec<Job>, id: str) -> bool {
+    for job in jobs { if job.id == id { return job.running && cn.server.opencode_wire.valid_id(id) } }
+    false
+}

@@ -1,0 +1,172 @@
+/// An automation of OpenCode as the client shows it: only the fields it knows, each of a bounded length.
+namespace cn.server.sessions.automations
+
+const MAX_NAME: u64 = 1024
+const MAX_TEXT: u64 = 65_536
+const MAX_ZONE: u64 = 128
+const MAX_TRIGGER: u64 = 256
+
+pub struct Shown { pub json: str, pub id: str, pub status: str, pub session: Option<str>, pub project: str, pub directory: str, pub revision: Option<str> }
+
+priv fn text(n: std.json.DocNode, key: str) -> Option<str> { cn.server.sessions.history.str_at(n, key) }
+
+/// Of at most `max` characters, and a dot in place of the rest.
+fn cut(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == max { return "$out." }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+fn is_automation_id(id: str) -> bool {
+    id.starts_with("aut_") && id.len() > 4 && id.len() <= 260 && std.bytes.of_str(id).all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' })
+}
+
+fn is_timer(kind: str) -> bool { kind == "at" || kind == "every" || kind == "cron" }
+
+/// Milliseconds since 1970, which OpenCode gives as a number or a date.
+priv fn instant(n: std.json.DocNode, key: str) -> Option<f64> {
+    let v = n.get(key) ?? return .None
+    if v.as_f64() is .Some(ms) { return if std.f64.is_finite(ms) { .Some(ms) } else { .None } }
+    let at = std.time.parse_rfc3339(text(n, key) ?? return .None) ?? return .None
+    .Some(std.i64.div_floor(at.ns, 1_000_000).to_f64())
+}
+
+/// A wall-clock time, as `2027-01-15T09:00`.
+priv fn clock_text(ms: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 })[..16].clone() }
+
+/// The instant showing the wall-clock time `local` in `tz`, in milliseconds; the last when clocks repeat it.
+priv fn shown_at(local: i64, tz: str) -> Option<i64> {
+    let when: cn.missions.When = .At { at: clock_text(local), tz: .Some(tz.clone()) }
+    when.date(0) ?? .None
+}
+
+/// An instant as the wall-clock time of `tz`, the form OpenCode accepts back, with its offset in the hour that clocks
+/// repeat; in UTC when the zone is unknown.
+fn local_time(instant_ms: f64, tz: str) -> Option<str> {
+    // The years a date of four digits can name, which nanoseconds hold.
+    if !(instant_ms >= 0.0 && instant_ms <= 9_000_000_000_000.0) { return .None }
+    let ms = instant_ms.to_i64()
+    let whole = ms - ms % 60_000
+    let utc = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 })
+    if tz.trim().is_empty() { return .Some(utc) }
+    let day: i64 = 86_400_000
+    let before = whole - day - (shown_at(whole - day, tz) ?? return .Some(utc))
+    let after = whole + day - (shown_at(whole + day, tz) ?? return .Some(utc))
+    // A day on each side of a change of clocks tells both offsets; the later one holds if it gives the instant back.
+    let offset = if shown_at(whole + after, tz) == .Some(whole) { after } else { before }
+    let local = whole + offset
+    let gap = before - after
+    let repeated = gap > 0 && (shown_at(local, tz) ?? 0) - (shown_at(local - gap, tz) ?? 0) == 2 * gap
+    let shown = clock_text(local)
+    if !repeated { return .Some(shown) }
+    let minutes = std.i64.abs(offset) / 60_000
+    .Some("$shown${if offset < 0 { "-" } else { "+" }}${two(minutes / 60)}:${two(minutes % 60)}")
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn fits(s: Option<str>, max: u64) -> bool { if s is .Some(s) { std.text.char_count(s) <= max } else { false } }
+
+/// Whether the client may edit it: a prompt on a timer (commands, code and events stay with the agent), shown whole,
+/// so that saving never writes back a shortened text or hides an expiry.
+priv fn is_editable(n: std.json.DocNode, trigger: std.json.DocNode, action: std.json.DocNode, expires: Option<str>) -> bool {
+    let kind = text(trigger, "type") ?? ""
+    let hidden = if n.get("expires") is .Some(v) { !v.is_null() && expires.is_none() } else { false }
+    (text(action, "type") ?? "") == "prompt" && is_timer(kind) && !hidden
+        && fits(text(trigger, kind), MAX_TRIGGER) && fits(text(n, "name"), MAX_NAME) && fits(text(action, "prompt"), MAX_TEXT)
+}
+
+/// Members of a JSON object, each written when it has a value.
+priv struct Members { all: Vec<str> }
+priv fn Members.text(mut m: Members, key: str, value: Option<str>, max: u64) { if value is .Some(s) { m.raw(key, json_str(cut(s, max))) } }
+/// As `text`, but an empty one is left out.
+priv fn Members.filled(mut m: Members, key: str, value: Option<str>, max: u64) { if !(value ?? "").is_empty() { m.text(key, value, max) } }
+priv fn Members.at(mut m: Members, n: std.json.DocNode, key: str, name: str) {
+    let ms = instant(n, name) ?? return
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.push_number(ms, mut out)
+    m.raw(key, std.text.from_utf8_lossy(out.view_of()))
+}
+priv fn Members.raw(mut m: Members, key: str, json: str) { m.all.push("\"$key\":$json") }
+priv fn Members.json(m: Members) -> str { "{${std.text.join(m.all, ",")}}" }
+
+priv fn trigger_json(n: std.json.DocNode) -> Option<str> {
+    let kind = text(n, "type") ?? return .None
+    let m = Members { all: [] }
+    m.text("type", .Some(kind.clone()), 16)
+    if kind == "event" {
+        for key in ["server", "event"] { m.text(key, .Some(text(n, key) ?? return .None), 256) }
+        return .Some(m.json())
+    }
+    if !is_timer(kind) { return .None }
+    m.text(kind, .Some(text(n, kind) ?? return .None), MAX_TRIGGER)
+    m.filled("tz", text(n, "tz"), MAX_ZONE)
+    .Some(m.json())
+}
+
+priv fn action_json(n: std.json.DocNode) -> Option<str> {
+    let kind = text(n, "type") ?? return .None
+    let key = match kind { "prompt" => "prompt", "code" => "code", "shell" => "command", _ => return .None }
+    let m = Members { all: [] }
+    m.text("type", .Some(kind), 16)
+    m.text(key, .Some(text(n, key) ?? return .None), MAX_TEXT)
+    if key == "prompt" && n.get("to") is .Some(to) {
+        let target = Members { all: [] }
+        target.text("session", text(to, "session"), 512)
+        target.text("subagent", text(to, "subagent"), 256)
+        target.filled("model", text(to, "model"), 256)
+        if !target.all.is_empty() { m.raw("target", target.json()) }
+    }
+    .Some(m.json())
+}
+
+/// None when OpenCode's record lacks what the client needs.
+pub fn show(record: str) -> Option<Shown> {
+    let doc = std.json.Doc.parse(record) ?? return .None
+    let n = doc.root()
+    let id = text(n, "id") ?? return .None
+    let (project, directory) = (text(n, "projectID") ?? "", text(n, "directory") ?? "")
+    let status = text(n, "status") ?? ""
+    if !is_automation_id(id) || project.is_empty() || directory.is_empty() || !["active", "paused", "done"].any({ s => s == status }) { return .None }
+    let session = text(n, "sessionID")
+    if session.is_none() { if n.get("sessionID") is .Some(v) { if !v.is_null() { return .None } } }
+    let (trigger, action, time) = (n.get("trigger") ?? return .None, n.get("action") ?? return .None, n.get("time") ?? return .None)
+    if instant(time, "created").is_none() || instant(time, "updated").is_none() { return .None }
+    let tz = text(n, "tz") ?? return .None
+    let runs = (n.get("runCount") ?? return .None).as_u64() ?? return .None
+    let m = Members { all: [] }
+    m.text("id", .Some(id.clone()), 512)
+    m.text("name", .Some(text(n, "name") ?? return .None), MAX_NAME)
+    m.text("status", .Some(status.clone()), 16)
+    m.raw("trigger", trigger_json(trigger) ?? return .None)
+    m.text("tz", .Some(tz.clone()), MAX_ZONE)
+    m.raw("action", action_json(action) ?? return .None)
+    m.raw("runCount", "$runs")
+    for key in ["nextDueAt", "lastRunAt"] { m.at(n, key, key) }
+    let outcome = text(n, "lastOutcome") ?? ""
+    if ["fired", "late", "skipped", "disabled", "failed", "expired"].any({ o => o == outcome }) { m.text("lastOutcome", .Some(outcome), 16) }
+    m.text("lastOutput", text(n, "lastOutput"), MAX_TEXT)
+    m.at(n, "expires", "expires")
+    let expires: Option<str> = .None
+    if instant(n, "expires") is .Some(ms) { expires = local_time(ms, tz) }
+    m.text("expiresLocal", expires, 64)
+    let revision: Option<str> = .None
+    if is_editable(n, trigger, action, expires) {
+        // An edit is saved only over the definition it started from.
+        let stored: Vec<str> = [cn.server.opencode_wire.json.raw_at(record, [key.clone()]) for key in ["name", "trigger", "action", "tz", "expires"]]
+        revision = .Some(cn.server.sessions.history.sha_hex("[${std.text.join(stored, ",")}]"))
+    }
+    m.text("revision", revision, 64)
+    m.filled("timeout", text(n, "timeout"), 128)
+    if (n.get("running") ?? n).as_bool() == .Some(true) { m.raw("running", "true") }
+    if n.get("state") is .Some(state) { if !state.is_null() { m.text("stateJson", .Some(std.json.format_pretty(cn.server.opencode_wire.json.raw_at(record, ["state"])) ?? ""), MAX_TEXT) } }
+    m.at(time, "createdAt", "created")
+    m.at(time, "updatedAt", "updated")
+    .Some(Shown { json: m.json(), id, status, session, project, directory, revision })
+}

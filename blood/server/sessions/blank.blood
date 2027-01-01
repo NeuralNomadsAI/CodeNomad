@@ -1,0 +1,201 @@
+/// `POST /api/workspaces/<tab>/session-cleanup/<conversation>`: removes a conversation nothing was ever written in.
+/// Whatever cannot be proven empty, unused and ours is kept.
+namespace cn.server.sessions
+
+const MAX_UNCERTAIN: u64 = 1024
+/// Blank conversations removed at once.
+const CLEANUPS: u64 = 4
+/// Kept: something did not prove it blank.
+const SKIPPED: u16 = 0
+const PREFLIGHT_NS: u64 = 10_000_000_000
+
+/// Keeps a cleanup and the writes addressed to the same conversation apart, across tabs.
+struct Holds {
+    cleaning: Set<str> = []
+    /// Those being cleaned that OpenCode said are gone.
+    gone: Set<str> = []
+    writes: Map<str, u64> = []
+    /// Their deletion had no clear answer: nothing is sent to them until OpenCode says they are gone.
+    uncertain: Set<str> = []
+}
+
+pub struct Fence { held: std.sync.Mutex<Holds>, slots: std.sync.Semaphore }
+
+pub fn Fence.new() -> Fence { Fence { held: std.sync.Mutex.new(Holds {}), slots: std.sync.Semaphore.new(CLEANUPS) } }
+pub fn Fence.close(move f: Fence) { let _ = f.held.into_inner() }
+
+pub fn Fence.enter_cleanup(f: Fence, id: str) -> bool {
+    f.held.with({ mut h =>
+        let free = !h.cleaning.contains(id) && !h.writes.contains(id) && !h.uncertain.contains(id) && h.uncertain.len() < MAX_UNCERTAIN
+        if free { let _ = h.cleaning.insert(id.clone()) }
+        free
+    })
+}
+
+pub fn Fence.leave_cleanup(f: Fence, id: str) {
+    f.held.with({ mut h =>
+        let _ = h.cleaning.remove(id)
+        let _ = h.gone.remove(id)
+    })
+}
+
+/// Admits a write to `id`, which `leave_write` ends; false while it is being cleaned.
+pub fn Fence.enter_write(f: Fence, id: str) -> bool {
+    f.held.with({ mut h =>
+        if h.cleaning.contains(id) || h.uncertain.contains(id) { return false }
+        let n = h.writes.lookup(id) ?? 0
+        h.writes.insert(id.clone(), n + 1)
+        true
+    })
+}
+
+pub fn Fence.leave_write(f: Fence, id: str) {
+    f.held.with({ mut h =>
+        let n = h.writes.lookup(id) ?? 0
+        if n > 1 { h.writes.insert(id.clone(), n - 1) } else { let _ = h.writes.shift_remove(id) }
+    })
+}
+
+/// Holds `id` after a deletion without a clear answer; false when OpenCode already said it is gone.
+pub fn Fence.doubt(f: Fence, id: str) -> bool {
+    f.held.with({ mut h =>
+        if h.gone.contains(id) { return false }
+        let _ = h.uncertain.insert(id.clone())
+        true
+    })
+}
+
+pub fn Fence.is_doubted(f: Fence, id: str) -> bool { f.held.with({ mut h => h.uncertain.contains(id) }) }
+
+/// OpenCode no longer has `id`.
+pub fn Fence.saw_gone(f: Fence, id: str) {
+    f.held.with({ mut h =>
+        let _ = h.uncertain.remove(id)
+        if h.cleaning.contains(id) { let _ = h.gone.insert(id.clone()) }
+    })
+}
+
+pub fn is_session_id(id: str) -> bool {
+    id.starts_with("ses") && id.len() >= 4 && id.len() <= 514 && std.bytes.of_str(id).all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '-' })
+}
+
+/// A complete page with nothing in it.
+fn is_empty_page(page: str) -> bool {
+    let doc = std.json.Doc.parse(page) ?? return false
+    let (rows, cursor) = (doc.root().get("data") ?? return false, doc.root().get("cursor") ?? return false)
+    if !rows.is_array() || rows.len() > 0 || !cursor.is_object() { return false }
+    for key in ["next", "previous"] { if cursor.get(key) is .Some(at) { if !at.is_null() { return false } } }
+    true
+}
+
+/// `data` of OpenCode's answer, or the answer itself when it has none.
+priv fn data_of(body: str) -> str {
+    if cn.server.opencode_wire.json.has(body, ["data"]) { cn.server.opencode_wire.json.raw_at(body, ["data"]) } else { body.clone() }
+}
+
+priv fn is_empty_list(body: str) -> bool { (cn.server.opencode_wire.json.elements(data_of(body), []) ?? return false).is_empty() }
+
+fn answer(link: cn.server.opencode.Link, path: str, pairs: [(str, str)]) -> Option<str> needs { cn.server.Machine } {
+    let full = path.clone()
+    for (key, value) in pairs { cn.server.sessions.push_query(mut full, key, value) }
+    let reply = link.e.fetch(cn.server.opencode_wire.call(full).within(4000), 2_097_152) ?? return .None
+    if !reply.ok() || !cn.server.opencode_wire.json.valid(reply.body) { return .None }
+    .Some(reply.text())
+}
+
+/// Whether nothing waits in, runs in or was ever said in the conversation `id` of `directory`.
+priv fn is_idle_and_empty(link: cn.server.opencode.Link, id: str, directory: str) -> bool needs { cn.server.Machine } {
+    let forms = answer(link, "/api/session/$id/form", []) ?? return false
+    if !is_empty_list(forms) { return false }
+    let permissions = answer(link, "/api/permission/request", [("location[directory]".clone(), directory.clone())]) ?? return false
+    if cn.server.opencode_wire.json.text_at(permissions, ["location", "directory"]) != .Some(directory.clone()) { return false }
+    let doc = std.json.Doc.parse(permissions) ?? return false
+    let rows = doc.root().get("data") ?? return false
+    if !rows.is_array() { return false }
+    let it = rows.elems()
+    // One of an unknown conversation may be its own.
+    while it.next(rows) is .Some(row) { if (history.str_at(row, "sessionID") ?? id) == id { return false } }
+    let inbox = answer(link, "/api/session/$id/inbox", []) ?? return false
+    if !is_empty_list(inbox) { return false }
+    let active = data_of(answer(link, "/api/session/active", []) ?? return false)
+    if !active.starts_with("{") || cn.server.opencode_wire.json.has(active, [id.clone()]) { return false }
+    is_empty_page(answer(link, "/api/session/$id/message", [("limit".clone(), "1".clone())]) ?? return false)
+}
+
+/// What must be the same each time the record is read: its folder, when this tab owns it, and its project.
+priv fn owned_scope(app: cn.server.App, here: Place, link: cn.server.opencode.Link, id: str, record: str, deadline: u64) -> Option<(str, str)> needs { cn.server.Machine } {
+    let scope = scope_of(id, record) ?? return .None
+    let proof = here.owns(app, link, scope.0, deadline) ?? return .None
+    if proof.is_some() { .Some(scope) } else { .None }
+}
+
+/// An unused conversation: not archived, undone, forked nor a schedule's.
+priv fn is_plain(record: str) -> bool {
+    for path in ["revert", "fork"] { if !is_unset(record, [path.clone()]) { return false } }
+    is_unset(record, ["time", "archived"]) && !cn.server.opencode_wire.is_schedule_input(record)
+}
+priv fn is_unset(record: str, path: [str]) -> bool {
+    cn.server.opencode_wire.json.raw_at(record, path) == "null"
+}
+
+/// Deletes the blank conversation `id`, already held by the fence. Answers as the route does.
+priv fn remove_blank(app: cn.server.App, ex: cn.server.Ex, here: Place, link: cn.server.opencode.Link, id: str, first: (str, str), deadline: u64) -> u16 needs { cn.server.Machine } {
+    if favorites.is_protected(app, id) { return SKIPPED }
+    let budget = cn.server.opencode_wire.Budget.until(deadline)
+    let record = link.e.record(id, budget) ?? return SKIPPED
+    let scope = owned_scope(app, here, link, id, record, deadline) ?? return SKIPPED
+    if scope != first { return SKIPPED }
+    let owner = here.owner(app, link, scope.0, deadline) ?? return SKIPPED
+    let found = owner ?? return SKIPPED
+    let keys: Vec<str> = [cn.server.worktrees.worktree_identity(found.checkout), cn.server.worktrees.session_fence(id)]
+    let entered = match app.open.state.with({ mut tabs => tabs.fence.enter(keys) }) { .Ok(e) => e, .Err(_) => return SKIPPED }
+    defer app.open.state.with({ mut tabs => tabs.fence.leave(move entered) })
+    // Without a project: children moved to another one are found too.
+    if !is_empty_page(answer(link, "/api/session", [("parentID".clone(), id.clone()), ("limit".clone(), "1".clone())]) ?? return SKIPPED) { return SKIPPED }
+    let latest = link.e.record(id, budget) ?? return SKIPPED
+    if owned_scope(app, here, link, id, latest, deadline) != .Some(scope.clone()) || !is_plain(latest) { return SKIPPED }
+    if cn.server.opencode_wire.json.raw_at(latest, ["parentID"]) != cn.server.opencode_wire.json.raw_at(record, ["parentID"]) { return SKIPPED }
+    let updated = cn.server.opencode_wire.json.raw_at(latest, ["time", "updated"])
+    if updated == "null" || updated != cn.server.opencode_wire.json.raw_at(record, ["time", "updated"]) { return SKIPPED }
+    if !is_idle_and_empty(link, id, scope.0) || favorites.is_protected(app, id) { return SKIPPED }
+    if std.sys.Clock.now() >= deadline || !ex.live() || !app.opencode.is_current(link.id) || !here.is_open(app) { return SKIPPED }
+    delete_blank(app.sessions.blanks, link.e, id)
+}
+
+/// Sends the deletion: 200 once OpenCode confirmed it, 503 when it may still happen.
+fn delete_blank(f: Fence, e: cn.server.opencode_wire.Endpoint, id: str) -> u16 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let sent = try e.fetch(cn.server.opencode_wire.json_call(.Delete, "/api/session/$id", "").within(60_000), 2_097_152)
+    if sent is .Ok(reply) && (reply.status == 200 || reply.status == 204) { return 200 }
+    if f.doubt(id) { 503 } else { 200 }
+}
+
+pub fn blank_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Post, "/api/workspaces/:id/session-cleanup/:session") { return false }
+    let id = ex.params[1].clone()
+    if !is_session_id(id) { fail cn.server.fs_util.refusal(400, "Invalid session ID") }
+    let here = place(app, ex.params[0])?
+    let link = app.opencode.link() ?? fail cn.server.fs_util.refusal(503, "Session cleanup unavailable")
+    let done = blank(app, ex, here, link, id)
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    if done == 503 { fail cn.server.fs_util.refusal(503, "Session cleanup unavailable") }
+    ex.json(200, "{\"deleted\":${done == 200}}")
+    true
+}
+
+priv fn blank(app: cn.server.App, ex: cn.server.Ex, here: Place, link: cn.server.opencode.Link, id: str) -> u16 needs { cn.server.Machine } {
+    if !app.sessions.blanks.slots.try_acquire(1) { return 0 }
+    defer app.sessions.blanks.slots.release(1)
+    let deadline = std.sys.Clock.now() + PREFLIGHT_NS
+    let record = link.e.record(id, cn.server.opencode_wire.Budget.until(deadline)) catch {
+        cn.server.opencode_wire.Lookup.Missing => {
+            if app.sessions.blanks.is_doubted(id) && app.opencode.is_current(link.id) && here.is_open(app) { app.sessions.blanks.saw_gone(id) }
+            return 0
+        }
+        _ => return 0
+    }
+    let scope = owned_scope(app, here, link, id, record, deadline) ?? return 0
+    if !app.sessions.blanks.enter_cleanup(id) { return 0 }
+    let done = remove_blank(app, ex, here, link, id, scope, deadline)
+    app.sessions.blanks.leave_cleanup(id)
+    done
+}

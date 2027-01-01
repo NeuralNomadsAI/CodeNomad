@@ -1,0 +1,69 @@
+/// The "always allow" rules OpenCode saved for a project, listed in its Permissions settings.
+namespace cn.server.sessions.saved_permissions
+
+const MAX_ITEMS: u64 = 2000
+const MAX_SAFE_MS: f64 = 9007199254740991.0
+
+/// The folder a request names, if any. A request never picks another project.
+pub fn asked_directory(query: str) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    if query.is_empty() { return .None }
+    let bad = "Invalid saved permissions query"
+    let pairs: Vec<(str, str)> = []
+    for segment in query.split("&") {
+        if segment.is_empty() { fail cn.server.fs_util.refusal(400, bad) }
+        let at = segment.find("=") ?? segment.len()
+        let key = ""
+        std.enc.push_percent_decode_form(mut key, segment[..at]) ?? fail cn.server.fs_util.refusal(400, bad)
+        match key {
+            "projectID" | "projectId" | "project" | "workspace" | "workspaceID" | "workspaceId" | "location[workspace]" | "location[workspaceID]" | "location[workspaceId]" =>
+                fail cn.server.fs_util.refusal(403, "Saved permissions cannot override workspace project scope")
+            _ => if key.starts_with("location[project") { fail cn.server.fs_util.refusal(403, "Saved permissions cannot override workspace project scope") }
+        }
+        if at == segment.len() { fail cn.server.fs_util.refusal(400, bad) }
+        let value = ""
+        std.enc.push_percent_decode_form(mut value, segment[at + 1..]) ?? fail cn.server.fs_util.refusal(400, bad)
+        pairs.push((key, value))
+    }
+    let found: Option<str> = .None
+    for (key, value) in pairs {
+        if key != "directory" { fail cn.server.fs_util.refusal(400, bad) }
+        if value.is_empty() || cn.server.direct.has_control(value, false) || std.text.char_count(value) > 4096 || found.is_some() {
+            fail cn.server.fs_util.refusal(400, "Invalid saved permissions directory")
+        }
+        found = .Some(value.clone())
+    }
+    found
+}
+
+priv fn bad_saved() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "Invalid saved permissions response") }
+
+priv fn field(n: std.json.DocNode, key: str, most: u64, controls: bool) -> str fails { cn.server.fs_util.Refusal } {
+    let text = cn.server.sessions.history.str_at(n, key) ?? fail bad_saved()
+    if text.is_empty() || text.contains("\0") || std.text.char_count(text) > most || (!controls && cn.server.direct.has_control(text, false)) { fail bad_saved() }
+    text
+}
+
+/// The reply to a client for OpenCode's `answer`. A rule of another project refuses the whole answer.
+pub fn saved_json(answer: [u8], project: str) -> str fails { cn.server.fs_util.Refusal } {
+    let doc = std.json.Doc.parse_bytes(answer) ?? fail bad_saved()
+    let rows = doc.root().get("data") ?? fail bad_saved()
+    if !rows.is_array() { fail bad_saved() }
+    if rows.len() > MAX_ITEMS { fail cn.server.fs_util.Refusal { status: 413, message: "Saved permissions response exceeds item limit", code: "too_large" } }
+    let items: Vec<str> = []
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        let id = field(row, "id", 256, false)?
+        if field(row, "projectID", 256, false)? != project { fail cn.server.fs_util.refusal(502, "Saved permissions response did not match workspace project") }
+        let action = field(row, "action", 512, false)?
+        let resource = field(row, "resource", 4096, true)?
+        let time = row.get("time") ?? fail bad_saved()
+        let (created, updated) = (moment(time, "created")?, moment(time, "updated")?)
+        items.push("{\"id\":${cn.server.sessions.history.json_str(id)},\"action\":${cn.server.sessions.history.json_str(action)},\"resource\":${cn.server.sessions.history.json_str(resource)},\"createdMs\":$created,\"updatedMs\":$updated}")
+    }
+    "{\"projectId\":${cn.server.sessions.history.json_str(project)},\"items\":[${std.text.join(items, ",")}]}"
+}
+
+priv fn moment(time: std.json.DocNode, key: str) -> u64 fails { cn.server.fs_util.Refusal } {
+    let at = time.get(key) ?? fail bad_saved()
+    cn.server.sessions.jobs.epoch(at, MAX_SAFE_MS) ?? fail bad_saved()
+}

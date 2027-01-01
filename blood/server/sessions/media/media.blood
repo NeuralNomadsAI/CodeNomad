@@ -1,0 +1,242 @@
+/// Large images of tool results, left out of a conversation's messages and read one by one. An address holds the
+/// image's place in the message and the digest of its data URI, so that it always names the same bytes.
+namespace cn.server.sessions.media
+
+const URI_LIMIT: u64 = 8_388_608
+pub const MESSAGE_LIMIT: u64 = 16_777_216
+/// Images up to this many characters stay in the message.
+const INLINE_LIMIT: u64 = 32_768
+const MEDIA_NS: u64 = 30_000_000_000
+const MAX_INDEX: u64 = 100_000
+
+/// An image's place.
+struct Reference { workspace: str, session: str, message: str, part: u64, index: u64, digest: str }
+
+/// As `encodeURIComponent` writes it.
+pub fn encode(id: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(id) {
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '!' || b == '~' || b == '*' || b == '\'' || b == '(' || b == ')' { out.push(std.text.from_utf8_lossy([b])) } else {
+            out.push("%${std.enc.hex_str_in([b], .Upper)}")
+        }
+    }
+    out
+}
+
+fn is_id(id: str) -> bool {
+    !id.is_empty() && id != "." && id != ".." && cn.server.sessions.history.utf16_len(id) <= 256 && std.bytes.of_str(id).all({ b => b >= 32 && b != 127 })
+}
+
+/// The place `path` names, written the one way it can be.
+fn parse(path: str) -> Option<Reference> {
+    if path.len() > 4096 || !path.starts_with("/api/workspaces/") { return .None }
+    let parts: Vec<str> = path.split("/")
+    if parts.len() != 10 || parts[4] != "session-media" || !cn.server.sessions.contracts.is_digest(parts[9]) { return .None }
+    let ids: Vec<str> = []
+    for i in [3u64, 5, 6] {
+        let id = ""
+        std.enc.push_percent_decode(mut id, parts[i]) ?? return .None
+        if !is_id(id) || encode(id) != parts[i] { return .None }
+        ids.push(id)
+    }
+    let places: Vec<u64> = []
+    for i in [7u64, 8] {
+        let n = std.num.parse_u64(parts[i]) ?? return .None
+        if n > MAX_INDEX || "$n" != parts[i] { return .None }
+        places.push(n)
+    }
+    .Some(Reference { workspace: ids[0].clone(), session: ids[1].clone(), message: ids[2].clone(), part: places[0], index: places[1], digest: parts[9].clone() })
+}
+
+/// The data URI of a tool's file when it is an image of a readable size.
+fn image_uri(file: std.json.DocNode) -> Option<(str, str)> {
+    if cn.server.sessions.history.str_at(file, "type") != .Some("file") { return .None }
+    let mime = cn.server.sessions.history.str_at(file, "mime") ?? return .None
+    let slash = mime.find("/") ?? return .None
+    let subtype = mime[slash + 1..]
+    let plain = std.bytes.of_str(subtype).all({ b => std.text.is_ascii_alnum(b) || b == '_' || b == '.' || b == '+' || b == '-' })
+    if !mime[..slash].eq_ignore_ascii_case("image") || mime.len() > 128 || subtype.is_empty() || !plain { return .None }
+    let uri = cn.server.sessions.history.str_at(file, "uri") ?? return .None
+    let prefix = "data:$mime;base64,"
+    if uri.len() < prefix.len() || !uri.is_char_boundary(prefix.len()) || !uri[..prefix.len()].eq_ignore_ascii_case(prefix) || cn.server.sessions.history.utf16_len(uri) > URI_LIMIT { return .None }
+    .Some((mime, uri))
+}
+
+/// The address of `file`, when it is large enough to be read apart.
+priv fn address(file: std.json.DocNode, at: str, part: u64, index: u64) -> Option<str> {
+    let (_, uri) = image_uri(file) ?? return .None
+    if cn.server.sessions.history.utf16_len(uri) <= INLINE_LIMIT { return .None }
+    let out = "$at/$part/$index/${cn.server.sessions.history.sha_hex(uri)}"
+    if out.len() > 4096 { .None } else { .Some(out) }
+}
+
+/// Whether the caller reads large images apart.
+pub fn wants_deferred(ex: cn.server.Ex) -> bool { is_deferred(ex.all("x-codenomad-media")) }
+fn is_deferred(values: Vec<str>) -> bool { values.len() == 1 && values[0] == "deferred" }
+
+/// OpenCode's list of messages with each large image replaced by its address; none when nothing changes. Works on
+/// the whole answer, held in memory. Upgrade: rewrite it as it arrives.
+pub fn defer_list(workspace: str, session: str, body: [u8]) -> Option<str> {
+    if !is_id(workspace) || !is_id(session) { return .None }
+    let doc = std.json.Doc.parse_bytes(body) ?? return .None
+    let data = doc.root().get("data") ?? return .None
+    if !data.is_array() { return .None }
+    let out = std.bytes.Bytes.new()
+    let changed = false
+    let (it, first) = (data.elems(), true)
+    while it.next(data) is .Some(message) {
+        out.push_str(if first { "[" } else { "," })
+        first = false
+        if defer_message("/api/workspaces/${encode(workspace)}/session-media/${encode(session)}", message, mut out) { changed = true }
+    }
+    if !changed { return .None }
+    out.push_str("]")
+    let whole = std.bytes.Bytes.new()
+    cn.server.sessions.history.write_object(doc.root(), ["data"], [cn.server.sessions.history.Field { key: "data", json: out.into_str_lossy() }], mut whole)
+    .Some(whole.into_str_lossy())
+}
+
+priv fn defer_message(at: str, message: std.json.DocNode, mut out: std.bytes.Bytes) -> bool {
+    let id = cn.server.sessions.history.str_at(message, "id") ?? ""
+    let changed = false
+    if cn.server.sessions.history.str_at(message, "type") == .Some("assistant") && is_id(id) && message.get("content") is .Some(parts) && parts.is_array() {
+        let written: Vec<str> = []
+        let (it, n) = (parts.elems(), 0u64)
+        while it.next(parts) is .Some(part) {
+            if deferred_part("$at/${encode(id)}", part, n) is .Some(json) { written.push(json.clone()); changed = true } else { written.push(source(part)) }
+            n += 1
+        }
+        if changed { cn.server.sessions.history.write_object(message, ["content"], [cn.server.sessions.history.Field { key: "content", json: "[${std.text.join(written, ",")}]" }], mut out) }
+    }
+    if !changed { out.push_str(source(message)) }
+    changed
+}
+
+priv fn source(n: std.json.DocNode) -> str { std.text.from_utf8_lossy(n.raw_bytes()) }
+
+/// A tool's part with its large images replaced. A part read by CodeNomad tells its own place.
+priv fn deferred_part(at: str, part: std.json.DocNode, place: u64) -> Option<str> {
+    if cn.server.sessions.history.str_at(part, "type") != .Some("tool") { return .None }
+    let state = part.get("state") ?? return .None
+    let files = state.get("content") ?? return .None
+    let n = if part.get("partIndex") is .Some(told) { told.as_u64() ?? place } else { place }
+    if !files.is_array() || n > MAX_INDEX { return .None }
+    let (written, changed): (Vec<str>, bool) = ([], false)
+    let (it, index) = (files.elems(), 0u64)
+    while it.next(files) is .Some(file) {
+        let uri: Option<str> = if index <= MAX_INDEX { address(file, at, n, index) } else { .None }
+        if uri is .Some(to) {
+            let one = std.bytes.Bytes.new()
+            cn.server.sessions.history.write_object(file, ["uri"], [cn.server.sessions.history.Field { key: "uri", json: "\"$to\"" }], mut one)
+            written.push(one.into_str_lossy())
+            changed = true
+        } else { written.push(source(file)) }
+        index += 1
+    }
+    if !changed { return .None }
+    let held = std.bytes.Bytes.new()
+    cn.server.sessions.history.write_object(state, ["content"], [cn.server.sessions.history.Field { key: "content", json: "[${std.text.join(written, ",")}]" }], mut held)
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.write_object(part, ["state"], [cn.server.sessions.history.Field { key: "state", json: held.into_str_lossy() }], mut out)
+    .Some(out.into_str_lossy())
+}
+
+/// The image at `r` in OpenCode's answer for its message: its type and bytes. None when it is no longer there.
+fn image_of(r: Reference, message: std.json.DocNode) -> Option<(str, Vec<u8>)> {
+    if cn.server.sessions.history.str_at(message, "id") != .Some(r.message.clone()) || cn.server.sessions.history.str_at(message, "type") != .Some("assistant") { return .None }
+    let part = nth(message.get("content") ?? return .None, r.part) ?? return .None
+    if cn.server.sessions.history.str_at(part, "type") != .Some("tool") { return .None }
+    let file = nth((part.get("state") ?? return .None).get("content") ?? return .None, r.index) ?? return .None
+    let (mime, uri) = image_uri(file) ?? return .None
+    let prefix = "data:$mime;base64,"
+    if cn.server.sessions.history.sha_hex(uri) != r.digest || !uri.starts_with(prefix) { return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(uri[prefix.len()..]), .Standard) ?? return .None
+    // What the bytes are, whatever the message says: nothing that can run is served as an image.
+    if raster(bytes) != .Some(mime.clone()) { return .None }
+    .Some((mime, bytes))
+}
+
+priv fn nth(list: std.json.DocNode, n: u64) -> Option<std.json.DocNode> {
+    if !list.is_array() { return .None }
+    let (it, i) = (list.elems(), 0u64)
+    while it.next(list) is .Some(item) {
+        if i == n { return .Some(item) }
+        i += 1
+    }
+    .None
+}
+
+priv fn at(bytes: [u8], offset: u64, signature: [u8]) -> bool { bytes.len >= offset + signature.len && bytes[offset..offset + signature.len] == signature }
+
+/// The type of an image a browser only draws.
+fn raster(b: [u8]) -> Option<str> {
+    let (zero, one) = (0u8, 1u8)
+    if at(b, 0, [0x89u8, 'P', 'N', 'G', 13, 10, 26, 10]) { return .Some("image/png") }
+    if at(b, 0, [0xffu8, 0xd8, 0xff]) { return .Some("image/jpeg") }
+    if at(b, 0, std.bytes.of_str("GIF87a")) || at(b, 0, std.bytes.of_str("GIF89a")) { return .Some("image/gif") }
+    if at(b, 0, std.bytes.of_str("RIFF")) && at(b, 8, std.bytes.of_str("WEBP")) { return .Some("image/webp") }
+    if b.len >= 26 && at(b, 0, std.bytes.of_str("BM")) { return .Some("image/bmp") }
+    if b.len >= 22 && at(b, 0, [zero, zero, one, zero]) && (b[4] != 0 || b[5] != 0) { return .Some("image/x-icon") }
+    if b.len < 16 || !at(b, 4, std.bytes.of_str("ftyp")) { return .None }
+    let size = (b[0].to_u64() << 24) | (b[1].to_u64() << 16) | (b[2].to_u64() << 8) | b[3].to_u64()
+    if size < 16 || size > b.len || size % 4 != 0 { return .None }
+    let offset: u64 = 8
+    while offset < size {
+        if at(b, offset, std.bytes.of_str("avif")) || at(b, offset, std.bytes.of_str("avis")) { return .Some("image/avif") }
+        offset += if offset == 8 { 8 } else { 4 }
+    }
+    .None
+}
+
+priv fn missing() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(404, "Media not found") }
+priv fn unavailable() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "Media unavailable") }
+priv fn moved() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, "Session location changed") }
+
+/// `GET /api/workspaces/<tab>/session-media/<conversation>/<message>/<part>/<index>/<digest>`.
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/session-media/*") { return false }
+    let invalid = cn.server.fs_util.refusal(400, "Invalid media reference")
+    if !ex.query.is_empty() { fail invalid }
+    let r = parse(ex.path) ?? fail invalid
+    let _ = cn.server.sessions.place(app, r.workspace) catch { _ => fail missing() }
+    app.sessions.images.acquire(1)
+    let got = try image(app, ex, r)
+    app.sessions.images.release(1)
+    let (mime, bytes) = got?
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    for (name, value) in [("cache-control", "private, max-age=31536000, immutable"), ("x-content-type-options", "nosniff"), ("content-security-policy", "default-src 'none'; sandbox")] { ex.set(name, value) }
+    ex.send(200, mime, bytes)
+    true
+}
+
+priv fn image(app: cn.server.App, ex: cn.server.Ex, r: Reference) -> (str, Vec<u8>) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + MEDIA_NS
+    let p = cn.server.sessions.history.capture(app, r.workspace, r.session, deadline) catch { e => fail if e.status == 403 { e } else { unavailable() } }
+    let path = "/api/session/${encode(r.session)}/message/${encode(r.message)}"
+    let reply = p.link.e.fetch(cn.server.opencode_wire.call(path).within((deadline - std.sys.Clock.now()) / 1_000_000), MESSAGE_LIMIT) ?? fail unavailable()
+    if reply.status != 200 { fail unavailable() }
+    let doc = std.json.Doc.parse_bytes(reply.body) ?? fail unavailable()
+    let message = doc.root().get("data") ?? fail unavailable()
+    if message.is_null() { fail unavailable() }
+    let record = latest(app, p, deadline)?
+    // What an undo leaves out of the conversation is not shown either.
+    if cn.server.opencode_wire.json.raw_at(record, ["revert"]) != "null" {
+        let boundary = cn.server.opencode_wire.json.text_at(record, ["revert", "messageID"]) ?? fail unavailable()
+        if !is_id(boundary) { fail unavailable() }
+        if boundary == r.message { fail missing() }
+        let w = cn.server.sessions.history.witness_of(record) ?? fail unavailable()
+        let visible = cn.server.sessions.history.read_or_none(app, p.link, "media", .Visible { w, message: r.message.clone() }, std.num.min(deadline, std.sys.Clock.now() + 5_000_000_000)) ?? fail unavailable()
+        if latest(app, p, deadline)? != record { fail cn.server.fs_util.refusal(409, "Session history changed") }
+        if visible != "true" { fail if visible == "false" { missing() } else { unavailable() } }
+    }
+    let found = image_of(r, message) ?? fail missing()
+    if !p.stands(app) { fail moved() }
+    found
+}
+
+priv fn latest(app: cn.server.App, p: cn.server.sessions.history.Placement, deadline: u64) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    p.latest(app, deadline) catch {
+        cn.server.sessions.history.Stop.Blocked { .. } => fail moved()
+        _ => fail unavailable()
+    }
+}

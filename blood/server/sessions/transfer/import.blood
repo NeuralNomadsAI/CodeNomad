@@ -1,0 +1,143 @@
+/// What an exported conversation keeps when it is imported. `info` is rebuilt from the fields that
+/// describe the conversation itself, so nothing else the file says (permissions, agent, model, project,
+/// folder, parent, metadata, archive date) reaches OpenCode. Messages stay as history, without what would
+/// steer a later turn or name something to load.
+namespace cn.server.sessions.transfer
+
+const MAX_MILLIS: u64 = 8640000000000000
+
+/// `info` and `messages` are written JSON; `info` lacks the place the conversation takes.
+pub struct Conversation { pub id: str, info: Vec<cn.server.sessions.history.Field>, messages: str }
+
+priv fn not_exported() -> cn.server.fs_util.Refusal { .{ status: 400, message: "Not an exported conversation", code: "invalid" } }
+
+priv fn written(n: std.json.DocNode, omit: Vec<str>, extra: Vec<cn.server.sessions.history.Field>) -> str {
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.write_object(n, omit, extra, mut out)
+    out.into_str_lossy()
+}
+
+priv fn whole(n: std.json.DocNode) -> str {
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.wire(n, mut out)
+    out.into_str_lossy()
+}
+
+/// The members called `keys`, where there are.
+priv fn pick(n: std.json.DocNode, keys: Vec<str>) -> Vec<cn.server.sessions.history.Field> {
+    let out: Vec<cn.server.sessions.history.Field> = []
+    for key in keys { if n.get(key) is .Some(value) { out.push(.{ key: key.clone(), json: whole(value) }) } }
+    out
+}
+
+priv fn object(fields: Vec<cn.server.sessions.history.Field>) -> str {
+    let members: Vec<str> = []
+    for f in fields { members.push("${cn.server.sessions.history.json_str(f.key)}:${f.json}") }
+    "{${std.text.join(members, ",")}}"
+}
+
+/// Writes the list `n` with each item as `item` gives it, or left out.
+priv fn list(n: std.json.DocNode, item: (std.json.DocNode) -> Option<str>) -> str {
+    let items: Vec<str> = []
+    let it = n.elems()
+    while it.next(n) is .Some(one) { if item(one) is .Some(json) { items.push(json) } }
+    "[${std.text.join(items, ",")}]"
+}
+
+/// A file of a tool's result. Anything but the bytes themselves names a local file, a remote address or a
+/// stored blob.
+priv fn tool_item(item: std.json.DocNode) -> str {
+    let uri = text_at(item, "uri") ?? ""
+    if text_at(item, "type") != .Some("file") || std.text.ascii_lower_str(uri).starts_with("data:") { return whole(item) }
+    let name = if text_at(item, "name") is .Some(name) { ": $name" } else { "" }
+    let text = "[Attached ${text_at(item, "mime") ?? "file"}$name]"
+    "{\"type\":\"text\",\"text\":${cn.server.sessions.history.json_str(text)}}"
+}
+
+/// A part of an answer as history: a tool call is finished, with no job to wait on and no file left
+/// elsewhere. This server would resume or settle a call still pending.
+priv fn part(n: std.json.DocNode) -> Option<str> {
+    if text_at(n, "type") != .Some("tool") { return .Some(whole(n)) }
+    let state = n.get("state") ?? return .None
+    let status = text_at(state, "status") ?? ""
+    if status != "completed" && status != "error" { return .None }
+    let extra: Vec<cn.server.sessions.history.Field> = []
+    // OpenCode finds the saved run of a Code Mode call by `jobID` after a restart.
+    if state.get("metadata") is .Some(m) && m.is_object() { extra.push(.{ key: "metadata", json: written(m, ["jobID"], []) }) }
+    if state.get("content") is .Some(c) && c.is_array() { extra.push(.{ key: "content", json: list(c, { item => .Some(tool_item(item)) }) }) }
+    // `attachments` is an older list of files, which the app still opens by address.
+    .Some(written(n, [], [.{ key: "state", json: written(state, ["attachments"], extra) }]))
+}
+
+/// The message as it is imported, `.None` when it is left out. An unknown type is refused: what it does on
+/// this server cannot be told.
+priv fn as_history(n: std.json.DocNode) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    let kind = text_at(n, "type") ?? fail not_exported()
+    let kept: Vec<str> = []
+    match kind {
+        // They select an agent or a model, or speak for the machine the file comes from.
+        "agent-switched" | "location-switched" | "model-switched" | "system" => return .None
+        // A background shell's result is in the conversation already.
+        "shell" => { kept.push("background") }
+        "compaction" => {
+            // A provider's compaction replays its own window, system text included, in place of a summary.
+            // The last two names are those of older exports, which OpenCode still reads.
+            if n.get("native").is_some() || n.get("providerState").is_some() || n.get("providerContext").is_some() { return .None }
+            kept = ["keepID", "recent"]
+        }
+        "assistant" | "idle" | "skill" | "synthetic" | "user" => {}
+        _ => fail not_exported()
+    }
+    // OpenCode takes orders from `metadata`: system-role reminders, local files to read, instructions
+    // already given.
+    let omit: Vec<str> = ["metadata"]
+    let extra: Vec<cn.server.sessions.history.Field> = []
+    if n.get("metadata") is .Some(m) && m.is_object() {
+        let fields = pick(m, kept)
+        if !fields.is_empty() { extra.push(.{ key: "metadata", json: object(fields) }) }
+    }
+    if kind == "user" && n.get("files") is .Some(files) && files.is_array() {
+        // The bytes are in the file: no address is kept, which could name a blob stored here.
+        extra.push(.{ key: "files", json: list(files, { file => .Some(if file.is_object() { written(file, ["uri", "url"], [.{ key: "source", json: "{\"type\":\"inline\"}" }]) } else { whole(file) }) }) })
+    }
+    if kind == "assistant" {
+        // A revert would restore the project's files from the snapshot.
+        omit.push("snapshot")
+        if n.get("content") is .Some(c) && c.is_array() { extra.push(.{ key: "content", json: list(c, part) }) }
+    }
+    .Some(written(n, omit, extra))
+}
+
+/// Reads the file of an import. Nothing has been written yet when it is refused.
+pub fn imported(bytes: [u8]) -> Conversation fails { cn.server.fs_util.Refusal } {
+    let doc = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: 127, surrogates: .Reject }) ?? fail not_exported()
+    let source = doc.root().get("info") ?? fail not_exported()
+    let messages = doc.root().get("messages") ?? fail not_exported()
+    let time = source.get("time") ?? fail not_exported()
+    if !source.is_object() || !messages.is_array() || !time.is_object() { fail not_exported() }
+    let id = text_at(source, "id") ?? fail not_exported()
+    if !id.starts_with("ses") || id.len() > 512 || !cn.server.opencode_wire.valid_id(id) { fail not_exported() }
+    // CodeNomad identifies the conversation by this date.
+    let created = time.get("created") ?? fail not_exported()
+    let created = created.as_u64() ?? fail not_exported()
+    if created > MAX_MILLIS { fail not_exported() }
+    // Schedule carriers are never ordinary conversations. What else marks one is not kept.
+    if id.starts_with("ses_cn_schedule_") || text_at(source, "title") == .Some("Mission schedule carrier") { fail not_exported() }
+    let info = pick(source, ["id", "title", "cost", "tokens", "outcome"])
+    info.push(.{ key: "time", json: object(pick(time, ["created", "updated", "busy", "idle", "viewed"])) })
+    let kept: Vec<str> = []
+    let it = messages.elems()
+    while it.next(messages) is .Some(message) { if as_history(message)? is .Some(json) { kept.push(json) } }
+    Conversation { id, info, messages: "[${std.text.join(kept, ",")}]" }
+}
+
+/// The body of OpenCode's import, placed in `directory` with the rules a new conversation takes there
+/// (`.None`: OpenCode's own).
+pub fn Conversation.request(c: Conversation, project: str, directory: str, permissions: Option<str>) -> str {
+    let location = "{\"directory\":${cn.server.sessions.history.json_str(directory)}}"
+    let info = c.info.clone()
+    info.push(.{ key: "projectID", json: cn.server.sessions.history.json_str(project) })
+    info.push(.{ key: "location", json: location.clone() })
+    if permissions is .Some(rules) { info.push(.{ key: "permissions", json: rules.clone() }) }
+    "{\"info\":${object(info)},\"messages\":${c.messages},\"location\":$location}"
+}

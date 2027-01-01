@@ -3,12 +3,42 @@ namespace cn.server.sessions
 
 pub struct State {
     pub favorites: favorites.Favorites
+    pub history: history.History
+    pub receipts: receipts.Receipts
+    pub turns: Turns
+    /// Files being imported at once.
+    pub imports: std.sync.Semaphore
+    pub blanks: Fence
+    pub forks: Forks
+    /// Images read at once, each with its whole message.
+    pub images: std.sync.Semaphore
+    pub echoes: Echoes
+    /// What OpenCode calls the event stream being read.
+    stream: std.sync.Mutex<str>
+    chores: std.sync.Channel<Chore>
 }
 
-pub fn State.new() -> State needs { std.sys.Random } { State { favorites: favorites.Favorites.new() } }
+pub fn State.new() -> State needs { std.sys.Random, cn.host.ProcessSys } { State { favorites: favorites.Favorites.new(), history: history.History.new(), receipts: receipts.Receipts.new(), turns: Turns.new(), imports: std.sync.Semaphore.new(2),
+    blanks: Fence.new(), forks: Forks.new(), images: std.sync.Semaphore.new(4), echoes: Echoes.new(), stream: std.sync.Mutex.new(""), chores: std.sync.Channel.unbounded<Chore>() } }
 
-pub fn State.close(move s: State) { s.favorites.close() }
+pub fn State.close(move s: State) {
+    let State { favorites: kept, history: read, receipts: told, turns, blanks, forks, echoes, stream, chores, .. } = move s
+    kept.close()
+    read.close()
+    told.close()
+    turns.close()
+    blanks.close()
+    forks.close()
+    echoes.close()
+    let _ = stream.into_inner()
+    chores.release()
+}
 
-pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } {
-    favorites.route(app, mut ex)
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if favorites.route(app, mut ex) { return true }
+    if history.history_route(app, mut ex)? || history.clean_route(app, mut ex)? || search.search_route(app, mut ex)? { return true }
+    if fork_route(app, mut ex)? || attachment_route(app, mut ex)? || blank_route(app, mut ex)? { return true }
+    if pending_route(app, mut ex)? || goal_route(app, mut ex)? || media.route(app, mut ex)? || automations.route(app, mut ex)? { return true }
+    if mode_route(app, mut ex)? || import_route(app, mut ex)? || saved_route(app, mut ex)? || receipts_route(app, mut ex)? { return true }
+    conversation_route(app, mut ex)?
 }

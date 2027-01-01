@@ -1,0 +1,136 @@
+/// OpenCode's ordered permission rules. A supervised conversation holds a block of them which asks before
+/// edits and commands; only the exact block CodeNomad recorded as its own is ever changed.
+namespace cn.server.sessions.permissions
+
+@derive(Copy, Eq)
+pub enum Effect { Allow, Ask, Deny }
+
+@derive(Eq)
+pub struct Rule { pub action: str, pub resource: str, pub effect: Effect }
+
+/// Where a block is in the rules of a conversation.
+@derive(Copy, Eq)
+pub enum Span { Absent, At { index: u64, len: u64 }, Unclear }
+
+/// The rules of a list; none for `null`. `.None` when one is not understood.
+pub fn rules_of(n: std.json.DocNode) -> Option<Vec<Rule>> {
+    if n.is_null() { return .Some([]) }
+    if !n.is_array() { return .None }
+    let out: Vec<Rule> = []
+    let it = n.elems()
+    while it.next(n) is .Some(item) {
+        let action = text_at(item, "action") ?? return .None
+        let resource = text_at(item, "resource") ?? return .None
+        let effect: Effect = match text_at(item, "effect") { .Some("allow") => .Allow, .Some("ask") => .Ask, .Some("deny") => .Deny, _ => return .None }
+        if item.len() != 3 { return .None }
+        out.push(.{ action, resource, effect })
+    }
+    .Some(out)
+}
+
+pub fn rules_json(rules: Vec<Rule>) -> str {
+    let out: Vec<str> = []
+    for r in rules {
+        let effect = match r.effect { .Allow => "allow", .Ask => "ask", .Deny => "deny" }
+        out.push("{\"action\":${cn.server.sessions.history.json_str(r.action)},\"resource\":${cn.server.sessions.history.json_str(r.resource)},\"effect\":\"$effect\"}")
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// What every supervised block begins with.
+pub fn start() -> Vec<Rule> { [Rule { action: "edit", resource: "*", effect: .Ask }, Rule { action: "shell", resource: "*", effect: .Ask }] }
+
+priv fn is_at(rules: Vec<Rule>, block: Vec<Rule>, index: u64) -> bool {
+    if block.is_empty() || index + block.len() > rules.len() { return false }
+    for i in 0..block.len() { if rules[index + i] != block[i] { return false } }
+    true
+}
+
+pub fn starts_supervised(rules: Vec<Rule>) -> bool { is_at(rules, start(), 0) }
+pub fn may_be_supervised(rules: Vec<Rule>) -> bool { !positions(rules, start()).is_empty() }
+
+pub fn positions(rules: Vec<Rule>, block: Vec<Rule>) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for i in 0..rules.len() { if is_at(rules, block, i) { found.push(i) } }
+    found
+}
+
+/// A block and the one about to replace it can each begin the other, at one place only.
+pub fn span_of(rules: Vec<Rule>, blocks: Vec<Vec<Rule>>) -> Span {
+    let found: Option<(u64, u64)> = .None
+    for block in blocks {
+        for at in positions(rules, block) {
+            let known = found ?? (at, 0)
+            if known.0 != at { return .Unclear }
+            found = .Some((at, std.num.max(known.1, block.len())))
+        }
+    }
+    if found is .Some(at) { .At { index: at.0, len: at.1 } } else { .Absent }
+}
+
+/// The block of a new supervised conversation under OpenCode's configuration, which its `/api/config`
+/// lists from the least to the most specific.
+pub fn block_under(entries: std.json.DocNode, windows: bool) -> Option<Vec<Rule>> {
+    if !entries.is_array() { return .None }
+    let block = start()
+    let it = entries.elems()
+    while it.next(entries) is .Some(entry) {
+        let kind = text_at(entry, "type") ?? return .None
+        if kind == "directory" { continue }
+        let info = entry.get("info") ?? return .None
+        if kind != "document" || !info.is_object() { return .None }
+        let list = info.get("permissions") ?? continue
+        let rules = rules_of(list) ?? return .None
+        if !project(mut block, rules, windows, true) { return .None }
+    }
+    .Some(block)
+}
+
+/// Appends what `rules` say of edits and commands, where an allowed one still asks. `false` when one
+/// names a folder that only OpenCode's configuration can expand.
+pub fn project(mut block: Vec<Rule>, rules: Vec<Rule>, ignore_case: bool, from_config: bool) -> bool {
+    for rule in rules {
+        // An action ending in ` *` also matches without an argument, and these two have none.
+        let pattern = if rule.action.ends_with(" *") { rule.action[..rule.action.len() - 2].clone() } else { rule.action.clone() }
+        for action in ["edit", "shell"] {
+            if !matches(pattern, action, ignore_case) { continue }
+            if from_config && rule.action == "edit" && action == "edit" && is_home(rule.resource) { return false }
+            block.push(Rule { action: action.clone(), resource: rule.resource.clone(), effect: if rule.effect == .Allow { .Ask } else { rule.effect } })
+        }
+    }
+    true
+}
+
+priv fn is_home(r: str) -> bool {
+    r == "~" || r == "$$HOME" || r.starts_with("~/") || r.starts_with("$$HOME/") || r.starts_with("$$HOME\\")
+}
+
+/// OpenCode's wildcards, `*` and `?`, over an ASCII `text`.
+priv fn matches(pattern: str, text: str, ignore_case: bool) -> bool {
+    let p: u64 = 0
+    let t: u64 = 0
+    let star: Option<(u64, u64)> = .None
+    loop {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            p += 1
+            star = .Some((p, t))
+            continue
+        }
+        if p == pattern.len() && t == text.len() { return true }
+        if p < pattern.len() && t < text.len() {
+            let c = if pattern.byte(p) == '\\' { '/' } else { pattern.byte(p) }
+            if c == '?' || c == text.byte(t) || (ignore_case && std.text.ascii_lower(c) == text.byte(t)) {
+                p += 1
+                t += 1
+                continue
+            }
+        }
+        let (after, from) = star ?? return false
+        if from >= text.len() { return false }
+        p = after
+        t = from + 1
+        star = .Some((after, t))
+    }
+}
+
+priv fn text_at(n: std.json.DocNode, key: str) -> Option<str> { cn.server.sessions.history.str_at(n, key) }

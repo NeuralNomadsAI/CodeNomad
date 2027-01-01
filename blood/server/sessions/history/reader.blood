@@ -1,0 +1,258 @@
+/// The database of the running OpenCode: found once, proven once, then read by the history routes.
+namespace cn.server.sessions.history
+
+/// The longest one proof lasts, write and read together.
+const PROOF_NS: u64 = 30_000_000_000
+const LOOK_NS: u64 = 10_000_000
+
+/// A proof that several requests can wait for.
+struct Proving { id: u64, daemon: Daemon, files: Vec<Candidate>, ended: Option<Result<u64, Stop>> }
+
+pub struct History {
+    bindings: std.sync.Mutex<Bindings>
+    held: std.sync.Mutex<HeldRows>
+    proofs: std.sync.Mutex<Vec<Proving>>
+    /// Causes already written to the log, for one generation of the connection.
+    told: std.sync.Mutex<(u64, Vec<str>)>
+    /// Two windows and two outlines are read at once.
+    windows: std.sync.Semaphore
+    outlines: std.sync.Semaphore
+    /// The one cleanup writing.
+    writing: std.sync.Semaphore
+    /// Names this server in the space others follow.
+    pub server: str
+    /// Signs the cursors of ranked searches.
+    pub key: Vec<u8>
+}
+
+pub fn History.new() -> History needs { cn.host.ProcessSys, std.sys.Random } {
+    let memory = cn.host.ProcessSys.total_memory()
+    History {
+        bindings: std.sync.Mutex.new(Bindings.new())
+        // Unknown memory counts as 4 GiB.
+        held: std.sync.Mutex.new(HeldRows.new(if memory == 0 { 33_554_432 } else { memory / 128 }))
+        proofs: std.sync.Mutex.new([])
+        told: std.sync.Mutex.new((0, []))
+        windows: std.sync.Semaphore.new(2)
+        outlines: std.sync.Semaphore.new(2)
+        writing: std.sync.Semaphore.new(1)
+        server: (std.Uuid.v4() ?? std.Uuid.nil()).text().replace("-", "")
+        // Without randomness no cursor is accepted, each start having its own.
+        key: std.sys.Random.bytes(32) ?? []
+    }
+}
+
+pub fn History.close(move r: History) {
+    let History { bindings, held, proofs, told, .. } = move r
+    let _ = bindings.into_inner()
+    let _ = held.into_inner()
+    let _ = proofs.into_inner()
+    let _ = told.into_inner()
+}
+
+pub fn daemon_of(app: cn.server.App, link: cn.server.opencode.Link) -> Daemon {
+    Daemon { url: link.e.url.clone(), pid: link.e.pid, version: link.e.version.clone(), generation: app.opencode.generation() }
+}
+
+/// The OpenCode behind `link`.
+pub layer Upstream.Running(app: cn.server.App, link: cn.server.opencode.Link): Upstream needs { cn.server.Machine } {
+    fn alive(daemon: Daemon) -> bool {
+        daemon.pid < 0x7fff_ffff && app.opencode.is_current(link.id) && cn.server.memory.lookup(daemon.pid.to_i64()) != .Dead
+    }
+    fn write_space(daemon: Daemon, space: str, key: str, value: str) -> i64 fails { Stop } {
+        let body = "{\"changes\":[{\"space\":${json_str(space)},\"key\":${json_str(key)},\"value\":${json_str(value)}}]}"
+        let reply = link.e.fetch(cn.server.opencode_wire.json_call(.Post, "/api/experimental/space/write", body).within(30_000), 1_048_576) catch {
+            e => {
+                app.opencode.failed(link, e.why)
+                fail Stop.Fallback("proof_write_failed")
+            }
+        }
+        if reply.status == 404 || reply.status == 405 { fail Stop.Fallback(NO_ROUTE) }
+        if !reply.ok() { fail Stop.Fallback("proof_write_failed") }
+        let spaces = cn.server.opencode_wire.json.elements(reply.body, ["spaces"]) ?? []
+        if spaces.is_empty() { fail Stop.Fallback("proof_write_failed") }
+        let revision = cn.server.opencode_wire.json.u64_at(spaces[0], ["revision"]) ?? fail Stop.Fallback("proof_write_failed")
+        revision.to_i64()
+    }
+}
+
+/// A read stops at `deadline`, or once this OpenCode is no longer the one in use.
+pub layer Cancel.Until(app: cn.server.App, link: u64, deadline: u64): Cancel needs { std.sys.Clock } {
+    fn requested() -> bool { std.sys.Clock.now() >= deadline || !app.opencode.is_current(link) }
+}
+
+enum Turn { Done { outcome: Result<u64, Stop> }, Prove { id: u64 }, Wait { id: u64 } }
+
+/// Which of `files` this OpenCode writes. Those who ask while a proof is under way wait for that one until
+/// `deadline`; the one who started it sees it through, for the next request.
+fn holder(r: History, app: cn.server.App, link: cn.server.opencode.Link, daemon: Daemon, files: Vec<Candidate>, deadline: u64) -> u64
+    needs { cn.server.Machine } fails { Stop } {
+    // Held while the bindings are read: a proof that ends records itself there first.
+    let turn: Turn = r.proofs.with({ mut proofs =>
+        let known: Option<Result<u64, Stop>> = r.bindings.with({ mut b =>
+            if b.lacks_route(daemon) { .Some(.Err(Stop.Fallback(NO_ROUTE))) } else {
+                let at = files.find_index({ f => b.is_proven(daemon, f.path, f.file) })
+                if at is .Some(i) { .Some(.Ok(i)) } else { .None }
+            }
+        })
+        if known is .Some(outcome) { Turn.Done { outcome: outcome.clone() } } else {
+            let under_way = proofs.find_index({ p => p.ended.is_none() && p.daemon == daemon && p.files == files })
+            if under_way is .Some(i) { Turn.Wait { id: proofs[i].id } } else {
+                // The last ones are kept for those still waiting.
+                let over = proofs.find_index({ p => p.ended.is_some() })
+                if proofs.len() >= 8 && over is .Some(i) { let _ = try proofs.remove(i) }
+                let id = std.sync.next_unique_id()
+                proofs.push(Proving { id, daemon: daemon.clone(), files: files.clone(), ended: .None })
+                Turn.Prove { id }
+            }
+        }
+    })
+    match turn {
+        .Done { outcome } => outcome.clone()?
+        .Prove { id } => {
+            let outcome = provide { Upstream.Running(app, link), Cancel.Until(app, link.id, std.sys.Clock.now() + PROOF_NS) } {
+                try prove(daemon, files)
+            }
+            r.proofs.with({ mut proofs =>
+                r.bindings.with({ mut b => match outcome {
+                    .Ok(i) => b.prove(daemon, files[i].path, files[i].file)
+                    .Err(.Fallback { cause }) => if cause == NO_ROUTE { b.set_lacks_route(daemon) }
+                    _ => ()
+                } })
+                for p in mut proofs { if p.id == id { p.ended = .Some(outcome.clone()) } }
+            })
+            outcome?
+        }
+        .Wait { id } => {
+            while std.sys.Clock.now() < deadline {
+                let ended: Option<Result<u64, Stop>> = r.proofs.with({ mut proofs =>
+                    let i = proofs.find_index({ p => p.id == id })
+                    if i is .Some(at) { proofs[at].ended.clone() } else { .Some(.Err(Stop.Fallback("proof_cancelled"))) }
+                })
+                if ended is .Some(outcome) { return outcome.clone()? }
+                std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+            }
+            fail Stop.Fallback("proof_timeout")
+        }
+    }
+}
+
+/// The file the database of this OpenCode should be.
+fn expected(r: History, app: cn.server.App, link: cn.server.opencode.Link, daemon: Daemon, deadline: u64) -> Candidate needs { cn.server.Machine } fails { Stop } {
+    match r.bindings.with({ mut b => b.lookup(daemon) }) {
+        .Some(.Never { cause }) => fail Stop.Fallback(cause)
+        .Some(.File { path, blobs }) =>
+            return Candidate { path: path.clone(), blobs: blobs.clone(), file: file_identity(path) ?? fail Stop.Fallback("candidate_stat_failed") }
+        .None => ()
+    }
+    if daemon.pid == 0 || !is_loopback_url(daemon.url) { fail Stop.Fallback("non_local_or_unattested_endpoint") }
+    if cn.server.opencode.is_wsl(app.opencode.binary()) { fail Stop.Fallback("wsl_daemon") }
+    let channel = channel_of(daemon.version) ?? fail Stop.Fallback("unknown_channel")
+    let env = app.opencode.host.daemon_environment() catch { _ => fail Stop.Fallback("daemon_env_unavailable") }
+    let (usual, named) = candidates(env, env_at(app.launch.env, "OPENCODE_DB", std.os.windows()), channel)?
+    let found = usual.clone()
+    if named is .Some(other) {
+        let at = holder(r, app, link, daemon, [usual.clone(), other.clone()], deadline) catch {
+            // Without the route, neither can be told from the other.
+            Stop.Fallback { cause } if cause == NO_ROUTE => 0
+            _ => ?
+        }
+        if at == 1 { found = other.clone() }
+    }
+    r.bindings.with({ mut b => b.remember(daemon, .File { path: found.path.clone(), blobs: found.blobs.clone() }) })
+    found
+}
+
+/// The database this OpenCode has shown it writes.
+pub fn locate(app: cn.server.App, link: cn.server.opencode.Link, deadline: u64) -> Candidate needs { cn.server.Machine } fails { Stop } {
+    let daemon = daemon_of(app, link)
+    let found = expected(app.sessions.history, app, link, daemon, deadline) catch {
+        cause => {
+            app.sessions.history.give_up(daemon, cause)
+            fail cause
+        }
+    }
+    let _ = holder(app.sessions.history, app, link, daemon, [found.clone()], deadline)?
+    found
+}
+
+/// Whether `locate` has no proof to wait for.
+fn is_located(app: cn.server.App, link: cn.server.opencode.Link) -> bool needs { std.sys.Fs } {
+    let daemon = daemon_of(app, link)
+    app.sessions.history.bindings.with({ mut b =>
+        if b.lacks_route(daemon) { return true }
+        match b.lookup(daemon) {
+            .Some(.File { path, .. }) => b.is_proven(daemon, path, file_identity(path) ?? "")
+            .Some(.Never { .. }) => true
+            .None => false
+        }
+    })
+}
+
+/// Remembers a cause that lasts as long as this OpenCode.
+fn History.give_up(r: History, daemon: Daemon, why: Stop) {
+    if why is .Fallback { cause } && is_lasting(cause) { r.bindings.with({ mut b => b.remember(daemon, .Never { cause: cause.clone() }) }) }
+}
+
+/// What was read contradicts OpenCode: this file is proven again, and its rows are read again.
+fn History.doubt(r: History, source: Source, daemon: Daemon) {
+    r.bindings.with({ mut b => b.distrust(daemon, source.path) })
+    r.held.with({ mut h => h.forget(source.endpoint, source.path) })
+}
+
+/// Writes to the log, once, why `action` has no answer.
+fn History.tell(r: History, app: cn.server.App, action: str, why: Stop) needs { cn.server.Machine } {
+    let .Fallback { cause } = why else { return }
+    let generation = app.opencode.generation()
+    let line = "$action fallback cause=$cause"
+    let new = r.told.with({ mut t =>
+        if t.0 != generation { t.0 = generation; t.1 = [] }
+        let new = !t.1.contains(line)
+        if new { t.1.push(line.clone()) }
+        new
+    })
+    if new { app.log.write(.Info, "history.native", line) }
+}
+
+/// Answers `req` about the conversation of `p` from the database.
+fn read_placed(r: History, app: cn.server.App, p: Placement, req: HistoryRequest, deadline: u64) -> std.bytes.Bytes needs { cn.server.Machine } fails { Stop } {
+    let daemon = daemon_of(app, p.link)
+    let found = locate(app, p.link, deadline)?
+    let doc = parse_doc(p.record) catch { _ => fail Stop.Fallback("missing_session_witness") }
+    let w = Witness.from_json(doc.root()) ?? fail Stop.Fallback("missing_session_witness")
+    if w.id != p.session { fail Stop.Fallback("session_id_mismatch") }
+    let source = Source { endpoint: "${daemon.url} ${daemon.pid} ${daemon.version} ${daemon.generation}", path: found.path.clone(), file: found.file.clone() }
+    let (out, updated) = provide { Upstream.Running(app, p.link), Cancel.Until(app, p.link.id, deadline) } {
+        in_snapshot(daemon, found, req, w, source, r.held) catch {
+            Stop.Fallback { cause } => {
+                let why = Stop.Fallback(cause.clone())
+                r.doubt(source, daemon)
+                r.give_up(daemon, why)
+                // A conversation that moved under the read is a conflict.
+                let _ = p.latest(app, deadline)?
+                fail why
+            }
+            _ => ?
+        }
+    }
+    let newest = p.latest(app, deadline)?
+    if !p.same_revert(newest) { fail Stop.Blocked("conflict") }
+    let after = parse_doc(newest) catch { _ => fail Stop.Fallback("session_after_bound_mismatch") }
+    if !still_newest(updated, after.root()) {
+        r.doubt(source, daemon)
+        fail Stop.Fallback("session_after_bound_mismatch")
+    }
+    out
+}
+
+priv fn in_snapshot(daemon: Daemon, found: Candidate, req: HistoryRequest, w: Witness, source: Source, held: std.sync.Mutex<HeldRows>) -> (std.bytes.Bytes, i64)
+    needs { cn.sqlite.Sqlite, std.sys.Fs, Cancel, Upstream } fails { Stop } {
+    let db = live_snapshot(daemon, found.path, found.file)?
+    defer db.close()
+    answer(db, req, w, source, found.blobs, held) catch {
+        Stop.Blocked { reason } => fail Stop.Blocked(reason)
+        Stop.Cancelled => fail Stop.Cancelled
+        Stop.Fallback { cause } => fail Stop.Fallback(cause)
+        e => fail sql_stop(e)
+    }
+}

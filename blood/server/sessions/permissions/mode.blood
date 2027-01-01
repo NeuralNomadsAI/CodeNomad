@@ -1,0 +1,306 @@
+/// Supervised or Autonomous, for one conversation: adds and removes the block of rules CodeNomad recorded
+/// under `sessionPermissionBlocks` in `state.yaml`. Callers hold the conversation's permission lock.
+namespace cn.server.sessions.permissions
+
+const OWNER: str = "sessionPermissionBlocks"
+
+/// The conversation in the running OpenCode. Each call fails when it is no longer the one that was read: moved,
+/// another project, another parent, or an OpenCode that was replaced.
+pub service Native {
+    fn rules() -> Vec<Rule> fails { cn.server.fs_util.Refusal };
+    /// Sends the rules once. Whether OpenCode answered that it took them.
+    fn replace(rules: Vec<Rule>) -> bool fails { cn.server.fs_util.Refusal };
+    /// The block a new supervised conversation of this folder takes (`block_under`).
+    fn configured() -> Vec<Rule> fails { cn.server.fs_util.Refusal };
+}
+
+@derive(Copy, Eq)
+pub enum Mode { Autonomous, Supervised }
+
+/// A change of the record, made just before the rules are sent.
+struct Saving { key: str, prior: Option<std.json.Value>, next: Option<std.json.Value> }
+
+priv fn unavailable() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "Conversation permissions unavailable") }
+priv fn changed() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, "Permission rules changed") }
+priv fn unverified() -> cn.server.fs_util.Refusal {
+    .{ status: 409, message: "Cannot switch to Autonomous: CodeNomad could not verify which rules to remove. No rules were changed.", code: "PERMISSION_BLOCK_UNVERIFIED" }
+}
+
+priv fn at(v: std.json.Value, key: str) -> std.json.Value { cn.server.settings.at(v, key) }
+
+pub fn rules_in(v: std.json.Value) -> Option<Vec<Rule>> {
+    let text = v.encode()
+    let doc = std.json.Doc.parse(text) ?? return .None
+    rules_of(doc.root())
+}
+
+/// The folder of a conversation; none when its location says anything else.
+pub fn directory_of(session: std.json.Value) -> Option<str> {
+    let location = at(session, "location")
+    let directory = at(location, "directory").as_str() ?? return .None
+    if location.len() != 1 || directory.is_empty() { .None } else { .Some(directory) }
+}
+
+/// The name of a conversation's record, the same for every CodeNomad server of this machine.
+pub fn key_of(session: std.json.Value) -> str fails { cn.server.fs_util.Refusal } {
+    let id = at(session, "id").as_str() ?? fail unavailable()
+    let created = at(at(session, "time"), "created").as_u64() ?? fail unavailable()
+    if !cn.server.opencode_wire.valid_id(id) || created > 9007199254740991 { fail unavailable() }
+    let host = if std.os.windows() { "win32" } else if std.os.macos() { "darwin" } else { "linux" }
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("[\"host:$host\",\"$id\",$created]")))
+}
+
+priv fn saved(s: cn.server.settings.Settings, key: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let records = s.private_state_owner(OWNER) catch { _ => fail unavailable() }
+    cn.server.settings.field(records, key)
+}
+
+priv fn remember(s: cn.server.settings.Settings, w: Saving) needs { std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let kept = s.replace_private_state(OWNER, w.key, w.prior, w.next) catch { _ => fail unavailable() }
+    if !kept { fail changed() }
+}
+
+priv fn has_fork(session: std.json.Value) -> bool { !at(session, "fork").is_null() }
+priv fn is_root(session: std.json.Value) -> bool { has_fork(session) || at(session, "parentID").is_null() }
+priv fn owns_root(session: std.json.Value, prior: std.json.Value) -> bool {
+    is_root(session) && (!has_fork(session) || at(prior, "fork").is_object())
+}
+
+priv fn rules_value(rules: Vec<Rule>) -> std.json.Value { cn.server.settings.json(rules_json(rules)) }
+
+fn record_of(session: std.json.Value, active: Vec<Rule>, pending: Option<Vec<Rule>>, fork: std.json.Value) -> std.json.Value {
+    let (out, target) = (cn.server.settings.obj(), cn.server.settings.obj())
+    cn.server.settings.put(mut target, "id", at(session, "id"))
+    cn.server.settings.put(mut target, "created", at(at(session, "time"), "created"))
+    cn.server.settings.put(mut target, "directory", at(at(session, "location"), "directory"))
+    cn.server.settings.put(mut target, "distro", .Null)
+    cn.server.settings.put(mut out, "active", rules_value(active))
+    cn.server.settings.put(mut out, "pending", if pending is .Some(rules) { rules_value(rules) } else { .Null })
+    cn.server.settings.put(mut out, "target", target)
+    cn.server.settings.put(mut out, "child", cn.server.settings.jbool(!is_root(session)))
+    cn.server.settings.put(mut out, "fork", fork.clone())
+    cn.server.settings.put(mut out, "previous", .Null)
+    cn.server.settings.put(mut out, "revisions", .Null)
+    out
+}
+
+/// The blocks a record names: the one in place, and the one that was replacing it.
+priv fn blocks_of(prior: Option<std.json.Value>) -> Vec<Vec<Rule>> fails { cn.server.fs_util.Refusal } {
+    let .Some(prior) = prior else { return [] }
+    if !prior.is_array() && !prior.is_object() { fail unavailable() }
+    let out: Vec<Vec<Rule>> = []
+    let held: Vec<std.json.Value> = if prior.is_array() { [prior.clone()] } else { [at(prior, "active"), at(prior, "pending")] }
+    for value in held {
+        if value.is_null() { continue }
+        let block = rules_in(value) ?? fail unavailable()
+        if !starts_supervised(block) { fail unavailable() }
+        out.push(block)
+    }
+    out
+}
+
+priv fn part(rules: Vec<Rule>, from: u64, to: u64) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    for i in from..to { out.push(rules[i].clone()) }
+    out
+}
+
+/// `rules` with `block` in place of the `len` rules at `index`.
+priv fn spliced(rules: Vec<Rule>, index: u64, len: u64, block: Vec<Rule>) -> Vec<Rule> {
+    let out = part(rules, 0, index)
+    out.append_cloned(block)
+    out.append_cloned(part(rules, index + len, rules.len()))
+    out
+}
+
+/// Replaces the rules, which must still be `original`.
+priv fn rewrite(s: cn.server.settings.Settings, original: Vec<Rule>, updated: Vec<Rule>, saving: Option<Saving>)
+    needs { Native, std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    if Native.rules()? != original { fail changed() }
+    if saving is .Some(w) { remember(s, w)? }
+    let took = Native.replace(updated) ?? false
+    // A lost answer may still have changed them. They are never sent twice: reading them back is the only proof.
+    if Native.rules()? != updated { fail if took { changed() } else { unavailable() } }
+}
+
+pub fn mode_of(s: cn.server.settings.Settings, session: std.json.Value) -> Mode needs { Native, std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    let blocks = blocks_of(saved(s, key_of(session)?)?)?
+    let rules = Native.rules()?
+    let known = span_of(rules, blocks) != .Absent
+    if known || ((has_fork(session) || !blocks.is_empty()) && may_be_supervised(rules)) { .Supervised } else { .Autonomous }
+}
+
+/// Switches the conversation. What it now is can differ from `asked`: a fork can have copied a block of its own.
+pub fn set_mode(s: cn.server.settings.Settings, session: std.json.Value, asked: Mode) -> Mode
+    needs { Native, std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let key = key_of(session)?
+    let prior = saved(s, key)?
+    let blocks = blocks_of(prior)?
+    let original = Native.rules()?
+    let fork = has_fork(session)
+    let owns = owns_root(session, prior ?? .Null)
+    let span: Span = if owns { span_of(original, blocks) } else { .Absent }
+    let copy = at(at(prior ?? .Null, "fork"), "copy")
+    if asked == .Supervised {
+        if span != .Absent { return .Supervised }
+        let block = Native.configured()?
+        if !fork && !positions(original, block).is_empty() { fail changed() }
+        if !project(mut block, original, std.os.windows(), false) { fail unavailable() }
+        let updated = original.clone()
+        updated.append_cloned(block)
+        if positions(updated, block).len() != 1 { fail changed() }
+        if fork && !owns && !copy.is_array() && span_of(original, blocks) is .At { index, len } { copy = rules_value(part(original, index, index + len)) }
+        let lineage: std.json.Value = .Null
+        if fork {
+            lineage = cn.server.settings.obj()
+            cn.server.settings.put(mut lineage, "copy", if copy.is_array() { copy } else { .Null })
+        }
+        rewrite(s, original, updated, .Some(Saving { key, prior, next: .Some(record_of(session, block, .None, lineage)) }))?
+        return .Supervised
+    }
+    match span {
+        .Unclear => fail unverified()
+        .Absent => {
+            if (fork || !blocks.is_empty()) && may_be_supervised(original) { fail unverified() }
+            if prior.is_some() { remember(s, Saving { key, prior, next: .None })? }
+            .Autonomous
+        }
+        .At { index, len } => {
+            let updated = spliced(original, index, len, [])
+            if !fork && may_be_supervised(updated) { fail unverified() }
+            rewrite(s, original, updated, .None)?
+            if prior.is_some() {
+                let next: Option<std.json.Value> = .None
+                if copy.is_array() { next = .Some(record_of(session, rules_in(copy) ?? fail unavailable(), .None, .Null)) }
+                remember(s, Saving { key, prior, next })?
+            }
+            if fork && may_be_supervised(updated) { .Supervised } else { .Autonomous }
+        }
+    }
+}
+
+/// Before a message is sent, brings the recorded block up to OpenCode's configuration. Rules of unknown origin
+/// still apply as they are, and are never rewritten.
+pub fn refresh(s: cn.server.settings.Settings, session: std.json.Value) needs { Native, std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let initial = rules_in(at(session, "permissions")) ?? fail unavailable()
+    if !may_be_supervised(initial) { return }
+    let key = key_of(session)?
+    let prior = saved(s, key)?
+    let blocks = blocks_of(prior)?
+    if blocks.is_empty() || (!is_root(session) && at(prior ?? .Null, "child").as_bool() != .Some(true)) { return }
+    let add_only = !owns_root(session, prior ?? .Null)
+    let done = try refresh_block(s, session, key, prior, blocks, add_only)
+    if done is .Err(e) {
+        if !add_only || !has_fork(session) { fail e }
+        let _ = Native.rules()?
+    }
+}
+
+priv fn refresh_block(s: cn.server.settings.Settings, session: std.json.Value, key: str, prior: Option<std.json.Value>, blocks: Vec<Vec<Rule>>, add_only: bool)
+    needs { Native, std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let held = prior ?? .Null
+    let fork = at(held, "fork")
+    let original = Native.rules()?
+    let .At { index, len } = span_of(original, blocks) else { return }
+    let known = part(original, index, index + len)
+    let directory = directory_of(session) ?? fail unavailable()
+    let block = Native.configured()?
+    if add_only {
+        // A subagent's own rules only ever get stricter.
+        let more = block.clone()
+        block = known.clone()
+        for r in more { if r.effect == .Deny && !known.contains(r) { block.push(r.clone()) } }
+    } else if !project(mut block, part(original, 0, index), std.os.windows(), false) { fail unavailable() }
+    if known == block {
+        if Native.rules()? != original { fail changed() }
+        if !at(held, "pending").is_null() || at(at(held, "target"), "directory").as_str() != .Some(directory) {
+            remember(s, Saving { key: key.clone(), prior: prior.clone(), next: .Some(record_of(session, known, .None, fork)) })?
+        }
+        return
+    }
+    let updated = spliced(original, index, len, block)
+    if positions(updated, block).len() != 1 || (block.len() > len && positions(original, block).contains(index)) || (block.len() < len && positions(updated, known).contains(index)) { fail changed() }
+    // Both are kept until the rules are read back: this server can end in between.
+    let intent = record_of(session, known, .Some(block.clone()), fork)
+    rewrite(s, original, updated, .Some(Saving { key: key.clone(), prior: prior.clone(), next: .Some(intent.clone()) }))?
+    remember(s, Saving { key: key.clone(), prior: .Some(intent), next: .Some(record_of(session, block, .None, fork)) })?
+}
+
+/// Records the block a new conversation was created with. `recovering` finds it again after a lost answer, and then
+/// never replaces a newer record.
+pub fn confirm_created(s: cn.server.settings.Settings, session: std.json.Value, directory: str, project_id: str, block: Vec<Rule>, recovering: bool)
+    needs { std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    if at(session, "projectID").as_str() != .Some(project_id.clone()) || directory_of(session) != .Some(directory.clone()) || has_fork(session) || !is_root(session) { fail changed() }
+    let key = key_of(session)?
+    let rules = rules_in(at(session, "permissions")) ?? fail unavailable()
+    if !starts_supervised(block) || positions(rules, block).len() != 1 || (!recovering && rules != block) { fail changed() }
+    let prior = saved(s, key)?
+    let next = record_of(session, block, .None, .Null)
+    if prior is .Some(held) && (recovering || cn.server.settings.same(held, next)) { return }
+    remember(s, Saving { key, prior: .None, next: .Some(next) })?
+}
+
+/// Allows the server's Mission tools where the Missions plugin allowed its own: nobody may be there to answer.
+/// Conversations of the user keep their rules, and what the user added after the plugin's still decides.
+pub fn allow_mission_tools(s: cn.server.settings.Settings, actions: Vec<str>) needs { Native, std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let original = Native.rules()?
+    let mark = original.find_index({ r => r == Rule { action: "codenomad_mission_tick", resource: "*", effect: .Allow } }) ?? return
+    let missing: Vec<Rule> = []
+    for action in actions {
+        let allowed = Rule { action: action.clone(), resource: "*", effect: .Allow }
+        if !original.contains(allowed) { missing.push(allowed) }
+    }
+    if missing.is_empty() { return }
+    rewrite(s, original, spliced(original, mark + 1, 0, missing), .None)?
+}
+
+// ---- Conversations copied from a supervised one
+
+/// The records of the conversation `id`, or of those in `directory`, or of all; each under its key.
+pub fn records(s: cn.server.settings.Settings, directory: Option<str>, id: Option<str>) -> Vec<(str, std.json.Value)> needs { std.sys.Fs } {
+    let out: Vec<(str, std.json.Value)> = []
+    let all = s.private_state_owner(OWNER) catch { _ => return out }
+    for key in cn.server.settings.keys_of(all) {
+        let record = at(all, key)
+        let target = at(record, "target")
+        let named = at(target, "id").as_str() ?? ""
+        if id is .Some(id) { if named != id { continue } }
+        if directory is .Some(folder) {
+            let held = at(target, "directory").as_str() ?? continue
+            if cn.server.worktrees.fence_key(held) != cn.server.worktrees.fence_key(folder) { continue }
+        }
+        if !at(target, "distro").is_null() { continue }
+        let session = cn.server.settings.json("{\"id\":${cn.server.sessions.history.json_str(named)},\"time\":{\"created\":${at(target, "created").encode()}}}")
+        if (key_of(session) ?? "") == key { out.push((key.clone(), record)) }
+    }
+    out
+}
+
+pub fn is_recorded(s: cn.server.settings.Settings, session: std.json.Value) -> bool needs { std.sys.Fs } fails { cn.server.fs_util.Refusal } {
+    saved(s, key_of(session)?)?.is_some()
+}
+
+/// Drops the record of a deleted conversation, unless it changed since.
+pub fn forget(s: cn.server.settings.Settings, key: str, record: std.json.Value) needs { std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    remember(s, Saving { key: key.clone(), prior: .Some(record.clone()), next: .None })?
+}
+
+/// Records for `copy` the block it took from `source`, both holding the same `rules`. Whether it has a record.
+pub fn adopt(s: cn.server.settings.Settings, copy: std.json.Value, source: std.json.Value, rules: Vec<Rule>) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { cn.server.fs_util.Refusal } {
+    let key = key_of(copy)?
+    let prior = saved(s, key)?
+    if !blocks_of(prior)?.is_empty() { return true }
+    let .Some(from) = saved(s, key_of(source)?)? else { return false }
+    let blocks = blocks_of(.Some(from.clone()))?
+    // A block about to be replaced proves nothing of what was copied.
+    if blocks.len() != 1 || !at(from, "pending").is_null() || (!is_root(source) && at(from, "child").as_bool() != .Some(true)) { return false }
+    if positions(rules, blocks[0]).len() != 1 { return false }
+    let fork: std.json.Value = .Null
+    if has_fork(copy) && owns_root(source, from) {
+        fork = cn.server.settings.obj()
+        cn.server.settings.put(mut fork, "copy", at(at(from, "fork"), "copy"))
+    }
+    remember(s, Saving { key, prior, next: .Some(record_of(copy, blocks[0], .None, fork)) })?
+    true
+}

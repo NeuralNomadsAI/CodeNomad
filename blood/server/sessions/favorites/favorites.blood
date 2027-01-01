@@ -114,7 +114,7 @@ priv fn change(app: cn.server.App, patch: std.json.Value, refuse: (std.json.Valu
             .Err(e) => fail Denied { status: if e is .Conflict { 409 } else { 503 } }
         }
     }
-    cn.server.publish(app, cn.server.settings.change_event(.State, OWNER, cn.server.settings.obj()).encode())
+    app.feed.emit(cn.server.settings.change_event(.State, OWNER, cn.server.settings.obj()).encode())
     now
 }
 
@@ -175,9 +175,11 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
         }
         if lists {
             let scope = scope_of(path ?? fail Denied { status: 404 })
-            shown(app, read(app)?, scope)
+            let held = read(app)?
+            if ex.field("reconcile") == .Some("1") && cn.server.settings.at(held.records, scope).len() > 0 { app.sessions.add(.Reconcile { tab: id.clone(), scope: scope.clone() }) }
+            shown(app, held, scope)
         } else {
-            update(app, path, ex.params[1].clone(), wanted(mut ex)?)?
+            update(app, id, path, ex.params[1].clone(), wanted(mut ex)?)?
         }
     }
     match answer {
@@ -197,16 +199,74 @@ priv fn wanted(mut ex: cn.server.Ex) -> bool needs { cn.ws.Io } fails { Denied }
     cn.server.settings.at(body, "favorite").as_bool() ?? fail Denied { status: 400 }
 }
 
-priv fn update(app: cn.server.App, path: Option<str>, session: str, favorite: bool) -> str needs { cn.server.Machine } fails { Denied } {
+priv fn update(app: cn.server.App, tab: str, path: Option<str>, session: str, favorite: bool) -> str needs { cn.server.Machine } fails { Denied } {
     if !is_choice(session) { fail Denied { status: 400 } }
     let scope = scope_of(path ?? fail Denied { status: 404 })
     let held = read(app)?
     if favorite {
-        // Its ancestors, and that it belongs to this folder, are read from OpenCode: `App` has no client yet.
-        fail Denied { status: 503 }
+        let writes: Vec<str> = []
+        let done = try add(app, tab, scope, session, mut writes)
+        for id in writes { app.sessions.blanks.leave_write(id) }
+        return shown(app, done?, scope)
     }
     if !cn.server.settings.has(cn.server.settings.at(held.records, scope), session) { return shown(app, held, scope) }
     shown(app, change(app, one(scope, session, .Null), { _ => false })?, scope)
+}
+
+priv fn record_at(app: cn.server.App, link: cn.server.opencode.Link, session: str, deadline: u64, mut writes: Vec<str>) -> str needs { cn.server.Machine } fails { Denied } {
+    if !writes.contains(session) {
+        if !app.sessions.blanks.enter_write(session) { fail Denied { status: 409 } }
+        writes.push(session.clone())
+    }
+    cn.server.sessions.record_of(link, "Session", session, deadline) catch { r => fail Denied { status: r.status } }
+}
+
+/// The folder a record names when the open folder owns it.
+priv fn own_folder(app: cn.server.App, here: cn.server.sessions.Place, link: cn.server.opencode.Link, record: str, deadline: u64) -> Option<str> needs { cn.server.Machine } {
+    let folder = (cn.server.opencode_wire.folder(record) ?? return .None) ?? return .None
+    let proof = here.owns(app, link, folder, deadline) ?? return .None
+    if proof.is_some() { .Some(folder) } else { .None }
+}
+
+/// Keeps `session` with the conversations it descends from, as OpenCode has them. `writes` are then held against
+/// their cleanup, for the caller to let go.
+priv fn add(app: cn.server.App, tab: str, scope: str, session: str, mut writes: Vec<str>) -> Snapshot needs { cn.server.Machine } fails { Denied } {
+    let deadline = std.sys.Clock.now() + 8_000_000_000
+    let here = cn.server.sessions.place(app, tab) catch { _ => fail Denied { status: 404 } }
+    let link = app.opencode.acquire(deadline) catch { _ => fail Denied { status: 503 } }
+    let record = record_at(app, link, session, deadline, mut writes)?
+    let folder = own_folder(app, here, link, record, deadline) ?? fail Denied { status: 403 }
+    let first = cn.server.opencode_wire.json.text_at(record, ["parentID"])
+    let (parents, next): (Vec<str>, Option<str>) = ([], first.clone())
+    while next is .Some(parent) {
+        let id = parent.clone()
+        if !is_choice(id) || id == session || parents.contains(id) || parents.len() == MAX_PARENTS { fail Denied { status: 409 } }
+        next = cn.server.opencode_wire.json.text_at(record_at(app, link, id, deadline, mut writes)?, ["parentID"])
+        parents.push(id)
+    }
+    let latest = record_at(app, link, session, deadline, mut writes)?
+    if !here.is_open(app) || own_folder(app, here, link, latest, deadline) != .Some(folder) || cn.server.opencode_wire.json.text_at(latest, ["parentID"]) != first { fail Denied { status: 409 } }
+    if std.sys.Clock.now() > deadline { fail Denied { status: 503 } }
+    keep(app, scope, session, parents)?
+}
+
+/// Drops the favorites of a folder that OpenCode no longer knows, unless another write came meanwhile.
+pub fn reconcile(app: cn.server.App, tab: str, scope: str) needs { cn.server.Machine } {
+    let held = read(app) catch { _ => return }
+    let here = cn.server.sessions.place(app, tab) ?? return
+    let link = app.opencode.link() ?? return
+    let deadline = std.sys.Clock.now() + 6_000_000_000
+    let (mine, gone) = (cn.server.settings.at(held.records, scope), cn.server.settings.obj())
+    for id in cn.server.settings.keys_of(mine) {
+        if app.stops() || !app.opencode.is_current(link.id) || !here.is_open(app) { return }
+        if std.sys.Clock.now() >= deadline { break }
+        let found = try link.e.record(id, cn.server.opencode_wire.Budget.until(deadline))
+        if found is .Err(why) && why is .Missing { cn.server.settings.put(mut gone, id, .Null) }
+    }
+    if gone.len() == 0 || !app.opencode.is_current(link.id) { return }
+    let patch = cn.server.settings.obj()
+    cn.server.settings.put(mut patch, scope, gone)
+    let _ = try change(app, patch, { now => cn.server.settings.at(now, scope).encode() != mine.encode() })
 }
 
 /// Keeps `session` and its `parents`, read from OpenCode, unless the folder has no room left.

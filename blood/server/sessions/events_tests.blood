@@ -1,0 +1,91 @@
+namespace cn.server.sessions
+
+test "windows hear the cleanups of other servers, and never the space they travel in" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("hear")?
+        let seen = b.serve([], { app, _ =>
+            let link = app.opencode.acquire(std.sys.Clock.now() + 20 * SECOND_NS) ?? return ["no link"]
+            let out: Vec<str> = []
+            for (kind, data) in [
+                ("session.updated", "{\"sessionID\":\"ses_1\"}".clone()), ("experimental.space.updated", "{\"space\":\"another\",\"key\":\"k\"}".clone()),
+                ("experimental.space.updated", change(app.sessions.history.server)), ("experimental.space.updated", change("another")),
+                ("experimental.space.resync", "{\"space\":\"${history.PRUNED_SPACE}\"}"),
+            ] {
+                let event = "{\"type\":\"$kind\",\"data\":$data}"
+                let told = hear(app, link, kind, event)
+                out.push(match told { .None => "nothing", .Some(t) => if t == event { "same" } else { "${t.contains("session-pruning.pruned")} ${t.contains("\"messageID\":\"m1\"")}" } })
+            }
+            out.push("${app.sessions.chores.len()}")
+            // A new stream is followed, and again when OpenCode says it lost some of it.
+            let _ = hear(app, link, "server.connected", "{\"type\":\"server.connected\",\"data\":{\"stream\":\"st_1\"}}")
+            let _ = hear(app, link, "experimental.space.resync", "{\"type\":\"experimental.space.resync\",\"data\":{\"space\":\"${history.PRUNED_SPACE}\"}}")
+            out.push("${app.sessions.chores.len()}")
+            out
+        })
+        std.test.assert_eq_str("heard", std.text.join(seen, ", "), "same, same, nothing, true true, nothing, 0, 2")
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+/// The news of a cleanup by `server`.
+priv fn change(server: str) -> str {
+    let value = history.pruned_value(server, "/repo", "{\"sessionID\":\"ses_1\",\"messageID\":\"m1\",\"revision\":\"r\"}")
+    "{\"space\":\"${history.PRUNED_SPACE}\",\"key\":\"${history.PRUNED_KEY}\",\"value\":${history.json_str(value)}}"
+}
+
+priv fn files_in(folder: str) -> u64 needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) catch { _ => return 0 }
+    entries.len()
+}
+
+test "requests made while nobody listened are found again, in the folders of the tab only" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("recover")?
+        let here = history.json_str(b.repo)
+        let config = "[{\"type\":\"directory\",\"path\":${history.json_str(under(b.dir, "config"))}}]"
+        let waiting = "{\"location\":{\"directory\":$here},\"data\":[{\"id\":\"per_1\",\"sessionID\":\"ses_1\",\"action\":\"edit\",\"resources\":[\"a\"]},{\"id\":\"per_2\",\"sessionID\":\"ses_gone\",\"action\":\"edit\",\"resources\":[]}]}"
+        for (loaded, expected) in [(here.clone(), "true ses_1:1 ses_gone:0 1"), (history.json_str(b.dir), "true ses_1:0 ses_gone:0 0")] {
+            let seen = b.serve([
+                ("/api/session/ses_1", b.record("")), ("/api/session/ses_gone", cn.server.opencode_wire.Told { status: 404, body: cn.server.opencode_wire.not_found("ses_gone") }),
+                ("/api/config", say(config)), ("/api/debug/location", say("[{\"directory\":$loaded}]")), ("/api/permission/request", say(waiting)),
+            ], { app, fake =>
+                let link = app.opencode.acquire(std.sys.Clock.now() + 20 * SECOND_NS) ?? return ["no link"]
+                let whole = recover_tab(app, link, "w1") catch { r => return ["${r.status} ${r.message}"] }
+                let out: Vec<str> = ["$whole"]
+                for id in ["ses_1", "ses_gone"] {
+                    let folder = receipts.folder_of(app.launch.data, receipts.scope_of(under(b.dir, "config"), "pw"), id)
+                    out.push("$id:${files_in(folder)}")
+                }
+                out.push("${asked(fake, "/api/permission/request")}")
+                out
+            })
+            std.test.assert_eq_str("recovered", std.text.join(seen, " "), expected)
+            let _ = try std.sys.Fs.remove_tree(under(b.dir, "data"))
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a favorite is kept with its ancestors, and an agent searches from its own folder" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("favorite")?
+        b.sql("ALTER TABLE session_v2 ADD COLUMN title TEXT", [])?
+        let child = say("{\"data\":{\"id\":\"ses_2\",\"parentID\":\"ses_1\",\"projectID\":\"prj_1\",\"location\":{\"directory\":${history.json_str(b.repo)}},\"time\":{\"created\":1,\"updated\":1}}}")
+        let seen = b.serve([("/api/session/ses_1", b.record("")), ("/api/session/ses_2", child)], { app, _ =>
+            trust(app, b)
+            let kept = cn.server.call(app, "PUT", "/api/workspaces/w1/session-favorites/ses_2", [("content-type", "application/json")], "{\"favorite\":true}")
+            let out: Vec<str> = ["${kept.status} ${favorites.is_protected(app, "ses_2")} ${favorites.is_protected(app, "ses_1")} ${favorites.is_protected(app, "ses_3")}"]
+            let link = app.opencode.link() ?? return ["no link"]
+            let ask = std.json.Doc.parse("{\"query\":\"native\"}") ?? return ["no query"]
+            for (session, folder) in [("ses_1", b.repo.clone()), ("ses_1", b.dir.clone()), ("ses_9", b.repo.clone())] {
+                out.push(match search.call(app, session, folder, ask.root()) { .Ok(text) => "${text.contains("native reply")}", .Err(why) => why.clone() })
+            }
+            out.push("${app.opencode.is_current(link.id)}")
+            out
+        })
+        std.test.assert_eq_str("kept", seen[0], "200 true true false")
+        std.test.assert_eq_str("found", seen[1], "true")
+        assert seen[2] != "true" && seen[3] == "Session search could not read the calling conversation" && seen[4] == "true"
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

@@ -55,6 +55,14 @@ pub fn Feed.emit(f: Feed, move text: str) {
     f.settle()
 }
 
+/// Routes an event made here as if OpenCode had sent it.
+pub fn Feed.relay(f: Feed, text: str) needs { std.sys.Clock } {
+    let event = cn.server.events.bridge.Event.read(text.clone()) ?? return
+    let now = std.sys.Clock.now()
+    let _ = f.both.with({ mut b => b.router.receive(mut b.hub, event.clone(), now) })
+    f.settle()
+}
+
 /// Publishes what the workspaces area just changed, in order, and follows the open ones.
 pub fn Feed.workspaces(f: Feed, app: cn.server.App) {
     let any = f.both.with({ mut b =>
@@ -189,6 +197,8 @@ priv fn Feed.hear(f: Feed, app: cn.server.App, link: cn.server.opencode.Link, pa
         greeted = true
         f.report("connected", .None)
     }
+    let .Some(ours) = cn.server.sessions.hear(app, link, kind, text) else { return .None }
+    text = ours
     if kind == "server.connected" {
         let source = "${link.e.url}\0${link.e.password}\0${link.e.pid}\0${link.e.version}"
         if known.source != source {
@@ -235,8 +245,8 @@ priv fn Feed.read(f: Feed, app: cn.server.App) needs { cn.server.Machine } {
                 f.both.with({ mut b => b.router.owned(mut b.hub, read, found, now) })
                 f.settle()
             }
-            // Favourites, cleanup and permission receipts are not ported yet: gaps/opencode.md.
-            .Deleted { .. } | .Receipt { .. } => ()
+            .Deleted { event } => cn.server.sessions.deleted(app, event)
+            .Receipt { workspace, directory, event } => app.sessions.add(.Receipt { tab: workspace, directory, event })
         }
     }
 }

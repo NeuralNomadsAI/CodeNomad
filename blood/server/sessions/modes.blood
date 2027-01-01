@@ -1,0 +1,160 @@
+/// `GET` and `PUT .../permission-mode`: whether OpenCode asks before edits and commands in a conversation. A subagent
+/// follows the conversation it comes from.
+namespace cn.server.sessions
+
+const PATCH_MS: u64 = 10_000
+
+/// One change at a time for each conversation.
+pub struct Turns { held: std.sync.Mutex<Vec<str>> }
+
+pub fn Turns.new() -> Turns { Turns { held: std.sync.Mutex.new([]) } }
+pub fn Turns.close(move t: Turns) { let _ = t.held.into_inner() }
+pub fn Turns.take(t: Turns, key: str, deadline: u64) -> bool needs { std.sys.Clock } {
+    loop {
+        let free = t.held.with({ mut held =>
+            let free = !held.contains(key)
+            if free { held.push(key.clone()) }
+            free
+        })
+        if free { return true }
+        if std.sys.Clock.now() >= deadline { return false }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+pub fn Turns.give(t: Turns, key: str) { t.held.with({ mut held => held.retain({ k => k != key }) }) }
+
+priv fn modes_unavailable() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "Conversation permissions unavailable") }
+priv fn rules_moved() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, "Permission rules changed") }
+priv fn no_family() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, "Conversation family unavailable") }
+priv fn not_here() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, "Conversation does not belong to workspace") }
+
+/// A conversation from itself to the one whose rules decide, and the folders that must stay what they were proven to be.
+struct Lineage { place: Place, link: cn.server.opencode.Link, deadline: u64, chain: Vec<std.json.Value>, folders: Vec<(str, str)> }
+
+priv fn is_ordinary(id: str) -> bool {
+    id.starts_with("ses") && id.len() > 3 && cn.server.opencode_wire.valid_id(id) && !id.starts_with("ses_cn_schedule_")
+}
+
+priv fn known_record(link: cn.server.opencode.Link, id: str, deadline: u64) -> std.json.Value needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let text = link.e.record(id, cn.server.opencode_wire.Budget.until(deadline)) catch {
+        cn.server.opencode_wire.Lookup.Missing => fail cn.server.fs_util.refusal(404, "Session not found")
+        cn.server.opencode_wire.Lookup.Refused { refusal } => fail refusal
+        cn.server.opencode_wire.Lookup.Unattempted => fail modes_unavailable()
+    }
+    cn.server.settings.json(text)
+}
+
+fn lineage(app: cn.server.App, tab: str, session: str) -> Lineage needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let here = place(app, tab)?
+    let l = Lineage { place: here, link: app.opencode.link() ?? fail modes_unavailable(), deadline: std.sys.Clock.now() + 20_000_000_000, chain: [], folders: [] }
+    let id = session.clone()
+    let project = ""
+    loop {
+        if !is_ordinary(id) || l.chain.len() >= 64 || l.chain.any({ s => at(s, "id").as_str() == .Some(id.clone()) }) { fail no_family() }
+        let s = known_record(l.link, id, l.deadline) catch {
+            r => {
+                if r.status == 404 && id != session { fail no_family() }
+                fail r
+            }
+        }
+        let directory = permissions.directory_of(s) ?? fail not_here()
+        let owner = at(s, "projectID").as_str() ?? ""
+        if owner.is_empty() || (!project.is_empty() && owner != project) || !at(at(s, "metadata"), "codenomad.schedule-carrier").is_null() { fail not_here() }
+        project = owner
+        let owned = l.place.owner(app, l.link, directory, l.deadline) ?? fail not_here()
+        let found = owned ?? fail not_here()
+        for path in [found.directory.clone(), found.checkout.clone()] { l.folders.push((path.clone(), cn.server.fs_util.host_identity(path) ?? fail not_here())) }
+        let is_root = at(s, "parentID").is_null() || !at(s, "fork").is_null()
+        let parent = at(s, "parentID").as_str()
+        l.chain.push(s)
+        if is_root { return l }
+        id = parent ?? fail no_family()
+    }
+}
+
+priv fn at(v: std.json.Value, key: str) -> std.json.Value { cn.server.settings.at(v, key) }
+
+/// Still the same OpenCode, tab and folders.
+fn Lineage.stands(l: Lineage, app: cn.server.App) -> bool needs { cn.server.Machine } {
+    app.opencode.is_current(l.link.id) && l.place.is_open(app)
+        && l.folders.all({ f => (cn.server.fs_util.host_identity(f.0) ?? "") == f.1 })
+}
+
+priv fn is_same_conversation(was: std.json.Value, now: std.json.Value) -> bool {
+    ["id", "projectID", "location", "parentID", "fork"].all({ k => cn.server.settings.same(at(was, k), at(now, k)) })
+        && cn.server.settings.same(at(at(was, "time"), "created"), at(at(now, "time"), "created"))
+}
+
+/// The conversation that decides in `l`, in the running OpenCode.
+layer Deciding(app: cn.server.App, l: Lineage): permissions.Native needs { cn.server.Machine } {
+    fn rules() -> Vec<permissions.Rule> fails { cn.server.fs_util.Refusal } {
+        let root = l.chain[l.chain.len() - 1]
+        if !l.stands(app) { fail rules_moved() }
+        // Once the rules were sent, they are read back even past the deadline.
+        let deadline = std.num.max(l.deadline, std.sys.Clock.now() + PATCH_MS * 1_000_000)
+        let now = known_record(l.link, at(root, "id").as_str() ?? "", deadline)?
+        if !l.stands(app) || !is_same_conversation(root, now) || !at(at(now, "metadata"), "codenomad.schedule-carrier").is_null() { fail rules_moved() }
+        permissions.rules_in(at(now, "permissions")) ?? fail modes_unavailable()
+    }
+    fn replace(rules: Vec<permissions.Rule>) -> bool fails { cn.server.fs_util.Refusal } {
+        if std.sys.Clock.now() >= l.deadline { fail modes_unavailable() }
+        if !l.stands(app) { fail rules_moved() }
+        let id = at(l.chain[l.chain.len() - 1], "id").as_str() ?? fail modes_unavailable()
+        let call = cn.server.opencode_wire.json_call(.Patch, "/api/session/$id", "{\"permissions\":${permissions.rules_json(rules)}}").within(PATCH_MS)
+        let reply = l.link.e.fetch(call, MAX_REFUSAL) ?? return false
+        reply.status == 204
+    }
+    fn configured() -> Vec<permissions.Rule> fails { cn.server.fs_util.Refusal } {
+        configured_rules(app, l.link, permissions.directory_of(l.chain[l.chain.len() - 1]) ?? "", l.deadline)?
+    }
+}
+
+/// The block a new supervised conversation takes in `directory`, under OpenCode's configuration there.
+pub fn configured_rules(app: cn.server.App, link: cn.server.opencode.Link, directory: str, deadline: u64) -> Vec<permissions.Rule> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let path = "/api/config"
+    cn.server.sessions.push_query(mut path, "location[directory]", directory)
+    let reply = cn.server.opencode_wire.Budget.until(deadline).get(link.e, path, 16_777_216) ?? fail modes_unavailable()
+    if !reply.ok() || !app.opencode.is_current(link.id) { fail modes_unavailable() }
+    let doc = std.json.Doc.parse_bytes(reply.body) ?? fail modes_unavailable()
+    permissions.block_under(doc.root(), std.os.windows()) ?? fail modes_unavailable()
+}
+
+priv fn asked_mode(mut ex: cn.server.Ex) -> Option<permissions.Mode> needs { cn.server.Machine } {
+    let body = ex.body(1024) ?? return .None
+    let doc = std.json.Doc.parse_bytes(body.view_of()) ?? return .None
+    if doc.root().len() != 1 { return .None }
+    match history.str_at(doc.root(), "mode") ?? "" { "autonomous" => .Some(.Autonomous), "supervised" => .Some(.Supervised), _ => .None }
+}
+
+pub fn mode_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let path = "/api/workspaces/:id/sessions/:session/permission-mode"
+    let writes = ex.on(.Put, path)
+    if !writes && !ex.on(.Get, path) { return false }
+    ex.set("cache-control", "no-store")
+    let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
+    let invalid = cn.server.fs_util.refusal(400, "Invalid conversation permission mode request")
+    if !is_ordinary(session) { fail invalid }
+    let asked: Option<permissions.Mode> = if writes { .Some(asked_mode(mut ex) ?? fail invalid) } else { .None }
+    let l = lineage(app, tab, session)?
+    let root = l.chain[l.chain.len() - 1].clone()
+    let id = at(root, "id").as_str() ?? fail modes_unavailable()
+    if writes {
+        for s in l.chain {
+            let now = known_record(l.link, at(s, "id").as_str() ?? "", l.deadline)?
+            if !is_same_conversation(s, now) { fail no_family() }
+            if cn.server.opencode_wire.is_carrier(at(s, "id").as_str() ?? "", now.encode()) { fail cn.server.opencode_wire.carrier_denied() }
+        }
+    }
+    if !app.sessions.turns.take(id, l.deadline) { fail modes_unavailable() }
+    defer app.sessions.turns.give(id)
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    let mode = provide { Deciding(app, l) } {
+        match asked {
+            .Some(mode) => permissions.set_mode(app.settings, root, mode)?
+            .None => permissions.mode_of(app.settings, root)?
+        }
+    }
+    let name = match mode { .Autonomous => "autonomous", .Supervised => "supervised" }
+    ex.json(200, if id == session { "{\"mode\":\"$name\"}" } else { "{\"mode\":\"$name\",\"rootSessionID\":${history.json_str(id)}}" })
+    true
+}

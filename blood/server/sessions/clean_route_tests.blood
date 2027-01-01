@@ -1,0 +1,149 @@
+namespace cn.server.sessions
+
+const ALL_PARTS: str = "{\"time\":{\"created\":1,\"completed\":2},\"content\":[{\"type\":\"tool\",\"id\":\"c\",\"name\":\"bash\",\"state\":{\"status\":\"completed\",\"input\":{},\"content\":[]}},{\"type\":\"text\",\"text\":\"kept\"},{\"type\":\"reasoning\",\"text\":\"thought\"}]}"
+
+/// What a cleanup requires of the database, with two answers to clean in `ses_1`.
+priv fn cleanable(name: str) -> Bench needs { cn.server.Machine, std.sys.Env } fails { std.sys.IoError, cn.sqlite.Error } {
+    let b = bench(name)?
+    let db = cn.sqlite.Db.open(b.db, .Write)?
+    defer db.close()
+    db.exec("PRAGMA journal_mode=WAL")?
+    db.exec("ALTER TABLE session_v2 ADD COLUMN fork_session_id TEXT; ALTER TABLE session_v2 ADD COLUMN time_suspended INTEGER; ALTER TABLE session_v2 ADD COLUMN time_compacting INTEGER;
+        CREATE TABLE event_sequence(aggregate_id TEXT PRIMARY KEY, owner_id TEXT); CREATE TABLE event(aggregate_id TEXT);
+        CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER); INSERT INTO event_sequence VALUES('ses_1',NULL);")?
+    for (id, seq) in [("a1", 11i64), ("a2", 12)] { history.insert_message(db, "ses_1", id, "assistant", seq, 1, ALL_PARTS)? }
+    b
+}
+
+/// The stored content of every answer.
+priv fn stored_answers(b: Bench) -> str needs { cn.sqlite.Sqlite } fails { cn.sqlite.Error } {
+    let db = cn.sqlite.Db.open(b.db, .Read)?
+    defer db.close()
+    db.one("SELECT group_concat(data) FROM session_message", []) { r => r.text(0)? }?
+}
+
+/// `OpenCode` stores the value of a proof within its answer.
+priv fn proof_answer() -> cn.server.opencode_wire.Told { cn.server.opencode_wire.Told { body: "{\"spaces\":[{\"space\":\"s\",\"revision\":1}]}", hold_ms: 600 } }
+
+priv fn target(more: str) -> str { "{\"sessionID\":\"ses_1\",\"messageID\":\"a1\"$more}" }
+
+test "a cleanup removes the parts chosen in the preview, and only those" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = cleanable("cleanup")?
+        let seen = b.serve([("/api/session/ses_1", b.record("")), ("/api/experimental/space/write", proof_answer())], { app, fake =>
+            trust(app, b)
+            let out: Vec<str> = [post(app, "session-pruning/preview", [], target(""))]
+            let revision = cn.server.opencode_wire.json.str_or(out[0][4..], ["revision"], "")
+            out.push(post(app, "session-pruning/prune", [], target(",\"indexes\":[2],\"revision\":\"${std.text.repeat("0", 64)}\"")))
+            let earlier = asked(fake, "/space/write")
+            scope {
+                let stored = fork { store_proof(fake, b.db, earlier) }
+                out.push(post(app, "session-pruning/prune", [], target(",\"indexes\":[2],\"revision\":\"$revision\"")))
+                stored.join_ok()
+            }
+            out.push("${app.sessions.chores.len()}")
+            out
+        })
+        assert seen[0].starts_with("200 {\"status\":\"preview\",\"revision\":\"") && seen[0].contains("{\"index\":0,\"type\":\"tool\"") && seen[0].contains("{\"index\":2,\"type\":\"reasoning\"")
+        // The first proof asked for finds nobody to store it, so this one is not even looked at.
+        assert seen[1].starts_with("200 {\"status\":\"blocked\"")
+        let done = seen[2].starts_with("200 {\"status\":\"pruned\",\"messageID\":\"a1\"") && seen[2].ends_with("\"removedCount\":1}")
+        if !done { std.test.assert_eq_str("pruned", seen[2], "200 pruned") }
+        // The other servers are told once.
+        assert seen[3] == "1"
+        let kept = stored_answers(b)?
+        assert kept.split("thought").len() == 2 && kept.split("kept").len() == 3 && kept.split("bash").len() == 3
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a cleanup that is misread, elsewhere or in a folder being deleted leaves the history as it is" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = cleanable("refused")?
+        let before = stored_answers(b)?
+        let revision = std.text.repeat("0", 64)
+        let prune = target(",\"indexes\":[2],\"revision\":\"$revision\"")
+        let batch = "{\"sessionID\":\"ses_1\",\"candidates\":[{\"messageID\":\"a1\",\"revision\":\"$revision\",\"toolCount\":1,\"reasoningCount\":1}]}"
+        let i: u64 = 0
+        for (session, path, body, expected) in [
+            (b.record(""), "session-pruning/prune", target(""), "400 {\"error\":\"Invalid pruning request\"}"), (b.record(""), "session-history/prune", prune.clone(), "400 {\"error\":\"Invalid pruning batch\"}"),
+            (say("{\"id\":\"ses_1\",\"projectID\":\"prj_2\",\"location\":{\"directory\":${history.json_str(b.repo)}},\"time\":{\"created\":100,\"updated\":200}}"), "session-pruning/prune", prune.clone(), "200 {\"status\":\"blocked\",\"reason\":\"not_deletable\"}"),
+            (b.record(",\"metadata\":{\"codenomad.schedule-carrier\":true}"), "session-pruning/prune", prune.clone(), "200 {\"status\":\"blocked\",\"reason\":\"unavailable\"}"),
+            (cn.server.opencode_wire.Told { status: 404, body: cn.server.opencode_wire.not_found("ses_1") }, "session-history/prune", batch.clone(), "200 {\"results\":[{\"messageID\":\"a1\",\"result\":{\"status\":\"blocked\",\"reason\":\"unavailable\"}}]}"),
+            (b.record(""), "session-pruning/prune", prune.clone(), "409 {\"error\":\"Worktree deletion is in progress\"}"),
+        ] {
+            let seen = b.serve([("/api/session/ses_1", session.clone())], { app, _ =>
+                trust(app, b)
+                if i < 5 { return [post(app, path, [], body)] }
+                let held = app.open.state.with({ mut tabs => tabs.fence.block([cn.server.worktrees.worktree_identity(b.repo)]) })
+                let out: Vec<str> = [post(app, path, [], body)]
+                app.open.state.with({ mut tabs => tabs.fence.unblock(move held) })
+                out
+            })
+            std.test.assert_eq_str("refused $i", seen[0], expected)
+            i += 1
+        }
+        assert stored_answers(b)? == before
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a fork learns the message that follows, and an attached file is sent as bytes" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("files")?
+        let hello = std.enc.base64_str("hello", .Standard)
+        let sha = history.sha_hex("hello")
+        b.add("ses_1", "m3", "user", 3, 103, "{\"text\":\"with a file\",\"files\":[{\"data\":\"$hello\",\"mime\":\"text/plain\",\"name\":\"a.txt\"}]}")?
+        let seen = b.serve([("/api/session/ses_1", b.record(""))], { app, _ =>
+            trust(app, b)
+            app.sessions.forks.begin("w1", "ses_1")
+            let out: Vec<str> = [post(app, "session-history/fork", [], "{\"sessionID\":\"ses_1\"}"), post(app, "session-history/fork", [], "{\"sessionID\":\"ses_1\",\"messageID\":\"m1\"}")]
+            app.sessions.forks.end("w1", "ses_1")
+            out.push(post(app, "session-history/fork", [], "{\"sessionID\":\"ses_1\"}"))
+            out.push(post(app, "session-history/fork", [], "{\"sessionID\":\"ses_1\",\"messageID\":\"gone\"}"))
+            out.push(post(app, "session-history/fork", [], "{}"))
+            for (message, index, digest) in [("m3", "0", sha.clone()), ("m3", "1", sha.clone()), ("m1", "0", sha.clone()), ("m3", "0", std.text.repeat("0", 64)), ("m3", "01", sha.clone()), ("m3", "0", "x")] {
+                out.push(get(app, "session-attachment/ses_1/$message/$index/$digest"))
+            }
+            out
+        })
+        for (i, start) in [
+            (0u64, "200 {\"forking\":true}"), (1, "200 {\"status\":\"found\",\"next\":\"m2\",\"time\":"), (2, "200 {\"forking\":false}"), (3, "200 {\"status\":\"missing\",\"time\":"),
+            (4, "400 {\"error\":\"Invalid history navigation request\"}"), (5, "200 hello"), (6, "404 {\"error\":\"Attachment not found\"}"), (7, "404 {\"error\":\"Attachment not found\"}"),
+            (8, "404 {\"error\":\"Attachment not found\"}"), (9, "400 {\"error\":\"Invalid attachment reference\"}"), (10, "400 {\"error\":\"Invalid attachment reference\"}"),
+        ] { std.test.assert_eq_str("file $i", seen[i][..std.num.min(start.len(), seen[i].len())].clone(), start) }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "only copies and removals of a whole conversation are long" {
+    for (method, route, long) in [
+        ("POST", "/api/session/ses_1/fork", true), ("DELETE", "/api/session/ses_1", true), ("GET", "/api/session/ses_1/fork", false), ("POST", "/api/session/ses_1", false),
+        ("DELETE", "/api/session/ses_1/message/m", false), ("POST", "/api/session//fork", false), ("DELETE", "/api/session/", false), ("POST", "/api/session/ses_1/fork/x", false),
+    ] { assert is_long_write(method, route) == long }
+}
+
+test "a search finds the words of the folder's conversations, and a cursor belongs to its search" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("search")?
+        // A conversation of another folder that OpenCode keeps in the same project.
+        b.sql("INSERT INTO session_v2 VALUES('ses_2','prj_1',NULL,?,NULL,100,200)", [.Text(slashed(b.dir))])?
+        b.add("ses_2", "x1", "user", 1, 101, "{\"time\":{\"created\":101},\"text\":\"hello elsewhere\"}")?
+        b.sql("ALTER TABLE session_v2 ADD COLUMN title TEXT", [])?
+        let seen = b.serve([("/api/session/ses_1", b.record(""))], { app, _ =>
+            trust(app, b)
+            [
+                post(app, "session-history/query", [], "{\"query\":\"hello\"}"), post(app, "session-history/query", [], "{\"query\":\"hello\",\"sessionID\":\"ses_1\"}"),
+                post(app, "session-history/query", [], "{\"query\":\"hello\",\"cursor\":\"eyJpbmRleCI6MH0\"}"), post(app, "session-history/query", [], "{\"purpose\":\"prune\"}"),
+                post(app, "session-history/ranked", [], "{\"version\":1,\"query\":\"native\"}"), post(app, "session-history/ranked", [], "{\"version\":1,\"query\":\"native\",\"cursor\":\"abc\"}"),
+                post(app, "session-history/ranked", [], "{\"version\":2,\"query\":\"native\"}"),
+            ]
+        })
+        for (i, marks) in [
+            (0u64, ["200 {", "\"status\":\"page\"", "hello native"]), (1, ["200 {", "\"candidates\":[", "hello native"]), (2, ["400 {", "Invalid history cursor", ""]), (3, ["400 {", "Invalid history query", ""]),
+            (4, ["200 {", "\"status\":\"ranked\"", "native reply"]), (5, ["400 {", "Invalid ranked history cursor", ""]), (6, ["400 {", "Invalid ranked history query", ""]),
+        ] { for mark in marks { if !seen[i].contains(mark) { std.test.assert_eq_str("search $i", seen[i], mark) } } }
+        for answer in seen { assert !answer.contains("elsewhere") }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

@@ -1,0 +1,204 @@
+/// What OpenCode's event stream says of conversations, and the work it asks for away from the stream.
+namespace cn.server.sessions
+
+const SECOND_NS: u64 = 1_000_000_000
+
+/// Work done in order, away from the stream.
+pub enum Chore {
+    /// Has OpenCode send `stream` what other servers clean from now on.
+    Follow { link: cn.server.opencode.Link, stream: str }
+    /// Tells the other servers of a cleanup made here.
+    Tell { link: cn.server.opencode.Link, value: str }
+    /// A permission event that `tab` was shown.
+    Receipt { tab: str, directory: Option<str>, event: str }
+    /// Keeps the Design agent's images of `folder` out of Git.
+    KeepOut { folder: str }
+    /// Drops the favorites of `tab` that OpenCode no longer knows.
+    Reconcile { tab: str, scope: str }
+}
+
+/// Takes an event before it is relayed: none when it is not for the windows, else the event to relay.
+pub fn hear(app: cn.server.App, link: cn.server.opencode.Link, kind: str, text: str) -> Option<str> needs { cn.server.Machine } {
+    app.sessions.echoes.add(kind, text)
+    if kind == "server.connected" {
+        if cn.server.opencode_wire.json.text_at(text, ["data", "stream"]) is .Some(stream) {
+            app.sessions.stream.with({ mut s => s = stream.clone() })
+            app.sessions.add(.Follow { link: link.clone(), stream: stream.clone() })
+        }
+        return .Some(text.clone())
+    }
+    if !kind.starts_with("experimental.space.") || cn.server.opencode_wire.json.str_or(text, ["data", "space"], "") != history.PRUNED_SPACE { return .Some(text.clone()) }
+    if kind == "experimental.space.resync" {
+        let stream = app.sessions.stream.with({ mut s => s.clone() })
+        if !stream.is_empty() { app.sessions.add(.Follow { link: link.clone(), stream }) }
+    }
+    let doc = std.json.Doc.parse(text) ?? return .None
+    let (directory, data) = history.heard(doc.root(), app.sessions.history.server) ?? return .None
+    .Some(history.pruned_now(directory, data))
+}
+
+/// OpenCode deleted a conversation.
+pub fn deleted(app: cn.server.App, event: str) needs { cn.server.Machine } {
+    let id = cn.server.opencode_wire.json.text_at(event, ["data", "sessionID"]) ?? return
+    if !is_session_id(id) { return }
+    app.sessions.blanks.saw_gone(id)
+    favorites.deleted(app, id)
+}
+
+pub fn State.add(s: State, move chore: Chore) { let _ = s.chores.send(move chore) }
+
+/// Does the chores and recovers receipts, until the server stops.
+pub fn run(app: cn.server.App) needs { cn.server.Machine } {
+    scope {
+        let recovering = fork { recover_receipts(app) }
+        let echoing = fork { echo_rules(app) }
+        while !app.stops() {
+            match app.sessions.chores.recv_timeout(SECOND_NS) {
+                .Ok(.Follow { link, stream }) => follow(link, stream)
+                .Ok(.Tell { link, value }) => {
+                    let _ = space(link, "write", "{\"changes\":[{\"space\":${history.json_str(history.PRUNED_SPACE)},\"key\":${history.json_str(history.PRUNED_KEY)},\"value\":${history.json_str(value)}}]}")
+                }
+                .Ok(.Receipt { tab, directory, event }) => observe_receipt(app, tab, directory, event) catch {
+                    _ => std.sys.Stdio.eprintln("Permission receipt persistence unavailable")
+                }
+                .Ok(.KeepOut { folder }) => { let _ = keep_out_of_git(app, folder) }
+                .Ok(.Reconcile { tab, scope: folder }) => favorites.reconcile(app, tab, folder)
+                .Err(_) => ()
+            }
+        }
+        recovering.join_ok()
+        echoing.join_ok()
+    }
+}
+
+// ---- Cleanups of other servers
+
+priv fn follow(link: cn.server.opencode.Link, stream: str) needs { cn.server.Machine } {
+    let named = history.json_str(history.PRUNED_SPACE)
+    let synced = space(link, "sync", "{\"spaces\":[{\"space\":$named}]}") ?? return
+    let pages = cn.server.opencode_wire.json.elements(synced, ["pages"]) ?? return
+    if pages.is_empty() { return }
+    let cursor = cn.server.opencode_wire.json.text_at(pages[0], ["cursor"]) ?? return
+    let _ = space(link, "subscribe", "{\"stream\":${history.json_str(stream)},\"spaces\":[{\"space\":$named,\"cursor\":${history.json_str(cursor)}}]}")
+}
+
+/// One request about OpenCode's spaces; its answer once accepted.
+priv fn space(link: cn.server.opencode.Link, action: str, body: str) -> Option<str> needs { cn.server.Machine } {
+    let reply = link.e.fetch(cn.server.opencode_wire.json_call(.Post, "/api/experimental/space/$action", body).within(10_000), 1_048_576) ?? return .None
+    if reply.ok() { .Some(reply.text()) } else { .None }
+}
+
+// ---- Permission receipts
+
+priv fn no_scope() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "Receipt scope unavailable") }
+
+/// Where the receipts of this OpenCode's conversations are.
+pub fn receipt_scope(link: cn.server.opencode.Link) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let config = link.e.config_folder() catch { _ => fail no_scope() }
+    if !cn.server.fs_util.workspace_absolute(config) || config.contains("\0") { fail no_scope() }
+    receipts.scope_of(config, link.e.password)
+}
+
+/// Keeps what OpenCode asked or answered, and has the windows that show it list it again.
+fn observe_receipt(app: cn.server.App, tab: str, directory: Option<str>, event: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let doc = std.json.Doc.parse(event) ?? return
+    let data = doc.root().get("data") ?? return
+    let session = history.str_at(data, "sessionID") ?? return
+    let link = app.opencode.link() ?? fail no_scope()
+    let folder = receipts.folder_of(app.launch.data, receipt_scope(link)?, session)
+    if !app.opencode.is_current(link.id) { fail no_scope() }
+    match history.str_at(doc.root(), "type") ?? "" {
+        "session.deleted" => app.sessions.receipts.forget(folder)?
+        "permission.asked" => {
+            let asked = receipts.asked_of(data) ?? return
+            tell(app, link, session, app.sessions.receipts.ask(folder, asked, [tab.clone()])?, directory)
+        }
+        "permission.replied" => {
+            let (request, reply) = (history.str_at(data, "requestID") ?? "", history.str_at(data, "reply") ?? "")
+            if request.is_empty() || history.utf16_len(request) > 512 || (reply != "once" && reply != "always" && reply != "reject") { return }
+            let at = cn.server.opencode_wire.json.u64_at(event, ["created"]) ?? cn.server.direct.now_ms()
+            tell(app, link, session, app.sessions.receipts.settle(folder, session, request, reply, at, [tab.clone()])?, .None)
+        }
+        _ => ()
+    }
+}
+
+/// Publishes a change of receipts. One completed late also goes to the other tabs that show `directory`.
+priv fn tell(app: cn.server.App, link: cn.server.opencode.Link, session: str, told: receipts.Told, directory: Option<str>) needs { cn.server.Machine } {
+    let now = told.clone()
+    if now.again && directory is .Some(folder) {
+        for id in open_tabs(app) { if !now.tabs.contains(id) && shows(app, link, id, folder) { now.tabs.push(id.clone()) } }
+    }
+    for event in now.events(session) { app.feed.emit(event.clone()) }
+}
+
+fn open_tabs(app: cn.server.App) -> Vec<str> { app.open.state.with({ mut tabs => [w.id.clone() for w in tabs.store.workspaces] }) }
+
+/// Whether `tab` is a tab on a project holding `folder`.
+fn shows(app: cn.server.App, link: cn.server.opencode.Link, tab: str, folder: str) -> bool needs { cn.server.Machine } {
+    let here = place(app, tab) ?? return false
+    let proof = here.owns(app, link, folder, std.sys.Clock.now() + 6 * SECOND_NS) ?? return false
+    proof.is_some()
+}
+
+/// Requests made while this server was not listening: read once for each tab, again when OpenCode starts anew or
+/// worktrees change, and twice when something could not be read.
+priv fn recover_receipts(app: cn.server.App) needs { cn.server.Machine } {
+    let tried: Map<str, u64> = []
+    while app.pause(SECOND_NS) {
+        let link = app.opencode.link() ?? continue
+        let round = "${link.id} ${app.worktrees.serial()}"
+        tried.retain({ key, _ => key.starts_with("$round ") })
+        for tab in open_tabs(app) {
+            let key = "$round $tab"
+            let times = tried.lookup(key) ?? 0
+            if times >= 2 || app.stops() { continue }
+            let whole = recover_tab(app, link, tab) catch { _ => false }
+            if !whole { std.sys.Stdio.eprintln("Permission receipt recovery incomplete") }
+            tried.insert(key, if whole { 2 } else { times + 1 })
+        }
+    }
+}
+
+/// Keeps what waits for an answer in the folders of `tab` that OpenCode has loaded. Whether all could be read.
+fn recover_tab(app: cn.server.App, link: cn.server.opencode.Link, tab: str) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let kept = receipt_scope(link)?
+    let loaded = loaded_folders(link) ?? return false
+    let whole = true
+    for folder in loaded {
+        if app.stops() { return false }
+        if !shows(app, link, tab, folder) { continue }
+        let .Some(body) = answer(link, "/api/permission/request", [("location[directory]".clone(), folder.clone())]) else { whole = false; continue }
+        let doc = std.json.Doc.parse(body) ?? return false
+        let .Some(rows) = doc.root().get("data") else { whole = false; continue }
+        if !rows.is_array() || cn.server.opencode_wire.json.text_at(body, ["location", "directory"]) != .Some(folder.clone()) { whole = false; continue }
+        let it = rows.elems()
+        while it.next(rows) is .Some(row) {
+            let asked = receipts.asked_of(row) ?? continue
+            // A conversation deleted since has no record, and its receipts stay gone.
+            let record = link.e.record(asked.session, cn.server.opencode_wire.Budget.new()) catch {
+                cn.server.opencode_wire.Lookup.Missing => continue
+                _ => { whole = false; continue }
+            }
+            let at = cn.server.opencode_wire.folder(record) ?? continue
+            if !shows(app, link, tab, at ?? continue) { continue }
+            if !app.opencode.is_current(link.id) { return false }
+            let session = asked.session.clone()
+            let told = app.sessions.receipts.ask(receipts.folder_of(app.launch.data, kept, session), asked, [tab.clone()])?
+            tell(app, link, session, told, at)
+        }
+    }
+    whole
+}
+
+/// The folders OpenCode works in.
+priv fn loaded_folders(link: cn.server.opencode.Link) -> Option<Vec<str>> needs { cn.server.Machine } {
+    let body = answer(link, "/api/debug/location", []) ?? return .None
+    let out: Vec<str> = []
+    for one in cn.server.opencode_wire.json.elements(body, []) ?? return .None {
+        if cn.server.opencode_wire.json.has(one, ["workspaceID"]) { continue }
+        let folder = cn.server.opencode_wire.json.str_or(one, ["directory"], "")
+        if cn.server.fs_util.workspace_absolute(folder) && !out.contains(folder) { out.push(folder) }
+    }
+    .Some(out)
+}

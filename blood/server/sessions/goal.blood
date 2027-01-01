@@ -1,0 +1,112 @@
+/// `GET /api/workspaces/<tab>/sessions/<conversation>/goal`: what OpenCode's goal plugin keeps for a conversation.
+/// Goals are changed by the composer's commands.
+namespace cn.server.sessions
+
+const GOAL_NS: u64 = 8_000_000_000
+/// How long an empty list of plugins is waited on, while OpenCode loads the folder.
+const NO_PLUGINS_NS: u64 = 500_000_000
+const NO_GOAL: str = "{\"status\":\"unavailable\"}"
+
+pub fn goal_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/sessions/:session/goal") { return false }
+    ex.set("cache-control", "no-store")
+    let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
+    if history.utf16_len(session) > 100 || history.utf16_len(tab) > 100 {
+        ex.send(404, "", "")
+        return true
+    }
+    if session.len() < 4 || !session.starts_with("ses") || !cn.server.opencode_wire.valid_id(session) { fail cn.server.fs_util.refusal(400, "Invalid session") }
+    let reply = goal(app, tab, session)?
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    ex.json(200, reply)
+    true
+}
+
+priv fn goal(app: cn.server.App, tab: str, session: str) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + GOAL_NS
+    let a = admit(app, tab, session, "Session goal", "", GOAL_NS / SECOND_NS) catch {
+        r => match r.status {
+            403 => fail r
+            404 => fail if r.message == "Session not found" { r } else { foreign() }
+            _ => return NO_GOAL
+        }
+    }
+    if !has_goal_plugin(app, a, deadline) || !a.still_there(app) { return NO_GOAL }
+    let path = "/api/rpc/opencode.goal/get"
+    cn.server.sessions.push_query(mut path, "location[directory]", a.directory)
+    let now = std.sys.Clock.now()
+    if now >= deadline { return NO_GOAL }
+    let asked = cn.server.opencode_wire.json_call(.Post, path, "{\"input\":{\"sessionID\":${history.json_str(session)}}}").within((deadline - now) / 1_000_000)
+    let reply = a.link.e.fetch(asked, 524_288) ?? return NO_GOAL
+    if !cn.server.opencode_wire.json.valid(reply.body) || !a.still_there(app) { return NO_GOAL }
+    if !reply.ok() {
+        let unknown = cn.server.opencode_wire.json.str_or(reply.body, ["_tag"], "") == "RpcError" && cn.server.opencode_wire.json.str_or(reply.body, ["type"], "") == "rpc.method_not_found"
+        return if unknown { "{\"status\":\"unsupported\"}" } else { NO_GOAL }
+    }
+    let doc = std.json.Doc.parse_bytes(reply.body) ?? return NO_GOAL
+    let shown = goal_json(doc.root().get("output") ?? return NO_GOAL) ?? return NO_GOAL
+    "{\"status\":\"goal\",\"goal\":$shown}"
+}
+
+/// The conversation is still in the same folder of the same tab.
+priv fn Access.still_there(a: Access, app: cn.server.App) -> bool needs { cn.server.Machine } {
+    if !app.opencode.is_current(a.link.id) { return false }
+    let now = scope_of(a.session, record_of(a.link, a.name, a.session, a.deadline) ?? return false) ?? return false
+    now.0 == a.directory && now.1 == a.project && a.proof.live(app.worktrees) && a.place.is_open(app)
+}
+
+/// Whether the folder has OpenCode's goal plugin active. Read again while it loads, and given up once every
+/// plugin settled without it.
+priv fn has_goal_plugin(app: cn.server.App, a: Access, deadline: u64) -> bool needs { cn.server.Machine } {
+    let path = "/api/plugin"
+    cn.server.sessions.push_query(mut path, "location[directory]", a.directory)
+    let limit = deadline
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= limit || app.stops() || !app.opencode.is_current(a.link.id) { return false }
+        let reply = a.link.e.fetch(cn.server.opencode_wire.call(path).within(std.num.max((limit - now) / 1_000_000, 1)), 1_048_576) ?? return false
+        if !reply.ok() || cn.server.opencode_wire.json.text_at(reply.body, ["location", "directory"]) != .Some(a.directory.clone()) { return false }
+        match goal_plugin(cn.server.opencode_wire.json.elements(reply.body, ["data"]) ?? return false) {
+            .Active => return true
+            .Absent => return false
+            .Loading => limit = deadline
+            .Empty => if limit == deadline { limit = std.num.min(deadline, std.sys.Clock.now() + NO_PLUGINS_NS) }
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum GoalPlugin { Active, Absent, Loading, Empty }
+
+fn goal_plugin(rows: Vec<str>) -> GoalPlugin {
+    if rows.is_empty() { return .Empty }
+    let settled = true
+    for row in rows {
+        let status = cn.server.opencode_wire.json.str_or(row, ["state", "status"], "")
+        let off = status == "failed" || status == "disabled" || status == "inactive" || status == "unloaded"
+        if cn.server.opencode_wire.json.str_or(row, ["id"], "") == "opencode.goal" { return if status == "active" { .Active } else if off { .Absent } else { .Loading } }
+        if !off && status != "active" { settled = false }
+    }
+    if settled { .Absent } else { .Loading }
+}
+
+/// A goal with the fields the client reads; none when it has another shape.
+fn goal_json(n: std.json.DocNode) -> Option<str> {
+    if n.is_null() { return .Some("null") }
+    for (key, most) in [("id", 256u64), ("objective", 65_536), ("reason", 16_384)] {
+        if key == "reason" && n.get(key).is_none() { continue }
+        if history.utf16_len(history.str_at(n, key) ?? return .None) > most { return .None }
+    }
+    let status = history.str_at(n, "status") ?? return .None
+    if history.str_at(n, "id") == .Some("") || (status != "active" && status != "paused" && status != "complete") { return .None }
+    for key in ["rounds", "maxRounds"] {
+        let count = n.get(key) ?? return .None
+        let x = count.as_f64() ?? return .None
+        if !contracts.is_whole(count) || x < 0.0 || x > 9_007_199_254_740_991.0 { return .None }
+    }
+    if !(n.get("updatedAt") ?? return .None).is_number() { return .None }
+    let out: Vec<str> = []
+    for key in ["id", "objective", "status", "reason", "rounds", "maxRounds", "updatedAt"] { if n.get(key) is .Some(value) { out.push("\"$key\":${compact(value)}") } }
+    .Some("{${std.text.join(out, ",")}}")
+}

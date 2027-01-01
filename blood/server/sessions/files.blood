@@ -1,0 +1,97 @@
+/// What a fork asks for around OpenCode's own, and the files attached to messages.
+namespace cn.server.sessions
+
+const FORK_NS: u64 = 10_000_000_000
+const FILE_NS: u64 = 15_000_000_000
+
+/// Conversations OpenCode is copying, each named by its tab and ID.
+pub struct Forks { held: std.sync.Mutex<Vec<str>> }
+
+pub fn Forks.new() -> Forks { Forks { held: std.sync.Mutex.new([]) } }
+pub fn Forks.close(move f: Forks) { let _ = f.held.into_inner() }
+/// Called when the fork is sent, and `end` once OpenCode answered.
+pub fn Forks.begin(f: Forks, tab: str, session: str) { f.held.with({ mut held => held.push("$tab $session") }) }
+pub fn Forks.end(f: Forks, tab: str, session: str) {
+    f.held.with({ mut held => if held.find_index({ k => k == "$tab $session" }) is .Some(i) { let _ = try held.remove(i) } })
+}
+pub fn Forks.is_under_way(f: Forks, tab: str, session: str) -> bool { f.held.with({ mut held => held.any({ k => k == "$tab $session" }) }) }
+
+/// Whether this OpenCode request copies or removes a whole conversation: it answers once every message is done,
+/// for up to `LONG_WRITE_MS`, and dropping it can cancel that work.
+pub fn is_long_write(method: str, route: str) -> bool {
+    if !route.starts_with("/api/session/") { return false }
+    let tail = route["/api/session/".len()..].clone()
+    let slash = tail.find("/") ?? return !tail.is_empty() && method == "DELETE"
+    slash > 0 && tail[slash + 1..] == "fork" && method == "POST"
+}
+pub const LONG_WRITE_MS: u64 = 1_800_000
+
+/// `POST .../session-history/fork`: the message after the one to fork at, and this machine's time, which is
+/// OpenCode's; without a message, whether a copy is still being made.
+pub fn fork_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Post, "/api/workspaces/:id/session-history/fork") { return false }
+    let tab = ex.params[0].clone()
+    // Shorter than the client's wait, which then reads the messages itself.
+    let deadline = std.sys.Clock.now() + FORK_NS
+    let invalid = cn.server.fs_util.refusal(400, "Invalid history navigation request")
+    let body = ex.body(4096) catch { _ => fail invalid }
+    let doc = std.json.Doc.parse_bytes(body.view_of()) ?? fail invalid
+    let session = history.str_at(doc.root(), "sessionID") ?? fail invalid
+    let _ = place(app, tab)?
+    let .Some(message) = history.str_at(doc.root(), "messageID") else {
+        ex.json(200, "{\"forking\":${app.sessions.forks.is_under_way(tab, session)}}")
+        return true
+    }
+    // Read before the answer: a copy asked for afterwards is created later than this.
+    let time = cn.server.direct.now_ms()
+    let found = "{\"status\":\"unavailable\"}"
+    let placed = try history.capture(app, tab, session, deadline)
+    match placed {
+        .Err(r) => if r.status == 403 { fail r }
+        .Ok(p) => if p.witness() is .Some(w) {
+            let read = history.read_or_none(app, p.link, "forkBoundary", .Fork { w, message }, deadline)
+            if read is .Some(text) && p.stands(app) { found = text.clone() }
+        }
+    }
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    ex.json(200, "${found[..found.len() - 1]},\"time\":$time}")
+    true
+}
+
+/// `GET .../session-attachment/<conversation>/<message>/<index>/<sha>`: one file of a message, read twice so that
+/// what is sent is still attached.
+pub fn attachment_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/session-attachment/:session/:message/:index/:sha") { return false }
+    let (tab, session, message, index, sha) = (ex.params[0].clone(), ex.params[1].clone(), ex.params[2].clone(), ex.params[3].clone(), ex.params[4].clone())
+    let digits = !index.is_empty() && std.bytes.of_str(index).all({ b => std.text.is_ascii_digit(b) }) && (index == "0" || !index.starts_with("0"))
+    let named = [session.clone(), message.clone()].all({ id => id.len() <= 256 && cn.server.opencode_wire.valid_id(id) })
+    if !named || !digits || !contracts.is_digest(sha) { fail cn.server.fs_util.refusal(400, "Invalid attachment reference") }
+    let at = std.num.parse_i64(index) ?? 1000
+    if at >= history.USER_FILE_COUNT { fail cn.server.fs_util.refusal(400, "Invalid history navigation request") }
+    let missing = cn.server.fs_util.refusal(404, "Attachment not found")
+    let deadline = std.sys.Clock.now() + FILE_NS
+    let p = history.capture(app, tab, session, deadline) catch { r => fail if r.status == 403 { r } else { missing } }
+    let w = p.witness() ?? fail missing
+    let req = history.UserFileRequest { session, message, index: at, sha256: sha.clone() }
+    let read = history.read_or_none(app, p.link, "attachment", .File { w: w.clone(), req: req.clone() }, deadline) ?? fail missing
+    still_placed(app, p, deadline)?
+    if read.starts_with("{") {
+        fail if read.contains("too_large") { cn.server.fs_util.refusal(413, "Attachment exceeds the size limit") } else { missing }
+    }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(read), .Standard) ?? fail missing
+    if std.enc.hex_32(std.crypto.sha256(bytes)) != sha { fail missing }
+    req.confirm = true
+    let confirmed = history.read_or_none(app, p.link, "attachment", .File { w, req }, deadline) ?? fail missing
+    if confirmed != history.UserFile.Current.json() || !p.stands(app) { fail missing }
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    for (name, value) in [("cache-control", "private, no-store"), ("content-disposition", "attachment"), ("x-content-type-options", "nosniff")] { ex.set(name, value) }
+    ex.send(200, "application/octet-stream", bytes)
+    true
+}
+
+priv fn still_placed(app: cn.server.App, p: history.Placement, deadline: u64) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let _ = p.latest(app, deadline) catch {
+        history.Stop.Blocked { .. } => fail cn.server.fs_util.refusal(409, "Session location changed")
+        _ => fail cn.server.fs_util.refusal(404, "Attachment not found")
+    }
+}

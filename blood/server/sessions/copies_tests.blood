@@ -1,0 +1,79 @@
+namespace cn.server.sessions
+
+fn supervised(directory: str, id: str, project: str, created: u64, updated: u64, more: str) -> str {
+    "{\"id\":\"$id\",\"projectID\":\"$project\",\"location\":{\"directory\":${history.json_str(directory)}},\"time\":{\"created\":$created,\"updated\":$updated},\"permissions\":${permissions.rules_json(permissions.start())}$more}"
+}
+
+priv fn is_kept(app: cn.server.App, id: str) -> bool needs { cn.server.Machine } { !permissions.records(app.settings, .None, .Some(id.clone())).is_empty() }
+
+const FORK_OF: str = ",\"fork\":{\"sessionID\":\"ses_src\"}"
+const CHILD_OF: str = ",\"parentID\":\"ses_src\""
+
+test "a copy of a supervised conversation is recorded once its folder, project and source are proven" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("copies")?
+        for (name, kind, open, known, project, updated, more, now, expected) in [
+            ("a fork", "session.forked", true, true, "prj_1", 5u64, FORK_OF, "", "true"), ("its project closed", "session.forked", false, true, "prj_1", 5, FORK_OF, "", "true"),
+            ("filed under no project", "session.forked", true, true, "global", 5, FORK_OF, "", "true"), ("a subagent whose parent ran on", "session.created", true, true, "prj_1", 15, CHILD_OF, "", "true"),
+            ("its source changed since", "session.forked", true, true, "prj_1", 15, FORK_OF, "", "false"), ("another project", "session.forked", true, true, "prj_2", 5, FORK_OF, "", "false"),
+            ("a scheduled copy", "session.forked", true, true, "prj_1", 5, FORK_OF, ",\"metadata\":{\"codenomad.schedule-carrier\":true}", "false"),
+            ("no record to copy", "session.forked", true, false, "prj_1", 5, FORK_OF, "", "false 0"),
+        ] {
+            let source = supervised(b.repo, "ses_src", project, 1, updated, "")
+            let copy = supervised(b.repo, "ses_cpy", project, 10, 10, "$more$now")
+            let event = "{\"type\":\"$kind\",\"created\":10,\"data\":{\"sessionID\":\"ses_cpy\",\"parentID\":\"ses_src\",\"projectID\":\"$project\",\"location\":{\"directory\":${history.json_str(b.repo)}},\"permissions\":${permissions.rules_json(permissions.start())}}}"
+            let seen = b.serve([("/api/session/ses_src", say("{\"data\":$source}")), ("/api/session/ses_cpy", say("{\"data\":$copy}")), ("/api/config", say("[]"))], { app, fake =>
+                let link = app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000) ?? return ["no link"]
+                for id in ["ses_src", "ses_cpy"] { for (key, record) in permissions.records(app.settings, .None, .Some(id.clone())) { let _ = try permissions.forget(app.settings, key, record) } }
+                if known { let _ = try permissions.confirm_created(app.settings, cn.server.settings.json(source), b.repo, project, permissions.start(), false) }
+                if !open { app.open.state.with({ mut tabs => tabs.store.workspaces.clear() }) }
+                let _ = try echo(app, link, event)
+                let kept = is_kept(app, "ses_cpy")
+                [if known { "$kept" } else { "$kept ${asked(fake, "/api/session/")}" }]
+            })
+            std.test.assert_eq_str(name, seen[0], expected)
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a changed configuration reads the conversations of its folder, and a record leaves with its conversation" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("echoes")?
+        let elsewhere = under(b.dir, "elsewhere")
+        std.sys.Fs.make_dir_all(elsewhere)?
+        let (mine, other) = (supervised(b.repo, "ses_mine", "prj_1", 1, 1, ""), supervised(elsewhere, "ses_other", "prj_1", 2, 2, ""))
+        let gone = cn.server.opencode_wire.Told { status: 404, body: cn.server.opencode_wire.not_found("ses_other") }
+        let seen = b.serve([("/api/session/ses_mine", say("{\"data\":$mine}")), ("/api/session/ses_other", gone.clone()), ("/api/config", say("[]"))], { app, fake =>
+            let link = app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000) ?? return ["no link"]
+            for (row, folder) in [(mine.clone(), b.repo.clone()), (other.clone(), elsewhere.clone())] { let _ = try permissions.confirm_created(app.settings, cn.server.settings.json(row), folder, "prj_1", permissions.start(), false) }
+            let out: Vec<str> = []
+            // OpenCode can spell the folder otherwise.
+            let spelled = if std.os.windows() { std.text.lower(slashed(b.repo)) } else { b.repo.clone() }
+            for event in ["{\"type\":\"config.updated\",\"location\":{\"directory\":${history.json_str(spelled)}}}", "{\"type\":\"server.connected\"}"] {
+                let _ = try echo(app, link, event)
+                out.push("${asked(fake, "/api/session/ses_mine") > 0} ${asked(fake, "/api/session/ses_other")}")
+            }
+            for id in ["ses_mine", "ses_other"] {
+                let _ = try echo(app, link, "{\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"$id\"}}")
+                out.push("${is_kept(app, id)}")
+            }
+            out
+        })
+        assert std.text.join(seen, ", ") == "true 0, true 0, true, false"
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "only events that can change rules wait, and the last of a conversation replaces the one before" {
+    let e = Echoes.new()
+    let rules = permissions.rules_json(permissions.start())
+    for (kind, data) in [
+        ("session.permissions", "\"sessionID\":\"ses_1\",\"n\":1"), ("session.moved", "\"sessionID\":\"ses_1\",\"n\":2"), ("session.created", "\"sessionID\":\"ses_2\",\"parentID\":\"ses_1\",\"permissions\":$rules"),
+        ("session.created", "\"sessionID\":\"ses_3\",\"parentID\":\"ses_1\",\"permissions\":[]"), ("session.forked", "\"sessionID\":\"ses_4\""), ("session.deleted", "\"sessionID\":\"msg_1\""), ("session.updated", "\"sessionID\":\"ses_5\""),
+    ] { e.add(kind, "{\"type\":\"$kind\",\"data\":{$data}}") }
+    let held = e.last.with({ mut last => last.entries() })
+    assert held.len() == 2 && held[0].0 == "session:ses_1" && held[0].1.contains("\"n\":2") && held[1].0 == "session.created:ses_2"
+    assert e.lanes.len() == 2
+    e.close()
+}

@@ -1,0 +1,115 @@
+namespace cn.server.sessions.automations
+
+priv fn automation(id: str, directory: str, session: str, status: str, more: str) -> str {
+    "{\"id\":\"$id\",\"name\":\"Watch\",\"projectID\":\"prj_1\",\"directory\":${json_str(directory)},\"sessionID\":\"$session\",\"status\":\"$status\",\"trigger\":{\"type\":\"every\",\"every\":\"5 minutes\",\"later\":1},\"tz\":\"Europe/Paris\",\"runCount\":1,\"time\":{\"created\":1000,\"updated\":1000},\"secret\":\"no\",$more}"
+}
+
+const PROMPT: str = "\"action\":{\"type\":\"prompt\",\"prompt\":\"Check\",\"to\":{\"subagent\":\"explore\",\"model\":\"p/m\"},\"later\":2}"
+const SHELL: str = "\"action\":{\"type\":\"shell\",\"command\":\"echo hi\"}"
+
+priv fn data(row: str) -> cn.server.opencode_wire.Told { cn.server.sessions.say("{\"data\":$row}") }
+priv fn get(json: str, key: str) -> str { cn.server.opencode_wire.json.str_or(json, [key.clone()], "-") }
+
+test "an automation is shown with the fields the client knows" {
+    let one = show(automation("aut_1", "/d", "ses_1", "active", "$PROMPT,\"nextDueAt\":\"2026-11-28T21:38:00.000Z\",\"lastOutcome\":\"fired\",\"timeout\":\"5 minutes\",\"state\":{\"n\":1}")) ?? return
+    for part in ["\"target\":{\"subagent\":\"explore\",\"model\":\"p/m\"}", "\"trigger\":{\"type\":\"every\",\"every\":\"5 minutes\"}", "\"nextDueAt\":1795901880000", "\"lastOutcome\":\"fired\"", "\"timeout\":\"5 minutes\"", "\"stateJson\":\"{\\n  \\\"n\\\": 1\\n}\"", "\"createdAt\":1000"] {
+        if !one.json.contains(part) { std.test.assert_eq_str("shown", one.json, part) }
+    }
+    assert !one.json.contains("secret") && !one.json.contains("later") && one.session == .Some("ses_1") && one.revision.is_some()
+    let whole = automation("aut_1", "/d", "ses_1", "active", SHELL)
+    for (from, to) in [("aut_1", "job_1"), ("\"active\"", "\"lost\""), ("\"runCount\":1", "\"runCount\":-1"), ("\"every\":\"5 minutes\"", "\"every\":5"), ("\"ses_1\"", "1"), ("\"type\":\"shell\"", "\"type\":\"mail\"")] {
+        assert show(whole.replace(from, to)).is_none()
+    }
+}
+
+test "only a prompt on a timer shown whole can be edited" {
+    let big = std.text.repeat("x", MAX_TEXT + 1)
+    for (more, editable, expires) in [
+        (PROMPT, true, "-"), (SHELL, false, "-"), ("$PROMPT,\"expires\":1800000000000", true, "2027-01-15T09:00"),
+        // The second 02:30 of the night clocks go back, then the first.
+        ("$PROMPT,\"expires\":1792891800000", true, "2026-10-25T02:30+01:00"), ("$PROMPT,\"expires\":1792888200000", true, "2026-10-25T02:30+02:00"),
+        // On each side of the hour that clocks skip, and around the repeated one.
+        ("$PROMPT,\"expires\":1806195540000", true, "2027-03-28T01:59"), ("$PROMPT,\"expires\":1806195600000", true, "2027-03-28T03:00"),
+        ("$PROMPT,\"expires\":1792886340000", true, "2026-10-25T01:59"), ("$PROMPT,\"expires\":1792893600000", true, "2026-10-25T03:00"),
+        ("$PROMPT,\"expires\":\"some day\"", false, "-"), (PROMPT.replace("Check", big), false, "-"),
+    ] {
+        let one = show(automation("aut_1", "/d", "ses_1", "active", more)) ?? return
+        std.test.assert_eq_str("expires", get(one.json, "expiresLocal"), expires)
+        assert one.revision.is_some() == editable
+    }
+    assert local_time(1_800_000_000_000.0, "Nowhere/Land") == .Some("2027-01-15T08:00:00Z")
+}
+
+test "two spellings of a folder are one on Windows only" {
+    for (a, b, windows, same) in [
+        ("C:/projet/src/", "c:\\projet\\src", true, true), ("C:/projet/src", "C:\\projet\\other", true, false), ("C:/", "c:", true, false),
+        ("/tmp/projet\\src", "/tmp/projet\\src/", false, true), ("/tmp/projet/src", "/tmp/projet\\src", false, false),
+    ] { assert (plain(a, windows) == plain(b, windows)) == same }
+}
+
+test "an edit sends only what changed, in the zone and to the recipient OpenCode stores" {
+    let doc = std.json.Doc.parse(automation("aut_1", "/d", "ses_1", "active", PROMPT))?
+    for (body, sent) in [
+        ("{\"base\":\"r\",\"name\":\"Renamed\"}", "{\"name\":\"Renamed\"}"), ("{\"base\":\"r\",\"expires\":\" \"}", "{\"expires\":false}"),
+        ("{\"base\":\"r\",\"schedule\":{\"type\":\"cron\",\"value\":\"0 9 * * *\"}}", "{\"trigger\":{\"type\":\"cron\",\"cron\":\"0 9 * * *\",\"tz\":\"Europe/Paris\",\"later\":1}}"),
+        ("{\"base\":\"r\",\"prompt\":\"Check CI\"}", "{\"action\":{\"prompt\":\"Check CI\",\"type\":\"prompt\",\"to\":{\"subagent\":\"explore\",\"model\":\"p/m\"},\"later\":2}}"),
+        ("{\"base\":\"r\"}", ""), ("{\"name\":\"n\"}", ""), ("{\"base\":\"r\",\"name\":\" \"}", ""), ("{\"base\":\"r\",\"name\":\"n\",\"more\":1}", ""), ("{\"base\":\"r\",\"name\":1}", ""),
+        ("{\"base\":\"r\",\"schedule\":{\"type\":\"event\",\"value\":\"x\"}}", ""),
+    ] {
+        let asked = std.json.Doc.parse(body)?
+        let said = if edit_of(asked.root()) is .Some(e) { changes(e, doc.root()) } else { "" }
+        std.test.assert_eq_str("edit", said, sent)
+    }
+}
+
+test "only this conversation's automations are managed, and a mismatched answer is not shown" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = cn.server.sessions.bench("automations")?
+        // The conversation moved here: its automation still runs where it was created.
+        let before = cn.server.sessions.under(b.dir, "before")
+        std.sys.Fs.make_dir_all(before)?
+        let rows: Vec<str> = [automation("aut_1", before, "ses_1", "active", PROMPT), automation("aut_2", b.repo, "ses_1", "done", SHELL), automation("aut_3", b.repo, "ses_2", "done", SHELL), automation("aut_4", b.repo, "ses_1", "done", SHELL)]
+        let seen = b.serve([
+            ("/api/session/ses_1", b.record("")), (BASE, data("[${std.text.join(rows, ",")}]")), ("$BASE/aut_1", data(rows[0])), ("$BASE/aut_1/run", data(rows[0].replace("\"runCount\":1", "\"runCount\":2"))),
+            ("$BASE/aut_1/pause", data(rows[1])), ("$BASE/aut_5", data(rows[0])), ("$BASE/aut_5/run", data(rows[0])), ("$BASE/aut_3", data(rows[2])), ("$BASE/aut_2", data(rows[1])), ("$BASE/aut_4", data(rows[3])),
+        ], { app, fake =>
+            let _ = try app.opencode.acquire(std.sys.Clock.now() + 20 * SECOND_NS)
+            let at = "sessions/ses_1/automations"
+            let out: Vec<str> = [cn.server.sessions.get(app, at)]
+            for id in ["aut_1", "aut_5", "aut_3", "x"] { out.push(cn.server.sessions.post(app, "$at/$id/run", [], "")) }
+            out.push("${cn.server.sessions.asked(fake, "/run")}")
+            out.push(cn.server.sessions.post(app, "$at/aut_1/pause", [], ""))
+            let gone = cn.server.call(app, "DELETE", "/api/workspaces/w1/$at/done", [], "")
+            out.push("${gone.status} ${gone.body}")
+            let edit = cn.server.call(app, "PATCH", "/api/workspaces/w1/$at/aut_1", [("content-type", "application/json")], "{\"base\":\"older\",\"name\":\"n\"}")
+            out.push("${edit.status}")
+            out
+        })
+        assert seen[0].starts_with("200 {\"status\":\"ok\"") && seen[0].contains("aut_1") && seen[0].contains("aut_4") && !seen[0].contains("aut_3")
+        assert seen[1].starts_with("200 ") && seen[1].contains("\"runCount\":2")
+        assert seen[2] == "502 {\"status\":\"error\",\"error\":\"Automation response was invalid\"}" && seen[3].starts_with("403 ") && seen[4].starts_with("400 ")
+        assert seen[5] == "1" && seen[6] == "200 {\"status\":\"ok\"}" && seen[7] == "200 {\"status\":\"ok\",\"deleted\":2,\"failed\":0}"
+        // This OpenCode does not say it can edit one.
+        assert seen[8] == "501"
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a conversation that changes while its automations are read shows none" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = cn.server.sessions.bench("automations-moved")?
+        let away = cn.server.sessions.say("{\"data\":{\"id\":\"ses_1\",\"projectID\":\"prj_1\",\"location\":{\"directory\":${json_str(b.dir)}},\"time\":{\"created\":100,\"updated\":200}}}")
+        let list = cn.server.sessions.say("{\"data\":[${automation("aut_1", b.repo, "ses_1", "active", SHELL)}]}")
+        for (name, later, rows, expected) in [
+            ("moved", away, list.clone(), "200 {\"status\":\"unavailable\"}"), ("a carrier", b.record(",\"title\":\"Mission schedule carrier\""), list.clone(), "403 {\"error\":\"Session does not belong to workspace\"}"),
+            ("not in this OpenCode", b.record(""), cn.server.opencode_wire.Told { status: 404 }, "200 {\"status\":\"unsupported\"}"),
+        ] {
+            let seen = b.serve([("/api/session/ses_1", b.record("")), ("/api/session/ses_1", later.clone()), (BASE, rows.clone())], { app, _ =>
+                let _ = try app.opencode.acquire(std.sys.Clock.now() + 20 * SECOND_NS)
+                [cn.server.sessions.get(app, "sessions/ses_1/automations")]
+            })
+            std.test.assert_eq_str(name, seen[0], expected)
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

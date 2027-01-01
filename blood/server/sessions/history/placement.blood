@@ -1,0 +1,100 @@
+/// Where a conversation is: OpenCode's record of it, in a folder proven to belong to an open tab. Checked again after
+/// each read, as the conversation, the folder or OpenCode can change meanwhile.
+namespace cn.server.sessions.history
+
+pub struct Placement {
+    pub place: cn.server.sessions.Place
+    /// The identity of the opened folder.
+    root: str
+    pub link: cn.server.opencode.Link
+    pub session: str
+    pub record: str
+    pub directory: str
+    owned: cn.server.worktrees.Owned
+}
+
+priv fn misplaced() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "History placement unavailable") }
+priv fn elsewhere() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, "Session does not belong to workspace") }
+
+priv fn placed_record(link: cn.server.opencode.Link, session: str, deadline: u64) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.opencode_wire.opaque_id(session) { fail cn.server.fs_util.refusal(400, "Invalid session ID") }
+    link.e.session(session, cn.server.opencode_wire.Budget.until(deadline), true, cn.server.opencode_wire.LONG_RECORD_BYTES) catch {
+        cn.server.opencode_wire.Lookup.Missing => fail cn.server.fs_util.refusal(404, "Session not found")
+        cn.server.opencode_wire.Lookup.Refused { refusal } => fail refusal
+        cn.server.opencode_wire.Lookup.Unattempted => fail misplaced()
+    }
+}
+
+pub fn capture(app: cn.server.App, tab: str, session: str, deadline: u64) -> Placement needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let place = cn.server.sessions.place(app, tab)?
+    let root = cn.server.fs_util.directory_identity(place.opened.path) ?? fail misplaced()
+    let link = app.opencode.acquire(deadline) catch { _ => fail misplaced() }
+    let record = placed_record(link, session, deadline)?
+    if cn.server.opencode_wire.json.has(record, ["location", "workspaceID"]) {
+        fail if (cn.server.opencode_wire.json.text_at(record, ["location", "workspaceID"]) ?? "").is_empty() { misplaced() } else { elsewhere() }
+    }
+    let directory = cn.server.opencode_wire.json.text_at(record, ["location", "directory"]) ?? ""
+    if !cn.server.fs_util.workspace_absolute(directory) { fail misplaced() }
+    let owned = place.owner(app, link, directory, deadline)? ?? fail elsewhere()
+    let p = Placement { place, root, link, session: session.clone(), record, directory, owned }
+    if !p.stands(app) { fail misplaced() }
+    p
+}
+
+/// The same OpenCode, the same tab, the same opened folder.
+pub fn Placement.stands(p: Placement, app: cn.server.App) -> bool needs { cn.server.Machine } {
+    app.opencode.is_current(p.link.id) && p.place.is_open(app) && (cn.server.fs_util.directory_identity(p.place.opened.path) ?? "") == p.root
+}
+
+/// OpenCode's record as it is now, `Blocked("conflict")` when the conversation is no longer at its place.
+pub fn Placement.latest(p: Placement, app: cn.server.App, deadline: u64) -> str needs { cn.server.Machine } fails { Stop } {
+    let lost = Stop.Fallback("placement_lost")
+    if !p.stands(app) { fail lost }
+    let now = placed_record(p.link, p.session, deadline) catch { _ => fail lost }
+    let directory = cn.server.opencode_wire.json.text_at(now, ["location", "directory"]) ?? ""
+    let linked = cn.server.opencode_wire.json.has(now, ["location", "workspaceID"])
+    if !cn.server.fs_util.workspace_absolute(directory) { fail lost }
+    if linked && (cn.server.opencode_wire.json.text_at(now, ["location", "workspaceID"]) ?? "").is_empty() { fail lost }
+    let moved = linked || directory != p.directory
+        || cn.server.opencode_wire.json.raw_at(now, ["projectID"]) != cn.server.opencode_wire.json.raw_at(p.record, ["projectID"])
+    if moved { fail Stop.Blocked("conflict") }
+    let owned = p.place.owner(app, p.link, directory, deadline) catch { _ => fail lost }
+    if !p.stands(app) { fail lost }
+    if owned is .Some(o) && o.directory == p.owned.directory && o.checkout == p.owned.checkout { now } else { fail Stop.Blocked("conflict") }
+}
+
+/// Whether the undo staged in `record` is the one this placement was captured with.
+pub fn Placement.same_revert(p: Placement, record: str) -> bool { canonical_at(p.record, ["revert"]) == canonical_at(record, ["revert"]) }
+
+/// Names what a client shows: another conversation, place or staged undo has another stamp.
+pub fn Placement.stamp(p: Placement) -> str { stamp_of(p.record) }
+
+fn stamp_of(record: str) -> str {
+    let parts: Vec<str> = [canonical_at(record, ["id"]), canonical_at(record, ["projectID"]), canonical_at(record, ["location", "directory"]), canonical_at(record, ["revert"])]
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("[${std.text.join(parts, ",")}]")))
+}
+
+priv fn canonical_at(record: str, keys: [str]) -> str {
+    let raw = cn.server.opencode_wire.json.raw_at(record, keys)
+    let doc = std.json.Doc.parse(raw) ?? return "null"
+    sorted_json(doc.root())
+}
+
+/// The value with the keys of its objects sorted.
+fn sorted_json(n: std.json.DocNode) -> str {
+    let parts: Vec<str> = []
+    if n.is_array() {
+        let it = n.elems()
+        while it.next(n) is .Some(item) { parts.push(sorted_json(item)) }
+        return "[${std.text.join(parts, ",")}]"
+    }
+    if n.is_object() {
+        let keys: Vec<str> = []
+        let it = n.fields()
+        while it.next(n) is .Some(f) { if !keys.contains(f.key_str()) { keys.push(f.key_str()) } }
+        keys.sort()
+        for key in keys { parts.push("${json_str(key)}:${if n.get(key) is .Some(value) { sorted_json(value) } else { "null" }}") }
+        return "{${std.text.join(parts, ",")}}"
+    }
+    if n.as_str() is .Some(text) { json_str(text) } else { std.text.from_utf8_lossy(n.raw_bytes()) }
+}

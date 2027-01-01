@@ -1,0 +1,108 @@
+/// What panels ask of a conversation: its images, and the folder's Images conversation, which the Design agent
+/// works in. Any doubt answers none, or `unknown`.
+namespace cn.server.sessions
+
+const UNKNOWN: str = "{\"status\":\"unknown\"}"
+
+/// `images`, `imageRead` or `imageReference`, as JSON, in a conversation of the folder of `tab`.
+pub fn images(app: cn.server.App, tab: str, session: str, method: str, input: std.json.DocNode, deadline: u64) -> Option<str> needs { cn.server.Machine } {
+    let p = history.capture(app, tab, session, deadline) ?? return .None
+    let w = p.witness() ?? return .None
+    let read: history.ProvenRead = match method {
+        "images" => .Images { w, prompts: (input.get("prompts") ?? input).as_bool() ?? false, token: history.str_at(input, "cursor") }
+        "imageRead" => .Image { w, target: history.GalleryTarget.from_json(input) ?? return .None }
+        "imageReference" => .ImagePath { w, target: history.GalleryTarget.from_json(input) ?? return .None }
+        _ => return .None
+    }
+    let found = history.read_or_none(app, p.link, method, read, deadline)
+    let _ = p.latest(app, deadline) ?? return .None
+    found
+}
+
+@derive(Copy, Eq)
+pub enum Opening { Lookup, Open, New }
+
+/// The Images conversation of the folder of `session`, or of the opened folder: the newest marked for it.
+/// `Open` creates it when there is none, `New` always.
+pub fn images_conversation(app: cn.server.App, tab: str, session: Option<str>, how: Opening, deadline: u64) -> str needs { cn.server.Machine } {
+    let here = place(app, tab) ?? return UNKNOWN
+    let link = app.opencode.acquire(deadline) ?? return UNKNOWN
+    let directory = here.opened.service.clone()
+    if session is .Some(id) {
+        let p = history.capture(app, tab, id, deadline) ?? return UNKNOWN
+        directory = p.directory.clone()
+    }
+    // OpenCode's own spelling of the folder is how it stores the folder's conversations.
+    let path = "/api/location"
+    cn.server.sessions.push_query(mut path, "location[directory]", directory)
+    let reply = cn.server.opencode_wire.Budget.until(deadline).get(link.e, path, 131_072) ?? return UNKNOWN
+    if reply.status != 200 { return UNKNOWN }
+    let folder = cn.server.opencode_wire.json.text_at(reply.body, ["directory"]) ?? return UNKNOWN
+    let project = project_of(link, directory, deadline) ?? return UNKNOWN
+    let read: history.ProvenRead = .Companion { directory: folder.clone(), project: project.clone() }
+    if how == .Lookup {
+        let found = history.read_or_none(app, link, "imagesConversation", read, deadline) ?? return UNKNOWN
+        // The Design conversation is on screen: its panel shows the outcome.
+        if session.is_none() || cn.server.opencode_wire.json.text_at(found, ["sessionID"]) != session { return found }
+        return "${found[..found.len() - 1]},\"gitExclusion\":\"${keep_out_of_git(app, folder)}\"}"
+    }
+
+    let block: Option<Vec<permissions.Rule>> = new_conversation_rules(app, link, directory, deadline) catch { _ => return UNKNOWN }
+    // From the lookup to the end of the creation: two windows asking at once get one.
+    if !app.sessions.turns.take("images conversation", deadline) { return UNKNOWN }
+    defer app.sessions.turns.give("images conversation")
+    // `New` reads too: a database that cannot be read creates nothing.
+    let found = history.read_or_none(app, link, "imagesConversation", read, deadline) ?? return UNKNOWN
+    let status = cn.server.opencode_wire.json.str_or(found, ["status"], "")
+    if how == .Open && status != "absent" {
+        if status == "found" { app.sessions.add(.KeepOut { folder }) }
+        return found
+    }
+    if !here.is_open(app) || !app.opencode.is_current(link.id) { return UNKNOWN }
+    let rules = if block is .Some(block) { ",\"permissions\":${permissions.rules_json(block)}" } else { "" }
+    let body = "{\"title\":\"Design\",\"metadata\":{\"codenomad.companion\":\"design\"},\"location\":{\"directory\":${history.json_str(folder)}}$rules}"
+    let created = link.e.fetch(cn.server.opencode_wire.json_call(.Post, "/api/session", body).within(15_000), 16_777_216) ?? return UNKNOWN
+    if created.status != 200 { return UNKNOWN }
+    let id = cn.server.opencode_wire.json.text_at(created.body, ["data", "id"]) ?? return UNKNOWN
+    if !cn.server.opencode_wire.valid_id(id) { return UNKNOWN }
+    if block is .Some(block) { confirm_root(app, here, link, id, folder, project, block) catch { _ => return UNKNOWN } }
+    // Git neither delays nor fails the opening.
+    app.sessions.add(.KeepOut { folder })
+    "{\"status\":\"found\",\"sessionID\":${history.json_str(id)},\"created\":true}"
+}
+
+/// Keeps the Design agent's images of `folder` out of Git.
+fn keep_out_of_git(app: cn.server.App, folder: str) -> str needs { cn.server.Machine } {
+    match try cn.server.worktrees.exclude(app.git, folder, folder, ".codenomad/design/", app.open) { .Ok(.Listed) => "excluded", .Ok(.NotRepository) => "not-repository", _ => "unavailable" }
+}
+
+/// The folder of a conversation of `tab`, for a panel.
+pub fn panel_directory(app: cn.server.App, tab: str, session: str, deadline: u64) -> Option<str> needs { cn.server.Machine } {
+    let p = history.capture(app, tab, session, deadline) ?? return .None
+    .Some(p.directory.clone())
+}
+
+/// The rules a new conversation takes in `directory`: those of Supervised when the user chose it, else none.
+/// Settings that cannot be read are never taken for Autonomous.
+pub fn new_conversation_rules(app: cn.server.App, link: cn.server.opencode.Link, directory: str, deadline: u64) -> Option<Vec<permissions.Rule>>
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let doc = cn.server.settings.read_document(app.settings.location.config) catch { _ => fail modes_unavailable() }
+    let chosen = at(at(at(doc, "ui"), "settings"), "newConversationPermissions")
+    if chosen.is_null() { return .None }
+    match chosen.as_str() ?? "" {
+        "autonomous" => .None
+        "supervised" => .Some(configured_rules(app, link, directory, deadline)?)
+        _ => fail modes_unavailable()
+    }
+}
+
+/// Notes `block` as CodeNomad's in the conversation `id` it was just created with.
+fn confirm_root(app: cn.server.App, here: Place, link: cn.server.opencode.Link, id: str, folder: str, project: str, block: Vec<permissions.Rule>)
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + 10 * SECOND_NS
+    if !app.sessions.turns.take(id, deadline) { fail modes_unavailable() }
+    defer app.sessions.turns.give(id)
+    let session = known_record(link, id, deadline)?
+    if !app.opencode.is_current(link.id) || !here.is_open(app) { fail rules_moved() }
+    permissions.confirm_created(app.settings, session, folder, project, block, false)?
+}

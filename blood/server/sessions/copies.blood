@@ -1,0 +1,232 @@
+/// Supervised follows a conversation into its forks and subagents, and its rules follow OpenCode's configuration.
+/// Done from OpenCode's events, away from the stream.
+namespace cn.server.sessions
+
+const MAX_ECHOES: u64 = 256
+/// Events worked on at once.
+const ECHOES: u64 = 4
+const ECHO_NS: u64 = 20_000_000_000
+
+/// The last event of each conversation or folder that waits for its turn.
+pub struct Echoes { last: std.sync.Mutex<Map<str, str>>, lanes: std.sync.Channel<str> }
+
+pub fn Echoes.new() -> Echoes { Echoes { last: std.sync.Mutex.new(Map.new()), lanes: std.sync.Channel.unbounded<str>() } }
+pub fn Echoes.close(move e: Echoes) {
+    let Echoes { last, lanes } = move e
+    let _ = last.into_inner()
+    lanes.release()
+}
+
+/// Keeps an event that can change rules, in place of the one waiting before it.
+pub fn Echoes.add(e: Echoes, kind: str, event: str) {
+    let id = cn.server.opencode_wire.json.str_or(event, ["data", "sessionID"], "")
+    let lane = match kind {
+        "server.connected" | "config.updated" => "config:${cn.server.opencode_wire.json.str_or(event, ["location", "directory"], "")}"
+        "session.created" | "session.forked" => {
+            if !is_ordinary(cn.server.opencode_wire.json.str_or(event, ["data", "parentID"], "")) { return }
+            if kind == "session.created" {
+                let rules = permissions.rules_in(cn.server.settings.json(cn.server.opencode_wire.json.raw_at(event, ["data", "permissions"]))) ?? return
+                if !permissions.may_be_supervised(rules) { return }
+            }
+            "$kind:$id"
+        }
+        "session.deleted" => "$kind:$id"
+        "session.moved" | "session.permissions" => "session:$id"
+        _ => return
+    }
+    if kind.starts_with("session.") && !is_ordinary(id) { return }
+    let waits = e.last.with({ mut last =>
+        let waits = last.contains(lane)
+        if !waits && last.len() >= MAX_ECHOES { return true }
+        last.insert(lane.clone(), event.clone())
+        waits
+    })
+    if !waits { let _ = e.lanes.send(lane) }
+}
+
+/// Works on the events until the server stops.
+pub fn echo_rules(app: cn.server.App) needs { cn.server.Machine } {
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..ECHOES {
+            tasks.push_linear(fork {
+                while !app.stops() {
+                    let .Ok(lane) = app.sessions.echoes.lanes.recv_timeout(SECOND_NS) else { continue }
+                    let event = app.sessions.echoes.last.with({ mut last => last.shift_remove(lane) }) ?? continue
+                    let link = app.opencode.link() ?? continue
+                    // Nothing is claimed when OpenCode or the folder does not answer: a send checks the rules again.
+                    let _ = try echo(app, link, event)
+                }
+            })
+        }
+        for t in move tasks { t.join_ok() }
+    }
+}
+
+/// The proven folders of a conversation, and the tab it is shown in; none for a closed project.
+struct Settled { tab: Option<Place>, folders: Vec<(str, str)>, checkout: str }
+
+fn are_same(folders: Vec<(str, str)>) -> bool needs { cn.server.Machine } { folders.all({ f => (cn.server.fs_util.host_identity(f.0) ?? "") == f.1 }) }
+
+/// The folder `directory` and its checkout, without a tab: under the folder this server may serve.
+priv fn standalone(app: cn.server.App, directory: str) -> Option<cn.server.worktrees.Owned> needs { cn.server.Machine } {
+    let scope_of_server = app.launch.root
+    if !cn.server.fs_util.admits_scoped_for(scope_of_server, directory, directory) { return .None }
+    let real = cn.server.fs_util.canonicalize(directory) ?? return .None
+    if !cn.server.fs_util.admits_canonical(scope_of_server, real, real) { return .None }
+    let found = cn.server.worktrees.discover(app.git, real) ?? return .None
+    let checkout = match found { .Some(d) => d.root.clone(), .None => real.clone() }
+    if !scope_of_server.is_empty() && !cn.server.worktrees.inside(scope_of_server, checkout) { checkout = real.clone() }
+    .Some(cn.server.worktrees.Owned { directory: real, checkout })
+}
+
+/// Proves the folder of the conversation `row`. Git is not needed: its project must be the one OpenCode gives the folder.
+priv fn settle(app: cn.server.App, link: cn.server.opencode.Link, tab: Option<Place>, row: std.json.Value, deadline: u64) -> Option<Settled> needs { cn.server.Machine } {
+    if !at(at(row, "metadata"), "codenomad.schedule-carrier").is_null() { return .None }
+    let directory = permissions.directory_of(row) ?? return .None
+    let project = at(row, "projectID").as_str() ?? return .None
+    let owned = if tab is .Some(here) { here.owner(app, link, directory, deadline) ?? return .None } else { standalone(app, directory) }
+    let owned = owned ?? return .None
+    let told = project_of(link, directory, deadline) ?? return .None
+    // "global" names no project in particular: only the folder places it.
+    if project != "global" && told != project { return .None }
+    let folder = cn.server.fs_util.host_identity(owned.directory) ?? return .None
+    let checkout = cn.server.fs_util.host_identity(owned.checkout) ?? return .None
+    // The conversation's own spelling must keep leading to the proven folder.
+    .Some(Settled { tab: tab.clone(), folders: [(owned.directory.clone(), folder.clone()), (directory, folder), (owned.checkout.clone(), checkout)], checkout: owned.checkout.clone() })
+}
+
+/// The open tab whose project holds `row`.
+priv fn settle_open(app: cn.server.App, link: cn.server.opencode.Link, row: std.json.Value, deadline: u64) -> Option<Settled> needs { cn.server.Machine } {
+    for id in open_tabs(app) {
+        let here = place(app, id) ?? continue
+        if settle(app, link, .Some(here), row, deadline) is .Some(found) { return .Some(found.clone()) }
+    }
+    .None
+}
+
+priv fn source_of(row: std.json.Value) -> str { at(at(row, "fork"), "sessionID").as_str() ?? at(row, "parentID").as_str() ?? "" }
+
+/// Records for `copy`, a fork or subagent of `source`, the block of rules it `copied`. Whether it has a record.
+pub fn observe_copy(app: cn.server.App, link: cn.server.opencode.Link, tab: Option<Place>, copy: std.json.Value, source: std.json.Value, copied: std.json.Value) -> bool
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + ECHO_NS
+    let (id, from) = (at(copy, "id").as_str() ?? "", at(source, "id").as_str() ?? "")
+    let rules = permissions.rules_in(copied) ?? fail modes_unavailable()
+    if !is_ordinary(id) || !is_ordinary(from) { fail modes_unavailable() }
+    if id == from || source_of(copy) != from || at(copy, "projectID").as_str() != at(source, "projectID").as_str() || !permissions.may_be_supervised(rules) { return false }
+    // Most sources have no record, and then nothing can prove a copy.
+    if !permissions.is_recorded(app.settings, source)? { return false }
+    let here = settle(app, link, tab, copy, deadline) ?? return false
+    let there = if permissions.directory_of(copy) == permissions.directory_of(source) { here.clone() } else { settle(app, link, tab, source, deadline) ?? return false }
+    // Unrelated folders share "global": a copy elsewhere would take on rules that are not its source's.
+    if at(copy, "projectID").as_str() == .Some("global") && here.folders[0].1 != there.folders[0].1 { return false }
+    // Taken only now, always in the same order: proving folders must not hold up a change of mode or a send.
+    let (one, two) = if std.text.cmp(id, from) == std.Ordering.Less { (id.clone(), from.clone()) } else { (from.clone(), id.clone()) }
+    if !app.sessions.turns.take(one, deadline) { fail modes_unavailable() }
+    defer app.sessions.turns.give(one)
+    if !app.sessions.turns.take(two, deadline) { fail modes_unavailable() }
+    defer app.sessions.turns.give(two)
+    let checkouts: Vec<str> = [here.checkout.clone(), there.checkout.clone()]
+    let held = enter_checkouts(app, checkouts)?
+    let done = try adopt_proven(app, link, here, there, copy, source, rules, deadline)
+    leave_checkouts(app, move held)
+    done?
+}
+
+priv fn adopt_proven(app: cn.server.App, link: cn.server.opencode.Link, here: Settled, there: Settled, copy: std.json.Value, source: std.json.Value, rules: Vec<permissions.Rule>, deadline: u64) -> bool
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let live = known_record(link, at(copy, "id").as_str() ?? "", deadline)?
+    let direct = known_record(link, at(source, "id").as_str() ?? "", deadline)?
+    for (was, now) in [(copy.clone(), live.clone()), (source.clone(), direct.clone())] {
+        if !is_same_conversation(was, now) || at(at(now, "time"), "created").as_u64().is_none() || !at(at(now, "metadata"), "codenomad.schedule-carrier").is_null() { return false }
+        if permissions.rules_in(at(now, "permissions")) != .Some(rules.clone()) { return false }
+    }
+    // A fork can later drop its block, so its source must be untouched since the copy. A subagent's record only ever
+    // adds deny rules, and its parent ends a step, which updates it, right after starting it.
+    if at(live, "parentID").is_null() || !at(live, "fork").is_null() {
+        let updated = at(at(direct, "time"), "updated").as_u64() ?? return false
+        if updated > (at(at(live, "time"), "created").as_u64() ?? return false) { return false }
+    }
+    if !app.opencode.is_current(link.id) || !are_same(here.folders) || !are_same(there.folders) { return false }
+    if here.tab is .Some(tab) { if !tab.is_open(app) { return false } }
+    permissions.adopt(app.settings, live, direct, rules)?
+}
+
+/// Keeps deletions out of `checkouts` until `leave_checkouts`; fails while one runs.
+priv fn enter_checkouts(app: cn.server.App, checkouts: Vec<str>) -> cn.server.worktrees.Entered fails { cn.server.fs_util.Refusal } {
+    match app.open.state.with({ mut tabs => tabs.fence.enter(checkouts) }) { .Ok(held) => held, .Err(_) => fail modes_unavailable() }
+}
+priv fn leave_checkouts(app: cn.server.App, move held: cn.server.worktrees.Entered) { app.open.state.with({ mut tabs => tabs.fence.leave(held) }) }
+/// Brings the rules of `row`, a conversation of an open project, up to OpenCode's configuration.
+priv fn refresh_row(app: cn.server.App, link: cn.server.opencode.Link, row: std.json.Value) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + ECHO_NS
+    let found = settle_open(app, link, row, deadline) ?? return
+    let id = at(row, "id").as_str() ?? return
+    if !app.sessions.turns.take(id, deadline) { fail modes_unavailable() }
+    defer app.sessions.turns.give(id)
+    let l = Lineage { place: found.tab ?? return, link: link.clone(), deadline, chain: [row.clone()], folders: found.folders.clone() }
+    let held = enter_checkouts(app, [found.checkout.clone()])?
+    let done = provide { Deciding(app, l) } { try permissions.refresh(app.settings, row) }
+    leave_checkouts(app, move held)
+    done?
+}
+
+/// Acts on one event of OpenCode.
+fn echo(app: cn.server.App, link: cn.server.opencode.Link, event: str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let kind = cn.server.opencode_wire.json.str_or(event, ["type"], "")
+    if kind == "server.connected" || kind == "config.updated" {
+        for (_, record) in permissions.records(app.settings, cn.server.opencode_wire.json.text_at(event, ["location", "directory"]), .None) {
+            if app.stops() || !app.opencode.is_current(link.id) { return }
+            let target = at(record, "target")
+            let (id, folder) = (at(target, "id").as_str() ?? continue, at(target, "directory").as_str() ?? continue)
+            // The record of a closed project waits: a send refreshes it.
+            if !is_ordinary(id) || !in_open_project(app, folder) { continue }
+            let row = known_record(link, id, std.sys.Clock.now() + ECHO_NS) catch { _ => continue }
+            if at(at(row, "time"), "created").as_u64() != at(target, "created").as_u64() { continue }
+            let _ = try refresh_row(app, link, row)
+        }
+        return
+    }
+    let deadline = std.sys.Clock.now() + ECHO_NS
+    let id = cn.server.opencode_wire.json.str_or(event, ["data", "sessionID"], "")
+    if kind == "session.deleted" {
+        let kept = permissions.records(app.settings, .None, .Some(id.clone()))
+        if kept.is_empty() || !app.sessions.turns.take(id, deadline) { return }
+        defer app.sessions.turns.give(id)
+        let gone = match try known_record(link, id, deadline) { .Err(r) => r.status == 404, .Ok(_) => false }
+        if !gone || !app.opencode.is_current(link.id) { return }
+        for (key, record) in kept { permissions.forget(app.settings, key, record)? }
+        return
+    }
+    let copies = kind == "session.created" || kind == "session.forked"
+    let from = cn.server.opencode_wire.json.str_or(event, ["data", "parentID"], "")
+    // Nothing is read without a record to work from: the source's for a copy, else the conversation's own.
+    if permissions.records(app.settings, .None, .Some(if copies { from.clone() } else { id.clone() })).is_empty() { return }
+    let row = known_record(link, id, deadline)?
+    if copies {
+        if at(at(row, "time"), "created").as_u64() != cn.server.opencode_wire.json.u64_at(event, ["created"]) || source_of(row) != from { return }
+        let copied = at(row, "permissions")
+        if kind == "session.created" {
+            let data = at(cn.server.settings.json(event), "data")
+            let is_root = at(row, "parentID").is_null() || !at(row, "fork").is_null()
+            if is_root || !cn.server.settings.same(at(row, "projectID"), at(data, "projectID")) || !cn.server.settings.same(at(row, "location"), at(data, "location")) { return }
+            copied = at(data, "permissions")
+        }
+        let source = known_record(link, from, deadline)?
+        // A copy made with its project closed is recorded too: nothing can prove it afterwards.
+        let tab = (settle_open(app, link, row, deadline) ?? Settled { tab: .None, folders: [], checkout: "" }).tab
+        if !observe_copy(app, link, tab, row, source, copied)? || tab.is_none() { return }
+    }
+    refresh_row(app, link, row)?
+}
+
+/// Whether `folder` lies in an open project or one of its worktrees, as the disk alone tells.
+priv fn in_open_project(app: cn.server.App, folder: str) -> bool needs { cn.server.Machine } {
+    let real = cn.server.fs_util.canonicalize(folder) ?? return false
+    let roots: Vec<str> = app.open.state.with({ mut tabs => [w.path.clone() for w in tabs.store.workspaces] })
+    if roots.any({ root => cn.server.worktrees.inside(root, real) }) { return true }
+    let found = cn.server.worktrees.discover(app.git, real) ?? return false
+    let .Some(mine) = found else { return false }
+    roots.any({ root => match cn.server.worktrees.discover(app.git, root) ?? .None { .Some(d) => d.common == mine.common, .None => false } })
+}

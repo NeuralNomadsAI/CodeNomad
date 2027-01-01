@@ -1,0 +1,110 @@
+namespace cn.server.sessions
+
+/// A list of OpenCode for the folder `at`.
+priv fn queue(at: str, rows: str) -> cn.server.opencode_wire.Told { say("{\"location\":{\"directory\":${history.json_str(at)}},\"data\":[$rows]}") }
+
+/// The snapshot of one folder; `repo` is its name in JSON.
+priv fn ok(forms: str, permissions: str, repo: str) -> str {
+    "200 {\"supported\":true,\"directories\":[{\"directory\":$repo,\"status\":\"ok\",\"locations\":[{\"location\":{\"directory\":$repo},$forms,$permissions}]}]}"
+}
+
+priv fn component(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+const QUESTION: str = "{\"id\":\"frm_1\",\"sessionID\":\"ses_1\",\"title\":\"Question\",\"fields\":[{\"key\":\"q\",\"type\":\"string\"}]}"
+const PERMISSION: str = "{\"id\":\"per_1\",\"sessionID\":\"ses_1\",\"action\":\"bash\",\"resources\":[\"ls\"]}"
+
+test "a loaded folder lists its requests, and one that is not loaded is not asked" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("pending")?
+        let (repo, outside) = (history.json_str(b.repo), b.dir.clone())
+        let loaded = say("[{\"directory\":$repo},{\"directory\":${history.json_str(outside)}}]")
+        let (forms, permissions, none) = (queue(b.repo, QUESTION), queue(b.repo, PERMISSION), queue(b.repo, ""))
+        let strange = queue(b.repo, "{\"id\":\"frm_1\"}")
+        let uncovered = "200 {\"supported\":true,\"directories\":[{\"directory\":$repo,\"status\":\"error\",\"reason\":\"unavailable\"}]}"
+        for (name, places, one, two, expected, asked_lists) in [
+            ("both", loaded.clone(), forms.clone(), permissions.clone(), ok("\"forms\":[$QUESTION]", "\"permissions\":[$PERMISSION]", repo), 2u64),
+            ("nothing waits", loaded.clone(), none.clone(), none.clone(), ok("\"forms\":[]", "\"permissions\":[]", repo), 2),
+            ("not loaded", say("[]"), forms.clone(), permissions.clone(), ok("\"permissions\":[]", "\"forms\":[]", repo), 0),
+            ("one list fails", loaded.clone(), forms.clone(), cn.server.opencode_wire.Told { status: 500 }, uncovered.clone(), 2),
+            ("answers for another folder", loaded.clone(), queue(outside, QUESTION), permissions.clone(), uncovered.clone(), 1),
+            ("an unknown shape", loaded.clone(), strange.clone(), none.clone(), uncovered.clone(), 2),
+            ("loaded twice", say("[{\"directory\":$repo},{\"directory\":$repo}]"), forms.clone(), permissions.clone(), uncovered.replace("unavailable", "not-owned"), 0),
+            ("an unreadable place", say("[{}]"), forms.clone(), permissions.clone(), "503 {\"error\":\"Pending requests unavailable; retain existing queues\"}", 0),
+        ] {
+            let seen = b.serve([("/api/debug/location", places.clone()), ("/api/form", one.clone()), ("/api/permission/request", two.clone())], { app, fake =>
+                let _ = try app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000)
+                let got = get(app, "pending-requests?directories=${component(b.repo)}")
+                [got, "${asked(fake, "/api/form") + asked(fake, "/api/permission/request")}"]
+            })
+            std.test.assert_eq_str(name, "${seen[0]} ${seen[1]}", "$expected $asked_lists")
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "folders that are gone or elsewhere are left out only for conversations that say so" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("placed")?
+        let away = component(under(b.dir, "never-made"))
+        let seen = b.serve([("/api/debug/location", say("[]"))], { app, _ =>
+            let _ = try app.opencode.acquire(std.sys.Clock.now() + 20_000_000_000)
+            [
+                get(app, "pending-requests"), get(app, "pending-requests?directories="), get(app, "pending-requests?directories=a&other=1"), get(app, "pending-requests?directories=a&optionalDirectories=b"),
+                get(app, "pending-requests?directories=$away"), get(app, "pending-requests?directories=$away&optionalDirectories=$away"),
+            ]
+        })
+        for (i, mark) in [(0u64, "400 {\"error\":\"Invalid pending request directories\"}"), (1, "400 {\"error\":\"Invalid pending request directories\"}"), (2, "400 {\"error\":\"Invalid pending request directories\"}"),
+            (3, "400 {\"error\":\"Invalid optional pending request directories\"}"), (4, "403 {\"error\":\"Directory does not belong to workspace\""), (5, "200 {\"supported\":true")] {
+            if !seen[i].starts_with(mark) { std.test.assert_eq_str("placed $i", seen[i], mark) }
+        }
+        assert seen[4].contains("\"reason\":\"not-owned\"") && seen[5].contains("\"status\":\"excluded\"")
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}
+
+test "a permission of OpenCode's own tools shows what it was called with" {
+    let row = "{\"id\":\"p\",\"action\":\"opencode_session_prompt\",\"resources\":[\"ses_2\"],\"message\":\"Send\",\"metadata\":{\"input\":{\"text\":\"a longer text\",\"sessionID\":\"ses_2\",\"n\":1}}}"
+    assert cn.server.opencode_wire.json.str_or(shown_permission(row), ["message"], "") == "Send\nn: 1\ntext: a longer text"
+    for other in [row.replace("opencode_session_prompt", "bash"), row.replace("\"input\"", "\"other\""), "{}"] { assert shown_permission(other) == other }
+}
+
+test "a goal is read once its plugin is active, with the fields the client knows" {
+    for (rows, expected) in [
+        (["{\"id\":\"codenomad\",\"state\":{\"status\":\"active\"}}"], GoalPlugin.Absent), (["{\"id\":\"opencode.goal\",\"state\":{\"status\":\"disabled\"}}"], GoalPlugin.Absent),
+        (["{\"id\":\"opencode.goal\",\"state\":{\"status\":\"pending\"}}"], GoalPlugin.Loading), (["{\"id\":\"opencode.goal\",\"state\":{\"status\":\"active\"}}"], GoalPlugin.Active),
+        (["{\"id\":\"codenomad\",\"state\":{\"status\":\"pending\"}}"], GoalPlugin.Loading),
+    ] {
+        let list: Vec<str> = [rows[0].clone()]
+        assert goal_plugin(list) == expected
+    }
+    assert goal_plugin([]) == GoalPlugin.Empty
+    let whole = "{\"id\":\"g1\",\"objective\":\"Ship it\",\"status\":\"active\",\"rounds\":1,\"maxRounds\":10,\"updatedAt\":42}"
+    for (raw, shown) in [
+        (whole.clone(), whole.clone()), ("null", "null"), (whole.replace("\"rounds\"", "\"extra\":1,\"rounds\""), whole.clone()), (whole.replace("\"active\"", "\"lost\""), ""), (whole.replace("\"rounds\":1", "\"rounds\":1.5"), ""),
+        (whole.replace("\"g1\"", "\"\""), ""), (whole.replace("42", "\"42\""), ""), (whole.replace("\"rounds\":1", "\"reason\":1,\"rounds\":1"), ""),
+    ] {
+        let doc = std.json.Doc.parse(raw)?
+        assert (goal_json(doc.root()) ?? "") == shown
+    }
+}
+
+test "the goal route waits for a plugin that is loading" {
+    provide { cn.server.Machine, std.sys.SystemEnv } {
+        let b = bench("goal")?
+        let active = "{\"id\":\"opencode.goal\",\"state\":{\"status\":\"active\"}}"
+        let goal = "{\"id\":\"g1\",\"objective\":\"Ship it\",\"status\":\"active\",\"rounds\":1,\"maxRounds\":10,\"updatedAt\":42}"
+        for (name, first, rpc, expected) in [
+            ("loading", "", say("{\"output\":$goal}"), "200 {\"status\":\"goal\",\"goal\":$goal}"), ("no goal", active.clone(), say("{\"output\":null}"), "200 {\"status\":\"goal\",\"goal\":null}"),
+            ("an older plugin", active.clone(), cn.server.opencode_wire.Told { status: 404, body: "{\"_tag\":\"RpcError\",\"type\":\"rpc.method_not_found\"}" }, "200 {\"status\":\"unsupported\"}"),
+            ("switched off", "{\"id\":\"opencode.goal\",\"state\":{\"status\":\"disabled\"}}", say("{}"), "200 {\"status\":\"unavailable\"}"),
+        ] {
+            let seen = b.serve([("/api/session/ses_1", b.record("")), ("/api/plugin", queue(b.repo, first)), ("/api/plugin", queue(b.repo, active)), ("/api/rpc/opencode.goal/get", rpc.clone())], { app, _ => [get(app, "sessions/ses_1/goal")] })
+            std.test.assert_eq_str(name, seen[0], expected)
+        }
+        std.sys.Fs.remove_tree(b.dir)?
+    }
+}

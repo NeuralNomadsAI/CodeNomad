@@ -1,0 +1,298 @@
+/// `/automation` of one conversation: lists what it scheduled, and pauses, resumes, launches, edits or removes it.
+/// OpenCode keeps and runs them; each is proven to belong to the conversation before anything is written.
+namespace cn.server.sessions.automations
+
+const BASE: str = "/api/experimental/automation"
+const MAX_ANSWER: u64 = 4_194_304
+const SECOND_NS: u64 = 1_000_000_000
+/// Removed at once by `DELETE .../automations/done`.
+const REMOVALS: u64 = 8
+const NO_UPDATE: str = "Could not update the automation"
+const DOWN: str = "{\"status\":\"unavailable\"}"
+
+/// An answer other than the one asked for.
+struct Denied { status: u16, body: str }
+
+priv fn deny(status: u16, why: str) -> Denied { Denied { status, body: "{\"status\":\"error\",\"error\":${json_str(why)}}" } }
+priv fn json_str(s: str) -> str { cn.server.sessions.history.json_str(s) }
+
+/// Why a conversation cannot be used from here.
+@derive(Copy, Eq)
+enum Away { Missing, Foreign, Down }
+
+/// A conversation in a folder of the tab.
+struct Held { place: cn.server.sessions.Place, link: cn.server.opencode.Link, session: str, project: str, directory: str, deadline: u64 }
+
+fn held(app: cn.server.App, tab: str, session: str, deadline: u64) -> Held needs { cn.server.Machine } fails { Away } {
+    if session.starts_with("ses_cn_schedule_") { fail .Foreign }
+    let place = cn.server.sessions.place(app, tab) catch { _ => fail Away.Foreign }
+    let link = app.opencode.link() ?? fail Away.Down
+    let (directory, project) = where_is(link, session, deadline)?
+    let h = Held { place, link, session: session.clone(), project, directory, deadline }
+    if !h.owns(app, h.directory) { fail if std.sys.Clock.now() >= deadline { Away.Down } else { Away.Foreign } }
+    h
+}
+
+/// The folder and project of an ordinary conversation.
+priv fn where_is(link: cn.server.opencode.Link, session: str, deadline: u64) -> (str, str) needs { cn.server.Machine } fails { Away } {
+    let record = link.e.record(session, cn.server.opencode_wire.Budget.until(deadline)) catch {
+        cn.server.opencode_wire.Lookup.Missing => fail Away.Missing
+        _ => fail Away.Down
+    }
+    if cn.server.opencode_wire.is_carrier(session, record) { fail .Foreign }
+    let folder = (cn.server.opencode_wire.folder(record) ?? .None) ?? ""
+    let project = cn.server.opencode_wire.json.str_or(record, ["projectID"], "")
+    if !cn.server.fs_util.workspace_absolute(folder) || project.is_empty() { fail .Foreign }
+    (folder, project)
+}
+
+priv fn Held.owns(h: Held, app: cn.server.App, directory: str) -> bool needs { cn.server.Machine } {
+    (h.place.owner(app, h.link, directory, h.deadline) ?? .None).is_some()
+}
+
+/// The same OpenCode and tab.
+fn Held.is_current(h: Held, app: cn.server.App) -> bool { app.opencode.is_current(h.link.id) && h.place.is_open(app) }
+
+/// Checks again what the conversation was admitted on. Anything that moved reads as not available.
+fn Held.check(h: Held, app: cn.server.App) needs { cn.server.Machine } fails { Away } {
+    if !h.is_current(app) { fail .Down }
+    let (directory, project) = where_is(h.link, h.session, h.deadline) catch { e => fail if e == Away.Foreign { Away.Foreign } else { Away.Down } }
+    if !is_same_folder(directory, h.directory) || project != h.project || !h.owns(app, directory) || !h.is_current(app) { fail .Down }
+}
+
+/// Whether an automation running in `directory` can be managed. One created before the conversation moved still runs
+/// in its former folder, which only has to be one this server may open.
+fn Held.reaches(h: Held, app: cn.server.App, directory: str) -> bool needs { cn.server.Machine } {
+    is_same_folder(directory, h.directory) || cn.server.fs_util.resolve_workspace_dir(app.launch.root, directory).is_some() || h.owns(app, directory)
+}
+
+fn is_same_folder(a: str, b: str) -> bool { plain(a, std.os.windows()) == plain(b, std.os.windows()) }
+fn plain(path: str, windows: bool) -> str {
+    let out = if windows { std.text.lower(path.replace("\\", "/")) } else { path.clone() }
+    while out.len() > 1 && out.ends_with("/") && !(windows && out.len() == 3 && out.byte(1) == ':') { out = out[..out.len() - 1].clone() }
+    out
+}
+
+// ---- Requests to OpenCode
+
+priv fn Held.ask(h: Held, method: http.Method, path: str, directory: str, pairs: [(str, str)], body: str) -> Option<cn.server.opencode_wire.Reply> needs { cn.server.Machine } {
+    let now = std.sys.Clock.now()
+    if now >= h.deadline { return .None }
+    let full = path.clone()
+    cn.server.sessions.push_query(mut full, "directory", directory)
+    for (key, value) in pairs { cn.server.sessions.push_query(mut full, key, value) }
+    let named = ""
+    std.enc.push_percent(mut named, directory, .Component)
+    let call = cn.server.opencode_wire.call(full)
+    call.method = method
+    call.headers = [("x-opencode-directory", named)]
+    if !body.is_empty() {
+        call.headers.push(("content-type", "application/json"))
+        call.body = std.slice.to_vec(body)
+    }
+    .Some(h.link.e.fetch(call.within(std.num.max((h.deadline - now) / 1_000_000, 1)), MAX_ANSWER) ?? return .None)
+}
+
+/// A failed answer in OpenCode's words, else `why`.
+priv fn told(reply: cn.server.opencode_wire.Reply, why: str) -> Denied {
+    if !cn.server.opencode_wire.json.valid(reply.body) { return deny(502, why) }
+    let said = (cn.server.opencode_wire.json.text_at(reply.body, ["message"]) ?? cn.server.opencode_wire.json.str_or(reply.body, ["error"], "")).trim().clone()
+    if said.is_empty() { deny(502, why) } else { Denied { status: 502, body: "{\"status\":\"error\",\"error\":${json_str(said)},\"upstream\":true}" } }
+}
+
+priv fn is_absent(status: u16) -> bool { status == 404 || status == 405 || status == 501 }
+
+/// The automations of the conversation that can be managed from here.
+priv fn Held.shown(h: Held, app: cn.server.App, body: Vec<u8>) -> Option<Vec<Shown>> needs { cn.server.Machine } {
+    if !cn.server.opencode_wire.json.valid(body) { return .None }
+    let out: Vec<Shown> = []
+    for row in cn.server.opencode_wire.json.elements(body, ["data"]) ?? return .None {
+        let one = show(row) ?? continue
+        if one.session == .Some(h.session.clone()) && one.project == h.project && h.reaches(app, one.directory) { out.push(one) }
+    }
+    .Some(out)
+}
+
+// ---- Routes
+
+pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let base = "/api/workspaces/:id/sessions/:session/automations"
+    let (done, said) = if ex.on(.Get, base) { (true, list(app, mut ex)?) }
+        else if ex.on(.Delete, "$base/done") { (true, try remove_done(app, mut ex)) }
+        else if ex.on(.Patch, "$base/:automation") { (true, try edit(app, mut ex)) }
+        else if ex.on(.Delete, "$base/:automation") { (true, try change(app, mut ex, .Delete, "")) }
+        else if ex.on(.Post, "$base/:automation/pause") { (true, try change(app, mut ex, .Post, "/pause")) }
+        else if ex.on(.Post, "$base/:automation/resume") { (true, try change(app, mut ex, .Post, "/resume")) }
+        else if ex.on(.Post, "$base/:automation/run") { (true, try change(app, mut ex, .Post, "/run")) }
+        else { (false, Result<str, Denied>.Ok("")) }
+    if !done { return false }
+    ex.set("cache-control", "no-store")
+    match said { .Ok(body) => ex.json(200, body), .Err(d) => ex.json(d.status, d.body) }
+    true
+}
+
+priv fn list(app: cn.server.App, mut ex: cn.server.Ex) -> Result<str, Denied> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
+    if !cn.server.sessions.is_session_id(session) || session.len() > 512 { fail cn.server.fs_util.refusal(400, "Invalid session ID") }
+    let foreign = cn.server.fs_util.refusal(403, "Session does not belong to workspace")
+    let h = held(app, tab, session, std.sys.Clock.now() + 8 * SECOND_NS) catch {
+        Away.Missing => fail cn.server.fs_util.refusal(404, "Session not found")
+        Away.Foreign => fail foreign
+        Away.Down => return .Ok(DOWN)
+    }
+    let reply = h.ask(.Get, BASE, h.directory, [("sessionID".clone(), session.clone())], "") ?? return .Ok(DOWN)
+    if is_absent(reply.status) { return .Ok("{\"status\":\"unsupported\"}") }
+    if !reply.ok() { return .Ok(DOWN) }
+    let shown = h.shown(app, reply.body) ?? return .Ok(DOWN)
+    h.check(app) catch { e => if e == Away.Foreign { fail foreign } else { return .Ok(DOWN) } }
+    let can = "${if h.link.can.automation_run { ",\"canRunNow\":true" } else { "" }}${if h.link.can.automation_update { ",\"canEdit\":true" } else { "" }}"
+    let rows: Vec<str> = [one.json.clone() for one in shown]
+    .Ok("{\"status\":\"ok\",\"automations\":[${std.text.join(rows, ",")}]$can}")
+}
+
+priv fn held_or(app: cn.server.App, tab: str, session: str, seconds: u64) -> Held needs { cn.server.Machine } fails { Denied } {
+    held(app, tab, session, std.sys.Clock.now() + seconds * SECOND_NS) catch {
+        Away.Missing => fail deny(404, "Session not found")
+        Away.Foreign => fail deny(403, "Session does not belong to workspace")
+        Away.Down => fail deny(503, "OpenCode service unavailable")
+    }
+}
+
+priv fn Held.check_or(h: Held, app: cn.server.App) needs { cn.server.Machine } fails { Denied } {
+    h.check(app) catch { e => fail if e == Away.Foreign { deny(403, "Session does not belong to workspace") } else { deny(502, NO_UPDATE) } }
+}
+
+/// An automation proven to be the conversation's, with OpenCode's own record of it.
+struct Admitted { h: Held, id: str, now: Shown, record: str }
+
+/// What every change passes before anything is written.
+priv fn admit(app: cn.server.App, ex: cn.server.Ex, seconds: u64) -> Admitted needs { cn.server.Machine } fails { Denied } {
+    let (tab, session, id) = (ex.params[0].clone(), ex.params[1].clone(), ex.params[2].clone())
+    if !cn.server.sessions.is_session_id(session) || session.len() > 512 || !is_automation_id(id) { fail deny(400, "Invalid automation request") }
+    let h = held_or(app, tab, session, seconds)?
+    let reply = h.ask(.Get, "$BASE/$id", h.directory, [], "") ?? fail deny(502, "Could not inspect the automation")
+    if reply.status == 404 { fail deny(404, "Automation not found") }
+    if !reply.ok() { fail told(reply, "Could not inspect the automation") }
+    let invalid = deny(502, "Automation response was invalid")
+    if !cn.server.opencode_wire.json.valid(reply.body) { fail invalid }
+    let record = cn.server.opencode_wire.json.raw_at(reply.body, ["data"])
+    let now = show(record) ?? fail invalid
+    if now.id != id { fail invalid }
+    if now.session != .Some(session) || now.project != h.project || !h.reaches(app, now.directory) { fail deny(403, "Automation does not belong to session") }
+    h.check_or(app)?
+    if !ex.live() { fail deny(401, "Unauthorized") }
+    Admitted { h, id, now, record }
+}
+
+/// The answer to a change that OpenCode took, with the automation when it is still the same one.
+priv fn Admitted.taken(a: Admitted, app: cn.server.App, reply: cn.server.opencode_wire.Reply) -> str fails { Denied } {
+    if reply.status == 404 { fail deny(404, "Automation not found") }
+    if !reply.ok() { fail told(reply, NO_UPDATE) }
+    if !a.h.is_current(app) { fail deny(502, NO_UPDATE) }
+    let bare = "{\"status\":\"ok\"}"
+    if !cn.server.opencode_wire.json.valid(reply.body) { return bare }
+    let now = show(cn.server.opencode_wire.json.raw_at(reply.body, ["data"])) ?? return bare
+    if now.id != a.id || now.session != a.now.session || now.project != a.now.project || !is_same_folder(now.directory, a.now.directory) { return bare }
+    "{\"status\":\"ok\",\"automation\":${now.json}}"
+}
+
+priv fn change(app: cn.server.App, mut ex: cn.server.Ex, method: http.Method, action: str) -> str needs { cn.server.Machine } fails { Denied } {
+    let a = admit(app, ex, if action == "/run" { 30 } else { 10 })?
+    let reply = a.h.ask(method, "$BASE/${a.id}$action", a.now.directory, [], "") ?? fail deny(502, NO_UPDATE)
+    let said = a.taken(app, reply)?
+    if action.is_empty() { "{\"status\":\"ok\"}" } else { said }
+}
+
+priv fn remove_done(app: cn.server.App, mut ex: cn.server.Ex) -> str needs { cn.server.Machine } fails { Denied } {
+    let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
+    if !cn.server.sessions.is_session_id(session) || session.len() > 512 { fail deny(400, "Invalid session ID") }
+    let h = held_or(app, tab, session, 30)?
+    let unread = deny(502, "Could not inspect automations")
+    let reply = h.ask(.Get, BASE, h.directory, [("sessionID".clone(), session)], "") ?? fail unread
+    if is_absent(reply.status) { return "{\"status\":\"ok\",\"deleted\":0,\"failed\":0}" }
+    if !reply.ok() { fail unread }
+    let over: Vec<Shown> = []
+    let shown = h.shown(app, reply.body) ?? fail deny(502, "Automation response was invalid")
+    for one in shown { if one.status == "done" { over.push(one.clone()) } }
+    h.check_or(app)?
+    let (deleted, next) = (0u64, 0u64)
+    while next < over.len() && h.is_current(app) && ex.live() {
+        let end = std.num.min(next + REMOVALS, over.len())
+        deleted += scope {
+            let tasks = Vec.new_linear<std.tasks.Task<bool, std.tasks.NoError>>()
+            for i in next..end {
+                tasks.push_linear(fork { match h.ask(.Delete, "$BASE/${over[i].id}", over[i].directory, [], "") { .Some(reply) => reply.ok() || reply.status == 404, .None => false } })
+            }
+            let gone: u64 = 0
+            for t in move tasks { if t.join_ok() { gone += 1 } }
+            gone
+        }
+        next = end
+    }
+    if !h.is_current(app) { fail deny(502, NO_UPDATE) }
+    "{\"status\":\"ok\",\"deleted\":$deleted,\"failed\":${over.len() - deleted}}"
+}
+
+// ---- Editing
+
+/// What the user changed; `base` is the revision they started from.
+struct Edit { base: str, name: Option<str>, schedule: Option<(str, str)>, prompt: Option<str>, expires: Option<str> }
+
+fn edit_of(n: std.json.DocNode) -> Option<Edit> {
+    let strange = false
+    let it = n.fields()
+    while it.next(n) is .Some(f) { if !["base", "name", "schedule", "prompt", "expires"].any({ k => k == f.key_str() }) { strange = true } }
+    for key in ["name", "prompt", "expires"] { if n.get(key) is .Some(v) { if !v.is_null() && !v.is_str() { strange = true } } }
+    if strange { return .None }
+    let e = Edit { base: text(n, "base") ?? return .None, name: text(n, "name"), schedule: .None, prompt: text(n, "prompt"), expires: text(n, "expires") }
+    if n.get("schedule") is .Some(s) {
+        if !s.is_null() {
+            let (kind, value) = (text(s, "type") ?? return .None, text(s, "value") ?? return .None)
+            if s.len() != 2 || !is_timer(kind) || !is_filled(value, 256) { return .None }
+            e.schedule = .Some((kind, value))
+        }
+    }
+    if e.name.is_none() && e.schedule.is_none() && e.prompt.is_none() && e.expires.is_none() { return .None }
+    if !is_filled(e.name ?? "-", MAX_NAME) || !is_filled(e.prompt ?? "-", MAX_TEXT) || (e.expires ?? "").len() > 128 { return .None }
+    .Some(e)
+}
+
+priv fn is_filled(s: str, max: u64) -> bool { !s.trim().is_empty() && std.text.char_count(s) <= max }
+
+/// OpenCode keeps what an update leaves out, so only what the user changed is sent. A trigger or an action is
+/// replaced whole: the stored one goes back with that change.
+fn changes(e: Edit, record: std.json.DocNode) -> str {
+    let out: Vec<str> = []
+    if e.name is .Some(name) { out.push("\"name\":${json_str(name)}") }
+    if e.schedule is .Some(s) {
+        let extra: Vec<cn.server.sessions.history.Field> = [.{ key: "type", json: json_str(s.0) }, .{ key: s.0.clone(), json: json_str(s.1) }]
+        let trigger = record.get("trigger") ?? record
+        // OpenCode reads a changed trigger in its configured zone unless it names one: keep the one it runs in.
+        if (text(trigger, "tz") ?? "").is_empty() { extra.push(.{ key: "tz", json: json_str(text(record, "tz") ?? "") }) }
+        out.push("\"trigger\":${with(trigger, ["at", "every", "cron"], extra)}")
+    }
+    if e.prompt is .Some(prompt) { out.push("\"action\":${with(record.get("action") ?? record, [], [.{ key: "prompt", json: json_str(prompt) }])}") }
+    if e.expires is .Some(expires) { out.push("\"expires\":${if expires.trim().is_empty() { "false" } else { json_str(expires.trim()) }}") }
+    "{${std.text.join(out, ",")}}"
+}
+
+priv fn with(n: std.json.DocNode, omit: Vec<str>, extra: Vec<cn.server.sessions.history.Field>) -> str {
+    let out = std.bytes.Bytes.new()
+    cn.server.sessions.history.write_object(n, omit, extra, mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// OpenCode takes no condition on an update: the revision is compared with the stored one just before writing.
+priv fn edit(app: cn.server.App, mut ex: cn.server.Ex) -> str needs { cn.server.Machine } fails { Denied } {
+    let invalid = deny(400, "Invalid automation request")
+    let body = ex.body(2_097_152) catch { r => fail deny(r.status, r.message) }
+    let asked = std.json.Doc.parse_bytes(body.view_of()) ?? fail invalid
+    let e = edit_of(asked.root()) ?? fail invalid
+    let a = admit(app, ex, 10)?
+    if !a.h.link.can.automation_update { fail deny(501, "Editing automations is not supported by this OpenCode runtime") }
+    // None once the automation is no longer a prompt on a timer.
+    if a.now.revision != .Some(e.base.clone()) { fail Denied { status: 409, body: "{\"status\":\"error\",\"code\":\"changed\",\"error\":\"The automation changed meanwhile\"}" } }
+    let record = std.json.Doc.parse(a.record) ?? fail deny(502, NO_UPDATE)
+    let reply = a.h.ask(.Patch, "$BASE/${a.id}", a.now.directory, [], changes(e, record.root())) ?? fail deny(502, NO_UPDATE)
+    a.taken(app, reply)?
+}

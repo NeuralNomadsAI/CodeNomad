@@ -1,0 +1,112 @@
+/// What a project or a conversation allowed: the saved "always allow" rules and the permission receipts.
+namespace cn.server.sessions
+
+/// `GET /api/workspaces/<tab>/permission/saved[?directory=...]`.
+pub fn saved_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/permission/saved") { return false }
+    ex.set("cache-control", "no-store")
+    let asked = saved_permissions.asked_directory(ex.query)?
+    let here = place(app, ex.params[0])?
+    let unavailable = cn.server.fs_util.refusal(503, "Saved permissions unavailable")
+    let foreign = cn.server.fs_util.refusal(403, "Location does not belong to workspace")
+    let directory = asked ?? here.opened.service.clone()
+    if !cn.server.fs_util.workspace_absolute(directory) {
+        fail if asked.is_some() { cn.server.fs_util.refusal(400, "Invalid saved permissions directory") } else { unavailable }
+    }
+    let deadline = std.sys.Clock.now() + 12_000_000_000
+    let link = linked(app, "Saved permissions", deadline)?
+    let proven = provide { cn.server.worktrees.Attached(.Some(link.e.clone())) } { cn.server.worktrees.owns(app, here.tab, directory) catch { _ => fail unavailable } }
+    let proof = proven ?? fail foreign
+    let canonical = match proof { .Root { path, .. } => path.clone(), .Linked { tree, .. } => tree.path.clone() }
+
+    let located = "/api/location"
+    cn.server.sessions.push_query(mut located, "location[directory]", directory)
+    let budget = cn.server.opencode_wire.Budget.until(deadline)
+    let at_place = budget.get(link.e, located, 131_072) catch {
+        cn.server.opencode_wire.Unanswered { why } => fail if why is .TooLarge { misread() } else { unavailable }
+    }
+    if !at_place.ok() { fail cn.server.fs_util.refusal(503, "Saved permissions location unavailable") }
+    let project = saved_project(app, at_place.body, canonical)?
+
+    let path = "/api/permission/saved"
+    cn.server.sessions.push_query(mut path, "location[directory]", directory)
+    cn.server.sessions.push_query(mut path, "projectID", project.id)
+    let reply = budget.get(link.e, path, 2_097_152) catch {
+        cn.server.opencode_wire.Unanswered { why } => {
+            if why is .TooLarge { fail cn.server.fs_util.Refusal { status: 413, message: "Saved permissions response exceeds size limit", code: "too_large" } }
+            app.opencode.failed(link, why)
+            fail unavailable
+        }
+    }
+    if reply.status == 404 || reply.status == 405 || reply.status == 501 {
+        fail cn.server.fs_util.Refusal { status: 501, message: "Saved permissions are not supported by this OpenCode runtime", code: "unsupported" }
+    }
+    if !reply.ok() { fail unavailable }
+    let found = saved_permissions.saved_json(reply.body, project.id)?
+
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    if !app.opencode.is_current(link.id) { fail unavailable }
+    if !here.is_open(app) { fail cn.server.fs_util.refusal(404, "Workspace not found") }
+    if !proof.live(app.worktrees) || !project.shared.all({ f => shares_checkout(app, canonical, f) }) { fail foreign }
+    ex.json(200, found)
+    true
+}
+
+priv fn misread() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(502, "Invalid saved permissions location response") }
+
+/// The project of a folder, and the other folders of its repository that OpenCode named.
+struct SavedProject { id: str, shared: Vec<str> }
+
+/// What OpenCode says of the place must be the folder asked for, and its project the same repository.
+fn saved_project(app: cn.server.App, body: [u8], canonical: str) -> SavedProject needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.opencode_wire.json.valid(body) { fail misread() }
+    let elsewhere = cn.server.opencode_wire.json.raw_at(body, ["workspaceID"])
+    if !elsewhere.is_empty() && elsewhere != "null" { fail cn.server.fs_util.refusal(502, "Saved permissions location workspace mismatch") }
+    let told: Vec<str> = []
+    let project = cn.server.opencode_wire.json.raw_at(body, ["project"])
+    for named in [
+        cn.server.opencode_wire.json.text_at(body, ["directory"]), cn.server.opencode_wire.json.text_at(project, ["directory"]), cn.server.opencode_wire.json.text_at(project, ["canonical"]),
+    ] {
+        let path = named ?? fail misread()
+        if path.is_empty() { fail misread() }
+        told.push(cn.server.worktrees.physical_dir(app.launch.root, canonical, path) ?? "")
+    }
+    if told[0] != canonical { fail cn.server.fs_util.refusal(502, "Saved permissions location directory mismatch") }
+    let shared: Vec<str> = []
+    if told[1] != canonical || told[2] != canonical { shared = [told[1].clone(), told[2].clone()] }
+    let inside = shared.is_empty() || cn.server.worktrees.inside(told[1], canonical)
+    if !inside || !shared.all({ f => shares_checkout(app, canonical, f) }) { fail cn.server.fs_util.refusal(502, "Saved permissions location project mismatch") }
+    let id = cn.server.opencode_wire.json.text_at(body, ["project", "id"]) ?? ""
+    if id.is_empty() || id.trim() != id || std.text.char_count(id) > 256 || cn.server.direct.has_control(id, false) {
+        fail cn.server.fs_util.refusal(502, "Saved permissions location project unavailable")
+    }
+    SavedProject { id, shared }
+}
+
+priv fn shares_checkout(app: cn.server.App, a: str, b: str) -> bool needs { cn.server.Machine } {
+    if b.is_empty() { return false }
+    let one = cn.server.worktrees.discover(app.git, a) ?? return false
+    let other = cn.server.worktrees.discover(app.git, b) ?? return false
+    if one is .Some(x) && other is .Some(y) { x.common == y.common } else { false }
+}
+
+/// `GET .../permission-receipts`.
+pub fn receipts_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.on(.Get, "/api/workspaces/:id/sessions/:session/permission-receipts") { return false }
+    let (tab, session) = (ex.params[0].clone(), ex.params[1].clone())
+    let wanted = receipts.wanted(session, ex.query) ?? fail cn.server.fs_util.refusal(400, "Invalid permission receipt query")
+    let (status, body) = receipts_page(app, tab, session, wanted) catch {
+        r => (r.status, "{\"statusCode\":${r.status},\"error\":${history.json_str(http.reason(r.status))},\"message\":${history.json_str(r.message)}}")
+    }
+    ex.json(status, body)
+    true
+}
+
+priv fn receipts_page(app: cn.server.App, tab: str, session: str, wanted: receipts.Wanted) -> (u16, str) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let deadline = std.sys.Clock.now() + 20_000_000_000
+    let p = history.capture(app, tab, session, deadline)?
+    let folder = receipts.folder_of(app.launch.data, receipt_scope(p.link)?, session)
+    let page = receipts.page(folder, session, wanted)?
+    let _ = p.latest(app, deadline) catch { _ => fail cn.server.fs_util.refusal(409, "Workspace changed") }
+    (200, page)
+}

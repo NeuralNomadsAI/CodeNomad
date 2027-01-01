@@ -1,0 +1,158 @@
+/// A request about one conversation of an open folder: the conversation is read from OpenCode, its folder
+/// proven, and both checked again before the answer leaves.
+namespace cn.server.sessions
+
+const MAX_REFUSAL: u64 = 16384
+
+/// The open folder a request names.
+pub struct Place { tab: str, opened: cn.server.worktrees.Opened }
+
+pub fn place(app: cn.server.App, tab: str) -> Place fails { cn.server.fs_util.Refusal } {
+    Place { tab: tab.clone(), opened: cn.server.worktrees.workspace_folder(app, tab)? }
+}
+
+/// Its tab is still open, on the same folder.
+pub fn Place.is_open(p: Place, app: cn.server.App) -> bool {
+    let now = cn.server.worktrees.workspace_folder(app, p.tab) ?? return false
+    now.path == p.opened.path && now.service == p.opened.service
+}
+
+/// The checkout holding `directory`, which may no longer exist; none when it is not of the open folder.
+pub fn Place.owner(p: Place, app: cn.server.App, link: cn.server.opencode.Link, directory: str, deadline: u64) -> Option<cn.server.worktrees.Owned>
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.fs_util.admits_scoped_for(app.launch.root, p.opened.path, directory) { return .None }
+    let real = try cn.server.fs_util.canonicalize(directory)
+    if real is .Ok(found) && found == p.opened.path {
+        return .Some(cn.server.worktrees.Owned { directory: found.clone(), checkout: found.clone() })
+    }
+    provide { cn.server.worktrees.Attached(.Some(link.e.clone())) } { cn.server.worktrees.resolve(app, p.tab, directory, false)? }
+}
+
+/// What authorizes an action on the conversations of `directory`: the project folder of a checkout, or a plain
+/// folder inside one.
+pub fn Place.owns(p: Place, app: cn.server.App, link: cn.server.opencode.Link, directory: str, deadline: u64) -> Option<cn.server.worktrees.Proof>
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    provide { cn.server.worktrees.Attached(.Some(link.e.clone())) } {
+        if p.opened.service != directory && cn.server.worktrees.plain_subfolder(app, p.tab, directory) {
+            let path = cn.server.fs_util.canonicalize(directory) ?? return .None
+            let identity = cn.server.fs_util.directory_identity(path) ?? return .None
+            return .Some(.Root { directory: directory.clone(), path, identity })
+        }
+        cn.server.worktrees.owns(app, p.tab, directory)?
+    }
+}
+
+pub struct Access {
+    pub place: Place
+    pub session: str
+    pub directory: str
+    pub project: str
+    pub link: cn.server.opencode.Link
+    pub deadline: u64
+    /// OpenCode's record of the conversation, as it was admitted.
+    pub record: str
+    proof: cn.server.worktrees.Proof
+    name: str
+    are: str
+}
+
+fn foreign() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(403, "Session does not belong to workspace") }
+priv fn unavailable(name: str) -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(503, "$name unavailable") }
+
+/// The running OpenCode, waited for until `deadline`.
+pub fn linked(app: cn.server.App, name: str, deadline: u64) -> cn.server.opencode.Link needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    app.opencode.acquire(deadline) catch { _ => fail unavailable(name) }
+}
+
+/// OpenCode's record of `session`.
+pub fn record_of(link: cn.server.opencode.Link, name: str, session: str, deadline: u64) -> str needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    link.e.record(session, cn.server.opencode_wire.Budget.until(deadline)) catch {
+        cn.server.opencode_wire.Lookup.Missing => fail cn.server.fs_util.refusal(404, "Session not found")
+        cn.server.opencode_wire.Lookup.Refused { refusal } => fail if refusal.status == 400 { refusal } else { unavailable(name) }
+        cn.server.opencode_wire.Lookup.Unattempted => fail unavailable(name)
+    }
+}
+
+/// The folder and project of an ordinary conversation.
+pub fn scope_of(session: str, record: str) -> (str, str) fails { cn.server.fs_util.Refusal } {
+    let directory = cn.server.opencode_wire.json.text_at(record, ["location", "directory"]) ?? ""
+    let project = cn.server.opencode_wire.json.text_at(record, ["projectID"]) ?? ""
+    if !cn.server.fs_util.workspace_absolute(directory) || project.is_empty() || project.trim() != project { fail foreign() }
+    cn.server.opencode_wire.check_ordinary(session, directory, .None, record)?
+    (directory, project)
+}
+
+/// Admits a request about `session` in the folder of `tab`, answered within `seconds`.
+pub fn admit(app: cn.server.App, tab: str, session: str, name: str, are: str, seconds: u64) -> Access
+    needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !cn.server.opencode_wire.valid_id(session) || session.len() > 512 { fail cn.server.fs_util.refusal(400, "Invalid session ID") }
+    if session.starts_with("ses_cn_schedule_") { fail foreign() }
+    let here = place(app, tab)?
+    let deadline = std.sys.Clock.now() + seconds * 1_000_000_000
+    let link = linked(app, name, deadline)?
+    let record = record_of(link, name, session, deadline)?
+    let (directory, project) = scope_of(session, record)?
+    let proof = here.owns(app, link, directory, deadline) catch { _ => fail unavailable(name) }
+    Access { place: here, session: session.clone(), directory, project, link, deadline, record, proof: proof ?? fail foreign(), name: name.clone(), are: are.clone() }
+}
+
+/// Whether everything the request was admitted on still holds. OpenCode's record is read again.
+pub fn Access.check(a: Access, app: cn.server.App, ex: cn.server.Ex) needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    if !app.opencode.is_current(a.link.id) { fail unavailable(a.name) }
+    if !a.place.is_open(app) { fail cn.server.fs_util.refusal(404, "Workspace not found") }
+    let (directory, project) = scope_of(a.session, record_of(a.link, a.name, a.session, a.deadline)?)?
+    if directory != a.directory || project != a.project || !a.proof.live(app.worktrees) { fail foreign() }
+    if !a.place.is_open(app) { fail cn.server.fs_util.refusal(404, "Workspace not found") }
+}
+
+priv fn unsupported(name: str, are: str) -> cn.server.fs_util.Refusal {
+    .{ status: 501, message: "$name $are not supported by this OpenCode runtime", code: "unsupported" }
+}
+
+/// Reads one of OpenCode's optional routes about this conversation, of at most `max` bytes.
+pub fn Access.read(a: Access, app: cn.server.App, path: str, max: u64) -> Vec<u8> needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let too_large = cn.server.fs_util.Refusal { status: 413, message: "${a.name} response exceeds size limit", code: "too_large" }
+    let reply = cn.server.opencode_wire.Budget.until(a.deadline).get(a.link.e, path, max) catch {
+        e => {
+            if e.why is .TooLarge { fail too_large }
+            app.opencode.failed(a.link, e.why)
+            fail unavailable(a.name)
+        }
+    }
+    match reply.status {
+        404 => {
+            if reply.body.len() <= MAX_REFUSAL && cn.server.sessions.transfer.is_missing(reply.body, a.session) { fail cn.server.fs_util.refusal(404, "Session not found") }
+            fail unsupported(a.name, a.are)
+        }
+        405 | 501 => fail unsupported(a.name, a.are)
+        413 => fail too_large
+        s => if s < 200 || s >= 300 { fail unavailable(a.name) }
+    }
+    reply.body
+}
+
+/// Adds `key=value` to the query of `path`.
+pub fn push_query(mut path: str, key: str, value: str) {
+    path.push(if path.contains("?") { "&" } else { "?" })
+    std.enc.push_percent(mut path, key, .Component)
+    path.push("=")
+    std.enc.push_percent(mut path, value, .Component)
+}
+
+/// The project OpenCode gives `directory`; none when it answers for another place.
+pub fn project_of(link: cn.server.opencode.Link, directory: str, deadline: u64) -> Option<str> needs { cn.server.Machine } {
+    let path = "/api/location"
+    cn.server.sessions.push_query(mut path, "location[directory]", directory)
+    let reply = cn.server.opencode_wire.Budget.until(deadline).get(link.e, path, 131072) ?? return .None
+    if reply.status != 200 || !cn.server.opencode_wire.json.valid(reply.body) || cn.server.opencode_wire.json.text_at(reply.body, ["workspaceID"]).is_some() { return .None }
+    // OpenCode normalises the folder it echoes.
+    let told = cn.server.opencode_wire.json.text_at(reply.body, ["directory"]) ?? return .None
+    if told != directory {
+        let a = cn.server.fs_util.host_identity(told) ?? return .None
+        let b = cn.server.fs_util.host_identity(directory) ?? return .None
+        if a != b { return .None }
+    }
+    let project = cn.server.opencode_wire.json.text_at(reply.body, ["project", "id"]) ?? ""
+    if project.is_empty() { .None } else { .Some(project) }
+}

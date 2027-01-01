@@ -1,0 +1,70 @@
+/// A supervised conversation that stops asking, or one whose own rules are rewritten, is the fault here.
+namespace cn.server.sessions.permissions
+
+priv fn read(json: str) -> Option<Vec<Rule>> {
+    let doc = std.json.Doc.parse(json) ?? return .None
+    rules_of(doc.root())
+}
+
+priv fn under(json: str, windows: bool) -> str {
+    let doc = std.json.Doc.parse(json) ?? return "no json"
+    if block_under(doc.root(), windows) is .Some(block) { rules_json(block) } else { "unreadable" }
+}
+
+priv fn rule(action: str, resource: str, effect: Effect) -> Rule { Rule { action: action.clone(), resource: resource.clone(), effect } }
+
+test "the configuration's rules keep their order, and an allowed edit or command still asks" {
+    let docs = r#"[{"type":"directory"},
+        {"type":"document","info":{"permissions":[
+            {"action":"*","resource":"all","effect":"allow"}, {"action":"edit *","resource":"src/**","effect":"deny"},
+            {"action":"read","resource":"*","effect":"deny"}, {"action":"sh?ll","resource":"literal","effect":"ask"},
+            {"action":"[shell]","resource":"ignored","effect":"deny"}]}},
+        {"type":"document","info":{}},
+        {"type":"document","info":{"permissions":[{"action":"edit","resource":"src/specific","effect":"ask"}]}}]"#
+    assert under(docs, false) == rules_json([
+        rule("edit", "*", .Ask), rule("shell", "*", .Ask), rule("edit", "all", .Ask), rule("shell", "all", .Ask),
+        rule("edit", "src/**", .Deny), rule("shell", "literal", .Ask), rule("edit", "src/specific", .Ask),
+    ])
+    let one = r#"[{"type":"document","info":{"permissions":[{"action":"A","resource":"R","effect":"deny"}]}}]"#
+    for (action, resource, windows, expected) in [
+        ("edit", "$$HOME\\\\private", false, "unreadable"), ("edit", "$$HOME", false, "unreadable"), ("edit", "~/x", false, "unreadable"), ("edit", "~", false, "unreadable"),
+        ("edit", "$$HOMER", false, "taken"), ("shell", "~/x", false, "taken"), ("EDIT", "*", false, "ignored"), ("EDIT", "*", true, "taken"),
+    ] {
+        let block = under(one.replace("\"A\"", "\"$action\"").replace("\"R\"", "\"$resource\""), windows)
+        let got = if block == "unreadable" { "unreadable" } else if block == rules_json(start()) { "ignored" } else { "taken" }
+        assert "$action $resource $got" == "$action $resource $expected"
+    }
+    for bad in ["{}", "[{\"type\":\"other\"}]", "[{\"type\":\"document\"}]", "[{\"type\":\"document\",\"info\":{\"permissions\":{}}}]"] { assert under(bad, false) == "unreadable" }
+}
+
+test "wildcards match as OpenCode's" {
+    for (pattern, text, ignore_case, expected) in [
+        ("*", "edit", false, true), ("**", "edit", false, true), ("sh*l", "shell", false, true), ("e*i*t", "edit", false, true), ("edit*", "edit", false, true),
+        ("SH*L", "shell", false, false), ("SH*L", "shell", true, true), ("e*i*x", "edit", false, false), ("edit?", "edit", false, false),
+        ("e.it", "edit", false, false), ("[shell]", "shell", false, false), ("^edit$", "edit", false, false), ("e\\dit", "edit", false, false),
+        ("e\\dit", "e/dit", false, true), ("", "edit", false, false), ("", "", false, true), ("é?it", "edit", false, false),
+    ] { assert "$pattern ${matches(pattern, text, ignore_case)}" == "$pattern $expected" }
+}
+
+test "a rule this server does not understand makes the list unreadable" {
+    assert read("null") == .Some([])
+    for bad in [
+        "{}", r#"[{"action":"edit","resource":"*","effect":"ask","extra":true}]"#, r#"[{"action":"edit","resource":"*"}]"#,
+        r#"[{"action":"edit","resource":"*","effect":"maybe"}]"#, r#"[{"action":1,"resource":"*","effect":"ask"}]"#, "[null]",
+    ] { assert read(bad).is_none() }
+}
+
+test "a block is found at one place, or nothing is claimed" {
+    let own: Vec<Rule> = [rule("edit", "*", .Ask), rule("shell", "*", .Ask), rule("edit", "x", .Deny)]
+    let other: Vec<Rule> = [rule("read", "*", .Allow)]
+    let rules: Vec<Rule> = [other[0].clone(), own[0].clone(), own[1].clone(), own[2].clone()]
+    assert may_be_supervised(rules) && !starts_supervised(rules) && starts_supervised(own) && !may_be_supervised([])
+    assert span_of(rules, [own.clone()]) == .At { index: 1, len: 3 }
+    assert span_of(rules, [start(), own.clone()]) == .At { index: 1, len: 3 }
+    assert span_of(rules, []) == .Absent
+    assert span_of(other, [own.clone()]) == .Absent
+    let twice = rules.clone()
+    for r in own { twice.push(r.clone()) }
+    assert span_of(twice, [own.clone()]) == .Unclear
+    assert !may_be_supervised([own[1].clone(), own[0].clone()])
+}

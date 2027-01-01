@@ -1,0 +1,104 @@
+/// `session-pruning/preview`, `session-pruning/prune` and `session-history/prune`: what a cleanup would remove from
+/// a conversation of the open folder, and the cleanup itself.
+namespace cn.server.sessions.history
+
+const SINGLE_NS: u64 = 15_000_000_000
+const BATCH_NS: u64 = 30_000_000_000
+
+priv fn deleting() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409, "Worktree deletion is in progress") }
+
+fn CleanRequest.refused(r: CleanRequest, reason: str) -> str {
+    match r { .Preview { .. } => blocked_json(reason), .Write { write, .. } => write.refused(reason) }
+}
+
+/// A trim walks the whole history, so it is given a batch's time.
+priv fn CleanRequest.time(r: CleanRequest, action: CleanAction) -> u64 {
+    let long = match r {
+        .Preview { message, .. } => message.is_none()
+        .Write { write, .. } => write is .Trim { .. }
+    }
+    if long || action == .Batch { BATCH_NS } else { SINGLE_NS }
+}
+
+pub fn clean_route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server.Machine } fails { cn.server.fs_util.Refusal } {
+    let action: CleanAction = if ex.on(.Post, "/api/workspaces/:id/session-pruning/preview") { .Preview }
+        else if ex.on(.Post, "/api/workspaces/:id/session-pruning/prune") { .Prune }
+        else if ex.on(.Post, "/api/workspaces/:id/session-history/prune") { .Batch }
+        else { return false }
+    let tab = ex.params[0].clone()
+    let invalid = cn.server.fs_util.refusal(400, if action == .Batch { "Invalid pruning batch" } else { "Invalid pruning request" })
+    let body = ex.body(if action == .Batch { 262_144 } else { 1_048_576 })?
+    let doc = std.json.Doc.parse_bytes(body.view_of()) ?? fail invalid
+    let asked = clean_request(action, doc.root()) ?? fail invalid
+    let deadline = std.sys.Clock.now() + asked.time(action)
+    let reply = clean(app, ex, tab, asked, deadline) catch {
+        Stop.Blocked { reason } => asked.refused(reason)
+        Stop.Cancelled => asked.refused("unavailable")
+        Stop.Fallback { .. } => asked.refused("unavailable")
+        r => fail r
+    }
+    if !ex.live() { fail cn.server.fs_util.refusal(401, "Unauthorized") }
+    ex.json(200, reply)
+    true
+}
+
+fn clean(app: cn.server.App, ex: cn.server.Ex, tab: str, asked: CleanRequest, deadline: u64) -> str
+    needs { cn.server.Machine } fails { Stop, cn.server.fs_util.Refusal } {
+    let (session, writes) = match asked { .Preview { session, .. } => (session.clone(), false), .Write { session, .. } => (session.clone(), true) }
+    let p = capture(app, tab, session, deadline) catch {
+        r => {
+            if r.status == 403 { fail r }
+            fail Stop.Fallback("placement_unavailable")
+        }
+    }
+    let keys: Vec<str> = [cn.server.worktrees.worktree_identity(p.owned.checkout), p.directory.clone()]
+    if writes { keys.push(cn.server.worktrees.session_fence(session)) }
+    let (admitted, shown) = app.open.state.with({ mut tabs => (tabs.fence.enter(keys), tabs.fence.capture_display(p.owned.checkout)) })
+    let entered = match move admitted { .Ok(e) => e, .Err(_) => fail deleting() }
+    let out = try cleaned(app, ex, p, asked, writes, shown, deadline)
+    app.open.state.with({ mut tabs => tabs.fence.leave(move entered) })
+    out?
+}
+
+/// The cleanup of a conversation whose folder cannot be deleted meanwhile.
+priv fn cleaned(app: cn.server.App, ex: cn.server.Ex, p: Placement, asked: CleanRequest, writes: bool, shown: cn.server.worktrees.Display, deadline: u64) -> str
+    needs { cn.server.Machine } fails { Stop } {
+    let record = p.latest(app, deadline) catch { _ => fail Stop.Fallback("placement_lost") }
+    if writes && cn.server.opencode_wire.is_carrier(p.session, record) { fail Stop.Fallback("not_ordinary") }
+    // A conversation is cleaned at the project OpenCode gives its folder, and no other.
+    let project = cn.server.sessions.project_of(p.link, p.directory, deadline) ?? fail Stop.Fallback("project_unknown")
+    let doc = parse_doc(record) catch { _ => fail Stop.Fallback("missing_session_witness") }
+    let w = Witness.from_json(doc.root()) ?? fail Stop.Fallback("missing_session_witness")
+    if w.project != project { fail Stop.Blocked("not_deletable") }
+    match asked {
+        .Preview { message, .. } => {
+            let reply = read_proven(app, p.link, .Clean { w, message: message.clone() }, deadline) catch {
+                Stop.Fallback { cause } => fail if is_lasting(cause) { Stop.Blocked(UNSUPPORTED) } else { Stop.Fallback(cause.clone()) }
+                _ => ?
+            }
+            let _ = p.latest(app, deadline) catch { _ => fail Stop.Fallback("placement_lost") }
+            reply
+        }
+        .Write { write, .. } => {
+            // Nothing starts after the caller left or its place changed, however long another write took.
+            let done = write_clean(app, p.link, w, write, { ||
+                ex.live() && std.sys.Clock.now() < deadline && p.stands(app)
+                    && app.open.state.with({ mut tabs => tabs.fence.still_shown(shown, p.owned.checkout) })
+            })
+            for r in done { if r is .Ok(removed) { committed(app, p, removed); break } }
+            write.reply(done)
+        }
+    }
+}
+
+/// Tells this server's windows of a cleanup at once, and has the other servers on this OpenCode told.
+priv fn committed(app: cn.server.App, p: Placement, done: Pruned) needs { cn.server.Machine } {
+    let data = pruned_data(p.session, done)
+    app.feed.relay(pruned_now(p.directory, data))
+    app.sessions.add(.Tell { link: p.link.clone(), value: pruned_value(app.sessions.history.server, p.directory, data) })
+}
+
+/// The event of a cleanup that just happened.
+pub fn pruned_now(directory: str, data: str) -> str needs { std.sys.Random, std.sys.Clock } {
+    pruned_event((std.Uuid.v4() ?? std.Uuid.nil()).text().replace("-", ""), std.sys.Clock.wall().ns / 1_000_000, directory, data)
+}

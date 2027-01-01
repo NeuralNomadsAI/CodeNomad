@@ -1,0 +1,33 @@
+/// A prompt, a path or another conversation's job must not reach a client.
+namespace cn.server.sessions.jobs
+
+priv fn answer(rows: str) -> str {
+    match (try jobs_of("{\"data\":[$rows]}", "ses_ok")) { .Ok(jobs) => jobs_json(jobs, false), .Err(e) => "${e.status} ${e.message}" }
+}
+
+test "the jobs of a conversation show without what they hold" {
+    let rows = r#"{"id":"sh","sessionID":"ses_ok","kind":"shell","status":"running","command":"rm -rf secret","time":{"started":1}},
+        {"id":"later","sessionID":"ses_ok","kind":"later-kind"},
+        {"id":"sub","sessionID":"ses_ok","kind":"subagent","status":"running","title":" Inspect\nmodule\u0007 ","childSessionID":"ses_secret","description":"SECRET","time":{"started":1700000002000},
+         "progress":{"progress":0.5,"total":2,"phase":"scanning","message":"","etaSeconds":12.5,"previews":["/tmp/secret.png"]}},
+        {"id":"img","sessionID":"ses_ok","kind":"image","status":"completed","path":"/secret","title":null,"time":{"started":3,"completed":9},"progress":{"previews":[]}}"#
+    assert answer(rows) == r#"{"jobs":[{"id":"sub","sessionId":"ses_ok","kind":"subagent","status":"running","title":"Inspect module","startedMs":1700000002000,"progress":{"progress":0.5,"total":2,"phase":"scanning","etaSeconds":12.5}},{"id":"img","sessionId":"ses_ok","kind":"image","status":"completed","startedMs":3,"completedMs":9}]}"#
+    let jobs = jobs_of("{\"data\":[$rows]}", "ses_ok")?
+    for (id, expected) in [("sub", true), ("img", false), ("sh", false), ("other", false)] { assert can_stop(jobs, id) == expected }
+    assert jobs_json([], true) == "{\"jobs\":[],\"canCancel\":true}"
+}
+
+test "a list that cannot be trusted is refused whole" {
+    let row = r#"{"id":"a","sessionID":"ses_ok","kind":"video","status":"running","title":"T","time":{"started":1},"progress":{"total":1,"etaSeconds":1}}"#
+    for (from, to) in [
+        ("\"a\"", "\" a\""), ("\"a\"", "\"\""), ("\"a\"", "1"), ("\"running\"", "\"waiting\""), ("\"T\"", "1"), ("\"started\":1", "\"started\":-1"),
+        ("\"started\":1", "\"started\":1.5"), ("\"started\":1", "\"started\":8640000000000001"), ("\"total\":1", "\"total\":\"1\""),
+        ("\"etaSeconds\":1", "\"etaSeconds\":-1"), ("\"video\"", "\"\""), ("\"sessionID\"", "\"session\""), ("{\"total\":1,\"etaSeconds\":1}", "[]"),
+    ] { assert "$to ${answer(row.replace(from, to))}" == "$to 502 Invalid session jobs response" }
+    assert answer(row.replace("ses_ok", "ses_other")) == "502 Session jobs did not match requested session"
+    let rows: Vec<str> = []
+    for _ in 0..MAX_JOBS { rows.push(row.clone()) }
+    assert answer(std.text.join(rows, ",")).starts_with("{\"jobs\"")
+    rows.push(row.clone())
+    assert answer(std.text.join(rows, ",")) == "413 Session jobs exceed row limit"
+}
