@@ -13,8 +13,10 @@
 #   -Pair     the first server also listens over HTTPS on the Hyper-V switch and prints a pairing link
 #   -Fill     a script that fills the profile, as heavy-fill.mjs does
 #   -Rust     -App is the Rust application: it takes the address and the password from its environment
+#   -Log      request-log.mjs stands between the application and the server (requests.jsonl in the profile) and
+#             between the server and OpenCode (opencode-requests.jsonl)
 param(
-    [switch] $Visible, [switch] $Build, [switch] $Keep, [switch] $Rust, [string] $Fill, [switch] $Second, [switch] $Pair,
+    [switch] $Visible, [switch] $Build, [switch] $Keep, [switch] $Rust, [switch] $Log, [string] $Fill, [switch] $Second, [switch] $Pair,
     [string] $App = 'R:\cn-blood\out\cn-try-app.exe',
     [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
     [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
@@ -36,6 +38,7 @@ if (!$Inner) {
     if ($Second) { $pass += '-Second' }
     if ($Pair) { $pass += '-Pair' }
     if ($Rust) { $pass += '-Rust' }
+    if ($Log) { $pass += '-Log' }
     if ($Fill) { $pass += '-Fill', $Fill }
     try { & (Get-Process -Id $PID).Path @pass; $code = $LASTEXITCODE }
     finally {
@@ -133,6 +136,16 @@ function Start-Side($side, $repository, [string[]] $titles, [string[]] $extra, $
         } | Out-Null
     }
 
+    if ($Log -and !$suffix) {
+        # The server finds OpenCode through a copy of its registration that names a relay. Restarting OpenCode
+        # would leave the copy pointing at the old one.
+        $relay = Free-Port
+        $null = Start-Quiet $node "`"$PSScriptRoot\request-log.mjs`"", "$(([Uri]$service.url).Port)", "$relay", "`"$Root\opencode-requests.jsonl`"" 'opencode-requests'
+        New-Item -ItemType Directory "$Root\logged\opencode" -Force | Out-Null
+        $service.url = "http://127.0.0.1:$relay"
+        $service | ConvertTo-Json | Set-Content "$Root\logged\opencode\service.json"
+        $env:XDG_STATE_HOME = "$Root\logged"
+    }
     $port = Free-Port
     $password = Secret
     $web = Start-Web $side $port $password $extra "server$suffix"
@@ -170,7 +183,13 @@ if ($Pair) {
 $first = Start-Side $Root 'trial-repository' 'First trial session', 'Second trial session' $extra ''
 $url, $password, $repo, $daemon, $web = $first.url, $first.password, $first.repository, $first.daemon, $first.web
 if ($Fill) { Fill-Profile @{ TRY_REPO = $repo; TRY_SERVER = $url; TRY_PASSWORD = $password } }
-if ($Rust) { $env:RUNE_BACKEND = "$url/"; $env:RUNE_PASSWORD = $password; $env:RUNE_STATE_DIR = "$Root\rust-state" }
+$appUrl = $url
+if ($Log) {
+    $relay = Free-Port
+    $null = Start-Quiet $node "`"$PSScriptRoot\request-log.mjs`"", "$($first.port)", "$relay", "`"$Root\requests.jsonl`"" 'requests'
+    $appUrl = "http://127.0.0.1:$relay"
+}
+if ($Rust) { $env:RUNE_BACKEND = "$appUrl/"; $env:RUNE_PASSWORD = $password; $env:RUNE_STATE_DIR = "$Root\rust-state" }
 $pairing = if ($Pair) { Pairing-Link "$Root\server\config.json" $address }
 $other = $null
 if ($Second) {
@@ -200,7 +219,7 @@ if ($pairing) { "Pairing    $pairing" }
 # written in it is the one it is opened on.
 do {
     $given = "$(Get-Content "$Root\again" -Raw -ErrorAction SilentlyContinue)".Trim()
-    $to = $Rust ? '' : ('"{0}"' -f ($given ? $given : $url))
+    $to = $Rust ? '' : ('"{0}"' -f ($given ? $given : $appUrl))
     $command = "cmd.exe /s /c `"`"$App`" $to >> `"$Root\app.log`" 2>&1`""
     Remove-Item "$Root\again" -ErrorAction SilentlyContinue
     $appPid = & 'D:\opencode_bundles-work\hidden-desktop\launch-hidden.ps1' -CommandLine $command -WorkingDirectory $Root -Desktop $Desktop -Visible:$Visible
