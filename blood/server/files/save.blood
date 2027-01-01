@@ -1,0 +1,291 @@
+/// Conditional saves: bytes are staged beside the physical target before replacing its name.
+namespace cn.server.files
+
+shareable extern service Publish {
+    fn replace_file(target: [u8], staged: [u8], backup: [u8]) -> i32 = "cn_replace_file"
+    fn publish_new(staged: [u8], target: [u8]) -> i32 = "cn_publish_new"
+    fn keep_owner(original: [u8], staged: [u8]) -> i32 = "cn_keep_owner"
+}
+
+const STAGED: str = "write.tmp"
+const BACKUP: str = "write.backup"
+const RECOVERY_TARGET: str = "original-path.json"
+
+fn changed() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(409u16, "File changed on disk") }
+
+fn save_error(e: std.sys.IoError) -> cn.server.fs_util.Refusal {
+    let text: str = "$e"
+    cn.server.fs_util.refusal(400u16, text)
+}
+
+fn native_error(code: i32, path: str) -> std.sys.IoError {
+    let system = 0i32 - code
+    if std.os.windows() {
+        std.sys.win_error_to_io(system.to_u32(), path)
+    } else {
+        std.sys.io_of(system, path)
+    }
+}
+
+/// The regular file standing at `path`: which one it is and how many names it has.
+struct Original { identity: str, names: u64 }
+
+fn not_file(conditional: bool) -> cn.server.fs_util.Refusal {
+    if conditional { changed() } else { cn.server.fs_util.refusal(400u16, "Selected path is not a file") }
+}
+
+fn open_original(path: str, conditional: bool) -> Option<Original> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    try {
+        let named = std.sys.Fs.lstat(path)?
+        if named.kind != std.sys.FileKind.File { fail not_file(conditional) }
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let held = std.sys.Fs.stat_fd(fd)?
+        if held.kind != std.sys.FileKind.File { fail not_file(conditional) }
+        .Some(Original { identity: cn.server.fs_util.identity_of(held), names: held.nlink })
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            if !(kind is .NotFound | .NotDir) { fail save_error(std.sys.IoError { kind, path: at.clone() }) }
+            .None
+        },
+        _ => ?,
+    }
+}
+
+pub fn file_identity(path: str, conditional: bool) -> Option<str> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    match open_original(path, conditional)? {
+        .Some(o) => .Some(o.identity.clone()),
+        .None => .None,
+    }
+}
+
+/// The whole of a file of at most `MAX` bytes.
+fn bounded(path: str) -> Option<Vec<u8>> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    try {
+        let bytes = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded_nofollow(path, MAX + 1u64)?)
+        if bytes.len() > MAX { .None } else { .Some(bytes) }
+    } catch {
+        std.sys.IoError { kind, path: at } => fail cn.server.fs_util.io_refusal(std.sys.IoError { kind, path: at.clone() }),
+    }
+}
+
+fn check_version(path: str, original: Option<Original>, expected: Option<str>) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let .Some(tag) = expected else { return }
+    if original is .None { fail changed() }
+    let .Some(bytes) = bounded(path)? else { fail changed() }
+    if version(bytes.view_of()) != tag { fail changed() }
+}
+
+/// What a save is about: the file that was there, its folder and the caller's own checks.
+struct Plan { folder: str, key: str, path: str, parent: str, parent_identity: str, expected: Option<str>, original: Option<str> }
+
+fn folder_identity(path: str) -> str needs { cn.server.git_exec.Machine } {
+    try { cn.server.fs_util.host_identity(path)? } catch { std.sys.IoError { .. } => "" }
+}
+
+/// Admits the request again, then requires the same file and folder as at the start.
+fn verify(plan: Plan, live: () -> bool) -> Option<Original> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if !live() { fail cn.server.fs_util.refusal(404u16, "Workspace not found") }
+    cn.server.fs_util.check_root(plan.folder)?
+    cn.server.fs_util.links.guard(plan.folder, plan.key)?
+    let logical = cn.server.fs_util.links.target(plan.folder, plan.key)
+    if cn.server.fs_util.links.write_target(logical, true, true)? != plan.path { fail changed() }
+    let actual = open_original(plan.path, plan.expected is .Some(_))?
+    let same = match actual {
+        .Some(a) => plan.original == .Some(a.identity.clone()),
+        .None => plan.original is .None,
+    }
+    if !same || folder_identity(plan.parent) != plan.parent_identity { fail changed() }
+    actual
+}
+
+/// The system says the call does not exist here.
+fn unsupported(e: std.sys.IoError) -> bool {
+    let .Other { code } = e.kind else { return false }
+    // ERROR_NOT_SUPPORTED or ERROR_CALL_NOT_IMPLEMENTED; ENOSYS or EOPNOTSUPP (Linux, then macOS).
+    if std.os.windows() { code == 50i32 || code == 120i32 } else if std.os.target() is .MacOs { code == 78i32 || code == 45i32 || code == 102i32 } else { code == 38i32 || code == 95i32 }
+}
+
+fn can_fallback(e: std.sys.IoError) -> bool {
+    if e.kind is .Denied | .NotPermitted || unsupported(e) { return true }
+    let .Other { code } = e.kind else { return false }
+    // ERROR_INVALID_FUNCTION (no ACL support) or ERROR_SHARING_VIOLATION; a busy Linux mount.
+    if std.os.windows() { code == 1i32 || code == 32i32 } else { std.os.target() is .Linux && code == 16i32 }
+}
+
+/// A private folder under `parent` for the staged bytes; `dispose` removes it.
+fn stage_folder(parent: str) -> str needs { cn.server.git_exec.Machine } fails { std.sys.IoError } {
+    let pid = std.sys.Process.pid()
+    let now = std.perf.now_ns()
+    let name: str = ".codenomad-save-$pid-$now"
+    let path = cn.server.fs_util.join(parent, name)
+    std.sys.Fs.create_dir(path)?
+    errdefer dispose(path)
+    cn.server.fs_util.private_directory(path)?
+    path
+}
+
+fn discard(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn dispose(stage: str) needs { std.sys.Fs } {
+    discard(cn.server.fs_util.join(stage, STAGED))
+    discard(cn.server.fs_util.join(stage, RECOVERY_TARGET))
+    // Fails while a backup from an interrupted publication is still inside.
+    try { if std.sys.Fs.list(stage)?.is_empty() { std.sys.Fs.remove_tree(stage)? } } catch { std.sys.IoError { .. } => {} }
+}
+
+fn create_new(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Writes a new file under its own name when it cannot be staged and renamed.
+fn exclusive(plan: Plan, bytes: [u8], live: () -> bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let actual = verify(plan, live)?
+    check_version(plan.path, actual, plan.expected)?
+    try {
+        create_new(plan.path, bytes, 0o666u32)?
+    } catch {
+        std.sys.IoError { kind, path } => fail if kind is .Exists { changed() } else { save_error(std.sys.IoError { kind, path: path.clone() }) },
+    }
+}
+
+/// Overwrites the file itself (hard links, folders that take no new entry), keeping a copy of the
+/// original in the server's private data until the write is durable.
+fn write_in_place(plan: Plan, recovery: str, bytes: [u8], live: () -> bool) needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if verify(plan, live)? is .None { fail changed() }
+    let .Some(original) = bounded(plan.path)? else {
+        fail if plan.expected is .Some(_) { changed() } else { large() }
+    }
+    if plan.expected is .Some(tag) && tag != version(original.view_of()) { fail changed() }
+    let stage: str = try {
+        let stage = stage_folder(recovery)?
+        create_new(cn.server.fs_util.join(stage, BACKUP), original.view_of(), 0o600u32)?
+        let w = std.json.Writer.new()
+        w.str(plan.path)
+        let record = w.finish()
+        create_new(cn.server.fs_util.join(stage, RECOVERY_TARGET), std.bytes.of_str(record).view_of(), 0o600u32)?
+        stage
+    } catch {
+        std.sys.IoError { kind, path } => fail save_error(std.sys.IoError { kind, path: path.clone() }),
+    }
+    let backup = cn.server.fs_util.join(stage, BACKUP)
+    let keep = true
+    defer if !keep {
+        discard(backup)
+        dispose(stage)
+    }
+    keep = false
+    if verify(plan, live)? is .None { fail changed() }
+    let .Some(again) = bounded(plan.path)? else { fail changed() }
+    if version(again.view_of()) != version(original.view_of()) { fail changed() }
+    try {
+        overwrite(plan.path, bytes)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let failure = std.sys.IoError { kind, path: path.clone() }
+            try {
+                overwrite(plan.path, original.view_of())?
+            } catch {
+                std.sys.IoError { kind: lost, path: at } => {
+                    keep = true
+                    let detail: str = "$failure; could not restore the original: ${std.sys.IoError { kind: lost, path: at.clone() }}; backup: $backup"
+                    fail cn.server.fs_util.refusal(500u16, detail)
+                },
+            }
+            fail save_error(failure)
+        },
+    }
+}
+
+fn overwrite(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.truncate(fd, bytes.len())?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Replaces `path`, the write target of `key` below `folder`, with `bytes`, only while it is still
+/// the file (and, with `expected`, the version) the request saw.
+pub fn replace(folder: str, key: str, path: str, recovery: str, expected: Option<str>, bytes: [u8], live: () -> bool) needs { cn.server.git_exec.Machine, Publish } fails { cn.server.fs_util.Refusal } {
+    let .Some(split) = cn.server.fs_util.split_leaf(path) else { fail cn.server.fs_util.unavailable() }
+    let original = open_original(path, expected is .Some(_))?
+    check_version(path, original, expected)?
+    let names: u64 = match original { .Some(o) => o.names, .None => 0u64 }
+    let plan = Plan {
+        folder: folder.clone(), key: key.clone(), path: path.clone(), parent: split.0.clone(), parent_identity: folder_identity(split.0), expected: expected.clone(),
+        original: match original { .Some(o) => .Some(o.identity.clone()), .None => .None },
+    }
+    if names > 1u64 { return write_in_place(plan, recovery, bytes, live)? }
+    let existing = plan.original is .Some(_)
+    let stage: str = try {
+        stage_folder(plan.parent)?
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            let failure = std.sys.IoError { kind, path: at.clone() }
+            if kind is .NotFound | .NotDir {
+                if plan.expected is .Some(_) { fail changed() }
+                if !live() { fail cn.server.fs_util.refusal(404u16, "Workspace not found") }
+            }
+            if !existing && can_fallback(failure) { return exclusive(plan, bytes, live)? }
+            if existing && can_fallback(failure) { return write_in_place(plan, recovery, bytes, live)? }
+            fail save_error(failure)
+        },
+    }
+    defer dispose(stage)
+    let staged = cn.server.fs_util.join(stage, STAGED)
+    try {
+        create_new(staged, bytes, if existing { 0o600u32 } else { 0o666u32 })?
+        if existing {
+            let code = Publish.keep_owner(std.bytes.of_str(path), std.bytes.of_str(staged))
+            if code < 0i32 { fail native_error(code, path) }
+        }
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            let failure = std.sys.IoError { kind, path: at.clone() }
+            if existing && can_fallback(failure) { return write_in_place(plan, recovery, bytes, live)? }
+            fail save_error(failure)
+        },
+    }
+    let actual = verify(plan, live)?
+    check_version(path, actual, plan.expected)?
+    if actual is .Some(a) && a.names != 1u64 { fail changed() }
+    let backup = cn.server.fs_util.join(stage, BACKUP)
+    let code = if existing {
+        Publish.replace_file(std.bytes.of_str(path), std.bytes.of_str(staged), std.bytes.of_str(backup))
+    } else {
+        Publish.publish_new(std.bytes.of_str(staged), std.bytes.of_str(path))
+    }
+    if code >= 0i32 {
+        discard(backup)
+        return
+    }
+    let failure = native_error(code, path)
+    if !existing {
+        if failure.kind is .Exists { fail changed() }
+        // The volume has no rename that refuses an existing name.
+        if unsupported(failure) || failure.kind is .Denied | .NotPermitted { return exclusive(plan, bytes, live)? }
+        fail save_error(failure)
+    }
+    // Windows can stop between moving the original aside and installing the new file.
+    let moved = try { std.sys.Fs.exists(backup)? } catch { std.sys.IoError { .. } => false }
+    if moved {
+        try {
+            std.sys.Fs.rename(backup, path)?
+        } catch {
+            std.sys.IoError { kind, path: at } => {
+                let detail: str = "$failure; could not restore the original: ${std.sys.IoError { kind, path: at.clone() }}; backup: $backup"
+                fail cn.server.fs_util.refusal(400u16, detail)
+            },
+        }
+        fail save_error(failure)
+    }
+    // ERROR_UNABLE_TO_REMOVE_REPLACED leaves the original in place, like a denial.
+    if can_fallback(failure) || std.os.windows() && code == -1175i32 { return write_in_place(plan, recovery, bytes, live)? }
+    fail save_error(failure)
+}

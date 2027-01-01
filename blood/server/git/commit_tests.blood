@@ -24,7 +24,7 @@ fn identified(repo: str) needs { std.sys.Process, std.sys.Env } fails { std.sys.
     }
 }
 
-test "commit, replace the last commit and commit from a subfolder" {
+test "commit and replace the last commit" {
     provide { std.sys.Host, cn.server.fs_util.Native } {
         let temp = std.r#test.TempDir.with_prefix("commit")?
         defer std.r#test.TempDir.close(move temp)?
@@ -46,7 +46,20 @@ test "commit, replace the last commit and commit from a subfolder" {
         assert committed(g, co, data, "x", .Some((stale, branch.clone()))) == "HEAD changed"
         assert committed(g, co, data, "replaced", .Some((head.clone(), branch.clone()))) == ""
         assert ask(repo, ["log", "--format=%s %an"])? == "replaced a" && ask(repo, ["show", "HEAD:a"])? == "2"
-        // A subfolder commits its own staged files and refuses when others are staged.
+        for bad in ["", "  ", "a\0b"] { assert committed(g, co, data, bad.clone(), .None) == "Invalid commit message" }
+    }
+}
+
+test "a subfolder commits its own staged files and refuses when others are staged" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("commit")?
+        defer std.r#test.TempDir.close(move temp)?
+        let repo = cn.server.git_exec.repository(temp.path(), "repo")?
+        identified(repo)?
+        let data = cn.server.fs_util.canonicalize(temp.path())?
+        let g = cn.server.git_exec.Git.new(cn.server.git_exec.environment_snapshot())
+        defer g.close()
+        let co = Checkout { folder: repo.clone(), root: repo.clone() }
         let sub = cn.server.fs_util.join(repo, "sub")
         std.sys.Fs.make_dir_all(sub)?
         let inside = Checkout { folder: sub.clone(), root: repo.clone() }
@@ -57,7 +70,7 @@ test "commit, replace the last commit and commit from a subfolder" {
         assert change(g, co, ["a"], false) == ""
         assert committed(g, inside, data, "sub", .None) == ""
         assert ask(repo, ["show", "--name-only", "--format=%s", "HEAD"])? == "sub\n\nsub/b"
-        for bad in ["", "  ", "a\0b"] { assert committed(g, co, data, bad.clone(), .None) == "Invalid commit message" }
+        // No index copy is left behind.
         assert std.sys.Fs.list(data)?.len() == 1u64
     }
 }

@@ -1,0 +1,161 @@
+namespace cn.server.files
+
+fn yes() -> bool { true }
+fn no() -> bool { false }
+
+fn project(temp: str) -> str needs { cn.server.git_exec.Machine } fails { std.sys.IoError } {
+    let dir = cn.server.fs_util.join(cn.server.fs_util.canonicalize(temp)?, "project")
+    std.sys.Fs.make_dir_all(cn.server.fs_util.join(dir, "sub"))?
+    dir
+}
+
+fn text(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(cn.server.fs_util.join(dir, name)) ?? "<none>" }
+
+fn write(dir: str, name: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(cn.server.fs_util.join(dir, name), content)?
+}
+
+/// The new version, or the refusal as `status message`.
+fn saved(dir: str, data: str, path: str, content: str, expected: Option<str>) -> str needs { cn.server.git_exec.Machine, Publish } {
+    try {
+        put(dir, data, path, content, expected, yes)?
+    } catch {
+        cn.server.fs_util.Refusal { status, message, .. } => "$status $message",
+    }
+}
+
+fn named(path: str) -> str needs { cn.server.git_exec.Machine } {
+    let base = if std.os.windows() { "C:\\Work" } else { "/work" }
+    try { workspace_path(base, path, false)? } catch { cn.server.fs_util.Refusal { .. } => "refused" }
+}
+
+test "request paths stay below the project" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        for case in [
+            ("a/b.txt", "a/b.txt"), ("./a//b/../c", "a/c"), ("a/..", "refused"), ("..", "refused"), ("a/../../b", "refused"),
+            (".git/config", "refused"), ("a/.GIT/x", "refused"), ("//host/share/a", "refused"),
+        ] {
+            assert named(case.0) == case.1
+        }
+        let inside: str = if std.os.windows() { "C:\\Work\\a\\b" } else { "/work/a/b" }
+        let outside: str = if std.os.windows() { "C:\\Other\\a" } else { "/other/a" }
+        assert named(inside) == "a/b" && named(outside) == "refused"
+        if std.os.windows() {
+            for bad in ["\\a", "/a", "a/CON", "a/b. ", "a:stream"] { assert named(bad) == "refused" }
+        }
+        let root = try { workspace_path("/work", "/", true)? } catch { cn.server.fs_util.Refusal { .. } => "refused" }
+        assert root == "."
+    }
+}
+
+test "a modification time is written like JavaScript's" {
+    for case in [
+        (0i64, "1970-01-01T00:00:00.000Z"), (951_782_400_001_000_000i64, "2000-02-29T00:00:00.001Z"),
+        (1_798_761_599_999_999_999i64, "2026-12-31T23:59:59.999Z"), (-5i64, "1970-01-01T00:00:00.000Z"),
+    ] {
+        assert iso_millis(case.0) == case.1
+    }
+}
+
+/// Where a listing names `name`.
+fn at(listing: str, name: str) -> u64 { listing.find("\"name\":\"$name\"") ?? listing.len() }
+
+test "listing, preview and content read the project's files" {
+    provide { std.sys.Host, cn.server.fs_util.Native } {
+        let temp = std.r#test.TempDir.with_prefix("files")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = project(temp.path())?
+        std.sys.Fs.make_dir_all(cn.server.fs_util.join(dir, ".git"))?
+        write(dir, "b.txt", "hi")?
+        write(dir, "A.log", "x")?
+        write(dir, ".gitignore", "*.log\n")?
+        let all = list(dir, "/", false)?
+        assert at(all, ".git") < at(all, ".gitignore") && at(all, ".gitignore") < at(all, "A.log")
+        assert at(all, "A.log") < at(all, "b.txt") && at(all, "b.txt") < at(all, "sub")
+        assert all.contains("\"path\":\"b.txt\"") && all.contains("\"type\":\"file\"") && all.contains("\"size\":2}")
+        assert all.contains("\"directoryIdentity\":\"")
+        let kept = list(dir, ".", true)?
+        assert !kept.contains("A.log") && kept.contains("b.txt")
+        for bad in [".git", "..", "missing"] {
+            let refused = try {
+                let _ = list(dir, bad, false)?
+                false
+            } catch {
+                cn.server.fs_util.Refusal { .. } => true,
+            }
+            assert refused
+        }
+        let tag = version(std.bytes.of_str("hi").view_of())
+        let shown = preview("w", dir, "b.txt")?
+        assert shown.etag == tag && shown.body.starts_with("{\"workspaceId\":\"w\",\"relativePath\":\"b.txt\",\"contents\":\"aGk=\",\"encoding\":\"base64\"")
+        assert content("w", dir, "b.txt", .None)? == "{\"workspaceId\":\"w\",\"relativePath\":\"b.txt\",\"contents\":\"hi\",\"encoding\":\"utf-8\"}"
+        assert content("w", dir, "b.txt", .Some("base64"))?.contains("\"contents\":\"aGk=\"")
+        for case in [("b.txt", "latin1", "Invalid encoding"), ("", "utf-8", "Path is required"), ("sub", "utf-8", "Selected path is not a file")] {
+            let message = try {
+                content("w", dir, case.0, .Some(case.1.clone()))?
+            } catch {
+                cn.server.fs_util.Refusal { message, .. } => message.clone(),
+            }
+            assert message == case.2
+        }
+    }
+}
+
+test "a save replaces only the version it was given" {
+    provide { std.sys.Host, cn.server.fs_util.Native, Publish } {
+        let temp = std.r#test.TempDir.with_prefix("save")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = project(temp.path())?
+        let data = cn.server.fs_util.canonicalize(temp.path())?
+        let first = version(std.bytes.of_str("one").view_of())
+        assert saved(dir, data, "sub/a.txt", "one", .None) == first
+        assert text(dir, "sub/a.txt") == "one"
+        assert saved(dir, data, "sub/a.txt", "two", .Some("\"stale\"")) == "409 File changed on disk"
+        assert saved(dir, data, "sub/a.txt", "two", .Some(first.clone())) == version(std.bytes.of_str("two").view_of())
+        assert text(dir, "sub/a.txt") == "two"
+        assert saved(dir, data, "gone.txt", "x", .Some(first.clone())) == "409 File changed on disk"
+        assert saved(dir, data, "missing/a.txt", "x", .None).starts_with("400 ")
+        assert saved(dir, data, "sub", "x", .None) == "400 Selected path is not a file"
+        assert saved(dir, data, ".git/config", "x", .None).starts_with("400 ")
+        let large: str = std.text.repeat("a", MAX + 1u64)
+        assert saved(dir, data, "big", large, .None) == "400 Selected file is too large to attach"
+        let closed = try {
+            put(dir, data, "sub/a.txt", "three", .None, no)?
+        } catch {
+            cn.server.fs_util.Refusal { message, .. } => message.clone(),
+        }
+        assert closed == "Workspace not found" && text(dir, "sub/a.txt") == "two"
+        // Nothing staged is left beside the files.
+        assert std.sys.Fs.list(cn.server.fs_util.join(dir, "sub"))?.len() == 1u64
+        assert std.sys.Fs.list(dir)?.len() == 1u64 && std.sys.Fs.list(data)?.len() == 1u64
+    }
+}
+
+test "a hard linked file is written in place through both names" {
+    provide { std.sys.Host, cn.server.fs_util.Native, Publish } {
+        let temp = std.r#test.TempDir.with_prefix("links")?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = project(temp.path())?
+        let data = cn.server.fs_util.canonicalize(temp.path())?
+        write(dir, "a", "a longer original")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(cn.server.fs_util.join(dir, "a")), std.path.OsPath.from_str(cn.server.fs_util.join(dir, "b")))?
+        assert saved(dir, data, "a", "short", .None) == version(std.bytes.of_str("short").view_of())
+        assert text(dir, "a") == "short" && text(dir, "b") == "short"
+        // The recovery copy is removed once the write is durable.
+        assert std.sys.Fs.list(data)?.len() == 1u64
+    }
+}
+
+fn chosen(headers: [str], body: Option<str>) -> str {
+    try {
+        expected_version(headers, body)? ?? "none"
+    } catch {
+        cn.server.fs_util.Refusal { message, .. } => message.clone(),
+    }
+}
+
+test "the version selectors of a save" {
+    assert chosen([], .None) == "none" && chosen([], .Some("\"v\"")) == "\"v\"" && chosen(["\"h\""], .None) == "\"h\""
+    assert chosen(["h"], .Some("v")) == "Conflicting version selectors"
+    for bad in [chosen(["a", "b"], .None), chosen([" "], .None), chosen([], .Some(""))] { assert bad == "Invalid file version" }
+}

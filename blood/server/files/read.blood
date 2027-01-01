@@ -1,0 +1,233 @@
+/// Project files: path admission, listing, previews and content reads under an owned checkout.
+namespace cn.server.files
+
+pub const MAX: u64 = 5 * 1024 * 1024
+const TOO_LARGE: str = "Selected file is too large to attach"
+
+pub fn large() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, TOO_LARGE) }
+
+/// The project-relative name of a request path: relative, or absolute below `base`.
+pub fn workspace_path(base: str, input: str, listing: bool) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    if listing && input == "/" { return "." }
+    if input.len() > 4096u64 { fail cn.server.fs_util.invalid() }
+    let relative: str = if cn.server.fs_util.workspace_absolute(input) {
+        below(base, input)?
+    } else {
+        let normalized = cn.server.fs_util.slash_path(input)
+        if normalized.starts_with("//") || normalized.starts_with("/") || std.os.windows() && (input.starts_with("\\") || input.starts_with("/")) {
+            fail cn.server.fs_util.invalid()
+        }
+        normalized
+    }
+    let parts: Vec<str> = Vec.new()
+    for part in std.text.split(relative, "/") {
+        if part == "" || part == "." { continue }
+        if part == ".." {
+            if parts.is_empty() { fail cn.server.fs_util.invalid() }
+            parts.truncate(parts.len() - 1u64)
+            continue
+        }
+        cn.server.fs_util.check_component(part)?
+        parts.push(part.clone())
+    }
+    cn.server.fs_util.relative(std.text.join(parts, "/"), listing)?
+}
+
+/// `raw` below `base`, `/`-separated. Ancestors are compared as directories on disk, which also
+/// admits mapped-drive aliases of a canonical UNC workspace.
+fn below(base: str, raw: str) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let mapped = std.os.windows() && cn.server.fs_util.unc_share_absolute(base) && cn.server.fs_util.local_absolute(raw)
+    if !cn.server.fs_util.under(base, raw) && !mapped { fail cn.server.fs_util.invalid() }
+    let tail: Vec<str> = Vec.new()
+    let at = raw.clone()
+    loop {
+        let same = cn.server.fs_util.under(base, at) && cn.server.fs_util.under(at, base) || resolves_to(at, base)
+        if same { break }
+        let .Some(split) = cn.server.fs_util.split_leaf(at) else { fail cn.server.fs_util.invalid() }
+        tail.push(split.1.clone())
+        at = split.0.clone()
+    }
+    tail.reverse()
+    std.text.join(tail, "/")
+}
+
+fn resolves_to(path: str, real: str) -> bool needs { cn.server.git_exec.Machine } {
+    try { cn.server.fs_util.canonicalize(path)? == real } catch { std.sys.IoError { .. } => false }
+}
+
+/// The quoted SHA-256 of a file's bytes, used as its ETag.
+pub fn version(bytes: [u8]) -> str {
+    let digest = std.crypto.sha256(bytes)
+    let hex = std.enc.hex_str(digest)
+    "\"$hex\""
+}
+
+/// Milliseconds since the epoch as `YYYY-MM-DDTHH:MM:SS.mmmZ`.
+fn iso_millis(ns: i64) -> str {
+    let ms = if ns < 0 { 0i64 } else { ns / 1_000_000 }
+    let days = ms / 86_400_000
+    let rest = ms - days * 86_400_000
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    "$year-${pad(month, 2u64)}-${pad(day, 2u64)}T${pad(rest / 3_600_000, 2u64)}:${pad(rest / 60_000 % 60, 2u64)}:${pad(rest / 1000 % 60, 2u64)}.${pad(rest % 1000, 3u64)}Z"
+}
+
+fn pad(value: i64, width: u64) -> str {
+    let out: str = "$value"
+    while out.len() < width {
+        let padded: str = "0$out"
+        out = padded
+    }
+    out
+}
+
+struct Row { name: str, path: str, absolute: str, directory: bool, modified: str, identity: str, size: u64 }
+
+/// `GET files`: one directory of the checkout, links guarded, optionally filtered by `.gitignore`.
+pub fn list(folder: str, path: str, respect_gitignore: bool) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let key = workspace_path(folder, path, true)?
+    cn.server.fs_util.check_root(folder)?
+    let target = cn.server.fs_util.links.target(folder, key)
+    // Canonicalize once and guard that exact directory, so a link swapped between the check and
+    // the listing cannot expose `.git`.
+    let physical: str = try {
+        cn.server.fs_util.canonicalize(target)?
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            cn.server.fs_util.links.guard(folder, key)?
+            fail cn.server.fs_util.io_refusal(std.sys.IoError { kind, path: at.clone() })
+        },
+    }
+    cn.server.fs_util.links.guard_resolved(folder, physical)?
+    let rows = entries(folder, key, physical, respect_gitignore)?
+    rows.sort_by_key({ r => std.text.lower(r.name) })
+    let w = std.json.Writer.new()
+    w.array { mut w =>
+        for r in rows {
+            w.object { mut w =>
+                w.field_str("name", r.name)
+                w.field_str("path", r.path)
+                w.field_str("absolutePath", r.absolute)
+                w.field_str("type", if r.directory { "directory" } else { "file" })
+                w.field_str("modifiedAt", r.modified)
+                if r.directory { w.field_str("directoryIdentity", r.identity) } else { w.field_u64("size", r.size) }
+            }
+        }
+    }
+    w.finish()
+}
+
+fn entries(folder: str, key: str, physical: str, respect_gitignore: bool) -> Vec<Row> needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let .Some(rules) = cn.server.fs_util.ignore.Matcher.for_directory(folder, key, physical, respect_gitignore, false) else { return Vec.new() }
+    let found: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(physical)?
+    } catch {
+        std.sys.IoError { kind, path } => fail cn.server.fs_util.io_refusal(std.sys.IoError { kind, path: path.clone() }),
+    }
+    let rows: Vec<Row> = Vec.new()
+    for entry in found {
+        if row(folder, key, physical, entry.name, rules) is .Some(r) { rows.push(r.to_row()) }
+    }
+    rows
+}
+
+fn Row.to_row(r: Row) -> Row {
+    Row { name: r.name.clone(), path: r.path.clone(), absolute: r.absolute.clone(), directory: r.directory, modified: r.modified.clone(), identity: r.identity.clone(), size: r.size }
+}
+
+fn row(folder: str, key: str, physical: str, name: str, rules: cn.server.fs_util.ignore.Matcher) -> Option<Row> needs { cn.server.git_exec.Machine } {
+    let path: str = if key == "." { name.clone() } else { "$key/$name" }
+    let at = cn.server.fs_util.join(physical, name)
+    let named: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(at)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(entry) = named else { return .None }
+    let link = entry.kind == std.sys.FileKind.Symlink
+    // The root `.git` is listed beside its siblings; reads, writes and links into it stay blocked.
+    let dot_git = key == "." && !link && (name == ".git" || (std.os.windows() || std.os.target() is .MacOs) && name.eq_ignore_ascii_case(".git"))
+    if !dot_git {
+        let admitted = try { let _ = cn.server.fs_util.relative(path, false)?
+            true } catch { cn.server.fs_util.Refusal { .. } => false }
+        if !admitted { return .None }
+    }
+    if link {
+        let kept = try { cn.server.fs_util.links.guard_path(folder, at)?
+            true } catch { cn.server.fs_util.Refusal { .. } => false }
+        if !kept { return .None }
+    }
+    let followed: Option<std.sys.Stat> = if link {
+        try { .Some(cn.server.fs_util.follow(at)?) } catch { std.sys.IoError { .. } => .None }
+    } else {
+        .Some(entry)
+    }
+    let .Some(stat) = followed else { return .None }
+    let directory = stat.kind == std.sys.FileKind.Dir
+    if !directory && stat.kind != std.sys.FileKind.File { return .None }
+    if !dot_git && rules.check(path, directory) == .Ignored { return .None }
+    let identity: str = if !directory {
+        ""
+    } else {
+        try {
+            if dot_git { cn.server.fs_util.directory_identity(at)? } else { cn.server.fs_util.host_identity(at)? }
+        } catch {
+            std.sys.IoError { .. } => "",
+        }
+    }
+    .Some(Row {
+        name: name.clone(), path: path.clone(), absolute: cn.server.fs_util.join(folder, path), directory,
+        modified: iso_millis(stat.modified.ns), identity, size: stat.len,
+    })
+}
+
+/// `GET files/preview`: the base64 contents and version of a project file.
+pub struct Preview { pub body: str, pub etag: str }
+
+pub fn preview(workspace_id: str, folder: str, path: str) -> Preview needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let relative = workspace_path(folder, path, false)?
+    cn.server.fs_util.check_root(folder)?
+    let .Some(bytes) = cn.server.fs_util.links.read(folder, relative, MAX)? else { fail cn.server.fs_util.unavailable() }
+    let tag = version(bytes.view_of())
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("workspaceId", workspace_id)
+        w.field_str("relativePath", path)
+        w.field_str("contents", std.enc.base64_str(bytes.view_of(), .Standard))
+        w.field_str("encoding", "base64")
+        w.field_str("version", tag)
+    }
+    Preview { body: w.finish(), etag: tag }
+}
+
+/// `GET files/content`: a project file as UTF-8 text or base64.
+pub fn content(workspace_id: str, folder: str, path: str, encoding: Option<str>) -> str needs { cn.server.git_exec.Machine } fails { cn.server.fs_util.Refusal } {
+    let encoding: str = match encoding {
+        .Some(e) if e == "base64" => "base64",
+        .Some(e) if e != "utf-8" => fail cn.server.fs_util.refusal(400u16, "Invalid encoding"),
+        _ => "utf-8",
+    }
+    if path.is_empty() { fail cn.server.fs_util.refusal(400u16, "Path is required") }
+    cn.server.fs_util.check_root(folder)?
+    let relative = workspace_path(folder, path, false)?
+    let read: Option<Vec<u8>> = try {
+        cn.server.fs_util.links.read(folder, relative, MAX)?
+    } catch {
+        cn.server.fs_util.Refusal { status, message, code } => {
+            fail cn.server.fs_util.Refusal { status, message: message.clone(), code: if message == TOO_LARGE { "file_too_large" } else { code.clone() } }
+        },
+    }
+    let .Some(bytes) = read else { fail cn.server.fs_util.unavailable() }
+    let w = std.json.Writer.new()
+    w.object { mut w =>
+        w.field_str("workspaceId", workspace_id)
+        w.field_str("relativePath", path)
+        w.field_str("contents", if encoding == "base64" { std.enc.base64_str(bytes.view_of(), .Standard) } else { std.text.from_utf8_lossy(bytes.view_of()) })
+        w.field_str("encoding", encoding)
+    }
+    w.finish()
+}

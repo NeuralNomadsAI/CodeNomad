@@ -34,5 +34,8 @@ Package {
         }
         windows: Link { libs: ["advapi32", "crypt32", "iphlpapi"] }
         macos: Link { frameworks: ["Security", "CoreFoundation"] }
+        symbols: ["cn_realpath", "cn_private_dir", "cn_directory_entry", "cn_replace_file", "cn_publish_new", "cn_keep_owner", "cn_pid", "cn_pid_alive", "cn_process_started", "cn_host_name"]
+        common: Link { c_sources: ["fs_util/native/fs.c", "remote_control/native/process.c", "memory/native/memory.c", "files/native/publish.c"] }
+        windows: Link { libs: ["advapi32"] }
     }
 }

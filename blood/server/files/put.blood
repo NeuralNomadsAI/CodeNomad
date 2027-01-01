@@ -1,0 +1,34 @@
+/// `PUT files/content`: conditional atomic writes.
+namespace cn.server.files
+
+fn invalid_version() -> cn.server.fs_util.Refusal { cn.server.fs_util.refusal(400u16, "Invalid file version") }
+
+/// The version the caller expects: the `If-Match` header or `expectedVersion`, never both.
+pub fn expected_version(if_match: [str], body: Option<str>) -> Option<str> fails { cn.server.fs_util.Refusal } {
+    if if_match.len() > 0u64 {
+        if body is .Some(_) { fail cn.server.fs_util.refusal(400u16, "Conflicting version selectors") }
+        if if_match.len() > 1u64 || if_match[0u64].trim().is_empty() { fail invalid_version() }
+        return .Some(if_match[0u64].clone())
+    }
+    match body {
+        .Some(v) => {
+            if v.is_empty() { fail invalid_version() }
+            .Some(v.clone())
+        },
+        .None => .None,
+    }
+}
+
+/// Writes `contents` to the project file `path` and answers its new version. `data` keeps the
+/// recovery copy of a write that cannot be staged; the caller serializes saves.
+pub fn put(folder: str, data: str, path: str, contents: str, expected: Option<str>, live: () -> bool) -> str needs { cn.server.git_exec.Machine, Publish } fails { cn.server.fs_util.Refusal } {
+    let bytes = std.bytes.of_str(contents)
+    if bytes.len() > MAX { fail large() }
+    let key = workspace_path(folder, path, false)?
+    cn.server.fs_util.check_root(folder)?
+    cn.server.fs_util.links.guard(folder, key)?
+    let logical = cn.server.fs_util.links.target(folder, key)
+    let target = cn.server.fs_util.links.write_target(logical, true, expected is .Some(_))?
+    replace(folder, key, target, data, expected, bytes.view_of(), live)?
+    version(bytes.view_of())
+}
