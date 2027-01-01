@@ -26,8 +26,6 @@ pub fn serve_ingress(app: cn.server.App, listener: std.os.Fd, origin: str, stop:
         let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         while !stop.is_set() && !app.stops() {
             crew = cn.server.reaped(move crew)
-            // ponytail: 64 at once, from the pool every connection shares. As on every listener, the next one waits.
-            if crew.len_linear() >= 64 { let _ = app.pause(20_000_000); continue }
             let .Ok(fd) = move try std.sys.Net.accept_nonblocking(listener) else {
                 let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000)) ?? 0u64
                 continue

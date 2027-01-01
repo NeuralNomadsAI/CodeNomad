@@ -328,7 +328,7 @@ fn snapshot(app: cn.server.App, mut ex: cn.server.Ex) needs { cn.server.Machine 
         .Device { id, epoch } => {
             let ch = (ex.channel ?? fail .Unauthorized).clone()
             if !approves(app, .Some(ch.clone())) { fail .Unavailable }
-            let t = begin(app, true) catch { _ => fail .Unavailable }
+            let t = reading(app)?
             let doc = t.doc.clone()
             t.leave(app)
             let there = false
@@ -396,8 +396,15 @@ fn State.may_decide(s: State, d: Devices, id: str, by: str, epoch: u64, channel:
     if channel is .None { d.serves(s, r.ticket.origin, r.ticket.ingress)? }
 }
 
+/// The registry as a snapshot or a decision reads it: one removed meanwhile admits nobody.
+fn reading(app: cn.server.App) -> Turn needs { cn.server.Machine } fails { Trouble } {
+    let t = begin(app, false) catch { _ => fail .Unavailable }
+    if !(std.sys.Fs.exists(app.devices.file) ?? true) { t.leave(app); fail .Unauthorized }
+    t
+}
+
 fn settle_request(app: cn.server.App, id: str, code: Option<str>, by: str, epoch: u64, channel: Option<cn.server.Channel>) needs { cn.server.Machine } fails { Trouble } {
-    let t = begin(app, true) catch { _ => fail .Unavailable }
+    let t = reading(app)?
     defer t.leave(app)
     let day = wall()
     let now = std.sys.Clock.now()

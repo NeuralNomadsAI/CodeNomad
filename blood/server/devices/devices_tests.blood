@@ -404,6 +404,9 @@ test "accepting checks the file: a full registry, and an approver revoked elsewh
         assert from(app, ONE, "GET $ROOT", [me.clone()], "").status == 401
         assert decided(app, ONE, me, "approve", code).status == 401
         assert at(claimed(app, ONE, proof), "state") == "pending"
+        // A registry removed mid-approval.
+        std.sys.Fs.remove(std.path.join(dir.path(), "remote-control-devices.json"))?
+        assert decided(app, "", me, "approve", code).status == 401
     }
 }
 
