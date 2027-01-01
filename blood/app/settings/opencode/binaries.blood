@@ -1,0 +1,152 @@
+/// The OpenCode executable the server starts: the automatic one, or a saved path.
+namespace cn.app.settings.opencode
+
+pub const AUTOMATIC: str = "opencode2"
+
+@derive(Eq)
+pub struct Binary { pub path: str, pub version: str = "", pub used: u64 = 0 }
+
+/// The choice and the saved paths. `saved` never holds the automatic one.
+pub struct Executable {
+    pub chosen: str = ""
+    pub saved: Vec<Binary> = []
+    pub custom: str = ""
+    /// Being checked or saved.
+    pub busy: bool = false
+    /// Why the last change was refused: a message key, or the server's own words.
+    pub error: str = ""
+}
+
+pub fn normalized(path: str) -> str {
+    let trimmed = path.trim()
+    if trimmed.is_empty() || trimmed == "opencode" { AUTOMATIC.clone() } else { trimmed.clone() }
+}
+
+/// The saved paths of the state document, without repeats.
+pub fn saved_binaries(doc: std.json.Value) -> Vec<Binary> {
+    let out: Vec<Binary> = []
+    let .Some(list) = doc.get_view("opencodeBinaries") else { return out }
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { continue }
+        let path = normalized(cn.client.value.text(item, "path"))
+        if path == AUTOMATIC || out.any({ b => b.path == path }) { continue }
+        let used: u64 = cn.client.apis.num_of(item, "lastUsed") ?? 0
+        out.push(Binary { path, version: cn.client.value.text(item, "version"), used })
+    }
+    out
+}
+
+priv fn copies(list: Vec<Binary>) -> Vec<Binary> {
+    [Binary { path: b.path.clone(), version: b.version.clone(), used: b.used } for b in list]
+}
+
+/// What choosing `path` leaves saved: it is listed, unless it is the automatic one.
+pub fn with_choice(saved: Vec<Binary>, path: str) -> Vec<Binary> {
+    let out = copies(saved)
+    if path != AUTOMATIC && !out.any({ b => b.path == path }) { out.push(Binary { path: path.clone() }) }
+    out
+}
+
+priv fn change(mut s: State, path: str, move saved: Vec<Binary>, check: bool, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.executable.busy { return }
+    s.executable.busy = true
+    s.executable.error = ""
+    fx.run(.Executable { path: path.clone(), saved, check })
+}
+
+/// Checks the typed path, then selects it.
+priv fn add(mut s: State, mut fx: cn.app.Fx<Msg, Job>) {
+    if s.executable.custom.trim().is_empty() { return }
+    let path = normalized(s.executable.custom)
+    let saved = with_choice(s.executable.saved, path)
+    change(mut s, path, move saved, true, mut fx)
+}
+
+priv fn select(mut s: State, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    if path == s.executable.chosen { return }
+    let saved = with_choice(s.executable.saved, path)
+    change(mut s, path, move saved, false, mut fx)
+}
+
+/// Forgets a path; the automatic one takes over from a chosen one.
+priv fn remove(mut s: State, path: str, mut fx: cn.app.Fx<Msg, Job>) {
+    let saved: Vec<Binary> = [
+        Binary { path: b.path.clone(), version: b.version.clone(), used: b.used } for b in s.executable.saved if b.path != path
+    ]
+    let chosen = if s.executable.chosen == path { AUTOMATIC.clone() } else { s.executable.chosen.clone() }
+    change(mut s, chosen, move saved, false, mut fx)
+}
+
+/// Checks `path` when asked, and writes the list and then the choice. A message key or the server's words on refusal.
+priv fn apply(b: cn.client.Backend, path: str, move saved: Vec<Binary>, check: bool) -> Result<Vec<Binary>, str> needs { cn.client.Api, std.sys.Clock } {
+    let version = ""
+    if check {
+        let checked: Option<cn.client.settings.opencode_actions.BinaryValidation> =
+            try { .Some(cn.client.settings.opencode_actions.validate_binary(b, path)?) } catch { _ => .None }
+        let .Some(found) = checked else { return .Err("settings.opencode.setup.actionFailed") }
+        if found.v2_required { return .Err("opencodeBinarySelector.validation.v2Required") }
+        if !found.valid { return .Err(found.error.clone() ?? "opencodeBinarySelector.validation.invalidBinary") }
+        version = found.version.clone() ?? ""
+    }
+    let now = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let next: Vec<Binary> = []
+    let list: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for item in saved {
+        let chosen = item.path == path
+        let entry = Binary {
+            path: item.path.clone()
+            version: if chosen && !version.is_empty() { version.clone() } else { item.version.clone() }
+            used: if chosen { now } else { item.used }
+        }
+        let out = std.json.object()
+        out.push("path", .Str { value: entry.path.clone() })
+        if !entry.version.is_empty() { out.push("version", .Str { value: entry.version.clone() }) }
+        if entry.used > 0 { out.push("lastUsed", cn.client.value.number(entry.used)) }
+        list.push(out.finish())
+        next.push(entry)
+    }
+    let state = std.json.object()
+    state.push("opencodeBinaries", .List { items: list })
+    let server = std.json.object()
+    server.push("opencodeBinary", .Str { value: path.clone() })
+    let written = cn.client.settings.Owner.State.patch(b, state.finish(), false) is .Applied(_)
+        && cn.client.settings.Owner.Server.patch(b, server.finish(), false) is .Applied(_)
+    if written { .Ok(next) } else { .Err("settings.preferenceSaveFailed") }
+}
+
+priv fn binaries_card(s: State, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    if s.executable.chosen.is_empty() { return }
+    cn.app.settings.card(mut v, t, "executable", t.tr("opencodeBinarySelector.title")) { mut v =>
+        let automatic: str = t.tr("opencodeBinarySelector.display.systemPath").to_owned().replace("{name}", AUTOMATIC)
+        let free = !s.executable.busy && !s.busy()
+        v.row("automatic", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.theme.radio(mut v, t, "choice", automatic, s.executable.chosen == AUTOMATIC,
+                cn.theme.ChoiceLook { disabled: !free }, .Select { path: AUTOMATIC.clone() })
+        }
+        let shown = with_choice(s.executable.saved, s.executable.chosen)
+        for i in 0..shown.len() {
+            let path = shown[i].path.clone()
+            v.row_at("saved", i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                cn.theme.radio(mut v, t, "choice", path, s.executable.chosen == path,
+                    cn.theme.ChoiceLook { disabled: !free }, .Select { path: path.clone() })
+                if !shown[i].version.is_empty() {
+                    let label: str = t.tr("opencodeBinarySelector.versionLabel").to_owned().replace("{version}", shown[i].version)
+                    cn.app.settings.note(mut v, t, "version", label)
+                }
+                cn.app.settings.button(mut v, t, "remove", t.tr("opencodeBinarySelector.actions.removeTitle"), .Plain, free,
+                    .Remove { path: path.clone() })
+            }
+        }
+        let placeholder: str = t.tr("opencodeBinarySelector.customPath.placeholder").to_owned().replace("{name}", AUTOMATIC)
+        v.row("custom", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            cn.app.settings.field(mut v, t, "path", placeholder, s.executable.custom, free, { move value => .Custom { value: value.clone() } })
+            v.on_key(.Enter, ui.Mods {}, .Add)
+            cn.app.settings.button(mut v, t, "add", t.tr("opencodeBinarySelector.actions.add"), .Primary,
+                free && !s.executable.custom.trim().is_empty(), .Add)
+        }
+        if s.executable.busy { cn.app.settings.note(mut v, t, "checking", t.tr("opencodeBinarySelector.status.checking")) }
+        if !s.executable.error.is_empty() {
+            cn.app.settings.problem(mut v, t, "error", t.tr(s.executable.error))
+        }
+    }
+}

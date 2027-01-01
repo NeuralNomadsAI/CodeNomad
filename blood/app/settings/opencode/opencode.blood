@@ -71,11 +71,17 @@ pub struct State {
     pub logs_loading: bool = false
     pub logs_failed: bool = false
     pub level: str = ""
+    pub executable: Executable = Executable {}
 }
 
 pub enum Msg {
     Read { reply: Option<Reply>, recheck: bool }
-    Server { level: str, login: Option<cn.client.settings.opencode_actions.LoginStartState> }
+    Server { level: str, login: Option<cn.client.settings.opencode_actions.LoginStartState>, chosen: str, saved: Vec<Binary> }
+    Custom { value: str }
+    Add
+    Select { path: str }
+    Remove { path: str }
+    Chosen { path: str, result: Result<Vec<Binary>, str> }
     Check
     Install
     ConfirmInstall { accept: bool }
@@ -102,6 +108,7 @@ pub enum Job {
     Level { level: str }
     Login { on: bool }
     Logs
+    Executable { path: str, saved: Vec<Binary>, check: bool }
 }
 
 pub fn State.busy(s: State) -> bool { s.installing || s.action is .Some(_) }
@@ -145,9 +152,28 @@ pub fn update(mut s: State, _cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg
                 .None => s.failed = true
             }
         }
-        .Server { level, login } => {
+        .Server { level, login, chosen, saved } => {
             s.level = level
             s.login = login
+            s.executable.chosen = chosen
+            s.executable.saved = saved
+        }
+        .Custom { value } => s.executable.custom = value
+        .Add => add(mut s, mut fx)
+        .Select { path } => select(mut s, path, mut fx)
+        .Remove { path } => remove(mut s, path, mut fx)
+        .Chosen { path, result } => {
+            s.executable.busy = false
+            match move result {
+                .Ok(saved) => {
+                    s.executable.chosen = path
+                    s.executable.saved = saved
+                    s.executable.custom = ""
+                    // The server answers for the new executable.
+                    check(mut s, true, mut fx)
+                }
+                .Err(why) => s.executable.error = why
+            }
         }
         .Check => if !s.busy() {
             s.error = .None
@@ -381,6 +407,7 @@ priv fn level_key(level: str) -> str { "settings.opencode.logLevel.option.${std.
 pub fn draw(s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     setup(s, t, mut v)
+    binaries_card(s, t, mut v)
     cn.app.settings.card(mut v, t, "logging", "") { mut v =>
         cn.app.settings.setting(mut v, t, "level", t.tr("settings.opencode.logLevel.title")) { mut v =>
             let at = v.scope_id().child("choice")
@@ -467,14 +494,17 @@ priv fn serve(b: cn.client.Backend, action: Action) -> Option<Reply> needs { cn.
     if data is .Some(found) { reply_of(found) } else { .None }
 }
 
-pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api } {
+pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs { cn.client.Api, std.sys.Clock } {
     match move job {
         .Read { recheck } => tell(.Read { reply: read(b, recheck), recheck })
         .Server => {
             let doc: Option<std.json.Value> = try cn.client.settings.Owner.Server.read(b)
             let level: str = if doc is .Some(d) && cn.client.str_at(d, "logLevel") is .Some(l) { l.to_owned() } else { "" }
             let login: Option<cn.client.settings.opencode_actions.LoginStartState> = try cn.client.settings.opencode_actions.login_start(b)
-            tell(.Server { level, login })
+            let chosen = normalized(if doc is .Some(d) && cn.client.str_at(d, "opencodeBinary") is .Some(p) { p.to_owned() } else { "" })
+            let state: Option<std.json.Value> = try cn.client.settings.Owner.State.read(b)
+            let saved = if state is .Some(d) { saved_binaries(d) } else { Vec.new<Binary>() }
+            tell(.Server { level, login, chosen, saved })
         }
         .Install { legacy } => try {
             cn.client.settings.opencode_actions.install(b, legacy)?
@@ -497,6 +527,7 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
                 tell(.LoginSaved { state: .None, error: .Some("settings.loginStart.error.unsupported-binary") })
             _ => tell(.LoginSaved { state: .None, error: .Some("settings.loginStart.error.failed") })
         }
+        .Executable { path, saved, check: asked } => tell(.Chosen { path: path.clone(), result: apply(b, path, move saved, asked) })
         .Logs => {
             let logs: Option<cn.client.settings.opencode_actions.OpenCodeLogs> = try cn.client.settings.opencode_actions.logs(b)
             tell(.LogsRead { logs })

@@ -98,7 +98,7 @@ priv fn opencode(mut r: cn.app.testing.Rig) {
     if status is .Some(s) {
         let reply = cn.app.settings.opencode.Reply { status: s, extras: cn.app.settings.opencode.extras(found) }
         r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Read { reply: .Some(reply), recheck: false } } } })
-        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Server { level: "INFO", login: .Some(.Off) } } } })
+        r.tell(0, .Settings { msg: .Page { msg: .OpenCode { msg: .Server { level: "INFO", login: .Some(.Off), chosen: "opencode2", saved: [] } } } })
     }
 }
 
