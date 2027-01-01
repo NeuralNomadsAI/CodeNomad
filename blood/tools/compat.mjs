@@ -163,11 +163,13 @@ const SCRIPT = zip([['manifest.json', manifest('essais.notes', 'Notes été', ['
 const HTML = zip([['manifest.json', manifest('essais.page', 'Page été', ['session.context'])], ['panel.html', '<p>Été</p>']])
 
 const sessions = []
+const service = () => JSON.parse(readFileSync(`${process.env.XDG_STATE_HOME}/opencode/service.json`, 'utf8'))
 async function openCode(path, body) {
-  const service = JSON.parse(readFileSync(`${process.env.XDG_STATE_HOME}/opencode/service.json`, 'utf8'))
-  const r = await fetch(`${service.url.replace(/\/$/, '')}${path}`, { method: 'POST', body: JSON.stringify(body),
-    headers: { authorization: `Basic ${Buffer.from(`opencode:${service.password}`).toString('base64')}`, 'content-type': 'application/json' } })
-  return (await r.json()).data
+  const { url, password } = service()
+  const r = await fetch(`${url.replace(/\/$/, '')}${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+    headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`, 'content-type': 'application/json' } })
+  const said = await r.json()
+  return said.data ?? said
 }
 
 const secret = (n) => `secret-${n}-`.padEnd(43, 'x')
@@ -196,6 +198,22 @@ function craft() {
   writeFileSync(join(data, 'direct-form-drafts.json'), JSON.stringify({ 'slack:frm_1': { values: { ville: 'Nîmes', nombre: 3 }, step: 1, typing: true } }))
   // A package of another version: hidden by both, kept by both.
   writeFileSync(join(data, 'panel-scripts.json'), JSON.stringify({ version: 1, records: [{ manifest: { id: 'essais.futur', name: 'Futur', version: '9.0.0', apiVersion: 9 }, files: { 'init.luau': 'return {}' }, digest: sha('futur'), enabled: true, future: { deep: ['é'] } }] }))
+  // Bridges switched off: nothing reaches their services.
+  const sealed = JSON.parse(process.env.CN_COMPAT_SEALED)
+  const token = (ciphertext) => ({ scheme: 'windows-dpapi', ciphertext })
+  const at = 1_790_000_000_000
+  const common = { version: 1, enabled: false, autoMirrorNewThreads: true, mirroredDirectIds: [['dth_0', 'dmsg_dth_0_1']] }
+  const press = { token: 'press-1', threadId: 'dth_0', directMessageId: 'dmsg_dth_0_1', choiceId: 'oui', choiceLabel: 'Oui, à Nîmes', sourceRef: { kind: 'file', id: 'src/été.rs', version: '3' } }
+  const mirrored = { threadId: 'dth_0', directMessageId: 'dmsg_dth_0_1', isAgent: true }
+  writeFileSync(join(data, 'telegram-bridge.json'), JSON.stringify({ ...common, botTokenProtected: token(sealed.telegram), botId: 123456789, botUsername: 'essai_bot', botTopicsEnabled: true, defaultChatId: -1001234567890,
+    pairedChats: [{ chatId: -1001234567890, chatType: 'supergroup', title: 'Équipe été', username: 'equipe', pairedByUserId: 42, pairedAt: at }], bindings: [{ threadId: 'dth_0', chatId: -1001234567890, messageThreadId: 7, topicName: 'Fil été', createdAt: at }],
+    mirroredMessages: [{ ...mirrored, chatId: -1001234567890, telegramMessageId: 12, messageThreadId: 7 }], callbackTokens: [{ ...press, chatId: -1001234567890, messageThreadId: 7 }], lastUpdateId: 987654321 }))
+  writeFileSync(join(data, 'slack-bridge.json'), JSON.stringify({ ...common, botTokenProtected: token(sealed.slack), appTokenProtected: token(sealed.slackApp), teamId: 'T012345678', teamName: 'Équipe', botUserId: 'U012345678', botId: 'B012345678', defaultChannelId: 'C012345678',
+    pairedChannels: [{ channelId: 'C012345678', teamId: 'T012345678', teamName: 'Équipe', pairedByUserId: 'U087654321', label: 'été', pairedAt: at }], bindings: [{ threadId: 'dth_0', channelId: 'C012345678', threadTs: '1790000000.000100', threadLabel: 'Fil été', createdAt: at }],
+    mirroredMessages: [{ ...mirrored, channelId: 'C012345678', messageTs: '1790000000.000200', threadTs: '1790000000.000100' }], callbackTokens: [{ ...press, channelId: 'C012345678', threadTs: '1790000000.000100' }] }))
+  writeFileSync(join(data, 'discord-bridge.json'), JSON.stringify({ ...common, botTokenProtected: token(sealed.discord), botId: '123456789012345678', botUsername: 'essai', defaultChannelId: '223456789012345678',
+    pairedChannels: [{ channelId: '223456789012345678', channelType: 'guild_text', guildId: '323456789012345678', name: 'été', pairedByUserId: '423456789012345678', pairedByUsername: 'élodie', pairedAt: at }], bindings: [{ threadId: 'dth_0', channelId: '223456789012345678', createdAt: at }],
+    mirroredMessages: [{ ...mirrored, channelId: '223456789012345678', discordMessageId: '523456789012345678' }], callbackTokens: [{ ...press, channelId: '223456789012345678' }] }))
   writeFileSync(join(data, 'config.yaml'), 'ui:\n  settings:\n    locale: fr\nzzUnknownOwner:\n  kept: "été"\n  list: [1, 2.5, true, null]\n')
 }
 
@@ -288,8 +306,26 @@ const KINDS = [
     read: async (s) => (await must(s, 'GET', 'api/sidecars')).sidecars.map(({ status, ...row }) => row) },
   { name: 'favorite conversations',
     seed: (s) => must(s, 'PUT', `api/workspaces/${s.workspace}/session-favorites/${sessions[1]}`, { favorite: true }),
+    change: async (s) => { for (const favorite of [true, false, true]) await must(s, 'PUT', `api/workspaces/${s.workspace}/session-favorites/${sessions[s.kind === 'Rust' ? 0 : 2]}`, { favorite }) },
     // The revision counts the changes of one server.
     read: async (s) => (await must(s, 'GET', `api/workspaces/${s.workspace}/session-favorites`)).records },
+  { name: 'permission receipts',
+    // Only an answered agent makes one: in the form and at the place the Rust server writes.
+    seed: async () => {
+      const place = (await openCode('/api/config')).find((x) => x.type === 'directory').path.replaceAll('/', '\\').toLowerCase()
+      const scope = sha(JSON.stringify(['host:win32', place, sha(JSON.stringify(['basic', 'opencode', service().password]))]))
+      const folder = join(data, 'permission-receipts', scope, sha(sessions[0]))
+      mkdirSync(folder, { recursive: true })
+      for (const [id, answer] of [['per_1', { decision: 'once', origin: 'codenomad', resolvedAt: 1_790_000_000_000 }], ['per_2', { decision: 'reject', origin: 'native', resolvedAt: 1_790_000_000_001, reason: 'Pas à Nîmes' }]]) {
+        const request = { requestId: id, sessionId: sessions[0], resources: ['D:\\été\\*', cut(3000)], action: 'edit', requestMessage: 'Écrire « été »' }
+        writeFileSync(join(folder, `${sha(id)}.json`), JSON.stringify({ request, receipt: { ...request, ...answer } }))
+      }
+    },
+    read: async (s) => { const r = await must(s, 'GET', `api/workspaces/${s.workspace}/sessions/${sessions[0]}/permission-receipts?unanchored=true`); if (r.receipts?.length !== 2) throw new Error(JSON.stringify(r).slice(0, 300)); return r } },
+  ...['telegram', 'slack', 'discord'].map((name) => ({ name: `${name} bridge`,
+    // An error here is a token that this server cannot open.
+    read: async (s) => { const r = await must(s, 'GET', `api/${name}/status`); if (!r.configured || r.lastError) throw new Error(JSON.stringify(r)); return r },
+    change: async (s) => must(s, 'PUT', `api/${name}/config`, { autoMirrorNewThreads: !(await must(s, 'GET', `api/${name}/status`)).autoMirrorNewThreads }) })),
 ]
 
 async function readAll(s) {
@@ -364,6 +400,7 @@ if (only === 'all' || only === 'round') {
   const future = files()['panel-scripts.json'].records.find((r) => r.manifest.id === 'essais.futur')
   same('The package of another version is kept whole', filledByRust['panel-scripts.json'].records.find((r) => r.manifest.id === 'essais.futur'), future)
   const beforeReturn = files()
+  for (const name of ['telegram', 'slack', 'discord']) { const bare = ({ autoMirrorNewThreads, ...rest }) => rest; same(`Blood keeps all of ${name}-bridge.json`, bare(filledByRust[`${name}-bridge.json`]), bare(beforeReturn[`${name}-bridge.json`])) }
 
   s = await start('Rust')
   compareReads('Rust reads what Blood wrote', byBlood, await readAll(s))

@@ -25,7 +25,7 @@ one reads it again, both run together, and the Blood one is killed while it writ
 | `<data>/settings-layout.lock` | Empty lock file | Same | Nothing | Shared lock |
 | `<data>/instances/v2+<sha>.json` | JSON per folder (layout, message history, agent and model choices); both servers | Same | Nothing | Last writer wins, as between two Rust servers |
 | `<data>/instances/v2+owners` | Text, former names of folders; both servers | Same, completed at start | Nothing | Lock on `v2+owners.lock` |
-| `<data>/session-favorites.json` | JSON; older CodeNomad | Same: moved into `state.yaml`. Adding a favorite answers 503 | A favorite cannot be added in Blood yet | Lock of `state.yaml` |
+| `<data>/session-favorites.json` | JSON; older CodeNomad | Same: moved into `state.yaml` | Nothing | Lock of `state.yaml` |
 
 ## Server: access
 
@@ -39,7 +39,7 @@ one reads it again, both run together, and the Blood one is killed while it writ
 | `<data>/remote-control-cli.json`, `remote-control-direct.json` | JSON, short-lived requests of the `pair` command | Same | Nothing | Lock on `remote-control-direct.lock` |
 | `<data>/remote-server-credentials.json` | JSON, sign-in to other servers used by previews; Rust server | Ignored | Blood asks for the sign-in again | Untouched |
 | `opentunnel/default/` in `$XDG_DATA_HOME` or `~/.local/share` | `tunnel.json`, `token`, key and certificates of the public address; the tunnel client | Same | Nothing: same public address | The relay keeps one connection per address |
-| `<data>/web-push.json` | JSON version 1: keys and subscriptions; both servers | Same | Nothing | Kept in memory by each: last writer wins, as between two Rust servers |
+| `<data>/web-push.json` | JSON version 1: keys and subscriptions; both servers | Same | Nothing | Kept in memory by each: last writer wins, and each rings the phones, as two Rust servers would |
 
 ## Server: running
 
@@ -64,10 +64,10 @@ one reads it again, both run together, and the Blood one is killed while it writ
 | `<data>/temporary-workspaces.json` and `.identities` | JSON: folders and their file system IDs; both servers | Same; a folder replaced since is dropped from the list, never deleted | Nothing | Kept in memory by each: last writer wins, as between two Rust servers |
 | `<data>/temporary-workspaces/` | The folders themselves | Same | Nothing | Independent folders |
 | `<data>/voice/<scope>/engine.yaml`, `consent-*.yaml` | YAML: voice engine and accepted notices, desktop servers only; both servers | Same | Nothing | Last writer wins |
-| `<data>/permission-receipts/<scope>/<session>` | JSON lines: who answered a permission; Rust server | Ignored | The history of answers stops growing and is not shown | Untouched |
+| `<data>/permission-receipts/<scope>/<session>` | JSON, one file per request: who answered a permission; both servers | Same | Nothing | Last writer wins, as between two Rust servers |
 | `<data>/missions.sqlite` | SQLite, migrated by the Rust server | Not opened: Missions are not mounted | No Missions in Blood; they pause while only Blood runs | Untouched |
 | `<data>/missions-live.json`, `missions.off`, `missions-1x.done` | Takeover of Missions of CodeNomad 1.x | As above | As above | Untouched |
-| `<data>/telegram-bridge.json`, `slack-bridge.json`, `discord-bridge.json` | JSON; tokens protected by DPAPI, or Keychain `ai.neuralnomads.codenomad.*` | Not opened: bridges are not mounted | The bridges are silent while only Blood runs | Untouched |
+| `<data>/telegram-bridge.json`, `slack-bridge.json`, `discord-bridge.json` | JSON; tokens protected by DPAPI, or Keychain `ai.neuralnomads.codenomad.*` | Same | Nothing | **Both answer**: each server connects with the same bot, as two Rust servers would. `server.lock` prevents it between desktop servers only |
 | `<data>/quota-waits.json` | JSON: conversations waiting for a quota; Rust server | Not opened | A waiting conversation does not resume by itself | Untouched |
 | `<data>/integrations-catalog.json` | JSON cache of the integrations list; Rust server | Ignored | Nothing: it is downloaded again | Untouched |
 | `<data>/plugin-provision.json` | JSON: removal of the 1.x plugin; both | Not opened: not mounted | Nothing | Untouched |
