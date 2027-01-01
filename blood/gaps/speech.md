@@ -1,4 +1,1 @@
-- No server ping on a live voice socket: `cn.server.Ex` has no ping. A `pub fn Ex.ping` would lift it.
-- Client ping floods are not limited (Rust: 20 then 5 per second): `Ex.recv` answers pings itself.
-- A revoked session's socket is dropped without the `revoked` close frame: `Ex` sends nothing once the session is gone.
-- A slow application stalls its call for up to 30 s (`Ex.say` blocks) instead of ending it at 512 KiB queued.
+- A slow application ends its call at 512 KiB queued, as in Rust, but not at 256 messages.

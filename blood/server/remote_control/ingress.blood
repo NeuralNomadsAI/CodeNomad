@@ -3,8 +3,6 @@
 /// never grants local rights: the server's gate admits it as it does a request over HTTPS.
 namespace cn.server.remote_control
 
-const INGRESS_WIRE: std.sys.Token = std.sys.Token { raw: 1 }
-
 pub fn listen_ingress() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     errdefer std.sys.Net.close_quiet(move fd)
@@ -17,34 +15,5 @@ pub fn listen_ingress() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoErr
 pub fn serve_ingress(app: cn.server.App, listener: std.os.Fd, origin: str, stop: std.sync.WaitFlag)
     needs { cn.server.Machine }
 {
-    let poller = std.sys.Poll.open() ?? return
-    defer { std.sys.Poll.close(mut poller) catch { _ => {} } }
-    std.sys.Poll.register(mut poller, listener.borrow().raw_fd(), INGRESS_WIRE, std.sys.Interest.of(.Readable)) ?? return
-    let inbox = std.sync.Channel.unbounded<std.os.Fd>()
-    let events: Vec<std.sys.PollEvent> = []
-    scope {
-        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        while !stop.is_set() && !app.stops() {
-            crew = cn.server.reaped(move crew)
-            let .Ok(fd) = move try std.sys.Net.accept_nonblocking(listener) else {
-                let _ = std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000)) ?? 0u64
-                continue
-            }
-            match move inbox.send(move fd) {
-                .Ok(_) => crew.push_linear(fork { serve_one(app, inbox, origin, stop) }),
-                .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
-                .Err(.Closed { item }) => std.sys.Net.close_quiet(move item),
-            }
-        }
-        for t in move crew { t.join_ok() }
-    }
-    inbox.close_drain({ move fd => std.sys.Net.close_quiet(move fd) })
-}
-
-priv fn serve_one(app: cn.server.App, inbox: std.sync.Channel<std.os.Fd>, origin: str, stop: std.sync.WaitFlag)
-    needs { cn.server.Machine }
-{
-    let fd = inbox.recv() ?? return
-    let channel = cn.server.Channel { origin: origin.clone(), origins: [origin.clone()], ingress: true, proxied: [] }
-    cn.server.serve_tunnel(app, move fd, channel, stop)
+    cn.server.listen_tunnel(app, listener, cn.server.Channel { origin: origin.clone(), origins: [origin.clone()], ingress: true, proxied: [] }, stop)
 }

@@ -16,6 +16,8 @@ pub struct App {
     pub remote_control: cn.server.remote_control.Service
     pub push: cn.server.push.Service
     priv peers: std.sync.Mutex<Vec<Peer>>
+    /// The places of the requests under way, on both listeners.
+    tasks: std.sync.Semaphore
     pub open: cn.server.workspaces.Open
     pub opencode: cn.server.opencode.Connection
     pub feed: cn.server.events.Feed
@@ -69,6 +71,7 @@ pub fn App.new(launch: Launch) -> App needs { Machine } {
         remote_control: cn.server.remote_control.Service.new(),
         push: cn.server.push.Service.new(launch.data),
         peers: std.sync.Mutex.new(Vec.new_linear<Peer>()),
+        tasks: std.sync.Semaphore.new(TASKS),
         open: cn.server.workspaces.Open.new(),
         opencode: cn.server.opencode.Connection.new(cn.server.opencode.Host.of(launch), launch.opencode, !launch.opencode.is_empty()),
         feed: cn.server.events.Feed.new(),
@@ -118,6 +121,7 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
         remote_control,
         push,
         peers,
+        tasks: _,
         open,
         opencode,
         feed,
@@ -185,29 +189,6 @@ pub fn App.close(move app: App) needs { cn.sqlite.Sqlite } {
     cn.server.remote_control.Service.close(move remote_control)
     cn.server.push.Service.close(move push)
     peers.into_inner().drain_with({ move p => drop_peer(move p) })
-}
-
-/// One decrypted connection of the Remote Control ingress, until it ends or `stop` is set.
-fn serve_tunnel(app: App, move fd: std.os.Fd, channel: Channel, stop: std.sync.WaitFlag) needs { Machine } {
-    let opened = try Ex.open(std.bytes.Bytes.new(), false)
-    match move opened {
-        .Err(_) => std.sys.Net.close_quiet(move fd),
-        .Ok(ex) => {
-            let id = std.sync.next_unique_id()
-            app.enter(id, "", .Wire { handle: ex.handle() }, ex.state)
-            ex.peer = id
-            ex.wire.adopt(move fd, std.bytes.Bytes.new())
-            ex.channel = .Some(channel.clone())
-            while !stop.is_set() && ex.next() {
-                answer(app, mut ex)
-                if !ex.finish() { break }
-                // The gate narrows the origin for one request.
-                ex.channel = .Some(channel.clone())
-            }
-            app.leave(id)
-            let _ = ex.close()
-        }
-    }
 }
 
 /// What needs no password, on any listener: it carries its own capability. Runs before the gate.
@@ -365,7 +346,7 @@ fn join_named(app: App, move tasks: Vec<(str, std.tasks.Task<(), std.tasks.NoErr
 fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { Machine } {
     scope {
         let tasks = Vec.new_linear<(str, std.tasks.Task<(), std.tasks.NoError>)>()
-        tasks.push_linear(("listener", fork { listen_plain(app, listener) }))
+        tasks.push_linear(("listener", fork { listen_plain(app, listener) { a, mut x => answer(a, mut x) } }))
         tasks.push_linear(("meta.watch", fork { meta.watch(app) }))
         tasks.push_linear(("worktrees.refresh", fork { worktrees.refresh(app) }))
         tasks.push_linear(("auth.sweep", fork { auth.sweep(app) }))
@@ -386,7 +367,7 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(("missions.run", fork { missions.run(app) }))
         tasks.push_linear(("sidecars.probe", fork { sidecars.probe(app) }))
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
-        if remote is .Some(_) { listen(app, listener, remote) }
+        if remote is .Some(_) { listen(app, listener, remote) { a, mut x => answer(a, mut x) } }
         join_named(app, move tasks, STOP_NS)
     }
 }

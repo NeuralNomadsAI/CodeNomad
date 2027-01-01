@@ -17,7 +17,7 @@ priv fn listen() -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoErr
 }
 
 /// Two ends of one plain connection.
-priv fn pair() -> (Wire, Wire) needs { Io, http.HostLookup } fails { std.sys.IoError, Failed } {
+priv fn pair() -> (Wire, Wire) needs { Io, Native } fails { std.sys.IoError, Failed } {
     let (listener, port) = listen()?
     defer std.sys.Net.close_quiet(move listener)
     let here = Wire.new()?
@@ -56,7 +56,7 @@ priv fn raw(first: u8, payload: [u8]) -> Vec<u8> {
 }
 
 test "what the protocol forbids ends the connection with its code" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
         let cases: Vec<(str, Vec<Vec<u8>>, str)> = [
             ("fragments around a ping", [raw(0x01, "h\u{e9}l"), raw(0x89, "p"), raw(0x00, ""), raw(0x80, "lo")], "ping|text h\u{e9}llo|"),
             ("a character cut in two", [raw(0x01, [0xc3]), raw(0x80, [0xa9])], "text \u{e9}|"),
@@ -104,7 +104,7 @@ test "what the protocol forbids ends the connection with its code" {
 }
 
 test "a bell interrupts a wait, a cut ends it, and a peer that does not read holds the sender" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
         let (here, there) = pair()?
         let s = Socket.new(move there, false, 64 * MB)
         let hand = s.handle()
@@ -131,7 +131,7 @@ test "a bell interrupts a wait, a cut ends it, and a peer that does not read hol
 }
 
 test "two sides that both send a lot do not hold each other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Live(.None), cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
         let (here, there) = pair()?
         let inbox = std.sync.Channel.unbounded<Wire>()
         hand(inbox, move there) { move w => w.close() }
@@ -181,7 +181,7 @@ priv fn bun(dir: str) -> (std.sys.IoChild, Vec<str>) needs { std.sys.Process } f
 }
 
 test "a client talks to Bun, plain and over TLS" {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, http.LiteralLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-ws")?
         defer temp.close_quiet()
         let m = made(temp.path())?
@@ -262,7 +262,7 @@ priv fn node(url: str, ca: str) -> str needs { std.sys.Process } fails { std.sys
 const VISIT: str = "open two\n0 true\n5 true\n125 true\n126 true\n65535 true\n65536 true\n3000000 true\nh\u{e9}llo \u{1f600}\nclosed 4000 bye true\n"
 
 test "a server talks to Node, plain, over TLS and through a relay" {
-    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.tls.Live(.None), http.LiteralLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native, cn.tls.Live(.None), Native } {
         let temp = std.r#test.TempDir.with_prefix("cn-ws")?
         defer temp.close_quiet()
         let ca = std.path.join(temp.path(), "ca-cert.pem")
@@ -295,7 +295,7 @@ test "a server talks to Node, plain, over TLS and through a relay" {
     }
 }
 
-priv fn pass(front: std.os.Fd, sessions: std.sync.Channel<tls.Conn>, port: u16) needs { Io, http.HostLookup } fails { Failed } {
+priv fn pass(front: std.os.Fd, sessions: std.sync.Channel<tls.Conn>, port: u16) needs { Io, Native } fails { Failed } {
     let (a, fd) = greet(front)?
     let b = Wire.new() catch { e => { a.close(); std.sys.Net.close_quiet(move fd); fail .Network { err: e } } }
     let session = sessions.recv() catch { _ => { a.close(); b.close(); std.sys.Net.close_quiet(move fd); fail .Cut } }
@@ -309,7 +309,7 @@ priv fn pass(front: std.os.Fd, sessions: std.sync.Channel<tls.Conn>, port: u16) 
 
 test "a server that never answers can be left" {
     provide { std.sys.Host, std.tasks.PoolTasks, cn.tls.Native } {
-      provide { cn.tls.Live(.None), std.sys.TlsRoots.Empty, http.LiteralLookup } {
+      provide { cn.tls.Live(.None), std.sys.TlsRoots.Empty, Native } {
         let (door, port) = listen()?
         defer std.sys.Net.close_quiet(move door)
         for url in ["ws://127.0.0.1:$port/", "wss://127.0.0.1:$port/"] {
@@ -328,5 +328,73 @@ test "a server that never answers can be left" {
             assert std.sys.Clock.now() - from < 5 * SECOND
         }
       }
+    }
+}
+test "a name's resolution ends with its limit or a cut, and knows this computer" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+        let (listener, port) = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let w = Wire.new()?
+        let hand = w.handle()
+        defer hand.release()
+        let named = try w.dial("localhost", port, .None, soon())
+        expect(named is .Ok(_), "localhost is reached")
+        let visitor = std.sys.Net.accept(listener) catch { e => { w.close(); fail e } }
+        assert peer(visitor) == "127.0.0.1"
+        std.sys.Net.close_quiet(move visitor)
+        w.close()
+        let pinned = Wire.new()?
+        let there = try pinned.dial("checked.invalid", port, .None, soon(), .Some("127.0.0.1"))
+        pinned.close()
+        expect(there is .Ok(_), "a checked address is used without resolving its name")
+        let from = std.sys.Clock.now()
+        let late = Wire.new()?
+        // Nobody answers for that name this fast.
+        let slow = try late.dial("limit-${from}.example.com", 80, .None, from + 1_000)
+        assert slow is .Err(.Timeout)
+        late.close()
+        let cut = Wire.new()?
+        let knife = cut.handle()
+        knife.cut()
+        knife.release()
+        let given_up = try cut.dial("cut-${from}.example.com", 80, .None, soon())
+        assert given_up is .Err(.Cut)
+        cut.close()
+        assert std.sys.Clock.now() - from < SECOND
+        provide { Dns } { assert (std.sys.Dns.resolve("::1") ?? []) == ["::1"]; assert !(std.sys.Dns.resolve("localhost") ?? []).is_empty() }
+        let inside = false
+        for (ip, loopback) in interfaces() { if ip == "127.0.0.1" && loopback { inside = true } }
+        assert inside
+    }
+}
+
+test "a queue never waits, leaves during recv, and a cut still lets a last word out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, cn.tls.Live(.None), cn.tls.Native } {
+        let (here, there) = pair()?
+        let s = Socket.new(move there, false, MB)
+        let text = "x".repeat(MB)
+        let from = std.sys.Clock.now()
+        for _ in 0..32u64 { assert s.queue(text) }
+        assert s.ping()
+        assert std.sys.Clock.now() - from < 2 * SECOND
+        assert s.queued() > MB
+        let got: u64 = 0
+        while got < 32 * (MB + 10) + 2 {
+            assert s.recv(.Some(1_000_000)) is .Timeout
+            let _ = here.wait(.Some(std.sys.Clock.now() + 1_000_000))
+            got += here.unread().len
+            here.take(here.unread().len)
+        }
+        assert s.queued() == 0
+        let hand = s.handle()
+        hand.cut()
+        hand.release()
+        assert s.recv(.None) is .Closed { code: 1006, .. }
+        assert !s.say("no more")
+        s.wire.mend()
+        s.close(4001, "revoked")
+        assert here.wait(.Some(soon())) == .Data
+        assert here.unread() == [0x88, 9, 0x0f, 0xa1, 'r', 'e', 'v', 'o', 'k', 'e', 'd']
+        here.close()
     }
 }

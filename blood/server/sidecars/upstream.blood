@@ -22,17 +22,12 @@ pub struct Head { status: u16, headers: http.ClientHeaders }
 @derive(Copy, Eq)
 pub enum Piece { More, End, Cut }
 
-/// The one address a name was checked as: nothing resolves it again.
-priv layer Pinned(move ip: str): http.HostLookup {
-    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { [ip.clone()] }
-}
-
 /// Connects to `ip`, over TLS when `roots` is given, where the certificate must name `host`.
-pub fn Upstream.connect(host: str, ip: str, port: u16, roots: Option<tls.TrustStore>) -> Upstream needs { cn.ws.Io } fails { cn.ws.Failed } {
+pub fn Upstream.connect(host: str, ip: str, port: u16, roots: Option<tls.TrustStore>) -> Upstream needs { cn.ws.Io, cn.ws.Native } fails { cn.ws.Failed } {
     let now = std.sys.Clock.now()
     let wire = cn.ws.Wire.new() ?? fail .NoAddress
     errdefer wire.close()
-    provide { Pinned(ip.clone()) } { wire.dial(host, port, roots, now + CONNECT_NS)? }
+    wire.dial(host, port, roots, now + CONNECT_NS, .Some(ip.clone()))?
     Upstream { wire, left: 0, coded: .None, until_close: false, deadline: now + ANSWER_WAIT_NS }
 }
 

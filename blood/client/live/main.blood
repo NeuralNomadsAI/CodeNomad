@@ -91,7 +91,7 @@ struct Target {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, tls.Unaudited, cn.tls.Native } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.LiteralLookup, cn.tls.Native, cn.tls.Open } {
         let url = std.sys.Env.var("CN_LIVE_URL") ?? ""
         let password = std.sys.Env.var("CN_LIVE_PASSWORD") ?? ""
         let repository = std.sys.Env.var("CN_LIVE_REPOSITORY") ?? ""

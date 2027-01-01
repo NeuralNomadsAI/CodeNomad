@@ -4,8 +4,8 @@ namespace cn.server
 /// What handlers and background tasks may use. The environment is read once, in `main`: it cannot be used from a task.
 pub layer Machine = {
     std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Poll.Live, std.sys.SystemStdio,
-    std.sys.Random.Live, std.sys.Dns.Live, std.tasks.PoolTasks, http.DnsLookup, cn.tls.Native, cn.tls.Mozilla, cn.tls.Open,
-    http.Client.Live, cn.server.fs_util.Native, cn.server.host.Native, cn.server.host.StartNative, cn.server.memory.Native, std.sys.ProcSys,
+    std.sys.Random.Live, std.tasks.PoolTasks, http.DnsLookup, cn.tls.Native, cn.tls.Mozilla, cn.tls.Open,
+    http.Client.Live, cn.server.fs_util.Native, cn.ws.Native, cn.ws.Dns, cn.server.host.StartNative, cn.server.memory.Native, std.sys.ProcSys,
     cn.host.desktop.DesktopSys, std.os.Libc, cn.server.remote_control.ProcessNative, cn.host.ProcessSys, cn.sqlite.Sqlite,
     cn.server.direct.Keystore, cn.server.files.Publish, cn.server.files.Watcher
 }
@@ -75,17 +75,23 @@ linear struct Peer {
     state: std.sync.Shared<std.sync.Atomic<u8>>
 }
 
-/// A listener, or a connection.
+/// A listener, or a connection that has not spoken yet and waits with it; or a connection.
 linear enum Line { Door { bell: std.sys.Waker }, Wire { handle: cn.ws.Handle } }
 
-/// Ends every open exchange of `who`: a session, `device:<id>`, or "" for all.
+/// Ends every connection of `who`: a session, `device:<id>`, or "" for all.
 pub fn App.dismiss(app: App, who: str) { app.mark(who, GONE) }
 
 fn App.mark(app: App, who: str, state: u8) {
-    app.peers.with({ mut peers => for p in peers { if who.is_empty() || p.who == who {
-        p.state.with({ s => s.store(state, .Release) })
-        match p.line { .Door { bell } => bell.wake(), .Wire { handle } => if state == GONE { handle.cut() } else { handle.wake() } }
-    } } })
+    app.peers.with({ mut peers => for p in peers {
+        if who.is_empty() || p.who == who { p.mark(state) } else if p.line is .Door { bell } { bell.wake() }
+    } })
+}
+
+fn Peer.mark(p: Peer, state: u8) {
+    let was = p.state.with({ s => s.load(.Acquire) })
+    if was == GONE { return }
+    p.state.with({ s => s.store(state, .Release) })
+    match p.line { .Door { bell } => bell.wake(), .Wire { handle } => if state == GONE || was == FRAGILE { handle.cut() } else { handle.wake() } }
 }
 
 const RESTART: u8 = 1
@@ -125,26 +131,40 @@ fn App.enter(app: App, id: u64, from: str, move line: Line, state: std.sync.Shar
     if app.stops() { app.mark("", STOPPING) }
 }
 
+/// Gives a connection its own handle, in place of its listener's.
+fn App.reach(app: App, id: u64, move line: Line) {
+    app.peers.with({ mut peers => for p in mut peers { if p.id == id { std.mem.swap<Line>(mut p.line, mut line) } } })
+    drop_line(move line)
+}
+
 /// Anyone may connect over HTTPS, so that idle connections of nobody never shut out a new one: past these budgets, the
 /// oldest is cut. Connections of paired devices are outside them.
 const ANONYMOUS_PER_ADDRESS: u64 = 64
-const ANONYMOUS: u64 = 96
+const ANONYMOUS: u64 = 128
+const HTTPS_CONNECTIONS: u64 = 1024
 
-/// Makes room for one more HTTPS connection from `from`.
-fn App.make_room(app: App, from: str) {
+/// Makes room for one more HTTPS connection from `from`; false when paired devices hold every place.
+fn App.make_room(app: App, from: str) -> bool {
     app.peers.with({ mut peers =>
         let near: u64 = 0
+        let nobody: u64 = 0
         let all: u64 = 0
-        for p in peers { if p.anonymous() { all += 1; if p.from == from { near += 1 } } }
+        for p in peers {
+            if p.from.is_empty() || p.state.with({ s => s.load(.Acquire) }) == GONE { continue }
+            all += 1
+            if p.anonymous() { nobody += 1; if p.from == from && from != "?" { near += 1 } }
+        }
         // The list keeps the order of arrival.
         for p in peers {
-            if near < ANONYMOUS_PER_ADDRESS && all < ANONYMOUS { return }
-            if !p.anonymous() || all < ANONYMOUS && p.from != from { continue }
-            p.state.with({ s => s.store(GONE, .Release) })
-            if p.line is .Wire { handle } { handle.cut() }
+            let crowded = near >= ANONYMOUS_PER_ADDRESS
+            if !crowded && nobody < ANONYMOUS && all < HTTPS_CONNECTIONS { return true }
+            if !p.anonymous() || crowded && p.from != from { continue }
+            p.mark(GONE)
             all -= 1
-            if p.from == from { near -= 1 }
+            nobody -= 1
+            if p.from == from && from != "?" { near -= 1 }
         }
+        all < HTTPS_CONNECTIONS
     })
 }
 
@@ -166,6 +186,8 @@ fn App.leave(app: App, id: u64) {
 
 fn drop_peer(move p: Peer) {
     let Peer { line, state, .. } = move p
-    match move line { .Door { bell } => bell.release(), .Wire { handle } => handle.release() }
+    drop_line(move line)
     state.release_atomic()
 }
+
+fn drop_line(move line: Line) { match move line { .Door { bell } => bell.release(), .Wire { handle } => handle.release() } }

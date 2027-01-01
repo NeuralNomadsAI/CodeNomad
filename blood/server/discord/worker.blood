@@ -100,7 +100,7 @@ priv fn drive(st: std.sync.Mutex<cn.server.bridge.Store>, snap: cn.server.bridge
 priv fn connections(st: std.sync.Mutex<cn.server.bridge.Store>, stopping: std.sync.WaitFlag,
     inbox: std.sync.Channel<Job>)
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.TlsRoots, http.HostLookup, cn.ws.Io }
+        std.sys.TlsRoots, cn.ws.Native, cn.ws.Io }
 {
     let failures: u64 = 0
     let resume: Option<Resume> = .None
@@ -209,7 +209,7 @@ priv fn consume(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.
 /// Listens until the server stops.
 pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, http.HostLookup, cn.ws.Io, std.tasks.Tasks }
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, cn.ws.Native, cn.ws.Io, std.tasks.Tasks }
 {
     let inbox = std.sync.Channel.new<Job>(QUEUE)
     scope {

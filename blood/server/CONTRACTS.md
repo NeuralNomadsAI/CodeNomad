@@ -25,6 +25,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 ## Streams and WebSockets
 
 - `ex.events()` then `ex.event(name, data)`; `ex.stream(status, type)` then `ex.write(bytes)`; `ex.upgrade()?` then `ex.recv(max, ns)`, `ex.say(text)`, `ex.say_bytes`.
+- `ex.queue(text)` and `ex.ping()` never wait: what the peer does not take yet, `ex.queued()` bytes, leaves during `recv`. `ex.hang(code, reason)` says why a WebSocket ends, a revoked session included; `ex.abort()` cuts an answer so that it cannot pass for a whole one.
 - Every write answers false once nobody listens: return. `ex.wait(ns)` and `recv` answer `Closed` when the client left, its session ended or the server stops.
 - To push from another task: keep a `Channel` in the area's state and a handle from `ex.handle()`. Publish, then `handle.wake()`; the stream wakes with `Bell` and drains the channel. Release the handle when the stream ends.
 
@@ -35,7 +36,7 @@ pub fn route(app: cn.server.App, mut ex: cn.server.Ex) -> bool needs { cn.server
 ```blood
 let cut = ex.handle()                 // a cn.ws.Handle: leave a share where a revocation finds it, release both
 let up = cn.ws.Wire.new()?
-up.dial(host, port, roots, until)?    // then push the request's head and read the answer's
+up.dial(host, port, roots, until)?    // a last argument pins the address `host` was checked as; then push the request's head and read the answer's
 ex.set("sec-websocket-accept", accept)
 ex.relay(move up)                     // answers 101 with the headers set, then carries bytes both ways, those already read included
 ```
@@ -93,4 +94,4 @@ provide { cn.server.Machine } {
 
 ## Limits
 
-At most 110 connections at once on each listener: each holds a task, and the pool allows about 254. Over HTTPS, 96 of them may belong to nobody yet, 64 per address; past that the oldest is cut.
+At most 200 requests, streams and WebSockets under way at once, on both listeners together: each holds a task, and the pool allows about 254. More of them wait. A silent connection holds none. Over HTTPS, 128 connections may belong to nobody yet, 64 per address; past that the oldest is cut.

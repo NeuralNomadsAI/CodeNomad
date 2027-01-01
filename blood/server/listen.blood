@@ -1,9 +1,18 @@
-/// The listeners: one task per connection.
+/// The listeners. One task for each request under way; a connection that says nothing waits in its listener's poller and
+/// holds none, so that idle ones are never what the server runs out of.
 namespace cn.server
 
+/// Below the pool's task limit, so that background tasks and handlers keep theirs.
+const TASKS: u64 = 200
 const DRAIN_NS: u64 = 5_000_000_000
-/// Of each listener, together below the pool's task limit, so that background tasks keep theirs.
-const CONNECTIONS: u64 = 110
+/// How long a request's head may take, from the end of the previous one.
+const HEAD_NS: u64 = 60_000_000_000
+/// Over HTTPS, where anyone may connect.
+const REMOTE_HEAD_NS: u64 = 10_000_000_000
+const HANDSHAKE_NS: u64 = 5_000_000_000
+/// How long a task waits for a connection's next request before the listener does, while `SPARE` places are free.
+const GRACE_NS: u64 = 1_000_000_000
+const SPARE: u64 = 50
 const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
 const BELL: std.sys.Token = std.sys.Token { raw: 2 }
 
@@ -12,76 +21,211 @@ pub fn listen_local(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sy
     host.socket(std.sys.SocketAddr.localhost(port).ip(), port)?
 }
 
-/// An accepted connection, and its session when it speaks TLS: one task at a time may use the listener's keys.
-linear struct Visitor { fd: std.os.Fd, session: Option<tls.Conn> }
-
-fn Visitor.close(move v: Visitor) needs { Machine } {
-    let Visitor { fd, session } = move v
-    if move session is .Some(s) { tls.Tls.close(move s) }
-    std.sys.Net.close_quiet(move fd)
-}
-
-fn visitor(move fd: std.os.Fd, remote: Option<host.Https>) -> Visitor needs { Machine } fails { cn.ws.Failed } {
-    errdefer std.sys.Net.close_quiet(move fd)
-    let session: Option<tls.Conn> = match remote { .Some(h) => .Some(cn.ws.session(h.keys)?), .None => .None }
-    Visitor { fd, session }
-}
-
-fn listen_plain(app: App, local: std.os.Fd) needs { Machine } {
+fn listen_plain(app: App, local: std.os.Fd, answer: (App, mut Ex) -> () from { answer }) needs { Machine } {
     let none: Option<host.Https> = .None
-    listen(app, local, none)
+    listen(app, local, none, answer)
     if move none is .Some(h) { h.close() }
 }
 
-/// Serves `remote`, or `local` without it.
-fn listen(app: App, local: std.os.Fd, remote: Option<host.Https>) needs { Machine } {
+/// A connection that has not spoken yet: its socket alone. An `Ex` costs two more on Windows and the time to connect
+/// them, during which the listener would take nobody in.
+linear struct Guest {
+    id: u64
+    fd: std.os.Fd
+    hello: Option<tls.Conn>
+    state: std.sync.Shared<std.sync.Atomic<u8>>
+    until: u64
+}
+
+linear enum Visitor { New { it: Guest }, Known { ex: Ex } }
+
+fn Visitor.id(c: Visitor) -> u64 { match c { .New { it } => it.id, .Known { ex } => ex.peer } }
+fn Visitor.socket(c: Visitor) -> i32 { match c { .New { it } => it.fd.borrow().raw_fd(), .Known { ex } => ex.line.wire.socket() } }
+fn Visitor.until(c: Visitor) -> u64 { match c { .New { it } => it.until, .Known { ex } => ex.until } }
+fn Visitor.live(c: Visitor) -> bool { match c { .New { it } => it.state.with({ s => s.load(.Acquire) }) != GONE, .Known { ex } => ex.live() } }
+
+/// Ends a connection nobody serves.
+fn Visitor.dismiss(move c: Visitor, app: App) needs { Machine } {
+    match move c {
+        .Known { ex } => part(app, move ex, false),
+        .New { it } => {
+            let Guest { id, fd, hello, state, .. } = move it
+            app.leave(id)
+            state.release_atomic()
+            match move hello { .Some(c) => tls.Tls.close(move c), .None => () }
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}
+
+/// The connection of a guest who spoke; `.None` when it may no longer, or the system has no room for it.
+fn Guest.seat(move g: Guest, app: App) -> Option<Ex> needs { Machine } {
+    let opened = try Ex.open(std.bytes.Bytes.new(), false)
+    match move opened {
+        .Err(_) => { Visitor.dismiss(.New { it: move g }, app); .None }
+        .Ok(ex) => {
+            let Guest { id, fd, hello, state, until } = move g
+            std.mem.replace<std.sync.Shared<std.sync.Atomic<u8>>>(mut ex.state, move state).release_atomic()
+            match move std.mem.replace<Option<tls.Conn>>(mut ex.hello, move hello) { .Some(c) => tls.Tls.close(move c), .None => () }
+            ex.peer = id
+            ex.until = until
+            ex.line.wire.adopt(move fd, std.bytes.Bytes.new())
+            app.reach(id, .Wire { handle: ex.handle() })
+            // Marked before there was a handle to cut.
+            if ex.stage() >= STOPPING { part(app, move ex, false); return .None }
+            .Some(move ex)
+        }
+    }
+}
+
+/// Gives `it` to another task, or closes it.
+fn hand(app: App, to: std.sync.Channel<Visitor>, move it: Visitor) needs { Machine } {
+    match move to.send(move it) { .Ok(_) => (), .Err(.Full { item }) => item.dismiss(app), .Err(.Closed { item }) => item.dismiss(app) }
+}
+
+fn part(app: App, move ex: Ex, gentle: bool) needs { Machine } {
+    app.leave(ex.peer)
+    let _ = ex.close(gentle)
+}
+
+fn token(id: u64) -> std.sys.Token { std.sys.Token { raw: id + 2 } }
+
+/// The tunnel has the loopback listener's patience, as in Rust.
+fn patience(channel: Option<Channel>) -> u64 { if channel is .Some(c) && !c.ingress { REMOTE_HEAD_NS } else { HEAD_NS } }
+
+/// Serves `remote`, or `local` without it, until the server stops.
+fn listen(app: App, local: std.os.Fd, remote: Option<host.Https>, answer: (App, mut Ex) -> () from { answer }) needs { Machine } {
+    attend(app, local, remote, .None, app.stopping, answer)
+}
+
+/// The decrypted connections of the tunnel, until `stop` is set or the server stops.
+fn listen_tunnel(app: App, local: std.os.Fd, channel: Channel, stop: std.sync.WaitFlag) needs { Machine } {
+    let none: Option<host.Https> = .None
+    attend(app, local, none, .Some(channel.clone()), stop) { a, mut x => answer(a, mut x) }
+    if move none is .Some(h) { h.close() }
+}
+
+fn attend(app: App, local: std.os.Fd, remote: Option<host.Https>, tunnel: Option<Channel>, stop: std.sync.WaitFlag, answer: (App, mut Ex) -> () from { answer }) needs { Machine } {
     let poller = std.sys.Poll.open() ?? return
     defer close_poller(mut poller)
-    let channel: Option<Channel> = match remote { .Some(h) => .Some(h.channel.clone()), .None => .None }
+    let channel: Option<Channel> = match remote { .Some(h) => .Some(h.channel.clone()), .None => tunnel.clone() }
     let raw = match remote { .Some(h) => h.fd.borrow().raw_fd(), .None => local.borrow().raw_fd() }
     std.sys.Poll.register(mut poller, raw, WIRE, std.sys.Interest.of(.Readable)) ?? return
     let bell = poller.waker(BELL) ?? return
     let state = std.sync.Shared.new_atomic(OPEN)
     let id = std.sync.next_unique_id()
-    app.enter(id, "", .Door { bell }, state)
+    app.enter(id, "", .Door { bell: bell.share() }, state)
+    // To the tasks, and back once a connection has nothing to say.
     let inbox = std.sync.Channel.unbounded<Visitor>()
+    let back = std.sync.Channel.unbounded<Visitor>()
     let events: Vec<std.sys.PollEvent> = []
+    let ready = Vec.new_linear<Visitor>()
+    let idle = Vec.new_linear<Visitor>()
     scope {
         let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        while !app.stops() {
+        while !app.stops() && !stop.is_set() {
             crew = reaped(move crew)
-            if crew.len_linear() >= CONNECTIONS { let _ = app.pause(20_000_000); continue }
-            let got = match remote { .Some(h) => try std.sys.Net.accept_nonblocking(h.fd), .None => try std.sys.Net.accept_nonblocking(local) }
-            match move got {
-                .Ok(fd) => {
-                    let came = try visitor(move fd, remote)
-                    if move came is .Ok(v) {
-                        match move inbox.send(move v) {
-                            .Ok(_) => crew.push_linear(fork { serve(app, inbox, channel) }),
-                            .Err(.Full { item }) => item.close(),
-                            .Err(.Closed { item }) => item.close(),
-                        }
-                    }
+            let (came, full) = (0u64, false)
+            while came < 64 {
+                let got = match remote { .Some(h) => try std.sys.Net.accept_nonblocking(h.fd), .None => try std.sys.Net.accept_nonblocking(local) }
+                match move got {
+                    .Ok(fd) => { came += 1; welcome(app, remote, back, bell, move fd) }
+                    .Err(e) => { if !(e.kind is .WouldBlock) { full = true }; break }
                 }
-                .Err(e) => if e.kind is .WouldBlock {
-                    let _ = std.sys.Poll.wait(mut poller, mut events, .None) ?? 0u64
-                } else { let _ = app.pause(50_000_000) }
+            }
+            // The new ones too: the caller speaks first, and one that does not takes no task.
+            while true {
+                let got = back.try_recv()
+                match move got {
+                    .Ok(c) => {
+                        let seen = try std.sys.Poll.register(mut poller, c.socket(), token(c.id()), std.sys.Interest.of(.Readable))
+                        if seen is .Ok(_) { idle.push_linear(move c) } else { c.dismiss(app) }
+                    }
+                    .Err(_) => break,
+                }
+            }
+            let waiting = Vec.new_linear<Visitor>()
+            for c in move ready {
+                if app.tasks.try_acquire_one() {
+                    hand(app, inbox, move c)
+                    crew.push_linear(fork { serve(app, channel, inbox, back, bell) { a, mut x => answer(a, mut x) } })
+                } else { waiting.push_linear(move c) }
+            }
+            ready = move waiting
+            // Late ones, and those cut meanwhile.
+            let now = std.sys.Clock.now()
+            let due: Option<u64> = .None
+            let kept = Vec.new_linear<Visitor>()
+            for c in move idle {
+                let until = c.until()
+                if now < until && c.live() {
+                    due = .Some(std.num.min(due ?? until - now, until - now))
+                    kept.push_linear(move c)
+                } else {
+                    std.sys.Poll.deregister(mut poller, c.socket()) ?? ()
+                    c.dismiss(app)
+                }
+            }
+            idle = move kept
+            // A short descriptor table needs a pause.
+            if full { let _ = app.pause(50_000_000); continue }
+            if came == 64 { continue }
+            // A place may be given back to the other listener, which does not ring here.
+            if ready.len_linear() > 0 { due = .Some(std.num.min(due ?? 20_000_000, 20_000_000)) }
+            // Nothing rings when the tunnel stops.
+            if tunnel is .Some(_) { due = .Some(std.num.min(due ?? 100_000_000, 100_000_000)) }
+            let _ = std.sys.Poll.wait(mut poller, mut events, due) ?? 0u64
+            for e in events {
+                if e.token == WIRE || e.token == BELL { continue }
+                let at = idle.len_linear()
+                for i in 0..idle.len_linear() { if token(idle.view_linear()[i].id()) == e.token { at = i } }
+                let found = try idle.swap_remove(at)
+                match move found {
+                    .Ok(c) => { std.sys.Poll.deregister(mut poller, c.socket()) ?? (); ready.push_linear(move c) }
+                    .Err(_) => (),
+                }
             }
         }
+        for c in move ready { c.dismiss(app) }
+        for c in move idle { c.dismiss(app) }
         let until = std.sys.Clock.now() + DRAIN_NS
         while crew.len_linear() > 0 && std.sys.Clock.now() < until {
             crew = reaped(move crew)
             std.sys.Clock.sleep(std.time.millis(5))
         }
-        if crew.len_linear() > 0 { app.cut_short.store(true, .Release) }
-        app.dismiss("")
+        // Only now: the other listener's requests have the same 5 seconds.
+        if crew.len_linear() > 0 && app.stops() { app.cut_short.store(true, .Release); app.dismiss("") }
         for t in move crew { t.join_ok() }
     }
-    inbox.close_drain({ move v => v.close() })
+    inbox.close_drain({ move c => c.dismiss(app) })
+    back.close_drain({ move c => c.dismiss(app) })
     app.leave(id)
+    bell.release()
     state.release_atomic()
 }
 
+/// Takes in a new connection, unless there is no room for it. One task at a time may use the listener's keys.
+fn welcome(app: App, remote: Option<host.Https>, back: std.sync.Channel<Visitor>, bell: std.sys.Waker, move fd: std.os.Fd) needs { Machine } {
+    let from = if remote is .Some(_) { host.peer_address(fd) } else { "" }
+    if !from.is_empty() && !app.make_room(from) { std.sys.Net.close_quiet(move fd); return }
+    let hello: Option<tls.Conn> = match remote {
+        .None => .None
+        .Some(h) => {
+            let made = try cn.ws.session(h.keys)
+            match move made {
+                .Ok(c) => .Some(move c)
+                .Err(_) => { std.sys.Net.close_quiet(move fd); return }
+            }
+        }
+    }
+    let secure = hello is .Some(_)
+    let it = Guest {
+        id: std.sync.next_unique_id(), fd, hello, state: std.sync.Shared.new_atomic(if secure { FRAGILE } else { OPEN }),
+        until: std.sys.Clock.now() + if secure { HANDSHAKE_NS } else { HEAD_NS },
+    }
+    app.enter(it.id, from, .Door { bell: bell.share() }, it.state)
+    hand(app, back, .New { it })
+}
 fn close_poller(mut p: std.sys.Poller) needs { std.sys.Poll } { std.sys.Poll.close(mut p) ?? () }
 
 pub fn reaped(move crew: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
@@ -90,36 +234,46 @@ pub fn reaped(move crew: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.
     left
 }
 
-fn serve(app: App, inbox: std.sync.Channel<Visitor>, channel: Option<Channel>) needs { Machine } {
-    let v = inbox.recv() ?? return
-    let from = if channel is .Some(_) { host.peer_address(v.fd) } else { "" }
-    if !from.is_empty() { app.make_room(from) }
-    let opened = try Ex.open(std.bytes.Bytes.new(), false)
-    match move opened {
-        .Err(_) => v.close(),
-        .Ok(ex) => {
-            ex.channel = channel.clone()
-            let id = std.sync.next_unique_id()
-            app.enter(id, from, .Wire { handle: ex.handle() }, ex.state)
-            ex.peer = id
-            let Visitor { fd, session } = move v
-            let ready = match move session {
-                .Some(s) => (try ex.wire.accept(move fd, move s, std.sys.Clock.now() + HANDSHAKE_NS)) is .Ok(_),
-                .None => { ex.wire.adopt(move fd, std.bytes.Bytes.new()); true },
-            }
-            if ready {
-                while ex.next() {
-                    answer(app, mut ex)
-                    if !ex.finish() { break }
-                    ex.channel = channel.clone()
-                }
-            }
-            app.leave(id)
-            let _ = ex.close()
-        }
+/// Serves a connection until it is over, or gives it back when it has nothing to say.
+fn serve(app: App, channel: Option<Channel>, inbox: std.sync.Channel<Visitor>, back: std.sync.Channel<Visitor>, bell: std.sys.Waker, answer: (App, mut Ex) -> () from { answer }) needs { Machine } {
+    defer { app.tasks.release(1); bell.wake() }
+    let caller = inbox.recv() ?? return
+    let seated: Option<Ex> = match move caller { .Known { ex } => .Some(move ex), .New { it } => it.seat(app) }
+    let .Some(ex) = move seated else { return }
+    let end = talk(app, channel, mut ex, answer)
+    match end {
+        .Later => hand(app, back, .Known { ex }),
+        .Over => part(app, move ex, false),
+        .Whole => part(app, move ex, true),
     }
 }
 
+/// Answers requests until the connection has nothing to say, `Later`, was `Whole` and may end, or is `Over`.
+fn talk(app: App, channel: Option<Channel>, mut ex: Ex, answer: (App, mut Ex) -> () from { answer }) -> Ask needs { Machine } {
+    match move std.mem.replace<Option<tls.Conn>>(mut ex.hello, .None) {
+        .Some(c) => {
+            let secured = try ex.line.wire.secure(move c, ex.until)
+            if secured is .Err(_) { return .Over }
+            ex.fragile(false)
+            ex.until = std.sys.Clock.now() + REMOTE_HEAD_NS
+        }
+        .None => (),
+    }
+    while true {
+        match ex.ask(if app.tasks.available_permits() > SPARE { GRACE_NS } else { 0 }) {
+            .Later => return .Later,
+            .Over => break,
+            .Whole => {
+                ex.channel = channel.clone()
+                answer(app, mut ex)
+                ex.untie(app)
+                if !ex.finish() { break }
+                ex.until = std.sys.Clock.now() + patience(channel)
+            }
+        }
+    }
+    .Whole
+}
 /// A device keeps the connection it once used; a session, and a device behind a proxy, only for one exchange.
 fn Ex.untie(ex: Ex, app: App) {
     let shared = match ex.channel { .Some(ch) => ch.proxied.contains(ch.origin), .None => true }
@@ -134,7 +288,6 @@ fn App.failed(app: App, status: u16, message: str, at: str) needs { std.sys.Stdi
 }
 
 fn answer(app: App, mut ex: Ex) needs { Machine } {
-    defer ex.untie(app)
     try {
         if open(app, mut ex)? || !auth.admit(app, mut ex)? { return }
         if !dispatch(app, mut ex)? {

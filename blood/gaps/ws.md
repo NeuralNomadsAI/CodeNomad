@@ -1,6 +1,6 @@
 # WebSockets
 
-- `server.Ex` reads its plain socket itself, so it does not speak TLS yet and cannot hand an area its connection. Unblocked by holding a `cn.ws.Wire` in `Ex` instead of a descriptor and a poller: `Ex.upgrade` then gives a `cn.ws.Socket`, and previews a `cn.ws.relay`.
-- Resolving a name cannot be cut or timed: `std.sys.Dns` blocks. The rest of a connection attempt can.
+- On Windows `peer` does not know an IPv6 visitor's address, because `std` hides the socket: only the HTTPS listener's overall budget counts that visitor, not the one per address.
+- A name whose resolution was given up keeps its system thread until the system's own resolver returns.
 - `relay` ends both ways when one side ends; Rust's `copy_bidirectional` lets the other direction finish. WebSockets do not need it.
 - No compression (`permessage-deflate`), as in the Rust server.

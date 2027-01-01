@@ -1,0 +1,84 @@
+/// Names and addresses: what `std.sys.Net` and `std.sys.Dns` leave out.
+namespace cn.ws
+
+pub shareable extern service Native {
+    priv fn lookup(host: [u8]) -> u64 = "cn_net_lookup"
+    priv fn lookup_found(id: u64, mut out: [u8]) -> i64 = "cn_net_lookup_found"
+    priv fn lookup_end(id: u64) = "cn_net_lookup_end"
+    priv fn peer(fd: i32, mut out: [u8]) -> i64 = "cn_net_peer"
+    priv fn interfaces(mut out: [u8]) -> i64 = "cn_net_interfaces"
+}
+
+priv fn lines(move raw: Vec<u8>, len: i64) -> Vec<str> {
+    raw.truncate(len.to_u64())
+    let out: Vec<str> = []
+    for line in raw.into_str_lossy().split("\n") { if !line.is_empty() { out.push(line.clone()) } }
+    out
+}
+
+/// The address at the other end of a connected socket; empty when it left or, on Windows, for an IPv6 one:
+/// `std` keeps the real handle to itself there.
+pub fn peer(fd: std.os.Fd) -> str needs { Native, std.os.Libc } {
+    let out = Vec.filled<u8>(64, 0)
+    if std.os.windows() {
+        let v4 = std.os.peer_addr(fd) ?? return ""
+        return std.sys.Ipv4Addr.from_bits(v4).text()
+    }
+    let n = Native.peer(fd.borrow().raw_fd(), mut out)
+    out.truncate(n.to_u64())
+    out.into_str_lossy()
+}
+
+/// The addresses of this computer's interfaces in use, and whether each is a loopback one.
+pub fn interfaces() -> Vec<(str, bool)> needs { Native } {
+    let raw = Vec.filled<u8>(65_536, 0)
+    let n = Native.interfaces(mut raw)
+    let out: Vec<(str, bool)> = []
+    for line in lines(move raw, n) { out.push((line[1..line.len()].clone(), line.starts_with("1"))) }
+    out
+}
+
+/// A name being resolved on a thread of its own, which goes on alone when it is given up. A literal has its answer at once.
+linear struct Job { id: u64, known: Vec<str> }
+
+fn Job.new(host: str) -> Job needs { Native } {
+    let bare = if host.len() > 2 && host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+    if http.parse_ip(bare) is .Some(_) { return Job { id: 0, known: [bare] } }
+    Job { id: Native.lookup(bare), known: [] }
+}
+
+/// The addresses, none for an unknown name; `.None` while it is not over.
+fn Job.found(j: Job) -> Option<Vec<str>> needs { Native } {
+    if j.id == 0 { return .Some(j.known.clone()) }
+    let raw = Vec.filled<u8>(4096, 0)
+    let n = Native.lookup_found(j.id, mut raw)
+    if n < 0 { .None } else { .Some(lines(move raw, n)) }
+}
+
+fn Job.end(move j: Job) needs { Native } {
+    let Job { id, .. } = move j
+    if id != 0 { Native.lookup_end(id) }
+}
+
+/// The pause before looking again, from half a millisecond to 20.
+fn nap(tried: u64) -> u64 { std.num.min(500_000 << std.num.min(tried, 6), 20_000_000) }
+
+/// The system's resolver with a limit of 10 seconds: `std.sys.Dns.Live` waits for as long as it does, which can be minutes.
+pub layer Dns: std.sys.Dns needs { Native, std.sys.Clock } {
+    fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
+        let job = Job.new(host)
+        defer Job.end(move job)
+        let until = std.sys.Clock.now() + 10_000_000_000
+        let tried: u64 = 0
+        while true {
+            if job.found() is .Some(all) {
+                if all.is_empty() { fail std.sys.DnsError.NotFound { host: host.clone() } }
+                return all
+            }
+            if std.sys.Clock.now() >= until { fail std.sys.DnsError.Platform { host: host.clone(), code: std.os.ETIMEDOUT } }
+            std.sys.Clock.sleep(std.time.nanos(nap(tried)))
+            tried += 1
+        }
+        []
+    }
+}

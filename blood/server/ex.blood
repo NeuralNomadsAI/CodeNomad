@@ -3,16 +3,16 @@ namespace cn.server
 
 /// axum's default body limit.
 pub const BODY: u64 = 2_097_152
-const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 65_536, max_headers: 100 }
-const STALL_NS: u64 = 30_000_000_000
-const HEAD_NS: u64 = 60_000_000_000
-/// Over HTTPS, where anyone may connect.
-const REMOTE_HEAD_NS: u64 = 10_000_000_000
-const HANDSHAKE_NS: u64 = 5_000_000_000
+/// hyper's.
+const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 417_792, max_headers: 100 }
 const DRAIN: u64 = 65_536
+/// What a stream keeps of what its caller sends meanwhile.
+const AHEAD: u64 = 1_048_576
 const OPEN: u8 = 0
-const STOPPING: u8 = 1
-const GONE: u8 = 2
+/// Ended at once when the server stops: a TLS handshake, a relayed WebSocket.
+const FRAGILE: u8 = 1
+const STOPPING: u8 = 2
+const GONE: u8 = 3
 
 /// Who the gate admitted. An area never reads cookies or tokens itself.
 pub enum Caller {
@@ -33,12 +33,6 @@ pub struct Channel {
     /// Origins that a declared reverse proxy serves, whose connections carry several devices.
     proxied: Vec<str>
 }
-
-/// Why a wait ended.
-@derive(Copy, Eq, Show)
-pub enum Wake { Data, Bell, Timeout, Closed }
-
-pub enum Message { Text { text: str }, Binary { bytes: Vec<u8> }, Bell, Timeout, Closed }
 
 /// Handlers take it as `mut ex: Ex`.
 pub linear struct Ex {
@@ -68,17 +62,23 @@ pub linear struct Ex {
     priv expect: bool
     priv left: u64
     priv coded: Option<http.ChunkedDecoder>
-    priv rx: std.bytes.Bytes
-    priv wire: cn.ws.Wire
-    /// Without a network, in tests: `rx` holds the whole request and `out` keeps the answer.
+    /// Carries HTTP until `upgrade`.
+    priv line: cn.ws.Socket
+    /// A connection still to be secured.
+    hello: Option<tls.Conn>
+    /// Without a network, in tests: `out` keeps the answer.
     priv offline: bool
     priv out: std.bytes.Bytes
-    /// `OPEN`, `STOPPING` once the server stops, `GONE` when nothing more may be sent.
-    priv state: std.sync.Shared<std.sync.Atomic<u8>>
+    /// `OPEN`, `FRAGILE`, `STOPPING` once the server stops, `GONE` when the caller's session ended.
+    state: std.sync.Shared<std.sync.Atomic<u8>>
     priv closed: bool
+    priv abrupt: bool
     priv socket: bool
-    priv partial: Vec<u8>
-    priv partial_text: bool
+    /// How much of the unread bytes was searched for the end of a head, and when that head is late.
+    priv scan: u64
+    until: u64
+    /// When the wait for more of the body is given up.
+    priv rush: Option<u64>
     /// Adds `Vary`, the credentialed CORS grant for `origin` and the JSON charset to the answer.
     cors: bool
     origin: Option<str>
@@ -92,20 +92,23 @@ pub linear struct Ex {
 pub enum Store { Free, Refusals, Never }
 
 fn Ex.open(move rx: std.bytes.Bytes, offline: bool) -> Ex needs { std.sys.Poll } fails { std.sys.IoError } {
+    let wire = cn.ws.Wire.new()?
+    if offline { wire.recorded(move rx) }
     Ex {
-        wire: cn.ws.Wire.new()?, offline, rx, out: std.bytes.Bytes.new(),
         method: .Get, path: "", query: "", headers: [], params: [], caller: .Nobody, channel: .None, browser: false, peer: 0, holder: "", allow: [], extra: [],
         answered: false, chunks: false, due: 0, keep: true, minor: 1, expect: false, left: 0, coded: .None,
-        state: std.sync.Shared.new_atomic(OPEN), closed: false,
-        socket: false, partial: [], partial_text: false, cors: false, origin: .None, store: .Free, proof: "",
+        line: cn.ws.Socket.over(move wire, BODY), hello: .None, offline, out: std.bytes.Bytes.new(),
+        state: std.sync.Shared.new_atomic(OPEN), closed: false, abrupt: false, socket: false, scan: 0, until: 0, rush: .None,
+        cors: false, origin: .None, store: .Free, proof: "",
     }
 }
 
-/// Closes the connection and gives back what it wrote when it had no network.
-fn Ex.close(move ex: Ex) -> std.bytes.Bytes needs { cn.ws.Io } {
-    let Ex { wire, out, state, .. } = move ex
+/// Ends the connection and gives back what it wrote when it had no socket. With `gentle`, what was sent arrives first.
+fn Ex.close(move ex: Ex, gentle: bool = true) -> std.bytes.Bytes needs { cn.ws.Io } {
+    let Ex { line, hello, state, out, socket, offline, abrupt, .. } = move ex
     state.release_atomic()
-    wire.finish()
+    match move hello { .Some(c) => tls.Tls.close(move c), .None => () }
+    if offline || abrupt || !gentle { cn.ws.Socket.drop(move line) } else if socket { cn.ws.Socket.close(move line, 1000, "") } else { cn.ws.Socket.finish(move line) }
     out
 }
 
@@ -113,10 +116,21 @@ fn Ex.close(move ex: Ex) -> std.bytes.Bytes needs { cn.ws.Io } {
 
 /// Reaches this connection from another task: publish to a queue the area keeps, then `wake()` it, and this exchange's
 /// `wait` or `recv` returns `Bell`; `cut()` ends the connection. The area owns the handle and releases it.
-pub fn Ex.handle(ex: Ex) -> cn.ws.Handle { ex.wire.handle() }
+pub fn Ex.handle(ex: Ex) -> cn.ws.Handle { ex.line.handle() }
+
+fn Ex.stage(ex: Ex) -> u8 { ex.state.with({ s => s.load(.Acquire) }) }
 
 /// Whether the caller still has the right to an answer: false once its session ended or it hung up.
-pub fn Ex.live(ex: Ex) -> bool { !ex.closed && ex.state.with({ s => s.load(.Acquire) }) < GONE }
+pub fn Ex.live(ex: Ex) -> bool { !ex.closed && !ex.revoked() && !ex.line.wire.over() }
+
+/// Whether the caller's session ended.
+pub fn Ex.revoked(ex: Ex) -> bool { ex.stage() == GONE }
+
+/// Whether the server's stop ends this connection at once rather than after its request.
+fn Ex.fragile(ex: Ex, on: bool) {
+    let (from, to) = if on { (OPEN, FRAGILE) } else { (FRAGILE, OPEN) }
+    let _ = ex.state.with({ s => s.compare_exchange(from, to, .AcqRel, .Acquire) })
+}
 
 /// `Ex.live` for what cannot hold the exchange: share it, and give the share back with `release_atomic`.
 pub fn Ex.session(ex: Ex) -> std.sync.Shared<std.sync.Atomic<u8>> { ex.state.share() }
@@ -125,38 +139,23 @@ pub fn admitted(session: std.sync.Shared<std.sync.Atomic<u8>>) -> bool { session
 
 /// Waits for bytes, the bell or `ns`; `.Closed` when the caller left, its session ended or the server stops.
 /// A stream calls it between two writes.
-pub fn Ex.wait(mut ex: Ex, ns: Option<u64>) -> Wake needs { cn.ws.Io } {
-    if ex.state.with({ s => s.load(.Acquire) }) >= STOPPING { return .Closed }
-    let woke = ex.pull(ns)
-    if woke is .Bell && ex.state.with({ s => s.load(.Acquire) }) >= STOPPING { .Closed } else { woke }
+pub fn Ex.wait(mut ex: Ex, ns: Option<u64>) -> cn.ws.Wake needs { cn.ws.Io } {
+    if ex.stage() >= STOPPING { return .Closed }
+    let woke = ex.pull(match ns { .Some(n) => .Some(std.sys.Clock.now() + n), .None => .None })
+    if ex.stage() >= STOPPING { .Closed } else { woke }
 }
 
-fn Ex.pull(mut ex: Ex, ns: Option<u64>) -> Wake needs { cn.ws.Io } {
+fn Ex.pull(mut ex: Ex, until: Option<u64>) -> cn.ws.Wake needs { cn.ws.Io } {
     if !ex.live() { return .Closed }
-    if ex.offline { return if ex.rx.is_empty() { .Closed } else { .Data } }
-    // What a blocked send read ahead comes first.
-    if ex.take_in() { return .Data }
-    let until: Option<u64> = match ns { .Some(n) => .Some(std.sys.Clock.now() + n), .None => .None }
-    match ex.wire.wait(until) {
-        .Data => { let _ = ex.take_in(); .Data }
-        .Bell => if ex.live() { .Bell } else { .Closed }
-        .Timeout => .Timeout
-        .Closed => { ex.closed = true; .Closed }
-    }
+    let woke = if ex.line.wire.unread().len < AHEAD { ex.line.wire.wait(until) } else { ex.line.wire.pause(until) }
+    if woke == .Closed { ex.closed = true }
+    woke
 }
 
-fn Ex.take_in(mut ex: Ex) -> bool {
-    let n = ex.wire.unread().len
-    if n == 0 { return false }
-    ex.rx.push_bytes(ex.wire.unread())
-    ex.wire.take(n)
-    true
-}
-
-/// Waits for more bytes from the peer, ignoring the bell.
-fn Ex.more(mut ex: Ex, ns: u64) -> bool needs { cn.ws.Io } {
+/// Waits for more of the body, ignoring the bell.
+fn Ex.more(mut ex: Ex) -> bool needs { cn.ws.Io } {
     while true {
-        match ex.pull(.Some(ns)) { .Data => return true, .Bell => (), .Timeout | .Closed => return false }
+        match ex.line.wire.wait(ex.rush) { .Data => return ex.live(), .Bell => if !ex.live() { return false }, .Timeout => return false, .Closed => { ex.closed = true; return false } }
     }
     false
 }
@@ -164,8 +163,9 @@ fn Ex.more(mut ex: Ex, ns: u64) -> bool needs { cn.ws.Io } {
 /// Sends `bytes`; false once the peer is gone or has taken nothing for 30 seconds.
 fn Ex.push(mut ex: Ex, bytes: std.bytes.Bytes) -> bool needs { cn.ws.Io } {
     if ex.offline { ex.out.push_bytes(bytes.view_of()); return true }
-    if !ex.live() || !ex.wire.push(bytes.view_of()) { ex.closed = true; return false }
-    true
+    if !ex.live() { return false }
+    if !ex.line.wire.push(bytes.view_of()) { ex.closed = true }
+    !ex.closed
 }
 
 // ---- The request
@@ -256,14 +256,14 @@ pub fn Ex.read(mut ex: Ex, mut into: std.bytes.Bytes) -> u64 needs { cn.ws.Io } 
             if into.len() > before || end { return into.len() - before }
         } else if ex.left == 0 {
             return 0
-        } else if !ex.rx.is_empty() {
-            let n = std.num.min(std.num.min(ex.left, ex.rx.len()), 65_536)
-            into.push_bytes(ex.rx.view_range(0, n))
-            ex.rx.consume(n)
+        } else if ex.line.wire.unread().len > 0 {
+            let n = std.num.min(std.num.min(ex.left, ex.line.wire.unread().len), 65_536)
+            into.push_bytes(ex.line.wire.unread()[0..n])
+            ex.line.wire.take(n)
             ex.left -= n
             return n
         }
-        if !ex.more(STALL_NS) { fail fs_util.refusal(400, "Request body was cut short") }
+        if !ex.more() { fail fs_util.refusal(400, "Request body was cut short") }
     }
     0
 }
@@ -274,8 +274,8 @@ fn Ex.unchunk(mut ex: Ex, mut into: std.bytes.Bytes) -> bool fails { fs_util.Ref
     match move d {
         .None => true,
         .Some(dec) => {
-            let used = dec.feed(ex.rx.view_of(), mut into) catch { _ => { ex.keep = false; fail fs_util.refusal(400, "Invalid request body") } }
-            ex.rx.consume(used)
+            let used = dec.feed(ex.line.wire.unread(), mut into) catch { _ => { ex.keep = false; fail fs_util.refusal(400, "Invalid request body") } }
+            ex.line.wire.take(used)
             let done = dec.is_done()
             if !done { ex.coded = .Some(dec) }
             done
@@ -318,6 +318,12 @@ pub fn Ex.add(mut ex: Ex, name: str, value: str) { ex.extra.push((name.clone(), 
 
 /// Ends the connection after this answer.
 pub fn Ex.last(mut ex: Ex) { ex.keep = false }
+
+/// Cuts the connection, so that what was sent cannot pass for a whole answer.
+pub fn Ex.abort(mut ex: Ex) {
+    ex.closed = true
+    ex.abrupt = true
+}
 
 pub fn Ex.answered(ex: Ex) -> bool { ex.answered }
 
@@ -422,78 +428,51 @@ fn Ex.head(mut ex: Ex, mut out: std.bytes.Bytes, status: u16, kind: str) -> http
 
 // ---- WebSockets
 
-/// Accepts the WebSocket the request asks for, after which only `recv`, `say` and `hang` apply.
+/// Accepts the WebSocket the request asks for, after which only what follows applies. `set` its
+/// `sec-websocket-protocol` first when the area speaks one.
 pub fn Ex.upgrade(mut ex: Ex) needs { Machine } fails { fs_util.Refusal } {
-    let asked = (ex.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") && ex.method is .Get
-    if !asked || (ex.header("sec-websocket-version") ?? "") != "13" { fail fs_util.refusal(400, "Expected a WebSocket") }
+    let key = (if ex.method is .Get { cn.ws.key_of(ex.headers) } else { Option<str>.None }) ?? fail fs_util.refusal(400, "Expected a WebSocket")
     let lines = ""
     for h in ex.extra { lines.push("${h.0}: ${h.1}\r\n") }
     let out = std.bytes.Bytes.new()
-    if !http.write_websocket_upgrade(mut out, ex.header("sec-websocket-key") ?? "", lines, http.date_header(std.sys.Clock.wall())) {
-        fail fs_util.refusal(400, "Expected a WebSocket")
-    }
+    let _ = http.write_websocket_upgrade(mut out, key, lines, http.date_header(std.sys.Clock.wall()))
     ex.answered = true
     ex.keep = false
     ex.socket = true
     let _ = ex.push(out)
 }
 
-/// The next message, at most `max` bytes, or why there is none. Pings are answered here.
-pub fn Ex.recv(mut ex: Ex, max: u64, ns: Option<u64>) -> Message needs { cn.ws.Io } {
-    while true {
-        match http.ws_decode_frame(ex.rx.view_of(), max) {
-            .Incomplete => match ex.wait(ns) {
-                .Data => (),
-                .Bell => return .Bell,
-                .Timeout => return .Timeout,
-                .Closed => return .Closed,
-            },
-            .TooLarge { .. } => { ex.hang(1009, ""); return .Closed }
-            .Malformed => { ex.hang(1002, ""); return .Closed }
-            .Frame { frame, consumed } => {
-                ex.rx.consume(consumed)
-                let op = frame.opcode
-                let fresh = op == http.WS_OPCODE_TEXT || op == http.WS_OPCODE_BINARY
-                if !frame.masked || (fresh && !ex.partial.is_empty()) { ex.hang(1002, ""); return .Closed }
-                if op == http.WS_OPCODE_CLOSE { ex.hang(1000, ""); return .Closed }
-                if op == http.WS_OPCODE_PING { let _ = ex.frame(http.WS_OPCODE_PONG, frame.payload.view_of()) }
-                if fresh || op == http.WS_OPCODE_CONTINUATION {
-                    if fresh { ex.partial_text = op == http.WS_OPCODE_TEXT }
-                    if ex.partial.len() + frame.payload.len() > max { ex.hang(1009, ""); return .Closed }
-                    ex.partial.push_bytes(frame.payload.view_of())
-                    if frame.fin {
-                        let whole = std.mem.replace(mut ex.partial, [])
-                        if !ex.partial_text { return .Binary { bytes: whole } }
-                        let text = whole.into_str() catch { std.Malformed { .. } => { ex.hang(1007, ""); return .Closed } }
-                        return .Text { text }
-                    }
-                }
-            }
-        }
-    }
-    .Closed
+/// The next message, at most `max` bytes, or why there is none. Pings are answered here, then told. `.Closed` too when
+/// the session ended or the server stops: `hang` still says why.
+pub fn Ex.recv(mut ex: Ex, max: u64, ns: Option<u64>) -> cn.ws.Message needs { cn.ws.Io } {
+    if ex.stage() >= STOPPING || !ex.live() { return .Closed { code: cn.ws.LOST, reason: "" } }
+    ex.line.limit(max)
+    let got = ex.line.recv(ns)
+    if got is .Bell && ex.stage() >= STOPPING { return .Closed { code: cn.ws.LOST, reason: "" } }
+    if got is .Closed { .. } { ex.closed = true }
+    got
 }
 
-/// Sends a text message; false once the peer is gone.
-pub fn Ex.say(mut ex: Ex, text: str) -> bool needs { cn.ws.Io } { ex.frame(http.WS_OPCODE_TEXT, text) }
-pub fn Ex.say_bytes(mut ex: Ex, bytes: [u8]) -> bool needs { cn.ws.Io } { ex.frame(http.WS_OPCODE_BINARY, bytes) }
+/// Sends a message, waiting for a slow peer; false once it is gone or has taken nothing for 30 seconds.
+pub fn Ex.say(mut ex: Ex, text: str) -> bool needs { cn.ws.Io } { ex.live() && ex.line.say(text) }
+pub fn Ex.say_bytes(mut ex: Ex, bytes: [u8]) -> bool needs { cn.ws.Io } { ex.live() && ex.line.say_bytes(bytes) }
 
-/// Closes the WebSocket with a status code.
+/// Sends a message without waiting: what the peer does not take yet, `queued` bytes, leaves during `recv`.
+pub fn Ex.queue(mut ex: Ex, text: str) -> bool needs { cn.ws.Io } { ex.live() && ex.line.queue(text) }
+pub fn Ex.ping(mut ex: Ex) -> bool needs { cn.ws.Io } { ex.live() && ex.line.ping() }
+pub fn Ex.queued(ex: Ex) -> u64 { ex.line.queued() }
+
+/// Closes the WebSocket with a status code, which the peer has a second to take.
 pub fn Ex.hang(mut ex: Ex, code: u16, reason: str) needs { cn.ws.Io } {
-    let body = std.bytes.Bytes.new()
-    body.push_u16_be(code)
-    body.push_str(reason)
-    let _ = ex.frame(http.WS_OPCODE_CLOSE, body.view_of())
+    // The end of a session cut the wire: this is its last word.
+    ex.line.wire.mend()
+    ex.line.bye(code, reason)
     ex.closed = true
 }
 
-fn Ex.frame(mut ex: Ex, op: u8, payload: [u8]) -> bool needs { cn.ws.Io } {
-    ex.push(http.ws_encode_frame(true, op, payload, .None))
-}
-
-/// Joins the caller to `up`, the connection to another server whose WebSocket handshake succeeded: answers 101 with the
-/// headers set, then carries bytes both ways, those already read included. Returns once either side ends, a handle of this
-/// exchange is cut, the caller's session ends or the server stops.
+/// Hands the WebSocket over to `up`, whose server accepted it: answers 101 with the headers `set`, among them the
+/// server's `sec-websocket-accept`, then carries bytes both ways, those already read included. Returns when a side is
+/// done, `handle` is cut, the session ends or the server stops.
 pub fn Ex.relay(mut ex: Ex, move up: cn.ws.Wire) needs { Machine } {
     let out = std.bytes.Bytes.new()
     out.push_str("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n")
@@ -501,30 +480,32 @@ pub fn Ex.relay(mut ex: Ex, move up: cn.ws.Wire) needs { Machine } {
     out.push_str("\r\n")
     ex.answered = true
     ex.keep = false
-    ex.socket = true
-    let sent = ex.push(out) && (ex.rx.is_empty() || up.push(ex.rx.view_of()))
-    let spare = try cn.ws.Wire.new()
-    match move spare {
-        .Ok(empty) => {
-            let own = std.mem.replace<cn.ws.Wire>(mut ex.wire, move empty)
-            if sent && !ex.offline { cn.ws.relay(move own, move up) } else { own.close(); up.close() }
-        }
-        .Err(_) => up.close(),
-    }
+    ex.fragile(true)
+    if ex.stage() == FRAGILE && ex.push(out) { ex.line.wire.join(move up) } else { up.close() }
     ex.closed = true
 }
 
 // ---- The connection's life
 
-/// Reads the next request's head. False when the connection is over.
-fn Ex.next(mut ex: Ex) -> bool needs { Machine } {
-    let scan: u64 = 0
-    let until = std.sys.Clock.now() + (if ex.channel is .Some(_) { REMOTE_HEAD_NS } else { HEAD_NS })
+enum Ask { Whole, Later, Over }
+
+/// Reads the next request's head, due at `until`. `Later` when it is not whole after `grace`.
+fn Ex.ask(mut ex: Ex, grace: u64) -> Ask needs { Machine } {
+    let pause = std.sys.Clock.now() + grace
     while true {
-        match http.next_head(ex.rx.view_of(), mut scan, LIMITS) {
+        let scan = ex.scan
+        let step = http.next_head(ex.line.wire.unread(), mut scan, LIMITS)
+        ex.scan = scan
+        match step {
             .More => {
                 let now = std.sys.Clock.now()
-                if now >= until || ex.wait(.Some(until - now)) is .Closed { return false }
+                if now >= ex.until || ex.stage() >= STOPPING { return .Over }
+                match ex.pull(.Some(std.num.min(ex.until, pause))) {
+                    .Closed => return .Over
+                    // Only with nothing just read: whoever waits next sees the socket, not what left it.
+                    .Timeout => if now >= pause { return .Later }
+                    .Data | .Bell => ()
+                }
             }
             .Refused { status, .. } => {
                 ex.answered = false
@@ -532,20 +513,27 @@ fn Ex.next(mut ex: Ex) -> bool needs { Machine } {
                 ex.extra.clear()
                 ex.method = .Get
                 ex.refuse(fs_util.refusal(status, http.reason(status)))
-                return false
+                return .Over
             }
             .Whole { head, end } => {
                 ex.take(head)
-                ex.rx.consume(end)
-                return true
+                ex.line.wire.take(end)
+                ex.scan = 0
+                return .Whole
             }
         }
     }
-    false
+    .Over
+}
+
+/// The same in one go. False when the connection is over.
+fn Ex.next(mut ex: Ex) -> bool needs { Machine } {
+    ex.until = std.sys.Clock.now() + HEAD_NS
+    ex.ask(HEAD_NS) is .Whole
 }
 
 fn Ex.take(mut ex: Ex, head: http.RequestHead) {
-    let raw = ex.rx.view_of()
+    let raw = ex.line.wire.unread()
     ex.path = http.path(raw, head)
     ex.query = http.query_text(raw, head)
     let lines = std.bytes.Bytes.from_vec(std.slice.to_vec(raw[head.headers.off.to_u64()..(head.headers.off + head.headers.len).to_u64()])).into_str_lossy()
@@ -572,11 +560,12 @@ fn Ex.take(mut ex: Ex, head: http.RequestHead) {
     ex.origin = .None
     ex.store = .Free
     ex.proof = ""
+    ex.rush = .None
 }
 
 /// Ends the exchange; true when the connection can carry another one.
 fn Ex.finish(mut ex: Ex) -> bool needs { Machine } {
-    if ex.socket { return false }
+    if ex.socket || ex.closed { return false }
     if !ex.answered { ex.refuse(fs_util.refusal(500, "Internal server error")) }
     if ex.chunks && !(ex.method is .Head) {
         let last = std.bytes.Bytes.new()
@@ -587,6 +576,7 @@ fn Ex.finish(mut ex: Ex) -> bool needs { Machine } {
     // What a handler left unread is skipped when short; a longer body costs the connection.
     let skipped = std.bytes.Bytes.new()
     ex.expect = false
+    ex.rush = .Some(std.sys.Clock.now() + GRACE_NS)
     while skipped.len() < DRAIN {
         let n = ex.read(mut skipped) catch { fs_util.Refusal { .. } => return false }
         if n == 0 { return true }

@@ -1,0 +1,296 @@
+/// The listeners over real sockets, HTTP and HTTPS alike.
+namespace cn.server
+
+const SECOND: u64 = 1_000_000_000
+/// How long a stream is watched. A proof on a new system sets it to 150 seconds: past every limit of the listeners.
+const WATCH: u64 = 3 * SECOND
+const CROWD: u64 = 200
+
+fn note(to: std.sync.Channel<str>, what: str) { let _ = to.send(what.clone()) }
+
+/// What the tests serve. `ended` hears of the handlers that last.
+fn trial(mut ex: Ex, ended: std.sync.Channel<str>) needs { Machine } {
+    if ex.path == "/events" {
+        let _ = ex.events()
+        let n: u64 = 0
+        while ex.wait(.Some(SECOND / 2)) != .Closed && ex.event("", "tick $n") { n += 1 }
+        note(ended, "events")
+    } else if ex.path == "/echo" {
+        ex.upgrade() catch { fs_util.Refusal { .. } => return }
+        while true {
+            match ex.recv(1_000_000, .None) { .Text { text } => { let _ = ex.say(text) }, .Closed { .. } => break, _ => () }
+        }
+        note(ended, "echo")
+    } else if ex.path == "/flood" {
+        let _ = ex.stream(200, "application/octet-stream")
+        let block = Vec.filled<u8>(65_536, 'x')
+        while ex.write(block) {}
+        note(ended, "flood")
+    } else if ex.path == "/slow" {
+        std.sys.Clock.sleep(std.time.millis(500))
+        ex.json(200, "\"slow\"")
+    } else if ex.path == "/body" {
+        let body = ex.body(1_000_000) catch { r => { ex.refuse(r); return } }
+        ex.send(200, "text/plain", body.view_of())
+    } else {
+        // As the gate does for a request it admitted.
+        if ex.path == "/paired" { ex.holder = "1" }
+        ex.json(200, "\"quick\"")
+    }
+}
+
+struct Doors { http: u16, https: u16, roots: tls.TrustStore }
+
+/// Runs `body` beside both listeners, then stops them; returns how long that took.
+@inline fn served(app: App, ended: std.sync.Channel<str>, body: Doors -> ()) -> u64 needs { Machine, std.sys.Env } fails { std.sys.IoError, host.Usage, tls.Error } {
+    let temp = std.r#test.TempDir.with_prefix("cn-doors")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.path.join(temp.path(), "tls")
+    let plain = listen_local(0)?
+    defer std.sys.Net.close_quiet(move plain)
+    let h = host.open(host.Tls { bind: host.Bind { ip: "127.0.0.1", port: 0, fallback: false }, name: "localhost", dir: dir.clone(), key: "", cert: "", ca: "", sans: "" }, [])?
+    let port = h.about.port
+    let door = std.sync.Channel.unbounded<host.Https>()
+    defer no_door(move door)
+    match move door.send(move h) { .Ok(_) => (), .Err(.Full { item }) => host.Https.close(move item), .Err(.Closed { item }) => host.Https.close(move item) }
+    let at = Doors { http: std.sys.Net.local_port(plain)?, https: port, roots: tls.TrustStore.from_pem(std.sys.Fs.read(std.path.join(dir, "ca-cert.pem"))?)? }
+    scope {
+        let a = fork { listen_plain(app, plain) { _, mut ex => trial(mut ex, ended) } }
+        let b = fork { secured(app, plain, door, ended) }
+        body(at)
+        let from = std.sys.Clock.now()
+        app.stop()
+        a.join_ok()
+        b.join_ok()
+        std.sys.Clock.now() - from
+    }
+}
+
+fn no_door(move door: std.sync.Channel<host.Https>) needs { Machine } { door.close_drain({ move h => h.close() }) }
+
+fn secured(app: App, plain: std.os.Fd, door: std.sync.Channel<host.Https>, ended: std.sync.Channel<str>) needs { Machine } {
+    let h = door.recv() ?? return
+    let remote: Option<host.Https> = .Some(move h)
+    listen(app, plain, remote) { _, mut ex => trial(mut ex, ended) }
+    if move remote is .Some(h) { h.close() }
+}
+
+fn wire() -> cn.ws.Wire needs { Machine } {
+    loop {
+        let got = try cn.ws.Wire.new()
+        match move got { .Ok(w) => return w, .Err(_) => std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+}
+fn soon() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + 10 * SECOND }
+
+/// A client of one of the two.
+fn client(d: Doors, secure: bool) -> cn.ws.Wire needs { Machine } {
+    let w = wire()
+    let roots: Option<tls.TrustStore> = if secure { .Some(d.roots.clone()) } else { .None }
+    let got = try w.dial("127.0.0.1", if secure { d.https } else { d.http }, roots, soon())
+    if got is .Err(e) { std.sys.Stdio.eprintln("dial: $e") }
+    assert got is .Ok(_)
+    w
+}
+
+fn get(mut w: cn.ws.Wire, path: str) -> bool needs { Machine } { w.push("GET $path HTTP/1.1\r\nhost: localhost\r\n\r\n") }
+
+/// Everything up to `end`, or what came before the connection closed or 10 seconds passed.
+fn read_to(mut w: cn.ws.Wire, end: str) -> str needs { Machine } {
+    let until = soon()
+    while true {
+        let text = w.unread().to_vec().into_str_lossy()
+        if text.contains(end) || w.wait(.Some(until)) != .Data {
+            w.take(w.unread().len)
+            return text
+        }
+    }
+    ""
+}
+
+/// When the server closed a connection that stays silent, in seconds.
+fn closed_after(mut w: cn.ws.Wire, limit: u64) -> u64 needs { Machine } {
+    let from = std.sys.Clock.now()
+    while w.wait(.Some(from + limit)) == .Data { w.take(w.unread().len) }
+    (std.sys.Clock.now() - from + SECOND / 2) / SECOND
+}
+
+fn upgrade(mut w: cn.ws.Wire, path: str) -> bool needs { Machine } {
+    let _ = w.push("GET $path HTTP/1.1\r\nhost: localhost\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+    read_to(mut w, "\r\n\r\n").contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+}
+
+fn text_frame(text: str) -> Vec<u8> { http.ws_encode_frame(true, 1, text, .Some([1, 2, 3, 4])).into_vec() }
+
+/// The next of `ended` within 10 seconds.
+fn last_word(ended: std.sync.Channel<str>) -> str needs { Machine } {
+    let until = soon()
+    while std.sys.Clock.now() < until {
+        if ended.try_recv() is .Ok(what) { return what }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    "nothing"
+}
+
+test "both listeners answer, stream and carry WebSockets, and stop cleanly" {
+    provide { Machine, std.sys.SystemEnv } {
+        let app = App.new(.{})
+        defer app.close()
+        let ended = std.sync.Channel.unbounded<str>()
+        defer ended.release()
+        let left = Vec.new_linear<cn.ws.Wire>()
+        let took: Option<u64> = try served(app, ended) { d =>
+            for secure in [false, true] {
+                let w = client(d, secure)
+                // One connection carries several requests, in one packet too.
+                assert w.push("GET /a HTTP/1.1\r\nhost: localhost\r\n\r\nPOST /body HTTP/1.1\r\nhost: localhost\r\ncontent-length: 4\r\n\r\nlast")
+                let both = read_to(mut w, "last")
+                assert both.contains("\"quick\"") && both.ends_with("last")
+                // Long enough for the connection to go back to its listener.
+                std.sys.Clock.sleep(std.time.millis(1_500))
+                assert get(mut w, "/b") && read_to(mut w, "\"quick\"").starts_with("HTTP/1.1 200")
+                left.push_linear(move w)
+                let sock = client(d, secure)
+                assert upgrade(mut sock, "/echo")
+                assert sock.push(text_frame("h\u{e9}llo"))
+                assert read_to(mut sock, "h\u{e9}llo").ends_with("h\u{e9}llo")
+                left.push_linear(move sock)
+                let stream = client(d, secure)
+                assert get(mut stream, "/events")
+                assert read_to(mut stream, "tick 0").contains("text/event-stream")
+                left.push_linear(move stream)
+            }
+            // Past each of the listeners' limits for a head, which a stream and a WebSocket outlive.
+            let until = std.sys.Clock.now() + WATCH
+            let ticks: u64 = 0
+            while std.sys.Clock.now() < until {
+                for i in [2u64, 5] { assert read_to(mut left[i], "tick").contains("tick"); ticks += 1 }
+            }
+            assert ticks >= WATCH / SECOND
+            for i in [1u64, 4] {
+                assert left[i].push(text_frame("still"))
+                assert read_to(mut left[i], "still").contains("still")
+            }
+            for secure in [false, true] {
+                let busy = client(d, secure)
+                assert get(mut busy, "/slow")
+                left.push_linear(move busy)
+            }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        let i: u64 = 0
+        for w in move left {
+            let last = read_to(mut w, "never")
+            // An idle one just closes, a WebSocket is told, a stream ends whole, a request under way is answered.
+            assert match if i < 6 { i % 3 } else { 3 } { 0 => last.is_empty(), 1 => last.len() > 0, 2 => last.ends_with("0\r\n\r\n"), _ => last.ends_with("\"slow\"") }
+            w.close()
+            i += 1
+        }
+        assert took is .Some(ns) && ns < 3 * SECOND
+    }
+}
+
+test "two hundred clients at once, beside silent ones" {
+    provide { Machine, std.sys.SystemEnv } {
+        for secure in [false, true] {
+            let app = App.new(.{})
+            defer app.close()
+            let ended = std.sync.Channel.unbounded<str>()
+            defer ended.release()
+            let _ = served(app, ended) { d =>
+                let crowd = Vec.new_linear<cn.ws.Wire>()
+                for _ in 0..CROWD {
+                    let w = client(d, secure)
+                    assert get(mut w, "/paired") && read_to(mut w, "\"quick\"").contains("\"quick\"")
+                    crowd.push_linear(move w)
+                }
+                let silent = Vec.new_linear<cn.ws.Wire>()
+                for _ in 0..50u64 { silent.push_linear(client(d, secure)) }
+                let from = std.sys.Clock.now()
+                for i in 0..CROWD { assert get(mut crowd[i], "/slow") }
+                for i in 0..CROWD { assert read_to(mut crowd[i], "\"slow\"").ends_with("\"slow\"") }
+                // One after the other, they would take 100 seconds.
+                assert std.sys.Clock.now() - from < 5 * SECOND
+                for w in move crowd { w.close() }
+                for w in move silent { w.close() }
+            }?
+        }
+    }
+}
+
+test "slow and vanished clients hold nobody" {
+    provide { Machine, std.sys.SystemEnv } {
+        let app = App.new(.{})
+        defer app.close()
+        let ended = std.sync.Channel.unbounded<str>()
+        defer ended.release()
+        let _ = served(app, ended) { d =>
+            for secure in [false, true] {
+                // A head that comes in crumbs, over more than the second its task waits.
+                let crumbs = client(d, secure)
+                for piece in ["GET /", "a HT", "TP/1.1\r", "\nhost: loc", "alhost\r\n\r", "\n"] {
+                    assert crumbs.push(piece)
+                    std.sys.Clock.sleep(std.time.millis(300))
+                }
+                assert read_to(mut crumbs, "\"quick\"").contains("\"quick\"")
+                crumbs.close()
+                // One that reads nothing of an endless answer, while another is served.
+                let deaf = client(d, secure)
+                assert get(mut deaf, "/flood")
+                std.sys.Clock.sleep(std.time.millis(300))
+                let other = client(d, secure)
+                assert get(mut other, "/a") && read_to(mut other, "\"quick\"").contains("\"quick\"")
+                assert ended.try_recv() is .Err(_)
+                deaf.close()
+                assert last_word(ended) == "flood"
+                // Gone without a goodbye.
+                let stream = client(d, secure)
+                assert get(mut stream, "/events") && read_to(mut stream, "tick").contains("tick")
+                stream.close()
+                assert last_word(ended) == "events"
+                let sock = client(d, secure)
+                assert upgrade(mut sock, "/echo")
+                sock.close()
+                assert last_word(ended) == "echo"
+                let half = client(d, secure)
+                assert half.push("POST /body HTTP/1.1\r\nhost: localhost\r\ncontent-length: 9\r\n\r\nhal")
+                half.close()
+                assert get(mut other, "/a") && read_to(mut other, "\"quick\"").contains("\"quick\"")
+                other.close()
+            }
+        }?
+    }
+}
+
+test "the HTTPS listener gives a handshake 5 seconds, a head 10, and a stranger's address 64 connections" {
+    provide { Machine, std.sys.SystemEnv } {
+        let app = App.new(.{})
+        defer app.close()
+        let ended = std.sync.Channel.unbounded<str>()
+        defer ended.release()
+        let _ = served(app, ended) { d =>
+            let mute = wire()
+            assert (try mute.dial("127.0.0.1", d.https, .None, soon())) is .Ok(_)
+            let idle = client(d, true)
+            let after = closed_after(mut mute, 20 * SECOND)
+            assert after == 5
+            assert closed_after(mut idle, 20 * SECOND) == 5
+            mute.close()
+            idle.close()
+            let known = client(d, true)
+            assert get(mut known, "/paired") && read_to(mut known, "\"quick\"").contains("\"quick\"")
+            let first = client(d, true)
+            let rest = Vec.new_linear<cn.ws.Wire>()
+            for _ in 0..63u64 { rest.push_linear(client(d, true)) }
+            assert get(mut first, "/a") && read_to(mut first, "\"quick\"").contains("\"quick\"")
+            rest.push_linear(client(d, true))
+            assert closed_after(mut first, 2 * SECOND) == 0
+            // The paired device keeps its place, and so does the newest stranger.
+            assert get(mut known, "/a") && read_to(mut known, "\"quick\"").contains("\"quick\"")
+            assert get(mut rest[63], "/a") && read_to(mut rest[63], "\"quick\"").contains("\"quick\"")
+            first.close()
+            known.close()
+            for w in move rest { w.close() }
+        }?
+    }
+}

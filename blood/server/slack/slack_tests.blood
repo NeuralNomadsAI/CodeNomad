@@ -170,7 +170,7 @@ priv fn shown(st: std.sync.Mutex<cn.server.bridge.Store>) -> str needs { cn.serv
 }
 
 test "the socket acknowledges at once, handles in order, pings, reconnects, and stopping ends permissions" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, cn.tls.Native, http.LiteralLookup } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, cn.tls.Native, cn.ws.Native, http.LiteralLookup } {
         std.test.with_temp_dir("cn-slack-live", |dir| {
             let log = "$dir/log"
             provide { std.sys.TlsRoots.Test, cn.tls.Live(.None) } {

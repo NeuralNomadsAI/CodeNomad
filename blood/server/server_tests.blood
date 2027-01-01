@@ -95,7 +95,7 @@ fn once(app: App, door: std.os.Fd, handler: (App, mut Ex) -> () from { handler }
             .Err(_) => std.sys.Clock.sleep(std.time.millis(2)),
             .Ok(fd) => {
                 let ex = Ex.open(std.bytes.Bytes.new(), false) ?? { std.sys.Net.close_quiet(move fd); return }
-                ex.wire.adopt(move fd, std.bytes.Bytes.new())
+                ex.line.wire.adopt(move fd, std.bytes.Bytes.new())
                 app.enter(7, "", .Wire { handle: ex.handle() }, ex.state)
                 if ex.next() { handler(app, mut ex); let _ = ex.finish() }
                 app.leave(7)
@@ -133,7 +133,7 @@ test "a stream ends when the server stops, and a bell wakes it" {
                 let got = try bells.recv()
                 match move got { .Ok(bell) => { let _ = news.send("one\ntwo"); bell.wake(); bell.release() }, .Err(_) => () }
             }
-            let seen = local(app, port, "GET /x HTTP/1.1\r\nhost: 127.0.0.1:9898\r\n\r\n")
+            let seen = local(app, port, "GET /x HTTP/1.1\r\nhost: 127.0.0.1:${app.launch.port}\r\n\r\n")
             served.join_ok()
             teller.join_ok()
             seen
@@ -141,29 +141,6 @@ test "a stream ends when the server stops, and a bell wakes it" {
         assert seen.contains("transfer-encoding: chunked")
         assert seen.contains("event: news\ndata: one\ndata: two\n\n")
         assert seen.ends_with("0\r\n\r\n")
-    }
-}
-
-test "a WebSocket joins fragments, answers pings and closes on a bad frame" {
-    provide { Machine } {
-        let rx = std.bytes.Bytes.new()
-        rx.push_str("GET /w HTTP/1.1\r\nhost: 127.0.0.1:9898\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
-        let mask: Option<[u8; 4]> = .Some([1, 2, 3, 4])
-        rx.push_bytes(http.ws_encode_frame(false, http.WS_OPCODE_TEXT, "hel", mask).view_of())
-        rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_PING, "p", mask).view_of())
-        rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_CONTINUATION, "lo", mask).view_of())
-        rx.push_bytes(http.ws_encode_frame(true, http.WS_OPCODE_TEXT, "unmasked", .None).view_of())
-        let ex = Ex.open(move rx, true)?
-        assert ex.next()
-        let ok = try ex.upgrade()
-        assert ok is .Ok(_)
-        assert ex.recv(100, .None) is .Text { text: "hello" }
-        assert ex.say("hi")
-        assert ex.recv(100, .None) is .Closed
-        let out = ex.close().into_str_lossy()
-        assert out.starts_with("HTTP/1.1 101")
-        assert out.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
-        assert out.contains("\u{2}hi")
     }
 }
 

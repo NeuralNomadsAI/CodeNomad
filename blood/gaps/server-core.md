@@ -1,4 +1,4 @@
-- One task per connection caps each listener at 110 connections (`std.tasks.PoolTasks` allows about 254 tasks), against 1,024 HTTPS connections in Rust, of which 64 anonymous per address and 96 in all (128 there). A reactor would lift it, but `http`'s cannot upgrade WebSockets over TLS.
+- At most 200 requests, streams and WebSockets under way at once, where the Rust server has no limit: each holds a task, and `std.tasks.PoolTasks` allows about 254. Silent connections do not count.
 - `--upgrade`, `--remove-login-entry` and `/api/server/update` answer that they are not ported: there is no Blood server archive to install yet.
 - `codenomad pair` does not check the Windows owner of the registration it reads.
 - `/api/meta` lists only the capabilities whose routes work.

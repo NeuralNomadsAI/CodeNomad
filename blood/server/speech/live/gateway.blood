@@ -6,6 +6,9 @@ namespace cn.server.speech
 const TICK_NS: u64 = 10_000_000
 const PROVIDER_WAIT_NS: u64 = 5_000_000
 const MAX_RUNNING_CALLS: u64 = 4
+/// The server's own pings, and what a slow application may leave unread before its call ends.
+const PING_MS: u64 = 5_000
+const QUEUE_BYTES: u64 = 2 * PROVIDER_BYTES
 /// Messages of the provider held for the call before its socket is left unread.
 const HELD: u64 = 256
 
@@ -220,9 +223,15 @@ priv fn hang(mut ex: cn.server.Ex, reason: EndReason) needs { cn.ws.Io } {
     ex.hang(reason.close_code(), reason.text())
 }
 
+/// Queues a message for the application, or says why the call ends, and whether without a word.
+priv fn inform(mut ex: cn.server.Ex, text: str) -> Option<(EndReason, bool)> needs { cn.ws.Io } {
+    if ex.queued() + text.len() > QUEUE_BYTES { return .Some((.Limit, false)) }
+    if ex.queue(text) { .None } else { .Some((.Connection, true)) }
+}
+
 /// Why the application's side of the socket ended.
 priv fn gone(app: cn.server.App, ex: cn.server.Ex) -> EndReason {
-    if app.stops() || ex.live() { .Stopped } else { .Revoked }
+    if ex.revoked() && !app.stops() { .Revoked } else { .Stopped }
 }
 
 /// One live call on an upgraded socket. `identity` is the user or device it belongs to.
@@ -244,11 +253,15 @@ pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut 
     scope {
         let provider = fork { provider_task(links, timing.establish_ms, outbox, inbox, bell) }
         let worker = fork { work(d, caller, jobs, inbox, bell) }
+        let control = Budget.new(20, 5.0, now_ms())
+        let ping = now_ms() + PING_MS
         while true {
+            if now_ms() >= ping { let _ = ex.ping(); ping = now_ms() + PING_MS }
             match ex.recv(CLIENT_BYTES, .Some(TICK_NS)) {
                 .Text { text } => session.client(d, g.watcher, text, now_ms()),
                 .Binary { .. } => session.end(.InvalidMessage, false),
-                .Closed => session.end(gone(app, ex), false),
+                .Closed { .. } => session.end(gone(app, ex), false),
+                .Ping | .Pong => if !control.consume(1, now_ms()) { session.end(.Limit, true) },
                 .Bell | .Timeout => {},
             }
             if !g.calls.with({ mut s => s.holds(ticket) }) { session.end(.Busy, false) }
@@ -257,7 +270,7 @@ pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut 
             let ending: Option<(EndReason, bool)> = .None
             for out in session.drain() {
                 match out {
-                    .Client(text) => if ending.is_none() && !ex.say(text) { session.end(.Connection, true) },
+                    .Client(text) => if ending.is_none() && inform(mut ex, text) is .Some((why, hard)) { session.end(why, hard) },
                     .Upstream(text) => if outbox.try_send(text.clone()) is .Err(_) { session.end(.Limit, false) },
                     .Connect(link) => {
                         let url = g.call_url.clone() ?? link.url.clone()
@@ -272,7 +285,7 @@ pub fn run_call(app: cn.server.App, g: Gateway, d: cn.server.direct.Direct, mut 
                 }
             }
             if ending is .Some((reason, hard)) {
-                if !hard { hang(mut ex, reason) }
+                if hard { ex.abort() } else { hang(mut ex, reason) }
                 break
             }
         }
@@ -312,11 +325,15 @@ pub fn run_dictation(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex, ident
     let links = std.sync.Channel.unbounded<ProviderConnection>()
     scope {
         let provider = fork { provider_task(links, timing.establish_ms, outbox, inbox, bell) }
+        let control = Budget.new(20, 5.0, now_ms())
+        let ping = now_ms() + PING_MS
         while true {
+            if now_ms() >= ping { let _ = ex.ping(); ping = now_ms() + PING_MS }
             match ex.recv(CLIENT_BYTES, .Some(TICK_NS)) {
                 .Text { text } => dictation.client(text, now_ms()),
                 .Binary { .. } => dictation.end(.InvalidMessage, false),
-                .Closed => dictation.end(gone(app, ex), false),
+                .Closed { .. } => dictation.end(gone(app, ex), false),
+                .Ping | .Pong => if !control.consume(1, now_ms()) { dictation.end(.Limit, false) },
                 .Bell | .Timeout => {},
             }
             if !g.dictations.with({ mut s => s.holds(ticket) }) { dictation.end(.Busy, false) }
@@ -325,7 +342,7 @@ pub fn run_dictation(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex, ident
             let ending: Option<(EndReason, bool)> = .None
             for out in dictation.drain() {
                 match out {
-                    .Client(text) => if ending.is_none() && !ex.say(text) { dictation.end(.Connection, true) },
+                    .Client(text) => if ending.is_none() && inform(mut ex, text) is .Some((why, hard)) { dictation.end(why, hard) },
                     .Upstream(text) => if outbox.try_send(text.clone()) is .Err(_) { dictation.end(.Limit, false) },
                     .Connect(link) => { let _ = links.send(link.clone()) },
                     .End { reason, hard } => ending = .Some((reason.clone(), hard)),
@@ -333,7 +350,7 @@ pub fn run_dictation(app: cn.server.App, g: Gateway, mut ex: cn.server.Ex, ident
                 }
             }
             if ending is .Some((reason, hard)) {
-                if !hard { hang(mut ex, reason) }
+                if hard { ex.abort() } else { hang(mut ex, reason) }
                 break
             }
         }

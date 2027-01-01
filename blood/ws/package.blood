@@ -9,4 +9,11 @@ Package {
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "cn.tls", source: .Path { path: "../tls" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
     ]
+    ffi: Ffi {
+        symbols: ["cn_net_*"]
+        common: Link { c_sources: ["native/net.c"], c_flags: ["-std=c17", "-O2", "-Wall", "-Wextra"] }
+        linux: Link { ld_flags: ["-pthread"] }
+        macos: Link { ld_flags: ["-pthread"] }
+        windows: Link { libs: ["ws2_32", "iphlpapi"] }
+    }
 }

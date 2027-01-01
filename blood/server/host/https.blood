@@ -1,35 +1,17 @@
 /// The HTTPS listener as opened at start: its socket, its certificates and the origins it answers for.
 namespace cn.server.host
 
-pub shareable extern service Native {
-    fn interfaces(mut out: [u8]) -> i64 = "cn_interfaces"
-    fn peer(fd: i32, mut out: [u8]) -> i32 = "cn_peer"
-}
-
-const ENTRY: u64 = 18
-
 /// The addresses of this computer's active interfaces.
-pub fn interfaces() -> Vec<Interface> needs { Native } {
-    let raw = Vec.filled<u8>(ENTRY * 256, 0)
-    let n = Native.interfaces(mut raw).to_u64()
+pub fn interfaces() -> Vec<Interface> needs { cn.ws.Native } {
     let out: Vec<Interface> = []
-    for i in 0..n {
-        let at = i * ENTRY
-        let ip: std.sys.IpAddr = if raw[at] == 1 {
-            let six: [u8; 16] = [0; 16]
-            for k in 0..16u64 { six[k] = raw[at + 2 + k] }
-            .V6(std.sys.Ipv6Addr.from_octets(six))
-        } else { .V4(std.sys.Ipv4Addr.from_octets([raw[at + 2], raw[at + 3], raw[at + 4], raw[at + 5]])) }
-        out.push(Interface { ip, internal: raw[at + 1] == 1 || loopback(ip) })
-    }
+    for (text, internal) in cn.ws.interfaces() { if (try std.sys.IpAddr.parse(text)) is .Ok(ip) { out.push(Interface { ip, internal: internal || loopback(ip) }) } }
     out
 }
 
 /// Names the machine at the other end of a connection; "?" when it cannot be told.
-pub fn peer_address(fd: std.os.Fd) -> str needs { Native } {
-    let raw = Vec.filled<u8>(16, 0)
-    if Native.peer(fd.borrow().raw_fd(), mut raw) == 0 { return "?" }
-    std.enc.hex_str(raw)
+pub fn peer_address(fd: std.os.Fd) -> str needs { cn.ws.Native, std.os.Libc } {
+    let ip = cn.ws.peer(fd)
+    if ip.is_empty() { "?" } else { ip }
 }
 
 /// What `/api/meta` says of the listener.
@@ -80,7 +62,7 @@ fn given(path: str) -> Option<str> { if path.is_empty() { .None } else { .Some(p
 
 fn socket(ip: std.sys.IpAddr, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     // On Windows `reuse_addr` would let two servers share the port. `::` also takes IPv4.
-    let options = std.sys.ListenOptions { reuse_addr: !std.os.windows(), v6_only: if is_v6(ip) { .Some(!unspecified(ip)) } else { .None } }
+    let options = std.sys.ListenOptions { reuse_addr: !std.os.windows(), backlog: 1024, v6_only: if is_v6(ip) { .Some(!unspecified(ip)) } else { .None } }
     let fd = std.sys.Net.listen(std.sys.SocketAddr.from_ip(ip, port), options)?
     errdefer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?

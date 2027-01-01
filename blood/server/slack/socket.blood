@@ -112,7 +112,7 @@ priv fn listen(st: std.sync.Mutex<cn.server.bridge.Store>, snap: cn.server.bridg
 priv fn session(st: std.sync.Mutex<cn.server.bridge.Store>, timing: Timing, stopping: std.sync.WaitFlag,
     inbox: std.sync.Channel<Job>) -> Ended
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock, std.sys.TlsRoots,
-        http.HostLookup, cn.ws.Io }
+        cn.ws.Native, cn.ws.Io }
 {
     let epoch = st.with(|mut s| s.epoch)
     let taken = try {
@@ -153,7 +153,7 @@ priv fn session(st: std.sync.Mutex<cn.server.bridge.Store>, timing: Timing, stop
 priv fn connections(st: std.sync.Mutex<cn.server.bridge.Store>, timing: Timing, stopping: std.sync.WaitFlag,
     inbox: std.sync.Channel<Job>)
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Vault, std.sys.Fs, std.sys.Clock, std.sys.TlsRoots,
-        http.HostLookup, cn.ws.Io }
+        cn.ws.Native, cn.ws.Io }
 {
     let failures: u64 = 0
     let rapid: u64 = 0
@@ -198,7 +198,7 @@ priv fn consume(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.
 /// Listens until the server stops.
 pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, stopping: std.sync.WaitFlag)
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, http.HostLookup, cn.ws.Io, std.tasks.Tasks }
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, cn.ws.Native, cn.ws.Io, std.tasks.Tasks }
 {
     run_with(st, d, Timing { hello_ms: 15000, idle_ms: 45000, pong_ms: 15000 }, stopping)
 }
@@ -206,7 +206,7 @@ pub fn run(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direc
 pub fn run_with(st: std.sync.Mutex<cn.server.bridge.Store>, d: cn.server.direct.Direct, timing: Timing,
     stopping: std.sync.WaitFlag)
     needs { http.Client, cn.server.direct.Host, cn.server.bridge.Messenger, cn.server.bridge.Vault, std.sys.Fs,
-        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, http.HostLookup, cn.ws.Io, std.tasks.Tasks }
+        std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.TlsRoots, cn.ws.Native, cn.ws.Io, std.tasks.Tasks }
 {
     let inbox = std.sync.Channel.new<Job>(QUEUE)
     scope {
