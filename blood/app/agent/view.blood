@@ -139,7 +139,7 @@ priv fn card_keys(s: State, content: ui.Id, at: u64, key: str, value: str, row: 
 }
 pub fn popup(_s: State, _cx: cn.app.Cx, _p: cn.app.Project, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
+pub fn draw(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
     let keys = s.keys()
     if keys.is_empty() || s.selected.is_empty() { return }
     let look = looks(cx, mut v)
@@ -147,7 +147,7 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     let c = cx.theme.c
     let panel = v.style(ui.Style { bg: .Some(c.surface_secondary), pad: ui.Insets.all(8.0) })
     v.col_at("req", s.serial, ui.Box { gap: 8.0, style: panel }) { mut v =>
-        head(s, cx, look, keys, mut v)
+        head(s, cx, p, look, keys, mut v)
         if !s.collapsed {
             v.scroll("body", ui.Box { max_h: DOCK_H }) { mut v =>
                 v.col("content", ui.Box { gap: 8.0 }) { mut v =>
@@ -161,13 +161,20 @@ pub fn draw(s: State, cx: cn.app.Cx, _p: cn.app.Project, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn head(s: State, cx: cn.app.Cx, look: Looks, keys: Vec<str>, mut v: ui.View<Msg>) {
+/// Where the request on screen comes from, when it is not the open conversation.
+priv fn origin(s: State, cx: cn.app.Cx, p: cn.app.Project) -> str {
+    let id: str = if s.permission_at() is .Some(i) { s.permissions[i].session_id.clone() } else if s.form_at() is .Some(i) { cn.app.state.owner(s.forms[i]) } else { "" }
+    if id.is_empty() { return cx.theme.tr("interruption.projectRequest").to_owned() }
+    if p.data.sessions.find(id) is .Some(x) && !x.title.is_empty() { x.title.clone() } else { cx.theme.tr("interruption.otherConversation").to_owned() }
+}
+
+priv fn head(s: State, cx: cn.app.Cx, p: cn.app.Project, look: Looks, keys: Vec<str>, mut v: ui.View<Msg>) {
     let t: view cn.theme.Theme = cx.theme
     let at = keys.index_of(s.selected.clone()) ?? 0
     let serial = s.serial
     v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         let kind = if s.permission_at().is_some() { "interruption.permission" } else { "interruption.question" }
-        let name = if s.is_external(s.selected) { "${t.tr(kind)} · ${t.tr("interruption.otherConversation")}" } else { t.tr(kind).to_owned() }
+        let name = if s.is_external(s.selected) { "${t.tr(kind)} · ${origin(s, cx, p)}" } else { t.tr(kind).to_owned() }
         control(s, cx, mut v, "toggle", name, look.button, .Some(.Toggle { serial }))
         v.spacer("gap", .Fill, .Fixed(1.0))
         if keys.len() > 1 {
