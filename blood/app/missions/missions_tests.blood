@@ -169,3 +169,35 @@ test "a stored policy the rows cannot show is kept" {
     let f = cn.app.missions.Form.edit(waiting(chained)?.header, "UTC")
     assert f.retained && schedule_of(f).launch is .None
 }
+
+priv fn two_models() -> cn.client.settings.missions.Catalog {
+    let model: fn(str) -> cn.client.settings.missions.ProfileModel = { id =>
+        cn.client.settings.missions.ProfileModel { provider_id: "p", provider_name: "P", id: id.clone(), name: id.clone(), variants: [] }
+    }
+    cn.client.settings.missions.Catalog { directory: "/d", agents: [], models: [model("a"), model("b")], all_model_names: Map.new() }
+}
+/// Opens the model list of `role` and clicks its row `at`, the first being the one that inherits.
+priv fn take(mut r: cn.app.testing.Rig, role: str, at: u64) {
+    let tab = r.tab().project.tab
+    r.tell(tab, .Missions { msg: .Form { msg: .Agents { msg: .Pick { role: role.clone(), pick: .Model, at: list("top") } } } })
+    r.click(cn.app.testing.popup(0, "missions").child("pick").child("rows").child("row").index(at))
+}
+
+priv fn problem(r: cn.app.testing.Rig) -> Option<str> {
+    if r.tab().missions.form is .Some(f) { f.problem() } else { .Some("no form") }
+}
+
+test "a comparison takes two different models from the composer's list" {
+    let r = loaded()
+    let tab = r.tab().project.tab
+    r.tell(tab, .Missions { msg: .Create })
+    r.tell(tab, .Missions { msg: .Form { msg: .Playbook { id: .Compare } } })
+    r.tell(tab, .Missions { msg: .Form { msg: .Agents { msg: .Catalog { catalog: .Some(two_models()) } } } })
+    r.tell(tab, .Missions { msg: .Form { msg: .Objective { text: "Which is better?" } } })
+    assert problem(r) == .Some("missions.compare.compare-models-required")
+    take(mut r, "model-a", 1)
+    take(mut r, "model-b", 1)
+    assert problem(r) == .Some("missions.compare.compare-models-identical")
+    take(mut r, "model-b", 2)
+    assert problem(r) == .None
+}

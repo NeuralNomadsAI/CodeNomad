@@ -16,8 +16,6 @@ pub struct State {
     pub now: u64 = 0
     /// Seconds east of UTC, for the dates of a schedule.
     pub offset: i64 = 0
-    /// The device's zone, which a new schedule starts in.
-    pub zone: str = "UTC"
     /// Tells the answer to the last read from an older one.
     pub read: u64 = 0
     pub filter: str = ""
@@ -187,19 +185,22 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Reload => if s.selected is .Some(id) { load(mut s, id, mut fx) }
         .Create => {
-            s.form = .Some(Form.create())
+            let f = Form.create()
+            f.defaults = defaults_of(cx.prefs)
+            s.form = .Some(f)
             s.notice = .None
         }
         .Edit => {
             let .Some(d) = s.detail else { return }
             if s.selected != .Some(d.header.root.id.clone()) { return }
-            let f = Form.edit(d.header, s.zone)
+            let f = Form.edit(d.header, cx.zone)
+            f.defaults = defaults_of(cx.prefs)
             let id = d.header.root.id.clone()
             s.form = .Some(f)
             s.notice = .None
             fx.run(.Form { job: .Texts { id } })
         }
-        .Form { msg } => form_update(mut s, p, move msg, mut fx)
+        .Form { msg } => form_update(mut s, cx, p, move msg, mut fx)
         .Read { msg } => {
             if msg is .Step { id } { acknowledge(mut s, cx, id, mut fx) }
             if msg is .Focus { id } { acknowledge(mut s, cx, id, mut fx) }
@@ -233,6 +234,11 @@ priv fn acknowledge(mut s: State, cx: cn.app.Cx, id: str, mut fx: cn.app.Fx<Msg,
     s.seen.marks.push(mark.clone())
     let through = s.seen.through
     keep(mut s, cx, Seen { through, marks: [mark] }, mut fx)
+}
+
+priv fn defaults_of(prefs: std.json.Value) -> Vec<cn.client.settings.missions.ProfileDefault> {
+    let saved: Option<std.json.Value> = if prefs.get_view("missionProfileDefaults") is .Some(d) { .Some(d.to_owned()) } else { .None }
+    cn.client.settings.missions.normalize_mission_defaults(saved)
 }
 
 /// The selected Mission, when no action is already under way.

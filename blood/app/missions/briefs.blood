@@ -101,7 +101,7 @@ fn brief_update(mut s: State, move msg: BriefMsg, mut fx: cn.app.Fx<Msg, Job>) {
                 objective: f.objective.clone()
                 notes: f.notes.clone()
                 template: f.playbook
-                profiles: f.profiles.clone()
+                profiles: if f.chosen().is_empty() { .None } else { f.resolved() }
                 task_mode: f.task_mode.clone()
                 start_on_creation: if f.editing is .None { .Some(f.autostart) } else { .None }
             }
@@ -198,7 +198,7 @@ priv fn apply(mut held: Option<Form>, model: cn.client.settings.missions.UserMod
     f.objective = model.brief.objective.clone()
     f.notes = model.brief.notes.clone()
     f.playbook = model.brief.template
-    f.profiles = model.brief.profiles.clone()
+    f.choices = choices_of(model.brief.profiles.clone())
     f.task_mode = model.brief.task_mode.clone()
     // While editing, the choice to start belongs to the Mission.
     if f.editing is .None && model.brief.start_on_creation is .Some(start) { f.autostart = start }

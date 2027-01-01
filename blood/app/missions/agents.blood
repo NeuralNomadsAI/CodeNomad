@@ -1,0 +1,277 @@
+/// The agent, model and thinking level of each role of a Mission, chosen with `composer`'s pickers.
+namespace cn.app.missions
+
+pub struct Picking { pub role: str, pub view: cn.app.composer.State }
+
+pub enum AgentsMsg {
+    Toggle
+    Catalog { catalog: Option<cn.client.settings.missions.Catalog> }
+    Retry
+    Pick { role: str, pick: cn.app.composer.Pick, at: ui.Id }
+    /// What `composer`'s list asks.
+    Picker { msg: cn.app.composer.Msg }
+    Freeze
+}
+
+/// The choices for the roles of the playbook.
+pub fn Form.chosen(f: Form) -> cn.client.settings.missions.ProfileChoices {
+    let out = cn.client.settings.missions.ProfileChoices { coordinator: f.choices.coordinator.clone() }
+    for role in f.playbook.roles() {
+        if f.choices.roles.lookup(role) is .Some(c) { out.roles.insert(role.clone(), c.clone()) }
+    }
+    out
+}
+
+/// What the roles run with: the choices over the saved defaults.
+pub fn Form.resolved(f: Form) -> Option<cn.client.missions.Profiles> {
+    let found = cn.client.settings.missions.resolve_mission_choices(f.defaults.view_of(), f.playbook, f.chosen())?
+    if f.catalog is .Some(c) {
+        return .Some(cn.client.settings.missions.sanitize_profiles_with_catalog(found, c.models.view_of()))
+    }
+    .Some(found)
+}
+
+/// A saved configuration names what it sets; the rest is inherited.
+pub fn choices_of(profiles: Option<cn.client.missions.Profiles>) -> cn.client.settings.missions.ProfileChoices {
+    let out = cn.client.settings.missions.ProfileChoices {}
+    let .Some(p) = profiles else { return out }
+    if p.coordinator is .Some(e) { out.coordinator = partial(e) }
+    for name in p.roles.keys() {
+        if p.roles.lookup(name) is .Some(e) { out.roles.insert(name.clone(), partial(e)) }
+    }
+    out
+}
+
+priv fn partial(e: cn.client.missions.Execution) -> cn.client.settings.missions.ExecutionChoice {
+    if e.agent is .None && e.model is .None {
+        return cn.client.settings.missions.ExecutionChoice { agent: .Default, model: .Default, variant: .Default }
+    }
+    let out = cn.client.settings.missions.ExecutionChoice {}
+    if e.agent is .Some(a) { out.agent = .Value(a.clone()) }
+    if e.model is .Some(m) {
+        out.model = .Value(cn.client.settings.missions.ModelId { provider_id: m.provider.clone(), id: m.id.clone() })
+        if m.variant is .Some(v) { out.variant = .Value(v.clone()) }
+    }
+    out
+}
+
+priv fn Form.execution(f: Form, role: str) -> cn.client.missions.Execution {
+    if f.resolved() is .Some(p) && p.role(role) is .Some(e) { return e.clone() }
+    cn.client.missions.Execution {}
+}
+
+priv fn reference(provider: str, id: str, variant: Option<str>) -> std.json.Value {
+    cn.client.missions.Model { provider: provider.clone(), id: id.clone(), variant: variant.clone() }.to_json()
+}
+
+/// A `composer` list holding what `role` may take, plus the row that inherits.
+priv fn Form.picker(f: Form, role: str, pick: cn.app.composer.Pick, t: cn.theme.Theme) -> cn.app.composer.State {
+    let view = cn.app.composer.State {}
+    view.pick = pick
+    let .Some(catalog) = f.catalog else { return view }
+    let inherit = t.tr("missions.depth.inherit").to_owned()
+    let own = f.choices.role_or_default(role)
+    match pick {
+        .Agent => {
+            view.ctl.agents.push(cn.app.composer.Agent { id: "", name: inherit.clone(), primary: false })
+            for a in cn.client.settings.missions.legal_profile_agents(catalog.agents.view_of(), role == "coordinator", .Native) {
+                view.ctl.agents.push(cn.app.composer.Agent { id: a.id.clone(), name: a.name.clone(), detail: a.description.clone(), primary: false })
+            }
+            // A child lists every agent given, primary or not.
+            view.ctl.snap.is_child = true
+            view.ctl.snap.agent = match own.agent { .Inherit => .Some(""), .Default => .None, .Value(id) => .Some(id.clone()) }
+        }
+        .Model => {
+            view.ctl.models.push(cn.client.agent_api.Model { included: true, limit: .None, reference: reference("", "", .None), label: " · $inherit" })
+            for m in catalog.models {
+                view.ctl.models.push(cn.client.agent_api.Model { included: true, limit: .None, reference: reference(m.provider_id, m.id, .None), label: "${m.provider_name} · ${m.name}" })
+            }
+            view.ctl.snap.current = match own.model {
+                .Inherit => .Some(reference("", "", .None))
+                .Default => .None
+                .Value(m) => .Some(reference(m.provider_id, m.id, .None))
+            }
+        }
+        .Thinking => {
+            let .Some(model) = f.execution(role).model else { return view }
+            let now: Option<str> = match own.variant { .Inherit => .Some(inherit.clone()), .Default => .None, .Value(v) => .Some(v.clone()) }
+            view.ctl.snap.current = .Some(reference(model.provider, model.id, now))
+            view.ctl.models.push(cn.client.agent_api.Model { included: true, limit: .None, reference: reference(model.provider, model.id, .Some(inherit.clone())), label: "" })
+            for m in catalog.models {
+                if m.provider_id != model.provider || m.id != model.id { continue }
+                for v in m.variants {
+                    view.ctl.models.push(cn.client.agent_api.Model { included: true, limit: .None, reference: reference(m.provider_id, m.id, .Some(v.clone())), label: "" })
+                }
+            }
+        }
+    }
+    view
+}
+
+/// Takes row `key` of the open list for its role.
+priv fn Form.choose(mut f: Form, key: str, inherit: str) {
+    let .Some(picking) = std.mem.replace(mut f.picking_agents, .None) else { return }
+    let role = picking.role.clone()
+    let own = f.choices.role_or_default(role)
+    match picking.view.pick {
+        .Agent => own.agent = if key.is_empty() { .Inherit } else { .Value(key.clone()) }
+        .Model => {
+            let (_, found) = picking.view.ctl.asked(.Model, key)
+            let .Some(r) = found else { return }
+            let (provider, id) = cn.app.composer.pair(r)
+            let before = f.execution(role).model
+            own.model = if id.is_empty() {
+                .Inherit
+            } else {
+                .Value(cn.client.settings.missions.ModelId { provider_id: provider.clone(), id: id.clone() })
+            }
+            // A thinking level chosen for another model may not exist on this one.
+            if own.variant is .Value(_) && !(before is .Some(b) && b.provider == provider && b.id == id) {
+                own.variant = if id.is_empty() { .Inherit } else { .Default }
+            }
+        }
+        .Thinking => own.variant = if key.is_empty() { .Default } else if key == inherit { .Inherit } else { .Value(key.clone()) }
+    }
+    f.choices = f.choices.with_role(role, own) ?? cn.client.settings.missions.ProfileChoices {}
+}
+
+priv fn agents_update(mut f: Form, move msg: AgentsMsg, t: cn.theme.Theme, mut fx: cn.app.Fx<Msg, Job>) {
+    match move msg {
+        .Toggle => {
+            f.agents_open = !f.agents_open
+            if f.agents_open && f.catalog is .None && !f.reading_catalog { read_catalog(mut f, mut fx) }
+        }
+        .Retry => if !f.reading_catalog { read_catalog(mut f, mut fx) }
+        .Catalog { catalog } => {
+            f.reading_catalog = false
+            f.catalog = catalog
+        }
+        .Pick { role, pick, at } => {
+            let view = f.picker(role, pick, t)
+            f.picking_agents = .Some(Picking { role: role.clone(), view })
+            fx.popup("pick", .At { id: at })
+            if pick != .Thinking { fx.act(.FocusPopup { name: "pick", path: ["pick", "search"] }) }
+        }
+        .Picker { msg } => match move msg {
+            .Query { text } => if std.mem.replace(mut f.picking_agents, .None) is .Some(picking) {
+                let next = picking
+                next.view.query = text
+                next.view.at = 0
+                f.picking_agents = .Some(next)
+            }
+            .Move { at } => if std.mem.replace(mut f.picking_agents, .None) is .Some(picking) {
+                let next = picking
+                next.view.at = at
+                f.picking_agents = .Some(next)
+            }
+            .Choose { key } => {
+                fx.act(.ClosePopup)
+                f.choose(key, t.tr("missions.depth.inherit").to_owned())
+            }
+            _ => ()
+        }
+        .Freeze => if f.catalog is .Some(c) {
+            f.choices = cn.client.settings.missions.freeze_mission_choices(f.defaults.view_of(), f.playbook, f.chosen(), c.models.view_of())
+        }
+    }
+}
+
+priv fn read_catalog(mut f: Form, mut fx: cn.app.Fx<Msg, Job>) {
+    f.reading_catalog = true
+    fx.run(.Form { job: .Catalog { session: f.coordinator.clone() } })
+}
+
+priv fn catalog_of(b: cn.client.Backend, session: Option<str>) -> Option<cn.client.settings.missions.Catalog> needs { cn.client.Api } {
+    let found: Option<cn.client.settings.missions.Catalog> = try cn.client.settings.missions.read_mission_catalog(b, b.workspace, session, .None)
+    found
+}
+
+/// The agents or models of the open role.
+fn agents_popup(f: Form, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Msg>) {
+    let .Some(picking) = f.picking_agents else { return }
+    v.scope("pick", { (move m: cn.app.composer.Msg) -> Msg => .Form { msg: .Agents { msg: .Picker { msg: m } } } }) { mut v =>
+        cn.app.composer.popup(picking.view, cx, p, "pick", mut v)
+    }
+}
+
+priv fn Form.model_name(f: Form, m: cn.client.missions.Model) -> Option<str> {
+    let .Some(c) = f.catalog else { return .None }
+    for x in c.models { if x.provider_id == m.provider && x.id == m.id { return .Some(x.name.clone()) } }
+    .None
+}
+
+/// `coordinator: plan / Sonnet · specialist: Haiku`, what saving the form would apply.
+priv fn Form.summary(f: Form, t: cn.theme.Theme) -> str {
+    let parts: Vec<str> = []
+    for group in cn.client.settings.missions.summary_groups(f.resolved(), f.playbook) {
+        if cn.client.settings.missions.execution_label(group.execution.clone(), { m => f.model_name(m) }) is .Some(said) {
+            let roles = [role_name(t, r) for r in group.roles]
+            parts.push("${std.text.join(roles, ", ")}: $said")
+        }
+    }
+    std.text.join(parts, " · ")
+}
+
+fn agents_draw(f: Form, t: cn.theme.Theme, mut v: ui.View<Msg>) {
+    let label = v.style(ui.Style { font: cn.theme.font(.Small), color: .Some(t.c.text_muted) })
+    let head = v.style(ui.Style { font: cn.theme.font(.Button), color: .Some(t.c.text_primary) })
+    let summary = f.summary(t)
+    let title = if summary.is_empty() { t.tr("missions.create.agents").to_owned() } else { "${t.tr("missions.create.agents")} · $summary" }
+    button(mut v, t, "agents", "${if f.agents_open { "▾" } else { "▸" }} $title", .Form { msg: .Agents { msg: .Toggle } })
+    if !f.agents_open { return }
+    if f.reading_catalog { v.text("reading", t.tr("missions.control.form.loading"), label) }
+    let .Some(catalog) = f.catalog else {
+        if !f.reading_catalog {
+            v.text("unread", t.tr("missions.control.profiles.error"), label)
+            button(mut v, t, "retry", t.tr("missionsPanel.reader.retry"), .Form { msg: .Agents { msg: .Retry } })
+        }
+        return
+    }
+    if f.chosen().has_inheriting_field(f.playbook) {
+        button(mut v, t, "freeze", t.tr("missions.control.profiles.freeze"), .Form { msg: .Agents { msg: .Freeze } })
+    }
+    let roles: Vec<str> = ["coordinator"]
+    for role in f.playbook.roles() { roles.push(role.clone()) }
+    let inherit: view str = t.tr("missions.depth.inherit")
+    let none: view str = t.tr("modelSelector.none")
+    for role in roles {
+        let own = f.choices.role_or_default(role)
+        let agent = match own.agent {
+            .Inherit => inherit.to_owned()
+            .Default => none.to_owned()
+            .Value(id) => if catalog.agents.find_index({ a => a.id == id }) is .Some(i) { catalog.agents[i].name.clone() } else { id.clone() }
+        }
+        let model = match own.model {
+            .Inherit => inherit.to_owned()
+            .Default => none.to_owned()
+            .Value(m) => if catalog.models.find_index({ x => x.provider_id == m.provider_id && x.id == m.id }) is .Some(i) {
+                catalog.models[i].name.clone()
+            } else {
+                "${m.provider_id}/${m.id}"
+            }
+        }
+        v.text("role$role", role_name(t, role), head)
+        let at = v.scope_id()
+        choice(mut v, t, at, role, .Agent, "missions.control.execution.agent", agent)
+        choice(mut v, t, at, role, .Model, "missions.control.execution.model", model)
+        let levels = if f.execution(role).model is .Some(m) {
+            catalog.models.any({ x => x.provider_id == m.provider && x.id == m.id && !x.variants.is_empty() })
+        } else {
+            false
+        }
+        if levels || own.variant is .Value(_) {
+            let level = match own.variant {
+                .Inherit => inherit.to_owned()
+                .Default => t.tr("thinkingSelector.variant.default").to_owned()
+                .Value(x) => x.clone()
+            }
+            choice(mut v, t, at, role, .Thinking, "missions.control.execution.variant", level)
+        }
+    }
+}
+
+priv fn choice(mut v: ui.View<Msg>, t: cn.theme.Theme, parent: ui.Id, role: str, pick: cn.app.composer.Pick, label: str, value: str) {
+    let key = "$role-$pick"
+    let at = parent.child(key.clone())
+    button(mut v, t, key, "${t.tr(label)}: $value ▾", .Form { msg: .Agents { msg: .Pick { role: role.clone(), pick, at } } })
+}

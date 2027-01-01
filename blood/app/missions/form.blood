@@ -1,8 +1,7 @@
 /// One form creates a Mission and edits one.
 namespace cn.app.missions
 
-/// Comparing two models needs the model picker, so it is not offered.
-pub const PLAYBOOKS: [cn.client.missions.Template; 4] = [.Custom, .Debug, .Wayfinder, .Delivery]
+pub const PLAYBOOKS: [cn.client.missions.Template; 5] = [.Custom, .Debug, .Wayfinder, .Delivery, .Compare]
 
 pub struct Form {
     /// The Mission being edited; none while creating one.
@@ -14,8 +13,16 @@ pub struct Form {
     pub playbook: cn.client.missions.Template = .Custom
     pub parent: Option<str> = .None
     pub autostart: bool = false
-    /// The models of the saved configuration applied, kept with its playbook.
-    pub profiles: Option<cn.client.missions.Profiles> = .None
+    /// The agent, model and thinking level chosen for each role; the rest is inherited.
+    pub choices: cn.client.settings.missions.ProfileChoices = cn.client.settings.missions.ProfileChoices {}
+    /// The saved defaults of `Settings → Missions`.
+    pub defaults: Vec<cn.client.settings.missions.ProfileDefault> = []
+    pub agents_open: bool = false
+    pub catalog: Option<cn.client.settings.missions.Catalog> = .None
+    pub reading_catalog: bool = false
+    pub picking_agents: Option<Picking> = .None
+    /// The edited Mission's conversation, whose folder says which agents and models there are.
+    pub coordinator: Option<str> = .None
     pub task_mode: Option<cn.client.missions.TaskMode> = .None
     pub busy: bool = false
     /// Editing waits for the whole texts.
@@ -41,7 +48,16 @@ pub struct Form {
     was_launch: Option<Launched> = .None
 }
 
-struct Was { title: str, notes: str = "", playbook: cn.client.missions.Template, parent: Option<str> }
+struct Was {
+    title: str
+    notes: str = ""
+    playbook: cn.client.missions.Template
+    parent: Option<str>
+    choices: cn.client.settings.missions.ProfileChoices
+    profiles: Option<cn.client.missions.Profiles>
+    /// The server keeps the choices, so a changed default changes what applies.
+    follows: bool
+}
 
 struct Launched {
     scheduled: bool
@@ -66,8 +82,20 @@ pub fn Form.edit(h: cn.client.missions.MapHeader, zone: str) -> Form {
         playbook: root.template
         parent: parent.clone()
         loading: true
-        was: .Some(Was { title, playbook: root.template, parent })
+        coordinator: .Some(root.coordinator_session_id.clone())
     }
+    let kept: Option<cn.client.settings.missions.ProfileChoices> = if root.profile_choices is .Some(v) {
+        cn.client.settings.missions.parse_profile_choices(v)
+    } else {
+        .None
+    }
+    let follows = kept.is_some()
+    if kept is .Some(c) {
+        f.choices = c.clone()
+    } else if root.profiles is .Some(p) {
+        f.choices = cn.client.settings.missions.profile_choices_from_legacy(root.template, .Some(p.clone()))
+    }
+    f.was = .Some(Was { title, playbook: root.template, parent, choices: f.chosen(), profiles: root.profiles.clone(), follows })
     if root.edit is .Some(cfg) {
         if cfg.launch is .Some(launch) {
             if launch is .Criteria(policy) {
@@ -186,7 +214,8 @@ pub fn Form.calendar_save(f: Form, directory: str) -> (Option<cn.client.missions
         objective: .Some(f.objective.trim().clone())
         notes: if f.notes.is_empty() { .None } else { .Some(f.notes.clone()) }
         template: .Some(f.playbook)
-        profiles: f.profiles.clone()
+        profiles: f.resolved()
+        profile_choices: .Some(f.chosen().to_json())
         task_mode: .Some(f.task_mode ?? .Native)
         coordinator_session_id: session
         parent_id: f.parent.clone()
@@ -215,6 +244,7 @@ pub enum FormMsg {
     Objective { text: str }
     Notes { text: str }
     Playbook { id: cn.client.missions.Template }
+    Agents { msg: AgentsMsg }
     Parent { id: Option<str> }
     PickParent { at: ui.Id }
     Autostart
@@ -240,6 +270,7 @@ pub enum FormMsg {
 
 pub enum FormJob {
     Texts { id: str }
+    Catalog { session: Option<str> }
     Create { request: cn.client.missions.CreateRequest, autostart: bool }
     Check { request: str, autostart: bool }
     Update { id: str, request: cn.client.missions.UpdateRequest }
@@ -266,6 +297,9 @@ pub fn Form.problem(f: Form) -> Option<str> {
         || std.text.char_count(f.notes) > cn.client.missions.NOTES_MAX {
         return .Some("missions.control.mutation.error")
     }
+    if f.playbook == .Compare && cn.client.missions.compare_problem(f.resolved()) is .Some(code) {
+        return .Some("missions.compare.$code")
+    }
     .None
 }
 
@@ -279,7 +313,8 @@ pub fn Form.create_request(f: Form, directory: str) -> cn.client.missions.Create
         title
         notes
         template: f.playbook
-        profiles: f.profiles.clone()
+        profiles: f.resolved()
+        profile_choices: .Some(f.chosen().to_json())
         task_mode: .Some(f.task_mode ?? .Native)
         directory: .Some(directory.clone())
         parent_id: f.parent.clone()
@@ -295,21 +330,29 @@ pub fn Form.update_request(f: Form) -> cn.client.missions.UpdateRequest {
     if f.playbook != was.playbook { r.template = .Some(f.playbook) }
     if f.notes != was.notes { r.notes = .Some(f.notes.clone()) }
     if f.parent != was.parent { r.parent_id = .Some(f.parent.clone()) }
-    r.profiles = f.profiles.clone()
+    let resolved = f.resolved()
+    if f.playbook != was.playbook || f.chosen() != was.choices || (was.follows && resolved != was.profiles) {
+        r.template = .Some(f.playbook)
+        let applied = if resolved is .Some(found) { found.clone() } else { cn.client.missions.Profiles {} }
+        r.expected_resolved_coordinator = .Some(if applied.coordinator is .Some(c) { c.clone() } else { cn.client.missions.Execution {} })
+        r.profiles = .Some(applied.clone())
+        r.profile_choices = .Some(f.chosen().to_json())
+    }
     r
 }
 
-fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.app.Fx<Msg, Job>) {
+fn form_update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: FormMsg, mut fx: cn.app.Fx<Msg, Job>) {
     let .Some(f) = std.mem.replace(mut s.form, .None) else { return }
     match move msg {
         .Title { text } => f.title = text
         .Objective { text } => f.objective = text
         .Notes { text } => f.notes = text
-        .Playbook { id } => if id != f.playbook {
+        .Playbook { id } => {
             f.playbook = id
-            // Its roles are another playbook's.
-            f.profiles = .None
+            // A comparison needs its two models.
+            if id == .Compare && !f.agents_open { agents_update(mut f, .Toggle, cx.theme, mut fx) }
         }
+        .Agents { msg } => agents_update(mut f, move msg, cx.theme, mut fx)
         .Parent { id } => {
             f.parent = id
             fx.act(.ClosePopup)
@@ -317,12 +360,12 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         .PickParent { at } => fx.popup("parent", .At { id: at })
         .Autostart => f.autostart = !f.autostart
         .Scheduled { on } => {
-            f.rows = if on { .Some([Row { kind: .Daily, zone: s.zone.clone() }]) } else { .None }
+            f.rows = if on { .Some([Row { kind: .Daily, zone: cx.zone.clone() }]) } else { .None }
             f.retained = false
         }
         .AddRow => if std.mem.replace(mut f.rows, .None) is .Some(rows) {
             let next = rows
-            if next.len() < cn.client.missions.CRITERIA_MAX { next.push(Row { kind: .Daily, zone: s.zone.clone() }) }
+            if next.len() < cn.client.missions.CRITERIA_MAX { next.push(Row { kind: .Daily, zone: cx.zone.clone() }) }
             f.rows = .Some(next)
         }
         .MoveUp { at } => if std.mem.replace(mut f.rows, .None) is .Some(rows) {
@@ -357,7 +400,7 @@ fn form_update(mut s: State, p: cn.app.Project, move msg: FormMsg, mut fx: cn.ap
         }
         .Replace => {
             f.retained = false
-            f.rows = .Some([Row { kind: .Daily, zone: s.zone.clone() }])
+            f.rows = .Some([Row { kind: .Daily, zone: cx.zone.clone() }])
         }
         .Saved { calendar, mission, key } => {
             f.busy = false
@@ -456,6 +499,7 @@ fn form_work(move job: FormJob, b: cn.client.Backend, tell: |move FormMsg| -> ()
                 _ => tell(.Unread { id })
             }
         }
+        .Catalog { session } => tell(.Agents { msg: .Catalog { catalog: catalog_of(b, session) } })
         .Schedule { calendar, save } => {
             let id: str = if !calendar.is_empty() {
                 calendar
@@ -600,18 +644,9 @@ fn form_draw(f: Form, s: State, sessions: cn.app.state.Sessions, t: cn.theme.The
             for id in PLAYBOOKS {
                 cn.theme.radio(mut v, t, id.key(), t.tr(id.label_key()), f.playbook == id, cn.theme.ChoiceLook {}, .Form { msg: .Playbook { id } })
             }
-            // Only a saved configuration can bring a comparison, with its two models.
-            if f.playbook == .Compare {
-                cn.theme.radio(mut v, t, "compare", t.tr(f.playbook.label_key()), true, cn.theme.ChoiceLook {}, .Form { msg: .Playbook { id: .Compare } })
-            }
         }
         v.text("about", t.tr("${f.playbook.label_key()}.description"), label)
-        for group in cn.client.settings.missions.summary_groups(f.profiles.clone(), f.playbook) {
-            if cn.client.settings.missions.execution_label(group.execution.clone(), { _ => .None }) is .Some(said) {
-                let roles = [role_name(t, r) for r in group.roles]
-                v.text("models${group.roles[0]}", "${std.text.join(roles, ", ")} · $said", label)
-            }
-        }
+        agents_draw(f, t, mut v)
         v.text("parentLabel", t.tr("missions.create.parent"), label)
         let parent = if f.parent is .Some(id) && s.rows.find_index({ r => r.id == id }) is .Some(i) {
             name(s.rows[i].title.clone(), s.rows[i].objective)

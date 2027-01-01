@@ -1,6 +1,6 @@
 - A schedule takes no conversation-message event: calendars refuse it (`LaunchPolicy.unsupported_reason`), as the Rust editor does not offer it.
-- A new schedule starts in UTC until `cn.host.date.DateSys` is provided at the application's root.
-- The form has no agent, model or thinking choice (`cn.app.composer` has no picker yet), hence no Compare playbook and no workspace choice.
+- Saving an edit does not read the coordinator conversation's live model first (`expectedCoordinator`), nor say that a shared coordinator keeps its own.
+- No workspace choice: the Rust form has none.
 - The reader shows no activity, earlier or late results, sub-Mission groups, camera (zoom, pan) or "ask the coordinator".
 - Long texts are one-line fields in the form and the step editor (`cn.richtext.Input` is not wired).
 - A remote server with no saved configurations does not offer the host's.

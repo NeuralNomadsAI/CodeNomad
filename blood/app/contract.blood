@@ -30,6 +30,8 @@ pub struct Cx {
     pub now: u64 = 0
     /// Seconds east of UTC on this computer, to show times.
     pub utc_offset: i64 = 0
+    /// This computer's time zone, which a new schedule starts in.
+    pub zone: str = "UTC"
     /// Where this profile keeps its state between launches; none in a test.
     pub store: Option<cn.app.platform.storage.Store> = .None
     /// The writes `store` accepts, until it is cleared: `Act.Admit` gives the next ones.

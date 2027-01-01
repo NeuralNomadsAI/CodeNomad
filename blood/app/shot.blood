@@ -1,5 +1,5 @@
 /// `cn.app.shot OUT.png [WIDTH HEIGHT [SCREEN [LOOK]]]`: draws a sample of the application, of a Settings section, of Direct or a
-/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`) or of a conversation (`chat`, `empty`), to a picture, without a window.
+/// start screen (`launcher`), of a right panel (`git`, `diff`, `history`, `files`, `missions`) or of a conversation (`chat`, `empty`), to a picture, without a window.
 /// `shot_looks.blood` lists the looks and more screens.
 namespace cn.app.shot
 
@@ -42,6 +42,7 @@ pub fn main() -> u8 {
         if section == "history" { history_sample(mut r) }
         if section == "files" { files_sample(mut r) }
         if section == "chat" || section == "empty" { cn.app.chat.sample.scene(mut r, section) }
+        if section.starts_with("missions") { cn.app.missions.sample(mut r, section) }
         if section.starts_with("direct") { cn.app.direct.sample(mut r, section) }
         if section == "status" || section == "notices" {
             r.key(.Escape, ui.Mods {})

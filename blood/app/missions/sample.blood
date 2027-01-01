@@ -1,0 +1,46 @@
+/// What `cn.app.shot OUT.png W H missions[-form|-agents|-models]` shows.
+namespace cn.app.missions
+
+priv fn sample_row(id: str, parent: Option<str>, title: str, run: cn.client.missions.RunState) -> cn.client.missions.Summary {
+    cn.client.missions.Summary {
+        id: id.clone(), parent_id: parent.clone(), title: .Some(title.clone()), objective: "", status: .Active
+        run_state: .Some(run), coordinator_session_id: "ses_$id", updated_at: 1.0, revision: 3
+        finish_sequence: .None, task_count: .Some(3)
+    }
+}
+
+pub fn sample(mut r: cn.app.testing.Rig, screen: str) {
+    let tab = r.tab().project.tab
+    let win = r.app.wins[0].id
+    r.key(.Escape, ui.Mods {})
+    r.send(.Panel { win, area: .Missions })
+    r.tell(tab, .Missions { msg: .Refresh })
+    r.tell(tab, .Missions { msg: .Listed {
+        read: r.tab().missions.read, project: "p", calendars: [], now: 1
+        rows: [
+            sample_row("m", .None, "Port the Missions panel", .Running)
+            sample_row("s", .Some("m"), "Compare the pictures", .Paused)
+            sample_row("d", .None, "Nightly review", .Prepared)
+        ]
+    } })
+    if screen == "missions" { return }
+    r.tell(tab, .Missions { msg: .Create })
+    r.tell(tab, .Missions { msg: .Form { msg: .Objective { text: "Find which of the two models reviews a pull request better." } } })
+    if screen == "missions-form" {
+        r.tell(tab, .Missions { msg: .Form { msg: .Scheduled { on: true } } })
+        r.tell(tab, .Missions { msg: .Form { msg: .AddRow } })
+        return
+    }
+    let model: fn(str, str) -> cn.client.settings.missions.ProfileModel = { id, name =>
+        cn.client.settings.missions.ProfileModel { provider_id: "anthropic", provider_name: "Anthropic", id: id.clone(), name: name.clone(), variants: ["high", "max"] }
+    }
+    let catalog = cn.client.settings.missions.Catalog {
+        directory: "/repo/demo", agents: [cn.client.settings.missions.ProfileAgent { id: "plan", name: "plan", description: "Reads and plans", mode: "primary", hidden: false }]
+        models: [model("opus", "Claude Opus 5.6"), model("sonnet", "Claude Sonnet 5.6")], all_model_names: Map.new()
+    }
+    r.tell(tab, .Missions { msg: .Form { msg: .Playbook { id: .Compare } } })
+    r.tell(tab, .Missions { msg: .Form { msg: .Agents { msg: .Catalog { catalog: .Some(catalog) } } } })
+    if screen == "missions-models" {
+        r.tell(tab, .Missions { msg: .Form { msg: .Agents { msg: .Pick { role: "model-a", pick: .Model, at: cn.app.testing.at(.Missions).child("bar") } } } })
+    }
+}
