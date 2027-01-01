@@ -25,7 +25,7 @@ pub fn main() -> u8 {
                 workers.push_linear(fork { toast_clicks(bus) })
                 workers.push_linear(fork { follow_look(bus) })
                 let launches = fork { answer_launches(owner) }
-                let server = fork { if local { start_local(bus) } }
+                let server = fork { if local { keep_server(bus) } }
                 let writer = fork { bus.serve_ordered() }
                 let a = cn.app.App.new(cn.theme.Theme.built_in("", true, false, false, .En))
                 let code = window(bus, owner, mut a)
@@ -68,20 +68,17 @@ priv fn answer_launches(owner: Option<cn.host.second_launch.Owner>) needs { cn.h
     if owner is .Some(o) { o.serve { _ => { let _ = cn.host.window.raise_window(cn.app.TITLE) } } }
 }
 
-/// Starts or joins this application's own server, again while it can't, and hands it to the link area.
-priv fn start_local(bus: cn.app.Bus) needs { cn.app.Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    while !std.tasks.scope_cancelled() {
-        let answer: cn.app.link.Msg = match (try { cn.app.platform.boot.local_server({ => std.tasks.scope_cancelled() })? }) {
-            .Ok(b) => try { cn.app.link.read(b)? } catch { e => .Down { why: e.message() ?? "$e" } }
-            .Err(e) => .Down { why: e.message() }
+/// Keeps this application's own server, and tells the link area what becomes of it.
+priv fn keep_server(bus: cn.app.Bus) needs { cn.app.Bell, cn.client.Api, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    cn.app.platform.boot.keep_server({ => std.tasks.scope_cancelled() }, { move report =>
+        let msg: cn.app.link.Msg = match move report {
+            .Up { backend } => try { cn.app.link.read(backend)? } catch { e => .Down { why: e.message() ?? "$e" } }
+            .Replaced { backend } => .Replaced { backend }
+            .Failed { why } => .Down { why }
         }
-        let up = answer is .Up { .. }
-        bus.say(.In { tab: 0, msg: .Link { msg: move answer } })
-        if up { return }
-        std.tasks.sleep(std.time.seconds(30)) ?? return
-    }
+        bus.say(.In { tab: 0, msg: .Link { msg: move msg } })
+    })
 }
-
 /// What the window's state asks of the desktop.
 priv fn on_desktop(a: cn.app.App) -> cn.app.platform.desktop.Now {
     let local = a.cx.backend is .Some(b) && cn.client.loopback_origin(b.base).is_some()

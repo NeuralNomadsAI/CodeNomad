@@ -15,13 +15,59 @@ pub fn profile() -> cn.app.platform.data_profiles.Profile needs { std.sys.Env, s
     } catch { cn.webview.InvalidProfile {} => fail refused("Invalid profile name") }
 }
 
-/// The signed-in local server, started if none runs. Blocks for as long as the server takes, or
-/// until `stopping` says so.
-pub fn local_server(stopping: || -> bool) -> cn.client.Backend needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } fails { cn.app.platform.host.Error } {
+/// What happened to this application's own server.
+pub enum Report {
+    /// The first connection.
+    Up { backend: cn.client.Backend }
+    /// Another server took its place: every folder has to be opened again.
+    Replaced { backend: cn.client.Backend }
+    Failed { why: str }
+}
+
+/// Starts or joins the local server, then follows it until `stopping`: a server that dies is started
+/// again and one that another window started is joined (`host.next_server`). Blocks; call it from
+/// a task of its own.
+pub fn keep_server(stopping: || -> bool, tell: |move Report| -> ()) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api } {
+    let tried = try { plan()? }
+    let config: cn.app.platform.host.LaunchConfig = match move tried {
+        .Ok(c) => c
+        .Err(e) => {
+            tell(.Failed { why: e.message() })
+            return
+        }
+    }
+    let starts = cn.app.platform.host.Starts {}
+    let attached: str = ""
+    // A start that fails is tried again as a server that died is, then given up.
+    while attached.is_empty() && !stopping() {
+        let .Some(wait) = starts.next(std.sys.Clock.now() / 1_000_000) else { break }
+        let waited: u64 = 0
+        while waited < wait && !stopping() {
+            std.sys.Clock.sleep(std.time.millis(100))
+            waited += 100
+        }
+        let first = try cn.app.platform.host.connect_or_start(config, cn.app.platform.host.Start {}, stopping)
+        match move first {
+            .Ok(host) => {
+                attached = host.start_id.clone()
+                tell(.Up { backend: host.backend.clone() })
+            }
+            .Err(e) => if !stopping() { tell(.Failed { why: e.message() }) }
+        }
+    }
+    let watch = cn.app.platform.host.Watch {}
+    while true {
+        let .Some(host) = cn.app.platform.host.next_server(config, attached, mut watch, mut starts, stopping) else { break }
+        let replaced = !attached.is_empty()
+        attached = host.start_id.clone()
+        tell(if replaced { .Replaced { backend: host.backend.clone() } } else { .Up { backend: host.backend.clone() } })
+    }
+}
+
+fn plan() -> cn.app.platform.host.LaunchConfig needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { cn.app.platform.host.Error } {
     let chosen = profile()?
     let application = try { std.sys.Process.self_path()? } catch { _ => "" }
     let server = cn.app.platform.host.find_server(std.sys.Env.var("CODENOMAD_BLOOD_SERVER") ?? "", application)
         ?? fail refused("Desktop server executable unavailable")
-    let config = cn.app.platform.host.LaunchConfig.desktop(server, chosen, std.sys.Env.vars())?
-    cn.app.platform.host.connect_or_start(config, cn.app.platform.host.Start {}, stopping)?.backend
+    cn.app.platform.host.LaunchConfig.desktop(server, chosen, std.sys.Env.vars())?
 }

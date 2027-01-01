@@ -1,0 +1,91 @@
+/// Keeps a window attached to the local server (`host/reattach.rs`). A server is started only when
+/// one died and left its record: a deliberate stop (Stop server, an update, a signal) removes it.
+namespace cn.app.platform.host
+
+const TICK_MS: i64 = 500
+/// The Windows setup ends a server and its windows together: a window must not restart it first.
+const DEAD_SETTLE_MS: u64 = 1500
+/// The waits before each start; a server that keeps dying is then left alone.
+const STARTS: [u64; 3] = [0, 3000, 10000]
+const START_MEMORY_MS: u64 = 120000
+
+pub struct Watch { dead_since: Option<u64> = .None, reported: Option<(str, bool)> = .None }
+
+/// `server` is the published start and whether it runs. True once per server the window must attach
+/// to again: another one runs, or the published one died.
+pub fn Watch.changed(mut w: Watch, attached: str, server: Option<(str, bool)>, now_ms: u64) -> bool {
+    // Stopped on purpose, or restarting itself: wait for the next record.
+    let .Some((start_id, alive)) = server else {
+        w.dead_since = .None
+        return false
+    }
+    if alive {
+        w.dead_since = .None
+        if start_id == attached { return false }
+    } else {
+        let since = w.dead_since ?? now_ms
+        w.dead_since = .Some(since)
+        if now_ms < since + DEAD_SETTLE_MS { return false }
+    }
+    if w.reported is .Some((id, was)) && id == start_id && was == alive { return false }
+    w.reported = .Some((start_id.clone(), alive))
+    true
+}
+
+/// When servers were started lately.
+pub struct Starts { at: Vec<u64> = [] }
+
+/// How long to wait before one more start; `.None` once they are spent.
+pub fn Starts.next(mut s: Starts, now_ms: u64) -> Option<u64> {
+    s.at.retain { at => now_ms < at + START_MEMORY_MS }
+    let n = s.at.len()
+    if n >= 3 { return .None }
+    let wait = STARTS[n]
+    s.at.push(now_ms + wait)
+    .Some(wait)
+}
+
+/// The server that replaced `attached`, signed in, after starting one if it died. Returns once
+/// there is one, and `.None` only when `stopping`.
+pub fn next_server(config: LaunchConfig, attached: str, mut watch: Watch, mut starts: Starts, stopping: || -> bool) -> Option<Attached>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api }
+{
+    let dir = config.data_dir()
+    while !stopping() {
+        std.sys.Clock.sleep(std.time.millis(TICK_MS))
+        let server: Option<(str, bool)> = match read_record(dir) {
+            .Some(r) => .Some((r.start_id.clone(), lock_held(dir)))
+            .None => .None
+        }
+        if !watch.changed(attached, server, now_ms()) { continue }
+        if revive(config, mut starts, stopping) is .Some(host) && host.start_id != attached { return .Some(host) }
+    }
+    .None
+}
+
+/// The running server, started again when it died, through the launch path: one another window
+/// started meanwhile is joined, and a server that runs is never stopped. `.None` after a
+/// deliberate stop, or once the starts are spent.
+fn revive(config: LaunchConfig, mut starts: Starts, stopping: || -> bool) -> Option<Attached>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, cn.client.Api }
+{
+    let dir = config.data_dir()
+    while true {
+        if stopping() || read_record(dir) is .None { return .None }
+        if !lock_held(dir) {
+            let wait = starts.next(now_ms())?
+            let until = now_ms() + wait
+            while now_ms() < until {
+                if stopping() || read_record(dir) is .None { return .None }
+                std.sys.Clock.sleep(std.time.millis(100))
+            }
+        }
+        let tried = try connect_or_start(config, Start { launching: false }, stopping)
+        match move tried {
+            .Ok(host) => return .Some(host)
+            // It holds the profile and doesn't answer: left to itself.
+            .Err(_) => if lock_held(dir) { return .None }
+        }
+    }
+    .None
+}

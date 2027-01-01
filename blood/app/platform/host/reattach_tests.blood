@@ -1,0 +1,27 @@
+namespace cn.app.platform.host
+
+test "a replaced or dead server is reported once and a stopped one never" {
+    let w = Watch {}
+    let now: u64 = 1000
+    let later = now + DEAD_SETTLE_MS
+    assert !w.changed("a", .Some(("a", true)), now)
+    // Stop server, an update, a signal: the record is gone.
+    assert !w.changed("a", .None, later)
+    // Killed: reported once it has stayed so.
+    assert !w.changed("a", .Some(("a", false)), now)
+    assert w.changed("a", .Some(("a", false)), later)
+    assert !w.changed("a", .Some(("a", false)), later)
+    // Replaced, on whatever port.
+    assert w.changed("a", .Some(("b", true)), later)
+    assert !w.changed("a", .Some(("b", true)), later)
+    assert !w.changed("b", .Some(("b", true)), later)
+}
+
+test "a server that keeps dying is started three times, then left alone for a while" {
+    let s = Starts {}
+    assert s.next(0) == .Some(0)
+    assert s.next(1) == .Some(3000)
+    assert s.next(2) == .Some(10000)
+    assert s.next(3) == .None
+    assert s.next(START_MEMORY_MS + 20000) == .Some(0)
+}

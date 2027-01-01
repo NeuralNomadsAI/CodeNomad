@@ -19,6 +19,10 @@ pub enum Msg {
     Retry
     Up { backend: cn.client.Backend, projects: Vec<Found>, prefs: std.json.Value }
     Down { why: str }
+    /// This application's server was replaced by another one.
+    Replaced { backend: cn.client.Backend }
+    /// The folders of the open tabs have their workspaces there: `(tab, workspace)`.
+    Rebound { backend: cn.client.Backend, moved: Vec<(u64, str)> }
     Refused { attempt: u64, error: cn.client.Error }
     /// What was typed can't connect, and trying again would not change it.
     Unusable { attempt: u64, key: str }
@@ -29,7 +33,11 @@ pub enum Msg {
     Heard { event: cn.app.Event }
 }
 
-pub enum Job { Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }, Listen { backend: cn.client.Backend } }
+pub enum Job {
+    Open { address: str, attempt: u64, store: Option<cn.app.platform.storage.Store> }
+    Listen { backend: cn.client.Backend }
+    Rebind { backend: cn.client.Backend, folders: Vec<(u64, str)> }
+}
 
 pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg, Job>) {
     match move msg {
@@ -65,6 +73,19 @@ pub fn update(mut s: State, cx: cn.app.Cx, move msg: Msg, mut fx: cn.app.Fx<Msg,
             fx.leave("events")
             fx.act(.SetLink { link: .Failed { why }, backend: .None })
             fx.after(RETRY_MS, .Retry)
+        }
+        // The tabs and what they hold stay; their requests wait for the new workspaces.
+        .Replaced { backend } => {
+            s.backend = .None
+            fx.leave("events")
+            fx.act(.SetLink { link: .Connecting, backend: .None })
+            fx.run(.Rebind { backend, folders: [(t.tab, t.path.clone()) for t in cx.open] })
+        }
+        .Rebound { backend, moved } => {
+            s.backend = .Some(backend.clone())
+            for m in move moved { fx.act(.Rebind { tab: m.0, workspace: m.1.clone() }) }
+            fx.act(.SetLink { link: .Connecting, backend: .Some(backend.clone()) })
+            fx.follow("events", .Listen { backend })
         }
         .Refused { attempt, error } => if attempt == s.attempt {
             s.waiting = false
@@ -114,11 +135,33 @@ pub fn draw(_s: State, cx: cn.app.Cx, mut v: ui.View<Msg>) {
 
 pub fn popup(_s: State, _cx: cn.app.Cx, _name: str, mut _v: ui.View<Msg>) {}
 
-pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs } {
+pub fn work(move job: Job, live: cn.client.stream.Live, tell: |move Msg| -> ()) needs { cn.client.Api, cn.client.Pins, std.sys.Env, std.sys.Fs, std.sys.Random } {
     match move job {
         .Open { address, attempt, store } => reach(address, attempt, store, tell)
         .Listen { backend } => listen(backend, live, tell)
+        .Rebind { backend, folders } => tell(.Rebound { backend: backend.clone(), moved: reopen(backend, move folders) })
     }
+}
+
+/// Opens each folder again, once. One that can't be stays on its old workspace, which the new
+/// server doesn't know: its areas say so.
+priv fn reopen(b: cn.client.Backend, move folders: Vec<(u64, str)>) -> Vec<(u64, str)> needs { cn.client.Api, std.sys.Random } {
+    let opened: Map<str, str> = Map.new<str, str>()
+    let moved: Vec<(u64, str)> = []
+    for f in move folders {
+        if !opened.contains_str(f.1) {
+            let made = try {
+                let claim = cn.client.client_id()?
+                cn.app.launcher.create_workspace(b, f.1, "", claim)?
+            }
+            match move made {
+                .Ok(o) => { opened.insert(f.1.clone(), o.workspace.clone()) }
+                .Err(_) => continue
+            }
+        }
+        if opened.get_cloned(f.1) is .Some(id) { moved.push((f.0, id)) }
+    }
+    moved
 }
 
 /// The event of a frame. One that can't be read may have told anything.

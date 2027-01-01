@@ -22,7 +22,7 @@ pub struct Cx {
     pub look: cn.host.look.Look = cn.host.look.Look {}
     /// The sessions on screen or with unsent work, in every tab. Set for the status area only.
     pub held: Vec<str> = []
-    /// The open tabs, set for the notifications area only.
+    /// The open tabs, set for the notifications and link areas only.
     pub open: Vec<OpenTab> = []
     /// One of the application's windows has the keyboard.
     pub focused: bool = false
@@ -60,6 +60,8 @@ pub fn Cx.backend_in(cx: Cx, workspace: str) -> Option<cn.client.Backend> {
 pub struct OpenTab {
     pub tab: u64
     pub workspace: str
+    /// Its folder.
+    pub path: str = ""
     pub name: str
     pub session: Option<str> = .None
     /// On screen in one of the windows.
@@ -193,6 +195,8 @@ pub enum Act {
     OpenUrl { url: str }
     /// Shows the conversation of a folder, when its project is open.
     OpenConversation { directory: str, session: str }
+    /// The tab's folder has another workspace on a server that replaced the lost one.
+    Rebind { tab: u64, workspace: str }
     /// Ends the job the area follows under this key.
     Leave { key: str }
     /// A merge patch of `appearancePreferences`, as `PatchPrefs`.
