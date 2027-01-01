@@ -17,7 +17,7 @@ param(
     [string] $Server = 'R:\cn-cargo\rune-bump\debug\codenomad-rs.exe',
     [string] $OpenCode = 'R:\cn-native-cli\opencode-2.6.7\node_modules\@opencode\cli\bin\opencode.exe',
     [string] $Desktop = 'cn-try',
-    [string] $Root, [switch] $Inner
+    [string] $Root, [string] $Remote, [switch] $Inner
 )
 $ErrorActionPreference = 'Stop'
 
@@ -117,6 +117,8 @@ function Start-Side($side, $repository, [string[]] $titles, [string[]] $extra, $
     Set-Content "$repo\README.md" '# Trial repository'
     git -C $repo init -q
     git -C $repo add README.md
+    # OpenCode names a project after its remote: it comes before the sessions.
+    if ($Remote) { git -C $repo remote add origin $Remote }
     git -C $repo -c user.name=Trial -c user.email=trial@example.invalid commit -q -m 'first commit'
 
     $daemon = Start-Daemon "opencode$suffix"

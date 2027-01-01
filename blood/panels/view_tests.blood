@@ -103,7 +103,7 @@ test "a viewport is drawn, dragged and pressed only with its permission" {
         let p = start(source, held)?
         defer p.close()
         assert p.render()
-        let s = screen(p, held, 360.0)
+        let s = screen(p, held, 200.0)
         s.painter.pictures = [Picture { key: "usd", image: ui.ImageId.none(), w: 4.0, h: 4.0 }]
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Did>(1024, 200.0, 200.0)
@@ -175,4 +175,31 @@ test "a row that wraps breaks where its width ends, and shares follow the panel"
     assert two[0].k == "col" && two[0].c.len() == 2 && two[0].c[0].c.len() == 2
     let part = lay(std.json.decode<Vec<Node>>(r#"[{"k":"col","p":{"w":"50%"},"c":[{"k":"box","p":{"w":"full","aspect":2}}]}]"#)?, 400.0)
     assert part[0].num("w") == .Some(200.0) && part[0].c[0].num("h") == .Some(100.0)
+}
+
+test "a picture fits its panel, and one to see whole fits its frame" {
+    provide { QuickJs, ui.WindowHost } {
+        let source = r#"
+            const ui = require("@rune/ui");
+            const shown = (digest, contain) => ui.image({ target: { digest }, contain }, []);
+            module.exports = { render: () => ui.col({ w: "full", pad: 10 }, [
+                ui.col({ w: "full", aspect: 2, center: true }, [shown("tall", true)]), ui.col({ w: "full" }, [shown("tall", false)]), ui.viewport ? null : shown("wide", false),
+            ].filter(Boolean)) };
+        "#
+        let held: Vec<Permission> = [.SessionContext, .SessionImagesRead]
+        let p = start(source, held)?
+        defer p.close()
+        assert p.render()
+        let s = screen(p, held, 220.0)
+        s.painter.pictures = [Picture { key: "tall", image: ui.ImageId.none(), w: 50.0, h: 100.0 }, Picture { key: "wide", image: ui.ImageId.none(), w: 400.0, h: 100.0 }]
+        let sh = ui.FakeShell {}
+        // The window is wider than the panel.
+        let w = ui.Scene.open<Did>(1024, 900.0, 900.0)
+        w.prefer(.Instant)
+        show(mut p, mut s, mut w, mut sh)
+        let at = ui.key("panel").child("0")
+        assert w.rect_of(at.child("0").child("0").child("image")) is .Some(a) && a.w == 50.0 && a.h == 100.0
+        assert w.rect_of(at.child("1").child("0").child("image")) is .Some(b) && b.w == 200.0 && b.h == 400.0
+        assert w.rect_of(at.child("2").child("image")) is .Some(c) && c.w == 200.0 && c.h == 50.0
+    }
 }

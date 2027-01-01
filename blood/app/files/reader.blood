@@ -152,7 +152,7 @@ pub fn arrange(mut s: State, cx: cn.app.Cx, host: u64, room: ui.Rect) -> Option<
     if s.reader.fonts is .Some(f) {
         let _ = s.reader.doc.layout(f, room.w, room.h)
         if s.reader.line > 0 && !s.reader.loading && !s.reader.doc.pages.is_empty() {
-            // A third of the way down; a drawn file has no lines.
+            // A third of the way down.
             if s.reader.doc.pages[0].line_start(s.reader.line) is .Some(byte) {
                 let y = s.reader.doc.line_top(cn.richtext.Pos { page: 0, block: 0, byte })
                 let _ = s.reader.doc.scroll_by(y - room.h / 3.0)
@@ -207,7 +207,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
             let small = cn.theme.IconButtonLook { side }
             let back = t.tr(if p.session is .Some(_) { "gitPanel.backChat" } else { "sessionPreview.close" })
             cn.theme.icon_button(mut v, t, "back", back, .ArrowLeft, cn.theme.IconButtonLook { side, mirror: t.rtl() }, .CloseFile)
-            v.text_box("path", s.reader.path, .Fill, .Hug, l.text)
+            v.col("path", ui.Box { min_w: 72.0 }) { mut v => cn.theme.cut_label(mut v, "text", s.reader.path, .Body, t.c.text_primary) }
             edit_buttons(s, t, mut v)
             let refresh: Msg = if s.unsaved_text() is .Some(_) { .Edit { msg: .AskDiscard } } else { .Refresh }
             cn.theme.icon_button(mut v, t, "refresh", t.tr("instanceShell.rightPanel.actions.refresh"), .RefreshCw, small, refresh)
@@ -218,7 +218,7 @@ pub fn reader_view(s: State, cx: cn.app.Cx, p: cn.app.Project, mut v: ui.View<Ms
                 }
                 if s.reader.source || drawn_as(s.reader.path) is .None {
                     let label = t.tr(if s.reader.wrap { "instanceShell.filesShell.disableWordWrap" } else { "instanceShell.filesShell.enableWordWrap" })
-                    cn.theme.button(mut v, t, "wrap", label, cn.theme.ButtonLook {}, .Reader { msg: .Wrap })
+                    cn.theme.icon_button(mut v, t, "wrap", label, .WrapText, cn.theme.IconButtonLook { side, on: .Some(s.reader.wrap) }, .Reader { msg: .Wrap })
                 }
                 cn.theme.icon_button(mut v, t, "copy", t.tr("markdown.codeBlock.copy.label"), .Copy, small, .Reader { msg: .CopyContent })
             }

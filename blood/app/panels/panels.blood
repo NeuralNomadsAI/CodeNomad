@@ -6,6 +6,8 @@ pub const READY: bool = true
 
 const LINK_COOLDOWN_MS: u64 = 1000
 const RETRY_MS: i64 = 4000
+/// The number of a call this area makes for itself: a script's start at 1.
+const OWN_CALL: u64 = 0
 /// A panel this wide is told so.
 pub const WIDE: f32 = 560.0
 
@@ -26,6 +28,8 @@ pub struct Extension {
     /// Viewport frames asked for, and the last one shown: an older answer than that is dropped.
     pub frame: u64 = 0
     pub framed: u64 = 0
+    /// What the script last asked each viewport for.
+    ports: Vec<(str, std.json.Value)> = []
 }
 
 pub struct State {
@@ -64,6 +68,10 @@ pub enum Msg {
     Settled { id: str, left: cn.panels.Settled }
     Calls { id: str, digest: str, calls: Vec<cn.panels.Call> }
     Answered { id: str, digest: str, call: u64, method: cn.panels.Method, session: Option<str>, answer: Option<std.json.Value> }
+    /// What to answer a call the window has dealt with.
+    Said { id: str, digest: str, call: u64, text: str }
+    /// The running SideCar a panel named; `listed` says whether the server could tell.
+    SideCar { id: str, digest: str, call: u64, session: Option<str>, car: Option<cn.client.sidecars.SideCar>, listed: bool }
     /// The text of a prompt whose images are named by their paths, or none.
     Prompted { id: str, call: u64, session: Option<str>, text: Option<str> }
     Pictured { id: str, digest: str, key: str, pixels: Option<Pixels> }
@@ -91,6 +99,7 @@ pub enum Job {
     Picture { id: str, digest: str, key: str, session: Option<str>, target: std.json.Value }
     Frame { id: str, digest: str, call: u64, ask: u64, key: str, session: Option<str>, input: std.json.Value }
     Worktree { ask: Confirm }
+    SideCar { id: str, digest: str, call: u64, session: Option<str>, query: str }
     Shop { job: ShopJob }
 }
 
@@ -154,16 +163,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         }
         .Detach { id } => if s.find(id) is .Some(i) && !s.extensions[i].floating {
             s.extensions[i].floating = true
-            // Images belong to a window: they are read again for the new one.
-            s.extensions[i].pictures.clear()
-            s.ask_pictures(i, p, mut fx)
+            s.moved(i, p, mut fx)
+
             if s.active == id { s.active = "" }
             fx.act(.FloatPanel { id })
         }
         .Dock { id } => if s.find(id) is .Some(i) && s.extensions[i].floating {
             s.extensions[i].floating = false
-            s.extensions[i].pictures.clear()
-            s.ask_pictures(i, p, mut fx)
+            s.moved(i, p, mut fx)
             s.active = id.clone()
             fx.act(.DockPanel { id })
             fx.act(.ShowPanel { area: .Panels })
@@ -182,6 +189,14 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .Answered { id, digest, call, method, session, answer } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
             s.answered(p, id, digest, call, method, session, move answer, mut fx)
         }
+        .Said { id, digest, call, text } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest { s.answer(id, call, text) }
+        .SideCar { id, digest, call, session, car, listed } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
+            if move car is .Some(c) {
+                if session != p.session { return s.answer(id, call, "unavailable") }
+                fx.act(.Tell { msg: .Preview { msg: .ShowSideCar { car: c } } })
+                s.answer(id, call, "opened")
+            } else { s.answer(id, call, if listed { "not-found" } else { "unavailable" }) }
+        }
         .Prompted { id, call, session, text } => if move text is .Some(t) { s.prefill(p, id, call, session, t, mut fx) } else { s.answer(id, call, "invalid") }
         .Pictured { id, digest, key, pixels } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest && move pixels is .Some(x) { s.extensions[i].pictures.push(key, x) }
         .Framed { id, digest, call, ask, key, session, seq, raw, pixels } => if s.find(id) is .Some(i) && s.extensions[i].package.digest == digest {
@@ -196,7 +211,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
                 s.extensions[i].framed = ask
                 s.extensions[i].pictures.push(key, x)
             } else { o.push("status", .Str { value: "unavailable" }) }
-            s.answers.push((id, call, .Ok(o.finish())))
+            if call != OWN_CALL { s.answers.push((id, call, .Ok(o.finish()))) }
         }
         .Drawn { id, tree, badge } => if s.find(id) is .Some(i) {
             let wide = s.extensions[i].live.wide
@@ -206,7 +221,7 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
             s.extensions[i].drawn = true
             s.ask_pictures(i, p, mut fx)
         }
-        .Unhosted { id, key } => if s.find(id) is .Some(i) { s.extensions[i].pictures.drop(key) }
+        .Unhosted { id, key } => if s.find(id) is .Some(i) { s.extensions[i].pictures.drop(key); s.extensions[i].ports.retain { x => x.0 != key } }
         .Broken { id } => if s.find(id) is .Some(i) { s.extensions[i].failed = true }
         .Confirm { yes } => {
             s.decide(p, yes, mut fx)
@@ -230,6 +245,17 @@ priv fn State.trade(mut s: State, move msg: ShopMsg, mut fx: cn.app.Fx<Msg, Job>
     if list { s.listing = false; s.list(mut fx) }
 }
 
+/// Images belong to a window: for another one they are read again, and so is the last frame of each viewport.
+priv fn State.moved(mut s: State, i: u64, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
+    s.extensions[i].pictures.clear()
+    s.ask_pictures(i, p, mut fx)
+    let (id, digest) = (s.extensions[i].package.id.clone(), s.extensions[i].package.digest.clone())
+    for (key, input) in s.extensions[i].ports.clone() {
+        s.extensions[i].frame += 1
+        fx.run(.Frame { id: id.clone(), digest: digest.clone(), call: OWN_CALL, ask: s.extensions[i].frame, key: key.clone(), session: p.session.clone(), input: input.clone() })
+    }
+}
+
 /// Asks once for each image the panel shows, when its manifest lets it read them.
 priv fn State.ask_pictures(mut s: State, i: u64, p: cn.app.Project, mut fx: cn.app.Fx<Msg, Job>) {
     if !permissions(s.extensions[i].package).contains(.SessionImagesRead) { return }
@@ -248,7 +274,7 @@ pub fn event(mut s: State, _cx: cn.app.Cx, p: cn.app.Project, e: cn.app.Event, m
         .Online => { s.listing = false; s.list(mut fx) }
         .Session => {
             // Pictures and viewports belong to the conversation that was shown.
-            for i in 0..s.extensions.len() { s.extensions[i].pictures.clear(); s.extensions[i].framed = s.extensions[i].frame }
+            for i in 0..s.extensions.len() { s.extensions[i].pictures.clear(); s.extensions[i].ports = []; s.extensions[i].framed = s.extensions[i].frame }
             s.revoke(p, mut fx)
         }
         .Server { topic, data, .. } => {

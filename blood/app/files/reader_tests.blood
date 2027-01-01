@@ -61,3 +61,14 @@ test "a link of a document opens only files of the checkout" {
         assert (cn.app.files.linked(row.0, row.1) ?? "") == row.2
     }
 }
+
+test "a Markdown file opened at a line shows its source there" {
+    provide { ui.WindowHost } {
+        let r = opened()
+        files(mut r, .OpenAt { path: "a.md", line: 90 })
+        let text: str = ""
+        for i in 1..101 { text.push("# line $i\n") }
+        read(mut r, text)
+        assert r.tab().files.reader.source && r.tab().files.reader.doc.offset() > 0.0
+    }
+}

@@ -65,12 +65,15 @@ pub struct App {
     pub left: Vec<Left> = []
     /// Text the loop puts on the clipboard.
     pub clip: Option<str> = .None
-    /// Sent once `clip` is on the clipboard.
+    /// Sent once `clip` is on the clipboard, and when it cannot be.
     pub copied: Option<Msg> = .None
+    pub uncopied: Option<Msg> = .None
     /// The tab waiting for the user to choose the ZIP of a panel extension.
     pub pick: Option<u64> = .None
     /// A page the loop opens in the system browser.
     pub url: Option<str> = .None
+    /// Sent once the system opened `url`, and when it could not.
+    pub visited: Option<(Msg, Msg)> = .None
     /// The tab Settings was last opened from, which `Cx.front` is about.
     pub opener: u64 = 0
     /// Notifications the loop hands to the system, and a window it brings forward.
@@ -725,10 +728,13 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
         .CopyText { text } => {
             a.clip = .Some(text)
             a.copied = .None
+            // A text replaced before it was written never gets there.
+            if std.mem.take(mut a.uncopied) is .Some(m) { cmds.send(m) }
         }
-        .CopyThen { text, done } => {
-            a.clip = .Some(text)
+        .CopyThen { text, done, lost } => {
+            perform(mut a, tab, area, .CopyText { text }, mut cmds)
             a.copied = .Some(.In { tab, msg: done })
+            if move lost is .Some(m) { a.uncopied = .Some(.In { tab, msg: m }) }
         }
         .Upload { win, key, rgba, w: width, h } => a.cx.images.push(win, key, move rgba, width, h)
         .TogglePreferences => {
@@ -746,7 +752,14 @@ priv fn perform(mut a: App, tab: u64, area: Area, move act: Act, mut cmds: ui.Cm
             body.push("settings", patch)
             cmds.send(.In { tab: 0, msg: .Settings { msg: .Store { msg: .Patch { owner: .Config, patch: body.finish() } } } })
         }
-        .OpenUrl { url } => a.url = .Some(url)
+        .OpenUrl { url } => {
+            a.url = .Some(url)
+            if std.mem.take(mut a.visited) is .Some(m) { cmds.send(m.1.clone()) }
+        }
+        .VisitThen { url, done, lost } => {
+            perform(mut a, tab, area, .OpenUrl { url }, mut cmds)
+            a.visited = .Some((.In { tab, msg: done }, .In { tab, msg: lost }))
+        }
         .Toast { id, title, body } => a.toasts.push(SystemToast { id, title, body })
         .Reveal { tab: target, session } => {
             let k = a.win_of(target)

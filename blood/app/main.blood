@@ -237,12 +237,16 @@ priv fn window(bus: cn.app.Bus, owner: Option<cn.host.second_launch.Owner>, mut 
                 if a.cx.images.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 if std.mem.replace(mut a.clip, .None) is .Some(text) {
                     let wrote = slot.sh.clipboard_write(text)
-                    if std.mem.replace(mut a.copied, .None) is .Some(m) && wrote { later.push((slot.id, m)) }
+                    let (copied, uncopied) = (std.mem.take(mut a.copied), std.mem.take(mut a.uncopied))
+                    if (if wrote { copied } else { uncopied }) is .Some(m) { later.push((slot.id, m)) }
                 }
                 if a.panel_in(slot.id) is .Some((tab, id)) && a.tab_at(tab) is .Some(t) && a.tabs[t].panels.find(id) is .Some(k) {
                     if a.tabs[t].panels.extensions[k].pictures.upload(slot.id, mut slot.sh) { slot.session.invalidate() }
                 }
-                if std.mem.replace(mut a.url, .None) is .Some(url) { browse(url) }
+                if std.mem.replace(mut a.url, .None) is .Some(url) {
+                    let opened = cn.host.desktop.open_url(url)
+                    if std.mem.take(mut a.visited) is .Some(m) { later.push((slot.id, if opened { m.0.clone() } else { m.1.clone() })) }
+                }
                 if a.raise == .Some(slot.id) {
                     a.raise = .None
                     slot.sh.set_visible(true)
@@ -322,25 +326,4 @@ priv fn follow(mut w: cn.app.Win, host: u64, info: ui.WindowInfo) needs { cn.web
     w.stands = now
     let usual = now is .None || (now is .Some(s) && !s.maximized)
     if usual && info.w >= 360.0 && info.h >= 360.0 { w.size = .Some(ui.Size { w: info.w, h: info.h }) }
-}
-
-/// Opens a web address with the system's handler, without a shell to interpret it.
-priv fn browse(url: str) needs { std.sys.Process } {
-    if !(url.starts_with("https://") || url.starts_with("http://")) { return }
-    let cmd = std.sys.command(match std.os.target() {
-        .Windows => "rundll32.exe"
-        .MacOs => "/usr/bin/open"
-        _ => "xdg-open"
-    })
-    if std.os.target() is .Windows { cmd.args.push("url.dll,FileProtocolHandler") }
-    cmd.args.push(url.clone())
-    let spawned = try std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })
-    let .Ok(child) = move spawned else { return }
-    match move child.detach() {
-        .Ok(_) => ()
-        .Err(e) => {
-            let std.sys.IoDetachError { child, error: _ } = move e
-            let _ = try child.close_exit()
-        }
-    }
 }

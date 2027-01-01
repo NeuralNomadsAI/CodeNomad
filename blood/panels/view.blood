@@ -296,9 +296,11 @@ priv fn Painter.picture<Msg: std.Storable>(p: Painter<Msg>, l: Live, n: Node, ke
     let ratio = pic.w / std.f32.max(pic.h, 1.0)
     if port && n.num("aspect") is .Some(a) && a > 0.1 { ratio = a }
     let own = n.num("size") ?? 0.0
-    let wide = if own > 0.0 { own } else { std.f32.max(v.vp().w, 1.0) }
-    v.col(key, if own > 0.0 { ui.Box.fixed(own, own) } else { ui.Box { w: .Fill } }) { mut v =>
-        let side = if own > 0.0 { ui.Size { w: std.f32.min(own, own * ratio), h: std.f32.min(own, own / ratio) } } else { ui.Size { w: wide, h: wide / ratio } }
+    let wide = std.f32.max(n.num(ROOM_W) ?? v.vp().w, 1.0)
+    // Seen whole when it must be, in the height left to it.
+    if n.num(ROOM_H) is .Some(h) && h > 0.0 { wide = std.f32.min(wide, h * ratio) }
+    let side = if own > 0.0 { ui.Size { w: std.f32.min(own, own * ratio), h: std.f32.min(own, own / ratio) } } else { ui.Size { w: wide, h: wide / ratio } }
+    v.col(key, if own > 0.0 { ui.Box.fixed(own, own) } else { ui.Box.fixed(side.w, side.h) }) { mut v =>
         v.image("image", side, pic.image)
         v.describe_image(n.str("label") ?? name)
     }

@@ -1,5 +1,5 @@
 // The model of try.ps1: an OpenAI-compatible server on this machine that streams a fixed answer. Nothing leaves the PC.
-// "tool" in a prompt makes it call the shell first, then answer in a line; "long" makes the answer about 400 lines; "slow" streams it slowly.
+// "tool" in a prompt makes it call the shell first, then answer in a line; "long" makes the answer about 400 lines; "slow" streams it slowly; "picture" makes it read picture.png first.
 // For what waits for the user: "permission" calls the shell and writes a file in one turn, both to be asked about;
 // "command" calls the shell alone; "question" asks three things; "delegate" has a subagent do "permission".
 // Each call is numbered, so that the repository tells what ran: a commit "trial-N", a file "trial-N.txt".
@@ -52,6 +52,7 @@ function calls(prompt, tools) {
   if (/\bcommand\b/.test(prompt)) return call(shell, shellCall())
   if (/\bquestion\b/.test(prompt)) return call(offered(/^question$/), questions)
   if (/\btool\b/.test(prompt)) return call(shell, { command: "git log --stat", description: "Read the history" })
+  if (/\bpicture\b/.test(prompt)) return call(offered(/^read$/), { path: "picture.png" })
   return []
 }
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -144,7 +145,10 @@ const server = http.createServer(async (req, res) => {
   // A coordinator also holds the assignments it was given, in its tool results: only a prompt makes a worker.
   const isWorker = ask.tools?.length && users.some((text) => text.includes("You do one step of a CodeNomad Mission"))
   const isCoordinator = ask.tools?.length && !isWorker && /coordinate the CodeNomad Mission|you coordinate it/.test(all) && objectiveHas(all, "mission")
-  const wanted = isCoordinator ? coordinate(ask, all) ?? [] : isWorker || last?.role === "tool" ? [] : calls(prompt, tools)
+  // A picture that was read comes back in a user message: it is asked for once.
+  const read = (ask.messages ?? []).some((m) => m.tool_calls?.some((c) => c.function?.name === "read"))
+  const wanted = isCoordinator ? coordinate(ask, all) ?? [] : isWorker || last?.role === "tool" ? []
+    : calls(prompt, tools).filter((c) => c.name !== "read" || !read)
   // The tools each Mission turn is offered and what it was told, for whoever debugs a trial.
   if (isWorker || isCoordinator) console.log(new Date().toISOString(), isWorker ? "worker" : "coordinator", ask.model,
     wanted.length ? wanted.map((c) => c.name).join(",") : "answers", JSON.stringify(last).slice(0, 300),

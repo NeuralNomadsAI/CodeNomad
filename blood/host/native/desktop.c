@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <commdlg.h>
+#include <shellapi.h>
 
 #define MAX_PATH_UNITS 4096
 
@@ -102,6 +103,16 @@ size_t cnh_pick_file(const uint8_t *title, size_t title_len, const uint8_t *ext,
     return n > 1 ? (size_t)n - 1 : 0;
 }
 
+// Hands a web address to the program chosen for it. A refusal is answered, not shown.
+int32_t cnh_open_url(const uint8_t *url, size_t len) {
+    wchar_t wide[8300];
+    int n = len && len < 8192 * 4 ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)url, (int)len, wide, 8299) : 0;
+    if (n <= 0) return 0;
+    wide[n] = 0;
+    SHELLEXECUTEINFOW ask = {.cbSize = sizeof ask, .fMask = SEE_MASK_FLAG_NO_UI, .lpVerb = L"open", .lpFile = wide, .nShow = SW_SHOWNORMAL};
+    return ShellExecuteExW(&ask) ? 1 : 0;
+}
+
 // Sends Win+H. -1: nothing sent, try again (a modifier is held or another application is in
 // front); 0: Windows refused the input; 1: sent.
 int32_t cnh_voice_typing(void) {
@@ -161,4 +172,5 @@ int32_t cnh_voice_typing(void) { return -1; }
 size_t cnh_pick_file(const uint8_t *title, size_t title_len, const uint8_t *ext, size_t ext_len, uint8_t *out, size_t cap) {
     return (void)title, (void)title_len, (void)ext, (void)ext_len, (void)out, (void)cap, 0;
 }
+int32_t cnh_open_url(const uint8_t *url, size_t len) { return (void)url, (void)len, 0; }
 #endif

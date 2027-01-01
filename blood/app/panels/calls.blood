@@ -23,7 +23,27 @@ pub fn web_address(raw: str) -> Option<str> {
     .Some(u.href())
 }
 
-priv fn State.links(mut s: State, cx: cn.app.Cx, id: str, call: u64, input: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
+/// A file of the project as a panel may name it: below its root, with `/` between folders.
+pub fn project_path(raw: str) -> Option<str> {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 1024 || text.contains("\0") || text.contains("\r") || text.contains("\n") || text.contains(":") { return .None }
+    let plain = text.replace("\\", "/")
+    if plain.starts_with("/") { return .None }
+    let out: str = ""
+    for part in plain.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { return .None }
+        if !out.is_empty() { out.push("/") }
+        out.push(part)
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// Has the system do it: the call is answered with what came of it.
+priv fn outcome(id: str, digest: str, call: u64, text: str) -> cn.app.AreaMsg { .Panels { msg: .Said { id: id.clone(), digest: digest.clone(), call, text: text.clone() } } }
+priv fn visit(id: str, digest: str, call: u64, url: str) -> cn.app.Act { .VisitThen { url: url.clone(), done: outcome(id, digest, call, "opened"), lost: outcome(id, digest, call, "unavailable") } }
+
+priv fn State.links(mut s: State, cx: cn.app.Cx, p: cn.app.Project, id: str, digest: str, call: u64, input: std.json.Value, mut fx: cn.app.Fx<Msg, Job>) {
     let named: u64 = 0
     for key in ["url", "file", "preview", "sidecar"] { if input.get_view(key) is .Some(v) && !(v is .Null) { named += 1 } }
     if named != 1 { return s.answer(id, call, "invalid") }
@@ -31,14 +51,30 @@ priv fn State.links(mut s: State, cx: cn.app.Cx, id: str, call: u64, input: std.
         let .Some(url) = web_address(raw) else { return s.answer(id, call, "invalid") }
         if s.last_link_ms != 0 && cx.now < s.last_link_ms + LINK_COOLDOWN_MS { return s.answer(id, call, "rate-limited") }
         s.last_link_ms = cx.now
-        fx.act(.OpenUrl { url })
-        s.answer(id, call, "opened")
+        fx.act(visit(id, digest, call, url))
     } else if cn.client.str_at(input, "preview") is .Some(raw) {
         let .Some(url) = web_address(raw) else { return s.answer(id, call, "invalid") }
+        if cn.app.preview.normalize_url(url) is .None { return s.answer(id, call, "invalid") }
+        if p.session is .None { return s.answer(id, call, "unavailable") }
         fx.act(.Tell { msg: .Preview { msg: .Open { url } } })
         s.answer(id, call, "opened")
+    } else if cn.client.str_at(input, "file") is .Some(raw) {
+        let .Some(path) = project_path(raw) else { return s.answer(id, call, "invalid") }
+        let line: u64 = 0
+        if input.get_view("line") is .Some(v) && !(v is .Null) {
+            let n = v.as_f64() ?? 0.0
+            if n < 1.0 || n > 1000000.0 || n != std.f64.floor(n) { return s.answer(id, call, "invalid") }
+            line = n.to_u64()
+        }
+        if p.backend is .None { return s.answer(id, call, "unavailable") }
+        fx.act(.Tell { msg: .Files { msg: .OpenAt { path, line } } })
+        s.answer(id, call, "opened")
+    } else if cn.client.str_at(input, "sidecar") is .Some(raw) {
+        let query = raw.trim()
+        if query.is_empty() || query.len() > 128 { return s.answer(id, call, "invalid") }
+        fx.run(.SideCar { id: id.clone(), digest: digest.clone(), call, session: p.session.clone(), query })
     } else {
-        s.answer(id, call, "unavailable")
+        s.answer(id, call, "invalid")
     }
 }
 
@@ -57,10 +93,9 @@ fn State.call(mut s: State, cx: cn.app.Cx, p: cn.app.Project, id: str, digest: s
             let text: Option<str> = if c.input.as_str() is .Some(t) { .Some(t) } else if cn.client.str_at(c.input, "text") is .Some(t) { .Some(t.to_owned()) } else { .None }
             let .Some(text) = text else { return s.answer(id, c.id, "invalid") }
             if text.len() > MAX_CLIPBOARD { return s.answer(id, c.id, "too-large") }
-            fx.act(.CopyText { text })
-            s.answer(id, c.id, "copied")
+            fx.act(.CopyThen { text, done: outcome(id, digest, c.id, "copied"), lost: .Some(outcome(id, digest, c.id, "unavailable")) })
         }
-        .LinksOpen => s.links(cx, id, c.id, c.input, mut fx)
+        .LinksOpen => s.links(cx, p, id, digest, c.id, c.input, mut fx)
         .ComposerPrefill => {
             let text: str = if cn.client.str_at(c.input, "text") is .Some(t) { t.to_owned() } else { "" }
             if c.input.get_view("refs") is .Some(refs) && refs.len() > 0 {
@@ -75,6 +110,8 @@ fn State.call(mut s: State, cx: cn.app.Cx, p: cn.app.Project, id: str, digest: s
         .ViewportFrame => if s.find(id) is .Some(i) {
             s.extensions[i].frame += 1
             let key: str = if cn.client.str_at(c.input, "integration") is .Some(k) { k.to_owned() } else { "default" }
+            s.extensions[i].ports.retain { x => x.0 != key }
+            s.extensions[i].ports.push((key.clone(), c.input.clone()))
             fx.run(.Frame { id: id.clone(), digest: digest.clone(), call: c.id, ask: s.extensions[i].frame, key, session, input: c.input.clone() })
         }
         _ => fx.run(.Call { id: id.clone(), digest: digest.clone(), call: c.id, method: c.method, session, input: c.input.clone() })
@@ -91,8 +128,7 @@ fn State.answered(mut s: State, p: cn.app.Project, id: str, digest: str, call: u
             fx.act(.OpenSession { tab: p.tab, session: .Some(open.to_owned()) })
         }
         .WorkItemsOpen => if status == "ok" && cn.client.str_at(v, "url") is .Some(url) && url.starts_with("https://") {
-            fx.act(.OpenUrl { url: url.to_owned() })
-            return s.answer(id, call, "opened")
+            return fx.act(visit(id, digest, call, url.to_owned()))
         }
         .WorktreesOpen => {
             if status != "confirm" { return s.answer(id, call, if status.is_empty() { "unavailable" } else { status }) }
@@ -195,6 +231,16 @@ pub fn work(move job: Job, b: cn.client.Backend, tell: |move Msg| -> ()) needs {
             let status: str = if answer is .Some(v) && cn.client.str_at(v, "status") is .Some(x) { x.to_owned() } else { "unavailable" }
             o.push("status", .Str { value: status })
             tell(.Answered { id: ask.id.clone(), digest: ask.digest.clone(), call: ask.call, method: .WorktreesOpen, session: .None, answer: .Some(o.finish()) })
+        }
+        .SideCar { id, digest, call, session, query } => {
+            let found = (try cn.client.sidecars.catalog(b)).ok()
+            let car: Option<cn.client.sidecars.SideCar> = .None
+            if found is .Some(all) {
+                // Its id first, then its name.
+                let i = all.items.find_index { c => c.running && c.id == query } ?? all.items.find_index { c => c.running && std.text.ascii_lower_str(c.name) == std.text.ascii_lower_str(query) } ?? all.items.len()
+                if i < all.items.len() { car = .Some(all.items[i].clone()) }
+            }
+            tell(.SideCar { id, digest, call, session, car, listed: found is .Some(_) })
         }
         .Shop { job } => tell(.Shop { msg: shop_work(move job, b) })
     }

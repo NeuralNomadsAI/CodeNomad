@@ -165,6 +165,8 @@ pub fn update(mut s: State, cx: cn.app.Cx, p: cn.app.Project, move msg: Msg, mut
         .OpenAt { path, line } => {
             s.open(path, mut fx)
             s.reader.line = line
+            // A drawn file has no lines.
+            if line > 0 && !s.reader.source { s.reader.source = true; s.reader.dirty = true }
         }
         .CloseFile => s.close_file()
         .Attach => fx.act(.Tell { msg: .Composer { msg: .Mention { path: s.reader.path.clone(), folder: false } } })

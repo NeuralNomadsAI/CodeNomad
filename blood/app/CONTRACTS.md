@@ -80,6 +80,7 @@ A conversation that must check what it reads against the events keeps a listener
 - A node with `on_drag` never gets its pointer click, even without movement: treat an `.End` that did not move as the click. `Rig.click` does not show this; send `ui.Input.Move`, `Down` and `Up`.
 - `pwsh -NoProfile -File blood\tools\shot.ps1 OUT.png [WIDTH HEIGHT]` draws the sample application to a picture, without a window. Put your sample state in `sample` of `shot.blood`. Look at it before landing, and compare it with `docs/screenshots`.
 - `pwsh -NoProfile -File blood\tools\try.ps1` runs the real application on an invisible desktop, against a server and an OpenCode of its own. `tools\drive.ps1 cn-try shot:FILE.png` takes its picture. Never use the server the user works with.
+- `tools\journey.ps1` and `tools\panels.ps1` use that window step by step, with a picture of each. `panels.ps1 -Server <exe>` tries the panel extensions against another server and ends with the panel calls it answers; `-CallsOnly` skips the window.
 
 ## Sharing files
 

@@ -129,3 +129,60 @@ test "a panel's text goes into the prompt of the conversation it was asked from"
         assert r.tab().composer.field.text() == "hello"
     }
 }
+
+/// The last answer given to a script.
+priv fn last(r: cn.app.testing.Rig) -> str {
+    let n = r.tab().panels.answers.len()
+    if n > 0 && r.tab().panels.answers[n - 1].2 is .Ok(.Str { value }) { value.clone() } else { "" }
+}
+
+priv fn link(mut r: cn.app.testing.Rig, input: str) -> str {
+    r.app.tabs[0].panels.answers = []
+    r.app.tabs[0].panels.last_link_ms = 0
+    send(mut r, .Calls { id: "p", digest: "d", calls: [cn.panels.Call { id: 1, method: .LinksOpen, input: json(input) }] })
+    last(r)
+}
+
+test "a copy and a link are answered with what the system did" {
+    let r = listed()
+    assert link(mut r, r#"{"url":"https://example.org/"}"#) == ""
+    let .Some(said) = std.mem.take(mut r.app.visited) else { assert false; return }
+    r.send(said.1.clone())
+    assert last(r) == "unavailable"
+    r.send(said.0.clone())
+    assert last(r) == "opened"
+    send(mut r, .Calls { id: "p", digest: "d", calls: [cn.panels.Call { id: 2, method: .ClipboardWriteText, input: .Str { value: "a" } }] })
+    assert r.app.clip == .Some("a") && r.app.uncopied is .Some(_)
+    // Another text takes its place before the loop wrote it.
+    send(mut r, .Calls { id: "p", digest: "d", calls: [cn.panels.Call { id: 3, method: .ClipboardWriteText, input: .Str { value: "b" } }] })
+    assert last(r) == "unavailable" && r.app.clip == .Some("b")
+}
+
+test "a link to a file stays in the project, and a SideCar is looked for" {
+    for (raw, path) in [("src\\main.rs", "src/main.rs"), ("./a//b.md", "a/b.md"), ("../a", ""), ("/etc/passwd", ""), ("c:/a", ""), ("a\nb", ""), (".", "")] {
+        assert (cn.app.panels.project_path(raw) ?? "") == path
+    }
+    let r = listed()
+    assert link(mut r, r#"{"file":"src/main.rs","line":3}"#) == "opened"
+    assert r.tab().files.reader.path == "src/main.rs" && r.tab().files.reader.source
+    for bad in [r#"{"file":"a","line":0}"#, r#"{"file":"a","line":1.5}"#, r#"{"file":"../a"}"#, r#"{"sidecar":" "}"#, r#"{"file":"a","url":"https://a.b"}"#, "{}"] { assert link(mut r, bad) == "invalid" }
+    let _ = jobs(mut r)
+    assert link(mut r, r#"{"sidecar":"docs"}"#) == ""
+    assert jobs(mut r)[0] is .SideCar { query, .. } && query == "docs"
+    send(mut r, .SideCar { id: "p", digest: "d", call: 1, session: r.tab().project.session.clone(), car: .None, listed: true })
+    assert last(r) == "not-found"
+}
+
+test "the last frame of a viewport is asked again for the window its panel moves to" {
+    let r = listed()
+    send(mut r, .Choose { id: "p" })
+    send(mut r, .Calls { id: "p", digest: "d", calls: [cn.panels.Call { id: 5, method: .ViewportFrame, input: json(r#"{"integration":"usd"}"#) }] })
+    let _ = jobs(mut r)
+    let n = r.tab().panels.answers.len()
+    send(mut r, .Detach { id: "p" })
+    let asked = jobs(mut r)
+    assert asked.len() == 1 && asked[0] is .Frame { key, call, .. } && key == "usd" && call == 0
+    let frame = cn.app.panels.Pixels { rgba: [1, 2, 3, 4], w: 1, h: 1 }
+    send(mut r, .Framed { id: "p", digest: "d", call: 0, ask: 2, key: "usd", session: r.tab().project.session.clone(), seq: 1, raw: false, pixels: .Some(frame) })
+    assert r.tab().panels.answers.len() == n && r.tab().panels.extensions[0].framed == 2
+}

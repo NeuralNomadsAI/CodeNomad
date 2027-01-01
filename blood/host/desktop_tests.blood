@@ -12,3 +12,10 @@ test "sleep prevention is held and released" {
         }
     }
 }
+
+// A page is never opened by a test.
+test "only web addresses go to the browser" {
+    provide { std.sys.Host, DesktopSys } {
+        for bad in ["", "file:///c:/windows", "calc.exe", "HTTP:/x"] { assert !open_url(bad) }
+    }
+}

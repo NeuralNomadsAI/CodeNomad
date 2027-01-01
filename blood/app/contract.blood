@@ -198,8 +198,8 @@ pub enum Act {
     Tell { msg: AreaMsg }
     Notify { text: str }
     CopyText { text: str }
-    /// As `CopyText`, and `done` comes back to the area's tab once the clipboard holds the text.
-    CopyThen { text: str, done: AreaMsg }
+    /// As `CopyText`, and `done` comes back to the area's tab once the clipboard holds the text, or `lost` when it never will.
+    CopyThen { text: str, done: AreaMsg, lost: Option<AreaMsg> = .None }
     /// Straight RGBA for `Cx.images`, uploaded by the loop; empty pixels record that `key` can't be shown.
     Upload { win: u64, key: str, rgba: Vec<u8>, w: u64, h: u64 }
     /// Opens the Settings window, or closes it when it is open.
@@ -218,6 +218,8 @@ pub enum Act {
     DockPanel { id: str }
     /// Shows a web page in the system browser.
     OpenUrl { url: str }
+    /// As `OpenUrl`, and `done` or `lost` comes back to the area's tab, as the system opened it or not.
+    VisitThen { url: str, done: AreaMsg, lost: AreaMsg }
     /// Shows the conversation of a folder, when its project is open.
     OpenConversation { directory: str, session: str }
     /// Ends the job the area follows under this key.

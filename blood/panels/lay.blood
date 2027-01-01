@@ -60,6 +60,14 @@ priv fn Node.guess(n: Node, wide: f32) -> f32 {
     std.f32.min(if most > 0.0 { std.f32.min(w, most) } else { w }, wide) + around
 }
 
+/// The room a picture is given, for the painter.
+const ROOM_W: str = "roomW"
+const ROOM_H: str = "roomH"
+
+priv fn Node.under(move n: Node, tall: Option<f32>) -> Node {
+    if n.k == "image" && n.flag("contain") && tall is .Some(h) { Node { p: with(n.p, ROOM_H, .Some(points(h))), ..n } } else { n }
+}
+
 /// The tree to draw in a panel `wide` points wide.
 fn lay(nodes: [Node], wide: f32) -> Vec<Node> { [n.laid(wide) for n in nodes] }
 
@@ -71,13 +79,16 @@ priv fn Node.laid(n: Node, wide: f32) -> Node {
     let most = n.num("maxW") ?? 0.0
     if most > 0.0 { w = std.f32.min(w, most) }
     if n.k != "viewport" && n.num("aspect") is .Some(a) && a > 0.0 && n.p.get_view("h") is .None { p = with(p, "h", .Some(points(w / a))) }
+    if n.k == "image" || n.k == "viewport" { p = with(p, ROOM_W, .Some(points(w))) }
     let pad = n.insets("pad", "p")
     let inner = std.f32.max(w - pad.left - pad.right, 0.0)
+    // What a picture that must be seen whole has in height.
+    let tall: Option<f32> = if p.get_view("h") is .Some(h) && h.as_f64() is .Some(x) { .Some(x.to_f32() - pad.top - pad.bottom) } else { .None }
     let gap = n.num("gap") ?? 0.0
     if n.k != "row" {
         let cols = n.num("cols") ?? 0.0
         let each = if cols >= 1.0 && cols <= 24.0 { (inner - gap * (cols - 1.0)) / cols } else { inner }
-        return Node { k: n.k.clone(), p, t: n.t.clone(), c: [c.laid(each) for c in n.c] }
+        return Node { k: n.k.clone(), p, t: n.t.clone(), c: [c.laid(each).under(tall) for c in n.c] }
     }
     if n.flag("wrap") {
         let lines: Vec<Vec<u64>> = []

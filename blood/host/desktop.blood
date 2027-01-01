@@ -8,6 +8,7 @@ pub shareable extern service DesktopSys {
     fn foreground_window() -> i64 = "cnh_foreground_window"
     fn voice_typing() -> i32 = "cnh_voice_typing"
     fn pick_file(title: [u8], extension: [u8], mut out: [u8]) -> u64 = "cnh_pick_file"
+    fn open_url(url: [u8]) -> i32 = "cnh_open_url"
 }
 
 /// Holds sleep off until `release`.
@@ -78,4 +79,28 @@ pub fn pick_file(title: str, extension: str) -> Option<str> needs { DesktopSys }
     let n = DesktopSys.pick_file(title, extension, mut out)
     if n == 0 { return .None }
     .Some(std.text.from_utf8_lossy(out.view_of()[0..n]))
+}
+
+/// Opens a web address in the system browser, without a shell to interpret it. Says whether the system took it:
+/// on Linux and macOS, whether its opener started and did not refuse within a fifth of a second.
+pub fn open_url(url: str) -> bool needs { DesktopSys, std.sys.Process } {
+    if !(url.starts_with("https://") || url.starts_with("http://")) { return false }
+    if std.os.target() is .Windows { return DesktopSys.open_url(url) == 1 }
+    let cmd = std.sys.command(if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" })
+    cmd.args.push(url.clone())
+    let started = try std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })
+    let .Ok(child) = move started else { return false }
+    let exit: Option<std.sys.Exit> = try { child.wait_within(200_000_000)? } catch { _ => .None }
+    if exit is .Some(e) {
+        child.abort()
+        return e == .Code { code: 0 }
+    }
+    match move child.detach() {
+        .Ok(_) => ()
+        .Err(e) => {
+            let std.sys.IoDetachError { child, error: _ } = move e
+            let _ = try child.close_exit()
+        }
+    }
+    true
 }
