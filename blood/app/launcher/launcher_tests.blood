@@ -173,6 +173,10 @@ test "cutting out of the masked password field leaves it, and a refused one says
     assert r.app.own.launcher.password == "secret"
     r.tell(0, .Launcher { msg: .SignInFailed { error: .Status { status: 401, body: "" } } })
     assert r.app.own.launcher.sign_in_error == "The username or password is incorrect."
+    r.app.own.launcher.address = "127.0.0.1"
+    r.app.work.clear()
+    r.tell(0, .Launcher { msg: .Connect })
+    assert r.app.own.launcher.sign_in_error == "Enter a valid HTTP or HTTPS URL." && r.app.work.is_empty()
 }
 
 test "only a server on this computer has its folders opened here" {
