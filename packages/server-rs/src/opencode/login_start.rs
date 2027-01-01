@@ -504,6 +504,12 @@ async fn refresh_desktop_daemon<
     if !server_on && !legacy_on {
         return;
     }
+    if server_on {
+        // The server's own unit: clear a remembered failure (a start-limit lock-out) before
+        // the rebuild, so a failed rebuild still clears it. This process is the server, so
+        // the unit is never started here; it starts on the next boot.
+        let _ = server.reset_failed().await;
+    }
     let Ok(stage_guard) = acquire_guard().await else { return };
     if server_on {
         if let Some(launch) = refresh_server_locked(server, recheck, &owns_target, || build_launch(&stage_guard)).await
@@ -643,28 +649,6 @@ pub(super) async fn set(
         Ok(status(owner.installed().await?))
     })
     .await
-}
-
-/// The owner-injectable core of `revive_login_entries`: no server owner means nothing
-/// is touched, the server's own unit is only reset (never started), and a surviving
-/// legacy entry is revived outright.
-async fn revive_login_entries_with<S: LoginOwner, L: LoginOwner>(server: Option<&S>, legacy: Option<&L>) {
-    let Some(server) = server else { return };
-    let _ = server.reset_failed().await;
-    if let Some(legacy) = legacy {
-        let _ = legacy.revive_failed().await;
-    }
-}
-
-/// At desktop boot, before the event bridge acquires OpenCode: clears systemd's
-/// remembered failure for this server's unit (this process is the server, so the unit
-/// is not started; it starts on the next boot) and revives a surviving legacy OpenCode
-/// entry outright, whose daemon the bridge's discovery then finds. No-op on Windows
-/// and macOS and under test/bench isolation.
-pub(crate) async fn revive_login_entries(app: &Shared) {
-    let Some(spec) = folder::current(app) else { return };
-    let Some(server) = host_owner(spec) else { return };
-    revive_login_entries_with(Some(&server), legacy_owner(spec).as_ref()).await;
 }
 
 pub(crate) fn refresh(app: &Shared) {

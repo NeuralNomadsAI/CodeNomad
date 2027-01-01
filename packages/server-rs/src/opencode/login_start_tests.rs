@@ -525,37 +525,78 @@ async fn acquire_revival_never_touches_the_host_login_unit_in_tests() {
 }
 
 #[tokio::test]
-async fn boot_revival_never_touches_the_host_login_unit_in_tests() {
-    let data = crate::shared::test_dir("login-start-boot-revive");
-    revive_login_entries(&Arc::new(fixture_app(&data))).await;
-    let _ = std::fs::remove_dir_all(&data);
-}
-
-#[tokio::test]
-async fn boot_revival_routes_reset_to_the_server_and_revival_to_the_legacy_entry() {
-    // 1. Server owner only: the boot hook clears its remembered failure and never starts,
-    //    reinstalls or removes it (this process is the server; the unit starts on the next boot).
+async fn boot_refresh_clears_the_owned_server_unit_and_never_revives_one() {
+    // 1. Owned entry with our target: the failure memory is cleared before the rebuild,
+    //    so a failed rebuild (guard acquisition fails) still clears it; nothing is started.
     let server = CountingOwner::new(true);
-    revive_login_entries_with(Some(&server), None::<&CountingOwner>).await;
+    let legacy = CountingOwner::new(true);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |_| true,
+        || std::future::ready(Err(Failure::Failed)),
+        |()| std::future::ready(Ok(server_launch_for("/staged/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
     assert_eq!(server.resets.load(Ordering::SeqCst), 1);
-    assert_eq!(server.revives.load(Ordering::SeqCst), 0);
     assert_eq!(server.installs.load(Ordering::SeqCst), 0);
-    assert_eq!(server.removes.load(Ordering::SeqCst), 0);
+    assert_eq!(server.revives.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.revives.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.removes.load(Ordering::SeqCst), 0);
 
-    // 2. Server plus a surviving legacy entry: the server's unit is only reset, while the
-    //    legacy entry is revived outright (its owner's revive_failed resets and starts it).
+    // 2. Successful rebuild: reset once, install once, the surviving legacy entry is
+    //    removed after the rebuild (existing migration behavior) and never revived.
     let server = CountingOwner::new(true);
     let legacy = CountingOwner::new(true);
-    revive_login_entries_with(Some(&server), Some(&legacy)).await;
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |_| true,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/staged/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
     assert_eq!(server.resets.load(Ordering::SeqCst), 1);
-    assert_eq!(server.revives.load(Ordering::SeqCst), 0);
-    assert_eq!(legacy.resets.load(Ordering::SeqCst), 0);
-    assert_eq!(legacy.revives.load(Ordering::SeqCst), 1);
-
-    // 3. No server owner (an absent folder or test/bench isolation): nothing is touched,
-    //    not even a surviving legacy entry.
-    let legacy = CountingOwner::new(true);
-    revive_login_entries_with(None::<&CountingOwner>, Some(&legacy)).await;
-    assert_eq!(legacy.resets.load(Ordering::SeqCst), 0);
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
     assert_eq!(legacy.revives.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.removes.load(Ordering::SeqCst), 1);
+
+    // 3. Owned entry whose target belongs to another installation: no reset at all.
+    let server = CountingOwner::new(true);
+    let legacy = CountingOwner::new(false);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |_| false,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/staged/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.resets.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.revives.load(Ordering::SeqCst), 0);
+
+    // 4. Absent server entry with a surviving legacy entry (the migration path):
+    //    the server is never reset, the legacy entry is migrated and removed, never revived.
+    let server = CountingOwner::new(false);
+    let legacy = CountingOwner::new(true);
+    refresh_desktop_daemon(
+        &server,
+        Some(&legacy),
+        false,
+        |_| true,
+        || std::future::ready(Ok(())),
+        |()| std::future::ready(Ok(server_launch_for("/staged/codenomad-rs"))),
+        |(), _| std::future::ready(()),
+    )
+    .await;
+    assert_eq!(server.resets.load(Ordering::SeqCst), 0);
+    assert_eq!(server.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(legacy.revives.load(Ordering::SeqCst), 0);
+    assert_eq!(legacy.removes.load(Ordering::SeqCst), 1);
 }
