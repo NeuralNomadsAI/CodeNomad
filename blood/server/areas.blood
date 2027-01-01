@@ -319,8 +319,6 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { devices.sweep(app) })
         tasks.push_linear(fork { host.stay_awake(app) })
         tasks.push_linear(fork { cn.server.remote_control.run_tunnels(app) })
-        tasks.push_linear(fork { app.feed.run(app) })
-        tasks.push_linear(fork { sessions.run(app) })
         tasks.push_linear(fork { extensions.publish_extension_files(app) })
         tasks.push_linear(fork { app.feed.run(app) })
         tasks.push_linear(fork { app.direct.run(app) })
@@ -335,7 +333,6 @@ fn run_with(app: App, listener: std.os.Fd, remote: Option<host.Https>) needs { M
         tasks.push_linear(fork { app.bridges.run(app) })
         tasks.push_linear(fork { native_browser.run(app) })
         // Last: tasks cannot share the keys of the HTTPS listener, so it holds this one until the server stops.
-        // Tasks cannot share the keys of the HTTPS listener: it runs on this one, until the server stops.
         if remote is .Some(_) { listen(app, listener, remote) }
         for t in move tasks { t.join_ok() }
     }
